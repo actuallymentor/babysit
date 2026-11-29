@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.12.1 — 2026-11-29
+
+### Fixed
+- `babysit model` on Claude Code 2.1.330 failed with a false "picker is clipped" (main thread and subagents alike): the picker's new un-numbered `▸ More models` row hid the cursor from the scanner. Listing now expands it and sees the full catalog (older models such as Opus 4.6, Fable 5.1); switching steps across it. Running sessions need `babysit restart`.
+
+### Changed
+- Claude model/effort results say "for the main Claude thread (subagents keep theirs)": a subagent's call drives the root session.
+
 ## 2.12.0 — 2026-11-20
 
 ### Added

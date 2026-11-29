@@ -291,3 +291,9 @@ Fake Anthropic server + real CLIs in a private tmux socket (scratch: SSE text/to
 - 3 consumers, all `set -a; source`: host `utils/babysitrc.js` (into process.env at boot), entrypoint `run_agent`, `claude-shim.sh` (token only). `export` keyword is therefore redundant for babysit.
 - Host process.env carries rc vars → re-forwarded by credential paths (github.js GH_TOKEN, claude default account, opencode keys). Any per-session rc filtering must cover these too, not just the mount.
 - `save_claude_token` MANAGED_EXPORT regex requires `export ` prefix.
+
+## 2026-11-29 · Claude 2.1.330 /model picker
+- Intro now "Your pick is the default for new sessions. For other models, use --model." (was "Switch between Claude models.")
+- New un-numbered expander row `▸   More models` after row 5; cursor on it → footer "Enter to expand"; expanded `▾` reveals rows 6–14 (older models)
+- Breaks `scan_claude_models`: landing on expander → `selected_row` undefined → false "picker is clipped". Not subagent-related; main thread fails identically at 160x50
+- Offline repro: `tmux -L probe new-session -x 160 -y 50 "env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_CHILD_SESSION claude"`, trust dialog defaults to "No, exit" (Down, Enter)

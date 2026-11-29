@@ -76,14 +76,18 @@ try {
         await tmux( [ `resize-window`, `-t`, pane, `-x`, String( width ), `-y`, String( height ) ] )
         await delay( 150 )
         if( width === 40 ) {
-            // At this size Claude clips the selected row and cancel footer.
-            // A failed scan must release its picker before the next control.
-            await assert.rejects( control( `model` ), /selected row|small|visible|fit|clipped/i )
+            // Older builds clip the selected row and cancel footer here; 2.1.330
+            // windows rows behind "↓ N more" instead. Either way the listing must
+            // release its picker and leave the model alone.
+            const listed = await control( `model` ).then( () => `listed`, error => {
+                assert.match( error.message, /selected row|small|visible|fit|clipped/i )
+                return `clipped`
+            } )
             await closed()
             await tmux( [ `resize-window`, `-t`, pane, `-x`, `160`, `-y`, `50` ] )
             await delay( 150 )
             assert.ok( ( await capture() ).includes( `Kept model as ${ initial_model }` ), `Clipped listing changed the active model` )
-            console.log( `PASS clipped model picker dismissed at ${ width }x${ height }; model unchanged` )
+            console.log( `PASS compact model picker ${ listed } at ${ width }x${ height }; model unchanged` )
             continue
         }
         const listing = await control( `effort` )

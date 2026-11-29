@@ -81,6 +81,64 @@ const claude_live = ( { busy = false } = {} ) => {
     }
 }
 
+// Claude Code 2.1.330's picker as captured live: five primary rows, then an
+// un-numbered "▸ More models" expander hiding older models. A compact window
+// shows "↑/↓ N more" lines; the cursor wraps and Enter toggles the expander.
+const expander_primary = [ [ `Default (recommended)`, `Sonnet 5.5 · Efficient for routine tasks` ], [ `Opus 5.5`, `For complex work and everyday tasks` ],
+    [ `Fable 5.2 ✔`, `For your toughest challenges` ], [ `Sonnet 5.5`, `Most efficient for simpler tasks` ], [ `Haiku 5.5`, `Fastest for quick answers` ] ]
+const expander_hidden = [ [ `Fable 5.1`, `Most capable for your hardest and` ], [ `Haiku 4.5`, `Fastest for quick answers` ],
+    [ `Sonnet 5`, `Efficient for routine tasks` ], [ `Opus 5`, `Best for everyday, complex tasks` ], [ `Opus 4.6`, `Best for everyday, complex tasks` ] ]
+
+const claude_expander_live = ( { window = 4 } = {} ) => {
+    let screen = claude_ready
+    let expanded = false
+    let cursor = 2
+    let top = 0
+    const sent = []
+    const items = () => [ ...expander_primary.map( row => ( { row } ) ), { more: true }, ... expanded ? expander_hidden.map( row => ( { row } ) ) : []  ]
+        .map( ( item, index, all ) => ( { ...item, number: item.more ? null : all.slice( 0, index + 1 ).filter( other => !other.more ).length } ) )
+    const render = () => {
+        const all = items()
+        top = Math.min( Math.max( top, cursor - window + 1 ), cursor )
+        const lines = all.slice( top, top + window ).map( ( item, offset ) => {
+            const mark = top + offset === cursor ? `❯` : ` `
+            if( item.more ) return `  ${ mark } ${ expanded ? `▾` : `▸` }   More models`
+            return `  ${ mark } ${ `${ item.number }.`.padEnd( 3 ) } ${ item.row[ 0 ].padEnd( 22 ) } ${ item.row[ 1 ] }`
+        } )
+        if( top > 0 ) lines.unshift( `    ↑ ${ top } more` )
+        if( top + window < all.length ) lines.push( `    ↓ ${ all.length - top - window } more` )
+        const footer = all[ cursor ].more
+            ? `  Enter to ${ expanded ? `collapse` : `expand` } · Esc to cancel`
+            : `  ◐ Medium effort (default) ←/→ to adjust\n  s to use this session only · Enter to save · Esc to cancel`
+        screen = `${ claude_ready }\n  Select model\n  Your pick is the default for new sessions. For other models, use --model.\n${ lines.join( `\n` ) }\n${ footer }`
+    }
+    return {
+        sent,
+        get screen() {
+            return screen
+        },
+        capture: async () => screen,
+        send_text: async text => {
+            sent.push( [ `text`, text ] )
+            render()
+        },
+        send_keys: async key => {
+            sent.push( [ `keys`, key ] )
+            const all = items()
+            if( key === `Up` || key === `Down` ) {
+                cursor = ( cursor + ( key === `Up` ? -1 : 1 ) + all.length ) % all.length
+                render()
+            }
+            if( key === `Enter` && all[ cursor ].more ) {
+                expanded = !expanded
+                render()
+            }
+            if( key === `Escape` ) screen = claude_ready
+            if( key === `s` && !all[ cursor ].more ) screen = `${ claude_ready }\n❯ /model\n  ⎿  Set model to ${ all[ cursor ].row[ 0 ].replace( / ✔$/, `` ) } for this session only`
+        },
+    }
+}
+
 describe( `native terminal controls`, () => {
 
     test( `leaves a Claude draft untouched`, async () => {
@@ -224,6 +282,22 @@ describe( `native terminal controls`, () => {
         expect( io.sent.filter( ( [ , key ] ) => key === `Up` || key === `Down` ) ).toHaveLength( 12 )
         expect( io.sent.at( -1 ) ).toEqual( [ `keys`, `Escape` ] )
         expect( io.screen ).toBe( claude_ready )
+    } )
+
+    test.each( [ 4, 12 ] )( `expands Claude 2.1.330's More models row to list the full catalog (window %i)`, async window => {
+        const io = claude_expander_live( { window } )
+        const result = await terminal_control( { agent: `claude`, operation: `model`, ...io } )
+        expect( result.models.map( model => model.id ) ).toEqual( [ `default`, `opus-5.5`, `fable-5.2`, `sonnet-5.5`, `haiku-5.5`, `fable-5.1`, `haiku-4.5`, `sonnet-5`, `opus-5`, `opus-4.6` ] )
+        expect( result.models.find( model => model.selected ).id ).toBe( `fable-5.2` )
+        expect( io.sent.filter( ( [ , key ] ) => key === `Enter` ) ).toHaveLength( 1 )
+        expect( io.screen ).toBe( claude_ready )
+    } )
+
+    test.each( [ [ `opus-4.6`, `Opus 4.6` ], [ `haiku-5.5`, `Haiku 5.5` ], [ `claude-opus-5-5`, `Opus 5.5` ] ] )( `selects %s across Claude's expander row`, async ( value, alias ) => {
+        const io = claude_expander_live()
+        const result = await terminal_control( { agent: `claude`, operation: `model`, value, ...io } )
+        expect( result.applied ).toBe( alias )
+        expect( io.sent.at( -1 ) ).toEqual( [ `keys`, `s` ] )
     } )
 
     test( `switches Claude by API model ID mid-turn and reads its notice`, async () => {

@@ -65,14 +65,22 @@ const composer_draft = screen => {
 
 const selected_row = rows => rows.find( row => row.selected )?.number
 
+// Cursor order across numbered rows and Claude's "More models" expander,
+// which carries no number. It ranks half a step after the row above it.
+const cursor_rank = rows => rows.find( row => row.selected )?.rank
+
+// Step one row at a time until the target is selected. Ranks keep the walk
+// honest across the expander; a wrap or stall means the picker moved oddly.
 const move_to = async ( rows, number, send_keys, capture, parse ) => {
-    const start = selected_row( rows )
-    if( start === undefined ) throw new Error( `Native picker did not show its selected row.` )
-    const key = number < start ? `Up` : `Down`
-    for( let step = 0; step < Math.abs( number - start ); step++ ) {
+    let rank = cursor_rank( rows )
+    if( rank === undefined ) throw new Error( `Native picker did not show its selected row.` )
+    const key = number < rank ? `Up` : `Down`
+    const toward = next => key === `Up` ? next < rank && next >= number : next > rank && next <= number
+    for( let step = 0; rank !== number && step < 40; step++ ) {
         await send_keys( key )
-        const expected = start + Math.sign( number - start ) * ( step + 1 )
-        await wait_for( capture, screen => selected_row( parse( screen ) ) === expected, 2_000 )
+        const next = cursor_rank( parse( await wait_for( capture, screen => cursor_rank( parse( screen ) ) !== rank, 2_000 ) ) )
+        if( next === undefined || !toward( next ) ) break
+        rank = next
     }
     const updated = parse( await capture() )
     if( selected_row( updated ) !== number ) throw new Error( `Native picker moved unexpectedly; selection was not applied.` )
@@ -86,44 +94,73 @@ const claude_picker = screen => {
 }
 
 // Edge rows carry ↑/↓ scroll hints; the cursor replaces them when selected.
-const claude_rows = screen => claude_picker( screen ).split( `\n` ).flatMap( line => {
-    const match = line.match( /^\s*(❯)?\s*[↑↓]?\s*(\d+)\.\s+(.+?)\s*$/ )
-    if( !match ) return []
-    const [ , cursor, number, label ] = match
-    const disabled = /\(disabled\)|Update Claude Code to use/i.test( label )
-    return [ { number: Number( number ), label: label.trim(), selected: Boolean( cursor ), disabled } ]
-} )
+// 2.1.330 adds an un-numbered "▸ More models" expander (▾ once open) that
+// hides older models; it is parsed so the cursor never reads as missing.
+const claude_rows = screen => {
+    const rows = claude_picker( screen ).split( `\n` ).flatMap( line => {
+        const numbered = line.match( /^\s*(❯)?\s*[↑↓]?\s*(\d+)\.\s+(.+?)\s*$/ )
+        if( numbered ) {
+            const [ , cursor, number, label ] = numbered
+            const disabled = /\(disabled\)|Update Claude Code to use/i.test( label )
+            return [ { number: Number( number ), rank: Number( number ), label: label.trim(), selected: Boolean( cursor ), disabled } ]
+        }
+        const expander = line.match( /^\s*(❯)?\s*([▸▾])\s+(\S.*?)\s*$/ )
+        if( !expander ) return []
+        const [ , cursor, glyph, label ] = expander
+        return [ { expander: true, expanded: glyph === `▾`, label, selected: Boolean( cursor ) } ]
+    } )
+    // Rank the expander from a visible neighbour; rows are in cursor order
+    return rows.map( ( row, index ) => {
+        if( !row.expander ) return row
+        const above = rows.slice( 0, index ).findLast( other => !other.expander )
+        const below = rows.slice( index + 1 ).find( other => !other.expander )
+        return { ...row, rank: above ? above.number + 0.5 : below ? below.number - 0.5 : undefined }
+    } )
+}
 
 // Claude shows a scrolling window of model rows. Walk its own picker to get
 // the full live catalog; Escape at the call site restores the original model.
 // Newer pickers wrap at both ends, so one returning cycle already saw every row.
+// A collapsed expander is opened in place; the list changed, so the cycle restarts.
 const scan_claude_models = async ( picker, capture, send_keys ) => {
+    const clipped = () => new Error( `Claude model picker is clipped; enlarge the terminal and retry.` )
     const seen = new Map()
     let screen = picker
-    const remember = () => claude_rows( screen ).forEach( row => seen.set( row.number, row ) )
+    const cursor = () => claude_rows( screen ).find( row => row.selected )
+    const remember = () => claude_rows( screen ).filter( row => !row.expander ).forEach( row => seen.set( row.number, row ) )
+    const start = cursor()?.number
+    if( start === undefined ) throw clipped()
     remember()
     walk: for( const key of [ `Up`, `Down` ] ) {
-        const visited = new Set( [ selected_row( claude_rows( screen ) ) ] )
-        for( let step = 0; step < 30; step++ ) {
-            const before = selected_row( claude_rows( screen ) )
-            if( before === undefined ) throw new Error( `Claude model picker is clipped; enlarge the terminal and retry.` )
+        const visited = new Set( [ cursor().rank ] )
+        for( let step = 0; step < 40; step++ ) {
+            const before = cursor()
+            if( before?.rank === undefined ) throw clipped()
+            if( before.expander && !before.expanded ) {
+                if( !/Enter to expand/i.test( screen ) ) throw new Error( `Claude's '${ before.label }' row did not offer to expand.` )
+                await send_keys( `Enter` )
+                screen = await wait_for( capture, next => claude_rows( next ).some( row => row.selected && row.expanded ), 2_000 )
+                remember()
+                visited.clear()
+                visited.add( before.rank )
+                continue
+            }
             await send_keys( key )
             try {
-                screen = await wait_for( capture, next => selected_row( claude_rows( next ) ) !== before, 500 )
+                screen = await wait_for( capture, next => cursor_rank( claude_rows( next ) ) !== before.rank, 500 )
             } catch {
                 screen = await capture()
-                if( selected_row( claude_rows( screen ) ) === before ) break
+                if( cursor_rank( claude_rows( screen ) ) === before.rank ) break
             }
-            const reached = selected_row( claude_rows( screen ) )
-            if( reached === undefined ) throw new Error( `Claude model picker is clipped; enlarge the terminal and retry.` )
+            const reached = cursor()?.rank
+            if( reached === undefined ) throw clipped()
             remember()
             if( visited.has( reached ) ) break walk
             visited.add( reached )
         }
     }
-    const current = selected_row( claude_rows( screen ) )
     return [ ...seen.values() ].sort( ( a, b ) => a.number - b.number )
-        .map( row => ( { ...row, selected: row.number === current } ) )
+        .map( row => ( { ...row, selected: row.number === start } ) )
 }
 
 const claude_alias = row => row.label.split( /\s{2,}/ )[ 0 ].replace( /\s*✔.*$/, `` ).trim()
@@ -307,11 +344,12 @@ const control = async ( { operation, value, target, capture, send_text, send_key
         // returning to a reasoning model does not resurrect an incompatible
         // max/xhigh choice. /effort still accepts session-only changes here.
         await control( { operation: `effort`, value: `high`, capture, send_text, send_keys, timeout_ms, screen_before: result, reacquire } )
-        return { message: `Model set to ${ selected } for this Claude session. This model does not use effort; saved effort reset to high (default).`, applied: selected }
+        return { message: `Model set to ${ selected } for the main Claude thread (subagents keep theirs). This model does not use effort; saved effort reset to high (default).`, applied: selected }
     }
     const effort_notice = operation === `model` && old_effort && new_effort && old_effort !== new_effort
         ? ` Effort changed from ${ old_effort } to ${ new_effort } for this model.` : ``
-    return { message: `${ operation } set to ${ selected } for this Claude session.${ effort_notice }`, applied: selected }
+    // Subagent helper calls drive the root pane too; say whose setting moved
+    return { message: `${ operation } set to ${ selected } for the main Claude thread (subagents keep theirs).${ effort_notice }`, applied: selected }
 }
 
 export const claude_screen = {
