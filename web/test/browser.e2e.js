@@ -75,6 +75,17 @@ const refresh_heartbeat = () => {
 refresh_heartbeat()
 const heartbeat = setInterval( refresh_heartbeat, 1_000 )
 
+// The menu reports "Restarting…" before its POST lands; poll for the queued file
+const next_request = async () => {
+    const deadline = Date.now() + 5_000
+    while( Date.now() < deadline ) {
+        const [ filename ] = readdirSync( request_dir ).filter( name => name.endsWith( `.json` ) )
+        if( filename ) return filename
+        await new Promise( resolve_wait => setTimeout( resolve_wait, 50 ) )
+    }
+    throw new Error( `No bridge request was queued` )
+}
+
 try {
     await browser.defaultBrowserContext().overridePermissions( origin, [ `clipboard-read`, `clipboard-sanitized-write` ] )
     const page = await browser.newPage()
@@ -224,7 +235,7 @@ try {
     await page.keyboard.press( `Enter` )
     await page.waitForFunction( () => document.querySelector( `main` ).textContent.includes( `Restarting Newer work` ) )
     await page.waitForFunction( () => !document.querySelector( `[role="menu"]` ) )
-    const [ restart_file ] = readdirSync( request_dir )
+    const restart_file = await next_request()
     const restart = JSON.parse( readFileSync( join( request_dir, restart_file ), `utf8` ) )
     assert.deepEqual( [ restart.kind, restart.action, restart.session_id ], [ `action`, `force_restart`, `newer-session` ], `Confirmed restart may cut off the turn` )
     unlinkSync( join( request_dir, restart_file ) )
@@ -246,7 +257,7 @@ try {
     assert.deepEqual( await page.$$eval( `[role="menuitem"]`, elements => elements.map( element => element.textContent ) ), [ `Open`, `Move to idle list`, `Freeze`, `Restart` ] )
     await page.$$eval( `[role="menuitem"]`, elements => elements.find( element => element.textContent === `Move to idle list` ).click() )
     await page.waitForFunction( () => document.querySelector( `main` ).textContent.includes( `Moving to the idle list Mobile release` ) )
-    const [ shelve_file ] = readdirSync( request_dir )
+    const shelve_file = await next_request()
     const shelve = JSON.parse( readFileSync( join( request_dir, shelve_file ), `utf8` ) )
     assert.deepEqual( Object.keys( shelve ).sort(), [ `action`, `epoch`, `kind`, `protocol`, `request_id`, `session_id` ] )
     assert.deepEqual( [ shelve.kind, shelve.action, shelve.session_id ], [ `action`, `shelve`, `mobile-session` ] )
