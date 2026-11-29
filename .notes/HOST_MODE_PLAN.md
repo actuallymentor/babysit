@@ -1,6 +1,6 @@
 # Host mode plan v2 (option 3: runtime seam + native agent sandboxes)
 
-Status: v2 2026-11-29, after phoneafriend (Codex gpt-6.1-sol × DHH/Linus/Jobs/Primeagen/Theo + Fable × all five). v1 superseded. Open calls in `HUMAN.md`.
+Status: v2 2026-11-29, after phoneafriend (Codex gpt-6.1-sol × DHH/Linus/Jobs/Primeagen/Theo + Fable × all five). v1 superseded. Decisions in `HUMAN.md`. S0 spike: `HOST_MODE_SPIKE.md`.
 
 ## Goal
 
@@ -87,7 +87,7 @@ Capture/control dirs keep their validated `/tmp/.babysit-{completion,control}-<u
 | `store.js:39` `session_workspace()` | Honour a stored `run_workspace` (host sandbox/mudbox scratch dir) |
 | `agents/{claude,codex,opencode}.js` arg builders | Take `{ runtime, mode }`. Codex `codex.js:142` currently always bypasses its sandbox |
 
-In-session `babysit model|effort|exit|stuck|…` already routes in-binary (`index.js:126`). It needs `BABYSIT_CONTROL_ID` in the snapshot. `babysit mode` → see HUMAN.md.
+In-session `babysit model|effort|exit|stuck|…` already routes in-binary (`index.js:126`). It needs `BABYSIT_CONTROL_ID` in the snapshot. In-session `babysit mode` prints `host` (user call 2026-11-29), same as outside a session. Consequence: skills gating self-control on `babysit mode | grep container` (shapeshift) skip it in host sessions; they could test `$BABYSIT_CONTROL_ID` instead (user's skills, not this repo).
 
 After the slice works: pull these branches into `src/runtime/{docker,host}.js` with only the methods that ended up used.
 

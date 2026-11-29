@@ -122,9 +122,10 @@ Windows PC 192.168.2.85: fully set up (RDP + OpenSSH running, verified live 2026
 - 2026-11-20 entrypoint now copies every `--group-add` gid into node's groups, so `--docker` sessions get plain `docker` (was sudo-only; sudo is passwordless anyway, so no posture change).
 
 ## Host mode plan decisions (2026-11-29, see HOST_MODE_PLAN.md v2)
-- `--host` regular = unsandboxed host; clone = no sandbox either (Docker `/original` is writable, prompt-guarded). Native sandboxes only for mudbox/sandbox. Sandboxes = guard rails, not containment
+- APPROVED 2026-11-29: `--host` regular = unsandboxed host; clone = no sandbox either (Docker `/original` is writable, prompt-guarded). Native sandboxes only for mudbox/sandbox. Sandboxes = guard rails, not containment
 - Babysit-configured API/Bedrock/Vertex routes stay valid on host (same as Docker); only the CLI's own `/login`/Keychain is forbidden
 - OpenCode on host v1: native OpenCode auth required (no Codex-login lending); mudbox/sandbox refused
 - Cut from v1: freeze, usage stats, cross-runtime fork, `--ignore-host-agents-md` with `--host`
-- Open: in-session `babysit mode` → `host` (Fable: honest, but shapeshift then won't self-set model) vs `host-session` (needs skill greps updated). Leaning `host-session`
+- DECIDED 2026-11-29: in-session `babysit mode` → `host`. Shapeshift's `grep container` gate then skips self model/effort in host sessions; skill could check `$BABYSIT_CONTROL_ID`
+- S0 spike approved; user hands `HOST_MODE_SPIKE.md` to an agent with Linux + macOS device access
 - Claude account switch on host = restart via `--resume`, no hot swap

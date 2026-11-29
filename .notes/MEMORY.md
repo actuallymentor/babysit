@@ -13,3 +13,4 @@
 | [TIMELINE.md](TIMELINE.md) | Major recent decisions, changes, and release outcomes | When reviewing recent history |
 | [REFACTOR_PLAN.md](REFACTOR_PLAN.md) | 2.0 refactor plan, its review constraints and track split (shipped) | When revisiting 2.0 design decisions |
 | [HOST_MODE_PLAN.md](HOST_MODE_PLAN.md) | Host mode (no-Docker sessions) architecture plan + native sandbox mapping | When working on --host / runtime seam |
+| [HOST_MODE_SPIKE.md](HOST_MODE_SPIKE.md) | Host mode S0 spike: experiments, pass criteria, report format | Before running or reviewing the host mode spike |
