@@ -291,3 +291,5 @@
 - 2026-11-30: Pushed to main (d80795d, 14d38c6). First release run failed: root bun test picked up web/test node:test files; fixed via bunfig root=./tests. v2.13.0 released; tests, Build & Release (incl. web + docker deploy) green.
 - 2026-11-30: v2.13.1 released (web new-thread sheet defaults Clone on); CI green.
 - 2026-11-30: 2.13.2 committed (c0916f6, not pushed): Popover menus portal to body w/ fixed flip placement — sidebar clipping + internal scroll fixed. Awaiting push OK.
+- 2026-11-29: Host mode S0 spike run (branch spike/host-mode, report .notes/HOST_MODE_SPIKE_REPORT.md). Linux = babysit container + sibling unconfined container; macOS and stock Ubuntu 24.04 not available. Part B prototype (`--host`) passed launch/auth/list/web/rules/effort/stuck/exit/identity. Blockers found: Claude sandbox vs Ubuntu userns restriction, tmux socket reachable from sandboxes, codex shared app-server daemon.
+- 2026-11-30: Host mode plan v3 = v2 + S0 amendments (Codex --no-daemon, mudbox B, Claude sandbox fallback, tmux socket move, runtime file layout split sessions/ vs run/, persist_receipt P1 blocker). S0b brief for bare Ubuntu + Mac appended to HOST_MODE_SPIKE.md.

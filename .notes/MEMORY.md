@@ -16,3 +16,4 @@
 | [HOST_MODE_SPIKE.md](HOST_MODE_SPIKE.md) | Host mode S0 spike: experiments, pass criteria, report format | Before running or reviewing the host mode spike |
 | [WEB_THREADS_REDESIGN.md](WEB_THREADS_REDESIGN.md) | Web thread-app redesign: options artifact URL, where user picks live, constraints | Before planning or building the web redesign |
 | [WEB_THREADS_DECISIONS.md](WEB_THREADS_DECISIONS.md) | Consolidated product decisions for the web thread-app redesign | Before planning, building or reviewing any web redesign work |
+| [HOST_MODE_SPIKE_REPORT.md](HOST_MODE_SPIKE_REPORT.md) | S0 spike results (spike/host-mode branch): pass/fail per experiment, Part B prototype, plan amendments, verdicts | Before amending HOST_MODE_PLAN.md or starting host mode P1 |

@@ -125,3 +125,27 @@ Only after Part A. Goal: real Claude through tmux with babysit's monitor, smalle
 - Report committed on `spike/host-mode`, with the Part B diff summary and every pass/fail
 - `~/spike-host/` deleted, user settings restored (show the diff against the backup is empty), no leftover tmux sessions or processes
 - Tell the user: headline verdict per plan section (holds / amend / blocked)
+
+## S0b: rerun on real devices (after S0, 2026-11-30)
+
+S0 ran inside a babysit container. S0b closes the gaps on **a bare Ubuntu 24.04 host** (not a container, stock AppArmor) and **a Mac**. Same ground rules as above. Read `HOST_MODE_SPIKE_REPORT.md` first; plan under test is now **v3** (`HOST_MODE_PLAN.md`, S0 amendments section).
+
+Credentials: a babysit setup-token **and a live, different `/login` account** (Keychain on Mac). A fallback must show up as the wrong account, not as "Login expired".
+
+Rerun, keeping sanitized configs in the report so each run can be reproduced:
+
+| # | Scope | Why |
+|---|---|---|
+| E1 | Mac + Ubuntu, live second account | S0 used a junk login only |
+| E2 | Mac (`path_helper` in `/etc/zprofile`), Ubuntu | login-shell gap on real shells |
+| E4 | variant B only, both agents, v3 overlay (Edit(//…), Read denies, blockWrites) | default Claude sandbox failed in-container; does it work on a bare Ubuntu host without `allowAllUnixSockets`? |
+| E5 | v3 setup: host tmux on `-S ~/.babysit/tmux/host.sock`, Claude denyRead tmux dirs, Codex network off | confirm the hole is closed |
+| E6 | bare host + Mac (`ps -o lstart=`, `kern.boottime`) | container PID namespace hid real process trees |
+| E7 | supervisor resume with `--no-daemon`: does the sandbox policy hold after resume | unproven in S0 |
+| E8 | Mac hook latency | Linux only so far |
+| E10 | Mac deps | never run |
+| E13 (new) | Claude: `filesystem.denyRead: [~/.babysit]` + `allowRead: [~/.babysit/sessions/<id>/account.env]` → can the nested-claude shim read its token from sandboxed Bash? | decides the v3 runtime layout |
+
+Part B: do not reuse the S0 prototype as is (see its bug list). Rerun the S0 Part B checklist on the Mac with minimal fixes. On the bare Ubuntu host, add the new checks: dropping an API route must not fall through to `/login`, forced close kills the owned groups, and `env` is captured **inside** the agent.
+
+Report: append an `## S0b` section to `HOST_MODE_SPIKE_REPORT.md` (same table format). Finish with a verdict per v3 amendment: confirmed, changed or still unknown.
