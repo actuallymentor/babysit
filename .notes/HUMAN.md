@@ -120,3 +120,11 @@ Windows PC 192.168.2.85: fully set up (RDP + OpenSSH running, verified live 2026
 - 2026-11-17 env picker calls made in yolo mode: (1) picks remembered per workspace (unlike Advanced); (2) unpicking GH_TOKEN skips GitHub creds entirely, not a fallback to host `gh auth token`; (3) plain CLI launches honour rc `# default: false` groups. Revisit if surprising.
 - 2026-11-20 GPU passthrough (2.11.0) yolo calls: auto-on whenever host `/dev/kfd`/`/dev/dri` exist (no flag; `config.gpu: false` opts out). Only for the default context or a plain local unix socket (Docker Desktop/remote hosts skipped: their /dev differs). gid 0 nodes and eGPU unplug on retained containers left unhandled (Codex review, judged edge cases). NVIDIA (`--gpus`, needs container toolkit) not done. No ROCm userland in the image (GBs); Mesa Vulkan only.
 - 2026-11-20 entrypoint now copies every `--group-add` gid into node's groups, so `--docker` sessions get plain `docker` (was sudo-only; sudo is passwordless anyway, so no posture change).
+
+## Host mode plan decisions (2026-11-29, see HOST_MODE_PLAN.md v2)
+- `--host` regular = unsandboxed host; clone = no sandbox either (Docker `/original` is writable, prompt-guarded). Native sandboxes only for mudbox/sandbox. Sandboxes = guard rails, not containment
+- Babysit-configured API/Bedrock/Vertex routes stay valid on host (same as Docker); only the CLI's own `/login`/Keychain is forbidden
+- OpenCode on host v1: native OpenCode auth required (no Codex-login lending); mudbox/sandbox refused
+- Cut from v1: freeze, usage stats, cross-runtime fork, `--ignore-host-agents-md` with `--host`
+- Open: in-session `babysit mode` → `host` (Fable: honest, but shapeshift then won't self-set model) vs `host-session` (needs skill greps updated). Leaning `host-session`
+- Claude account switch on host = restart via `--resume`, no hot swap

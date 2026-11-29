@@ -297,3 +297,9 @@ Fake Anthropic server + real CLIs in a private tmux socket (scratch: SSE text/to
 - New un-numbered expander row `▸   More models` after row 5; cursor on it → footer "Enter to expand"; expanded `▾` reveals rows 6–14 (older models)
 - Breaks `scan_claude_models`: landing on expander → `selected_row` undefined → false "picker is clipped". Not subagent-related; main thread fails identically at 160x50
 - Offline repro: `tmux -L probe new-session -x 160 -y 50 "env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_CHILD_SESSION claude"`, trust dialog defaults to "No, exit" (Down, Enter)
+
+## Host mode feasibility (2026-11-29)
+- tmux already runs on host; pane cmd = `docker run -it`. Host mode = swap pane cmd for a host supervisor. Monitor/rules/list/web/loop/judge are pane-driven => free.
+- Docker-coupled seams: entrypoint.sh (env, babysitrc, exit sentinel, effort supervisor), launch_channel + control/bridge + account_switch (docker exec), credentials file_transport (docker cp), freeze (pause), stats, recovery (container reconcile).
+- Host blockers: hot swap rewrites $CLAUDE_CONFIG_DIR/.credentials.json (would clobber host login; macOS uses Keychain); hooks must go via overlays (claude --settings, codex -c notify, OPENCODE_CONFIG) not staged config; capture.py needs python3 (absent on stock macOS); effort .mjs need node (or BUN_BE_BUN=1 on the babysit binary).
+- Native sandbox facts (2026-11-29, docs-verified): see HOST_MODE_PLAN.md §6. Key: Claude sandbox = Bash only (file tools need permission rules), `failIfUnavailable`; Codex `-c notify` replaces user notify (arrays replace in merge.rs); OpenCode V2 has no OS sandbox; Codex/Claude Linux both need bwrap.
