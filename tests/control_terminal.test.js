@@ -300,6 +300,22 @@ describe( `native terminal controls`, () => {
         expect( io.sent.at( -1 ) ).toEqual( [ `keys`, `s` ] )
     } )
 
+    test( `waits past a cursorless redraw while stepping to a Claude model`, async () => {
+        const io = claude_expander_live()
+        let blank = false
+        const capture = async () => {
+            if( !blank ) return io.capture()
+            blank = false
+            return io.screen.replace( `❯ `, `  ` )
+        }
+        const send_keys = async key => {
+            await io.send_keys( key )
+            blank = key === `Down`
+        }
+        const result = await terminal_control( { agent: `claude`, operation: `model`, value: `opus-4.6`, ...io, capture, send_keys } )
+        expect( result.applied ).toBe( `Opus 4.6` )
+    } )
+
     test( `switches Claude by API model ID mid-turn and reads its notice`, async () => {
         const io = claude_live( { busy: true } )
         const result = await terminal_control( { agent: `claude`, operation: `model`, value: `claude-fable-5-1`, busy: true, ...io } )

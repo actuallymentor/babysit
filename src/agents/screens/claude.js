@@ -76,9 +76,11 @@ const move_to = async ( rows, number, send_keys, capture, parse ) => {
     if( rank === undefined ) throw new Error( `Native picker did not show its selected row.` )
     const key = number < rank ? `Up` : `Down`
     const toward = next => key === `Up` ? next < rank && next >= number : next > rank && next <= number
+    // A redraw can briefly drop the cursor; wait for a real, different row
+    const moved = rank_of => rank_of !== undefined && rank_of !== rank
     for( let step = 0; rank !== number && step < 40; step++ ) {
         await send_keys( key )
-        const next = cursor_rank( parse( await wait_for( capture, screen => cursor_rank( parse( screen ) ) !== rank, 2_000 ) ) )
+        const next = cursor_rank( parse( await wait_for( capture, screen => moved( cursor_rank( parse( screen ) ) ), 2_000 ) ) )
         if( next === undefined || !toward( next ) ) break
         rank = next
     }
@@ -147,7 +149,10 @@ const scan_claude_models = async ( picker, capture, send_keys ) => {
             }
             await send_keys( key )
             try {
-                screen = await wait_for( capture, next => cursor_rank( claude_rows( next ) ) !== before.rank, 500 )
+                screen = await wait_for( capture, next => {
+                    const rank = cursor_rank( claude_rows( next ) )
+                    return rank !== undefined && rank !== before.rank
+                }, 500 )
             } catch {
                 screen = await capture()
                 if( cursor_rank( claude_rows( screen ) ) === before.rank ) break

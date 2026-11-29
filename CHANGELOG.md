@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.12.2 — 2026-11-29
+
+### Fixed
+- Claude model switch no longer aborts when a picker redraw briefly drops the cursor (2.12.1 regression).
+
 ## 2.12.1 — 2026-11-29
 
 ### Fixed

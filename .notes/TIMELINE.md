@@ -276,3 +276,4 @@
 - 2026-11-20: 2.12.0 NPU passthrough (/dev/accel/accel*, memlock unlimited). XDNA (amdxdna, gid 991) openable as node on chonki. XRT userland deliberately not in image (not in trixie, heavy); add when NPU workloads are real.
 - 2026-11-20: NPU memlock made opt-in (config.npu_memlock) after Codex review: rootless Docker + any /dev/accel host (incl. Intel intel_vpu) would refuse every launch.
 - 2026-11-29: 2.12.1 Claude `More models` expander fix; "picker is clipped" on 2.1.330 was never subagent-specific. Results now say main thread.
+- 2026-11-29: 2.12.2 codex review (3/5 personalities) caught cursorless-redraw regression in move_to; fixed.
