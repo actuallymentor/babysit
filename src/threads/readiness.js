@@ -82,13 +82,18 @@ export const assess_readiness = ( {
     if( logout ) return not( `auth` )
     if( limit ) return not( `limit` )
     if( shows_dialog( agent, screen ) ) return not( `dialog` )
+
+    // A turn the launch channel reports as waiting on a permission is a dialog
+    // even while the pane still looks busy: judged before activity, so a
+    // busy=interrupt item never types into it. A stale one is an Escape that
+    // fired no hook.
+    const fresh = idle_seconds < OPEN_TURN_STALE_S
+    if( turn?.reports_turns && turn.state === `blocked` && fresh ) return not( `dialog` )
+
     if( activity === `waiting` ) return not( `background` )
     if( activity !== `idle` ) return not( null )
 
-    // An open root turn is still working (Codex subagents show nothing in the
-    // pane, gotcha 169); a stale one is an Escape that fired no hook
-    const fresh = idle_seconds < OPEN_TURN_STALE_S
-    if( turn?.reports_turns && turn.state === `blocked` && fresh ) return not( `dialog` )
+    // An open root turn is still working (Codex subagents show nothing in the pane, gotcha 169)
     if( turn?.reports_turns && turn.state === `open` && fresh ) return not( null )
 
     // A person's draft, or a screen we cannot read: never type into it
