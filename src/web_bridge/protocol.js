@@ -1,0 +1,354 @@
+/**
+ * Web bridge protocol: the request shapes the sealed web container may write
+ * and the limits both sides enforce. Pure and dependency-free on purpose:
+ * `web/server/protocol.js` is a byte-identical copy (the web image ships
+ * without the CLI), and a contract test fails if the two drift.
+ *
+ * Monitor requests target one live launch: requests/<session_id>--<epoch>--<request_id>.json
+ * Host requests target the dispatcher:      requests/host--<request_id>.json
+ * `request_id` is the client's operation id and is reused on retry, so hosts
+ * can dedupe a request whose acknowledgement was lost.
+ */
+
+export const PROTOCOL = 1
+
+// ── Limits ──────────────────────────────────────────────────────────
+
+export const MAX_REQUEST_BYTES = 24 * 1_024
+export const MAX_TEXT_BYTES = 16 * 1_024
+export const MAX_ASK_CHARACTERS = 4_000
+export const MAX_NAME_CHARACTERS = 80
+export const MAX_LABEL_CHARACTERS = 32
+export const MAX_LABELS = 64
+export const MAX_PINS = 64
+export const MAX_KEYS = 8
+export const MAX_ATTACHMENTS = 4
+export const MAX_QUEUE_ITEMS = 50
+export const ATTACHMENT_MAX_BYTES = 5 * 1_024 * 1_024
+export const UPLOAD_MAX_FILES = 20
+export const UPLOAD_MAX_TOTAL_BYTES = 50 * 1_024 * 1_024
+export const UPLOAD_TTL_MS = 60 * 60_000
+export const REQUEST_TTL_MS = 20_000
+
+// ── Vocabulary ──────────────────────────────────────────────────────
+
+export const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/
+export const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+export const UNSAFE_INPUT_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/u
+
+export const MONITOR_KINDS = [ `text`, `action`, `keys`, `queue` ]
+export const ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart` ]
+export const KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c` ]
+
+export const QUEUE_OPS = [ `add`, `update`, `remove`, `move`, `pause`, `resume`, `clear`, `ack_uncertain` ]
+export const QUEUE_TRIGGERS = [ `idle`, `at`, `repeat` ]
+export const QUEUE_BUSY = [ `wait`, `interrupt` ]
+export const QUEUE_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
+
+export const HOST_KINDS = [ `launch`, `close`, `resume`, `recover`, `restart`, `freeze`, `archive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue` ]
+export const AGENTS = [ `claude`, `codex`, `opencode` ]
+export const MODES = [ `regular`, `sandbox`, `mudbox` ]
+export const NOTIFY_LEVELS = [ `needs`, `turn`, `mute` ]
+export const ASK_OPS = [ `respond`, `dismiss` ]
+export const DELIVER = [ `idle`, `now` ]
+export const ATTACHMENT_TYPES = [ `png`, `jpg`, `webp`, `gif` ]
+export const VIEW_SORTS = [ `recent`, `state` ]
+export const DENSITIES = [ `comfortable`, `compact` ]
+
+// ── Errors ──────────────────────────────────────────────────────────
+
+/** A request the host refuses; the message is safe to show the user. */
+export class ProtocolError extends Error {}
+
+const fail = message => {
+    throw new ProtocolError( message )
+}
+
+// ── Small checks ────────────────────────────────────────────────────
+
+const is_object = value => !!value && typeof value === `object` && !Array.isArray( value )
+const is_identifier = value => typeof value === `string` && IDENTIFIER.test( value )
+const is_one_of = ( value, list ) => list.includes( value )
+
+/**
+ * Reject unknown keys and demand the required ones.
+ * @param {Object} value - Object to check
+ * @param {string[]} required - Keys that must exist
+ * @param {string[]} [optional=[]] - Keys that may exist
+ * @param {string} [what=`request`] - Name used in the error
+ */
+export const exact_keys = ( value, required, optional = [], what = `request` ) => {
+
+    if( !is_object( value ) ) fail( `Invalid ${ what }` )
+
+    const allowed = new Set( [ ...required, ...optional ] )
+    const keys = Object.keys( value )
+
+    if( !required.every( key => keys.includes( key ) ) ) fail( `Invalid ${ what } schema` )
+    if( keys.some( key => !allowed.has( key ) ) ) fail( `Invalid ${ what } schema` )
+
+}
+
+/**
+ * Validate free text typed by a person (messages, queue items, ask answers).
+ * @param {*} text - Candidate text
+ * @param {Object} [options]
+ * @param {number} [options.max_bytes=MAX_TEXT_BYTES] - UTF-8 byte cap
+ * @param {string} [options.what=`Message`] - Name used in errors
+ * @returns {string} The text, unchanged
+ */
+export const checked_text = ( text, { max_bytes = MAX_TEXT_BYTES, what = `Message` } = {} ) => {
+
+    if( typeof text !== `string` || !text.trim() ) fail( `${ what } is empty` )
+    if( new TextEncoder().encode( text ).length > max_bytes ) fail( `${ what } is too large` )
+    if( UNSAFE_INPUT_TEXT.test( text ) ) fail( `${ what } contains unsafe control characters` )
+
+    return text
+
+}
+
+const checked_name = ( name, what = `Name` ) => {
+
+    if( typeof name !== `string` || !name.trim() ) fail( `${ what } is empty` )
+    if( name.length > MAX_NAME_CHARACTERS ) fail( `${ what } is too long` )
+    if( /[\u0000-\u001f\u007f-\u009f]/u.test( name ) ) fail( `${ what } contains control characters` )
+
+    return name
+
+}
+
+// ISO timestamps only; the host compares them as instants
+const checked_time = value => {
+
+    if( typeof value !== `string` || Number.isNaN( Date.parse( value ) ) ) fail( `Invalid time` )
+
+    return value
+
+}
+
+// ── Queue items ─────────────────────────────────────────────────────
+
+/**
+ * Validate a queue item as the web or CLI submits it (no host-owned state).
+ * @param {Object} item - `{ id, text, trigger, at?, busy? }`
+ * @param {Object} [options]
+ * @param {boolean} [options.partial=false] - Updates may omit fields except `id`
+ * @returns {Object} The item
+ */
+export const validate_queue_item = ( item, { partial = false } = {} ) => {
+
+    const fields = [ `text`, `trigger`, `at`, `busy` ]
+    exact_keys( item, partial ? [ `id` ] : [ `id`, `text`, `trigger` ], partial ? fields : [ `at`, `busy` ], `queue item` )
+
+    if( !is_identifier( item.id ) ) fail( `Invalid queue item id` )
+    if( item.text !== undefined ) checked_text( item.text, { what: `Queue item` } )
+    if( item.trigger !== undefined && !is_one_of( item.trigger, QUEUE_TRIGGERS ) ) fail( `Unsupported queue trigger` )
+    if( item.busy !== undefined && !is_one_of( item.busy, QUEUE_BUSY ) ) fail( `Unsupported busy policy` )
+    if( item.at !== undefined ) checked_time( item.at )
+    if( !partial && item.trigger === `at` && item.at === undefined ) fail( `A timed item needs a time` )
+
+    return item
+
+}
+
+/**
+ * Validate one queue operation (shared by monitor and dispatcher requests).
+ * @param {Object} body - `{ op, item?, item_id?, to? }`
+ * @returns {Object} The operation
+ */
+export const validate_queue_op = body => {
+
+    if( !is_one_of( body?.op, QUEUE_OPS ) ) fail( `Unsupported queue operation` )
+
+    if( body.op === `add` ) validate_queue_item( body.item )
+    if( body.op === `update` ) validate_queue_item( body.item, { partial: true } )
+    if( [ `remove`, `move`, `ack_uncertain` ].includes( body.op ) && !is_identifier( body.item_id ) ) fail( `Invalid queue item id` )
+    if( body.op === `move` && ( !Number.isInteger( body.to ) || body.to < 0 || body.to >= MAX_QUEUE_ITEMS ) ) fail( `Invalid queue position` )
+    if( body.op === `ack_uncertain` && !is_one_of( body.resolution, [ `resend`, `drop` ] ) ) fail( `Choose resend or drop` )
+
+    return body
+
+}
+
+const QUEUE_OP_KEYS = {
+    add: [ [ `op`, `item` ], [] ],
+    update: [ [ `op`, `item` ], [] ],
+    remove: [ [ `op`, `item_id` ], [] ],
+    move: [ [ `op`, `item_id`, `to` ], [] ],
+    pause: [ [ `op` ], [] ],
+    resume: [ [ `op` ], [] ],
+    clear: [ [ `op` ], [] ],
+    ack_uncertain: [ [ `op`, `item_id`, `resolution` ], [] ],
+}
+
+// ── Prefs ───────────────────────────────────────────────────────────
+
+/**
+ * Validate a preferences patch. Every top-level key replaces that key.
+ * @param {Object} patch - Subset of `{ pins, labels, label_colors, view, last_active_at, brief_seen_at }`
+ * @returns {Object} The patch
+ */
+export const validate_prefs_patch = patch => {
+
+    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `view`, `last_active_at`, `brief_seen_at` ], `preferences` )
+    if( !Object.keys( patch ).length ) fail( `Empty preferences patch` )
+
+    if( patch.pins !== undefined ) {
+        if( !Array.isArray( patch.pins ) || patch.pins.length > MAX_PINS || !patch.pins.every( is_identifier ) ) fail( `Invalid pins` )
+    }
+    if( patch.labels !== undefined ) {
+        if( !is_object( patch.labels ) || Object.keys( patch.labels ).length > 500 ) fail( `Invalid labels` )
+        for( const [ thread_id, labels ] of Object.entries( patch.labels ) ) {
+            if( !is_identifier( thread_id ) || !Array.isArray( labels ) || labels.length > 8 ) fail( `Invalid labels` )
+            for( const label of labels ) {
+                checked_name( label, `Label` )
+                if( label.length > MAX_LABEL_CHARACTERS ) fail( `Label is too long` )
+            }
+        }
+    }
+    if( patch.label_colors !== undefined ) {
+        if( !is_object( patch.label_colors ) || Object.keys( patch.label_colors ).length > MAX_LABELS ) fail( `Invalid label colors` )
+        for( const [ label, color ] of Object.entries( patch.label_colors ) ) {
+            checked_name( label, `Label` )
+            if( typeof color !== `string` || !/^#[0-9a-f]{6}$/i.test( color ) ) fail( `Invalid label color` )
+        }
+    }
+    if( patch.view !== undefined ) {
+        exact_keys( patch.view, [], [ `sort`, `group_repo`, `density`, `rail`, `board` ], `view` )
+        if( patch.view.sort !== undefined && !is_one_of( patch.view.sort, VIEW_SORTS ) ) fail( `Invalid sort` )
+        if( patch.view.density !== undefined && !is_one_of( patch.view.density, DENSITIES ) ) fail( `Invalid density` )
+        for( const flag of [ `group_repo`, `rail`, `board` ] ) {
+            if( patch.view[ flag ] !== undefined && typeof patch.view[ flag ] !== `boolean` ) fail( `Invalid ${ flag }` )
+        }
+    }
+    if( patch.last_active_at !== undefined ) checked_time( patch.last_active_at )
+    if( patch.brief_seen_at !== undefined ) checked_time( patch.brief_seen_at )
+
+    return patch
+
+}
+
+// ── Monitor requests ────────────────────────────────────────────────
+
+/**
+ * Validate a request body for one live launch. The caller still checks that
+ * session_id, epoch and request_id match the claimed file name.
+ * @param {Object} request - Parsed request
+ * @returns {Object} The request
+ */
+export const validate_monitor_request = request => {
+
+    const base = [ `protocol`, `session_id`, `epoch`, `request_id`, `kind` ]
+    const kind = request?.kind
+    if( !is_one_of( kind, MONITOR_KINDS ) ) fail( `Unsupported request kind` )
+
+    const shapes = {
+        text: [ [ ...base, `text` ], [ `created_at`, `attachments` ] ],
+        action: [ [ ...base, `action` ], [ `created_at` ] ],
+        keys: [ [ ...base, `keys` ], [ `created_at` ] ],
+        queue: [ [ ...base, ... QUEUE_OP_KEYS[ request.op ]?.[ 0 ] || [ `op` ]  ], [ `created_at` ] ],
+    }
+    exact_keys( request, ...shapes[ kind ] )
+
+    if( request.protocol !== PROTOCOL ) fail( `Unsupported protocol` )
+    if( !is_identifier( request.session_id ) || !is_identifier( request.epoch ) ) fail( `Invalid session` )
+    if( !REQUEST_ID.test( request.request_id ) ) fail( `Invalid request id` )
+    if( request.created_at !== undefined && typeof request.created_at !== `string` ) fail( `Invalid creation time` )
+
+    if( kind === `text` ) {
+        checked_text( request.text )
+        if( request.attachments !== undefined ) {
+            const ids = request.attachments
+            if( !Array.isArray( ids ) || ids.length > MAX_ATTACHMENTS || !ids.every( id => REQUEST_ID.test( id ) ) ) fail( `Invalid attachments` )
+        }
+    }
+    if( kind === `action` && !is_one_of( request.action, ACTIONS ) ) fail( `Unsupported action` )
+    if( kind === `keys` ) {
+        const { keys } = request
+        if( !Array.isArray( keys ) || !keys.length || keys.length > MAX_KEYS || !keys.every( key => is_one_of( key, KEYS ) ) ) fail( `Invalid keys` )
+    }
+    if( kind === `queue` ) validate_queue_op( request )
+
+    return request
+
+}
+
+// ── Host requests ───────────────────────────────────────────────────
+
+const HOST_SHAPES = {
+    launch: [ [ `repo_key`, `agent` ], [ `mode`, `yolo`, `clone`, `loop`, `docker`, `name`, `account`, `message`, `preset_id` ] ],
+    close: [ [ `babysit_id`, `epoch` ], [] ],
+    resume: [ [ `thread_id` ], [] ],
+    recover: [ [ `babysit_id` ], [] ],
+    restart: [ [ `babysit_id`, `epoch` ], [ `force` ] ],
+    freeze: [ [ `babysit_id`, `epoch` ], [ `unfreeze` ] ],
+    archive: [ [ `babysit_id`, `epoch` ], [] ],
+    rename: [ [ `thread_id`, `name` ], [] ],
+    account: [ [ `babysit_id`, `epoch`, `account` ], [] ],
+    prefs: [ [ `patch` ], [] ],
+    notify: [ [ `thread_id`, `level` ], [] ],
+    ask: [ [ `ask_id`, `op` ], [ `text`, `deliver` ] ],
+    queue: [ [ `thread_id`, `op` ], [ `item`, `item_id`, `to`, `resolution` ] ],
+}
+
+/**
+ * Validate a dispatcher request body.
+ * @param {Object} request - Parsed request
+ * @returns {Object} The request
+ */
+export const validate_host_request = request => {
+
+    const kind = request?.kind
+    if( !is_one_of( kind, HOST_KINDS ) ) fail( `Unsupported request kind` )
+
+    const [ required, optional ] = HOST_SHAPES[ kind ]
+    exact_keys( request, [ `protocol`, `request_id`, `kind`, ...required ], [ `created_at`, ...optional ] )
+
+    if( request.protocol !== PROTOCOL ) fail( `Unsupported protocol` )
+    if( !REQUEST_ID.test( request.request_id ) ) fail( `Invalid request id` )
+    if( request.created_at !== undefined && typeof request.created_at !== `string` ) fail( `Invalid creation time` )
+
+    for( const key of [ `babysit_id`, `epoch`, `thread_id`, `repo_key`, `preset_id`, `ask_id` ] ) {
+        if( request[ key ] !== undefined && !is_identifier( request[ key ] ) ) fail( `Invalid ${ key.replace( `_`, ` ` ) }` )
+    }
+    for( const key of [ `yolo`, `clone`, `loop`, `docker`, `force`, `unfreeze` ] ) {
+        if( request[ key ] !== undefined && typeof request[ key ] !== `boolean` ) fail( `Invalid ${ key }` )
+    }
+
+    if( kind === `launch` ) {
+        if( !is_one_of( request.agent, AGENTS ) ) fail( `Unsupported agent` )
+        if( request.mode !== undefined && !is_one_of( request.mode, MODES ) ) fail( `Unsupported mode` )
+        if( request.clone && request.mode && request.mode !== `regular` ) fail( `Clone needs regular mode` )
+        if( request.name !== undefined ) checked_name( request.name )
+        if( request.account !== undefined ) checked_name( request.account, `Account` )
+        if( request.message !== undefined ) checked_text( request.message )
+    }
+    if( kind === `rename` ) checked_name( request.name )
+    if( kind === `account` ) checked_name( request.account, `Account` )
+    if( kind === `prefs` ) validate_prefs_patch( request.patch )
+    if( kind === `notify` && !is_one_of( request.level, NOTIFY_LEVELS ) ) fail( `Unsupported notify level` )
+    if( kind === `ask` ) {
+        if( !is_one_of( request.op, ASK_OPS ) ) fail( `Unsupported ask operation` )
+        if( request.op === `respond` ) checked_text( request.text, { max_bytes: MAX_TEXT_BYTES, what: `Answer` } )
+        if( request.op === `dismiss` && request.text !== undefined ) fail( `Dismiss takes no text` )
+        if( request.deliver !== undefined && !is_one_of( request.deliver, DELIVER ) ) fail( `Unsupported delivery` )
+    }
+    if( kind === `queue` ) {
+        const [ op_required, op_optional ] = QUEUE_OP_KEYS[ request.op ] || fail( `Unsupported queue operation` )
+        const op_body = Object.fromEntries( Object.entries( request ).filter( ( [ key ] ) => [ ...op_required, ...op_optional ].includes( key ) ) )
+        exact_keys( op_body, op_required, op_optional, `queue operation` )
+        validate_queue_op( request )
+    }
+
+    return request
+
+}
+
+// ── File names ──────────────────────────────────────────────────────
+
+export const HOST_REQUEST_FILE = /^host--([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/
+export const MONITOR_REQUEST_FILE = /^([A-Za-z0-9][A-Za-z0-9-]{0,127})--([A-Za-z0-9][A-Za-z0-9-]{0,127})--([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/
+export const UPLOAD_FILE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(png|jpg|webp|gif)$/
+
+export const host_request_name = request_id => `host--${ request_id }.json`
+export const monitor_request_name = ( session_id, epoch, request_id ) => `${ session_id }--${ epoch }--${ request_id }.json`

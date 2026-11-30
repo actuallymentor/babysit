@@ -60,6 +60,7 @@ export const initialize_web_bridge = ( {
 } = {} ) => {
 
     const paths = web_bridge_paths( directory )
+    // state/threads, state/host and requests/uploads are created lazily by their writers
     const directories = [ paths.root, paths.access_dir, paths.state, paths.requests, paths.inflight ]
 
     directories.forEach( ensure_private_directory )

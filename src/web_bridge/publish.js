@@ -1,0 +1,106 @@
+import { existsSync, mkdirSync } from 'fs'
+import { join } from 'path'
+
+import { WEB_BRIDGE_DIR, web_bridge_paths } from './paths.js'
+import { write_atomic_json } from './files.js'
+import { IDENTIFIER, PROTOCOL } from './protocol.js'
+
+/**
+ * Host → web publication of thread documents and global host files. Only
+ * sanitized copies of host stores land here; the web container reads them
+ * through its read-only state mount.
+ *
+ *   state/threads/<thread_id>.json
+ *   state/host/{fleet,prefs,asks,brief,results}.json
+ */
+
+export const HOST_FILES = [ `fleet`, `prefs`, `asks`, `brief`, `results` ]
+
+const MAX_THREAD_ENTRIES = 500
+const MAX_THREAD_BYTES = 1_024 * 1_024
+const MAX_TOOLS = 50
+
+const ensure = directory => {
+    if( !existsSync( directory ) ) mkdirSync( directory, { recursive: true, mode: 0o700 } )
+}
+
+/**
+ * Keep the newest entries that fit the byte budget.
+ * @param {Object[]} entries - Oldest first
+ * @returns {Object[]} Trimmed entries, oldest first
+ */
+export const trim_entries = entries => {
+
+    const kept = []
+    let bytes = 0
+
+    for( const entry of entries.slice( -MAX_THREAD_ENTRIES ).reverse() ) {
+        bytes += JSON.stringify( entry ).length + 1
+        if( bytes > MAX_THREAD_BYTES ) break
+        kept.unshift( entry )
+    }
+
+    return kept
+
+}
+
+/**
+ * Publish one thread document.
+ * @param {Object} thread - `{ thread_id, launches, name?, summary?, plan?, stats?, entries, tools? }`
+ * @param {Object} [options]
+ * @param {string} [options.directory=WEB_BRIDGE_DIR] - Bridge root
+ * @param {Function} [options.now=Date.now] - Clock seam
+ * @returns {string} Written path
+ */
+export const publish_thread = ( thread, { directory = WEB_BRIDGE_DIR, now = Date.now } = {} ) => {
+
+    if( !IDENTIFIER.test( thread.thread_id || `` ) ) throw new Error( `Invalid thread id` )
+
+    const paths = web_bridge_paths( directory )
+    ensure( paths.threads )
+
+    const total = thread.entries?.length || 0
+    const entries = trim_entries( thread.entries || [] )
+    const path = join( paths.threads, `${ thread.thread_id }.json` )
+
+    write_atomic_json( path, {
+        protocol: PROTOCOL,
+        thread_id: thread.thread_id,
+        launches: thread.launches || [],
+        name: thread.name ?? null,
+        summary: thread.summary ?? null,
+        plan: thread.plan || [],
+        stats: thread.stats || null,
+        entries,
+        // Older entries live on the host; the web shows a "more on host" marker
+        truncated: total > entries.length,
+        tools: ( thread.tools || [] ).slice( -MAX_TOOLS ),
+        updated_at: new Date( now() ).toISOString(),
+    } )
+
+    return path
+
+}
+
+/**
+ * Publish one global host file.
+ * @param {string} name - One of HOST_FILES
+ * @param {Object} body - Document body
+ * @param {Object} [options]
+ * @param {string} [options.directory=WEB_BRIDGE_DIR] - Bridge root
+ * @param {Function} [options.now=Date.now] - Clock seam
+ * @returns {string} Written path
+ */
+export const publish_host_file = ( name, body, { directory = WEB_BRIDGE_DIR, now = Date.now } = {} ) => {
+
+    if( !HOST_FILES.includes( name ) ) throw new Error( `Unknown host file: ${ name }` )
+
+    const paths = web_bridge_paths( directory )
+    ensure( paths.host )
+
+    const path = join( paths.host, `${ name }.json` )
+    write_atomic_json( path, { protocol: PROTOCOL, kind: name, ...body, published_at: new Date( now() ).toISOString() } )
+
+    return path
+
+}

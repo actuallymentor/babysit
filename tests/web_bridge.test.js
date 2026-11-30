@@ -346,7 +346,7 @@ describe( `per-session web bridge`, () => {
         expect( Object.keys( state ).sort() ).toEqual( [
             `actions`, `activity`, `agent`, `attachment`, `container`, `directory`, `epoch`, `last_message`, `workspace`,
             `modifiers`, `name`, `protocol`, `raw_screen`, `results`, `revision`, `session_id`, `updated_at`,
-            `last_opened`, `unread`, `parked`, `status`, `title`,
+            `last_opened`, `unread`, `parked`, `status`, `title`, `capabilities`, `thread_id`, `babysit_id`,
         ].sort() )
         expect( state ).toMatchObject( {
             protocol: 1,
@@ -574,7 +574,7 @@ describe( `per-session web bridge`, () => {
     it( `retains scanned messages after submitting the first in a batch`, async () => {
         const { bridge, directory, sent } = setup()
         Array.from( { length: 8 }, ( _, index ) => write_request( directory,
-            make_request( { request_id: `message-${ index }`, text: `message-${ index }` } )
+            make_request( { request_id: `00000000-0000-4000-8000-00000000000${ index }`, text: `message-${ index }` } )
         ) )
         // A full batch leaves its directory cursor open. Remaining candidates
         // must survive the early return after the first accepted message.

@@ -1,0 +1,167 @@
+import { afterEach, describe, expect, it } from 'bun:test'
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+
+import * as host_protocol from '../src/web_bridge/protocol.js'
+import * as web_protocol from '../web/server/protocol.js'
+import { publish_host_file, publish_thread, trim_entries } from '../src/web_bridge/publish.js'
+import { initialize_web_bridge } from '../src/web_bridge/init.js'
+import { web_bridge_paths } from '../src/web_bridge/paths.js'
+import { BridgeStore } from '../web/server/bridge.js'
+import { thread_id_of } from '../src/threads/identity.js'
+
+const directories = []
+const make_directory = () => {
+    const directory = mkdtempSync( join( tmpdir(), `babysit-web-threads-` ) )
+    directories.push( directory )
+    return directory
+}
+
+afterEach( () => {
+    while( directories.length ) rmSync( directories.pop(), { recursive: true, force: true } )
+} )
+
+const make_store = () => {
+    const root = make_directory()
+    initialize_web_bridge( { directory: root } )
+    const paths = web_bridge_paths( root )
+    const store = new BridgeStore( { heartbeat_ttl_ms: 15_000, request_dir: paths.requests, request_ttl_ms: 20_000, state_dir: paths.state } )
+    clearInterval( store.cleanup_timer )
+    return { root, paths, store }
+}
+
+const read_requests = paths => readdirSync( paths.requests, { withFileTypes: true } )
+    .filter( entry => entry.isFile() && entry.name.endsWith( `.json` ) )
+    .map( entry => ( { name: entry.name, body: JSON.parse( readFileSync( join( paths.requests, entry.name ), `utf8` ) ) } ) )
+
+const session = { session_id: `session-1`, epoch: `epoch-1` }
+const request_id = `9b2f6a1e-3c4d-4e5f-8a6b-7c8d9e0f1a2b`
+
+describe( `web threads protocol`, () => {
+
+    it( `ships a byte-identical copy in the web image`, () => {
+        const host_source = readFileSync( new URL( `../src/web_bridge/protocol.js`, import.meta.url ), `utf8` )
+        const web_source = readFileSync( new URL( `../web/server/protocol.js`, import.meta.url ), `utf8` )
+        expect( web_source ).toBe( host_source )
+        expect( Object.keys( web_protocol ).sort() ).toEqual( Object.keys( host_protocol ).sort() )
+    } )
+
+    it( `round-trips every monitor request kind from the web writer to the host validator`, () => {
+        const { paths, store } = make_store()
+        const bodies = [
+            { kind: `text`, text: `hello` },
+            { kind: `action`, action: `read` },
+            { kind: `keys`, keys: [ `esc`, `enter` ] },
+            { kind: `queue`, op: `add`, item: { id: `item-1`, text: `run tests`, trigger: `idle` } },
+            { kind: `queue`, op: `add`, item: { id: `item-2`, text: `rebase`, trigger: `at`, at: `2026-12-01T07:00:00.000Z`, busy: `wait` } },
+            { kind: `queue`, op: `move`, item_id: `item-2`, to: 0 },
+            { kind: `queue`, op: `ack_uncertain`, item_id: `item-1`, resolution: `drop` },
+            { kind: `queue`, op: `pause` },
+        ]
+
+        bodies.forEach( body => store.queue( session, body ) )
+
+        const written = read_requests( paths )
+        expect( written ).toHaveLength( bodies.length )
+        for( const { name, body } of written ) {
+            const [ , session_id, epoch, id ] = name.match( host_protocol.MONITOR_REQUEST_FILE )
+            expect( { session_id, epoch, id } ).toEqual( { session_id: body.session_id, epoch: body.epoch, id: body.request_id } )
+            expect( () => host_protocol.validate_monitor_request( body ) ).not.toThrow()
+        }
+    } )
+
+    it( `round-trips every host request kind`, () => {
+        const { paths, store } = make_store()
+        const bodies = [
+            { kind: `launch`, repo_key: `abc123`, agent: `claude`, mode: `regular`, yolo: true, loop: false, name: `api`, message: `start with tests`, preset_id: `p1` },
+            { kind: `close`, babysit_id: `b1`, epoch: `e1` },
+            { kind: `resume`, thread_id: `t1` },
+            { kind: `recover`, babysit_id: `b1` },
+            { kind: `restart`, babysit_id: `b1`, epoch: `e1`, force: true },
+            { kind: `freeze`, babysit_id: `b1`, epoch: `e1`, unfreeze: true },
+            { kind: `archive`, babysit_id: `b1`, epoch: `e1` },
+            { kind: `rename`, thread_id: `t1`, name: `New name` },
+            { kind: `account`, babysit_id: `b1`, epoch: `e1`, account: `work` },
+            { kind: `prefs`, patch: { pins: [ `t1` ], view: { sort: `state`, group_repo: true } } },
+            { kind: `notify`, thread_id: `t1`, level: `mute` },
+            { kind: `ask`, ask_id: `a1`, op: `respond`, text: `yes, ship it`, deliver: `now` },
+            { kind: `ask`, ask_id: `a2`, op: `dismiss` },
+            { kind: `queue`, thread_id: `t1`, op: `remove`, item_id: `i1` },
+        ]
+
+        bodies.forEach( body => store.host_request( body ) )
+
+        const written = read_requests( paths )
+        expect( written ).toHaveLength( bodies.length )
+        for( const { name, body } of written ) {
+            expect( name.match( host_protocol.HOST_REQUEST_FILE )[ 1 ] ).toBe( body.request_id )
+            expect( () => host_protocol.validate_host_request( body ) ).not.toThrow()
+        }
+    } )
+
+    it( `reuses a client operation id instead of double-submitting`, () => {
+        const { paths, store } = make_store()
+        store.host_request( { kind: `close`, babysit_id: `b1`, epoch: `e1` }, { request_id } )
+        store.host_request( { kind: `close`, babysit_id: `b1`, epoch: `e1` }, { request_id } )
+        expect( read_requests( paths ) ).toHaveLength( 1 )
+    } )
+
+    it( `refuses malformed requests before they reach the bridge`, () => {
+        const { paths, store } = make_store()
+        const bad = [
+            () => store.queue( session, { kind: `keys`, keys: [ `rm -rf` ] } ),
+            () => store.queue( session, { kind: `queue`, op: `add`, item: { id: `x`, text: `t`, trigger: `at` } } ),
+            () => store.queue( session, { kind: `text`, text: `hi`, extra: true } ),
+            () => store.host_request( { kind: `launch`, repo_key: `r`, agent: `claude`, config: `/tmp/evil.yaml` } ),
+            () => store.host_request( { kind: `launch`, repo_key: `../etc`, agent: `claude` } ),
+            () => store.host_request( { kind: `launch`, repo_key: `r`, agent: `claude`, clone: true, mode: `sandbox` } ),
+            () => store.host_request( { kind: `prefs`, patch: { pins: [ `a/b` ] } } ),
+            () => store.host_request( { kind: `ask`, ask_id: `a1`, op: `dismiss`, text: `no` } ),
+        ]
+        for( const attempt of bad ) expect( attempt ).toThrow()
+        expect( read_requests( paths ) ).toHaveLength( 0 )
+    } )
+
+    it( `publishes thread and host documents the web reads back`, () => {
+        const { root, store } = make_store()
+        const entries = Array.from( { length: 600 }, ( _, i ) => ( { id: `e${ i }`, at: `2026-11-30T00:00:00.000Z`, kind: `reply`, text: `reply ${ i }` } ) )
+        publish_thread( { thread_id: `t1`, launches: [ `b1` ], entries }, { directory: root } )
+        publish_host_file( `prefs`, { pins: [ `t1` ] }, { directory: root } )
+
+        const thread = store.thread( `t1` )
+        expect( thread.entries ).toHaveLength( 500 )
+        expect( thread.entries.at( -1 ).id ).toBe( `e599` )
+        expect( thread.truncated ).toBe( true )
+        expect( store.host_file( `prefs` ).pins ).toEqual( [ `t1` ] )
+        expect( store.thread( `../t1` ) ).toBeNull()
+        expect( store.host_file( `secrets` ) ).toBeNull()
+        // Published files never show up as sessions
+        expect( store.sessions() ).toEqual( [] )
+    } )
+
+    it( `trims thread documents by bytes as well as count`, () => {
+        const big = Array.from( { length: 40 }, ( _, i ) => ( { id: `e${ i }`, text: `x`.repeat( 60_000 ) } ) )
+        const kept = trim_entries( big )
+        expect( kept.length ).toBeLessThan( 40 )
+        expect( kept.at( -1 ).id ).toBe( `e39` )
+    } )
+
+} )
+
+describe( `thread identity`, () => {
+
+    it( `uses the stored thread id, or walks resumed_from to the root`, () => {
+        const records = {
+            a: { babysit_id: `a` },
+            b: { babysit_id: `b`, resumed_from: `a` },
+            c: { babysit_id: `c`, resumed_from: `b` },
+            d: { babysit_id: `d`, resumed_from: `c`, thread_id: `a` },
+        }
+        const load = id => records[ id ] || null
+        expect( thread_id_of( records.c, load ) ).toBe( `a` )
+        expect( thread_id_of( records.d, load ) ).toBe( `a` )
+        expect( thread_id_of( { babysit_id: `x`, resumed_from: `gone` }, load ) ).toBe( `x` )
+    } )
+
+} )

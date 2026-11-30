@@ -9,7 +9,10 @@ export const WEB_BRIDGE_DIR = process.env.BABYSIT_WEB_BRIDGE_DIR
 /**
  * Resolve every filesystem capability used by the web bridge.
  * @param {string} [root=WEB_BRIDGE_DIR] - Bridge root override
- * @returns {{ root: string, access_dir: string, access: string, api_keys: string, state: string, requests: string, inflight: string }}
+ * Global host files live in state/host/ and thread documents in state/threads/,
+ * so they ride the existing read-only state mount; uploads ride the writable
+ * requests mount. No compose change is needed.
+ * @returns {{ root: string, access_dir: string, access: string, api_keys: string, state: string, threads: string, host: string, requests: string, uploads: string, inflight: string }}
  */
 export const web_bridge_paths = ( root = WEB_BRIDGE_DIR ) => ( {
     root,
@@ -17,6 +20,9 @@ export const web_bridge_paths = ( root = WEB_BRIDGE_DIR ) => ( {
     access: join( root, `access`, `access.json` ),
     api_keys: join( root, `access`, `api-keys.json` ),
     state: join( root, `state` ),
+    threads: join( root, `state`, `threads` ),
+    host: join( root, `state`, `host` ),
     requests: join( root, `requests` ),
+    uploads: join( root, `requests`, `uploads` ),
     inflight: join( root, `inflight` ),
 } )

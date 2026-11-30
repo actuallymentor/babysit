@@ -1,0 +1,175 @@
+import { afterEach, describe, expect, it } from 'bun:test'
+import { mkdtempSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+
+import { append_journal, read_journal, read_thread_meta, update_thread_meta, write_cursor, read_cursor } from '../src/threads/journal.js'
+import { apply_queue_op, mark_delivered, mark_sending, mutate_queue, read_queue, seed_queue, settle_after_restart } from '../src/threads/queue.js'
+import { add_ask, claim_deliveries, delivery_text, dismiss_ask, mark_ask_delivered, orphaned_claims, read_asks, repo_key_for, respond_ask } from '../src/asks/store.js'
+import { begin_receipt, finish_receipt, read_receipt } from '../src/web_host/receipts.js'
+import { patch_prefs, read_prefs, set_notify_level } from '../src/web_host/prefs.js'
+
+const directories = []
+const make_directory = () => {
+    const directory = mkdtempSync( join( tmpdir(), `babysit-web-stores-` ) )
+    directories.push( directory )
+    return directory
+}
+
+afterEach( () => {
+    while( directories.length ) rmSync( directories.pop(), { recursive: true, force: true } )
+} )
+
+describe( `journal`, () => {
+
+    it( `appends, dedupes by source and keeps cursors and meta`, () => {
+        const root = make_directory()
+        append_journal( `t1`, [ { kind: `user`, text: `hi`, source_id: `s1` }, { kind: `reply`, text: `hello`, source_id: `s2` } ], { root } )
+        const second = append_journal( `t1`, [ { kind: `reply`, text: `hello`, source_id: `s2` }, { kind: `event`, text: `restarted`, meta: { type: `restart` } } ], { root } )
+
+        expect( second.map( entry => entry.kind ) ).toEqual( [ `event` ] )
+        expect( read_journal( `t1`, { root } ).map( entry => entry.text ) ).toEqual( [ `hi`, `hello`, `restarted` ] )
+        expect( read_journal( `t1`, { root, limit: 1 } ) ).toHaveLength( 1 )
+
+        write_cursor( `t1`, `claude:abc.jsonl`, 1024, { root } )
+        expect( read_cursor( `t1`, { root } ).sources ).toEqual( { 'claude:abc.jsonl': 1024 } )
+
+        update_thread_meta( `t1`, { summary: `Tests pass` }, { root } )
+        expect( read_thread_meta( `t1`, { root } ).summary ).toBe( `Tests pass` )
+    } )
+
+    it( `rejects unknown kinds and events`, () => {
+        const root = make_directory()
+        expect( () => append_journal( `t1`, [ { kind: `nope`, text: `x` } ], { root } ) ).toThrow()
+        expect( () => append_journal( `t1`, [ { kind: `event`, text: `x`, meta: { type: `explode` } } ], { root } ) ).toThrow()
+    } )
+
+} )
+
+describe( `queue`, () => {
+
+    const add = ( id, extra = {} ) => ( { op: `add`, item: { id, text: `do ${ id }`, trigger: `idle`, ...extra } } )
+
+    it( `applies operations and enforces one repeat item`, () => {
+        const queue = { items: [] }
+        apply_queue_op( queue, add( `a` ) )
+        apply_queue_op( queue, add( `b`, { trigger: `repeat` } ) )
+        expect( () => apply_queue_op( queue, add( `c`, { trigger: `repeat` } ) ) ).toThrow()
+        apply_queue_op( queue, { op: `move`, item_id: `b`, to: 0 } )
+        expect( queue.items.map( item => item.id ) ).toEqual( [ `b`, `a` ] )
+        apply_queue_op( queue, { op: `update`, item: { id: `a`, trigger: `at`, at: `2026-12-01T07:00:00.000Z` } } )
+        expect( queue.items[ 1 ] ).toMatchObject( { trigger: `at`, at: `2026-12-01T07:00:00.000Z`, state: `pending` } )
+        apply_queue_op( queue, { op: `update`, item: { id: `a`, trigger: `idle` } } )
+        expect( queue.items[ 1 ].at ).toBeUndefined()
+        apply_queue_op( queue, { op: `pause` } )
+        expect( queue.paused ).toBe( true )
+        apply_queue_op( queue, { op: `remove`, item_id: `a` } )
+        expect( queue.items.map( item => item.id ) ).toEqual( [ `b` ] )
+    } )
+
+    it( `moves items through sending, uncertain and delivered`, () => {
+        const root = make_directory()
+        mutate_queue( `t1`, queue => apply_queue_op( queue, add( `a` ) ), { root } )
+        mutate_queue( `t1`, queue => apply_queue_op( queue, add( `r`, { trigger: `repeat` } ) ), { root } )
+
+        mark_sending( `t1`, `a`, { root } )
+        expect( () => mutate_queue( `t1`, queue => apply_queue_op( queue, { op: `remove`, item_id: `a` } ), { root } ) ).toThrow()
+
+        settle_after_restart( `t1`, { root } )
+        expect( read_queue( `t1`, { root } ).items[ 0 ].state ).toBe( `uncertain` )
+        mutate_queue( `t1`, queue => apply_queue_op( queue, { op: `ack_uncertain`, item_id: `a`, resolution: `resend` } ), { root } )
+        expect( read_queue( `t1`, { root } ).items[ 0 ].state ).toBe( `pending` )
+
+        mark_sending( `t1`, `a`, { root } )
+        mark_delivered( `t1`, `a`, { root } )
+        mark_sending( `t1`, `r`, { root } )
+        mark_delivered( `t1`, `r`, { root } )
+        expect( read_queue( `t1`, { root } ).items.map( item => [ item.id, item.state ] ) ).toEqual( [ [ `r`, `pending` ] ] )
+    } )
+
+    it( `seeds once, so a deleted loop item stays deleted across launches`, () => {
+        const root = make_directory()
+        seed_queue( `t1`, [ { text: `Keep going`, trigger: `repeat` } ], { root } )
+        const [ loop ] = read_queue( `t1`, { root } ).items
+        expect( loop.source ).toBe( `loop` )
+
+        mutate_queue( `t1`, queue => apply_queue_op( queue, { op: `remove`, item_id: loop.id } ), { root } )
+        seed_queue( `t1`, [ { text: `Keep going`, trigger: `repeat` } ], { root } )
+        expect( read_queue( `t1`, { root } ).items ).toEqual( [] )
+    } )
+
+    it( `does not lose concurrent edits`, async () => {
+        const root = make_directory()
+        await Promise.all( Array.from( { length: 20 }, ( _, i ) => Promise.resolve().then( () =>
+            mutate_queue( `t1`, queue => apply_queue_op( queue, add( `i${ i }` ) ), { root } ) ) ) )
+        const queue = read_queue( `t1`, { root } )
+        expect( queue.items ).toHaveLength( 20 )
+        expect( queue.rev ).toBe( 20 )
+    } )
+
+} )
+
+describe( `asks`, () => {
+
+    it( `answers survive without a live thread and are claimed exactly once`, () => {
+        const root = make_directory()
+        const repo = `/home/me/dev/api`
+        const key = repo_key_for( repo )
+        const first = add_ask( { repo, thread_id: `t1`, babysit_id: `b1`, agent: `claude`, text: `Use Postgres or SQLite?` }, { root } )
+        const second = add_ask( { repo, thread_id: `t1`, babysit_id: `b1`, agent: `claude`, text: `Drop the v1 API?` }, { root } )
+
+        respond_ask( key, first.id, `Postgres`, { root } )
+        dismiss_ask( key, second.id, { root } )
+        expect( () => respond_ask( key, second.id, `late`, { root } ) ).toThrow()
+
+        // t1 is gone; t2 is the only live thread in the repo, so it takes the answer
+        const claimed = claim_deliveries( key, `t2`, { live_threads: new Set( [ `t2` ] ), root } )
+        expect( claimed.map( ask => ask.id ) ).toEqual( [ first.id ] )
+        expect( delivery_text( claimed[ 0 ] ) ).toBe( `This is a response to your note: Use Postgres or SQLite?\n\nPostgres` )
+        expect( claim_deliveries( key, `t3`, { live_threads: new Set( [ `t2`, `t3` ] ), root } ) ).toEqual( [] )
+
+        // Claimed but never enqueued (crash): repaired on the next start
+        expect( orphaned_claims( key, `t2`, new Set(), { root } ).map( ask => ask.id ) ).toEqual( [ first.id ] )
+        mark_ask_delivered( key, first.id, { root } )
+        expect( orphaned_claims( key, `t2`, new Set(), { root } ) ).toEqual( [] )
+        expect( read_asks( key, { root } ).asks.map( ask => ask.status ) ).toEqual( [ `resolved`, `dismissed` ] )
+    } )
+
+    it( `a live asking thread keeps its own answer`, () => {
+        const root = make_directory()
+        const repo = `/r`
+        const key = repo_key_for( repo )
+        const ask = add_ask( { repo, thread_id: `t1`, babysit_id: `b1`, agent: `codex`, text: `ok?` }, { root } )
+        respond_ask( key, ask.id, `yes`, { root } )
+        expect( claim_deliveries( key, `t2`, { live_threads: new Set( [ `t1`, `t2` ] ), root } ) ).toEqual( [] )
+        expect( claim_deliveries( key, `t1`, { live_threads: new Set( [ `t1`, `t2` ] ), root } ) ).toHaveLength( 1 )
+    } )
+
+} )
+
+describe( `receipts and prefs`, () => {
+
+    it( `claims a request id once and reports the stored outcome on retry`, () => {
+        const root = make_directory()
+        const id = `9b2f6a1e-3c4d-4e5f-8a6b-7c8d9e0f1a2b`
+        expect( begin_receipt( id, { kind: `launch` }, { root } ).fresh ).toBe( true )
+        const retry = begin_receipt( id, { kind: `launch` }, { root } )
+        expect( retry.fresh ).toBe( false )
+        expect( retry.receipt.state ).toBe( `claimed` )
+        finish_receipt( id, { status: `done`, message: `Launched`, ref: { babysit_id: `b9` } }, { root } )
+        expect( read_receipt( id, { root } ) ).toMatchObject( { state: `done`, ref: { babysit_id: `b9` } } )
+    } )
+
+    it( `merges view prefs and stores notify levels`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        patch_prefs( { view: { sort: `state` } }, { path } )
+        patch_prefs( { view: { group_repo: true }, pins: [ `t1` ] }, { path } )
+        set_notify_level( `t1`, `mute`, { path } )
+        const prefs = read_prefs( { path } )
+        expect( prefs.view ).toMatchObject( { sort: `state`, group_repo: true, density: `comfortable` } )
+        expect( prefs.pins ).toEqual( [ `t1` ] )
+        expect( prefs.notify ).toEqual( { t1: `mute` } )
+        expect( () => patch_prefs( { view: { sort: `random` } }, { path } ) ).toThrow()
+    } )
+
+} )

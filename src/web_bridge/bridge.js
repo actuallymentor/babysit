@@ -23,11 +23,11 @@ import { run_babysit } from '../utils/run_babysit.js'
 import { WEB_BRIDGE_DIR, WEB_BRIDGE_PROTOCOL, web_bridge_paths } from './paths.js'
 import { create_launch_channel } from '../sessions/launch_channel.js'
 import { write_atomic_json } from './files.js'
+import { ProtocolError, validate_monitor_request } from './protocol.js'
 import { refresh_account_usage } from './account_usage.js'
 import { load_session } from '../sessions/store.js'
 import { cached_usage, host_cpu_percent } from '../docker/stats.js'
 
-const MAX_TEXT_BYTES = 16 * 1_024
 const MAX_REQUEST_BYTES = 24 * 1_024
 const MAX_SCREEN_CHARACTERS = 65_536
 const MAX_REQUESTS_PER_TICK = 8
@@ -44,7 +44,6 @@ const LISTING_REFRESH_MS = 2_000
 const ACTIONS = new Set( [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart` ] )
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/
 const TOKEN_HASH = /^[a-f0-9]{64}$/
-const UNSAFE_INPUT_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 const UNSAFE_DISPLAY_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu
 
 class RejectedRequest extends Error {}
@@ -168,35 +167,25 @@ const read_claimed_request = ( path, now_ms ) => {
 
 }
 
+// Request kinds this monitor executes; published as `capabilities` so the web
+// can hide controls an older or partial monitor would refuse
+export const MONITOR_CAPABILITIES = [ `text`, `action` ]
+
 const validate_request = ( request, expected ) => {
 
-    // A text request carries `text`, an action request names its `action`
-    const payload_key = request?.kind === `action` ? `action` : `text`
-    const required_keys = [ `protocol`, `session_id`, `epoch`, `request_id`, `kind`, payload_key ]
-    const allowed_keys = new Set( [ ...required_keys, `created_at` ] )
-    const keys = request && typeof request === `object` && !Array.isArray( request )
-        ? Object.keys( request )
-        : []
-
-    if( !required_keys.every( key => keys.includes( key ) ) || keys.some( key => !allowed_keys.has( key ) ) ) {
-        throw new RejectedRequest( `Invalid request schema` )
+    try {
+        validate_monitor_request( request )
+    } catch ( error ) {
+        if( error instanceof ProtocolError ) throw new RejectedRequest( error.message )
+        throw error
     }
-    if( request.protocol !== WEB_BRIDGE_PROTOCOL ) throw new RejectedRequest( `Unsupported protocol` )
+
     if( request.session_id !== expected.session_id || request.epoch !== expected.epoch ) {
         throw new RejectedRequest( `Session changed; refresh and try again` )
     }
     if( request.request_id !== expected.request_id ) throw new RejectedRequest( `Request id mismatch` )
-    if( ![ `text`, `action` ].includes( request.kind ) ) throw new RejectedRequest( `Unsupported request kind` )
-    if( request.created_at !== undefined && typeof request.created_at !== `string` ) {
-        throw new RejectedRequest( `Invalid creation time` )
-    }
-    if( request.kind === `action` ) {
-        if( !ACTIONS.has( request.action ) ) throw new RejectedRequest( `Unsupported action` )
-        return request
-    }
-    if( typeof request.text !== `string` || !request.text.trim() ) throw new RejectedRequest( `Message is empty` )
-    if( Buffer.byteLength( request.text, `utf8` ) > MAX_TEXT_BYTES ) throw new RejectedRequest( `Message is too large` )
-    if( UNSAFE_INPUT_TEXT.test( request.text ) ) throw new RejectedRequest( `Message contains unsafe control characters` )
+    if( !MONITOR_CAPABILITIES.includes( request.kind ) ) throw new RejectedRequest( `This session cannot do that yet; restart it to enable` )
+    if( request.kind === `text` && request.attachments?.length ) throw new RejectedRequest( `This session cannot take attachments yet; restart it to enable` )
 
     return request
 
@@ -352,6 +341,11 @@ export const create_web_bridge = ( {
         // Actions this monitor runs. Monitors from before 2.8.0 omit it and reject
         // action requests as schema errors, so the web offers them nothing.
         actions: [ ...ACTIONS ],
+        // Request kinds this monitor executes (web hides the rest)
+        capabilities: [ ...MONITOR_CAPABILITIES ],
+        // The stable conversation this launch belongs to; repo key = `workspace`
+        thread_id: session.thread_id || session.babysit_id,
+        babysit_id: session.babysit_id,
     } )
 
     // A detached child finishing after close() must not resurrect the state file

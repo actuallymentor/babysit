@@ -1,12 +1,15 @@
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync, fsyncSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { HOST_REQUEST_FILE, IDENTIFIER, PROTOCOL, ProtocolError, host_request_name, monitor_request_name, validate_host_request, validate_monitor_request } from './protocol.js'
 import { log } from 'mentie'
 
 const BRIDGE_TOKEN_PATTERN = /^[A-Za-z0-9-]+$/
 const REQUEST_FILE_PATTERN = /^[A-Za-z0-9-]+--[A-Za-z0-9-]+--[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.json$/
 const TEMPORARY_FILE_PATTERN = /^\.babysit-web-[0-9a-f-]+\.tmp$/
 const MAX_STATE_BYTES = 1_048_576
+// Thread documents are capped at 1 MiB of entries plus their envelope
+const MAX_PUBLISHED_BYTES = 2 * 1_048_576
 const MAX_MESSAGE_BYTES = 16_384
 const MAX_QUEUED_REQUESTS = 64
 const ACCOUNT_USAGE_FILE = `account-usage.json`
@@ -249,24 +252,17 @@ export class BridgeStore {
         return this.queue( session, { kind: `action`, action } )
     }
 
-    queue( session, body ) {
-        this.cleanup_pending()
-        if( readdirSync( this.request_dir ).length >= MAX_QUEUED_REQUESTS ) {
-            throw Object.assign( new Error( `Message queue is full. Try again shortly.` ), { status_code: 429 } )
-        }
-
-        const request_id = randomUUID()
-        const filename = `${ session.session_id }--${ session.epoch }--${ request_id }.json`
+    /**
+     * Write one bounded request file atomically. Reusing a client operation id
+     * that is already queued is a no-op, so retries cannot double-submit.
+     * @param {string} filename - Final request file name
+     * @param {Object} payload - Validated request
+     */
+    write_request( filename, payload ) {
         const request_path = join( this.request_dir, filename )
-        const temporary_path = join( this.request_dir, `.babysit-web-${ request_id }.tmp` )
-        const payload = {
-            epoch: session.epoch,
-            protocol: 1,
-            request_id,
-            session_id: session.session_id,
-            ...body,
-        }
+        if( existsSync( request_path ) ) return
 
+        const temporary_path = join( this.request_dir, `.babysit-web-${ payload.request_id }.tmp` )
         let descriptor
         try {
             descriptor = openSync( temporary_path, `wx`, 0o600 )
@@ -279,17 +275,102 @@ export class BridgeStore {
             if( descriptor !== null && descriptor !== undefined ) closeSync( descriptor )
             if( existsSync( temporary_path ) ) unlinkSync( temporary_path )
         }
+    }
+
+    ensure_capacity() {
+        this.cleanup_pending()
+        // Every file counts against the cap; the uploads spool is a directory
+        const queued = readdirSync( this.request_dir, { withFileTypes: true } ).filter( entry => entry.isFile() ).length
+        if( queued >= MAX_QUEUED_REQUESTS ) {
+            throw Object.assign( new Error( `Message queue is full. Try again shortly.` ), { status_code: 429 } )
+        }
+    }
+
+    /**
+     * Queue a request for one live launch's monitor.
+     * @param {Object} session - Normalized session state
+     * @param {Object} body - `{ kind, ... }` per protocol.validate_monitor_request
+     * @param {Object} [options]
+     * @param {string} [options.request_id] - Client operation id, reused on retry
+     * @returns {{ request_id: string, status: string }}
+     */
+    queue( session, body, { request_id = randomUUID() } = {} ) {
+        this.ensure_capacity()
+
+        const payload = { epoch: session.epoch, protocol: PROTOCOL, request_id, session_id: session.session_id, ...body }
+        try {
+            validate_monitor_request( payload )
+        } catch ( error ) {
+            if( error instanceof ProtocolError ) throw Object.assign( error, { status_code: 400 } )
+            throw error
+        }
+
+        const filename = monitor_request_name( session.session_id, session.epoch, request_id )
+        this.write_request( filename, payload )
 
         this.pending.set( request_id, {
             created_at: Date.now(),
             filename,
-            request_path,
+            request_path: join( this.request_dir, filename ),
             request_id,
             session_id: session.session_id,
             status: `pending`,
         } )
 
         return { request_id, status: `pending` }
+    }
+
+    /**
+     * Queue a request for the host dispatcher.
+     * @param {Object} body - `{ kind, ... }` per protocol.validate_host_request
+     * @param {Object} [options]
+     * @param {string} [options.request_id] - Client operation id, reused on retry
+     * @returns {{ request_id: string, status: string }}
+     */
+    host_request( body, { request_id = randomUUID() } = {} ) {
+        this.ensure_capacity()
+
+        const payload = { protocol: PROTOCOL, request_id, ...body }
+        try {
+            validate_host_request( payload )
+        } catch ( error ) {
+            if( error instanceof ProtocolError ) throw Object.assign( error, { status_code: 400 } )
+            throw error
+        }
+
+        this.write_request( host_request_name( request_id ), payload )
+        return { request_id, status: `pending` }
+    }
+
+    /**
+     * Read a published thread document (live or closed).
+     * @param {string} thread_id - Thread id
+     * @returns {Object|null} Thread document
+     */
+    thread( thread_id ) {
+        if( !IDENTIFIER.test( thread_id ) ) return null
+        return this.read_published( join( this.state_dir, `threads`, `${ thread_id }.json` ) )
+    }
+
+    /**
+     * Read a global host file: fleet, prefs, asks, brief or results.
+     * @param {string} name - File name without extension
+     * @returns {Object|null} Document
+     */
+    host_file( name ) {
+        if( ![ `fleet`, `prefs`, `asks`, `brief`, `results` ].includes( name ) ) return null
+        return this.read_published( join( this.state_dir, `host`, `${ name }.json` ) )
+    }
+
+    read_published( path ) {
+        try {
+            const details = lstatSync( path )
+            if( !details.isFile() || details.size > MAX_PUBLISHED_BYTES ) return null
+            const parsed = JSON.parse( readFileSync( path, `utf8` ) )
+            return parsed?.protocol === PROTOCOL ? parsed : null
+        } catch {
+            return null
+        }
     }
 
     pending_for( state ) {
@@ -336,7 +417,7 @@ export class BridgeStore {
 
         readdirSync( this.request_dir, { withFileTypes: true } )
             .filter( entry => entry.isFile() && !tracked.has( entry.name ) )
-            .filter( entry => REQUEST_FILE_PATTERN.test( entry.name ) || TEMPORARY_FILE_PATTERN.test( entry.name ) )
+            .filter( entry => REQUEST_FILE_PATTERN.test( entry.name ) || HOST_REQUEST_FILE.test( entry.name ) || TEMPORARY_FILE_PATTERN.test( entry.name ) )
             .forEach( entry => {
                 const path = join( this.request_dir, entry.name )
                 try {

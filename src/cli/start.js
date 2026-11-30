@@ -79,6 +79,7 @@ import { acquire_session_lock, get_boot_id, get_process_identity } from '../sess
 import { session_lock_key, recovery_arguments, workspace_config_hash, docker_identity, container_image } from '../sessions/recovery.js'
 import { create_launch_channel } from '../sessions/launch_channel.js'
 import { get_session_pane } from '../tmux/session.js'
+import { thread_id_of } from '../threads/identity.js'
 
 const INITIAL_PROMPT_READY_TIMEOUT_MS = 60_000
 const INITIAL_PROMPT_READY_INTERVAL_MS = 250
@@ -1286,6 +1287,9 @@ async function resolve_launch( cmd ) {
         container_name,
         status: `preparing`,
         resumed_from: stored_resume_session?.babysit_id || null,
+        // One thread spans every resume, restart and recovery of a conversation;
+        // forks start their own. Web state (journal, queue, pins) keys on it.
+        thread_id: stored_resume_session ? thread_id_of( stored_resume_session ) : babysit_id,
         // Fork lineage survives resumes so babysit list keeps nesting the fork
         ...fork_lineage( stored_resume_session ),
         started_at,

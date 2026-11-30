@@ -25,6 +25,11 @@ const home = homedir()
 export const BABYSIT_DIR = resolve_babysit_home()
 export const SESSIONS_DIR = join( BABYSIT_DIR, `sessions` )
 export const CLONES_DIR = join( BABYSIT_DIR, `clones` )
+// Web thread app: host-only stores, never mounted into containers or the web image
+export const THREADS_DIR = join( BABYSIT_DIR, `threads` )
+export const ASKS_DIR = join( BABYSIT_DIR, `asks` )
+export const WEB_HOST_DIR = join( BABYSIT_DIR, `web-host` )
+export const WEB_PREFS_PATH = join( BABYSIT_DIR, `web-prefs.json` )
 export const CREDENTIAL_RECOVERY_DIR = join( BABYSIT_DIR, `credential-recovery` )
 // Durable credential sync state (hashes + copy location), never secrets
 export const CREDENTIAL_STATE_DIR = join( BABYSIT_DIR, `credential-sync` )
