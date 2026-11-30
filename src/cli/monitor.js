@@ -11,7 +11,6 @@ import { host_logout_on_record, notify_pushover } from '../utils/notify.js'
 import { load_session, session_original_workspace, session_workspace, update_session } from '../sessions/store.js'
 import { load_config } from '../babysit/yaml.js'
 import { get_agent, retired_agent_message } from '../agents/index.js'
-import { apply_loop } from '../modes/loop.js'
 import { build_system_prompt } from '../modes/prompt.js'
 import { credential_state_tmpfiles, session_credential_states, setup_credentials } from '../credentials/index.js'
 import { LOGOUT_RECHECK_MS, start_monitor } from '../babysit/monitor.js'
@@ -31,6 +30,8 @@ import { create_exit_controller } from '../control/exit.js'
 import { create_stuck_controller } from '../control/stuck.js'
 import { create_loop_controller } from '../control/loop.js'
 import { create_reset_controller } from '../control/reset.js'
+import { create_ask_handler } from '../control/ask.js'
+import { create_thread_runtime } from '../threads/runtime.js'
 import { send_keys, send_text } from '../tmux/send.js'
 import { has_session, kill_session } from '../tmux/session.js'
 import {
@@ -309,6 +310,7 @@ export const cmd_monitor = async ( cmd ) => {
     let { continuation } = session
 
     let creds_sync = null
+    let thread = null
     let usage_sampler = null
     let transcript_archiver = null
     let final_archive_task = null
@@ -446,16 +448,16 @@ export const cmd_monitor = async ( cmd ) => {
 
         const { config, rules } = load_monitor_config( session )
 
-        // Re-apply --loop if it was active in the original session — the rule
-        // override mutates `rules` in place, so the monitor sees the same
-        // LOOP.md action as the foreground process.
-        if( session.modifiers?.includes( `loop` ) ) {
-            apply_loop( rules, workspace, {
-                include_global_loop: !session.modifiers.includes( `ignore-host-agents-md` ),
-                config_path: session.config_path || null,
-                loop_text: config.prompts.loop,
-            } )
-        }
+        // The thread side: queue (--loop is its repeat item, seeded once per
+        // thread), journal, TL;DRs, asks. Cleanup-only monitors leave it alone.
+        let bridge_open = false
+        if( !cmd.cleanup_only ) thread = create_thread_runtime( {
+            session, agent, config, rules, workspace,
+            publishing: () => bridge_open,
+            identity: () => launch_channel.identity()?.session_id || load_session( session.babysit_id )?.agent_session_id || session.agent_session_id,
+            update_session_fn: update_session,
+        } )
+        const recovered = continuation === `pending`
 
         if( !cmd.cleanup_only && continuation === `pending` ) {
             const { wait_for_initial_prompt_ready } = await import( './start.js' )
@@ -466,6 +468,7 @@ export const cmd_monitor = async ( cmd ) => {
             } )
         }
 
+        thread?.start( { recovered } )
         log.info( `Monitor watching session ${ session.babysit_id } (${ session.tmux_session })` )
         caffeinate = start_caffeinate()
 
@@ -493,7 +496,8 @@ export const cmd_monitor = async ( cmd ) => {
         stuck_controller = create_stuck_controller( session, { update: update_session } )
         // `babysit loop`: toggle the idle nudge without restarting the session.
         const loop_controller = create_loop_controller( session, {
-            rules, workspace, update: update_session,
+            thread_id: session.thread_id || session.babysit_id,
+            workspace, update: update_session,
             load_rules: () => load_monitor_config( session ).rules,
             // Re-read per toggle so a yaml edit to prompts.loop applies
             loop_text: () => load_monitor_config( session ).config.prompts.loop,
@@ -537,13 +541,21 @@ export const cmd_monitor = async ( cmd ) => {
             config,
             rules,
             agent,
-            open_web_bridge_fn: () => open_web_bridge( { session, bridge_options: { completion_reader: launch_channel.completion_reader } } ),
+            open_web_bridge_fn: async () => {
+                const bridge = await open_web_bridge( { session, bridge_options: { completion_reader: launch_channel.completion_reader, thread } } )
+                bridge_open = Boolean( bridge )
+                return bridge
+            },
             launch_channel,
+            thread,
+            is_stuck: () => stuck_controller.stuck,
             control_bridge: create_control_bridge( session, { handlers: {
                 exit: () => exit_controller.request(),
                 stuck: () => stuck_controller.request(),
                 loop: () => loop_controller.toggle(),
                 reset: () => reset_controller.request(),
+                // `babysit ask`: filed per repository, answered later through the queue
+                ...thread ? { ask: create_ask_handler( session, { thread_id: thread.thread_id } ) } : {},
             } } ),
             on_status: async ( status, screen ) => {
                 await exit_controller.on_status( status, screen )
@@ -586,7 +598,10 @@ export const cmd_monitor = async ( cmd ) => {
                 frozen_checked_at = Date.now()
                 return await reconcile_frozen( latest ) ? load_session( session.babysit_id )?.frozen_at : null
             },
-            on_frozen: mark => update_session( session.babysit_id, { frozen_ack: mark } ),
+            on_frozen: mark => {
+                thread?.on_frozen( mark )
+                return update_session( session.babysit_id, { frozen_ack: mark } )
+            },
             on_session_id: ( id ) => {
                 if( session.agent_session_id_source !== `structured` ) update_session( session.babysit_id, { agent_session_id: id } )
             },
@@ -598,6 +613,8 @@ export const cmd_monitor = async ( cmd ) => {
                 if( !cmd.cleanup_only && clean_exit ) {
                     update_session( session.babysit_id, { expected_open: false, close_reason: `agent_exit` } )
                 }
+                // Last transcript read and the close event, before the container goes
+                await thread?.close( { reason: clean_exit ? `agent_exit` : load_session( session.babysit_id )?.close_reason || null } )
                 // Await so the sync's final flush completes before the process
                 // exits — otherwise a token refresh that happened in the last
                 // REFRESH_INTERVAL_MS window never makes it back to the host file.
@@ -606,6 +623,7 @@ export const cmd_monitor = async ( cmd ) => {
         } )
 
     } finally {
+        await thread?.close().catch( error => log.debug( `Thread close failed: ${ error.message }` ) )
         exit_controller?.stop()
         await usage_sampler?.stop()
         await final_archive()

@@ -207,6 +207,8 @@ export const should_fire_rule = ( rule, context, now ) => {
  * @param {Function} [options.on_frozen] - Called with each mark once the monitor stood down for it (freeze waits for that), null on thaw
  * @param {Function} [options.on_exit] - Callback when session ends
  * @param {Object|null} [options.launch_channel] - Live launch events (sessions/launch_channel.js); null = pane only
+ * @param {Object|null} [options.thread] - Thread runtime (threads/runtime.js): readiness, queue, journal
+ * @param {Function} [options.is_stuck] - () => `babysit stuck` flag, for the Needs-you reason
  * @returns {Promise<void>}
  */
 export const start_monitor = async ( {
@@ -232,6 +234,8 @@ export const start_monitor = async ( {
     on_exit,
     agent_exit_sentinel = null,
     launch_channel = null,
+    thread = null,
+    is_stuck = () => false,
     has_session_fn = has_session,
     capture_pane_fn = capture_pane,
     kill_session_fn = kill_session,
@@ -260,12 +264,14 @@ export const start_monitor = async ( {
     let limit_check_ready_at = 0
     let frozen = false
     let acked_mark = null
+    let limit_seen = false
 
     const begin_action = ( rule, now ) => {
 
         log.info( `Rule matched: on=${ rule.on.type }${ rule.on.value ? ` (${ rule.on.value })` : `` }` )
         rule.last_fired_at = now
         action_busy = true
+        if( rule.on.type !== `watchdog` ) thread?.event( `rule`, `Rule on ${ rule.on.type }${ rule.on.value ? ` ${ rule.on.value }` : `` } fired`, { on: rule.on.type } )
 
         // Long segmented actions wait for the agent between messages. Keep the
         // monitor heartbeat and pane publishing alive while that happens, but
@@ -273,6 +279,21 @@ export const start_monitor = async ( {
         action_task = Promise.resolve()
             .then( () => execute_action_fn( agent_target, rule.do, config, { launch_channel } ) )
             .catch( error => log.error( `Action failed: ${ error.message }` ) )
+            .finally( () => {
+                action_busy = false
+                reset_after_action = true
+            } )
+
+    }
+
+    // A queued message owns tmux input like a rule action
+    const begin_delivery = ( { item, interrupt } ) => {
+
+        log.info( `Queue: delivering ${ item.trigger } item ${ item.id }${ interrupt ? ` (interrupt)` : `` }` )
+        action_busy = true
+        action_task = Promise.resolve()
+            .then( () => thread.deliver( item, agent_target ) )
+            .catch( error => log.error( `Queue delivery failed: ${ error.message }` ) )
             .finally( () => {
                 action_busy = false
                 reset_after_action = true
@@ -466,9 +487,31 @@ export const start_monitor = async ( {
 
             // Not awaited: the handler probes accounts and may restart the session
             // (it logs the sighting itself, only when an account switch is possible)
-            if( on_limit_screen && Date.now() >= limit_check_ready_at && shows_limit( clean_output, agent ) ) {
+            const limit_shown = shows_limit( clean_output, agent )
+            if( on_limit_screen && Date.now() >= limit_check_ready_at && limit_shown ) {
                 limit_check_ready_at = Date.now() + LIMIT_RECHECK_MS
                 on_limit_screen( agent.name )
+            }
+
+            // Readiness, stats and background journal work; never awaits docker or models
+            if( thread ) {
+                try {
+                    // Journal a limit once per sighting, not every tick it stays on screen
+                    if( limit_shown && !limit_seen ) thread.event( `limit`, `Usage limit reached` )
+                    limit_seen = limit_shown
+                    thread.observe( {
+                        screen: clean_output,
+                        activity: agent_status,
+                        turn,
+                        idle_seconds,
+                        input_allowed: input_allowed(),
+                        logout: shows_logout( clean_output, agent ),
+                        limit: limit_shown,
+                        stuck: is_stuck(),
+                    } )
+                } catch ( error ) {
+                    log.debug( `Thread tick failed for ${ session_name }: ${ error.message }` )
+                }
             }
 
             // The entrypoint knows when the coding agent exits before Docker's
@@ -496,6 +539,7 @@ export const start_monitor = async ( {
             if( dialog && !action_busy && !control_bridge?.busy && input_allowed() && Date.now() >= approval_ready_at ) {
                 log.info( `YOLO answered "${ dialog.answer }" to "${ dialog.question }"${ dialog.title ? ` (${ dialog.title.slice( 0, 120 ) })` : `` }` )
                 await send_keys_fn( agent_target, `Enter` )
+                thread?.event( `dialog`, `Answered "${ dialog.answer }" to "${ dialog.question }"`.slice( 0, 300 ) )
                 approval_ready_at = Date.now() + APPROVAL_COOLDOWN_MS
                 idle_tracker.reset()
                 await wait_fn( POLL_INTERVAL_MS )
@@ -525,6 +569,7 @@ export const start_monitor = async ( {
 
             if( bridge_sent ) {
                 on_user_input?.()
+                thread?.on_user_input()
                 watchdog?.restart()
                 idle_tracker.reset()
                 await wait_fn( POLL_INTERVAL_MS )
@@ -550,6 +595,14 @@ export const start_monitor = async ( {
 
             // Evaluate rules in order — first match wins
             const now = Date.now()
+
+            // Queue first: due items outrank the watchdog and idle rules
+            const delivery = thread?.next_delivery()
+            if( delivery ) {
+                begin_delivery( delivery )
+                await wait_fn( POLL_INTERVAL_MS )
+                continue
+            }
 
             // A stalled verdict outranks rules: the stretch it judged is still quiet
             const watchdog_text = await watchdog?.take( agent_status )

@@ -1,0 +1,484 @@
+import { readdirSync, readFileSync } from 'fs'
+import { join } from 'path'
+
+import { log } from '../utils/log.js'
+import { send_text } from '../tmux/send.js'
+import { execute_segments } from '../babysit/actions.js'
+import { expand_segments, split_segments } from '../babysit/segments.js'
+import { claim_deliveries, delivery_text, mark_ask_delivered, orphaned_claims, read_asks, repo_key_for } from '../asks/store.js'
+import { session_original_workspace } from '../sessions/store.js'
+import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
+import { PROTOCOL } from '../web_bridge/protocol.js'
+import { publish_thread } from '../web_bridge/publish.js'
+import { create_queue_executor, select_queue_item } from '../queue/executor.js'
+import { seed_thread_queue } from '../queue/seed.js'
+import { loop_idle_timeout } from '../modes/loop.js'
+import { container_python, ingest_thread, live_roots } from './ingest.js'
+import { append_journal, read_journal, read_thread_meta, update_thread_meta } from './journal.js'
+import { apply_queue_op, mutate_queue, new_queue_item, settle_after_restart } from './queue.js'
+import { assess_readiness, needs_of } from './readiness.js'
+import { create_summarizer, session_model, summary_settings } from './summary.js'
+
+/**
+ * The monitor's thread side, one per live launch: readiness, the message
+ * queue, the journal ingester, TL;DRs, asks deliveries, stats and the
+ * thread document the web reads. The monitor calls `observe` every tick and
+ * `next_delivery` when it may type; everything slow (docker exec, model
+ * calls) runs in the background behind in-flight guards, so the 1 s tick
+ * never waits on it.
+ */
+
+const INGEST_RUNNING_MS = 60_000
+const ASKS_POLL_MS = 5_000
+const PUBLISH_DEBOUNCE_MS = 3_000
+const STATS_FLUSH_MS = 60_000
+const LIVE_STATE_MS = 30_000
+const MAX_TICK_S = 10
+const MAX_JOURNAL_PUBLISH = 500
+
+const pkg_version = ( () => {
+    try {
+        return JSON.parse( readFileSync( new URL( `../../package.json`, import.meta.url ), `utf8` ) ).version
+    } catch {
+        return null
+    }
+} )()
+
+/**
+ * Threads in a repository with a fresh monitor state file on the bridge.
+ * @param {string} repo_key - Repository key (= state `workspace`)
+ * @param {Object} [options] - `{ directory, now }`
+ * @returns {Set<string>}
+ */
+export const live_threads_in_repo = ( repo_key, { directory = WEB_BRIDGE_DIR, now = Date.now() } = {} ) => {
+    const live = new Set()
+    const { state } = web_bridge_paths( directory )
+    let names = []
+    try {
+        names = readdirSync( state ).filter( name => name.endsWith( `.json` ) ).slice( 0, 500 )
+    } catch {
+        return live
+    }
+    for( const name of names ) {
+        try {
+            const value = JSON.parse( readFileSync( join( state, name ), `utf8` ) )
+            if( value?.workspace === repo_key && value.thread_id && now - Date.parse( value.updated_at ) < LIVE_STATE_MS ) live.add( value.thread_id )
+        } catch { /* half-written or foreign */ }
+    }
+    return live
+}
+
+/**
+ * @param {Object} options
+ * @param {Object} options.session - Stored session
+ * @param {Object} options.agent - Adapter
+ * @param {Object} options.config - Parsed config
+ * @param {Array} options.rules - Live rules (loop timeout)
+ * @param {string} options.workspace - Session workspace
+ * @param {Function} [options.publishing] - () => whether the web bridge is open
+ * @param {Function} [options.identity] - () => current native session id
+ * @param {Function} [options.update_session_fn] - Session record writer (loop modifier sync)
+ * @param {Object} [options.deps] - Seams: run_python, model, send_text_fn, now, store, asks_store, bridge_directory, settings
+ * @returns {Object} Thread runtime
+ */
+export const create_thread_runtime = ( {
+    session,
+    agent,
+    config,
+    rules,
+    workspace,
+    publishing = () => false,
+    identity = () => session.agent_session_id,
+    update_session_fn = () => {},
+    deps = {},
+} ) => {
+
+    const {
+        now = Date.now,
+        store = {},
+        asks_store = {},
+        bridge_directory = WEB_BRIDGE_DIR,
+        send_text_fn = send_text,
+        settings = summary_settings(),
+        run_python = session.container_id ? container_python( session.container_id ) : null,
+        roots = live_roots( session ),
+    } = deps
+
+    const thread_id = session.thread_id || session.babysit_id
+    const repo = session_original_workspace( session )
+    const repo_key = repo ? repo_key_for( repo ) : null
+
+    let readiness = { ready: false, blocked: `unknown` }
+    let ready_since = null
+    let frozen = false
+    let queue = { paused: false, items: [] }
+    let queue_rev = null
+    let dry = false
+    let open_ask = false
+    let stuck = false
+    let last_activity = null
+    let last_turn_seq = null
+    let last_tick_at = now()
+    let active_ms = 0
+    let idle_ms = 0
+    let stats_flushed_at = now()
+    let asks_polled_at = -Infinity
+    let ingest_task = null
+    let ingest_again = null
+    let ingested_at = -Infinity
+    let dirty = true
+    let published_at = -Infinity
+    let closed = false
+
+    const mark_dirty = () => {
+        dirty = true
+    }
+
+    const summarizer = create_summarizer( {
+        thread_id,
+        model: deps.model !== undefined ? deps.model : settings.enabled ? session_model( session, { settings } ) : null,
+        enabled: settings.enabled,
+        on_change: mark_dirty,
+        store,
+        now,
+    } )
+
+    // ── Journal events ──────────────────────────────────────────────
+
+    const event = ( type, text, meta = {} ) => {
+        try {
+            append_journal( thread_id, [ { kind: `event`, text, meta: { type, babysit_id: session.babysit_id, ...meta } } ], store )
+            mark_dirty()
+        } catch ( error ) {
+            log.debug( `Could not journal ${ type } for ${ thread_id }: ${ error.message }` )
+        }
+    }
+
+    // ── Ingest ──────────────────────────────────────────────────────
+
+    /**
+     * Read the transcript in the background. A wakeup during a read runs
+     * once more after it; `flush` sticks if any caller asked for it.
+     * @param {Object} [options]
+     * @param {boolean} [options.flush=false] - The turn is over
+     * @returns {Promise<void>}
+     */
+    const wake = ( { flush = false } = {} ) => {
+        if( !run_python || closed && !flush ) return Promise.resolve()
+        if( ingest_task ) {
+            ingest_again = { flush: flush || ingest_again?.flush }
+            return ingest_task
+        }
+        ingested_at = now()
+        ingest_task = ingest_thread( { thread_id, agent: session.agent, ident: identity() || ``, roots, run_python, flush, store } )
+            .then( result => {
+                if( result.entries.length || result.tools.length || result.plan ) mark_dirty()
+                summarizer.add( result.digest )
+                if( flush ) summarizer.run( { turn_end: true } )
+                else if( summarizer.due() ) summarizer.run()
+            } )
+            .catch( error => log.debug( `Journal ingest failed for ${ thread_id }: ${ error.message }` ) )
+            .finally( () => {
+                ingest_task = null
+                const again = ingest_again
+                ingest_again = null
+                if( again ) wake( again )
+            } )
+        return ingest_task
+    }
+
+    // A completed root turn (launch events), or running → idle without them
+    const turn_ended = ( activity, turn ) => {
+        if( turn?.reports_turns ) {
+            const ended = turn.state === `closed` && turn.seq !== last_turn_seq && last_turn_seq !== null
+            if( turn.state === `closed` || last_turn_seq === null ) last_turn_seq = turn.seq ?? null
+            return ended
+        }
+        return activity === `idle` && [ `running`, `waiting` ].includes( last_activity )
+    }
+
+    // ── Asks ────────────────────────────────────────────────────────
+
+    const enqueue_asks = asks => {
+        if( !asks.length ) return
+        mutate_queue( thread_id, document => {
+            for( const ask of asks ) {
+                if( document.items.some( item => item.id === ask.id ) ) continue
+                const now_ms = now()
+                const urgent = ask.delivery?.deliver === `now`
+                document.items.push( new_queue_item( {
+                    id: ask.id,
+                    text: delivery_text( ask ),
+                    trigger: urgent ? `at` : `idle`,
+                    ...urgent ? { at: new Date( now_ms ).toISOString(), busy: `interrupt` } : {},
+                }, `ask`, () => now_ms ) )
+            }
+            return document
+        }, store )
+        mark_dirty()
+    }
+
+    const poll_asks = () => {
+        if( !repo_key ) return
+        asks_polled_at = now()
+        try {
+            const asks = read_asks( repo_key, asks_store ).asks || []
+            open_ask = asks.some( ask => ask.thread_id === thread_id && ask.status === `open` )
+            if( !asks.some( ask => ask.delivery?.state === `pending` ) ) return
+            const live = live_threads_in_repo( repo_key, { directory: bridge_directory, now: now() } )
+            live.add( thread_id )
+            enqueue_asks( claim_deliveries( repo_key, thread_id, { live_threads: live, ...asks_store } ) )
+        } catch ( error ) {
+            log.debug( `Ask deliveries failed for ${ thread_id }: ${ error.message }` )
+        }
+    }
+
+    // ── Queue delivery ──────────────────────────────────────────────
+
+    const send_item = async ( item, target ) => {
+        // LOOP.md / yaml texts keep their === steps: each waits for the agent
+        const segments = [ `loop`, `yaml` ].includes( item.source ) ? expand_segments( split_segments( item.text ), config ) : []
+        if( segments.length > 1 ) return execute_segments( target, segments, { send_text_fn } )
+        await send_text_fn( target, item.text )
+    }
+
+    const executor = create_queue_executor( {
+        thread_id,
+        store,
+        now,
+        send: item => send_item( item, executor.target ),
+        on_delivered: item => {
+            event( `queue`, item.text.slice( 0, 200 ), { item_id: item.id, trigger: item.trigger, source: item.source } )
+            if( item.source === `ask` && repo_key ) mark_ask_delivered( repo_key, item.id, asks_store )
+            const left = executor.read().items.filter( entry => entry.state === `pending` )
+            dry = item.trigger !== `repeat` && !left.length
+        },
+    } )
+
+    const read_queue_cached = () => {
+        queue = executor.read()
+        if( queue.rev !== queue_rev ) {
+            queue_rev = queue.rev
+            mark_dirty()
+            if( queue.items.some( item => item.state === `pending` && item.trigger !== `repeat` ) ) dry = false
+            // The loop modifier follows the repeat item (a web delete stops --loop)
+            const has_repeat = queue.items.some( item => item.trigger === `repeat` )
+            const modifiers = session.modifiers || []
+            if( !has_repeat && modifiers.includes( `loop` ) ) {
+                session.modifiers = modifiers.filter( modifier => modifier !== `loop` )
+                update_session_fn( session.babysit_id, { modifiers: session.modifiers } )
+            } else if( has_repeat && !modifiers.includes( `loop` ) ) {
+                session.modifiers = [ ...modifiers, `loop` ]
+                update_session_fn( session.babysit_id, { modifiers: session.modifiers } )
+            }
+        }
+        return queue
+    }
+
+    // ── Stats and publication ───────────────────────────────────────
+
+    const flush_stats = () => {
+        if( !active_ms && !idle_ms ) return
+        const [ active, idle ] = [ active_ms, idle_ms ]
+        active_ms = idle_ms = 0
+        stats_flushed_at = now()
+        update_thread_meta( thread_id, meta => {
+            const stats = meta.stats || {}
+            meta.stats = { ...stats, active_s: Math.round( ( stats.active_s || 0 ) + active / 1_000 ), idle_s: Math.round( ( stats.idle_s || 0 ) + idle / 1_000 ) }
+            return meta
+        }, store )
+        mark_dirty()
+    }
+
+    const publish = ( force = false ) => {
+        if( !publishing() || !dirty && !force ) return
+        if( !force && now() - published_at < PUBLISH_DEBOUNCE_MS ) return
+        dirty = false
+        published_at = now()
+        try {
+            const meta = read_thread_meta( thread_id, store )
+            publish_thread( {
+                thread_id,
+                launches: meta.launches || [ session.babysit_id ],
+                name: meta.name || session.name || null,
+                summary: meta.summary || null,
+                plan: meta.plan || [],
+                stats: meta.stats || null,
+                entries: read_journal( thread_id, { limit: MAX_JOURNAL_PUBLISH, ...store } ),
+                tools: meta.tools || [],
+            }, { directory: bridge_directory, now } )
+        } catch ( error ) {
+            log.debug( `Could not publish thread ${ thread_id }: ${ error.message }` )
+        }
+    }
+
+    return {
+
+        thread_id,
+        summarizer,
+
+        /**
+         * First tick of a launch: settle interrupted deliveries, seed once,
+         * repair ask claims, journal the launch, read the transcript.
+         * @param {Object} [options]
+         * @param {boolean} [options.recovered=false] - Recovery launch
+         */
+        start( { recovered = false } = {} ) {
+            try {
+                settle_after_restart( thread_id, store )
+                seed_thread_queue( { thread_id, session, config, rules, workspace, store } )
+                update_thread_meta( thread_id, meta => ( {
+                    ...meta,
+                    launches: [ ...new Set( [ ...meta.launches || [], session.babysit_id ] ) ],
+                    name: session.name || meta.name || null,
+                    repo_key,
+                } ), store )
+                if( repo_key ) {
+                    const queued = new Set( executor.read().items.map( item => item.id ) )
+                    enqueue_asks( orphaned_claims( repo_key, thread_id, queued, asks_store ) )
+                }
+            } catch ( error ) {
+                log.warn( `Thread setup failed for ${ thread_id }: ${ error.message }` )
+            }
+            event( recovered ? `recover` : `launch`, recovered ? `Recovered` : session.resumed_from ? `Resumed` : `Launched`, {
+                agent: session.agent, resumed_from: session.resumed_from || null,
+            } )
+            wake()
+        },
+
+        /**
+         * One monitor tick: readiness, stats, wakeups, asks, publication.
+         * @param {Object} input - assess_readiness input plus `turn`, `stuck`
+         * @returns {{ ready: boolean, blocked: string|null }}
+         */
+        observe( { screen, activity, turn = null, idle_seconds = 0, input_allowed = true, logout = false, limit = false, stuck: is_stuck = false } ) {
+
+            const tick_at = now()
+            const elapsed = Math.min( tick_at - last_tick_at, MAX_TICK_S * 1_000 )
+            last_tick_at = tick_at
+            if( activity === `idle` ) idle_ms += elapsed
+            else active_ms += elapsed
+            stuck = is_stuck
+
+            const next = assess_readiness( { agent, screen, activity, turn, idle_seconds, frozen, input_allowed, logout, limit } )
+            if( next.ready && !readiness.ready ) ready_since = tick_at
+            if( !next.ready ) ready_since = null
+            if( next.ready !== readiness.ready || next.blocked !== readiness.blocked ) mark_dirty()
+            readiness = next
+
+            if( turn_ended( activity, turn ) ) wake( { flush: true } )
+            else if( activity !== `idle` && tick_at - ingested_at >= INGEST_RUNNING_MS ) wake()
+            last_activity = activity
+
+            read_queue_cached()
+            if( tick_at - asks_polled_at >= ASKS_POLL_MS ) poll_asks()
+            if( tick_at - stats_flushed_at >= STATS_FLUSH_MS ) flush_stats()
+            publish()
+
+            return readiness
+
+        },
+
+        /**
+         * The item to type now, if any (the monitor checks its own input owners first).
+         * @returns {{ item: Object, interrupt: boolean }|null}
+         */
+        next_delivery() {
+            return select_queue_item( queue, {
+                readiness,
+                ready_for_s: ready_since === null ? 0 : ( now() - ready_since ) / 1_000,
+                loop_idle_s: loop_idle_timeout( rules, config ),
+                now: now(),
+                frozen,
+            } )
+        },
+
+        /**
+         * Type one selected item into the pane.
+         * @param {Object} item - Selected item
+         * @param {string} target - Exact tmux pane
+         * @returns {Promise<boolean>}
+         */
+        deliver( item, target ) {
+            executor.target = target
+            ready_since = null
+            return executor.deliver( item )
+        },
+
+        /**
+         * A web queue request.
+         * @param {Object} request - Validated monitor request
+         * @returns {string} Result message
+         */
+        queue( request ) {
+            const { op, item, item_id, to, resolution } = request
+            mutate_queue( thread_id, document => apply_queue_op( document, {
+                op, ...item ? { item } : {}, ...item_id ? { item_id } : {}, ...to !== undefined ? { to } : {}, ...resolution ? { resolution } : {},
+            }, { source: `web`, now } ), store )
+            read_queue_cached()
+            return { add: `Queued`, update: `Updated`, remove: `Removed`, move: `Moved`, pause: `Queue paused`, resume: `Queue resumed`, clear: `Queue cleared`, ack_uncertain: resolution === `drop` ? `Dropped` : `Will resend` }[ op ]
+        },
+
+        /** A person typed or the web sent input: the queue is no longer "dry" */
+        on_user_input() {
+            dry = false
+            mark_dirty()
+        },
+
+        /** `babysit freeze` mark changed */
+        on_frozen( mark ) {
+            const was = frozen
+            frozen = Boolean( mark )
+            if( frozen !== was ) {
+                event( frozen ? `freeze` : `unfreeze`, frozen ? `Frozen` : `Unfrozen` )
+                readiness = { ready: false, blocked: null }
+                ready_since = null
+            }
+        },
+
+        event,
+
+        /**
+         * Fields the monitor publishes in state/<sid>.json.
+         * @param {Object} [listing] - `{ unread }` from the bridge's tmux listing
+         * @returns {Object}
+         */
+        state( { unread = false } = {} ) {
+            const meta = read_thread_meta( thread_id, store )
+            const ready = readiness.ready && !frozen
+            return {
+                ready,
+                blocked: frozen ? null : readiness.blocked,
+                needs: needs_of( { ready, blocked: readiness.blocked, ask: open_ask, stuck, unread, dry } ),
+                queue: { paused: Boolean( queue.paused ), items: queue.items || [] },
+                summary: meta.summary || null,
+                plan: meta.plan || [],
+                stats: {
+                    tokens: meta.stats?.tokens || 0,
+                    input_tokens: meta.stats?.input_tokens || 0,
+                    output_tokens: meta.stats?.output_tokens || 0,
+                    active_s: Math.round( ( meta.stats?.active_s || 0 ) + active_ms / 1_000 ),
+                    idle_s: Math.round( ( meta.stats?.idle_s || 0 ) + idle_ms / 1_000 ),
+                },
+                versions: { babysit: pkg_version, protocol: PROTOCOL },
+            }
+        },
+
+        /**
+         * Session ending: last transcript read (flushing the final reply),
+         * stats, the close event and one last publication.
+         * @param {Object} [options] - `{ reason }`
+         * @returns {Promise<void>}
+         */
+        async close( { reason = null } = {} ) {
+            if( closed ) return
+            await wake( { flush: true } )
+            closed = true
+            flush_stats()
+            event( `close`, `Closed`, { reason } )
+            publish( true )
+        },
+
+    }
+
+}
