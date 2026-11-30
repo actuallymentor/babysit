@@ -3,9 +3,8 @@ import { join } from 'path'
 
 import { log } from '../utils/log.js'
 import { send_text } from '../tmux/send.js'
-import { execute_segments } from '../babysit/actions.js'
 import { expand_segments, split_segments } from '../babysit/segments.js'
-import { claim_deliveries, delivery_text, mark_ask_delivered, orphaned_claims, read_asks, repo_key_for } from '../asks/store.js'
+import { claim_deliveries, delivery_text, mark_ask_delivered, mark_asks_dropped, orphaned_claims, read_asks, release_claim, repo_key_for } from '../asks/store.js'
 import { session_original_workspace } from '../sessions/store.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { PROTOCOL } from '../web_bridge/protocol.js'
@@ -35,6 +34,9 @@ const STATS_FLUSH_MS = 60_000
 const LIVE_STATE_MS = 30_000
 const MAX_TICK_S = 10
 const MAX_JOURNAL_PUBLISH = 500
+// A claimed answer whose thread has published nothing this long (no live
+// monitor, no resume under way) goes back to the repo for another thread
+const RECLAIM_AFTER_MS = 5 * 60_000
 
 const pkg_version = ( () => {
     try {
@@ -45,28 +47,40 @@ const pkg_version = ( () => {
 } )()
 
 /**
- * Threads in a repository with a fresh monitor state file on the bridge.
+ * When each thread of a repository last published monitor state on the bridge.
  * @param {string} repo_key - Repository key (= state `workspace`)
- * @param {Object} [options] - `{ directory, now }`
- * @returns {Set<string>}
+ * @param {Object} [options] - `{ directory }`
+ * @returns {Map<string, number>} thread_id → newest updated_at (epoch ms)
  */
-export const live_threads_in_repo = ( repo_key, { directory = WEB_BRIDGE_DIR, now = Date.now() } = {} ) => {
-    const live = new Set()
+export const threads_seen_in_repo = ( repo_key, { directory = WEB_BRIDGE_DIR } = {} ) => {
+    const seen = new Map()
     const { state } = web_bridge_paths( directory )
     let names = []
     try {
         names = readdirSync( state ).filter( name => name.endsWith( `.json` ) ).slice( 0, 500 )
     } catch {
-        return live
+        return seen
     }
     for( const name of names ) {
         try {
             const value = JSON.parse( readFileSync( join( state, name ), `utf8` ) )
-            if( value?.workspace === repo_key && value.thread_id && now - Date.parse( value.updated_at ) < LIVE_STATE_MS ) live.add( value.thread_id )
+            const at = Date.parse( value?.updated_at )
+            if( value?.workspace !== repo_key || !value.thread_id || Number.isNaN( at ) ) continue
+            seen.set( value.thread_id, Math.max( at, seen.get( value.thread_id ) ?? -Infinity ) )
         } catch { /* half-written or foreign */ }
     }
-    return live
+    return seen
 }
+
+/**
+ * Threads in a repository with a fresh monitor state file on the bridge.
+ * @param {string} repo_key - Repository key (= state `workspace`)
+ * @param {Object} [options] - `{ directory, now }`
+ * @returns {Set<string>}
+ */
+export const live_threads_in_repo = ( repo_key, { directory = WEB_BRIDGE_DIR, now = Date.now() } = {} ) => new Set(
+    [ ...threads_seen_in_repo( repo_key, { directory } ) ].filter( ( [ , at ] ) => now - at < LIVE_STATE_MS ).map( ( [ thread_id ] ) => thread_id )
+)
 
 /**
  * @param {Object} options
@@ -223,16 +237,54 @@ export const create_thread_runtime = ( {
         mark_dirty()
     }
 
+    /**
+     * Answers queued in a thread that has gone quiet (closed, not resuming)
+     * return to the repo: pull the still-pending item from that thread's
+     * queue under its lock first, then release the claim. A dropped item
+     * (tombstone) marks the answer dropped instead; one being sent stays put.
+     * @param {Object[]} asks - Ask documents
+     * @param {Map<string, number>} seen - threads_seen_in_repo
+     * @returns {number} Answers returned to repo scope
+     */
+    const return_stale_claims = ( asks, seen ) => {
+        let returned = 0
+        const now_ms = now()
+        for( const ask of asks ) {
+            const { state, thread_id: holder, claimed_at } = ask.delivery || {}
+            if( state !== `queued` || !holder || holder === thread_id ) continue
+            if( now_ms - ( seen.get( holder ) ?? -Infinity ) < RECLAIM_AFTER_MS ) continue
+            if( claimed_at && now_ms - Date.parse( claimed_at ) < RECLAIM_AFTER_MS ) continue
+            let outcome = `absent`
+            mutate_queue( holder, document => {
+                if( ( document.dropped || [] ).includes( ask.id ) ) outcome = `dropped`
+                const index = document.items.findIndex( item => item.id === ask.id )
+                if( outcome === `dropped` || index === -1 ) return document
+                if( document.items[ index ].state !== `pending` ) outcome = `busy`
+                else {
+                    document.items.splice( index, 1 )
+                    outcome = `pulled`
+                }
+                return document
+            }, store )
+            if( outcome === `dropped` ) mark_asks_dropped( repo_key, holder, [ ask.id ], asks_store )
+            else if( outcome !== `busy` && release_claim( repo_key, ask.id, holder, asks_store ) ) returned++
+        }
+        return returned
+    }
+
     const poll_asks = () => {
         if( !repo_key ) return
         asks_polled_at = now()
         try {
             const asks = read_asks( repo_key, asks_store ).asks || []
             open_ask = asks.some( ask => ask.thread_id === thread_id && ask.status === `open` )
-            if( !asks.some( ask => ask.delivery?.state === `pending` ) ) return
+            // Liveness comes from bridge state files: without a bridge every thread looks gone
+            const seen = publishing() ? threads_seen_in_repo( repo_key, { directory: bridge_directory } ) : null
+            const returned = seen ? return_stale_claims( asks, seen ) : 0
+            if( !returned && !asks.some( ask => ask.delivery?.state === `pending` ) ) return
             const live = live_threads_in_repo( repo_key, { directory: bridge_directory, now: now() } )
             live.add( thread_id )
-            enqueue_asks( claim_deliveries( repo_key, thread_id, { live_threads: live, ...asks_store } ) )
+            enqueue_asks( claim_deliveries( repo_key, thread_id, { live_threads: live, now, ...asks_store } ) )
         } catch ( error ) {
             log.debug( `Ask deliveries failed for ${ thread_id }: ${ error.message }` )
         }
@@ -240,21 +292,23 @@ export const create_thread_runtime = ( {
 
     // ── Queue delivery ──────────────────────────────────────────────
 
-    const send_item = async ( item, target ) => {
-        // LOOP.md / yaml texts keep their === steps: each waits for the agent
+    // LOOP.md / yaml texts keep their === steps: one per readiness-gated delivery
+    const segments_of = item => {
         const segments = [ `loop`, `yaml` ].includes( item.source ) ? expand_segments( split_segments( item.text ), config ) : []
-        if( segments.length > 1 ) return execute_segments( target, segments, { send_text_fn } )
-        await send_text_fn( target, item.text )
+        return segments.length > 1 ? segments : [ item.text ]
     }
 
     const executor = create_queue_executor( {
         thread_id,
         store,
         now,
-        send: item => send_item( item, executor.target ),
+        segments_of,
+        send: ( item, text ) => send_text_fn( executor.target, text ),
+        on_sent: item => {
+            if( item.source === `ask` && repo_key ) mark_ask_delivered( repo_key, item.id, asks_store )
+        },
         on_delivered: item => {
             event( `queue`, item.text.slice( 0, 200 ), { item_id: item.id, trigger: item.trigger, source: item.source } )
-            if( item.source === `ask` && repo_key ) mark_ask_delivered( repo_key, item.id, asks_store )
             const left = executor.read().items.filter( entry => entry.state === `pending` )
             dry = item.trigger !== `repeat` && !left.length
         },
@@ -281,6 +335,14 @@ export const create_thread_runtime = ( {
         }
         return queue
     }
+
+    const selection_context = () => ( {
+        readiness,
+        ready_for_s: ready_since === null ? 0 : ( now() - ready_since ) / 1_000,
+        loop_idle_s: loop_idle_timeout( rules, config ),
+        now: now(),
+        frozen,
+    } )
 
     // ── Stats and publication ───────────────────────────────────────
 
@@ -355,8 +417,10 @@ export const create_thread_runtime = ( {
                     repo_key,
                 } ), store )
                 if( repo_key ) {
-                    const queued = new Set( executor.read().items.map( item => item.id ) )
-                    enqueue_asks( orphaned_claims( repo_key, thread_id, queued, asks_store ) )
+                    const document = executor.read()
+                    const queued = new Set( document.items.map( item => item.id ) )
+                    mark_asks_dropped( repo_key, thread_id, document.dropped, asks_store )
+                    enqueue_asks( orphaned_claims( repo_key, thread_id, queued, { ...asks_store, dropped_ids: document.dropped || [] } ) )
                 }
             } catch ( error ) {
                 log.warn( `Thread setup failed for ${ thread_id }: ${ error.message }` )
@@ -385,7 +449,8 @@ export const create_thread_runtime = ( {
             stuck = is_stuck
 
             const next = assess_readiness( { agent, screen, activity, turn, idle_seconds, frozen, input_allowed, logout, limit } )
-            if( next.ready && !readiness.ready ) ready_since = tick_at
+            // Start the timer whenever ready and unset, not only on a false → true edge
+            if( next.ready && ready_since === null ) ready_since = tick_at
             if( !next.ready ) ready_since = null
             if( next.ready !== readiness.ready || next.blocked !== readiness.blocked ) mark_dirty()
             readiness = next
@@ -408,13 +473,7 @@ export const create_thread_runtime = ( {
          * @returns {{ item: Object, interrupt: boolean }|null}
          */
         next_delivery() {
-            return select_queue_item( queue, {
-                readiness,
-                ready_for_s: ready_since === null ? 0 : ( now() - ready_since ) / 1_000,
-                loop_idle_s: loop_idle_timeout( rules, config ),
-                now: now(),
-                frozen,
-            } )
+            return select_queue_item( queue, selection_context() )
         },
 
         /**
@@ -425,12 +484,15 @@ export const create_thread_runtime = ( {
          */
         deliver( item, target ) {
             executor.target = target
+            // Judged again under the queue lock: still unpaused, still this item
+            const context = selection_context()
+            const eligible = document => select_queue_item( document, context )?.item.id === item.id
             // Readiness must be re-earned: an agent that stays (or looks) idle
             // after the paste never flips ready → not ready, so without this
             // reset ready_since stays null and the next item waits forever
             readiness = { ready: false, blocked: null }
             ready_since = null
-            return executor.deliver( item )
+            return executor.deliver( item, { eligible } )
         },
 
         /**
@@ -444,6 +506,8 @@ export const create_thread_runtime = ( {
                 op, ...item ? { item } : {}, ...item_id ? { item_id } : {}, ...to !== undefined ? { to } : {}, ...resolution ? { resolution } : {},
             }, { source: `web`, now } ), store )
             read_queue_cached()
+            // A removed answer is dropped for good, not re-claimed later
+            if( repo_key && [ `remove`, `clear`, `ack_uncertain` ].includes( op ) ) mark_asks_dropped( repo_key, thread_id, queue.dropped, asks_store )
             return { add: `Queued`, update: `Updated`, remove: `Removed`, move: `Moved`, pause: `Queue paused`, resume: `Queue resumed`, clear: `Queue cleared`, ack_uncertain: resolution === `drop` ? `Dropped` : `Will resend` }[ op ]
         },
 

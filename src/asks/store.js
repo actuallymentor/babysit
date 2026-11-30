@@ -13,11 +13,14 @@ import { mutate_json_store, read_json_store } from '../web_host/json_store.js'
  *   asks/<repo_key>.json  { rev, repo, asks: [ask] }
  *   ask: { id, thread_id, babysit_id, agent, text, created_at,
  *          status: open | resolved | dismissed, resolved_at?, response?,
- *          delivery?: { state: pending | queued | delivered, deliver: idle | now, thread_id? } }
+ *          delivery?: { state: pending | queued | delivered | dropped, deliver: idle | now, thread_id?, claimed_at? } }
  *
  * Responding records the answer and a pending delivery in one locked write.
  * A live monitor in the repo later claims the delivery into its thread queue,
- * so an answer given while no session runs waits for the next one.
+ * so an answer given while no session runs waits for the next one. An
+ * answer queued in a thread that went away returns to repo scope
+ * (`release_claim`) after its item is pulled from that thread's queue; one a
+ * person dropped from a queue is `dropped` and never redelivered.
  */
 
 const MAX_CLOSED = 200
@@ -146,13 +149,13 @@ export const delivery_text = ask => `This is a response to your note: ${ ask.tex
  * @param {string} [options.root=ASKS_DIR] - Store root
  * @returns {Object[]} Claimed asks, to enqueue as `delivery_text( ask )`
  */
-export const claim_deliveries = ( repo_key, thread_id, { live_threads, root = ASKS_DIR } ) => {
+export const claim_deliveries = ( repo_key, thread_id, { live_threads, root = ASKS_DIR, now = Date.now } ) => {
 
     let claimed = []
     mutate_asks( repo_key, document => {
         claimed = document.asks.filter( ask => ask.delivery?.state === `pending`
             && ( ask.thread_id === thread_id || !live_threads.has( ask.thread_id ) ) )
-        for( const ask of claimed ) ask.delivery = { ...ask.delivery, state: `queued`, thread_id }
+        for( const ask of claimed ) ask.delivery = { ...ask.delivery, state: `queued`, thread_id, claimed_at: new Date( now() ).toISOString() }
     }, root )
 
     return claimed
@@ -171,6 +174,49 @@ export const mark_ask_delivered = ( repo_key, ask_id, { root = ASKS_DIR } = {} )
 }
 
 /**
+ * Record answers a person dropped from a thread's queue (the queue's
+ * `dropped` tombstones), so no claim repair brings them back.
+ * @param {string} repo_key - Repository key
+ * @param {string} thread_id - Thread whose queue held them
+ * @param {string[]} ask_ids - Dropped ask ids
+ * @param {Object} [options] - `{ root }`
+ * @returns {void}
+ */
+export const mark_asks_dropped = ( repo_key, thread_id, ask_ids = [], { root = ASKS_DIR } = {} ) => {
+    const ids = new Set( ask_ids )
+    if( !ids.size ) return
+    const read = read_asks( repo_key, { root } ).asks
+    if( !read.some( ask => ids.has( ask.id ) && ask.delivery?.state === `queued` && ask.delivery.thread_id === thread_id ) ) return
+    mutate_asks( repo_key, document => {
+        for( const ask of document.asks ) {
+            if( ids.has( ask.id ) && ask.delivery?.state === `queued` && ask.delivery.thread_id === thread_id ) ask.delivery.state = `dropped`
+        }
+    }, root )
+}
+
+/**
+ * Return a claimed answer to repo scope. Only after the caller pulled the
+ * still-pending item out of the old thread's queue under that queue's lock,
+ * so exactly one copy can exist at any moment.
+ * @param {string} repo_key - Repository key
+ * @param {string} ask_id - Ask
+ * @param {string} from_thread - Thread the claim must still name
+ * @param {Object} [options] - `{ root }`
+ * @returns {boolean} Whether it went back to pending
+ */
+export const release_claim = ( repo_key, ask_id, from_thread, { root = ASKS_DIR } = {} ) => {
+    let released = false
+    mutate_asks( repo_key, document => {
+        const ask = document.asks.find( entry => entry.id === ask_id )
+        if( ask?.delivery?.state !== `queued` || ask.delivery.thread_id !== from_thread ) return
+        const { thread_id, claimed_at, ...delivery } = ask.delivery
+        ask.delivery = { ...delivery, state: `pending` }
+        released = true
+    }, root )
+    return released
+}
+
+/**
  * Claims this thread holds whose queue item is gone without delivery (a crash
  * between claim and enqueue). The caller re-enqueues them.
  * @param {string} repo_key - Repository key
@@ -178,9 +224,11 @@ export const mark_ask_delivered = ( repo_key, ask_id, { root = ASKS_DIR } = {} )
  * @param {Set<string>} queued_ids - Item ids currently in the thread's queue
  * @param {Object} [options]
  * @param {string} [options.root=ASKS_DIR] - Store root
+ * @param {string[]} [options.dropped_ids=[]] - The queue's `dropped` tombstones: a person removed them
  * @returns {Object[]} Asks to re-enqueue
  */
-export const orphaned_claims = ( repo_key, thread_id, queued_ids, { root = ASKS_DIR } = {} ) =>
+export const orphaned_claims = ( repo_key, thread_id, queued_ids, { root = ASKS_DIR, dropped_ids = [] } = {} ) =>
     read_asks( repo_key, { root } ).asks.filter( ask => ask.delivery?.state === `queued`
         && ask.delivery.thread_id === thread_id
-        && !queued_ids.has( ask.id ) )
+        && !queued_ids.has( ask.id )
+        && !dropped_ids.includes( ask.id ) )

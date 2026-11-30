@@ -36,6 +36,12 @@ export const select_queue_item = ( queue, { readiness, ready_for_s, loop_idle_s,
 
     for( const item of pending ) {
 
+        // A later === step waits for the agent like any idle item, whatever its trigger
+        if( item.segment && item.trigger !== `repeat` ) {
+            if( settled ) return { item, interrupt: false }
+            continue
+        }
+
         if( item.trigger === `idle` && settled ) return { item, interrupt: false }
         if( item.trigger !== `at` ) continue
 
@@ -48,6 +54,7 @@ export const select_queue_item = ( queue, { readiness, ready_for_s, loop_idle_s,
     }
 
     const repeat = pending.find( item => item.trigger === `repeat` )
+    if( repeat?.segment && settled ) return { item: repeat, interrupt: false }
     if( repeat && readiness.ready && ready_for_s >= loop_idle_s ) return { item: repeat, interrupt: false }
 
     return null
@@ -58,34 +65,51 @@ export const select_queue_item = ( queue, { readiness, ready_for_s, loop_idle_s,
  * Bind delivery to one thread.
  * @param {Object} options
  * @param {string} options.thread_id - Thread
- * @param {Function} options.send - async ( item ) => void; types the item into the pane
- * @param {Function} [options.on_delivered] - ( item ) => void; journal, asks
+ * @param {Function} options.send - async ( item, text ) => void; types one step into the pane
+ * @param {Function} [options.segments_of] - ( item ) => string[]; the item's === steps
+ * @param {Function} [options.on_sent] - ( item ) => void; durable bookkeeping that must land
+ *   before the item leaves the queue (asks), so a crash in between cannot replay it
+ * @param {Function} [options.on_delivered] - ( item ) => void; journal, dry flag
  * @param {Object} [options.store] - `{ root }` for the thread store (tests)
  * @param {Function} [options.now=Date.now] - Clock seam
  * @returns {{ read: Function, deliver: Function }}
  */
-export const create_queue_executor = ( { thread_id, send, on_delivered = () => {}, store = {}, now = Date.now } ) => ( {
+export const create_queue_executor = ( {
+    thread_id,
+    send,
+    segments_of = item => [ item.text ],
+    on_sent = () => {},
+    on_delivered = () => {},
+    store = {},
+    now = Date.now,
+} ) => ( {
 
     read: () => read_queue( thread_id, store ),
 
     /**
-     * Persist `sending` before any input, type, then persist delivery. A
-     * failed send may have landed partly, so it becomes `uncertain`.
-     * @param {Object} item - Selected pending item
-     * @returns {Promise<boolean>} Whether the item went out
+     * Claim under the lock, type the claimed snapshot's next step, then
+     * persist delivery. A failed send may have landed partly: `uncertain`.
+     * @param {Object} selected - Item chosen by select_queue_item
+     * @param {Object} [options]
+     * @param {Function} [options.eligible] - ( queue, item ) => still due; re-run under the lock
+     * @returns {Promise<boolean>} Whether a step went out
      */
-    async deliver( item ) {
+    async deliver( selected, { eligible } = {} ) {
 
+        let item = null
         try {
-            mark_sending( thread_id, item.id, { ...store, now } )
+            item = mark_sending( thread_id, selected.id, { ...store, now, eligible } )
         } catch ( error ) {
-            // Edited, removed or taken by another writer since selection
-            log.debug( `Queue item ${ item.id } not sent: ${ error.message }` )
+            // Edited, removed, paused or taken by another writer since selection
+            log.debug( `Queue item ${ selected.id } not sent: ${ error.message }` )
             return false
         }
 
+        const segments = segments_of( item )
+        const text = segments[ Math.min( item.segment || 0, segments.length - 1 ) ] ?? item.text
+
         try {
-            await send( item )
+            await send( item, text )
         } catch ( error ) {
             log.warn( `Queue delivery failed for ${ thread_id }: ${ error.message }` )
             mutate_queue( thread_id, queue => {
@@ -96,7 +120,17 @@ export const create_queue_executor = ( { thread_id, send, on_delivered = () => {
             return false
         }
 
-        mark_delivered( thread_id, item.id, store )
+        // Asks are marked delivered while the item still sits `sending`: a crash
+        // here leaves an uncertain item, never a claim that looks orphaned
+        const last = ( item.segment || 0 ) + 1 >= segments.length
+        try {
+            if( last ) await on_sent( item )
+        } catch ( error ) {
+            log.debug( `Queue delivery bookkeeping failed: ${ error.message }` )
+        }
+
+        const finished = mark_delivered( thread_id, item.id, { ...store, segments: segments.length } )
+        if( !finished ) return true
         try {
             await on_delivered( item )
         } catch ( error ) {

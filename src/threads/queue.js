@@ -10,10 +10,13 @@ import { thread_dir } from './journal.js'
  * A thread's message queue. One document per thread, shared by the monitor
  * (delivery), the dispatcher (dormant threads), the CLI and asks.
  *
- *   { rev, seeded, paused, items: [{ id, text, trigger, at?, busy, state, source, created_at, sent_at? }] }
+ *   { rev, seeded, paused, dropped?, items: [{ id, text, trigger, at?, busy, state, source, created_at, sent_at?, segment? }] }
  *
  * States: pending → sending (persisted before typing) → removed on delivery
- * (repeat items return to pending). A `sending` item found after a restart
+ * (repeat items return to pending). A LOOP.md / yaml text with `===` steps
+ * goes out one step per delivery: `segment` is the next step's index and the
+ * item stays pending until its last step. `dropped` lists ask ids a person
+ * removed, so an ask claim is never resurrected from a missing item. A `sending` item found after a restart
  * becomes `uncertain`: the person decides between resend and drop, because
  * replaying input that may already have landed is worse than asking.
  */
@@ -21,6 +24,14 @@ import { thread_dir } from './journal.js'
 export const QUEUE_SOURCES = [ `web`, `cli`, `yaml`, `loop`, `ask` ]
 
 const empty_queue = () => ( { seeded: false, paused: false, items: [] } )
+
+// Ask ids remembered after a person drops their item (newest kept)
+const MAX_DROPPED = 50
+
+const remember_dropped = ( queue, items ) => {
+    const ids = items.filter( item => item.source === `ask` ).map( item => item.id )
+    if( ids.length ) queue.dropped = [ ...queue.dropped || [], ...ids ].slice( -MAX_DROPPED )
+}
 const queue_path = ( thread_id, root ) => join( thread_dir( thread_id, root ), `queue.json` )
 
 /**
@@ -97,6 +108,8 @@ export const apply_queue_op = ( queue, body, { source = `web`, now = Date.now } 
         const { id, ...fields } = body.item
         const next = { ...current, ...fields }
         if( next.trigger !== `at` ) delete next.at
+        // New text, new steps: start again from the first
+        delete next.segment
         validate_queue_item( { id, text: next.text, trigger: next.trigger, ...next.at ? { at: next.at } : {}, busy: next.busy } )
         if( next.trigger === `repeat` && queue.items.some( ( item, i ) => i !== index && item.trigger === `repeat` ) ) throw new Error( `A thread has one repeating item; edit it instead` )
         queue.items[ index ] = next
@@ -106,7 +119,7 @@ export const apply_queue_op = ( queue, body, { source = `web`, now = Date.now } 
     case `remove`: {
         const index = find_index( queue, body.item_id )
         if( queue.items[ index ].state === `sending` ) throw new Error( `That item is being sent` )
-        queue.items.splice( index, 1 )
+        remember_dropped( queue, queue.items.splice( index, 1 ) )
         break
     }
 
@@ -119,12 +132,15 @@ export const apply_queue_op = ( queue, body, { source = `web`, now = Date.now } 
 
     case `pause`: queue.paused = true; break
     case `resume`: queue.paused = false; break
-    case `clear`: queue.items = queue.items.filter( item => item.state === `sending` ); break
+    case `clear`:
+        remember_dropped( queue, queue.items.filter( item => item.state !== `sending` ) )
+        queue.items = queue.items.filter( item => item.state === `sending` )
+        break
 
     case `ack_uncertain`: {
         const index = find_index( queue, body.item_id )
         if( queue.items[ index ].state !== `uncertain` ) throw new Error( `That item is not waiting for a decision` )
-        if( body.resolution === `drop` ) queue.items.splice( index, 1 )
+        if( body.resolution === `drop` ) remember_dropped( queue, queue.items.splice( index, 1 ) )
         else queue.items[ index ].state = `pending`
         break
     }
@@ -156,28 +172,66 @@ export const seed_queue = ( thread_id, items, { root = THREADS_DIR, now = Date.n
 }, { root } )
 
 /**
- * Mark an item as being typed, before any input reaches the pane.
- * @returns {Object} Written queue
+ * Claim an item for typing, before any input reaches the pane. Under the
+ * lock the queue is judged again (pause, edits, eligibility), and the item
+ * returned is the stored one: the caller types exactly this snapshot.
+ * @param {string} thread_id - Thread
+ * @param {string} item_id - Selected item
+ * @param {Object} [options]
+ * @param {Function} [options.eligible] - ( queue, item ) => whether it may still go out
+ * @param {string} [options.root=THREADS_DIR] - Store root
+ * @param {Function} [options.now=Date.now] - Clock seam
+ * @returns {Object} The claimed item (a copy)
  */
-export const mark_sending = ( thread_id, item_id, { root = THREADS_DIR, now = Date.now } = {} ) => mutate_queue( thread_id, queue => {
-    const item = queue.items[ find_index( queue, item_id ) ]
-    if( item.state !== `pending` ) throw new Error( `Queue item is not pending` )
-    item.state = `sending`
-    item.sent_at = new Date( now() ).toISOString()
-    return queue
-}, { root } )
+export const mark_sending = ( thread_id, item_id, { eligible = () => true, root = THREADS_DIR, now = Date.now } = {} ) => {
+
+    let claimed = null
+    mutate_queue( thread_id, queue => {
+        const item = queue.items[ find_index( queue, item_id ) ]
+        if( item.state !== `pending` ) throw new Error( `Queue item is not pending` )
+        if( queue.paused ) throw new Error( `Queue is paused` )
+        if( !eligible( queue, item ) ) throw new Error( `Queue item is no longer due` )
+        item.state = `sending`
+        item.sent_at = new Date( now() ).toISOString()
+        claimed = { ...item }
+        return queue
+    }, { root } )
+
+    return claimed
+
+}
 
 /**
- * Record a delivered item: one-shot items leave, the repeat item re-arms.
- * @returns {Object} Written queue
+ * Record a delivered step. The last step finishes the item: one-shot items
+ * leave, the repeat item re-arms at its first step. Earlier steps return the
+ * item to pending at its next step, so each one waits for readiness again.
+ * @param {string} thread_id - Thread
+ * @param {string} item_id - Item
+ * @param {Object} [options]
+ * @param {number} [options.segments=1] - Steps the item's text has
+ * @param {string} [options.root=THREADS_DIR] - Store root
+ * @returns {boolean} Whether the item is finished
  */
-export const mark_delivered = ( thread_id, item_id, { root = THREADS_DIR } = {} ) => mutate_queue( thread_id, queue => {
-    const index = queue.items.findIndex( item => item.id === item_id )
-    if( index === -1 ) return queue
-    if( queue.items[ index ].trigger === `repeat` ) queue.items[ index ].state = `pending`
-    else queue.items.splice( index, 1 )
-    return queue
-}, { root } )
+export const mark_delivered = ( thread_id, item_id, { segments = 1, root = THREADS_DIR } = {} ) => {
+
+    let finished = true
+    mutate_queue( thread_id, queue => {
+        const index = queue.items.findIndex( item => item.id === item_id )
+        if( index === -1 ) return queue
+        const item = queue.items[ index ]
+        const next = ( item.segment || 0 ) + 1
+        finished = next >= segments
+        if( !finished ) Object.assign( item, { state: `pending`, segment: next } )
+        else if( item.trigger === `repeat` ) {
+            item.state = `pending`
+            delete item.segment
+        } else queue.items.splice( index, 1 )
+        return queue
+    }, { root } )
+
+    return finished
+
+}
 
 /**
  * After a monitor (re)start: anything left `sending` may or may not have landed.

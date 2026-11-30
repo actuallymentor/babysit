@@ -1,0 +1,299 @@
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { mkdtempSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+
+import { get_agent } from '../src/agents/index.js'
+import { read_asks, repo_key_for, respond_ask, add_ask, claim_deliveries } from '../src/asks/store.js'
+import { create_queue_executor, select_queue_item } from '../src/queue/executor.js'
+import { apply_queue_op, mutate_queue, new_queue_item, read_queue } from '../src/threads/queue.js'
+import { assess_readiness, interruptible } from '../src/threads/readiness.js'
+import { create_thread_runtime } from '../src/threads/runtime.js'
+
+/**
+ * Review fixes for queue/ask delivery: segmented items, claim under the
+ * lock, readiness timer, blocked turns, ask bookkeeping.
+ */
+
+let dir
+beforeEach( () => {
+    dir = mkdtempSync( join( tmpdir(), `babysit-delivery-safety-` ) )
+} )
+afterEach( () => rmSync( dir, { recursive: true, force: true } ) )
+
+const CLAUDE_IDLE = `✻ Done\n────────────────────\n❯ \n────────────────────\n  ⏵⏵ bypass permissions on (shift+tab to cycle)`
+const START = Date.parse( `2026-11-30T12:00:00Z` )
+
+const runtime_for = ( session, extra = {} ) => {
+    let now = START
+    const sent = []
+    const runtime = create_thread_runtime( {
+        session,
+        agent: get_agent( `claude` ),
+        config: { prompts: { loop: `Keep going` }, idle_timeout_s: 300 },
+        rules: [],
+        workspace: join( dir, `repo` ),
+        publishing: extra.publishing,
+        deps: {
+            now: () => now,
+            store: { root: join( dir, `threads` ) },
+            asks_store: { root: join( dir, `asks` ) },
+            bridge_directory: join( dir, `bridge` ),
+            send_text_fn: async ( target, text ) => sent.push( text ),
+            run_python: null,
+            model: null,
+            settings: { enabled: false },
+        },
+    } )
+    const tick = ( seconds = 1 ) => {
+        now += seconds * 1_000
+    }
+    // Ready long enough for an idle item
+    const settle = () => {
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        tick( 6 )
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+    }
+    return { runtime, sent, tick, settle }
+}
+
+const session_for = ( thread_id, extra = {} ) => ( { babysit_id: `b-${ thread_id }`, thread_id, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers: [], ...extra } )
+const threads = () => ( { root: join( dir, `threads` ) } )
+const asks = () => ( { root: join( dir, `asks` ) } )
+const repo_key = () => repo_key_for( join( dir, `repo` ) )
+
+describe( `readiness: a blocked turn outranks activity`, () => {
+
+    it( `a permission-blocked turn is a dialog even while the pane looks busy`, () => {
+        const turn = { reports_turns: true, state: `blocked` }
+        for( const activity of [ `running`, `waiting` ] ) {
+            const readiness = assess_readiness( { agent: get_agent( `claude` ), screen: CLAUDE_IDLE, activity, turn, idle_seconds: 1 } )
+            expect( readiness ).toEqual( { ready: false, blocked: `dialog` } )
+            // busy=interrupt items must not type into it
+            expect( interruptible( readiness ) ).toBe( false )
+        }
+    } )
+
+} )
+
+describe( `segmented queue items`, () => {
+
+    it( `send one === step per readiness-gated delivery; the item stays until its last step`, async () => {
+        const { runtime, sent, settle } = runtime_for( session_for( `s1` ) )
+        runtime.start()
+        mutate_queue( `s1`, queue => {
+            queue.items.push( new_queue_item( { id: `y`, text: `step one\n===\nstep two` }, `yaml` ) )
+        }, threads() )
+
+        settle()
+        await runtime.deliver( runtime.next_delivery().item, `%1` )
+        expect( sent ).toEqual( [ `step one` ] )
+        expect( read_queue( `s1`, threads() ).items[ 0 ] ).toMatchObject( { id: `y`, state: `pending`, segment: 1 } )
+
+        // The agent is working, or an approval dialog is up: the next step waits
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `running` } )
+        expect( runtime.next_delivery() ).toBe( null )
+        runtime.observe( { screen: `Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel`, activity: `idle` } )
+        expect( runtime.next_delivery() ).toBe( null )
+
+        settle()
+        await runtime.deliver( runtime.next_delivery().item, `%1` )
+        expect( sent ).toEqual( [ `step one`, `step two` ] )
+        expect( read_queue( `s1`, threads() ).items ).toEqual( [] )
+    } )
+
+    it( `the repeat item cycles its steps; later steps wait only for the settle window`, async () => {
+        const { runtime, sent, settle, tick } = runtime_for( session_for( `s2` ) )
+        runtime.start()
+        mutate_queue( `s2`, queue => {
+            queue.items.push( new_queue_item( { id: `r`, text: `a\n===\nb`, trigger: `repeat` }, `loop` ) )
+        }, threads() )
+
+        settle()
+        tick( 300 )
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        await runtime.deliver( runtime.next_delivery().item, `%1` )
+        settle()
+        await runtime.deliver( runtime.next_delivery().item, `%1` )
+        expect( sent ).toEqual( [ `a`, `b` ] )
+        // Re-armed at its first step, waiting for the loop timeout again
+        expect( read_queue( `s2`, threads() ).items[ 0 ] ).toMatchObject( { state: `pending` } )
+        expect( read_queue( `s2`, threads() ).items[ 0 ].segment ).toBeUndefined()
+        settle()
+        expect( runtime.next_delivery() ).toBe( null )
+    } )
+
+    it( `a busy=interrupt timed item interrupts only with its first step`, () => {
+        const items = [ { id: `t`, text: `x`, trigger: `at`, at: new Date( START - 1 ).toISOString(), busy: `interrupt`, state: `pending`, source: `yaml`, segment: 1 } ]
+        const busy = { ready: false, blocked: null }
+        expect( select_queue_item( { items }, { readiness: busy, ready_for_s: 0, loop_idle_s: 300, now: START } ) ).toBe( null )
+        expect( select_queue_item( { items }, { readiness: { ready: true, blocked: null }, ready_for_s: 6, loop_idle_s: 300, now: START } ).item.id ).toBe( `t` )
+    } )
+
+    it( `editing an item restarts its steps`, () => {
+        const queue = { items: [ { id: `y`, text: `a\n===\nb`, trigger: `idle`, busy: `wait`, state: `pending`, source: `yaml`, segment: 1 } ] }
+        apply_queue_op( queue, { op: `update`, item: { id: `y`, text: `c\n===\nd` } } )
+        expect( queue.items[ 0 ].segment ).toBeUndefined()
+    } )
+
+} )
+
+describe( `claim under the queue lock`, () => {
+
+    const add = ( id, fields = {} ) => mutate_queue( `c`, queue => apply_queue_op( queue, { op: `add`, item: { id, text: id, trigger: `idle`, ...fields } } ), threads() )
+
+    it( `a queue paused after selection sends nothing`, async () => {
+        add( `a` )
+        const sent = []
+        const executor = create_queue_executor( { thread_id: `c`, store: threads(), send: async ( item, text ) => sent.push( text ) } )
+        const selected = read_queue( `c`, threads() ).items[ 0 ]
+        mutate_queue( `c`, queue => apply_queue_op( queue, { op: `pause` } ), threads() )
+        expect( await executor.deliver( selected ) ).toBe( false )
+        expect( sent ).toEqual( [] )
+        expect( read_queue( `c`, threads() ).items[ 0 ].state ).toBe( `pending` )
+    } )
+
+    it( `sends the stored item, not the stale selection`, async () => {
+        add( `a` )
+        const sent = []
+        const executor = create_queue_executor( { thread_id: `c`, store: threads(), send: async ( item, text ) => sent.push( text ) } )
+        const selected = read_queue( `c`, threads() ).items[ 0 ]
+        mutate_queue( `c`, queue => apply_queue_op( queue, { op: `update`, item: { id: `a`, text: `edited` } } ), threads() )
+        expect( await executor.deliver( selected ) ).toBe( true )
+        expect( sent ).toEqual( [ `edited` ] )
+    } )
+
+    it( `an item no longer eligible under the lock stays pending`, async () => {
+        add( `a` )
+        const sent = []
+        const executor = create_queue_executor( { thread_id: `c`, store: threads(), send: async ( item, text ) => sent.push( text ) } )
+        const selected = read_queue( `c`, threads() ).items[ 0 ]
+        // Rescheduled for later in the meantime
+        mutate_queue( `c`, queue => apply_queue_op( queue, { op: `update`, item: { id: `a`, trigger: `at`, at: new Date( Date.now() + 3_600_000 ).toISOString() } } ), threads() )
+        const context = { readiness: { ready: true, blocked: null }, ready_for_s: 60, loop_idle_s: 300 }
+        const eligible = queue => select_queue_item( queue, context )?.item.id === selected.id
+        expect( await executor.deliver( selected, { eligible } ) ).toBe( false )
+        expect( sent ).toEqual( [] )
+        expect( read_queue( `c`, threads() ).items[ 0 ].state ).toBe( `pending` )
+    } )
+
+} )
+
+describe( `readiness timer`, () => {
+
+    it( `restarts whenever ready with no timer, so a refused claim cannot stall the queue`, async () => {
+        const { runtime, sent, settle } = runtime_for( session_for( `r1` ) )
+        runtime.start()
+        runtime.queue( { op: `add`, item: { id: `a`, text: `first`, trigger: `idle` } } )
+        settle()
+        const selected = runtime.next_delivery().item
+        // Removed between selection and claim
+        runtime.queue( { op: `remove`, item_id: `a` } )
+        expect( await runtime.deliver( selected, `%1` ) ).toBe( false )
+
+        runtime.queue( { op: `add`, item: { id: `b`, text: `second`, trigger: `idle` } } )
+        settle()
+        await runtime.deliver( runtime.next_delivery().item, `%1` )
+        expect( sent ).toEqual( [ `second` ] )
+    } )
+
+} )
+
+describe( `ask delivery bookkeeping`, () => {
+
+    const answered = ( thread_id = `a1` ) => {
+        const ask = add_ask( { repo: join( dir, `repo` ), thread_id, babysit_id: `b-${ thread_id }`, agent: `claude`, text: `Which db?` }, asks() )
+        respond_ask( repo_key(), ask.id, `Postgres`, asks() )
+        return ask
+    }
+    const delivery = id => read_asks( repo_key(), asks() ).asks.find( ask => ask.id === id ).delivery
+
+    it( `marks the ask delivered while its item still sits in the queue`, async () => {
+        const ask = answered()
+        const { runtime, settle } = runtime_for( session_for( `a1` ) )
+        runtime.start()
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        let in_queue_at_mark = null
+        const executor = create_queue_executor( {
+            thread_id: `a1`, store: threads(), send: async () => {},
+            on_sent: () => {
+                in_queue_at_mark = read_queue( `a1`, threads() ).items.find( item => item.id === ask.id )?.state
+            },
+        } )
+        await executor.deliver( read_queue( `a1`, threads() ).items[ 0 ] )
+        expect( in_queue_at_mark ).toBe( `sending` )
+
+        // Through the runtime too
+        const other = answered()
+        settle()
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        settle()
+        await runtime.deliver( runtime.next_delivery().item, `%1` )
+        expect( delivery( other.id ).state ).toBe( `delivered` )
+    } )
+
+    it( `a removed ask item is dropped and never re-enqueued on restart`, () => {
+        const ask = answered()
+        const first = runtime_for( session_for( `a1` ) )
+        first.runtime.start()
+        first.runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        expect( read_queue( `a1`, threads() ).items.map( item => item.id ) ).toEqual( [ ask.id ] )
+
+        first.runtime.queue( { op: `remove`, item_id: ask.id } )
+        expect( delivery( ask.id ).state ).toBe( `dropped` )
+        runtime_for( session_for( `a1`, { babysit_id: `b-again` } ) ).runtime.start()
+        expect( read_queue( `a1`, threads() ).items ).toEqual( [] )
+    } )
+
+    it( `a dormant-queue removal (no live monitor) leaves a tombstone the next launch honours`, () => {
+        const ask = answered()
+        claim_deliveries( repo_key(), `a1`, { live_threads: new Set( [ `a1` ] ), ...asks() } )
+        mutate_queue( `a1`, queue => {
+            queue.items.push( new_queue_item( { id: ask.id, text: `answer` }, `ask` ) )
+        }, threads() )
+        // The dispatcher edits the store directly
+        mutate_queue( `a1`, queue => apply_queue_op( queue, { op: `clear` } ), threads() )
+        expect( read_queue( `a1`, threads() ).dropped ).toEqual( [ ask.id ] )
+
+        runtime_for( session_for( `a1` ) ).runtime.start()
+        expect( read_queue( `a1`, threads() ).items ).toEqual( [] )
+        expect( delivery( ask.id ).state ).toBe( `dropped` )
+    } )
+
+    it( `an answer queued in a gone thread moves to a live one: exactly one copy`, () => {
+        const ask = answered( `gone` )
+        claim_deliveries( repo_key(), `gone`, { live_threads: new Set( [ `gone` ] ), now: () => START, ...asks() } )
+        mutate_queue( `gone`, queue => {
+            queue.items.push( new_queue_item( { id: ask.id, text: `answer` }, `ask` ) )
+        }, threads() )
+
+        const { runtime, tick } = runtime_for( session_for( `live` ), { publishing: () => true } )
+        runtime.start()
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        // Too soon: the claimer may be resuming
+        expect( delivery( ask.id ).thread_id ).toBe( `gone` )
+
+        tick( 6 * 60 )
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        expect( read_queue( `gone`, threads() ).items ).toEqual( [] )
+        expect( read_queue( `live`, threads() ).items.map( item => item.id ) ).toEqual( [ ask.id ] )
+        expect( delivery( ask.id ) ).toMatchObject( { state: `queued`, thread_id: `live` } )
+    } )
+
+    it( `an item mid-send in the gone thread is left alone`, () => {
+        const ask = answered( `gone` )
+        claim_deliveries( repo_key(), `gone`, { live_threads: new Set( [ `gone` ] ), now: () => START, ...asks() } )
+        mutate_queue( `gone`, queue => {
+            queue.items.push( { ...new_queue_item( { id: ask.id, text: `answer` }, `ask` ), state: `uncertain` } )
+        }, threads() )
+
+        const { runtime, tick } = runtime_for( session_for( `live` ), { publishing: () => true } )
+        runtime.start()
+        tick( 6 * 60 )
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        expect( read_queue( `gone`, threads() ).items ).toHaveLength( 1 )
+        expect( read_queue( `live`, threads() ).items ).toEqual( [] )
+        expect( delivery( ask.id ).thread_id ).toBe( `gone` )
+    } )
+
+} )
