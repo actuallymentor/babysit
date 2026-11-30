@@ -1,7 +1,7 @@
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync, fsyncSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { ATTACHMENT_MAX_BYTES, HOST_REQUEST_FILE, IDENTIFIER, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_MAX_TOTAL_BYTES, UPLOAD_TTL_MS, host_request_name, monitor_request_name, validate_host_request, validate_monitor_request } from './protocol.js'
+import { ATTACHMENT_MAX_BYTES, HOST_REQUEST_FILE, IDENTIFIER, MAX_TEXT_BYTES, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_MAX_TOTAL_BYTES, UPLOAD_TTL_MS, host_request_name, monitor_request_name, validate_host_request, validate_monitor_request } from './protocol.js'
 import { log } from 'mentie'
 import { compute_views } from './views.js'
 
@@ -41,6 +41,13 @@ const restart_notice = what => `Restart this session to enable ${ what }`
 
 const finite = value => typeof value === `number` && Number.isFinite( value ) ? value : null
 const short_text = value => typeof value === `string` ? value.slice( 0, 200 ) : null
+
+// Cut at a UTF-8 byte cap without splitting a character (lone surrogates are dropped)
+const bounded_text = ( value, max_bytes ) => {
+    const bytes = Buffer.from( value, `utf8` )
+    if( bytes.length <= max_bytes ) return value
+    return bytes.subarray( 0, max_bytes ).toString( `utf8` ).replace( /\uFFFD$/u, `` )
+}
 const amount = value => finite( value ) ?? short_text( value )
 const iso_time = value => typeof value === `string` && value.length <= 40 && Number.isFinite( Date.parse( value ) ) ? value : null
 const label = value => typeof value === `string` && /^[\w./:@ -]{1,64}$/.test( value ) ? value : null
@@ -85,7 +92,9 @@ const normalize_queue = queue => {
             id: item.id,
             source: short_text( item.source ),
             state: QUEUE_ITEM_STATES.includes( item.state ) ? item.state : `pending`,
-            text: item.text.slice( 0, 2_000 ),
+            // The full item: the queue panel edits it, so a cut here would truncate on save.
+            // Same cap the protocol accepts for queue text; previews shorten on their own.
+            text: bounded_text( item.text, MAX_TEXT_BYTES ),
             trigger: [ `idle`, `at`, `repeat` ].includes( item.trigger ) ? item.trigger : `idle`,
         } ) ),
     }

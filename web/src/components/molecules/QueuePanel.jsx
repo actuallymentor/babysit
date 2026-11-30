@@ -32,7 +32,8 @@ const Item = styled.li`
     padding: 0.5rem 0.5rem 0.5rem 0.25rem;
 
     > svg { color: var(--muted); cursor: grab; height: 1rem; margin-top: 0.25rem; width: 1rem; }
-    p { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+    /* Rows preview; the full text (up to 16 KiB) opens in the editor */
+    p { -webkit-box-orient: vertical; display: -webkit-box; -webkit-line-clamp: 6; margin: 0; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }
     textarea { border: 1px solid var(--border); border-radius: 0.5rem; font: inherit; min-height: 4rem; padding: 0.5rem; resize: vertical; width: 100%; }
 `
 
