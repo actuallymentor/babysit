@@ -122,7 +122,7 @@ describe( `claude setup-token in auth init`, () => {
     } )
 
     it( `replaces only its own rc block, leaves user lines, and stays 0600`, () => {
-        const files = { rc: `if true; then\n  export CLAUDE_CODE_OAUTH_TOKEN=mine\nfi\nexport CLAUDE_CODE_OAUTH_TOKEN=x PUSHOVER_USER=u\n# Claude setup-token from babysit auth init, 2025-01-01; expires ~2026-01-01\nexport CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-old\nFOO=1\n` }
+        const files = { rc: `if true; then\n  export CLAUDE_CODE_OAUTH_TOKEN=mine\nfi\nexport CLAUDE_CODE_OAUTH_TOKEN=x SAMPLE_USER=u\n# Claude setup-token from babysit auth init, 2025-01-01; expires ~2026-01-01\nexport CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-old\nFOO=1\n` }
         const modes = []
         save_claude_token( TOKEN, {
             path: `rc`,
@@ -131,10 +131,10 @@ describe( `claude setup-token in auth init`, () => {
             write: ( path, content, options ) => ( files[ path ] = content, modes.push( options.mode ) ),
             chmod: ( path, mode ) => modes.push( mode ),
         } )
-        expect( files.rc ).toBe( `if true; then\n  export CLAUDE_CODE_OAUTH_TOKEN=mine\nfi\nexport CLAUDE_CODE_OAUTH_TOKEN=x PUSHOVER_USER=u\nFOO=1\n\n# Claude setup-token from babysit auth init, 2026-10-10; expires ~2027-10-10\nexport CLAUDE_CODE_OAUTH_TOKEN=${ TOKEN }\n` )
+        expect( files.rc ).toBe( `if true; then\n  export CLAUDE_CODE_OAUTH_TOKEN=mine\nfi\nexport CLAUDE_CODE_OAUTH_TOKEN=x SAMPLE_USER=u\nFOO=1\n\n# Claude setup-token from babysit auth init, 2026-10-10; expires ~2027-10-10\nexport CLAUDE_CODE_OAUTH_TOKEN=${ TOKEN }\n` )
         expect( modes ).toEqual( [ 0o600, 0o600 ] )
 
-        const sourced = spawnSync( `bash`, [ `-c`, `${ files.rc }printf %s "$CLAUDE_CODE_OAUTH_TOKEN $PUSHOVER_USER"` ], { encoding: `utf8`, env: { PATH: process.env.PATH } } )
+        const sourced = spawnSync( `bash`, [ `-c`, `${ files.rc }printf %s "$CLAUDE_CODE_OAUTH_TOKEN $SAMPLE_USER"` ], { encoding: `utf8`, env: { PATH: process.env.PATH } } )
         expect( sourced.stdout ).toBe( `${ TOKEN } u` )
     } )
 

@@ -73,7 +73,7 @@ ${ comment_block( initial_prompt ) }
 #     commands:
 #         notify_command: >
 #             curl -f -X POST -d \\
-#                 "token=$PUSHOVER_TOKEN&user=$PUSHOVER_USER&title=Babysit&message=I need your input&url=&priority=0" https://api.pushover.net/1/messages.json
+#                 "message=I need your input" "$NOTIFY_URL"
 
 # Supervision rules, checked top-down every second; the first match acts.
 #

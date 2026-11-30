@@ -19,16 +19,16 @@ const with_rc = ( contents, run ) => {
 describe( `load_babysitrc`, () => {
 
     it( `merges exported and plain assignments, ignoring rc output`, () => with_rc(
-        `echo noisy\nexport PUSHOVER_TOKEN=tok\nPUSHOVER_USER="u s"\nPATH="$PATH:/extra"\n`,
+        `echo noisy\nexport SAMPLE_TOKEN=tok\nSAMPLE_USER="u s"\nPATH="$PATH:/extra"\n`,
         path => {
             const env = { PATH: `/bin:/usr/bin`, KEEP: `same` }
             const changed = load_babysitrc( { env, path } )
-            expect( env.PUSHOVER_TOKEN ).toBe( `tok` )
-            expect( env.PUSHOVER_USER ).toBe( `u s` )
+            expect( env.SAMPLE_TOKEN ).toBe( `tok` )
+            expect( env.SAMPLE_USER ).toBe( `u s` )
             expect( env.PATH ).toBe( `/bin:/usr/bin:/extra` )
             expect( env.KEEP ).toBe( `same` )
             expect( env[ BABYSITRC_LOADED_ENV ] ).toBe( `1` )
-            expect( changed.sort() ).toEqual( [ `PATH`, `PUSHOVER_TOKEN`, `PUSHOVER_USER` ] )
+            expect( changed.sort() ).toEqual( [ `PATH`, `SAMPLE_TOKEN`, `SAMPLE_USER` ] )
         },
     ) )
 

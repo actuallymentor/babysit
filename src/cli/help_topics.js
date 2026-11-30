@@ -439,8 +439,6 @@ no login at all); babysit doctor --auth verifies a login and caches it for
   host CLI       after 1h: one ~3s prompt through your own claude/codex
   container      after 6h: re-verifies and refreshes the launch cache
   session pane   a session showing the agent's logged-out message triggers a check
-With PUSHOVER_TOKEN and PUSHOVER_USER (e.g. in ~/.babysitrc) it pushes logout
-alerts and usage alerts at 90%.
 
 Subcommands:
   status    Cache ages and checker state (default)
@@ -516,7 +514,7 @@ Examples:
 
 1. Installs the 10-minute checker for your user: a systemd user timer on Linux
    (and enables lingering so it runs while you are logged out), a launchd agent
-   on macOS. PUSHOVER_* set now are written into the schedule.
+   on macOS.
 2. Offers a one-year Claude token when CLAUDE_CODE_OAUTH_TOKEN is unset: runs
    claude setup-token (approve in the browser), then asks you to paste the
    printed token, proves it with one prompt, and saves it to ~/.babysitrc

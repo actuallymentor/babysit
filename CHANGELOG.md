@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Removed
+- Built-in Pushover alerts (logged-out and 90% usage pushes, account-switch notes) and `PUSHOVER_*` handling. `babysit auth check` still quietly re-verifies logins; a session pane showing a lost login still re-stages the host login and requests a check. Use a `notify_command` rule for your own notifications.
+
 ## 2.8.2 — 2026-11-17
 
 ### Fixed
