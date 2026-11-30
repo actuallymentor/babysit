@@ -275,7 +275,7 @@ describe( `keys and attachments`, () => {
         expect( calls.text ).toEqual( [ `see screenshot\n\n[Attached image: /tmp/babysit-attachments/${ good }.png]` ] )
         expect( readdirSync( join( directory, `requests`, `uploads` ) ) ).toEqual( [] )
 
-        // A fake PNG is refused and removed
+        // A fake PNG is refused (the spool sweep expires it)
         const bad = randomUUID()
         writeFileSync( join( directory, `requests`, `uploads`, `${ bad }.png` ), `not an image`, { mode: 0o600 } )
         write( directory, request( { kind: `text`, text: `hi`, attachments: [ bad ] } ) )
