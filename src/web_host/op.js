@@ -6,6 +6,7 @@ import { close_session, cmd_recover } from '../cli/recover.js'
 import { cmd_restart } from '../cli/restart.js'
 import { cmd_resume } from '../cli/resume.js'
 import { cmd_freeze } from '../cli/freeze.js'
+import { inspect_docker_container_state, stop_docker_container } from '../docker/file_transport.js'
 import { write_atomic_json } from '../web_bridge/files.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
 import { authorize_workspace, read_web_roots } from './authorize.js'
@@ -31,6 +32,29 @@ export const OP_KINDS = [ `launch`, `close`, `restart`, `freeze`, `resume`, `rec
 
 // The child already holds the lifecycle lock when it calls close_session
 const held = () => () => {}
+
+const CLOSE_SETTLE_MS = 20_000
+const LIVE_CONTAINER = new Set( [ `running`, `paused`, `restarting` ] )
+
+/**
+ * Whether a close whose `docker stop` reported failure (its 30 s cleanup limit
+ * on a loaded host) closed the session anyway: the record says a person closed
+ * it and the container is gone or no longer running within a short wait.
+ * @param {string} babysit_id - Launch
+ * @param {Object} [seams] - `{ load, inspect, wait_ms, poll_ms }`
+ * @returns {Promise<boolean>}
+ */
+export const closed_anyway = async ( babysit_id, { load = load_exact, inspect = inspect_docker_container_state, wait_ms = CLOSE_SETTLE_MS, poll_ms = 1_000 } = {} ) => {
+    const session = load( babysit_id )
+    if( session?.expected_open !== false || session.close_reason !== `user` ) return false
+    const deadline = Date.now() + wait_ms
+    for( ;; ) {
+        const state = await inspect( session.container_id || session.container_name ).catch( () => `unknown` )
+        if( state === null || !LIVE_CONTAINER.has( String( state ).trim() ) && state !== `unknown` ) return true
+        if( Date.now() >= deadline ) return false
+        await new Promise( resolve => setTimeout( resolve, poll_ms ) )
+    }
+}
 
 /**
  * Babysit argv for a web launch; parsed by the normal CLI parser.
@@ -63,10 +87,17 @@ export const run_web_op = async ( op, {
     chdir = directory => process.chdir( directory ),
     bridge_dir = WEB_BRIDGE_DIR,
     fence = {},
+    settled = closed_anyway,
 } = {} ) => {
 
     const fenced = fn => with_fenced_launch( op, fn, { bridge_dir, ...fence } )
-    const fenced_close = () => fenced( session => close( session, {}, { lock: held } ) )
+    // Remember whether the close got as far as stopping the container
+    let stopping = false
+    const stop = container => {
+        stopping = true
+        return stop_docker_container( container )
+    }
+    const fenced_close = () => fenced( session => close( session, {}, { lock: held, stop } ) )
 
     switch ( op.kind ) {
 
@@ -81,7 +112,12 @@ export const run_web_op = async ( op, {
     }
 
     case `close`: {
-        await fenced_close()
+        try {
+            await fenced_close()
+        } catch ( error ) {
+            // Judge by the outcome, not the CLI exit: a slow `docker stop` still closes
+            if( !stopping || !await settled( op.babysit_id ) ) throw error
+        }
         return { message: `Closed; it will not be recovered`, ref: { babysit_id: op.babysit_id } }
     }
 

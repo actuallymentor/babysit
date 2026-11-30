@@ -17,6 +17,43 @@ import { merge_resume_flags } from './resume.js'
 import { is_monitor_alive } from './monitor_process.js'
 import { set_container_paused } from './freeze.js'
 import { log } from '../utils/log.js'
+import { container_python, ingest_source, live_roots } from '../threads/ingest.js'
+
+// The last transcript read before a close stops the container: bounded, best effort
+const FINAL_READ_MS = 15_000
+
+/**
+ * Journal what the agent wrote since the monitor's last read, while the
+ * container still runs (after `docker stop` the monitor's own close read
+ * finds "container is not running"). Cursors and source_id dedupe make a
+ * concurrent monitor read harmless.
+ * @param {Object} session - Live launch record
+ * @returns {Promise<void>}
+ */
+const final_transcript_read = async session => {
+    if( !session.container_id || !session.agent ) return
+    let timer = null
+    const deadline = new Promise( resolve => {
+        timer = setTimeout( resolve, FINAL_READ_MS )
+    } )
+    try {
+        await Promise.race( [
+            ingest_source( {
+                thread_id: session.thread_id || session.babysit_id,
+                agent: session.agent,
+                ident: session.agent_session_id || ``,
+                roots: live_roots( session ),
+                run_python: container_python( session.container_id ),
+                flush: true,
+            } ),
+            deadline,
+        ] )
+    } catch ( error ) {
+        log.debug( `Final transcript read before close failed: ${ error.message }` )
+    } finally {
+        clearTimeout( timer )
+    }
+}
 
 /** Explain why a durable launch cannot be automatically replayed. */
 export const recovery_blocker = ( session, { replay = true } = {} ) => {
@@ -266,6 +303,7 @@ export const close_session = async ( session, { shutdown = false } = {}, {
     stop = stop_docker_container, kill = kill_session, monitor_alive = is_monitor_alive,
     reconcile = recover_clone_container,
     unpause = container => set_container_paused( container, false ),
+    final_read = final_transcript_read,
 } = {} ) => {
 
     const release = lock( session_lock_key( session ) )
@@ -294,6 +332,8 @@ export const close_session = async ( session, { shutdown = false } = {}, {
         }
         // A paused container cannot take SIGTERM: stop would wait out its whole grace period
         if( latest.frozen_at ) await unpause( latest.container_id ).catch( error => log.debug( `Unpause before close failed: ${ error.message }` ) )
+        // A person's close keeps the final reply: read the transcript while the container runs
+        if( !shutdown && active ) await final_read( latest )
         await stop( latest.container_id || latest.container_name )
         if( active ) await kill( latest.tmux_session )
         if( !monitor_alive( latest.monitor_pid, latest.monitor_token, { boot_id: latest.boot_id } ) ) await reconcile( load( latest.babysit_id ) )
