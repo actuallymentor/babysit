@@ -245,6 +245,23 @@ test( `read-only keys cannot post to any new endpoint`, async () => {
     }
 } )
 
+test( `actions keep the client request id, so a retry writes one request`, async () => {
+    const env = await start_server()
+    try {
+        const cookie = await env.login()
+        const request_id = randomUUID()
+        for( let attempt = 0; attempt < 2; attempt += 1 ) {
+            const acted = await env.call( `/api/sessions/session-1/actions`, { body: { action: `read`, request_id }, cookie, method: `POST` } )
+            assert.equal( acted.status, 202 )
+            assert.equal( acted.body.request_id, request_id )
+        }
+        assert.deepEqual( request_files( env.request_dir ), [ `session-1--epoch-1--${ request_id }.json` ] )
+        assert.equal( read_request( env.request_dir, `session-1--epoch-1--${ request_id }.json` ).action, `read` )
+    } finally {
+        env.stop()
+    }
+} )
+
 test( `queue, keys and messages: shapes, client request ids and capability 409s`, async () => {
     const env = await start_server()
     try {

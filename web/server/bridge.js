@@ -424,12 +424,13 @@ export class BridgeStore {
      * @param {Object} options
      * @param {Object} options.session - Normalized session state
      * @param {string} options.action - One of ACTIONS
+     * @param {string} [options.request_id] - Client operation id, reused on retry
      * @returns {{ request_id: string, status: string }}
      */
-    act( { session, action } ) {
+    act( { session, action, request_id } ) {
         if( !ACTIONS.includes( action ) ) throw Object.assign( new Error( `Unknown action` ), { status_code: 400 } )
         if( !session.actions.includes( action ) ) throw Object.assign( new Error( OUTDATED_MONITOR ), { status_code: 409 } )
-        return this.queue( session, { kind: `action`, action } )
+        return this.queue( session, { kind: `action`, action }, { request_id } )
     }
 
     /**
