@@ -9,6 +9,7 @@ import {
     opendirSync,
     readFileSync,
     readSync,
+    readdirSync,
     renameSync,
     rmSync,
 } from 'fs'
@@ -25,7 +26,10 @@ import { create_launch_channel } from '../sessions/launch_channel.js'
 import { write_atomic_json } from './files.js'
 import { ProtocolError, validate_monitor_request } from './protocol.js'
 import { refresh_account_usage } from './account_usage.js'
-import { load_session } from '../sessions/store.js'
+import { load_session, session_original_workspace } from '../sessions/store.js'
+import { AuthorizationError, authorize_workspace, read_web_roots } from '../web_host/authorize.js'
+import { begin_receipt, finish_receipt } from '../web_host/receipts.js'
+import { WEB_HOST_DIR } from '../utils/paths.js'
 import { thread_id_of } from '../threads/identity.js'
 import { cached_usage, host_cpu_percent } from '../docker/stats.js'
 import { STAGING_DIR, claim_attachment, copy_attachments, sweep_expired, with_attachments } from '../threads/attachments.js'
@@ -205,6 +209,41 @@ const BASIC_CAPABILITIES = [ `text`, `action`, `keys` ]
 export const TMUX_KEYS = { esc: `Escape`, enter: `Enter`, up: `Up`, down: `Down`, tab: `Tab`, ctrl_c: `C-c` }
 
 const UPLOAD_SWEEP_MS = 60_000
+const RECEIPT_TTL_MS = 7 * 24 * 60 * 60_000
+
+// Fields whose change means the web's open detail (queue panel, plan, summary)
+// is stale. Counters that tick every second (stats, activity times) stay out,
+// or every watcher would refetch on every heartbeat.
+const DETAIL_FIELDS = [ `name`, `ready`, `blocked`, `needs`, `queue`, `summary`, `plan`, `preview` ]
+
+const detail_fingerprint = fields => createHash( `sha256` )
+    .update( JSON.stringify( DETAIL_FIELDS.map( key => fields?.[ key ] ?? null ) ) )
+    .digest( `hex` )
+
+/**
+ * Where a launch keeps its request receipts. Host-only: the default bridge
+ * keeps them in ~/.babysit/web-host; a custom bridge root (tests, nested
+ * setups) keeps them beside its own host-only folders, never in requests/.
+ * @param {string} directory - Bridge root
+ * @param {string} session_id - Launch id
+ * @returns {string}
+ */
+const default_receipts_root = ( directory, session_id ) => directory === WEB_BRIDGE_DIR
+    ? join( WEB_HOST_DIR, `monitor-receipts`, session_id )
+    : join( directory, `monitor-receipts`, session_id )
+
+// Drop other launches' receipt folders untouched for a week (crashed monitors never close)
+const prune_launch_receipts = ( root, now_ms ) => {
+    const parent = join( root, `..` )
+    try {
+        for( const entry of readdirSync( parent, { withFileTypes: true } ) ) {
+            const path = join( parent, entry.name )
+            if( entry.isDirectory() && path !== root && now_ms - lstatSync( path ).mtimeMs > RECEIPT_TTL_MS ) rmSync( path, { recursive: true, force: true } )
+        }
+    } catch {
+        // Nothing to prune yet
+    }
+}
 
 const validate_request = ( request, expected, capabilities = MONITOR_CAPABILITIES ) => {
 
@@ -257,6 +296,8 @@ const standalone_completion_reader = session => {
  * @param {Object|null} [options.thread=null] - Thread runtime: `{ state(listing), queue(request) }` adds queue, readiness and thread fields
  * @param {Function|null} [options.stage_fn] - async ( staged ) => container paths; enables attachments
  * @param {string} [options.staging_dir=STAGING_DIR] - Host staging for claimed uploads
+ * @param {string} [options.receipts_root] - Per-launch request receipts (dedupe of retried request ids)
+ * @param {Function} [options.roots_fn] - Realpaths of `web.roots`; restart actions must pass authorize_workspace
  * @returns {Object} Monitor bridge controller
  */
 export const create_web_bridge = ( {
@@ -278,6 +319,8 @@ export const create_web_bridge = ( {
     thread = null,
     stage_fn = session?.container_id ? staged => copy_attachments( session.container_id, staged ) : null,
     staging_dir = STAGING_DIR,
+    receipts_root = null,
+    roots_fn = () => read_web_roots().roots,
 } ) => {
 
     const session_id = session?.babysit_id
@@ -286,6 +329,8 @@ export const create_web_bridge = ( {
     if( !is_safe_identifier( epoch ) ) throw new Error( `Web bridge requires a safe launch epoch` )
 
     const paths = web_bridge_paths( directory )
+    const receipt_options = { root: receipts_root || default_receipts_root( directory, session_id ), now: now_fn }
+    prune_launch_receipts( receipt_options.root, now_fn() )
     const state_path = join( paths.state, `${ session_id }.json` )
     const results = []
     const candidates = []
@@ -294,6 +339,7 @@ export const create_web_bridge = ( {
     let last_message = null
     let last_completion = null
     let revision = 0
+    let detail_seen = null
     let current_activity = `running`
     let request_directory = null
     let container = null
@@ -382,7 +428,7 @@ export const create_web_bridge = ( {
         } )(),
     }
 
-    const state_value = () => ( {
+    const state_document = thread_fields => ( {
         protocol: WEB_BRIDGE_PROTOCOL,
         session_id,
         epoch,
@@ -423,15 +469,29 @@ export const create_web_bridge = ( {
         // The stable conversation this launch belongs to; repo key = `workspace`
         thread_id: session.thread_id || session.babysit_id,
         babysit_id: session.babysit_id,
-        // Readiness, needs, queue, summary, plan, stats, versions
-        ...thread?.state( { unread: listing.unread } ),
+        ...thread_fields,
     } )
+
+    const state_value = () => {
+
+        // Readiness, needs, queue, summary, plan, stats, versions
+        const thread_fields = thread?.state( { unread: listing.unread } )
+
+        // The web refetches a watched detail only when `revision` moves, so a
+        // queue edit, plan or summary change must move it like a new screen
+        const fingerprint = detail_fingerprint( thread_fields )
+        if( detail_seen !== null && fingerprint !== detail_seen ) revision += 1
+        detail_seen = fingerprint
+
+        return state_document( thread_fields )
+
+    }
 
     // A detached child finishing after close() must not resurrect the state file
     let closed = false
     const write_state = () => closed || write_atomic_json( state_path, state_value() )
 
-    const add_result = ( request_id, status, message ) => {
+    const publish_result = ( request_id, status, message ) => {
         results.push( {
             request_id,
             status,
@@ -439,6 +499,44 @@ export const create_web_bridge = ( {
             completed_at: new Date( now_fn() ).toISOString(),
         } )
         if( results.length > MAX_RESULTS ) results.splice( 0, results.length - MAX_RESULTS )
+    }
+
+    // Every outcome also lands in the request's receipt, so a retry of the
+    // same request id re-publishes it instead of typing again
+    const add_result = ( request_id, status, message ) => {
+        publish_result( request_id, status, message )
+        try {
+            finish_receipt( request_id, { status: status === `accepted` ? `done` : `failed`, message, ref: { status } }, receipt_options )
+        } catch ( error ) {
+            log.debug( `Could not record web request receipt ${ request_id }: ${ error.message }` )
+        }
+    }
+
+    /**
+     * Claim a request id before any side effect.
+     * @param {string} request_id - Validated request id
+     * @param {string} kind - Request kind
+     * @returns {boolean} Whether this is the first sighting (run it)
+     */
+    const first_sighting = ( request_id, kind ) => {
+        const { fresh, receipt } = begin_receipt( request_id, { kind }, receipt_options )
+        if( fresh ) return true
+
+        // Seen before: show the stored outcome again; a bare claim means the
+        // first attempt is still running or died mid-way, never run it twice
+        const status = [ `accepted`, `rejected`, `failed` ].includes( receipt.ref?.status ) ? receipt.ref.status : `accepted`
+        publish_result( request_id, status, receipt.message || `Already received` )
+        return false
+    }
+
+    // `web.roots` gates web restarts exactly like the dispatcher's restart kind
+    const authorize_restart = () => {
+        try {
+            authorize_workspace( session_original_workspace( load_session_fn( session_id ) || session ), { roots: roots_fn() } )
+        } catch ( error ) {
+            if( error instanceof AuthorizationError ) throw new RejectedRequest( `Restart from the web is not allowed here. ${ error.message }` )
+            throw error
+        }
     }
 
     /**
@@ -467,6 +565,8 @@ export const create_web_bridge = ( {
 
         if( action === `freeze` && frozen ) throw new RejectedRequest( `Session is already frozen` )
         if( action === `unfreeze` && !frozen ) throw new RejectedRequest( `Session is not frozen` )
+
+        if( action === `restart` || action === `force_restart` ) authorize_restart()
 
         // Only an explicit force_restart (the web asked twice, like rr in watch) may
         // cut off a turn; a plain restart keeps the CLI's busy-session guard
@@ -658,6 +758,9 @@ export const create_web_bridge = ( {
                         capabilities
                     )
 
+                    // Receipt first: a retried request id must never type twice
+                    if( !first_sighting( request_id, request.kind ) ) continue
+
                     if( request.kind === `action` ) {
                         ( { action } = request )
                         await run_action( request_id, request.action, frozen )
@@ -723,6 +826,8 @@ export const create_web_bridge = ( {
         /** Remove this monitor's published state when its session ends. */
         close() {
             closed = true
+            // The epoch dies with this monitor, so no retry can name these ids again
+            rmSync( receipt_options.root, { recursive: true, force: true } )
             completion_reader.close()
             request_directory?.closeSync()
             request_directory = null
