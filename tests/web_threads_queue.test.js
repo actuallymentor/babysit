@@ -59,6 +59,25 @@ describe( `readiness`, () => {
         expect( assess_readiness( { agent: opencode, screen: fixture( `opencode/ready.txt` ), activity: `idle` } ).ready ).toBe( true )
     } )
 
+    it( `a person's Codex draft is not an empty composer`, () => {
+        const idle = fixture( `codex/idle-placeholder-0.171.txt` )
+        const draft = fixture( `codex/draft-0.171.txt` )
+        expect( assess_readiness( { agent: codex, screen: idle, activity: `idle` } ).ready ).toBe( true )
+        expect( assess_readiness( { agent: codex, screen: draft, activity: `idle` } ) ).toEqual( { ready: false, blocked: `unknown` } )
+        // Older builds' dim suggestions and a bare prompt are still empty
+        expect( codex.screen.composer( `› Summarize recent commits\n\n  ? for shortcuts` ) ).toBe( true )
+        expect( codex.screen.composer( `›\n\n  ? for shortcuts` ) ).toBe( true )
+        // A past `› message` with no composer under it is not one either
+        expect( codex.screen.composer( `› fix the flaky upload test\n\n• Working (12s • esc to interrupt)` ) ).toBe( false )
+    } )
+
+    it( `an OpenCode draft that starts like the placeholder is a draft`, () => {
+        const ready = fixture( `opencode/ready.txt` )
+        const draft = ready.replace( /Ask anything(?:\.\.\.|…) "[^"]*"/, `Ask anything about the retry path` )
+        expect( draft ).not.toBe( ready )
+        expect( assess_readiness( { agent: opencode, screen: draft, activity: `idle` } ).blocked ).toBe( `unknown` )
+    } )
+
     it( `ranks needs-you reasons`, () => {
         expect( needs_of( { ready: true, blocked: null, ask: true, unread: true } ) ).toBe( `ask` )
         expect( needs_of( { ready: false, blocked: `limit` } ) ).toBe( `auth` )

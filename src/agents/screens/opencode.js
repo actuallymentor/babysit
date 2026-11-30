@@ -15,11 +15,13 @@ const owned_dialog = screen => {
         || /(?:^|\n)\s*Select variant\s+esc\s*\n/i.test( tail )
 }
 
-// Only the empty `Ask anything` placeholder may take a slash command
+// Only the empty `Ask anything… "<suggestion>"` placeholder may take a slash
+// command or a queued message; a draft that merely starts with "Ask anything" is a draft
+const PLACEHOLDER = /^Ask anything(?:\.\.\.|…)(?:\s+"[^"\n]*")?$/
 const composer_draft = screen => {
     const composer = screen.match( /^\s*┃\n\s*┃\s{2}([^\n]+)\n\s*┃\n\s*┃\s{2}(?:Build|Plan) · /m )?.[ 1 ]?.trim()
     if( composer === undefined ) return `OpenCode's composer is not visible.`
-    if( !composer.startsWith( `Ask anything` ) ) return `OpenCode has a draft in its composer.`
+    if( !PLACEHOLDER.test( composer ) ) return `OpenCode has a draft in its composer.`
     return null
 }
 

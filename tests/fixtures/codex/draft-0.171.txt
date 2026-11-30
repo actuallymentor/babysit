@@ -1,0 +1,10 @@
+› fix the flaky upload test
+
+• I tightened the timing in tests/upload.test.js and reran the suite; all 42
+  tests pass.
+
+─ Worked for 1m 12s ─────────────────────────────────────────────────────────
+
+› also check the retry path in
+
+  ? for shortcuts                                           92% context left
