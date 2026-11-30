@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.13.2 — 2026-11-30
+
+### Fixed
+- Web thread ⋯ menus float above the page: no longer clipped by the sidebar, never scroll internally (flip above the button when there is no room below).
+
 ## 2.13.1 — 2026-11-30
 
 ### Changed
