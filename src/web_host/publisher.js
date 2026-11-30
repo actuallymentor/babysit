@@ -304,7 +304,8 @@ export const create_publisher = ( {
                 recover,
                 version,
             } )
-            offer( `prefs`, { prefs } )
+            // Top-level fields: the web server reads `notify`, `pins`, … directly
+            offer( `prefs`, prefs )
             offer( `asks`, { asks } )
             offer( `brief`, {
                 since,

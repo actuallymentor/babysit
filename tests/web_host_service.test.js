@@ -154,7 +154,7 @@ describe( `publisher`, () => {
             thread_id: `done-1`, name: `Finished`, agent: `codex`, repo_key: repo_key_for( `/code/lib` ),
             closed_at: `2026-11-29T12:00:00.000Z`, summary: `Shipped the parser`, launches: [ `done-1` ],
         } ] )
-        expect( prefs.prefs.brief_seen_at ).toBe( `2026-11-30T00:00:00.000Z` )
+        expect( prefs.brief_seen_at ).toBe( `2026-11-30T00:00:00.000Z` )
         expect( asks.asks ).toMatchObject( [ { text: `Merge it?`, repo_name: `app`, status: `open` } ] )
 
         expect( brief.since ).toBe( `2026-11-30T00:00:00.000Z` )
