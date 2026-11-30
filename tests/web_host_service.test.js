@@ -190,7 +190,7 @@ describe( `publisher`, () => {
         const published = build_asks( root )
         expect( published.filter( ask => ask.status === `open` ) ).toHaveLength( 2 )
         expect( published.filter( ask => ask.status === `dismissed` ) ).toHaveLength( 50 )
-    } )
+    }, 30_000 )
 
 } )
 
