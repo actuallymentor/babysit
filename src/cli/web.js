@@ -2,6 +2,7 @@ import { add_api_key, list_api_keys, remove_api_key } from '../web_bridge/api_ke
 import { initialize_web_bridge } from '../web_bridge/init.js'
 import { install_dispatcher_service, remove_dispatcher_service } from '../web_host/service.js'
 import { serve_dispatcher } from '../web_host/serve.js'
+import { edit_roots, listed_roots } from '../web_host/roots_config.js'
 
 /**
  * Manage read-only API keys for the web JSON API.
@@ -31,6 +32,29 @@ const cmd_web_key = ( { key_action, key_name }, print, keys ) => {
 }
 
 /**
+ * `babysit web roots [add|remove PATH…]`: list or edit the folders the web may
+ * launch in. The dispatcher re-reads them on every request, so no restart.
+ * @param {Object} cmd - Parsed command
+ * @param {Function} print - Output
+ * @param {Object} roots - list/edit seams
+ */
+const cmd_web_roots = ( cmd, print, roots ) => {
+
+    if( cmd.roots_action ) {
+        const { roots: now, changed } = roots.edit( cmd.roots_action, cmd.roots_folders )
+        const verb = cmd.roots_action === `add` ? `Added` : `Removed`
+        print( changed.length ? `${ verb }: ${ changed.join( `, ` ) }` : `Nothing changed` )
+        print( now.length ? `Web roots: ${ now.join( `, ` ) }` : `No web roots: web launches are off` )
+        return
+    }
+
+    const listed = roots.list()
+    if( !listed.length ) return print( `No web roots: web launches are off. Allow one with: babysit web roots add ~/dev` )
+    listed.forEach( root => print( root ) )
+
+}
+
+/**
  * Initialize or rotate the local filesystem bridge used by babysit-web.
  * @param {Object} cmd - Parsed web command
  * @param {Object} [options]
@@ -38,16 +62,19 @@ const cmd_web_key = ( { key_action, key_name }, print, keys ) => {
  * @param {Function} [options.print=console.log] - Output seam
  * @param {Object} [options.keys] - API key seams (add, list, remove)
  * @param {Object} [options.dispatcher] - Dispatcher service seams (install, remove, serve)
+ * @param {Object} [options.roots] - web.roots seams (list, edit)
  */
 export const cmd_web = async ( cmd, {
     initialize = initialize_web_bridge,
     print = console.log,
     keys = { add: add_api_key, list: list_api_keys, remove: remove_api_key },
     dispatcher = { install: install_dispatcher_service, remove: remove_dispatcher_service, serve: serve_dispatcher },
+    roots = { list: listed_roots, edit: edit_roots },
 } = {} ) => {
 
     if( cmd.web_verb === `key` ) return cmd_web_key( cmd, print, keys )
     if( cmd.web_verb === `serve` ) return dispatcher.serve( { print } )
+    if( cmd.web_verb === `roots` ) return cmd_web_roots( cmd, print, roots )
     if( cmd.web_verb !== `init` ) throw new Error( `Unknown web command: ${ cmd.web_verb || `(missing)` }` )
 
     // Only the service goes: the token, the bridge and running sessions stay
@@ -130,6 +157,9 @@ export const cmd_web = async ( cmd, {
     } catch ( error ) {
         print( `Web dispatcher: could not install the service (${ error.message.split( `\n` )[0] }); run babysit web serve yourself.` )
     }
-    print( `Web launches only run under web: roots: in ~/.babysitrc.yaml (none set = no web launches).` )
+    const listed = roots.list()
+    print( listed.length
+        ? `Web launches allowed under: ${ listed.join( `, ` ) } (babysit web roots add|remove PATH)`
+        : `Web launches are off until you allow a folder: babysit web roots add ~/dev` )
 
 }

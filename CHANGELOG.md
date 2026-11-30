@@ -7,10 +7,10 @@
 - Thread page: "where we're at" summary + plan, latest final reply, TL;DR timeline of substantial turns with lifecycle events, built from native transcripts (terminal input included). Summaries use each agent's smallest model on the session's own login; `web: { summaries: false }` turns them off.
 - Per-thread message queue: on idle, at a time, or repeat on idle. `--loop` is now the repeat item; edits survive restart/resume/recover; interrupted sends ask Resend/Drop. `babysit queue`, `launch: queue:` seeds a new thread.
 - `babysit ask "…"` inside sessions: non-blocking questions for you, kept per repo, answered from the web and delivered on the agent's next idle.
-- Web lifecycle via a host dispatcher service (`babysit web init` installs it, `--remove` uninstalls, `babysit web serve` runs it): launch, close (always confirms), resume, recover, restart, freeze, archive, rename, move account, bulk. Launches only inside `web: { roots: [...] }` in `~/.babysitrc.yaml`; presets from repo `babysit.yaml`.
+- Web lifecycle via a host dispatcher service (`babysit web init` installs it, `--remove` uninstalls, `babysit web serve` runs it): launch, close (always confirms), resume, recover, restart, freeze, archive, rename, move account, bulk. Launches only inside allowed folders (`babysit web roots add ~/dev`); presets from repo `babysit.yaml`.
 - Brief: what finished, open asks and stuck threads since the last brief you saw; on demand or after 2 h away.
 - Live updates over SSE (`/api/stream`), retry-safe request ids, send keys, image attachments, offline outbox. New endpoints: threads, fleet, asks, brief, prefs, results, host, uploads.
-- `babysit rename`, `babysit restart --no-continue`.
+- `babysit web roots [add|remove PATH…]` manages the allowed launch folders without editing YAML; `babysit rename`, `babysit restart --no-continue`.
 
 ### Changed
 - `test:all` runs suites concurrently; e2e cases run in a bounded pool (`BABYSIT_E2E_CONCURRENCY`, comma lists in `BABYSIT_E2E_ONLY`/`SKIP`); CI runs as a 4-job matrix. New `test:slice` covers web launch → queue → ask → close.

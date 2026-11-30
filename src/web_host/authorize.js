@@ -16,7 +16,7 @@ import { read_global_config } from '../babysit/yaml.js'
  * No roots means no web launches. Close, freeze, rename and prefs still work.
  */
 
-export const NO_ROOTS_MESSAGE = `Web launches are off: list allowed folders under web: roots: in ~/.babysitrc.yaml (e.g. roots: [ ~/code ])`
+export const NO_ROOTS_MESSAGE = `Web launches are off: allow a folder on the host with babysit web roots add ~/dev`
 
 /** A request the authorization rule refuses; the message is safe to show. */
 export class AuthorizationError extends Error {}

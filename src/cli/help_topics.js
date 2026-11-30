@@ -633,15 +633,17 @@ Examples:
   babysit windows disable laptop
   babysit windows forget laptop`,
 
-    web: () => `Usage: babysit web init [--remove] | babysit web serve | babysit web key add|list|remove [NAME]
+    web: () => `Usage: babysit web init [--remove] | babysit web serve | babysit web key add|list|remove [NAME] | babysit web roots [add|remove PATH…]
 
 Babysit Web is a mobile companion for your sessions (see babysit web init --help).
 babysit web serve runs the host dispatcher that starts, closes and restarts
 sessions for it (see babysit web serve --help).
 Read-only API keys open its JSON API to scripts (see babysit web key --help).
+babysit web roots lists or edits the folders the web may launch sessions in.
 
 Examples:
   babysit web init
+  babysit web roots add ~/dev
   babysit web serve
   babysit web key add grafana`,
 
@@ -655,14 +657,24 @@ threads. Each request runs once, even when the browser retries.
 
 Launch, resume, recover and restart only run in folders under web: roots: in
 ~/.babysitrc.yaml (realpath, existing folders); without roots they are refused.
+Manage them with babysit web roots add|remove PATH (or edit the file).
 Sessions it starts outlive it: on systemd each runs in its own scope.
-
-  web:
-    roots: [ ~/code ]
 
 Examples:
   babysit web serve
   systemctl --user status babysit-web`,
+
+    'web roots': () => `Usage: babysit web roots [add|remove PATH…]
+
+Folders the web app may launch, resume, recover and restart sessions in,
+stored as web: roots: in ~/.babysitrc.yaml (comments and other keys kept).
+Only existing folders and what sits under them count. No roots = no web
+launches; close, freeze and rename still work. Takes effect immediately.
+
+Examples:
+  babysit web roots
+  babysit web roots add ~/dev ~/work
+  babysit web roots remove ~/work`,
 
     'web key': () => `Usage: babysit web key add|list|remove [NAME]
 

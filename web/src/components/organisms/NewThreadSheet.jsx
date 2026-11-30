@@ -168,8 +168,8 @@ export function NewThreadSheet( { prefill } ) {
     </Sheet>
 
     if( !fleet.roots.length ) return <Sheet close={ close } title="New thread">
-        <Notice>No launch roots configured, so the web cannot start threads. Allow folders in <code>~/.babysitrc.yaml</code>:</Notice>
-        <Code>{ `web:\n  roots:\n    - ~/code\n    - ~/work` }</Code>
+        <Notice>No launch roots configured, so the web cannot start threads. Allow folders on the host:</Notice>
+        <Code>{ `babysit web roots add ~/dev` }</Code>
         <p style={ { color: `var(--muted)`, margin: 0 } }>Git repos under these folders appear here. Existing folders only; nothing outside them can launch.</p>
     </Sheet>
 

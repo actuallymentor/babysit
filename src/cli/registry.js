@@ -236,11 +236,13 @@ export const COMMANDS = [
         [ `babysit web init [--remove]`, `Initialize or rotate babysit-web access; installs (or removes) the host dispatcher service` ],
         [ `babysit web serve`, `Run the host dispatcher in the foreground (what the service runs)` ],
         [ `babysit web key add|list|remove`, `Read-only API keys for the babysit-web JSON API` ],
+        [ `babysit web roots [add|remove PATH…]`, `Folders the web may launch sessions in (no roots = no web launches)` ],
     ], subcommands: {
         init: { options: [
             [ `--remove`, `Uninstall the dispatcher service (web access and running sessions stay)` ],
         ] },
         key: {},
+        roots: {},
         serve: {},
     } },
     { name: `mac`, usage: [

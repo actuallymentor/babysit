@@ -428,7 +428,7 @@ describe( `per-session web bridge`, () => {
         write_request( other, action( `restart`, `823e4567-e89b-12d3-a456-426614174000` ) )
         await unconfigured.process_requests()
         expect( runs ).toEqual( [] )
-        expect( read_state( other, unconfigured ).results[0].message ).toMatch( /web: roots:/ )
+        expect( read_state( other, unconfigured ).results[0].message ).toMatch( /babysit web roots/ )
     } )
 
     it( `moves the detail revision when the queue changes, not when counters tick`, async () => {

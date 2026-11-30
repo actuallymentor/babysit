@@ -408,6 +408,7 @@ Every session is a thread: triage what needs you, read where each agent is at, q
 
 ```bash
 babysit web init         # Bridge + dispatcher service, print token; rerun to rotate
+babysit web roots add ~/dev  # Allow web launches in this folder
 babysit web init --remove  # Remove the dispatcher service
 babysit web serve        # Run the dispatcher in the foreground instead
 babysit web key add NAME # Read-only API key, shown once; also list / remove NAME
@@ -433,12 +434,12 @@ docker compose -f examples/compose.web.yml up -d
 
 **Allow launches** (no roots = the web can't launch, resume, recover or restart; close, freeze, rename still work):
 
-```yaml
-# ~/.babysitrc.yaml
-web:
-    roots: [ ~/dev ]          # existing folders inside these only
-    summaries: true           # TL;DRs + "where we're at" via each agent's smallest model; false = off
+```bash
+babysit web roots add ~/dev        # existing folders and everything under them
+babysit web roots                  # list; remove with: babysit web roots remove ~/dev
 ```
+
+Stored as `web: roots:` in `~/.babysitrc.yaml` (comments kept). `web: { summaries: false }` there turns off TL;DRs / "where we're at" (each agent's smallest model).
 
 | Area | What it does |
 |---|---|

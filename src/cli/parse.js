@@ -194,7 +194,9 @@ export const parse_args = ( argv ) => {
         const [ , web_verb ] = positionals
         const allowed = new Set( [ ...HELP_TOKENS, ...VERSION_TOKENS, ...web_verb === `init` ? option_tokens( `web`, `init` ) : [] ] )
         const key_args = web_verb === `key` ? positionals.slice( 2, 4 ).map( String ) : []
-        const unexpected = prepared.slice( 2 ).filter( argument => !allowed.has( argument ) && !key_args.includes( argument ) )
+        // babysit web roots [add|remove PATH…]: any number of folder arguments
+        const roots_args = web_verb === `roots` ? positionals.slice( 2 ).map( String ) : []
+        const unexpected = prepared.slice( 2 ).filter( argument => !allowed.has( argument ) && !key_args.includes( argument ) && !roots_args.includes( argument ) )
 
         if( !web_verb && ( flags.help || flags.version ) ) {
             return { verb: `web`, web_verb: null, agent: null, flags, passthrough: [] }
@@ -207,6 +209,13 @@ export const parse_args = ( argv ) => {
             if( ![ `add`, `list`, `remove` ].includes( key_action ) ) throw new Error( `Usage: babysit web key add|list|remove [NAME]` )
             if( key_action !== `list` && !key_name ) throw new Error( `babysit web key ${ key_action } needs a NAME` )
             if( key_action === `list` && key_name ) throw new Error( `Unknown web argument: ${ key_name }` )
+        }
+
+        if( web_verb === `roots` && !flags.help ) {
+            const [ action, ...folders ] = roots_args
+            if( action && ![ `add`, `remove` ].includes( action ) ) throw new Error( `Usage: babysit web roots [add|remove PATH…]` )
+            if( action && !folders.length ) throw new Error( `babysit web roots ${ action } needs a folder` )
+            return { verb: `web`, web_verb, roots_action: action || null, roots_folders: folders, agent: null, flags, passthrough: [] }
         }
 
         return { verb: `web`, web_verb, key_action, key_name, agent: null, flags, passthrough: [] }
