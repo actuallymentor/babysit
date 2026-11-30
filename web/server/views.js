@@ -53,7 +53,8 @@ export const needs_you = ( sessions, prefs ) => sessions
         return need ? [ { need, session, thread_id: thread_key( session ) } ] : []
     } )
     .sort( ( first, second ) => rank( first.need ) - rank( second.need )
-        || String( second.session.updated_at || `` ).localeCompare( String( first.session.updated_at || `` ) )
+        // updated_at moves on every heartbeat; real activity ranks first when published
+        || String( second.session.last_activity_at || second.session.updated_at || `` ).localeCompare( String( first.session.last_activity_at || first.session.updated_at || `` ) )
         || String( first.session.name ).localeCompare( String( second.session.name ) ) )
     .map( ( { need, session, thread_id } ) => ( { need, session_id: session.session_id, thread_id } ) )
 

@@ -9,8 +9,8 @@ import { run_ask, ASK_ACKNOWLEDGEMENT } from '../src/docker/assets/effort/comman
 import { create_control_bridge } from '../src/control/bridge.js'
 import { create_ask_handler } from '../src/control/ask.js'
 import { read_asks, repo_key_for, respond_ask } from '../src/asks/store.js'
-import { read_journal } from '../src/threads/journal.js'
-import { read_queue } from '../src/threads/queue.js'
+import { append_journal, read_journal } from '../src/threads/journal.js'
+import { mutate_queue, read_queue } from '../src/threads/queue.js'
 import { create_thread_runtime } from '../src/threads/runtime.js'
 import { create_summarizer, parse_summary } from '../src/threads/summary.js'
 import { create_web_bridge } from '../src/web_bridge/bridge.js'
@@ -155,7 +155,48 @@ describe( `thread runtime state`, () => {
 
 } )
 
+describe( `thread runtime row facts`, () => {
+
+    it( `publishes the newest TL;DR as preview, last activity and the next timed item`, () => {
+        const session = { babysit_id: `b4`, thread_id: `t4`, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers: [] }
+        const store = { root: join( dir, `threads` ) }
+        append_journal( `t4`, [
+            { kind: `reply`, text: `Long reply\n\nwith lines`, at: `2026-11-30T11:00:00.000Z` },
+            { kind: `tldr`, text: `Fixed   the parser`, at: `2026-11-30T11:01:00.000Z` },
+        ], store )
+        mutate_queue( `t4`, queue => ( { ...queue, items: [
+            { id: `late`, text: `later`, trigger: `at`, at: `2026-11-30T15:00:00.000Z`, busy: `wait`, state: `pending`, source: `web` },
+            { id: `soon`, text: `soon`, trigger: `at`, at: `2026-11-30T13:00:00.000Z`, busy: `wait`, state: `pending`, source: `web` },
+            { id: `idle`, text: `whenever`, trigger: `idle`, busy: `wait`, state: `pending`, source: `web` },
+        ] } ), store )
+
+        // Row facts come from the journal read that publication does: it needs an open bridge
+        const runtime = create_thread_runtime( {
+            session, agent: get_agent( `claude` ), config: {}, rules: [], workspace: join( dir, `repo` ),
+            publishing: () => true,
+            deps: { now: () => Date.parse( `2026-11-30T12:00:00Z` ), store, asks_store: { root: join( dir, `asks` ) }, bridge_directory: join( dir, `bridge` ), run_python: null, model: null, settings: { enabled: false } },
+        } )
+        expect( runtime.state().preview ).toBeUndefined()
+
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `running` } )
+        expect( runtime.state() ).toMatchObject( {
+            preview: `Fixed the parser`,
+            last_activity_at: `2026-11-30T12:00:00.000Z`,
+            queue: { next_at: `2026-11-30T13:00:00.000Z` },
+        } )
+    } )
+
+} )
+
 describe( `TL;DR summarizer (stub model)`, () => {
+
+    it( `carries the turn's reply id so the web pairs TL;DR and reply`, async () => {
+        const store = { root: join( dir, `threads` ) }
+        const summarizer = create_summarizer( { thread_id: `t5`, store, model: async () => JSON.stringify( { substantial: true, tldr: `Shipped it`, summary: `s`, plan: [] } ) } )
+        summarizer.add( `Agent: ${ `shipping `.repeat( 30 ) }` )
+        await summarizer.run( { turn_end: true, turn_id: `reply:abc` } )
+        expect( read_journal( `t5`, store ) ).toMatchObject( [ { kind: `tldr`, turn_id: `reply:abc` } ] )
+    } )
 
     it( `writes an entry only when the stretch was substantial, and skips short stretches`, async () => {
         const store = { root: join( dir, `threads` ) }

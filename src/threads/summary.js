@@ -203,7 +203,7 @@ export const create_summarizer = ( { thread_id, model, enabled = true, on_change
     let in_flight = null
     let last_at = now()
 
-    const summarize = async ( { turn_end } ) => {
+    const summarize = async ( { turn_end, turn_id } ) => {
         const text = pending
         pending = ``
         last_at = now()
@@ -212,7 +212,7 @@ export const create_summarizer = ( { thread_id, model, enabled = true, on_change
         const verdict = parse_summary( await model( build_summary_prompt( { text, summary: meta.summary, plan: meta.plan } ) ) )
         if( !verdict ) throw new Error( `model answered without a summary` )
 
-        if( verdict.substantial && verdict.tldr ) append_journal( thread_id, [ { kind: `tldr`, text: verdict.tldr, meta: { turn_end } } ], store )
+        if( verdict.substantial && verdict.tldr ) append_journal( thread_id, [ { kind: `tldr`, text: verdict.tldr, ...turn_id ? { turn_id } : {}, meta: { turn_end } } ], store )
         if( turn_end || verdict.substantial ) {
             update_thread_meta( thread_id, current => ( {
                 ...current,
@@ -243,15 +243,16 @@ export const create_summarizer = ( { thread_id, model, enabled = true, on_change
         /**
          * @param {Object} [options]
          * @param {boolean} [options.turn_end=false] - Refresh summary and plan too
+         * @param {string} [options.turn_id] - The turn's reply, so the TL;DR pairs with it
          * @returns {Promise<Object|null>} Verdict, or null when skipped
          */
-        run( { turn_end = false } = {} ) {
+        run( { turn_end = false, turn_id = null } = {} ) {
             if( !enabled || !model || in_flight ) return Promise.resolve( null )
             if( pending.trim().length < MIN_NEW_CHARS ) {
                 last_at = now()
                 return Promise.resolve( null )
             }
-            in_flight = summarize( { turn_end } )
+            in_flight = summarize( { turn_end, turn_id } )
                 .catch( error => {
                     log.info( `Thread summary skipped for ${ thread_id }: ${ error.message }` )
                     return null

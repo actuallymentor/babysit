@@ -42,6 +42,8 @@ const restart_notice = what => `Restart this session to enable ${ what }`
 const finite = value => typeof value === `number` && Number.isFinite( value ) ? value : null
 const short_text = value => typeof value === `string` ? value.slice( 0, 200 ) : null
 const amount = value => finite( value ) ?? short_text( value )
+const iso_time = value => typeof value === `string` && value.length <= 40 && Number.isFinite( Date.parse( value ) ) ? value : null
+const label = value => typeof value === `string` && /^[\w./:@ -]{1,64}$/.test( value ) ? value : null
 
 const normalize_container = container => {
     if( !container || finite( container.memory_bytes ) === null ) return null
@@ -76,6 +78,7 @@ const normalize_queue = queue => {
 
     return {
         paused: queue?.paused === true,
+        next_at: iso_time( queue?.next_at ),
         items: items.filter( item => identifier( item?.id ) && typeof item.text === `string` ).slice( 0, 50 ).map( item => ( {
             at: short_text( item.at ),
             busy: [ `wait`, `interrupt` ].includes( item.busy ) ? item.busy : `wait`,
@@ -157,8 +160,16 @@ const state_summary = state => ( {
     blocked: state.blocked,
     capabilities: state.capabilities,
     needs: state.needs,
-    queue: { count: state.queue.items.length, paused: state.queue.paused, uncertain: state.queue.items.filter( item => item.state === `uncertain` ).length },
+    queue: { count: state.queue.items.length, paused: state.queue.paused, next_at: state.queue.next_at, uncertain: state.queue.items.filter( item => item.state === `uncertain` ).length },
     ready: state.ready,
+    repo_key: state.repo_key,
+    forked_from: state.forked_from,
+    model: state.model,
+    effort: state.effort,
+    account: state.account,
+    preview: state.preview,
+    started_at: state.started_at,
+    last_activity_at: state.last_activity_at,
     stats: state.stats,
     summary: state.summary,
     thread_id: state.thread_id,
@@ -199,6 +210,15 @@ const normalize_state = parsed => {
         container: normalize_container( parsed.container ),
         directory: typeof parsed.directory === `string` ? parsed.directory : ``,
         workspace: typeof parsed.workspace === `string` ? parsed.workspace : ``,
+        // Row facts; monitors before the threads UI omit them
+        repo_key: identifier( parsed.repo_key ) || identifier( parsed.workspace ),
+        forked_from: identifier( parsed.forked_from ),
+        model: label( parsed.model ),
+        effort: label( parsed.effort ),
+        account: label( parsed.account ),
+        preview: short_text( parsed.preview ),
+        started_at: iso_time( parsed.started_at ),
+        last_activity_at: iso_time( parsed.last_activity_at ),
         epoch: parsed.epoch,
         last_message: typeof parsed.last_message === `string` ? parsed.last_message : ``,
         // Epoch seconds of the last human attach; null for sessions nobody opened

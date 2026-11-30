@@ -83,9 +83,10 @@ Heartbeat comments every 25 s. Proxies must not buffer (\`X-Accel-Buffering: no\
 \`\`\`
 {
   generated_at,
-  sessions: [ { session_id, babysit_id, thread_id, name, agent, modifiers, directory, workspace, activity, status,
-                blocked, needs, ready, unread, parked, title, summary, attachment, updated_at, container, last_opened,
-                actions, capabilities, queue: { count, paused, uncertain }, stats, versions } ],
+  sessions: [ { session_id, babysit_id, thread_id, forked_from, name, agent, model, effort, account, modifiers,
+                directory, workspace, repo_key, activity, status, blocked, needs, ready, unread, parked, title,
+                summary, preview, attachment, started_at, last_activity_at, updated_at, container, last_opened,
+                actions, capabilities, queue: { count, paused, next_at, uncertain }, stats, versions } ],
   views: { needs, badge, cost },
   containers: { sessions, sampled, cpu_percent, memory_bytes, host_cpus, host_memory_bytes },
   usage: { fetched_at, stale, agents: [ { agent, account, provider, status, message, limits[] } ] } | null

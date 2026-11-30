@@ -129,6 +129,10 @@ export const create_thread_runtime = ( {
     let dirty = true
     let published_at = -Infinity
     let closed = false
+    // Row facts for the web list: newest TL;DR or reply, and when anything last happened
+    let preview = null
+    let last_entry_at = null
+    let active_at = null
 
     const mark_dirty = () => {
         dirty = true
@@ -174,7 +178,8 @@ export const create_thread_runtime = ( {
             .then( result => {
                 if( result.entries.length || result.tools.length || result.plan ) mark_dirty()
                 summarizer.add( result.digest )
-                if( flush ) summarizer.run( { turn_end: true } )
+                // The TL;DR carries the reply's turn_id so the web pairs them exactly
+                if( flush ) summarizer.run( { turn_end: true, turn_id: result.entries.findLast( entry => entry.kind === `reply` )?.turn_id } )
                 else if( summarizer.due() ) summarizer.run()
             } )
             .catch( error => log.debug( `Journal ingest failed for ${ thread_id }: ${ error.message }` ) )
@@ -292,6 +297,18 @@ export const create_thread_runtime = ( {
         mark_dirty()
     }
 
+    const remember_row_facts = entries => {
+        const latest = entries.findLast( entry => [ `tldr`, `reply` ].includes( entry.kind ) && entry.text )
+        preview = latest ? latest.text.replace( /\s+/g, ` ` ).trim().slice( 0, 200 ) : null
+        last_entry_at = entries.at( -1 )?.at || null
+    }
+
+    // The next timed item, for the web's countdown (repeat items wait on idle, not a clock)
+    const next_due_at = () => ( queue.items || [] )
+        .filter( item => item.trigger === `at` && item.state === `pending` && item.at )
+        .map( item => item.at )
+        .sort()[0] || null
+
     const publish = ( force = false ) => {
         if( !publishing() || !dirty && !force ) return
         if( !force && now() - published_at < PUBLISH_DEBOUNCE_MS ) return
@@ -299,6 +316,8 @@ export const create_thread_runtime = ( {
         published_at = now()
         try {
             const meta = read_thread_meta( thread_id, store )
+            const entries = read_journal( thread_id, { limit: MAX_JOURNAL_PUBLISH, ...store } )
+            remember_row_facts( entries )
             publish_thread( {
                 thread_id,
                 launches: meta.launches || [ session.babysit_id ],
@@ -306,7 +325,7 @@ export const create_thread_runtime = ( {
                 summary: meta.summary || null,
                 plan: meta.plan || [],
                 stats: meta.stats || null,
-                entries: read_journal( thread_id, { limit: MAX_JOURNAL_PUBLISH, ...store } ),
+                entries,
                 tools: meta.tools || [],
             }, { directory: bridge_directory, now } )
         } catch ( error ) {
@@ -359,7 +378,10 @@ export const create_thread_runtime = ( {
             const elapsed = Math.min( tick_at - last_tick_at, MAX_TICK_S * 1_000 )
             last_tick_at = tick_at
             if( activity === `idle` ) idle_ms += elapsed
-            else active_ms += elapsed
+            else {
+                active_ms += elapsed
+                active_at = tick_at
+            }
             stuck = is_stuck
 
             const next = assess_readiness( { agent, screen, activity, turn, idle_seconds, frozen, input_allowed, logout, limit } )
@@ -457,8 +479,10 @@ export const create_thread_runtime = ( {
                 ready,
                 blocked: frozen ? null : readiness.blocked,
                 needs: needs_of( { ready, blocked: readiness.blocked, ask: open_ask, stuck, unread, dry } ),
-                queue: { paused: Boolean( queue.paused ), items: queue.items || [] },
+                queue: { paused: Boolean( queue.paused ), next_at: queue.paused ? null : next_due_at(), items: queue.items || [] },
                 summary: meta.summary || null,
+                ...preview ? { preview } : {},
+                last_activity_at: [ last_entry_at, active_at && new Date( active_at ).toISOString() ].filter( Boolean ).sort().at( -1 ) || null,
                 plan: meta.plan || [],
                 stats: {
                     tokens: meta.stats?.tokens || 0,

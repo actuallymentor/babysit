@@ -63,8 +63,9 @@ export const normalize_session = raw => {
         account: text( raw?.account ),
         modifiers: list( raw?.modifiers ).filter( value => typeof value === `string` ),
         directory: text( raw?.directory ),
-        workspace: text( raw?.workspace ) || text( raw?.directory ),
-        repo_key: text( raw?.repo_key ),
+        // `workspace` is the repo hash (= repo_key), never a path; `directory` is the label
+        workspace: text( raw?.workspace ),
+        repo_key: text( raw?.repo_key ) || text( raw?.workspace ),
         activity: [ `idle`, `running`, `waiting` ].includes( raw?.activity ) ? raw.activity : `unknown`,
         status: [ `frozen`, `stuck` ].includes( raw?.status ) ? raw.status : null,
         blocked: text( raw?.blocked ) || null,
@@ -130,10 +131,15 @@ export const normalize_thread = raw => ( {
     plan: normalize_plan( raw?.plan ),
     stats: object( raw?.stats ),
     entries: list( raw?.entries )
-        .map( entry => ( { id: text( entry?.id ), at: time( entry?.at ), kind: text( entry?.kind ), text: text( entry?.text ), meta: object( entry?.meta ) } ) )
+        .map( entry => ( {
+            id: text( entry?.id ), at: time( entry?.at ), kind: text( entry?.kind ), text: text( entry?.text ),
+            // The host pairs a TL;DR with its reply through a top-level turn_id
+            meta: { ...object( entry?.meta ), ...entry?.turn_id ? { turn_id: text( entry.turn_id ) } : {} },
+        } ) )
         .sort( ( first, second ) => ( first.at || 0 ) - ( second.at || 0 ) ),
     truncated: raw?.truncated === true,
-    tools: list( raw?.tools ),
+    // Host tool records are `{ name, target }`
+    tools: list( raw?.tools ).map( tool => ( { name: text( tool?.name ), summary: text( tool?.summary || tool?.target ), at: time( tool?.at ) } ) ),
     updated_at: raw?.updated_at || null,
 } )
 
@@ -177,12 +183,15 @@ export const normalize_prefs = raw => {
     }
 }
 
+const brief_row = item => ( { ...item, thread_id: text( item?.thread_id ), name: text( item?.name ), at: time( item?.at ) } )
+
+/** brief.json: finished turns, open asks and stuck threads since the last seen brief. */
 export const normalize_brief = raw => raw ? {
     since: time( raw.since ),
-    generated_at: time( raw.generated_at ),
-    finished: list( raw.finished ),
-    asks: list( raw.asks ),
-    stuck: list( raw.stuck ),
+    generated_at: time( raw.generated_at || raw.published_at ),
+    finished: list( raw.finished ).map( item => ( { ...brief_row( item ), tldr: text( item?.tldr ) } ) ),
+    asks: normalize_asks( list( raw.asks ) ),
+    stuck: list( raw.stuck ).map( item => ( { ...brief_row( item ), reason: text( item?.reason ) } ) ),
 } : null
 
 export const normalize_results = raw => list( raw?.results ?? raw )

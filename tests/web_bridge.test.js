@@ -16,7 +16,7 @@ import {
 import { tmpdir } from 'os'
 import { join } from 'path'
 
-import { create_web_bridge, open_web_bridge, web_bridge_initialized } from '../src/web_bridge/bridge.js'
+import { create_web_bridge, launch_flag, open_web_bridge, web_bridge_initialized } from '../src/web_bridge/bridge.js'
 import { add_api_key, list_api_keys, remove_api_key } from '../src/web_bridge/api_keys.js'
 import { initialize_web_bridge } from '../src/web_bridge/init.js'
 import { BridgeStore } from '../web/server/bridge.js'
@@ -347,6 +347,7 @@ describe( `per-session web bridge`, () => {
             `actions`, `activity`, `agent`, `attachment`, `container`, `directory`, `epoch`, `last_message`, `workspace`,
             `modifiers`, `name`, `protocol`, `raw_screen`, `results`, `revision`, `session_id`, `updated_at`,
             `last_opened`, `unread`, `parked`, `status`, `title`, `capabilities`, `thread_id`, `babysit_id`,
+            `repo_key`, `model`, `effort`, `account`, `started_at`, `forked_from`, `preview`, `last_activity_at`,
         ].sort() )
         expect( state ).toMatchObject( {
             protocol: 1,
@@ -367,6 +368,37 @@ describe( `per-session web bridge`, () => {
         bridge.close()
         expect( lstatSync( join( directory, `state` ) ).isDirectory() ).toBe( true )
         expect( readdirSync( join( directory, `state` ) ) ).toEqual( [] )
+    } )
+
+    it( `publishes the row facts the web list sorts and labels by`, async () => {
+        const parent = { babysit_id: `parent-2`, thread_id: `parent-1` }
+        const session = {
+            ...make_session(),
+            started_at: `2026-11-30T09:00:00.000Z`,
+            claude_account: `work`,
+            forked_from: `parent-2`,
+            launch_spec: { args: [ `--model`, `gpt-6-astra`, `-c`, `model_reasoning_effort="high"` ] },
+        }
+        const { bridge, directory } = setup( { session, load_session_fn: id => id === `parent-2` ? parent : null } )
+        await bridge.publish( { output: `ready`, activity: `idle` } )
+
+        const state = read_state( directory, bridge )
+        expect( state ).toMatchObject( {
+            model: `gpt-6-astra`, effort: `high`, account: `work`, started_at: `2026-11-30T09:00:00.000Z`,
+            // The parent's thread, not its launch
+            forked_from: `parent-1`,
+        } )
+        expect( state.repo_key ).toBe( state.workspace )
+        expect( state.repo_key ).toMatch( /^[0-9a-f]{16}$/ )
+        bridge.close()
+    } )
+
+    it( `reads model and effort from replayable launch args`, () => {
+        expect( launch_flag( [ `--model`, `opus`, `--effort`, `medium` ], `model` ) ).toBe( `opus` )
+        expect( launch_flag( [ `--model=opus`, `--effort=max` ], `effort` ) ).toBe( `max` )
+        expect( launch_flag( [ `-m`, `openai/gpt-6` ], `model` ) ).toBe( `openai/gpt-6` )
+        expect( launch_flag( [ `--model`, `bad value!` ], `model` ) ).toBeNull()
+        expect( launch_flag( undefined, `effort` ) ).toBeNull()
     } )
 
     it( `publishes cached container usage and offers one account refresh per minute`, async () => {

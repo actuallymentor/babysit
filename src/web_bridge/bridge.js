@@ -26,6 +26,7 @@ import { write_atomic_json } from './files.js'
 import { ProtocolError, validate_monitor_request } from './protocol.js'
 import { refresh_account_usage } from './account_usage.js'
 import { load_session } from '../sessions/store.js'
+import { thread_id_of } from '../threads/identity.js'
 import { cached_usage, host_cpu_percent } from '../docker/stats.js'
 import { STAGING_DIR, claim_attachment, copy_attachments, sweep_expired, with_attachments } from '../threads/attachments.js'
 
@@ -57,6 +58,31 @@ const compact_directory = directory => {
 
     const levels = String( directory ).split( /[\\/]+/ ).filter( Boolean )
     return levels.slice( -2 ).join( `/` ) || `-`
+
+}
+
+/**
+ * A launch flag's value from the replayable launch args (`--model x`, `--effort=x`,
+ * Codex `-c model_reasoning_effort="x"`). Runtime switches (`babysit model`) are not seen.
+ * @param {string[]} args - `launch_spec.args`
+ * @param {string} name - `model` or `effort`
+ * @returns {string|null}
+ */
+export const launch_flag = ( args, name ) => {
+
+    const list = Array.isArray( args ) ? args.map( String ) : []
+    const names = name === `model` ? [ `--model`, `-m` ] : [ `--effort` ]
+    let value = null
+
+    list.forEach( ( argument, index ) => {
+        const [ flag, ...inline ] = argument.split( `=` )
+        if( names.includes( flag ) ) value = inline.length ? inline.join( `=` ) : list[ index + 1 ] ?? value
+        // Codex takes effort as a config override
+        const codex = name === `effort` && list[ index - 1 ] === `-c` && argument.match( /^model_reasoning_effort="?(\w+)"?$/ )
+        if( codex ) [ , value ] = codex
+    } )
+
+    return typeof value === `string` && /^[\w./:-]{1,64}$/.test( value ) ? value : null
 
 }
 
@@ -273,7 +299,7 @@ export const create_web_bridge = ( {
     let container = null
     let container_read_at = -Infinity
     let usage_checked_at = -Infinity
-    let listing = { last_opened: null, unread: false, parked: false, status: null, title: null }
+    let listing = { last_opened: null, unread: false, parked: false, status: null, title: null, account: session?.claude_account || null }
     let listing_read_at = -Infinity
     let swept_at = -Infinity
     // Text with attachments waits for its docker cp; later requests wait behind it
@@ -321,6 +347,8 @@ export const create_web_bridge = ( {
                 // Only the states activity cannot express: frozen and stuck
                 status: [ `frozen`, `stuck` ].includes( status ) ? status : null,
                 title: title ? sanitize_display_text( title ) : null,
+                // `babysit account` moves a live session; follow the record
+                account: stored.claude_account || null,
             }
         } catch ( error ) {
             log.debug( `Web bridge listing failed for ${ session_id }: ${ error.message }` )
@@ -336,6 +364,24 @@ export const create_web_bridge = ( {
             .catch( error => log.debug( `Web account usage refresh failed: ${ error.message }` ) )
     }
 
+    // Fixed for the launch: the record's launch args, workspace hash and fork parent
+    const workspace_key = createHash( `sha256` ).update( String( session.original_pwd || session.pwd || `` ) ).digest( `hex` ).slice( 0, 16 )
+    const launch_facts = {
+        model: launch_flag( session.launch_spec?.args, `model` ),
+        effort: launch_flag( session.launch_spec?.args, `effort` ),
+        started_at: typeof session.started_at === `string` ? session.started_at : null,
+        // The parent's thread, so the web can nest forks under it
+        forked_from: ( () => {
+            if( !session.forked_from ) return null
+            try {
+                const parent = load_session_fn( session.forked_from )
+                return parent ? thread_id_of( parent, load_session_fn ) : session.forked_from
+            } catch {
+                return session.forked_from
+            }
+        } )(),
+    }
+
     const state_value = () => ( {
         protocol: WEB_BRIDGE_PROTOCOL,
         session_id,
@@ -349,7 +395,11 @@ export const create_web_bridge = ( {
             : [],
         directory: compact_directory( session.original_pwd || session.pwd ),
         // Full paths stay on the host; this only tells equal compact labels apart
-        workspace: createHash( `sha256` ).update( String( session.original_pwd || session.pwd || `` ) ).digest( `hex` ).slice( 0, 16 ),
+        workspace: workspace_key,
+        // Same hash under the name fleet.json and asks use
+        repo_key: workspace_key,
+        ...launch_facts,
+        account: listing.account,
         container,
         // Watch parity: newest-opened first, unread dots, the idle list below
         last_opened: listing.last_opened,
@@ -358,6 +408,9 @@ export const create_web_bridge = ( {
         status: listing.status,
         title: listing.title,
         last_message,
+        // Threadless bridges: the reply is the preview; the thread runtime overrides both
+        preview: last_message ? last_message.replace( /\s+/g, ` ` ).trim().slice( 0, 200 ) : null,
+        last_activity_at: null,
         raw_screen,
         revision,
         updated_at: new Date( now_fn() ).toISOString(),

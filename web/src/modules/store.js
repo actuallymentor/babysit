@@ -396,7 +396,8 @@ const settle_follows = results => {
         const result = results.find( entry => entry.request_id === request_id )
         if( result && [ `done`, `failed` ].includes( result.state ) ) {
             toast( result.message || `${ label }: ${ result.state }`, { error: result.state === `failed` } )
-            if( result.kind === `launch` && result.state === `done` && result.ref ) follow_handlers.launch?.( result.ref )
+            // The receipt's ref names the new launch: `{ babysit_id, thread_id }`
+            if( result.kind === `launch` && result.state === `done` && result.ref?.thread_id ) follow_handlers.launch?.( result.ref.thread_id )
             return false
         }
         if( Date.now() - at > FOLLOW_MS ) {

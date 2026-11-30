@@ -130,6 +130,8 @@ test( `thread-era state fields are normalized and old monitors get safe defaults
             queue: { paused: true, items: [ { id: `q1`, text: `go`, trigger: `at`, at: `2026-01-01T00:00:00Z`, state: `uncertain` }, { id: `bad id`, text: `x` }, `junk` ] },
             summary: `where we are`, plan: [ `one`, { text: `two`, done: true }, { text: 5 } ],
             stats: { tokens: 10, bad: `x`, 'a b': 1 }, versions: { babysit: `2.9.0`, junk: 4 },
+            workspace: `0123456789abcdef`, forked_from: `thread-0`, model: `opus`, effort: `high`, account: `work`,
+            preview: `p`.repeat( 300 ), started_at: `2026-11-30T09:00:00.000Z`, last_activity_at: `not a time`,
         } ) )
         const { body } = await env.call( `/api/sessions`, { cookie } )
         const [ summary ] = body.sessions
@@ -139,7 +141,11 @@ test( `thread-era state fields are normalized and old monitors get safe defaults
         assert.equal( summary.needs, `ask` )
         assert.equal( summary.blocked, `auth` )
         assert.equal( summary.ready, true )
-        assert.deepEqual( summary.queue, { count: 1, paused: true, uncertain: 1 } )
+        assert.deepEqual( summary.queue, { count: 1, paused: true, next_at: null, uncertain: 1 } )
+        // Row facts: repo_key falls back to the workspace hash, junk times drop
+        assert.deepEqual( [ summary.repo_key, summary.forked_from, summary.model, summary.effort, summary.account ], [ `0123456789abcdef`, `thread-0`, `opus`, `high`, `work` ] )
+        assert.equal( summary.preview.length, 200 )
+        assert.deepEqual( [ summary.started_at, summary.last_activity_at ], [ `2026-11-30T09:00:00.000Z`, null ] )
         assert.deepEqual( summary.stats, { tokens: 10 } )
         assert.deepEqual( summary.versions, { babysit: `2.9.0` } )
         assert.equal( body.views.badge, 1 )
@@ -152,7 +158,8 @@ test( `thread-era state fields are normalized and old monitors get safe defaults
         write_json( join( env.state_dir, `session-1.json` ), session_document( { thread_id: undefined, capabilities: undefined, queue: `x`, needs: { a: 1 }, ready: `yes`, stats: [ 1 ], plan: `x`, summary: 5, blocked: `nope` } ) )
         const old = ( await env.call( `/api/sessions`, { cookie } ) ).body.sessions[ 0 ]
         assert.deepEqual( [ old.thread_id, old.needs, old.ready, old.blocked, old.summary, old.capabilities ], [ null, null, null, null, null, [] ] )
-        assert.deepEqual( old.queue, { count: 0, paused: false, uncertain: 0 } )
+        assert.deepEqual( old.queue, { count: 0, paused: false, next_at: null, uncertain: 0 } )
+        assert.deepEqual( [ old.model, old.preview, old.repo_key ], [ null, null, null ] )
         assert.deepEqual( old.stats, {} )
     } finally {
         env.stop()

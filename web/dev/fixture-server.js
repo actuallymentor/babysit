@@ -55,14 +55,19 @@ const HOST_REQUIRED = {
 
 // ── Seed data ───────────────────────────────────────────────────────
 
+// Real keys are 16-hex hashes of the path (= the `workspace` monitors publish);
+// readable keys keep the fixture legible. Paths are full host paths, as fleet.json has them.
 const REPOS = [
-    { key: `babysit`, path: `~/babysit`, name: `babysit`, recent: 5 * MINUTE },
-    { key: `couchcaster`, path: `~/couchcaster`, name: `couchcaster`, recent: 2 * HOUR },
-    { key: `dolist`, path: `~/dolist`, name: `dolist`, recent: 26 * HOUR },
-    { key: `mentie`, path: `~/mentie`, name: `mentie` },
-    { key: `airier`, path: `~/airier`, name: `airier` },
-    { key: `notes-site`, path: `~/sites/notes-site`, name: `notes-site` },
+    { key: `babysit`, path: `/home/me/babysit`, name: `babysit`, recent: 5 * MINUTE },
+    { key: `couchcaster`, path: `/home/me/couchcaster`, name: `couchcaster`, recent: 2 * HOUR },
+    { key: `dolist`, path: `/home/me/dolist`, name: `dolist`, recent: 26 * HOUR },
+    { key: `mentie`, path: `/home/me/mentie`, name: `mentie` },
+    { key: `airier`, path: `/home/me/airier`, name: `airier` },
+    { key: `notes-site`, path: `/home/me/sites/notes-site`, name: `notes-site` },
 ]
+
+// The monitor's `directory` label: last two path levels
+const compact_directory = path => path.split( `/` ).filter( Boolean ).slice( -2 ).join( `/` )
 
 const RAW_SCREEN = `╭───────────────────────────────────────────╮
 │ ✻ Welcome back                            │
@@ -190,6 +195,12 @@ const plan_entries = plan => plan.map( ( [ text, done ], index ) => ( {
     text,
 } ) )
 
+// The runtime's stats keys: tokens, input/output split, active/idle seconds
+const thread_stats = minutes => {
+    const tokens = 180_000 + minutes * 900
+    return { tokens, input_tokens: Math.round( tokens * 0.8 ), output_tokens: Math.round( tokens * 0.2 ), active_s: Math.round( minutes * 36 ), idle_s: Math.round( minutes * 24 ) }
+}
+
 const iso = ( now, minutes_ago ) => new Date( now - minutes_ago * MINUTE ).toISOString()
 
 const build_session = ( seed, now ) => {
@@ -201,7 +212,7 @@ const build_session = ( seed, now ) => {
         session_id: seed.id, babysit_id: seed.id, thread_id: seed.thread, forked_from: seed.forked_from || null,
         epoch: `ep-${ seed.id }`, name: seed.name, title: seed.title,
         agent: seed.agent, model: seed.model, effort: seed.effort, account: seed.account, modifiers: seed.modifiers,
-        directory: repo.path, workspace: repo.path.replace( `~`, `/home/me` ), repo_key: repo.key,
+        directory: compact_directory( repo.path ), workspace: repo.key, repo_key: repo.key,
         activity: seed.activity, status: seed.status || null, blocked: seed.blocked || null, needs: seed.needs || null,
         ready: !!seed.ready, unread: !!seed.unread, parked: !!seed.parked,
         last_opened: Math.floor( ( now - seed.opened * MINUTE ) / 1_000 ),
@@ -213,8 +224,8 @@ const build_session = ( seed, now ) => {
         revision: 1,
         last_message: seed.last_message, preview: seed.preview, raw_screen: RAW_SCREEN,
         summary: seed.summary, plan: plan_entries( seed.plan ),
-        stats: { tokens: 180_000 + seed.opened * 900, window_share: Math.min( 40, Math.round( seed.opened / 30 ) + 2 ), active_ms: seed.opened * 0.6 * MINUTE, idle_ms: seed.opened * 0.4 * MINUTE },
-        versions: { babysit: seed.legacy ? `2.7.3` : `2.9.0` },
+        stats: thread_stats( seed.opened ),
+        versions: seed.legacy ? { babysit: `2.7.3` } : { babysit: `2.9.0`, protocol: `1` },
         queue: { paused: false, next_at, items: queue_items },
         results: [],
     }
@@ -225,35 +236,37 @@ const build_thread = ( seed, now ) => {
     const base = seed.opened + 30
     const step = base / 12
     const at = index => iso( now, base - step * index )
-    const entry = ( index, kind, text, meta ) => ( { id: `${ seed.thread }-e${ index }`, at: at( index ), kind, text, ...meta && { meta } } )
+    const entry = ( index, kind, text, meta, turn_id ) => ( { id: `${ seed.thread }-e${ index }`, at: at( index ), kind, text, ...turn_id && { turn_id }, ...meta && { meta } } )
+    const turn = index => `reply:${ seed.thread }-r${ index }`
 
     const entries = [
-        entry( 0, `event`, `Launched ${ seed.agent } in ${ seed.repo }`, { event: `launch` } ),
+        entry( 0, `event`, `Launched ${ seed.agent } in ${ seed.repo }`, { type: `launch` } ),
         entry( 1, `user`, `Let's work on: ${ seed.title.toLowerCase() }. Read the notes first and propose a plan.` ),
-        entry( 2, `tldr`, `Read the notes and proposed a ${ seed.plan.length || 3 }-step plan` ),
-        entry( 3, `reply`, `Plan:\n\n${ seed.plan.map( ( [ text ], index ) => `${ index + 1 }. ${ text }` ).join( `\n` ) || `1. Explore` }` ),
+        entry( 2, `reply`, `Plan:\n\n${ seed.plan.map( ( [ text ], index ) => `${ index + 1 }. ${ text }` ).join( `\n` ) || `1. Explore` }`, null, turn( 1 ) ),
+        entry( 3, `tldr`, `Read the notes and proposed a ${ seed.plan.length || 3 }-step plan`, { turn_end: true }, turn( 1 ) ),
         entry( 4, `user`, `Looks good, go ahead.` ),
         entry( 5, `tldr`, `Finished the first step; tests green` ),
-        entry( 6, `event`, `Queue item delivered: "Run the full suite"`, { event: `queue` } ),
+        entry( 6, `event`, `Queue item delivered: "Run the full suite"`, { type: `queue` } ),
         entry( 7, `tldr`, `Full suite passed after fixing two flaky assertions` ),
-        entry( 8, `event`, `Dialog auto-answered by rule "trust folder"`, { event: `rule` } ),
-        entry( 9, `tldr`, seed.preview ),
-        entry( 10, `reply`, seed.last_message ),
+        entry( 8, `event`, `Dialog auto-answered by rule "trust folder"`, { type: `rule` } ),
+        entry( 9, `reply`, seed.last_message, null, turn( 2 ) ),
+        entry( 10, `tldr`, seed.preview, { turn_end: true }, turn( 2 ) ),
     ]
 
     if( seed.needs === `ask` ) entries.push( entry( 11, `ask`, `Should compact density be the default on desktop, or comfortable?`, { ask_id: `ask-density` } ) )
-    if( seed.needs === `auth` ) entries.push( entry( 11, `event`, `Usage limit hit on ${ seed.account }`, { event: `limit` } ) )
-    if( seed.status === `frozen` ) entries.push( entry( 11, `event`, `Frozen`, { event: `freeze` } ) )
-    if( seed.status === `stuck` ) entries.push( entry( 11, `event`, `Restarted after a hang`, { event: `restart` } ) )
+    if( seed.needs === `auth` ) entries.push( entry( 11, `event`, `Usage limit hit on ${ seed.account }`, { type: `limit` } ) )
+    if( seed.status === `frozen` ) entries.push( entry( 11, `event`, `Frozen`, { type: `freeze` } ) )
+    if( seed.status === `stuck` ) entries.push( entry( 11, `event`, `Restarted after a hang`, { type: `restart` } ) )
 
     return {
         thread_id: seed.thread, launches: [ seed.id ], name: seed.name,
         summary: seed.summary, plan: plan_entries( seed.plan ),
-        stats: { tokens: 180_000 + seed.opened * 900, window_share: 6, active_ms: seed.opened * 0.6 * MINUTE, idle_ms: seed.opened * 0.4 * MINUTE },
+        stats: thread_stats( seed.opened ),
         entries, truncated: seed.thread === `th-ask`,
+        // The ingester's tool records: `{ id, at, name, target }`
         tools: [ `Read`, `Edit`, `Bash`, `Grep`, `Bash` ].map( ( name, index ) => ( {
-            at: iso( now, 10 - index * 2 ), name,
-            summary: [ `src/web/bridge.js`, `src/web/bridge.js (+14 −3)`, `npm test → 128 passing`, `"needs" in web/src`, `git status` ][ index ],
+            id: `${ seed.thread }-tool${ index }`, at: iso( now, 10 - index * 2 ), name,
+            target: [ `src/web/bridge.js`, `src/web/bridge.js (+14 −3)`, `npm test → 128 passing`, `"needs" in web/src`, `git status` ][ index ],
         } ) ),
         updated_at: new Date( now ).toISOString(),
     }
@@ -286,15 +299,18 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
         const repo = REPOS.find( ( { key } ) => key === closed.repo_key )
         threads[ closed.thread_id ] = {
             thread_id: closed.thread_id, launches: [ `bs-${ closed.name }` ], name: closed.name, summary: closed.summary, plan: [],
-            stats: { tokens: 90_000, window_share: 2, active_ms: 40 * MINUTE, idle_ms: 20 * MINUTE },
+            stats: thread_stats( 60 ),
             entries: [
-                { id: `${ closed.thread_id }-e0`, at: iso( now, closed.closed + 60 ), kind: `event`, text: `Launched`, meta: { event: `launch` } },
+                { id: `${ closed.thread_id }-e0`, at: iso( now, closed.closed + 60 ), kind: `event`, text: `Launched`, meta: { type: `launch` } },
                 { id: `${ closed.thread_id }-e1`, at: iso( now, closed.closed + 30 ), kind: `tldr`, text: closed.summary },
-                { id: `${ closed.thread_id }-e2`, at: iso( now, closed.closed ), kind: `event`, text: `Closed`, meta: { event: `close` } },
+                { id: `${ closed.thread_id }-e2`, at: iso( now, closed.closed ), kind: `event`, text: `Closed`, meta: { type: `close` } },
             ],
             truncated: false, tools: [], updated_at: iso( now, closed.closed ),
         }
-        return { thread_id: closed.thread_id, name: closed.name, repo_key: closed.repo_key, directory: repo.path, agent: closed.agent, closed_at: iso( now, closed.closed ), summary: closed.summary }
+        return {
+            thread_id: closed.thread_id, name: closed.name, agent: closed.agent, repo_key: closed.repo_key, directory: compact_directory( repo.path ),
+            closed_at: iso( now, closed.closed ), summary: closed.summary, launches: [ `bs-${ closed.name }` ],
+        }
     } )
 
     const asks = [
@@ -344,7 +360,7 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
 
 // ── Derived documents ───────────────────────────────────────────────
 
-// The server's state_summary shape (plus thread-era extras the UI tolerates missing)
+// The server's state_summary shape, key for key
 const SUMMARY_KEYS = [
     `activity`, `actions`, `last_opened`, `parked`, `status`, `title`, `unread`,
     `babysit_id`, `blocked`, `capabilities`, `needs`, `ready`, `stats`, `summary`, `thread_id`, `versions`,
@@ -354,7 +370,7 @@ const SUMMARY_KEYS = [
 
 const summarize = session => ( {
     ...Object.fromEntries( SUMMARY_KEYS.map( key => [ key, session[ key ] ] ) ),
-    queue: { count: session.queue.items.length, paused: session.queue.paused, uncertain: session.queue.items.filter( item => item.state === `uncertain` ).length },
+    queue: { count: session.queue.items.length, paused: session.queue.paused, next_at: session.queue.next_at, uncertain: session.queue.items.filter( item => item.state === `uncertain` ).length },
     updated_at: new Date().toISOString(),
 } )
 
@@ -382,10 +398,11 @@ const brief_doc = state => {
     const since = state.prefs.brief_seen_at
     const live = state.sessions
     return {
-        since, generated_at: new Date().toISOString(),
-        finished: live.filter( ( { needs } ) => needs === `done` ).map( ( { thread_id, name, preview, last_activity_at } ) => ( { thread_id, name, tldr: preview, at: last_activity_at } ) ),
+        protocol: 1, kind: `brief`, since,
+        finished: live.filter( ( { needs } ) => needs === `done` ).map( ( { thread_id, name, preview, last_activity_at } ) => ( { thread_id, name, tldr: preview, at: last_activity_at, turns: 2, tldrs: [ preview ] } ) ),
         asks: state.asks.filter( ( { status } ) => status === `open` ),
-        stuck: live.filter( ( { needs } ) => needs === `stuck` ).map( ( { thread_id, name, last_activity_at } ) => ( { thread_id, name, reason: `No progress for 30 minutes`, at: last_activity_at } ) ),
+        stuck: live.filter( ( { needs } ) => needs === `stuck` ).map( ( { thread_id, babysit_id, name, last_activity_at } ) => ( { thread_id, babysit_id, name, reason: `The agent marked itself stuck`, at: last_activity_at } ) ),
+        published_at: new Date().toISOString(),
     }
 }
 
@@ -543,8 +560,11 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
 
     const retire = ( session, reason ) => {
         fixture.state.sessions = fixture.state.sessions.filter( other => other !== session )
-        fixture.state.fleet.history.unshift( { thread_id: session.thread_id, name: session.name, repo_key: session.repo_key, directory: session.directory, agent: session.agent, closed_at: new Date().toISOString(), summary: session.summary } )
-        add_entry( session.thread_id, `event`, reason, { event: `close` } )
+        fixture.state.fleet.history.unshift( {
+            thread_id: session.thread_id, name: session.name, agent: session.agent, repo_key: session.repo_key, directory: session.directory,
+            closed_at: new Date().toISOString(), summary: session.summary, launches: fixture.state.threads[ session.thread_id ]?.launches || [ session.babysit_id ],
+        } )
+        add_entry( session.thread_id, `event`, reason, { type: `close` } )
     }
 
     // Apply one dispatcher request; returns `{ message, ref?, sessions?, host?, threads? }`
@@ -574,11 +594,11 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             if( !REPOS.find( ( { key } ) => key === repo.key ) ) REPOS.push( repo )
             state.sessions.unshift( build_session( seed, Date.now() ) )
             state.threads[ thread_id ] = { ...build_thread( { ...seed, plan: [] }, Date.now() ), entries: [
-                { id: randomUUID(), at: new Date().toISOString(), kind: `event`, text: `Launched ${ body.agent } in ${ repo.name }`, meta: { event: `launch` } },
+                { id: randomUUID(), at: new Date().toISOString(), kind: `event`, text: `Launched ${ body.agent } in ${ repo.name }`, meta: { type: `launch` } },
                 ...body.message ? [ { id: randomUUID(), at: new Date().toISOString(), kind: `user`, text: body.message } ] : [],
             ] }
             repo.recent_at = new Date().toISOString()
-            return { message: `Launched ${ name }`, ref: thread_id, sessions: true, host: [ `fleet` ] }
+            return { message: `Launched ${ name }`, ref: { babysit_id: id, thread_id }, sessions: true, host: [ `fleet` ] }
         }
 
         if( body.kind === `close` || body.kind === `archive` ) {
@@ -600,8 +620,8 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             }, Date.now() )
             state.sessions.unshift( session )
             state.threads[ closed.thread_id ]?.launches.push( id )
-            add_entry( closed.thread_id, `event`, `Resumed`, { event: `launch` } )
-            return { message: `Resumed ${ closed.name }`, ref: closed.thread_id, sessions: true, host: [ `fleet` ], threads: [ closed.thread_id ] }
+            add_entry( closed.thread_id, `event`, `Resumed`, { type: `launch` } )
+            return { message: `Resumed ${ closed.name }`, ref: { thread_id: closed.thread_id, babysit_id: id }, sessions: true, host: [ `fleet` ], threads: [ closed.thread_id ] }
         }
 
         if( body.kind === `recover` ) {
@@ -612,21 +632,21 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         if( body.kind === `restart` ) {
             const session = by_babysit()
             Object.assign( session, { activity: `running`, status: null, needs: null, epoch: `ep-${ randomUUID().slice( 0, 8 ) }` } )
-            add_entry( session.thread_id, `event`, `Restarted from the web`, { event: `restart` } )
+            add_entry( session.thread_id, `event`, `Restarted from the web`, { type: `restart` } )
             return { message: `Restarted ${ session.name }`, sessions: true, threads: [ session.thread_id ] }
         }
 
         if( body.kind === `freeze` ) {
             const session = by_babysit()
             session.status = body.unfreeze ? null : `frozen`
-            add_entry( session.thread_id, `event`, body.unfreeze ? `Unfrozen` : `Frozen`, { event: body.unfreeze ? `unfreeze` : `freeze` } )
+            add_entry( session.thread_id, `event`, body.unfreeze ? `Unfrozen` : `Frozen`, { type: body.unfreeze ? `unfreeze` : `freeze` } )
             return { message: `${ body.unfreeze ? `Unfroze` : `Froze` } ${ session.name }`, sessions: true, threads: [ session.thread_id ] }
         }
 
         if( body.kind === `account` ) {
             const session = by_babysit()
             session.account = body.account
-            add_entry( session.thread_id, `event`, `Moved to account ${ body.account }`, { event: `account` } )
+            add_entry( session.thread_id, `event`, `Moved to account ${ body.account }`, { type: `account` } )
             return { message: `Moved ${ session.name } to ${ body.account }`, sessions: true, threads: [ session.thread_id ] }
         }
 
@@ -655,7 +675,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             else ask.status = `dismissed`
             const session = state.sessions.find( ( { thread_id } ) => thread_id === ask.thread_id )
             if( session?.needs === `ask` ) session.needs = null
-            if( body.op === `respond` ) add_entry( ask.thread_id, `event`, `Answer ${ body.deliver === `now` ? `sent` : `queued for idle` }`, { event: `queue` } )
+            if( body.op === `respond` ) add_entry( ask.thread_id, `event`, `Answer ${ body.deliver === `now` ? `sent` : `queued for idle` }`, { type: `queue` } )
             return { message: body.op === `respond` ? `Answer ${ body.deliver === `now` ? `sent` : `queued` }` : `Ask dismissed`, sessions: true, host: [ `asks`, `brief` ], threads: [ ask.thread_id ] }
         }
 
@@ -739,7 +759,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
 
             const receipt = { request_id, status: `pending` }
             host_receipts.set( request_id, receipt )
-            state.results.unshift( { request_id, kind: body.kind, state: `claimed`, message: `Working…`, completed_at: null } )
+            state.results.unshift( { request_id, kind: body.kind, state: `claimed`, message: `Working…`, ref: null, claimed_at: new Date().toISOString(), finished_at: null, watched: true } )
             changed( { host: [ `results` ] } )
 
             // The dispatcher claims, applies, then publishes a receipt
@@ -747,10 +767,12 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
                 const result = state.results.find( entry => entry.request_id === request_id )
                 try {
                     const outcome = apply_host( body )
-                    Object.assign( result, { state: `done`, message: outcome.message, ...outcome.ref && { ref: outcome.ref }, completed_at: new Date().toISOString() } )
+                    delete result.watched
+                    Object.assign( result, { state: `done`, message: outcome.message, ref: outcome.ref || null, finished_at: new Date().toISOString() } )
                     changed( { sessions: outcome.sessions, host: [ ...new Set( [ ...outcome.host || [], `results` ] ) ], threads: outcome.threads || [] } )
                 } catch ( error ) {
-                    Object.assign( result, { state: `failed`, message: error.message, completed_at: new Date().toISOString() } )
+                    delete result.watched
+                    Object.assign( result, { state: `failed`, message: error.message, finished_at: new Date().toISOString() } )
                     changed( { host: [ `results` ] } )
                 }
                 state.results = state.results.slice( 0, 50 )

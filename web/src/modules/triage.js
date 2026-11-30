@@ -40,7 +40,8 @@ export const glyph_state = row => row.needs || row.session?.status || row.sessio
 /** Board column for a row. */
 export const column_of = row => row.needs ? `needs` : row.session?.activity === `running` ? `running` : row.session?.activity === `waiting` ? `waiting` : `idle`
 
-const repo_name = session => session.workspace.split( `/` ).filter( Boolean ).pop() || session.workspace || `Unknown repo`
+// `directory` is the host's last two path levels; `workspace` is only a hash
+const repo_name = session => session.directory.split( `/` ).filter( Boolean ).pop() || `Unknown repo`
 
 // ── Rows ────────────────────────────────────────────────────────────
 
@@ -58,7 +59,7 @@ export const build_rows = ( sessions, prefs, asks, server_needs = null ) => sess
         thread_id: session.thread_id,
         session,
         name: session.name,
-        repo_key: session.repo_key || session.workspace,
+        repo_key: session.repo_key,
         repo: repo_name( session ),
         needs,
         notify: prefs.notify[ session.thread_id ] || `needs`,

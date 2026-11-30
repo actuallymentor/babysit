@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, statSync } from 'fs'
-import { basename, join } from 'path'
+import { basename, join, sep } from 'path'
 
 import pkg from '../../package.json' with { type: 'json' }
 import { read_asks, repo_key_for } from '../asks/store.js'
@@ -34,8 +34,12 @@ const MAX_CLOSED_ASKS = 50
 const MAX_THREAD_DOCS_PER_PASS = 25
 const BRIEF_FALLBACK_MS = 24 * 60 * 60_000
 const BRIEF_TLDRS = 5
-const BRIEF_REPLY_CHARACTERS = 600
 const RECOVER_REFRESH_MS = 60_000
+const PREVIEW_CHARACTERS = 200
+
+// Same label monitors publish as `directory`: the last two path levels
+const compact_directory = path => path ? path.split( sep ).filter( Boolean ).slice( -2 ).join( `/` ) || null : null
+const one_line = text => String( text || `` ).replace( /\s+/g, ` ` ).trim().slice( 0, PREVIEW_CHARACTERS )
 
 const is_directory = path => {
     try {
@@ -88,6 +92,7 @@ export const build_history = ( threads, live, threads_root ) => [ ...threads ]
             name: meta.name || latest.name || null,
             agent: latest.agent || null,
             repo_key: workspace ? repo_key_for( workspace ) : null,
+            directory: compact_directory( workspace ),
             closed_at: latest.closed_at || latest.ended_at || latest.last_used_at || latest.started_at || null,
             summary: meta.summary || null,
             launches: launches.map( launch => launch.babysit_id ).reverse(),
@@ -134,13 +139,13 @@ export const build_asks = asks_root => {
 }
 
 /**
- * One thread's contribution to the brief: finished turns since `since`.
- * Large stretches are summarised to the newest TL;DRs plus counts; the full
+ * One thread's `finished` row in the brief: what its turns since `since`
+ * came to. Large stretches keep the newest TL;DRs plus a turn count; the full
  * journal is the source, never a transport-trimmed copy.
  * @param {string} thread_id - Thread
  * @param {string} since - ISO time
  * @param {string} threads_root - Thread store root
- * @returns {Object|null}
+ * @returns {{ thread_id, tldr, at, turns, tldrs }|null}
  */
 export const brief_for_thread = ( thread_id, since, threads_root ) => {
 
@@ -149,15 +154,15 @@ export const brief_for_thread = ( thread_id, since, threads_root ) => {
     const tldrs = entries.filter( entry => entry.kind === `tldr` )
     if( !replies.length && !tldrs.length ) return null
 
-    const last_reply = replies.at( -1 )
+    // The newest TL;DR says it best; a turn without one falls back to its reply
+    const latest = tldrs.at( -1 ) || replies.at( -1 )
     return {
         thread_id,
+        tldr: one_line( latest.text ),
+        at: entries.findLast( entry => [ `reply`, `tldr` ].includes( entry.kind ) ).at,
         turns: replies.length,
-        tldrs: tldrs.slice( -BRIEF_TLDRS ).map( entry => ( { at: entry.at, text: entry.text } ) ),
-        summarised: tldrs.length > BRIEF_TLDRS,
-        tldr_count: tldrs.length,
-        last_reply: last_reply ? { at: last_reply.at, text: last_reply.text.slice( 0, BRIEF_REPLY_CHARACTERS ) } : null,
-        last_at: entries.at( -1 ).at,
+        // Earlier TL;DRs of a long stretch, newest last
+        tldrs: tldrs.slice( -BRIEF_TLDRS ).map( entry => one_line( entry.text ) ),
     }
 
 }
@@ -226,7 +231,7 @@ export const create_publisher = ( {
             if( brief_cache.get( thread_id )?.key !== key ) brief_cache.set( thread_id, { key, value: brief_for_thread( thread_id, since, threads_root ) } )
             const { value } = brief_cache.get( thread_id )
             return value ? [ { ...value, name: read_thread_meta( thread_id, { root: threads_root } ).name || names.get( thread_id ) || null } ] : []
-        } ).sort( ( a, b ) => b.last_at.localeCompare( a.last_at ) )
+        } ).sort( ( a, b ) => b.at.localeCompare( a.at ) )
     }
 
     const publish_closed_threads = ( history, threads ) => {
@@ -291,7 +296,7 @@ export const create_publisher = ( {
             const since = prefs.brief_seen_at || new Date( now() - BRIEF_FALLBACK_MS ).toISOString()
             const stuck = [ ...threads ]
                 .filter( ( [ , [ latest ] ] ) => latest.stuck_at && live.has( latest.tmux_session ) )
-                .map( ( [ thread_id, [ latest ] ] ) => ( { thread_id, babysit_id: latest.babysit_id, name: latest.name || null, since: latest.stuck_at } ) )
+                .map( ( [ thread_id, [ latest ] ] ) => ( { thread_id, babysit_id: latest.babysit_id, name: latest.name || null, reason: `The agent marked itself stuck`, at: latest.stuck_at } ) )
 
             const written = []
             const offer = ( name, body ) => publish_if_changed( name, body ) && written.push( name )
@@ -309,7 +314,7 @@ export const create_publisher = ( {
             offer( `asks`, { asks } )
             offer( `brief`, {
                 since,
-                threads: brief_threads( since, names ),
+                finished: brief_threads( since, names ),
                 asks: asks.filter( ask => ask.status === `open` ),
                 stuck,
             } )

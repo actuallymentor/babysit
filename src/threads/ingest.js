@@ -303,7 +303,7 @@ export const reduce_records = ( records, position = {}, { flush = false } = {} )
     const usage = { ...zero_usage(), ...position.usage }
 
     const reply = ( { id, at, text } ) => {
-        if( text?.trim() ) entries.push( { kind: `reply`, source_id: `reply:${ id }`, at, text } )
+        if( text?.trim() ) entries.push( { kind: `reply`, source_id: `reply:${ id }`, turn_id: `reply:${ id }`, at, text } )
         pending = null
     }
 

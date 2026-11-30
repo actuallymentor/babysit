@@ -5,7 +5,22 @@ import { get_state, on_launch_result, patch_prefs, set_ui, start_live, use_store
 import { select_model } from '../modules/triage.js'
 
 const AWAY_MS = 2 * 60 * 60_000
-const PRESENCE_EVERY_MS = 10 * 60_000
+const PRESENCE_EVERY_MS = 5 * 60_000
+const PRESENCE_KEY = `babysit.presence_at`
+
+// Private mode or blocked storage: the host stamp alone throttles
+const read_presence = () => {
+    try {
+        return Number( localStorage.getItem( PRESENCE_KEY ) ) || 0
+    } catch {
+        return 0
+    }
+}
+const write_presence = at => {
+    try {
+        localStorage.setItem( PRESENCE_KEY, String( at ) )
+    } catch { /* see read_presence */ }
+}
 
 /** Thread the keyboard acts on: the open one, else the list cursor. */
 const target_row = pathname => {
@@ -108,7 +123,8 @@ export const use_app_signals = () => {
 
     const navigate = useNavigate()
     const count = use_store( state => select_model( state ).needs.length )
-    const prefs_loaded = use_store( state => Boolean( state.snapshot?.prefs ) && state.loaded )
+    // Fresh host prefs only: the cached snapshot would misjudge presence and the brief
+    const prefs_loaded = use_store( state => Boolean( state.snapshot?.prefs ) && state.loaded && !state.stale )
     const checked = useRef( false )
 
     useEffect( () => {
@@ -130,10 +146,12 @@ export const use_app_signals = () => {
         const { last_active_at } = select_model( get_state() ).prefs
         if( last_active_at && Date.now() - last_active_at >= AWAY_MS ) set_ui( { brief: true } )
 
-        let last_sent = 0
+        // At most one write per PRESENCE_EVERY_MS across reloads, tabs and devices:
+        // this browser's last write and the host's stamp both count
         const mark_present = () => {
-            if( document.visibilityState !== `visible` || Date.now() - last_sent < PRESENCE_EVERY_MS ) return
-            last_sent = Date.now()
+            const stamped = Math.max( read_presence(), select_model( get_state() ).prefs.last_active_at || 0 )
+            if( document.visibilityState !== `visible` || Date.now() - stamped < PRESENCE_EVERY_MS ) return
+            write_presence( Date.now() )
             patch_prefs( { last_active_at: new Date().toISOString() } )
         }
         mark_present()

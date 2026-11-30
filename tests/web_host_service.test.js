@@ -151,16 +151,17 @@ describe( `publisher`, () => {
         // Presets never carry paths
         expect( fleet.presets[0].path ).toBeUndefined()
         expect( fleet.history ).toEqual( [ {
-            thread_id: `done-1`, name: `Finished`, agent: `codex`, repo_key: repo_key_for( `/code/lib` ),
+            thread_id: `done-1`, name: `Finished`, agent: `codex`, repo_key: repo_key_for( `/code/lib` ), directory: `code/lib`,
             closed_at: `2026-11-29T12:00:00.000Z`, summary: `Shipped the parser`, launches: [ `done-1` ],
         } ] )
         expect( prefs.brief_seen_at ).toBe( `2026-11-30T00:00:00.000Z` )
         expect( asks.asks ).toMatchObject( [ { text: `Merge it?`, repo_name: `app`, status: `open` } ] )
 
         expect( brief.since ).toBe( `2026-11-30T00:00:00.000Z` )
-        expect( brief.threads ).toMatchObject( [ { thread_id: `live-1`, name: `Live one`, turns: 1, tldrs: [ { text: `Fixed the flaky test` } ], last_reply: { text: `Tests pass now` } } ] )
+        // The UI's shape: one finished row per thread, newest TL;DR first choice
+        expect( brief.finished ).toEqual( [ { thread_id: `live-1`, name: `Live one`, tldr: `Fixed the flaky test`, at: `2026-11-30T10:01:00.000Z`, turns: 1, tldrs: [ `Fixed the flaky test` ] } ] )
         expect( brief.asks ).toHaveLength( 1 )
-        expect( brief.stuck ).toEqual( [ { thread_id: `live-1`, babysit_id: `live-2`, name: `Live one`, since: `2026-11-30T09:30:00.000Z` } ] )
+        expect( brief.stuck ).toEqual( [ { thread_id: `live-1`, babysit_id: `live-2`, name: `Live one`, reason: `The agent marked itself stuck`, at: `2026-11-30T09:30:00.000Z` } ] )
 
         // Closed thread docs come from the full journal
         expect( world.threads[ `done-1` ] ).toMatchObject( { launches: [ `done-1` ], name: `Finished`, summary: `Shipped the parser`, entries: [ { text: `All done` } ] } )
