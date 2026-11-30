@@ -95,7 +95,7 @@ export const FLAGS = [
         summary: `With "babysit doctor", make real model-backed auth checks` },
     { name: `refresh`, type: `boolean`, scope: `command`, commands: [ `doctor` ], gated: true,
         summary: `With "babysit doctor --auth", bypass the 12-hour success cache` },
-    { name: `remove`, type: `boolean`, scope: `command`, commands: [ `auth` ], gated: true,
+    { name: `remove`, type: `boolean`, scope: `command`, commands: [ `auth`, `web` ], gated: true,
         summary: `With "babysit auth init", uninstall the scheduled checker` },
     { name: `linger`, type: `boolean`, scope: `command`, commands: [ `auth` ], usage: `--no-linger`,
         summary: `With "babysit auth init", do not enable loginctl lingering (checks then stop at logout)` },
@@ -215,12 +215,14 @@ export const COMMANDS = [
         [ `--force`, `Restart even when busy or without a captured id` ],
         [ `--detach`, `Return instead of attaching` ],
         [ `--continue`, `Tell the agent to continue unfinished work once it is back` ],
+        [ `--no-continue`, `Restart without asking about the continue message` ],
         [ `--account NAME`, `Claude: this subscription instead of the one with most headroom\n(with several sessions or "all": its Claude sessions only)` ],
     ] },
     { name: `queue`, usage: [
         [ `babysit queue <number|id> ["text"]`, `Queue a message for the next idle; --at HH:MM, --repeat, --interrupt` ],
         [ `babysit queue [<number|id>] --list`, `Show one thread's queue, or every live thread's; --remove N, --clear, --pause, --resume` ],
     ] },
+    { name: `rename`, usage: [ [ `babysit rename <number|id> <name>`, `Rename a session's thread (list, watch, web and the tmux bar)` ] ] },
     { name: `archive`, usage: [ [ `babysit archive [<number|id>...]`, `Dim sessions and sink them to the bottom of babysit list; none offers the grey-dot ones; open un-archives` ] ] },
     { name: `freeze`, usage: [ [ `babysit freeze <number|id|all>...`, `Pause session containers in place (docker pause); unfreeze resumes them` ] ] },
     { name: `unfreeze` },
@@ -231,9 +233,16 @@ export const COMMANDS = [
     ] },
     { name: `mode`, quiet: true, usage: [ [ `babysit mode`, `Print container inside a babysit agent container, else host` ] ] },
     { name: `web`, usage: [
-        [ `babysit web init`, `Initialize or rotate babysit-web access` ],
+        [ `babysit web init [--remove]`, `Initialize or rotate babysit-web access; installs (or removes) the host dispatcher service` ],
+        [ `babysit web serve`, `Run the host dispatcher in the foreground (what the service runs)` ],
         [ `babysit web key add|list|remove`, `Read-only API keys for the babysit-web JSON API` ],
-    ], subcommands: { init: {}, key: {} } },
+    ], subcommands: {
+        init: { options: [
+            [ `--remove`, `Uninstall the dispatcher service (web access and running sessions stay)` ],
+        ] },
+        key: {},
+        serve: {},
+    } },
     { name: `mac`, usage: [
         [ `babysit mac [add [NAME]]`, `Register or update a remote Mac for --mac / --devices sessions (asks for host, user, password)` ],
         [ `babysit mac list|check|enable|disable|forget`, `List, verify (installs the ssh key), choose which Macs sessions get secrets for, or remove Macs` ],
@@ -272,6 +281,7 @@ export const COMMANDS = [
         [ `babysit update --auto`, `Ask to turn background updates on new releases on or off` ],
     ] },
     { name: `__monitor`, quiet: true, hidden: true },
+    { name: `__web-op`, quiet: true, hidden: true },
 
     // In-session helpers: dispatched before parse_args, text lives in the container assets
     { name: `effort`, context: `container`, usage: [ [ `babysit effort [level]`, `Inspect/change effort inside a managed agent session` ] ] },

@@ -1,0 +1,407 @@
+import { randomUUID } from 'crypto'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'fs'
+import { join } from 'path'
+
+import { has_accounts } from '../agents/index.js'
+import { dismiss_ask, read_asks, respond_ask } from '../asks/store.js'
+import { acquire_session_lock } from '../sessions/lock.js'
+import { generate_session_id, list_stored_sessions, load_session, session_original_workspace, update_session } from '../sessions/store.js'
+import { list_sessions } from '../tmux/session.js'
+import { thread_dir } from '../threads/journal.js'
+import { apply_queue_op, mutate_queue } from '../threads/queue.js'
+import { ASKS_DIR, THREADS_DIR, WEB_HOST_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
+import { web_bridge_initialized } from '../web_bridge/bridge.js'
+import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
+import { validate_host_request } from '../web_bridge/protocol.js'
+import { patch_prefs, set_notify_level } from './prefs.js'
+import { begin_receipt, finish_receipt, note_receipt, read_receipt, recent_receipts } from './receipts.js'
+import { authorize_workspace, NO_ROOTS_MESSAGE, read_web_roots } from './authorize.js'
+import { build_catalog, resolve_preset_path } from './catalog.js'
+import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
+import { rename_thread, thread_launches } from './rename.js'
+import { create_request_claimer, read_claimed_request } from './requests.js'
+import { log } from '../utils/log.js'
+
+/**
+ * The host dispatcher: claims `requests/host--<uuid>.json`, runs each once
+ * (durable receipts: a repeated request id gets the stored outcome, a
+ * `claimed` one is never re-run) and publishes `state/host/results.json`.
+ *
+ * Quick kinds run in-process (prefs, notify, ask, queue, rename, archive).
+ * Lifecycle kinds run as owned children (`babysit __web-op`, see op.js) that
+ * outlive the dispatcher; their outcome lands in a host-only result file, so
+ * a dispatcher restart finishes the receipt from that file instead of losing it.
+ */
+
+const MAX_REQUESTS_PER_TICK = 8
+const MAX_CHILDREN = 6
+const CATALOG_TTL_MS = 60_000
+const OP_FILE_TTL_MS = 7 * 24 * 60 * 60_000
+
+const FENCED = [ `close`, `restart`, `account`, `freeze`, `archive` ]
+
+/** A request refused by a dispatcher rule; the message is safe to show. */
+export class RefusedRequest extends Error {}
+
+const refuse = message => {
+    throw new RefusedRequest( message )
+}
+
+const first_line = error => String( error?.message || error || `Failed` ).split( `\n` )[0].slice( 0, 500 )
+
+/**
+ * A catalog rebuilt at most once a minute, or on demand when an id is unknown.
+ * @param {Function} build - () => catalog
+ * @param {Function} [now=Date.now] - Clock seam
+ * @returns {Function} ({ fresh }) => catalog
+ */
+export const cached_catalog = ( build, now = Date.now ) => {
+    let value = null
+    let built_at = -Infinity
+    return ( { fresh = false } = {} ) => {
+        if( fresh || !value || now() - built_at > CATALOG_TTL_MS ) {
+            value = build()
+            built_at = now()
+        }
+        return value
+    }
+}
+
+/**
+ * Build a dispatcher. Every system touchpoint is a seam so tests run against
+ * temp directories and fake children.
+ * @param {Object} [options]
+ * @returns {{ tick: Function, handle: Function, running: Map }}
+ */
+export const create_dispatcher = ( {
+    bridge_dir = WEB_BRIDGE_DIR,
+    host_root = WEB_HOST_DIR,
+    asks_root = ASKS_DIR,
+    threads_root = THREADS_DIR,
+    prefs_path = WEB_PREFS_PATH,
+    now = Date.now,
+    roots = () => read_web_roots().roots,
+    sessions = () => list_stored_sessions(),
+    load = id => load_session( id ),
+    update = ( id, fields ) => update_session( id, fields ),
+    live_tmux = async () => new Set( ( await list_sessions() ).map( session => session.name ) ),
+    catalog = cached_catalog( () => build_catalog( { roots: roots(), sessions: sessions() } ), now ),
+    run_op = async () => null,
+    generate_id = generate_session_id,
+    rename = ( thread_id, name ) => rename_thread( thread_id, name ),
+    lock = key => acquire_session_lock( key ),
+    initialized = () => web_bridge_initialized( bridge_dir ),
+    publish_results = () => {},
+} = {} ) => {
+
+    const ops_dir = join( host_root, `ops` )
+    const running = new Map()
+    const receipt_options = { root: host_root, now }
+    const fence = { load, bridge_dir }
+    let claimer = null
+
+    const op_paths = request_id => ( {
+        result: join( ops_dir, `${ request_id }.result.json` ),
+        log_path: join( ops_dir, `${ request_id }.log` ),
+    } )
+
+    // ── Lookups ─────────────────────────────────────────────────────
+
+    const authorized = path => authorize_workspace( path, { roots: roots() } )
+
+    const find_repo = key => catalog().repo( key ) || catalog( { fresh: true } ).repo( key )
+        || refuse( `Unknown repository; refresh the folder list` )
+
+    const find_preset = id => catalog().preset( id ) || catalog( { fresh: true } ).preset( id )
+        || refuse( `Unknown preset; refresh the preset list` )
+
+    const latest_launch = thread_id => thread_launches( thread_id, sessions() )[0] || refuse( `No session belongs to that thread` )
+
+    const ask_repo = ask_id => {
+        if( !existsSync( asks_root ) ) refuse( `Ask not found` )
+        for( const name of readdirSync( asks_root ).filter( file => file.endsWith( `.json` ) ) ) {
+            const repo_key = name.slice( 0, -`.json`.length )
+            if( read_asks( repo_key, { root: asks_root } ).asks?.some( ask => ask.id === ask_id ) ) return repo_key
+        }
+        return refuse( `Ask not found` )
+    }
+
+    // ── Kinds ───────────────────────────────────────────────────────
+
+    /**
+     * Turn one validated request into an outcome, or an op for a child.
+     * @param {Object} request - Validated host request
+     * @returns {Promise<{ message: string, ref?: Object } | { op: Object, message: string, ref?: Object }>}
+     */
+    const handle = async request => {
+
+        const target = { babysit_id: request.babysit_id, epoch: request.epoch }
+        if( FENCED.includes( request.kind ) ) assert_live_launch( target, fence )
+
+        switch ( request.kind ) {
+
+        case `launch`: {
+            if( !roots().length ) refuse( NO_ROOTS_MESSAGE )
+            const repo = find_repo( request.repo_key )
+            const workspace = authorized( repo.path )
+
+            let config_path = null
+            if( request.preset_id ) {
+                const preset = find_preset( request.preset_id )
+                if( preset.repo_key !== repo.key ) refuse( `That preset belongs to another repository` )
+                config_path = resolve_preset_path( preset, repo, roots() )
+            }
+
+            // The new thread's id is its first launch id: chosen here, so the
+            // first message can wait in its queue before the agent is up
+            const babysit_id = generate_id()
+            if( request.message ) mutate_queue( babysit_id, queue => apply_queue_op( queue, {
+                op: `add`, item: { id: randomUUID(), text: request.message, trigger: `idle` },
+            }, { source: `web`, now } ), { root: threads_root } )
+
+            const flags = Object.fromEntries( [ `agent`, `mode`, `yolo`, `clone`, `loop`, `docker`, `name`, `account` ].filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
+            return {
+                op: { kind: `launch`, workspace, babysit_id, ...flags, ...config_path ? { config_path } : {} },
+                message: `Starting ${ request.name || request.agent }…`,
+                ref: { babysit_id, thread_id: babysit_id },
+            }
+        }
+
+        case `close`:
+            return { op: { kind: `close`, ...target }, message: `Closing…`, ref: target }
+
+        case `restart`:
+        case `account`: {
+            const session = load_exact( request.babysit_id, load )
+            authorized( session_original_workspace( session ) )
+            if( request.kind === `account` && !has_accounts( session.agent ) ) refuse( `${ session.agent } sessions have no subscription accounts` )
+            return {
+                op: { kind: `restart`, ...target, ...request.force ? { force: true } : {}, ...request.account ? { account: request.account } : {} },
+                message: request.kind === `account` ? `Moving to ${ request.account }…` : `Restarting…`,
+                ref: target,
+            }
+        }
+
+        case `freeze`:
+            return { op: { kind: `freeze`, ...target, unfreeze: Boolean( request.unfreeze ) }, message: request.unfreeze ? `Unfreezing…` : `Freezing…`, ref: target }
+
+        case `archive`: {
+            await with_fenced_launch( target, session => update( session.babysit_id, { archived_at: new Date( now() ).toISOString() } ), { ...fence, lock } )
+            return { message: `Archived`, ref: target }
+        }
+
+        case `rename`: {
+            const { babysit_id, name } = await rename( request.thread_id, request.name )
+            return { message: `Renamed to ${ name }`, ref: { thread_id: request.thread_id, babysit_id } }
+        }
+
+        case `resume`: {
+            const latest = latest_launch( request.thread_id )
+            if( latest.tmux_session && ( await live_tmux() ).has( latest.tmux_session ) ) refuse( `That thread is already running` )
+            authorized( session_original_workspace( latest ) )
+            return { op: { kind: `resume`, babysit_id: latest.babysit_id }, message: `Resuming…`, ref: { thread_id: request.thread_id, babysit_id: latest.babysit_id } }
+        }
+
+        case `recover`: {
+            const session = load_exact( request.babysit_id, load ) || refuse( `Session not found` )
+            authorized( session_original_workspace( session ) )
+            return { op: { kind: `recover`, babysit_id: session.babysit_id }, message: `Recovering…`, ref: { babysit_id: session.babysit_id } }
+        }
+
+        case `prefs`:
+            patch_prefs( request.patch, { path: prefs_path } )
+            return { message: `Saved` }
+
+        case `notify`:
+            set_notify_level( request.thread_id, request.level, { path: prefs_path } )
+            return { message: `Saved`, ref: { thread_id: request.thread_id } }
+
+        case `ask`: {
+            // Record only: a live monitor in the repo claims and delivers the answer
+            const repo_key = ask_repo( request.ask_id )
+            if( request.op === `respond` ) respond_ask( repo_key, request.ask_id, request.text, { deliver: request.deliver || `idle`, root: asks_root, now } )
+            else dismiss_ask( repo_key, request.ask_id, { root: asks_root, now } )
+            return { message: request.op === `respond` ? `Answer saved` : `Dismissed`, ref: { ask_id: request.ask_id } }
+        }
+
+        case `queue`: {
+            // Never create a queue for a thread nobody knows
+            if( !thread_launches( request.thread_id, sessions() ).length && !existsSync( thread_dir( request.thread_id, threads_root ) ) ) refuse( `Unknown thread` )
+            const body = Object.fromEntries( [ `op`, `item`, `item_id`, `to`, `resolution` ].filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
+            mutate_queue( request.thread_id, queue => apply_queue_op( queue, body, { source: `web`, now } ), { root: threads_root } )
+            return { message: `Queue updated`, ref: { thread_id: request.thread_id } }
+        }
+
+        default:
+            return refuse( `Unsupported request kind` )
+
+        }
+
+    }
+
+    // ── Children ────────────────────────────────────────────────────
+
+    /**
+     * Finish a receipt from the child's result file. Without one, only an
+     * exited child settles it (failed, with the last log line as the reason).
+     * @param {string} request_id - Request
+     * @param {Object} [exit] - `{ code }` once the child exited
+     * @returns {boolean} Whether the receipt was settled
+     */
+    const settle = ( request_id, exit = null ) => {
+        const { result, log_path } = op_paths( request_id )
+        let outcome = null
+        try {
+            outcome = JSON.parse( readFileSync( result, `utf8` ) )
+        } catch {
+            outcome = null
+        }
+        if( !outcome && !exit ) return false
+
+        if( read_receipt( request_id, { root: host_root } )?.state === `claimed` ) {
+            finish_receipt( request_id, outcome || { status: `failed`, message: last_log_line( log_path ) || `Operation exited with code ${ exit.code }` }, receipt_options )
+        }
+        rmSync( result, { force: true } )
+        return true
+    }
+
+    // Results a previous dispatcher's children wrote while nobody watched
+    const adopt_results = () => {
+        if( !existsSync( ops_dir ) ) return
+        for( const name of readdirSync( ops_dir ) ) {
+            const request_id = name.endsWith( `.result.json` ) && name.slice( 0, -`.result.json`.length )
+            if( request_id && !running.has( request_id ) ) settle( request_id )
+        }
+    }
+
+    const start_child = ( request_id, op ) => {
+        mkdirSync( ops_dir, { recursive: true, mode: 0o700 } )
+        const { result, log_path } = op_paths( request_id )
+        const exit = Promise.resolve()
+            .then( () => run_op( { ...op, result }, { log_path } ) )
+            .catch( error => {
+                log.debug( `Web op ${ request_id } failed to start: ${ error.message }` )
+                return null
+            } )
+            .then( code => {
+                settle( request_id, { code } )
+                running.delete( request_id )
+            } )
+        running.set( request_id, exit )
+    }
+
+    // ── Requests ────────────────────────────────────────────────────
+
+    const process_claim = async ( { request_id, path } ) => {
+
+        let request
+        try {
+            request = validate_host_request( read_claimed_request( path, now() ) )
+            if( request.request_id !== request_id ) refuse( `Request id does not match its file` )
+        } catch ( error ) {
+            // Still answer, so the client sees why; never overwrite a real receipt
+            if( begin_receipt( request_id, { kind: request?.kind || `invalid` }, receipt_options ).fresh ) {
+                finish_receipt( request_id, { status: `failed`, message: first_line( error ) }, receipt_options )
+            }
+            return
+        }
+
+        // A retry of a request we already took: the stored outcome stands
+        if( !begin_receipt( request_id, request, receipt_options ).fresh ) return
+
+        try {
+            if( running.size >= MAX_CHILDREN && [ `launch`, `close`, `restart`, `account`, `freeze`, `resume`, `recover` ].includes( request.kind ) ) {
+                refuse( `Too many operations are running; try again shortly` )
+            }
+            const outcome = await handle( request )
+            if( outcome.op ) {
+                // Progress first, so the web shows the claim before the child reports
+                note_receipt( request_id, { message: outcome.message, ref: outcome.ref }, receipt_options )
+                start_child( request_id, outcome.op )
+            } else {
+                finish_receipt( request_id, { status: `done`, message: outcome.message, ref: outcome.ref }, receipt_options )
+            }
+        } catch ( error ) {
+            finish_receipt( request_id, { status: `failed`, message: first_line( error ) }, receipt_options )
+        }
+
+    }
+
+    return {
+
+        running,
+        handle,
+
+        /**
+         * One pass: adopt orphaned results, claim a bounded batch, publish results.
+         * @returns {Promise<number>} Requests processed
+         */
+        async tick() {
+
+            adopt_results()
+            if( !initialized() ) return 0
+
+            claimer ||= create_request_claimer( { bridge_dir } )
+            const claimed = claimer.claim( MAX_REQUESTS_PER_TICK )
+            for( const claim of claimed ) {
+                try {
+                    await process_claim( claim )
+                } finally {
+                    claimer.release( claim.path )
+                }
+            }
+
+            publish_results( results_body( host_root, running ) )
+            return claimed.length
+
+        },
+
+        /** Prune op logs older than the receipts they explain. */
+        prune() {
+            if( !existsSync( ops_dir ) ) return
+            for( const name of readdirSync( ops_dir ) ) {
+                const path = join( ops_dir, name )
+                try {
+                    if( now() - statSync( path ).mtimeMs > OP_FILE_TTL_MS ) rmSync( path, { force: true } )
+                } catch {
+                    // Raced with another prune
+                }
+            }
+        },
+
+        close() {
+            claimer?.close()
+        },
+
+    }
+
+}
+
+/**
+ * The published results document (receipts are the truth; this is a convenience).
+ * @param {string} host_root - Store root
+ * @param {Map} running - Children this process watches
+ * @returns {Object}
+ */
+export const results_body = ( host_root, running = new Map() ) => ( {
+    results: recent_receipts( { root: host_root } ).map( receipt => ( {
+        request_id: receipt.request_id,
+        kind: receipt.kind,
+        state: receipt.state,
+        message: receipt.message || null,
+        ref: receipt.ref || null,
+        claimed_at: receipt.claimed_at || null,
+        finished_at: receipt.finished_at || null,
+        // Claimed with no watcher: a child from before a dispatcher restart, or lost
+        ...receipt.state === `claimed` ? { watched: running.has( receipt.request_id ) } : {},
+    } ) ),
+} )
+
+const last_log_line = path => {
+    try {
+        const lines = readFileSync( path, `utf8` ).replace( /\x1b\[[\d;]*[A-Za-z]/g, `` ).trim().split( `\n` ).filter( line => !/^\s+at\s/.test( line ) )
+        return lines.at( -1 )?.slice( 0, 500 ) || null
+    } catch {
+        return null
+    }
+}

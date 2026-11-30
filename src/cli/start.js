@@ -838,6 +838,25 @@ export const record_launch_progress = ( id, fields, { recovering = false, update
         shutdown_boot_id: current.shutdown_boot_id,
     } ) )
 
+// Shape generate_session_id produces: 20260428-110000-a1b2c3d4e5f6
+const SESSION_ID_SHAPE = /^\d{8}-\d{6}-[0-9a-f]{12}$/
+
+/**
+ * A caller-chosen id for a fresh launch: well formed and never used before.
+ * Resumes and forks always get a generated one.
+ * @param {Object} cmd - Parsed command; `babysit_id` is set by the web dispatcher only
+ * @param {Object|null} stored_resume_session - Launch being resumed
+ * @returns {string|null}
+ */
+const preset_babysit_id = ( cmd, stored_resume_session ) => {
+
+    if( !cmd.babysit_id || stored_resume_session || cmd.fork ) return null
+    if( !SESSION_ID_SHAPE.test( cmd.babysit_id ) ) throw new Error( `Invalid preset session id: ${ cmd.babysit_id }` )
+    if( load_session( cmd.babysit_id ) ) throw new Error( `Session id already exists: ${ cmd.babysit_id }` )
+    return cmd.babysit_id
+
+}
+
 /**
  * Start a new babysit session
  * @param {Object} cmd - Parsed command { agent, flags, passthrough }
@@ -1159,7 +1178,9 @@ async function resolve_launch( cmd ) {
         }
     }
 
-    const babysit_id = generate_session_id()
+    // The web dispatcher pre-generates a fresh launch's id so it can seed the
+    // new thread's queue before the agent first goes idle (src/web_host/op.js)
+    const babysit_id = preset_babysit_id( cmd, stored_resume_session ) || generate_session_id()
     // A fork that shares its parent's clone joins that clone family
     const clone_id = cmd.fork?.join_clone_id
         || stored_resume_session?.clone_id

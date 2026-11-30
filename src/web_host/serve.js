@@ -1,0 +1,139 @@
+import { spawn } from 'child_process'
+
+import { resolve_checker_command } from '../cli/auth.js'
+import { list_sessions } from '../tmux/session.js'
+import { list_stored_sessions } from '../sessions/store.js'
+import { web_bridge_initialized } from '../web_bridge/bridge.js'
+import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
+import { log } from '../utils/log.js'
+import { read_web_roots } from './authorize.js'
+import { build_catalog } from './catalog.js'
+import { cached_catalog, create_dispatcher } from './dispatcher.js'
+import { create_publisher } from './publisher.js'
+import { prune_receipts } from './receipts.js'
+import { detect_scope, spawn_owned } from './spawn.js'
+
+/**
+ * `babysit web serve`: the dispatcher's foreground loop (the user service
+ * runs this). Requests every second, published files every few seconds,
+ * housekeeping hourly. Never waits on a lifecycle child: they run in their
+ * own scopes and report through result files.
+ */
+
+const TICK_MS = 1_000
+const PUBLISH_MS = 3_000
+const PRUNE_MS = 60 * 60_000
+const ROOTS_TTL_MS = 5_000
+
+const sleep = ms => new Promise( resolve => setTimeout( resolve, ms ) )
+
+/**
+ * Run a babysit command and parse its stdout as JSON, whatever the exit code
+ * (`recover --dry-run --json` exits 1 when something is blocked).
+ * @param {string[]} argv - Full command
+ * @param {number} [timeout_ms=60000] - Kill after
+ * @returns {Promise<*>}
+ */
+export const capture_json = ( argv, timeout_ms = 60_000 ) => new Promise( ( resolve, reject ) => {
+
+    const [ command, ...args ] = argv
+    const child = spawn( command, args, { stdio: [ `ignore`, `pipe`, `ignore` ] } )
+    let output = ``
+    const timer = setTimeout( () => child.kill( `SIGKILL` ), timeout_ms )
+    child.stdout.on( `data`, chunk => output += chunk )
+    child.on( `error`, reject )
+    child.on( `close`, () => {
+        clearTimeout( timer )
+        try {
+            resolve( JSON.parse( output.trim().split( `\n` ).at( -1 ) ) )
+        } catch {
+            reject( new Error( `No JSON output` ) )
+        }
+    } )
+
+} )
+
+/**
+ * Run the dispatcher until a signal arrives.
+ * @param {Object} [options]
+ * @param {Function} [options.print=console.log] - Output
+ * @param {string} [options.bridge_dir=WEB_BRIDGE_DIR] - Bridge root
+ * @returns {Promise<void>}
+ */
+export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_BRIDGE_DIR } = {} ) => {
+
+    const command = resolve_checker_command()
+    const scope = await detect_scope()
+
+    // The roots file is read at most every few seconds, so edits apply quickly
+    let roots_cache = { at: -Infinity, value: [] }
+    const roots = () => {
+        if( Date.now() - roots_cache.at > ROOTS_TTL_MS ) {
+            const { roots: value, problems } = read_web_roots()
+            problems.forEach( problem => log.warn( problem ) )
+            roots_cache = { at: Date.now(), value }
+        }
+        return roots_cache.value
+    }
+    const sessions = () => list_stored_sessions()
+    const live_tmux = async () => new Set( ( await list_sessions() ).map( session => session.name ) )
+    const catalog = cached_catalog( () => build_catalog( { roots: roots(), sessions: sessions() } ) )
+
+    const publisher = create_publisher( {
+        bridge_dir, roots, sessions, live_tmux, catalog,
+        recover_candidates: () => capture_json( [ ...command, `recover`, `--dry-run`, `--json` ] ),
+    } )
+    const dispatcher = create_dispatcher( {
+        bridge_dir, roots, sessions, live_tmux, catalog,
+        run_op: ( op, { log_path } ) => spawn_owned( [ ...command, `__web-op`, JSON.stringify( op ) ], { scope, log_path } ),
+        publish_results: body => publisher.publish_results( body ),
+    } )
+
+    let stopping = false
+    const stop = () => stopping = true
+    process.on( `SIGTERM`, stop )
+    process.on( `SIGINT`, stop )
+
+    print( `Babysit web dispatcher running (${ scope ? `children in their own systemd scopes` : `detached children` }; roots: ${ roots().join( `, ` ) || `none, web launches off` }).` )
+
+    let published_at = -Infinity
+    let pruned_at = -Infinity
+    let waiting_notice = false
+
+    try {
+        while( !stopping ) {
+
+            try {
+                if( !web_bridge_initialized( bridge_dir ) ) {
+                    if( !waiting_notice ) print( `Waiting for babysit web init…` )
+                    waiting_notice = true
+                } else {
+                    waiting_notice = false
+                    await dispatcher.tick()
+                    if( Date.now() - published_at >= PUBLISH_MS ) {
+                        published_at = Date.now()
+                        await publisher.publish_all()
+                    }
+                }
+                if( Date.now() - pruned_at >= PRUNE_MS ) {
+                    pruned_at = Date.now()
+                    prune_receipts()
+                    dispatcher.prune()
+                }
+            } catch ( error ) {
+                // One bad pass must not stop the service; systemd would restart it anyway
+                log.warn( `Web dispatcher pass failed: ${ error.message }` )
+            }
+
+            await sleep( TICK_MS )
+
+        }
+    } finally {
+        process.off( `SIGTERM`, stop )
+        process.off( `SIGINT`, stop )
+        dispatcher.close()
+    }
+
+    print( `Babysit web dispatcher stopped; running operations continue on their own.` )
+
+}

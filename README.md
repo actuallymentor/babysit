@@ -124,7 +124,6 @@ Numbers refer to the listing of the command they're used with: `open`/`close`/`a
 
 - Launch makes no model call: it checks the agent's staged login locally and asks only when there's nothing to log in with. Every installed agent still gets credentials, so nested `claude`/`codex` work
 - `babysit auth init` once → 10-min checker (`babysit config` shows state). `doctor --auth` does a real probe
-- Pushover alerts (`PUSHOVER_TOKEN` + `PUSHOVER_USER` in `~/.babysitrc`): agent logged out, any usage limit at 90%
 - OpenCode borrows the Codex ChatGPT login (access token only, never written to host OpenCode `auth.json`) and then prefers it over OpenRouter; its own `openai` login wins
 
 **Claude** in containers runs only on a one-year setup-token (host `/login` is never copied, so sessions can't log each other out). No token or other route → launch stops and says how to import:
@@ -425,6 +424,7 @@ docker compose -f examples/compose.web.yml up -d
 - Proxy → `http://babysit-web:3000` on the shared network; forward host, `X-Forwarded-Proto`, `X-Forwarded-For`
 - Keep the bridge directory private (custom path: same absolute `BABYSIT_WEB_BRIDGE_DIR` for Babysit and Compose). The companion has no Docker/tmux/home access
 - Login lasts 30 days (`BABYSIT_WEB_SESSION_TTL_MS`); token rotation and logout end sessions
+- Live updates use SSE (`GET /api/stream`): the proxy must not buffer it (`X-Accel-Buffering: no` is sent; nginx `proxy_buffering off`) and needs a long read timeout (`proxy_read_timeout 1h`); a heartbeat comment goes out every 25 s. Max 16 streams (`BABYSIT_WEB_STREAM_MAX_CLIENTS`); the app falls back to polling when the stream fails
 - After upgrades, exit/resume old sessions to load updated helpers
 
 **Sessions list** mirrors `babysit watch`: newest opened first, unread dot, sessions idle over a day (or moved there) in an **Idle** list below, **Show task titles** toggle. Each row's **…** menu (write keys only) runs the watch shortcuts on the host: Open, Mark read, Move to idle list, Freeze/Unfreeze, Restart (asks twice unless idle). Frozen sessions stay listed so they can be unfrozen.

@@ -41,7 +41,6 @@ const collect_output = () => {
     return { output, rendered: () => rendered }
 }
 
-const ENV_PUSHOVER = { PUSHOVER_TOKEN: `t`, PUSHOVER_USER: `u` }
 
 const owned_lease = () => {
     const lease = { released: 0, release: () => lease.released += 1 }
@@ -134,53 +133,13 @@ describe( `auth check`, () => {
         return { exit_code, rendered, lease, probes }
     }
 
-    it( `alerts once for a verified agent that is now logged out, and on high usage`, async () => {
+    it( `does nothing when no agent has credentials to keep warm`, async () => {
 
-        const logouts = []
-        const usage_runs = []
-        const { exit_code, rendered, lease } = check( {
-            env: { PUSHOVER_TOKEN: `t`, PUSHOVER_USER: `u` },
-            read_usage: async () => ( { agents: [] } ),
-            usage_alerts: async usage => {
-                usage_runs.push( usage )
-                return [ `claude/anthropic/weekly` ]
-            },
-            logout_alerts: async found => {
-                logouts.push( ...found.map( logout => logout.agent ) )
-                return found.map( logout => logout.agent )
-            },
-            run_auth_check: async agent => agent.name === `codex`
-                ? { name: `codex`, status: `unauthenticated`, authenticated: false, reason: `401` }
-                : { name: agent.name, status: `failed`, authenticated: false, reason: `network` },
-        } )
+        const { exit_code, rendered, lease } = check( { select_agents: () => [] } )
 
-        expect( await exit_code ).toBe( 1 )
-        expect( usage_runs ).toEqual( [ { agents: [] } ] )
-        expect( rendered() ).toContain( `Usage alerts sent: claude/anthropic/weekly` )
-        expect( rendered() ).toContain( `Logout alerts sent: codex` )
-        // A failed probe is a blip, not a logout
-        expect( logouts ).toEqual( [ `codex` ] )
-        expect( lease.released ).toBe( 1 )
-
-    } )
-
-    it( `skips usage without Pushover, and checks it with Pushover even when no agent needs warming`, async () => {
-
-        let usage_reads = 0
-        const read_usage = async () => {
-            usage_reads += 1
-            return { agents: [] }
-        }
-
-        const silent = check( { select_agents: () => [], read_usage } )
-        expect( await silent.exit_code ).toBe( 0 )
-        expect( usage_reads ).toBe( 0 )
-        expect( silent.lease.released ).toBe( 0 )
-
-        const notifying = check( { select_agents: () => [], read_usage, env: ENV_PUSHOVER, usage_alerts: async () => [], logout_alerts: async () => [] } )
-        expect( await notifying.exit_code ).toBe( 0 )
-        expect( usage_reads ).toBe( 1 )
-        expect( notifying.lease.released ).toBe( 1 )
+        expect( await exit_code ).toBe( 0 )
+        expect( rendered() ).toContain( `No agents with credentials to keep warm` )
+        expect( lease.released ).toBe( 0 )
 
     } )
 
@@ -338,27 +297,14 @@ describe( `auth check`, () => {
                 ...extra,
             }, { cache_path, now: Date.now() - age_ms } )
         }
-        const alerts = () => {
-            const calls = []
-            return { calls, logout_alerts: async ( found, options ) => {
-                calls.push( { found, recovered: options?.recovered } )
-                return found.map( logout => logout.agent )
-            } }
-        }
-
         it( `probes the host CLI once the last proof is an hour old, without touching the launch cache`, async () => {
 
             enrol( `codex`, HOST_CHECK_AFTER_MS + 1_000 )
             const before = read_host_auth_cache( { cache_path } ).agents.codex
             const host = []
-            const { logout_alerts, calls } = alerts()
 
             const { exit_code, probes, rendered } = check( {
                 select_agents: () => [ get_agent( `codex` ) ],
-                env: ENV_PUSHOVER,
-                read_usage: async () => ( { agents: [] } ),
-                usage_alerts: async () => [],
-                logout_alerts,
                 run_host_check: async agent => {
                     host.push( agent.name )
                     return { name: agent.name, status: `authenticated`, authenticated: true, probe: `host` }
@@ -373,7 +319,6 @@ describe( `auth check`, () => {
             expect( after.authenticated_at ).toBe( before.authenticated_at )
             expect( after.credential_fingerprint ).toBe( before.credential_fingerprint )
             expect( Date.now() - Date.parse( after.host_verified_at ) ).toBeLessThan( 60_000 )
-            expect( calls[0].recovered ).toEqual( [ `codex` ] )
 
             // A fresh host proof defers the next host probe by an hour
             host.length = 0
@@ -382,23 +327,17 @@ describe( `auth check`, () => {
 
         } )
 
-        it( `alerts and un-enrols when the host CLI reports a logout`, async () => {
+        it( `un-enrols when the host CLI reports a logout`, async () => {
 
             enrol( `codex`, HOST_CHECK_AFTER_MS + 1_000 )
-            const { logout_alerts, calls } = alerts()
 
             const { exit_code, rendered } = check( {
                 select_agents: () => [ get_agent( `codex` ) ],
-                env: ENV_PUSHOVER,
-                read_usage: async () => ( { agents: [] } ),
-                usage_alerts: async () => [],
-                logout_alerts,
                 run_host_check: async agent => ( { name: agent.name, status: `unauthenticated`, authenticated: false, reason: `401 Unauthorized` } ),
             } )
 
             expect( await exit_code ).toBe( 1 )
-            expect( rendered() ).toContain( `Logout alerts sent: codex` )
-            expect( calls[0].found[0] ).toMatchObject( { agent: `codex`, reason: `the host CLI reports it logged out` } )
+            expect( rendered() ).toContain( `codex: unauthenticated` )
             expect( read_host_auth_cache( { cache_path } ).agents.codex ).toBeUndefined()
 
         } )
@@ -558,43 +497,6 @@ describe( `auth check`, () => {
 
         } )
 
-        it( `points a dead setup-token login at auth init, not /login`, async () => {
-
-            mounts.push( { type: `env`, key: `CLAUDE_CODE_OAUTH_TOKEN`, value: `sk-ant-oat01-dead` } )
-            enrol( `claude`, AUTH_CHECK_REFRESH_AFTER_MS + 1_000, { credential_parts: [ { kind: `env` }, { kind: `file` } ] } )
-            const { logout_alerts, calls } = alerts()
-
-            const run = check( {
-                select_agents: () => [ get_agent( `claude` ) ],
-                env: { ...ENV_PUSHOVER, CLAUDE_CODE_OAUTH_TOKEN: `sk-ant-oat01-dead` },
-                read_usage: async () => ( { agents: [] } ),
-                usage_alerts: async () => [],
-                logout_alerts,
-                run_auth_check: async agent => ( { name: agent.name, status: `unauthenticated`, authenticated: false } ),
-            } )
-            await run.exit_code
-
-            expect( calls[0].found ).toEqual( [ expect.objectContaining( { agent: `claude`, fix: `Run babysit auth init --claude-token on the host.` } ) ] )
-
-        } )
-
-        it( `treats a cache hit as recovery from an earlier logout`, async () => {
-
-            enrol( `codex`, 1_000, { credential_parts: null } )
-            const { logout_alerts, calls } = alerts()
-
-            await check( {
-                select_agents: () => [ get_agent( `codex` ) ],
-                env: ENV_PUSHOVER,
-                read_usage: async () => ( { agents: [] } ),
-                usage_alerts: async () => [],
-                logout_alerts,
-            } ).exit_code
-
-            expect( calls[0].recovered ).toEqual( [ `codex` ] )
-
-        } )
-
         it( `falls back to the container probe when no host CLI is available`, async () => {
 
             enrol( `codex`, 1_000 )
@@ -605,27 +507,19 @@ describe( `auth check`, () => {
 
         } )
 
-        it( `alerts offline on a deleted sole credential file or an expired refresh token`, async () => {
+        it( `un-enrols offline on a deleted sole credential file or an expired refresh token`, async () => {
 
             enrol( `codex`, 1_000, { credential_parts: [ { kind: `file` } ] } )
             enrol( `claude`, 1_000, { credential_parts: [ { kind: `file` } ] } )
-            const { logout_alerts, calls } = alerts()
             const expired = JSON.stringify( { claudeAiOauth: { refreshTokenExpiresAt: Date.now() - 1 } } )
 
             const { exit_code, probes } = check( {
-                env: ENV_PUSHOVER,
-                read_usage: async () => ( { agents: [] } ),
-                usage_alerts: async () => [],
-                logout_alerts,
                 read_credential: agent => agent.name === `codex` ? { state: `absent` } : { state: `present`, text: expired },
             } )
 
             expect( await exit_code ).toBe( 1 )
             // Claude sessions run on a setup-token: its host /login is no evidence
             expect( probes ).toEqual( [] )
-            expect( calls[0].found.map( logout => [ logout.agent, logout.reason ] ) ).toEqual( [
-                [ `codex`, `its credential file was deleted` ],
-            ] )
             expect( Object.keys( read_host_auth_cache( { cache_path } ).agents ) ).toEqual( [ `claude` ] )
 
         } )
@@ -717,8 +611,6 @@ describe( `scheduled checker installation`, () => {
 
         expect( checker_environment( { PATH: `/bin`, DOCKER_HOST: `unix:///run/user/1000/docker.sock`, BABYSIT_DOCKER_USE_SUDO: `1`, SECRET: `x`, HOME: `/home/a` } ) )
             .toEqual( { PATH: `/bin`, BABYSIT_DOCKER_USE_SUDO: `1`, DOCKER_HOST: `unix:///run/user/1000/docker.sock` } )
-        expect( checker_environment( { PATH: `/bin`, PUSHOVER_TOKEN: `t`, PUSHOVER_USER: `u` } ) )
-            .toEqual( { PATH: `/bin`, PUSHOVER_TOKEN: `t`, PUSHOVER_USER: `u` } )
 
     } )
 

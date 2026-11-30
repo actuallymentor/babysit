@@ -8,7 +8,6 @@ import { run } from '../utils/exec.js'
 import { docker_command_prefix } from '../docker/run.js'
 import { send_escape, send_text } from '../tmux/send.js'
 import { BABYSIT_DIR } from '../utils/paths.js'
-import { notify_pushover } from '../utils/notify.js'
 import { load_session, update_session } from '../sessions/store.js'
 import { get_session_attachment } from '../tmux/session.js'
 import { resolve_checker_command } from '../cli/auth.js'
@@ -206,7 +205,7 @@ const session_attached = tmux_session => get_session_attachment( tmux_session )
  * Monitor handler for a Claude limit on screen. Re-entrant calls while one
  * runs are dropped; every outcome is logged.
  * @param {Object} session - Stored session at monitor start
- * @param {Object} [options] - Registry, probe, store, attachment, notify and spawn seams;
+ * @param {Object} [options] - Registry, probe, store, attachment and spawn seams;
  *   `prompt` is the text typed after a swap (babysit.yaml prompts.account_switch)
  * @returns {Function} Async handler; resolves to the plan it acted on
  */
@@ -216,7 +215,6 @@ export const create_account_switcher = ( session, {
     load = load_session,
     update = update_session,
     attached = session_attached,
-    notify = notify_pushover,
     restart = spawn_account_restart,
     swap = swap_account_token,
     nudge = nudge_after_swap,
@@ -225,8 +223,6 @@ export const create_account_switcher = ( session, {
 } = {} ) => {
 
     let busy = false
-    let told_exhausted = false
-    let told_attached = false
     let told_spent_window = null
 
     const label = record => record.name || record.babysit_id
@@ -236,7 +232,7 @@ export const create_account_switcher = ( session, {
     }
 
     /*
-     * Every account spent: one note per window, from the recorded resets. Only
+     * Every account spent: one log line per window, from the recorded resets. Only
      * with no reset on record is the current account probed, once per window.
      * Right after a switch the line is likely the resumed transcript: wait.
      */
@@ -255,7 +251,7 @@ export const create_account_switcher = ( session, {
         const resets_at = recorded || exhausted_reset( reading?.limits )
         const when = resets_at ? `resets ${ resets_at.slice( 0, 16 ).replace( `T`, ` ` ) } UTC` : `reset time unknown`
 
-        await notify( { title: `Babysit`, message: `All Claude accounts spent in ${ label( latest ) }; ${ when }.` } )
+        log.info( `All Claude accounts spent in ${ label( latest ) }; ${ when }` )
 
     }
 
@@ -290,11 +286,6 @@ export const create_account_switcher = ( session, {
             const readings = await probe( candidates, { max_age_ms: SWITCH_PROBE_MAX_AGE_MS } )
             const plan = plan_account_switch( { session: latest, readings, now: now() } )
             if( plan.skip ) {
-                // Say so once per monitor when every account is spent
-                if( !told_exhausted && plan.exhausted ) {
-                    told_exhausted = true
-                    await notify( { title: `Babysit`, message: `Claude limit hit in ${ label( latest ) }; ${ plan.skip }.` } )
-                }
                 skip( plan.skip )
                 return plan
             }
@@ -315,18 +306,12 @@ export const create_account_switcher = ( session, {
                 // Re-read after the awaits: a freeze or recovery may have taken the pane since
                 const typed = !( latest.tmux_session && await attached( latest.tmux_session ) ) && may_type( load( session.babysit_id ) )
                 if( typed ) await nudge( latest.pane_id || latest.tmux_session, prompt )
-                const present = !typed
                 log.info( `Claude limit hit on account ${ plan.from }; switched session ${ session.babysit_id } to ${ plan.to } in place (${ plan.headroom }% left)` )
-                await notify( { title: `Babysit`, message: `Claude limit hit on ${ plan.from }; switched ${ label( latest ) } to ${ plan.to } (${ plan.headroom }% left)${ present ? `. Type continue to resume` : `` }.` } )
                 return { ...plan, hot_swap: true }
             }
 
             // Never pull the session out from under someone typing in it; later scans retry
             if( latest.tmux_session && await attached( latest.tmux_session ) ) {
-                if( !told_attached ) {
-                    told_attached = true
-                    await notify( { title: `Babysit`, message: `Claude limit hit on ${ plan.from } in ${ label( latest ) }; detach to let babysit switch to ${ plan.to }.` } )
-                }
                 skip( `a client is attached; detach to let babysit switch to ${ plan.to }` )
                 return { skip: `attached`, to: plan.to }
             }
@@ -335,7 +320,6 @@ export const create_account_switcher = ( session, {
             const entry = { at: new Date( now() ).toISOString(), from: plan.from, to: plan.to, resets_at: plan.resets_at }
             update( session.babysit_id, current => ( { account_switches: [ ...current.account_switches || [], entry ] } ) )
             log.info( `Claude limit hit on account ${ plan.from }; restarting session ${ session.babysit_id } on ${ plan.to } (${ plan.headroom }% left)` )
-            await notify( { title: `Babysit`, message: `Claude limit hit on ${ plan.from }; moved ${ label( latest ) } to ${ plan.to } (${ plan.headroom }% left).` } )
             restart( session.babysit_id, plan.to )
             return plan
 

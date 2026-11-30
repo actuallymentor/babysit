@@ -15,8 +15,25 @@ concurrency:
 
 jobs:
   test:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # bridge drives the web build, so it rides with web
+          - name: unit + web
+            suites: cli web bridge
+          - name: host sessions
+            suites: prune codex claude-controls numbers
+          # recovery alone is the longest E2E case; the rest share a runner
+          - name: e2e recovery
+            suites: e2e
+            e2e_only: recovery
+          - name: e2e sessions
+            suites: e2e close
+            e2e_skip: recovery
     env:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
@@ -59,5 +76,8 @@ jobs:
           npm ci
           npm ci --prefix web
 
-      - name: Exercise CLI, browser, bridge, and Docker sessions
-        run: npm run test:all
+      - name: Exercise ${{ matrix.name }}
+        env:
+          BABYSIT_E2E_ONLY: ${{ matrix.e2e_only }}
+          BABYSIT_E2E_SKIP: ${{ matrix.e2e_skip }}
+        run: node scripts/test-all.js ${{ matrix.suites }}

@@ -34,15 +34,6 @@ export const APPROVAL_COOLDOWN_MS = 2_000
 export const LOGOUT_RECHECK_MS = 15 * 60_000
 const LOGOUT_SCREEN_LINES = 25
 
-// An alert needs the error close to the composer: Claude 2.1.304 renders its
-// 401 line 7 non-blank lines up (status, separators, composer, footer)
-const SESSION_ALERT_LINES = 10
-
-// Prompt lines: Claude `❯`, Codex `›`; submitted ones carry text. Not `>`:
-// a markdown quote inside a multi-line draft would pass for a prompt.
-const PROMPT_LINE = /^\s*[❯›](?:\s|$)/
-const SUBMITTED_PROMPT = /^\s*[❯›]\s+\S/
-
 // A limit message on screen asks for an account switch at most this often
 export const LIMIT_RECHECK_MS = 10 * 60_000
 const LIMIT_SCREEN_LINES = 15
@@ -83,31 +74,6 @@ export const shows_limit = ( screen = ``, agent = null ) => {
 export const shows_logout = ( screen = ``, agent = null ) => {
     const pattern = agent?.auth_check?.failure_pattern
     return Boolean( pattern?.test( screen_tail( screen, LOGOUT_SCREEN_LINES ) ) )
-}
-
-/**
- * Whether the lost login on screen is the agent's own error line, specific
- * enough to alert on. Without a session_alert_pattern only the host check runs.
- * @param {string} screen - ANSI-free pane capture
- * @param {Object} agent - Adapter with auth_check.session_alert_pattern
- * @returns {boolean} True when the latest lines carry the agent's own error
- */
-export const shows_session_logout = ( screen = ``, agent = null ) => {
-
-    const pattern = agent?.auth_check?.session_alert_pattern
-    if( !pattern ) return false
-
-    // The error must be the agent's latest word: near the composer, with no
-    // prompt submitted after it (a retry that worked leaves the old 401 on screen)
-    const lines = screen_tail( screen, SESSION_ALERT_LINES ).split( `\n` )
-    const at = lines.findLastIndex( line => pattern.test( line ) )
-    if( at === -1 ) return false
-
-    // The last prompt line is the live composer: its placeholder (`› Ask Codex
-    // to do anything`) or an unsent draft is no evidence. Any earlier one is.
-    const prompts = lines.slice( at + 1 ).filter( line => PROMPT_LINE.test( line ) )
-    return !prompts.slice( 0, -1 ).some( line => SUBMITTED_PROMPT.test( line ) )
-
 }
 
 /**
@@ -198,7 +164,7 @@ export const should_fire_rule = ( rule, context, now ) => {
  * @param {boolean} [options.approve_dialogs=false] - YOLO: accept the agent's blocking prompts whose default is yes
  * @param {string} [options.tmux_target] - Launch-bound agent pane when known
  * @param {Function} [options.on_session_id] - Callback when agent session ID is captured
- * @param {Function} [options.on_logout_screen] - Callback with the agent name and { alertable } when the pane shows a lost login
+ * @param {Function} [options.on_logout_screen] - Callback with the agent name when the pane shows a lost login
  * @param {Function} [options.on_limit_screen] - Callback when the pane shows a subscription limit
  * @param {Function} [options.on_status] - Callback with each tick's agent status and ANSI-stripped screen
  * @param {Function} [options.on_user_input] - Callback when the web companion delivered user input
@@ -477,12 +443,12 @@ export const start_monitor = async ( {
                 }
             }
 
-            // The probe it starts decides whether to alert. Re-asks while the
+            // The probe it starts decides the verdict. Re-asks while the
             // screen still shows it, so a check skipped for a busy lease retries.
             if( on_logout_screen && Date.now() >= logout_check_ready_at && shows_logout( clean_output, agent ) ) {
                 log.info( `Pane shows a lost ${ agent.name } login; requesting an authentication check` )
                 logout_check_ready_at = Date.now() + LOGOUT_RECHECK_MS
-                on_logout_screen( agent.name, { alertable: shows_session_logout( clean_output, agent ) } )
+                on_logout_screen( agent.name )
             }
 
             // Not awaited: the handler probes accounts and may restart the session

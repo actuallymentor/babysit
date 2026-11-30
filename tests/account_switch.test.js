@@ -116,14 +116,13 @@ describe( `account switcher`, () => {
     const accounts = [ { name: `default`, token: `a` }, { name: `work`, token: `b` } ]
     const harness = ( { record = {}, readings = [ reading( `default`, 100 ), reading( `work`, 20 ) ], list = () => accounts, attached = false } = {} ) => {
         const state = { babysit_id: `b1`, agent_session_id: `n1`, claude_account: `default`, account_switches: [], tmux_session: `t1`, ...record }
-        const calls = { restarts: [], notes: [], probes: [], swaps: [], nudges: [] }
+        const calls = { restarts: [], probes: [], swaps: [], nudges: [] }
         const switcher = create_account_switcher( state, {
             list,
             probe: async ( probed, options ) => calls.probes.push( [ probed.map( ( { name } ) => name ), options ] ) && readings,
             load: () => state,
             update: ( id, change ) => Object.assign( state, change( state ) ),
             attached: async () => typeof attached === `function` ? attached() : attached,
-            notify: async note => calls.notes.push( note.message ),
             restart: ( id, account ) => calls.restarts.push( [ id, account ] ),
             swap: async ( container, account ) => calls.swaps.push( [ container, account.name ] ),
             nudge: async target => calls.nudges.push( target ),
@@ -138,7 +137,6 @@ describe( `account switcher`, () => {
         expect( calls.probes ).toEqual( [ [ [ `default`, `work` ], { max_age_ms: 60_000 } ] ] )
         expect( calls.restarts ).toEqual( [ [ `b1`, `work` ] ] )
         expect( state.account_switches ).toEqual( [ { at: new Date( NOW ).toISOString(), from: `default`, to: `work`, resets_at: RESET } ] )
-        expect( calls.notes[ 0 ] ).toContain( `moved b1 to work` )
 
         // The limit screen lingers until the session closes: no second restart, no probe
         await switcher()
@@ -178,7 +176,6 @@ describe( `account switcher`, () => {
             load: () => state,
             update: ( id, change ) => Object.assign( state, change( state ) ),
             attached: async () => false,
-            notify: async () => {},
             restart: ( id, account ) => restarts.push( [ id, account ] ),
             swap: async () => { throw new Error( `babysit-claude-token: not found` ) },
             nudge: async () => {},
@@ -194,7 +191,6 @@ describe( `account switcher`, () => {
         await switcher()
         expect( calls.swaps ).toEqual( [ [ `c1`, `work` ] ] )
         expect( calls.nudges ).toEqual( [] )
-        expect( calls.notes[ 0 ] ).toContain( `Type continue to resume` )
     } )
 
     it( `a stale limit line after the switch is settled by the guard, without probing`, async () => {
@@ -204,25 +200,22 @@ describe( `account switcher`, () => {
         } } )
         expect( ( await switcher() ).skip ).toMatch( /already hit its limit/ )
         expect( calls.probes ).toEqual( [] )
-        expect( calls.notes ).toEqual( [] )
     } )
 
-    it( `every account spent: one note per window from the recorded reset, no probe`, async () => {
+    it( `every account spent: probed at most once per window, from the recorded reset, no probe`, async () => {
         const left = { at: new Date( NOW ).toISOString(), from: `default`, to: `work`, resets_at: RESET }
         const { calls, switcher, state } = harness( { record: { claude_account: `work`, account_switches: [ left ] } } )
 
         // Right after the switch the line is the resumed transcript: wait
         await switcher()
-        expect( calls.notes ).toEqual( [] )
 
         const later = create_account_switcher( state, {
             list: () => accounts, load: () => state, probe: async () => calls.probes.push( `probe` ) && [],
-            notify: async note => calls.notes.push( note.message ), restart: () => {}, attached: async () => false,
+            restart: () => {}, attached: async () => false,
             now: () => NOW + 11 * 60_000,
         } )
         await later()
         await later()
-        expect( calls.notes ).toEqual( [ `All Claude accounts spent in b1; resets 2026-10-17 15:00 UTC.` ] )
         expect( calls.probes ).toEqual( [] )
     } )
 
@@ -233,12 +226,10 @@ describe( `account switcher`, () => {
         await switcher()
         await switcher()
         expect( calls.probes ).toEqual( [ [ [ `work` ], { max_age_ms: 60_000 } ] ] )
-        expect( calls.notes ).toEqual( [ `All Claude accounts spent in b1; resets 2026-10-17 15:00 UTC.` ] )
 
-        // Headers showing headroom mean the pane quoted an old limit: no note
+        // Headers showing headroom mean the pane quoted an old limit: nothing to report
         const quoted = harness( { record, readings: [ reading( `work`, 50 ) ] } )
         await quoted.switcher()
-        expect( quoted.calls.notes ).toEqual( [] )
     } )
 
     it( `probes only the current account and real targets`, async () => {
@@ -252,13 +243,12 @@ describe( `account switcher`, () => {
         expect( calls.probes[ 0 ][ 0 ] ).toEqual( [ `work`, `home` ] )
     } )
 
-    it( `waits while someone is attached, says so once, and switches after they detach`, async () => {
+    it( `waits while someone is attached, and switches after they detach`, async () => {
         let attached = true
         const { calls, switcher } = harness( { attached: () => attached } )
         expect( await switcher() ).toEqual( { skip: `attached`, to: `work` } )
         await switcher()
         expect( calls.restarts ).toEqual( [] )
-        expect( calls.notes ).toEqual( [ `Claude limit hit on default in b1; detach to let babysit switch to work.` ] )
 
         attached = false
         expect( await switcher() ).toMatchObject( { to: `work` } )
@@ -274,12 +264,11 @@ describe( `account switcher`, () => {
         }
     } )
 
-    it( `all accounts spent: notifies once, restarts nothing`, async () => {
+    it( `all accounts spent: restarts nothing`, async () => {
         const { calls, switcher } = harness( { readings: [ reading( `default`, 100 ), reading( `work`, 100 ) ] } )
         await switcher()
         await switcher()
         expect( calls.restarts ).toEqual( [] )
-        expect( calls.notes.length ).toBe( 1 )
     } )
 
     it( `spawns a detached restart that resumes, continues and switches the account`, () => {

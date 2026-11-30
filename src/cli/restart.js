@@ -215,7 +215,7 @@ const choose_launch = ( session, { account }, { input = process.stdin, output = 
  * The agent must show an idle or waiting control; `--force` overrides.
  * Several selectors or `all` restart detached, skipping refusals; there
  * `--account` applies to the Claude sessions only.
- * @param {Object} cmd - Parsed command { session_id, session_ids, flags: { force, detach, continue_prompt, account } }
+ * @param {Object} cmd - Parsed command { session_id, session_ids, flags: { force, detach, continue_prompt, no_continue, account } }
  * @param {Object} [options] - Injectable seams
  */
 export const cmd_restart = async ( cmd, { select = null, select_all = unarchived_sessions, load = load_session, ask = ask_continue, choose = choose_launch, ...seams } = {} ) => {
@@ -240,7 +240,8 @@ export const cmd_restart = async ( cmd, { select = null, select_all = unarchived
     }
 
     // Asked once, for the whole batch; the pane check stays right before each close
-    if( !flags.continue_prompt ) flags.continue_prompt = await ask()
+    // --no-continue (the web dispatcher, scripts) settles it without asking
+    if( !flags.continue_prompt && !flags.no_continue ) flags.continue_prompt = await ask()
 
     if( !batch ) return restart_session( sessions[0], flags, seams )
 

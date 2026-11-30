@@ -192,7 +192,7 @@ export const parse_args = ( argv ) => {
     // babysit web key add|list|remove [NAME] — read-only API keys
     if( verb === `web` ) {
         const [ , web_verb ] = positionals
-        const allowed = new Set( [ ...HELP_TOKENS, ...VERSION_TOKENS ] )
+        const allowed = new Set( [ ...HELP_TOKENS, ...VERSION_TOKENS, ...web_verb === `init` ? option_tokens( `web`, `init` ) : [] ] )
         const key_args = web_verb === `key` ? positionals.slice( 2, 4 ).map( String ) : []
         const unexpected = prepared.slice( 2 ).filter( argument => !allowed.has( argument ) && !key_args.includes( argument ) )
 
@@ -210,6 +210,13 @@ export const parse_args = ( argv ) => {
         }
 
         return { verb: `web`, web_verb, key_action, key_name, agent: null, flags, passthrough: [] }
+    }
+
+    // babysit rename <number|id> <name words…>
+    if( verb === `rename` ) {
+        const [ , selector, ...words ] = positionals.map( String )
+        if( ( !selector || !words.length ) && !flags.help ) throw new Error( `Usage: babysit rename <number|id> <name>` )
+        return { verb: `rename`, agent: null, session_id: selector || null, name: words.join( ` ` ), flags, passthrough: [] }
     }
 
     // babysit mac|windows [add [NAME [HOST]]] (a form fills in the rest) | list | check NAME | forget NAME
@@ -312,7 +319,7 @@ export const parse_args = ( argv ) => {
         if( unexpected.length ) throw new Error( `Unknown restart argument: ${ unexpected[0] }` )
         if( !selector && !flags.help ) throw new Error( `Usage: babysit restart <number|session_id|all>... [--force] [--detach] [--continue] [--account <name>]` )
         if( selectors.includes( `all` ) && selectors.length > 1 ) throw new Error( `restart all takes no other selectors` )
-        return { verb: `restart`, agent: null, session_id: selector, session_ids: selectors, flags: { ...flags, force: Boolean( args.force ), detach: Boolean( args.detach ), continue_prompt: Boolean( args.continue ) }, passthrough: [] }
+        return { verb: `restart`, agent: null, session_id: selector, session_ids: selectors, flags: { ...flags, force: Boolean( args.force ), detach: Boolean( args.detach ), continue_prompt: Boolean( args.continue ), no_continue: args.continue === false }, passthrough: [] }
     }
 
     // babysit fork <number|session_id> [agent] [start flags] [-- agent args]

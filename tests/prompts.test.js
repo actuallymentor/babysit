@@ -81,7 +81,7 @@ describe( `prompts`, () => {
     } )
 
     it( `apply_loop uses loop_text when no LOOP.md exists`, () => {
-        const rules = []
+        const rules = [ { on: { type: `idle` }, do: `./IDLE.md`, timeout_s: 30 } ]
         apply_loop( rules, dir, { include_global_loop: false, loop_text: `Onward` } )
         expect( rules[ 0 ].do ).toEqual( { text: `Onward` } )
     } )
@@ -89,10 +89,10 @@ describe( `prompts`, () => {
     it( `loop controller reads loop_text fresh on each toggle`, async () => {
         let text = `one`
         const seen = []
-        const session = { babysit_id: `b`, tmux_session: `t`, modifiers: [] }
+        const session = { babysit_id: `b`, tmux_session: `t`, modifiers: [ `ignore-host-agents-md` ] }
         const controller = create_loop_controller( session, {
-            rules: [], workspace: dir, load_rules: () => [], update: () => {}, set_label: async () => {},
-            apply: ( rules, workspace, options ) => seen.push( options.loop_text ),
+            thread_id: `t`, workspace: dir, load_rules: () => [], update: () => {}, set_label: async () => {},
+            set_repeat: ( thread_id, item ) => item && seen.push( item.text ),
             loop_text: () => text,
         } )
         await controller.toggle()

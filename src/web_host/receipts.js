@@ -62,6 +62,22 @@ export const finish_receipt = ( request_id, { status, message, ref }, { root = W
     } ), { fallback: () => ( { request_id } ) } )
 
 /**
+ * Attach a progress message and target to a claimed receipt (a long
+ * operation still running). Finished receipts are left alone.
+ * @param {string} request_id - Request id
+ * @param {Object} fields - `{ message?, ref? }`
+ * @param {Object} [options]
+ * @param {string} [options.root=WEB_HOST_DIR] - Store root
+ * @returns {Object} Receipt
+ */
+export const note_receipt = ( request_id, { message, ref }, { root = WEB_HOST_DIR } = {} ) =>
+    mutate_json_store( receipt_path( request_id, root ), receipt => receipt.state !== `claimed` ? receipt : {
+        ...receipt,
+        ...message ? { message: String( message ).slice( 0, 500 ) } : {},
+        ...ref ? { ref } : {},
+    }, { fallback: () => ( { request_id } ) } )
+
+/**
  * @param {string} request_id - Request id
  * @param {Object} [options]
  * @param {string} [options.root=WEB_HOST_DIR] - Store root

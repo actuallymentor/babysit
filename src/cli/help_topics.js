@@ -258,7 +258,7 @@ Examples:
   babysit close 3 4 5
   babysit close abc-123`,
 
-    restart: () => `Usage: babysit restart <number|session_id|all>... [--force] [--detach] [--continue] [--account NAME]
+    restart: () => `Usage: babysit restart <number|session_id|all>... [--force] [--detach] [--[no-]continue] [--account NAME]
 
 Closes the session gracefully and resumes it on the current image, continuing
 the agent's own conversation id. Use it after babysit update. Refuses unless
@@ -266,7 +266,8 @@ the agent is idle or waiting and its native session id was captured.
 Sandbox sessions cannot be restarted. Several selectors or "all" restart
 detached, skipping (and reporting) any that refuse; numbers mean the list as
 it was before the first restart. Claude sessions move to the subscription with
-most headroom. Without --continue, a terminal asks once whether to send one.
+most headroom. Without --continue, a terminal asks once whether to send one;
+--no-continue skips the question.
 
 A single restart in a terminal first opens the launch menu, prefilled with the
 session's switches: add or drop Docker, devices, YOLO, loop, mode, name, ports
@@ -307,6 +308,17 @@ Examples:
   babysit queue 2 "run the full test suite"
   babysit queue 2 "rebase on main" --at 07:30
   babysit queue --list`,
+
+    rename: () => `Usage: babysit rename <number|session_id> <name>
+
+Renames the session's thread: the latest launch's name (babysit list, watch,
+resume and the tmux bar) and the name Babysit Web shows, closed threads
+included. Any launch id of the thread works. Names follow --name: not only
+digits, no control characters, 80 characters at most.
+
+Examples:
+  babysit rename 2 Billing refactor
+  babysit rename abc-123 "Fix flaky tests"`,
 
     archive: () => `Usage: babysit archive [<number|session_id|name>...] [--yes]
 
@@ -472,8 +484,6 @@ no login at all); babysit doctor --auth verifies a login and caches it for
   host CLI       after 1h: one ~3s prompt through your own claude/codex
   container      after 6h: re-verifies and refreshes the launch cache
   session pane   a session showing the agent's logged-out message triggers a check
-With PUSHOVER_TOKEN and PUSHOVER_USER (e.g. in ~/.babysitrc) it pushes logout
-alerts and usage alerts at 90%.
 
 Subcommands:
   status    Cache ages and checker state (default)
@@ -549,7 +559,7 @@ Examples:
 
 1. Installs the 10-minute checker for your user: a systemd user timer on Linux
    (and enables lingering so it runs while you are logged out), a launchd agent
-   on macOS. PUSHOVER_* set now are written into the schedule.
+   on macOS.
 2. Offers a one-year Claude token when CLAUDE_CODE_OAUTH_TOKEN is unset: runs
    claude setup-token (approve in the browser), then asks you to paste the
    printed token, proves it with one prompt, and saves it to ~/.babysitrc
@@ -623,14 +633,36 @@ Examples:
   babysit windows disable laptop
   babysit windows forget laptop`,
 
-    web: () => `Usage: babysit web init | babysit web key add|list|remove [NAME]
+    web: () => `Usage: babysit web init [--remove] | babysit web serve | babysit web key add|list|remove [NAME]
 
 Babysit Web is a mobile companion for your sessions (see babysit web init --help).
+babysit web serve runs the host dispatcher that starts, closes and restarts
+sessions for it (see babysit web serve --help).
 Read-only API keys open its JSON API to scripts (see babysit web key --help).
 
 Examples:
   babysit web init
+  babysit web serve
   babysit web key add grafana`,
+
+    'web serve': () => `Usage: babysit web serve
+
+Runs the host dispatcher in the foreground; babysit web init installs it as a
+user service (systemd babysit-web.service or launchd dev.babysit.web). It runs
+what the web asks for: launch, close, resume, recover, restart, freeze,
+archive, rename, account moves, preferences, ask answers and queues of dormant
+threads. Each request runs once, even when the browser retries.
+
+Launch, resume, recover and restart only run in folders under web: roots: in
+~/.babysitrc.yaml (realpath, existing folders); without roots they are refused.
+Sessions it starts outlive it: on systemd each runs in its own scope.
+
+  web:
+    roots: [ ~/code ]
+
+Examples:
+  babysit web serve
+  systemctl --user status babysit-web`,
 
     'web key': () => `Usage: babysit web key add|list|remove [NAME]
 
@@ -647,15 +679,19 @@ Examples:
   babysit web key list
   babysit web key remove grafana`,
 
-    'web init': () => `Usage: babysit web init
+    'web init': () => `Usage: babysit web init [--remove]
 
 Creates the bridge directory the web companion reads and prints its access
 token. Rerun to rotate the token, which also logs out every browser.
 Running sessions discover the bridge; start the companion with Docker Compose
-(see examples/compose.web*.yml).
+(see examples/compose.web*.yml). Also installs or updates the host dispatcher
+service (babysit web serve --help).
+
+${ options_table( `web`, `init` ) }
 
 Examples:
   babysit web init
+  babysit web init --remove
   BABYSIT_WEB_UID="$(id -u)" BABYSIT_WEB_GID="$(id -g)" docker compose -f examples/compose.web.local.yml up --build -d`,
 
     update: () => `Usage: babysit update [--auto]
