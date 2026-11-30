@@ -345,3 +345,25 @@ describe( `ask claim generation fence`, () => {
     } )
 
 } )
+
+describe( `ask bookkeeping failure`, () => {
+
+    it( `an item whose ask could not be marked delivered stays uncertain, never replayed`, async () => {
+        mutate_queue( `a1`, queue => {
+            queue.items.push( new_queue_item( { id: `x1`, text: `answer` }, `ask` ) )
+        }, threads() )
+        const sent = []
+        const executor = create_queue_executor( {
+            thread_id: `a1`, store: threads(), send: async ( item, text ) => sent.push( text ),
+            on_sent: () => {
+                throw new Error( `ask store locked` )
+            },
+        } )
+        await executor.deliver( read_queue( `a1`, threads() ).items[ 0 ] )
+        expect( sent ).toEqual( [ `answer` ] )
+        expect( read_queue( `a1`, threads() ).items ).toMatchObject( [ { id: `x1`, state: `uncertain` } ] )
+        // Uncertain items are never selected on their own
+        expect( select_queue_item( read_queue( `a1`, threads() ), { readiness: { ready: true }, ready_for_s: 60, loop_idle_s: 300 } ) ).toBeNull()
+    } )
+
+} )

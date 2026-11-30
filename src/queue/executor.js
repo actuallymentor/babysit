@@ -70,7 +70,8 @@ export const select_queue_item = ( queue, { readiness, ready_for_s, loop_idle_s,
  * @param {Function} [options.admit] - ( item ) => whether the claimed item is still this
  *   thread's to type (asks: claim gen fence); false drops it silently as superseded
  * @param {Function} [options.on_sent] - ( item ) => void; durable bookkeeping that must land
- *   before the item leaves the queue (asks), so a crash in between cannot replay it
+ *   before the item leaves the queue (asks), so a crash in between cannot replay it;
+ *   if it throws the item stays `uncertain` for the person, never auto-replayed
  * @param {Function} [options.on_delivered] - ( item ) => void; journal, dry flag
  * @param {Object} [options.store] - `{ root }` for the thread store (tests)
  * @param {Function} [options.now=Date.now] - Clock seam
@@ -151,11 +152,15 @@ export const create_queue_executor = ( {
 
             // Asks are marked delivered while the item still sits `sending`: a crash
             // here leaves an uncertain item, never a claim that looks orphaned
+            // If that fails, the item stays uncertain: delivered without the ask
+            // knowing would let claim repair replay it
             const last = ( item.segment || 0 ) + 1 >= segments.length
             try {
                 if( last ) await on_sent( item )
             } catch ( error ) {
-                log.debug( `Queue delivery bookkeeping failed: ${ error.message }` )
+                log.warn( `Queue delivery bookkeeping failed for ${ thread_id }: ${ error.message }` )
+                mark_uncertain( item )
+                return true
             }
 
             const finished = mark_delivered( thread_id, item.id, { ...store, segments: segments.length } )
