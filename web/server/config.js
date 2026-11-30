@@ -33,6 +33,10 @@ export const read_config = ( environment=process.env ) => ( {
     request_ttl_ms: positive_integer( environment.BABYSIT_WEB_REQUEST_TTL_MS, 20_000 ),
     // 30 days, renewed on use (see /api/me).
     session_ttl_ms: positive_integer( environment.BABYSIT_WEB_SESSION_TTL_MS, 2_592_000_000 ),
+    // SSE: shared poll interval, heartbeat comment period, concurrent stream cap
+    stream_heartbeat_ms: positive_integer( environment.BABYSIT_WEB_STREAM_HEARTBEAT_MS, 25_000 ),
+    stream_max_clients: positive_integer( environment.BABYSIT_WEB_STREAM_MAX_CLIENTS, 16 ),
+    stream_tick_ms: positive_integer( environment.BABYSIT_WEB_STREAM_TICK_MS, 1_000 ),
     state_dir: resolve( environment.BABYSIT_WEB_STATE_DIR || `/bridge/state` ),
     static_dir: resolve( environment.BABYSIT_WEB_STATIC_DIR || new URL( `../dist`, import.meta.url ).pathname ),
     trust_proxy: environment.BABYSIT_WEB_TRUST_PROXY === `1`,

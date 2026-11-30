@@ -16,11 +16,9 @@ import { list_sessions } from '../tmux/session.js'
 import { acquire_host_auth_lease, is_host_auth_lease_wanted } from '../agents/auth_lease.js'
 import { run } from '../utils/exec.js'
 import { credential_env_keys } from '../credentials/paths.js'
-import { alert_high_usage, alert_logouts, pushover_configured } from '../utils/notify.js'
-import { collect_usage } from '../docker/assets/usage/command.mjs'
 import { format_auth_result_line, run_auth_diagnostics } from './doctor.js'
 import { unit_quote } from './recover_init.js'
-import { CLAUDE_TOKEN_ENV, claude_api_route, setup_claude_token } from './claude_token.js'
+import { claude_api_route, setup_claude_token } from './claude_token.js'
 import { DEFAULT_ACCOUNT, cmd_auth_accounts, list_claude_accounts, validate_account_name } from './claude_accounts.js'
 
 // The checker ticks every ten minutes. Offline checks run every tick, host
@@ -152,7 +150,7 @@ export const resolve_checker_command = ( { exec_path = process.execPath, script 
  * @returns {Object<string,string>} Environment entries
  */
 export const checker_environment = ( env = process.env ) => Object.fromEntries(
-    [ `PATH`, `PUSHOVER_TOKEN`, `PUSHOVER_USER`, `BABYSIT_HOME`, `BABYSIT_DOCKER_IMAGE`, `BABYSIT_DOCKER_USE_SUDO`, `DOCKER_HOST`, `DOCKER_CONTEXT`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `OPENCODE_CONFIG_DIR` ]
+    [ `PATH`, `BABYSIT_HOME`, `BABYSIT_DOCKER_IMAGE`, `BABYSIT_DOCKER_USE_SUDO`, `DOCKER_HOST`, `DOCKER_CONTEXT`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `OPENCODE_CONFIG_DIR` ]
         .filter( key => env[ key ] )
         .map( key => [ key, env[ key ] ] )
 )
@@ -364,8 +362,7 @@ const host_probe_due = ( entry, now ) => {
  *    a refresh token the session also holds.
  * 3. Container probe at half the cache TTL, which keeps launches warm.
  *
- * Lost logins feed the Pushover logout alerts. Yields to a foreground launch
- * that starts waiting for the lease, and skips entirely when another check or
+ * Yields to a foreground launch that starts waiting for the lease, and skips entirely when another check or
  * launch already holds it. Signals are left to the probe launcher, which
  * retains an interrupted container for credential recovery exactly like an
  * interrupted session start.
@@ -387,9 +384,6 @@ export const cmd_auth_check = async ( {
     select_agents = null,
     env = process.env,
     now = Date.now(),
-    usage_alerts = alert_high_usage,
-    logout_alerts = alert_logouts,
-    read_usage = () => collect_usage( { allow_native_refresh: true } ),
     read_credential = read_host_credential,
     run_host_check = run_host_cli_auth_check,
     list_active_sessions = list_sessions,
@@ -401,8 +395,7 @@ export const cmd_auth_check = async ( {
     const cache = read_host_auth_cache( cache_options )
     const agents = ( select_agents ? select_agents() : select_auth_check_agents( { cache } ) )
         .filter( agent => !agent_name || agent.name === agent_name )
-    const notifying = pushover_configured( env )
-    if( !agents.length && !notifying ) {
+    if( !agents.length ) {
         output.write( `No agents with credentials to keep warm; log in to one (Claude: babysit auth init --claude-token) or run babysit doctor --auth.\n` )
         return 0
     }
@@ -424,38 +417,15 @@ export const cmd_auth_check = async ( {
     watcher.unref?.()
 
     try {
-        // Usage alerts ride the scheduled checker. Only with Pushover configured:
-        // otherwise they are a no-op, so skip the provider requests too. Runs
-        // first because run_auth_diagnostics releases the lease (native Codex
-        // refresh needs it held). A monitor-triggered check is about one login.
-        if( notifying && !agent_name ) {
-            try {
-                const sent = await usage_alerts( await read_usage() )
-                if( sent.length ) output.write( `Usage alerts sent: ${ sent.join( `, ` ) }\n` )
-            } catch ( error ) {
-                output.write( `Usage check failed: ${ error.message }\n` )
-            }
-        }
-
-        if( !agents.length ) {
-            if( notifying ) await logout_alerts( [] )
-            output.write( `No agents with credentials to keep warm; log in to one (Claude: babysit auth init --claude-token) or run babysit doctor --auth.\n` )
-            return 0
-        }
-
-        const login_of = name => cache.agents?.[ name ]?.authenticated_at || `unknown`
         const labelled = result => result.status === `skipped` && controller.signal.reason?.yielded
             ? { ...result, reason: `yielded to a Babysit launch` }
             : result
-        const logouts = []
-        const recovered = []
         const results = []
 
         // 1. Offline evidence
         const offline = await find_offline_logouts( agents, { cache, read_credential, now, wait } )
         for( const { agent, reason } of offline ) {
             clear_host_auth_cache( agent.name, cache_options )
-            logouts.push( { agent: agent.name, login: login_of( agent.name ), reason } )
             results.push( { name: agent.name, status: `unauthenticated`, authenticated: false, reason } )
         }
         const online = agents.filter( agent => !offline.some( found => found.agent === agent ) )
@@ -486,11 +456,9 @@ export const cmd_auth_check = async ( {
         for( const result of host_results ) {
             if( result.status === `authenticated` ) {
                 stamp_host_verification( result.name, cache_options )
-                recovered.push( result.name )
             }
             if( result.status === `unauthenticated` ) {
                 clear_host_auth_cache( result.name, cache_options )
-                logouts.push( { agent: result.name, login: login_of( result.name ), reason: `the host CLI reports it logged out` } )
             }
             results.push( labelled( result ) )
         }
@@ -528,30 +496,13 @@ export const cmd_auth_check = async ( {
                 signal: controller.signal,
             } )
 
-            for( const result of container_results ) {
-                // A cache hit matches today's credentials, so it is a login
-                // verified after any logout on record
-                if( [ `authenticated`, `cached` ].includes( result.status ) ) recovered.push( result.name )
-                if( result.status === `unauthenticated` ) logouts.push( { agent: result.name, login: login_of( result.name ) } )
-                results.push( labelled( result ) )
-            }
+            for( const result of container_results ) results.push( labelled( result ) )
         }
 
         const order = agents.map( agent => agent.name )
         results
             .sort( ( left, right ) => order.indexOf( left.name ) - order.indexOf( right.name ) )
             .forEach( result => output.write( `${ format_auth_result_line( result ) }\n` ) )
-
-        // Alert once per lost login, retrying undelivered ones; `failed`
-        // (network blips) never alerts, and a re-verified agent clears its own
-        if( notifying ) {
-            // A dead setup-token outranks any fresh /login: name the fix that works
-            const fixed = logouts.map( logout => logout.agent === `claude` && env[ CLAUDE_TOKEN_ENV ]
-                ? { ...logout, fix: `Run babysit auth init --claude-token on the host.` }
-                : logout )
-            const sent = await logout_alerts( fixed, { recovered } )
-            if( sent.length ) output.write( `Logout alerts sent: ${ sent.join( `, ` ) }\n` )
-        }
 
         return results.some( result => [ `failed`, `unauthenticated` ].includes( result.status ) ) ? 1 : 0
     } finally {

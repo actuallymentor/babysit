@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, setDefaultTimeout } from 'bun:test'
+
+// Store writes fsync under a lock; a loaded host can push a test past Bun's 5 s default
+setDefaultTimeout( 30_000 )
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'

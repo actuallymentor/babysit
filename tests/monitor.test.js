@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'bun:test'
 import {
     agent_exit_status,
@@ -9,7 +8,6 @@ import {
     DEBOUNCE_MS,
     LOGOUT_RECHECK_MS,
     shows_logout,
-    shows_session_logout,
 } from '../src/babysit/monitor.js'
 import { get_agent } from '../src/agents/index.js'
 import { create_session_logout_handler } from '../src/cli/monitor.js'
@@ -358,136 +356,38 @@ describe( `logout screen trigger`, () => {
         expect( requests ).toEqual( [ `claude`, `claude` ] )
     } )
 
-    describe( `session logout alerts`, () => {
+    describe( `session logout handler`, () => {
 
-        const session = { babysit_id: `20261010-120000-abc`, original_pwd: `/work/project` }
+        const session = { babysit_id: `20261010-120000-abc` }
 
-        const handler = ( overrides = {} ) => {
-            let clock = 0
-            const seen = { restaged: [], checks: [], alerts: [] }
+        it( `re-stages the host login, then asks the host for a verdict`, async () => {
+
+            const seen = { restaged: [], checks: [] }
             const handle = create_session_logout_handler( session, {
                 restage: async name => seen.restaged.push( name ),
                 request_check: name => seen.checks.push( name ),
-                host_logout_known: () => false,
-                notify: async message => {
-                    seen.alerts.push( message )
-                    return true
-                },
-                now: () => clock,
-                ...overrides,
             } )
-            const sight = async ( after_ms = LOGOUT_RECHECK_MS, alertable = true ) => {
-                clock += after_ms
-                await handle( `claude`, { alertable } )
-            }
-            return { seen, sight }
-        }
 
-        it( `a recovered sighting ends the episode`, async () => {
-            const { seen, sight } = handler()
-            await sight()
-            await sight( LOGOUT_RECHECK_MS, false )
-            await sight()
-            expect( seen.alerts ).toEqual( [] )
-        } )
+            await handle( `claude` )
 
-        it( `never alerts on generic wording a transcript may quote, but still re-stages and checks`, async () => {
-            const { seen, sight } = handler()
-            for( let i = 0; i < 4; i++ ) await sight( LOGOUT_RECHECK_MS, false )
-            expect( seen.alerts ).toEqual( [] )
-            expect( seen.checks ).toHaveLength( 4 )
-            expect( seen.restaged ).toHaveLength( 4 )
-        } )
-
-        it( `alerts only on the agent's own error line, as Claude 2.1.304 renders it`, () => {
-            const claude = get_agent( `claude` )
-            const real = readFileSync( new URL( `./fixtures/claude/logged-out-2.1.304.txt`, import.meta.url ), `utf8` )
-            expect( shows_session_logout( real, claude ) ).toBe( true )
-            expect( shows_logout( real, claude ) ).toBe( true )
-
-            // Prose quoting the same words: a host check, never an alert
-            const quoted = `● Claude prints "Please run /login · API Error: 401" when the token dies.\n\n❯ `
-            expect( shows_logout( quoted, claude ) ).toBe( true )
-            expect( shows_session_logout( quoted, claude ) ).toBe( false )
-            expect( shows_session_logout( `• not logged in, so log in again\n› `, get_agent( `codex` ) ) ).toBe( false )
-            expect( shows_session_logout( `■ Your access token could not be refreshed. Please log out and sign in again.\n› `, get_agent( `codex` ) ) ).toBe( true )
-
-            // Prose that quotes Codex's error is not Codex's error
-            expect( shows_session_logout( `• The report says your access token could not be refreshed.\n› `, get_agent( `codex` ) ) ).toBe( false )
-
-            // The live composer never counts: Codex's placeholder, a Claude draft
-            expect( shows_session_logout( `■ Your access token could not be refreshed.\n\n› Ask Codex to do anything\n  ? for shortcuts`, get_agent( `codex` ) ) ).toBe( true )
-            expect( shows_session_logout( real.replace( /^❯[\s\u00a0]*$/m, `❯ half typed draft` ), claude ) ).toBe( true )
-            expect( shows_session_logout( real.replace( /^❯[\s\u00a0]*$/m, `❯ Explain this:\n  > quoted text` ), claude ) ).toBe( true )
-
-            // A retry that worked: the old 401 is still on screen, but a prompt followed it
-            const recovered = real.replace( `✻ Cogitated`, `❯ try again\n● Hi! How can I help?\n✻ Cogitated` )
-            expect( shows_session_logout( recovered, claude ) ).toBe( false )
-        } )
-
-        it( `re-stages the host login first, then alerts once for a session that stays logged out`, async () => {
-
-            const { seen, sight } = handler()
-
-            // First sighting: re-stage and ask the host, no alert yet
-            await sight( 0 )
             expect( seen.restaged ).toEqual( [ `claude` ] )
             expect( seen.checks ).toEqual( [ `claude` ] )
-            expect( seen.alerts ).toEqual( [] )
-
-            // Still visible a re-check later, though the host is fine: one alert
-            await sight()
-            await sight()
-            expect( seen.alerts ).toHaveLength( 1 )
-            expect( seen.alerts[0].title ).toBe( `Babysit: claude logged out in a session` )
-            expect( seen.alerts[0].message ).toContain( `session 20261010-120000-abc (project)` )
-            expect( seen.alerts[0].message ).toContain( `babysit restart 20261010-120000-abc` )
-            expect( seen.restaged ).toHaveLength( 3 )
-
-            // Gone long enough to end the episode: a new one starts quietly
-            await sight( 3 * LOGOUT_RECHECK_MS )
-            expect( seen.alerts ).toHaveLength( 1 )
-            await sight()
-            expect( seen.alerts ).toHaveLength( 2 )
 
         } )
 
-        it( `stays quiet when re-staging recovered the session`, async () => {
+        it( `still asks for the check when re-staging fails`, async () => {
 
-            const { seen, sight } = handler()
-            await sight( 0 )
-            await sight( 3 * LOGOUT_RECHECK_MS )
-            expect( seen.alerts ).toEqual( [] )
-
-        } )
-
-        it( `defers to a host logout alert and retries an undelivered one`, async () => {
-
-            let host_lost = true
-            let up = false
-            const { seen, sight } = handler( {
-                host_logout_known: () => host_lost,
+            const checks = []
+            const handle = create_session_logout_handler( session, {
                 restage: async () => {
                     throw new Error( `docker unavailable` )
                 },
-                notify: async message => {
-                    seen.alerts.push( message )
-                    return up
-                },
+                request_check: name => checks.push( name ),
             } )
 
-            await sight( 0 )
-            await sight()
-            expect( seen.alerts ).toEqual( [] )
+            await handle( `codex` )
 
-            // The host recovered but this session did not; Pushover is down once
-            host_lost = false
-            await sight()
-            up = true
-            await sight()
-            await sight()
-            expect( seen.alerts ).toHaveLength( 2 )
-            expect( seen.checks ).toHaveLength( 5 )
+            expect( checks ).toEqual( [ `codex` ] )
 
         } )
 

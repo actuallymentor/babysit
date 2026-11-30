@@ -6,6 +6,8 @@ import { tmpdir } from 'os'
 import { dirname, join, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import { spawn } from 'child_process'
+import { AsyncLocalStorage } from 'async_hooks'
+import { format } from 'util'
 
 import { SUPPORTED_AGENTS } from '../../src/agents/index.js'
 import { ensure_chrome_seccomp_profile } from '../../src/docker/chrome-seccomp.js'
@@ -21,28 +23,64 @@ const browser_seccomp_profile = ensure_chrome_seccomp_profile( {
     path: join( state_root, `chrome-seccomp.json` ),
 } )
 const compiled_cli = join( state_root, `babysit` )
-const home = join( state_root, `home` )
-const babysit_home = join( state_root, `custom state` )
-const host_bin = join( state_root, `bin` )
-const workspaces_root = join( root, `workspaces` )
-const workspace_tmp = join( root, `tmp` )
 const docker_without_sudo = await command_ok( `docker`, [ `info` ] )
 const docker_with_sudo = docker_without_sudo ? false : await command_ok( `sudo`, [ `docker`, `info` ] )
 const use_sudo_docker = !docker_without_sudo && docker_with_sudo
 
-mkdirSync( home, { recursive: true } )
+const host_bin = join( state_root, `bin` )
 mkdirSync( host_bin, { recursive: true } )
-mkdirSync( workspaces_root, { recursive: true } )
-mkdirSync( workspace_tmp, { recursive: true } )
-mkdirSync( join( home, `.claude` ), { recursive: true } )
-mkdirSync( join( home, `.codex` ), { recursive: true } )
-mkdirSync( join( home, `.local/share/opencode` ), { recursive: true } )
-writeFileSync( join( home, `.claude/.credentials.json` ), JSON.stringify( { refresh_token: `e2e-claude-token` } ) )
-writeFileSync( join( home, `.codex/auth.json` ), JSON.stringify( { refresh_token: `e2e-original-token` } ) )
-writeFileSync( join( home, `.local/share/opencode/auth.json` ), JSON.stringify( { refresh_token: `e2e-opencode-token` } ) )
 
 for( const agent of SUPPORTED_AGENTS ) {
     symlinkSync( join( repo_root, `tests/e2e/assets/fake-agent.mjs` ), join( host_bin, agent ) )
+}
+
+/*
+ * Lanes: cases run concurrently, so each gets its own HOME, Babysit state,
+ * workspaces and TMPDIR (latest_session() and the orphan checks read them).
+ * Docker, tmux and the compiled CLI stay shared. Code inside a case finds its
+ * lane through AsyncLocalStorage, so helpers need no extra parameter.
+ */
+const lane_store = new AsyncLocalStorage()
+const lanes = []
+
+const make_lane = name => {
+
+    const state_dir = join( state_root, `lanes`, name )
+    const work_dir = join( root, `lanes`, name )
+    const lane = {
+        name,
+        output: [],
+        home: join( state_dir, `home` ),
+        babysit_home: join( state_dir, `custom state` ),
+        workspaces_root: join( work_dir, `workspaces` ),
+        workspace_tmp: join( work_dir, `tmp` ),
+    }
+
+    mkdirSync( lane.workspaces_root, { recursive: true } )
+    mkdirSync( lane.workspace_tmp, { recursive: true } )
+    mkdirSync( join( lane.home, `.claude` ), { recursive: true } )
+    mkdirSync( join( lane.home, `.codex` ), { recursive: true } )
+    mkdirSync( join( lane.home, `.local/share/opencode` ), { recursive: true } )
+    writeFileSync( join( lane.home, `.claude/.credentials.json` ), JSON.stringify( { refresh_token: `e2e-claude-token` } ) )
+    writeFileSync( join( lane.home, `.codex/auth.json` ), JSON.stringify( { refresh_token: `e2e-original-token` } ) )
+    writeFileSync( join( lane.home, `.local/share/opencode/auth.json` ), JSON.stringify( { refresh_token: `e2e-opencode-token` } ) )
+
+    lanes.push( lane )
+    return lane
+
+}
+
+const main_lane = make_lane( `main` )
+const lane = () => lane_store.getStore() ?? main_lane
+
+// Inside a case, console output is buffered per lane and flushed when the case ends
+for( const method of [ `log`, `warn` ] ) {
+    const original = console[ method ].bind( console )
+    console[ method ] = ( ...args ) => {
+        const store = lane_store.getStore()
+        if( store ) store.output.push( format( ...args ) )
+        else original( ...args )
+    }
 }
 
 const docker = async ( args, options = {} ) => {
@@ -61,12 +99,12 @@ const e2e_env = () => {
     delete host_env.BABYSIT_HOST_BABYSITRC
     const env = {
         ...host_env,
-        HOME: home,
+        HOME: lane().home,
         // Claude runs on a setup-token only; a fake one satisfies the launch gate
         CLAUDE_CODE_OAUTH_TOKEN: `sk-ant-oat01-e2e-fake-token`,
-        BABYSIT_HOME: babysit_home,
-        TMPDIR: workspace_tmp,
-        CODEX_HOME: join( home, `.codex` ),
+        BABYSIT_HOME: lane().babysit_home,
+        TMPDIR: lane().workspace_tmp,
+        CODEX_HOME: join( lane().home, `.codex` ),
         PATH: `${ host_bin }:${ process.env.PATH }`,
         AGENT_AUTONOMY_MODE: `yolo`,
         BABYSIT_TMUX_SOCKET: tmux_socket,
@@ -185,7 +223,7 @@ const write_file = ( path, content ) => {
 }
 
 const make_workspace = ( name, yaml, files = {} ) => {
-    const workspace = join( workspaces_root, name )
+    const workspace = join( lane().workspaces_root, name )
     mkdirSync( workspace, { recursive: true } )
     write_file( join( workspace, `babysit.yaml` ), yaml )
 
@@ -198,7 +236,7 @@ const make_workspace = ( name, yaml, files = {} ) => {
 }
 
 const latest_session = () => {
-    const sessions_dir = join( babysit_home, `sessions` )
+    const sessions_dir = join( lane().babysit_home, `sessions` )
     const files = existsSync( sessions_dir )
         ? readdirSync( sessions_dir ).filter( file => file.endsWith( `.json` ) )
         : []
@@ -298,19 +336,24 @@ const assert_no_orphans = async () => {
         return stdout.trim() === ``
     }, 180_000 )
 
-    const recovery_dir = join( babysit_home, `credential-recovery` )
-    const recovery_markers = existsSync( recovery_dir )
-        ? readdirSync( recovery_dir ).filter( file => file.endsWith( `.json` ) )
-        : []
-    const private_credentials = readdirSync( workspace_tmp )
-        .filter( file => file.startsWith( `babysit-creds-` ) )
+    // Every lane's state, not just one: a leak in any case fails the run
+    for( const { name, babysit_home, workspace_tmp } of lanes ) {
 
-    ensure( recovery_markers.length === 0, `E2E left credential recovery markers behind` )
-    ensure( private_credentials.length === 0, `E2E left private credential sync directories behind` )
+        const recovery_dir = join( babysit_home, `credential-recovery` )
+        const recovery_markers = existsSync( recovery_dir )
+            ? readdirSync( recovery_dir ).filter( file => file.endsWith( `.json` ) )
+            : []
+        const private_credentials = readdirSync( workspace_tmp )
+            .filter( file => file.startsWith( `babysit-creds-` ) )
 
-    const state_dir = join( babysit_home, `credential-sync` )
-    const sync_states = existsSync( state_dir ) ? readdirSync( state_dir ).filter( file => file.endsWith( `.json` ) ) : []
-    ensure( sync_states.length === 0, `E2E left durable credential sync states behind` )
+        ensure( recovery_markers.length === 0, `E2E left credential recovery markers behind (${ name })` )
+        ensure( private_credentials.length === 0, `E2E left private credential sync directories behind (${ name })` )
+
+        const state_dir = join( babysit_home, `credential-sync` )
+        const sync_states = existsSync( state_dir ) ? readdirSync( state_dir ).filter( file => file.endsWith( `.json` ) ) : []
+        ensure( sync_states.length === 0, `E2E left durable credential sync states behind (${ name })` )
+
+    }
 }
 
 const build_images = async () => {
@@ -653,7 +696,7 @@ babysit:
     await send_text( session, `BABYSIT_E2E_ROTATE_CREDS` )
     await send_text( session, `BABYSIT_E2E_EXIT` )
     await wait_until( `credential sync flush`, () => {
-        const content = readFileSync( join( home, `.codex/auth.json` ), `utf8` )
+        const content = readFileSync( join( lane().home, `.codex/auth.json` ), `utf8` )
         return content.includes( `e2e-rotated-token` )
     }, 120_000 )
 
@@ -681,9 +724,9 @@ config:
         'sessions/README.md': `not a config`,
     } )
     const sessions_dir = join( workspace, `sessions` )
-    const live = () => readdirSync( join( babysit_home, `sessions` ) )
+    const live = () => readdirSync( join( lane().babysit_home, `sessions` ) )
         .filter( file => file.endsWith( `.json` ) )
-        .map( file => JSON.parse( readFileSync( join( babysit_home, `sessions`, file ), `utf8` ) ) )
+        .map( file => JSON.parse( readFileSync( join( lane().babysit_home, `sessions`, file ), `utf8` ) ) )
         .filter( session => session.config_path?.startsWith( sessions_dir ) )
     const up = () => run( compiled_cli, [ `--config`, `sessions/`, `--yes` ], { cwd: workspace, env: e2e_env(), timeout_ms: 360_000 } )
 
@@ -798,7 +841,7 @@ babysit: []
     ensure( session.clone === true, `clone session metadata did not preserve clone mode` )
     ensure( session.original_pwd === workspace, `clone session metadata lost the original workspace` )
     ensure( session.clone_path !== workspace, `clone session reused the original workspace` )
-    ensure( session.clone_path === join( babysit_home, `clones`, session.clone_id ), `clone path is outside the configured clone root` )
+    ensure( session.clone_path === join( lane().babysit_home, `clones`, session.clone_id ), `clone path is outside the configured clone root` )
     ensure( existsSync( join( session.clone_path, `node_modules/copied-sentinel.txt` ) ), `clone omitted node_modules` )
     const { stdout: status_label } = await tmux( [
         `show-options`, `-v`, `-t`, session.tmux_session, `@babysit_status_label`,
@@ -878,7 +921,7 @@ babysit: []
     await stop_session( session )
 }
 
-const session_record = id => JSON.parse( readFileSync( join( babysit_home, `sessions`, `${ id }.json` ), `utf8` ) )
+const session_record = id => JSON.parse( readFileSync( join( lane().babysit_home, `sessions`, `${ id }.json` ), `utf8` ) )
 
 const run_fork_session = async () => {
     const workspace = make_workspace( `fork`, `config:
@@ -958,52 +1001,105 @@ const cleanup = async () => {
     }
 }
 
-const run_full_suite = async () => {
-    await run_fresh_shared_caches()
-    const { stdout: status_output } = await run( `node`, [ `tests/e2e/status.js` ], {
-        env: { ...process.env, BABYSIT_E2E_BASE_IMAGE: base_image },
-    } )
-    console.log( status_output )
-    const { stdout: storage_output } = await run( `node`, [ `tests/e2e/clone-storage.js` ], {
-        env: { ...process.env, BABYSIT_E2E_BASE_IMAGE: base_image },
-        timeout_ms: 180_000,
-    } )
-    console.log( storage_output )
-    await run_agent_tooling()
-    await run_puppeteer_browser()
-    await run_puppeteer_headful_browser()
+// Child scripts that bring their own temp roots and run ids; only docker is shared
+const run_child_script = async ( script, env = {}, timeout_ms = 120_000 ) => {
+    const { stdout } = await run( `node`, [ `tests/e2e/${ script }` ], { env: { ...process.env, ...env }, timeout_ms } )
+    console.log( stdout )
+}
 
-    await run_submit_parity_sessions()
-    await run_default_session()
-    await run_directory_launch()
-    await run_resume_session()
+const run_clone_case = async () => {
     if( process.env.BABYSIT_DOCKER === `1` || process.env.BABYSIT_HOST_WORKSPACE ) {
         console.log( `Skipping clone E2E inside a Docker-enabled Babysit session` )
-    } else {
-        await run_clone_session()
+        return
     }
-    await run_mudbox_session()
-    await run_sandbox_session()
-    await run_dependency_session()
-    const { stdout: recovery_output } = await run( `node`, [ `tests/e2e/recovery.js` ], {
-        env: { ...process.env, BABYSIT_E2E_FAKE_IMAGE: fake_image, ... use_sudo_docker ? { BABYSIT_DOCKER_USE_SUDO: `1` } : {}  },
-        // The measured Codex crash matrix alone takes ~6.5 minutes; allow all four agents.
-        timeout_ms: 1_800_000,
-    } )
-    console.log( recovery_output )
-    await run_fork_session()
+    await run_clone_session()
+}
+
+// Independent cases, heaviest first so the pool's tail stays short. Each runs in its own lane.
+const CASES = [
+    // The measured Codex crash matrix alone takes ~6.5 minutes; allow all four agents.
+    { name: `recovery`, run: () => run_child_script( `recovery.js`, { BABYSIT_E2E_FAKE_IMAGE: fake_image, ...use_sudo_docker ? { BABYSIT_DOCKER_USE_SUDO: `1` } : {} }, 1_800_000 ) },
+    { name: `clone`, run: run_clone_case },
+    { name: `caches`, run: run_fresh_shared_caches },
+    { name: `status`, run: () => run_child_script( `status.js`, { BABYSIT_E2E_BASE_IMAGE: base_image } ) },
+    { name: `clone-storage`, run: () => run_child_script( `clone-storage.js`, { BABYSIT_E2E_BASE_IMAGE: base_image }, 180_000 ) },
+    { name: `agent-tooling`, run: run_agent_tooling },
+    { name: `browser`, run: run_puppeteer_browser },
+    { name: `headful-browser`, run: run_puppeteer_headful_browser },
+    { name: `submit-parity`, run: run_submit_parity_sessions },
+    { name: `default`, run: run_default_session },
+    { name: `directory`, run: run_directory_launch },
+    { name: `resume`, run: run_resume_session },
+    { name: `mudbox`, run: run_mudbox_session },
+    { name: `sandbox`, run: run_sandbox_session },
+    { name: `dependency`, run: run_dependency_session },
+    { name: `fork`, run: run_fork_session },
+]
+
+const name_list = value => ( value || `` ).split( `,` ).map( name => name.trim() ).filter( Boolean )
+
+/**
+ * BABYSIT_E2E_ONLY=fork,resume runs just those cases; BABYSIT_E2E_SKIP=recovery drops some.
+ * @returns {Object[]} Cases to run
+ */
+const select_cases = () => {
+
+    const only = name_list( process.env.BABYSIT_E2E_ONLY )
+    const skip = name_list( process.env.BABYSIT_E2E_SKIP )
+    const unknown = [ ...only, ...skip ].filter( name => !CASES.some( item => item.name === name ) )
+    ensure( !unknown.length, `Unknown E2E case(s): ${ unknown.join( `, ` ) }. Known: ${ CASES.map( item => item.name ).join( `, ` ) }` )
+
+    return CASES.filter( item => ( !only.length || only.includes( item.name ) ) && !skip.includes( item.name ) )
+
+}
+
+// Run one case in its own lane; output is flushed whole so cases never interleave
+const run_case = async item => {
+
+    const case_lane = make_lane( item.name )
+    const started_at = Date.now()
+    let failure = null
+
+    await lane_store.run( case_lane, () => item.run() ).catch( error => failure = error )
+
+    const seconds = ( ( Date.now() - started_at ) / 1000 ).toFixed( 1 )
+    console.log( `\n=== ${ item.name }: ${ failure ? `FAIL` : `PASS` } in ${ seconds }s ===` )
+    case_lane.output.forEach( line => console.log( line ) )
+    if( failure ) console.log( failure.stack || failure.message )
+
+    return { name: item.name, seconds, failure }
+
+}
+
+const run_full_suite = async () => {
+
+    const queue = [ ...select_cases() ]
+    const concurrency = Math.max( 1, Number.parseInt( process.env.BABYSIT_E2E_CONCURRENCY, 10 ) || 3 )
+    const results = []
+    console.log( `Running ${ queue.length } E2E cases, ${ concurrency } at a time` )
+
+    const worker = async () => {
+        while( queue.length ) results.push( await run_case( queue.shift() ) )
+    }
+    await Promise.all( Array.from( { length: Math.min( concurrency, queue.length ) }, worker ) )
+
+    console.log( `\nCase${ ` `.repeat( 12 ) }Result  Time` )
+    for( const { name, seconds, failure } of results ) console.log( `${ name.padEnd( 16 ) }${ ( failure ? `FAIL` : `PASS` ).padEnd( 8 ) }${ seconds }s` )
+
+    const failed = results.filter( result => result.failure )
+    ensure( !failed.length, `E2E failed: ${ failed.map( result => result.name ).join( `, ` ) }` )
+
 }
 
 try {
     ensure( await command_ok( `tmux`, [ `-V` ] ), `tmux is required for E2E tests` )
     ensure( docker_without_sudo || use_sudo_docker, `Docker is required for E2E tests` )
 
+    // Shared setup, once: the compiled CLI and both images every case builds on
     await run( `bun`, [ `build`, `--compile`, `--minify`, join( repo_root, `src/index.js` ), `--outfile`, compiled_cli ] )
     await build_images()
 
-    // BABYSIT_E2E_ONLY=fork runs just the fork case against the built images
-    if( process.env.BABYSIT_E2E_ONLY === `fork` ) await run_fork_session()
-    else await run_full_suite()
+    await run_full_suite()
     await assert_no_orphans()
 
     console.log( `E2E passed` )
