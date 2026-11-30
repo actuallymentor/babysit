@@ -14,7 +14,7 @@ import { seed_thread_queue } from '../queue/seed.js'
 import { loop_idle_timeout } from '../modes/loop.js'
 import { container_python, ingest_source, live_roots } from './ingest.js'
 import { append_journal, read_journal, read_thread_meta, update_thread_meta } from './journal.js'
-import { apply_queue_op, mutate_queue, new_queue_item, settle_after_restart } from './queue.js'
+import { edit_queue, mutate_queue, new_queue_item, settle_after_restart, settle_dropped_asks } from './queue.js'
 import { assess_readiness, needs_of } from './readiness.js'
 import { create_summarizer, session_model, summary_settings } from './summary.js'
 
@@ -426,7 +426,7 @@ export const create_thread_runtime = ( {
                 if( repo_key ) {
                     const document = executor.read()
                     const queued = new Set( document.items.map( item => item.id ) )
-                    mark_asks_dropped( repo_key, thread_id, document.dropped, asks_store )
+                    settle_dropped_asks( thread_id, { repo_key, root: store.root, asks_root: asks_store.root } )
                     enqueue_asks( orphaned_claims( repo_key, thread_id, queued, { ...asks_store, dropped_ids: document.dropped || [] } ) )
                 }
             } catch ( error ) {
@@ -509,12 +509,11 @@ export const create_thread_runtime = ( {
          */
         queue( request ) {
             const { op, item, item_id, to, resolution } = request
-            mutate_queue( thread_id, document => apply_queue_op( document, {
-                op, ...item ? { item } : {}, ...item_id ? { item_id } : {}, ...to !== undefined ? { to } : {}, ...resolution ? { resolution } : {},
-            }, { source: `web`, now } ), store )
-            read_queue_cached()
             // A removed answer is dropped for good, not re-claimed later
-            if( repo_key && [ `remove`, `clear`, `ack_uncertain` ].includes( op ) ) mark_asks_dropped( repo_key, thread_id, queue.dropped, asks_store )
+            edit_queue( thread_id, {
+                op, ...item ? { item } : {}, ...item_id ? { item_id } : {}, ...to !== undefined ? { to } : {}, ...resolution ? { resolution } : {},
+            }, { source: `web`, now, repo_key, root: store.root, asks_root: asks_store.root } )
+            read_queue_cached()
             return { add: `Queued`, update: `Updated`, remove: `Removed`, move: `Moved`, pause: `Queue paused`, resume: `Queue resumed`, clear: `Queue cleared`, ack_uncertain: resolution === `drop` ? `Dropped` : `Will resend` }[ op ]
         },
 

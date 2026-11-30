@@ -1,10 +1,11 @@
 import { randomUUID } from 'crypto'
 import { join } from 'path'
 
-import { THREADS_DIR } from '../utils/paths.js'
+import { mark_asks_dropped, read_asks } from '../asks/store.js'
+import { ASKS_DIR, THREADS_DIR } from '../utils/paths.js'
 import { MAX_QUEUE_ITEMS, validate_queue_item, validate_queue_op } from '../web_bridge/protocol.js'
 import { mutate_json_store, read_json_store } from '../web_host/json_store.js'
-import { thread_dir } from './journal.js'
+import { read_thread_meta, thread_dir } from './journal.js'
 
 /**
  * A thread's message queue. One document per thread, shared by the monitor
@@ -16,7 +17,8 @@ import { thread_dir } from './journal.js'
  * (repeat items return to pending). A LOOP.md / yaml text with `===` steps
  * goes out one step per delivery: `segment` is the next step's index and the
  * item stays pending until its last step. `dropped` lists ask ids a person
- * removed, so an ask claim is never resurrected from a missing item. A `sending` item found after a restart
+ * removed: `edit_queue` marks those asks dropped in the ask store right away,
+ * the tombstones only cover a crash in between. A `sending` item found after a restart
  * becomes `uncertain`: the person decides between resend and drop, because
  * replaying input that may already have landed is worse than asking.
  */
@@ -25,12 +27,13 @@ export const QUEUE_SOURCES = [ `web`, `cli`, `yaml`, `loop`, `ask` ]
 
 const empty_queue = () => ( { seeded: false, paused: false, items: [] } )
 
-// Ask ids remembered after a person drops their item (newest kept)
+// Tombstones of answers already dropped in the ask store (newest kept);
+// one whose ask is not terminal yet is never evicted
 const MAX_DROPPED = 50
 
 const remember_dropped = ( queue, items ) => {
     const ids = items.filter( item => item.source === `ask` ).map( item => item.id )
-    if( ids.length ) queue.dropped = [ ...queue.dropped || [], ...ids ].slice( -MAX_DROPPED )
+    if( ids.length ) queue.dropped = [ ...queue.dropped || [], ...ids ]
 }
 const queue_path = ( thread_id, root ) => join( thread_dir( thread_id, root ), `queue.json` )
 
@@ -149,6 +152,61 @@ export const apply_queue_op = ( queue, body, { source = `web`, now = Date.now } 
 
     return queue
 
+}
+
+/**
+ * Record a person's queue removals in the ask store, then trim tombstones
+ * whose asks are settled. Every edit path (monitor, dispatcher, CLI) calls
+ * this right after its queue write; the next monitor start repeats it, so a
+ * crash in between loses nothing.
+ * @param {string} thread_id - Thread
+ * @param {Object} [options]
+ * @param {string} [options.repo_key] - Repository key (default: the thread meta's)
+ * @param {string} [options.root=THREADS_DIR] - Thread store root
+ * @param {string} [options.asks_root=ASKS_DIR] - Ask store root
+ * @returns {void}
+ */
+export const settle_dropped_asks = ( thread_id, { repo_key, root = THREADS_DIR, asks_root = ASKS_DIR } = {} ) => {
+
+    const dropped = read_queue( thread_id, { root } ).dropped || []
+    if( !dropped.length ) return
+    repo_key ||= read_thread_meta( thread_id, { root } ).repo_key
+    if( !repo_key ) return
+
+    mark_asks_dropped( repo_key, thread_id, dropped, { root: asks_root } )
+    if( dropped.length <= MAX_DROPPED ) return
+
+    // Only a tombstone whose ask still waits on this thread holds its place
+    const waiting = new Set( read_asks( repo_key, { root: asks_root } ).asks
+        .filter( ask => [ `pending`, `queued` ].includes( ask.delivery?.state ) )
+        .map( ask => ask.id ) )
+    mutate_queue( thread_id, queue => {
+        const ids = queue.dropped || []
+        const settled = ids.filter( id => !waiting.has( id ) )
+        const keep = new Set( [ ...ids.filter( id => waiting.has( id ) ), ...settled.slice( -MAX_DROPPED ) ] )
+        queue.dropped = ids.filter( id => keep.has( id ) )
+        return queue
+    }, { root } )
+
+}
+
+/**
+ * Apply one person's queue operation and settle any answers it dropped:
+ * the one mutation path for monitor, dispatcher and CLI edits.
+ * @param {string} thread_id - Thread
+ * @param {Object} body - Operation, see protocol.validate_queue_op
+ * @param {Object} [options]
+ * @param {string} [options.source=`web`] - Source recorded on added items
+ * @param {Function} [options.now=Date.now] - Clock seam
+ * @param {string} [options.repo_key] - Repository key (default: the thread meta's)
+ * @param {string} [options.root=THREADS_DIR] - Thread store root
+ * @param {string} [options.asks_root=ASKS_DIR] - Ask store root
+ * @returns {Object} Written queue
+ */
+export const edit_queue = ( thread_id, body, { source = `web`, now = Date.now, repo_key, root = THREADS_DIR, asks_root = ASKS_DIR } = {} ) => {
+    const written = mutate_queue( thread_id, queue => apply_queue_op( queue, body, { source, now } ), { root } )
+    if( [ `remove`, `clear`, `ack_uncertain` ].includes( body.op ) ) settle_dropped_asks( thread_id, { repo_key, root, asks_root } )
+    return written
 }
 
 /**

@@ -6,7 +6,7 @@ import { join } from 'path'
 import { get_agent } from '../src/agents/index.js'
 import { read_asks, repo_key_for, respond_ask, add_ask, claim_deliveries, release_claim } from '../src/asks/store.js'
 import { create_queue_executor, select_queue_item } from '../src/queue/executor.js'
-import { apply_queue_op, mutate_queue, new_queue_item, read_queue } from '../src/threads/queue.js'
+import { apply_queue_op, edit_queue, mutate_queue, new_queue_item, read_queue } from '../src/threads/queue.js'
 import { assess_readiness, interruptible } from '../src/threads/readiness.js'
 import { create_thread_runtime } from '../src/threads/runtime.js'
 
@@ -364,6 +364,53 @@ describe( `ask bookkeeping failure`, () => {
         expect( read_queue( `a1`, threads() ).items ).toMatchObject( [ { id: `x1`, state: `uncertain` } ] )
         // Uncertain items are never selected on their own
         expect( select_queue_item( read_queue( `a1`, threads() ), { readiness: { ready: true }, ready_for_s: 60, loop_idle_s: 300 } ) ).toBeNull()
+    } )
+
+} )
+
+describe( `cleared answers stay dropped`, () => {
+
+    const claim_many = ( count, thread_id = `a1` ) => {
+        for( let i = 0; i < count; i++ ) {
+            const ask = add_ask( { repo: join( dir, `repo` ), thread_id, babysit_id: `b-${ thread_id }`, agent: `claude`, text: `Q${ i }` }, asks() )
+            respond_ask( repo_key(), ask.id, `A${ i }`, asks() )
+        }
+        claim_deliveries( repo_key(), thread_id, { live_threads: new Set( [ thread_id ] ), ...asks() } )
+    }
+    const states = () => read_asks( repo_key(), asks() ).asks.map( ask => ask.delivery?.state )
+
+    it( `51 answers cleared through the monitor are dropped in the ask store; restart enqueues none`, () => {
+        claim_many( 51 )
+        const first = runtime_for( session_for( `a1` ) )
+        first.runtime.start()
+        expect( read_queue( `a1`, threads() ).items ).toHaveLength( 51 )
+
+        first.runtime.queue( { op: `clear` } )
+        expect( states().every( state => state === `dropped` ) ).toBe( true )
+        expect( read_queue( `a1`, threads() ).dropped.length ).toBeLessThanOrEqual( 50 )
+
+        runtime_for( session_for( `a1`, { babysit_id: `b-again` } ) ).runtime.start()
+        expect( read_queue( `a1`, threads() ).items ).toEqual( [] )
+    } )
+
+    it( `dormant / CLI edits drop the answers in the same flow`, () => {
+        claim_many( 51 )
+        runtime_for( session_for( `a1` ) ).runtime.start()
+        edit_queue( `a1`, { op: `clear` }, { root: threads().root, asks_root: asks().root } )
+        expect( states().every( state => state === `dropped` ) ).toBe( true )
+    } )
+
+    it( `a crash after the queue write keeps every tombstone until its ask is settled`, () => {
+        claim_many( 51 )
+        runtime_for( session_for( `a1` ) ).runtime.start()
+        // Queue written, ask store not (raw op: what a crash in between leaves)
+        mutate_queue( `a1`, queue => apply_queue_op( queue, { op: `clear` } ), threads() )
+        expect( read_queue( `a1`, threads() ).dropped ).toHaveLength( 51 )
+
+        runtime_for( session_for( `a1`, { babysit_id: `b-again` } ) ).runtime.start()
+        expect( states().every( state => state === `dropped` ) ).toBe( true )
+        expect( read_queue( `a1`, threads() ).items ).toEqual( [] )
+        expect( read_queue( `a1`, threads() ).dropped ).toHaveLength( 50 )
     } )
 
 } )

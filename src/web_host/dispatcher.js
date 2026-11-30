@@ -8,7 +8,7 @@ import { acquire_session_lock } from '../sessions/lock.js'
 import { generate_session_id, list_stored_sessions, load_session, session_original_workspace, update_session } from '../sessions/store.js'
 import { list_sessions } from '../tmux/session.js'
 import { thread_dir } from '../threads/journal.js'
-import { apply_queue_op, mutate_queue } from '../threads/queue.js'
+import { apply_queue_op, edit_queue, mutate_queue } from '../threads/queue.js'
 import { ASKS_DIR, THREADS_DIR, WEB_HOST_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
 import { web_bridge_initialized } from '../web_bridge/bridge.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
@@ -232,7 +232,7 @@ export const create_dispatcher = ( {
             // Never create a queue for a thread nobody knows
             if( !thread_launches( request.thread_id, sessions() ).length && !existsSync( thread_dir( request.thread_id, threads_root ) ) ) refuse( `Unknown thread` )
             const body = Object.fromEntries( [ `op`, `item`, `item_id`, `to`, `resolution` ].filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
-            mutate_queue( request.thread_id, queue => apply_queue_op( queue, body, { source: `web`, now } ), { root: threads_root } )
+            edit_queue( request.thread_id, body, { source: `web`, now, root: threads_root, asks_root } )
             return { message: `Queue updated`, ref: { thread_id: request.thread_id } }
         }
 

@@ -3,11 +3,11 @@ import { existsSync } from 'fs'
 
 import { list_sessions } from '../tmux/session.js'
 import { list_stored_sessions, load_session } from '../sessions/store.js'
-import { THREADS_DIR } from '../utils/paths.js'
+import { ASKS_DIR, THREADS_DIR } from '../utils/paths.js'
 import { next_clock_time } from '../queue/seed.js'
 import { thread_id_of } from '../threads/identity.js'
 import { thread_dir } from '../threads/journal.js'
-import { apply_queue_op, mutate_queue, read_queue } from '../threads/queue.js'
+import { edit_queue, read_queue } from '../threads/queue.js'
 import { order_active_sessions } from './list.js'
 import { select_active_session } from './archive.js'
 
@@ -71,13 +71,14 @@ export const format_queue = ( queue, label ) => [
 /**
  * `babysit queue`.
  * @param {Object} cmd - parse_queue_args result
- * @param {Object} [deps] - `{ print, now, root, resolve, list_live }` seams
+ * @param {Object} [deps] - `{ print, now, root, asks_root, resolve, list_live }` seams
  * @returns {Promise<number>} Exit code
  */
 export const cmd_queue = async ( cmd, {
     print = console.log,
     now = Date.now,
     root = THREADS_DIR,
+    asks_root = ASKS_DIR,
     resolve = selector => resolve_queue_thread( selector, { root } ),
     list_live = async () => {
         const stored = list_stored_sessions()
@@ -103,7 +104,7 @@ export const cmd_queue = async ( cmd, {
     }
 
     const { thread_id, label } = await resolve( selector )
-    const apply = body => mutate_queue( thread_id, queue => apply_queue_op( queue, body, { source: `cli`, now } ), store )
+    const apply = body => edit_queue( thread_id, body, { source: `cli`, now, root, asks_root } )
 
     if( options.remove !== undefined ) {
         const { items } = read_queue( thread_id, store )
