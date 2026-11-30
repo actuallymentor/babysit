@@ -88,6 +88,7 @@ export const run_web_op = async ( op, {
     bridge_dir = WEB_BRIDGE_DIR,
     fence = {},
     settled = closed_anyway,
+    stop_container = stop_docker_container,
 } = {} ) => {
 
     const fenced = fn => with_fenced_launch( op, fn, { bridge_dir, ...fence } )
@@ -95,7 +96,7 @@ export const run_web_op = async ( op, {
     let stopping = false
     const stop = container => {
         stopping = true
-        return stop_docker_container( container )
+        return stop_container( container )
     }
     const fenced_close = () => fenced( session => close( session, {}, { lock: held, stop } ) )
 

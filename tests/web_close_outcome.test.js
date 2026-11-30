@@ -59,6 +59,10 @@ describe( `close receipt follows the outcome`, () => {
         return { bridge, fence: { load: id => sessions.find( session => session.babysit_id === id ) || null, lock: () => () => {} } }
     }
 
+    // The underlying `docker stop` is a stub: unit tests never reach Docker
+    const stop_container = async () => {
+        throw new Error( `Command timed out after 30000ms: docker stop` )
+    }
     // A close that reaches `docker stop`, which then times out
     const timing_out = async ( session, flags, seams ) => {
         await seams.stop( `c1` ).catch( () => {} )
@@ -68,7 +72,7 @@ describe( `close receipt follows the outcome`, () => {
     it( `a stop timeout on a session that did close is done`, async () => {
         const { bridge, fence } = make_child()
         const result = await run_web_op( { kind: `close`, babysit_id: `b1`, epoch: `e1` }, {
-            bridge_dir: bridge, fence, close: timing_out, settled: async () => true,
+            bridge_dir: bridge, fence, close: timing_out, settled: async () => true, stop_container,
         } )
         expect( result.message ).toMatch( /Closed/ )
     } )
@@ -76,12 +80,12 @@ describe( `close receipt follows the outcome`, () => {
     it( `still fails when the session is still running, or the close never reached stop`, async () => {
         const { bridge, fence } = make_child()
         await expect( run_web_op( { kind: `close`, babysit_id: `b1`, epoch: `e1` }, {
-            bridge_dir: bridge, fence, close: timing_out, settled: async () => false,
+            bridge_dir: bridge, fence, close: timing_out, settled: async () => false, stop_container,
         } ) ).rejects.toThrow( `timed out` )
         await expect( run_web_op( { kind: `close`, babysit_id: `b1`, epoch: `e1` }, {
             bridge_dir: bridge, fence, close: async () => {
                 throw new Error( `Tmux pane belongs to another launch` )
-            }, settled: async () => true,
+            }, settled: async () => true, stop_container,
         } ) ).rejects.toThrow( `another launch` )
     } )
 
