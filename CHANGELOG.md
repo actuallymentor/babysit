@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.13.1 — 2026-11-30
+
+### Changed
+- Web new-thread sheet starts with Clone on (work in a durable copy); switch it off per thread.
+
 ## 2.13.0 — 2026-11-30
 
 ### Added

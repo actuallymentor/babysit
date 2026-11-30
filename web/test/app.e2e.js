@@ -166,6 +166,8 @@ try {
         assert.equal( launch.body.message, `Add retry logging` )
         assert.equal( launch.body.name, `retry-logs` )
         assert.equal( launch.body.mode, `regular` )
+        // Web launches work in a clone unless switched off
+        assert.equal( launch.body.clone, true )
         assert.equal( launch.body.protocol, 1 )
         await page.waitForFunction( () => location.pathname.startsWith( `/t/` ) && !location.pathname.includes( `th-ask` ), { timeout: 5_000 } )
     } )

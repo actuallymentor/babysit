@@ -115,7 +115,7 @@ export function NewThreadSheet( { prefill } ) {
     const [ agent, set_agent ] = useState( `claude` )
     const [ message, set_message ] = useState( `` )
     const [ mode, set_mode ] = useState( `regular` )
-    const [ flags, set_flags ] = useState( { yolo: true, clone: false, loop: false, docker: false } )
+    const [ flags, set_flags ] = useState( { yolo: true, clone: true, loop: false, docker: false } )
     const [ name, set_name ] = useState( `` )
     const [ preset_id, set_preset_id ] = useState( null )
     const [ account, set_account ] = useState( null )

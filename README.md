@@ -447,7 +447,7 @@ Stored as `web: roots:` in `~/.babysitrc.yaml` (comments kept). `web: { summarie
 | Thread | Where we're at + plan, latest final reply, TL;DR timeline (only substantial turns) with lifecycle events. Terminal snapshot + tool calls in the debug drawer; **Send keys…** for stuck dialogs |
 | Composer | **Send** = now. **Queue** = on idle, at a time, or repeat on idle (`--loop` is the repeat item). Queue survives restart/resume/recover; an interrupted send shows Resend/Drop, never replays itself |
 | Asks | Agents run `babysit ask "…"` and keep working; answers go out on the agent's next idle (or now). Kept per repo, survive sessions |
-| Lifecycle | New thread (repo, agent, first message, mode, YOLO/clone/loop, Docker, account from usage meters, presets from `babysit.yaml`), close (always confirms), restart, freeze, archive, rename, resume, recover, bulk |
+| Lifecycle | New thread (repo, agent, first message, mode, YOLO/clone/loop (clone on by default), Docker, account from usage meters, presets from `babysit.yaml`), close (always confirms), restart, freeze, archive, rename, resume, recover, bulk |
 | Brief | What finished, open asks, stuck threads since the last brief you saw; on demand or after 2 h away |
 | Keys | `j`/`k` move, `e` done → next, `x` close, `r` restart, `f` freeze, `n` new, `/` search, `⌘K` palette, `?` help |
 
