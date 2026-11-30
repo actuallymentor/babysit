@@ -59,34 +59,48 @@ describe( `close receipt follows the outcome`, () => {
         return { bridge, fence: { load: id => sessions.find( session => session.babysit_id === id ) || null, lock: () => () => {} } }
     }
 
-    // The underlying `docker stop` is a stub: unit tests never reach Docker
-    const stop_container = async () => {
+    // The underlying `docker stop` is always a stub: unit tests never reach Docker
+    const stop_timeout = async () => {
         throw new Error( `Command timed out after 30000ms: docker stop` )
     }
-    // A close that reaches `docker stop`, which then times out
-    const timing_out = async ( session, flags, seams ) => {
-        await seams.stop( `c1` ).catch( () => {} )
-        throw new Error( `Command timed out after 30000ms: docker stop` )
+    // A close that reaches `docker stop`, then runs its later steps
+    const closing = ( after = async () => {} ) => async ( session, flags, seams ) => {
+        await seams.stop( `c1` )
+        await after()
     }
 
-    it( `a stop timeout on a session that did close is done`, async () => {
+    it( `a stop timeout on a session that did close is done, and the close carries on`, async () => {
         const { bridge, fence } = make_child()
+        let killed = false
         const result = await run_web_op( { kind: `close`, babysit_id: `b1`, epoch: `e1` }, {
-            bridge_dir: bridge, fence, close: timing_out, settled: async () => true, stop_container,
+            bridge_dir: bridge, fence, close: closing( async () => {
+                killed = true
+            } ), settled: async () => true, stop_container: stop_timeout,
         } )
         expect( result.message ).toMatch( /Closed/ )
+        expect( killed ).toBe( true )
     } )
 
     it( `still fails when the session is still running, or the close never reached stop`, async () => {
         const { bridge, fence } = make_child()
         await expect( run_web_op( { kind: `close`, babysit_id: `b1`, epoch: `e1` }, {
-            bridge_dir: bridge, fence, close: timing_out, settled: async () => false, stop_container,
+            bridge_dir: bridge, fence, close: closing(), settled: async () => false, stop_container: stop_timeout,
         } ) ).rejects.toThrow( `timed out` )
         await expect( run_web_op( { kind: `close`, babysit_id: `b1`, epoch: `e1` }, {
             bridge_dir: bridge, fence, close: async () => {
                 throw new Error( `Tmux pane belongs to another launch` )
-            }, settled: async () => true, stop_container,
+            }, settled: async () => true, stop_container: stop_timeout,
         } ) ).rejects.toThrow( `another launch` )
+    } )
+
+    it( `a later cleanup failure after a forgiven stop timeout fails the receipt`, async () => {
+        const { bridge, fence } = make_child()
+        await expect( run_web_op( { kind: `close`, babysit_id: `b1`, epoch: `e1` }, {
+            bridge_dir: bridge, fence, settled: async () => true, stop_container: stop_timeout,
+            close: closing( async () => {
+                throw new Error( `credential reconcile failed` )
+            } ),
+        } ) ).rejects.toThrow( `credential reconcile failed` )
     } )
 
     it( `closed_anyway needs the person's close on record and a stopped container`, async () => {

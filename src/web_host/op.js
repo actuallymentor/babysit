@@ -92,11 +92,16 @@ export const run_web_op = async ( op, {
 } = {} ) => {
 
     const fenced = fn => with_fenced_launch( op, fn, { bridge_dir, ...fence } )
-    // Remember whether the close got as far as stopping the container
-    let stopping = false
-    const stop = container => {
-        stopping = true
-        return stop_container( container )
+    // Only a slow `docker stop` is forgiven, and only once the container is
+    // verifiably down: the close then carries on with its remaining steps
+    // (tmux kill, credential reconcile), whose errors still fail the receipt
+    const stop = async container => {
+        try {
+            return await stop_container( container )
+        } catch ( error ) {
+            if( await settled( op.babysit_id ) ) return true
+            throw error
+        }
     }
     const fenced_close = () => fenced( session => close( session, {}, { lock: held, stop } ) )
 
@@ -113,12 +118,7 @@ export const run_web_op = async ( op, {
     }
 
     case `close`: {
-        try {
-            await fenced_close()
-        } catch ( error ) {
-            // Judge by the outcome, not the CLI exit: a slow `docker stop` still closes
-            if( !stopping || !await settled( op.babysit_id ) ) throw error
-        }
+        await fenced_close()
         return { message: `Closed; it will not be recovered`, ref: { babysit_id: op.babysit_id } }
     }
 
