@@ -279,3 +279,4 @@
 - 2026-11-29: 2.12.2 codex review (3/5 personalities) caught cursorless-redraw regression in move_to; fixed.
 - 2026-11-29: Host mode (option 3) planned: .notes/HOST_MODE_PLAN.md v2 after 6 reviews (Codex ×5 personalities + Fable). Spike-first, Claude-only vertical slice, native sandboxes for mudbox/sandbox only.
 - 2026-11-29: Web thread-app redesign options menu published as artifact; awaiting user picks (see WEB_THREADS_REDESIGN.md)
+- 2026-11-30: Round 1 picks read; round 2 follow-up artifact published; 12 idea issues filed (#6–#17)

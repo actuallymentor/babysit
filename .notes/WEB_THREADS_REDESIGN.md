@@ -4,7 +4,10 @@
 
 - Options menu artifact: https://claude.ai/artifact/8zkWue5onq8xxgGdB3Dpdh (source copy: scratchpad, may be gone; re-read via Artifact read)
 - User picks live in its db: `ArtifactData list collection=picks` (doc id = item id, `{v: want|maybe|no|<choice key>, note}`; `_global` = free-text notes; `fav-*`/`d-*` = radio choices)
-- Next: read picks → write plan (shapeshift before/after, phoneafriend all personalities)
+- Round 1 answered 2026-11-30 (131 picks). Highlights: triage home + messenger/board/⌘K; phone tabs+stack; thread = latest real msg + summary + TL;DR timeline (terminal = debug); queue+schedule unified, editable; full launch/close w/ allowed-root setting; Pushover only, no external push; native transcripts; SSE; big bang; desktop-first; calm look
+- Round 2 follow-ups: https://claude.ai/artifact/7yLw62nEi4cnjdp7tJr57Z (same db shape, collection `picks`; multi = comma list; Keep/Promote/Close on issues map to want/maybe/no)
+- Explore-later ideas: GitHub issues #6–#17, label `idea`
+- Next: read round 2 → write plan (shapeshift before/after, phoneafriend all personalities)
 
 Constraints to carry into the plan:
 - Web container stays sealed (GOTCHA 125): launch/close/fork need a host-side dispatcher consuming bridge requests
