@@ -9,7 +9,8 @@
 - Explore-later ideas: GitHub issues #6–#17, label `idea`
 - Round 2 answered 2026-11-30 (65). New constraints: Pushover must leave Babysit core (user's own service); Babysit should own a host-side HUMAN store (not .notes); queue must reconcile with YAML loop/rules; "turn finished" = whole task done (no bg jobs/subagents); ideas #6–#17 stay ideas
 - Round 3 (final) questions: https://claude.ai/artifact/E4wjGoziG57nAf5RrUJcPa (same db shape)
-- Next: read round 3 → write plan (shapeshift before/after, phoneafriend all personalities)
+- Round 3 read; plan v2 (`WEB_THREADS_PLAN.md`) implemented in lanes 0/G/H/D/E/F + reconcile + review fixes; shipped as 2.13.0 on the integration branch (not pushed, not on main)
+- Open manual check: real systemd `systemctl --user restart babysit-web` while a web-launched session runs (scope survival) (shapeshift before/after, phoneafriend all personalities)
 
 Constraints to carry into the plan:
 - Web container stays sealed (GOTCHA 125): launch/close/fork need a host-side dispatcher consuming bridge requests

@@ -132,3 +132,8 @@ Windows PC 192.168.2.85: fully set up (RDP + OpenSSH running, verified live 2026
 
 ## 2026-11-30 · Removing built-in Pushover
 Round 3 answer: "we're just gonna remove push notifications for now". Plan removes Babysit's Pushover alerts (logout, 90% usage) entirely; in-app notifications replace them. Isolated lane, easy to drop if this was misread.
+
+## 2026-11-30 · Web thread app 2.13.0 needs two human checks
+- Run `systemctl --user restart babysit-web` and `stop` while a web-launched session runs; the session should survive (it should sit under a `run-*.scope`). This could not be tested in the container.
+- Codex placeholder phrases for detecting an empty composer (src/agents/screens/codex.js) partly come from memory. Watch whether queued items stall on Codex threads with an "unknown" blocked state.
+- Branch is not pushed or merged to main; open a PR when ready.
