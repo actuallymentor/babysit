@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, opendirSync, readSync, renameSync, rmSync } from 'fs'
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, opendirSync, readdirSync, readSync, renameSync, rmSync } from 'fs'
 import { join } from 'path'
 
 import { HOST_REQUEST_FILE, MAX_REQUEST_BYTES, REQUEST_TTL_MS } from '../web_bridge/protocol.js'
@@ -133,6 +133,20 @@ export const create_request_claimer = ( { bridge_dir } ) => {
                 claimed.push( { request_id, path: target } )
             }
             return claimed
+        },
+
+        /**
+         * Claims a previous dispatcher took but never released (it died
+         * between the rename and the release). Regular files only.
+         * @returns {Array<{ request_id: string, path: string }>} Stranded files in inflight/
+         */
+        stranded() {
+            if( !existsSync( paths.inflight ) ) return []
+            return readdirSync( paths.inflight, { withFileTypes: true } )
+                .filter( entry => entry.isFile() )
+                .map( entry => ( { match: HOST_REQUEST_FILE.exec( entry.name ), path: join( paths.inflight, entry.name ) } ) )
+                .filter( ( { match } ) => match )
+                .map( ( { match, path } ) => ( { request_id: match[1], path } ) )
         },
 
         /** Drop a processed claim. */

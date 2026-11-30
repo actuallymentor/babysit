@@ -284,7 +284,8 @@ export function ThreadView( { thread_id } ) {
     const stand_in = row || { thread_id, name, pinned: model.prefs.pins.includes( thread_id ), labels: model.prefs.labels[ thread_id ] || [], session: null }
     const modes = session?.modifiers || []
     const notify = model.prefs.notify[ thread_id ] || `needs`
-    const queue = session ? session.queue : { paused: false, items: [] }
+    // No live session: the dispatcher-published host queue of the dormant thread
+    const queue = session ? session.queue : doc?.queue || { paused: false, items: [] }
     const queue_known = !session || session.queue.detailed || !session.capabilities.includes( `queue` )
 
     return <Page>

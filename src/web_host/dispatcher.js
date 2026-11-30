@@ -39,6 +39,10 @@ const CATALOG_TTL_MS = 60_000
 const OP_FILE_TTL_MS = 7 * 24 * 60 * 60_000
 
 const FENCED = [ `close`, `restart`, `account`, `freeze`, `archive` ]
+const LIFECYCLE = [ `launch`, `close`, `restart`, `account`, `freeze`, `resume`, `recover` ]
+
+const INTERRUPTED_MESSAGE = `Interrupted by a dispatcher restart; check the result before retrying`
+const NOT_STARTED_MESSAGE = `Interrupted by a dispatcher restart before it started; try again`
 
 /** A request refused by a dispatcher rule; the message is safe to show. */
 export class RefusedRequest extends Error {}
@@ -310,7 +314,7 @@ export const create_dispatcher = ( {
         if( !begin_receipt( request_id, request, receipt_options ).fresh ) return
 
         try {
-            if( running.size >= MAX_CHILDREN && [ `launch`, `close`, `restart`, `account`, `freeze`, `resume`, `recover` ].includes( request.kind ) ) {
+            if( running.size >= MAX_CHILDREN && LIFECYCLE.includes( request.kind ) ) {
                 refuse( `Too many operations are running; try again shortly` )
             }
             const outcome = await handle( request )
@@ -327,6 +331,34 @@ export const create_dispatcher = ( {
 
     }
 
+    /**
+     * Startup: settle claims a previous dispatcher died holding. A receipt
+     * means the operation began, so its outcome stands and nothing re-runs:
+     * a quick kind still `claimed` died mid-run (uncertain), a lifecycle kind
+     * with neither result nor log never reached its child. No receipt means
+     * nothing ran yet, so the request is processed normally (expired ones
+     * get a failed receipt from the age check).
+     */
+    const reconcile_inflight = async () => {
+        for( const claim of claimer.stranded() ) {
+            try {
+                const receipt = read_receipt( claim.request_id, { root: host_root } )
+                if( !receipt ) {
+                    await process_claim( claim )
+                } else if( receipt.state === `claimed` && !running.has( claim.request_id ) ) {
+                    const { result, log_path } = op_paths( claim.request_id )
+                    if( !LIFECYCLE.includes( receipt.kind ) ) {
+                        finish_receipt( claim.request_id, { status: `failed`, message: INTERRUPTED_MESSAGE }, receipt_options )
+                    } else if( !existsSync( result ) && !existsSync( log_path ) ) {
+                        finish_receipt( claim.request_id, { status: `failed`, message: NOT_STARTED_MESSAGE }, receipt_options )
+                    }
+                }
+            } finally {
+                claimer.release( claim.path )
+            }
+        }
+    }
+
     return {
 
         running,
@@ -341,7 +373,10 @@ export const create_dispatcher = ( {
             adopt_results()
             if( !initialized() ) return 0
 
-            claimer ||= create_request_claimer( { bridge_dir } )
+            if( !claimer ) {
+                claimer = create_request_claimer( { bridge_dir } )
+                await reconcile_inflight()
+            }
             const claimed = claimer.claim( MAX_REQUESTS_PER_TICK )
             for( const claim of claimed ) {
                 try {

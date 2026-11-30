@@ -10,6 +10,8 @@ import {
 import { detect_scope } from '../src/web_host/spawn.js'
 import { build_asks, create_publisher } from '../src/web_host/publisher.js'
 import { append_journal, update_thread_meta } from '../src/threads/journal.js'
+import { apply_queue_op, mutate_queue } from '../src/threads/queue.js'
+import { publish_thread } from '../src/web_bridge/publish.js'
 import { add_ask, dismiss_ask, repo_key_for } from '../src/asks/store.js'
 import { patch_prefs } from '../src/web_host/prefs.js'
 import { cmd_rename } from '../src/cli/rename.js'
@@ -126,6 +128,29 @@ describe( `publisher`, () => {
         return { base, threads_root, asks_root, prefs_path, files, threads, publisher, ingested }
     }
 
+    it( `closed thread docs carry the dormant queue and republish when it is edited`, async () => {
+        const world = make_publisher()
+        mutate_queue( `done-1`, queue => apply_queue_op( queue, { op: `add`, item: { id: `q1`, text: `pick it up tomorrow`, trigger: `idle` } }, { source: `web` } ), { root: world.threads_root } )
+
+        await world.publisher.publish_all()
+        await world.publisher.settled()
+        expect( world.threads[ `done-1` ].queue.items ).toMatchObject( [ { id: `q1`, text: `pick it up tomorrow` } ] )
+        expect( world.files.fleet.history[0].queue ).toMatchObject( { count: 1, paused: false, uncertain: 0 } )
+
+        // The real writer: allowlisted fields plus the store revision
+        const bridge = join( world.base, `bridge` )
+        publish_thread( { ...world.threads[ `done-1` ] }, { directory: bridge } )
+        const doc = JSON.parse( readFileSync( join( bridge, `state`, `threads`, `done-1.json` ), `utf8` ) )
+        expect( doc.queue ).toEqual( { rev: expect.any( Number ), paused: false, items: [ { id: `q1`, text: `pick it up tomorrow`, trigger: `idle`, at: null, busy: `wait`, state: `pending`, source: `web` } ] } )
+
+        // A dispatcher queue edit (journal unchanged) must republish the doc
+        delete world.threads[ `done-1` ]
+        mutate_queue( `done-1`, queue => apply_queue_op( queue, { op: `pause` } ), { root: world.threads_root } )
+        await world.publisher.publish_all()
+        expect( world.threads[ `done-1` ]?.queue.paused ).toBe( true )
+        expect( world.files.fleet.history[0].queue.paused ).toBe( true )
+    } )
+
     it( `publishes fleet, prefs, asks and brief shapes, only on change`, async () => {
         const world = make_publisher()
         append_journal( `live-1`, [
@@ -153,6 +178,7 @@ describe( `publisher`, () => {
         expect( fleet.history ).toEqual( [ {
             thread_id: `done-1`, name: `Finished`, agent: `codex`, repo_key: repo_key_for( `/code/lib` ), directory: `code/lib`,
             closed_at: `2026-11-29T12:00:00.000Z`, summary: `Shipped the parser`, launches: [ `done-1` ],
+            queue: { count: 0, paused: false, uncertain: 0, rev: 0 },
         } ] )
         expect( prefs.brief_seen_at ).toBe( `2026-11-30T00:00:00.000Z` )
         expect( asks.asks ).toMatchObject( [ { text: `Merge it?`, repo_name: `app`, status: `open` } ] )

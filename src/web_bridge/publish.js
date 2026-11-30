@@ -25,6 +25,18 @@ const ensure = directory => {
 }
 
 /**
+ * A thread's host queue as the web reads it: allowlisted item fields, with
+ * the store revision so an open panel refetches when it moves.
+ * @param {Object} queue - Queue store document
+ * @returns {{ rev: number, paused: boolean, items: Object[] }}
+ */
+export const queue_snapshot = queue => ( {
+    rev: queue.rev || 0,
+    paused: queue.paused === true,
+    items: ( queue.items || [] ).map( ( { id, text, trigger, at, busy, state, source } ) => ( { id, text, trigger, at: at || null, busy, state, source } ) ),
+} )
+
+/**
  * Keep the newest entries that fit the byte budget.
  * @param {Object[]} entries - Oldest first
  * @returns {Object[]} Trimmed entries, oldest first
@@ -75,6 +87,8 @@ export const publish_thread = ( thread, { directory = WEB_BRIDGE_DIR, now = Date
         // Older entries live on the host; the web shows a "more on host" marker
         truncated: total > entries.length,
         tools: ( thread.tools || [] ).slice( -MAX_TOOLS ),
+        // Closed threads only: a live thread's queue rides on its session state
+        queue: thread.queue ? queue_snapshot( thread.queue ) : null,
         updated_at: new Date( now() ).toISOString(),
     } )
 
