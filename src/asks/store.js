@@ -13,7 +13,12 @@ import { mutate_json_store, read_json_store } from '../web_host/json_store.js'
  *   asks/<repo_key>.json  { rev, repo, asks: [ask] }
  *   ask: { id, thread_id, babysit_id, agent, text, created_at,
  *          status: open | resolved | dismissed, resolved_at?, response?,
- *          delivery?: { state: pending | queued | delivered | dropped, deliver: idle | now, thread_id?, claimed_at? } }
+ *          delivery?: { state: pending | queued | delivered | dropped, deliver: idle | now, gen?, thread_id?, claimed_at? } }
+ *
+ * `delivery.gen` fences claims: every claim bumps it and the queue item
+ * carries the gen it was enqueued with (`ask_gen`). A thread types an answer
+ * only while the ask still names it at that gen, so a copy left behind by a
+ * reassignment racing claim repair is dropped instead of delivered twice.
  *
  * Responding records the answer and a pending delivery in one locked write.
  * A live monitor in the repo later claims the delivery into its thread queue,
@@ -155,7 +160,7 @@ export const claim_deliveries = ( repo_key, thread_id, { live_threads, root = AS
     mutate_asks( repo_key, document => {
         claimed = document.asks.filter( ask => ask.delivery?.state === `pending`
             && ( ask.thread_id === thread_id || !live_threads.has( ask.thread_id ) ) )
-        for( const ask of claimed ) ask.delivery = { ...ask.delivery, state: `queued`, thread_id, claimed_at: new Date( now() ).toISOString() }
+        for( const ask of claimed ) ask.delivery = { ...ask.delivery, state: `queued`, thread_id, gen: ( ask.delivery.gen || 0 ) + 1, claimed_at: new Date( now() ).toISOString() }
     }, root )
 
     return claimed
@@ -172,6 +177,19 @@ export const mark_ask_delivered = ( repo_key, ask_id, { root = ASKS_DIR } = {} )
         if( ask?.delivery ) ask.delivery.state = `delivered`
     }, root )
 }
+
+/**
+ * Whether this thread may type an ask item now: the ask must still be queued
+ * here at the gen the item was enqueued with. Anything else means another
+ * claim superseded the item.
+ * @param {Object} ask - Current ask document (or undefined)
+ * @param {Object} item - Queue item `{ ask_gen }`
+ * @param {string} thread_id - Delivering thread
+ * @returns {boolean}
+ */
+export const claim_current = ( ask, item, thread_id ) => ask?.delivery?.state === `queued`
+    && ask.delivery.thread_id === thread_id
+    && ask.delivery.gen === item.ask_gen
 
 /**
  * Record answers a person dropped from a thread's queue (the queue's
@@ -209,7 +227,8 @@ export const release_claim = ( repo_key, ask_id, from_thread, { root = ASKS_DIR 
     mutate_asks( repo_key, document => {
         const ask = document.asks.find( entry => entry.id === ask_id )
         if( ask?.delivery?.state !== `queued` || ask.delivery.thread_id !== from_thread ) return
-        ask.delivery = { state: `pending`, deliver: ask.delivery.deliver }
+        // The gen survives the release: the next claim fences this one out
+        ask.delivery = { state: `pending`, deliver: ask.delivery.deliver, gen: ask.delivery.gen || 0 }
         released = true
     }, root )
     return released

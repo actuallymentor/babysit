@@ -67,6 +67,8 @@ export const select_queue_item = ( queue, { readiness, ready_for_s, loop_idle_s,
  * @param {string} options.thread_id - Thread
  * @param {Function} options.send - async ( item, text ) => void; types one step into the pane
  * @param {Function} [options.segments_of] - ( item ) => string[]; the item's === steps
+ * @param {Function} [options.admit] - ( item ) => whether the claimed item is still this
+ *   thread's to type (asks: claim gen fence); false drops it silently as superseded
  * @param {Function} [options.on_sent] - ( item ) => void; durable bookkeeping that must land
  *   before the item leaves the queue (asks), so a crash in between cannot replay it
  * @param {Function} [options.on_delivered] - ( item ) => void; journal, dry flag
@@ -78,66 +80,95 @@ export const create_queue_executor = ( {
     thread_id,
     send,
     segments_of = item => [ item.text ],
+    admit = () => true,
     on_sent = () => {},
     on_delivered = () => {},
     store = {},
     now = Date.now,
-} ) => ( {
+} ) => {
 
-    read: () => read_queue( thread_id, store ),
+    // The person decides between resend and drop
+    const mark_uncertain = item => mutate_queue( thread_id, queue => {
+        const found = queue.items.find( entry => entry.id === item.id )
+        if( found?.state === `sending` ) found.state = `uncertain`
+        return queue
+    }, store )
 
-    /**
-     * Claim under the lock, type the claimed snapshot's next step, then
-     * persist delivery. A failed send may have landed partly: `uncertain`.
-     * @param {Object} selected - Item chosen by select_queue_item
-     * @param {Object} [options]
-     * @param {Function} [options.eligible] - ( queue, item ) => still due; re-run under the lock
-     * @returns {Promise<boolean>} Whether a step went out
-     */
-    async deliver( selected, { eligible } = {} ) {
+    return {
 
-        let item = null
-        try {
-            item = mark_sending( thread_id, selected.id, { ...store, now, eligible } )
-        } catch ( error ) {
-            // Edited, removed, paused or taken by another writer since selection
-            log.debug( `Queue item ${ selected.id } not sent: ${ error.message }` )
-            return false
-        }
+        read: () => read_queue( thread_id, store ),
 
-        const segments = segments_of( item )
-        const text = segments[ Math.min( item.segment || 0, segments.length - 1 ) ] ?? item.text
+        /**
+         * Claim under the lock, type the claimed snapshot's next step, then
+         * persist delivery. A failed send may have landed partly: `uncertain`.
+         * @param {Object} selected - Item chosen by select_queue_item
+         * @param {Object} [options]
+         * @param {Function} [options.eligible] - ( queue, item ) => still due; re-run under the lock
+         * @returns {Promise<boolean>} Whether a step went out
+         */
+        async deliver( selected, { eligible } = {} ) {
 
-        try {
-            await send( item, text )
-        } catch ( error ) {
-            log.warn( `Queue delivery failed for ${ thread_id }: ${ error.message }` )
-            mutate_queue( thread_id, queue => {
-                const found = queue.items.find( entry => entry.id === item.id )
-                if( found?.state === `sending` ) found.state = `uncertain`
-                return queue
-            }, store )
-            return false
-        }
+            let item = null
+            try {
+                item = mark_sending( thread_id, selected.id, { ...store, now, eligible } )
+            } catch ( error ) {
+                // Edited, removed, paused or taken by another writer since selection
+                log.debug( `Queue item ${ selected.id } not sent: ${ error.message }` )
+                return false
+            }
 
-        // Asks are marked delivered while the item still sits `sending`: a crash
-        // here leaves an uncertain item, never a claim that looks orphaned
-        const last = ( item.segment || 0 ) + 1 >= segments.length
-        try {
-            if( last ) await on_sent( item )
-        } catch ( error ) {
-            log.debug( `Queue delivery bookkeeping failed: ${ error.message }` )
-        }
+            // Checked while the item sits `sending`, so no reassignment can slip in after
+            let verdict = `admitted`
+            try {
+                if( !await admit( item ) ) verdict = `superseded`
+            } catch ( error ) {
+                log.debug( `Queue item ${ item.id } admission check failed: ${ error.message }` )
+                verdict = `unknown`
+            }
+            if( verdict !== `admitted` ) {
+                // A superseded copy just leaves; an unanswered check tries again later
+                const superseded = verdict === `superseded`
+                mutate_queue( thread_id, queue => {
+                    const index = queue.items.findIndex( entry => entry.id === item.id && entry.state === `sending` )
+                    if( index === -1 ) return queue
+                    if( superseded ) queue.items.splice( index, 1 )
+                    else queue.items[ index ].state = `pending`
+                    return queue
+                }, store )
+                return false
+            }
 
-        const finished = mark_delivered( thread_id, item.id, { ...store, segments: segments.length } )
-        if( !finished ) return true
-        try {
-            await on_delivered( item )
-        } catch ( error ) {
-            log.debug( `Queue delivery bookkeeping failed: ${ error.message }` )
-        }
-        return true
+            const segments = segments_of( item )
+            const text = segments[ Math.min( item.segment || 0, segments.length - 1 ) ] ?? item.text
 
-    },
+            try {
+                await send( item, text )
+            } catch ( error ) {
+                log.warn( `Queue delivery failed for ${ thread_id }: ${ error.message }` )
+                mark_uncertain( item )
+                return false
+            }
 
-} )
+            // Asks are marked delivered while the item still sits `sending`: a crash
+            // here leaves an uncertain item, never a claim that looks orphaned
+            const last = ( item.segment || 0 ) + 1 >= segments.length
+            try {
+                if( last ) await on_sent( item )
+            } catch ( error ) {
+                log.debug( `Queue delivery bookkeeping failed: ${ error.message }` )
+            }
+
+            const finished = mark_delivered( thread_id, item.id, { ...store, segments: segments.length } )
+            if( !finished ) return true
+            try {
+                await on_delivered( item )
+            } catch ( error ) {
+                log.debug( `Queue delivery bookkeeping failed: ${ error.message }` )
+            }
+            return true
+
+        },
+
+    }
+
+}

@@ -4,7 +4,7 @@ import { join } from 'path'
 import { log } from '../utils/log.js'
 import { send_text } from '../tmux/send.js'
 import { expand_segments, split_segments } from '../babysit/segments.js'
-import { claim_deliveries, delivery_text, mark_ask_delivered, mark_asks_dropped, orphaned_claims, read_asks, release_claim, repo_key_for } from '../asks/store.js'
+import { claim_current, claim_deliveries, delivery_text, mark_ask_delivered, mark_asks_dropped, orphaned_claims, read_asks, release_claim, repo_key_for } from '../asks/store.js'
 import { session_original_workspace } from '../sessions/store.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { PROTOCOL } from '../web_bridge/protocol.js'
@@ -225,12 +225,16 @@ export const create_thread_runtime = ( {
                 if( document.items.some( item => item.id === ask.id ) ) continue
                 const now_ms = now()
                 const urgent = ask.delivery?.deliver === `now`
-                document.items.push( new_queue_item( {
-                    id: ask.id,
-                    text: delivery_text( ask ),
-                    trigger: urgent ? `at` : `idle`,
-                    ...urgent ? { at: new Date( now_ms ).toISOString(), busy: `interrupt` } : {},
-                }, `ask`, () => now_ms ) )
+                document.items.push( {
+                    ...new_queue_item( {
+                        id: ask.id,
+                        text: delivery_text( ask ),
+                        trigger: urgent ? `at` : `idle`,
+                        ...urgent ? { at: new Date( now_ms ).toISOString(), busy: `interrupt` } : {},
+                    }, `ask`, () => now_ms ),
+                    // The claim this copy belongs to; a later claim supersedes it
+                    ask_gen: ask.delivery?.gen,
+                } )
             }
             return document
         }, store )
@@ -304,6 +308,9 @@ export const create_thread_runtime = ( {
         now,
         segments_of,
         send: ( item, text ) => send_text_fn( executor.target, text ),
+        // An answer reassigned since it was queued here belongs to another thread now
+        admit: item => item.source !== `ask` || !repo_key
+            || claim_current( read_asks( repo_key, asks_store ).asks.find( ask => ask.id === item.id ), item, thread_id ),
         on_sent: item => {
             if( item.source === `ask` && repo_key ) mark_ask_delivered( repo_key, item.id, asks_store )
         },

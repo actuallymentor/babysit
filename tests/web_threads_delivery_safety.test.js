@@ -4,7 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 
 import { get_agent } from '../src/agents/index.js'
-import { read_asks, repo_key_for, respond_ask, add_ask, claim_deliveries } from '../src/asks/store.js'
+import { read_asks, repo_key_for, respond_ask, add_ask, claim_deliveries, release_claim } from '../src/asks/store.js'
 import { create_queue_executor, select_queue_item } from '../src/queue/executor.js'
 import { apply_queue_op, mutate_queue, new_queue_item, read_queue } from '../src/threads/queue.js'
 import { assess_readiness, interruptible } from '../src/threads/readiness.js'
@@ -294,6 +294,54 @@ describe( `ask delivery bookkeeping`, () => {
         expect( read_queue( `gone`, threads() ).items ).toHaveLength( 1 )
         expect( read_queue( `live`, threads() ).items ).toEqual( [] )
         expect( delivery( ask.id ).thread_id ).toBe( `gone` )
+    } )
+
+} )
+
+describe( `ask claim generation fence`, () => {
+
+    const answered = ( thread_id = `a1` ) => {
+        const ask = add_ask( { repo: join( dir, `repo` ), thread_id, babysit_id: `b-${ thread_id }`, agent: `claude`, text: `Which db?` }, asks() )
+        respond_ask( repo_key(), ask.id, `Postgres`, asks() )
+        return ask
+    }
+    const delivery = id => read_asks( repo_key(), asks() ).asks.find( ask => ask.id === id ).delivery
+
+    it( `every claim bumps the gen; orphan repair enqueues with the current one`, () => {
+        const ask = answered()
+        claim_deliveries( repo_key(), `a1`, { live_threads: new Set( [ `a1` ] ), ...asks() } )
+        release_claim( repo_key(), ask.id, `a1`, asks() )
+        claim_deliveries( repo_key(), `a1`, { live_threads: new Set( [ `a1` ] ), ...asks() } )
+        expect( delivery( ask.id ) ).toMatchObject( { state: `queued`, thread_id: `a1`, gen: 2 } )
+
+        runtime_for( session_for( `a1` ) ).runtime.start()
+        expect( read_queue( `a1`, threads() ).items[ 0 ] ).toMatchObject( { id: ask.id, ask_gen: 2 } )
+    } )
+
+    it( `a stale copy left by reassignment racing orphan repair is dropped, not typed`, async () => {
+        const ask = answered( `gone` )
+        claim_deliveries( repo_key(), `gone`, { live_threads: new Set( [ `gone` ] ), ...asks() } )
+        // Orphan repair in `gone` read the claim (gen 1) just before the reassignment
+        const stale = { ...new_queue_item( { id: ask.id, text: `answer` }, `ask` ), ask_gen: 1 }
+        release_claim( repo_key(), ask.id, `gone`, asks() )
+        claim_deliveries( repo_key(), `live`, { live_threads: new Set( [ `live` ] ), ...asks() } )
+        mutate_queue( `gone`, queue => {
+            queue.items.push( stale )
+        }, threads() )
+
+        const gone = runtime_for( session_for( `gone` ) )
+        const live = runtime_for( session_for( `live` ) )
+        live.runtime.start()
+        gone.settle()
+        await gone.runtime.deliver( gone.runtime.next_delivery().item, `%1` )
+        expect( gone.sent ).toEqual( [] )
+        expect( read_queue( `gone`, threads() ).items ).toEqual( [] )
+        expect( delivery( ask.id ) ).toMatchObject( { state: `queued`, thread_id: `live`, gen: 2 } )
+
+        live.settle()
+        await live.runtime.deliver( live.runtime.next_delivery().item, `%2` )
+        expect( live.sent ).toHaveLength( 1 )
+        expect( delivery( ask.id ).state ).toBe( `delivered` )
     } )
 
 } )
