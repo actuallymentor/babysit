@@ -159,7 +159,7 @@ export const create_dispatcher = ( {
                 op: `add`, item: { id: randomUUID(), text: request.message, trigger: `idle` },
             }, { source: `web`, now } ), { root: threads_root } )
 
-            const { repo_key, preset_id, message, protocol, request_id, created_at, kind, ...flags } = request
+            const flags = Object.fromEntries( [ `agent`, `mode`, `yolo`, `clone`, `loop`, `docker`, `name`, `account` ].filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
             return {
                 op: { kind: `launch`, workspace, babysit_id, ...flags, ...config_path ? { config_path } : {} },
                 message: `Starting ${ request.name || request.agent }…`,

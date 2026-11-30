@@ -539,7 +539,7 @@
     "Usage: babysit fork <number|session_id> [agent] [options] [-- agent CLI flags]",
     "Usage: babysit resume [--all] [-n N]",
     "Usage: babysit model [model-name]",
-    "Usage: babysit restart <number|session_id|all>... [--force] [--detach] [--continue] [--account NAME]",
+    "Usage: babysit restart <number|session_id|all>... [--force] [--detach] [--[no-]continue] [--account NAME]",
     "Usage: babysit claude [options] [agent CLI flags]",
     null,
     "Usage: babysit web key add|list|remove [NAME]",
