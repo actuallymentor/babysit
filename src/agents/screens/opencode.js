@@ -92,5 +92,7 @@ export const opencode_screen = {
     activity,
     owned_dialog,
     composer_draft,
+    // Only the empty placeholder counts as a composer ready for input
+    composer: screen => composer_draft( screen ) === null,
     control,
 }

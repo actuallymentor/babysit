@@ -22,10 +22,15 @@ const activity = ( { lines, footer } ) => {
 
 }
 
+// The composer line near the bottom. Codex's dimmed placeholder suggestions
+// read like drafts once ANSI is stripped, so any composer counts as ready.
+const composer = screen => screen.trimEnd().split( `\n` ).slice( -8 ).some( line => /^\s*›/.test( line ) )
+
 export const codex_screen = {
 
     // Approval controls also say Escape, but await the user
     approval: /^\s*Press enter to confirm or esc to (?:cancel|go back)\s*$/i,
     activity,
+    composer,
 
 }

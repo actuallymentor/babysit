@@ -61,6 +61,19 @@ const composer_draft = screen => {
     return null
 }
 
+// An empty composer, positively identified: the prompt line (not a dialog's
+// `❯ 1. Yes`) sits on its bottom border and holds nothing but Claude's own
+// `Try "…"` suggestion. Queue delivery waits on it (threads/readiness.js).
+const composer = screen => {
+    const lines = screen.trimEnd().split( `\n` ).slice( -12 )
+    const prompt = lines.findLastIndex( line => /^\s*[❯›](?!\s*\d+\.)/.test( line ) )
+    if( prompt < 0 ) return false
+    const border = lines.findIndex( ( line, index ) => index > prompt && /^\s*[─╌]{10,}/.test( line ) )
+    if( border < 0 ) return false
+    const text = lines.slice( prompt, border ).join( `\n` ).replace( /^\s*[❯›]/, `` ).trim()
+    return !text || /^Try "[^"]+"$/.test( text )
+}
+
 // ── Native /model and /effort pickers ──
 
 const selected_row = rows => rows.find( row => row.selected )?.number
@@ -371,6 +384,7 @@ export const claude_screen = {
     control_while_busy: true,
     owned_dialog,
     composer_draft,
+    composer,
     control,
 
 }
