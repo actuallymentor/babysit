@@ -1,2 +1,4 @@
 [test]
 preload = [ "./tests/preload.js" ]
+# web/test holds node:test suites (run by npm test --prefix web); bun cannot run them
+root = "./tests"
