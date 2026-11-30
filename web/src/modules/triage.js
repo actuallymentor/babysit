@@ -175,6 +175,8 @@ const select_model = state => {
         active: rows.filter( row => !row.session.parked ),
         quiet: rows.filter( row => row.session.parked ),
         history: fleet?.history || [],
+        // Interrupted sessions the host can bring back (reboot, crash)
+        recover: fleet?.recover || [],
     }
 
     memo = { inputs, model }

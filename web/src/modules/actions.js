@@ -86,6 +86,8 @@ export const rename = ( thread_id, name ) => host( `rename`, { thread_id, name }
 
 export const move_account = ( session, account ) => host( `account`, { ...launch_ref( session ), account }, `Move ${ session.name } to ${ account }` ).catch( report )
 
+export const recover = candidate => host( `recover`, { babysit_id: candidate.id }, `Recover ${ candidate.name || `session` }` ).catch( report )
+
 export const resume = thread => host( `resume`, { thread_id: thread.thread_id }, `Resume ${ thread.name || `thread` }` ).catch( report )
 
 export const set_notify = ( thread_id, level ) => host( `notify`, { thread_id, level }, `Notify level` ).catch( report )

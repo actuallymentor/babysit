@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { ChevronDown, CircleCheck, FolderGit2, History, ListChecks, Moon, Plus, RotateCcw, Search, Snowflake, Power, Archive, MailOpen, X } from 'lucide-react'
+import { ChevronDown, CircleCheck, FolderGit2, History, LifeBuoy, ListChecks, Moon, Plus, RotateCcw, Search, Snowflake, Power, Archive, MailOpen, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Count } from '../atoms/Badge.jsx'
@@ -10,7 +10,7 @@ import { ThreadRow } from '../molecules/ThreadRow.jsx'
 import { group_rows, matches, nest_forks, sort_rows } from '../../modules/triage.js'
 import { use_model } from '../../modules/triage.js'
 import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
-import { bulk, resume } from '../../modules/actions.js'
+import { bulk, recover, resume } from '../../modules/actions.js'
 import { ago } from '../../modules/format.js'
 
 const Panel = styled.div`
@@ -237,6 +237,21 @@ export function ThreadList( { new_thread } ) {
                 { quiet.length === 0 ? <Empty>Swipe a thread left or choose Move to quiet</Empty> : <ul>{ quiet.map( row => <ThreadRow key={ row.thread_id } { ...row_props( row ) } /> ) }</ul> }
             </details>
         </Section>
+
+        { /* Recovery: interrupted sessions (reboot, crash), shown only when there are any */ }
+        { model.recover.length > 0 && <Section>
+            <details open>
+                <summary><LifeBuoy aria-hidden="true" strokeWidth={ 1.5 } />Recover <span>· { model.recover.length }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></summary>
+                <ul>
+                    { model.recover.map( candidate => <HistoryRow key={ candidate.id }>
+                        <StatusGlyph state="closed" />
+                        <span>{ candidate.name || candidate.id }</span>
+                        <small>{ candidate.blockers?.length ? candidate.blockers.join( ` · ` ) : `Interrupted; can continue where it stopped` }</small>
+                        <Button $quiet disabled={ [ `blocked`, `skipped` ].includes( candidate.status ) } onClick={ () => recover( candidate ) } type="button"><LifeBuoy aria-hidden="true" strokeWidth={ 1.5 } />Recover</Button>
+                    </HistoryRow> ) }
+                </ul>
+            </details>
+        </Section> }
 
         { /* History drawer: closed threads, resumable */ }
         <Section>
