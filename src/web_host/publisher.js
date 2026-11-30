@@ -1,0 +1,333 @@
+import { existsSync, readdirSync, statSync } from 'fs'
+import { basename, join } from 'path'
+
+import pkg from '../../package.json' with { type: 'json' }
+import { read_asks, repo_key_for } from '../asks/store.js'
+import { list_stored_sessions, session_original_workspace } from '../sessions/store.js'
+import { transcript_archive_root } from '../sessions/transcript_archive.js'
+import { thread_id_of } from '../threads/identity.js'
+import { ingest_thread } from '../threads/ingest.js'
+import { read_journal, read_thread_meta } from '../threads/journal.js'
+import { ASKS_DIR, THREADS_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
+import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
+import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
+import { IDENTIFIER } from '../web_bridge/protocol.js'
+import { read_prefs } from './prefs.js'
+import { log } from '../utils/log.js'
+
+/**
+ * Host → web publication the dispatcher owns:
+ *
+ *   state/host/fleet.json   roots, repos, presets, closed-thread history, recover candidates, version
+ *   state/host/prefs.json   web preferences
+ *   state/host/asks.json    every repo's open asks + the last 50 closed
+ *   state/host/brief.json   what happened since the last SEEN brief
+ *   state/threads/<id>.json closed threads (monitors publish live ones)
+ *
+ * Each file is rewritten only when its body changes. Closed threads without a
+ * journal are backfilled from the transcript archive through lane H's
+ * ingester seam (src/threads/ingest.js), one at a time in the background.
+ */
+
+const MAX_HISTORY = 200
+const MAX_CLOSED_ASKS = 50
+const MAX_THREAD_DOCS_PER_PASS = 25
+const BRIEF_FALLBACK_MS = 24 * 60 * 60_000
+const BRIEF_TLDRS = 5
+const BRIEF_REPLY_CHARACTERS = 600
+const RECOVER_REFRESH_MS = 60_000
+
+const is_directory = path => {
+    try {
+        return statSync( path ).isDirectory()
+    } catch {
+        return false
+    }
+}
+
+const file_signature = path => {
+    try {
+        const { size, mtimeMs } = statSync( path )
+        return `${ size }:${ mtimeMs }`
+    } catch {
+        return `none`
+    }
+}
+
+/**
+ * Group launch records into threads, newest launch first in each.
+ * @param {Object[]} sessions - Records, newest first
+ * @returns {Map<string, Object[]>} thread_id → launches
+ */
+export const group_threads = sessions => {
+    const by_id = new Map( sessions.map( session => [ session.babysit_id, session ] ) )
+    const threads = new Map()
+    for( const session of sessions ) {
+        const thread_id = thread_id_of( session, id => by_id.get( id ) || null )
+        if( !threads.has( thread_id ) ) threads.set( thread_id, [] )
+        threads.get( thread_id ).push( session )
+    }
+    return threads
+}
+
+/**
+ * Closed threads: the latest launch has no live tmux session.
+ * @param {Map<string, Object[]>} threads - From group_threads
+ * @param {Set<string>} live - Live tmux session names
+ * @param {string} threads_root - Thread store root
+ * @returns {Object[]} Newest closed first, ≤ 200
+ */
+export const build_history = ( threads, live, threads_root ) => [ ...threads ]
+    .filter( ( [ , launches ] ) => !live.has( launches[0].tmux_session ) )
+    .map( ( [ thread_id, launches ] ) => {
+        const latest = launches[0]
+        const meta = IDENTIFIER.test( thread_id ) ? read_thread_meta( thread_id, { root: threads_root } ) : {}
+        const workspace = session_original_workspace( latest )
+        return {
+            thread_id,
+            name: meta.name || latest.name || null,
+            agent: latest.agent || null,
+            repo_key: workspace ? repo_key_for( workspace ) : null,
+            closed_at: latest.closed_at || latest.ended_at || latest.last_used_at || latest.started_at || null,
+            summary: meta.summary || null,
+            launches: launches.map( launch => launch.babysit_id ).reverse(),
+        }
+    } )
+    .sort( ( a, b ) => ( b.closed_at || `` ).localeCompare( a.closed_at || `` ) )
+    .slice( 0, MAX_HISTORY )
+
+/**
+ * Every repo's asks for the web: open ones, then the newest closed.
+ * @param {string} asks_root - Ask store root
+ * @returns {Object[]}
+ */
+export const build_asks = asks_root => {
+
+    if( !existsSync( asks_root ) ) return []
+
+    const all = readdirSync( asks_root ).filter( name => name.endsWith( `.json` ) ).flatMap( name => {
+        const repo_key = name.slice( 0, -`.json`.length )
+        const document = read_asks( repo_key, { root: asks_root } )
+        const repo_name = document.repo ? basename( document.repo ) : null
+        return ( document.asks || [] ).map( ask => ( {
+            id: ask.id,
+            repo_key,
+            repo_name,
+            thread_id: ask.thread_id || null,
+            agent: ask.agent || null,
+            text: ask.text,
+            created_at: ask.created_at,
+            status: ask.status,
+            resolved_at: ask.resolved_at || null,
+            response: ask.response ?? null,
+            delivery: ask.delivery ? { state: ask.delivery.state, deliver: ask.delivery.deliver || `idle` } : null,
+        } ) )
+    } )
+
+    const open = all.filter( ask => ask.status === `open` ).sort( ( a, b ) => a.created_at.localeCompare( b.created_at ) )
+    const closed = all.filter( ask => ask.status !== `open` )
+        .sort( ( a, b ) => ( b.resolved_at || b.created_at ).localeCompare( a.resolved_at || a.created_at ) )
+        .slice( 0, MAX_CLOSED_ASKS )
+
+    return [ ...open, ...closed ]
+
+}
+
+/**
+ * One thread's contribution to the brief: finished turns since `since`.
+ * Large stretches are summarised to the newest TL;DRs plus counts; the full
+ * journal is the source, never a transport-trimmed copy.
+ * @param {string} thread_id - Thread
+ * @param {string} since - ISO time
+ * @param {string} threads_root - Thread store root
+ * @returns {Object|null}
+ */
+export const brief_for_thread = ( thread_id, since, threads_root ) => {
+
+    const entries = read_journal( thread_id, { since, root: threads_root } )
+    const replies = entries.filter( entry => entry.kind === `reply` )
+    const tldrs = entries.filter( entry => entry.kind === `tldr` )
+    if( !replies.length && !tldrs.length ) return null
+
+    const last_reply = replies.at( -1 )
+    return {
+        thread_id,
+        turns: replies.length,
+        tldrs: tldrs.slice( -BRIEF_TLDRS ).map( entry => ( { at: entry.at, text: entry.text } ) ),
+        summarised: tldrs.length > BRIEF_TLDRS,
+        tldr_count: tldrs.length,
+        last_reply: last_reply ? { at: last_reply.at, text: last_reply.text.slice( 0, BRIEF_REPLY_CHARACTERS ) } : null,
+        last_at: entries.at( -1 ).at,
+    }
+
+}
+
+/**
+ * Build a publisher. Seams keep tests in temp directories.
+ * @param {Object} [options]
+ * @returns {{ publish_all: Function, publish_results: Function }}
+ */
+export const create_publisher = ( {
+    bridge_dir = WEB_BRIDGE_DIR,
+    asks_root = ASKS_DIR,
+    threads_root = THREADS_DIR,
+    prefs_path = WEB_PREFS_PATH,
+    now = Date.now,
+    roots = () => [],
+    sessions = () => list_stored_sessions(),
+    live_tmux = async () => new Set(),
+    catalog = () => ( { repos: [], presets: [] } ),
+    recover_candidates = async () => [],
+    archive_root = () => transcript_archive_root(),
+    ingest = ingest_thread,
+    version = pkg.version,
+    publish = publish_host_file,
+    publish_thread_fn = publish_thread,
+} = {} ) => {
+
+    const published = new Map()
+    const thread_signatures = new Map()
+    const brief_cache = new Map()
+    const backfill_tried = new Set()
+    let backfilling = null
+    let recover = []
+    let recover_at = -Infinity
+    let recovering = null
+
+    // Write only when the body changed (published_at alone is no change)
+    const publish_if_changed = ( name, body ) => {
+        const text = JSON.stringify( body )
+        if( published.get( name ) === text ) return false
+        publish( name, body, { directory: bridge_dir, now } )
+        published.set( name, text )
+        return true
+    }
+
+    // `recover --dry-run --json` is slow; refresh in the background
+    const refresh_recover = records => {
+        if( recovering || now() - recover_at < RECOVER_REFRESH_MS ) return
+        recover_at = now()
+        const names = new Map( records.map( session => [ session.babysit_id, session.name || null ] ) )
+        recovering = Promise.resolve()
+            .then( recover_candidates )
+            .then( results => {
+                recover = ( results || [] )
+                    .filter( result => result && result.status !== `active` && IDENTIFIER.test( result.id || `` ) )
+                    .map( result => ( { id: result.id, name: names.get( result.id ) ?? null, status: result.status, blockers: result.reason ? [ result.reason ] : [] } ) )
+            } )
+            .catch( error => log.debug( `Recover candidates unavailable: ${ error.message }` ) )
+            .finally( () => recovering = null )
+    }
+
+    const brief_threads = ( since, names ) => {
+        if( !is_directory( threads_root ) ) return []
+        return readdirSync( threads_root ).filter( id => IDENTIFIER.test( id ) ).flatMap( thread_id => {
+            const key = `${ since }|${ file_signature( join( threads_root, thread_id, `journal.jsonl` ) ) }`
+            if( brief_cache.get( thread_id )?.key !== key ) brief_cache.set( thread_id, { key, value: brief_for_thread( thread_id, since, threads_root ) } )
+            const { value } = brief_cache.get( thread_id )
+            return value ? [ { ...value, name: read_thread_meta( thread_id, { root: threads_root } ).name || names.get( thread_id ) || null } ] : []
+        } ).sort( ( a, b ) => b.last_at.localeCompare( a.last_at ) )
+    }
+
+    const publish_closed_threads = ( history, threads ) => {
+        let written = 0
+        for( const entry of history ) {
+            if( written >= MAX_THREAD_DOCS_PER_PASS ) break
+            if( !IDENTIFIER.test( entry.thread_id ) ) continue
+            const directory = join( threads_root, entry.thread_id )
+            const meta = read_thread_meta( entry.thread_id, { root: threads_root } )
+            const signature = `${ file_signature( join( directory, `journal.jsonl` ) ) }|${ meta.rev || 0 }|${ entry.name }`
+            if( thread_signatures.get( entry.thread_id ) === signature ) continue
+            publish_thread_fn( {
+                thread_id: entry.thread_id,
+                launches: entry.launches,
+                name: entry.name,
+                summary: meta.summary,
+                plan: meta.plan,
+                stats: meta.stats,
+                entries: read_journal( entry.thread_id, { root: threads_root } ),
+            }, { directory: bridge_dir, now } )
+            thread_signatures.set( entry.thread_id, signature )
+            written += 1
+        }
+        backfill( history, threads )
+    }
+
+    // One background ingest at a time, each thread tried once per process
+    const backfill = ( history, threads ) => {
+        if( backfilling ) return
+        const root = archive_root()
+        if( !root || !existsSync( root ) ) return
+        const next = history.find( entry => !backfill_tried.has( entry.thread_id )
+            && IDENTIFIER.test( entry.thread_id )
+            && !existsSync( join( threads_root, entry.thread_id, `journal.jsonl` ) ) )
+        if( !next ) return
+        backfill_tried.add( next.thread_id )
+        const launches = [ ...threads.get( next.thread_id ) || [] ].reverse()
+        backfilling = Promise.resolve()
+            .then( () => ingest( { thread_id: next.thread_id, sessions: launches, archive_root: root } ) )
+            .catch( error => log.debug( `Backfill of ${ next.thread_id } failed: ${ error.message }` ) )
+            .finally( () => backfilling = null )
+    }
+
+    return {
+
+        /**
+         * Publish fleet, prefs, asks, brief and closed thread docs (only changes).
+         * @returns {Promise<string[]>} Names of the files rewritten
+         */
+        async publish_all() {
+
+            const records = sessions()
+            const live = await live_tmux()
+            const threads = group_threads( records )
+            const history = build_history( threads, live, threads_root )
+            const prefs = read_prefs( { path: prefs_path } )
+            const asks = build_asks( asks_root )
+            const current = catalog()
+            refresh_recover( records )
+
+            const names = new Map( [ ...threads ].map( ( [ thread_id, launches ] ) => [ thread_id, launches[0].name || null ] ) )
+            const since = prefs.brief_seen_at || new Date( now() - BRIEF_FALLBACK_MS ).toISOString()
+            const stuck = [ ...threads ]
+                .filter( ( [ , [ latest ] ] ) => latest.stuck_at && live.has( latest.tmux_session ) )
+                .map( ( [ thread_id, [ latest ] ] ) => ( { thread_id, babysit_id: latest.babysit_id, name: latest.name || null, since: latest.stuck_at } ) )
+
+            const written = []
+            const offer = ( name, body ) => publish_if_changed( name, body ) && written.push( name )
+
+            offer( `fleet`, {
+                roots: roots(),
+                repos: current.repos.map( ( { key, path, name, recent_at } ) => ( { key, path, name, recent_at: recent_at || null } ) ),
+                presets: current.presets.map( ( { id, repo_key, label } ) => ( { id, repo_key, label } ) ),
+                history,
+                recover,
+                version,
+            } )
+            offer( `prefs`, { prefs } )
+            offer( `asks`, { asks } )
+            offer( `brief`, {
+                since,
+                threads: brief_threads( since, names ),
+                asks: asks.filter( ask => ask.status === `open` ),
+                stuck,
+            } )
+
+            publish_closed_threads( history, threads )
+            return written
+
+        },
+
+        /** @param {Object} body - From results_body */
+        publish_results( body ) {
+            publish_if_changed( `results`, body )
+        },
+
+        /** Background work still in flight (tests await it). */
+        settled() {
+            return Promise.all( [ recovering, backfilling ] )
+        },
+
+    }
+
+}

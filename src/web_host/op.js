@@ -1,0 +1,171 @@
+import { isAbsolute } from 'path'
+
+import { parse_args } from '../cli/parse.js'
+import { cmd_start } from '../cli/start.js'
+import { close_session, cmd_recover } from '../cli/recover.js'
+import { cmd_restart } from '../cli/restart.js'
+import { cmd_resume } from '../cli/resume.js'
+import { cmd_freeze } from '../cli/freeze.js'
+import { write_atomic_json } from '../web_bridge/files.js'
+import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
+import { authorize_workspace, read_web_roots } from './authorize.js'
+import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
+
+/**
+ * `babysit __web-op <json>`: one lifecycle operation, run by the dispatcher as
+ * an owned child (its own systemd scope where available). The dispatcher has
+ * already validated, authorized and fenced the request; this side re-checks
+ * the fence under the session's lifecycle lock right before acting, runs the
+ * normal CLI code paths non-interactively, and writes its outcome to
+ * `op.result` (a host-only file) so a dispatcher restart loses nothing.
+ *
+ *   launch   { workspace, agent, mode, yolo, clone, loop, docker, name?, account?, config_path?, babysit_id }
+ *   close    { babysit_id, epoch }
+ *   restart  { babysit_id, epoch, force?, account? }   (`account` requests land here)
+ *   freeze   { babysit_id, epoch, unfreeze? }
+ *   resume   { babysit_id }                              latest launch of a dormant thread
+ *   recover  { babysit_id }
+ */
+
+export const OP_KINDS = [ `launch`, `close`, `restart`, `freeze`, `resume`, `recover` ]
+
+// The child already holds the lifecycle lock when it calls close_session
+const held = () => () => {}
+
+/**
+ * Babysit argv for a web launch; parsed by the normal CLI parser.
+ * @param {Object} op - Launch op
+ * @returns {string[]}
+ */
+export const launch_argv = op => [
+    op.agent,
+    ...op.mode === `sandbox` ? [ `--sandbox` ] : op.mode === `mudbox` ? [ `--mudbox` ] : [],
+    ...[ `yolo`, `clone`, `loop`, `docker` ].filter( flag => op[ flag ] ).map( flag => `--${ flag }` ),
+    ...op.name ? [ `--name=${ op.name }` ] : [],
+    ...op.account ? [ `--account=${ op.account }` ] : [],
+    ...op.config_path ? [ `--config=${ op.config_path }` ] : [],
+]
+
+/**
+ * Run one operation.
+ * @param {Object} op - See the table above
+ * @param {Object} [seams] - CLI entry points and readers, for tests
+ * @returns {Promise<{ message: string, ref?: Object }>}
+ */
+export const run_web_op = async ( op, {
+    start = cmd_start,
+    close = close_session,
+    restart = cmd_restart,
+    resume = cmd_resume,
+    freeze = cmd_freeze,
+    recover = cmd_recover,
+    roots = () => read_web_roots().roots,
+    chdir = directory => process.chdir( directory ),
+    bridge_dir = WEB_BRIDGE_DIR,
+    fence = {},
+} = {} ) => {
+
+    const fenced = fn => with_fenced_launch( op, fn, { bridge_dir, ...fence } )
+    const fenced_close = () => fenced( session => close( session, {}, { lock: held } ) )
+
+    switch ( op.kind ) {
+
+    case `launch`: {
+        // Defense in depth: the dispatcher authorized this path a moment ago
+        const workspace = authorize_workspace( op.workspace, { roots: roots() } )
+        chdir( workspace )
+        const cmd = parse_args( launch_argv( op ) )
+        const session = await start( { ...cmd, detached: true, batch: true, babysit_id: op.babysit_id, flags: { ...cmd.flags, yes: true } } )
+        const babysit_id = session?.babysit_id || op.babysit_id
+        return { message: `Started ${ op.name || op.agent }`, ref: { babysit_id, thread_id: session?.thread_id || babysit_id } }
+    }
+
+    case `close`: {
+        await fenced_close()
+        return { message: `Closed; it will not be recovered`, ref: { babysit_id: op.babysit_id } }
+    }
+
+    case `restart`: {
+        const session = assert_live_launch( op, { bridge_dir, ...fence } )
+        const lines = []
+        await restart( {
+            session_id: op.babysit_id,
+            session_ids: [ op.babysit_id ],
+            flags: { force: Boolean( op.force ), detach: true, account: op.account || false, continue_prompt: false, no_continue: true },
+        }, {
+            // The exact launch the web saw; never a successor found by alias
+            select: async () => session,
+            choose: () => undefined,
+            ask: async () => false,
+            // The fence is re-checked under the lock right before the close
+            close: fenced_close,
+            print: line => lines.push( line ),
+        } )
+        return { message: lines.at( -1 ) || `Restarted`, ref: { babysit_id: op.babysit_id } }
+    }
+
+    case `freeze`: {
+        const verb = op.unfreeze ? `unfreeze` : `freeze`
+        await fenced( () => {} )
+        const lines = []
+        const code = await freeze( { verb, session_ids: [ op.babysit_id ] }, { print: line => lines.push( line ) } )
+        if( code ) throw new Error( lines.at( -1 ) || `Could not ${ verb }` )
+        return { message: lines.at( -1 ) || `${ verb === `freeze` ? `Froze` : `Unfroze` }`, ref: { babysit_id: op.babysit_id } }
+    }
+
+    case `resume`: {
+        if( !load_exact( op.babysit_id ) ) throw new Error( `Session not found` )
+        await resume( { verb: `resume`, agent: null, session_id: op.babysit_id, flags: {}, passthrough: [], detached: true, batch: true }, {
+            // A web resume never attaches; a live session means nothing to resume
+            open_session: async () => {
+                throw new Error( `Session is already running` )
+            },
+        } )
+        return { message: `Resumed`, ref: { babysit_id: op.babysit_id } }
+    }
+
+    case `recover`: {
+        const [ result ] = await recover( { session_id: op.babysit_id, flags: {} } ) || []
+        if( !result ) throw new Error( `Nothing to recover` )
+        if( result.status === `blocked` ) throw new Error( result.reason || `Recovery is blocked` )
+        return { message: `Recovery: ${ result.status }`, ref: { babysit_id: result.recovered_id || op.babysit_id } }
+    }
+
+    default:
+        throw new Error( `Unknown web operation: ${ op.kind }` )
+
+    }
+
+}
+
+const first_line = error => String( error?.message || error || `Failed` ).split( `\n` )[0].slice( 0, 500 )
+
+/**
+ * Hidden entry point: `babysit __web-op <json>`.
+ * @param {string[]} args - argv after the verb
+ * @param {Object} [seams] - Forwarded to run_web_op
+ * @returns {Promise<number>} Exit code
+ */
+export const cmd_web_op = async ( args, seams = {} ) => {
+
+    let op
+    try {
+        op = JSON.parse( args[0] )
+    } catch {
+        throw new Error( `Internal: __web-op needs a JSON operation` )
+    }
+    if( !OP_KINDS.includes( op?.kind ) || typeof op.result !== `string` || !isAbsolute( op.result ) || !op.result.endsWith( `.json` ) ) {
+        throw new Error( `Internal: invalid __web-op operation` )
+    }
+
+    try {
+        const { message, ref } = await run_web_op( op, seams )
+        write_atomic_json( op.result, { status: `done`, message, ...ref ? { ref } : {} } )
+        return 0
+    } catch ( error ) {
+        write_atomic_json( op.result, { status: `failed`, message: first_line( error ) } )
+        console.error( error?.stack || error )
+        return 1
+    }
+
+}
