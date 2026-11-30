@@ -8,6 +8,7 @@ import { read_launch_defaults } from '../babysit/launch_defaults.js'
 import { web_bridge_paths } from '../web_bridge/paths.js'
 import { read_recovery_status } from './config_status.js'
 import { resolve_checker_scheduler } from './auth.js'
+import { read_dispatcher_status } from '../web_host/service.js'
 import { relative_time } from '../docker/assets/usage/format.mjs'
 import { init_remote_archive, read_ship_status } from '../sessions/archive_remote.js'
 import {
@@ -94,6 +95,7 @@ export const cmd_config = async ( cmd, {
     config_path = BABYSIT_CONFIG_PATH,
     recovery_status = read_recovery_status,
     checker_scheduler = resolve_checker_scheduler,
+    dispatcher_status = read_dispatcher_status,
 } = {} ) => {
 
     const current_config = read_babysit_config( { config_path } )
@@ -140,6 +142,7 @@ export const cmd_config = async ( cmd, {
 
     const recovery = await recovery_status()
     const auth_scheduler = checker_scheduler()
+    const dispatcher = await dispatcher_status()
     const defaults = read_launch_defaults()
     const web = web_bridge_paths()
     const file_status = path => `${ path } (${ existsSync( path ) ? `present` : `not present` })`
@@ -161,6 +164,7 @@ export const cmd_config = async ( cmd, {
         [ `Docker image`, get_image_name() ],
         [ `Web bridge directory`, web.root ],
         [ `Web access file`, file_status( web.access ) ],
+        [ `Web dispatcher`, dispatcher ],
         [ `Recovery unit`, recovery.unit ],
         [ `Recovery installed`, recovery.installed === null ? `unknown` : recovery.installed ? `yes` : `no` ],
         [ `Recovery enablement`, recovery.enabled ],

@@ -1,5 +1,7 @@
 import { add_api_key, list_api_keys, remove_api_key } from '../web_bridge/api_keys.js'
 import { initialize_web_bridge } from '../web_bridge/init.js'
+import { install_dispatcher_service, remove_dispatcher_service } from '../web_host/service.js'
+import { serve_dispatcher } from '../web_host/serve.js'
 
 /**
  * Manage read-only API keys for the web JSON API.
@@ -35,15 +37,21 @@ const cmd_web_key = ( { key_action, key_name }, print, keys ) => {
  * @param {Function} [options.initialize=initialize_web_bridge] - Initializer seam
  * @param {Function} [options.print=console.log] - Output seam
  * @param {Object} [options.keys] - API key seams (add, list, remove)
+ * @param {Object} [options.dispatcher] - Dispatcher service seams (install, remove, serve)
  */
 export const cmd_web = async ( cmd, {
     initialize = initialize_web_bridge,
     print = console.log,
     keys = { add: add_api_key, list: list_api_keys, remove: remove_api_key },
+    dispatcher = { install: install_dispatcher_service, remove: remove_dispatcher_service, serve: serve_dispatcher },
 } = {} ) => {
 
     if( cmd.web_verb === `key` ) return cmd_web_key( cmd, print, keys )
+    if( cmd.web_verb === `serve` ) return dispatcher.serve( { print } )
     if( cmd.web_verb !== `init` ) throw new Error( `Unknown web command: ${ cmd.web_verb || `(missing)` }` )
+
+    // Only the service goes: the token, the bridge and running sessions stay
+    if( cmd.flags?.remove ) return ( await dispatcher.remove() ).forEach( line => print( line ) )
 
     const { token, paths } = initialize()
     const uid = typeof process.getuid === `function` ? process.getuid() : 1_000
@@ -114,5 +122,14 @@ export const cmd_web = async ( cmd, {
     print( `Start it with: docker compose up -d babysit-web` )
     print( `` )
     print( `Never mount ${ paths.inflight } into the web container.` )
+    print( `` )
+
+    // The host side of web lifecycle requests (launch, close, restart, …)
+    try {
+        ( await dispatcher.install() ).forEach( line => print( line ) )
+    } catch ( error ) {
+        print( `Web dispatcher: could not install the service (${ error.message.split( `\n` )[0] }); run babysit web serve yourself.` )
+    }
+    print( `Web launches only run under web: roots: in ~/.babysitrc.yaml (none set = no web launches).` )
 
 }

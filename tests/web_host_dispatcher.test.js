@@ -1,0 +1,404 @@
+import { afterEach, describe, expect, it } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+
+import { authorize_workspace, AuthorizationError, NO_ROOTS_MESSAGE, read_web_roots } from '../src/web_host/authorize.js'
+import { build_catalog, discover_repos, resolve_preset_path } from '../src/web_host/catalog.js'
+import { create_dispatcher } from '../src/web_host/dispatcher.js'
+import { REPLACED_MESSAGE } from '../src/web_host/fence.js'
+import { launch_argv, run_web_op } from '../src/web_host/op.js'
+import { owned_argv } from '../src/web_host/spawn.js'
+import { begin_receipt, read_receipt } from '../src/web_host/receipts.js'
+import { read_prefs } from '../src/web_host/prefs.js'
+import { read_queue } from '../src/threads/queue.js'
+import { add_ask, read_asks, repo_key_for } from '../src/asks/store.js'
+import { initialize_web_bridge } from '../src/web_bridge/init.js'
+import { web_bridge_paths } from '../src/web_bridge/paths.js'
+import { BridgeStore } from '../web/server/bridge.js'
+
+const directories = []
+const make_directory = () => {
+    const directory = realpathSync( mkdtempSync( join( tmpdir(), `babysit-dispatcher-` ) ) )
+    directories.push( directory )
+    return directory
+}
+
+afterEach( () => {
+    while( directories.length ) rmSync( directories.pop(), { recursive: true, force: true } )
+} )
+
+const make_repo = ( root, ...parts ) => {
+    const path = join( root, ...parts )
+    mkdirSync( join( path, `.git` ), { recursive: true } )
+    return path
+}
+
+// ── Authorization ───────────────────────────────────────────────────
+
+describe( `authorize_workspace`, () => {
+
+    it( `accepts existing folders under a root and refuses everything else`, () => {
+        const base = make_directory()
+        const root = join( base, `code` )
+        const outside = join( base, `secret` )
+        mkdirSync( join( root, `app` ), { recursive: true } )
+        mkdirSync( outside )
+        // A link inside the root that points outside it
+        symlinkSync( outside, join( root, `escape` ) )
+        // A sibling whose name only starts like the root
+        mkdirSync( join( base, `code-evil` ) )
+
+        expect( authorize_workspace( join( root, `app` ), { roots: [ root ] } ) ).toBe( join( root, `app` ) )
+        expect( authorize_workspace( root, { roots: [ root ] } ) ).toBe( root )
+        expect( () => authorize_workspace( join( root, `escape` ), { roots: [ root ] } ) ).toThrow( /outside the web roots/ )
+        expect( () => authorize_workspace( join( base, `code-evil` ), { roots: [ root ] } ) ).toThrow( AuthorizationError )
+        expect( () => authorize_workspace( join( root, `missing` ), { roots: [ root ] } ) ).toThrow( /no longer exists/ )
+        expect( () => authorize_workspace( join( root, `app` ), { roots: [] } ) ).toThrow( NO_ROOTS_MESSAGE )
+        expect( () => authorize_workspace( `app`, { roots: [ root ] } ) ).toThrow( AuthorizationError )
+    } )
+
+    it( `reads web.roots with ~ expansion and skips broken entries`, () => {
+        const home = make_directory()
+        mkdirSync( join( home, `code` ) )
+        const config = { web: { roots: [ `~/code`, `~/missing`, `relative/path`, 42, `~/code` ] } }
+        const { roots, problems } = read_web_roots( { read_config: () => config, home } )
+
+        expect( roots ).toEqual( [ join( home, `code` ) ] )
+        expect( problems ).toHaveLength( 3 )
+        expect( read_web_roots( { read_config: () => ( {} ), home } ) ).toEqual( { roots: [], problems: [] } )
+        expect( read_web_roots( { read_config: () => ( { web: { roots: `~/code` } } ), home } ).problems ).toHaveLength( 1 )
+    } )
+
+} )
+
+// ── Catalog ─────────────────────────────────────────────────────────
+
+describe( `catalog`, () => {
+
+    it( `finds git repos to depth 3 without following links or dependency trees`, () => {
+        const root = make_directory()
+        const top = make_repo( root, `top` )
+        const deep = make_repo( root, `a`, `b`, `deep` )
+        make_repo( root, `a`, `b`, `c`, `too-deep` )
+        make_repo( root, `node_modules`, `pkg` )
+        make_repo( root, `.hidden`, `repo` )
+        make_repo( top, `nested` )
+        symlinkSync( deep, join( root, `linked` ) )
+
+        expect( discover_repos( [ root ] ) ).toEqual( [ deep, top ] )
+    } )
+
+    it( `publishes presets by id and resolves them only inside authorized repos`, () => {
+        const base = make_directory()
+        const root = join( base, `code` )
+        const repo = make_repo( root, `app` )
+        mkdirSync( join( repo, `babysit` ) )
+        writeFileSync( join( repo, `babysit.yaml` ), `launch: {}\n` )
+        writeFileSync( join( repo, `babysit`, `review.yaml` ), `launch: {}\n` )
+        // A preset that is really a link to a file outside the repo
+        writeFileSync( join( base, `evil.yaml` ), `launch: {}\n` )
+        symlinkSync( join( base, `evil.yaml` ), join( repo, `babysit`, `evil.yaml` ) )
+
+        const sessions = [ { babysit_id: `b1`, original_pwd: repo, started_at: `2026-11-30T10:00:00.000Z` }, { babysit_id: `b2`, original_pwd: join( base, `elsewhere` ) } ]
+        const catalog = build_catalog( { roots: [ root ], sessions } )
+
+        expect( catalog.repos ).toHaveLength( 1 )
+        expect( catalog.repos[0] ).toMatchObject( { key: repo_key_for( repo ), name: `app`, recent_at: `2026-11-30T10:00:00.000Z` } )
+        expect( catalog.presets.map( preset => preset.label ).sort() ).toEqual( [ `babysit.yaml`, `babysit/review.yaml` ] )
+        expect( catalog.presets.every( preset => /^[0-9a-f]{16}$/.test( preset.id ) ) ).toBe( true )
+
+        const preset = catalog.presets.find( entry => entry.label === `babysit/review.yaml` )
+        expect( resolve_preset_path( catalog.preset( preset.id ), catalog.repo( preset.repo_key ), [ root ] ) ).toBe( join( repo, `babysit`, `review.yaml` ) )
+
+        // Swapped for a link after discovery: refused at use
+        rmSync( preset.path )
+        symlinkSync( join( base, `evil.yaml` ), preset.path )
+        expect( () => resolve_preset_path( preset, catalog.repo( preset.repo_key ), [ root ] ) ).toThrow( /no longer available/ )
+
+        // No roots, no repos
+        expect( build_catalog( { roots: [], sessions } ).repos ).toEqual( [] )
+    } )
+
+} )
+
+// ── Dispatcher ──────────────────────────────────────────────────────
+
+const make_world = ( { roots_list = null, records = [] } = {} ) => {
+
+    const base = make_directory()
+    const bridge = join( base, `bridge` )
+    initialize_web_bridge( { directory: bridge } )
+    const paths = web_bridge_paths( bridge )
+    const store = new BridgeStore( { heartbeat_ttl_ms: 15_000, request_dir: paths.requests, request_ttl_ms: 20_000, state_dir: paths.state } )
+    clearInterval( store.cleanup_timer )
+
+    const root = join( base, `code` )
+    const repo = make_repo( root, `app` )
+    const host_root = join( base, `web-host` )
+    const threads_root = join( base, `threads` )
+    const asks_root = join( base, `asks` )
+    const prefs_path = join( base, `web-prefs.json` )
+
+    const sessions = [ ...records ]
+    const ops = []
+    const updates = []
+    const live = new Set()
+
+    const dispatcher = create_dispatcher( {
+        bridge_dir: bridge, host_root, threads_root, asks_root, prefs_path,
+        roots: () => roots_list ?? [ root ],
+        sessions: () => sessions,
+        load: id => sessions.find( session => session.babysit_id === id || session.agent_session_id === id ) || null,
+        update: ( id, fields ) => updates.push( { id, fields } ),
+        live_tmux: async () => live,
+        run_op: async ( op, { log_path } ) => {
+            ops.push( op )
+            writeFileSync( op.result, JSON.stringify( { status: `done`, message: `ran ${ op.kind }` } ) )
+            return 0
+        },
+        generate_id: () => `20261130-120000-aaaaaaaaaaaa`,
+        rename: async ( thread_id, name ) => ( { thread_id, babysit_id: `b1`, name } ),
+        lock: () => () => {},
+        initialized: () => true,
+    } )
+
+    const live_state = ( babysit_id, epoch ) => writeFileSync( join( paths.state, `${ babysit_id }.json` ), JSON.stringify( { protocol: 1, session_id: babysit_id, babysit_id, epoch } ) )
+    const settle = async () => {
+        await dispatcher.tick()
+        await Promise.all( dispatcher.running.values() )
+    }
+
+    return { base, bridge, paths, store, root, repo, host_root, threads_root, asks_root, prefs_path, sessions, ops, updates, live, dispatcher, live_state, settle }
+
+}
+
+const ID = n => `00000000-0000-4000-8000-${ String( n ).padStart( 12, `0` ) }`
+
+describe( `dispatcher`, () => {
+
+    it( `runs a request once: a retried request id gets the stored outcome`, async () => {
+        const world = make_world()
+        world.store.host_request( { kind: `prefs`, patch: { pins: [ `t1` ] } }, { request_id: ID( 1 ) } )
+        await world.settle()
+
+        expect( read_receipt( ID( 1 ), { root: world.host_root } ) ).toMatchObject( { state: `done`, message: `Saved` } )
+        const rev = read_prefs( { path: world.prefs_path } ).rev
+
+        // Same operation id again (lost acknowledgement): nothing re-runs
+        world.store.host_request( { kind: `prefs`, patch: { pins: [ `t2` ] } }, { request_id: ID( 1 ) } )
+        await world.settle()
+        expect( read_prefs( { path: world.prefs_path } ) ).toMatchObject( { rev, pins: [ `t1` ] } )
+        expect( existsSync( join( world.paths.requests, `host--${ ID( 1 ) }.json` ) ) ).toBe( false )
+    } )
+
+    it( `never re-runs a claimed receipt whose outcome is unknown`, async () => {
+        const world = make_world( { records: [ { babysit_id: `b1`, agent: `claude`, original_pwd: `/x` } ] } )
+        world.live_state( `b1`, `e1` )
+        begin_receipt( ID( 2 ), { kind: `close` }, { root: world.host_root } )
+
+        world.store.host_request( { kind: `close`, babysit_id: `b1`, epoch: `e1` }, { request_id: ID( 2 ) } )
+        await world.settle()
+
+        expect( world.ops ).toEqual( [] )
+        expect( read_receipt( ID( 2 ), { root: world.host_root } ).state ).toBe( `claimed` )
+    } )
+
+    it( `rejects a close whose launch was replaced (epoch or successor)`, async () => {
+        const world = make_world( { records: [
+            { babysit_id: `b1`, agent: `claude`, original_pwd: `/x` },
+            { babysit_id: `b0`, agent: `claude`, original_pwd: `/x`, superseded_by: `b1` },
+        ] } )
+        world.live_state( `b1`, `e2` )
+        world.live_state( `b0`, `e0` )
+
+        world.store.host_request( { kind: `close`, babysit_id: `b1`, epoch: `e1` }, { request_id: ID( 3 ) } )
+        world.store.host_request( { kind: `close`, babysit_id: `b0`, epoch: `e0` }, { request_id: ID( 4 ) } )
+        world.store.host_request( { kind: `archive`, babysit_id: `b1`, epoch: `stale` }, { request_id: ID( 5 ) } )
+        await world.settle()
+
+        expect( world.ops ).toEqual( [] )
+        expect( world.updates ).toEqual( [] )
+        for( const id of [ ID( 3 ), ID( 4 ), ID( 5 ) ] ) expect( read_receipt( id, { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: REPLACED_MESSAGE } )
+    } )
+
+    it( `turns each lifecycle kind into its operation`, async () => {
+        const base_records = workspace => [
+            { babysit_id: `b1`, agent: `claude`, original_pwd: workspace, tmux_session: `babysit-b1` },
+            { babysit_id: `d1`, agent: `codex`, original_pwd: workspace, tmux_session: `babysit-d1`, thread_id: `t-dormant`, started_at: `2026-11-29T00:00:00.000Z` },
+        ]
+        const world = make_world()
+        world.sessions.push( ...base_records( world.repo ) )
+        world.live_state( `b1`, `e1` )
+        mkdirSync( join( world.repo, `babysit` ) )
+        writeFileSync( join( world.repo, `babysit`, `review.yaml` ), `launch: {}\n` )
+        const catalog = build_catalog( { roots: [ world.root ], sessions: [] } )
+        const preset = catalog.presets[0]
+
+        const bodies = [
+            { kind: `launch`, repo_key: repo_key_for( world.repo ), agent: `claude`, mode: `regular`, yolo: true, name: `api`, message: `start with the tests`, preset_id: preset.id },
+            { kind: `close`, babysit_id: `b1`, epoch: `e1` },
+            { kind: `restart`, babysit_id: `b1`, epoch: `e1`, force: true },
+            { kind: `account`, babysit_id: `b1`, epoch: `e1`, account: `work` },
+            { kind: `freeze`, babysit_id: `b1`, epoch: `e1`, unfreeze: true },
+            { kind: `resume`, thread_id: `t-dormant` },
+            { kind: `recover`, babysit_id: `d1` },
+        ]
+        bodies.forEach( ( body, index ) => world.store.host_request( body, { request_id: ID( 10 + index ) } ) )
+        await world.settle()
+
+        const strip = ( { result, ...op } ) => op
+        const order = op => [ `launch`, `close`, `restart`, `freeze`, `resume`, `recover` ].indexOf( op.kind ) * 10 + ( op.account ? 1 : 0 )
+        expect( world.ops.map( strip ).sort( ( a, b ) => order( a ) - order( b ) ) ).toEqual( [
+            { kind: `launch`, workspace: world.repo, babysit_id: `20261130-120000-aaaaaaaaaaaa`, agent: `claude`, mode: `regular`, yolo: true, name: `api`, config_path: join( world.repo, `babysit`, `review.yaml` ) },
+            { kind: `close`, babysit_id: `b1`, epoch: `e1` },
+            { kind: `restart`, babysit_id: `b1`, epoch: `e1`, force: true },
+            { kind: `restart`, babysit_id: `b1`, epoch: `e1`, account: `work` },
+            { kind: `freeze`, babysit_id: `b1`, epoch: `e1`, unfreeze: true },
+            { kind: `resume`, babysit_id: `d1` },
+            { kind: `recover`, babysit_id: `d1` },
+        ] )
+        expect( world.ops.every( op => op.result.startsWith( join( world.host_root, `ops` ) ) ) ).toBe( true )
+
+        // The first message waits in the new thread's queue
+        const queue = read_queue( `20261130-120000-aaaaaaaaaaaa`, { root: world.threads_root } )
+        expect( queue.items ).toMatchObject( [ { text: `start with the tests`, trigger: `idle`, source: `web`, state: `pending` } ] )
+        expect( queue.seeded ).toBe( false )
+
+        const launch = read_receipt( ID( 10 ), { root: world.host_root } )
+        expect( launch ).toMatchObject( { state: `done`, message: `ran launch` } )
+
+        // Argv the child builds for the launch, and the scope wrapper
+        expect( launch_argv( world.ops.find( op => op.kind === `launch` ) ) ).toEqual( [ `claude`, `--yolo`, `--name=api`, `--config=${ join( world.repo, `babysit`, `review.yaml` ) }` ] )
+        expect( launch_argv( { agent: `codex`, mode: `mudbox`, loop: true, docker: true, account: `work` } ) ).toEqual( [ `codex`, `--mudbox`, `--loop`, `--docker`, `--account=work` ] )
+        expect( owned_argv( [ `/bin/babysit`, `__web-op`, `{}` ], true ) ).toEqual( [ `systemd-run`, `--user`, `--scope`, `--collect`, `--quiet`, `--`, `/bin/babysit`, `__web-op`, `{}` ] )
+        expect( owned_argv( [ `/bin/babysit` ], false ) ).toEqual( [ `/bin/babysit` ] )
+    }, 20_000 )
+
+    it( `refuses web launches and resumes without roots, and outside them`, async () => {
+        const world = make_world( { roots_list: [] } )
+        world.sessions.push( { babysit_id: `d1`, agent: `codex`, original_pwd: world.repo } )
+        world.store.host_request( { kind: `launch`, repo_key: repo_key_for( world.repo ), agent: `claude` }, { request_id: ID( 20 ) } )
+        world.store.host_request( { kind: `resume`, thread_id: `d1` }, { request_id: ID( 21 ) } )
+        world.store.host_request( { kind: `rename`, thread_id: `d1`, name: `Still works` }, { request_id: ID( 22 ) } )
+        await world.settle()
+
+        expect( world.ops ).toEqual( [] )
+        expect( read_receipt( ID( 20 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: NO_ROOTS_MESSAGE } )
+        expect( read_receipt( ID( 21 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: NO_ROOTS_MESSAGE } )
+        expect( read_receipt( ID( 22 ), { root: world.host_root } ) ).toMatchObject( { state: `done`, message: `Renamed to Still works` } )
+
+        const outside = make_world()
+        outside.sessions.push( { babysit_id: `d2`, agent: `codex`, original_pwd: outside.base } )
+        outside.store.host_request( { kind: `recover`, babysit_id: `d2` }, { request_id: ID( 23 ) } )
+        outside.store.host_request( { kind: `launch`, repo_key: `0000000000000000`, agent: `claude` }, { request_id: ID( 24 ) } )
+        await outside.settle()
+        expect( read_receipt( ID( 23 ), { root: outside.host_root } ).message ).toMatch( /outside the web roots/ )
+        expect( read_receipt( ID( 24 ), { root: outside.host_root } ).message ).toMatch( /Unknown repository/ )
+    } )
+
+    it( `records ask answers, archives fenced, edits dormant queues`, async () => {
+        const world = make_world( { records: [ { babysit_id: `b1`, agent: `claude`, original_pwd: `/x`, thread_id: `t1` } ] } )
+        world.live_state( `b1`, `e1` )
+        const ask = add_ask( { repo: `/x`, thread_id: `t1`, babysit_id: `b1`, agent: `claude`, text: `Deploy now?` }, { root: world.asks_root } )
+
+        world.store.host_request( { kind: `ask`, ask_id: ask.id, op: `respond`, text: `Yes`, deliver: `now` }, { request_id: ID( 30 ) } )
+        world.store.host_request( { kind: `archive`, babysit_id: `b1`, epoch: `e1` }, { request_id: ID( 31 ) } )
+        world.store.host_request( { kind: `queue`, thread_id: `t1`, op: `add`, item: { id: `q1`, text: `later`, trigger: `idle` } }, { request_id: ID( 32 ) } )
+        world.store.host_request( { kind: `queue`, thread_id: `nobody`, op: `pause` }, { request_id: ID( 33 ) } )
+        world.store.host_request( { kind: `notify`, thread_id: `t1`, level: `mute` }, { request_id: ID( 34 ) } )
+        await world.settle()
+
+        expect( read_asks( repo_key_for( `/x` ), { root: world.asks_root } ).asks[0] ).toMatchObject( { status: `resolved`, response: `Yes`, delivery: { state: `pending`, deliver: `now` } } )
+        expect( world.updates ).toMatchObject( [ { id: `b1`, fields: { archived_at: expect.any( String ) } } ] )
+        expect( read_queue( `t1`, { root: world.threads_root } ).items ).toMatchObject( [ { id: `q1`, source: `web` } ] )
+        expect( read_receipt( ID( 33 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: `Unknown thread` } )
+        expect( read_prefs( { path: world.prefs_path } ).notify ).toEqual( { t1: `mute` } )
+    } )
+
+    it( `answers malformed and expired requests with a failed receipt`, async () => {
+        const world = make_world()
+        const name = join( world.paths.requests, `host--${ ID( 40 ) }.json` )
+        writeFileSync( name, JSON.stringify( { protocol: 1, request_id: ID( 40 ), kind: `launch`, repo_key: `r`, agent: `claude`, config: `/etc/passwd` } ), { mode: 0o600 } )
+        await world.settle()
+        expect( read_receipt( ID( 40 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: `Invalid request schema` } )
+        expect( existsSync( join( world.paths.inflight, `host--${ ID( 40 ) }.json` ) ) ).toBe( false )
+    } )
+
+    it( `finishes receipts from results a previous dispatcher's child wrote`, async () => {
+        const world = make_world()
+        begin_receipt( ID( 50 ), { kind: `launch` }, { root: world.host_root } )
+        mkdirSync( join( world.host_root, `ops` ), { recursive: true } )
+        writeFileSync( join( world.host_root, `ops`, `${ ID( 50 ) }.result.json` ), JSON.stringify( { status: `done`, message: `Started api`, ref: { babysit_id: `b9` } } ) )
+        await world.settle()
+        expect( read_receipt( ID( 50 ), { root: world.host_root } ) ).toMatchObject( { state: `done`, message: `Started api`, ref: { babysit_id: `b9` } } )
+    } )
+
+} )
+
+// ── Child operations ────────────────────────────────────────────────
+
+describe( `__web-op`, () => {
+
+    const make_child = () => {
+        const bridge = make_directory()
+        mkdirSync( join( bridge, `state` ) )
+        const sessions = [ { babysit_id: `b1`, agent: `claude`, original_pwd: `/x`, tmux_session: `babysit-b1` } ]
+        writeFileSync( join( bridge, `state`, `b1.json` ), JSON.stringify( { babysit_id: `b1`, epoch: `e1` } ) )
+        const locks = []
+        const fence = { load: id => sessions.find( session => session.babysit_id === id ) || null, lock: key => ( locks.push( key ), () => locks.push( `released` ) ) }
+        return { bridge, sessions, locks, fence }
+    }
+
+    it( `closes under the lifecycle lock after re-checking the fence`, async () => {
+        const { bridge, locks, fence } = make_child()
+        const closed = []
+        await run_web_op( { kind: `close`, babysit_id: `b1`, epoch: `e1` }, {
+            bridge_dir: bridge, fence,
+            close: async ( session, flags, seams ) => closed.push( { id: session.babysit_id, lock_free: seams.lock()() === undefined } ),
+        } )
+        expect( closed ).toEqual( [ { id: `b1`, lock_free: true } ] )
+        expect( locks ).toEqual( [ `claude:/x`, `released` ] )
+
+        await expect( run_web_op( { kind: `close`, babysit_id: `b1`, epoch: `old` }, { bridge_dir: bridge, fence, close: async () => closed.push( `again` ) } ) ).rejects.toThrow( REPLACED_MESSAGE )
+        expect( closed ).toHaveLength( 1 )
+    } )
+
+    it( `restarts the exact launch, non-interactively, with a fenced close`, async () => {
+        const { bridge, fence } = make_child()
+        const seen = {}
+        await run_web_op( { kind: `restart`, babysit_id: `b1`, epoch: `e1`, account: `work` }, {
+            bridge_dir: bridge, fence,
+            close: async session => seen.closed = session.babysit_id,
+            restart: async ( cmd, seams ) => {
+                seen.flags = cmd.flags
+                seen.selected = ( await seams.select( `b1` ) ).babysit_id
+                seen.asked = await seams.ask()
+                seen.menu = seams.choose()
+                await seams.close()
+                seams.print( `Restarted b1.` )
+            },
+        } )
+        expect( seen ).toEqual( {
+            flags: { force: false, detach: true, account: `work`, continue_prompt: false, no_continue: true },
+            selected: `b1`, asked: false, menu: undefined, closed: `b1`,
+        } )
+    } )
+
+    it( `launches detached with the pre-generated id, after re-authorizing`, async () => {
+        const root = make_directory()
+        const repo = make_repo( root, `app` )
+        const started = []
+        const result = await run_web_op( { kind: `launch`, workspace: repo, agent: `claude`, yolo: true, name: `api`, babysit_id: `20261130-120000-aaaaaaaaaaaa` }, {
+            roots: () => [ root ],
+            chdir: () => {},
+            start: async cmd => ( started.push( cmd ), { babysit_id: cmd.babysit_id, thread_id: cmd.babysit_id } ),
+        } )
+        expect( started[0] ).toMatchObject( { verb: `start`, agent: `claude`, detached: true, batch: true, babysit_id: `20261130-120000-aaaaaaaaaaaa`, flags: { yolo: true, yes: true, name: `api` } } )
+        expect( result.ref ).toEqual( { babysit_id: `20261130-120000-aaaaaaaaaaaa`, thread_id: `20261130-120000-aaaaaaaaaaaa` } )
+
+        await expect( run_web_op( { kind: `launch`, workspace: repo, agent: `claude`, babysit_id: `x` }, { roots: () => [], start: async () => started.push( `no` ) } ) ).rejects.toThrow( NO_ROOTS_MESSAGE )
+        expect( started ).toHaveLength( 1 )
+    } )
+
+} )

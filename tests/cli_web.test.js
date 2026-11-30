@@ -16,10 +16,14 @@ describe( `babysit web init`, () => {
             inflight: `/host/$account/web/inflight`,
         }
 
+        const installs = []
         await cmd_web( { web_verb: `init` }, {
             initialize: () => ( { token: `one-time-token`, paths } ),
             print: line => lines.push( line ),
+            // Never the real user service manager
+            dispatcher: { install: async () => ( installs.push( 1 ), [ `Web dispatcher: enabled babysit-web.service` ] ) },
         } )
+        expect( installs ).toHaveLength( 1 )
 
         const output = lines.join( `\n` )
         expect( output.match( /one-time-token/g ) ).toHaveLength( 1 )
@@ -36,6 +40,8 @@ describe( `babysit web init`, () => {
         expect( output ).not.toContain( `docker run` )
         expect( output ).not.toContain( `${ paths.inflight }:/bridge/inflight` )
         expect( output ).toContain( `Never mount ${ paths.inflight }` )
+        expect( output ).toContain( `Web dispatcher: enabled babysit-web.service` )
+        expect( output ).toContain( `web: roots:` )
 
         const compose_start = output.indexOf( `services:` )
         const compose_end = output.indexOf( `\n\nSet BABYSIT_WEB_PUBLIC_ORIGIN`, compose_start )
@@ -57,6 +63,24 @@ describe( `babysit web init`, () => {
         expect( local.services[ `babysit-web` ].environment.BABYSIT_WEB_ALLOW_INSECURE_HTTP ).toBe( `1` )
         expect( local.services[ `babysit-web` ].volumes ).toHaveLength( 3 )
         expect( local.services[ `babysit-web` ].volumes.every( ( { source } ) => source.includes( `BABYSIT_WEB_BRIDGE_DIR` ) ) ).toBe( true )
+    } )
+
+} )
+
+describe( `babysit web init --remove / serve`, () => {
+
+    it( `removes only the dispatcher service, and serve runs the dispatcher`, async () => {
+        const lines = []
+        const calls = []
+        const dispatcher = {
+            install: async () => calls.push( `install` ),
+            remove: async () => ( calls.push( `remove` ), [ `Removed the web dispatcher` ] ),
+            serve: async () => calls.push( `serve` ),
+        }
+        await cmd_web( { web_verb: `init`, flags: { remove: true } }, { initialize: () => calls.push( `initialize` ), print: line => lines.push( line ), dispatcher } )
+        await cmd_web( { web_verb: `serve`, flags: {} }, { initialize: () => calls.push( `initialize` ), print: line => lines.push( line ), dispatcher } )
+        expect( calls ).toEqual( [ `remove`, `serve` ] )
+        expect( lines ).toEqual( [ `Removed the web dispatcher` ] )
     } )
 
 } )

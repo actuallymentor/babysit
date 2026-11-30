@@ -154,6 +154,9 @@ const CASES = [
     [ `restart`, `all`, `2` ],
     [ `restart`, `1`, `--bogus` ],
     [ `restart` ],
+    [ `restart`, `1`, `--no-continue` ],
+    [ `rename`, `2`, `Billing`, `refactor` ],
+    [ `rename`, `2` ],
 
     // Recovery
     [ `recover` ],
@@ -179,6 +182,9 @@ const CASES = [
     [ `prune`, `--list` ],
     [ `prune`, `--all` ],
     [ `web`, `init` ],
+    [ `web`, `init`, `--remove` ],
+    [ `web`, `serve` ],
+    [ `web`, `serve`, `--remove` ],
     [ `web` ],
     [ `web`, `--help` ],
     [ `web`, `key`, `add`, `phone` ],

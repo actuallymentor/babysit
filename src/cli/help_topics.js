@@ -257,7 +257,7 @@ Examples:
   babysit close 3 4 5
   babysit close abc-123`,
 
-    restart: () => `Usage: babysit restart <number|session_id|all>... [--force] [--detach] [--continue] [--account NAME]
+    restart: () => `Usage: babysit restart <number|session_id|all>... [--force] [--detach] [--[no-]continue] [--account NAME]
 
 Closes the session gracefully and resumes it on the current image, continuing
 the agent's own conversation id. Use it after babysit update. Refuses unless
@@ -265,7 +265,8 @@ the agent is idle or waiting and its native session id was captured.
 Sandbox sessions cannot be restarted. Several selectors or "all" restart
 detached, skipping (and reporting) any that refuse; numbers mean the list as
 it was before the first restart. Claude sessions move to the subscription with
-most headroom. Without --continue, a terminal asks once whether to send one.
+most headroom. Without --continue, a terminal asks once whether to send one;
+--no-continue skips the question.
 
 A single restart in a terminal first opens the launch menu, prefilled with the
 session's switches: add or drop Docker, devices, YOLO, loop, mode, name, ports
@@ -283,6 +284,17 @@ Examples:
   babysit restart abc-123 --force
   babysit restart 2 --account work --continue
   babysit restart all --account failover`,
+
+    rename: () => `Usage: babysit rename <number|session_id> <name>
+
+Renames the session's thread: the latest launch's name (babysit list, watch,
+resume and the tmux bar) and the name Babysit Web shows, closed threads
+included. Any launch id of the thread works. Names follow --name: not only
+digits, no control characters, 80 characters at most.
+
+Examples:
+  babysit rename 2 Billing refactor
+  babysit rename abc-123 "Fix flaky tests"`,
 
     archive: () => `Usage: babysit archive [<number|session_id|name>...] [--yes]
 
@@ -599,14 +611,36 @@ Examples:
   babysit windows disable laptop
   babysit windows forget laptop`,
 
-    web: () => `Usage: babysit web init | babysit web key add|list|remove [NAME]
+    web: () => `Usage: babysit web init [--remove] | babysit web serve | babysit web key add|list|remove [NAME]
 
 Babysit Web is a mobile companion for your sessions (see babysit web init --help).
+babysit web serve runs the host dispatcher that starts, closes and restarts
+sessions for it (see babysit web serve --help).
 Read-only API keys open its JSON API to scripts (see babysit web key --help).
 
 Examples:
   babysit web init
+  babysit web serve
   babysit web key add grafana`,
+
+    'web serve': () => `Usage: babysit web serve
+
+Runs the host dispatcher in the foreground; babysit web init installs it as a
+user service (systemd babysit-web.service or launchd dev.babysit.web). It runs
+what the web asks for: launch, close, resume, recover, restart, freeze,
+archive, rename, account moves, preferences, ask answers and queues of dormant
+threads. Each request runs once, even when the browser retries.
+
+Launch, resume, recover and restart only run in folders under web: roots: in
+~/.babysitrc.yaml (realpath, existing folders); without roots they are refused.
+Sessions it starts outlive it: on systemd each runs in its own scope.
+
+  web:
+    roots: [ ~/code ]
+
+Examples:
+  babysit web serve
+  systemctl --user status babysit-web`,
 
     'web key': () => `Usage: babysit web key add|list|remove [NAME]
 
@@ -623,15 +657,19 @@ Examples:
   babysit web key list
   babysit web key remove grafana`,
 
-    'web init': () => `Usage: babysit web init
+    'web init': () => `Usage: babysit web init [--remove]
 
 Creates the bridge directory the web companion reads and prints its access
 token. Rerun to rotate the token, which also logs out every browser.
 Running sessions discover the bridge; start the companion with Docker Compose
-(see examples/compose.web*.yml).
+(see examples/compose.web*.yml). Also installs or updates the host dispatcher
+service (babysit web serve --help).
+
+${ options_table( `web`, `init` ) }
 
 Examples:
   babysit web init
+  babysit web init --remove
   BABYSIT_WEB_UID="$(id -u)" BABYSIT_WEB_GID="$(id -g)" docker compose -f examples/compose.web.local.yml up --build -d`,
 
     update: () => `Usage: babysit update [--auto]

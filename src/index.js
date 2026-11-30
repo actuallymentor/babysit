@@ -37,6 +37,8 @@ import { cmd_doctor } from './cli/doctor.js'
 import { cmd_auth } from './cli/auth.js'
 import { cmd_prune } from './cli/prune.js'
 import { cmd_web } from './cli/web.js'
+import { cmd_rename } from './cli/rename.js'
+import { cmd_web_op } from './web_host/op.js'
 import { cmd_mac, cmd_windows } from './cli/remote.js'
 import { check_dependencies } from './deps/check.js'
 import { time_phase_sync } from './utils/timing.js'
@@ -86,6 +88,7 @@ const HANDLERS = {
     freeze: exit_code( cmd_freeze ),
     unfreeze: exit_code( cmd_freeze ),
     archive: cmd_archive,
+    rename: cmd_rename,
     close: cmd_close,
     restart: cmd_restart,
     // `babysit <agent> resume <id>` arrives with agent set — go to cmd_start
@@ -128,6 +131,12 @@ const main = async () => {
     if( command_named( word )?.context === `container` ) {
         if( word === `usage` ) process.exitCode = await run_usage( rest )
         else console.log( await IN_SESSION[ word ]( rest ) )
+        return
+    }
+
+    // The web dispatcher's lifecycle child: one JSON operation, never parsed as flags
+    if( word === `__web-op` ) {
+        process.exitCode = await cmd_web_op( rest )
         return
     }
 
