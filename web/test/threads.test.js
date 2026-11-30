@@ -1,0 +1,537 @@
+import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { request as http_request } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { create_app } from '../server/app.js'
+import { badge_count, compute_views, cost_shares, need_for, needs_you } from '../server/views.js'
+
+const PNG = Buffer.concat( [ Buffer.from( [ 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a ] ), Buffer.alloc( 32 ) ] )
+const JPEG = Buffer.concat( [ Buffer.from( [ 0xff, 0xd8, 0xff, 0xe0 ] ), Buffer.alloc( 32 ) ] )
+const WEBP = Buffer.concat( [ Buffer.from( `RIFF` ), Buffer.alloc( 4 ), Buffer.from( `WEBP` ), Buffer.alloc( 16 ) ] )
+const GIF = Buffer.concat( [ Buffer.from( `GIF89a` ), Buffer.alloc( 16 ) ] )
+
+const sha256 = value => createHash( `sha256` ).update( value ).digest( `hex` )
+const access_document = ( token, role=`write` ) => JSON.stringify( { protocol: 1, role, token_sha256: sha256( token ) } )
+
+const session_document = ( overrides={} ) => ( {
+    actions: [ `read` ],
+    activity: `idle`,
+    agent: `claude`,
+    attachment: `detached`,
+    capabilities: [ `text`, `action`, `keys`, `queue`, `attachments` ],
+    directory: `~/project`,
+    epoch: `epoch-1`,
+    name: `ship-feature`,
+    protocol: 1,
+    results: [],
+    revision: 1,
+    session_id: `session-1`,
+    thread_id: `thread-1`,
+    updated_at: new Date().toISOString(),
+    ...overrides,
+} )
+
+const write_json = ( path, value ) => {
+    mkdirSync( join( path, `..` ), { recursive: true } )
+    writeFileSync( path, JSON.stringify( value ) )
+}
+
+// Server + fixture dirs; `stop()` closes open streams too
+const start_server = async ( { role=`write`, config={} }={} ) => {
+    const fixture = mkdtempSync( join( tmpdir(), `babysit-web-threads-` ) )
+    const state_dir = join( fixture, `state` )
+    const request_dir = join( fixture, `requests` )
+    const access_file = join( fixture, `access.json` )
+    mkdirSync( state_dir )
+    mkdirSync( request_dir )
+    writeFileSync( access_file, access_document( `key`, role ) )
+    write_json( join( state_dir, `session-1.json` ), session_document() )
+
+    const server = create_app( {
+        access_file, allow_insecure_http: true, heartbeat_ttl_ms: 5_000, login_limit: 50, login_window_ms: 60_000,
+        public_origin: null, request_dir, request_ttl_ms: 20_000, session_ttl_ms: 60_000, state_dir,
+        static_dir: join( fixture, `static` ), trust_proxy: false, ...config,
+    } )
+    await new Promise( resolve => server.listen( 0, `127.0.0.1`, resolve ) )
+    const origin = `http://127.0.0.1:${ server.address().port }`
+
+    const call = async ( path, { body, cookie, method=`GET`, headers={} }={} ) => {
+        const request_headers = { ...headers }
+        if( body ) request_headers[ `Content-Type` ] = `application/json`
+        if( cookie ) request_headers.Cookie = cookie
+        if( method === `POST` ) request_headers.Origin = origin
+        const response = await fetch( `${ origin }${ path }`, { body: body && JSON.stringify( body ), headers: request_headers, method } )
+        return { body: await response.json(), headers: response.headers, status: response.status }
+    }
+
+    const login = async () => {
+        const response = await fetch( `${ origin }/api/login`, { body: JSON.stringify( { token: `key` } ), headers: { 'Content-Type': `application/json`, Origin: origin }, method: `POST` } )
+        return response.headers.get( `set-cookie` ).split( `;` )[ 0 ]
+    }
+
+    return {
+        call, fixture, login, origin, request_dir, server, state_dir,
+        stop: () => {
+            server.closeAllConnections()
+            server.close()
+            rmSync( fixture, { force: true, recursive: true } )
+        },
+    }
+}
+
+const request_files = request_dir => readdirSync( request_dir ).filter( name => name.endsWith( `.json` ) )
+const read_request = ( request_dir, name ) => JSON.parse( readFileSync( join( request_dir, name ), `utf8` ) )
+
+// Minimal SSE client: collects raw frames until closed
+const open_stream = ( origin, { cookie, headers={} }={} ) => new Promise( ( resolve, reject ) => {
+    const url = new URL( `${ origin }/api/stream` )
+    const request = http_request( { headers: { ...( cookie ? { Cookie: cookie } : {} ), ...headers }, host: url.hostname, path: url.pathname, port: url.port }, response => {
+        const frames = []
+        let buffer = ``
+        response.setEncoding( `utf8` )
+        response.on( `data`, chunk => {
+            buffer += chunk
+            const parts = buffer.split( `\n\n` )
+            buffer = parts.pop()
+            frames.push( ...parts )
+        } )
+
+        const wait_for = async ( predicate, timeout=3_000 ) => {
+            const started = Date.now()
+            while( Date.now() - started < timeout ) {
+                const found = frames.find( predicate )
+                if( found ) return found
+                await new Promise( resolve_wait => setTimeout( resolve_wait, 10 ) )
+            }
+            throw new Error( `Timed out waiting for frame. Got: ${ JSON.stringify( frames ).slice( 0, 500 ) }` )
+        }
+
+        resolve( { close: () => request.destroy(), frames, response, wait_for } )
+    } )
+    request.on( `error`, error => error.code === `ECONNRESET` || reject( error ) )
+    request.end()
+} )
+
+const event_data = frame => JSON.parse( frame.split( `\n` ).find( line => line.startsWith( `data: ` ) ).slice( 6 ) )
+const is_event = name => frame => frame.includes( `event: ${ name }\n` )
+
+// ── State normalization ─────────────────────────────────────────────
+
+test( `thread-era state fields are normalized and old monitors get safe defaults`, async () => {
+    const env = await start_server()
+    try {
+        const cookie = await env.login()
+        write_json( join( env.state_dir, `session-1.json` ), session_document( {
+            babysit_id: `bs-1`, blocked: `auth`, needs: `ask`, ready: true,
+            capabilities: [ `keys`, `keys`, 12, `Bad Cap`, `queue` ],
+            queue: { paused: true, items: [ { id: `q1`, text: `go`, trigger: `at`, at: `2026-01-01T00:00:00Z`, state: `uncertain` }, { id: `bad id`, text: `x` }, `junk` ] },
+            summary: `where we are`, plan: [ `one`, { text: `two`, done: true }, { text: 5 } ],
+            stats: { tokens: 10, bad: `x`, 'a b': 1 }, versions: { babysit: `2.9.0`, junk: 4 },
+        } ) )
+        const { body } = await env.call( `/api/sessions`, { cookie } )
+        const [ summary ] = body.sessions
+        assert.equal( summary.thread_id, `thread-1` )
+        assert.equal( summary.babysit_id, `bs-1` )
+        assert.deepEqual( summary.capabilities, [ `keys`, `queue` ] )
+        assert.equal( summary.needs, `ask` )
+        assert.equal( summary.blocked, `auth` )
+        assert.equal( summary.ready, true )
+        assert.deepEqual( summary.queue, { count: 1, paused: true, uncertain: 1 } )
+        assert.deepEqual( summary.stats, { tokens: 10 } )
+        assert.deepEqual( summary.versions, { babysit: `2.9.0` } )
+        assert.equal( body.views.badge, 1 )
+
+        const detail = await env.call( `/api/sessions/session-1`, { cookie } )
+        assert.equal( detail.body.session.queue.items.length, 1 )
+        assert.deepEqual( detail.body.session.plan, [ { status: `pending`, text: `one` }, { status: `done`, text: `two` } ] )
+
+        // Old monitor: none of the fields exist, and hostile types are ignored
+        write_json( join( env.state_dir, `session-1.json` ), session_document( { thread_id: undefined, capabilities: undefined, queue: `x`, needs: { a: 1 }, ready: `yes`, stats: [ 1 ], plan: `x`, summary: 5, blocked: `nope` } ) )
+        const old = ( await env.call( `/api/sessions`, { cookie } ) ).body.sessions[ 0 ]
+        assert.deepEqual( [ old.thread_id, old.needs, old.ready, old.blocked, old.summary, old.capabilities ], [ null, null, null, null, null, [] ] )
+        assert.deepEqual( old.queue, { count: 0, paused: false, uncertain: 0 } )
+        assert.deepEqual( old.stats, {} )
+    } finally {
+        env.stop()
+    }
+} )
+
+// ── Read endpoints ──────────────────────────────────────────────────
+
+test( `published documents: cookie and bearer read, 404 until published, auth required`, async () => {
+    const env = await start_server()
+    try {
+        const cookie = await env.login()
+        const paths = [ `/api/fleet`, `/api/asks`, `/api/brief`, `/api/prefs`, `/api/results`, `/api/threads/thread-1` ]
+        writeFileSync( join( env.fixture, `api-keys.json` ), JSON.stringify( { protocol: 1, keys: [ { name: `grafana`, token_sha256: sha256( `bsk_one` ) } ] } ) )
+        const bearer = { headers: { Authorization: `Bearer bsk_one` } }
+
+        for( const path of paths ) assert.equal( ( await env.call( path ) ).status, 401, `${ path } needs auth` )
+        for( const path of paths ) assert.equal( ( await env.call( path, { cookie } ) ).status, 404, `${ path } unpublished` )
+
+        for( const name of [ `fleet`, `asks`, `brief`, `prefs`, `results` ] ) write_json( join( env.state_dir, `host`, `${ name }.json` ), { name, protocol: 1 } )
+        write_json( join( env.state_dir, `threads`, `thread-1.json` ), { entries: [], protocol: 1, thread_id: `thread-1` } )
+        // Wrong protocol is never served
+        write_json( join( env.state_dir, `threads`, `thread-2.json` ), { protocol: 9 } )
+
+        for( const path of paths ) {
+            const { body, status } = await env.call( path, { cookie } )
+            assert.equal( status, 200, path )
+            assert.equal( body.protocol, 1 )
+            assert.equal( ( await env.call( path, bearer ) ).status, 200, `${ path } with a read key` )
+        }
+        assert.equal( ( await env.call( `/api/threads/thread-2`, { cookie } ) ).status, 404 )
+        assert.equal( ( await env.call( `/api/threads/..%2Fx`, { cookie } ) ).status, 404 )
+        assert.equal( ( await env.call( `/api/fleet`, { headers: { Authorization: `Bearer nope` } } ) ).status, 401 )
+    } finally {
+        env.stop()
+    }
+} )
+
+// ── Write endpoints ─────────────────────────────────────────────────
+
+test( `POST /api/host validates, honours a client request id, and needs write + origin`, async () => {
+    const env = await start_server()
+    try {
+        const cookie = await env.login()
+        const request_id = randomUUID()
+        const body = { kind: `rename`, name: `Fresh`, request_id, thread_id: `thread-1` }
+
+        const first = await env.call( `/api/host`, { body, cookie, method: `POST` } )
+        assert.equal( first.status, 202 )
+        assert.equal( first.body.request_id, request_id )
+        // Retry with the same operation id never double-submits
+        const retry = await env.call( `/api/host`, { body, cookie, method: `POST` } )
+        assert.equal( retry.status, 202 )
+        assert.deepEqual( request_files( env.request_dir ), [ `host--${ request_id }.json` ] )
+        assert.deepEqual( read_request( env.request_dir, `host--${ request_id }.json` ), { kind: `rename`, name: `Fresh`, protocol: 1, request_id, thread_id: `thread-1` } )
+
+        const generated = await env.call( `/api/host`, { body: { kind: `notify`, level: `mute`, thread_id: `thread-1` }, cookie, method: `POST` } )
+        assert.equal( generated.status, 202 )
+        assert.match( generated.body.request_id, /^[0-9a-f-]{36}$/ )
+
+        assert.equal( ( await env.call( `/api/host`, { body: { kind: `rename`, name: `x`, request_id: `nope`, thread_id: `t` }, cookie, method: `POST` } ) ).status, 400 )
+        assert.equal( ( await env.call( `/api/host`, { body: { kind: `bogus` }, cookie, method: `POST` } ) ).status, 400 )
+        assert.equal( ( await env.call( `/api/host`, { body: { kind: `rename`, name: `x`, thread_id: `t`, extra: 1 }, cookie, method: `POST` } ) ).status, 400 )
+
+        const foreign = await fetch( `${ env.origin }/api/host`, { body: JSON.stringify( body ), headers: { 'Content-Type': `application/json`, Cookie: cookie, Origin: `http://evil.example` }, method: `POST` } )
+        assert.equal( foreign.status, 403 )
+        assert.equal( ( await env.call( `/api/host`, { body, method: `POST` } ) ).status, 401 )
+    } finally {
+        env.stop()
+    }
+} )
+
+test( `read-only keys cannot post to any new endpoint`, async () => {
+    const env = await start_server( { role: `read` } )
+    try {
+        const cookie = await env.login()
+        for( const path of [ `/api/host`, `/api/uploads`, `/api/sessions/session-1/queue`, `/api/sessions/session-1/keys`, `/api/sessions/session-1/messages` ] ) {
+            assert.equal( ( await env.call( path, { body: { kind: `notify` }, cookie, method: `POST` } ) ).status, 403, path )
+        }
+        assert.equal( request_files( env.request_dir ).length, 0 )
+    } finally {
+        env.stop()
+    }
+} )
+
+test( `queue, keys and messages: shapes, client request ids and capability 409s`, async () => {
+    const env = await start_server()
+    try {
+        const cookie = await env.login()
+        const post = ( path, body ) => env.call( `/api/sessions/session-1/${ path }`, { body, cookie, method: `POST` } )
+
+        const queue_id = randomUUID()
+        const queued = await post( `queue`, { item: { id: `i1`, text: `later`, trigger: `idle` }, op: `add`, request_id: queue_id } )
+        assert.equal( queued.status, 202 )
+        assert.deepEqual( read_request( env.request_dir, `session-1--epoch-1--${ queue_id }.json` ), {
+            epoch: `epoch-1`, item: { id: `i1`, text: `later`, trigger: `idle` }, kind: `queue`, op: `add`, protocol: 1, request_id: queue_id, session_id: `session-1`,
+        } )
+
+        const keys = await post( `keys`, { keys: [ `esc`, `enter` ] } )
+        assert.equal( keys.status, 202 )
+        assert.deepEqual( read_request( env.request_dir, `session-1--epoch-1--${ keys.body.request_id }.json` ).keys, [ `esc`, `enter` ] )
+
+        assert.equal( ( await post( `keys`, { keys: [ `rm -rf` ] } ) ).status, 400 )
+        assert.equal( ( await post( `queue`, { op: `explode` } ) ).status, 400 )
+        assert.equal( ( await post( `queue`, { op: `clear`, request_id: `bad` } ) ).status, 400 )
+
+        // Attachments: upload, reference, and the file must still exist
+        const uploaded = await fetch( `${ env.origin }/api/uploads`, { body: PNG, headers: { 'Content-Type': `image/png`, Cookie: cookie, Origin: env.origin }, method: `POST` } )
+        const { id } = await uploaded.json()
+        const message_id = randomUUID()
+        const sent = await post( `messages`, { attachments: [ id ], request_id: message_id, text: `look` } )
+        assert.equal( sent.status, 202 )
+        assert.deepEqual( read_request( env.request_dir, `session-1--epoch-1--${ message_id }.json` ).attachments, [ id ] )
+        assert.equal( ( await post( `messages`, { attachments: [ randomUUID() ], text: `look` } ) ).status, 400 )
+        assert.equal( ( await post( `messages`, { attachments: `x`, text: `look` } ) ).status, 400 )
+        assert.equal( ( await post( `messages`, { attachments: [], text: `plain` } ) ).status, 202 )
+
+        // An older monitor lists neither keys, queue nor attachments
+        write_json( join( env.state_dir, `session-1.json` ), session_document( { capabilities: [ `text`, `action` ] } ) )
+        const before = readdirSync( env.request_dir ).length
+        const no_queue = await post( `queue`, { op: `clear` } )
+        assert.equal( no_queue.status, 409 )
+        assert.match( no_queue.body.error, /^Restart this session to enable/ )
+        assert.equal( ( await post( `keys`, { keys: [ `esc` ] } ) ).status, 409 )
+        assert.equal( ( await post( `messages`, { attachments: [ id ], text: `look` } ) ).status, 409 )
+        assert.equal( readdirSync( env.request_dir ).length, before, `nothing queued when refused` )
+
+        // Plain text keeps working for monitors that predate capabilities
+        write_json( join( env.state_dir, `session-1.json` ), session_document( { capabilities: undefined } ) )
+        assert.equal( ( await post( `messages`, { text: `hi` } ) ).status, 202 )
+
+        assert.equal( ( await env.call( `/api/sessions/nope/queue`, { body: { op: `clear` }, cookie, method: `POST` } ) ).status, 404 )
+    } finally {
+        env.stop()
+    }
+} )
+
+// ── Uploads ─────────────────────────────────────────────────────────
+
+test( `uploads: types, magic bytes, limits, atomic spool, expiry sweep`, async () => {
+    const env = await start_server()
+    try {
+        const cookie = await env.login()
+        const upload = ( body, type ) => fetch( `${ env.origin }/api/uploads`, { body, headers: { ...( type ? { 'Content-Type': type } : {} ), Cookie: cookie, Origin: env.origin }, method: `POST` } )
+        const uploads_dir = join( env.request_dir, `uploads` )
+
+        assert.equal( existsSync( uploads_dir ), false, `spool is created lazily` )
+
+        for( const [ bytes, type, extension ] of [ [ PNG, `image/png`, `png` ], [ JPEG, `image/jpeg`, `jpg` ], [ WEBP, `image/webp`, `webp` ], [ GIF, `image/gif`, `gif` ] ] ) {
+            const response = await upload( bytes, `${ type }; charset=binary` )
+            assert.equal( response.status, 201, type )
+            const { id } = await response.json()
+            assert.match( id, /^[0-9a-f-]{36}$/ )
+            assert.deepEqual( readFileSync( join( uploads_dir, `${ id }.${ extension }` ) ), bytes )
+        }
+        assert.equal( statSync( uploads_dir ).mode & 0o777, 0o700 )
+        assert.deepEqual( readdirSync( uploads_dir ).filter( name => name.startsWith( `.` ) ), [], `no temporaries left` )
+
+        // Declared type must match the bytes, and be an image type at all
+        assert.equal( ( await upload( PNG, `image/jpeg` ) ).status, 415 )
+        assert.equal( ( await upload( Buffer.from( `<svg onload=alert(1)>` ), `image/png` ) ).status, 415 )
+        assert.equal( ( await upload( Buffer.from( `<svg/>` ), `image/svg+xml` ) ).status, 415 )
+        assert.equal( ( await upload( PNG, undefined ) ).status, 415 )
+        assert.equal( ( await upload( Buffer.alloc( 0 ), `image/png` ) ).status, 400 )
+
+        // 5 MiB per file
+        const huge = Buffer.concat( [ PNG, Buffer.alloc( 5 * 1_024 * 1_024 ) ] )
+        assert.equal( ( await upload( huge, `image/png` ) ).status, 413 )
+
+        // The 20 file quota (4 stored above)
+        for( let index = 0; index < 16; index++ ) assert.equal( ( await upload( PNG, `image/png` ) ).status, 201 )
+        assert.equal( ( await upload( PNG, `image/png` ) ).status, 429 )
+
+        // Expired files are swept and free the quota
+        for( const name of readdirSync( uploads_dir ) ) utimesSync( join( uploads_dir, name ), new Date( 0 ), new Date( 0 ) )
+        assert.equal( ( await upload( PNG, `image/png` ) ).status, 201 )
+        assert.equal( readdirSync( uploads_dir ).length, 1 )
+
+        // JSON bodies still cap at 17 KB
+        const big_json = await env.call( `/api/host`, { body: { kind: `rename`, name: `x`.repeat( 20_000 ), thread_id: `t` }, cookie, method: `POST` } )
+        assert.equal( big_json.status, 413 )
+    } finally {
+        env.stop()
+    }
+} )
+
+test( `total upload size is capped`, async () => {
+    const env = await start_server()
+    try {
+        const cookie = await env.login()
+        const image = Buffer.concat( [ PNG, Buffer.alloc( 4_900_000 ) ] )
+        const statuses = []
+        for( let index = 0; index < 11; index++ ) {
+            const response = await fetch( `${ env.origin }/api/uploads`, { body: image, headers: { 'Content-Type': `image/png`, Cookie: cookie, Origin: env.origin }, method: `POST` } )
+            statuses.push( response.status )
+        }
+        // 10 x 4.9 MB fits in 50 MiB (52.4 MB); the 11th would not
+        assert.deepEqual( statuses, [ ...Array( 10 ).fill( 201 ), 413 ] )
+    } finally {
+        env.stop()
+    }
+} )
+
+// ── SSE ─────────────────────────────────────────────────────────────
+
+test( `stream: auth, headers, snapshot, change events, heartbeat`, async () => {
+    const env = await start_server( { config: { stream_heartbeat_ms: 150, stream_tick_ms: 25 } } )
+    try {
+        const cookie = await env.login()
+        assert.equal( ( await fetch( `${ env.origin }/api/stream` ) ).status, 401 )
+
+        write_json( join( env.state_dir, `host`, `fleet.json` ), { protocol: 1, version: 1 } )
+        write_json( join( env.state_dir, `threads`, `thread-1.json` ), { entries: [], protocol: 1, thread_id: `thread-1` } )
+
+        const stream = await open_stream( env.origin, { cookie } )
+        assert.equal( stream.response.statusCode, 200 )
+        assert.match( stream.response.headers[ `content-type` ], /^text\/event-stream/ )
+        assert.equal( stream.response.headers[ `cache-control` ], `no-store` )
+        assert.equal( stream.response.headers[ `x-accel-buffering` ], `no` )
+        assert.equal( stream.response.headers[ `x-content-type-options` ], `nosniff` )
+        assert.match( stream.response.headers[ `content-security-policy` ], /connect-src 'self'/ )
+
+        const snapshot = event_data( await stream.wait_for( is_event( `snapshot` ) ) )
+        assert.equal( snapshot.sessions[ 0 ].session_id, `session-1` )
+        assert.ok( snapshot.views )
+        assert.ok( snapshot.host.fleet )
+        assert.equal( snapshot.host.prefs, null )
+        assert.ok( snapshot.threads[ `thread-1` ] )
+
+        // Nothing changed: heartbeats only
+        await stream.wait_for( frame => frame.startsWith( `: heartbeat` ) )
+        assert.equal( stream.frames.filter( is_event( `sessions` ) ).length, 0 )
+        assert.equal( stream.frames.filter( is_event( `host` ) ).length, 0 )
+
+        // Session change
+        write_json( join( env.state_dir, `session-1.json` ), session_document( { needs: `stuck`, revision: 2 } ) )
+        const sessions = event_data( await stream.wait_for( is_event( `sessions` ) ) )
+        assert.equal( sessions.sessions[ 0 ].needs, `stuck` )
+        assert.equal( sessions.views.needs[ 0 ].need, `stuck` )
+
+        // Host file change
+        write_json( join( env.state_dir, `host`, `asks.json` ), { protocol: 1 } )
+        const host = event_data( await stream.wait_for( is_event( `host` ) ) )
+        assert.deepEqual( Object.keys( host.changed ), [ `asks` ] )
+
+        // Thread doc change
+        write_json( join( env.state_dir, `threads`, `thread-1.json` ), { entries: [ { id: `e1` } ], protocol: 1, thread_id: `thread-1` } )
+        const thread = event_data( await stream.wait_for( is_event( `thread:thread-1` ) ) )
+        assert.equal( thread.thread_id, `thread-1` )
+
+        // Prefs move the ranking: muting the thread drops it from needs
+        write_json( join( env.state_dir, `host`, `prefs.json` ), { notify: { 'thread-1': `mute` }, protocol: 1 } )
+        const muted = event_data( await stream.wait_for( frame => is_event( `sessions` )( frame ) && event_data( frame ).views.badge === 0 ) )
+        assert.deepEqual( muted.views.needs, [] )
+
+        stream.close()
+    } finally {
+        env.stop()
+    }
+} )
+
+test( `stream: read keys can stream, the cap answers 503, closed slots free up`, async () => {
+    const env = await start_server( { config: { stream_max_clients: 2, stream_tick_ms: 25 } } )
+    try {
+        const cookie = await env.login()
+        writeFileSync( join( env.fixture, `api-keys.json` ), JSON.stringify( { protocol: 1, keys: [ { name: `k`, token_sha256: sha256( `bsk_one` ) } ] } ) )
+
+        const first = await open_stream( env.origin, { cookie } )
+        const second = await open_stream( env.origin, { headers: { Authorization: `Bearer bsk_one` } } )
+        await first.wait_for( is_event( `snapshot` ) )
+        await second.wait_for( is_event( `snapshot` ) )
+
+        const refused = await fetch( `${ env.origin }/api/stream`, { headers: { Cookie: cookie } } )
+        assert.equal( refused.status, 503 )
+
+        first.close()
+        const started = Date.now()
+        let admitted
+        while( Date.now() - started < 2_000 ) {
+            const attempt = await open_stream( env.origin, { cookie } )
+            if( attempt.response.statusCode === 200 ) {
+                admitted = attempt
+                break
+            }
+            attempt.close()
+            await new Promise( resolve => setTimeout( resolve, 25 ) )
+        }
+        assert.ok( admitted, `a freed slot admits a new stream` )
+        await admitted.wait_for( is_event( `snapshot` ) )
+        admitted.close()
+        second.close()
+    } finally {
+        env.stop()
+    }
+} )
+
+test( `stream: rotating the access key ends open streams`, async () => {
+    const env = await start_server( { config: { stream_heartbeat_ms: 60, stream_tick_ms: 20 } } )
+    try {
+        const cookie = await env.login()
+        const stream = await open_stream( env.origin, { cookie } )
+        await stream.wait_for( is_event( `snapshot` ) )
+
+        const closed = new Promise( resolve => stream.response.on( `close`, resolve ) )
+        writeFileSync( join( env.fixture, `access.json` ), access_document( `rotated` ) )
+        const timeout = new Promise( ( _, reject ) => setTimeout( () => reject( new Error( `stream stayed open` ) ), 2_000 ) )
+        await Promise.race( [ closed, timeout ] )
+    } finally {
+        env.stop()
+    }
+} )
+
+// ── Views ───────────────────────────────────────────────────────────
+
+const summary = ( overrides={} ) => ( { activity: `idle`, agent: `claude`, name: `n`, session_id: `s`, thread_id: `t`, unread: false, updated_at: `2026-01-01T00:00:00Z`, ...overrides } )
+
+test( `needs-you ranks ask > stuck > auth > done > dry, newest first within a rank`, () => {
+    const sessions = [
+        summary( { needs: `dry`, session_id: `dry`, thread_id: `dry` } ),
+        summary( { needs: `done`, session_id: `done`, thread_id: `done` } ),
+        summary( { needs: `auth`, session_id: `auth`, thread_id: `auth` } ),
+        summary( { needs: `stuck`, session_id: `stuck`, thread_id: `stuck` } ),
+        summary( { needs: `ask`, session_id: `ask-old`, thread_id: `ask-old` } ),
+        summary( { needs: `ask`, session_id: `ask-new`, thread_id: `ask-new`, updated_at: `2026-02-01T00:00:00Z` } ),
+        summary( { needs: null, session_id: `quiet`, thread_id: `quiet` } ),
+    ]
+
+    assert.deepEqual( needs_you( sessions ).map( entry => entry.session_id ), [ `ask-new`, `ask-old`, `stuck`, `auth`, `done`, `dry` ] )
+    assert.equal( badge_count( needs_you( sessions ) ), 6 )
+    assert.deepEqual( needs_you( [] ), [] )
+} )
+
+test( `notify levels: mute hides, turn adds finished unread turns, default is needs`, () => {
+    const finished = summary( { thread_id: `a`, unread: true } )
+    const asking = summary( { needs: `ask`, thread_id: `b` } )
+    const busy = summary( { activity: `running`, thread_id: `c`, unread: true } )
+
+    assert.equal( need_for( finished, {} ), null, `default level ignores a plain finished turn` )
+    assert.equal( need_for( finished, { notify: { a: `turn` } } ), `turn` )
+    assert.equal( need_for( busy, { notify: { c: `turn` } } ), null, `a running thread has not finished a turn` )
+    assert.equal( need_for( asking, { notify: { b: `mute` } } ), null )
+    assert.equal( need_for( asking, { notify: { b: `bogus` } } ), `ask`, `unknown level falls back to needs` )
+
+    const ranked = needs_you( [ finished, asking ], { notify: { a: `turn` } } )
+    assert.deepEqual( ranked.map( entry => entry.need ), [ `ask`, `turn` ] )
+
+    // Sessions from old monitors have no thread_id: the session id stands in
+    assert.equal( need_for( summary( { needs: `ask`, session_id: `legacy`, thread_id: null } ), { notify: { legacy: `mute` } } ), null )
+} )
+
+test( `cost share: thread tokens over agent tokens times the window used percent`, () => {
+    const usage = { agents: [
+        { agent: `claude`, limits: [ { used_percent: 20 }, { used_percent: 40 } ], status: `ok` },
+        { agent: `codex`, limits: [ { used_percent: 90 } ], status: `error` },
+    ] }
+    const sessions = [
+        summary( { stats: { tokens: 300 }, thread_id: `a` } ),
+        summary( { stats: { input_tokens: 50, output_tokens: 50 }, thread_id: `b` } ),
+        summary( { stats: { tokens: 600 }, thread_id: `a`, session_id: `a-2` } ),
+        summary( { agent: `codex`, stats: { tokens: 10 }, thread_id: `c` } ),
+        summary( { stats: {}, thread_id: `d` } ),
+        summary( { stats: undefined, thread_id: `e`, agent: `opencode` } ),
+    ]
+    const cost = cost_shares( sessions, usage )
+
+    // a counts once at its biggest launch: 600 of 700 claude tokens, window 40 %
+    assert.equal( cost.a.tokens, 600 )
+    assert.ok( Math.abs( cost.a.share - 600 / 700 ) < 1e-9 )
+    assert.ok( Math.abs( cost.a.percent - ( 600 / 700 ) * 40 ) < 1e-9 )
+    assert.equal( cost.b.tokens, 100 )
+    assert.equal( cost.d.tokens, 0 )
+
+    // A failing usage fetch and an all-zero agent degrade to null, never NaN
+    assert.equal( cost.c.share, 1 )
+    assert.equal( cost.c.percent, null )
+    assert.equal( cost.e.share, null )
+    assert.equal( cost.e.percent, null )
+
+    assert.deepEqual( cost_shares( [ summary() ], null ), { t: { percent: null, share: null, tokens: 0 } } )
+    assert.deepEqual( cost_shares( [], undefined ), {} )
+    assert.deepEqual( Object.keys( compute_views( sessions, usage, {} ) ).sort(), [ `badge`, `cost`, `needs` ] )
+} )

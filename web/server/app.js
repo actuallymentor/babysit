@@ -4,6 +4,9 @@ import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { log } from 'mentie'
 import { AccessStore, ApiKeyStore, cookie_value, LoginLimiter, SessionStore } from './auth.js'
 import { BridgeStore } from './bridge.js'
+import { REQUEST_ID, ATTACHMENT_MAX_BYTES } from './protocol.js'
+import { StreamHub } from './stream.js'
+import { security_headers } from './headers.js'
 
 const COOKIE_NAME = `babysit_web_session`
 const JSON_CONTENT_TYPE = `application/json; charset=utf-8`
@@ -19,13 +22,6 @@ const MIME_TYPES = {
 }
 const MUTABLE_STATIC_FILES = new Set( [ `sw.js`, `manifest.webmanifest`, `icon.svg`, `icon-192.png`, `icon-512.png` ] )
 
-const security_headers = {
-    'Content-Security-Policy': `default-src 'self'; base-uri 'none'; connect-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; img-src 'self' data:; object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'`,
-    'Cross-Origin-Opener-Policy': `same-origin`,
-    'Referrer-Policy': `no-referrer`,
-    'X-Content-Type-Options': `nosniff`,
-    'X-Frame-Options': `DENY`,
-}
 
 const json = ( response, status_code, body, headers={} ) => {
     response.writeHead( status_code, {
@@ -59,6 +55,22 @@ const request_body = ( request, maximum_bytes=17_408 ) => new Promise( ( resolve
             reject_body( Object.assign( new Error( `Request body must be valid JSON` ), { status_code: 400 } ) )
         }
     } )
+    request.on( `error`, reject_body )
+} )
+
+// Raw (image) bodies: capped separately from JSON, and refused up front when declared too big
+const raw_body = ( request, maximum_bytes ) => new Promise( ( resolve_body, reject_body ) => {
+    const too_large = () => Object.assign( new Error( `Request body is too large` ), { status_code: 413 } )
+    if( Number( request.headers[ `content-length` ] ) > maximum_bytes ) return reject_body( too_large() )
+
+    const chunks = []
+    let bytes = 0
+
+    request.on( `data`, chunk => {
+        bytes += chunk.length
+        if( bytes <= maximum_bytes ) chunks.push( chunk )
+    } )
+    request.on( `end`, () => bytes > maximum_bytes ? reject_body( too_large() ) : resolve_body( Buffer.concat( chunks ) ) )
     request.on( `error`, reject_body )
 } )
 
@@ -140,14 +152,34 @@ const serve_static = ( request, response, pathname, config ) => {
     createReadStream( asset_path ).pipe( response )
 }
 
+const HOST_DOCUMENTS = { '/api/asks': `asks`, '/api/brief': `brief`, '/api/fleet': `fleet`, '/api/prefs': `prefs`, '/api/results': `results` }
+const SESSION_ID = `([A-Za-z0-9-]+)`
+
 /** GET endpoints, shared by browser sessions and API keys. */
-const read_route = ( response, pathname, identity, bridge ) => {
+const read_route = ( request, response, pathname, identity, { bridge, hub, revalidate } ) => {
 
     if( pathname === `/api/me` ) return json( response, 200, { role: identity.role } )
-    if( pathname === `/api/sessions` ) return json( response, 200, { sessions: bridge.summaries() } )
+    if( pathname === `/api/sessions` ) return json( response, 200, bridge.overview() )
     if( pathname === `/api/status` ) return json( response, 200, bridge.status() )
 
-    const session_match = pathname.match( /^\/api\/sessions\/([A-Za-z0-9-]+)$/ )
+    if( pathname === `/api/stream` ) {
+        if( hub.add( request, response, revalidate ) ) return
+        return json( response, 503, { error: `Too many open streams` }, { 'Retry-After': `5` } )
+    }
+
+    // Host-published documents; absent until a dispatcher has published them
+    if( HOST_DOCUMENTS[ pathname ] ) {
+        const document = bridge.host_file( HOST_DOCUMENTS[ pathname ] )
+        return document ? json( response, 200, document ) : json( response, 404, { error: `Not published yet` } )
+    }
+
+    const thread_match = pathname.match( /^\/api\/threads\/([A-Za-z0-9-]+)$/ )
+    if( thread_match ) {
+        const thread = bridge.thread( thread_match[ 1 ] )
+        return thread ? json( response, 200, thread ) : json( response, 404, { error: `Thread is unavailable` } )
+    }
+
+    const session_match = pathname.match( new RegExp( `^/api/sessions/${ SESSION_ID }$` ) )
     if( session_match ) {
         const state = bridge.session( session_match[ 1 ] )
         if( !state ) return json( response, 404, { error: `Session is unavailable or stale` } )
@@ -158,18 +190,60 @@ const read_route = ( response, pathname, identity, bridge ) => {
 
 }
 
+/**
+ * POST endpoints for write keys. Each maps one body onto one bridge request;
+ * `request_id` is the client's operation id, validated here and reused on retry.
+ */
+const write_route = async ( request, response, pathname, bridge ) => {
+
+    const client_request_id = body => {
+        if( body.request_id === undefined ) return undefined
+        if( typeof body.request_id !== `string` || !REQUEST_ID.test( body.request_id ) ) throw Object.assign( new Error( `Invalid request id` ), { status_code: 400 } )
+        return body.request_id
+    }
+
+    if( pathname === `/api/uploads` ) {
+        // Cap = one image; bodies larger than that never buffer in full
+        const bytes = await raw_body( request, ATTACHMENT_MAX_BYTES )
+        return json( response, 201, bridge.store_upload( bytes, request.headers[ `content-type` ] || `` ) )
+    }
+
+    if( pathname === `/api/host` ) {
+        const full_body = await request_body( request )
+        const request_id = client_request_id( full_body )
+        const { request_id: _, ...body } = full_body
+        return json( response, 202, bridge.host_request( body, { request_id } ) )
+    }
+
+    const match = pathname.match( new RegExp( `^/api/sessions/${ SESSION_ID }/(messages|queue|keys|actions)$` ) )
+    if( !match ) return json( response, 404, { error: `Not found` } )
+
+    const state = bridge.session( match[ 1 ] )
+    if( !state ) return json( response, 404, { error: `Session is unavailable or stale` } )
+
+    const body = await request_body( request )
+    const request_id = client_request_id( body )
+
+    if( match[ 2 ] === `messages` ) return json( response, 202, bridge.send( { attachments: body.attachments, request_id, session: state, text: body.text } ) )
+    if( match[ 2 ] === `keys` ) return json( response, 202, bridge.send_keys( { keys: body.keys, request_id, session: state } ) )
+    if( match[ 2 ] === `queue` ) return json( response, 202, bridge.queue_op( { operation: body, request_id, session: state } ) )
+
+    return json( response, 202, bridge.act( { action: body.action, session: state } ) )
+
+}
+
 // `Authorization: Bearer <key>` — null when the header carries no bearer token
 const bearer_token = request => request.headers.authorization?.match( /^Bearer\s+(\S+)$/i )?.[ 1 ] || null
 
 const api_route = async ( request, response, pathname, stores, config ) => {
-    const { access, api_keys, bridge, limiter, sessions } = stores
+    const { access, api_keys, bridge, hub, limiter, sessions } = stores
 
     // API keys: stateless and read-only, so no cookie, renewal or origin check
     const bearer = bearer_token( request )
     if( bearer ) {
         if( !api_keys.authenticate( bearer ) ) return json( response, 401, { error: `Invalid API key` } )
         if( request.method !== `GET` ) return json( response, 403, { error: `API keys are read-only` } )
-        return read_route( response, pathname, { role: `read` }, bridge )
+        return read_route( request, response, pathname, { role: `read` }, { bridge, hub, revalidate: () => api_keys.authenticate( bearer ) } )
     }
 
     if( request.method === `POST` && !valid_unsafe_origin( request, config ) ) return json( response, 403, { error: `Origin is not allowed` } )
@@ -201,28 +275,13 @@ const api_route = async ( request, response, pathname, stores, config ) => {
         return json( response, 200, { ok: true }, { 'Set-Cookie': clear_cookie( request, config ) } )
     }
 
-    if( request.method === `GET` ) return read_route( response, pathname, identity, bridge )
-
-    const message_match = pathname.match( /^\/api\/sessions\/([A-Za-z0-9-]+)\/messages$/ )
-    if( request.method === `POST` && message_match ) {
-        if( identity.role !== `write` ) return json( response, 403, { error: `This access key is read-only` } )
-
-        const state = bridge.session( message_match[ 1 ] )
-        if( !state ) return json( response, 404, { error: `Session is unavailable or stale` } )
-
-        const body = await request_body( request )
-        return json( response, 202, bridge.send( { session: state, text: body.text } ) )
+    if( request.method === `GET` ) {
+        return read_route( request, response, pathname, identity, { bridge, hub, revalidate: () => !!authenticated_session( request, sessions, access ) } )
     }
 
-    const action_match = pathname.match( /^\/api\/sessions\/([A-Za-z0-9-]+)\/actions$/ )
-    if( request.method === `POST` && action_match ) {
+    if( request.method === `POST` ) {
         if( identity.role !== `write` ) return json( response, 403, { error: `This access key is read-only` } )
-
-        const state = bridge.session( action_match[ 1 ] )
-        if( !state ) return json( response, 404, { error: `Session is unavailable or stale` } )
-
-        const body = await request_body( request )
-        return json( response, 202, bridge.act( { session: state, action: body.action } ) )
+        return write_route( request, response, pathname, bridge )
     }
 
     return json( response, 404, { error: `Not found` } )
@@ -234,15 +293,17 @@ const api_route = async ( request, response, pathname, stores, config ) => {
  * @returns {import('node:http').Server} HTTP server
  */
 export const create_app = config => {
+    const bridge = new BridgeStore( config )
     const stores = {
         access: new AccessStore( config.access_file ),
         api_keys: new ApiKeyStore( config.api_keys_file || join( dirname( config.access_file ), `api-keys.json` ) ),
-        bridge: new BridgeStore( config ),
+        bridge,
+        hub: new StreamHub( bridge, { heartbeat_ms: config.stream_heartbeat_ms, max_clients: config.stream_max_clients, tick_ms: config.stream_tick_ms } ),
         limiter: new LoginLimiter( { limit: config.login_limit, window_ms: config.login_window_ms } ),
         sessions: new SessionStore( config.session_ttl_ms ),
     }
 
-    return createServer( async ( request, response ) => {
+    const server = createServer( async ( request, response ) => {
         try {
             const url = new URL( request.url, `http://localhost` )
             if( url.pathname === `/healthz` ) return text( response, 200, `ok\n` )
@@ -255,4 +316,13 @@ export const create_app = config => {
             return json( response, status_code, { error: status_code === 500 ? `Internal server error` : error.message } )
         }
     } )
+
+    // Open event streams would hold close() forever: end them first
+    const close = server.close.bind( server )
+    server.close = callback => {
+        stores.hub.close()
+        return close( callback )
+    }
+
+    return server
 }

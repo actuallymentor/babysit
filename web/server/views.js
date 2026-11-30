@@ -1,0 +1,118 @@
+/**
+ * Computed views over published session summaries. Pure functions: no I/O,
+ * tolerant of missing or old-monitor data (every input field may be absent).
+ */
+
+// Highest priority first
+export const NEEDS_ORDER = [ `ask`, `stuck`, `auth`, `done`, `dry` ]
+export const NOTIFY_DEFAULT = `needs`
+
+const finite = value => typeof value === `number` && Number.isFinite( value ) ? value : null
+
+const thread_key = session => session.thread_id || session.session_id
+
+/**
+ * Notify level for a thread; unknown or missing falls back to `needs`.
+ * @param {Object} [prefs] - Published prefs document (`notify: { thread_id: level }`)
+ * @param {string} thread_id - Thread id
+ * @returns {string} `needs` | `turn` | `mute`
+ */
+export const notify_level = ( prefs, thread_id ) => {
+    const level = prefs?.notify?.[ thread_id ]
+    return [ `needs`, `turn`, `mute` ].includes( level ) ? level : NOTIFY_DEFAULT
+}
+
+/**
+ * The reason a session wants the person, or null.
+ *   mute => never; needs => the monitor's `needs`; turn => also any finished
+ *   unread turn the monitor did not call "done" (e.g. background work still running).
+ * @param {Object} session - Session summary
+ * @param {Object} [prefs] - Published prefs
+ * @returns {string|null} Need kind, `turn`, or null
+ */
+export const need_for = ( session, prefs ) => {
+    const level = notify_level( prefs, thread_key( session ) )
+    if( level === `mute` ) return null
+    if( NEEDS_ORDER.includes( session.needs ) ) return session.needs
+    if( level === `turn` && session.unread === true && session.activity === `idle` ) return `turn`
+
+    return null
+}
+
+const rank = need => need === `turn` ? NEEDS_ORDER.length : NEEDS_ORDER.indexOf( need )
+
+/**
+ * Needs-you list: ask > stuck > auth > done > dry > turn, newest first within a rank.
+ * @param {Object[]} sessions - Session summaries
+ * @param {Object} [prefs] - Published prefs
+ * @returns {{ session_id: string, thread_id: string, need: string }[]} Ranked entries
+ */
+export const needs_you = ( sessions, prefs ) => sessions
+    .flatMap( session => {
+        const need = need_for( session, prefs )
+        return need ? [ { need, session, thread_id: thread_key( session ) } ] : []
+    } )
+    .sort( ( first, second ) => rank( first.need ) - rank( second.need )
+        || String( second.session.updated_at || `` ).localeCompare( String( first.session.updated_at || `` ) )
+        || String( first.session.name ).localeCompare( String( second.session.name ) ) )
+    .map( ( { need, session, thread_id } ) => ( { need, session_id: session.session_id, thread_id } ) )
+
+/** Badge = how many threads need the person. */
+export const badge_count = needs => needs.length
+
+// Tokens a thread used; split input/output counters count when no total is published
+const thread_tokens = stats => finite( stats?.tokens ) ?? ( ( finite( stats?.input_tokens ) ?? 0 ) + ( finite( stats?.output_tokens ) ?? 0 ) )
+
+// Headline window of one agent = its most-used limit
+const window_used_percent = ( usage, agent ) => {
+    const percents = ( usage?.agents || [] )
+        .filter( entry => entry.agent === agent && entry.status === `ok` )
+        .flatMap( entry => entry.limits || [] )
+        .map( limit => finite( limit.used_percent ) )
+        .filter( value => value !== null )
+
+    return percents.length ? Math.max( ...percents ) : null
+}
+
+/**
+ * Cost share per thread: its tokens ÷ every thread's tokens (same agent) times
+ * that agent's window used %. Tolerates missing stats and usage.
+ * @param {Object[]} sessions - Session summaries
+ * @param {Object} [usage] - Account usage document
+ * @returns {Object} `{ [thread_id]: { tokens, share, percent } }`; share/percent null when unknown
+ */
+export const cost_shares = ( sessions, usage ) => {
+    const threads = new Map()
+
+    for( const session of sessions ) {
+        const key = thread_key( session )
+        const tokens = thread_tokens( session.stats )
+        const current = threads.get( key )
+
+        // Several launches of one thread count once, by the biggest
+        if( !current || tokens > current.tokens ) threads.set( key, { agent: session.agent, tokens } )
+    }
+
+    const totals = {}
+    for( const { agent, tokens } of threads.values() ) totals[ agent ] = ( totals[ agent ] || 0 ) + tokens
+
+    return Object.fromEntries( [ ...threads ].map( ( [ key, { agent, tokens } ] ) => {
+        const share = totals[ agent ] > 0 ? tokens / totals[ agent ] : null
+        const used = window_used_percent( usage, agent )
+
+        return [ key, { percent: share !== null && used !== null ? share * used : null, share, tokens } ]
+    } ) )
+}
+
+/**
+ * Everything the client derives from the session list, in one object.
+ * @param {Object[]} sessions - Session summaries
+ * @param {Object} [usage] - Account usage
+ * @param {Object} [prefs] - Published prefs
+ * @returns {{ needs: Object[], badge: number, cost: Object }}
+ */
+export const compute_views = ( sessions, usage, prefs ) => {
+    const needs = needs_you( sessions, prefs )
+
+    return { badge: badge_count( needs ), cost: cost_shares( sessions, usage ), needs }
+}
