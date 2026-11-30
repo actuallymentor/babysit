@@ -315,9 +315,9 @@ export const audit_file = async ( { path, file }, { interactive, yes, ask, print
         if( !problem ) continue
         const question = key === `agent`
             ? `launch.agent ${ show( value_of( key ) ) } ${ problem }. Pick an agent?`
-            : `launch.${ key } ${ show( value_of( key ) ) } ${ problem }. ${ key === `name` ? `Remove it?` : `Reset to ${ show( defaults[ key ] ) }?` }`
+            : `launch.${ key } ${ show( value_of( key ) ) } ${ problem }. ${ [ `name`, `queue` ].includes( key ) ? `Remove it?` : `Reset to ${ show( defaults[ key ] ) }?` }`
         if( !await confirm( question ) ) continue
-        if( key === `name` ) launch.delete( key )
+        if( [ `name`, `queue` ].includes( key ) ) launch.delete( key )
         else if( key !== `agent` ) launch.set( key, value_node( doc, defaults[ key ] ) )
         else {
             const agent = await choose_agent( `is invalid` )

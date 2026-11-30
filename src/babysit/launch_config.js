@@ -13,7 +13,25 @@ export const LAUNCH_MODES = [ `regular`, ...FLAGS.filter( flag => flag.yaml === 
 
 // Every key a `launch:` section accepts. Only `agent` is required; the rest fall
 // back to the defaults, and `name` to the yaml path in directory launches.
-export const LAUNCH_KEYS = [ `agent`, `name`, `mode`, ...LAUNCH_TOGGLES, `ports`, `log`, `args` ]
+export const LAUNCH_KEYS = [ `agent`, `name`, `mode`, ...LAUNCH_TOGGLES, `ports`, `log`, `args`, `queue` ]
+
+// `queue:` seeds the thread's message queue once, on its first launch. It is
+// monitor data, never a flag: launch_flags and launch_to_command ignore it.
+const QUEUE_ITEM_KEYS = [ `text`, `trigger`, `at`, `busy` ]
+const queue_problem = items => {
+    if( !Array.isArray( items ) ) return `must be a list of { text, trigger } items`
+    for( const item of items ) {
+        if( !item || typeof item !== `object` || Array.isArray( item ) ) return `items must be mappings`
+        const unknown = Object.keys( item ).find( key => !QUEUE_ITEM_KEYS.includes( key ) )
+        if( unknown ) return `item key ${ unknown } is not one of ${ QUEUE_ITEM_KEYS.join( `, ` ) }`
+        if( typeof item.text !== `string` || !item.text.trim() ) return `items need a text`
+        if( item.trigger !== undefined && ![ `idle`, `at`, `repeat` ].includes( item.trigger ) ) return `trigger must be idle, at or repeat`
+        if( item.trigger === `at` && !/^\d{1,2}:\d{2}$/.test( String( item.at ?? `` ) ) && Number.isNaN( Date.parse( item.at ) ) ) return `at items need at: HH:MM or an ISO time`
+        if( item.busy !== undefined && ![ `wait`, `interrupt` ].includes( item.busy ) ) return `busy must be wait or interrupt`
+    }
+    if( items.filter( item => item.trigger === `repeat` ).length > 1 ) return `may hold one repeat item`
+    return null
+}
 
 /**
  * Fresh launch defaults, matching an unflagged `babysit <agent>`.
@@ -52,6 +70,7 @@ const CHECKS = {
     ports: value => Array.isArray( value ) && value.every( port => [ `string`, `number` ].includes( typeof port ) ) ? null : `must be a list of PORT or HOST:CONTAINER entries ([] for none)`,
     log: value => typeof value === `boolean` || typeof value === `string` && value.trim() ? null : `must be false, true (default path), or a file path`,
     args: value => Array.isArray( value ) && value.every( arg => [ `string`, `number` ].includes( typeof arg ) ) ? null : `must be a list of agent CLI arguments ([] for none)`,
+    queue: queue_problem,
 }
 
 /**

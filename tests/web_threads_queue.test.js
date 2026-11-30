@@ -1,0 +1,194 @@
+import { describe, expect, it, beforeEach, afterEach } from 'bun:test'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { tmpdir } from 'os'
+
+import { get_agent } from '../src/agents/index.js'
+import { strip_ansi } from '../src/babysit/matcher.js'
+import { assess_readiness, interruptible, needs_of } from '../src/threads/readiness.js'
+import { IDLE_SETTLE_S, create_queue_executor, select_queue_item } from '../src/queue/executor.js'
+import { next_clock_time, seed_thread_queue } from '../src/queue/seed.js'
+import { apply_queue_op, mutate_queue, new_queue_item, read_queue, settle_after_restart } from '../src/threads/queue.js'
+
+const fixture = name => strip_ansi( readFileSync( new URL( `./fixtures/${ name }`, import.meta.url ), `utf8` ) )
+const claude = get_agent( `claude` )
+const codex = get_agent( `codex` )
+const opencode = get_agent( `opencode` )
+
+const CLAUDE_IDLE = fixture( `claude/resumed-long-conversation-2.1.322.txt` )
+
+describe( `readiness`, () => {
+
+    it( `an empty Claude composer while idle is ready`, () => {
+        expect( assess_readiness( { agent: claude, screen: CLAUDE_IDLE, activity: `idle` } ) ).toEqual( { ready: true, blocked: null } )
+    } )
+
+    it( `an approval dialog is never ready, even though activity calls it idle`, () => {
+        const screen = fixture( `claude/dangerous-rm-glob-2.1.322.txt` )
+        expect( assess_readiness( { agent: claude, screen, activity: `idle` } ) ).toEqual( { ready: false, blocked: `dialog` } )
+        expect( interruptible( { ready: false, blocked: `dialog` } ) ).toBe( false )
+    } )
+
+    it( `a person's draft or an unknown screen is not ready`, () => {
+        const draft = CLAUDE_IDLE.replace( /❯\u00a0?[ ]*\n(─)/, `❯ half typed thought\n$1` )
+        expect( draft ).not.toBe( CLAUDE_IDLE )
+        expect( assess_readiness( { agent: claude, screen: draft, activity: `idle` } ).blocked ).toBe( `unknown` )
+        expect( assess_readiness( { agent: claude, screen: `some output\nno composer`, activity: `idle` } ).blocked ).toBe( `unknown` )
+    } )
+
+    it( `background work, open turns, continuation, login and limit block`, () => {
+        const base = { agent: claude, screen: CLAUDE_IDLE }
+        expect( assess_readiness( { ...base, activity: `waiting` } ).blocked ).toBe( `background` )
+        expect( assess_readiness( { ...base, activity: `running` } ) ).toEqual( { ready: false, blocked: null } )
+        expect( assess_readiness( { ...base, activity: `idle`, input_allowed: false } ).blocked ).toBe( `continuation` )
+        expect( assess_readiness( { ...base, activity: `idle`, logout: true } ).blocked ).toBe( `auth` )
+        expect( assess_readiness( { ...base, activity: `idle`, limit: true } ).blocked ).toBe( `limit` )
+        // Codex subagents leave the pane idle; only the open root turn says otherwise
+        const turn = { reports_turns: true, state: `open` }
+        expect( assess_readiness( { ...base, activity: `idle`, turn, idle_seconds: 30 } ).ready ).toBe( false )
+        // A stale open turn is an Escape that fired no hook
+        expect( assess_readiness( { ...base, activity: `idle`, turn, idle_seconds: 300 } ).ready ).toBe( true )
+        expect( assess_readiness( { ...base, activity: `idle`, frozen: true } ) ).toEqual( { ready: false, blocked: null } )
+    } )
+
+    it( `knows Codex and OpenCode composers`, () => {
+        const codex_idle = `• Done.\n\n› Ask Codex to do anything\n\n  ? for shortcuts            100% context left`
+        expect( assess_readiness( { agent: codex, screen: codex_idle, activity: `idle` } ).ready ).toBe( true )
+        const codex_dialog = `${ codex_idle }\nAllow command?\n  Press enter to confirm or esc to cancel`
+        expect( assess_readiness( { agent: codex, screen: codex_dialog, activity: `idle` } ).blocked ).toBe( `dialog` )
+        expect( assess_readiness( { agent: opencode, screen: fixture( `opencode/ready.txt` ), activity: `idle` } ).ready ).toBe( true )
+    } )
+
+    it( `ranks needs-you reasons`, () => {
+        expect( needs_of( { ready: true, blocked: null, ask: true, unread: true } ) ).toBe( `ask` )
+        expect( needs_of( { ready: false, blocked: `limit` } ) ).toBe( `auth` )
+        expect( needs_of( { ready: true, blocked: null, unread: true } ) ).toBe( `done` )
+        expect( needs_of( { ready: false, blocked: `background`, unread: true } ) ).toBe( null )
+        expect( needs_of( { ready: true, blocked: null, dry: true } ) ).toBe( `dry` )
+    } )
+
+} )
+
+describe( `queue selection (fake clock)`, () => {
+
+    const NOW = Date.parse( `2026-11-30T12:00:00Z` )
+    const ready = { ready: true, blocked: null }
+    const busy = { ready: false, blocked: null }
+    const item = ( id, fields ) => ( { id, text: id, busy: `wait`, state: `pending`, source: `web`, ...fields } )
+    const pick = ( items, context ) => select_queue_item( { paused: false, items }, { readiness: ready, ready_for_s: 60, loop_idle_s: 300, now: NOW, ...context } )
+
+    it( `a timed item first does not block an idle item behind it`, () => {
+        const items = [ item( `later`, { trigger: `at`, at: `2026-11-30T15:00:00Z` } ), item( `now`, { trigger: `idle` } ) ]
+        expect( pick( items ).item.id ).toBe( `now` )
+    } )
+
+    it( `idle items wait for readiness to settle`, () => {
+        const items = [ item( `a`, { trigger: `idle` } ) ]
+        expect( pick( items, { ready_for_s: IDLE_SETTLE_S - 1 } ) ).toBe( null )
+        expect( pick( items, { readiness: busy } ) ).toBe( null )
+    } )
+
+    it( `a due busy=interrupt item types into work, never into a dialog`, () => {
+        const items = [ item( `x`, { trigger: `at`, at: `2026-11-30T11:59:00Z`, busy: `interrupt` } ) ]
+        expect( pick( items, { readiness: busy, ready_for_s: 0 } ) ).toEqual( { item: items[ 0 ], interrupt: true } )
+        expect( pick( items, { readiness: { ready: false, blocked: `dialog` } } ) ).toBe( null )
+        // busy=wait waits for ready
+        expect( pick( [ { ...items[ 0 ], busy: `wait` } ], { readiness: busy } ) ).toBe( null )
+    } )
+
+    it( `the repeat item goes only when no one-off is eligible, after the loop timeout, even behind a future item`, () => {
+        const items = [ item( `loop`, { trigger: `repeat`, source: `loop` } ), item( `future`, { trigger: `at`, at: `2026-11-30T18:00:00Z` } ) ]
+        expect( pick( items, { ready_for_s: 299 } ) ).toBe( null )
+        expect( pick( items, { ready_for_s: 300 } ).item.id ).toBe( `loop` )
+        expect( pick( [ ...items, item( `one`, { trigger: `idle` } ) ], { ready_for_s: 300 } ).item.id ).toBe( `one` )
+    } )
+
+    it( `paused queues and uncertain items send nothing`, () => {
+        expect( select_queue_item( { paused: true, items: [ item( `a`, { trigger: `idle` } ) ] }, { readiness: ready, ready_for_s: 60, loop_idle_s: 1, now: NOW } ) ).toBe( null )
+        expect( pick( [ item( `a`, { trigger: `idle`, state: `uncertain` } ) ] ) ).toBe( null )
+    } )
+
+} )
+
+describe( `queue delivery and seeding`, () => {
+
+    let root
+    let store
+    beforeEach( () => {
+        root = mkdtempSync( join( tmpdir(), `babysit-queue-` ) )
+        store = { root }
+    } )
+    afterEach( () => rmSync( root, { recursive: true, force: true } ) )
+
+    it( `walks pending → sending → delivered; a crash mid-send becomes uncertain after restart`, async () => {
+        mutate_queue( `t`, queue => apply_queue_op( queue, { op: `add`, item: { id: `a`, text: `hello`, trigger: `idle` } } ), store )
+        mutate_queue( `t`, queue => apply_queue_op( queue, { op: `add`, item: { id: `b`, text: `world`, trigger: `idle` } } ), store )
+
+        const sent = []
+        const executor = create_queue_executor( { thread_id: `t`, store, send: async item => {
+            // Persisted before typing
+            expect( read_queue( `t`, store ).items.find( entry => entry.id === item.id ).state ).toBe( `sending` )
+            sent.push( item.text )
+        } } )
+        expect( await executor.deliver( read_queue( `t`, store ).items[ 0 ] ) ).toBe( true )
+        expect( sent ).toEqual( [ `hello` ] )
+        expect( read_queue( `t`, store ).items.map( entry => entry.id ) ).toEqual( [ `b` ] )
+
+        // Simulate a monitor dying while typing `b`
+        const crashing = create_queue_executor( { thread_id: `t`, store, send: () => new Promise( () => {} ) } )
+        crashing.deliver( read_queue( `t`, store ).items[ 0 ] )
+        await Bun.sleep( 20 )
+        settle_after_restart( `t`, store )
+        expect( read_queue( `t`, store ).items[ 0 ].state ).toBe( `uncertain` )
+        // Never replayed automatically
+        expect( select_queue_item( read_queue( `t`, store ), { readiness: { ready: true, blocked: null }, ready_for_s: 60, loop_idle_s: 1 } ) ).toBe( null )
+    } )
+
+    it( `the repeat item re-arms after delivery`, async () => {
+        mutate_queue( `t`, queue => {
+            queue.items.push( new_queue_item( { text: `Keep going`, trigger: `repeat` }, `loop` ) )
+        }, store )
+        const executor = create_queue_executor( { thread_id: `t`, store, send: async () => {} } )
+        await executor.deliver( read_queue( `t`, store ).items[ 0 ] )
+        expect( read_queue( `t`, store ).items[ 0 ] ).toMatchObject( { trigger: `repeat`, state: `pending` } )
+    } )
+
+    it( `seeds once: delete the loop item, restart, it stays deleted`, () => {
+        const workspace = join( root, `repo` )
+        const session = { babysit_id: `b1`, modifiers: [ `loop`, `ignore-host-agents-md` ], config_path: null }
+        const config = { prompts: { loop: `Keep going` } }
+        writeFileSync( join( root, `babysit.yaml` ), [
+            `launch:`,
+            `    agent: claude`,
+            `    queue:`,
+            `        - text: run the tests`,
+            `          trigger: idle`,
+            `        - text: morning rebase`,
+            `          trigger: at`,
+            `          at: "07:30"`,
+        ].join( `\n` ) )
+
+        const seed = () => seed_thread_queue( { thread_id: `t`, session: { ...session, config_path: join( root, `babysit.yaml` ) }, config, rules: [], workspace, store } )
+        seed()
+        const first = read_queue( `t`, store )
+        expect( first.seeded ).toBe( true )
+        expect( first.items.map( item => [ item.trigger, item.text, item.source ] ) ).toEqual( [
+            [ `repeat`, `Keep going`, `loop` ],
+            [ `idle`, `run the tests`, `yaml` ],
+            [ `at`, `morning rebase`, `yaml` ],
+        ] )
+
+        const loop_id = first.items[ 0 ].id
+        mutate_queue( `t`, queue => apply_queue_op( queue, { op: `remove`, item_id: loop_id } ), store )
+        seed()
+        expect( read_queue( `t`, store ).items.some( item => item.trigger === `repeat` ) ).toBe( false )
+    } )
+
+    it( `HH:MM means the next occurrence`, () => {
+        const now = new Date( 2026, 10, 30, 12, 0 ).getTime()
+        expect( new Date( next_clock_time( `13:15`, now ) ).getHours() ).toBe( 13 )
+        expect( new Date( next_clock_time( `11:00`, now ) ).getDate() ).toBe( 1 )
+        expect( () => next_clock_time( `25:00`, now ) ).toThrow()
+    } )
+
+} )

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 
-import { apply_loop } from '../src/modes/loop.js'
+import { apply_loop, loop_queue_item } from '../src/modes/loop.js'
 
 const make_rules = () => [ {
     on: { type: `idle` },
@@ -62,14 +62,19 @@ describe( `apply_loop`, () => {
 
     } )
 
-    it( `still inserts the loop rule when the --config file has no idle rule`, () => {
+    it( `no longer inserts an idle rule: the loop is a repeat queue item`, () => {
 
         const workspace = mkdtempSync( join( tmpdir(), `babysit-loop-config-empty-` ) )
 
         try {
             const rules = []
             apply_loop( rules, workspace, { include_global_loop: false, config_path: join( workspace, `errors.yaml` ) } )
-            expect( rules[0].do ).toEqual( { text: `Keep going` } )
+            expect( rules ).toEqual( [] )
+            expect( loop_queue_item( rules, workspace, { include_global_loop: false } ) ).toEqual( { text: `Keep going`, trigger: `repeat`, source: `loop` } )
+            writeFileSync( join( workspace, `LOOP.md` ), `  Do the next thing\n` )
+            expect( loop_queue_item( rules, workspace, { include_global_loop: false } ).text ).toBe( `Do the next thing` )
+            // An explicit --config idle rule is the loop: nothing seeded
+            expect( loop_queue_item( make_rules(), workspace, { config_path: join( workspace, `errors.yaml` ) } ) ).toBe( null )
         } finally {
             rmSync( workspace, { recursive: true, force: true } )
         }
