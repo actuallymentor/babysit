@@ -11,7 +11,9 @@ import { use_model } from '../../modules/triage.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { use_swipe } from '../../hooks/use_swipe.js'
 
+// align-content: start keeps rows content-sized in a tall pane (no stretched cards)
 const Page = styled.div`
+    align-content: start;
     display: grid;
     gap: 1.25rem;
     grid-template-columns: minmax(0, 1fr);
@@ -26,6 +28,7 @@ const Page = styled.div`
 `
 
 const Grid = styled.div`
+    align-content: start;
     display: grid;
     gap: 0.75rem;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));

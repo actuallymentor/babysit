@@ -11,6 +11,7 @@ import { host, set_ui, toast, use_store } from '../../modules/store.js'
 import { ago, clock } from '../../modules/format.js'
 
 const Page = styled.div`
+    align-content: start;
     display: grid;
     gap: 1.25rem;
     grid-template-columns: minmax(0, 1fr);
