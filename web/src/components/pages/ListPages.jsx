@@ -145,9 +145,18 @@ export function OutboxPage() {
     const model = use_model()
     const outbox = use_store( state => state.outbox )
     const details = use_store( state => state.details )
+    const docs = use_store( state => state.threads )
 
-    // Summaries carry counts; items come from any detail we hold
-    const threads = model.rows.filter( row => row.session.queue.count > 0 )
+    // Summaries carry counts; items come from any detail (live) or thread doc (dormant) we hold
+    const live = model.rows.filter( row => row.session.queue.count > 0 ).map( row => ( {
+        thread_id: row.thread_id, name: row.name, ...row.session.queue,
+        items: details[ row.session.session_id ]?.session?.queue.items,
+    } ) )
+    const dormant = model.history.filter( thread => thread.queue.count > 0 ).map( thread => ( {
+        thread_id: thread.thread_id, name: thread.name || thread.thread_id, ...thread.queue, dormant: true,
+        items: docs[ thread.thread_id ]?.doc?.queue?.items,
+    } ) )
+    const threads = [ ...live, ...dormant ]
 
     return <Page>
         <header><h1>Outbox</h1><p>Queued messages across threads, and sends waiting for the connection</p></header>
@@ -164,14 +173,15 @@ export function OutboxPage() {
 
         { threads.length === 0 && outbox.length === 0 && <Notice>Nothing queued anywhere.</Notice> }
         <List aria-label="Queued messages">
-            { threads.map( row => {
-                const items = details[ row.session.session_id ]?.session?.queue.items.filter( item => item.state !== `delivered` )
-                const { count, paused, uncertain } = row.session.queue
-                return <Item key={ row.thread_id }>
+            { threads.map( thread => {
+                const items = thread.items?.filter( item => item.state !== `delivered` )
+                const { count, paused, uncertain } = thread
+                return <Item key={ thread.thread_id }>
                     <div>
                         <ListOrdered aria-hidden="true" strokeWidth={ 1.5 } />
-                        <Link to={ `/t/${ row.thread_id }` }>{ row.name }</Link>
+                        <Link to={ `/t/${ thread.thread_id }` }>{ thread.name }</Link>
                         <span>{ count } queued</span>
+                        { thread.dormant && <Badge title="Delivers when the thread runs again">dormant</Badge> }
                         { paused && <Badge>paused</Badge> }
                         { uncertain > 0 && <Badge $color="var(--warning)">{ uncertain } uncertain</Badge> }
                     </div>

@@ -140,6 +140,12 @@ export const normalize_thread = raw => ( {
     truncated: raw?.truncated === true,
     // Host tool records are `{ name, target }`
     tools: list( raw?.tools ).map( tool => ( { name: text( tool?.name ), summary: text( tool?.summary || tool?.target ), at: time( tool?.at ) } ) ),
+    // Dormant threads only (the dispatcher publishes the host queue); live ones use their session
+    queue: raw?.queue ? {
+        rev: Number.isFinite( raw.queue.rev ) ? raw.queue.rev : 0,
+        paused: raw.queue.paused === true,
+        items: list( raw.queue.items ).map( normalize_queue_item ),
+    } : null,
     updated_at: raw?.updated_at || null,
 } )
 
@@ -149,7 +155,15 @@ export const normalize_fleet = raw => raw ? {
     roots: list( raw.roots ),
     repos: list( raw.repos ).map( repo => ( { key: text( repo.key ), path: text( repo.path ), name: text( repo.name ) || text( repo.path ), recent_at: time( repo.recent_at ) } ) ),
     presets: list( raw.presets ),
-    history: list( raw.history ).map( thread => ( { ...thread, closed_at: time( thread.closed_at ) } ) ),
+    history: list( raw.history ).map( thread => ( {
+        ...thread,
+        closed_at: time( thread.closed_at ),
+        queue: {
+            count: Number.isFinite( thread.queue?.count ) ? thread.queue.count : 0,
+            paused: thread.queue?.paused === true,
+            uncertain: Number.isFinite( thread.queue?.uncertain ) ? thread.queue.uncertain : 0,
+        },
+    } ) ),
     recover: list( raw.recover ),
 } : null
 

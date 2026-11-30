@@ -124,6 +124,20 @@ try {
         assert.equal( ack.body.resolution, `drop` )
     } )
 
+    await step( `dormant queue: visible on the closed thread and in the outbox, edited through the dispatcher`, async () => {
+        await go( page, `/outbox` )
+        await page.waitForFunction( () => document.querySelector( `[aria-label="Queued messages"]` )?.textContent.includes( `usage-meters` ) )
+        assert.match( await text_of( page, `[aria-label="Queued messages"]` ), /dormant/ )
+
+        await go( page, `/t/th-closed-1` )
+        await page.waitForFunction( () => document.querySelector( `[aria-label="Queued messages"]` )?.textContent.includes( `Pick the meters back up tomorrow` ) )
+        await page.click( `[aria-label="Queued messages"] li:first-child [aria-label="Remove"]` )
+        const remove = await posted( request => request.path === `/api/host` && request.body?.kind === `queue` && request.body.op === `remove` )
+        assert.equal( remove.body.thread_id, `th-closed-1` )
+        assert.equal( remove.body.item_id, `q-dormant` )
+        await page.waitForFunction( () => !document.querySelector( `[aria-label="Queued messages"] li` ) )
+    } )
+
     await step( `ask: respond from the thread, delivered on idle`, async () => {
         await go( page, `/t/th-ask` )
         await click_text( page, `[aria-label="Note from the agent"] button`, `Respond` )

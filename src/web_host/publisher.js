@@ -8,6 +8,7 @@ import { transcript_archive_root } from '../sessions/transcript_archive.js'
 import { thread_id_of } from '../threads/identity.js'
 import { ingest_thread } from '../threads/ingest.js'
 import { read_journal, read_thread_meta } from '../threads/journal.js'
+import { read_queue } from '../threads/queue.js'
 import { ASKS_DIR, THREADS_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
 import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
@@ -85,7 +86,10 @@ export const build_history = ( threads, live, threads_root ) => [ ...threads ]
     .filter( ( [ , launches ] ) => !live.has( launches[0].tmux_session ) )
     .map( ( [ thread_id, launches ] ) => {
         const latest = launches[0]
-        const meta = IDENTIFIER.test( thread_id ) ? read_thread_meta( thread_id, { root: threads_root } ) : {}
+        const known = IDENTIFIER.test( thread_id )
+        const meta = known ? read_thread_meta( thread_id, { root: threads_root } ) : {}
+        const queue = known ? read_queue( thread_id, { root: threads_root } ) : { items: [] }
+        const waiting = queue.items.filter( item => item.state !== `delivered` )
         const workspace = session_original_workspace( latest )
         return {
             thread_id,
@@ -96,6 +100,8 @@ export const build_history = ( threads, live, threads_root ) => [ ...threads ]
             closed_at: latest.closed_at || latest.ended_at || latest.last_used_at || latest.started_at || null,
             summary: meta.summary || null,
             launches: launches.map( launch => launch.babysit_id ).reverse(),
+            // Counts for the outbox; the items ride on the closed thread doc
+            queue: { count: waiting.length, paused: queue.paused === true, uncertain: waiting.filter( item => item.state === `uncertain` ).length, rev: queue.rev || 0 },
         }
     } )
     .sort( ( a, b ) => ( b.closed_at || `` ).localeCompare( a.closed_at || `` ) )
@@ -241,7 +247,9 @@ export const create_publisher = ( {
             if( !IDENTIFIER.test( entry.thread_id ) ) continue
             const directory = join( threads_root, entry.thread_id )
             const meta = read_thread_meta( entry.thread_id, { root: threads_root } )
-            const signature = `${ file_signature( join( directory, `journal.jsonl` ) ) }|${ meta.rev || 0 }|${ entry.name }`
+            const queue = read_queue( entry.thread_id, { root: threads_root } )
+            // Queue edits on a dormant thread must republish its doc too
+            const signature = `${ file_signature( join( directory, `journal.jsonl` ) ) }|${ meta.rev || 0 }|${ queue.rev || 0 }|${ entry.name }`
             if( thread_signatures.get( entry.thread_id ) === signature ) continue
             publish_thread_fn( {
                 thread_id: entry.thread_id,
@@ -251,6 +259,7 @@ export const create_publisher = ( {
                 plan: meta.plan,
                 stats: meta.stats,
                 entries: read_journal( entry.thread_id, { root: threads_root } ),
+                queue,
             }, { directory: bridge_dir, now } )
             thread_signatures.set( entry.thread_id, signature )
             written += 1

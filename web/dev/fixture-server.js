@@ -273,7 +273,8 @@ const build_thread = ( seed, now ) => {
 }
 
 const HISTORY = [
-    { thread_id: `th-closed-1`, name: `usage-meters`, repo_key: `babysit`, agent: `claude`, closed: 6 * 60, summary: `Added per-account usage meters to the overview.` },
+    { thread_id: `th-closed-1`, name: `usage-meters`, repo_key: `babysit`, agent: `claude`, closed: 6 * 60, summary: `Added per-account usage meters to the overview.`,
+        queue: [ { id: `q-dormant`, text: `Pick the meters back up tomorrow`, trigger: `idle`, busy: `wait`, state: `pending`, source: `web` } ] },
     { thread_id: `th-closed-2`, name: `cast-retry`, repo_key: `couchcaster`, agent: `codex`, closed: 26 * 60, summary: `Retry with backoff for cast discovery.` },
     { thread_id: `th-closed-3`, name: `due-dates`, repo_key: `dolist`, agent: `claude`, closed: 3 * 24 * 60, summary: `Natural-language due dates.` },
     { thread_id: `th-closed-4`, name: `log-levels`, repo_key: `mentie`, agent: `opencode`, closed: 9 * 24 * 60, summary: `Tidied log level defaults.` },
@@ -306,10 +307,13 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
                 { id: `${ closed.thread_id }-e2`, at: iso( now, closed.closed ), kind: `event`, text: `Closed`, meta: { type: `close` } },
             ],
             truncated: false, tools: [], updated_at: iso( now, closed.closed ),
+            // Dormant queue, as the dispatcher publishes it on closed thread docs
+            queue: { rev: 1, paused: false, items: closed.queue || [] },
         }
         return {
             thread_id: closed.thread_id, name: closed.name, agent: closed.agent, repo_key: closed.repo_key, directory: compact_directory( repo.path ),
             closed_at: iso( now, closed.closed ), summary: closed.summary, launches: [ `bs-${ closed.name }` ],
+            queue: { count: ( closed.queue || [] ).length, paused: false, uncertain: 0, rev: 1 },
         }
     } )
 
@@ -680,11 +684,19 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         }
 
         if( body.kind === `queue` ) {
-            const session = state.sessions.find( ( { thread_id } ) => thread_id === body.thread_id ) || ( () => {
-                throw failure( 404, `Thread not found` )
-            } )()
-            apply_queue_op( session.queue, body )
-            return { message: `Queue updated`, sessions: true }
+            const session = state.sessions.find( ( { thread_id } ) => thread_id === body.thread_id )
+            if( session ) {
+                apply_queue_op( session.queue, body )
+                return { message: `Queue updated`, sessions: true }
+            }
+            // Dormant thread: the host store, republished on its closed doc and in fleet history
+            const doc = state.threads[ body.thread_id ]
+            const closed = state.fleet.history.find( ( { thread_id } ) => thread_id === body.thread_id )
+            if( !doc?.queue || !closed ) throw failure( 404, `Thread not found` )
+            apply_queue_op( doc.queue, body )
+            doc.queue.rev += 1
+            closed.queue = { ...closed.queue, count: doc.queue.items.length, paused: doc.queue.paused === true, rev: doc.queue.rev }
+            return { message: `Queue updated`, host: [ `fleet` ], threads: [ body.thread_id ] }
         }
 
         throw failure( 400, `Unsupported request kind` )
