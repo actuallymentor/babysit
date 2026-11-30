@@ -136,4 +136,4 @@ Round 3 answer: "we're just gonna remove push notifications for now". Plan remov
 ## 2026-11-30 · Web thread app 2.13.0 needs two human checks
 - Run `systemctl --user restart babysit-web` and `stop` while a web-launched session runs; the session should survive (it should sit under a `run-*.scope`). This could not be tested in the container.
 - Codex placeholder phrases for detecting an empty composer (src/agents/screens/codex.js) partly come from memory. Watch whether queued items stall on Codex threads with an "unknown" blocked state.
-- Branch is not pushed or merged to main; open a PR when ready.
+- Shipped as v2.13.0 on main (2026-11-30).

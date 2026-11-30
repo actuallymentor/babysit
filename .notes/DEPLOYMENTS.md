@@ -69,3 +69,5 @@
 - 2026-11-20: Published v2.11.0 from `f70a33d` (Build & Release 44746604039, regression 44746603928, Docker 44746603919, all green). Host GPU passthrough + gosu group fix; sessions need a restart onto the new image.
 - 2026-11-20: Published v2.12.0 from `ab45d42` (Build & Release 44764878272 incl. deploy-docker, regression 44764878203, green). NPU passthrough; memlock opt-in via config.npu_memlock.
 - 2026-11-29: Published v2.12.2 (`8cb3897`, Claude More-models picker fix; 2.12.1 release blocked by web e2e race). Web `2.12.2` image via dispatched web-docker run 46254936468 after test fix `c9763b2`; regression 46254936664 green.
+
+- 2026-11-30: v2.13.0 (web thread app) released via push to main → publish.yml (tests, build, GitHub release, deploy-web + deploy-docker). Push from containers uses HTTPS with GH_TOKEN (no ssh key here).

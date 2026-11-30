@@ -288,3 +288,4 @@
 - 2026-11-30: Vertical slice gate built (`npm run test:slice`, tests/e2e/web-threads-slice.js) and green: real BridgeStore → web serve → Docker/tmux launch → queue/ask/keys/close. Found queue bug: readiness not re-earned after a delivery (stays-idle agents stalled every later item).
 - 2026-11-30: 2.13.0 committed (60011f7): all lanes + slice + review fixes + recovery panel; test:all green in 4m18s; browser click-through on fixture (desktop+phone) ok. Not pushed/merged to main.
 - 2026-11-30: Review round 2 fixes merged (ask claim gen fence, uncertain receipts, receipt pruning, codex multiline drafts, dormant SSE, close forgiveness, tombstones); codex composer region fix; final test:all green (2m15s). Branch not pushed.
+- 2026-11-30: Pushed to main (d80795d, 14d38c6). First release run failed: root bun test picked up web/test node:test files; fixed via bunfig root=./tests. v2.13.0 released; tests, Build & Release (incl. web + docker deploy) green.
