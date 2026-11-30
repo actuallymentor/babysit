@@ -402,10 +402,14 @@ launch:
 - Skips files whose session is still live; starts one at a time, detached; a failure skips that file only
 - Agent, name and flags live in the yaml, not on the command line
 
-## Mobile web companion
+## Web app
+
+Every session is a thread: triage what needs you, read where each agent is at, queue follow-ups, answer agents' questions, launch and close sessions. Desktop and phone (installable PWA).
 
 ```bash
-babysit web init         # Initialize bridge, print token; rerun to rotate
+babysit web init         # Bridge + dispatcher service, print token; rerun to rotate
+babysit web init --remove  # Remove the dispatcher service
+babysit web serve        # Run the dispatcher in the foreground instead
 babysit web key add NAME # Read-only API key, shown once; also list / remove NAME
 
 # Local: http://127.0.0.1:3000
@@ -427,7 +431,44 @@ docker compose -f examples/compose.web.yml up -d
 - Live updates use SSE (`GET /api/stream`): the proxy must not buffer it (`X-Accel-Buffering: no` is sent; nginx `proxy_buffering off`) and needs a long read timeout (`proxy_read_timeout 1h`); a heartbeat comment goes out every 25 s. Max 16 streams (`BABYSIT_WEB_STREAM_MAX_CLIENTS`); the app falls back to polling when the stream fails
 - After upgrades, exit/resume old sessions to load updated helpers
 
-**Sessions list** mirrors `babysit watch`: newest opened first, unread dot, sessions idle over a day (or moved there) in an **Idle** list below, **Show task titles** toggle. Each row's **…** menu (write keys only) runs the watch shortcuts on the host: Open, Mark read, Move to idle list, Freeze/Unfreeze, Restart (asks twice unless idle). Frozen sessions stay listed so they can be unfrozen.
+**Allow launches** (no roots = the web can't launch, resume, recover or restart; close, freeze, rename still work):
+
+```yaml
+# ~/.babysitrc.yaml
+web:
+    roots: [ ~/dev ]          # existing folders inside these only
+    summaries: true           # TL;DRs + "where we're at" via each agent's smallest model; false = off
+```
+
+| Area | What it does |
+|---|---|
+| Sidebar | **Needs you** on top (agent asked · stuck · logged out/limit · finished+unread · queue ran dry), then threads. Sort Recent/State, group by repo, search, pins, labels, fork tree, quiet + history drawers. Synced across devices |
+| Thread | Where we're at + plan, latest final reply, TL;DR timeline (only substantial turns) with lifecycle events. Terminal snapshot + tool calls in the debug drawer; **Send keys…** for stuck dialogs |
+| Composer | **Send** = now. **Queue** = on idle, at a time, or repeat on idle (`--loop` is the repeat item). Queue survives restart/resume/recover; an interrupted send shows Resend/Drop, never replays itself |
+| Asks | Agents run `babysit ask "…"` and keep working; answers go out on the agent's next idle (or now). Kept per repo, survive sessions |
+| Lifecycle | New thread (repo, agent, first message, mode, YOLO/clone/loop, Docker, account from usage meters, presets from `babysit.yaml`), close (always confirms), restart, freeze, archive, rename, resume, recover, bulk |
+| Brief | What finished, open asks, stuck threads since the last brief you saw; on demand or after 2 h away |
+| Keys | `j`/`k` move, `e` done → next, `x` close, `r` restart, `f` freeze, `n` new, `/` search, `⌘K` palette, `?` help |
+
+Notifications are in-app only (badges, tab title). For pushes, use a YAML rule with a `command:`.
+
+**Queue from the terminal:**
+
+```bash
+babysit queue 2 "run the full test suite"          # on idle
+babysit queue 2 "rebase on main" --at 07:00        # timed; waits for idle
+babysit queue 2 --list | --remove 1 | --pause | --resume | --clear
+babysit rename 2 "api refactor"
+```
+
+```yaml
+# babysit.yaml: seed a new thread's queue (once; later edits stay with the thread)
+launch:
+    agent: claude
+    queue:
+        - { text: "Write the failing tests first", trigger: idle }
+        - { text: "Open a PR", trigger: idle }
+```
 
 **JSON API:** cookie, or `Authorization: Bearer <key>` (read-only, GET only). Full reference: **API docs** in the app menu.
 
@@ -437,11 +478,13 @@ curl -H "Authorization: Bearer $BABYSIT_KEY" https://babysit.example.com/api/sta
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/status` | Sessions, container CPU/MEM totals, account usage |
-| `GET /api/sessions` | `{ sessions[] }` with container stats |
-| `GET /api/sessions/:id` | `{ session, pending }` |
-| `GET /api/me` | `{ role }` |
-| `POST /api/sessions/:id/actions` | `{ action }`: `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`; cookie with a write key only |
+| `GET /api/status` · `/api/sessions` | `{ sessions, usage, views }` (views: needs ranking, badge, cost share) |
+| `GET /api/sessions/:id` | `{ session, pending }` incl. queue + plan |
+| `GET /api/threads/:id` · `/api/fleet` · `/api/asks` · `/api/brief` · `/api/prefs` · `/api/results` | Published thread / host documents |
+| `GET /api/stream` | SSE: `snapshot`, `sessions`, `host`, `thread:<id>` |
+| `POST /api/sessions/:id/messages` · `/queue` · `/keys` · `/actions` | Write key only; `request_id` = retry-safe operation id |
+| `POST /api/host` | Lifecycle, prefs, asks: `{ request_id?, kind, … }` |
+| `POST /api/uploads` | Raw image (≤5 MB) → `{ id }` for message attachments |
 
 ## Transcript archive
 
