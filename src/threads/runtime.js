@@ -13,7 +13,7 @@ import { publish_thread } from '../web_bridge/publish.js'
 import { create_queue_executor, select_queue_item } from '../queue/executor.js'
 import { seed_thread_queue } from '../queue/seed.js'
 import { loop_idle_timeout } from '../modes/loop.js'
-import { container_python, ingest_thread, live_roots } from './ingest.js'
+import { container_python, ingest_source, live_roots } from './ingest.js'
 import { append_journal, read_journal, read_thread_meta, update_thread_meta } from './journal.js'
 import { apply_queue_op, mutate_queue, new_queue_item, settle_after_restart } from './queue.js'
 import { assess_readiness, needs_of } from './readiness.js'
@@ -170,7 +170,7 @@ export const create_thread_runtime = ( {
             return ingest_task
         }
         ingested_at = now()
-        ingest_task = ingest_thread( { thread_id, agent: session.agent, ident: identity() || ``, roots, run_python, flush, store } )
+        ingest_task = ingest_source( { thread_id, agent: session.agent, ident: identity() || ``, roots, run_python, flush, store } )
             .then( result => {
                 if( result.entries.length || result.tools.length || result.plan ) mark_dirty()
                 summarizer.add( result.digest )
@@ -447,6 +447,8 @@ export const create_thread_runtime = ( {
             const meta = read_thread_meta( thread_id, store )
             const ready = readiness.ready && !frozen
             return {
+                // `babysit rename` writes the thread meta; follow it without a restart
+                ...meta.name ? { name: String( meta.name ).replace( /[\u0000-\u001f\u007f-\u009f]/gu, `` ).slice( 0, 80 ) } : {},
                 ready,
                 blocked: frozen ? null : readiness.blocked,
                 needs: needs_of( { ready, blocked: readiness.blocked, ask: open_ask, stuck, unread, dry } ),

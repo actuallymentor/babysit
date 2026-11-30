@@ -230,6 +230,7 @@ const standalone_completion_reader = session => {
  * @param {Function} [options.send_keys_fn=send_keys] - Key sender seam
  * @param {Object|null} [options.thread=null] - Thread runtime: `{ state(listing), queue(request) }` adds queue, readiness and thread fields
  * @param {Function|null} [options.stage_fn] - async ( staged ) => container paths; enables attachments
+ * @param {string} [options.staging_dir=STAGING_DIR] - Host staging for claimed uploads
  * @returns {Object} Monitor bridge controller
  */
 export const create_web_bridge = ( {
@@ -250,6 +251,7 @@ export const create_web_bridge = ( {
     send_keys_fn = send_keys,
     thread = null,
     stage_fn = session?.container_id ? staged => copy_attachments( session.container_id, staged ) : null,
+    staging_dir = STAGING_DIR,
 } ) => {
 
     const session_id = session?.babysit_id
@@ -438,7 +440,7 @@ export const create_web_bridge = ( {
     const begin_attachment_send = ( request_id, request ) => {
         const staged = []
         try {
-            for( const id of request.attachments ) staged.push( claim_attachment( paths.uploads, id ) )
+            for( const id of request.attachments ) staged.push( claim_attachment( paths.uploads, id, { staging: staging_dir } ) )
         } catch ( error ) {
             staged.forEach( file => rmSync( file.path, { force: true } ) )
             throw new RejectedRequest( error.message )
@@ -523,7 +525,7 @@ export const create_web_bridge = ( {
             offer_account_usage()
             if( now_fn() - swept_at >= UPLOAD_SWEEP_MS ) {
                 swept_at = now_fn()
-                sweep_expired( [ paths.uploads, STAGING_DIR ], now_fn() )
+                sweep_expired( [ paths.uploads, staging_dir ], now_fn() )
             }
 
             try {

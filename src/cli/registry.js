@@ -217,6 +217,10 @@ export const COMMANDS = [
         [ `--continue`, `Tell the agent to continue unfinished work once it is back` ],
         [ `--account NAME`, `Claude: this subscription instead of the one with most headroom\n(with several sessions or "all": its Claude sessions only)` ],
     ] },
+    { name: `queue`, usage: [
+        [ `babysit queue <number|id> ["text"]`, `Queue a message for the next idle; --at HH:MM, --repeat, --interrupt` ],
+        [ `babysit queue [<number|id>] --list`, `Show one thread's queue, or every live thread's; --remove N, --clear, --pause, --resume` ],
+    ] },
     { name: `archive`, usage: [ [ `babysit archive [<number|id>...]`, `Dim sessions and sink them to the bottom of babysit list; none offers the grey-dot ones; open un-archives` ] ] },
     { name: `freeze`, usage: [ [ `babysit freeze <number|id|all>...`, `Pause session containers in place (docker pause); unfreeze resumes them` ] ] },
     { name: `unfreeze` },

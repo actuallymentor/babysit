@@ -4,7 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { execFileSync } from 'child_process'
 
-import { host_python, ingest_thread, reduce_records } from '../src/threads/ingest.js'
+import { host_python, ingest_source as ingest_thread, ingest_thread as ingest_archive, reduce_records } from '../src/threads/ingest.js'
 import { read_journal, read_thread_meta } from '../src/threads/journal.js'
 
 const run_python = host_python( { run_command: async ( command, args ) => execFileSync( command, args, { encoding: `utf8` } ) } )
@@ -159,6 +159,26 @@ describe( `reduce_records`, () => {
         expect( first.entries.map( entry => entry.kind ) ).toEqual( [ `user` ] )
         const second = reduce_records( [ { type: `user`, id: `3`, text: `status?` } ], first.position )
         expect( second.entries.map( entry => [ entry.kind, entry.text ] ) ).toEqual( [ [ `reply`, `working` ], [ `user`, `status?` ] ] )
+    } )
+
+} )
+
+describe( `ingest_thread (dispatcher, archive)`, () => {
+
+    it( `backfills a closed thread from ~/.babysit/transcripts, idempotently`, async () => {
+        const ident = `aaaaaaaa-2222-3333-4444-555555555555`
+        const archive = join( dir, `transcripts` )
+        const folder = join( archive, `volumes`, `babysit-claude-projects`, `-workspace` )
+        mkdirSync( folder, { recursive: true } )
+        jsonl( join( folder, `${ ident }.jsonl` ), [
+            { type: `user`, uuid: `u1`, timestamp: `2026-11-30T10:00:00Z`, message: { role: `user`, content: `ship it` } },
+            { type: `assistant`, uuid: `a1`, timestamp: `2026-11-30T10:01:00Z`, message: { id: `m1`, role: `assistant`, content: [ { type: `text`, text: `Shipped.` } ] } },
+        ] )
+        const sessions = [ { babysit_id: `b1`, agent: `claude`, agent_session_id: ident, pwd: `/w`, modifiers: [] } ]
+
+        expect( await ingest_archive( { thread_id: `closed`, sessions, archive_root: archive, run_python, store } ) ).toEqual( { appended: 2 } )
+        expect( await ingest_archive( { thread_id: `closed`, sessions, archive_root: archive, run_python, store } ) ).toEqual( { appended: 0 } )
+        expect( kinds( `closed` ) ).toEqual( [ [ `user`, `ship it` ], [ `reply`, `Shipped.` ] ] )
     } )
 
 } )

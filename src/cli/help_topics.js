@@ -2,6 +2,7 @@ import { is_agent } from '../agents/index.js'
 import { ask_help, effort_help, exit_help, loop_help, model_help, reset_help, stuck_help } from '../docker/assets/effort/command.mjs'
 import { usage_help } from '../docker/assets/usage/command.mjs'
 import { FLAGS, LAUNCH_FLAG_ROWS, dashed, format_rows, options_table } from './registry.js'
+import { QUEUE_USAGE } from './queue_args.js'
 
 /*
  * Per-command help: `babysit <command> [sub] --help` or `babysit help <command> [sub]`.
@@ -283,6 +284,29 @@ Examples:
   babysit restart abc-123 --force
   babysit restart 2 --account work --continue
   babysit restart all --account failover`,
+
+    queue: () => `${ QUEUE_USAGE }
+
+Queues messages per thread on the host. The session's monitor types them in
+order once the agent is ready (idle, empty composer, no dialog): idle items
+after the previous one, --at items once due (they wait for idle unless
+--interrupt), the --repeat item (the loop; one per thread) only when nothing
+else is due, after the idle timeout. Queues survive restart, resume and recover.
+Numbers match babysit list; a thread id reaches a closed thread's queue.
+
+Options:
+  --at HH:MM     Send at the next HH:MM (or an ISO time)
+  --repeat       Repeat on every idle stretch (replaces --loop's text)
+  --interrupt    Send as soon as due, even while the agent works
+  --list         Show the queue (no selector: every live thread)
+  --remove N     Remove item N (or an item id)
+  --clear        Remove every item
+  --pause        Hold delivery; --resume releases it
+
+Examples:
+  babysit queue 2 "run the full test suite"
+  babysit queue 2 "rebase on main" --at 07:30
+  babysit queue --list`,
 
     archive: () => `Usage: babysit archive [<number|session_id|name>...] [--yes]
 

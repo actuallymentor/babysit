@@ -377,7 +377,8 @@ export const cursor_tokens = cursor => {
 // ── Ingest ──────────────────────────────────────────────────────────
 
 /**
- * Read what is new for one thread and journal it.
+ * Read what is new from one source (a live container or one archived
+ * launch) and journal it.
  * @param {Object} options
  * @param {string} options.thread_id - Thread
  * @param {string} options.agent - claude | codex | opencode
@@ -389,7 +390,7 @@ export const cursor_tokens = cursor => {
  * @param {number} [options.max_rounds=20] - Reads per call; each is capped at 4 MB / 2000 records
  * @returns {Promise<{ entries: Object[], tools: Object[], plan: Object[]|null, digest: string, tokens: Object }>} What was appended
  */
-export const ingest_thread = async ( { thread_id, agent, ident = ``, roots, run_python, flush = false, store = {}, max_rounds = 20 } ) => {
+export const ingest_source = async ( { thread_id, agent, ident = ``, roots, run_python, flush = false, store = {}, max_rounds = 20 } ) => {
 
     const result = { entries: [], tools: [], plan: null, digest: ``, tokens: null }
     const safe_ident = SAFE_IDENT.test( ident || `` ) ? ident : ``
@@ -439,5 +440,34 @@ export const ingest_thread = async ( { thread_id, agent, ident = ``, roots, run_
     }
 
     return result
+
+}
+
+/**
+ * Dispatcher entry (closed threads, backfill): ingest every launch of a
+ * thread from the host transcript archive, oldest first. Idempotent:
+ * cursors and source_id dedupe make a rerun append nothing.
+ * @param {Object} options
+ * @param {string} options.thread_id - Thread
+ * @param {Object[]} options.sessions - Launch records, oldest first
+ * @param {string} options.archive_root - Archive root (~/.babysit/transcripts)
+ * @param {Function} [options.run_python=host_python()] - Reader seam
+ * @param {Object} [options.store] - `{ root }` for the thread store (tests)
+ * @returns {Promise<{ appended: number }>}
+ */
+export const ingest_thread = async ( { thread_id, sessions = [], archive_root, run_python = host_python(), store = {} } ) => {
+
+    let appended = 0
+    for( const session of sessions ) {
+        const roots = archive_roots( session, archive_root )
+        if( !roots.length ) continue
+        try {
+            const result = await ingest_source( { thread_id, agent: session.agent, ident: session.agent_session_id || ``, roots, run_python, flush: true, store } )
+            appended += result.entries.length
+        } catch ( error ) {
+            log.debug( `Archive ingest of ${ session.babysit_id } failed: ${ error.message }` )
+        }
+    }
+    return { appended }
 
 }

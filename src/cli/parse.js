@@ -4,6 +4,7 @@ import { assert_account_support, is_agent, retired_agent_message } from '../agen
 import { normalise_port_mappings } from '../docker/ports.js'
 import { SHELLS } from './shell_init.js'
 import { normalise_env_exclude } from '../utils/babysitrc.js'
+import { parse_queue_args } from './queue_args.js'
 
 import { BOOLEAN_FLAGS, FLAGS, FORK_NEGATABLE_FLAGS, KNOWN_FLAGS, OPTIONAL_FLAGS, VALUE_FLAGS, command_named, flag_key, local_flags, option_tokens } from './registry.js'
 
@@ -33,6 +34,9 @@ const GATED = FLAGS.filter( flag => flag.gated )
 export const parse_args = ( argv ) => {
 
     if( retired_agent_message( argv[0] ) ) throw new Error( retired_agent_message( argv[0] ) )
+
+    // babysit queue has its own small grammar (value options, free text)
+    if( argv[0] === `queue` ) return parse_queue_args( argv )
 
     // Pre-process so a bare `--log` (no value) becomes `--log=` and mri's
     // `string` consumer doesn't grab the next flag as the value.

@@ -25,6 +25,7 @@ import { cmd_audit } from './cli/audit.js'
 import { cmd_clean } from './cli/clean.js'
 import { cmd_archive } from './cli/archive.js'
 import { cmd_open } from './cli/open.js'
+import { cmd_queue } from './cli/queue.js'
 import { cmd_resume, is_resume_listing } from './cli/resume.js'
 import { cmd_recover, cmd_close, cmd_recovery_shutdown } from './cli/recover.js'
 import { cmd_reboot_notice } from './sessions/reboot_notice.js'
@@ -98,6 +99,7 @@ const HANDLERS = {
     audit: exit_code( cmd_audit ),
     clean: exit_code( cmd_clean ),
     open: cmd_open,
+    queue: exit_code( cmd_queue ),
     update: cmd_update,
     config: cmd_config,
     'shell-init': cmd_shell_init,
