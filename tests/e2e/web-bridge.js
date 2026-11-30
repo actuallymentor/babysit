@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -15,10 +15,18 @@ const bridge_dir = join( root, `bridge` )
 process.env.BABYSIT_HOME = join( root, `.babysit` )
 process.env.BABYSIT_TMUX_SOCKET = socket
 process.env.BABYSIT_WEB_BRIDGE_DIR = bridge_dir
+// `babysit web init` installs the dispatcher service: stub the service
+// managers so a temp HOME can never restart the real user's unit
+const stub_bin = join( root, `bin` )
+mkdirSync( stub_bin )
+for( const manager of [ `systemctl`, `launchctl`, `loginctl` ] ) {
+    writeFileSync( join( stub_bin, manager ), `#!/bin/sh\nexit 1\n` )
+    chmodSync( join( stub_bin, manager ), 0o755 )
+}
 const run = promisify( execFile )
 const tmux = args => run( `tmux`, [ `-L`, socket, ...args ] )
 const cli = args => run( process.execPath, [ join( repository, `src/index.js` ), ...args ], {
-    env: { ...process.env, HOME: root }, timeout: 15_000,
+    env: { ...process.env, HOME: root, PATH: `${ stub_bin }:${ process.env.PATH }` }, timeout: 15_000,
 } )
 const until = async ( description, check ) => {
     const deadline = Date.now() + 15_000

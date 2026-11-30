@@ -14,6 +14,7 @@
     "test:cli": "bun test tests",
     "test:web": "npm test --prefix web && npm run test:e2e --prefix web",
     "test:bridge": "node tests/e2e/web-bridge.js",
+    "test:slice": "node tests/e2e/web-threads-slice.js",
     "test:prune": "node tests/e2e/prune.js",
     "test:e2e": "node tests/e2e/run.js",
     "test:all": "node scripts/test-all.js",

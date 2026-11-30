@@ -9,8 +9,8 @@
  *   BABYSIT_TEST_CONCURRENCY=N               suites running at once (default min( 4, cpus ))
  *
  * Every suite owns its temp root, tmux socket and ports (OS-assigned), so they
- * only conflict where one needs what another builds: `close` starts a
- * container from the fake image that `e2e` builds, and `bridge` drives the web
+ * only conflict where one needs what another builds: `close` and `slice` start
+ * containers from the fake image that `e2e` builds, and `bridge` drives the web
  * build that `web` produces, so each waits for its provider.
  */
 
@@ -32,6 +32,7 @@ const SUITES = [
     { name: `claude-controls`, script: `test:claude-controls`, weight: 1 },
     { name: `numbers`, script: `test:numbers`, weight: 1 },
     { name: `close`, script: `test:close`, weight: 1, after: [ `e2e` ] },
+    { name: `slice`, script: `test:slice`, weight: 1, after: [ `e2e` ] },
 ]
 
 const default_concurrency = Math.min( 4, availableParallelism() )

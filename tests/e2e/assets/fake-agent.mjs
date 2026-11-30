@@ -323,9 +323,16 @@ const rl = createInterface( {
 
 let composer_ready = !composer_ready_by_agent[ agent_name ]
 
+// Codex redraws its empty composer after every turn; readiness (queue
+// delivery) needs that line near the pane bottom, not scrolled away.
+const redraw_composer = () => {
+    if( agent_name === `codex` ) console.log( `› Ask Codex to do anything` )
+}
+
 rl.on( `line`, line => {
-    if( composer_ready ) handle_prompt( line )
-    else record( `startup input ignored ${ JSON.stringify( line ) }` )
+    if( !composer_ready ) return record( `startup input ignored ${ JSON.stringify( line ) }` )
+    handle_prompt( line )
+    redraw_composer()
 } )
 rl.on( `close`, () => process.exit( 0 ) )
 

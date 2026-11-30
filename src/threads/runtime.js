@@ -425,6 +425,10 @@ export const create_thread_runtime = ( {
          */
         deliver( item, target ) {
             executor.target = target
+            // Readiness must be re-earned: an agent that stays (or looks) idle
+            // after the paste never flips ready → not ready, so without this
+            // reset ready_since stays null and the next item waits forever
+            readiness = { ready: false, blocked: null }
             ready_since = null
             return executor.deliver( item )
         },

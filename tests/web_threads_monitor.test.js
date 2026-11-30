@@ -131,6 +131,30 @@ describe( `asks`, () => {
 
 } )
 
+describe( `thread runtime delivery`, () => {
+
+    it( `sends back-to-back items to an agent that stays idle, each after a fresh settle window`, async () => {
+        const session = { babysit_id: `b3`, thread_id: `t3`, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers: [] }
+        const { runtime, sent, tick } = runtime_for( session )
+        runtime.start()
+        for( const text of [ `one`, `two` ] ) runtime.queue( { op: `add`, item: { id: randomUUID(), text, trigger: `idle` } } )
+
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        tick( 6 )
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        await runtime.deliver( runtime.next_delivery().item, `%1` )
+
+        // The pane never left idle; the second item still needs its own 5 s
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        expect( runtime.next_delivery() ).toBe( null )
+        tick( 6 )
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        await runtime.deliver( runtime.next_delivery().item, `%1` )
+        expect( sent.map( ( [ , text ] ) => text ) ).toEqual( [ `one`, `two` ] )
+    } )
+
+} )
+
 describe( `thread runtime state`, () => {
 
     it( `publishes readiness, needs, queue, stats and versions; an approval dialog is not ready`, () => {
