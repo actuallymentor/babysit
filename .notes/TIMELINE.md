@@ -281,3 +281,4 @@
 - 2026-11-29: Web thread-app redesign options menu published as artifact; awaiting user picks (see WEB_THREADS_REDESIGN.md)
 - 2026-11-30: Round 1 picks read; round 2 follow-up artifact published; 12 idea issues filed (#6–#17)
 - 2026-11-30: Round 2 read; round 3 final-questions artifact published
+- 2026-11-30: Plan v1 → v2 after phoneafriend (Codex gpt-6.1-sol ×5 personalities). Adopted: preset IDs not config paths (host cmd exec via YAML), dispatcher cgroup ownership (GOTCHA 133), durable receipts + uncertain delivery, locked store APIs, readiness ≠ idle (dialogs), transcript-ingester journal + backfill, stable thread_id, eligible-item queue selection, durable ask deliveries, attachment spool, single owner for monitor files, vertical-slice gate
