@@ -291,3 +291,58 @@ describe( `babysit queue`, () => {
     } )
 
 } )
+
+describe( `monitor loop with a thread runtime`, () => {
+
+    it( `delivers a due queue item before the yaml idle rule, then lets the rule fire`, async () => {
+        const { start_monitor } = await import( '../src/babysit/monitor.js' )
+        const original_now = Date.now
+        let now = Date.parse( `2026-11-30T12:00:00Z` )
+        Date.now = () => now
+        const session = { babysit_id: `b5`, thread_id: `t5`, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers: [] }
+        const store = { root: join( dir, `threads` ) }
+        const sent = []
+        const fired = []
+        const { mutate_queue: mutate, apply_queue_op: apply } = await import( '../src/threads/queue.js' )
+        mutate( `t5`, queue => apply( queue, { op: `add`, item: { id: `q1`, text: `queued hello`, trigger: `idle` } } ), store )
+
+        const runtime = create_thread_runtime( {
+            session, agent: get_agent( `claude` ), config: { idle_timeout_s: 20, prompts: {} }, rules: [], workspace: dir,
+            deps: { now: () => now, store, asks_store: { root: join( dir, `asks` ) }, bridge_directory: join( dir, `bridge` ),
+                send_text_fn: async ( target, text ) => sent.push( [ now, text ] ), run_python: null, model: null, settings: { enabled: false } },
+        } )
+        runtime.start()
+
+        let ticks = 0
+        try {
+            await start_monitor( {
+                session_name: `babysit_t5`,
+                config: { idle_timeout_s: 20 },
+                rules: [ { on: { type: `idle` }, do: `rule text`, timeout_s: 20, last_fired_at: 0 } ],
+                agent: get_agent( `claude` ),
+                thread: runtime,
+                has_session_fn: async () => ticks < 40,
+                capture_pane_fn: async () => CLAUDE_IDLE,
+                publish_agent_status_fn: async ( { agent_status } ) => agent_status,
+                publish_model_fn: async () => true,
+                execute_action_fn: async ( target, action ) => fired.push( [ now, action ] ),
+                write_loop_deadline_fn: () => {},
+                set_next_turn_fn: async () => true,
+                wait_fn: async () => {
+                    await Bun.sleep( 0 )
+                    ticks++
+                    now += 1_000
+                },
+            } )
+        } finally {
+            Date.now = original_now
+        }
+
+        expect( sent.map( ( [ , text ] ) => text ) ).toEqual( [ `queued hello` ] )
+        expect( fired.length ).toBeGreaterThan( 0 )
+        expect( fired[ 0 ][ 0 ] ).toBeGreaterThan( sent[ 0 ][ 0 ] )
+        expect( read_queue( `t5`, store ).items ).toEqual( [] )
+        expect( read_journal( `t5`, store ).map( entry => entry.meta?.type ) ).toEqual( expect.arrayContaining( [ `launch`, `queue`, `rule` ] ) )
+    } )
+
+} )

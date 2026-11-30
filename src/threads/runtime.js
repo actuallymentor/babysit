@@ -264,7 +264,9 @@ export const create_thread_runtime = ( {
             // The loop modifier follows the repeat item (a web delete stops --loop)
             const has_repeat = queue.items.some( item => item.trigger === `repeat` )
             const modifiers = session.modifiers || []
-            if( !has_repeat && modifiers.includes( `loop` ) ) {
+            // (an explicit --config idle rule is the loop itself: no item, keep the flag)
+            const config_loop = session.config_path && rules.some( rule => rule.on.type === `idle` )
+            if( !has_repeat && modifiers.includes( `loop` ) && !config_loop ) {
                 session.modifiers = modifiers.filter( modifier => modifier !== `loop` )
                 update_session_fn( session.babysit_id, { modifiers: session.modifiers } )
             } else if( has_repeat && !modifiers.includes( `loop` ) ) {
@@ -418,6 +420,9 @@ export const create_thread_runtime = ( {
             read_queue_cached()
             return { add: `Queued`, update: `Updated`, remove: `Removed`, move: `Moved`, pause: `Queue paused`, resume: `Queue resumed`, clear: `Queue cleared`, ack_uncertain: resolution === `drop` ? `Dropped` : `Will resend` }[ op ]
         },
+
+        /** Whether a pending repeat item (the loop) will nudge an idle agent */
+        has_repeat: () => !queue.paused && ( queue.items || [] ).some( item => item.trigger === `repeat` && item.state === `pending` ),
 
         /** A person typed or the web sent input: the queue is no longer "dry" */
         on_user_input() {

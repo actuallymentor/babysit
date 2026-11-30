@@ -485,7 +485,8 @@ export const cmd_monitor = async ( cmd ) => {
             waiting_s: config.watchdog_waiting_s,
             prompts: config.prompts,
             is_stuck: () => stuck_controller.stuck,
-            skips_idle: () => rules.some( rule => rule.on.type === `idle` ),
+            // The loop is a repeat queue item now; it nudges idle agents too
+            skips_idle: () => rules.some( rule => rule.on.type === `idle` ) || Boolean( thread?.has_repeat() ),
             judge: async ( { status, quiet_minutes } ) => judge_session( {
                 container_id: session.container_id,
                 screen: strip_ansi( await capture_history( tmux_target, 150 ) ),
