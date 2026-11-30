@@ -421,6 +421,26 @@ test( `stream: auth, headers, snapshot, change events, heartbeat`, async () => {
     }
 } )
 
+test( `stream: a dormant thread's doc (no live session) still emits thread:<id>`, async () => {
+    const env = await start_server( { config: { stream_heartbeat_ms: 150, stream_tick_ms: 25 } } )
+    try {
+        const cookie = await env.login()
+        // Closed thread: only the dispatcher's published doc, no session file
+        write_json( join( env.state_dir, `threads`, `dormant-1.json` ), { entries: [], protocol: 1, queue: { items: [] }, thread_id: `dormant-1` } )
+        const stream = await open_stream( env.origin, { cookie } )
+        const snapshot = event_data( await stream.wait_for( is_event( `snapshot` ) ) )
+        assert.ok( snapshot.threads[ `dormant-1` ] )
+
+        // A dormant queue edit republishes the doc
+        write_json( join( env.state_dir, `threads`, `dormant-1.json` ), { entries: [], protocol: 1, queue: { items: [ { id: `q1`, text: `later` } ] }, thread_id: `dormant-1` } )
+        const thread = event_data( await stream.wait_for( is_event( `thread:dormant-1` ) ) )
+        assert.equal( thread.thread_id, `dormant-1` )
+        stream.close()
+    } finally {
+        env.stop()
+    }
+} )
+
 test( `stream: read keys can stream, the cap answers 503, closed slots free up`, async () => {
     const env = await start_server( { config: { stream_max_clients: 2, stream_tick_ms: 25 } } )
     try {

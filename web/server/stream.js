@@ -14,7 +14,7 @@ const frame = ( event, data ) => `event: ${ event }\ndata: ${ JSON.stringify( da
  *   snapshot     { sessions, usage, views, host: {name: marker}, threads: {id: marker}, generated_at }
  *   sessions     { sessions, usage, views }    session files, usage or prefs changed
  *   host         { changed: {name: marker} }   fleet/prefs/asks/brief/results moved: refetch them
- *   thread:<id>  { thread_id, marker }         a live thread doc moved: refetch it
+ *   thread:<id>  { thread_id, marker }         a thread doc moved (live or dormant): refetch it
  * Comment frames (`: heartbeat`) keep proxies from idling the connection out.
  */
 export class StreamHub {
@@ -26,8 +26,6 @@ export class StreamHub {
         this.max_clients = max_clients
         this.tick_ms = tick_ms
         this.timer = null
-        // Live thread ids, refreshed whenever the session list is parsed
-        this.thread_ids = []
     }
 
     get size() {
@@ -55,7 +53,6 @@ export class StreamHub {
         } )
 
         const overview = this.bridge.overview()
-        this.thread_ids = this.live_thread_ids( overview.sessions )
 
         const client = {
             checked_at: Date.now(),
@@ -113,12 +110,9 @@ export class StreamHub {
         client.response.write( chunk )
     }
 
-    live_thread_ids( sessions ) {
-        return [ ...new Set( sessions.map( session => session.thread_id ).filter( Boolean ) ) ]
-    }
-
+    // Every published thread doc: a dormant thread's queue edits must refresh its open panel too
     thread_markers() {
-        return Object.fromEntries( this.thread_ids.map( id => [ id, this.bridge.thread_marker( id ) ] ) )
+        return this.bridge.thread_markers()
     }
 
     tick() {
@@ -132,7 +126,7 @@ export class StreamHub {
 
             // Parsed at most once per tick, however many clients are behind
             const sessions_frame = clients.some( client => client.sent.sessions !== marker )
-                ? frame( `sessions`, this.refresh_sessions() )
+                ? frame( `sessions`, this.bridge.overview() )
                 : null
             const threads = this.thread_markers()
 
@@ -174,14 +168,6 @@ export class StreamHub {
             // A broken read must not kill the poll; the next tick retries
             log.warn( `Stream tick failed:`, error.message )
         }
-    }
-
-    /** Re-parse the session list and learn which thread docs to watch. */
-    refresh_sessions() {
-        const overview = this.bridge.overview()
-        this.thread_ids = this.live_thread_ids( overview.sessions )
-
-        return overview
     }
 
 }

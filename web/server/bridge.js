@@ -13,6 +13,8 @@ const MAX_STATE_BYTES = 1_048_576
 const MAX_PUBLISHED_BYTES = 2 * 1_048_576
 const MAX_MESSAGE_BYTES = 16_384
 const MAX_QUEUED_REQUESTS = 64
+// Thread docs the SSE hub watches: live ones plus the dispatcher's closed history (≤ 200)
+const MAX_THREAD_DOCS = 1_000
 const ACCOUNT_USAGE_FILE = `account-usage.json`
 // Monitors refresh every 5 minutes; older figures are flagged, a day-old file is dropped.
 const ACCOUNT_USAGE_STALE_MS = 15 * 60_000
@@ -579,6 +581,24 @@ export class BridgeStore {
 
     thread_marker( thread_id ) {
         return IDENTIFIER.test( thread_id ) ? this.file_marker( join( this.state_dir, `threads`, `${ thread_id }.json` ) ) : null
+    }
+
+    /**
+     * Every published thread doc, live or dormant (the dispatcher republishes
+     * a closed thread's doc when its queue moves), as `{ thread_id: marker }`.
+     * @returns {Object<string, string>}
+     */
+    thread_markers() {
+        let names = []
+        try {
+            names = readdirSync( join( this.state_dir, `threads` ) ).filter( name => name.endsWith( `.json` ) ).slice( 0, MAX_THREAD_DOCS )
+        } catch { /* no thread docs yet */ }
+
+        return Object.fromEntries( names.flatMap( name => {
+            const thread_id = name.slice( 0, -`.json`.length )
+            const marker = IDENTIFIER.test( thread_id ) ? this.thread_marker( thread_id ) : null
+            return marker ? [ [ thread_id, marker ] ] : []
+        } ) )
     }
 
     // ── Attachment uploads ───────────────────────────────────────────
