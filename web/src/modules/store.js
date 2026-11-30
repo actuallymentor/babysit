@@ -251,6 +251,19 @@ export const watch_thread = thread_id => {
     }
 }
 
+// ── Sent message previews ───────────────────────────────────────────
+// In memory only: sent text never enters storage; the server tracks status
+
+const sent_previews = new Map()
+
+/** Remember a short preview of a text send, keyed by its request id. */
+export const remember_send = ( request_id, text ) => {
+    sent_previews.set( request_id, text.replace( /\s+/g, ` ` ).trim().slice( 0, 100 ) )
+    if( sent_previews.size > 40 ) sent_previews.delete( sent_previews.keys().next().value )
+}
+
+export const sent_preview = request_id => sent_previews.get( request_id )
+
 // ── Session details ─────────────────────────────────────────────────
 // Summaries carry counts only; a watched session's full detail (queue items,
 // plan, last reply, terminal) is refetched whenever its revision moves.

@@ -25,6 +25,9 @@ export const use_swipe = ( { right, left, hold } ) => {
     }
 
     const down = event => {
+        // A stale gesture (a hold with no click after it) must not eat this click
+        clearTimeout( gesture.current?.timer )
+        gesture.current = null
         if( event.pointerType === `mouse` ) return
         const timer = setTimeout( () => {
             if( !gesture.current || gesture.current.moved ) return

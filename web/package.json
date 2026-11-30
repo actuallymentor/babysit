@@ -15,7 +15,7 @@
     "lint": "eslint --fix .",
     "start": "node server/index.js",
     "test": "node --test test/*.test.js",
-    "test:e2e": "npm run build && node test/browser.e2e.js"
+    "test:e2e": "npm run build && node test/browser.e2e.js && node test/app.e2e.js"
   },
   "dependencies": {
     "mentie": "^0.5.4"

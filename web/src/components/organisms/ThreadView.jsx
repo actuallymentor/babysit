@@ -14,7 +14,7 @@ import { QueuePanel } from '../molecules/QueuePanel.jsx'
 import { Timeline } from '../molecules/Timeline.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { glyph_state, use_model } from '../../modules/triage.js'
-import { host, set_ui, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
+import { host, refresh_detail, sent_preview, set_ui, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
 import { rename, resume, set_notify } from '../../modules/actions.js'
 import { ago, AGENT_NAMES, duration, compact_number } from '../../modules/format.js'
 import { use_desktop } from '../../hooks/use_media.js'
@@ -155,6 +155,23 @@ const Skeleton = styled.div`
     @keyframes sweep { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 `
 
+const Sends = styled.ul`
+    color: var(--muted);
+    display: grid;
+    font-size: 0.8125rem;
+    gap: 0.125rem;
+    list-style: none;
+    margin: 0 0 0.375rem;
+    padding: 0 0.25rem;
+
+    li { display: flex; gap: 0.5rem; min-width: 0; }
+    strong { color: var(--text); flex-shrink: 0; font-weight: 600; }
+    span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+`
+
+const SEND_STATUS = { pending: `Queued`, claimed: `Delivering`, accepted: `Delivered to agent`, rejected: `Rejected`, failed: `Failed`, timed_out: `Timed out` }
+const UNSETTLED = [ `pending`, `claimed` ]
+
 const PLAN_ICONS = { done: CircleCheck, active: CircleDot, pending: Circle }
 
 const BLOCKED = {
@@ -232,6 +249,15 @@ export function ThreadView( { thread_id } ) {
     const doc = thread?.doc
     const asks = model.asks.filter( ask => ask.thread_id === thread_id && ask.status === `open` )
     const answer = asks.find( ask => ask.id === answer_id ) || null
+
+    // Text sends from this page, with the server's delivery status
+    const sends = ( detail?.pending || [] ).filter( entry => sent_preview( entry.request_id ) )
+    const unsettled = sends.some( entry => UNSETTLED.includes( entry.status ) )
+    useEffect( () => {
+        if( !unsettled || !session_id ) return
+        const timer = setInterval( () => refresh_detail( session_id ), 1_500 )
+        return () => clearInterval( timer )
+    }, [ unsettled, session_id ] )
 
     const respond = ask => {
         set_ui( { answer: { thread_id, ask_id: ask.id } } )
@@ -350,6 +376,13 @@ export function ThreadView( { thread_id } ) {
 
         { /* Composer */ }
         <Dock>
+            { sends.length > 0 && <Sends aria-label="Recent sends" aria-live="polite">
+                { sends.slice( -3 ).map( entry => <li key={ entry.request_id }>
+                    <strong>{ SEND_STATUS[ entry.status ] || `Delivery unknown` }</strong>
+                    <span>{ sent_preview( entry.request_id ) }</span>
+                    { entry.message && <span>{ entry.message }</span> }
+                </li> ) }
+            </Sends> }
             <Composer answer={ answer } clear_answer={ () => set_ui( { answer: null } ) } key={ thread_id } session={ session } textarea_ref={ composer_ref } thread_id={ thread_id } />
         </Dock>
 
