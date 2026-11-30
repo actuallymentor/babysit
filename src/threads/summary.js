@@ -1,0 +1,267 @@
+import { docker_command_prefix } from '../docker/run.js'
+import { list_claude_accounts, DEFAULT_ACCOUNT } from '../cli/claude_accounts.js'
+import { read_global_config } from '../babysit/yaml.js'
+import { run } from '../utils/exec.js'
+import { log } from '../utils/log.js'
+import { append_journal, read_thread_meta, update_thread_meta } from './journal.js'
+
+/**
+ * TL;DR + "where we're at": a small model reads what happened since the last
+ * summary and answers JSON { substantial, tldr, summary, plan }. A TL;DR
+ * entry lands only when it judged the stretch substantial; summary and plan
+ * refresh at every turn end. One call in flight per session; failures are
+ * logged and skipped. Kill switch: `web: { summaries: false }` in
+ * ~/.babysitrc.yaml.
+ *
+ * Model per family, same login as the session (decisions file):
+ *   Claude  → Haiku over HTTPS with the session account's setup-token;
+ *             without one, `claude -p --model haiku` inside the container
+ *   Codex / OpenCode → `codex exec -m <codex_small_model>` inside the container
+ */
+
+export const MIN_NEW_CHARS = 200
+export const RUNNING_INTERVAL_MS = 10 * 60_000
+const MAX_INPUT_CHARS = 16_000
+const MAX_TLDR = 160
+const MAX_SUMMARY = 600
+const MAX_PLAN = 12
+const EXEC_TIMEOUT_MS = 120_000
+const FETCH_TIMEOUT_MS = 60_000
+
+// Smallest listed model in Codex's own catalog (~/.codex/models_cache.json, CLI 0.171):
+// "gpt-6-luna — Fast and affordable model for easier tasks". Config: web.codex_small_model
+export const CODEX_SMALL_MODEL = `gpt-6-luna`
+const CLAUDE_SMALL_MODEL = `claude-haiku-5-5`
+// OAuth subscription tokens only answer requests that identify as Claude Code
+const CLAUDE_CODE_IDENTITY = `You are Claude Code, Anthropic's official CLI for Claude.`
+
+/**
+ * @param {Object} [options] - `{ read_global }` seam
+ * @returns {{ enabled: boolean, codex_small_model: string }}
+ */
+export const summary_settings = ( { read_global = read_global_config } = {} ) => {
+    const web = read_global()?.web || {}
+    return {
+        enabled: web.summaries !== false,
+        codex_small_model: typeof web.codex_small_model === `string` && /^[\w.-]{1,64}$/.test( web.codex_small_model ) ? web.codex_small_model : CODEX_SMALL_MODEL,
+    }
+}
+
+/**
+ * @param {Object} input
+ * @param {string} input.text - New transcript text (Person/Agent/Tool lines)
+ * @param {string|null} [input.summary] - Previous summary
+ * @param {Object[]} [input.plan] - The agent's own todo list, when it keeps one
+ * @returns {string} Prompt
+ */
+export const build_summary_prompt = ( { text, summary = null, plan = [] } ) => `You keep a busy person up to date on an autonomous coding agent's thread.
+
+Previous summary: ${ summary || `(none yet)` }
+${ plan?.length ? `Agent's own todo list:\n${ plan.map( item => `- [${ item.status }] ${ item.text }` ).join( `\n` ) }\n` : `` }
+New activity since the last update:
+<activity>
+${ text.slice( -MAX_INPUT_CHARS ) }
+</activity>
+
+Reply with only JSON:
+{"substantial": true or false, "tldr": "<= ${ MAX_TLDR } chars", "summary": "<= ${ MAX_SUMMARY } chars", "plan": [{"text": "...", "status": "pending" | "active" | "done"}]}
+
+- substantial: false for non-events (acknowledgements, idle check-ins, "keep going", retries with no new outcome)
+- tldr: what changed in this stretch, one line, outcome first
+- summary: where the whole thread is at now (goal, done, next), updating the previous summary
+- plan: the remaining steps, at most ${ MAX_PLAN }; prefer the agent's own todo list`
+
+/**
+ * Pull the JSON verdict out of a model reply.
+ * @param {string} output - Model text
+ * @returns {{ substantial: boolean, tldr: string, summary: string, plan: Object[] }|null}
+ */
+export const parse_summary = output => {
+
+    const text = String( output ?? `` )
+    const start = text.indexOf( `{` )
+    const end = text.lastIndexOf( `}` )
+    if( start < 0 || end <= start ) return null
+
+    try {
+        const value = JSON.parse( text.slice( start, end + 1 ) )
+        if( typeof value?.substantial !== `boolean` ) return null
+        const clean = ( string, max ) => String( string ?? `` ).replace( /\s+/g, ` ` ).trim().slice( 0, max )
+        return {
+            substantial: value.substantial,
+            tldr: clean( value.tldr, MAX_TLDR ),
+            summary: clean( value.summary, MAX_SUMMARY ),
+            plan: ( Array.isArray( value.plan ) ? value.plan : [] ).slice( 0, MAX_PLAN ).flatMap( item => {
+                const step = clean( item?.text, 200 )
+                return step ? [ { text: step, status: [ `pending`, `active`, `done` ].includes( item.status ) ? item.status : `pending` } ] : []
+            } ),
+        }
+    } catch {
+        return null
+    }
+
+}
+
+// ── Model seams ─────────────────────────────────────────────────────
+
+/**
+ * Haiku over HTTPS with a setup-token (the body-reading sibling of
+ * usage/providers.mjs claude_header_request). Never logs the token or body.
+ * @param {string} token - Claude setup-token
+ * @param {Object} [options] - `{ fetch_fn }` seam
+ * @returns {Function} async ( prompt ) => text
+ */
+export const claude_http_model = ( token, { fetch_fn = fetch } = {} ) => async prompt => {
+    const response = await fetch_fn( `https://api.anthropic.com/v1/messages`, {
+        method: `POST`,
+        headers: {
+            Authorization: `Bearer ${ token }`,
+            'anthropic-version': `2023-06-01`,
+            'anthropic-beta': `oauth-2025-04-20`,
+            'content-type': `application/json`,
+        },
+        body: JSON.stringify( {
+            model: CLAUDE_SMALL_MODEL,
+            max_tokens: 800,
+            system: CLAUDE_CODE_IDENTITY,
+            messages: [ { role: `user`, content: prompt } ],
+        } ),
+        signal: AbortSignal.timeout( FETCH_TIMEOUT_MS ),
+        redirect: `error`,
+    } )
+    if( !response.ok ) {
+        response.body?.cancel().catch( () => {} )
+        throw new Error( `Claude returned HTTP ${ response.status }` )
+    }
+    const body = await response.json()
+    return ( body?.content || [] ).filter( block => block?.type === `text` ).map( block => block.text ).join( `\n` )
+}
+
+// Borrow the agent's environment (staged credentials), like the watchdog judge
+const AGENT_ENV = `agent=$(pgrep -o -u node)
+if [ -n "$agent" ]; then
+    while IFS= read -r -d '' variable; do export "$variable"; done < /proc/$agent/environ
+fi
+exec timeout -k 5 110 "$@" < /dev/null`
+
+/**
+ * A headless CLI inside the session container (judge-style, /tmp workdir).
+ * @param {string} container_id - Session container
+ * @param {'claude'|'codex'} cli - Which CLI answers
+ * @param {Object} [options] - `{ run_command, codex_model }`
+ * @returns {Function} async ( prompt ) => text
+ */
+export const container_model = ( container_id, cli, { run_command = run, codex_model = CODEX_SMALL_MODEL } = {} ) => async prompt => {
+    const [ command, ...prefix ] = docker_command_prefix()
+    const argv = cli === `claude`
+        ? [ `claude`, `-p`, prompt, `--model`, `haiku`, `--no-session-persistence`, `--safe-mode`, `--strict-mcp-config`, `--tools`, `` ]
+        : [ `codex`, `exec`, `--ephemeral`, `--skip-git-repo-check`, `--sandbox`, `read-only`, `--color`, `never`, `-m`, codex_model, `-c`, `mcp_servers={}`, `-c`, `model_reasoning_effort=low`, prompt ]
+    return run_command( command, [ ...prefix, `exec`, `--user`, `node`, `--workdir`, `/tmp`, container_id, `bash`, `-c`, AGENT_ENV, `summary`, ...argv ], {}, EXEC_TIMEOUT_MS )
+}
+
+/**
+ * The model for a session: its family's smallest, on its own login.
+ * @param {Object} session - Stored session (agent, claude_account, container_id)
+ * @param {Object} [options] - `{ accounts, settings, run_command, fetch_fn }` seams
+ * @returns {Function|null} async ( prompt ) => text, or null when none can answer
+ */
+export const session_model = ( session, {
+    accounts = list_claude_accounts,
+    settings = summary_settings(),
+    run_command = run,
+    fetch_fn = fetch,
+} = {} ) => {
+
+    if( session.agent === `claude` ) {
+        const name = session.claude_account || DEFAULT_ACCOUNT
+        const token = accounts().find( account => account.name === name )?.token
+        if( token ) return claude_http_model( token, { fetch_fn } )
+        return session.container_id ? container_model( session.container_id, `claude`, { run_command } ) : null
+    }
+
+    return session.container_id ? container_model( session.container_id, `codex`, { run_command, codex_model: settings.codex_small_model } ) : null
+
+}
+
+// ── Summarizer ──────────────────────────────────────────────────────
+
+/**
+ * One per live thread. Text accumulates between calls; `run` summarizes it
+ * when there is enough, at most one call at a time.
+ * @param {Object} options
+ * @param {string} options.thread_id - Thread
+ * @param {Function|null} options.model - async ( prompt ) => text
+ * @param {boolean} [options.enabled=true] - Kill switch
+ * @param {Function} [options.on_change] - Called after meta or journal changed
+ * @param {Object} [options.store] - `{ root }` (tests)
+ * @param {Function} [options.now=Date.now] - Clock seam
+ * @returns {{ add: Function, run: Function, due: Function, busy: boolean }}
+ */
+export const create_summarizer = ( { thread_id, model, enabled = true, on_change = () => {}, store = {}, now = Date.now } ) => {
+
+    let pending = ``
+    let in_flight = null
+    let last_at = now()
+
+    const summarize = async ( { turn_end } ) => {
+        const text = pending
+        pending = ``
+        last_at = now()
+
+        const meta = read_thread_meta( thread_id, store )
+        const verdict = parse_summary( await model( build_summary_prompt( { text, summary: meta.summary, plan: meta.plan } ) ) )
+        if( !verdict ) throw new Error( `model answered without a summary` )
+
+        if( verdict.substantial && verdict.tldr ) append_journal( thread_id, [ { kind: `tldr`, text: verdict.tldr, meta: { turn_end } } ], store )
+        if( turn_end || verdict.substantial ) {
+            update_thread_meta( thread_id, current => ( {
+                ...current,
+                summary: verdict.summary || current.summary || null,
+                // The agent's own todo list outranks the model's guess
+                ...current.plan_source === `agent` ? {} : { plan: verdict.plan },
+                summary_at: new Date( now() ).toISOString(),
+            } ), store )
+        }
+        on_change()
+        return verdict
+    }
+
+    return {
+
+        get busy() {
+            return Boolean( in_flight )
+        },
+
+        /** New transcript text since the last summary */
+        add( text ) {
+            if( text ) pending = `${ pending }\n${ text }`.slice( -MAX_INPUT_CHARS )
+        },
+
+        /** While running: every RUNNING_INTERVAL_MS */
+        due: () => now() - last_at >= RUNNING_INTERVAL_MS,
+
+        /**
+         * @param {Object} [options]
+         * @param {boolean} [options.turn_end=false] - Refresh summary and plan too
+         * @returns {Promise<Object|null>} Verdict, or null when skipped
+         */
+        run( { turn_end = false } = {} ) {
+            if( !enabled || !model || in_flight ) return Promise.resolve( null )
+            if( pending.trim().length < MIN_NEW_CHARS ) {
+                last_at = now()
+                return Promise.resolve( null )
+            }
+            in_flight = summarize( { turn_end } )
+                .catch( error => {
+                    log.info( `Thread summary skipped for ${ thread_id }: ${ error.message }` )
+                    return null
+                } )
+                .finally( () => {
+                    in_flight = null
+                } )
+            return in_flight
+        },
+
+    }
+
+}
