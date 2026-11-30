@@ -1,5 +1,5 @@
 import { is_agent } from '../agents/index.js'
-import { effort_help, exit_help, loop_help, model_help, reset_help, stuck_help } from '../docker/assets/effort/command.mjs'
+import { ask_help, effort_help, exit_help, loop_help, model_help, reset_help, stuck_help } from '../docker/assets/effort/command.mjs'
 import { usage_help } from '../docker/assets/usage/command.mjs'
 import { FLAGS, LAUNCH_FLAG_ROWS, dashed, format_rows, options_table } from './registry.js'
 
@@ -655,6 +655,7 @@ Examples:
     model: () => model_help,
     exit: () => exit_help,
     stuck: () => stuck_help,
+    ask: () => ask_help,
     loop: () => loop_help,
     reset: () => reset_help,
 

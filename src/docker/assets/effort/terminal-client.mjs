@@ -9,11 +9,11 @@ const describe = record => {
 }
 
 /** Queue native terminal controls without waiting on the calling agent's turn. */
-export async function terminal_request( operation, { value, target, status_id } = {} ) {
+export async function terminal_request( operation, { value, target, status_id, text } = {} ) {
     const launch_id = process.env.BABYSIT_CONTROL_ID
     if( status_id ) return describe( control_store( { action: `status`, launch_id, id: status_id } ) )
     const id = randomUUID()
-    control_store( { action: `enqueue`, launch_id, id, operation, value, target, session_id: process.env.BABYSIT_EFFORT_SESSION_ID } )
+    control_store( { action: `enqueue`, launch_id, id, operation, value, target, text, session_id: process.env.BABYSIT_EFFORT_SESSION_ID } )
     // Return promptly to a tool caller. The host can finish an owned dialog
     // independently after this shell returns, including mid-turn requests.
     const deadline = Date.now() + ( value === undefined ? 8_000 : 2_000 )

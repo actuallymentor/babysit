@@ -109,6 +109,28 @@ Example:
 /** Clear the context and resend the initial prompt. */
 export const run_reset = args => session_request( `reset`, reset_help, args )
 
+export const ask_help = `Usage: babysit ask "note for your person"
+Leaves a note (question, decision, heads-up) for the person who runs this session
+and returns at once; keep working. Their answer arrives later as a message that starts
+"This is a response to your note". Up to 4000 characters.
+
+Example:
+  babysit ask "Should the migration drop the legacy table or keep it read-only?"`
+
+export const ASK_ACKNOWLEDGEMENT = `Noted for your person; keep working.`
+
+/** Leave a non-blocking note for the person; the host files it per repository. */
+export const run_ask = async ( args, { request = terminal_request } = {} ) => {
+    if( args.includes( `--help` ) || args.includes( `-h` ) ) return ask_help
+    const status_index = args.indexOf( `--status` )
+    if( !process.env.BABYSIT_CONTROL_ID ) throw new Error( `babysit ask runs inside a managed session` )
+    if( status_index >= 0 ) return request( `ask`, { status_id: args[ status_index + 1 ] } )
+    const text = args.join( ` ` ).trim()
+    if( !text ) throw new Error( ask_help )
+    if( text.length > 4_000 ) throw new Error( `babysit ask takes at most 4000 characters` )
+    return request( `ask`, { text } )
+}
+
 export const loop_help = `Usage: babysit loop [--status <request-id>]
 Toggles --loop for this session: when idle, Babysit types LOOP.md (or "Keep going").
 
