@@ -19,7 +19,7 @@ const Card = styled( Link )`
     &:hover { box-shadow: 0 4px 14px rgb(0 0 0 / 8%); transform: translateY(-1px); }
     > div { align-items: center; display: flex; gap: 0.5rem; min-width: 0; }
     strong { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    time { color: var(--muted); font-size: 0.75rem; margin-left: auto; }
+    time { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; margin-left: auto; white-space: nowrap; }
     p { color: var(--muted); display: -webkit-box; font-size: 0.875rem; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: ${ ( { $lines } ) => $lines }; }
     small { color: var(--muted); font-size: 0.75rem; }
 `

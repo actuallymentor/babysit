@@ -12,7 +12,8 @@ export async function drive_bridge_browser( { origin, token, session_id, message
         const page = await browser.newPage()
         const errors = []
         page.on( `pageerror`, error => errors.push( error.message ) )
-        await page.setViewport( { deviceScaleFactor: 2, height: 844, isMobile: true, width: 390 } )
+        // A touch phone: Enter in the composer is a newline there, so multi-line text types as-is
+        await page.setViewport( { deviceScaleFactor: 2, hasTouch: true, height: 844, isMobile: true, width: 390 } )
         await page.goto( origin, { waitUntil: `networkidle2` } )
         await page.type( `input[name="access-key"]`, token )
         await page.click( `button[type="submit"]` )
@@ -31,7 +32,7 @@ export async function drive_bridge_browser( { origin, token, session_id, message
         if( verify_receipt ) await verify_receipt( message )
         const preview = message.replace( /\s+/g, ` ` ).trim().slice( 0, 100 )
         await page.waitForFunction( expected => [ ...document.querySelectorAll( `[aria-label="Recent sends"] li` ) ].some( item =>
-            item.querySelector( `p` )?.textContent === expected && item.querySelector( `strong` )?.textContent === `Delivered to agent`
+            item.querySelector( `span` )?.textContent === expected && item.querySelector( `strong` )?.textContent === `Delivered to agent`
         ), { timeout: 20_000 }, preview )
         assert.equal( await page.$eval( `textarea[aria-label="Message"]`, element => element.value ), `` )
         assert.deepEqual( errors, [] )
@@ -50,7 +51,6 @@ export async function drive_bridge_menu( { origin, token, name } ) {
         const page = await browser.newPage()
         const errors = []
         page.on( `pageerror`, error => errors.push( error.message ) )
-        await page.setViewport( { deviceScaleFactor: 2, height: 844, isMobile: true, width: 390 } )
         await page.setViewport( { height: 900, width: 1280 } )
         await page.goto( origin, { waitUntil: `networkidle2` } )
         await page.type( `input[name="access-key"]`, token )
@@ -59,14 +59,18 @@ export async function drive_bridge_menu( { origin, token, name } ) {
         // Desktop rows carry a ⋯ menu; the item needs monitor-published actions, which can land late
         const trigger = `[aria-label="Actions for ${ name }"]`
         await page.waitForSelector( trigger )
-        await page.waitForFunction( selector => {
-            document.querySelector( selector ).click()
-            const item = document.querySelector( `[role="menu"] [data-item="quiet"]` )
-            if( item && !item.disabled ) return true
-            document.querySelector( selector ).click()
-            return false
-        }, { polling: 500, timeout: 20_000 }, trigger )
-        await page.click( `[role="menu"] [data-item="quiet"]` )
+        const deadline = Date.now() + 20_000
+        while( true ) {
+            await page.click( trigger )
+            const item = await page.waitForSelector( `[role="menu"] [data-item="quiet"]`, { timeout: 2_000 } ).catch( () => null )
+            if( item && !await item.evaluate( element => element.disabled ) ) {
+                await item.click()
+                break
+            }
+            if( Date.now() > deadline ) throw new Error( `Move to quiet never became available` )
+            await page.keyboard.press( `Escape` )
+            await new Promise( resolve_wait => setTimeout( resolve_wait, 500 ) )
+        }
 
         // The thread lands in the quiet drawer once the monitor parks it
         await page.click( `summary::-p-text(Quiet)` )

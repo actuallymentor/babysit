@@ -14,7 +14,7 @@ import { QueuePanel } from '../molecules/QueuePanel.jsx'
 import { Timeline } from '../molecules/Timeline.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { glyph_state, use_model } from '../../modules/triage.js'
-import { host, refresh_detail, sent_preview, set_ui, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
+import { host, recent_sends, refresh_detail, sent_preview, set_ui, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
 import { rename, resume, set_notify } from '../../modules/actions.js'
 import { ago, AGENT_NAMES, duration, compact_number } from '../../modules/format.js'
 import { use_desktop } from '../../hooks/use_media.js'
@@ -252,7 +252,9 @@ export function ThreadView( { thread_id } ) {
 
     // Text sends from this page, with the server's delivery status
     const sends = ( detail?.pending || [] ).filter( entry => sent_preview( entry.request_id ) )
-    const unsettled = sends.some( entry => UNSETTLED.includes( entry.status ) )
+    // Poll while a recent send has no final status yet (status changes move no revision)
+    const settled = new Set( sends.filter( entry => !UNSETTLED.includes( entry.status ) ).map( entry => entry.request_id ) )
+    const unsettled = Boolean( session_id ) && recent_sends( session_id ).some( request_id => !settled.has( request_id ) )
     useEffect( () => {
         if( !unsettled || !session_id ) return
         const timer = setInterval( () => refresh_detail( session_id ), 1_500 )

@@ -129,7 +129,7 @@ export function AsksPage() {
                 { closed.map( ask => <Item key={ ask.id }>
                     <div><CircleCheck aria-hidden="true" strokeWidth={ 1.5 } /><span>{ ask.repo_name || ask.repo_key }</span><span>{ ask.status }</span>{ ask.delivery?.state && <span>answer { ask.delivery.state === `pending` ? `waiting for a session` : ask.delivery.state }</span> }</div>
                     <p>{ ask.text }</p>
-                    { ask.response && <p style={ { color: `var(--muted)` } }>↳ { ask.response }</p> }
+                    { ask.response && <p style={ { color: `var(--muted)` } }>Answer: { ask.response }</p> }
                 </Item> ) }
             </List>
         </> }

@@ -38,7 +38,13 @@ const Glyph = styled.span`
     svg { flex-shrink: 0; height: 0.875rem; width: 0.875rem; }
 
     ${ ( { $labelled } ) => $labelled
-        ? css`padding: 0.15rem 0.55rem 0.15rem 0.45rem;`
+        ? css`
+            flex-shrink: 1;
+            max-width: 100%;
+            min-width: 0;
+            padding: 0.15rem 0.55rem 0.15rem 0.45rem;
+            span { overflow: hidden; text-overflow: ellipsis; }
+        `
         : css`height: 1.5rem; width: 1.5rem;` }
     ${ ( { $pulse } ) => $pulse && css`svg { animation: ${ pulse } 2.4s ease-in-out infinite; }` }
 `

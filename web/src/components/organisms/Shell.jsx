@@ -1,4 +1,4 @@
-import { Link, NavLink, useLocation, useMatch } from 'react-router-dom'
+import { Link, NavLink, useMatch } from 'react-router-dom'
 import { CloudOff, Columns3, Inbox, ListOrdered, MessageCircleQuestion, MessagesSquare, Newspaper, PanelLeftClose, PanelLeftOpen, RefreshCw, SquarePen } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
@@ -196,7 +196,6 @@ export function Shell( { menu, has_update, update, children } ) {
 
     const desktop = use_desktop()
     const model = use_model()
-    const { pathname } = useLocation()
     const thread_match = useMatch( `/t/:thread_id` )
     const rail = model.prefs.view.rail
     const needs = model.needs.length
@@ -243,11 +242,10 @@ export function Shell( { menu, has_update, update, children } ) {
 
     // Phone: a chat-app stack; inside a thread the thread header replaces the top bar and tabs
     const in_thread = Boolean( thread_match )
-    const titles = { '/': `Inbox`, '/threads': `Threads`, '/asks': `Asks`, '/board': `State board`, '/outbox': `Outbox`, '/about': `About`, '/api-docs': `API` }
 
     return <Phone $tabs={ !in_thread }>
         { in_thread ? <div /> : <TopBar>
-            <Brand to="/"><img alt="" src="/icon.svg" />{ titles[ pathname ] || `Babysit` }</Brand>
+            <Brand to="/"><img alt="" src="/icon.svg" />Babysit</Brand>
             { update_button }
             <AppMenu { ...menu } />
         </TopBar> }

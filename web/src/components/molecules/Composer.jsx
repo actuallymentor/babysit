@@ -4,7 +4,7 @@ import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { can, host_op, message_op, new_request_id, queue_op, upload_image } from '../../modules/data.js'
-import { remember_send, submit, toast } from '../../modules/store.js'
+import { refresh_detail, remember_send, submit, toast } from '../../modules/store.js'
 import { read_draft, write_draft } from '../../modules/drafts.js'
 import { local_input_time } from '../../modules/format.js'
 import { use_coarse } from '../../hooks/use_media.js'
@@ -161,8 +161,9 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         const ids = attachments.map( attachment => attachment.id ).filter( Boolean )
         const operation = message_op( session, text, ids )
         operation.body.request_id = request_id()
-        remember_send( operation.body.request_id, text )
-        return attempt( operation, `Send` )
+        remember_send( operation.body.request_id, text, session.session_id )
+        // Pull the server's delivery status for "Recent sends" right away
+        return attempt( operation, `Send` ).then( () => refresh_detail( session.session_id ) )
     }
 
     const answer_on_idle = () => valid && attempt( host_op( `ask`, { ask_id: answer.id, op: `respond`, text, deliver: `idle`, request_id: request_id() } ), `Answer` )
