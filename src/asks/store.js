@@ -209,8 +209,7 @@ export const release_claim = ( repo_key, ask_id, from_thread, { root = ASKS_DIR 
     mutate_asks( repo_key, document => {
         const ask = document.asks.find( entry => entry.id === ask_id )
         if( ask?.delivery?.state !== `queued` || ask.delivery.thread_id !== from_thread ) return
-        const { thread_id, claimed_at, ...delivery } = ask.delivery
-        ask.delivery = { ...delivery, state: `pending` }
+        ask.delivery = { state: `pending`, deliver: ask.delivery.deliver }
         released = true
     }, root )
     return released
