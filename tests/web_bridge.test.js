@@ -349,6 +349,36 @@ describe( `per-session web bridge`, () => {
         expect( readdirSync( join( directory, `monitor-receipts` ) ) ).toEqual( [] )
     } )
 
+    it( `prunes other launches' receipts one by one, never a live launch's`, () => {
+        const directory = make_directory()
+        initialize_web_bridge( { directory } )
+        const root = join( directory, `monitor-receipts` )
+        const week_ago = ( Date.now() - 8 * 86_400_000 ) / 1_000
+        const receipt = ( launch, name, old ) => {
+            mkdirSync( join( root, launch, `receipts` ), { recursive: true } )
+            const path = join( root, launch, `receipts`, `${ name }.json` )
+            writeFileSync( path, `{}` )
+            if( old ) utimesSync( path, week_ago, week_ago )
+            return path
+        }
+        // Dead launch: an old and a fresh receipt; the folder itself looks ancient
+        receipt( `dead`, `old`, true )
+        receipt( `dead`, `fresh`, false )
+        utimesSync( join( root, `dead` ), week_ago, week_ago )
+        // Dead launch with only old receipts: the whole folder goes
+        receipt( `gone`, `old`, true )
+        // Live launch (fresh state file): old receipts and all stay
+        receipt( `live`, `old`, true )
+        utimesSync( join( root, `live` ), week_ago, week_ago )
+        writeFileSync( join( directory, `state`, `live.json` ), `{}` )
+
+        create_web_bridge( { session: make_session(), tmux_target: `%42`, directory, epoch: `launch-epoch`, list_sessions_fn: async () => [], refresh_usage_fn: async () => false } ).close()
+
+        expect( readdirSync( join( root, `dead`, `receipts` ) ) ).toEqual( [ `fresh.json` ] )
+        expect( readdirSync( root ).sort() ).toEqual( [ `dead`, `live` ] )
+        expect( readdirSync( join( root, `live`, `receipts` ) ) ).toEqual( [ `old.json` ] )
+    } )
+
     it( `refuses web restarts outside web.roots, like the dispatcher`, async () => {
         const runs = []
         const outside = make_directory()

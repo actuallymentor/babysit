@@ -232,16 +232,48 @@ const default_receipts_root = ( directory, session_id ) => directory === WEB_BRI
     ? join( WEB_HOST_DIR, `monitor-receipts`, session_id )
     : join( directory, `monitor-receipts`, session_id )
 
-// Drop other launches' receipt folders untouched for a week (crashed monitors never close)
-const prune_launch_receipts = ( root, now_ms ) => {
-    const parent = join( root, `..` )
-    try {
-        for( const entry of readdirSync( parent, { withFileTypes: true } ) ) {
-            const path = join( parent, entry.name )
-            if( entry.isDirectory() && path !== root && now_ms - lstatSync( path ).mtimeMs > RECEIPT_TTL_MS ) rmSync( path, { recursive: true, force: true } )
+// A launch whose monitor wrote its state file this recently is alive
+const LIVE_STATE_MS = 10 * 60_000
+
+/**
+ * Other launches' receipts (crashed monitors never close): each receipt goes
+ * by its own mtime, and a launch's folder only once it is empty and the
+ * launch has no fresh state file. Folder mtimes say nothing (a write inside
+ * receipts/ never touches the launch folder).
+ * @param {string} root - This launch's receipts root
+ * @param {string} state_dir - Bridge state folder (`<babysit_id>.json` per live launch)
+ * @param {number} now_ms - Epoch ms
+ */
+const prune_launch_receipts = ( root, state_dir, now_ms ) => {
+    const age = path => {
+        try {
+            return now_ms - lstatSync( path ).mtimeMs
+        } catch {
+            return Infinity
         }
+    }
+    let entries = []
+    try {
+        entries = readdirSync( join( root, `..` ), { withFileTypes: true } )
     } catch {
-        // Nothing to prune yet
+        return
+    }
+    for( const entry of entries ) {
+        const launch = join( root, `..`, entry.name )
+        if( !entry.isDirectory() || launch === root ) continue
+        if( age( join( state_dir, `${ entry.name }.json` ) ) < LIVE_STATE_MS ) continue
+        try {
+            const receipts = join( launch, `receipts` )
+            const names = existsSync( receipts ) ? readdirSync( receipts ).filter( name => name.endsWith( `.json` ) ) : []
+            const left = names.filter( name => {
+                if( age( join( receipts, name ) ) <= RECEIPT_TTL_MS ) return true
+                rmSync( join( receipts, name ), { force: true } )
+                return false
+            } )
+            if( !left.length ) rmSync( launch, { recursive: true, force: true } )
+        } catch ( error ) {
+            log.debug( `Could not prune receipts of ${ entry.name }: ${ error.message }` )
+        }
     }
 }
 
@@ -330,7 +362,7 @@ export const create_web_bridge = ( {
 
     const paths = web_bridge_paths( directory )
     const receipt_options = { root: receipts_root || default_receipts_root( directory, session_id ), now: now_fn }
-    prune_launch_receipts( receipt_options.root, now_fn() )
+    prune_launch_receipts( receipt_options.root, paths.state, now_fn() )
     const state_path = join( paths.state, `${ session_id }.json` )
     const results = []
     const candidates = []
