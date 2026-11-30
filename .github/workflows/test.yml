@@ -32,7 +32,7 @@ jobs:
             suites: e2e
             e2e_only: recovery
           - name: e2e sessions
-            suites: e2e close
+            suites: e2e close slice
             e2e_skip: recovery
     env:
       LANG: C.UTF-8
