@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -9,7 +9,7 @@ import { create_dispatcher } from '../src/web_host/dispatcher.js'
 import { REPLACED_MESSAGE } from '../src/web_host/fence.js'
 import { launch_argv, run_web_op } from '../src/web_host/op.js'
 import { owned_argv } from '../src/web_host/spawn.js'
-import { begin_receipt, read_receipt } from '../src/web_host/receipts.js'
+import { begin_receipt, finish_receipt, read_receipt } from '../src/web_host/receipts.js'
 import { read_prefs } from '../src/web_host/prefs.js'
 import { read_queue } from '../src/threads/queue.js'
 import { add_ask, read_asks, repo_key_for } from '../src/asks/store.js'
@@ -323,6 +323,49 @@ describe( `dispatcher`, () => {
         await world.settle()
         expect( read_receipt( ID( 40 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: `Invalid request schema` } )
         expect( existsSync( join( world.paths.inflight, `host--${ ID( 40 ) }.json` ) ) ).toBe( false )
+    } )
+
+    it( `reconciles claims a dead dispatcher left in inflight/ by receipt, never re-running one`, async () => {
+        const world = make_world( { records: [ { babysit_id: `b1`, agent: `claude`, original_pwd: `/x`, thread_id: `t1` } ] } )
+        world.live_state( `b1`, `e1` )
+        const strand = ( request_id, body, age_ms = 0 ) => {
+            const path = join( world.paths.inflight, `host--${ request_id }.json` )
+            writeFileSync( path, JSON.stringify( { protocol: 1, request_id, ...body } ), { mode: 0o600 } )
+            const at = new Date( Date.now() - age_ms )
+            utimesSync( path, at, at )
+        }
+
+        // No receipt: never started, so it runs now
+        strand( ID( 60 ), { kind: `notify`, thread_id: `t1`, level: `mute` } )
+        // No receipt but too old: expired, not run
+        strand( ID( 61 ), { kind: `notify`, thread_id: `t1`, level: `turn` }, 60_000 )
+        // Quick kind claimed: died mid-run, uncertain, not re-run
+        begin_receipt( ID( 62 ), { kind: `prefs` }, { root: world.host_root } )
+        strand( ID( 62 ), { kind: `prefs`, patch: { pins: [ `x` ] } } )
+        // Lifecycle claimed, child never started (no log, no result)
+        begin_receipt( ID( 63 ), { kind: `close` }, { root: world.host_root } )
+        strand( ID( 63 ), { kind: `close`, babysit_id: `b1`, epoch: `e1` } )
+        // Lifecycle claimed, child started (log exists): left for its result
+        begin_receipt( ID( 64 ), { kind: `close` }, { root: world.host_root } )
+        mkdirSync( join( world.host_root, `ops` ), { recursive: true } )
+        writeFileSync( join( world.host_root, `ops`, `${ ID( 64 ) }.log` ), `closing\n` )
+        strand( ID( 64 ), { kind: `close`, babysit_id: `b1`, epoch: `e1` } )
+        // Already settled: stays as it was
+        begin_receipt( ID( 65 ), { kind: `notify` }, { root: world.host_root } )
+        finish_receipt( ID( 65 ), { status: `done`, message: `Saved` }, { root: world.host_root } )
+        strand( ID( 65 ), { kind: `notify`, thread_id: `t1`, level: `needs` } )
+
+        await world.settle()
+
+        expect( world.ops ).toEqual( [] )
+        expect( read_prefs( { path: world.prefs_path } ) ).toMatchObject( { notify: { t1: `mute` }, pins: [] } )
+        expect( read_receipt( ID( 60 ), { root: world.host_root } ) ).toMatchObject( { state: `done` } )
+        expect( read_receipt( ID( 61 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: `Request expired` } )
+        expect( read_receipt( ID( 62 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: expect.stringMatching( /Interrupted/ ) } )
+        expect( read_receipt( ID( 63 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: expect.stringMatching( /before it started/ ) } )
+        expect( read_receipt( ID( 64 ), { root: world.host_root } ).state ).toBe( `claimed` )
+        expect( read_receipt( ID( 65 ), { root: world.host_root } ) ).toMatchObject( { state: `done`, message: `Saved` } )
+        expect( readdirSync( world.paths.inflight ) ).toEqual( [] )
     } )
 
     it( `finishes receipts from results a previous dispatcher's child wrote`, async () => {
