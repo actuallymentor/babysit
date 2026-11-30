@@ -16,7 +16,7 @@ import { join } from 'path'
 import { stripVTControlCharacters } from 'util'
 
 import { log } from '../utils/log.js'
-import { send_text } from '../tmux/send.js'
+import { send_keys, send_text } from '../tmux/send.js'
 import { get_session_attachment, get_session_pane, list_sessions, mark_read, shelve_session } from '../tmux/session.js'
 import { is_idle_session, session_status, session_title } from '../cli/list.js'
 import { run_babysit } from '../utils/run_babysit.js'
@@ -27,6 +27,7 @@ import { ProtocolError, validate_monitor_request } from './protocol.js'
 import { refresh_account_usage } from './account_usage.js'
 import { load_session } from '../sessions/store.js'
 import { cached_usage, host_cpu_percent } from '../docker/stats.js'
+import { STAGING_DIR, claim_attachment, copy_attachments, sweep_expired, with_attachments } from '../threads/attachments.js'
 
 const MAX_REQUEST_BYTES = 24 * 1_024
 const MAX_SCREEN_CHARACTERS = 65_536
@@ -168,10 +169,18 @@ const read_claimed_request = ( path, now_ms ) => {
 }
 
 // Request kinds this monitor executes; published as `capabilities` so the web
-// can hide controls an older or partial monitor would refuse
-export const MONITOR_CAPABILITIES = [ `text`, `action` ]
+// can hide controls an older or partial monitor would refuse. `attachments`
+// is a capability, not a kind: text requests may carry upload ids.
+export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `queue`, `attachments` ]
+// Without a thread runtime (queue store, container) a bridge only types and presses keys
+const BASIC_CAPABILITIES = [ `text`, `action`, `keys` ]
 
-const validate_request = ( request, expected ) => {
+// Key pad names → tmux key names
+export const TMUX_KEYS = { esc: `Escape`, enter: `Enter`, up: `Up`, down: `Down`, tab: `Tab`, ctrl_c: `C-c` }
+
+const UPLOAD_SWEEP_MS = 60_000
+
+const validate_request = ( request, expected, capabilities = MONITOR_CAPABILITIES ) => {
 
     try {
         validate_monitor_request( request )
@@ -184,8 +193,8 @@ const validate_request = ( request, expected ) => {
         throw new RejectedRequest( `Session changed; refresh and try again` )
     }
     if( request.request_id !== expected.request_id ) throw new RejectedRequest( `Request id mismatch` )
-    if( !MONITOR_CAPABILITIES.includes( request.kind ) ) throw new RejectedRequest( `This session cannot do that yet; restart it to enable` )
-    if( request.kind === `text` && request.attachments?.length ) throw new RejectedRequest( `This session cannot take attachments yet; restart it to enable` )
+    if( !capabilities.includes( request.kind ) ) throw new RejectedRequest( `This session cannot do that yet; restart it to enable` )
+    if( request.kind === `text` && request.attachments?.length && !capabilities.includes( `attachments` ) ) throw new RejectedRequest( `This session cannot take attachments yet; restart it to enable` )
 
     return request
 
@@ -218,6 +227,9 @@ const standalone_completion_reader = session => {
  * @param {Object} [options.completion_reader] - Launch-bound completed reply reader
  * @param {Function} [options.load_session_fn=load_session] - Session record reader for cached container usage
  * @param {Function} [options.refresh_usage_fn=refresh_account_usage] - Shared account usage refresher
+ * @param {Function} [options.send_keys_fn=send_keys] - Key sender seam
+ * @param {Object|null} [options.thread=null] - Thread runtime: `{ state(listing), queue(request) }` adds queue, readiness and thread fields
+ * @param {Function|null} [options.stage_fn] - async ( staged ) => container paths; enables attachments
  * @returns {Object} Monitor bridge controller
  */
 export const create_web_bridge = ( {
@@ -235,6 +247,9 @@ export const create_web_bridge = ( {
     completion_reader = standalone_completion_reader( session ),
     load_session_fn = load_session,
     refresh_usage_fn = refresh_account_usage,
+    send_keys_fn = send_keys,
+    thread = null,
+    stage_fn = session?.container_id ? staged => copy_attachments( session.container_id, staged ) : null,
 } ) => {
 
     const session_id = session?.babysit_id
@@ -258,6 +273,13 @@ export const create_web_bridge = ( {
     let usage_checked_at = -Infinity
     let listing = { last_opened: null, unread: false, parked: false, status: null, title: null }
     let listing_read_at = -Infinity
+    let swept_at = -Infinity
+    // Text with attachments waits for its docker cp; later requests wait behind it
+    let staging = null
+    const staged_sends = []
+    const capabilities = thread
+        ? MONITOR_CAPABILITIES.filter( kind => kind !== `attachments` || stage_fn )
+        : BASIC_CAPABILITIES
 
     // The monitor's sampler caches docker stats on the session record; reuse it.
     const read_container = () => {
@@ -342,10 +364,12 @@ export const create_web_bridge = ( {
         // action requests as schema errors, so the web offers them nothing.
         actions: [ ...ACTIONS ],
         // Request kinds this monitor executes (web hides the rest)
-        capabilities: [ ...MONITOR_CAPABILITIES ],
+        capabilities: [ ...capabilities ],
         // The stable conversation this launch belongs to; repo key = `workspace`
         thread_id: session.thread_id || session.babysit_id,
         babysit_id: session.babysit_id,
+        // Readiness, needs, queue, summary, plan, stats, versions
+        ...thread?.state( { unread: listing.unread } ),
     } )
 
     // A detached child finishing after close() must not resurrect the state file
@@ -410,6 +434,48 @@ export const create_web_bridge = ( {
 
     }
 
+    // Claim uploads now (fast, local), copy them into the container in the background
+    const begin_attachment_send = ( request_id, request ) => {
+        const staged = []
+        try {
+            for( const id of request.attachments ) staged.push( claim_attachment( paths.uploads, id ) )
+        } catch ( error ) {
+            staged.forEach( file => rmSync( file.path, { force: true } ) )
+            throw new RejectedRequest( error.message )
+        }
+        add_result( request_id, `accepted`, `Attaching…` )
+        staging = Promise.resolve()
+            .then( () => stage_fn( staged ) )
+            .then( container_paths => staged_sends.push( { request_id, text: with_attachments( request.text, container_paths ) } ) )
+            .catch( error => {
+                staged.forEach( file => rmSync( file.path, { force: true } ) )
+                add_result( request_id, `failed`, `Could not attach images` )
+                log.debug( `Attachment copy failed for ${ session_id }: ${ error.message }` )
+            } )
+            .finally( () => {
+                staging = null
+            } )
+    }
+
+    const deliver_staged = async () => {
+        const { request_id, text } = staged_sends.shift()
+        try {
+            await send_text_fn( tmux_target, text, { redact: true } )
+            add_result( request_id, `accepted`, `Message sent` )
+            if( session.tmux_session ) await mark_read_fn( session.tmux_session )
+            return true
+        } catch {
+            add_result( request_id, `failed`, `Could not send message` )
+            return false
+        } finally {
+            try {
+                write_state()
+            } catch {
+                log.debug( `Could not publish web bridge request result for ${ session_id }` )
+            }
+        }
+    }
+
     return {
         epoch,
         session_id,
@@ -455,6 +521,10 @@ export const create_web_bridge = ( {
             read_container()
             await read_listing()
             offer_account_usage()
+            if( now_fn() - swept_at >= UPLOAD_SWEEP_MS ) {
+                swept_at = now_fn()
+                sweep_expired( [ paths.uploads, STAGING_DIR ], now_fn() )
+            }
 
             try {
                 attachment = await attachment_fn( session.tmux_session )
@@ -472,6 +542,10 @@ export const create_web_bridge = ( {
          * @returns {Promise<{ sent: boolean, processed: number }>} Batch outcome
          */
         async process_requests( { frozen = false } = {} ) {
+
+            // An attached message keeps its place in line
+            if( staged_sends.length && !frozen ) return { sent: await deliver_staged(), processed: 1 }
+            if( staging || staged_sends.length ) return { sent: false, processed: 0 }
 
             // Preserve the cursor across bounded scans. Restarting at entry one
             // lets requests for other sessions starve this monitor indefinitely.
@@ -501,6 +575,7 @@ export const create_web_bridge = ( {
             }
 
             let sent = false
+            let stop = false
             let processed = 0
 
             while( candidates.length ) {
@@ -524,7 +599,8 @@ export const create_web_bridge = ( {
                 try {
                     const request = validate_request(
                         read_claimed_request( claimed_path, now_fn() ),
-                        { session_id, epoch, request_id }
+                        { session_id, epoch, request_id },
+                        capabilities
                     )
 
                     if( request.kind === `action` ) {
@@ -532,20 +608,43 @@ export const create_web_bridge = ( {
                         await run_action( request_id, request.action, frozen )
                         continue
                     }
+
+                    // Queue edits touch only the host store: fine while frozen
+                    if( request.kind === `queue` ) {
+                        let message
+                        try {
+                            message = await thread.queue( request )
+                        } catch ( error ) {
+                            throw new RejectedRequest( error.message )
+                        }
+                        add_result( request_id, `accepted`, message )
+                        continue
+                    }
                     if( frozen ) throw new RejectedRequest( `Session is frozen; unfreeze it first` )
 
-                    await send_text_fn( tmux_target, request.text, { redact: true } )
-                    add_result( request_id, `accepted`, `Message sent` )
+                    if( request.kind === `keys` ) {
+                        await send_keys_fn( tmux_target, ...request.keys.map( key => TMUX_KEYS[ key ] ) )
+                        add_result( request_id, `accepted`, `Keys sent` )
+                        sent = true
+                    } else if( request.attachments?.length ) {
+                        // Later requests wait for this message's copy
+                        begin_attachment_send( request_id, request )
+                        stop = true
+                    } else {
 
-                    // Paste input skips tmux key handling, so a web reply clears unread itself
-                    if( session.tmux_session ) await mark_read_fn( session.tmux_session )
-                    sent = true
+                        await send_text_fn( tmux_target, request.text, { redact: true } )
+                        add_result( request_id, `accepted`, `Message sent` )
+
+                        // Paste input skips tmux key handling, so a web reply clears unread itself
+                        if( session.tmux_session ) await mark_read_fn( session.tmux_session )
+                        sent = true
+                    }
                 } catch ( error ) {
                     const rejected = error instanceof RejectedRequest
                     add_result(
                         request_id,
                         rejected ? `rejected` : `failed`,
-                        rejected ? error.message : action ? `Could not ${ action } the session` : `Could not send message`
+                        rejected || error instanceof ProtocolError ? error.message : action ? `Could not ${ action } the session` : `Could not send message`
                     )
                 } finally {
                     rmSync( claimed_path, { recursive: true, force: true } )
@@ -560,7 +659,7 @@ export const create_web_bridge = ( {
 
                 // One submitted message changes the agent state. Leave later
                 // requests unclaimed until the next fresh pane capture.
-                if( sent ) break
+                if( sent || stop ) break
             }
 
             return { sent, processed }
