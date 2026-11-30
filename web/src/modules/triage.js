@@ -1,0 +1,187 @@
+/**
+ * Derived views of the snapshot: thread rows, Needs-you ranking, sorting,
+ * grouping and fork nesting. Pure functions plus one memoized selector.
+ */
+import { apply_overrides, select_prefs, use_store } from './store.js'
+
+// ── Vocabulary ──────────────────────────────────────────────────────
+
+/** Needs-you reasons in rank order: ask > stuck > auth/limit > finished > queue dry. */
+export const NEEDS = [ `ask`, `stuck`, `auth`, `done`, `dry`, `turn` ]
+
+export const NEEDS_LABELS = { ask: `Asks you`, stuck: `Stuck`, auth: `Logged out or limit`, done: `Finished`, dry: `Queue ran dry`, turn: `Turn ended` }
+
+/** Board columns, left to right. */
+export const BOARD_COLUMNS = [ `needs`, `running`, `waiting`, `idle` ]
+
+// ── Per-session derivations ─────────────────────────────────────────
+
+/**
+ * Why a session needs the person, or null. Prefers the server's verdict and
+ * derives one for servers that do not publish `needs` yet.
+ * @param {Object} session - Normalized session
+ * @param {Object[]} asks - Open asks
+ */
+export const needs_of = ( session, asks = [] ) => {
+    if( session.needs ) return session.needs === `limit` ? `auth` : session.needs
+    if( asks.some( ask => ask.status === `open` && ask.thread_id === session.thread_id ) ) return `ask`
+    if( session.status === `stuck` ) return `stuck`
+    if( [ `auth`, `limit` ].includes( session.blocked ) ) return `auth`
+    if( session.activity === `idle` && session.unread && !session.status ) return `done`
+    return null
+}
+
+/**
+ * The one state a glyph shows: a needs reason outranks host status, which
+ * outranks observed activity.
+ */
+export const glyph_state = row => row.needs || row.session?.status || row.session?.activity || `closed`
+
+/** Board column for a row. */
+export const column_of = row => row.needs ? `needs` : row.session?.activity === `running` ? `running` : row.session?.activity === `waiting` ? `waiting` : `idle`
+
+const repo_name = session => session.workspace.split( `/` ).filter( Boolean ).pop() || session.workspace || `Unknown repo`
+
+// ── Rows ────────────────────────────────────────────────────────────
+
+/**
+ * One row per live thread, enriched with prefs (pins, labels, notify).
+ * @param {Object[]} sessions - Normalized sessions (overrides applied)
+ * @param {Object} prefs - Effective prefs
+ * @param {Object[]} asks - All asks
+ */
+export const build_rows = ( sessions, prefs, asks, server_needs = null ) => sessions.map( session => {
+    // The server ranks and honours notify levels; derive only for older servers
+    const needs = server_needs ? server_needs.get( session.session_id ) || null : needs_of( session, asks )
+    return {
+        key: session.thread_id,
+        thread_id: session.thread_id,
+        session,
+        name: session.name,
+        repo_key: session.repo_key || session.workspace,
+        repo: repo_name( session ),
+        needs,
+        notify: prefs.notify[ session.thread_id ] || `needs`,
+        pinned: prefs.pins.includes( session.thread_id ),
+        labels: prefs.labels[ session.thread_id ] || [],
+        recent_at: session.last_activity_at || ( session.last_opened || 0 ) * 1_000,
+        open_asks: asks.filter( ask => ask.status === `open` && ask.thread_id === session.thread_id ),
+        old_helpers: false,
+    }
+} )
+
+const rank = row => NEEDS.indexOf( row.needs )
+
+/**
+ * Rows that need the person, ranked; muted threads stay out. With the
+ * server's ranked list the server's order wins.
+ */
+export const rank_needs = ( rows, order = null ) => rows
+    .filter( row => row.needs && row.notify !== `mute` )
+    .sort( ( first, second ) => order
+        ? order.indexOf( first.session.session_id ) - order.indexOf( second.session.session_id )
+        : rank( first ) - rank( second ) || second.recent_at - first.recent_at )
+
+const STATE_ORDER = [ `needs`, `running`, `waiting`, `idle` ]
+
+/**
+ * Sort rows: pins first, then Recent (activity time) or State (column order).
+ * @param {Object[]} rows - Thread rows
+ * @param {string} sort - `recent` or `state`
+ */
+export const sort_rows = ( rows, sort ) => [ ...rows ].sort( ( first, second ) => {
+    if( first.pinned !== second.pinned ) return first.pinned ? -1 : 1
+    if( sort === `state` ) {
+        const by_state = STATE_ORDER.indexOf( column_of( first ) ) - STATE_ORDER.indexOf( column_of( second ) )
+        if( by_state ) return by_state
+    }
+    return second.recent_at - first.recent_at || first.name.localeCompare( second.name )
+} )
+
+/**
+ * Nest forks under their parent when the parent is in the same list.
+ * Returns a flat list with a `depth` per row, parents before children.
+ */
+export const nest_forks = rows => {
+    const ids = new Set( rows.map( row => row.thread_id ) )
+    const children = new Map()
+    rows.forEach( row => {
+        const parent = row.session?.forked_from
+        if( parent && ids.has( parent ) && parent !== row.thread_id ) children.set( parent, [ ...children.get( parent ) || [], row ] )
+    } )
+    const nested = new Set( [ ...children.values() ].flat().map( row => row.thread_id ) )
+    const walk = ( row, depth ) => [ { ...row, depth }, ...( children.get( row.thread_id ) || [] ).flatMap( child => walk( child, depth + 1 ) ) ]
+    return rows.filter( row => !nested.has( row.thread_id ) ).flatMap( row => walk( row, 0 ) )
+}
+
+/**
+ * Group rows per repo, keeping each group's internal order; groups ordered by
+ * their first row. No Object.groupBy: iOS 16 lacks it.
+ */
+export const group_rows = rows => {
+    const groups = new Map()
+    rows.forEach( row => {
+        const group = groups.get( row.repo_key ) || { key: row.repo_key, name: row.repo, rows: [] }
+        group.rows.push( row )
+        groups.set( row.repo_key, group )
+    } )
+    return [ ...groups.values() ]
+}
+
+/** Case-insensitive match over name, title, repo, labels and preview. */
+export const matches = ( row, query ) => {
+    if( !query ) return true
+    const haystack = [ row.name, row.session?.title, row.repo, row.session?.preview, row.session?.agent, ...row.labels ].join( ` ` ).toLowerCase()
+    return query.toLowerCase().split( /\s+/ ).every( word => haystack.includes( word ) )
+}
+
+// ── Memoized model ──────────────────────────────────────────────────
+
+let memo = { inputs: [], model: null }
+
+const select_model = state => {
+
+    const inputs = [ state.snapshot, state.prefs_patch, state.overrides ]
+    if( memo.model && inputs.every( ( input, index ) => input === memo.inputs[ index ] ) ) return memo.model
+
+    const snapshot = state.snapshot || {}
+    const prefs = select_prefs( state )
+    const asks = snapshot.asks || []
+    const fleet = snapshot.fleet || null
+    const sessions = apply_overrides( snapshot.status?.sessions || [], state.overrides )
+    const server_needs = snapshot.status?.needs
+    // Optimistic overrides (mark read, shelve) clear a need before the server agrees
+    const needs_map = server_needs && new Map( server_needs
+        .filter( entry => !( state.overrides[ entry.session_id ]?.until > Date.now() && state.overrides[ entry.session_id ].needs === null ) )
+        .map( entry => [ entry.session_id, entry.need ] ) )
+    const rows = build_rows( sessions, prefs, asks, needs_map ).map( row => ( {
+        ...row,
+        old_helpers: Boolean( fleet?.version && row.session.versions.babysit && row.session.versions.babysit !== fleet.version ),
+    } ) )
+
+    const model = {
+        prefs,
+        asks,
+        fleet,
+        brief: snapshot.brief || null,
+        usage: snapshot.status?.usage || null,
+        containers: snapshot.status?.containers || null,
+        results: snapshot.results || [],
+        sessions,
+        rows,
+        needs: rank_needs( rows, server_needs && server_needs.map( entry => entry.session_id ) ),
+        cost: snapshot.status?.cost || {},
+        active: rows.filter( row => !row.session.parked ),
+        quiet: rows.filter( row => row.session.parked ),
+        history: fleet?.history || [],
+    }
+
+    memo = { inputs, model }
+    return model
+
+}
+
+/** The derived app model; re-renders when the snapshot, prefs or overrides change. */
+export const use_model = () => use_store( select_model )
+
+export { select_model }

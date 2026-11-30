@@ -10,6 +10,7 @@ const dark_colors = `
     color-scheme: dark;
     --background: #002b36;
     --surface: #073642;
+    --sidebar: #01313d;
     --text: #e6ecf0;
     --muted: #aab6c1;
     --line: #134b58;
@@ -25,6 +26,7 @@ const dark_colors = `
     --warning: #f0c040;
     --warning-text: #f0c040;
     --critical: #e07c5a;
+    --critical-text: #f2a487;
     --code-bg: #00212a;
     --code-text: #e6ecf0;
 `
@@ -36,6 +38,7 @@ const GlobalStyle = createGlobalStyle`
         color-scheme: light;
         --background: #fafbfc;
         --surface: #ffffff;
+        --sidebar: #f3f5f7;
         --text: #1a1a2e;
         --muted: #5f6672;
         --line: #e6e9ed;
@@ -51,6 +54,7 @@ const GlobalStyle = createGlobalStyle`
         --warning: #c7951a;
         --warning-text: #7a5600;
         --critical: #d0603c;
+        --critical-text: #a4431f;
         --code-bg: #0b2530;
         --code-text: #e6ecf0;
         background: var(--background);

@@ -1,0 +1,434 @@
+/**
+ * Central app store, zustand-style: one state object, `set` merges, React
+ * reads slices through `use_store`. Owns the live connection (SSE with a
+ * polling fallback), the offline cache, the outbox and host-result follow-up.
+ */
+import { useSyncExternalStore } from 'react'
+import { host_op, load_host_files, load_session, load_snapshot, load_thread, normalize_prefs, normalize_status, send_op } from './data.js'
+
+const SNAPSHOT_KEY = `babysit-snapshot`
+const OUTBOX_KEY = `babysit-outbox`
+const POLL_MS = 3_000
+const RETRY_MS = 5_000
+const STALE_MS = 12_000
+const FOLLOW_MS = 60_000
+const OVERRIDE_MS = 20_000
+
+// ── Store core ──────────────────────────────────────────────────────
+
+const read_storage = ( key, fallback ) => {
+    try {
+        return JSON.parse( localStorage.getItem( key ) ) ?? fallback
+    } catch {
+        return fallback
+    }
+}
+
+const write_storage = ( key, value ) => {
+    try {
+        localStorage.setItem( key, JSON.stringify( value ) )
+    } catch { /* Private mode or quota: the app works without the cache */ }
+}
+
+const cached = read_storage( SNAPSHOT_KEY, null )
+
+let state = {
+    snapshot: cached,
+    loaded: Boolean( cached ),
+    stale: Boolean( cached ),
+    received_at: 0,
+    transport: `connecting`,
+    threads: {},
+    details: {},
+    prefs_patch: {},
+    overrides: {},
+    outbox: read_storage( OUTBOX_KEY, [] ),
+    toasts: [],
+    follows: {},
+    ui: { palette: false, help: false, sheet: null, brief: false, confirm: null, keys: null, debug: null, selection: [] },
+}
+
+const listeners = new Set()
+
+/** Current state, for event handlers outside React. */
+export const get_state = () => state
+
+/**
+ * Merge a patch (or the result of a function of state) into the store.
+ * @param {Object|Function} patch - Partial state or `state => partial`
+ */
+export const set_state = patch => {
+    const next = typeof patch === `function` ? patch( state ) : patch
+    state = { ...state, ...next }
+    listeners.forEach( listener => listener() )
+}
+
+const subscribe = listener => {
+    listeners.add( listener )
+    return () => listeners.delete( listener )
+}
+
+/**
+ * Read one slice of the store; re-renders only when the slice changes.
+ * @param {Function} selector - `state => slice`, must return stable references
+ */
+export const use_store = selector => useSyncExternalStore( subscribe, () => selector( state ) )
+
+/** Merge into the UI slice (dialogs, palette, selection). */
+export const set_ui = patch => set_state( { ui: { ...state.ui, ...typeof patch === `function` ? patch( state.ui ) : patch } } )
+
+// ── Toasts ──────────────────────────────────────────────────────────
+
+let toast_sequence = 0
+
+/**
+ * Show a short status line; errors stay until dismissed.
+ * @param {string} text - Message
+ * @param {Object} [options]
+ * @param {boolean} [options.error=false] - Failure styling, no auto-dismiss
+ */
+export const toast = ( text, { error = false } = {} ) => {
+    const id = ++toast_sequence
+    set_state( { toasts: [ ...state.toasts.slice( -3 ), { id, text, error } ] } )
+    if( !error ) setTimeout( () => dismiss_toast( id ), 5_000 )
+}
+
+export const dismiss_toast = id => set_state( { toasts: state.toasts.filter( entry => entry.id !== id ) } )
+
+// ── Snapshot merging ────────────────────────────────────────────────
+
+let save_timer = null
+
+const accept = partial => {
+    const snapshot = { status: null, fleet: null, asks: [], brief: null, prefs: normalize_prefs( null ), results: [], ...state.snapshot, ...partial }
+    set_state( { snapshot, loaded: true, stale: false, received_at: Date.now() } )
+    settle_follows( snapshot.results )
+
+    // Offline cache: the last snapshot, written at most every few seconds
+    clearTimeout( save_timer )
+    save_timer = setTimeout( () => write_storage( SNAPSHOT_KEY, snapshot ), 2_000 )
+}
+
+// ── Live connection ─────────────────────────────────────────────────
+
+let source = null
+let poll_timer = null
+let started = false
+const thread_listeners = new Map()
+
+const poll = async () => {
+    if( document.visibilityState !== `visible` && state.loaded ) return
+    try {
+        const snapshot = await load_snapshot()
+        accept( snapshot )
+        refresh_details( snapshot.status.sessions, { force: true } )
+        Object.keys( state.threads ).forEach( refresh_thread )
+    } catch ( error ) {
+        if( error.status_code === 401 ) return
+        set_state( { stale: true } )
+    }
+}
+
+const start_polling = () => {
+    if( poll_timer ) return
+    set_state( { transport: `poll` } )
+    poll()
+    poll_timer = setInterval( poll, POLL_MS )
+}
+
+// A `thread:<id>` frame only says the doc moved; the doc itself is fetched
+const listen_thread = thread_id => {
+    if( !source || thread_listeners.has( thread_id ) ) return
+    const handler = () => refresh_thread( thread_id )
+    thread_listeners.set( thread_id, handler )
+    source.addEventListener( `thread:${ thread_id }`, handler )
+}
+
+// Session frames carry no container totals; keep the last ones
+const accept_sessions = data => {
+    const status = normalize_status( data )
+    accept( { status: { ...status, containers: status.containers || state.snapshot?.status?.containers || null } } )
+    refresh_details( status.sessions )
+}
+
+const accept_host = async names => {
+    try {
+        accept( await load_host_files( names ) )
+    } catch ( error ) {
+        if( error.status_code !== 401 ) set_state( { stale: true } )
+    }
+}
+
+const start_stream = () => {
+
+    if( typeof EventSource === `undefined` ) return start_polling()
+
+    let opened = false
+    source = new EventSource( `/api/stream` )
+    const on = ( type, handler ) => source.addEventListener( type, event => handler( JSON.parse( event.data || `{}` ) ) )
+
+    // snapshot: sessions inline, host files by marker; host: names that moved
+    on( `snapshot`, data => {
+        accept_sessions( data )
+        accept_host( Object.keys( data.host || {} ).length ? Object.keys( data.host ) : [ `fleet`, `asks`, `brief`, `prefs`, `results` ] )
+        Object.keys( state.threads ).forEach( refresh_thread )
+    } )
+    on( `sessions`, accept_sessions )
+    on( `host`, data => accept_host( Object.keys( data.changed || {} ) ) )
+
+    source.addEventListener( `open`, () => {
+        opened = true
+        set_state( { transport: `sse` } )
+        clearInterval( poll_timer )
+        poll_timer = null
+    } )
+
+    // A stream that never opened (old server, buffering proxy) means polling
+    // for good; a dropped one reconnects by itself while polling bridges the gap
+    source.addEventListener( `error`, () => {
+        if( !opened || source.readyState === EventSource.CLOSED ) {
+            source.close()
+            source = null
+            thread_listeners.clear()
+            return start_polling()
+        }
+        set_state( { stale: true } )
+        start_polling()
+    } )
+
+    Object.keys( state.threads ).forEach( listen_thread )
+
+}
+
+/** Open the live connection once per page; idempotent. */
+export const start_live = () => {
+
+    if( started ) return
+    started = true
+
+    start_stream()
+    retry_outbox()
+
+    // A snapshot older than STALE_MS is marked stale even if no error fired
+    setInterval( () => {
+        if( state.received_at && Date.now() - state.received_at > STALE_MS && !state.stale && state.transport !== `sse` ) set_state( { stale: true } )
+    }, 2_000 )
+    setInterval( retry_outbox, RETRY_MS )
+    window.addEventListener( `online`, () => {
+        retry_outbox()
+        poll()
+    } )
+    document.addEventListener( `visibilitychange`, () => document.visibilityState === `visible` && poll() )
+
+}
+
+// ── Thread documents ────────────────────────────────────────────────
+
+const set_thread = ( thread_id, patch ) => set_state( { threads: { ...state.threads, [ thread_id ]: { ...state.threads[ thread_id ], ...patch } } } )
+
+/** Fetch one thread document; keeps the old copy on failure. */
+export const refresh_thread = async thread_id => {
+    try {
+        set_thread( thread_id, { doc: await load_thread( thread_id ), error: null } )
+    } catch ( error ) {
+        set_thread( thread_id, { error } )
+    }
+}
+
+/**
+ * Keep a thread document fresh while a view shows it.
+ * @param {string} thread_id - Thread to watch
+ * @returns {Function} Stop watching
+ */
+export const watch_thread = thread_id => {
+    if( !state.threads[ thread_id ] ) set_thread( thread_id, { doc: null, error: null } )
+    refresh_thread( thread_id )
+    listen_thread( thread_id )
+    return () => {
+        const handler = thread_listeners.get( thread_id )
+        if( handler ) source?.removeEventListener( `thread:${ thread_id }`, handler )
+        thread_listeners.delete( thread_id )
+    }
+}
+
+// ── Session details ─────────────────────────────────────────────────
+// Summaries carry counts only; a watched session's full detail (queue items,
+// plan, last reply, terminal) is refetched whenever its revision moves.
+
+// Several views may watch one session (thread page + debug drawer)
+const detail_watchers = new Map()
+
+const set_detail = ( session_id, patch ) => set_state( { details: { ...state.details, [ session_id ]: { ...state.details[ session_id ], ...patch } } } )
+
+/** Fetch one session's full detail. */
+export const refresh_detail = async session_id => {
+    try {
+        const { session, pending } = await load_session( session_id )
+        set_detail( session_id, { session, pending, error: null } )
+    } catch ( error ) {
+        set_detail( session_id, { error } )
+    }
+}
+
+const refresh_details = ( sessions, { force = false } = {} ) => Object.entries( state.details ).forEach( ( [ session_id, detail ] ) => {
+    const summary = sessions.find( session => session.session_id === session_id )
+    if( summary && ( force || summary.revision !== detail.session?.revision ) ) refresh_detail( session_id )
+} )
+
+/**
+ * Keep a session's detail fresh while a view shows it.
+ * @param {string} session_id - Session to watch
+ * @returns {Function} Stop watching
+ */
+export const watch_session = session_id => {
+    detail_watchers.set( session_id, ( detail_watchers.get( session_id ) || 0 ) + 1 )
+    if( !state.details[ session_id ] ) set_detail( session_id, { session: null, pending: [], error: null } )
+    refresh_detail( session_id )
+    return () => {
+        const count = detail_watchers.get( session_id ) - 1
+        detail_watchers.set( session_id, count )
+        if( count > 0 ) return
+        const { [ session_id ]: _, ...rest } = state.details
+        set_state( { details: rest } )
+    }
+}
+
+// ── Outbox: writes that survive offline ─────────────────────────────
+
+const save_outbox = outbox => {
+    set_state( { outbox } )
+    write_storage( OUTBOX_KEY, outbox )
+}
+
+// Network failures and server hiccups retry; a 4xx is the server's final word
+const retryable = error => !error.status_code || error.status_code >= 500 || error.status_code === 408 || error.status_code === 429
+
+let retrying = false
+
+const retry_outbox = async () => {
+    if( retrying || !state.outbox.length ) return
+    retrying = true
+    try {
+        for( const entry of state.outbox ) {
+            try {
+                const result = await send_op( entry )
+                save_outbox( state.outbox.filter( other => other.body.request_id !== entry.body.request_id ) )
+                if( entry.follow ) follow( result.request_id || entry.body.request_id, entry.label )
+            } catch ( error ) {
+                if( retryable( error ) ) break
+                save_outbox( state.outbox.filter( other => other.body.request_id !== entry.body.request_id ) )
+                toast( `${ entry.label }: ${ error.message }`, { error: true } )
+            }
+        }
+    } finally {
+        retrying = false
+    }
+}
+
+/**
+ * Send a write now; when the network fails, park it in the outbox and retry
+ * with the same request_id until the server answers.
+ * @param {Object} operation - `{ path, body }` from data.js
+ * @param {Object} [options]
+ * @param {string} [options.label] - Human name for toasts
+ * @param {boolean} [options.follow] - Watch host results for this request
+ * @returns {Promise<Object>} Server reply, or `{ queued: true }` when parked
+ */
+export const submit = async ( operation, { label = `Request`, follow: should_follow = false } = {} ) => {
+    try {
+        const result = await send_op( operation )
+        if( should_follow ) follow( result.request_id || operation.body.request_id, label )
+        return result
+    } catch ( error ) {
+        if( !retryable( error ) ) throw error
+        save_outbox( [ ...state.outbox, { ...operation, label, follow: should_follow } ] )
+        toast( `${ label } queued; sends when the connection is back` )
+        return { queued: true }
+    }
+}
+
+/**
+ * Submit a dispatcher request and report its result when the host answers.
+ * @param {string} kind - Host request kind
+ * @param {Object} fields - Kind-specific fields
+ * @param {string} label - Human name, e.g. `Close Mobile release`
+ */
+export const host = ( kind, fields, label ) => submit( host_op( kind, fields ), { label, follow: true } )
+
+// ── Host result follow-up ───────────────────────────────────────────
+
+const follow_handlers = { launch: null }
+
+/** Register what to do when a launch lands (navigate to its thread). */
+export const on_launch_result = handler => {
+    follow_handlers.launch = handler
+}
+
+const follow = ( request_id, label ) => {
+    set_state( { follows: { ...state.follows, [ request_id ]: { label, at: Date.now() } } } )
+    settle_follows( state.snapshot?.results || [] )
+}
+
+const settle_follows = results => {
+
+    const pending = Object.entries( state.follows )
+    if( !pending.length ) return
+
+    const remaining = Object.fromEntries( pending.filter( ( [ request_id, { label, at } ] ) => {
+        const result = results.find( entry => entry.request_id === request_id )
+        if( result && [ `done`, `failed` ].includes( result.state ) ) {
+            toast( result.message || `${ label }: ${ result.state }`, { error: result.state === `failed` } )
+            if( result.kind === `launch` && result.state === `done` && result.ref ) follow_handlers.launch?.( result.ref )
+            return false
+        }
+        if( Date.now() - at > FOLLOW_MS ) {
+            toast( `${ label }: the host has not answered yet`, { error: true } )
+            return false
+        }
+        return true
+    } ) )
+
+    if( Object.keys( remaining ).length !== pending.length ) set_state( { follows: remaining } )
+
+}
+
+// ── Preferences (host-synced) ───────────────────────────────────────
+
+/**
+ * Patch synced preferences: applied locally at once, then stored on the host.
+ * Every top-level key replaces that key, as the host does.
+ * @param {Object} patch - Subset of pins, labels, label_colors, view, last_active_at, brief_seen_at
+ */
+export const patch_prefs = patch => {
+    set_state( { prefs_patch: { ...state.prefs_patch, ...patch, at: Date.now(), rev: state.snapshot?.prefs?.rev || 0 } } )
+    return submit( host_op( `prefs`, { patch } ), { label: `Preferences` } ).catch( error => toast( `Preferences: ${ error.message }`, { error: true } ) )
+}
+
+/** Effective preferences: host copy plus local patches the host has not echoed yet. */
+export const select_prefs = current => {
+    const base = current.snapshot?.prefs || normalize_prefs( null )
+    const { at, rev, ...patch } = current.prefs_patch
+    const fresh = at && Date.now() - at < 30_000 && ( base.rev || 0 ) <= ( rev || 0 )
+    if( !fresh || !Object.keys( patch ).length ) return base
+    const normalized = normalize_prefs( { ...base, ...patch, view: { ...base.view, ...patch.view } } )
+    return { ...normalized, last_active_at: patch.last_active_at ? Date.parse( patch.last_active_at ) : base.last_active_at, brief_seen_at: patch.brief_seen_at ? Date.parse( patch.brief_seen_at ) : base.brief_seen_at }
+}
+
+// ── Optimistic session overrides ────────────────────────────────────
+
+/**
+ * Show a change before the host confirms it (mark read, shelve, notify).
+ * @param {string} session_id - Session to override
+ * @param {Object} patch - Fields to show
+ */
+export const override_session = ( session_id, patch ) => set_state( {
+    overrides: { ...state.overrides, [ session_id ]: { ...state.overrides[ session_id ], ...patch, until: Date.now() + OVERRIDE_MS } },
+} )
+
+/** Sessions with unexpired overrides applied. */
+export const apply_overrides = ( sessions, overrides ) => sessions.map( session => {
+    const override = overrides[ session.session_id ]
+    if( !override || override.until < Date.now() ) return session
+    const { until, ...patch } = override
+    return { ...session, ...patch }
+} )

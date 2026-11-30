@@ -1,0 +1,64 @@
+/** Display formatting: compact times, durations and counts. */
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+
+/**
+ * Compact age of an epoch-ms time: `now`, `4m`, `3h`, `2d`.
+ * @param {number|null} at - Epoch ms
+ * @param {number} [now=Date.now()]
+ * @returns {string}
+ */
+export const ago = ( at, now = Date.now() ) => {
+    if( !at ) return ``
+    const age = Math.max( 0, now - at )
+    if( age < MINUTE ) return `now`
+    if( age < HOUR ) return `${ Math.floor( age / MINUTE ) }m`
+    if( age < DAY ) return `${ Math.floor( age / HOUR ) }h`
+    return `${ Math.floor( age / DAY ) }d`
+}
+
+/** Duration as the two largest units: `2d 4h`, `3h 12m`, `45m`, `20s`. */
+export const duration = ms => {
+    if( !Number.isFinite( ms ) || ms < 0 ) return ``
+    if( ms < MINUTE ) return `${ Math.round( ms / 1_000 ) }s`
+    const days = Math.floor( ms / DAY )
+    const hours = Math.floor( ms % DAY / HOUR )
+    const minutes = Math.floor( ms % HOUR / MINUTE )
+    const parts = days ? [ `${ days }d`, hours && `${ hours }h` ] : hours ? [ `${ hours }h`, minutes && `${ minutes }m` ] : [ `${ minutes }m` ]
+    return parts.filter( Boolean ).join( ` ` )
+}
+
+/** Time until a moment, `in 4m`, or `due` once passed. */
+export const countdown = ( at, now = Date.now() ) => {
+    const ms = Date.parse( at ) - now
+    if( !Number.isFinite( ms ) ) return ``
+    return ms <= 0 ? `due` : `in ${ duration( ms ) }`
+}
+
+/** Clock time for timeline entries: `14:05`, with the day when not today. */
+export const clock = at => {
+    if( !at ) return ``
+    const date = new Date( at )
+    const today = new Date().toDateString() === date.toDateString()
+    const hm = date.toLocaleTimeString( [], { hour: `2-digit`, minute: `2-digit` } )
+    return today ? hm : `${ date.toLocaleDateString( [], { day: `numeric`, month: `short` } ) } ${ hm }`
+}
+
+/** 12.3k, 4.5M */
+export const compact_number = value => {
+    if( !Number.isFinite( value ) ) return `–`
+    if( value < 1_000 ) return String( value )
+    if( value < 1_000_000 ) return `${ ( value / 1_000 ).toFixed( value < 10_000 ? 1 : 0 ) }k`
+    return `${ ( value / 1_000_000 ).toFixed( 1 ) }M`
+}
+
+/** Local `YYYY-MM-DDTHH:MM` for a datetime-local input, from epoch ms. */
+export const local_input_time = at => {
+    const date = new Date( at )
+    const pad = value => String( value ).padStart( 2, `0` )
+    return `${ date.getFullYear() }-${ pad( date.getMonth() + 1 ) }-${ pad( date.getDate() ) }T${ pad( date.getHours() ) }:${ pad( date.getMinutes() ) }`
+}
+
+export const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode` }

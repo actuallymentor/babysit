@@ -9,6 +9,8 @@
   "scripts": {
     "build": "npm run icons && vite build",
     "dev": "vite",
+    "dev:fixture": "BABYSIT_FIXTURE=1 vite",
+    "fixture": "node dev/fixture-server.js",
     "icons": "node scripts/generate-icons.js",
     "lint": "eslint --fix .",
     "start": "node server/index.js",

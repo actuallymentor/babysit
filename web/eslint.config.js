@@ -5,6 +5,7 @@ export default [
     {
         ignores: [ `dist/**` ],
         languageOptions: {
+            globals: { __APP_VERSION__: `readonly` },
             parserOptions: {
                 ecmaFeatures: { jsx: true },
             },

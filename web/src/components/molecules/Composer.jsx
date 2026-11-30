@@ -1,0 +1,276 @@
+import { useEffect, useRef, useState } from 'react'
+import { Clock, Hourglass, ImagePlus, ListPlus, MessageCircleQuestion, Repeat, Send, X } from 'lucide-react'
+import styled from 'styled-components'
+import { Button } from '../atoms/Button.jsx'
+import { Notice } from '../atoms/Notice.jsx'
+import { can, host_op, message_op, new_request_id, queue_op, upload_image } from '../../modules/data.js'
+import { submit, toast } from '../../modules/store.js'
+import { read_draft, write_draft } from '../../modules/drafts.js'
+import { local_input_time } from '../../modules/format.js'
+import { use_coarse } from '../../hooks/use_media.js'
+
+const MAX_BYTES = 16_384
+const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/u
+
+const Form = styled.form`
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    box-shadow: 0 -4px 18px rgb(0 0 0 / 6%);
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.5rem;
+    transition: border-color 160ms ease, box-shadow 160ms ease;
+
+    &:focus-within { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); }
+    textarea {
+        background: transparent;
+        border: 0;
+        color: var(--text);
+        font: inherit;
+        line-height: 1.5;
+        max-height: 40vh;
+        min-height: 2.75rem;
+        outline: none;
+        padding: 0.375rem 0.5rem;
+        resize: none;
+        width: 100%;
+    }
+`
+
+const Bar = styled.div`
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+
+    > small { color: var(--muted); font-size: 0.75rem; margin-right: auto; }
+    > span { flex: 1; }
+`
+
+const Answering = styled.div`
+    align-items: flex-start;
+    background: var(--soft);
+    border-radius: 0.5rem;
+    display: flex;
+    font-size: 0.875rem;
+    gap: 0.5rem;
+    padding: 0.5rem 0.25rem 0.5rem 0.75rem;
+
+    > svg { color: var(--primary); flex-shrink: 0; height: 1rem; margin-top: 0.15rem; width: 1rem; }
+    > span { flex: 1; min-width: 0; }
+    strong { display: block; font-size: 0.75rem; }
+`
+
+const Chips = styled.div`
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+
+    span { align-items: center; border: 1px solid var(--line); border-radius: 0.5rem; display: inline-flex; font-size: 0.75rem; gap: 0.375rem; padding: 0.125rem 0.125rem 0.125rem 0.25rem; }
+    img { border-radius: 0.25rem; height: 2rem; object-fit: cover; width: 2rem; }
+`
+
+const QueueMenu = styled.fieldset`
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    display: grid;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0.75rem;
+
+    legend { font-size: 0.8125rem; font-weight: 600; padding: 0 0.25rem; }
+    label { align-items: center; display: flex; gap: 0.5rem; min-height: 2rem; }
+    label svg { color: var(--muted); height: 1rem; width: 1rem; }
+    input[type='radio'], input[type='checkbox'] { accent-color: var(--primary); }
+    input[type='datetime-local'] { border: 1px solid var(--border); border-radius: 0.5rem; min-height: 2.25rem; padding: 0 0.5rem; }
+    > div { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; }
+`
+
+/**
+ * Message composer. Send = send now; Queue = a separate action with a trigger
+ * (on idle, at a time, repeat on idle). Enter sends on desktop and inserts a
+ * newline on touch devices. Drafts persist per thread in this browser.
+ * In answer mode it responds to an ask: delivered on idle by default.
+ * @param {Object} props
+ * @param {Object|null} props.session - Live session, null for a closed thread
+ * @param {string} props.thread_id - Thread (draft key, dormant queue target)
+ * @param {Object|null} props.answer - Ask being answered
+ * @param {Function} props.clear_answer - Leave answer mode
+ * @param {Object} [props.textarea_ref] - Lets the page focus the composer
+ */
+export function Composer( { session, thread_id, answer, clear_answer, textarea_ref } ) {
+
+    const coarse = use_coarse()
+    const own_ref = useRef( null )
+    const editor = textarea_ref || own_ref
+    const file_ref = useRef( null )
+    const [ text, set_text ] = useState( () => read_draft( thread_id ) )
+    const [ attachments, set_attachments ] = useState( [] )
+    const [ queueing, set_queueing ] = useState( false )
+    const [ trigger, set_trigger ] = useState( `idle` )
+    const [ at, set_at ] = useState( () => local_input_time( Date.now() + 30 * 60_000 ) )
+    const [ interrupt, set_interrupt ] = useState( false )
+    const [ sending, set_sending ] = useState( false )
+    // One request id per pending send, reused if the person retries the same text
+    const request_ref = useRef( null )
+
+    useEffect( () => write_draft( thread_id, text ), [ thread_id, text ] )
+
+    // Grow with the text up to the CSS cap
+    useEffect( () => {
+        const element = editor.current
+        if( !element ) return
+        element.style.height = `auto`
+        element.style.height = `${ element.scrollHeight }px`
+    }, [ text ] )
+
+    const bytes = new TextEncoder().encode( text ).length
+    const unsafe = UNSAFE.test( text )
+    const uploading = attachments.some( attachment => !attachment.id && !attachment.error )
+    const valid = text.trim().length > 0 && bytes <= MAX_BYTES && !unsafe && !uploading && !sending
+    const live = Boolean( session?.live )
+    const running = live && session.activity !== `idle`
+
+    const reset = () => {
+        set_text( `` )
+        set_attachments( [] )
+        set_queueing( false )
+        request_ref.current = null
+    }
+
+    const attempt = async ( operation, label ) => {
+        set_sending( true )
+        try {
+            await submit( operation, { label } )
+            reset()
+            clear_answer?.()
+        } catch ( error ) {
+            toast( `${ label }: ${ error.message }`, { error: true } )
+        } finally {
+            set_sending( false )
+        }
+    }
+
+    const request_id = () => request_ref.current ||= new_request_id()
+
+    const send_now = () => {
+        if( !valid ) return
+        if( answer ) return attempt( host_op( `ask`, { ask_id: answer.id, op: `respond`, text, deliver: `now`, request_id: request_id() } ), `Answer` )
+        if( !live ) return toast( `This thread is closed. Resume it to send, or queue the message.`, { error: true } )
+        const ids = attachments.map( attachment => attachment.id ).filter( Boolean )
+        const operation = message_op( session, text, ids )
+        operation.body.request_id = request_id()
+        return attempt( operation, `Send` )
+    }
+
+    const answer_on_idle = () => valid && attempt( host_op( `ask`, { ask_id: answer.id, op: `respond`, text, deliver: `idle`, request_id: request_id() } ), `Answer` )
+
+    const add_to_queue = () => {
+        if( !valid ) return
+        const item = { id: new_request_id(), text, trigger, ...trigger === `at` && { at: new Date( at ).toISOString(), busy: interrupt ? `interrupt` : `wait` } }
+        const body = { op: `add`, item, request_id: request_id() }
+        attempt( live ? queue_op( session, body ) : host_op( `queue`, { thread_id, ...body } ), `Queue` )
+    }
+
+    const keydown = event => {
+        if( event.key !== `Enter` || event.shiftKey || event.isComposing ) return
+        if( coarse && !event.metaKey && !event.ctrlKey ) return
+        event.preventDefault()
+        if( answer ) return answer_on_idle()
+        send_now()
+    }
+
+    const pick = async event => {
+        const files = [ ...event.target.files ].slice( 0, 4 - attachments.length )
+        event.target.value = ``
+        for( const file of files ) {
+            const key = `${ file.name }-${ Date.now() }`
+            const preview = URL.createObjectURL( file )
+            set_attachments( current => [ ...current, { key, name: file.name, preview, id: null } ] )
+            try {
+                const id = await upload_image( file )
+                set_attachments( current => current.map( attachment => attachment.key === key ? { ...attachment, id } : attachment ) )
+            } catch ( error ) {
+                set_attachments( current => current.filter( attachment => attachment.key !== key ) )
+                toast( `${ file.name }: ${ error.message }`, { error: true } )
+            }
+        }
+    }
+
+    const can_queue = !live || can( session, `queue` )
+    const can_attach = live && can( session, `attachments` ) && !answer
+
+    return <Form aria-label="Composer" onSubmit={ event => {
+        event.preventDefault()
+        if( answer ) answer_on_idle()
+        else send_now()
+    } }>
+
+        { answer && <Answering>
+            <MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } />
+            <span><strong>Answering its note</strong>{ answer.text }</span>
+            <Button $bare $icon aria-label="Stop answering" onClick={ clear_answer } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+        </Answering> }
+
+        { attachments.length > 0 && <Chips>
+            { attachments.map( attachment => <span key={ attachment.key }>
+                <img alt="" src={ attachment.preview } />{ attachment.id ? attachment.name : `Uploading…` }
+                <Button $bare $icon aria-label={ `Remove ${ attachment.name }` } onClick={ () => set_attachments( current => current.filter( other => other.key !== attachment.key ) ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+            </span> ) }
+        </Chips> }
+
+        <textarea
+            aria-describedby="composer-help"
+            aria-invalid={ unsafe || bytes > MAX_BYTES }
+            aria-label={ answer ? `Answer` : `Message` }
+            onChange={ event => {
+                // New text is a new operation: a retry only reuses the id for the same text
+                request_ref.current = null
+                set_text( event.target.value )
+            } }
+            onKeyDown={ keydown }
+            placeholder={ answer ? `Your answer…` : live ? `Message ${ session.name }…` : `Queue a message for when it resumes…` }
+            ref={ editor }
+            rows={ 1 }
+            value={ text }
+        />
+
+        { queueing && <QueueMenu>
+            <legend>Queue it</legend>
+            <label><input checked={ trigger === `idle` } name="trigger" onChange={ () => set_trigger( `idle` ) } type="radio" /><Hourglass aria-hidden="true" strokeWidth={ 1.5 } />On idle, after anything queued before</label>
+            <label><input checked={ trigger === `at` } name="trigger" onChange={ () => set_trigger( `at` ) } type="radio" /><Clock aria-hidden="true" strokeWidth={ 1.5 } />At a time</label>
+            { trigger === `at` && <>
+                <input aria-label="Send at" onChange={ event => set_at( event.target.value ) } type="datetime-local" value={ at } />
+                <label><input checked={ interrupt } onChange={ event => set_interrupt( event.target.checked ) } type="checkbox" />Interrupt if it is busy (default: wait for idle)</label>
+            </> }
+            <label><input checked={ trigger === `repeat` } name="trigger" onChange={ () => set_trigger( `repeat` ) } type="radio" /><Repeat aria-hidden="true" strokeWidth={ 1.5 } />Repeat on every idle (loop)</label>
+            <div>
+                <Button $quiet onClick={ () => set_queueing( false ) } type="button">Cancel</Button>
+                <Button disabled={ !valid } onClick={ add_to_queue } type="button"><ListPlus aria-hidden="true" strokeWidth={ 1.5 } />Add to queue</Button>
+            </div>
+        </QueueMenu> }
+
+        <Bar>
+            <small id="composer-help" role="status">
+                { unsafe ? `Unsupported control characters` : bytes > MAX_BYTES * 0.9 ? `${ bytes.toLocaleString() } / 16,384 bytes` : running && !answer ? `Running: Send goes into its active turn` : `` }
+            </small>
+            { can_attach && <>
+                <input accept="image/png,image/jpeg,image/webp,image/gif" hidden multiple onChange={ pick } ref={ file_ref } type="file" />
+                <Button $bare $icon aria-label="Attach image" disabled={ attachments.length >= 4 } onClick={ () => file_ref.current.click() } title="Attach image" type="button"><ImagePlus aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+            </> }
+            { answer
+                ? <>
+                    <Button $quiet disabled={ !valid } onClick={ send_now } type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } />Send now</Button>
+                    <Button disabled={ !valid } type="submit"><Hourglass aria-hidden="true" strokeWidth={ 1.5 } />Answer on idle</Button>
+                </>
+                : <>
+                    { can_queue && !queueing && <Button $quiet aria-expanded={ queueing } disabled={ !text.trim() } onClick={ () => set_queueing( true ) } type="button"><ListPlus aria-hidden="true" strokeWidth={ 1.5 } />Queue</Button> }
+                    { live && <Button disabled={ !valid } type="submit"><Send aria-hidden="true" strokeWidth={ 1.5 } />{ sending ? `Sending…` : `Send` }</Button> }
+                </> }
+        </Bar>
+
+        { live && !can_queue && queueing && <Notice>Restart session to enable the queue.</Notice> }
+    </Form>
+
+}
