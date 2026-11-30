@@ -7,7 +7,9 @@
 - Round 1 answered 2026-11-30 (131 picks). Highlights: triage home + messenger/board/⌘K; phone tabs+stack; thread = latest real msg + summary + TL;DR timeline (terminal = debug); queue+schedule unified, editable; full launch/close w/ allowed-root setting; Pushover only, no external push; native transcripts; SSE; big bang; desktop-first; calm look
 - Round 2 follow-ups: https://claude.ai/artifact/7yLw62nEi4cnjdp7tJr57Z (same db shape, collection `picks`; multi = comma list; Keep/Promote/Close on issues map to want/maybe/no)
 - Explore-later ideas: GitHub issues #6–#17, label `idea`
-- Next: read round 2 → write plan (shapeshift before/after, phoneafriend all personalities)
+- Round 2 answered 2026-11-30 (65). New constraints: Pushover must leave Babysit core (user's own service); Babysit should own a host-side HUMAN store (not .notes); queue must reconcile with YAML loop/rules; "turn finished" = whole task done (no bg jobs/subagents); ideas #6–#17 stay ideas
+- Round 3 (final) questions: https://claude.ai/artifact/E4wjGoziG57nAf5RrUJcPa (same db shape)
+- Next: read round 3 → write plan (shapeshift before/after, phoneafriend all personalities)
 
 Constraints to carry into the plan:
 - Web container stays sealed (GOTCHA 125): launch/close/fork need a host-side dispatcher consuming bridge requests
