@@ -8,6 +8,7 @@ import {
     opendirSync,
     readFileSync,
     readdirSync,
+    realpathSync,
     rmSync,
     symlinkSync,
     utimesSync,
@@ -154,7 +155,9 @@ describe( `per-session web bridge`, () => {
             attachment_fn: async () => `detached`,
             send_text_fn: async ( ...args ) => sent.push( args ),
             mark_read_fn: async name => read.push( name ),
-            load_session_fn: () => null,
+            // The saved workspace sits inside the configured web roots
+            load_session_fn: () => ( { ...make_session(), pwd: directory } ),
+            roots_fn: () => [ realpathSync( directory ) ],
             refresh_usage_fn: async () => false,
             list_sessions_fn: async () => [],
             ...options,
@@ -307,6 +310,94 @@ describe( `per-session web bridge`, () => {
         await new Promise( resolve => setTimeout( resolve, 0 ) )
 
         expect( readdirSync( join( directory, `state` ) ) ).toEqual( [] )
+    } )
+
+    it( `runs a retried request id once and re-publishes its stored outcome`, async () => {
+        const keys = []
+        let claimed_before_typing = null
+        const { bridge, directory, sent } = setup( {
+            send_keys_fn: async ( ...args ) => keys.push( args ),
+            send_text_fn: async ( ...args ) => {
+                // The receipt exists before the first keystroke
+                const receipt = join( directory, `monitor-receipts`, make_session().babysit_id, `receipts`, `${ make_request().request_id }.json` )
+                claimed_before_typing = JSON.parse( readFileSync( receipt, `utf8` ) ).state
+                sent.push( args )
+            },
+        } )
+        await bridge.publish( { output: `ready`, activity: `idle` } )
+
+        // The web retries with the same request id (lost response, outbox replay)
+        for( let attempt = 0; attempt < 3; attempt += 1 ) {
+            write_request( directory, make_request() )
+            await bridge.process_requests()
+        }
+        expect( sent ).toHaveLength( 1 )
+        expect( claimed_before_typing ).toBe( `claimed` )
+        const results = read_state( directory, bridge ).results.filter( entry => entry.request_id === make_request().request_id )
+        expect( results.map( entry => [ entry.status, entry.message ] ) ).toEqual( Array( 3 ).fill( [ `accepted`, `Message sent` ] ) )
+
+        const press = make_request( { kind: `keys`, keys: [ `esc` ], request_id: `523e4567-e89b-12d3-a456-426614174000` } )
+        delete press.text
+        write_request( directory, press )
+        await bridge.process_requests()
+        write_request( directory, press )
+        await bridge.process_requests()
+        expect( keys ).toHaveLength( 1 )
+
+        // The receipts die with the launch's epoch
+        bridge.close()
+        expect( readdirSync( join( directory, `monitor-receipts` ) ) ).toEqual( [] )
+    } )
+
+    it( `refuses web restarts outside web.roots, like the dispatcher`, async () => {
+        const runs = []
+        const outside = make_directory()
+        const { bridge, directory } = setup( {
+            run_fn: async args => ( runs.push( args ), { ok: true, out: `` } ),
+            load_session_fn: () => ( { ...make_session(), original_pwd: outside } ),
+        } )
+        await bridge.publish( { output: `ready`, activity: `idle` } )
+
+        const action = ( name, request_id ) => {
+            const request = make_request( { kind: `action`, action: name, request_id } )
+            delete request.text
+            return request
+        }
+        write_request( directory, action( `restart`, `623e4567-e89b-12d3-a456-426614174000` ) )
+        await bridge.process_requests()
+        write_request( directory, action( `force_restart`, `723e4567-e89b-12d3-a456-426614174000` ) )
+        await bridge.process_requests()
+
+        expect( runs ).toEqual( [] )
+        const results = read_state( directory, bridge ).results
+        expect( results.map( entry => entry.status ) ).toEqual( [ `rejected`, `rejected` ] )
+        expect( results[0].message ).toMatch( /outside the web roots/ )
+
+        // No roots at all: the message says how to turn web restarts on
+        const { bridge: unconfigured, directory: other } = setup( { run_fn: async args => ( runs.push( args ), { ok: true, out: `` } ), roots_fn: () => [] } )
+        write_request( other, action( `restart`, `823e4567-e89b-12d3-a456-426614174000` ) )
+        await unconfigured.process_requests()
+        expect( runs ).toEqual( [] )
+        expect( read_state( other, unconfigured ).results[0].message ).toMatch( /web: roots:/ )
+    } )
+
+    it( `moves the detail revision when the queue changes, not when counters tick`, async () => {
+        let queue = { paused: false, items: [] }
+        let active_s = 0
+        const thread = {
+            state: () => ( { ready: true, queue, plan: [], summary: null, stats: { active_s: active_s += 1 } } ),
+            queue: async () => `ok`,
+        }
+        const { bridge, directory } = setup( { thread } )
+
+        await bridge.publish( { output: `ready`, activity: `idle` } )
+        const first = read_state( directory, bridge ).revision
+        await bridge.publish( { output: `ready`, activity: `idle` } )
+        expect( read_state( directory, bridge ).revision ).toBe( first )
+
+        queue = { paused: false, items: [ { id: `q1`, text: `next`, trigger: `idle`, state: `pending` } ] }
+        await bridge.publish( { output: `ready`, activity: `idle` } )
+        expect( read_state( directory, bridge ).revision ).toBe( first + 1 )
     } )
 
     it( `accepts only actions while frozen`, async () => {

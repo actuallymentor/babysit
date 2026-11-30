@@ -96,6 +96,33 @@ test( `sessions list latest opened first, never-opened last, like babysit watch`
     }
 } )
 
+test( `session detail carries full queue text up to the 16 KiB protocol cap`, () => {
+    const directory = fs.mkdtempSync( join( tmpdir(), `babysit-queue-text-` ) )
+    const store = new BridgeStore( {
+        request_dir: directory, state_dir: directory,
+        request_ttl_ms: 20_000, heartbeat_ttl_ms: 15_000,
+    } )
+
+    try {
+        const long = `step `.repeat( 1_000 )
+        const huge = `é`.repeat( 10_000 )
+        fs.writeFileSync( join( directory, `s.json` ), JSON.stringify( {
+            protocol: 1, session_id: `s`, epoch: `epoch`, activity: `idle`,
+            queue: { paused: false, items: [ { id: `q1`, text: long, trigger: `idle` }, { id: `q2`, text: huge, trigger: `idle` } ] },
+        } ) )
+
+        const [ first, second ] = store.session( `s` ).queue.items
+        // An edit saves what the panel shows: a 5 KB item must arrive whole
+        assert.equal( first.text, long )
+        // Oversized text stops at the cap on a character boundary
+        assert.equal( Buffer.byteLength( second.text ), 16_384 )
+        assert.ok( /^é+$/u.test( second.text ) )
+    } finally {
+        clearInterval( store.cleanup_timer )
+        fs.rmSync( directory, { recursive: true, force: true } )
+    }
+} )
+
 test( `actions queue an allowlisted watch shortcut for the host`, () => {
     const directory = fs.mkdtempSync( join( tmpdir(), `babysit-action-request-` ) )
     const store = new BridgeStore( { request_dir: directory, state_dir: directory, request_ttl_ms: 20_000, heartbeat_ttl_ms: 15_000 } )
