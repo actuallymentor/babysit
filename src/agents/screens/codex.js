@@ -21,14 +21,29 @@ export const CODEX_PLACEHOLDERS = [
 ]
 
 const PROMPT = /^\s*›/
+// The shortcuts / context line under the composer ends its region
+const FOOTER = /^\s*(?:\?\s+for shortcuts\b|⏎ send\b)|\bcontext left\s*$/
 
-// The composer's text: the last `›` row near the bottom, or null without one
-const composer_text = lines => {
-    const prompt = lines.findLast( line => PROMPT.test( line ) )
-    return prompt === undefined ? null : prompt.replace( PROMPT, `` ).trim()
+/**
+ * The composer's rows: the last `›` row near the bottom plus its continuation
+ * rows down to the footer, `›` stripped and trimmed. A multiline draft can
+ * start with a blank or placeholder-looking row, so every row counts.
+ * @param {string[]} lines - Pane rows
+ * @returns {string[]|null} Non-empty rows, or null without a composer
+ */
+const composer_rows = lines => {
+    const start = lines.findLastIndex( line => PROMPT.test( line ) )
+    if( start === -1 ) return null
+    const rows = []
+    for( const [ index, line ] of lines.slice( start ).entries() ) {
+        if( index && FOOTER.test( line ) ) break
+        rows.push( ( index ? line : line.replace( PROMPT, `` ) ).trim() )
+    }
+    return rows.filter( Boolean )
 }
 
-const empty_composer = text => text === `` || CODEX_PLACEHOLDERS.includes( text )
+// Empty, or a lone placeholder: anything else anywhere in the region is a draft
+const empty_composer = rows => !rows.length || rows.length === 1 && CODEX_PLACEHOLDERS.includes( rows[ 0 ] )
 
 /**
  * Activity from Codex's composer, once the shared interrupt scan found nothing.
@@ -43,19 +58,20 @@ const activity = ( { lines, footer } ) => {
     const composer = lines.findLastIndex( line => PROMPT.test( line ) )
     const above = lines.slice( 0, Math.max( composer, 0 ) ).findLast( line => line.trim() )
     if( /^\s*[1-9]\d* background terminals? running · \/ps to view\b/.test( above || `` ) ) return `waiting`
-    const text = composer_text( footer.split( `\n` ) )
-    if( text !== null && text !== `` && empty_composer( text ) ) return `idle`
+    const rows = composer_rows( footer.split( `\n` ) )
+    if( rows?.length && empty_composer( rows ) ) return `idle`
     if( /^\s*\?\s+for shortcuts\b/m.test( footer ) ) return `idle`
     return null
 
 }
 
-// An empty composer, positively identified: the last `›` row near the bottom
-// holds nothing or a known placeholder. A draft (or a past `› message` with
-// no composer below it) is not ready, so queued text never joins it.
+// An empty composer, positively identified: the last `›` region near the
+// bottom holds nothing or a lone known placeholder. A draft on any row (or a
+// past `› message` with no composer below it) is not ready, so queued text
+// never joins it.
 const composer = screen => {
-    const text = composer_text( screen.trimEnd().split( `\n` ).slice( -8 ) )
-    return text !== null && empty_composer( text )
+    const rows = composer_rows( screen.trimEnd().split( `\n` ).slice( -8 ) )
+    return rows !== null && empty_composer( rows )
 }
 
 export const codex_screen = {

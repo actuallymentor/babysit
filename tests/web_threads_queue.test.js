@@ -71,6 +71,23 @@ describe( `readiness`, () => {
         expect( codex.screen.composer( `› fix the flaky upload test\n\n• Working (12s • esc to interrupt)` ) ).toBe( false )
     } )
 
+    it( `a multiline Codex draft is a draft whatever its first row shows`, () => {
+        for( const name of [ `codex/draft-multiline-blank-first-0.171.txt`, `codex/draft-multiline-placeholder-first-0.171.txt` ] ) {
+            const screen = fixture( name )
+            expect( codex.screen.composer( screen ) ).toBe( false )
+            expect( assess_readiness( { agent: codex, screen, activity: `idle` } ) ).toEqual( { ready: false, blocked: `unknown` } )
+        }
+    } )
+
+    it( `a multiline OpenCode draft is never an empty composer`, () => {
+        const ready = fixture( `opencode/ready.txt` )
+        expect( opencode.screen.composer( ready ) ).toBe( true )
+        const composer = ready.match( /┃\s{2}Ask anything[^\n]*\n/ )[ 0 ]
+        for( const rows of [ `┃  \n┃  also check the retry path\n`, `${ composer }┃  and then rerun the suite\n` ] ) {
+            expect( opencode.screen.composer( ready.replace( composer, rows ) ) ).toBe( false )
+        }
+    } )
+
     it( `an OpenCode draft that starts like the placeholder is a draft`, () => {
         const ready = fixture( `opencode/ready.txt` )
         const draft = ready.replace( /Ask anything(?:\.\.\.|…) "[^"]*"/, `Ask anything about the retry path` )
