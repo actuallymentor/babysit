@@ -1,8 +1,9 @@
-import { closeSync, existsSync, lstatSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync, fsyncSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync, fsyncSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { HOST_REQUEST_FILE, IDENTIFIER, PROTOCOL, ProtocolError, host_request_name, monitor_request_name, validate_host_request, validate_monitor_request } from './protocol.js'
+import { ATTACHMENT_MAX_BYTES, HOST_REQUEST_FILE, IDENTIFIER, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_MAX_TOTAL_BYTES, UPLOAD_TTL_MS, host_request_name, monitor_request_name, validate_host_request, validate_monitor_request } from './protocol.js'
 import { log } from 'mentie'
+import { compute_views } from './views.js'
 
 const BRIDGE_TOKEN_PATTERN = /^[A-Za-z0-9-]+$/
 const REQUEST_FILE_PATTERN = /^[A-Za-z0-9-]+--[A-Za-z0-9-]+--[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.json$/
@@ -20,6 +21,23 @@ const USAGE_STATUSES = [ `ok`, `unavailable`, `unauthenticated`, `error` ]
 // `babysit watch` shortcuts the host monitor runs on request: space, e, f, r, rr
 const ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart` ]
 const OUTDATED_MONITOR = `This session runs an older babysit that cannot take web actions. Restart it on the host to enable them.`
+
+const HOST_FILES = [ `fleet`, `prefs`, `asks`, `brief`, `results` ]
+const BLOCKED_REASONS = [ `dialog`, `auth`, `limit`, `continuation`, `background`, `unknown` ]
+const NEEDS = [ `ask`, `stuck`, `auth`, `done`, `dry` ]
+const QUEUE_ITEM_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
+const PLAN_STATUSES = [ `pending`, `active`, `done` ]
+const UPLOADS_DIR = `uploads`
+// Magic bytes decide what an upload really is; the Content-Type must agree
+const IMAGE_SIGNATURES = [
+    { extension: `png`, mime: `image/png`, matches: bytes => bytes.subarray( 0, 8 ).equals( Buffer.from( [ 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a ] ) ) },
+    { extension: `jpg`, mime: `image/jpeg`, matches: bytes => bytes.subarray( 0, 3 ).equals( Buffer.from( [ 0xff, 0xd8, 0xff ] ) ) },
+    { extension: `webp`, mime: `image/webp`, matches: bytes => bytes.subarray( 0, 4 ).toString( `latin1` ) === `RIFF` && bytes.subarray( 8, 12 ).toString( `latin1` ) === `WEBP` },
+    { extension: `gif`, mime: `image/gif`, matches: bytes => [ `GIF87a`, `GIF89a` ].includes( bytes.subarray( 0, 6 ).toString( `latin1` ) ) },
+]
+
+const http_error = ( message, status_code ) => Object.assign( new Error( message ), { status_code } )
+const restart_notice = what => `Restart this session to enable ${ what }`
 
 const finite = value => typeof value === `number` && Number.isFinite( value ) ? value : null
 const short_text = value => typeof value === `string` ? value.slice( 0, 200 ) : null
@@ -48,6 +66,47 @@ const normalize_limit = limit => ( {
     used: amount( limit?.used ),
     used_percent: finite( limit?.used_percent ),
 } )
+
+const identifier = value => typeof value === `string` && IDENTIFIER.test( value ) ? value : null
+const enum_or_null = ( value, list ) => list.includes( value ) ? value : null
+
+// Old monitors omit every thread-era field, so each normalizer accepts anything
+const normalize_queue = queue => {
+    const items = Array.isArray( queue?.items ) ? queue.items : []
+
+    return {
+        paused: queue?.paused === true,
+        items: items.filter( item => identifier( item?.id ) && typeof item.text === `string` ).slice( 0, 50 ).map( item => ( {
+            at: short_text( item.at ),
+            busy: [ `wait`, `interrupt` ].includes( item.busy ) ? item.busy : `wait`,
+            id: item.id,
+            source: short_text( item.source ),
+            state: QUEUE_ITEM_STATES.includes( item.state ) ? item.state : `pending`,
+            text: item.text.slice( 0, 2_000 ),
+            trigger: [ `idle`, `at`, `repeat` ].includes( item.trigger ) ? item.trigger : `idle`,
+        } ) ),
+    }
+}
+
+// Plan entries are plain strings or `{ text, status | done }`
+const normalize_plan = plan => Array.isArray( plan )
+    ? plan.slice( 0, 50 ).flatMap( entry => {
+        const text = typeof entry === `string` ? entry : entry?.text ?? entry?.title
+        if( typeof text !== `string` || !text.trim() ) return []
+
+        const status = PLAN_STATUSES.includes( entry?.status ) ? entry.status : entry?.done === true ? `done` : `pending`
+        return [ { status, text: text.slice( 0, 300 ) } ]
+    } )
+    : []
+
+// Free-form numeric counters (tokens, active_ms, …): keep the finite ones
+const normalize_stats = stats => stats && typeof stats === `object` && !Array.isArray( stats )
+    ? Object.fromEntries( Object.entries( stats ).filter( ( [ key, value ] ) => IDENTIFIER.test( key ) && finite( value ) !== null ).slice( 0, 24 ) )
+    : {}
+
+const normalize_versions = versions => versions && typeof versions === `object` && !Array.isArray( versions )
+    ? Object.fromEntries( Object.entries( versions ).filter( ( [ key, value ] ) => IDENTIFIER.test( key ) && typeof value === `string` ).slice( 0, 16 ).map( ( [ key, value ] ) => [ key, value.slice( 0, 64 ) ] ) )
+    : {}
 
 const normalize_account_usage = ( parsed, age_ms ) => {
     if( parsed?.protocol !== 1 || parsed.kind !== `account_usage` || !Array.isArray( parsed.agents ) ) return null
@@ -93,6 +152,17 @@ const state_summary = state => ( {
     status: state.status,
     title: state.title,
     unread: state.unread,
+    // Thread-era fields; the full queue and plan live on /api/sessions/:id
+    babysit_id: state.babysit_id,
+    blocked: state.blocked,
+    capabilities: state.capabilities,
+    needs: state.needs,
+    queue: { count: state.queue.items.length, paused: state.queue.paused, uncertain: state.queue.items.filter( item => item.state === `uncertain` ).length },
+    ready: state.ready,
+    stats: state.stats,
+    summary: state.summary,
+    thread_id: state.thread_id,
+    versions: state.versions,
     agent: state.agent,
     attachment: state.attachment,
     container: state.container,
@@ -114,6 +184,17 @@ const normalize_state = parsed => {
         // Monitors before 2.8.0 publish no list: they know no actions
         actions: Array.isArray( parsed.actions ) ? ACTIONS.filter( action => parsed.actions.includes( action ) ) : [],
         agent: typeof parsed.agent === `string` ? parsed.agent : `agent`,
+        babysit_id: identifier( parsed.babysit_id ),
+        blocked: enum_or_null( parsed.blocked, BLOCKED_REASONS ),
+        capabilities: Array.isArray( parsed.capabilities ) ? [ ...new Set( parsed.capabilities.filter( value => typeof value === `string` && /^[a-z_]{1,32}$/.test( value ) ) ) ].slice( 0, 16 ) : [],
+        needs: enum_or_null( parsed.needs, NEEDS ),
+        plan: normalize_plan( parsed.plan ),
+        queue: normalize_queue( parsed.queue ),
+        ready: typeof parsed.ready === `boolean` ? parsed.ready : null,
+        stats: normalize_stats( parsed.stats ),
+        summary: typeof parsed.summary === `string` && parsed.summary ? parsed.summary.slice( 0, 1_000 ) : null,
+        thread_id: identifier( parsed.thread_id ),
+        versions: normalize_versions( parsed.versions ),
         attachment: [ `attached`, `detached`, `unknown` ].includes( parsed.attachment ) ? parsed.attachment : `unknown`,
         container: normalize_container( parsed.container ),
         directory: typeof parsed.directory === `string` ? parsed.directory : ``,
@@ -170,6 +251,7 @@ export class BridgeStore {
         this.cleanup_timer = setInterval( () => {
             try {
                 this.cleanup_pending()
+                this.sweep_uploads()
             } catch ( error ) {
                 log.warn( `Could not clean stale bridge requests:`, error.message )
             }
@@ -219,14 +301,23 @@ export class BridgeStore {
         }
     }
 
-    status() {
+    /** Session list + usage + the views derived from them (needs-you, badge, cost share). */
+    overview() {
         const sessions = this.summaries()
+        const usage = this.account_usage()
+
+        return { sessions, usage, views: compute_views( sessions, usage, this.host_file( `prefs` ) ) }
+    }
+
+    status() {
+        const { sessions, usage, views } = this.overview()
 
         return {
             containers: container_totals( sessions ),
             generated_at: new Date().toISOString(),
             sessions,
-            usage: this.account_usage(),
+            usage,
+            views,
         }
     }
 
@@ -235,8 +326,66 @@ export class BridgeStore {
         return this.sessions().find( state => state.session_id === session_id ) || null
     }
 
-    send( { session, text } ) {
-        return this.queue( session, { kind: `text`, text: valid_message( text ) } )
+    /**
+     * Queue a message. Attachments are upload ids; they need a monitor that
+     * advertises `attachments` and a file still in the spool.
+     * @param {Object} options
+     * @param {Object} options.session - Normalized session state
+     * @param {string} options.text - Message text
+     * @param {string[]} [options.attachments] - Upload ids from `store_upload`
+     * @param {string} [options.request_id] - Client operation id, reused on retry
+     * @returns {{ request_id: string, status: string }}
+     */
+    send( { session, text, attachments, request_id } ) {
+        const body = { kind: `text`, text: valid_message( text ) }
+
+        if( attachments !== undefined ) {
+            if( !Array.isArray( attachments ) || !attachments.every( id => REQUEST_ID.test( id ) ) ) throw http_error( `Invalid attachments`, 400 )
+            if( attachments.length ) {
+                this.require_capability( session, `attachments` )
+                if( !attachments.every( id => this.upload_path( id ) ) ) throw http_error( `Attachment expired or unknown. Attach it again.`, 400 )
+                body.attachments = attachments
+            }
+        }
+
+        return this.queue( session, body, { request_id } )
+    }
+
+    /**
+     * Reject a request kind the session's monitor never advertised. Monitors
+     * keep their old code until restarted, so the web must not guess.
+     * @param {Object} session - Normalized session state
+     * @param {string} capability - Capability name, e.g. `keys`
+     */
+    require_capability( session, capability ) {
+        if( !session.capabilities.includes( capability ) ) throw http_error( restart_notice( capability === `queue` ? `the message queue` : capability === `keys` ? `key presses` : `attachments` ), 409 )
+    }
+
+    /**
+     * Send up to 8 allowlisted keys to the launch pane.
+     * @param {Object} options
+     * @param {Object} options.session - Normalized session state
+     * @param {string[]} options.keys - Key names per protocol KEYS
+     * @param {string} [options.request_id] - Client operation id
+     */
+    send_keys( { session, keys, request_id } ) {
+        this.require_capability( session, `keys` )
+        return this.queue( session, { kind: `keys`, keys }, { request_id } )
+    }
+
+    /**
+     * Run one queue operation on a live launch.
+     * @param {Object} options
+     * @param {Object} options.session - Normalized session state
+     * @param {Object} options.operation - `{ op, item?, item_id?, to?, resolution? }`
+     * @param {string} [options.request_id] - Client operation id
+     */
+    queue_op( { session, operation, request_id } ) {
+        this.require_capability( session, `queue` )
+        const { op, item, item_id, to, resolution } = operation || {}
+        const fields = Object.fromEntries( Object.entries( { op, item, item_id, to, resolution } ).filter( ( [ , value ] ) => value !== undefined ) )
+
+        return this.queue( session, { kind: `queue`, ...fields }, { request_id } )
     }
 
     /**
@@ -362,6 +511,128 @@ export class BridgeStore {
         return this.read_published( join( this.state_dir, `host`, `${ name }.json` ) )
     }
 
+    // ── Change markers (cheap polling for the SSE hub) ───────────────
+
+    /** `mtime:size` of one file, null when absent; atomic renames always move it. */
+    file_marker( path ) {
+        try {
+            const details = lstatSync( path )
+            return `${ details.mtimeMs }:${ details.size }`
+        } catch {
+            return null
+        }
+    }
+
+    /** Fresh session files + usage + prefs: anything that changes the session list or its views. */
+    sessions_marker() {
+        let files = []
+        try {
+            files = readdirSync( this.state_dir, { withFileTypes: true } )
+                .filter( entry => entry.isFile() && entry.name.endsWith( `.json` ) )
+                .flatMap( entry => {
+                    const marker = this.file_marker( join( this.state_dir, entry.name ) )
+                    const mtime = Number.parseFloat( marker )
+                    // Stale files drop out of the list, so staleness must move the marker too
+                    return marker && ( entry.name === ACCOUNT_USAGE_FILE || Date.now() - mtime <= this.heartbeat_ttl_ms ) ? [ `${ entry.name }@${ marker }` ] : []
+                } )
+        } catch { /* no state dir yet: empty list */ }
+
+        return [ ...files.sort(), `prefs@${ this.host_marker( `prefs` ) }` ].join( `|` )
+    }
+
+    host_marker( name ) {
+        return this.file_marker( join( this.state_dir, `host`, `${ name }.json` ) )
+    }
+
+    host_markers() {
+        return Object.fromEntries( HOST_FILES.map( name => [ name, this.host_marker( name ) ] ) )
+    }
+
+    thread_marker( thread_id ) {
+        return IDENTIFIER.test( thread_id ) ? this.file_marker( join( this.state_dir, `threads`, `${ thread_id }.json` ) ) : null
+    }
+
+    // ── Attachment uploads ───────────────────────────────────────────
+
+    get uploads_dir() {
+        return join( this.request_dir, UPLOADS_DIR )
+    }
+
+    /** Spool files `[ { name, path, size, mtime } ]`, tolerating a missing dir and racing claims. */
+    upload_files() {
+        let entries = []
+        try {
+            entries = readdirSync( this.uploads_dir, { withFileTypes: true } )
+        } catch {
+            return []
+        }
+
+        return entries.filter( entry => entry.isFile() ).flatMap( entry => {
+            try {
+                const path = join( this.uploads_dir, entry.name )
+                const details = lstatSync( path )
+                return [ { name: entry.name, path, size: details.size, mtime: details.mtimeMs } ]
+            } catch {
+                return []
+            }
+        } )
+    }
+
+    /** Spool path of an upload id, or null when expired, claimed or never there. */
+    upload_path( id ) {
+        if( !REQUEST_ID.test( id ) ) return null
+        return this.upload_files().find( file => UPLOAD_FILE.exec( file.name )?.[ 1 ] === id )?.path || null
+    }
+
+    /**
+     * Validate and spool one image. Atomic: a monitor never sees a partial file.
+     * @param {Buffer} bytes - Raw image
+     * @param {string} content_type - Declared type; must agree with the magic bytes
+     * @returns {{ id: string, bytes: number, type: string }}
+     */
+    store_upload( bytes, content_type ) {
+        if( !bytes.length ) throw http_error( `Image is empty`, 400 )
+        if( bytes.length > ATTACHMENT_MAX_BYTES ) throw http_error( `Image exceeds ${ ATTACHMENT_MAX_BYTES / 1_048_576 } MiB`, 413 )
+
+        const declared = String( content_type ).split( `;` )[ 0 ].trim().toLowerCase()
+        const detected = IMAGE_SIGNATURES.find( signature => signature.matches( bytes ) )
+        if( !IMAGE_SIGNATURES.some( signature => signature.mime === declared ) ) throw http_error( `Unsupported image type`, 415 )
+        if( detected?.mime !== declared ) throw http_error( `File content does not match its type`, 415 )
+
+        this.sweep_uploads()
+        const existing = this.upload_files().filter( file => UPLOAD_FILE.test( file.name ) )
+        if( existing.length >= UPLOAD_MAX_FILES ) throw http_error( `Too many pending uploads. Send or wait a moment.`, 429 )
+        if( existing.reduce( ( total, file ) => total + file.size, bytes.length ) > UPLOAD_MAX_TOTAL_BYTES ) throw http_error( `Pending uploads are too large. Send or wait a moment.`, 413 )
+
+        mkdirSync( this.uploads_dir, { recursive: true, mode: 0o700 } )
+
+        const id = randomUUID()
+        const path = join( this.uploads_dir, `${ id }.${ detected.extension }` )
+        const temporary_path = join( this.uploads_dir, `.tmp-${ id }` )
+        try {
+            writeFileSync( temporary_path, bytes, { flag: `wx`, mode: 0o600 } )
+            renameSync( temporary_path, path )
+        } finally {
+            if( existsSync( temporary_path ) ) unlinkSync( temporary_path )
+        }
+
+        return { bytes: bytes.length, id, type: detected.mime }
+    }
+
+    /** Drop spool files past their TTL (and stray temporaries). The monitor claims by rename, so a missing file is normal. */
+    sweep_uploads() {
+        const now = Date.now()
+
+        for( const file of this.upload_files() ) {
+            if( now - file.mtime <= UPLOAD_TTL_MS ) continue
+            try {
+                unlinkSync( file.path )
+            } catch ( error ) {
+                if( error.code !== `ENOENT` ) log.warn( `Could not remove expired upload:`, error.message )
+            }
+        }
+    }
+
     read_published( path ) {
         try {
             const details = lstatSync( path )
@@ -433,4 +704,4 @@ export class BridgeStore {
     }
 }
 
-export { ACTIONS, MAX_MESSAGE_BYTES }
+export { ACTIONS, HOST_FILES, MAX_MESSAGE_BYTES }
