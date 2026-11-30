@@ -26,7 +26,7 @@ const FOOTER = /^\s*(?:\?\s+for shortcuts\b|⏎ send\b)|\bcontext left\s*$/
 
 /**
  * The composer's rows: the last `›` row near the bottom plus its continuation
- * rows down to the footer, `›` stripped and trimmed. A multiline draft can
+ * rows up to the first blank row or footer, `›` stripped and trimmed. A multiline draft can
  * start with a blank or placeholder-looking row, so every row counts.
  * @param {string[]} lines - Pane rows
  * @returns {string[]|null} Non-empty rows, or null without a composer
@@ -36,7 +36,9 @@ const composer_rows = lines => {
     if( start === -1 ) return null
     const rows = []
     for( const [ index, line ] of lines.slice( start ).entries() ) {
-        if( index && FOOTER.test( line ) ) break
+        // Continuation rows hug the prompt; a blank row (or a known footer)
+        // separates the composer from status lines such as "usage refreshed"
+        if( index && ( !line.trim() || FOOTER.test( line ) ) ) break
         rows.push( ( index ? line : line.replace( PROMPT, `` ) ).trim() )
     }
     return rows.filter( Boolean )
