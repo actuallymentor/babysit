@@ -129,3 +129,6 @@ Windows PC 192.168.2.85: fully set up (RDP + OpenSSH running, verified live 2026
 - DECIDED 2026-11-29: in-session `babysit mode` → `host`. Shapeshift's `grep container` gate then skips self model/effort in host sessions; skill could check `$BABYSIT_CONTROL_ID`
 - S0 spike approved; user hands `HOST_MODE_SPIKE.md` to an agent with Linux + macOS device access
 - Claude account switch on host = restart via `--resume`, no hot swap
+
+## 2026-11-30 · Removing built-in Pushover
+Round 3 answer: "we're just gonna remove push notifications for now". Plan removes Babysit's Pushover alerts (logout, 90% usage) entirely; in-app notifications replace them. Isolated lane, easy to drop if this was misread.
