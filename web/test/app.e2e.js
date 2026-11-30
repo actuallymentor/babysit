@@ -1,0 +1,274 @@
+/**
+ * Thread app end-to-end against the dev fixture server (no host bridge):
+ * triage, thread page, queue, asks, new thread, close confirm, keyboard,
+ * capability gating, phone tabs + swipe, polling fallback.
+ * Run: `npm run build --prefix web && node web/test/app.e2e.js`
+ */
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
+import puppeteer from 'puppeteer-core'
+import { start_fixture_server } from '../dev/fixture-server.js'
+
+const chrome_path = process.env.CHROME_PATH || [ `/usr/bin/google-chrome`, `/usr/bin/chromium` ].find( existsSync )
+if( !chrome_path ) throw new Error( `Set CHROME_PATH to run the browser test` )
+
+const fixture = await start_fixture_server( { static_dir: resolve( import.meta.dirname, `../dist` ) } )
+const browser = await puppeteer.launch( { executablePath: chrome_path, headless: true, args: [ `--no-sandbox` ] } )
+const errors = []
+
+// ── Helpers ─────────────────────────────────────────────────────────
+
+const wait = ms => new Promise( done => setTimeout( done, ms ) )
+
+/** Poll the fixture's recorded POSTs until one matches. */
+const posted = async ( match, timeout = 5_000 ) => {
+    const deadline = Date.now() + timeout
+    while( Date.now() < deadline ) {
+        const found = fixture.requests.find( request => request.method === `POST` && match( request ) )
+        if( found ) return found
+        await wait( 50 )
+    }
+    throw new Error( `No matching POST; saw ${ fixture.requests.map( request => `${ request.path } ${ JSON.stringify( request.body ) }` ).join( `\n` ) }` )
+}
+
+const host_posts = kind => fixture.requests.filter( request => request.path === `/api/host` && request.body?.kind === kind )
+
+const open_page = async ( { width = 1280, height = 820, mobile = false } = {} ) => {
+    const page = await browser.newPage()
+    page.on( `pageerror`, error => errors.push( error.message ) )
+    await page.setViewport( { width, height, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: 1 } )
+    await page.goto( fixture.origin, { waitUntil: `networkidle2` } )
+    if( await page.$( `input[name="access-key"]` ) ) {
+        await page.type( `input[name="access-key"]`, `fixture` )
+        await page.click( `button[type="submit"]` )
+    }
+    await page.waitForSelector( `[aria-label="App menu"]` )
+    return page
+}
+
+const go = ( page, path ) => page.evaluate( target => {
+    window.history.pushState( {}, ``, target )
+    window.dispatchEvent( new PopStateEvent( `popstate` ) )
+}, path )
+
+const text_of = ( page, selector = `body` ) => page.$eval( selector, element => element.textContent )
+
+const click_text = async ( page, selector, text ) => {
+    const handle = await page.waitForFunction( ( css, wanted ) => [ ...document.querySelectorAll( css ) ].find( element => element.textContent.trim().includes( wanted ) && !element.disabled ), {}, selector, text )
+    await handle.click()
+}
+
+const step = async ( name, run ) => {
+    fixture.reset()
+    const started = Date.now()
+    await run()
+    console.log( `✓ ${ name } (${ Date.now() - started } ms)` )
+}
+
+// ── Cases ───────────────────────────────────────────────────────────
+
+try {
+
+    const page = await open_page()
+
+    await step( `triage: needs-you ranking, open, e marks read and moves on`, async () => {
+        await go( page, `/` )
+        await page.waitForFunction( () => document.title === `(5) Babysit` )
+        const needs = await page.$$eval( `#needs-heading + ul [data-thread]`, items => items.map( item => item.dataset.thread ) )
+        assert.deepEqual( needs, [ `th-ask`, `th-stuck`, `th-limit`, `th-done`, `th-dry` ] )
+
+        await page.click( `[data-thread="th-done"] a` )
+        await page.waitForSelector( `#reply-heading` )
+        await page.keyboard.press( `e` )
+        await posted( request => request.path === `/api/sessions/bs-done/actions` && request.body.action === `read` )
+        await page.waitForFunction( () => location.pathname === `/t/th-ask` )
+        await page.waitForFunction( () => !document.querySelector( `#needs-heading + ul [data-thread="th-done"]` ) )
+    } )
+
+    await step( `thread status page renders summary, plan, reply, timeline, queue`, async () => {
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `[aria-label="Plan"] li` )
+        const body = await text_of( page, `main` )
+        for( const expected of [ `Where we're at`, `Latest reply`, `Timeline`, `Queue`, `thread-view-phone` ] ) assert.match( body, new RegExp( expected ) )
+        await page.waitForSelector( `[aria-label="Timeline"] li` )
+        await page.waitForFunction( () => document.querySelectorAll( `[aria-label="Queued messages"] li` ).length === 3 )
+        assert.match( await text_of( page, `[aria-label="Queued messages"]` ), /delivery uncertain/ )
+        assert.ok( await page.$( `button::-p-text(Resend)` ) )
+    } )
+
+    await step( `queue: add, reorder, remove, resolve uncertain`, async () => {
+        await go( page, `/t/th-run` )
+        await page.waitForFunction( () => document.querySelectorAll( `[aria-label="Queued messages"] li` ).length === 3 )
+        await page.type( `textarea[aria-label="Message"]`, `Run lint after the e2e pass` )
+        await click_text( page, `button`, `Queue` )
+        await page.click( `input[name="trigger"]:nth-of-type(1)` ).catch( () => {} )
+        await click_text( page, `button`, `Add to queue` )
+        const add = await posted( request => request.path === `/api/sessions/bs-run/queue` && request.body.op === `add` )
+        assert.equal( add.body.item.trigger, `idle` )
+        assert.equal( add.body.item.text, `Run lint after the e2e pass` )
+        assert.match( add.body.request_id, /^[0-9a-f-]{36}$/ )
+        await page.waitForFunction( () => document.querySelectorAll( `[aria-label="Queued messages"] li` ).length === 4 )
+        assert.equal( await page.$eval( `textarea[aria-label="Message"]`, element => element.value ), `` )
+
+        await page.click( `[aria-label="Queued messages"] li:first-child [aria-label="Move down"]` )
+        const move = await posted( request => request.body?.op === `move` )
+        assert.equal( move.body.to, 1 )
+
+        await page.click( `[aria-label="Queued messages"] li:last-child [aria-label="Remove"]` )
+        await posted( request => request.body?.op === `remove` )
+        await page.waitForFunction( () => document.querySelectorAll( `[aria-label="Queued messages"] li` ).length === 3 )
+
+        await click_text( page, `button`, `Drop` )
+        const ack = await posted( request => request.body?.op === `ack_uncertain` )
+        assert.equal( ack.body.resolution, `drop` )
+    } )
+
+    await step( `ask: respond from the thread, delivered on idle`, async () => {
+        await go( page, `/t/th-ask` )
+        await click_text( page, `[aria-label="Note from the agent"] button`, `Respond` )
+        await page.waitForSelector( `textarea[aria-label="Answer"]` )
+        await page.type( `textarea[aria-label="Answer"]`, `Comfortable by default` )
+        await click_text( page, `button`, `Answer on idle` )
+        const answer = await posted( request => request.body?.kind === `ask` )
+        assert.deepEqual( { ask_id: answer.body.ask_id, op: answer.body.op, text: answer.body.text, deliver: answer.body.deliver }, { ask_id: `ask-density`, op: `respond`, text: `Comfortable by default`, deliver: `idle` } )
+        await page.waitForFunction( () => !document.querySelector( `[aria-label="Note from the agent"]` ) )
+    } )
+
+    await step( `new thread sheet submits a launch and opens the thread`, async () => {
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading` )
+        await page.keyboard.press( `n` )
+        await page.waitForSelector( `dialog[open] [aria-label="Search repos"]` )
+        await page.type( `[aria-label="Search repos"]`, `couch` )
+        await click_text( page, `[role="option"]`, `couchcaster` )
+        await click_text( page, `dialog [role="radio"]`, `Codex` )
+        await page.type( `#first-message`, `Add retry logging` )
+        await page.type( `#thread-name`, `retry-logs` )
+        await click_text( page, `dialog button`, `Launch` )
+        const launch = await posted( request => request.body?.kind === `launch` )
+        assert.equal( launch.body.repo_key, `couchcaster` )
+        assert.equal( launch.body.agent, `codex` )
+        assert.equal( launch.body.message, `Add retry logging` )
+        assert.equal( launch.body.name, `retry-logs` )
+        assert.equal( launch.body.mode, `regular` )
+        assert.equal( launch.body.protocol, 1 )
+        await page.waitForFunction( () => location.pathname.startsWith( `/t/` ) && !location.pathname.includes( `th-ask` ), { timeout: 5_000 } )
+    } )
+
+    await step( `close always confirms (x key)`, async () => {
+        await go( page, `/t/th-done` )
+        await page.waitForSelector( `#reply-heading` )
+        await page.keyboard.press( `x` )
+        await page.waitForSelector( `dialog[open] [data-confirm]` )
+        await click_text( page, `dialog[open] button`, `Cancel` )
+        await wait( 200 )
+        assert.equal( host_posts( `close` ).length, 0 )
+
+        await page.keyboard.press( `x` )
+        await page.waitForSelector( `dialog[open] [data-confirm]` )
+        await page.click( `dialog[open] [data-confirm]` )
+        const close = await posted( request => request.body?.kind === `close` )
+        assert.equal( close.body.babysit_id, `bs-done` )
+        assert.ok( close.body.epoch )
+    } )
+
+    await step( `keyboard: j/k cursor, Enter opens, ? help, ⌘K palette`, async () => {
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading + ul [data-thread]` )
+        await page.focus( `body` )
+        await page.keyboard.press( `j` )
+        await page.keyboard.press( `j` )
+        await page.keyboard.press( `k` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForFunction( () => location.pathname.startsWith( `/t/` ) )
+
+        await page.keyboard.press( `?` )
+        await page.waitForSelector( `dialog[open][aria-label="Keyboard shortcuts"]` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        await page.keyboard.down( `Control` )
+        await page.keyboard.press( `KeyK` )
+        await page.keyboard.up( `Control` )
+        await page.waitForSelector( `dialog[open][aria-label="Command palette"] input` )
+        await page.type( `dialog[open] input`, `state board` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForFunction( () => location.pathname === `/board` && document.querySelector( `main section[aria-label="Running"]` ) )
+    } )
+
+    await step( `prefs: view toggles are host requests`, async () => {
+        await go( page, `/` )
+        await page.click( `[aria-label="Group by repo"]` )
+        const prefs = await posted( request => request.body?.kind === `prefs` && request.body.patch.view )
+        assert.equal( prefs.body.patch.view.group_repo, true )
+        await page.waitForSelector( `[aria-label="New thread in babysit"]` )
+    } )
+
+    await step( `capability gating: old monitor shows restart notices`, async () => {
+        await go( page, `/t/th-parked` )
+        await page.waitForSelector( `#reply-heading` )
+        assert.match( await text_of( page, `main` ), /Restart session to enable/ )
+        assert.equal( await page.$( `[aria-label="Attach image"]` ), null )
+        await page.click( `[aria-label="Thread actions"]` )
+        assert.equal( await page.$eval( `[data-item="keys"]`, element => element.disabled ), true )
+        await page.keyboard.press( `Escape` )
+    } )
+
+    await page.close()
+
+    await step( `phone: tabs, inbox deck, thread stack, swipe, long-press`, async () => {
+        const phone = await open_page( { width: 390, height: 844, mobile: true } )
+        assert.equal( await phone.evaluate( () => document.documentElement.scrollWidth <= innerWidth ), true )
+        await phone.waitForSelector( `[aria-roledescription="card deck"]` )
+        await click_text( phone, `button`, `Done` )
+        await posted( request => request.path === `/api/sessions/bs-ask/actions` && request.body.action === `read` )
+
+        await phone.click( `nav[aria-label="Main"] a[aria-label="Threads"]` )
+        await phone.waitForSelector( `[data-thread="th-run"]` )
+        assert.equal( await phone.evaluate( () => document.documentElement.scrollWidth <= innerWidth ), true )
+
+        // Swipe right on a row = mark read
+        const box = await ( await phone.$( `[data-thread="th-dry"] a` ) ).boundingBox()
+        const y = box.y + box.height / 2
+        await phone.touchscreen.touchStart( box.x + 20, y )
+        for( let x = 40; x <= 220; x += 30 ) await phone.touchscreen.touchMove( box.x + x, y )
+        await phone.touchscreen.touchEnd()
+        await posted( request => request.path === `/api/sessions/bs-dry/actions` && request.body.action === `read` )
+
+        // Long-press = menu sheet, labels before acting
+        const run = await ( await phone.$( `[data-thread="th-run"] a` ) ).boundingBox()
+        await phone.touchscreen.touchStart( run.x + 40, run.y + 20 )
+        await wait( 700 )
+        await phone.touchscreen.touchEnd()
+        await phone.waitForSelector( `dialog[open] [role="menu"]` )
+        const items = await phone.$$eval( `dialog[open] [role="menuitem"]`, elements => elements.map( element => element.dataset.item ) )
+        assert.ok( items.indexOf( `labels` ) < items.indexOf( `restart` ) )
+        await phone.keyboard.press( `Escape` )
+
+        // Thread stack with back
+        await phone.click( `[data-thread="th-run"] a` )
+        await phone.waitForSelector( `[aria-label="Back to threads"]` )
+        assert.equal( await phone.$( `nav[aria-label="Main"]` ), null )
+        await phone.click( `[aria-label="Back to threads"]` )
+        await phone.waitForSelector( `nav[aria-label="Main"]` )
+        await phone.close()
+    } )
+
+    await step( `polling fallback when the stream is refused`, async () => {
+        fixture.set_sse( false )
+        const fallback = await open_page()
+        await fallback.waitForSelector( `#needs-heading + ul [data-thread="th-ask"]` )
+        fixture.state.sessions.find( session => session.session_id === `bs-dry` ).name = `queue-docs-renamed`
+        await fallback.waitForFunction( () => document.body.textContent.includes( `queue-docs-renamed` ), { timeout: 8_000 } )
+        fixture.set_sse( true )
+        await fallback.close()
+    } )
+
+    assert.deepEqual( errors, [] )
+    console.log( `app e2e: all passed` )
+
+} finally {
+    await browser.close()
+    await fixture.close()
+}

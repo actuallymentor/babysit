@@ -3,7 +3,7 @@ import { BrowserRouter } from 'react-router-dom'
 import { api } from './modules/api.js'
 import { activate_update, force_update, register_pwa } from './modules/pwa.js'
 import { use_install } from './hooks/use_install.js'
-import { AppFrame } from './components/molecules/AppFrame.jsx'
+import { Shell } from './components/organisms/Shell.jsx'
 import { use_reading_preferences } from './hooks/use_reading_preferences.js'
 import { Notice } from './components/atoms/Notice.jsx'
 import { LoginPage } from './components/pages/LoginPage.jsx'
@@ -66,8 +66,8 @@ export function App() {
     if( !identity ) return <LoginPage login={ login } />
 
     return <BrowserRouter>
-        <AppFrame can_install={ can_install } install={ install } reading={ reading } force_update={ force_update } has_update={ has_update } logout={ logout } update={ update }>
-            <Routes role={ identity.role } />
-        </AppFrame>
+        <Shell has_update={ has_update } menu={ { can_install, force_update, install, logout, reading } } update={ update }>
+            <Routes />
+        </Shell>
     </BrowserRouter>
 }

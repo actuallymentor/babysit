@@ -1,0 +1,285 @@
+/**
+ * The one module that knows the server's wire shapes. Everything else in the
+ * app reads the normalized objects below, so a server shape tweak stays here.
+ */
+import { api } from './api.js'
+
+// ── Small helpers ───────────────────────────────────────────────────
+
+const text = value => typeof value === `string` ? value : ``
+const list = value => Array.isArray( value ) ? value : []
+const object = value => value && typeof value === `object` && !Array.isArray( value ) ? value : {}
+const time = value => {
+    const parsed = Date.parse( value )
+    return Number.isFinite( parsed ) ? parsed : null
+}
+
+/** Client operation id, reused verbatim on retry so hosts can dedupe. */
+export const new_request_id = () => crypto.randomUUID()
+
+// ── Normalizers ─────────────────────────────────────────────────────
+
+/** Queue item as the UI reads it. */
+export const normalize_queue_item = item => ( {
+    id: text( item?.id ),
+    text: text( item?.text ),
+    trigger: [ `idle`, `at`, `repeat` ].includes( item?.trigger ) ? item.trigger : `idle`,
+    at: item?.at || null,
+    busy: item?.busy === `interrupt` ? `interrupt` : `wait`,
+    state: [ `pending`, `sending`, `delivered`, `uncertain` ].includes( item?.state ) ? item.state : `pending`,
+    source: text( item?.source ) || `web`,
+} )
+
+/** Plan steps: `{ text, status: pending|active|done }`, `done` kept as a shortcut. */
+const normalize_plan = plan => list( plan ).map( step => {
+    const status = [ `pending`, `active`, `done` ].includes( step?.status ) ? step.status : step?.done === true ? `done` : `pending`
+    return { text: text( step?.text ?? step ), status, done: status === `done` }
+} )
+
+const first_line = markdown => text( markdown ).split( `\n` ).map( line => line.replace( /^[#>*\-\s`]+/, `` ).trim() ).find( Boolean ) || ``
+
+/**
+ * One live session (a launch of a thread). Old monitors miss most fields; the
+ * defaults keep every panel renderable.
+ * @param {Object} raw - Session from `/api/status` or `/api/sessions/:id`
+ * @returns {Object} Normalized session
+ */
+export const normalize_session = raw => {
+
+    const session_id = text( raw?.session_id )
+    const queue = object( raw?.queue )
+
+    return {
+        session_id,
+        babysit_id: text( raw?.babysit_id ) || session_id,
+        thread_id: text( raw?.thread_id ) || session_id,
+        forked_from: text( raw?.forked_from ) || null,
+        epoch: text( raw?.epoch ),
+        name: text( raw?.name ) || session_id,
+        title: text( raw?.title ),
+        agent: text( raw?.agent ) || `agent`,
+        model: text( raw?.model || raw?.stats?.model ),
+        effort: text( raw?.effort || raw?.stats?.effort ),
+        account: text( raw?.account ),
+        modifiers: list( raw?.modifiers ).filter( value => typeof value === `string` ),
+        directory: text( raw?.directory ),
+        workspace: text( raw?.workspace ) || text( raw?.directory ),
+        repo_key: text( raw?.repo_key ),
+        activity: [ `idle`, `running`, `waiting` ].includes( raw?.activity ) ? raw.activity : `unknown`,
+        status: [ `frozen`, `stuck` ].includes( raw?.status ) ? raw.status : null,
+        blocked: text( raw?.blocked ) || null,
+        needs: text( raw?.needs ) || null,
+        ready: raw?.ready === true,
+        unread: raw?.unread === true,
+        parked: raw?.parked === true,
+        last_opened: Number.isFinite( raw?.last_opened ) ? raw.last_opened : null,
+        last_activity_at: time( raw?.last_activity_at ),
+        started_at: time( raw?.started_at ),
+        updated_at: raw?.updated_at || null,
+        attachment: text( raw?.attachment ) || `unknown`,
+        container: raw?.container || null,
+        actions: list( raw?.actions ),
+        // Empty for old monitors that publish no capabilities at all
+        capabilities: list( raw?.capabilities ),
+        last_message: text( raw?.last_message ),
+        preview: text( raw?.preview ) || first_line( raw?.summary ) || first_line( raw?.last_message ) || text( raw?.title ),
+        raw_screen: text( raw?.raw_screen ),
+        summary: text( raw?.summary ),
+        plan: normalize_plan( raw?.plan ),
+        stats: object( raw?.stats ),
+        versions: object( raw?.versions ),
+        // Summaries carry counts only; /api/sessions/:id carries the items
+        queue: {
+            paused: queue.paused === true,
+            next_at: queue.next_at || null,
+            items: list( queue.items ).map( normalize_queue_item ),
+            count: Number.isFinite( queue.count ) ? queue.count : list( queue.items ).length,
+            uncertain: Number.isFinite( queue.uncertain ) ? queue.uncertain : list( queue.items ).filter( item => item?.state === `uncertain` ).length,
+            detailed: Array.isArray( queue.items ),
+        },
+        results: list( raw?.results ),
+        revision: Number.isFinite( raw?.revision ) ? raw.revision : 0,
+        live: true,
+    }
+
+}
+
+/**
+ * `/api/status` or an SSE `sessions` frame: sessions, usage, container totals
+ * and the server's views (ranked Needs-you list, badge, cost shares).
+ */
+export const normalize_status = raw => {
+    const views = object( raw?.views )
+    return {
+        generated_at: raw?.generated_at || null,
+        sessions: list( raw?.sessions ).map( normalize_session ).filter( session => session.session_id ),
+        containers: raw?.containers || null,
+        usage: raw?.usage || null,
+        // null when the server predates views: the client derives needs itself
+        needs: Array.isArray( views.needs ) ? views.needs.map( entry => ( { session_id: text( entry.session_id ), thread_id: text( entry.thread_id ), need: text( entry.need ) } ) ) : null,
+        cost: object( views.cost ),
+    }
+}
+
+/** Thread document: entries come back oldest first, whatever the wire order. */
+export const normalize_thread = raw => ( {
+    thread_id: text( raw?.thread_id ),
+    launches: list( raw?.launches ),
+    name: text( raw?.name ),
+    summary: text( raw?.summary ),
+    plan: normalize_plan( raw?.plan ),
+    stats: object( raw?.stats ),
+    entries: list( raw?.entries )
+        .map( entry => ( { id: text( entry?.id ), at: time( entry?.at ), kind: text( entry?.kind ), text: text( entry?.text ), meta: object( entry?.meta ) } ) )
+        .sort( ( first, second ) => ( first.at || 0 ) - ( second.at || 0 ) ),
+    truncated: raw?.truncated === true,
+    tools: list( raw?.tools ),
+    updated_at: raw?.updated_at || null,
+} )
+
+/** fleet.json: allowed roots, repos, presets, closed threads, recoverables. */
+export const normalize_fleet = raw => raw ? {
+    version: text( raw.version ),
+    roots: list( raw.roots ),
+    repos: list( raw.repos ).map( repo => ( { key: text( repo.key ), path: text( repo.path ), name: text( repo.name ) || text( repo.path ), recent_at: time( repo.recent_at ) } ) ),
+    presets: list( raw.presets ),
+    history: list( raw.history ).map( thread => ( { ...thread, closed_at: time( thread.closed_at ) } ) ),
+    recover: list( raw.recover ),
+} : null
+
+/** Asks (Babysit-owned HUMAN notes) across every repo. */
+export const normalize_asks = raw => list( raw?.asks ?? raw ).map( ask => ( {
+    ...ask,
+    id: text( ask.id ),
+    text: text( ask.text ),
+    status: [ `open`, `resolved`, `dismissed` ].includes( ask.status ) ? ask.status : `open`,
+    created_at: time( ask.created_at ),
+} ) )
+
+/** Synced view preferences; defaults for anything the host has not stored yet. */
+export const normalize_prefs = raw => {
+    const view = object( raw?.view )
+    return {
+        rev: raw?.rev || 0,
+        pins: list( raw?.pins ),
+        labels: object( raw?.labels ),
+        label_colors: object( raw?.label_colors ),
+        view: {
+            sort: view.sort === `state` ? `state` : `recent`,
+            group_repo: view.group_repo === true,
+            density: view.density === `compact` ? `compact` : `comfortable`,
+            rail: view.rail === true,
+            board: view.board === true,
+        },
+        notify: object( raw?.notify ),
+        last_active_at: time( raw?.last_active_at ),
+        brief_seen_at: time( raw?.brief_seen_at ),
+    }
+}
+
+export const normalize_brief = raw => raw ? {
+    since: time( raw.since ),
+    generated_at: time( raw.generated_at ),
+    finished: list( raw.finished ),
+    asks: list( raw.asks ),
+    stuck: list( raw.stuck ),
+} : null
+
+export const normalize_results = raw => list( raw?.results ?? raw )
+
+// ── Reads ───────────────────────────────────────────────────────────
+
+// Host files answer 404 until the dispatcher publishes them: that is "none"
+const optional = async ( path, normalize ) => {
+    try {
+        return normalize( await api( path ) )
+    } catch ( error ) {
+        if( error.status_code === 404 ) return normalize( null )
+        throw error
+    }
+}
+
+export const HOST_FILES = {
+    fleet: [ `/api/fleet`, normalize_fleet ],
+    asks: [ `/api/asks`, normalize_asks ],
+    brief: [ `/api/brief`, normalize_brief ],
+    prefs: [ `/api/prefs`, normalize_prefs ],
+    results: [ `/api/results`, normalize_results ],
+}
+
+/**
+ * Fetch some host files in parallel.
+ * @param {string[]} names - Keys of HOST_FILES
+ * @returns {Promise<Object>} `{ name: normalized }`
+ */
+export const load_host_files = async names => {
+    const known = names.filter( name => HOST_FILES[ name ] )
+    const values = await Promise.all( known.map( name => optional( ...HOST_FILES[ name ] ) ) )
+    return Object.fromEntries( known.map( ( name, index ) => [ name, values[ index ] ] ) )
+}
+
+/** Every top-level resource in one parallel round, the polling fallback for SSE. */
+export const load_snapshot = async () => {
+    const [ status, host ] = await Promise.all( [ api( `/api/status` ).then( normalize_status ), load_host_files( Object.keys( HOST_FILES ) ) ] )
+    return { status, ...host }
+}
+
+export const load_thread = async thread_id => normalize_thread( await api( `/api/threads/${ encodeURIComponent( thread_id ) }` ) )
+
+/** Full session detail: queue items, plan, last reply, terminal, pending sends. */
+export const load_session = async session_id => {
+    const { session, pending } = await api( `/api/sessions/${ encodeURIComponent( session_id ) }` )
+    return { session: normalize_session( session ), pending: list( pending ) }
+}
+
+// ── Writes ──────────────────────────────────────────────────────────
+// Each write is a plain `{ path, body }` operation so the offline outbox can
+// persist it and replay it later with the same request_id.
+
+const post = ( path, body ) => ( { path, body: { ...body, request_id: body.request_id || new_request_id() } } )
+
+/** Dispatcher request: launch, close, resume, rename, prefs, ask, … */
+export const host_op = ( kind, fields ) => post( `/api/host`, { protocol: 1, kind, ...fields } )
+
+/** Lifecycle identity every launch-fenced host kind needs. */
+export const launch_ref = session => ( { babysit_id: session.babysit_id, epoch: session.epoch } )
+
+export const message_op = ( session, text, attachments ) => post( `/api/sessions/${ session.session_id }/messages`, attachments?.length ? { text, attachments } : { text } )
+
+export const queue_op = ( session, body ) => post( `/api/sessions/${ session.session_id }/queue`, body )
+
+export const keys_op = ( session, keys ) => post( `/api/sessions/${ session.session_id }/keys`, { keys } )
+
+export const action_op = ( session, action ) => post( `/api/sessions/${ session.session_id }/actions`, { action } )
+
+/** Run a write operation now (the outbox wraps this with retries). */
+export const send_op = ( { path, body } ) => api( path, { body: JSON.stringify( body ), method: `POST` } )
+
+/**
+ * Upload one image to the attachment spool.
+ * @param {File} file - png, jpg, webp or gif, ≤5 MB
+ * @returns {Promise<string>} Attachment id to send with a message
+ */
+export const upload_image = async file => {
+    const response = await fetch( `/api/uploads`, { body: file, credentials: `same-origin`, headers: { 'Content-Type': file.type }, method: `POST` } )
+    const body = await response.json().catch( () => ( {} ) )
+    if( !response.ok ) throw Object.assign( new Error( body.error || `Upload failed` ), { status_code: response.status } )
+    return body.id
+}
+
+// ── Capabilities ────────────────────────────────────────────────────
+
+/**
+ * Whether the session's monitor accepts a request kind. Old monitors publish
+ * no capabilities: only plain text and their published actions work there.
+ * @param {Object} session - Normalized session
+ * @param {string} kind - `queue`, `keys`, `attachments`, …
+ */
+export const can = ( session, kind ) => {
+    if( !session?.live ) return kind === `queue`
+    if( kind === `text` ) return true
+    if( !session.capabilities ) return false
+    return session.capabilities.includes( kind )
+}
+
+export const can_act = ( session, action ) => session?.live && session.actions.includes( action )

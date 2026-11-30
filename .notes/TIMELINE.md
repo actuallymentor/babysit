@@ -283,3 +283,4 @@
 - 2026-11-30: Round 2 read; round 3 final-questions artifact published
 - 2026-11-30: Plan v1 → v2 after phoneafriend (Codex gpt-6.1-sol ×5 personalities). Adopted: preset IDs not config paths (host cmd exec via YAML), dispatcher cgroup ownership (GOTCHA 133), durable receipts + uncertain delivery, locked store APIs, readiness ≠ idle (dialogs), transcript-ingester journal + backfill, stable thread_id, eligible-item queue selection, durable ask deliveries, attachment spool, single owner for monitor files, vertical-slice gate
 - 2026-11-30: Lane 0 committed (4a0ad3f). Lanes G (sonnet), H/D/F (opus), E (sonnet) running in parallel worktrees; merge order G,0 → H,D,E → vertical slice → F
+- 2026-11-30: Lane F (web app UI) built in worktree: new shell (sidebar triage, thread status page, queue, asks, new-thread sheet, brief, board, palette, phone tabs/deck/swipe), fixture server + app e2e; old SessionsPage/SessionPage removed

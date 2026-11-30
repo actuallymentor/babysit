@@ -39,10 +39,36 @@ curl -H "Authorization: Bearer $BABYSIT_KEY" ${ origin }/api/status
 
 | Endpoint | Returns |
 |---|---|
-| \`GET /api/status\` | Sessions, container CPU/MEM totals and account usage |
-| \`GET /api/sessions\` | \`{ sessions[] }\`, each with container stats |
-| \`GET /api/sessions/:id\` | \`{ session, pending }\`: one session, its last reply and queued messages |
+| \`GET /api/status\` | Sessions, usage, views, container CPU/MEM totals |
+| \`GET /api/sessions\` | \`{ sessions, usage, views }\` |
+| \`GET /api/sessions/:id\` | \`{ session, pending }\`: full state incl. queue items, plan, last reply |
+| \`GET /api/threads/:thread_id\` | Thread doc: summary, plan, stats, timeline \`entries[]\`, \`tools[]\` |
+| \`GET /api/fleet\` | Launch roots, repos, presets, closed-thread \`history\`, recoverables |
+| \`GET /api/asks\` | \`{ asks[] }\`: agent notes per repo, open and recently closed |
+| \`GET /api/brief\` | Finished, open asks and stuck since the last seen brief |
+| \`GET /api/prefs\` | Synced view prefs: pins, labels, view, notify levels |
+| \`GET /api/results\` | Recent host request receipts |
+| \`GET /api/stream\` | Server-sent events, see below |
 | \`GET /api/me\` | \`{ role }\`, always \`read\` for API keys |
+
+Host files (\`fleet\`, \`asks\`, \`brief\`, \`prefs\`, \`results\`, threads) answer 404 until the host dispatcher publishes them.
+
+## Live updates
+
+\`\`\`
+curl -N -H "Authorization: Bearer $BABYSIT_KEY" ${ origin }/api/stream
+\`\`\`
+
+| Event | Data |
+|---|---|
+| \`snapshot\` | \`{ sessions, usage, views, host, threads, generated_at }\`, first |
+| \`sessions\` | \`{ sessions, usage, views }\` whenever a session changes |
+| \`host\` | \`{ changed: { name: marker } }\`: refetch those host files |
+| \`thread:<id>\` | \`{ thread_id, marker }\`: refetch that thread |
+
+Heartbeat comments every 25 s. Proxies must not buffer (\`X-Accel-Buffering: no\` is sent).
+
+\`views\`: \`{ needs: [ { session_id, thread_id, need } ], badge, cost: { thread_id: { tokens, share, percent } } }\`, needs ranked ask › stuck › auth › done › dry › turn.
 
 ## Errors
 
@@ -57,9 +83,12 @@ curl -H "Authorization: Bearer $BABYSIT_KEY" ${ origin }/api/status
 \`\`\`
 {
   generated_at,
-  sessions: [ { session_id, name, agent, modifiers, directory, activity, attachment, updated_at, container, last_opened, unread, parked, status, title, actions } ],
+  sessions: [ { session_id, babysit_id, thread_id, name, agent, modifiers, directory, workspace, activity, status,
+                blocked, needs, ready, unread, parked, title, summary, attachment, updated_at, container, last_opened,
+                actions, capabilities, queue: { count, paused, uncertain }, stats, versions } ],
+  views: { needs, badge, cost },
   containers: { sessions, sampled, cpu_percent, memory_bytes, host_cpus, host_memory_bytes },
-  usage: { fetched_at, stale, agents: [ { agent, provider, status, message, limits[] } ] } | null
+  usage: { fetched_at, stale, agents: [ { agent, account, provider, status, message, limits[] } ] } | null
 }
 \`\`\`
 
@@ -69,7 +98,7 @@ Usage refreshes every 5 minutes on the host; container figures every 30 seconds.
 /** How to read Babysit's JSON API with a read-only key. */
 export function ApiDocsPage() {
     return <>
-        <Back to="/"><ChevronLeft aria-hidden="true" strokeWidth={ 1.5 } />Sessions</Back>
+        <Back to="/"><ChevronLeft aria-hidden="true" strokeWidth={ 1.5 } />Back</Back>
         <PageHeading>
             <h1>API</h1>
             <p>Read sessions and usage as JSON from scripts and dashboards.</p>

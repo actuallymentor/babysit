@@ -1,19 +1,45 @@
 import { Navigate, Route, Routes as RouterRoutes, useParams } from 'react-router-dom'
 import { ApiDocsPage } from '../components/pages/ApiDocsPage.jsx'
-import { SessionPage } from '../components/pages/SessionPage.jsx'
-import { SessionsPage } from '../components/pages/SessionsPage.jsx'
+import { InboxPage } from '../components/pages/InboxPage.jsx'
+import { AboutPage, AsksPage, BoardPage, OutboxPage } from '../components/pages/ListPages.jsx'
+import { ThreadList } from '../components/organisms/ThreadList.jsx'
+import { ThreadView } from '../components/organisms/ThreadView.jsx'
+import { set_ui } from '../modules/store.js'
+import { use_model } from '../modules/triage.js'
+import { use_desktop } from '../hooks/use_media.js'
 
-// Remount session state when navigation changes the destination.
-const SessionRoute = ( { role } ) => {
-    const { session_id } = useParams()
-    return <SessionPage key={ session_id } role={ role } />
+// Remount the thread view when navigation changes the thread
+const ThreadRoute = () => {
+    const { thread_id } = useParams()
+    return <ThreadView key={ thread_id } thread_id={ thread_id } />
 }
 
-/** Maps authenticated application routes. */
-export function Routes( { role } ) {
+// Old deep links named the session; send them to its thread
+const LegacySessionRoute = () => {
+    const { session_id } = useParams()
+    const { sessions } = use_model()
+    const session = sessions.find( candidate => candidate.session_id === session_id )
+    return <Navigate replace to={ `/t/${ session?.thread_id || session_id }` } />
+}
+
+// Phone Threads tab; on desktop the sidebar already is the list
+const ThreadsRoute = () => {
+    const desktop = use_desktop()
+    if( desktop ) return <Navigate replace to="/" />
+    return <div style={ { padding: `0.5rem 0.5rem 1rem` } }><ThreadList new_thread={ prefill => set_ui( { sheet: prefill || {} } ) } /></div>
+}
+
+/** Maps authenticated application routes; deep link per thread at /t/:thread_id. */
+export function Routes() {
     return <RouterRoutes>
-        <Route element={ <SessionsPage role={ role } /> } path="/" />
-        <Route element={ <SessionRoute role={ role } /> } path="/sessions/:session_id" />
+        <Route element={ <InboxPage /> } path="/" />
+        <Route element={ <ThreadsRoute /> } path="/threads" />
+        <Route element={ <ThreadRoute /> } path="/t/:thread_id" />
+        <Route element={ <LegacySessionRoute /> } path="/sessions/:session_id" />
+        <Route element={ <BoardPage /> } path="/board" />
+        <Route element={ <AsksPage /> } path="/asks" />
+        <Route element={ <OutboxPage /> } path="/outbox" />
+        <Route element={ <AboutPage /> } path="/about" />
         <Route element={ <ApiDocsPage /> } path="/api-docs" />
         <Route element={ <Navigate replace to="/" /> } path="*" />
     </RouterRoutes>

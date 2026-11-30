@@ -1,0 +1,148 @@
+import { useEffect, useRef } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { close, mark_read, restart, toggle_freeze } from '../modules/actions.js'
+import { get_state, on_launch_result, patch_prefs, set_ui, start_live, use_store } from '../modules/store.js'
+import { select_model } from '../modules/triage.js'
+
+const AWAY_MS = 2 * 60 * 60_000
+const PRESENCE_EVERY_MS = 10 * 60_000
+
+/** Thread the keyboard acts on: the open one, else the list cursor. */
+const target_row = pathname => {
+    const model = select_model( get_state() )
+    const open_id = pathname.match( /^\/t\/([^/]+)/ )?.[ 1 ]
+    const id = open_id || get_state().ui.cursor
+    return model.rows.find( row => row.thread_id === id ) || null
+}
+
+const typing = element => element?.closest?.( `input, textarea, select, [contenteditable='true']` )
+
+/**
+ * Global keyboard: j/k move, Enter open, e done → next, x close (confirms),
+ * r restart, f freeze, n new, / search, ⌘K palette, ? help.
+ */
+export const use_shortcuts = () => {
+
+    const navigate = useNavigate()
+    const { pathname } = useLocation()
+    const path_ref = useRef( pathname )
+    path_ref.current = pathname
+
+    useEffect( () => {
+
+        const keydown = event => {
+
+            // ⌘K / Ctrl-K works everywhere, even mid-typing
+            if( ( event.metaKey || event.ctrlKey ) && event.key.toLowerCase() === `k` ) {
+                event.preventDefault()
+                return set_ui( ui => ( { palette: !ui.palette } ) )
+            }
+            if( event.metaKey || event.ctrlKey || event.altKey ) return
+            if( typing( event.target ) ) {
+                if( event.key === `Escape` ) event.target.blur()
+                return
+            }
+            if( document.querySelector( `dialog[open]` ) ) return
+
+            const { ui } = get_state()
+            const model = select_model( get_state() )
+            const row = target_row( path_ref.current )
+
+            const move = step => {
+                const order = ui.order || []
+                if( !order.length ) return
+                const at = order.indexOf( ui.cursor )
+                const next = order[ at === -1 ? 0 : Math.max( 0, Math.min( order.length - 1, at + step ) ) ]
+                set_ui( { cursor: next } )
+                document.querySelector( `[data-thread="${ next }"]` )?.scrollIntoView( { block: `nearest` } )
+            }
+
+            const actions = {
+                j: () => move( 1 ),
+                k: () => move( -1 ),
+                ArrowDown: () => move( 1 ),
+                ArrowUp: () => move( -1 ),
+                Enter: () => ui.cursor && navigate( `/t/${ ui.cursor }` ),
+                e: () => {
+                    if( !row ) return
+                    mark_read( row.session )
+                    const next = model.needs.find( candidate => candidate.thread_id !== row.thread_id )
+                    if( next ) navigate( `/t/${ next.thread_id }` )
+                    else navigate( `/` )
+                },
+                x: () => row && close( row.session ),
+                r: () => row && restart( row.session ),
+                f: () => row && toggle_freeze( row.session ),
+                n: () => set_ui( { sheet: {} } ),
+                '/': () => {
+                    const search = document.querySelector( `[data-search]` )
+                    if( search ) return search.focus()
+                    navigate( `/threads` )
+                    setTimeout( () => document.querySelector( `[data-search]` )?.focus(), 50 )
+                },
+                '?': () => set_ui( { help: true } ),
+            }
+
+            const action = actions[ event.key ]
+            // Arrows keep scrolling the page unless a list cursor exists
+            if( !action || event.key.startsWith( `Arrow` ) && !ui.order?.length ) return
+            if( event.key === `Enter` && event.target.closest?.( `a, button` ) ) return
+            event.preventDefault()
+            action()
+
+        }
+
+        document.addEventListener( `keydown`, keydown )
+        return () => document.removeEventListener( `keydown`, keydown )
+
+    }, [] )
+
+}
+
+/**
+ * App lifecycle signals: open the live connection, follow launches to their
+ * thread, mirror the needs-you count in the tab title and PWA badge, record
+ * presence (throttled, host-synced) and open the brief after 2 h away.
+ */
+export const use_app_signals = () => {
+
+    const navigate = useNavigate()
+    const count = use_store( state => select_model( state ).needs.length )
+    const prefs_loaded = use_store( state => Boolean( state.snapshot?.prefs ) && state.loaded )
+    const checked = useRef( false )
+
+    useEffect( () => {
+        start_live()
+        on_launch_result( thread_id => navigate( `/t/${ thread_id }` ) )
+    }, [] )
+
+    // Tab title + app badge = needs-you count; no push of any kind
+    useEffect( () => {
+        document.title = count ? `(${ count }) Babysit` : `Babysit`
+        if( count && navigator.setAppBadge ) navigator.setAppBadge( count ).catch( () => {} )
+        if( !count && navigator.clearAppBadge ) navigator.clearAppBadge().catch( () => {} )
+    }, [ count ] )
+
+    // Brief after a long absence, judged once against the host's last presence
+    useEffect( () => {
+        if( !prefs_loaded || checked.current ) return
+        checked.current = true
+        const { last_active_at } = select_model( get_state() ).prefs
+        if( last_active_at && Date.now() - last_active_at >= AWAY_MS ) set_ui( { brief: true } )
+
+        let last_sent = 0
+        const mark_present = () => {
+            if( document.visibilityState !== `visible` || Date.now() - last_sent < PRESENCE_EVERY_MS ) return
+            last_sent = Date.now()
+            patch_prefs( { last_active_at: new Date().toISOString() } )
+        }
+        mark_present()
+        const timer = setInterval( mark_present, 60_000 )
+        document.addEventListener( `visibilitychange`, mark_present )
+        return () => {
+            clearInterval( timer )
+            document.removeEventListener( `visibilitychange`, mark_present )
+        }
+    }, [ prefs_loaded ] )
+
+}
