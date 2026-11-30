@@ -349,6 +349,26 @@ describe( `per-session web bridge`, () => {
         expect( readdirSync( join( directory, `monitor-receipts` ) ) ).toEqual( [] )
     } )
 
+    it( `a retry that finds an unfinished claim publishes uncertain, never delivered, and runs nothing`, async () => {
+        const { bridge, directory, sent } = setup()
+        await bridge.publish( { output: `ready`, activity: `idle` } )
+        // The first attempt claimed the id and died before any outcome
+        const receipts = join( directory, `monitor-receipts`, make_session().babysit_id, `receipts` )
+        mkdirSync( receipts, { recursive: true } )
+        writeFileSync( join( receipts, `${ make_request().request_id }.json` ), JSON.stringify( { state: `claimed`, request: { kind: `text` } } ) )
+
+        write_request( directory, make_request() )
+        await bridge.process_requests()
+        expect( sent ).toEqual( [] )
+        const [ result ] = read_state( directory, bridge ).results.filter( entry => entry.request_id === make_request().request_id )
+        expect( result.status ).toBe( `uncertain` )
+        expect( result.message ).toMatch( /may or may not have reached the agent/ )
+
+        // The web server keeps the status instead of calling it failed
+        const store = new BridgeStore( { state_dir: join( directory, `state` ), request_dir: join( directory, `requests` ), request_ttl_ms: 20_000, heartbeat_ttl_ms: 15_000 } )
+        expect( store.session( bridge.session_id ).results.find( entry => entry.request_id === make_request().request_id ).status ).toBe( `uncertain` )
+    } )
+
     it( `prunes other launches' receipts one by one, never a live launch's`, () => {
         const directory = make_directory()
         initialize_web_bridge( { directory } )

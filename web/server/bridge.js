@@ -248,7 +248,7 @@ const normalize_state = parsed => {
                     completed_at: typeof result.completed_at === `string` ? result.completed_at : null,
                     message: typeof result.message === `string` ? result.message : null,
                     request_id: result.request_id,
-                    status: [ `accepted`, `rejected`, `failed` ].includes( result.status ) ? result.status : `failed`,
+                    status: [ `accepted`, `rejected`, `failed`, `uncertain` ].includes( result.status ) ? result.status : `failed`,
                 } ) )
             : [],
         revision: Number.isSafeInteger( parsed.revision ) ? parsed.revision : 0,

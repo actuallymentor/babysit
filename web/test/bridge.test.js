@@ -96,6 +96,21 @@ test( `sessions list latest opened first, never-opened last, like babysit watch`
     }
 } )
 
+test( `an uncertain monitor result survives normalization; unknown ones read as failed`, () => {
+    const directory = fs.mkdtempSync( join( tmpdir(), `babysit-uncertain-` ) )
+    const store = new BridgeStore( { request_dir: directory, state_dir: directory, request_ttl_ms: 20_000, heartbeat_ttl_ms: 15_000 } )
+    try {
+        fs.writeFileSync( join( directory, `s.json` ), JSON.stringify( {
+            protocol: 1, session_id: `s`, epoch: `epoch`, name: `s`, activity: `idle`,
+            results: [ { request_id: `r1`, status: `uncertain`, message: `check the thread` }, { request_id: `r2`, status: `weird` } ],
+        } ) )
+        assert.deepEqual( store.session( `s` ).results.map( result => result.status ), [ `uncertain`, `failed` ] )
+    } finally {
+        clearInterval( store.cleanup_timer )
+        fs.rmSync( directory, { recursive: true, force: true } )
+    }
+} )
+
 test( `session detail carries full queue text up to the 16 KiB protocol cap`, () => {
     const directory = fs.mkdtempSync( join( tmpdir(), `babysit-queue-text-` ) )
     const store = new BridgeStore( {

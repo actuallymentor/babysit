@@ -209,6 +209,7 @@ const BASIC_CAPABILITIES = [ `text`, `action`, `keys` ]
 export const TMUX_KEYS = { esc: `Escape`, enter: `Enter`, up: `Up`, down: `Down`, tab: `Tab`, ctrl_c: `C-c` }
 
 const UPLOAD_SWEEP_MS = 60_000
+const UNCERTAIN_MESSAGE = `This request may or may not have reached the agent; check the thread`
 const RECEIPT_TTL_MS = 7 * 24 * 60 * 60_000
 
 // Fields whose change means the web's open detail (queue panel, plan, summary)
@@ -554,10 +555,11 @@ export const create_web_bridge = ( {
         const { fresh, receipt } = begin_receipt( request_id, { kind }, receipt_options )
         if( fresh ) return true
 
-        // Seen before: show the stored outcome again; a bare claim means the
-        // first attempt is still running or died mid-way, never run it twice
-        const status = [ `accepted`, `rejected`, `failed` ].includes( receipt.ref?.status ) ? receipt.ref.status : `accepted`
-        publish_result( request_id, status, receipt.message || `Already received` )
+        // Seen before: show the stored outcome again. A bare claim means the
+        // first attempt is still running or died mid-way: never run it twice,
+        // and never call it delivered either
+        if( [ `accepted`, `rejected`, `failed` ].includes( receipt.ref?.status ) ) publish_result( request_id, receipt.ref.status, receipt.message || `Already received` )
+        else publish_result( request_id, `uncertain`, UNCERTAIN_MESSAGE )
         return false
     }
 

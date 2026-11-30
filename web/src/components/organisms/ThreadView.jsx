@@ -169,7 +169,7 @@ const Sends = styled.ul`
     span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 `
 
-const SEND_STATUS = { pending: `Queued`, claimed: `Delivering`, accepted: `Delivered to agent`, rejected: `Rejected`, failed: `Failed`, timed_out: `Timed out` }
+const SEND_STATUS = { pending: `Queued`, claimed: `Delivering`, accepted: `Delivered to agent`, rejected: `Rejected`, failed: `Failed`, uncertain: `Delivery uncertain`, timed_out: `Timed out` }
 const UNSETTLED = [ `pending`, `claimed` ]
 
 const PLAN_ICONS = { done: CircleCheck, active: CircleDot, pending: Circle }
