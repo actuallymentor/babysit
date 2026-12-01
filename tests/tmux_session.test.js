@@ -207,13 +207,13 @@ describe( `list_sessions format compatibility`, () => {
         } )
 
         expect( result ).toEqual( [
-            // No input since the stamp: unread. Input after it: read. Attach alone
-            // bumps activity to the attach second, which does not count.
+            // The stamp alone decides: tmux activity (keys, attach, mouse hover) never
+            // clears it; mark_read and the next turn do
             { name: `babysit_idle`, attached: false, created: `123`, agent_status: `idle`, unread: true, idle_since: 200, next_turn: 1800, last_opened: null, shelved_since: null, pane_title: null },
-            { name: `babysit_running`, attached: false, created: `124`, agent_status: `running`, unread: false, idle_since: 200, next_turn: null, last_opened: null, shelved_since: null, pane_title: null },
+            { name: `babysit_running`, attached: false, created: `124`, agent_status: `running`, unread: true, idle_since: 200, next_turn: null, last_opened: null, shelved_since: null, pane_title: null },
             { name: `babysit_waiting`, attached: false, created: `125`, agent_status: `waiting`, unread: false, idle_since: null, next_turn: null, last_opened: null, shelved_since: 400, pane_title: `✳ Fix: the bug` },
             { name: `babysit_looked`, attached: false, created: `126`, agent_status: `idle`, unread: true, idle_since: 200, next_turn: null, last_opened: 300, shelved_since: null, pane_title: null },
-            { name: `babysit_typed`, attached: false, created: `127`, agent_status: `idle`, unread: false, idle_since: 200, next_turn: null, last_opened: 300, shelved_since: null, pane_title: null },
+            { name: `babysit_typed`, attached: false, created: `127`, agent_status: `idle`, unread: true, idle_since: 200, next_turn: null, last_opened: 300, shelved_since: null, pane_title: null },
         ] )
     } )
 

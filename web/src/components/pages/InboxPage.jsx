@@ -91,7 +91,7 @@ function SwipeDeck( { rows } ) {
 
     return <Deck aria-label="Needs you" aria-roledescription="card deck">
         <Stack>
-            { queue.slice( 1, 3 ).reverse().map( row => <div aria-hidden="true" key={ row.thread_id }><ThreadCard lines={ 4 } row={ row } tabIndex={ -1 } /></div> ) }
+            { queue.slice( 1, 3 ).reverse().map( row => <div aria-hidden="true" key={ row.thread_id }><ThreadCard lines={ 4 } menu={ false } row={ row } tabIndex={ -1 } /></div> ) }
             <Top $dragging={ offset !== 0 } style={ { transform: `translateX(${ offset }px) rotate(${ offset / 30 }deg)` } } { ...bind }>
                 <ThreadCard lines={ 6 } row={ top } />
             </Top>

@@ -1,49 +1,8 @@
 import { get_agent } from '../agents/index.js'
-import { strip_ansi } from '../babysit/matcher.js'
 import { pending, unsupported } from './terminal_kit.js'
+import { without_ghost_text } from '../tmux/ghost_text.js'
 
 const DEFAULT_TIMEOUT_MS = 8_000
-
-// After each turn Claude pre-fills its composer with a dim suggested prompt.
-// Plain captures cannot tell that from typing, so drop dim runs from a styled one.
-const without_ghost_text = styled => {
-    const lines = styled.split( `\n` )
-    const plain = line => strip_ansi( line.replace( /\x1b\[[0-9:;]*m/g, `` ) )
-    const start = lines.findLastIndex( line => plain( line ).startsWith( `❯` ) )
-    const end = lines.findIndex( ( line, index ) => index > start && plain( line ).startsWith( `──` ) )
-    if( start < 0 || end < 0 ) return strip_ansi( styled )
-    // Track intensity across colour changes and wrapped rows, but remove text
-    // only inside the composer. A dim border/cursor still defines its bounds.
-    let dim = false
-    return strip_ansi( lines.map( ( line, index ) => {
-        let past_cursor = index > start
-        return line.split( /(\x1b\[[0-9:;]*m)/ ).map( part => {
-            if( /^\x1b\[/.test( part ) && part.endsWith( `m` ) ) {
-                const parameters = part.slice( 2, -1 ).split( `;` )
-                for( let offset = 0; offset < parameters.length; offset++ ) {
-                    const parameter = parameters[ offset ]
-                    // RGB/indexed colour payloads can contain 0, 2 or 22. They
-                    // are colours, not intensity changes (colon forms too).
-                    if( parameter.includes( `:` ) ) continue
-                    const code = Number( parameter )
-                    if( [ 38, 48, 58 ].includes( code ) ) {
-                        offset += parameters[ offset + 1 ] === `2` ? 4 : parameters[ offset + 1 ] === `5` ? 2 : 0
-                    } else if( code === 2 ) dim = true
-                    else if( code === 0 || code === 22 ) dim = false
-                }
-                return ``
-            }
-            if( index < start || index >= end ) return part
-            if( !past_cursor ) {
-                const cursor = part.indexOf( `❯` )
-                if( cursor < 0 ) return part
-                past_cursor = true
-                return dim ? part.slice( 0, cursor + 1 ) : part
-            }
-            return dim ? `` : part
-        } ).join( `` )
-    } ).join( `\n` ) )
-}
 
 // An existing panel or a person's draft belongs to them. Never close it or
 // type into it. The host retries CONTROL_PENDING after the screen is clear.

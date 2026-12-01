@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, Clock, GripVertical, Hourglass, ListOrdered, Pause, Pencil, Play, Repeat, RotateCw, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, Clock, GripVertical, Hourglass, ListOrdered, Pause, Pencil, Play, Repeat, RotateCw, Send, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
-import { can, host_op, queue_op } from '../../modules/data.js'
+import { can, host_op, message_op, queue_op } from '../../modules/data.js'
 import { submit, toast } from '../../modules/store.js'
+import { hold_reason } from '../../modules/queue_hold.js'
 import { clock } from '../../modules/format.js'
 
 // Opens above the composer; the list scrolls inside so the composer stays put
@@ -112,15 +113,17 @@ export const waiting_items = queue => queue.items.filter( item => item.state !==
  * @param {Object} props
  * @param {Object} props.queue - `{ paused, items }`
  * @param {boolean} props.open - The list is showing
+ * @param {Object} [props.session] - Live session, to say when items are on hold
  * @param {Function} props.toggle - Open or close the list
  */
-export function QueueChip( { queue, open, toggle } ) {
+export function QueueChip( { queue, session, open, toggle } ) {
     const items = waiting_items( queue )
     if( !items.length ) return null
     const uncertain = items.some( item => item.state === `uncertain` )
     const next = TRIGGER[ items[ 0 ].trigger ]
-    const when = uncertain ? `delivery uncertain` : queue.paused ? `paused` : `next ${ next.label( items[ 0 ] ) }`
-    return <Chip $uncertain={ uncertain } aria-controls="queue-panel" aria-expanded={ open } onClick={ toggle } type="button">
+    const held = !queue.paused && items.some( item => item.state === `pending` ) && hold_reason( session )
+    const when = uncertain ? `delivery uncertain` : queue.paused ? `paused` : held ? `on hold` : `next ${ next.label( items[ 0 ] ) }`
+    return <Chip $uncertain={ uncertain } aria-controls="queue-panel" aria-expanded={ open } onClick={ toggle } title={ held || undefined } type="button">
         { uncertain ? <TriangleAlert aria-hidden="true" strokeWidth={ 1.5 } /> : <ListOrdered aria-hidden="true" strokeWidth={ 1.5 } /> }
         <span>{ items.length } queued<small> · { when }</small></span>
         <ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
@@ -167,6 +170,21 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
         run( { op: `move`, item_id: item.id, to: rest.indexOf( items[ to ] ) + after }, `Reorder` )
     }
 
+    /**
+     * Skip the line: type the item now as a plain message (the web path the
+     * monitor never refuses), then drop it from the queue. A loop's repeat item
+     * stays; it only sends a copy. Ask answers keep their own flow (Asks).
+     */
+    const send_now = async item => {
+        const sent = await submit( message_op( session, item.text ), { label: `Send now` } ).catch( error => {
+            toast( `Send now: ${ error.message }`, { error: true } )
+            return null
+        } )
+        if( !sent || item.trigger === `repeat` ) return
+        run( { op: `remove`, item_id: item.id }, `Remove sent item` )
+    }
+    const can_send_now = item => session?.live && item.source !== `ask` && [ `pending`, `uncertain` ].includes( item.state )
+
     const save = item => {
         if( !editing.text.trim() ) return
         run( { op: `update`, item: { id: item.id, text: editing.text } }, `Edit queue item` )
@@ -190,6 +208,8 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
                 { done }
             </div>
         </header>
+
+        { !queue.paused && items.some( item => item.state === `pending` ) && hold_reason( session ) && <Notice>On hold: { hold_reason( session ) }</Notice> }
 
         <ol aria-label="Queued messages">
             { items.map( ( item, index ) => {
@@ -222,6 +242,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
                         { editing?.id === item.id
                             ? <Button onClick={ () => save( item ) } type="button">Save</Button>
                             : <>
+                                { can_send_now( item ) && <Button $bare $icon aria-label="Send now" onClick={ () => send_now( item ) } title={ item.trigger === `repeat` ? `Send a copy now; the loop keeps its schedule` : `Send now` } type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
                                 <Button $bare $icon aria-label="Move up" disabled={ index === 0 } onClick={ () => move( item, index - 1 ) } type="button"><ArrowUp aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                                 <Button $bare $icon aria-label="Move down" disabled={ index === items.length - 1 } onClick={ () => move( item, index + 1 ) } type="button"><ArrowDown aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                                 <Button $bare $icon aria-label="Edit" disabled={ item.state === `sending` } onClick={ () => set_editing( { id: item.id, text: item.text } ) } type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>

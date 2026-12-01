@@ -374,7 +374,7 @@ export const get_session_attachment = async ( session_name, { run_command = run 
 /**
  * Stamp the start of an idle stretch. A finished turn stamps `@babysit_idle_since`
  * and `@babysit_unread_since`, attached or not: an open terminal is not proof
- * anyone read it. `list_sessions` reads unread until a human touches the session
+ * anyone read it. It stays unread until marked read or the next turn starts
  * (see `is_unread`). A monitor's first look at an idle agent (start, recovery)
  * only stamps idle-since when none is set (`-o`), so restarts neither reset
  * the age nor mark anything unread. Cosmetic: failures are only logged.
@@ -411,8 +411,7 @@ export const mark_idle = async ( session_name, { finished = true, run_command = 
 }
 
 /**
- * Clear the unread stamp: input that bypasses tmux's key handling (web bridge
- * messages arrive as paste buffers) and so never moves `session_activity`.
+ * Clear the unread stamp: an explicit mark read, a web reply, or a new turn.
  * Cosmetic: failures are only logged.
  * @param {string} session_name - Babysit tmux session name
  * @param {Object} [options]
@@ -489,18 +488,15 @@ export const shelve_session = async ( session_name, { run_command = run, now = D
 }
 
 /**
- * Unread: a turn ended and no human input reached tmux since. Keys and mouse
- * (scroll) bump `session_activity`; agent output and send-keys do not. Attach
- * also bumps it, to the attach second, so activity must beat `session_last_attached`
- * too: merely looking keeps it unread. Epoch seconds; same-second input stays unread.
+ * Unread: a turn ended and nobody dealt with it yet. Cleared by mark_read
+ * (web, `watch` space, shelve) and by the next turn starting (monitor).
+ * Not by `session_activity`: Claude asks for any-motion mouse reports, so with
+ * `mouse on` merely hovering over an attached terminal bumps it (measured,
+ * tmux 3.5a). Keys and motion are indistinguishable there.
  * @param {Object} stamps - Epoch-second strings from tmux
  * @returns {boolean}
  */
-const is_unread = ( { unread_since, activity, last_attached } ) => {
-    const since = Number( unread_since ) || 0
-    if( !since ) return false
-    return ( Number( activity ) || 0 ) <= Math.max( since, Number( last_attached ) || 0 )
-}
+const is_unread = ( { unread_since } ) => Number( unread_since ) > 0
 
 /**
  * List all babysit tmux sessions
@@ -524,10 +520,10 @@ export const list_sessions = async ( { strict = false, run_command = run } = {} 
         return output.split( `\n` )
             .filter( line => line.startsWith( `babysit_` ) )
             .map( line => {
-                const [ name, tmux_status, created, stored_agent_status, last_attached, activity, unread_since, idle_stamp, next_stamp, shelved_stamp, ...title_parts ] = line.split( `:` )
+                const [ name, tmux_status, created, stored_agent_status, last_attached, , unread_since, idle_stamp, next_stamp, shelved_stamp, ...title_parts ] = line.split( `:` )
                 const agent_status = [ `idle`, `waiting` ].includes( stored_agent_status ) ? stored_agent_status : `running`
                 const attached = tmux_status === `attached`
-                const unread = is_unread( { unread_since, activity, last_attached } )
+                const unread = is_unread( { unread_since } )
                 const idle_since = Number( idle_stamp ) > 0 ? Number( idle_stamp ) : null
                 // Only a number is a countdown; `running`/`waiting` mean none is ticking
                 const next_turn = Number( next_stamp ) > 0 ? Number( next_stamp ) : null

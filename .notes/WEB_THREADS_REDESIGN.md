@@ -22,3 +22,10 @@ Constraints to carry into the plan:
 - User thesis: too much info where unneeded (flag chips, previews, 12-item flat menu, queued-message text, stacked cards), missing where needed (repo in sidebar). Frequency → placement
 - Screens were captured from the fixture server (`npm run fixture --prefix web`, key "fixture")
 - Implemented in 2.15.0 (picks version 40): all sidebar, thread (not th-header), queue (not q-items), menu, new-sheet, shell, bug items; layout = stream, menu = groups, home = status board (user note). Not picked: th-header, q-items, home-brief/open/keep, lay-tabs/split, menu-top
+
+## UX round 5 (2026-12-01): chat audit, loops/archive, ordering
+- Options artifact: https://claude.ai/artifact/12NtC8JnCQ7bzBANef38kV — no db; user pastes back a `Picks: chat=…, where=…, loops=…, archive=…, order=…, rows=…` line
+- Shipped before picks: unread/queue root-cause fixes, sidebar edge chevron, strip collapsed by default, queue Send now, card right-click menu
+- Pending picks (recommended): chat A conversation · where A status card (needs structured summary `{now,next,blocked}`) · loops escalate ask/stuck/auth only · archive = close + keep clone/queue/transcript + wake triggers · repo order 30-min margin + hover freeze · rows A group cards
+- Web "Archive" today only sets `archived_at` (list sort flag); its confirm text claims it closes the session
+- User lead (2026-12-01): stuck queue items are often the web launch's first message, not only. Real Claude startup pane (`Try "…"`, dim) was ready under old and new code here; unverified on a live web launch (no Docker socket in this container). Remaining suspects: startup dialog (trust in fresh clone → `submit_blocked`), open launch-channel turn, non-`Try` startup suggestion (fixed). The queue panel/chip now print the monitor's `blocked` reason: ask the user what it says on the next stuck item

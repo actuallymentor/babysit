@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMatch } from 'react-router-dom'
-import { ChevronDown, CircleCheck, FolderGit2, History, LifeBuoy, ListChecks, Moon, PanelLeftClose, Plus, RotateCcw, Search, SlidersHorizontal, Snowflake, Power, Archive, MailOpen, X } from 'lucide-react'
+import { ChevronDown, CircleCheck, FolderGit2, History, LifeBuoy, ListChecks, Moon, Plus, RotateCcw, Search, SlidersHorizontal, Snowflake, Power, Archive, MailOpen, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Count } from '../atoms/Badge.jsx'
@@ -13,7 +13,6 @@ import { use_model } from '../../modules/triage.js'
 import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
 import { bulk, recover, resume } from '../../modules/actions.js'
 import { ago } from '../../modules/format.js'
-import { use_desktop } from '../../hooks/use_media.js'
 
 const Panel = styled.div`
     display: grid;
@@ -165,13 +164,11 @@ const HistorySearch = styled( SearchBox )`
 `
 
 /**
- * View options in one popover: sort, group by repo, bulk select and, on
- * desktop, collapsing the sidebar. Outside click and Escape close it without
+ * View options in one popover: sort, group by repo and bulk select. Outside click and Escape close it without
  * undoing anything.
  */
 function ViewMenu( { view, set_view, selecting, toggle_selecting } ) {
     const [ open, set_open ] = useState( false )
-    const desktop = use_desktop()
     const anchor = useRef( null )
 
     useEffect( () => {
@@ -202,7 +199,6 @@ function ViewMenu( { view, set_view, selecting, toggle_selecting } ) {
             } } type="button">
                 <ListChecks aria-hidden="true" strokeWidth={ 1.5 } />{ selecting ? `Stop selecting` : `Select threads` }
             </Button>
-            { desktop && <Button $bare onClick={ () => set_view( { rail: true } ) } type="button"><PanelLeftClose aria-hidden="true" strokeWidth={ 1.5 } />Collapse sidebar</Button> }
         </ViewPanel> }
     </ViewAnchor>
 }

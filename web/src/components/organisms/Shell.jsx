@@ -1,5 +1,5 @@
 import { Link, NavLink, useMatch } from 'react-router-dom'
-import { CloudOff, Inbox, ListOrdered, MessageCircleQuestion, MessagesSquare, PanelLeftOpen, RefreshCw, SquarePen } from 'lucide-react'
+import { ChevronLeft, ChevronRight, CloudOff, Inbox, ListOrdered, MessageCircleQuestion, MessagesSquare, RefreshCw, SquarePen } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Count } from '../atoms/Badge.jsx'
@@ -23,11 +23,38 @@ const Desktop = styled.div`
 
 const Sidebar = styled.aside`
     background: var(--sidebar);
+    position: relative;
+    /* Above Main (and its sticky thread header) so the collapse handle can straddle the border */
+    z-index: 3;
     border-right: 1px solid var(--line);
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
     min-height: 0;
     --surface-sidebar: var(--sidebar);
+`
+
+// Collapse handle straddling the sidebar's border: always findable, loud on hover
+const Edge = styled.button`
+    align-items: center;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--muted);
+    cursor: pointer;
+    display: flex;
+    height: 1.5rem;
+    justify-content: center;
+    opacity: 0.7;
+    padding: 0;
+    position: absolute;
+    right: -0.75rem;
+    top: 4.25rem;
+    transition: opacity 160ms ease, color 160ms ease, box-shadow 160ms ease;
+    width: 1.5rem;
+    z-index: 4;
+
+    &:hover, &:focus-visible { box-shadow: 0 2px 8px rgb(0 0 0 / 12%); color: var(--primary); opacity: 1; }
+    svg { height: 0.875rem; width: 0.875rem; }
 `
 
 const SideTop = styled.div`
@@ -207,14 +234,17 @@ export function Shell( { menu, has_update, update, children } ) {
     const new_thread = prefill => set_ui( { sheet: prefill || {} } )
     const update_button = has_update && <Button onClick={ update } type="button"><RefreshCw aria-hidden="true" strokeWidth={ 1.5 } />Update</Button>
 
+    const toggle_rail = () => patch_prefs( { view: { ...model.prefs.view, rail: !rail } } )
+
     if( desktop ) return <Desktop $rail={ rail }>
         <Sidebar aria-label="Threads">
+            <Edge aria-expanded={ !rail } aria-label={ rail ? `Expand sidebar` : `Collapse sidebar` } onClick={ toggle_rail } title={ rail ? `Expand sidebar` : `Collapse sidebar` } type="button">
+                { rail ? <ChevronRight aria-hidden="true" strokeWidth={ 2 } /> : <ChevronLeft aria-hidden="true" strokeWidth={ 2 } /> }
+            </Edge>
             <SideTop>
                 <div style={ rail ? { flexDirection: `column` } : undefined }>
                     { !rail && <Brand to="/"><img alt="" src="/icon.svg" />Babysit</Brand> }
                     { !rail && update_button }
-                    { /* Collapsing lives in the list's View options; the rail needs its own way back */ }
-                    { rail && <Button $bare $icon aria-label="Expand sidebar" onClick={ () => patch_prefs( { view: { ...model.prefs.view, rail: false } } ) } title="Expand sidebar" type="button"><PanelLeftOpen aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
                     <Button $bare $icon aria-label="New thread (n)" onClick={ () => new_thread() } title="New thread (n)" type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                     <AppMenu { ...menu } />
                 </div>

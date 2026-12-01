@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.18.0 — 2026-12-01
+
+### Added
+- Web: collapse chevron on the sidebar's edge (out of View options; ⌘K keeps it).
+- Web queue: Send now on each pending item; a loop's repeat item sends a copy and keeps its schedule.
+- Web inbox and board cards: the thread ⋯ menu on hover and right-click, like sidebar rows.
+- Web queue says why it's on hold (dialog, draft or unknown screen, startup, limit) instead of "next on idle".
+
+### Changed
+- Web "Where we're at" starts collapsed on every visit.
+- Unread clears only on Mark read (web, watch space) or when the next turn starts, no longer on any tmux input.
+
+### Fixed
+- Queue items stuck on "waits for idle" and finished threads shown idle instead of Finished: Claude's dim suggested prompt was read as a draft, so the thread never counted as ready.
+- Unread cleared by just moving the mouse over an attached terminal (Claude asks for every mouse motion).
+- Running sessions need `babysit restart` for both fixes.
+
 ## 2.17.0 — 2026-12-01
 
 ### Added

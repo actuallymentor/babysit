@@ -16,7 +16,6 @@ import { display_name, glyph_state, use_model } from '../../modules/triage.js'
 import { forget_send, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
 import { mark_read, rename, resume, toggle_pin } from '../../modules/actions.js'
 import { message_op, new_request_id } from '../../modules/data.js'
-import { read_seen, write_seen } from '../../modules/drafts.js'
 import { ago, AGENT_NAMES, duration, compact_number } from '../../modules/format.js'
 import { use_desktop } from '../../hooks/use_media.js'
 
@@ -265,19 +264,6 @@ function Name( { thread_id, heading } ) {
 
 
 /**
- * Open "Where we're at" only when you are catching up: never seen here, away
- * for 30+ minutes, or 2+ turns finished since you last looked.
- * @param {Object[]} entries - Thread entries
- * @param {number|null} seen - When this browser last showed the thread
- * @returns {boolean} Start expanded
- */
-const catching_up = ( entries, seen ) => {
-    if( !seen || Date.now() - seen >= 30 * 60_000 ) return true
-    const since = kind => entries.filter( entry => entry.kind === kind && ( entry.at || 0 ) > seen ).length
-    return ( since( `tldr` ) || since( `reply` ) ) >= 2
-}
-
-/**
  * One thread as a conversation: header, a pinned "where we're at" strip,
  * asks, then the stream (oldest at the top, latest reply right above the
  * composer). The queue is a chip in the composer row that opens the list.
@@ -301,17 +287,10 @@ export function ThreadView( { thread_id } ) {
     const composer_ref = useRef( null )
     // Follow new messages while you are at the bottom, as a messenger does
     const stick_ref = useRef( true )
-    // The previous visit, read once before this one is stamped below
-    const [ seen ] = useState( () => read_seen( thread_id ) )
-    const [ strip, set_strip ] = useState( null )
+    // Where we're at starts folded: one line, opened on demand
+    const [ strip, set_strip ] = useState( false )
     const [ queue_open, set_queue_open ] = useState( false )
     const [ dropped, set_dropped ] = useState( [] )
-
-    // Stamp this visit (and its end) for the next one
-    useEffect( () => {
-        write_seen( thread_id )
-        return () => write_seen( thread_id )
-    }, [ thread_id ] )
 
     useEffect( () => watch_thread( thread_id ), [ thread_id ] )
     useEffect( () => session_id ? watch_session( session_id ) : undefined, [ session_id ] )
@@ -370,11 +349,8 @@ export function ThreadView( { thread_id } ) {
             .finally( () => resending.current.delete( send.request_id ) )
     }
 
-    // Decide the strip once the thread document is in
+
     const entries = thread?.doc?.entries
-    useEffect( () => {
-        if( strip === null && entries ) set_strip( catching_up( entries, seen ) )
-    }, [ entries, strip, seen ] )
 
     // Land at the latest reply and keep following while you are at the bottom:
     // any resize of the pane or its content re-pins. Opening an entry is
@@ -530,7 +506,7 @@ export function ThreadView( { thread_id } ) {
             { queue_open && queued && <QueuePanel close={ () => set_queue_open( false ) } queue={ queue } session={ session } thread_id={ thread_id } /> }
             <Composer
                 answer={ answer }
-                chip={ queue_known && <QueueChip open={ queue_open && queued } queue={ queue } toggle={ () => set_queue_open( !queue_open ) } /> }
+                chip={ queue_known && <QueueChip open={ queue_open && queued } queue={ queue } session={ session } toggle={ () => set_queue_open( !queue_open ) } /> }
                 clear_answer={ () => set_ui( { answer: null } ) }
                 key={ thread_id }
                 session={ session }

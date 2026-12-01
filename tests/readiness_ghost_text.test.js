@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'bun:test'
+import { assess_readiness } from '../src/threads/readiness.js'
+import { get_agent } from '../src/agents/index.js'
+import { without_ghost_text } from '../src/tmux/ghost_text.js'
+import { strip_ansi } from '../src/babysit/matcher.js'
+
+// Styled tail of a real Claude 2.1.333 pane (`capture-pane -e`) after a turn
+const rule = `\x1b[38;5;244m${ `─`.repeat( 60 ) }`
+const pane = composer => [
+    `\x1b[38;5;246m● done\x1b[39m`,
+    rule,
+    `\x1b[39m❯ ${ composer }`,
+    rule,
+    `\x1b[39m  \x1b[35myolo·clone\x1b[38;5;246m \x1b[33m⎇ HEAD\x1b[39m`,
+    `  \x1b[38;5;211m⏵⏵ bypass permissions on\x1b[38;5;246m (shift+tab to cycle)\x1b[39m`,
+].join( `\n` )
+
+const ready = screen => assess_readiness( { agent: get_agent( `claude` ), screen, activity: `idle` } )
+
+describe( `readiness over Claude's suggested prompt`, () => {
+
+    it( `is ready behind the dim suggestion Claude pre-fills after a turn`, () => {
+        const styled = pane( `\x1b[2mcat hello.txt\x1b[0m` )
+        // Plain text mistakes it for a draft: the queue would wait forever
+        expect( ready( strip_ansi( styled ) ).ready ).toBe( false )
+        expect( ready( without_ghost_text( styled ) ) ).toEqual( { ready: true, blocked: null } )
+    } )
+
+    it( `still refuses a person's real draft`, () => {
+        expect( ready( without_ghost_text( pane( `my own draft` ) ) ) ).toEqual( { ready: false, blocked: `unknown` } )
+    } )
+
+} )
