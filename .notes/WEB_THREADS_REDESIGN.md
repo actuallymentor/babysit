@@ -24,7 +24,7 @@ Constraints to carry into the plan:
 - Implemented in 2.15.0 (picks version 40): all sidebar, thread (not th-header), queue (not q-items), menu, new-sheet, shell, bug items; layout = stream, menu = groups, home = status board (user note). Not picked: th-header, q-items, home-brief/open/keep, lay-tabs/split, menu-top
 
 ## UX round 5 (2026-12-01): chat audit, loops/archive, ordering
-- Options artifact: https://claude.ai/artifact/12NtC8JnCQ7bzBANef38kV — no db; user pastes back a `Picks: chat=…, where=…, loops=…, archive=…, order=…, rows=…` line
+- Options artifact: https://claude.ai/artifact/12NtC8JnCQ7bzBANef38kV — picks live in its db: `ArtifactData get collection=picks doc_id=current` → `{choices:{chat,where,loops,archive,order,rows}, notes:{…,general}, updated_at}` (page writes on every change)
 - Shipped before picks: unread/queue root-cause fixes, sidebar edge chevron, strip collapsed by default, queue Send now, card right-click menu
 - Pending picks (recommended): chat A conversation · where A status card (needs structured summary `{now,next,blocked}`) · loops escalate ask/stuck/auth only · archive = close + keep clone/queue/transcript + wake triggers · repo order 30-min margin + hover freeze · rows A group cards
 - Web "Archive" today only sets `archived_at` (list sort flag); its confirm text claims it closes the session
