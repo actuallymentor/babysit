@@ -257,7 +257,7 @@ export const load_session = async session_id => {
 
 /**
  * Wait for the monitor's verdict on one request: the session detail lists
- * each recent request with its status. `submit` only means the request was filed.
+ * each recent request with its status, and the monitor publishes its own results. `submit` only means the request was filed.
  * @param {string} session_id - Session
  * @param {string} request_id - Request to watch
  * @param {Object} [options] - `{ timeout_ms, every_ms }`
@@ -267,9 +267,10 @@ export const await_request = async ( session_id, request_id, { timeout_ms = 20_0
     const deadline = Date.now() + timeout_ms
     while( Date.now() < deadline ) {
         try {
-            const { pending } = await load_session( session_id )
-            const hit = pending.find( entry => entry.request_id === request_id )
-            if( hit && ![ `pending`, `claimed` ].includes( hit.status ) ) return hit
+            const { session, pending } = await load_session( session_id )
+            // The server's own list, then the monitor's (it survives a web server restart)
+            const hit = [ ...pending, ...session.results ].find( entry => entry.request_id === request_id && ![ `pending`, `claimed` ].includes( entry.status ) )
+            if( hit ) return hit
         } catch { /* A blip: keep asking until the deadline */ }
         await new Promise( resolve => setTimeout( resolve, every_ms ) )
     }

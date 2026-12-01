@@ -488,7 +488,8 @@ export const start_monitor = async ( {
                     thread.observe( {
                         // After a turn Claude pre-fills its composer with a dim suggestion;
                         // as plain text it reads as a draft and the thread never gets ready
-                        screen: without_ghost_text( raw_output ),
+                        // Claude only: Codex knows its empty composer by its dim placeholder
+                        screen: agent?.name === `claude` ? without_ghost_text( raw_output ) : clean_output,
                         activity: agent_status,
                         turn,
                         idle_seconds,

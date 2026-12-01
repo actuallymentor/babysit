@@ -256,6 +256,7 @@ describe( `mark_idle`, () => {
         expect( sets( calls ) ).toEqual( [
             [ `-t`, `=babysit_one:`, `@babysit_idle_since`, `1700000000` ],
             [ `-t`, `=babysit_one:`, `@babysit_unread_since`, `1700000000` ],
+            [ `-t`, `=babysit_one:`, `@babysit_unread_v2`, `1` ],
         ] )
     } )
 
@@ -263,7 +264,7 @@ describe( `mark_idle`, () => {
         const { calls, run_command } = runner( `attached` )
 
         expect( await mark_idle( `babysit_one`, { run_command, now } ) ).toBe( true )
-        expect( sets( calls ).map( args => args[2] ) ).toEqual( [ `@babysit_idle_since`, `@babysit_unread_since` ] )
+        expect( sets( calls ).map( args => args[2] ) ).toEqual( [ `@babysit_idle_since`, `@babysit_unread_since`, `@babysit_unread_v2` ] )
     } )
 
     it( `only fills a missing age on a first observation`, async () => {
@@ -287,7 +288,8 @@ describe( `mark_idle`, () => {
         expect( sets( typed.calls ).at( -1 ) ).toEqual( [ `-u`, `-t`, `=babysit_one:`, `@babysit_unread_since` ] )
 
         // Attach alone never counted, and neither does no stamp
-        for( const values of [ `1700000300:1700000300:1700000200`, `1700000500:1700000100:` ] ) {
+        // Stamps written since 2.18 carry the marker and are never settled
+        for( const values of [ `1700000300:1700000300:1700000200`, `1700000500:1700000100:`, `1700000500:1700000100:1700000200:1` ] ) {
             const looked = stamps( values )
             await mark_idle( `babysit_one`, { finished: false, run_command: looked.run_command, now } )
             expect( sets( looked.calls ).some( args => args.includes( `-u` ) ) ).toBe( false )

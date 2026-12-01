@@ -196,11 +196,18 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
             }
             const message = message_op( session, item.text )
             remember_send( message.body.request_id, item.text, session.session_id )
-            const typed = await send_op( message ).then( () => await_request( session.session_id, message.body.request_id ), error => ( { status: `failed`, message: error.message } ) )
-            if( ![ `rejected`, `failed` ].includes( typed.status ) || item.trigger === `repeat` ) return
+            // A lost response is not a refusal: the request may have landed, so ask for its verdict either way
+            await send_op( message ).catch( () => null )
+            const typed = await await_request( session.session_id, message.body.request_id )
+            if( item.trigger === `repeat` || typed.status === `accepted` ) return
+            if( ![ `rejected`, `failed` ].includes( typed.status ) ) return fail( `delivery not confirmed yet. Check the thread before sending "${ item.text.slice( 0, 60 ) }" again.` )
             const { text, trigger, at, busy } = item
-            run( { op: `add`, item: { id: new_request_id(), text, trigger, busy, ...trigger === `at` && { at } } }, `Back in the queue` )
-            fail( `${ typed.message || `not delivered` }. It's back in the queue.` )
+            const restore = queue_op( session, { op: `add`, item: { id: new_request_id(), text, trigger, busy, ...trigger === `at` && { at } } } )
+            await send_op( restore ).catch( () => null )
+            const restored = await await_request( session.session_id, restore.body.request_id )
+            fail( restored.status === `accepted`
+                ? `${ typed.message || `not delivered` }. It's back in the queue.`
+                : `${ typed.message || `not delivered` }, and it couldn't go back in the queue: "${ text }"` )
         } catch ( error ) {
             toast( `Send now: ${ error.message }`, { error: true } )
         } finally {
@@ -209,7 +216,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
     }
     const can_send_now = item => session?.live && session.status !== `frozen` && [ null, `background`, `unknown` ].includes( session.blocked ) && item.source !== `ask` && item.state === `pending`
         // A multi-step item (=== between steps) goes one step per idle; raw, it would resend done steps
-        && !/^===\s*$/m.test( item.text )
+        && !/^={3,}$/m.test( item.text )
 
     const save = item => {
         if( !editing.text.trim() ) return

@@ -26,6 +26,11 @@ describe( `readiness over Claude's suggested prompt`, () => {
         expect( ready( without_ghost_text( styled ) ) ).toEqual( { ready: true, blocked: null } )
     } )
 
+    it( `handles the › prompt newer Claude builds draw`, () => {
+        const styled = pane( `\x1b[2mrun the tests\x1b[0m` ).replace( `❯`, `›` )
+        expect( ready( without_ghost_text( styled ) ) ).toEqual( { ready: true, blocked: null } )
+    } )
+
     it( `still refuses a person's real draft`, () => {
         expect( ready( without_ghost_text( pane( `my own draft` ) ) ) ).toEqual( { ready: false, blocked: `unknown` } )
     } )

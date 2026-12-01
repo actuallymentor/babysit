@@ -11,6 +11,8 @@ const AGENT_STATUS_OPTION = `@babysit_agent_status`
 // Epoch seconds: start of the current idle stretch, and of an unseen one
 const IDLE_OPTION = `@babysit_idle_since`
 const UNREAD_OPTION = `@babysit_unread_since`
+// Set beside every stamp written since unread became the stamp alone (2.18)
+const UNREAD_V2_OPTION = `@babysit_unread_v2`
 const SHELVED_OPTION = `@babysit_shelved_since`
 const MODEL_OPTION = `@babysit_model`
 // Idle rules: epoch seconds of the next automated turn while idle, else the activity word
@@ -375,16 +377,16 @@ export const get_session_attachment = async ( session_name, { run_command = run 
  * Until 2.18 any tmux input after the unread stamp meant read, so an old stamp
  * can outlive a reply someone already answered in the terminal. Unread is the
  * stamp alone now: a monitor's first look settles such a stamp the old way,
- * once, instead of resurrecting it. Keys and mouse are indistinguishable, which
- * is why this only ever runs on stamps written before the monitor started.
+ * once, instead of resurrecting it. Stamps written since carry `@babysit_unread_v2`
+ * and are never touched: keys and mouse are indistinguishable.
  * @param {string} target - Exact tmux target
  * @param {Function} run_command - Command runner seam
  * @returns {Promise<void>}
  */
 const settle_legacy_unread = async ( target, run_command ) => {
-    const output = await run_command( `tmux`, [ `-L`, TMUX_SOCKET, `display-message`, `-p`, `-t`, target, `#{session_activity}:#{session_last_attached}:#{${ UNREAD_OPTION }}` ] ).catch( () => `` )
-    const [ activity, last_attached, since ] = String( output ).trim().split( `:` ).map( value => Number( value ) || 0 )
-    if( since && activity > Math.max( since, last_attached ) ) await run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-u`, `-t`, target, UNREAD_OPTION ] ).catch( () => {} )
+    const output = await run_command( `tmux`, [ `-L`, TMUX_SOCKET, `display-message`, `-p`, `-t`, target, `#{session_activity}:#{session_last_attached}:#{${ UNREAD_OPTION }}:#{${ UNREAD_V2_OPTION }}` ] ).catch( () => `` )
+    const [ activity, last_attached, since, migrated ] = String( output ).trim().split( `:` ).map( value => Number( value ) || 0 )
+    if( since && !migrated && activity > Math.max( since, last_attached ) ) await run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-u`, `-t`, target, UNREAD_OPTION ] ).catch( () => {} )
 }
 
 /**
@@ -418,6 +420,7 @@ export const mark_idle = async ( session_name, { finished = true, run_command = 
 
         await set( `-t`, target, IDLE_OPTION, stamp )
         await set( `-t`, target, UNREAD_OPTION, stamp )
+        await set( `-t`, target, UNREAD_V2_OPTION, `1` ).catch( () => {} )
         return true
 
     } catch ( error ) {

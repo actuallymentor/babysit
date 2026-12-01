@@ -19,7 +19,7 @@ const MAX_FOOTER_ROWS = 10
 export const without_ghost_text = styled => {
     const lines = styled.split( `\n` )
     const plain = line => strip_ansi( line.replace( /\x1b\[[0-9:;]*m/g, `` ) )
-    const start = lines.findLastIndex( line => plain( line ).startsWith( `❯` ) )
+    const start = lines.findLastIndex( line => /^\s*[❯›]/.test( plain( line ) ) )
     const end = lines.findIndex( ( line, index ) => index > start && plain( line ).startsWith( `──` ) )
     if( start < 0 || end < 0 ) return strip_ansi( styled )
 
@@ -52,7 +52,7 @@ export const without_ghost_text = styled => {
             }
             if( index < start || index >= end ) return part
             if( !past_cursor ) {
-                const cursor = part.indexOf( `❯` )
+                const cursor = part.search( /[❯›]/ )
                 if( cursor < 0 ) return part
                 past_cursor = true
                 if( !dim && strip_ansi( part.slice( cursor + 1 ) ).trim() ) typed = true
