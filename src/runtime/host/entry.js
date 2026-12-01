@@ -13,7 +13,7 @@ import { assert_private_dir, read_private_file, write_private_file } from './pri
 // Imports stay at fs/child_process/path plus dependency-free helpers.
 
 // tmux 3.6 (systemd user manager) spawns each pane in its own transient scope
-const SCOPE = uid => new RegExp( `/user@${ uid }\\.service/.*/(tmux-spawn-[0-9a-f-]+\\.scope)$` )
+const scope_pattern = uid => new RegExp( `/user@${ uid }\\.service/.*/(tmux-spawn-[0-9a-f-]+\\.scope)$` )
 
 /**
  * The pane's systemd scope from /proc/self/cgroup, or null off systemd.
@@ -23,7 +23,7 @@ const SCOPE = uid => new RegExp( `/user@${ uid }\\.service/.*/(tmux-spawn-[0-9a-
  */
 export const parse_scope = ( cgroup = ``, uid = process.getuid() ) => {
     const line = cgroup.split( `\n` ).find( entry => entry.startsWith( `0::` ) )
-    return line?.slice( 3 ).match( SCOPE( uid ) )?.[ 1 ] || null
+    return line?.slice( 3 ).match( scope_pattern( uid ) )?.[ 1 ] || null
 }
 
 const read_scope = () => {

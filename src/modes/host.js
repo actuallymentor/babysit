@@ -69,9 +69,11 @@ export const host_resume_refusal = ( { resume_latest = false, passthrough = [] }
     const end = passthrough.includes( `--` ) ? passthrough.indexOf( `--` ) : passthrough.length
     const args = passthrough.slice( 0, end )
     // Bare --resume / -r takes the next arg as its id; --resume= / -r= carries none
-    const latest = args.find( ( arg, index ) => LATEST.includes( arg.split( `=` )[0] )
-        || OPTIONAL_ID.includes( arg ) && ( !args[ index + 1 ] || args[ index + 1 ].startsWith( `-` ) )
-        || OPTIONAL_ID.some( flag => arg === `${ flag }=` ) )
+    const continues = arg => LATEST.includes( arg.split( `=` )[ 0 ] )
+    const bare_resume = ( arg, next ) => OPTIONAL_ID.includes( arg ) && ( !next || next.startsWith( `-` ) )
+    const empty_resume = arg => OPTIONAL_ID.some( flag => arg === `${ flag }=` )
+
+    const latest = args.find( ( arg, index ) => continues( arg ) || bare_resume( arg, args[ index + 1 ] ) || empty_resume( arg ) )
     if( latest ) return `${ latest } without a session id picks the latest conversation, which on the host may be another one; pass the native session id.`
 
     return null
