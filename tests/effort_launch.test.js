@@ -117,6 +117,17 @@ describe( `Codex managed launch arguments`, () => {
         expect( server_args ).toContain( `sandbox_mode="danger-full-access"` )
     } )
 
+    it( `runs a permission profile natively: a --remote TUI drops it (chonki p3e2e)`, () => {
+        const profile = [ `-c`, `permissions.babysit={extends=":workspace", filesystem={"/x"="deny"}}`, `-c`, `default_permissions="babysit"`, `-a`, `never` ]
+        const fresh = codex_launch_plan( profile )
+        expect( fresh.managed ).toBe( false )
+        expect( fresh.warning ).toContain( `native` )
+        expect( codex_launch_plan( [ `--config=default_permissions="babysit"` ] ).managed ).toBe( false )
+        expect( codex_launch_plan( [ `resume`, `abc`, ...profile ] ).managed ).toBe( false )
+        // Other config keys stay managed
+        expect( codex_launch_plan( [ `-c`, `model_reasoning_effort="low"` ] ).managed ).toBe( true )
+    } )
+
     it( `uses native resume and fork when permissions cannot be honored remotely`, () => {
         const overrides = [
             [ `--dangerously-bypass-approvals-and-sandbox` ], [ `--yolo` ],

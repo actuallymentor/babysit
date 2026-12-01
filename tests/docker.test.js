@@ -465,13 +465,10 @@ describe( `restricted host codex`, () => {
         expect( args.indexOf( `model_reasoning_effort="medium"` ) ).toBeGreaterThan( args.indexOf( `default_permissions="babysit"` ) )
     } )
 
-    it( `managed launch forwards the profile to the app-server; resume falls back to native`, () => {
+    it( `fresh and resumed launches run native: a --remote TUI drops the profile (chonki p3e2e)`, () => {
         const fresh = codex_launch_plan( restricted( { yolo: true } ).slice( 1 ) )
-        expect( fresh ).toMatchObject( { managed: true, cwd: `/s/thread-1` } )
-        expect( fresh.server_args ).toContain( `default_permissions="babysit"` )
-        expect( fresh.server_args ).toContain( `approval_policy="never"` )
-        expect( fresh.server_args.some( arg => arg.startsWith( `permissions.babysit={` ) ) ).toBe( true )
-        expect( fresh.server_args ).not.toContain( `sandbox_mode="danger-full-access"` )
+        expect( fresh ).toMatchObject( { managed: false } )
+        expect( fresh.warning ).toMatch( /native CLI/ )
 
         const resumed = codex_launch_plan( [ ...restricted().slice( 1 ), `resume`, `abc` ] )
         expect( resumed ).toMatchObject( { managed: false, command: `resume` } )

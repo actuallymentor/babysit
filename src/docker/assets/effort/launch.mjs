@@ -38,6 +38,7 @@ export function codex_launch_plan( args ) {
     let bypass = false
     let strict_config = false
     let permission_override = false
+    let permission_profile = false
 
     for( let index = 0; index < args.length; index++ ) {
         const token = args[ index ]
@@ -53,7 +54,9 @@ export function codex_launch_plan( args ) {
         // An explicit daemonless launch stays native: Codex rejects --no-daemon with --remote
         if( flag === `--no-daemon` ) return { managed: false, command }
         if( PERMISSION_FLAGS.has( flag ) ) permission_override = true
-        if( [ `-c`, `--config` ].includes( flag ) && PERMISSION_CONFIG.has( value?.split( /[.=]/ )[ 0 ].trim().replace( /["']/g, `` ) ) ) permission_override = true
+        const config_key = [ `-c`, `--config` ].includes( flag ) ? value?.split( /[.=]/ )[ 0 ].trim().replace( /["']/g, `` ) : null
+        if( PERMISSION_CONFIG.has( config_key ) ) permission_override = true
+        if( [ `default_permissions`, `permissions` ].includes( config_key ) ) permission_profile = true
         if( !token.startsWith( `-` ) && !command ) command = token
         if( [ `-p`, `--profile` ].includes( flag ) ) profile = value
         if( [ `-C`, `--cd` ].includes( flag ) ) cwd = resolve( value )
@@ -80,6 +83,16 @@ export function codex_launch_plan( args ) {
         command,
         warning: `Codex ${ command } uses the native CLI to preserve permissions; live babysit effort controls are unavailable.`,
     }
+
+    // A --remote TUI drops permission profiles: the thread runs with the plain
+    // :workspace policy (/tmp writable, no read denials; Codex 0.172, chonki
+    // p3e2e). Only the native CLI enforces them.
+    if( permission_profile ) return {
+        managed: false,
+        command,
+        warning: `Codex permission profiles need the native CLI; live babysit effort controls are unavailable.`,
+    }
+
     // Codex 0.153.4 rejects app-server --profile. Preserve profile behavior
     // instead of silently starting its server with another configuration.
     if( profile ) return { managed: false, command, warning: `Codex profiles do not support managed effort in this CLI version; using the original launch.` }
