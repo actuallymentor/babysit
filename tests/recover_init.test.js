@@ -293,12 +293,19 @@ describe( `recover init without Docker`, () => {
         return { calls, printed }
     }
 
-    const docker_only = [ { expected_open: true, agent: `claude` } ]
-    const host_only = [ { expected_open: true, runtime: `host`, agent: `claude` }, { expected_open: true, runtime: `host`, agent: `codex` }, { expected_open: false, agent: `claude` } ]
+    const docker_only = [ { expected_open: true, recovery_version: 1, agent: `claude` } ]
+    const host_only = [
+        { expected_open: true, recovery_version: 1, runtime: `host`, agent: `claude` },
+        { expected_open: true, recovery_version: 1, runtime: `host`, agent: `codex` },
+        { expected_open: false, recovery_version: 1, agent: `claude` },
+        // Never replayed, so never a reason to need Docker
+        { expected_open: true, recovery_version: 1, agent: `claude`, modifiers: [ `sandbox` ] },
+        { expected_open: true, agent: `claude` },
+    ]
 
     it( `needs Docker only for recoverable Docker records`, () => {
         expect( recovery_needs( docker_only ) ).toEqual( { docker: true, host_agents: [] } )
-        expect( recovery_needs( host_only.filter( record => record.expected_open ) ) ).toEqual( { docker: false, host_agents: [ `claude`, `codex` ] } )
+        expect( recovery_needs( host_only.filter( record => record.expected_open && record.runtime ) ) ).toEqual( { docker: false, host_agents: [ `claude`, `codex` ] } )
         expect( recovery_needs( [] ) ).toEqual( { docker: false, host_agents: [] } )
     } )
 

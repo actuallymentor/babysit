@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
@@ -9,6 +9,7 @@ import {
     cleanup_host_launch, host_entry_alive, release_run_workspace, remove_host_session, stop_host_session, sweep_stale_host_sessions,
 } from '../src/runtime/host/teardown.js'
 import { HOST_ROOTS, scratch_dir, state_root } from '../src/runtime/host/layout.js'
+import { create_host_tmp } from '../src/runtime/host/sandbox.js'
 import { BABYSIT_DIR } from '../src/utils/paths.js'
 import { get_boot_id } from '../src/utils/process_identity.js'
 import { MAX_HELPER_GROUPS, next_groups } from '../src/runtime/host/groups.js'
@@ -61,6 +62,18 @@ describe( `stop_host_session`, () => {
         const foreign = world( { alive: false } )
         await stop_host_session( { babysit_id: `a` }, {}, { ...foreign.seams, read: () => owned( { scope: `ssh.service` } ) } )
         expect( foreign.state.systemctl ).toEqual( [] )
+    } )
+
+    it( `talks to the user manager with the resolved bus env (boot-recovered monitors lack it)`, async () => {
+        const { seams } = world( { alive: false } )
+        const envs = []
+        const run_command = async ( command, args, options ) => {
+            envs.push( options?.env )
+            return seams.run_command( command, args )
+        }
+        const bus = { XDG_RUNTIME_DIR: `/run/user/1000`, DBUS_SESSION_BUS_ADDRESS: `unix:path=/run/user/1000/bus` }
+        await stop_host_session( { babysit_id: `a` }, {}, { ...seams, run_command, read: () => owned(), manager_env: () => bus } )
+        expect( envs ).toEqual( [ bus, bus ] )
     } )
 
     it( `stops the scope even after the entry died (normal exit with stragglers)`, async () => {
@@ -217,6 +230,14 @@ describe( `host session files`, () => {
         expect( existsSync( `/tmp/.babysit-control-${ record.control_id }` ) ).toBe( false )
     } )
 
+    it( `session end removes restricted Claude's short private TMPDIR`, () => {
+        const tmp = create_host_tmp()
+        const record = { ...session(), host_launch: { version: 1, tmp } }
+        populate( record )
+        cleanup_host_launch( record, roots )
+        expect( existsSync( tmp ) ).toBe( false )
+    } )
+
     it( `a user close removes everything`, () => {
         const record = session()
         populate( record )
@@ -357,7 +378,7 @@ describe( `host scratch dirs`, () => {
     it( `the sweep removes scratch no record needs and P1 run dirs of dead launches`, async () => {
         make()
         const records = []
-        const sweep = ( alive = () => false ) => sweep_stale_host_sessions( { roots, load: id => records.find( r => r.babysit_id === id ) || null, list: () => records, owner_alive: alive, entry_alive: () => false, stop: async () => {} } )
+        const sweep = ( alive = () => false ) => sweep_stale_host_sessions( { roots, load: id => records.find( r => r.babysit_id === id ) || null, list: () => records, owner_alive: alive, entry_alive: () => false, stop: async () => {}, min_scratch_age_ms: 0 } )
 
         // A live sandbox keeps it; a dead one doesn't (sandboxes are never resumed)
         records.push( record( `a-1`, { modifiers: [ `host`, `sandbox` ], status: `active`, expected_open: true } ) )
@@ -387,6 +408,95 @@ describe( `host scratch dirs`, () => {
         mkdirSync( join( roots.legacy_run, `p1-1`, `bin` ), { recursive: true } )
         expect( await sweep( () => true ) ).toEqual( [] )
         expect( existsSync( join( roots.legacy_run, `p1-1` ) ) ).toBe( true )
+    } )
+
+    it( `superseded and closed records no longer pin a scratch`, () => {
+        make()
+        const mine = record( `a-2` )
+        const dead = () => false
+        // Recovery replaced a-1; its crashed `active` status is stale
+        expect( release_run_workspace( mine, roots, { list: () => [ mine, record( `a-1`, { status: `active`, expected_open: true, superseded_by: `a-2` } ) ], live: dead } ) ).toBe( true )
+        make()
+        expect( release_run_workspace( mine, roots, { list: () => [ mine, record( `a-1`, { status: `closed` } ) ], live: dead } ) ).toBe( true )
+        // A superseded launch whose processes still run keeps it
+        make()
+        expect( release_run_workspace( mine, roots, { list: () => [ mine, record( `a-1`, { superseded_by: `a-2` } ) ], live: () => true } ) ).toBe( false )
+    } )
+
+    it( `the sweep re-reads records right before removing scratch (a launch started meanwhile)`, async () => {
+        // a-1: a dead sandbox whose cleanup reads the records first
+        const other = join( roots.scratch, `20261130-090000-ffffffffffff` )
+        mkdirSync( other, { recursive: true } )
+        mkdirSync( join( roots.sessions, `a-1` ), { recursive: true } )
+        writeFileSync( join( roots.sessions, `a-1`, `account.env` ), `x` )
+        const records = [ record( `a-1`, { modifiers: [ `host`, `sandbox` ], run_workspace: other } ) ]
+        // z-1: a record-less run dir; its awaited stop is when b-1 launches on the thread's scratch
+        mkdirSync( join( roots.run, `z-1` ), { recursive: true } )
+        make()
+        let stops = 0
+        const stop = async () => {
+            if( ++stops === 2 ) records.push( record( `b-1`, { status: `preparing` } ) )
+        }
+        const cleaned = await sweep_stale_host_sessions( {
+            roots, load: id => records.find( r => r.babysit_id === id ) || null, list: () => [ ...records ],
+            owner_alive: () => false, entry_alive: () => false, stop, min_scratch_age_ms: 0,
+        } )
+        expect( cleaned.sort() ).toEqual( [ `a-1`, `z-1` ] )
+        expect( existsSync( other ) ).toBe( false )
+        expect( existsSync( join( path(), `work.txt` ) ) ).toBe( true )
+    } )
+
+    it( `the sweep spares scratch a launch may be creating (younger than 10 minutes)`, async () => {
+        make()
+        const sweep = () => sweep_stale_host_sessions( { roots, load: () => null, list: () => [], owner_alive: () => false, entry_alive: () => false, stop: async () => {} } )
+        expect( await sweep() ).toEqual( [] )
+        expect( existsSync( path() ) ).toBe( true )
+        const old = new Date( Date.now() - 11 * 60_000 )
+        utimesSync( path(), old, old )
+        expect( await sweep() ).toEqual( [ `scratch:${ thread }` ] )
+    } )
+
+    it( `the sweep never follows a linked or shared root`, async () => {
+        const victim = join( root, `victim` )
+        mkdirSync( join( victim, `x-1` ), { recursive: true } )
+        writeFileSync( join( victim, `x-1`, `launch.json` ), `x` )
+        mkdirSync( join( root, `state` ), { recursive: true } )
+        symlinkSync( victim, roots.run )
+        symlinkSync( victim, roots.scratch )
+        const sweep = () => sweep_stale_host_sessions( { roots, load: () => null, list: () => [], owner_alive: () => false, entry_alive: () => false, stop: async () => {}, min_scratch_age_ms: 0 } )
+        expect( await sweep() ).toEqual( [] )
+        expect( existsSync( join( victim, `x-1`, `launch.json` ) ) ).toBe( true )
+
+        // A world-writable real root is skipped too
+        rmSync( roots.scratch )
+        make()
+        chmodSync( roots.scratch, 0o777 )
+        expect( await sweep() ).toEqual( [] )
+        expect( existsSync( path() ) ).toBe( true )
+    } )
+
+    it( `cleanup uses the launch's recorded roots (closed from another XDG_STATE_HOME)`, () => {
+        const state = join( root, `elsewhere`, `babysit` )
+        const run_dir = join( state, `run`, `a-1` )
+        const scratch = join( state, `sandboxes`, thread )
+        mkdirSync( run_dir, { recursive: true, mode: 0o700 } )
+        mkdirSync( scratch, { recursive: true, mode: 0o700 } )
+        const sandbox = { ...record( `a-1`, { modifiers: [ `host`, `sandbox` ] } ), run_workspace: scratch, host_launch: { roots: { run: run_dir, scratch } } }
+        cleanup_host_launch( sandbox, roots, { list: () => [], live: () => false } )
+        expect( existsSync( run_dir ) ).toBe( false )
+        expect( existsSync( scratch ) ).toBe( false )
+
+        // A recorded path off babysit's shape, or under a linked root, is ignored
+        const odd = join( root, `odd`, `run`, `a-1` )
+        mkdirSync( odd, { recursive: true } )
+        cleanup_host_launch( { babysit_id: `a-1`, host_launch: { roots: { run: odd } } }, roots )
+        expect( existsSync( odd ) ).toBe( true )
+        const linked = join( root, `linked`, `babysit` )
+        mkdirSync( join( root, `target`, `a-1` ), { recursive: true } )
+        mkdirSync( linked, { recursive: true } )
+        symlinkSync( join( root, `target` ), join( linked, `run` ) )
+        cleanup_host_launch( { babysit_id: `a-1`, host_launch: { roots: { run: join( linked, `run`, `a-1` ) } } }, roots )
+        expect( existsSync( join( root, `target`, `a-1` ) ) ).toBe( true )
     } )
 
 } )

@@ -3,10 +3,9 @@ import { hostname } from 'os'
 import { randomUUID } from 'crypto'
 import { wait } from 'mentie'
 import { TMUX_SOCKET } from '../utils/paths.js'
-import { retired_agent_message } from '../agents/index.js'
 import { inspect_stored_sessions, is_host_session, load_session, session_workspace, update_session } from '../sessions/store.js'
 import { acquire_session_lock, get_boot_id, lock_owner_is_stale } from '../sessions/lock.js'
-import { docker_identity, recovery_candidates, select_recovery_sessions, session_lock_key, workspace_config_hash } from '../sessions/recovery.js'
+import { docker_identity, permanent_recovery_blocker, recovery_candidates, select_recovery_sessions, session_lock_key, workspace_config_hash } from '../sessions/recovery.js'
 import { verify_session_transcript, refresh_durable_identity, read_durable_exit } from '../sessions/transcript.js'
 import { wait_for_continuation } from '../sessions/continuation.js'
 import { list_sessions, get_session_pane, kill_session } from '../tmux/session.js'
@@ -61,11 +60,9 @@ const final_transcript_read = async session => {
 /** Explain why a durable launch cannot be automatically replayed. */
 export const recovery_blocker = ( session, { replay = true, host_files = id => existsSync( host_session_dir( id ) ) } = {} ) => {
 
-    if( retired_agent_message( session.agent ) ) return retired_agent_message( session.agent )
-    if( session.recovery_version !== 1 ) return `Legacy session has no recovery intent; use babysit resume explicitly`
+    const permanent = permanent_recovery_blocker( session )
+    if( permanent ) return permanent
     if( !session.expected_open ) return `Intentionally closed`
-    if( session.modifiers?.includes( `sandbox` ) ) return `Sandbox state is ephemeral`
-    if( session.clone_pruned_at ) return `Clone workspace was pruned`
     if( session.host !== hostname() ) return `Session belongs to another host`
     if( session.tmux_socket && session.tmux_socket !== TMUX_SOCKET ) return `Use the original BABYSIT_TMUX_SOCKET=${ session.tmux_socket }`
     if( !session_workspace( session ) || !existsSync( session_workspace( session ) ) ) return `Workspace is unavailable`

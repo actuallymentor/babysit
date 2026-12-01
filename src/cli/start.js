@@ -1,7 +1,7 @@
 import { spawn } from 'child_process'
 import { randomUUID } from 'crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync } from 'fs'
-import { isAbsolute, join, relative, resolve } from 'path'
+import { dirname, isAbsolute, join, relative, resolve } from 'path'
 import { createInterface } from 'readline/promises'
 import { wait } from 'mentie'
 
@@ -48,6 +48,7 @@ import { build_system_prompt, ensure_clone_safety_prompt } from '../modes/prompt
 import { host_refusal, host_resume_refusal } from '../modes/host.js'
 import { check_dependencies } from '../deps/check.js'
 import { host_identity, prepare_host_launch, sweep_stale_host_sessions } from '../runtime/host/index.js'
+import { HOST_ROOTS, recorded_root } from '../runtime/host/layout.js'
 import { restricted_mode, restricted_passthrough_refusal, restricted_readiness, scratch_dir } from '../runtime/host/sandbox.js'
 import { defer_initial_prompt } from '../sessions/initial_prompt.js'
 import { confirm_continue_with_unauthenticated_agents } from '../agents/auth.js'
@@ -1068,12 +1069,15 @@ const path_within = ( child, parent ) => {
  * @param {string[]} [options.passthrough] - Raw agent arguments
  * @param {string} options.workspace - The user's workspace (read-only in mudbox)
  * @param {string} options.thread_id - Thread the launch belongs to; keys the scratch dir
+ * @param {string} [options.stored_scratch] - The resumed/recovered record's run_workspace: kept when
+ *   still babysit's own dir for this thread, so the agent's cwd (Claude keys transcripts on it) survives
+ *   an XDG_STATE_HOME change (the boot service)
  * @param {Object} [options.launch_env] - Filtered launch environment
  * @param {string} [options.babysit_dir] - Babysit's own dir, denied to the agent
  * @param {Object} [seams] - LAUNCH_SEAMS (scratch_dir, restricted_passthrough_refusal, restricted_readiness)
  * @returns {Promise<{ run_workspace?: string, unix_sockets?: 'filtered'|'open' }>} Empty when not restricted
  */
-export const restricted_host_gate = async ( { mode, agent, passthrough = [], workspace, thread_id, launch_env = process.env, babysit_dir = BABYSIT_DIR }, seams = LAUNCH_SEAMS ) => {
+export const restricted_host_gate = async ( { mode, agent, passthrough = [], workspace, thread_id, stored_scratch = null, launch_env = process.env, babysit_dir = BABYSIT_DIR }, seams = LAUNCH_SEAMS ) => {
 
     if( !restricted_mode( mode ) ) return {}
 
@@ -1084,7 +1088,7 @@ export const restricted_host_gate = async ( { mode, agent, passthrough = [], wor
 
     // The sandbox's write rules key on these paths staying apart. Only mudbox
     // denies writes to the workspace; a sandbox attaches none, so home is fine there
-    const scratch = seams.scratch_dir( thread_id )
+    const scratch = recorded_root( stored_scratch, `sandboxes`, thread_id ) ? stored_scratch : seams.scratch_dir( thread_id )
     if( mode.mudbox && path_within( scratch, workspace ) ) refuse( `The host scratch dir ${ scratch } would sit inside the read-only workspace ${ workspace }; launch from the project directory, or set XDG_STATE_HOME outside it.` )
     if( path_within( workspace, scratch ) ) refuse( `The workspace ${ workspace } sits inside the host scratch dir ${ scratch }; launch from another directory.` )
     if( path_within( scratch, babysit_dir ) ) refuse( `The host scratch dir ${ scratch } would sit inside ${ babysit_dir }, which the sandbox hides; set XDG_STATE_HOME elsewhere.` )
@@ -1523,7 +1527,8 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     const thread_id = stored_resume_session ? thread_id_of( stored_resume_session ) : babysit_id
 
     // Host mudbox/sandbox: the agent works in a per-thread scratch dir under its own sandbox
-    const restricted_launch = await restricted_host_gate( { mode, agent: agent.name, passthrough, workspace, thread_id, launch_env }, seams )
+    const stored_scratch = stored_resume_session?.run_workspace || null
+    const restricted_launch = await restricted_host_gate( { mode, agent: agent.name, passthrough, workspace, thread_id, stored_scratch, launch_env }, seams )
 
     // Lifecycle identity is stable even when a tmux name is reused after reboot.
     const owner = mode.host ? seams.host_identity() : await seams.docker_identity( { id: docker_id } )
@@ -1733,6 +1738,10 @@ const prepare_host = async ( launch, { agent_args, completion_capture, agent_exi
         restricted: Boolean( run_workspace ), scratch: run_workspace,
     } )
 
+    // A scratch kept from another state root (restricted_host_gate) is prepared in that root
+    const kept_root = run_workspace && dirname( run_workspace ) !== HOST_ROOTS.scratch ? dirname( run_workspace ) : null
+    const prepare_seams = kept_root ? { roots: { ...HOST_ROOTS, scratch: kept_root } } : undefined
+
     launch.startup_status?.set( `preparing host launch` )
     const prepared_launch = await time_phase( `host launch preparation`, () => seams.prepare_host_launch( {
         babysit_id: launch.babysit_id,
@@ -1750,7 +1759,7 @@ const prepare_host = async ( launch, { agent_args, completion_capture, agent_exi
         // Restricted: the agent's cwd and the probed socket mode (host_launch.sandbox)
         run_workspace,
         unix_sockets,
-    } ) )
+    }, prepare_seams ) )
     // Owned from here: any later failure aborts it (tmux, owned processes, secrets)
     transaction.prepared_launch = prepared_launch
     launch.prepared_launch = prepared_launch

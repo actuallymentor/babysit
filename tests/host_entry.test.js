@@ -8,7 +8,7 @@ import { join } from 'node:path'
 
 import { prepare_host_launch } from '../src/runtime/host/prepare.js'
 import { create_host_tmp } from '../src/runtime/host/sandbox.js'
-import { NO_SCOPE_WARNING, SCOPED_ENV, host_entry, parse_scope, user_manager_dir } from '../src/runtime/host/entry.js'
+import { NO_SCOPE_WARNING, SCOPED_ENV, host_entry, parse_scope, user_manager_dir, user_manager_env } from '../src/runtime/host/entry.js'
 import { CLAUDE_SHIM_SOURCE } from '../src/docker/assets/claude_shim.js'
 import { get_agent } from '../src/agents/index.js'
 import { build_agent_command } from '../src/docker/run.js'
@@ -625,6 +625,14 @@ describe( `user_manager_dir`, () => {
         expect( user_manager_dir( { env: { XDG_RUNTIME_DIR: `/xdg` }, uid: 1000, exists } ) ).toBe( `/xdg` )
         expect( user_manager_dir( { env: {}, uid: 1000, exists } ) ).toBe( `/run/user/1000` )
         expect( user_manager_dir( { env: { XDG_RUNTIME_DIR: `relative` }, uid: 1001, exists } ) ).toBeNull()
+    } )
+
+    it( `user_manager_env fills in the bus for a boot-time environment, else leaves it alone`, () => {
+        const exists = path => path === `/run/user/1000/bus`
+        expect( user_manager_env( { env: { PATH: `/bin` }, uid: 1000, exists } ) ).toEqual( {
+            PATH: `/bin`, XDG_RUNTIME_DIR: `/run/user/1000`, DBUS_SESSION_BUS_ADDRESS: `unix:path=/run/user/1000/bus`,
+        } )
+        expect( user_manager_env( { env: { PATH: `/bin` }, uid: 1001, exists } ) ).toEqual( { PATH: `/bin` } )
     } )
 
 } )

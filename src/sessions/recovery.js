@@ -6,6 +6,7 @@ import { run } from '../utils/exec.js'
 import { docker_command_prefix } from '../docker/run.js'
 import { cached_docker_id } from '../docker/facts.js'
 import { DEFAULT_PROMPTS } from '../babysit/prompts.js'
+import { retired_agent_message } from '../agents/index.js'
 import { load_session, list_stored_sessions, session_workspace } from './store.js'
 
 // Default text lives in prompts.js (babysit.yaml prompts.recovery)
@@ -100,6 +101,21 @@ export const recovery_arguments = ( agent, args = [], mode = {} ) => {
 
     return { args: saved, unsupported }
 
+}
+
+/**
+ * Why a launch can never be replayed, whatever the machine state: its mode
+ * or format, not a missing workspace or file. Boot recovery setup skips these
+ * records when deciding what it needs (a Docker sandbox needs no Docker).
+ * @param {Object} session - Stored record
+ * @returns {string|null} Reason, or null
+ */
+export const permanent_recovery_blocker = session => {
+    if( retired_agent_message( session.agent ) ) return retired_agent_message( session.agent )
+    if( session.recovery_version !== 1 ) return `Legacy session has no recovery intent; use babysit resume explicitly`
+    if( session.modifiers?.includes( `sandbox` ) ) return `Sandbox state is ephemeral`
+    if( session.clone_pruned_at ) return `Clone workspace was pruned`
+    return null
 }
 
 /** Select only the newest durable launch in a resume chain. */

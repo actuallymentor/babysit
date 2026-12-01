@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 
 import { run } from '../utils/exec.js'
 import { resolve_babysit_home } from '../utils/paths.js'
-import { INHIBIT_DELAY_SEC } from '../sessions/recovery.js'
+import { INHIBIT_DELAY_SEC, permanent_recovery_blocker } from '../sessions/recovery.js'
 import { session_runtime } from '../sessions/store.js'
 
 // Host agents boot recovery relaunches straight from the service PATH
@@ -156,14 +156,15 @@ export const install_recovery_service = async ( { unit, notice_unit = null, uid,
     }
 }
 
-// Sessions boot recovery will relaunch: still expected open, not superseded
+// Sessions boot recovery may relaunch: still expected open, not superseded,
+// nothing that recovery refuses for good (a Docker sandbox must not demand Docker)
 const recoverable_records = babysit_home => {
     const directory = join( babysit_home, `sessions` )
     if( !existsSync( directory ) ) return []
     return readdirSync( directory ).filter( name => name.endsWith( `.json` ) ).flatMap( name => {
         try {
             const record = JSON.parse( readFileSync( join( directory, name ), `utf8` ) )
-            return record.expected_open && !record.superseded_by ? [ record ] : []
+            return record.expected_open && !record.superseded_by && !permanent_recovery_blocker( record ) ? [ record ] : []
         } catch {
             // A broken legacy record must not prevent installing boot recovery.
             return []

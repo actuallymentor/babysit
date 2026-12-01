@@ -22,7 +22,7 @@ import { fork_parent_of, order_active_sessions, stored_by_tmux } from './list.js
 import { FORK_NEGATABLE_FLAGS } from './parse.js'
 import { merge_resume_flags } from './resume.js'
 import { cmd_start } from './start.js'
-import { close_session } from './recover.js'
+import { close_session, use_launch_environment } from './recover.js'
 import { host_fork_refusal } from '../modes/host.js'
 
 // Container paths the fork reads its handoff and the parent's raw transcript from
@@ -473,6 +473,7 @@ export const cmd_fork = async ( cmd, {
     forks_dir = join( BABYSIT_DIR, `forks` ),
     clones_dir = CLONES_DIR,
     load_clone = load_managed_clone,
+    launch_environment = use_launch_environment,
     env = process.env,
 } = {} ) => {
 
@@ -621,6 +622,11 @@ export const cmd_fork = async ( cmd, {
         },
     }
 
+    // A host fork resumes the parent's native conversation in place: it must
+    // look in the parent's store (its CODEX_HOME / CLAUDE_CONFIG_DIR), not
+    // the caller's. Docker forks copied the state volumes above instead.
+    const restore_environment = host ? launch_environment( parent ) : () => {}
+
     // Copy mounts are uploaded before start returns, so the host copy can go
     const session = await start( {
         verb: `start`,
@@ -630,7 +636,10 @@ export const cmd_fork = async ( cmd, {
         passthrough,
         fork,
         detached: true,
-    } ).finally( () => rmSync( fork_dir, { recursive: true, force: true } ) )
+    } ).finally( () => {
+        restore_environment()
+        rmSync( fork_dir, { recursive: true, force: true } )
+    } )
     if( !session ) return
 
     // The fork is up; the user may hand the work over completely (only asked when someone can answer)

@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, rmSync } from 'fs'
+import { existsSync, lstatSync, readdirSync, rmSync, statSync } from 'fs'
 import { basename, dirname, join, resolve } from 'path'
 
 import { run } from '../../utils/exec.js'
@@ -9,7 +9,9 @@ import { lock_owner_is_stale } from '../../sessions/lock.js'
 import { is_monitor_alive } from '../../cli/monitor_process.js'
 import { read_private_file } from './private_fs.js'
 import { group_is_ours } from './groups.js'
-import { HOST_ROOTS, assert_host_id, capture_dir, control_dir, host_run_dir, host_session_dir, scratch_dir } from './layout.js'
+import { remove_host_tmp } from './sandbox.js'
+import { user_manager_env } from './entry.js'
+import { HOST_ROOTS, assert_host_id, capture_dir, control_dir, host_session_dir, launch_roots, private_owned_dir, scratch_dir } from './layout.js'
 
 // Host teardown: what a stopped container gives Docker for free.
 // 1. TERM the entry's process group, unless the leader pid was reused, and
@@ -23,6 +25,9 @@ import { HOST_ROOTS, assert_host_id, capture_dir, control_dir, host_run_dir, hos
 
 const SCOPE_NAME = /^(?:tmux-spawn-[0-9a-f-]+|babysit-host-[\w.-]+)\.scope$/
 const SYSTEMCTL_TIMEOUT_MS = 10_000
+
+// The sweep never takes a scratch dir this young: a launch may be creating it
+const SCRATCH_MIN_AGE_MS = 10 * 60_000
 
 // What a host session dir may hold; anything else is not ours to sweep
 const HOST_FILES = new Set( [ `launch.json`, `account.env`, `owned.json`, `receipts`, `initial_prompt.txt` ] )
@@ -72,9 +77,9 @@ export const host_entry_alive = ( owned, { boot_id = get_boot_id, identity = get
 }
 
 /** Whether a user scope is still active (`systemctl --user is-active`). */
-const scope_active = async ( scope, run_command ) => {
+const scope_active = async ( scope, run_command, options ) => {
     try {
-        return ( await run_command( `systemctl`, [ `--user`, `is-active`, scope ], {}, SYSTEMCTL_TIMEOUT_MS ) ).trim() === `active`
+        return ( await run_command( `systemctl`, [ `--user`, `is-active`, scope ], options, SYSTEMCTL_TIMEOUT_MS ) ).trim() === `active`
     } catch {
         return false
     }
@@ -85,7 +90,7 @@ const scope_active = async ( scope, run_command ) => {
  * @param {Object} session - Stored record (`babysit_id`)
  * @param {Object} [options]
  * @param {number} [options.grace_ms=5000] - TERM → scope stop/KILL grace
- * @param {Object} [seams] - `run_command`, `kill`, `alive`, `boot_id`, `identity`, `read`, `sleep` for tests
+ * @param {Object} [seams] - `run_command`, `kill`, `alive`, `boot_id`, `identity`, `read`, `sleep`, `manager_env` for tests
  * @returns {Promise<{ signalled: boolean, scope: string|null, scope_stopped: boolean }>}
  */
 export const stop_host_session = async ( session, { grace_ms = 5_000 } = {}, {
@@ -96,6 +101,7 @@ export const stop_host_session = async ( session, { grace_ms = 5_000 } = {}, {
     identity = get_process_identity,
     read = read_owned,
     sleep = wait,
+    manager_env = user_manager_env,
 } = {} ) => {
 
     const result = { signalled: false, scope: null, scope_stopped: false }
@@ -131,12 +137,14 @@ export const stop_host_session = async ( session, { grace_ms = 5_000 } = {}, {
     result.signalled = signal( `SIGTERM` )
     for( let waited = 0; result.signalled && waited < grace_ms && signal( 0 ); waited += 100 ) await sleep( 100 )
 
-    // Scope names are per-spawn UUIDs: safe to stop without a live entry
+    // Scope names are per-spawn UUIDs: safe to stop without a live entry.
+    // systemctl needs the user bus, which a boot-recovered monitor lacks
     const scope = SCOPE_NAME.test( owned.scope || `` ) ? owned.scope : null
     result.scope = scope
-    if( scope && await scope_active( scope, run_command ) ) {
+    const systemctl = scope && { env: manager_env() }
+    if( scope && await scope_active( scope, run_command, systemctl ) ) {
         try {
-            await run_command( `systemctl`, [ `--user`, `stop`, scope ], {}, SYSTEMCTL_TIMEOUT_MS )
+            await run_command( `systemctl`, [ `--user`, `stop`, scope ], systemctl, SYSTEMCTL_TIMEOUT_MS )
             result.scope_stopped = true
         } catch ( error ) {
             log.warn( `Could not stop ${ scope } for ${ session.babysit_id }: ${ error.message }` )
@@ -180,8 +188,37 @@ const live_dirs = session => [ capture_dir( session?.completion_capture?.launch_
         }
     } )
 
-/** A P1 run dir in the babysit dir (`~/.babysit/run/<id>`), when roots name one. */
-const legacy_run_dir = ( id, roots ) => roots.legacy_run ? join( roots.legacy_run, assert_host_id( id ) ) : null
+// Unsafe roots already reported: a recurring sweep warns once per root
+const reported_roots = new Set()
+
+// Whether anything (a dangling link included) sits at `path`
+const entry_exists = path => {
+    try {
+        return Boolean( lstatSync( path ) )
+    } catch {
+        return false
+    }
+}
+
+/**
+ * `root` when teardown may list and delete below it: a private dir of ours.
+ * A link (`<state>/babysit/run` → elsewhere) or a foreign/shared dir would
+ * turn cleanup into deletion in someone else's tree. Absent: nothing to do.
+ * @param {string} [root] - Layout root
+ * @returns {string|null}
+ */
+const safe_root = root => {
+    if( !root ) return null
+    if( private_owned_dir( root ) ) return root
+    if( entry_exists( root ) && !reported_roots.has( root ) ) {
+        reported_roots.add( root )
+        log.warn( `Host teardown skips ${ root }: not a private directory of this user (a link, foreign owner or group/world writable).` )
+    }
+    return null
+}
+
+/** `<root>/<id>` when root is safe_root, else null. */
+const child_dir = ( root, id ) => safe_root( root ) ? join( root, assert_host_id( id ) ) : null
 
 /** A launcher still preparing, or a monitor still supervising. */
 const owner_alive_default = session => Boolean( session.status === `preparing` && session.launch_owner && !lock_owner_is_stale( session.launch_owner ) )
@@ -202,7 +239,7 @@ const is_sandbox = session => Boolean( session?.modifiers?.includes( `sandbox` )
  */
 const owned_scratch = ( path, roots ) => {
     try {
-        if( !roots.scratch || typeof path !== `string` || resolve( path ) !== path ) return null
+        if( !safe_root( roots.scratch ) || typeof path !== `string` || resolve( path ) !== path ) return null
         if( dirname( path ) !== roots.scratch || scratch_dir( basename( path ), roots ) !== path ) return null
         const status = lstatSync( path )
         return status.isDirectory() && !status.isSymbolicLink() && status.uid === process.getuid() ? path : null
@@ -212,9 +249,22 @@ const owned_scratch = ( path, roots ) => {
 }
 
 /**
+ * Whether a dead record may still come back to its scratch: a mudbox that may
+ * be resumed or recovered (open, preparing, active). Never a sandbox, a
+ * superseded launch (recovery replaced it; its stale `active` must not pin
+ * the dir forever) or a closed one.
+ * @param {Object} record - Stored record
+ * @returns {boolean}
+ */
+const may_return = record => !is_sandbox( record )
+    && !record.superseded_by
+    && record.status !== `closed`
+    && ( record.expected_open || [ `preparing`, `active` ].includes( record.status ) )
+
+/**
  * Whether another record still needs a scratch dir: its launch is alive, or
- * it is a mudbox that may be resumed or recovered (open, preparing, active).
- * A sandbox is never resumed: only a live one counts.
+ * it may return. Reads the records afresh on every call: a snapshot goes
+ * stale across the sweep's awaited stops (a launch started meanwhile).
  * @param {string} path - Scratch dir
  * @param {Object} options - `exclude` (babysit id), `list`, `live`
  * @returns {boolean}
@@ -222,36 +272,54 @@ const owned_scratch = ( path, roots ) => {
 const scratch_in_use = ( path, { exclude = null, list, live } ) => list().some( record => record?.babysit_id !== exclude
     && is_host_session( record )
     && record.run_workspace === path
-    && ( live( record ) || !is_sandbox( record ) && ( record.expected_open || [ `preparing`, `active` ].includes( record.status ) ) ) )
+    && ( live( record ) || may_return( record ) ) )
+
+/** Whether a dir changed within `min_age_ms` (unreadable: keep it). */
+const too_young = ( path, min_age_ms ) => {
+    if( !min_age_ms ) return false
+    try {
+        return Date.now() - statSync( path ).mtimeMs < min_age_ms
+    } catch {
+        return true
+    }
+}
 
 /**
  * Remove a record's scratch dir unless another record still needs it.
  * @param {Object} session - Stored record (`run_workspace`)
- * @param {Object} [roots] - Layout roots
- * @param {Object} [seams] - `list`, `live`
+ * @param {Object} [roots] - Layout roots; valid recorded ones win (launch_roots)
+ * @param {Object} [seams] - `list`, `live`, `min_age_ms` (sweep: spare a dir a launch may be creating)
  * @returns {boolean} Whether it went
  */
-export const release_run_workspace = ( session, roots = HOST_ROOTS, { list = list_stored_sessions, live = live_default( roots ) } = {} ) => {
-    const path = owned_scratch( session?.run_workspace, roots )
-    if( !path || scratch_in_use( path, { exclude: session.babysit_id, list, live } ) ) return false
+export const release_run_workspace = ( session, roots = HOST_ROOTS, { list = list_stored_sessions, live = live_default( roots ), min_age_ms = 0 } = {} ) => {
+    const path = owned_scratch( session?.run_workspace, launch_roots( session, roots ) )
+    if( !path || too_young( path, min_age_ms ) || scratch_in_use( path, { exclude: session.babysit_id, list, live } ) ) return false
     remove( path )
     return true
 }
+
+/** A launch's run dirs under safe roots: its recorded (else the current) run root, and the P1 one. */
+const run_dirs = ( session, roots ) => [ launch_roots( session, roots ).run, roots.legacy_run ]
+    .map( root => child_dir( root, session.babysit_id ) )
+    .filter( Boolean )
 
 /**
  * Session-end cleanup, after the final reads: secrets, the run dir (and a
  * P1 one) and the /tmp capture/control dirs. A sandbox's scratch goes too; a
  * mudbox keeps its path until close (the next launch wipes it anyway).
- * Recovery evidence stays.
+ * Recovery evidence stays. Run dir and scratch come from the launch's
+ * recorded roots when valid: a close from another XDG_STATE_HOME (the boot
+ * service) still finds them.
  * @param {Object} session - Stored record
  * @param {Object} [roots] - Layout roots
  * @param {Object} [seams] - release_run_workspace seams
  */
 export const cleanup_host_launch = ( session, roots = HOST_ROOTS, seams = {} ) => {
     remove_host_secrets( session.babysit_id, roots )
-    remove( host_run_dir( session.babysit_id, roots ) )
-    const legacy = legacy_run_dir( session.babysit_id, roots )
-    if( legacy ) remove( legacy )
+    // Restricted Claude's short private TMPDIR (/tmp/bsy-*), shape-checked
+    remove_host_tmp( session )
+    // The run dir, and a P1 one in the babysit dir (`~/.babysit/run/<id>`)
+    run_dirs( session, roots ).forEach( remove )
     live_dirs( session ).forEach( remove )
     if( is_sandbox( session ) ) release_run_workspace( session, roots, seams )
 }
@@ -266,7 +334,8 @@ export const cleanup_host_launch = ( session, roots = HOST_ROOTS, seams = {} ) =
 export const remove_host_session = ( session, roots = HOST_ROOTS, seams = {} ) => {
     cleanup_host_launch( session, roots, seams )
     release_run_workspace( session, roots, seams )
-    remove( host_session_dir( session.babysit_id, roots ) )
+    const session_dir = child_dir( roots.sessions, session.babysit_id )
+    if( session_dir ) remove( session_dir )
 }
 
 /** Child dir names that can be host session ids (skips `.locks` and friends). */
@@ -301,7 +370,11 @@ const only_host_files = path => {
  * loses its secrets, run dir and /tmp dirs, whatever its status (crashed
  * `preparing` and `active` records included). Record-less dirs go entirely,
  * P1 run dirs in the babysit dir included. Scratch dirs no record needs go
- * last (keyed on records, not contents: they hold agent files).
+ * last (keyed on records, not contents: they hold agent files), checked
+ * against fresh records right before each removal and never younger than
+ * `min_scratch_age_ms` (a launch may be creating one).
+ * A root that is not a private dir of ours (a planted link, a foreign or
+ * group/world-writable dir) is not swept at all.
  * Before any file goes, its recorded groups and scope are stopped: a crashed
  * entry or monitor can leave a detached app-server or helper running.
  * @param {Object} [options]
@@ -310,7 +383,8 @@ const only_host_files = path => {
  * @param {Function} [options.entry_alive] - Entry liveness of a record
  * @param {Object} [options.roots] - Layout roots
  * @param {Function} [options.stop] - stop_host_session seam
- * @param {Function} [options.list] - All stored records (scratch references)
+ * @param {Function} [options.list] - All stored records (scratch references), read afresh per check
+ * @param {number} [options.min_scratch_age_ms] - Spare scratch dirs changed this recently
  * @returns {Promise<string[]>} Ids that were cleaned; swept scratch dirs as `scratch:<thread>`
  */
 export const sweep_stale_host_sessions = async ( {
@@ -320,14 +394,15 @@ export const sweep_stale_host_sessions = async ( {
     roots = HOST_ROOTS,
     stop = stop_host_session,
     list = list_stored_sessions,
+    min_scratch_age_ms = SCRATCH_MIN_AGE_MS,
 } = {} ) => {
 
-    // Records are read once, and only when a scratch dir needs them
-    let records = null
-    const listed = () => records ||= list()
     const entry_running = entry_alive || ( session => host_entry_alive( read_owned( session.babysit_id, roots ) ) )
     const live = session => owner_alive( session ) || entry_running( session )
-    const ids = [ ...new Set( [ ...id_dirs( roots.sessions ), ...id_dirs( roots.run ), ...id_dirs( roots.legacy_run ) ] ) ]
+    const release = { list, live, min_age_ms: min_scratch_age_ms }
+
+    // Only roots that are private dirs of ours are listed; the rest are skipped whole
+    const ids = [ ...new Set( [ roots.sessions, roots.run, roots.legacy_run ].filter( safe_root ).flatMap( id_dirs ) ) ]
     const cleaned = []
     const stop_owned = id => stop( { babysit_id: id }, { grace_ms: 2_000 }, { read: owned_id => read_owned( owned_id, roots ) } )
 
@@ -337,22 +412,18 @@ export const sweep_stale_host_sessions = async ( {
             const session_dir = host_session_dir( id, roots )
             if( session && session.runtime !== `host` ) continue
             if( session && live( session ) ) continue
-            const legacy = legacy_run_dir( id, roots )
 
             if( !session ) {
                 if( !only_host_files( session_dir ) ) continue
                 await stop_owned( id )
-                remove( session_dir )
-                remove( host_run_dir( id, roots ) )
-                if( legacy ) remove( legacy )
+                remove_host_session( { babysit_id: id }, roots )
             } else {
                 const leftovers = secret_paths( session_dir ).some( path => existsSync( path ) )
-                    || existsSync( host_run_dir( id, roots ) )
-                    || legacy && existsSync( legacy )
+                    || run_dirs( session, roots ).some( path => existsSync( path ) )
                     || live_dirs( session ).length > 0
                 if( !leftovers ) continue
                 await stop_owned( id )
-                cleanup_host_launch( session, roots, { list: listed, live } )
+                cleanup_host_launch( session, roots, release )
             }
             cleaned.push( id )
         } catch ( error ) {
@@ -361,10 +432,10 @@ export const sweep_stale_host_sessions = async ( {
     }
 
     // Orphan scratch: no record needs it (crashed sandbox, closed mudbox leftovers)
-    for( const thread of id_dirs( roots.scratch ) ) {
+    for( const thread of safe_root( roots.scratch ) ? id_dirs( roots.scratch ) : [] ) {
         try {
             const path = owned_scratch( join( roots.scratch, thread ), roots )
-            if( !path || scratch_in_use( path, { list: listed, live } ) ) continue
+            if( !path || too_young( path, min_scratch_age_ms ) || scratch_in_use( path, { list, live } ) ) continue
             remove( path )
             cleaned.push( `scratch:${ thread }` )
         } catch ( error ) {

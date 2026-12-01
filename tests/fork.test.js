@@ -339,6 +339,7 @@ describe( `cmd_fork`, () => {
             list_stored_sessions_fn: () => stored,
             start: async cmd => {
                 started.push( cmd )
+                run.on_start?.( cmd )
                 cmd.launch = await cmd.fork.prepare( { workspace: run.workspace || workspace, mode: {}, clone_branch: run.clone_branch || null } )
                 // What start would upload, read before cmd_fork cleans the host copy
                 cmd.uploaded = Object.fromEntries( cmd.launch.mounts.map( mount => [ mount.target, readFileSync( mount.source, `utf8` ) ] ) )
@@ -525,6 +526,30 @@ describe( `cmd_fork`, () => {
 
             const codex = await run_fork( [ `fork`, `1` ], host_parent( { agent: `codex` } ) )
             expect( codex.started[0].launch.agent_args ).toEqual( [ `fork`, `native-1` ] )
+
+        } )
+
+        it( `fork under the parent's saved agent store (CODEX_HOME, CLAUDE_CONFIG_DIR), restored after`, async () => {
+
+            const keys = [ `CODEX_HOME`, `CLAUDE_CONFIG_DIR` ]
+            const before = Object.fromEntries( keys.map( key => [ key, process.env[ key ] ] ) )
+            process.env.CLAUDE_CONFIG_DIR = `/caller/claude`
+            try {
+                const seen = []
+                const on_start = () => seen.push( keys.map( key => process.env[ key ] ) )
+                const launch_spec = { ...parent().launch_spec, environment: { CODEX_HOME: `/parent/codex` } }
+                await run_fork( [ `fork`, `1` ], host_parent( { agent: `codex`, launch_spec } ), { run: { on_start } } )
+                // The parent had no CLAUDE_CONFIG_DIR: the caller's must not leak into its store lookup
+                expect( seen ).toEqual( [ [ `/parent/codex`, undefined ] ] )
+                expect( keys.map( key => process.env[ key ] ) ).toEqual( [ before.CODEX_HOME, `/caller/claude` ] )
+
+                // A Docker parent copies volumes instead; the caller's env stays
+                seen.length = 0
+                await run_fork( [ `fork`, `1`, `--share` ], { ...parent(), launch_spec }, { run: { on_start } } )
+                expect( seen ).toEqual( [ [ before.CODEX_HOME, `/caller/claude` ] ] )
+            } finally {
+                keys.forEach( key => before[ key ] === undefined ? delete process.env[ key ] : process.env[ key ] = before[ key ] )
+            }
 
         } )
 

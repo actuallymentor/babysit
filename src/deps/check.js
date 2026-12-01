@@ -161,7 +161,9 @@ const check_claude = ( agent, run, find_claude ) => {
 /**
  * Check the system dependencies of the runtime a launch resolves to. Docker is
  * never required for host; `any` is the runtime-neutral subset. Host Claude needs python3 >= 3.9 and a real claude;
- * host Codex needs python3 >= 3.11 and a real codex >= 0.171 (claude optional).
+ * host Codex needs python3 >= 3.11 and a real codex >= 0.171 (claude optional). Without an agent
+ * (`babysit resume 3 --host` before the record resolves) the agent checks wait: runtime_preflight
+ * in start re-checks once the agent is known.
  * @param {Object} [options]
  * @param {'docker'|'host'|'any'} [options.runtime='docker'] - From runtime_hint, or the resolved runtime
  * @param {string|null} [options.agent] - Agent name, when the command names one
@@ -190,7 +192,7 @@ export const check_dependencies = ( {
     // Every check runs so one preflight names everything that is missing
     const results = REQUIRED_DEPS.filter( dep => dep.runtimes.includes( runtime ) )
         .map( dep => exists( dep.cmd ) || missing( dep.name, dep.hint, `${ dep.name } not found` ) )
-    if( runtime !== `host` ) return results.every( Boolean )
+    if( runtime !== `host` || !agent ) return results.every( Boolean )
 
     results.push( check_python( agent, run ) )
     if( agent === `codex` ) results.push( check_codex( run, find_codex ) )

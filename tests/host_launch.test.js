@@ -65,7 +65,7 @@ describe( `runtime selection`, () => {
 
 describe( `host dependency preflight`, () => {
 
-    const healthy = { platform: `linux`, exists: () => true, run: cmd => cmd === `python3` ? `3.12` : `2.1.330 (Claude Code)`, find_claude: () => `/usr/bin/claude` }
+    const healthy = { platform: `linux`, agent: `claude`, exists: () => true, run: cmd => cmd === `python3` ? `3.12` : `2.1.330 (Claude Code)`, find_claude: () => `/usr/bin/claude` }
 
     it( `refuses --host off Linux before probing anything`, async () => {
         const { result, lines } = await quietly( () => check_dependencies( { ...healthy, runtime: `host`, platform: `darwin`, exists: () => {
@@ -88,6 +88,15 @@ describe( `host dependency preflight`, () => {
         const no_claude = await quietly( () => check_dependencies( { ...healthy, runtime: `host`, find_claude: () => null } ) )
         expect( no_claude.result ).toBe( false )
         expect( no_claude.lines.join( `\n` ) ).toContain( `not a babysit shim` )
+    } )
+
+    it( `defers agent checks until the agent is known (resume --host before the record resolves)`, async () => {
+        const probed = []
+        const { result } = await quietly( () => check_dependencies( { ...healthy, agent: null, runtime: `host`, exists: cmd => probed.push( cmd ), run: () => {
+            throw new Error( `probed` )
+        }, find_claude: () => null } ) )
+        expect( result ).toBe( true )
+        expect( probed ).toEqual( [ `tmux`, `git` ] )
     } )
 
     it( `only warns about a Claude older than the tested version`, async () => {
@@ -781,6 +790,28 @@ describe( `restricted host gate`, () => {
             [ `passthrough`, { agent: `claude`, passthrough: [ `--model`, `opus` ] } ],
             [ `readiness`, { agent: `claude`, mode: { host: true, mudbox: true }, workspace: `/home/u/app`, scratch: `${ state }/t1`, launch_env: { PATH: `/bin` } } ],
         ] )
+    } )
+
+    it( `keeps a resumed thread's recorded scratch when it is still babysit's own, else derives it`, async () => {
+        const base = mkdtempSync( join( tmpdir(), `babysit-gate-` ) )
+        try {
+            // Launched under another XDG_STATE_HOME: same cwd on resume or boot recovery
+            const kept = join( base, `babysit`, `sandboxes`, `t1` )
+            mkdirSync( kept, { recursive: true, mode: 0o700 } )
+            expect( ( await gate( { stored_scratch: kept } ) ).result.run_workspace ).toBe( kept )
+
+            // Another thread's dir, a path off babysit's shape, a linked root: derived from the current root
+            const odd = join( base, `odd`, `sandboxes`, `t1` )
+            mkdirSync( odd, { recursive: true } )
+            const linked = join( base, `linked`, `babysit` )
+            mkdirSync( linked, { recursive: true } )
+            symlinkSync( join( base, `babysit`, `sandboxes` ), join( linked, `sandboxes` ) )
+            for( const stored_scratch of [ join( base, `babysit`, `sandboxes`, `t2` ), odd, join( linked, `sandboxes`, `t1` ), `${ kept }/../t1`, null ] ) {
+                expect( ( await gate( { stored_scratch } ) ).result.run_workspace ).toBe( `${ state }/t1` )
+            }
+        } finally {
+            rmSync( base, { recursive: true, force: true } )
+        }
     } )
 
     it( `refuses overlapping paths before any probe`, async () => {

@@ -1,5 +1,6 @@
+import { lstatSync } from 'fs'
 import { homedir, hostname } from 'os'
-import { isAbsolute, join } from 'path'
+import { basename, dirname, isAbsolute, join, resolve } from 'path'
 
 import { BABYSIT_DIR, SESSIONS_DIR } from '../../utils/paths.js'
 
@@ -59,6 +60,72 @@ export const host_run_dir = ( id, roots = HOST_ROOTS ) => join( roots.run, asser
 
 /** A restricted thread's agent cwd: `<state>/sandboxes/<thread_id>/`, stable across resumes. */
 export const scratch_dir = ( thread_id, roots = HOST_ROOTS ) => join( roots.scratch, assert_host_id( thread_id ) )
+
+/**
+ * Whether `path` is a real directory of ours that nobody else may write to:
+ * lstat (a link is never followed), our uid, no world write bit, a group
+ * write bit only for our own primary group (umask 002 with user groups).
+ * @param {string} path - Absolute path
+ * @returns {boolean}
+ */
+export const private_owned_dir = path => {
+    try {
+        const status = lstatSync( path )
+        const group_safe = !( status.mode & 0o020 ) || status.gid === process.getgid()
+        return status.isDirectory() && !status.isSymbolicLink() && status.uid === process.getuid() && !( status.mode & 0o002 ) && group_safe
+    } catch {
+        return false
+    }
+}
+
+/**
+ * The root of a recorded per-launch dir (`host_launch.roots.run`, a record's
+ * `run_workspace`) while it still has babysit's shape and is ours:
+ * `<…>/babysit/<kind>/<name>`, normalised, the root a private dir we own,
+ * the dir itself (when present) a real dir of ours. A record is never trusted as a bare path.
+ * @param {string} path - Recorded path
+ * @param {'run'|'sandboxes'} kind - Root it must sit in
+ * @param {string} [name] - Expected last segment (session or thread id)
+ * @returns {string|null} The root (`<…>/babysit/<kind>`)
+ */
+export const recorded_root = ( path, kind, name = null ) => {
+
+    if( typeof path !== `string` || !isAbsolute( path ) || resolve( path ) !== path ) return null
+    const root = dirname( path )
+    const segment = basename( path )
+    if( basename( root ) !== kind || basename( dirname( root ) ) !== `babysit` ) return null
+    if( name !== null && segment !== name ) return null
+    try {
+        assert_host_id( segment )
+    } catch {
+        return null
+    }
+    if( !private_owned_dir( root ) ) return null
+
+    // Gone already is fine; present must be our real dir (its mode is the agent's business)
+    try {
+        const status = lstatSync( path )
+        return status.isDirectory() && !status.isSymbolicLink() && status.uid === process.getuid() ? root : null
+    } catch ( error ) {
+        return error.code === `ENOENT` ? root : null
+    }
+
+}
+
+/**
+ * Layout roots for one stored launch: its recorded run/scratch roots when
+ * still valid (a close from another environment, e.g. the boot service,
+ * must find the original dirs), else `roots`.
+ * @param {Object} session - Stored record (`host_launch.roots`, `run_workspace`)
+ * @param {Object} [roots] - Current layout roots
+ * @returns {Object} Layout roots
+ */
+export const launch_roots = ( session, roots = HOST_ROOTS ) => {
+    const recorded = session?.host_launch?.roots || {}
+    const run = recorded_root( recorded.run, `run`, session?.babysit_id ?? null )
+    const scratch = recorded_root( recorded.scratch || session?.run_workspace, `sandboxes` )
+    return { ...roots, ...run && { run }, ...scratch && { scratch } }
+}
 
 /** Live capture dir, the same validated path Docker launches use. */
 export const capture_dir = launch_id => LAUNCH_ID.test( launch_id || `` ) ? `/tmp/.babysit-completion-${ launch_id }` : null

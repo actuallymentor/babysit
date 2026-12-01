@@ -59,6 +59,20 @@ const read_scope = () => {
 export const user_manager_dir = ( { env = process.env, uid = process.getuid(), exists = existsSync } = {} ) =>
     [ env.XDG_RUNTIME_DIR, `/run/user/${ uid }` ].filter( dir => dir && isAbsolute( dir ) ).find( dir => exists( join( dir, `bus` ) ) ) || null
 
+// `env` pointed at the user manager listening in `runtime_dir`
+const bus_env = ( env, runtime_dir ) => runtime_dir
+    ? { ...env, XDG_RUNTIME_DIR: runtime_dir, DBUS_SESSION_BUS_ADDRESS: `unix:path=${ join( runtime_dir, `bus` ) }` }
+    : env
+
+/**
+ * The environment that reaches the user manager: `env` plus XDG_RUNTIME_DIR
+ * and DBUS_SESSION_BUS_ADDRESS from user_manager_dir. A boot-recovered monitor
+ * lacks both, and `systemctl --user` then fails. Unchanged without a manager.
+ * @param {Object} [options] - user_manager_dir options (`env`, `uid`, `exists`)
+ * @returns {Object} Environment
+ */
+export const user_manager_env = ( options = {} ) => bus_env( options.env || process.env, user_manager_dir( options ) )
+
 // A valid session dir whose launch spec nobody has consumed yet
 const launch_pending = session_dir => {
     try {
@@ -90,7 +104,7 @@ const run_in_scope = ( session_dir, { runtime_dir, spawn_fn } ) => {
     const unit = `babysit-host-${ basename( session_dir ).replace( /[^\w.-]/g, `_` ) }-${ randomBytes( 3 ).toString( `hex` ) }`
     const child = spawn_fn( `systemd-run`, [ `--user`, `--scope`, `--quiet`, `--collect`, `--unit`, unit, `--`, ...self_command(), `__host-entry`, session_dir ], {
         stdio: `inherit`,
-        env: { ...process.env, XDG_RUNTIME_DIR: runtime_dir, DBUS_SESSION_BUS_ADDRESS: `unix:path=${ join( runtime_dir, `bus` ) }`, [ SCOPED_ENV ]: unit },
+        env: { ...bus_env( process.env, runtime_dir ), [ SCOPED_ENV ]: unit },
     } )
 
     // Teardown signals the scoped entry; a stray TERM here is passed on
