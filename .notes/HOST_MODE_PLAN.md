@@ -1,3 +1,57 @@
+# Host mode plan v5: P2–P4 execution (2026-12-01)
+
+Status: v5 wins over v4/v3/v2 for P2–P4. Details per item: `HOST_MODE_P2_MAP.md`, `HOST_MODE_P3_MAP.md`, `HOST_MODE_P4_MAP.md` (file:line, tests, e2e). Branch `feat/host-mode-p2-p4` (local; push only when asked). Decisions below close each map's open questions.
+
+## Decisions
+
+**P2 Codex (regular + clone)**
+- Supervisor (`effort/launch.mjs`) runs **in-process** in `__host-entry`; `launch(argv, { env, no_daemon, ws_auth, on_spawn })`, defaults = Docker today
+- `--no-daemon` only on native passthrough (bare/resume/fork without `--remote`); never managed TUI (`--remote` + `--no-daemon` fatal) or `app-server`
+- Transport auth: `--ws-auth capability-token --ws-token-sha256 <hex>`, TUI `--remote-auth-token-env BABYSIT_EFFORT_AUTH`, `rpc.mjs` sends bearer from env. No token file
+- Capture: `BABYSIT_CAPTURE_HELPER` env replaces the `/home/node` string match; `capture.py` CODEX_HOME default = `~/.codex`, notify argv = `sys.executable`
+- `codex.extra_env` host → `{}` (no `/home/node` SQLite); env sets `CODEX_HOME`
+- Overrides `-c`: `check_for_update_on_startup=false`, `features.apps=false` only if user unset, `projects={"<ws>"={trust_level="trusted"}}` (+ git toplevel), nux keys. Claude-only `--settings` not passed to Codex
+- Auth = host `${CODEX_HOME:-~/.codex}/auth.json` in place (+ env keys); host gate refuses `missing`
+- Parity: non-yolo keeps `--sandbox danger-full-access` (real sandbox = P3)
+- Python ≥3.11 for Codex host; capability probes `--no-daemon`, `--ws-token-sha256`
+- Teardown: `owned.json.groups[]` (app-server pgid + start time) signalled with identity check
+- `host_state_roots(agent, env)`; judge uses real `claude` from PATH (never `host_launch.agent_bin`), codex judge off
+- Nested `codex` shim (`--no-daemon` injection); nested `claude` from Codex tools: documented login-shell gap
+- Fail-closed resume per agent: codex `resume|fork --last`, bare `resume`/`fork` (picker); never `-c` as continue
+- Startup dialogs: codex trust/update/onboarding classifier (update default = installs mid-session)
+
+**P3 mudbox + sandbox (Claude, Codex; OpenCode refused)**
+- Variant B: agent cwd = scratch `${XDG_STATE_HOME:-~/.local/state}/babysit/sandboxes/<thread_id>`; record `run_workspace`; `session_workspace` unchanged, new `session_agent_cwd`
+- **Run root moves for all host sessions** to `${XDG_STATE_HOME:-~/.local/state}/babysit/run/<id>` (old `~/.babysit/run` swept); `~/.babysit` is denyRead
+- Claude overlay (map §3): sandbox enabled/failIfUnavailable/no unsandboxed; denyRead babysit dir, rc, `.ssh`, `.credentials.json`, tmux dir, `/run/user/$UID`, docker sockets, `~/.docker`, ssh-agent dir; `blockWritesOutsideWorkingDirectories`; `Read(...)` denies; mudbox `denyWrite W` + `Edit(//W/**)`; `allowAllUnixSockets` only when probe says filtering unavailable. Network: Claude default
+- Codex restricted args: `-a never|on-request -s workspace-write -C <scratch> -c sandbox_workspace_write.network_access=false -c sandbox_workspace_write.writable_roots=[]`, never bypass
+- Readiness gate in `resolve_launch` (resume/recovery hit it): settings refusals, Claude ≥2.1.314, bwrap+socat, run a bwrap probe; nested-userns proxy decides socket mode (verify on chonki); codex `sandbox -P :workspace` probe
+- No `-S host.sock`; nested claude unsupported in restricted modes (fail closed)
+- Auto-trust Claude dialog only when its path == `run_workspace`
+- Sandbox: no recover/restart/resume-after-close; mudbox: all allowed (same scratch path)
+
+**P4**
+- Seam: `src/runtime/index.js` `runtime_of()` with `identity`, `stop`, `transcript_access` only; raw compares → `session_runtime`; DI seam names kept (Docker tests untouched)
+- OpenCode host regular/clone: plugins as real files in `run/<id>/opencode/plugins/` via `OPENCODE_CONFIG_CONTENT`, `OPENCODE_SERVER_PASSWORD` per launch, native auth only (refuse with `opencode auth login`), ingest no newest-session fallback
+- Fork: same runtime + same agent only; native fork; no volume copy; Claude clone-fork copies transcript into the new project slug (verify live)
+- Archive mirror for host: session files only (Claude jsonl + subagents, Codex rollout + descendants); OpenCode skipped
+- `recover init` needs Docker only when Docker is present or Docker records exist
+- Preflight split: main checks tmux/git; runtime deps checked in `start` once runtime is known
+- Web: optional Host switch behind `host_capable` (lane W, last)
+- Launcher: keep advanced unpersisted `host:`
+
+## Waves (parallel lanes, disjoint files)
+
+| Wave | Lanes | Docker impact |
+|---|---|---|
+| 1 | P2-E+F (effort mjs, capture.py) · P2-H1 (codex screens, extra_env guard) · P3 pure (`runtime/host/sandbox.js`, prompt fragments) | none |
+| 2 | P2-G (host runtime Codex) · P2-H2 (wiring, auth gate, deps, judge) | none; turns Codex on |
+| 3 | P3-B (layout run-root, prepare, teardown scratch) · P3-C (Codex restricted args) · P3-A+D (selection, records, trust auto-answer) | none; turns P3 on |
+| 4 | P4-R seam (first) → O (OpenCode) · F+A (fork, archive) · B+W (boot/preflight, web) | Docker suite unchanged |
+| 5 | docs, changelog, live e2e on chonki (P2+P3+P4 matrices from the maps), Codex review ×N | |
+
+---
+
 # Host mode plan v4 (Linux only)
 
 Status: v4 2026-12-01. **Host mode is Linux only** (user decision; macOS stays Docker-only). v4 wins over v3 amendments, which win over the v2 body. Evidence: `HOST_MODE_SPIKE_REPORT.md` (run 1 container + run 2 real Linux host / Mac). P1 implementation reference (file:line map, lanes, tests): `HOST_MODE_P1_MAP.md`.
