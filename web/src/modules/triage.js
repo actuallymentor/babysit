@@ -25,7 +25,7 @@ const LOOP_ESCALATES = [ `ask`, `stuck`, `auth` ]
 /**
  * Whether a need reaches Needs you under the view toggles. Mirrors
  * `escalates` in web/server/views.js (the web image builds src/ alone, so
- * the client cannot import it): loops escalate only ask/stuck/auth unless
+ * the client cannot import it): running loops escalate only ask/stuck/auth unless
  * `include_loops`; quiet threads stay out unless `include_quiet`.
  * @param {Object} session - Normalized session
  * @param {string|null} need - Need kind
@@ -34,7 +34,8 @@ const LOOP_ESCALATES = [ `ask`, `stuck`, `auth` ]
 export const escalates = ( session, need, view = {} ) => {
     if( !need ) return false
     if( session.parked && !view.include_quiet ) return false
-    if( is_loop( session ) && !view.include_loops ) return LOOP_ESCALATES.includes( need )
+    // A paused loop won't run again by itself: its needs escalate like any thread's
+    if( is_loop( session ) && !session.queue?.paused && !view.include_loops ) return LOOP_ESCALATES.includes( need )
     return true
 }
 

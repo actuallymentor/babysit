@@ -6,12 +6,12 @@ import { escalates as client_escalates } from '../src/modules/triage.js'
 // The web image builds src/ alone, so the rule lives twice: this keeps the copies in step
 test( `client and server agree on which needs escalate`, () => {
     const needs = [ `ask`, `stuck`, `auth`, `done`, `dry`, `turn` ]
-    for( const modifiers of [ [], [ `loop` ] ] ) for( const parked of [ false, true ] ) {
+    for( const modifiers of [ [], [ `loop` ] ] ) for( const parked of [ false, true ] ) for( const paused of [ false, true ] ) {
         for( const include_loops of [ false, true ] ) for( const include_quiet of [ false, true ] ) {
-            const session = { modifiers, parked, session_id: `s1`, thread_id: `t1` }
+            const session = { modifiers, parked, queue: { paused }, session_id: `s1`, thread_id: `t1` }
             const view = { include_loops, include_quiet }
             for( const need of needs ) {
-                assert.equal( client_escalates( session, need, view ), server_escalates( session, need, { view } ), `${ need } loop=${ modifiers.length > 0 } parked=${ parked } ${ JSON.stringify( view ) }` )
+                assert.equal( client_escalates( session, need, view ), server_escalates( session, need, { view } ), `${ need } loop=${ modifiers.length > 0 } parked=${ parked } paused=${ paused } ${ JSON.stringify( view ) }` )
             }
         }
     }

@@ -621,6 +621,9 @@ test( `loops reach needs-you only for ask, stuck and auth unless view.include_lo
     assert.equal( need_for( turn, { notify: { turn: `turn` } } ), null )
     assert.equal( need_for( turn, { notify: { turn: `turn` }, view: { include_loops: true } } ), `turn` )
 
+    // A paused loop won't run again: its finished turn is the person's to act on
+    assert.equal( need_for( summary( { modifiers: [ `loop` ], needs: `done`, queue: { paused: true } } ), {} ), `done` )
+
     // Mute still wins over the toggle; plain threads ignore it
     assert.equal( need_for( loop( `ask` ), { notify: { ask: `mute` }, view: { include_loops: true } } ), null )
     assert.equal( need_for( summary( { needs: `done` } ), {} ), `done` )

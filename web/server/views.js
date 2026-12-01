@@ -26,10 +26,10 @@ export const notify_level = ( prefs, thread_id ) => {
 export const LOOP_ESCALATES = [ `ask`, `stuck`, `auth` ]
 
 /**
- * Whether a need reaches Needs you, given the view toggles. Loops escalate
- * only ask/stuck/auth unless `view.include_loops`; quiet (parked) threads
+ * Whether a need reaches Needs you, given the view toggles. Running (unpaused)
+ * loops escalate only ask/stuck/auth unless `view.include_loops`; quiet (parked) threads
  * stay out unless `view.include_quiet`. Shared with the client fallback.
- * @param {Object} session - Session summary (`modifiers`, `parked`)
+ * @param {Object} session - Session summary (`modifiers`, `parked`, `queue.paused`)
  * @param {string} need - Need kind
  * @param {Object} [prefs] - Published prefs (`view.include_loops`, `view.include_quiet`)
  * @returns {boolean}
@@ -37,7 +37,8 @@ export const LOOP_ESCALATES = [ `ask`, `stuck`, `auth` ]
 export const escalates = ( session, need, prefs ) => {
     const view = prefs?.view || {}
     if( session.parked === true && view.include_quiet !== true ) return false
-    const loop = Array.isArray( session.modifiers ) && session.modifiers.includes( `loop` )
+    // A paused loop won't run again by itself: its needs escalate like any thread's
+    const loop = Array.isArray( session.modifiers ) && session.modifiers.includes( `loop` ) && session.queue?.paused !== true
     if( loop && view.include_loops !== true ) return LOOP_ESCALATES.includes( need )
     return true
 }

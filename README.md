@@ -6,25 +6,50 @@ Supports [Claude](https://docs.anthropic.com/en/docs/claude-code), [Codex](https
 
 ## Quick start
 
-Needs **macOS/Linux, Docker, tmux, Git** (+ **rsync** on Linux). Installs to `~/.local/bin`, no sudo.
+<p align="center"><img src="docs/screenshots/web-inbox.png" alt="Babysit web app: Needs you, threads and loops in the sidebar, status board on the right" width="900"></p>
+
+**1 · Install.** Needs macOS/Linux, Docker, tmux, Git (+ rsync on Linux). Goes to `~/.local/bin`, no sudo.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/actuallymentor/babysit/main/scripts/install.sh | bash
 ```
 
+**2 · Launch.** Run `babysit` in a repo and pick agent, mode and switches, or skip the menu with flags.
+
+<p align="center"><img src="docs/screenshots/launcher.png" alt="babysit launcher: agent, name, Docker, Devices, YOLO, Clone, Loop, mode" width="640"></p>
+
 ```bash
 babysit                                  # Interactive launcher
-babysit "feature 1"                      # Launcher with session name
-babysit claude --yolo
-babysit codex --clone --name "feature 1"
-babysit codex --sandbox --loop
-babysit opencode --mudbox
-babysit claude --yolo --model sonnet --effort high   # unknown flags pass through
+babysit claude --yolo                    # Straight in, no permission prompts
+babysit codex --clone --name "feature 1" # Work on a copy, original stays untouched
+babysit codex --sandbox --loop           # Throwaway container, keeps going on idle
 ```
 
-**Detach:** `Ctrl+B d` · **Reattach:** `babysit open` · **Help:** `babysit --help`, `babysit help <command>`
+**3 · Walk away.** `Ctrl+B d` detaches; the agent keeps working and babysit answers its dialogs, nudges stalls and, with `babysit recover init`, brings sessions back after a reboot (Ubuntu).
 
-Defaults: Codex `gpt-6-astra` / `medium`; Claude `default` / `medium` (`--model best` = Fable, smaller weekly cap). Explicit flags win.
+```bash
+babysit watch        # Live list of every session
+babysit open         # Reattach
+babysit --help       # Everything else; babysit help <command> per command
+```
+
+**4 · Optional: the web app.** Every session becomes a thread you can triage from desktop or phone. Loops get their own section and only reach **Needs you** when they're blocked.
+
+```bash
+babysit web init                 # Bridge + dispatcher, prints the login token
+babysit web roots add ~/dev      # Let the web launch sessions here
+BABYSIT_WEB_UID="$(id -u)" BABYSIT_WEB_GID="$(id -g)" \
+docker compose -f examples/compose.web.local.yml up --build -d   # → http://127.0.0.1:3000
+```
+
+<p align="center">
+  <img src="docs/screenshots/web-thread.png" alt="Thread view: turn cards, plan progress, queued follow-ups" width="640">
+  <img src="docs/screenshots/web-phone.png" alt="Phone: swipeable Needs-you deck and thread view" width="250">
+</p>
+
+More: [Web app](#web-app) · [Flags](#flags) · [Supervision](#supervision) · [Configuration](#configuration--storage)
+
+Defaults: Codex `gpt-6-astra` / `medium`; Claude `default` / `medium` (`--model best` = Fable, smaller weekly cap). Unknown flags pass through to the agent (`babysit claude --model sonnet --effort high`); explicit flags win.
 
 ### Launcher
 

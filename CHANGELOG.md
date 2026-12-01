@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.18.1 — 2026-12-01
+
+### Fixed
+- Web: a paused loop reaches Needs you like any thread (it won't run again by itself); running loops still only surface when they ask, get stuck or are logged out.
+
+### Changed
+- README: illustrated quick start (launcher, web inbox, thread, phone).
+
 ## 2.18.0 — 2026-12-01
 
 ### Added
