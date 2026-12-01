@@ -15,6 +15,7 @@
 | [HOST_MODE_PLAN.md](HOST_MODE_PLAN.md) | Host mode (no-Docker sessions) architecture plan + native sandbox mapping | When working on --host / runtime seam |
 | [HOST_MODE_P1_MAP.md](HOST_MODE_P1_MAP.md) | Host mode P1 implementation map: file:line call sites, lanes A–D, tests, merge order | Before implementing or reviewing host mode P1 |
 | [p1-live-e2e.md](p1-live-e2e.md) | Host mode P1 live e2e on chonki: per-check evidence, bugs fixed, open notes | Before releasing or changing host mode P1 |
+| [p2-live-e2e.md](p2-live-e2e.md) | Host mode P2 (Codex --host) live e2e on chonki: per-check evidence, 4 fixes, open issues, codex files created | Before releasing or changing host Codex |
 | [HOST_MODE_SPIKE.md](HOST_MODE_SPIKE.md) | Host mode S0 spike: experiments, pass criteria, report format | Before running or reviewing the host mode spike |
 | [WEB_THREADS_REDESIGN.md](WEB_THREADS_REDESIGN.md) | Web thread-app redesign: options artifact URL, where user picks live, constraints | Before planning or building the web redesign |
 | [WEB_THREADS_DECISIONS.md](WEB_THREADS_DECISIONS.md) | Consolidated product decisions for the web thread-app redesign | Before planning, building or reviewing any web redesign work |
