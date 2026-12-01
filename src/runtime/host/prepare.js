@@ -150,7 +150,7 @@ export const prepare_host_launch = async ( {
             cwd: workspace,
             python,
             helper,
-            command: codex ? codex_command( { binary, args, workspace, launch_env } ) : claude_command( { binary, args, run_dir, mode, python, helper } ),
+            command: codex ? codex_command( { binary, args, workspace, launch_env, path: env.PATH } ) : claude_command( { binary, args, run_dir, mode, python, helper } ),
             env,
         } ) )
 

@@ -213,7 +213,7 @@ export const CODEX_KNOWN_MODELS_FOR_NUX = [ `gpt-5`, `gpt-5.1`, `gpt-5.2`, `gpt-
  * @returns {Object} Parsed config
  * @throws {Error} Line and column only: parser excerpts may contain secrets
  */
-const parse_codex_config = raw => {
+export const parse_codex_config = raw => {
     try {
         return parse_toml( raw, { integersAsBigInt: true } )
     } catch ( error ) {

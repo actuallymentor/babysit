@@ -26,7 +26,7 @@ import {
     start_tmux_and_prompt,
 } from '../src/cli/start.js'
 import { log } from '../src/utils/log.js'
-import { CODEX_SHIM_SOURCE } from '../src/runtime/host/codex.js'
+import { CODEX_SHIM_SOURCE, codex_host_command } from '../src/runtime/host/codex.js'
 
 const claude = get_agent( `claude` )
 
@@ -722,6 +722,26 @@ describe( `restricted host gate`, () => {
     it( `refuses with the readiness error`, async () => {
         const { seams } = gate_seams( { restricted_readiness: async () => ( { ok: false, error: `socat is missing: sudo apt-get install -y socat` } ) } )
         expect( ( await gate( { mode: { host: true, sandbox: true } }, seams ) ).refused ).toBe( `socat is missing: sudo apt-get install -y socat` )
+    } )
+
+} )
+
+describe( `codex_host_command tool-shell PATH`, () => {
+
+    const base = { binary: `/usr/bin/codex`, args: [ `-m`, `x` ], workspace: `/w`, launch_env: { HOME: `/h` } }
+    const command = ( config = ``, options = {} ) => codex_host_command( { ...base, ...options }, { read: () => config, toplevel: () => null } )
+    const path_pair = cmd => cmd.find( arg => arg.startsWith( `shell_environment_policy.set.PATH=` ) )
+
+    // Codex sources the user's rc snapshot, which prepends ~/.local/bin ahead of the shims
+    it( `pins the agent PATH (run/<id>/bin first) ahead of the passthrough args`, () => {
+        const cmd = command( ``, { path: `/run/x/bin:/usr/bin` } )
+        expect( path_pair( cmd ) ).toBe( `shell_environment_policy.set.PATH="/run/x/bin:/usr/bin"` )
+        expect( cmd.slice( -2 ) ).toEqual( [ `-m`, `x` ] )
+    } )
+
+    it( `leaves a user's own set.PATH and a missing PATH alone`, () => {
+        expect( path_pair( command( `[shell_environment_policy.set]\nPATH = "/mine"\n`, { path: `/run/x/bin` } ) ) ).toBeUndefined()
+        expect( path_pair( command( `` ) ) ).toBeUndefined()
     } )
 
 } )

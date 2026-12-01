@@ -2,7 +2,7 @@ import { spawnSync } from 'child_process'
 import { readFileSync } from 'fs'
 import { join, resolve } from 'path'
 
-import { codex_host_overrides } from '../../agents/setup.js'
+import { codex_host_overrides, parse_codex_config } from '../../agents/setup.js'
 import { host_codex_home } from './layout.js'
 
 // Host Codex specifics: the nested-codex shim and the launch command.
@@ -97,6 +97,23 @@ const read_optional = path => {
 }
 
 /**
+ * Pin the tool shells' PATH to the agent's own. Codex sources a snapshot of
+ * the user's rc (`zsh -lc`/`bash -lc`), and a stock rc prepends ~/.local/bin,
+ * so the session's babysit/codex/claude shims lost to the user's installs
+ * (live, codex 0.172). An explicit `shell_environment_policy.set` is applied
+ * after that snapshot. A user's own `set.PATH` wins.
+ * @param {string} raw_config - Host config.toml content
+ * @param {string} [path] - Agent PATH (run/<id>/bin first)
+ * @returns {string[]} `-c` pair, or none
+ */
+const shell_path_override = ( raw_config, path ) => {
+    if( !path ) return []
+    const set = parse_codex_config( raw_config ).shell_environment_policy?.set
+    if( set && typeof set === `object` && set.PATH !== undefined ) return []
+    return [ `-c`, `shell_environment_policy.set.PATH=${ JSON.stringify( path ) }` ]
+}
+
+/**
  * The host Codex command: the real binary, the first-run overrides read from
  * the user's own config.toml, then build_agent_command's args. Root `-c`
  * works ahead of `resume <id>`. Trusts the workspace and its git toplevel
@@ -106,14 +123,15 @@ const read_optional = path => {
  * @param {string[]} options.args - Agent args (build_agent_command minus [0])
  * @param {string} options.workspace - Agent cwd (the clone for --clone)
  * @param {Object} options.launch_env - Launch environment (CODEX_HOME, HOME)
+ * @param {string} [options.path] - Agent PATH, pinned for tool shells
  * @param {Object} [seams] - `read`, `toplevel` for tests
  * @returns {string[]} Command
  */
-export const codex_host_command = ( { binary, args, workspace, launch_env }, { read = read_optional, toplevel = git_toplevel } = {} ) => {
+export const codex_host_command = ( { binary, args, workspace, launch_env, path }, { read = read_optional, toplevel = git_toplevel } = {} ) => {
     const raw_config = read( join( host_codex_home( launch_env ), `config.toml` ) )
     const top = toplevel( workspace )
     const workspaces = [ resolve( workspace ), top && resolve( top ) ]
-    return [ binary, ...codex_host_overrides( raw_config, { workspaces } ), ...args ]
+    return [ binary, ...codex_host_overrides( raw_config, { workspaces } ), ...shell_path_override( raw_config, path ), ...args ]
 }
 
 /**
