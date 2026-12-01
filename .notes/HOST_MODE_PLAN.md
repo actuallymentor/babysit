@@ -1,3 +1,35 @@
+# Host mode plan v4 (Linux only)
+
+Status: v4 2026-12-01. **Host mode is Linux only** (user decision; macOS stays Docker-only). v4 wins over v3 amendments, which win over the v2 body. Evidence: `HOST_MODE_SPIKE_REPORT.md` (run 1 container + run 2 real Linux host / Mac). P1 implementation reference (file:line map, lanes, tests): `HOST_MODE_P1_MAP.md`.
+
+## v4 changes
+
+- **Linux only**: `--host` refused off Linux (preflight + `resolve_launch`). Drop every macOS item (Keychain, Seatbelt, `lstart`/`kern.boottime`, brew, macOS smoke). `/proc` is fine; `capture.py` ancestry stays
+- **P1 ships** as experimental `--host` (Claude, regular + clone) in the next release. Mudbox/sandbox/Codex/OpenCode/fork/devices/ports/docker refused with `--host`
+- **Nested claude: fix, don't document** (run 2: stock Ubuntu `~/.profile` puts `~/.local/bin` first → `bash -lc`/`zsh -ic` silently use the user's `/login`). Session `BASH_ENV` + `ZDOTDIR` wrappers re-prepend the shim dir; live matrix must report `oauth_token` for `bash -lc|-ic`, `zsh -lc|-ic`, `sh -c`. Residual gaps (fish, `.zshenv` that sets `ZDOTDIR`) documented
+- **Teardown**: record the pane's `tmux-spawn-*.scope` (tmux 3.6 on 26.04) in `owned.json`; stop = TERM owned pgid → grace → `systemctl --user stop <scope>` → KILL pgid. Identity = `/proc` stat22 + `boot_id`. Ubuntu 24.04 (tmux 3.4) assumed similar, pgid fallback covers it
+- **Capture**: `BABYSIT_RECEIPT_DIR` (receipts in `sessions/<id>/receipts/`), lazy `tomllib`, zsh allowed, no silent swallow (`hook-errors.log`). Reader in-process (no external `node`)
+- **Docker calls gated on runtime** incl. transcript archive `docker run`, `buildx du`/`DockerRootDir` hints, forced close, credential setup in the monitor, restart image inspect
+- **Pane cmd passes the session dir**; `index.js` dispatches `__host-entry` before rc/paths init (split `index.js` → `cli/main.js`)
+- **In-session `babysit`** = launcher's own binary via `run/<id>/bin/babysit` (no version skew)
+- **`--env-exclude`**: keep "complete list" semantics (launcher, tests); warn when a CLI list drops default-off groups
+- **Initial prompt never dropped**: deferred to `sessions/<id>/initial_prompt.txt` while a startup dialog (trust: default "No, exit"; API key; onboarding) is up; input (rules/loop/watchdog/control) gated while a dialog is visible; monitor delivers once ready
+- **Recovery**: host branch in `recovery_blocker`/`recover_session`; host transcript + receipt readers; resume without a native id fails closed (incl. `--force`, `--continue`, bare `--resume`)
+- **Web**: `host` badge; journal/ingest via host python + host roots; attachments off for host (documented); web can't launch host sessions in P1
+- P1 limits (documented): no boot-recovery unit on Docker-less machines (`recover init` needs Docker), no transcript archive mirror, judge Claude-only
+
+## Phases (v4)
+
+| # | Work | Exit |
+|---|---|---|
+| S0 ✅ | spike, run 1 container + run 2 real devices | report |
+| P1 | Claude regular + clone on Linux (map lanes A–D) | live e2e on `chonki`: launch → trust → deferred prompt → rules/loop/effort/stuck → exit → resume → `kill-server` → recover; nested-shell matrix; no orphans; secrets removed |
+| P2 | Codex (`--no-daemon`, `-c` set, supervisor transport auth, `launch.mjs` capture path env) | Codex regular/clone parity |
+| P3 | Mudbox + sandbox (variant B), AAUS probed fallback, Codex network off | S0 write-denial tests as e2e |
+| P4 | extract `src/runtime/`, OpenCode, fork, archive mirror, `recover init` without Docker, docs | Docker suite unchanged |
+
+---
+
 # Host mode plan v3 (option 3: runtime seam + native agent sandboxes)
 
 Status: v3 2026-11-30. v2 (2026-11-29, reviewed by Codex ×5 personalities + Fable) + **S0 spike amendments** below, which win wherever they conflict with the v2 body. Evidence: `HOST_MODE_SPIKE_REPORT.md`. S0b rerun on real devices: `HOST_MODE_SPIKE.md` § S0b. Decisions: `HUMAN.md`.
