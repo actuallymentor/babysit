@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.15.0 — 2026-12-01
+
+### Added
+- `babysit codex --host` (Linux, regular + clone): your own `~/.codex` login in place, `--no-daemon` (no shared app-server daemon), authenticated effort server, Codex trust/update dialogs held like Claude's, nested `codex`/`claude`/`babysit` resolve to the session's shims.
+- `--host --mudbox` / `--host --sandbox` (Claude, Codex): agent works in a per-thread scratch dir under its own OS sandbox (Claude sandbox settings; Codex permission profile, network off). Secrets, tmux/docker/D-Bus/ssh-agent sockets and other sessions' files are denied; MCP off; agent args allowlisted; settings that widen the sandbox refuse the launch. Guard rails, not isolation. Claude needs bubblewrap + socat.
+- Host forks: same agent, same workspace (native `--fork-session` / `codex fork`).
+- Host transcript archive: only the session's own transcripts (Claude + subagents, Codex rollout + descendants).
+- Recovered host sessions run in their own systemd user scope, so close still stops detached children.
+
+### Changed
+- No Docker needed for `list`/`watch`/`open` or host sessions; runtime deps are checked once the session's runtime is known. `recover init` needs Docker only for recoverable Docker sessions.
+- Host run dirs moved to `${XDG_STATE_HOME:-~/.local/state}/babysit/run`.
+
+### Fixed
+- Control queue writes no longer follow a planted temp-file link (Docker too).
+- Codex 0.171/0.172 trust/update dialogs and the 0.172 welcome logo no longer eat or block the launch prompt (Docker too).
+
 ## 2.14.0 — 2026-12-01
 
 ### Added

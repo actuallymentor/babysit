@@ -95,10 +95,14 @@ config:
 - Codex credentials: your own `${CODEX_HOME:-~/.codex}/auth.json`, used in place (or `CODEX_API_KEY`/`OPENAI_API_KEY`); none → launch asks, recovery skips
 - Needs `tmux`, `git`, `python3` (≥3.9 Claude, ≥3.11 Codex) and the agent CLI on PATH (Codex: ≥0.171, `--no-daemon` + `--ws-token-sha256`; `claude` optional, for nested claude and the watchdog judge). No Docker needed: on a Docker-less box `list`/`watch`/`open` and resuming host sessions (numbered, YAML `host: true`) work; a Docker session there fails with "Docker not found … or run with --host"
 - Resume needs a native id (`babysit codex resume <uuid>`): `--continue`, `resume --last`, bare `resume`/`fork` (picker) are refused, since `~/.claude`/`~/.codex` are shared
-- Per-session files: `~/.babysit/sessions/<id>/` (0700; token and env snapshot removed at session end), `~/.babysit/run/<id>/`
+- Per-session files: `~/.babysit/sessions/<id>/` (0700; token and env snapshot removed at session end), `${XDG_STATE_HOME:-~/.local/state}/babysit/run/<id>/` (shims, hooks)
 - Teardown stops the pane's systemd scope (tmux ≥3.5 with systemd), so detached children end too. Boot-recovered sessions have none: they get their own `systemd-run --user --scope` when the user manager runs (`loginctl enable-linger`), else only the process group (the pane warns)
 - `--mudbox` / `--sandbox` (Claude, Codex; not OpenCode): the agent works in `${XDG_STATE_HOME:-~/.local/state}/babysit/sandboxes/<thread>` (emptied at every launch, removed at close) under its own OS sandbox (bubblewrap; Claude also needs `socat`). **Guard rails, not isolation**: writes outside the scratch fail and known secrets are hidden, but it runs as you and reads most of your machine. Mudbox reads the project read-only by absolute path (its CLAUDE.md/AGENTS.md aren't auto-loaded; the prompt says to read them). Readiness (deps, settings, probe) is checked at every launch; agent args are allowlisted. Nested `claude` is unavailable. Claude's trust dialog for that scratch dir (only that path) is answered for you. Sandbox can't be resumed, restarted or recovered; mudbox can
-- Not yet: OpenCode, fork, devices, ports, `--docker`; the web can't launch host sessions; the watchdog judge on host is the real `claude` only (no Codex judge)
+- Codex host sessions run with `--no-daemon` (no shared app-server daemon) and an authenticated effort server; restricted Codex uses a babysit permission profile (network off, secrets denied) and refuses enabled MCP servers. Codex itself updates its notice counters in your `config.toml`
+- Fork: same agent, same workspace (`babysit fork <n>`, native `--fork-session` / `codex fork`). Clone, mudbox/sandbox and cross-agent forks are refused on host
+- Archive mirrors only the session's own transcripts (Claude jsonl + subagents, Codex rollout + descendants); the native stores keep everything, sandbox conversations included
+- `babysit recover init` needs Docker only when Docker sessions are recoverable
+- Not yet: OpenCode, devices, ports, `--docker`; the web can't launch host sessions; the watchdog judge on host is the real `claude` only (no Codex judge)
 
 ## Sessions
 
