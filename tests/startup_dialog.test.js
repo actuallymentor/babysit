@@ -50,6 +50,8 @@ describe( `Codex startup dialogs`, () => {
     const trust = codex_fixture( `trust-dialog-0.171.txt` )
     const intro = codex_fixture( `intro-before-trust-0.171.txt` )
     const composer = codex_fixture( `idle-placeholder-0.171.txt` )
+    // codex 0.172 on --host: the logo stays above the settled composer (live, chonki)
+    const welcome = codex_fixture( `welcome-settled-0.172.txt` )
     // Reconstructed from the E11 spike notes (blocking update modal, 0.171)
     const update = `  ✨ Update available! 0.171.0 -> 0.172.0\n\n› 1. Update now\n  2. Skip\n  3. Skip until next version\n\n  Press enter to continue\n`
     const sign_in = `  Welcome to Codex\n\n  Sign in to Codex\n\n› 1. Sign in with ChatGPT\n  2. Provide your own API key\n\n  Press enter to continue\n`
@@ -64,6 +66,11 @@ describe( `Codex startup dialogs`, () => {
     it( `keeps every dialog, and the intro frame painted before trust, from counting as ready`, () => {
         [ trust, update, sign_in, intro ].forEach( screen => expect( is_initial_prompt_ready( codex, screen ) ).toBe( false ) )
         expect( is_initial_prompt_ready( codex, composer ) ).toBe( true )
+    } )
+
+    it( `counts 0.172's settled welcome (logo above a composer with a model · cwd footer) as ready`, () => {
+        expect( is_initial_prompt_ready( codex, welcome ) ).toBe( true )
+        expect( codex_startup_dialog( welcome ) ).toBeNull()
     } )
 
     it( `ignores the same words in history above a live composer, empty or drafted`, () => {

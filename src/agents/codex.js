@@ -46,8 +46,6 @@ const refresh_free = ( credential, now = Date.now() ) => {
 
 const INITIAL_PROMPT_BLOCKERS = [
     /\b(?:model|directory):\s*loading\b/i,
-    // 0.171 paints the logo and a composer for ~0.6s before the trust dialog replaces them
-    /⣿{4,}/,
     /Update available/i,
     /Update now/i,
     /Skip until next version/i,
@@ -59,10 +57,18 @@ const INITIAL_PROMPT_BLOCKERS = [
     /Sign in to Codex/i,
 ]
 
+// 0.171 paints the logo and a composer for ~0.6s before the trust dialog
+// replaces them. 0.172 keeps the logo above the settled composer, whose
+// footer then names `<model> <effort> · <cwd>`: only a footer-less logo blocks.
+const LOGO = /⣿{4,}/
+const SETTLED_FOOTER = /^\s*\S.*\s·\s+[~/]/m
+
+const is_intro_frame = output => LOGO.test( output ) && !SETTLED_FOOTER.test( output )
+
 const is_initial_prompt_ready = output => {
 
     const has_composer = /\bAsk Codex to do anything\b/i.test( output )
-    const has_startup_blocker = INITIAL_PROMPT_BLOCKERS.some( pattern => pattern.test( output ) )
+    const has_startup_blocker = INITIAL_PROMPT_BLOCKERS.some( pattern => pattern.test( output ) ) || is_intro_frame( output )
 
     return has_composer && !has_startup_blocker
 
