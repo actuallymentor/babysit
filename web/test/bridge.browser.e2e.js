@@ -30,10 +30,10 @@ export async function drive_bridge_browser( { origin, token, session_id, message
 
         // Receipt comes from the actual terminal, never a fabricated bridge result.
         if( verify_receipt ) await verify_receipt( message )
-        const preview = message.replace( /\s+/g, ` ` ).trim().slice( 0, 100 )
-        await page.waitForFunction( expected => [ ...document.querySelectorAll( `[aria-label="Recent sends"] li` ) ].some( item =>
-            item.querySelector( `span` )?.textContent === expected && item.querySelector( `strong` )?.textContent === `Delivered to agent`
-        ), { timeout: 20_000 }, preview )
+        // Delivery status sits under your own bubble in the stream
+        await page.waitForFunction( expected => [ ...document.querySelectorAll( `[aria-label="Timeline"] li` ) ].some( item =>
+            item.querySelector( `p` )?.textContent === expected && item.querySelector( `[role="status"]` )?.textContent.includes( `Delivered` )
+        ), { timeout: 20_000 }, message )
         assert.equal( await page.$eval( `textarea[aria-label="Message"]`, element => element.value ), `` )
         assert.deepEqual( errors, [] )
     } finally {

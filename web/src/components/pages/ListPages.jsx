@@ -72,21 +72,30 @@ const Column = styled.section`
 
 const COLUMN_TITLES = { needs: `Needs you`, running: `Running`, waiting: `Waiting`, idle: `Idle` }
 
-/** State board: needs / running / waiting / idle. Read-only columns, no drag. */
+/**
+ * The status columns: needs / running / waiting / idle, read-only, no drag.
+ * Shared by the State board and the desktop home.
+ */
+export function BoardColumns() {
+    const model = use_model()
+    return <Columns>
+        { BOARD_COLUMNS.map( column => {
+            const rows = column === `needs` ? model.needs : model.rows.filter( row => column_of( row ) === column )
+            return <Column aria-label={ COLUMN_TITLES[ column ] } key={ column }>
+                <h2>{ COLUMN_TITLES[ column ] } · { rows.length }</h2>
+                { rows.map( row => <ThreadCard key={ row.thread_id } row={ row } /> ) }
+                { rows.length === 0 && <p>None</p> }
+            </Column>
+        } ) }
+    </Columns>
+}
+
+/** State board page: the status columns on their own. */
 export function BoardPage() {
     const model = use_model()
     return <Page $wide>
         <header><h1>State board</h1><p>{ model.rows.length } live threads</p></header>
-        <Columns>
-            { BOARD_COLUMNS.map( column => {
-                const rows = column === `needs` ? model.needs : model.rows.filter( row => column_of( row ) === column )
-                return <Column aria-label={ COLUMN_TITLES[ column ] } key={ column }>
-                    <h2>{ COLUMN_TITLES[ column ] } · { rows.length }</h2>
-                    { rows.map( row => <ThreadCard key={ row.thread_id } row={ row } /> ) }
-                    { rows.length === 0 && <p>None</p> }
-                </Column>
-            } ) }
-        </Columns>
+        <BoardColumns />
     </Page>
 }
 

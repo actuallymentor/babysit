@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
 import { Check, CircleCheck, Moon, Newspaper, Plus } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { ThreadCard } from '../molecules/ThreadCard.jsx'
 import { Overview } from '../molecules/Overview.jsx'
+import { BoardColumns } from './ListPages.jsx'
 import { mark_read, shelve } from '../../modules/actions.js'
 import { set_ui } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
@@ -18,20 +18,13 @@ const Page = styled.div`
     gap: 1.25rem;
     grid-template-columns: minmax(0, 1fr);
     margin: 0 auto;
-    max-width: 52rem;
+    max-width: ${ ( { $wide } ) => $wide ? `90rem` : `52rem` };
     padding: 1rem;
 
     > header { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: space-between; }
     > header h1 { font-size: 1.625rem; margin: 0; }
     > header p { color: var(--muted); margin: 0.125rem 0 0; }
     > header > div:last-child { display: flex; gap: 0.5rem; }
-`
-
-const Grid = styled.div`
-    align-content: start;
-    display: grid;
-    gap: 0.75rem;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
 `
 
 const Deck = styled.div`
@@ -112,18 +105,19 @@ function SwipeDeck( { rows } ) {
 }
 
 /**
- * Home. Phone: Inbox with a swipe deck of Needs-you cards. Desktop: the same
- * cards as a grid (open one, `e` for done and next) plus host and usage.
+ * Home. Phone: Inbox with a swipe deck of Needs-you cards. Desktop: every
+ * live thread as status columns (Needs you first), plus host and usage. Brief
+ * lives here only, in the header.
  */
 export function InboxPage() {
     const model = use_model()
     const desktop = use_desktop()
     const count = model.needs.length
 
-    return <Page>
+    return <Page $wide={ desktop }>
         <header>
             <div>
-                <h1>{ desktop ? `Needs you` : `Inbox` }</h1>
+                <h1>Inbox</h1>
                 <p>{ count ? `${ count } ${ count === 1 ? `thread needs` : `threads need` } you · ${ model.rows.length } live` : `${ model.rows.length } live threads, nothing waiting` }</p>
             </div>
             <div>
@@ -132,11 +126,7 @@ export function InboxPage() {
             </div>
         </header>
 
-        { desktop
-            ? count
-                ? <Grid>{ model.needs.map( row => <ThreadCard key={ row.thread_id } row={ row } /> ) }</Grid>
-                : <Empty><CircleCheck aria-hidden="true" strokeWidth={ 1.5 } /><h2>All clear</h2><p>Pick a thread on the left, or <Link to="/board">see the board</Link>.</p></Empty>
-            : <SwipeDeck rows={ model.needs } /> }
+        { desktop ? <BoardColumns /> : <SwipeDeck rows={ model.needs } /> }
 
         { desktop && model.containers && <Overview status={ { containers: model.containers, usage: model.usage } } /> }
     </Page>

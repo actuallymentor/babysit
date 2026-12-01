@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Ellipsis } from 'lucide-react'
 import styled from 'styled-components'
@@ -16,6 +16,7 @@ const Menu = styled.div`
     box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
     display: grid;
     min-width: 13.5rem;
+    overscroll-behavior: contain;
     padding: 0.25rem;
     position: fixed;
     z-index: 70;
@@ -27,10 +28,11 @@ const EDGE = 8
 
 /**
  * Fixed position for the menu: right-aligned to the trigger, below it when it
- * fits, else above, else pinned inside the viewport. Never scrolls internally.
+ * fits, else above, else pinned inside the viewport. Scrolls internally only
+ * as a last resort, when the window is shorter than the menu.
  * @param {DOMRect} trigger - Trigger bounds
  * @param {number} height - Menu height
- * @returns {{ top: number, right: number }} Style
+ * @returns {{ top: number, right: number, maxHeight?: number, overflowY?: string }} Style
  */
 const place = ( trigger, height ) => {
     const right = Math.max( EDGE, window.innerWidth - trigger.right )
@@ -38,6 +40,8 @@ const place = ( trigger, height ) => {
     const above = trigger.top - GAP - height
     if( below + height <= window.innerHeight - EDGE ) return { right, top: below }
     if( above >= EDGE ) return { right, top: above }
+    const room = window.innerHeight - EDGE * 2
+    if( height > room ) return { right, top: EDGE, maxHeight: room, overflowY: `auto` }
     return { right, top: Math.max( EDGE, window.innerHeight - EDGE - height ) }
 }
 
@@ -63,22 +67,45 @@ export const MenuItem = styled.button`
     &:disabled { cursor: not-allowed; opacity: 0.55; }
 `
 
+// Group heading: small and muted so the actions stay the thing you read
+const Group = styled.div`
+    color: var(--muted);
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 0.5rem 0.75rem 0.125rem;
+    text-transform: uppercase;
+`
+
+// The destructive group gets a hairline instead of a heading
+const Rule = styled.hr`
+    border: 0;
+    border-top: 1px solid var(--line);
+    margin: 0.25rem 0.5rem;
+`
+
 /**
  * Render menu items (from thread_menu) as buttons; shared by popovers and sheets.
+ * A heading opens each `group`; the `end` group is set apart by a rule.
  * @param {Object} props
- * @param {Object[]} props.items - `{ id, label, icon, run, danger?, disabled?, hint? }`
+ * @param {Object[]} props.items - `{ id, label, icon, run, group?, danger?, disabled?, hint? }`
  * @param {Function} props.done - Called after an item runs (closes the container)
  */
 export function MenuItems( { items, done } ) {
-    return items.map( item => {
+    return items.map( ( item, index ) => {
         const Icon = item.icon
-        return <MenuItem $danger={ item.danger } data-item={ item.id } disabled={ item.disabled } key={ item.id } onClick={ () => {
-            done()
-            item.run()
-        } } role="menuitem" type="button">
-            <Icon aria-hidden="true" strokeWidth={ 1.5 } />
-            <span>{ item.label }{ item.hint && <small>{ item.hint }</small> }</span>
-        </MenuItem>
+        const starts = item.group && item.group !== items[ index - 1 ]?.group
+        return <Fragment key={ item.id }>
+            { starts && ( item.group === `end` ? <Rule /> : <Group aria-hidden="true">{ item.group }</Group> ) }
+            <MenuItem $danger={ item.danger } data-item={ item.id } disabled={ item.disabled } onClick={ () => {
+                done()
+                item.run()
+            } } role="menuitem" type="button"
+            >
+                <Icon aria-hidden="true" strokeWidth={ 1.5 } />
+                <span>{ item.label }{ item.hint && <small>{ item.hint }</small> }</span>
+            </MenuItem>
+        </Fragment>
     } )
 }
 
@@ -87,8 +114,10 @@ export function MenuItems( { items, done } ) {
  * @param {Object} props
  * @param {string} props.label - Accessible name of the trigger and menu
  * @param {Object[]} props.items - Menu items
+ * @param {Object} [props.button] - Extra props for the trigger (e.g. `$bare: false`, `disabled`)
+ * @param {Object} [props.children] - Trigger icon, ⋯ by default
  */
-export function Popover( { label, items, children } ) {
+export function Popover( { label, items, children, button = {} } ) {
     const [ open, set_open ] = useState( false )
     const anchor_ref = useRef( null )
     const trigger_ref = useRef( null )
@@ -99,9 +128,14 @@ export function Popover( { label, items, children } ) {
     // scrolling containers like the sidebar cannot clip it
     useLayoutEffect( () => {
         if( !open ) return set_position( null )
-        const update = () => trigger_ref.current && menu_ref.current && set_position( place( trigger_ref.current.getBoundingClientRect(), menu_ref.current.offsetHeight ) )
+        const update = () => trigger_ref.current && menu_ref.current && set_position( place( trigger_ref.current.getBoundingClientRect(), menu_ref.current.scrollHeight ) )
         update()
-        const close = () => set_open( false )
+        // Only a scroll that moves the trigger closes it: a pane auto-following
+        // new messages elsewhere must not shut the menu under the cursor
+        const close = event => {
+            const target = event.target === document ? document.documentElement : event.target
+            if( target.contains?.( trigger_ref.current ) ) set_open( false )
+        }
         window.addEventListener( `resize`, update )
         window.addEventListener( `scroll`, close, true )
         return () => {
@@ -122,11 +156,16 @@ export function Popover( { label, items, children } ) {
                 set_open( false )
                 return trigger_ref.current?.focus()
             }
+            // Tab leaves the menu: close it and carry on from the trigger
+            if( event.key === `Tab` ) {
+                set_open( false )
+                return trigger_ref.current?.focus()
+            }
             if( ![ `ArrowDown`, `ArrowUp` ].includes( event.key ) ) return
             event.preventDefault()
             const buttons = [ ...menu_ref.current?.querySelectorAll( `button:not(:disabled)` ) || [] ]
             const at = buttons.indexOf( document.activeElement )
-            buttons[ ( at + ( event.key === `ArrowDown` ? 1 : -1 ) + buttons.length ) % buttons.length ]?.focus( { preventScroll: true } )
+            buttons[ ( at + ( event.key === `ArrowDown` ? 1 : -1 ) + buttons.length ) % buttons.length ]?.focus()
         }
 
         document.addEventListener( `pointerdown`, outside )
@@ -139,10 +178,11 @@ export function Popover( { label, items, children } ) {
     }, [ open ] )
 
     return <Anchor ref={ anchor_ref }>
-        <Button $bare $icon aria-expanded={ open } aria-haspopup="menu" aria-label={ label } onClick={ event => {
+        <Button $bare $icon { ...button } aria-expanded={ open } aria-haspopup="menu" aria-label={ label } onClick={ event => {
             event.stopPropagation()
             set_open( !open )
-        } } ref={ trigger_ref } type="button">
+        } } ref={ trigger_ref } type="button"
+        >
             { children || <Ellipsis aria-hidden="true" strokeWidth={ 1.5 } /> }
         </Button>
         { open && createPortal( <Menu aria-label={ label } onClick={ event => event.stopPropagation() } ref={ menu_ref } role="menu" style={ position || { visibility: `hidden` } }>

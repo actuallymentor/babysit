@@ -62,3 +62,14 @@ export const local_input_time = at => {
 }
 
 export const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode` }
+
+// Apple keyboards say ⌘ where everyone else says Ctrl
+const MAC = typeof navigator !== `undefined` && /Mac|iP(hone|ad)/.test( navigator.platform )
+
+/**
+ * A shortcut hint in the viewer's keyboard words, e.g. `⌘ Enter` / `Ctrl Enter`.
+ * Written out rather than ↵/⇧, which render as boxes in some Linux fonts.
+ * @param {string} keys - Keys after the modifier, e.g. `Enter` or `Shift Enter`
+ * @returns {string}
+ */
+export const shortcut_hint = keys => `${ MAC ? `⌘` : `Ctrl` } ${ keys }`

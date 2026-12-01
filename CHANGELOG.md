@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.15.0 — 2026-12-01
+## 2.17.0 — 2026-12-01
 
 ### Added
 - `babysit codex --host` (Linux, regular + clone): your own `~/.codex` login in place, `--no-daemon` (no shared app-server daemon), authenticated effort server, Codex trust/update dialogs held like Claude's, nested `codex`/`claude`/`babysit` resolve to the session's shims.
@@ -16,6 +16,33 @@
 ### Fixed
 - Control queue writes no longer follow a planted temp-file link (Docker too).
 - Codex 0.171/0.172 trust/update dialogs and the 0.172 welcome logo no longer eat or block the launch prompt (Docker too).
+## 2.16.0 — 2026-12-01
+
+### Changed
+- Web "where we're at" is now a catch-up, not an overview: three sentences — what the agent is doing or waiting on, what it needs from you (or nothing), the work ahead. Rewritten fresh each turn, aware of whether the agent is working or idle.
+- New-thread sheet: Name is always visible under the first message, no longer tucked into Options.
+
+## 2.15.1 — 2026-12-01
+
+### Fixed
+- Web thread: your own send scrolls back to the bottom; the reply you were reading stays open when a new one lands; long messages of yours get Show more; the last reply shows even when only lifecycle events are journaled.
+- Web sends: Resend keeps the failed message until the new one is in and ignores a double click; timed-out or uncertain sends only count as delivered on an exact match; text typed while a send is in flight is no longer wiped; a rejected send can't borrow an earlier message's Delivered; image sends show Sending… until actually sent.
+- Web rename: Escape cancels, Enter saves once. Queue reorder lands in the right slot while delivered items linger.
+- Web menus: Tab closes them; very short windows scroll the menu instead of cutting it off.
+- New-thread sheet: a preset's repo shows as the chip; the repo is preselected when repos load late or from a closed thread; arrow keys keep the highlighted repo in view.
+
+## 2.15.0 — 2026-12-01
+
+### Changed
+- Web sidebar: rows are title · time over repo · agent · labels; launch flags moved to the thread's meta; Needs-you rows say why. Grouped by repo by default. Labelled Inbox · Asks · Outbox nav; sort, grouping and select live in one View popover. Selected row is a tint with a brand edge; row ⋯ shows on focus and the open row, right-click opens it.
+- Web desktop home shows the status board (needs you · running · waiting · idle). Brief lives only in the home header; the app menu holds app things only. Theme is a segmented control.
+- Web thread page is a messenger stream: oldest to newest, latest reply at the bottom above the composer, follows new turns. A one-line "where we're at" strip expands on its own after you've been away. Lifecycle events fold into one row; a live "working…" line replaces the "previous reply" caption. The human title is the heading; Notify left the header (bell-off mark when muted).
+- Sending: delivery status sits on your message, with Resend / Drop on failure; nothing stacks above the composer. The queue is a chip (amber when a delivery is uncertain) that opens the list; Send has a ▾ for queue options (Ctrl/⌘+Shift+Enter queues).
+- Thread ⋯ menu grouped (Organise · Session · Advanced · Archive/Close), same in rows; Mark read and Pin are header buttons.
+- New-thread sheet: repo combobox preselects the open thread's or most recent repo and collapses to a chip; the first message is the main field; options fold into one summary line; Preset ▾ menu; sticky Launch with Ctrl/⌘+Enter.
+
+### Fixed
+- Web: composer double focus ring, hard cut-off under the composer, disabled Send looking enabled, timeline entries only expandable via a tiny chevron, the open thread's row styled as the keyboard cursor.
 
 ## 2.14.0 — 2026-12-01
 

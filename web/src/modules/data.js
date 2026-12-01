@@ -186,7 +186,7 @@ export const normalize_prefs = raw => {
         label_colors: object( raw?.label_colors ),
         view: {
             sort: view.sort === `state` ? `state` : `recent`,
-            group_repo: view.group_repo === true,
+            group_repo: view.group_repo !== false,
             density: view.density === `compact` ? `compact` : `comfortable`,
             rail: view.rail === true,
             board: view.board === true,

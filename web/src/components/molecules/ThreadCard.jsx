@@ -26,7 +26,7 @@ const Card = styled( Link )`
 
 /**
  * A thread as a card (board columns, inbox deck): glyph with words, agent,
- * name, repo, and the most useful line (open ask, else summary, else preview).
+ * title (the slug is the tooltip), repo, and the most useful line (open ask, else summary, else preview).
  * @param {Object} props
  * @param {Object} props.row - Thread row
  * @param {number} [props.lines=2] - Preview lines
@@ -40,7 +40,7 @@ export function ThreadCard( { row, lines = 2, ...props } ) {
         </div>
         <div>
             { row.session && <Monogram agent={ row.session.agent } /> }
-            <strong>{ row.name }</strong>
+            <strong title={ row.title !== row.name ? row.name : undefined }>{ row.title || row.name }</strong>
         </div>
         { text && <p>{ text }</p> }
         <small>{ row.repo }</small>

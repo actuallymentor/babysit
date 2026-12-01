@@ -258,11 +258,17 @@ const sent_previews = new Map()
 
 /** Remember a short preview of a text send, keyed by its request id. */
 export const remember_send = ( request_id, text, session_id ) => {
-    sent_previews.set( request_id, { preview: text.replace( /\s+/g, ` ` ).trim().slice( 0, 100 ), session_id, at: Date.now() } )
+    sent_previews.set( request_id, { preview: text.replace( /\s+/g, ` ` ).trim().slice( 0, 100 ), text, session_id, at: Date.now() } )
     if( sent_previews.size > 40 ) sent_previews.delete( sent_previews.keys().next().value )
 }
 
 export const sent_preview = request_id => sent_previews.get( request_id )?.preview
+
+/** A remembered send: `{ preview, text, session_id, at }`, for resending a failed one. */
+export const sent_send = request_id => sent_previews.get( request_id )
+
+/** Drop a remembered send, so its message leaves the stream (callers re-render). */
+export const forget_send = request_id => sent_previews.delete( request_id )
 
 /** Request ids of this session's sends from the last `window_ms`. */
 export const recent_sends = ( session_id, window_ms = 30_000 ) => [ ...sent_previews ]
