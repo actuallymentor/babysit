@@ -1583,6 +1583,7 @@ const prepare_host = async ( launch, { agent_args, completion_capture, agent_exi
 
     Object.assign( base_session_data, {
         runtime: `host`,
+        host_launch: prepared_launch.host_launch,
         completion_capture,
         control_id: completion_capture.launch_id,
         agent_exit_sentinel,
