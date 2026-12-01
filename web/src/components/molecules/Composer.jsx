@@ -6,7 +6,7 @@ import { Popover } from './Popover.jsx'
 import { can, host_op, message_op, new_request_id, queue_op, upload_image } from '../../modules/data.js'
 import { refresh_detail, remember_send, submit, toast } from '../../modules/store.js'
 import { read_draft, write_draft } from '../../modules/drafts.js'
-import { local_input_time, shortcut_hint } from '../../modules/format.js'
+import { AGENT_NAMES, local_input_time, shortcut_hint } from '../../modules/format.js'
 import { use_coarse } from '../../hooks/use_media.js'
 
 const MAX_BYTES = 16_384
@@ -287,7 +287,7 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         <Bar>
             { chip }
             <small id="composer-help" role="status">
-                { unsafe ? `Unsupported control characters` : bytes > MAX_BYTES * 0.9 ? `${ bytes.toLocaleString() } / 16,384 bytes` : running && !answer ? `Running: Send goes into its active turn` : `` }
+                { unsafe ? `Unsupported control characters` : bytes > MAX_BYTES * 0.9 ? `${ bytes.toLocaleString() } / 16,384 bytes` : running && !answer ? `${ AGENT_NAMES[ session.agent ] || `The agent` } is working. Your message goes into this turn.` : `` }
             </small>
             <div>
                 { can_attach && <>

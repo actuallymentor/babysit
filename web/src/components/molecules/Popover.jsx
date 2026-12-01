@@ -34,7 +34,7 @@ const EDGE = 8
  * @param {number} height - Menu height
  * @returns {{ top: number, right: number, maxHeight?: number, overflowY?: string }} Style
  */
-const place = ( trigger, height ) => {
+export const place = ( trigger, height ) => {
     const right = Math.max( EDGE, window.innerWidth - trigger.right )
     const below = trigger.bottom + GAP
     const above = trigger.top - GAP - height
@@ -188,5 +188,57 @@ export function Popover( { label, items, children, button = {} } ) {
         { open && createPortal( <Menu aria-label={ label } onClick={ event => event.stopPropagation() } ref={ menu_ref } role="menu" style={ position || { visibility: `hidden` } }>
             <MenuItems done={ () => set_open( false ) } items={ items } />
         </Menu>, document.body ) }
+    </Anchor>
+}
+
+const Panel = styled( Menu )`
+    gap: 0.5rem;
+    max-width: calc(100vw - 1rem);
+    padding: 0.75rem 0.875rem;
+    width: 18rem;
+`
+
+/**
+ * Icon button with a small read-only panel (facts, not actions): outside
+ * click and Escape close it. Same placement as the menu popover.
+ * @param {Object} props
+ * @param {string} props.label - Accessible name of the trigger and panel
+ * @param {Object} props.icon - Trigger icon element
+ * @param {Object} props.children - Panel content
+ */
+export function PanelPopover( { label, icon, children } ) {
+    const [ open, set_open ] = useState( false )
+    const trigger_ref = useRef( null )
+    const panel_ref = useRef( null )
+    const [ position, set_position ] = useState( null )
+
+    useLayoutEffect( () => {
+        if( !open ) return set_position( null )
+        const update = () => trigger_ref.current && panel_ref.current && set_position( place( trigger_ref.current.getBoundingClientRect(), panel_ref.current.scrollHeight ) )
+        update()
+        window.addEventListener( `resize`, update )
+        return () => window.removeEventListener( `resize`, update )
+    }, [ open ] )
+
+    useEffect( () => {
+        if( !open ) return
+        const outside = event => ![ trigger_ref.current, panel_ref.current ].some( node => node?.contains( event.target ) ) && set_open( false )
+        const escape = event => {
+            if( event.key !== `Escape` ) return
+            event.stopPropagation()
+            set_open( false )
+            trigger_ref.current?.focus()
+        }
+        document.addEventListener( `pointerdown`, outside )
+        document.addEventListener( `keydown`, escape, true )
+        return () => {
+            document.removeEventListener( `pointerdown`, outside )
+            document.removeEventListener( `keydown`, escape, true )
+        }
+    }, [ open ] )
+
+    return <Anchor>
+        <Button $bare $icon aria-expanded={ open } aria-haspopup="dialog" aria-label={ label } onClick={ () => set_open( !open ) } ref={ trigger_ref } title={ label } type="button">{ icon }</Button>
+        { open && createPortal( <Panel aria-label={ label } ref={ panel_ref } role="dialog" style={ position || { visibility: `hidden` } }>{ children }</Panel>, document.body ) }
     </Anchor>
 }

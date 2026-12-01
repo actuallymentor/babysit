@@ -36,6 +36,33 @@ const normalize_plan = plan => list( plan ).map( step => {
     return { text: text( step?.text ?? step ), status, done: status === `done` }
 } )
 
+/**
+ * Structured "where we're at" (round 5): one sentence each, `needs` empty
+ * when nothing is needed. null on old monitors: the UI falls back to `summary`.
+ */
+export const normalize_where = raw => {
+    const where = object( raw )
+    const fields = { now: text( where.now ).trim(), needs: text( where.needs ).trim(), next: text( where.next ).trim() }
+    if( !fields.now && !fields.needs && !fields.next ) return null
+    return { ...fields, at: time( where.at ) }
+}
+
+/** Latest status report the monitor published: `{ request_id, status, sections?, answer?, model, ms, at, error? }`. */
+export const normalize_report = raw => {
+    if( !raw || typeof raw !== `object` || !text( raw.request_id ) ) return null
+    const sections = raw.sections && typeof raw.sections === `object` ? object( raw.sections ) : null
+    return {
+        request_id: text( raw.request_id ),
+        status: [ `pending`, `done`, `failed` ].includes( raw.status ) ? raw.status : `pending`,
+        sections: sections ? { done: text( sections.done ), now: text( sections.now ), needs: text( sections.needs ), next: text( sections.next ) } : null,
+        answer: text( raw.answer ),
+        model: text( raw.model ),
+        ms: Number.isFinite( raw.ms ) ? raw.ms : null,
+        at: time( raw.at ),
+        error: text( raw.error ),
+    }
+}
+
 const first_line = markdown => text( markdown ).split( `\n` ).map( line => line.replace( /^[#>*\-\s`]+/, `` ).trim() ).find( Boolean ) || ``
 
 /**
@@ -87,6 +114,8 @@ export const normalize_session = raw => {
         raw_screen: text( raw?.raw_screen ),
         summary: text( raw?.summary ),
         plan: normalize_plan( raw?.plan ),
+        where: normalize_where( raw?.where ),
+        report: normalize_report( raw?.report ),
         stats: object( raw?.stats ),
         versions: object( raw?.versions ),
         // Summaries carry counts only; /api/sessions/:id carries the items
@@ -129,6 +158,7 @@ export const normalize_thread = raw => ( {
     name: text( raw?.name ),
     summary: text( raw?.summary ),
     plan: normalize_plan( raw?.plan ),
+    where: normalize_where( raw?.where ),
     stats: object( raw?.stats ),
     entries: list( raw?.entries )
         .map( entry => ( {
@@ -190,6 +220,8 @@ export const normalize_prefs = raw => {
             density: view.density === `compact` ? `compact` : `comfortable`,
             rail: view.rail === true,
             board: view.board === true,
+            // Thread view's "Where we're at" side rail, open unless folded
+            where_rail: view.where_rail !== false,
         },
         notify: object( raw?.notify ),
         last_active_at: time( raw?.last_active_at ),
@@ -296,6 +328,38 @@ export const queue_op = ( session, body ) => post( `/api/sessions/${ session.ses
 export const keys_op = ( session, keys ) => post( `/api/sessions/${ session.session_id }/keys`, { keys } )
 
 export const action_op = ( session, action ) => post( `/api/sessions/${ session.session_id }/actions`, { action } )
+
+/**
+ * Status report request: a side chat with the session's workhorse model,
+ * never typed into the pane. The first ask has no question.
+ * @param {Object} session - Normalized session
+ * @param {Object} [fields] - `{ question?, context?: [{ role, text }] }`
+ */
+export const report_op = ( session, { question, context } = {} ) => post( `/api/sessions/${ session.session_id }/report`, {
+    ...question ? { question: question.slice( 0, 2_000 ) } : {},
+    ...context?.length ? { context: context.slice( -8 ).map( ( { role, text: said } ) => ( { role, text: said.slice( 0, 8_000 ) } ) ) } : {},
+} )
+
+/**
+ * Wait for the monitor's report on one request: it publishes the latest
+ * report on the session state and bumps its revision.
+ * @param {string} session_id - Session
+ * @param {string} request_id - Report request to watch
+ * @param {Object} [options] - `{ timeout_ms, every_ms, signal }`
+ * @returns {Promise<Object>} The settled report; `{ status: 'failed' }` on timeout or abort
+ */
+export const await_report = async ( session_id, request_id, { timeout_ms = 120_000, every_ms = 1_000, signal } = {} ) => {
+    const deadline = Date.now() + timeout_ms
+    while( Date.now() < deadline && !signal?.aborted ) {
+        try {
+            const { session } = await load_session( session_id )
+            const { report } = session
+            if( report?.request_id === request_id && report.status !== `pending` ) return report
+        } catch { /* A blip: keep asking until the deadline */ }
+        await new Promise( resolve => setTimeout( resolve, every_ms ) )
+    }
+    return { request_id, status: `failed`, error: signal?.aborted ? `Cancelled` : `No report after ${ Math.round( timeout_ms / 1_000 ) } s` }
+}
 
 /** Run a write operation now (the outbox wraps this with retries). */
 export const send_op = ( { path, body } ) => api( path, { body: JSON.stringify( body ), method: `POST` } )

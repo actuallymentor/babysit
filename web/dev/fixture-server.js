@@ -18,6 +18,7 @@ import { compute_views } from '../server/views.js'
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const HOST_DELAY_MS = 300
+const REPORT_DELAY_MS = 1_500
 const HEARTBEAT_MS = 25_000
 
 const CONTENT_TYPES = {
@@ -189,6 +190,57 @@ const SEEDS = [
     },
 ]
 
+// ── Round 5: where we're at + status reports (thread view lane) ─────
+
+// Structured "where we're at" on a few sessions; the rest fall back to `summary`
+const WHERE = {
+    'bs-run': { now: `Building the Inbox swipe deck: right marks read, left moves to quiet. Nothing needed from you.`, needs: ``, next: `Long-press opens the thread menu.`, minutes: 4 },
+    'bs-ask': { now: `Header, summary card, timeline and composer are in.`, needs: `Your call: compact or comfortable as the desktop default?`, next: `Phone pass after prefs are stored on the host.`, minutes: 6 },
+    'bs-wait': { now: `Run 3 done: three minor bumps, tests green. React 20 left for you (major).`, needs: ``, next: `Next run once the background audit finishes.`, minutes: 2 },
+}
+const where_of = ( seed, now ) => {
+    const where = WHERE[ seed.id ]
+    if( !where ) return undefined
+    const { minutes, ...sentences } = where
+    return { ...sentences, at: new Date( now - minutes * MINUTE ).toISOString() }
+}
+
+// Monitors that answer status reports
+const REPORT_CAPABLE = [ `bs-run`, `bs-ask` ]
+const capabilities_of = seed => seed.legacy ? [] : REPORT_CAPABLE.includes( seed.id ) ? [ ...ALL_CAPABILITIES, `report` ] : ALL_CAPABILITIES
+
+// The workhorse model a report runs on, per agent family
+const report_model = agent => agent === `claude` ? `Opus 5.5` : `gpt-6.2-sol`
+
+/**
+ * A plausible report from the seed's plan and where: sections for the first
+ * ask, a short answer for follow-ups. A question containing "[fail]" fails.
+ */
+const report_result = ( session, { request_id, question } ) => {
+    const base = { request_id, model: report_model( session.agent ), ms: 14_200, at: new Date().toISOString() }
+    if( question?.includes( `[fail]` ) ) return { ...base, status: `failed`, error: `The model timed out` }
+    if( question ) {
+        const queued = session.queue.items.map( item => item.text )
+        const answers = {
+            'What changed today?': `Today it finished ${ session.plan.filter( step => step.status === `done` ).map( step => step.text.toLowerCase() ).join( `, ` ) || `nothing yet` }.`,
+            'Any risks?': `One: the e2e suite has not run at 390px since the last layout change.`,
+            "What's in the queue?": queued.length ? `${ queued.length } queued: ${ queued.join( `; ` ) }.` : `The queue is empty.`,
+        }
+        return { ...base, status: `done`, ms: 6_100, answer: answers[ question ] || `Short answer to "${ question.slice( 0, 80 ) }": nothing in the transcript contradicts the plan.` }
+    }
+    const done = session.plan.filter( step => step.status === `done` ).map( step => step.text )
+    const next = session.plan.find( step => step.status === `pending` )
+    return {
+        ...base, status: `done`,
+        sections: {
+            done: done.length ? `${ done.join( `, ` ) }. Tests pass.` : `Nothing finished yet.`,
+            now: session.where?.now || session.summary,
+            needs: session.where?.needs || ``,
+            next: session.where?.next || ( next ? `${ next.text }.` : `Nothing planned.` ),
+        },
+    }
+}
+
 // Plan rows as the bridge normalizes them: the first open step is the active one
 const plan_entries = plan => plan.map( ( [ text, done ], index ) => ( {
     status: done ? `done` : index === plan.findIndex( ( [ , open_done ] ) => !open_done ) ? `active` : `pending`,
@@ -220,7 +272,8 @@ const build_session = ( seed, now ) => {
         attachment: seed.id === `bs-run` ? `attached` : `detached`,
         container: { cpu_percent: seed.activity === `running` ? 38.5 : 1.2, memory_bytes: ( seed.activity === `idle` ? 420 : 1_350 ) * 1024 ** 2, host_cpus: 16, host_memory_bytes: 64 * 1024 ** 3 },
         actions: seed.legacy ? [] : ALL_ACTIONS,
-        capabilities: seed.legacy ? [] : ALL_CAPABILITIES,
+        capabilities: capabilities_of( seed ),
+        where: where_of( seed, now ),
         revision: 1,
         last_message: seed.last_message, preview: seed.preview, raw_screen: RAW_SCREEN,
         summary: seed.summary, plan: plan_entries( seed.plan ),
@@ -245,13 +298,27 @@ const build_thread = ( seed, now ) => {
         entry( 2, `reply`, `Plan:\n\n${ seed.plan.map( ( [ text ], index ) => `${ index + 1 }. ${ text }` ).join( `\n` ) || `1. Explore` }`, null, turn( 1 ) ),
         entry( 3, `tldr`, `Read the notes and proposed a ${ seed.plan.length || 3 }-step plan`, { turn_end: true }, turn( 1 ) ),
         entry( 4, `user`, `Looks good, go ahead.` ),
-        entry( 5, `tldr`, `Finished the first step; tests green` ),
-        entry( 6, `event`, `Queue item delivered: "Run the full suite"`, { type: `queue` } ),
-        entry( 7, `tldr`, `Full suite passed after fixing two flaky assertions` ),
+        entry( 4.5, `reply`, `First step is in. ${ seed.plan[ 0 ]?.[ 0 ] || `Exploration` } works end to end and the suite is green.`, null, turn( 3 ) ),
+        entry( 5, `tldr`, `Finished the first step; tests green`, { turn_end: true }, turn( 3 ) ),
+        entry( 6, `event`, `Run the full suite`, { type: `queue`, trigger: `idle`, source: `web` } ),
+        entry( 6.2, `user`, `Run the full suite` ),
+        entry( 6.6, `reply`, `The swipe tests assumed 300 ms animations; both now wait for transitionend instead of a timer.`, null, turn( 4 ) ),
+        entry( 7, `tldr`, `Full suite passed after fixing two flaky assertions`, { turn_end: true }, turn( 4 ) ),
         entry( 8, `event`, `Dialog auto-answered by rule "trust folder"`, { type: `rule` } ),
         entry( 9, `reply`, seed.last_message, null, turn( 2 ) ),
         entry( 10, `tldr`, seed.preview, { turn_end: true }, turn( 2 ) ),
     ]
+
+    // Loops: each run is a repeat delivery, its prompt and a turn
+    if( seed.modifiers.includes( `loop` ) ) [ 0, 1, 2 ].forEach( run => {
+        const index = 10.2 + run * 0.25
+        entries.push(
+            entry( index, `event`, `Continue with LOOP.md`, { type: `queue`, trigger: `repeat`, source: `loop` } ),
+            entry( index + 0.05, `user`, `Continue with LOOP.md` ),
+            entry( index + 0.1, `reply`, run === 1 ? `Nothing to update: every dependency is current.` : `Bumped ${ run ? `react-router, vite and lucide-react` : `vitest 3.2 → 3.3` }; tests green. React 20 is out; I left it for you because it's a major.`, null, turn( 10 + run ) ),
+            entry( index + 0.15, `tldr`, run === 1 ? `Nothing to update` : `Bumped ${ run ? `react-router, vite and lucide-react` : `vitest` }; tests green`, { turn_end: true }, turn( 10 + run ) ),
+        )
+    } )
 
     if( seed.needs === `ask` ) entries.push( entry( 11, `ask`, `Should compact density be the default on desktop, or comfortable?`, { ask_id: `ask-density` } ) )
     if( seed.needs === `auth` ) entries.push( entry( 11, `event`, `Usage limit hit on ${ seed.account }`, { type: `limit` } ) )
@@ -260,7 +327,7 @@ const build_thread = ( seed, now ) => {
 
     return {
         thread_id: seed.thread, launches: [ seed.id ], name: seed.name,
-        summary: seed.summary, plan: plan_entries( seed.plan ),
+        summary: seed.summary, plan: plan_entries( seed.plan ), where: where_of( seed, now ),
         stats: thread_stats( seed.opened ),
         entries, truncated: seed.thread === `th-ask`,
         // The ingester's tool records: `{ id, at, name, target }`
@@ -794,7 +861,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             return json( response, 202, receipt )
         }
 
-        const session_match = pathname.match( /^\/api\/sessions\/([A-Za-z0-9-]+)\/(messages|queue|keys|actions)$/ )
+        const session_match = pathname.match( /^\/api\/sessions\/([A-Za-z0-9-]+)\/(messages|queue|keys|actions|report)$/ )
         if( !session_match ) throw failure( 404, `Not found` )
 
         const [ , session_id, verb ] = session_match
@@ -821,6 +888,23 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             if( session.needs === `dry` && session.queue.items.length ) session.needs = null
             changed( { sessions: true } )
             return ok()
+        }
+
+        // Status report: a side chat the monitor answers off its tick, never typed into the pane
+        if( verb === `report` ) {
+            if( !capable( `report` ) ) throw failure( 409, `Restart session to enable` )
+            if( body.question !== undefined && ( typeof body.question !== `string` || !body.question.trim() || body.question.length > 2_000 ) ) throw failure( 400, `Invalid question` )
+            const context_ok = body.context === undefined || Array.isArray( body.context ) && body.context.length <= 8
+                && body.context.every( entry => [ `user`, `assistant` ].includes( entry?.role ) && typeof entry.text === `string` && entry.text.length <= 8_000 )
+            if( !context_ok ) throw failure( 400, `Invalid context` )
+            session.report = { request_id, status: `pending`, model: report_model( session.agent ), ms: 0, at: new Date().toISOString() }
+            changed( { sessions: true } )
+            later( () => {
+                if( session.report?.request_id !== request_id ) return
+                session.report = report_result( session, { request_id, question: body.question } )
+                changed( { sessions: true } )
+            }, REPORT_DELAY_MS )
+            return accepted()
         }
 
         if( verb === `keys` ) {
