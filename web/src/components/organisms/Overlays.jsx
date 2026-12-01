@@ -14,6 +14,7 @@ import { LABEL_PALETTE, move_account, send_keys, set_notify, toggle_label } from
 import { can } from '../../modules/data.js'
 import { dismiss_toast, set_ui, use_store, watch_session } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
+import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
 
 // ── Toasts ──────────────────────────────────────────────────────────
 
@@ -232,7 +233,12 @@ function Debug( { session } ) {
     const screen = detail?.raw_screen || session.raw_screen
     const tools = thread?.tools || []
     useEffect( () => watch_session( session.session_id ), [ session.session_id ] )
+    const live = detail || session
+    const need = use_model().rows.find( row => row.session.session_id === session.session_id )?.needs || null
     return <Sheet close={ () => set_ui( { debug: null } ) } title="Debug drawer" width="52rem">
+        <h3 style={ { fontSize: `0.875rem`, margin: 0 } }>Why it's here</h3>
+        <Notice>{ needs_verdict( live, need ) }</Notice>
+        <Tools aria-label="Triage facts">{ needs_facts( live ).map( ( [ label, value ] ) => <li key={ label }><code>{ label }</code> <span>{ value }</span></li> ) }</Tools>
         <h3 style={ { fontSize: `0.875rem`, margin: 0 } }>Terminal snapshot</h3>
         { screen ? <Screen aria-label="Terminal output" tabIndex="0">{ screen }</Screen> : <Notice>No terminal snapshot published.</Notice> }
         <h3 style={ { fontSize: `0.875rem`, margin: 0 } }>Recent tool calls</h3>
