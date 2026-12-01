@@ -14,6 +14,9 @@
 | [REFACTOR_PLAN.md](REFACTOR_PLAN.md) | 2.0 refactor plan, its review constraints and track split (shipped) | When revisiting 2.0 design decisions |
 | [HOST_MODE_PLAN.md](HOST_MODE_PLAN.md) | Host mode (no-Docker sessions) architecture plan + native sandbox mapping | When working on --host / runtime seam |
 | [HOST_MODE_P1_MAP.md](HOST_MODE_P1_MAP.md) | Host mode P1 implementation map: file:line call sites, lanes A–D, tests, merge order | Before implementing or reviewing host mode P1 |
+| [HOST_MODE_P2_MAP.md](HOST_MODE_P2_MAP.md) | Host mode P2 (Codex on --host) file:line map, lanes, open questions | Before changing host Codex launch, supervisor auth, or capture paths |
+| [HOST_MODE_P3_MAP.md](HOST_MODE_P3_MAP.md) | Host mode P3 (mudbox/sandbox on host) map: overlay, Codex profile, scratch lifecycle, probes | Before changing host restricted modes |
+| [HOST_MODE_P4_MAP.md](HOST_MODE_P4_MAP.md) | Host mode P4 map: forks, archive, Docker-less preflight, recover init; deferred P5 items (OpenCode, web host switch) | Before host fork/archive/recovery work or starting P5 |
 | [p1-live-e2e.md](p1-live-e2e.md) | Host mode P1 live e2e on chonki: per-check evidence, bugs fixed, open notes | Before releasing or changing host mode P1 |
 | [p2-live-e2e.md](p2-live-e2e.md) | Host mode P2 (Codex --host) live e2e on chonki: per-check evidence, 4 fixes, open issues, codex files created | Before releasing or changing host Codex |
 | [p3-live-e2e.md](p3-live-e2e.md) | Host mode P3 (mudbox/sandbox on --host, Claude + Codex) live e2e on chonki: per-row evidence, 5 fixes (Codex --remote drops permission profiles → native; bwrap deny paths must exist), open issues | Before releasing or changing host restricted modes |
@@ -21,6 +24,7 @@
 | [HOST_MODE_SPIKE.md](HOST_MODE_SPIKE.md) | Host mode S0 spike: experiments, pass criteria, report format | Before running or reviewing the host mode spike |
 | [WEB_THREADS_REDESIGN.md](WEB_THREADS_REDESIGN.md) | Web thread-app redesign: options artifact URL, where user picks live, constraints | Before planning or building the web redesign |
 | [WEB_THREADS_DECISIONS.md](WEB_THREADS_DECISIONS.md) | Consolidated product decisions for the web thread-app redesign | Before planning, building or reviewing any web redesign work |
+| [WEB_THREADS_PLAN.md](WEB_THREADS_PLAN.md) | Web threads redesign architecture, contract and lanes (decisions live in WEB_THREADS_DECISIONS.md) | Before building web thread-app work |
 | [HOST_MODE_SPIKE_REPORT.md](HOST_MODE_SPIKE_REPORT.md) | S0 spike results (spike/host-mode branch): pass/fail per experiment, Part B prototype, plan amendments, verdicts | Before amending HOST_MODE_PLAN.md or starting host mode P1 |
 | [spike-raw-linux-host.md](spike-raw-linux-host.md), [spike-raw-mac.md](spike-raw-mac.md) | S0 run 2 raw evidence (commands, output) per device | When a report claim needs its exact reproducer |
 | [p3-spike.md](p3-spike.md) | P3 fact-finding on bare Ubuntu host: Claude sandbox write/read matrix, socat, probe, MCP off, Codex 0.172 permission-profile TOML, projects override | Before implementing or reviewing host mode P3 (restricted modes) |
