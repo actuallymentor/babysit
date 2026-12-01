@@ -57,7 +57,7 @@ export const save_claude_token = ( token, {
 // Claude prefers these over CLAUDE_CODE_OAUTH_TOKEN; with any of them set, the
 // proof prompt would test that route instead of the pasted token. The config
 // dir is dropped so the host probe always runs (the env token outranks /login).
-const OUTRANKING_ENV = [ `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_PROFILE`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CONFIG_DIR` ]
+export const OUTRANKING_ENV = [ `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_PROFILE`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CONFIG_DIR` ]
 
 /**
  * Environment that can only authenticate with the given token.
@@ -221,6 +221,60 @@ export const setup_claude_token = async ( cmd, {
 // Claude settings keys that select a non-subscription route on their own
 const ROUTE_SETTINGS = [ `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport` ]
 
+// The route variables; CLAUDE_CONFIG_DIR only moves the login
+const ROUTE_ENV = OUTRANKING_ENV.filter( key => key !== `CLAUDE_CONFIG_DIR` )
+
+const default_settings_path = env => join( env.CLAUDE_CONFIG_DIR || join( env.HOME || homedir(), `.claude` ), `settings.json` )
+
+// A host agent runs on the account token; a settings.json OAuth token replaces it too
+export const HOST_ROUTE_ENV = [ ...ROUTE_ENV, `CLAUDE_CODE_OAUTH_TOKEN` ]
+
+/**
+ * Claude's settings files in precedence order: local project > project > user.
+ * @param {string|null} workspace - Project dir, null for the user file only
+ * @param {string} settings_path - The user's settings.json
+ * @returns {string[]}
+ */
+export const claude_settings_paths = ( workspace, settings_path ) => [
+    ...workspace ? [ join( workspace, `.claude`, `settings.local.json` ), join( workspace, `.claude`, `settings.json` ) ] : [],
+    settings_path,
+]
+
+/**
+ * The route Claude's own settings select: an `env` route variable or a route
+ * key such as apiKeyHelper, in the user's settings.json or, given a
+ * workspace, its project files. No environment scrub can reach these.
+ * @param {Object} [options] - Environment and settings seams
+ * @param {string} [options.workspace] - Project dir whose .claude/ settings also apply
+ * @param {string[]} [options.env_keys] - Route variables to look for in `env`
+ * @returns {{ path: string, key: string }|null} The highest-precedence hit
+ */
+export const claude_settings_route = ( {
+    env = process.env,
+    settings_path = default_settings_path( env ),
+    workspace = null,
+    env_keys = ROUTE_ENV,
+    read = path => JSON.parse( readFileSync( path, `utf8` ) ),
+} = {} ) => {
+
+    for( const path of claude_settings_paths( workspace, settings_path ) ) {
+
+        let settings = null
+        try {
+            settings = read( path )
+        } catch {
+            continue
+        }
+
+        const key = env_keys.find( name => settings?.env?.[ name ] ) || ROUTE_SETTINGS.find( name => settings?.[ name ] )
+        if( key ) return { path, key }
+
+    }
+
+    return null
+
+}
+
 /**
  * Name the configured Claude route that outranks a setup-token: an API key,
  * Bedrock, Vertex or Foundry, set in the environment (the host sources
@@ -231,23 +285,6 @@ const ROUTE_SETTINGS = [ `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`
  */
 export const claude_api_route = ( {
     env = process.env,
-    settings_path = join( env.CLAUDE_CONFIG_DIR || join( env.HOME || homedir(), `.claude` ), `settings.json` ),
-    read = path => JSON.parse( readFileSync( path, `utf8` ) ),
-} = {} ) => {
-
-    const routes = OUTRANKING_ENV.filter( key => key !== `CLAUDE_CONFIG_DIR` )
-    const from_env = routes.find( key => env[ key ] )
-    if( from_env ) return from_env
-
-    let settings = null
-    try {
-        settings = read( settings_path )
-    } catch {
-        return null
-    }
-
-    return routes.find( key => settings?.env?.[ key ] )
-        || ROUTE_SETTINGS.find( key => settings?.[ key ] )
-        || null
-
-}
+    settings_path = default_settings_path( env ),
+    read,
+} = {} ) => ROUTE_ENV.find( key => env[ key ] ) || claude_settings_route( { env, settings_path, read } )?.key || null

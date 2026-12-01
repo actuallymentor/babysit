@@ -450,6 +450,30 @@ describe( `per-session web bridge`, () => {
         expect( read_state( directory, bridge ).revision ).toBe( first + 1 )
     } )
 
+    it( `refuses messages but passes keys while a startup dialog blocks submissions`, async () => {
+        const keys = []
+        const { bridge, directory, sent } = setup( { send_keys_fn: async ( ...args ) => keys.push( args ) } )
+        await bridge.publish( { output: `Quick safety check`, activity: `idle` } )
+
+        // Its Enter would pick the trust dialog's default "No, exit"
+        write_request( directory, make_request() )
+        expect( await bridge.process_requests( { submit_blocked: true } ) ).toEqual( { sent: false, processed: 1 } )
+        expect( sent ).toEqual( [] )
+        expect( read_state( directory, bridge ).results[0] ).toMatchObject( { status: `rejected`, message: expect.stringMatching( /startup dialog/ ) } )
+
+        // A person answering the dialog from the web still gets through
+        const press = make_request( { kind: `keys`, keys: [ `down` ], request_id: `a23e4567-e89b-12d3-a456-426614174000` } )
+        delete press.text
+        write_request( directory, press )
+        expect( await bridge.process_requests( { submit_blocked: true } ) ).toMatchObject( { sent: true } )
+        expect( keys ).toHaveLength( 1 )
+
+        // Once it clears, messages flow again
+        write_request( directory, make_request( { request_id: `b23e4567-e89b-12d3-a456-426614174000` } ) )
+        await bridge.process_requests()
+        expect( sent ).toHaveLength( 1 )
+    } )
+
     it( `accepts only actions while frozen`, async () => {
         const runs = []
         const { bridge, directory, sent } = setup( { run_fn: async args => ( runs.push( args ), { ok: true, out: `` } ) } )

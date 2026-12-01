@@ -1,4 +1,5 @@
 import { docker_command_prefix } from '../docker/run.js'
+import { control_store } from '../docker/assets/effort/control-store.mjs'
 import { run } from '../utils/exec.js'
 import { capture_pane } from '../tmux/capture.js'
 import { send_text, send_keys } from '../tmux/send.js'
@@ -8,6 +9,7 @@ import { terminal_control } from './terminal.js'
 /**
  * A launch-scoped control worker. Requests stay inside Docker; the container
  * never receives the host tmux socket or arbitrary host command execution.
+ * A host launch's queue lives in this machine's /tmp and is read in-process.
  */
 export const create_control_bridge = ( session, {
     runner = run,
@@ -17,6 +19,7 @@ export const create_control_bridge = ( session, {
     execute = terminal_control,
     handlers = {},
     now = Date.now,
+    local_store = control_store,
 } = {} ) => {
     const launch_id = session.control_id
     const pane = session.pane_id
@@ -24,7 +27,9 @@ export const create_control_bridge = ( session, {
     // session-level handlers (exit, stuck) the monitor registers.
     const terminal_agent = [ `claude`, `opencode` ].includes( session.agent )
     if( !terminal_agent && !Object.keys( handlers ).length ) return null
-    if( !/^[a-f0-9-]{36}$/.test( launch_id || `` ) || !/^%\d+$/.test( pane || `` ) || !/^[a-f0-9]{12,64}$/.test( session.container_id || `` ) ) return null
+    const host = session.runtime === `host`
+    if( !/^[a-f0-9-]{36}$/.test( launch_id || `` ) || !/^%\d+$/.test( pane || `` ) ) return null
+    if( !host && !/^[a-f0-9]{12,64}$/.test( session.container_id || `` ) ) return null
     const [ command, ...prefix ] = docker_command_prefix()
     let task = null
     let applying = false
@@ -33,7 +38,9 @@ export const create_control_bridge = ( session, {
     let deadline = Infinity
     let revision = 0
     let failures = 0
-    const store = async input => {
+    // Host: the queue is on this machine's /tmp; the store checks it is ours alone
+    const host_store = async input => local_store( { ...input, launch_id }, { BABYSIT_CONTROL_ID: launch_id } )
+    const container_store = async input => {
         const payload = Buffer.from( JSON.stringify( { ...input, launch_id } ) ).toString( `base64` )
         const output = await runner( command, [ ...prefix, `exec`, `--user`, `node`, session.container_id,
             `node`, `/opt/babysit-effort/control-store-bin.mjs`, payload,
@@ -41,6 +48,7 @@ export const create_control_bridge = ( session, {
         if( output.length > 256 * 1_024 ) throw new Error( `Control response too large` )
         return JSON.parse( Buffer.from( output, `base64` ).toString( `utf8` ) )
     }
+    const store = host ? host_store : container_store
     const active = () => {
         if( closed ) throw new Error( `Control monitor stopped; verify the current setting before retrying.` )
         if( now() >= deadline ) throw new Error( `Control request timed out; inspect the current setting before retrying.` )

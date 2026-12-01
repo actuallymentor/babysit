@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { create_launch_channel, next_turn_state, FAST_POLL_MS, SLOW_POLL_MS, SILENT_POLL_MS } from '../src/sessions/launch_channel.js'
+import { appendFileSync, chmodSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { create_launch_channel, launch_channel_directory, next_turn_state, read_capture_snapshot, FAST_POLL_MS, SLOW_POLL_MS, SILENT_POLL_MS } from '../src/sessions/launch_channel.js'
+import * as fs from 'node:fs'
 import { run } from '../src/utils/exec.js'
 
 const cleanups = []
@@ -223,6 +224,45 @@ describe( `turn state folding`, () => {
     it( `ignores prompts outside a turn and identity changes`, () => {
         expect( fold( [ [ `permission_prompt` ] ] ) ).toBeNull()
         expect( fold( [ [ `session_id` ] ] ) ).toBeNull()
+    } )
+
+} )
+
+describe( `host launch channel`, () => {
+
+    const host_fixture = mode => {
+        const launch_id = randomUUID()
+        const directory = `/tmp/.babysit-completion-${ launch_id }`
+        mkdirSync( directory, { mode } )
+        chmodSync( directory, mode )
+        cleanups.push( () => rmSync( directory, { recursive: true, force: true } ) )
+        writeFileSync( `${ directory }/identity.json`, JSON.stringify( { version: 1, launch_id, agent: `claude`, session_id: `root`, captured_at: `2026-11-07T12:00:00Z` } ) )
+        const session = { babysit_id: `host`, agent: `claude`, runtime: `host`, container_id: null, completion_capture: { launch_id, file: `${ directory }/message.json` } }
+        const channel = create_launch_channel( session, { run_command: () => {
+            throw new Error( `no exec for host launches` )
+        } } )
+        cleanups.push( () => channel.close() )
+        return { session, channel, directory }
+    }
+
+    it( `reads in-process, gated on runtime instead of a container`, async () => {
+        const { session, channel } = host_fixture( 0o700 )
+        expect( launch_channel_directory( session ) ).toBe( session.completion_capture.file.replace( `/message.json`, `` ) )
+        expect( launch_channel_directory( { ...session, runtime: undefined } ) ).toBeNull()
+        expect( channel.enabled ).toBe( true )
+        expect( await channel.refresh() ).toMatchObject( { session_id: `root` } )
+    } )
+
+    it( `refuses a capture dir others can enter`, async () => {
+        const { channel } = host_fixture( 0o755 )
+        expect( await channel.refresh() ).toBeNull()
+    } )
+
+    it( `matches the container script byte for byte`, async () => {
+        const { directory } = host_fixture( 0o700 )
+        const args = [ directory, ``, ``, ``, `0`, `1048576`, `4096`, `65536` ]
+        const script = await run( `node`, [ `-e`, ( await import( '../src/sessions/launch_channel.js' ) ).READ_LAUNCH_CHANNEL, ...args ] )
+        expect( JSON.parse( script ) ).toEqual( JSON.parse( JSON.stringify( read_capture_snapshot( fs, args ) ) ) )
     } )
 
 } )

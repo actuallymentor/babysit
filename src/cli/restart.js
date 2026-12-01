@@ -9,7 +9,7 @@ import { agent_activity } from '../babysit/activity.js'
 import { strip_ansi } from '../babysit/matcher.js'
 import { capture_pane } from '../tmux/capture.js'
 import { list_sessions } from '../tmux/session.js'
-import { inspect_stored_sessions, load_session } from '../sessions/store.js'
+import { inspect_stored_sessions, load_session, session_runtime } from '../sessions/store.js'
 import { get_image_name } from '../docker/update.js'
 import { docker_command_prefix } from '../docker/run.js'
 import { run } from '../utils/exec.js'
@@ -33,17 +33,27 @@ export const local_image_id = async ( { run_command = run } = {} ) => {
 }
 
 /**
+ * Why a session cannot be restarted without losing something, or null. A
+ * `hard` refusal stands even with --force.
+ * @param {Object} session - Stored session
+ * @returns {{ reason: string, hard: boolean }|null}
+ */
+const restart_refusal = session => {
+
+    if( session.modifiers?.includes( `sandbox` ) ) return { hard: true, reason: `Sandbox sessions keep their conversation only inside the container; restarting would discard it.` }
+    if( session.agent_session_id ) return null
+    // A shared host ~/.claude makes "latest" someone else's conversation, so host fails closed
+    if( session_runtime( session ) === `host` ) return { hard: true, reason: `No native ${ session.agent } session id was captured; a host session resumes only by its native id, so it cannot be restarted.` }
+    return { hard: false, reason: `No native ${ session.agent } session id was captured; resume would continue the workspace's latest conversation, which may be another one. Pass --force to accept that.` }
+
+}
+
+/**
  * Why a session cannot be restarted without losing something, or null.
  * @param {Object} session - Stored session
  * @returns {string|null}
  */
-export const restart_blocker = session => {
-
-    if( session.modifiers?.includes( `sandbox` ) ) return `Sandbox sessions keep their conversation only inside the container; restarting would discard it.`
-    if( !session.agent_session_id ) return `No native ${ session.agent } session id was captured; resume would continue the workspace's latest conversation, which may be another one. Pass --force to accept that.`
-    return null
-
-}
+export const restart_blocker = session => restart_refusal( session )?.reason || null
 
 // Quiet time that counts as "no turn running" on a screen without an idle control
 const SETTLE_MS = 1_500
@@ -104,9 +114,9 @@ const assert_restartable = ( session, { force = false, account = false } = {} ) 
     // Checked before the close: a refused --account after it would strand the session
     if( account ) assert_account_support( session.agent, `${ session.babysit_id } is a ${ session.agent } session` )
 
-    // Sandbox loss is unconditional; the rest is the user's call with --force.
-    const blocker = restart_blocker( session )
-    if( blocker && ( !force || blocker.startsWith( `Sandbox` ) ) ) throw new Error( blocker )
+    // Sandbox loss and host resume-latest are unconditional; the rest is the user's call with --force.
+    const refusal = restart_refusal( session )
+    if( refusal && ( !force || refusal.hard ) ) throw new Error( refusal.reason )
 
 }
 
@@ -130,10 +140,11 @@ const restart_session = async ( session, { force = false, detach = false, accoun
 
     assert_restartable( session, { force, account } )
 
-    // Slow Docker work first, so the pane check sits right before the close.
-    const next_image = await image_id()
+    // Slow Docker work first, so the pane check sits right before the close. Host has no image.
+    const host = session_runtime( session ) === `host`
+    const next_image = host ? null : await image_id()
     const updated = next_image && session.image_id && next_image !== session.image_id
-    const image_note = next_image
+    const image_note = host ? `host runtime` : next_image
         ? `image ${ short_id( next_image ) } (${ updated ? `updated from ${ short_id( session.image_id ) }` : `unchanged` })`
         : `image unknown`
 

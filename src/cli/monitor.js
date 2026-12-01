@@ -9,7 +9,8 @@ import { log } from '../utils/log.js'
 import { load_session, session_original_workspace, session_workspace, update_session } from '../sessions/store.js'
 import { load_config } from '../babysit/yaml.js'
 import { get_agent, retired_agent_message } from '../agents/index.js'
-import { build_system_prompt } from '../modes/prompt.js'
+import { build_system_prompt, ensure_clone_safety_prompt } from '../modes/prompt.js'
+import { deliver_initial_prompt, release_initial_prompt_claim } from '../sessions/initial_prompt.js'
 import { credential_state_tmpfiles, session_credential_states, setup_credentials } from '../credentials/index.js'
 import { start_monitor } from '../babysit/monitor.js'
 import { create_watchdog } from '../babysit/watchdog.js'
@@ -39,6 +40,8 @@ import {
 } from '../agents/auth_cache.js'
 import { resolve_checker_command } from './auth.js'
 import { flags_from_modifiers } from './registry.js'
+import { list_claude_accounts } from './claude_accounts.js'
+import { build_host_env, cleanup_host_launch, stop_host_session } from '../runtime/host/index.js'
 
 /**
  * Ask a detached `babysit auth check <agent> --force` for a verdict. It
@@ -110,6 +113,21 @@ export const was_clean_native_exit = async ( session, exit_status, { read_exit =
 }
 
 /**
+ * Judge input for a host launch: the session's own account (or route) in a
+ * clean host env. The monitor's env is the launcher's filtered launch env.
+ * @param {Object} session - Stored host record
+ * @param {Object} [seams] - `env`, `accounts`
+ * @returns {{ env: Object, claude_bin: string }}
+ */
+export const host_judge = ( session, { env = process.env, accounts = list_claude_accounts } = {} ) => {
+    const account = session.claude_account ? accounts( { env } ).find( ( { name } ) => name === session.claude_account ) || null : null
+    return {
+        env: build_host_env( { launch_env: env, claude_login: { account }, env_exclude: session.env_exclude || [] } ),
+        claude_bin: session.host_launch?.agent_bin || `claude`,
+    }
+}
+
+/**
  * Rebuild the launch mode from stored session modifiers.
  * @param {string[]} modifiers - Stored session modifiers
  * @returns {Object} Mode descriptor for prompt construction
@@ -119,13 +137,16 @@ export const mode_from_modifiers = ( modifiers = [] ) => Object.fromEntries(
     Object.entries( flags_from_modifiers( modifiers ) ).filter( ( [ key ] ) => key !== `loop` )
 )
 
+// Real paths for the host prompt fragments (Docker ignores them)
+const prompt_paths = session => ( { workspace: session_workspace( session ), original: session_original_workspace( session ) } )
+
 /**
  * Load babysit config for a detached monitor using the original launch mode.
  * @param {Object} session - Stored session metadata
  * @returns {{ config: Object, rules: Array }} Parsed config and rules
  */
 export const load_monitor_config = ( session = {} ) => load_config( session_workspace( session ), {
-    default_initial_prompt: build_system_prompt( mode_from_modifiers( session.modifiers ) ),
+    default_initial_prompt: build_system_prompt( mode_from_modifiers( session.modifiers ), prompt_paths( session ) ),
     config_path: session.config_path || null,
     source_dir: session.clone ? session_original_workspace( session ) : null,
 } )
@@ -263,6 +284,7 @@ export const cmd_monitor = async ( cmd ) => {
 
     // One live exec per poll feeds identity, the web bridge reply and turn events
     const launch_channel = create_launch_channel( session )
+    const host = session.runtime === `host`
     let frozen_checked_at = 0
     let observed_identity = session.agent_session_id
     let { continuation } = session
@@ -352,8 +374,26 @@ export const cmd_monitor = async ( cmd ) => {
         return credential_cleanup_task
     }
 
+    // A host launch's "container": once its pane is gone, stop stragglers in
+    // its scope and remove secrets, run dir and /tmp dirs. A live pane (a
+    // monitor that failed early) keeps everything for close or the sweep.
+    const cleanup_host = async () => {
+        if( await has_session( session.tmux_session ) ) return false
+        await stop_host_session( session )
+        cleanup_host_launch( session )
+        return true
+    }
+
     const cleanup_container = async () => {
         if( container_cleanup_result !== null ) return container_cleanup_result
+        if( host ) {
+            container_cleanup_task ||= cleanup_host().catch( error => {
+                log.debug( `Host session cleanup failed: ${ error.message }` )
+                return false
+            } )
+            container_cleanup_result = await container_cleanup_task
+            return container_cleanup_result
+        }
         if( container_cleaned || !session.container_id ) {
             container_cleanup_result = true
             return true
@@ -386,7 +426,8 @@ export const cmd_monitor = async ( cmd ) => {
         // Set up our own credential sync before loading monitor configuration.
         // If config parsing then fails, the outer teardown can still perform a
         // final Docker pull instead of deleting the only refreshed copy.
-        const credential_setup = await setup_credentials( agent, {
+        // Host launches stage nothing: the agent reads the host's own stores
+        const credential_setup = host ? { sync: null } : await setup_credentials( agent, {
             existing_states: credential_states,
         } )
         creds_sync = credential_setup.sync
@@ -394,8 +435,8 @@ export const cmd_monitor = async ( cmd ) => {
         if( creds_sync && session.container_id ) creds_sync.connect( session.container_id )
         // Cache CPU/memory on the session record so `babysit list` never waits on Docker.
         if( session.container_id ) usage_sampler = start_usage_sampler( session )
-        // Mirror native transcripts (subagents included) into the configured archive
-        transcript_archiver = start_transcript_archiver( () => load_session( session.babysit_id ) || session )
+        // Mirror native transcripts (subagents included) into the configured archive (host mirror: P4)
+        if( !host ) transcript_archiver = start_transcript_archiver( () => load_session( session.babysit_id ) || session )
 
         // Long sessions rotate OAuth tokens while they run. Re-stamp the host
         // auth cache on each trusted writeback so a parallel launch still hits
@@ -440,10 +481,13 @@ export const cmd_monitor = async ( cmd ) => {
             // pane directly: the user-facing close adds workspace-lock and
             // ownership checks that can refuse a session closing itself
             force_close: async () => {
-                if( load_session( session.babysit_id )?.frozen_at ) {
-                    await set_container_paused( session.container_id, false ).catch( error => log.debug( `Unpause before forced close failed: ${ error.message }` ) )
+                if( host ) await stop_host_session( session )
+                else {
+                    if( load_session( session.babysit_id )?.frozen_at ) {
+                        await set_container_paused( session.container_id, false ).catch( error => log.debug( `Unpause before forced close failed: ${ error.message }` ) )
+                    }
+                    await stop_docker_container( session.container_id || session.container_name )
                 }
-                await stop_docker_container( session.container_id || session.container_name )
                 await kill_session( session.tmux_session )
                 // kill_session swallows tmux errors; a survivor earns a retry
                 if( await has_session( session.tmux_session ) ) throw new Error( `tmux session ${ session.tmux_session } is still open` )
@@ -466,8 +510,8 @@ export const cmd_monitor = async ( cmd ) => {
         const reset_controller = create_reset_controller( session, {
             clear_command: agent.reset_command || null,
             prompt: async () => {
-                const { resolve_initial_prompt, ensure_clone_safety_prompt } = await import( './start.js' )
-                return ensure_clone_safety_prompt( resolve_initial_prompt( load_monitor_config( session ).config ), mode_from_modifiers( session.modifiers ) )
+                const { resolve_initial_prompt } = await import( './start.js' )
+                return ensure_clone_safety_prompt( resolve_initial_prompt( load_monitor_config( session ).config ), mode_from_modifiers( session.modifiers ), prompt_paths( session ) )
             },
             send_text,
             wait_ready: async () => {
@@ -477,9 +521,10 @@ export const cmd_monitor = async ( cmd ) => {
         } )
 
         // Nudge agents that went quiet mid-task. Judging runs in the session
-        // container, so containerless sessions are left alone.
+        // container, or as a host `claude -p` for host launches; other
+        // containerless sessions are left alone.
         const tmux_target = session.pane_id || session.tmux_session
-        const watchdog = session.container_id ? create_watchdog( {
+        const watchdog = session.container_id || host ? create_watchdog( {
             session_name: session.tmux_session,
             idle_s: config.watchdog_idle_s,
             waiting_s: config.watchdog_waiting_s,
@@ -489,11 +534,17 @@ export const cmd_monitor = async ( cmd ) => {
             skips_idle: () => rules.some( rule => rule.on.type === `idle` ) || Boolean( thread?.has_repeat() ),
             judge: async ( { status, quiet_minutes } ) => judge_session( {
                 container_id: session.container_id,
+                host: host ? host_judge( session ) : null,
                 screen: strip_ansi( await capture_history( tmux_target, 150 ) ),
                 status,
                 quiet_minutes,
             } ),
         } ) : null
+
+        // A launch prompt the agent was not ready for waits for the tick to deliver it.
+        // A predecessor monitor that died mid-delivery left `sending`: retry it.
+        const { is_initial_prompt_ready } = await import( './start.js' )
+        if( release_initial_prompt_claim( session.babysit_id ) ) log.warn( `Deferred initial prompt delivery for ${ session.babysit_id } was interrupted; retrying it` )
 
         await start_monitor( {
             session_name: session.tmux_session,
@@ -547,6 +598,11 @@ export const cmd_monitor = async ( cmd ) => {
                 }
             },
             input_allowed: () => input_allowed( load_session( session.babysit_id ) ),
+            initial_prompt: {
+                state: () => load_session( session.babysit_id )?.initial_prompt_state,
+                ready: screen => is_initial_prompt_ready( agent, screen ),
+                deliver: target => deliver_initial_prompt( session.babysit_id, target ),
+            },
             // The record decides each tick; Docker is asked at most every
             // FROZEN_RECHECK_MS whether a mark is stale (reboot, outside
             // unpause, a freeze killed before its pause), the first time at once

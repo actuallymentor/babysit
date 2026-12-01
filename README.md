@@ -55,6 +55,7 @@ Mode: Regular → Sandbox → Mudbox (Clone forces Regular). Agent, mode and swi
 | `--sandbox` | No workspace mount; the container and its files are thrown away |
 | `--mudbox` | Read-only workspace mount |
 | `--ignore-host-agents-md` | Leave out host instructions, skills, preferences, and `~/.babysitrc` setup; keep credentials |
+| `--host` | Experimental, Linux + Claude only: run the agent on this machine, no container (no docker, devices, ports, sandbox or mudbox) |
 | `--yes` | Skip clone safety and `--config DIR/` confirmation prompts; with "audit", apply required fixes |
 | `--name NAME` | Human-readable session name (shown in babysit list, usable with open) |
 | `--config FILE` | Use FILE instead of `./babysit.yaml`; kept on resume and in clones |
@@ -86,6 +87,16 @@ config:
         exclude: ['node_modules']   # copy mode
 ```
 
+### Host mode (experimental)
+
+`babysit claude --host` runs Claude directly on this machine (Linux only) inside babysit's tmux: no container, no isolation, your real home and tools. Monitor, rules, loop, list/web, `babysit effort|stuck|exit`, resume and recovery work as in Docker.
+
+- Credentials: babysit's setup-token (or a babysit-configured API/Bedrock/Vertex route), never Claude's own `/login`. A competing route in Claude `settings.json` (user or project) refuses the launch. Nested `claude` in any shell keeps the session's account
+- Needs `tmux`, `git`, `python3` ≥3.9 and the `claude` CLI on PATH; Docker not required for `--host` launches
+- Per-session files: `~/.babysit/sessions/<id>/` (0700; token and env snapshot removed at session end), `~/.babysit/run/<id>/`
+- Teardown stops the pane's systemd scope (tmux ≥3.5 with systemd), so detached children end too; otherwise only the process group
+- Not yet: `--sandbox`, `--mudbox`, Codex/OpenCode, fork, devices, ports, `--docker`; the web can't launch host sessions; boot recovery unit (`recover init`) still needs Docker
+
 ## Sessions
 
 Status: `running` (foreground work), `waiting` (background shells/subagents), `idle`. Idle rules don't fire while waiting.
@@ -115,7 +126,7 @@ Status: `running` (foreground work), `waiting` (background shells/subagents), `i
 | `babysit auth accounts [remove NAME]` | Claude subscriptions; see [Claude accounts](#claude-accounts) |
 | `babysit auth init [--remove] [--no-linger]` | Install/remove the 10-min checker (systemd user timer / launchd) |
 | `babysit config` | Effective paths, image, defaults, web/recovery status |
-| `babysit mode` | `container` inside a session, `host` otherwise |
+| `babysit mode` | `container` inside a container session, `host` otherwise (`--host` sessions too) |
 | `babysit update [--auto]` | Update Babysit, agent tools, image, web container. `--auto`: background updates on new releases |
 
 Numbers refer to the listing of the command they're used with: `open`/`close`/`archive` → `babysit list`; `resume N` → `babysit resume` (`resume N --all` for `resume --all` rows); `recover N` → `babysit recover --dry-run`. Re-list after changes, or use IDs.

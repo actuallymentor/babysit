@@ -10,6 +10,7 @@ import { extract_session_id } from '../sessions/extract.js'
 import { write_loop_deadline } from '../statusline/render.js'
 import { agent_status as detect_agent_status, turn_running } from './activity.js'
 import { WATCHDOG_NUDGE } from './watchdog.js'
+import { owes_initial_prompt } from '../sessions/initial_prompt.js'
 
 // Poll interval for pane capture
 const POLL_INTERVAL_MS = 1_000
@@ -169,6 +170,8 @@ export const should_fire_rule = ( rule, context, now ) => {
  * @param {Function} [options.on_status] - Callback with each tick's agent status and ANSI-stripped screen
  * @param {Function} [options.on_user_input] - Callback when the web companion delivered user input
  * @param {Object|null} [options.watchdog] - Stall watchdog from create_watchdog
+ * @param {Function} [options.input_allowed] - () => false while recovery owns the pane
+ * @param {Object|null} [options.initial_prompt] - Deferred launch prompt: { state(), ready( screen ), deliver( target ) }
  * @param {Function} [options.is_frozen] - Async: the current `babysit freeze` mark, falsy when not frozen
  * @param {Function} [options.on_frozen] - Called with each mark once the monitor stood down for it (freeze waits for that), null on thaw
  * @param {Function} [options.on_exit] - Callback when session ends
@@ -195,6 +198,7 @@ export const start_monitor = async ( {
     on_user_input = null,
     watchdog = null,
     input_allowed = () => true,
+    initial_prompt = null,
     is_frozen = async () => false,
     on_frozen = null,
     on_exit,
@@ -232,23 +236,26 @@ export const start_monitor = async ( {
     let acked_mark = null
     let limit_seen = false
 
-    const begin_action = ( rule, now ) => {
-
-        log.info( `Rule matched: on=${ rule.on.type }${ rule.on.value ? ` (${ rule.on.value })` : `` }` )
-        rule.last_fired_at = now
+    // Long segmented actions wait for the agent between messages. Keep the
+    // monitor heartbeat and pane publishing alive while that happens, but
+    // give the work exclusive ownership of tmux input.
+    const own_input = ( work, failure ) => {
         action_busy = true
-        if( rule.on.type !== `watchdog` ) thread?.event( `rule`, `Rule on ${ rule.on.type }${ rule.on.value ? ` ${ rule.on.value }` : `` } fired`, { on: rule.on.type } )
-
-        // Long segmented actions wait for the agent between messages. Keep the
-        // monitor heartbeat and pane publishing alive while that happens, but
-        // give the action exclusive ownership of tmux input.
         action_task = Promise.resolve()
-            .then( () => execute_action_fn( agent_target, rule.do, config, { launch_channel } ) )
-            .catch( error => log.error( `Action failed: ${ error.message }` ) )
+            .then( work )
+            .catch( error => log.error( `${ failure }: ${ error.message }` ) )
             .finally( () => {
                 action_busy = false
                 reset_after_action = true
             } )
+    }
+
+    const begin_action = ( rule, now ) => {
+
+        log.info( `Rule matched: on=${ rule.on.type }${ rule.on.value ? ` (${ rule.on.value })` : `` }` )
+        rule.last_fired_at = now
+        if( rule.on.type !== `watchdog` ) thread?.event( `rule`, `Rule on ${ rule.on.type }${ rule.on.value ? ` ${ rule.on.value }` : `` } fired`, { on: rule.on.type } )
+        own_input( () => execute_action_fn( agent_target, rule.do, config, { launch_channel } ), `Action failed` )
 
     }
 
@@ -256,14 +263,7 @@ export const start_monitor = async ( {
     const begin_delivery = ( { item, interrupt } ) => {
 
         log.info( `Queue: delivering ${ item.trigger } item ${ item.id }${ interrupt ? ` (interrupt)` : `` }` )
-        action_busy = true
-        action_task = Promise.resolve()
-            .then( () => thread.deliver( item, agent_target ) )
-            .catch( error => log.error( `Queue delivery failed: ${ error.message }` ) )
-            .finally( () => {
-                action_busy = false
-                reset_after_action = true
-            } )
+        own_input( () => thread.deliver( item, agent_target ), `Queue delivery failed` )
 
     }
 
@@ -386,6 +386,14 @@ export const start_monitor = async ( {
             // Clean ANSI sequences
             const clean_output = strip_ansi( raw_output )
 
+            // A startup dialog (trust defaults to "No, exit") or a launch prompt
+            // still owed keeps every Babysit submission off the pane: rules, loop,
+            // watchdog, control, YOLO and web messages. Web keys and typing pass.
+            const startup_dialog = agent?.startup_dialog?.( clean_output ) || null
+            const prompt_state = initial_prompt?.state() || null
+            const submit_blocked = Boolean( startup_dialog ) || owes_initial_prompt( prompt_state )
+            const can_type = !submit_blocked && input_allowed()
+
             // Track idle state
             const idle_seconds = idle_tracker.update( clean_output )
 
@@ -470,7 +478,7 @@ export const start_monitor = async ( {
                         activity: agent_status,
                         turn,
                         idle_seconds,
-                        input_allowed: input_allowed(),
+                        input_allowed: can_type,
                         logout: shows_logout( clean_output, agent ),
                         limit: limit_shown,
                         stuck: is_stuck(),
@@ -499,10 +507,17 @@ export const start_monitor = async ( {
                 break
             }
 
+            // The deferred launch prompt goes in once the agent can take it
+            if( prompt_state === `pending` && !startup_dialog && !action_busy && !control_bridge?.busy && initial_prompt.ready( clean_output ) ) {
+                own_input( () => initial_prompt.deliver( agent_target ), `Deferred initial prompt failed` )
+                await wait_fn( POLL_INTERVAL_MS )
+                continue
+            }
+
             // YOLO: accept prompts that still stop the agent, the way a person
             // would. Babysit's own input owners finish first.
             const dialog = approve_dialogs && agent?.yolo_dialog?.( clean_output )
-            if( dialog && !action_busy && !control_bridge?.busy && input_allowed() && Date.now() >= approval_ready_at ) {
+            if( dialog && !action_busy && !control_bridge?.busy && can_type && Date.now() >= approval_ready_at ) {
                 log.info( `YOLO answered "${ dialog.answer }" to "${ dialog.question }"${ dialog.title ? ` (${ dialog.title.slice( 0, 120 ) })` : `` }` )
                 await send_keys_fn( agent_target, `Enter` )
                 thread?.event( `dialog`, `Answered "${ dialog.answer }" to "${ dialog.question }"`.slice( 0, 300 ) )
@@ -513,9 +528,10 @@ export const start_monitor = async ( {
             }
 
             // Publish first, then claim a bounded request batch. A person's web
-            // message is never refused: it may interrupt the agent or a rule.
+            // message may interrupt the agent or a rule; only a blocked
+            // submission (startup dialog, owed launch prompt) refuses it.
             let bridge_sent = false
-            control_bridge?.tick( { blocked: action_busy || !input_allowed(), busy: agent_status === `running` } )
+            control_bridge?.tick( { blocked: action_busy || !can_type, busy: agent_status === `running` } )
             if( web_bridge ) {
                 try {
                     await web_bridge.publish( {
@@ -525,7 +541,7 @@ export const start_monitor = async ( {
                     // Polls reserve input briefly; leave web requests queued rather
                     // than claiming and rejecting them during an empty poll.
                     if( !control_bridge?.busy ) {
-                        const bridge_result = await web_bridge.process_requests()
+                        const bridge_result = await web_bridge.process_requests( { submit_blocked } )
                         bridge_sent = bridge_result.sent
                     }
                 } catch ( error ) {
@@ -554,7 +570,7 @@ export const start_monitor = async ( {
                 continue
             }
 
-            if( action_busy || control_bridge?.busy || !input_allowed() ) {
+            if( action_busy || control_bridge?.busy || !can_type ) {
                 await wait_fn( POLL_INTERVAL_MS )
                 continue
             }

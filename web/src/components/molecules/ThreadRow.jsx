@@ -108,7 +108,7 @@ const Check = styled.input`
     width: 1.125rem;
 `
 
-const MODE_BADGES = [ `yolo`, `sandbox`, `mudbox`, `clone`, `loop` ]
+const MODE_BADGES = [ `host`, `yolo`, `sandbox`, `mudbox`, `clone`, `loop` ]
 
 /**
  * One thread in a list: glyph, agent, name, age, preview, badges. Touch rows

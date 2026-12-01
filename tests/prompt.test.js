@@ -2,7 +2,8 @@ import { describe, it, expect } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { build_system_prompt } from '../src/modes/prompt.js'
+import { build_system_prompt, ensure_clone_safety_prompt } from '../src/modes/prompt.js'
+import { BABYSIT_PROMPT_MARKERS, HOST_PROMPT_MARKER, base, clone } from '../src/system_prompt/index.js'
 import { load_monitor_config } from '../src/cli/monitor.js'
 import {
     is_initial_prompt_ready,
@@ -108,6 +109,60 @@ describe( `build_system_prompt`, () => {
     it( `does not embed sandbox text when sandbox is false`, () => {
         const prompt = build_system_prompt( { yolo: true } )
         expect( prompt ).not.toContain( `Sandbox:` )
+    } )
+
+} )
+
+describe( `host system prompt`, () => {
+
+    const workspace = `/home/me/projects/app`
+    const original = `/home/me/src/app`
+    const container_only = /\/workspace\b|\/original\b|sudo|xvfb|Puppeteer|host\.docker\.internal|container/i
+
+    it( `keeps the Docker base byte-identical to SPECIFICATION.md`, () => {
+        const spec = readFileSync( new URL( `../SPECIFICATION.md`, import.meta.url ), `utf8` )
+        const [ , documented ] = spec.match( /The coding agent is provided this system prompt:\n\n```\n([\s\S]*?)\n```/ )
+        expect( base ).toBe( documented )
+        expect( build_system_prompt( {} ) ).toBe( base )
+        expect( build_system_prompt( { clone: true }, { workspace, original } ) ).toBe( `${ base }\n\n${ clone }` )
+    } )
+
+    it( `describes the real machine and path, with no container text`, () => {
+        const prompt = build_system_prompt( { host: true }, { workspace } )
+        expect( prompt.startsWith( HOST_PROMPT_MARKER ) ).toBe( true )
+        expect( prompt ).toContain( `Workspace: ${ workspace }.` )
+        expect( prompt ).toContain( `the user's real machine` )
+        expect( prompt ).toContain( `Nothing isolates you` )
+        expect( prompt ).toContain( `read ~/.agents/AGENTS.md` )
+        expect( prompt ).toContain( `Never add Co-Authored-By commit lines` )
+        expect( prompt ).toContain( `babysit exit` )
+        // Its only mentions: saying there is no container and no sudo
+        expect( prompt.replace( `No container:`, `` ).replace( `never use sudo`, `` ) ).not.toMatch( container_only )
+    } )
+
+    it( `uses real paths in host clone and yolo prompts`, () => {
+        const prompt = build_system_prompt( { host: true, clone: true, yolo: true }, { workspace, original } )
+        expect( prompt ).toContain( `Clone: ${ workspace } is a copy of ${ original }. Work in ${ workspace }. Modify ${ original } only when explicitly instructed.` )
+        expect( prompt ).toContain( `YOLO mode:` )
+        expect( prompt ).not.toContain( `/workspace` )
+        expect( prompt ).not.toContain( `/original` )
+    } )
+
+    it( `exports both markers for transcript readers`, () => {
+        expect( BABYSIT_PROMPT_MARKERS ).toEqual( [ `Running inside a Babysit container.`, HOST_PROMPT_MARKER ] )
+        expect( base.startsWith( BABYSIT_PROMPT_MARKERS[ 0 ] ) ).toBe( true )
+    } )
+
+    it( `guards host clones with the real paths, once`, () => {
+        const mode = { host: true, clone: true }
+        const guarded = ensure_clone_safety_prompt( `Custom task`, mode, { workspace, original } )
+        expect( guarded ).toBe( `Custom task\n\nClone: ${ workspace } is a copy of ${ original }. Work in ${ workspace }. Modify ${ original } only when explicitly instructed. Dependencies and ignored build output are not copied; install them before use.` )
+        expect( ensure_clone_safety_prompt( guarded, mode, { workspace, original } ) ).toBe( guarded )
+        expect( ensure_clone_safety_prompt( build_system_prompt( mode, { workspace, original } ), mode, { workspace, original } ) ).toBe( build_system_prompt( mode, { workspace, original } ) )
+        expect( ensure_clone_safety_prompt( ``, mode, { workspace, original } ) ).not.toContain( `/original` )
+        // Docker keeps its fixed text
+        expect( ensure_clone_safety_prompt( `Custom task`, { clone: true } ) ).toBe( `Custom task\n\n${ clone }` )
+        expect( ensure_clone_safety_prompt( `Custom task`, { host: true } ) ).toBe( `Custom task` )
     } )
 
 } )
@@ -333,6 +388,20 @@ Welcome back Mentor!
         expect( is_initial_prompt_ready( claude, `Welcome to Claude Code v2.1.237` ) ).toBe( false )
     } )
 
+    it( `recognises a resumed Claude composer under recent prompt history (no banner)`, () => {
+        // Live S0 e2e: a short resumed conversation leaves a past `❯ prompt` in the last 8 lines
+        const output = `
+❯ Reply with exactly: LOOPED
+● LOOPED
+✻ Churned for 2s · done 11:07 AM
+────────────────────────────────────────
+❯ 
+────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+`
+        expect( is_initial_prompt_ready( claude, output ) ).toBe( true )
+    } )
+
     it( `rejects Claude's theme dialog even if its footer is visible`, () => {
         const output = `
 Welcome to Claude Code v2.1.237
@@ -340,6 +409,26 @@ Choose the text style that looks best with your terminal
 ? for shortcuts
 `
         expect( is_initial_prompt_ready( claude, output ) ).toBe( false )
+    } )
+
+    it( `rejects Claude 2.1.330's folder trust and API-key dialogs even under a footer`, () => {
+        // Verbatim from the S0 spike; the trust default is "No, exit"
+        const trust = `
+ Quick safety check: Is this a project you created or one you trust?
+ ❯ No, exit
+   Yes, I trust this folder
+ Enter to confirm · Esc to cancel
+⏵⏵ bypass permissions on (shift+tab to cycle)
+`
+        const api_key = `
+  Detected a custom API key in your environment
+  Do you want to use this API key?
+    Yes
+  ❯ No (recommended)
+? for shortcuts
+`
+        expect( is_initial_prompt_ready( claude, trust ) ).toBe( false )
+        expect( is_initial_prompt_ready( claude, api_key ) ).toBe( false )
     } )
 
     it( `does not treat early Claude pane echo as ready`, () => {

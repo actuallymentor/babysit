@@ -41,6 +41,7 @@
         "sandbox": false,
         "mudbox": false,
         "ignore_host_agents_md": false,
+        "host": false,
         "yes": false,
         "help": false,
         "version": false,
@@ -87,6 +88,7 @@
         "sandbox": false,
         "mudbox": false,
         "ignore_host_agents_md": true,
+        "host": false,
         "yes": false,
         "help": false,
         "version": false,
@@ -136,6 +138,7 @@
         "sandbox": true,
         "mudbox": false,
         "ignore_host_agents_md": false,
+        "host": false,
         "yes": false,
         "help": false,
         "version": false,
@@ -185,6 +188,7 @@
         "sandbox": false,
         "mudbox": true,
         "ignore_host_agents_md": false,
+        "host": false,
         "yes": false,
         "help": false,
         "version": false,
@@ -229,6 +233,7 @@
       "clone": false,
       "loop": false,
       "ignore_host_agents_md": false,
+      "host": false,
       "ports": [],
       "log": false,
       "args": []
@@ -246,6 +251,7 @@
       "clone": false,
       "loop": true,
       "ignore_host_agents_md": false,
+      "host": false,
       "ports": [
         "3000:3000"
       ],
@@ -268,6 +274,7 @@
       "clone": false,
       "loop": false,
       "ignore_host_agents_md": true,
+      "host": false,
       "ports": [],
       "log": "out.log",
       "args": [],
@@ -286,6 +293,7 @@
       "clone": false,
       "loop": false,
       "ignore_host_agents_md": false,
+      "host": false,
       "ports": [],
       "log": false,
       "args": []
@@ -303,6 +311,7 @@
       "clone": true,
       "loop": false,
       "ignore_host_agents_md": false,
+      "host": false,
       "ports": [],
       "log": false,
       "args": []
@@ -325,7 +334,8 @@
       "clone": false,
       "sandbox": false,
       "mudbox": false,
-      "ignore_host_agents_md": false
+      "ignore_host_agents_md": false,
+      "host": false
     },
     {
       "yolo": true,
@@ -337,7 +347,8 @@
       "clone": true,
       "sandbox": true,
       "mudbox": true,
-      "ignore_host_agents_md": true
+      "ignore_host_agents_md": true,
+      "host": false
     },
     {
       "yolo": false,
@@ -349,7 +360,8 @@
       "clone": false,
       "sandbox": false,
       "mudbox": false,
-      "ignore_host_agents_md": false
+      "ignore_host_agents_md": false,
+      "host": false
     }
   ],
   "merge_resume_flags": [
@@ -365,6 +377,7 @@
       "sandbox": false,
       "mudbox": false,
       "ignore_host_agents_md": false,
+      "host": false,
       "name": "stored",
       "log": false,
       "config": false,
@@ -384,6 +397,7 @@
       "sandbox": false,
       "mudbox": false,
       "ignore_host_agents_md": false,
+      "host": false,
       "name": "n",
       "log": "",
       "config": false,
@@ -403,6 +417,7 @@
       "sandbox": false,
       "mudbox": false,
       "ignore_host_agents_md": false,
+      "host": false,
       "name": "stored",
       "log": false,
       "config": false,
@@ -423,6 +438,7 @@
       "sandbox": true,
       "mudbox": true,
       "ignore_host_agents_md": true,
+      "host": false,
       "name": "stored",
       "log": false,
       "config": false,
@@ -442,6 +458,7 @@
       "sandbox": true,
       "mudbox": true,
       "ignore_host_agents_md": true,
+      "host": false,
       "name": "n",
       "log": "",
       "config": false,
@@ -461,6 +478,7 @@
       "sandbox": true,
       "mudbox": true,
       "ignore_host_agents_md": true,
+      "host": false,
       "name": "stored",
       "log": false,
       "config": false,
@@ -481,6 +499,7 @@
       "sandbox": false,
       "mudbox": false,
       "ignore_host_agents_md": false,
+      "host": false,
       "name": "stored",
       "log": false,
       "config": false,
@@ -500,6 +519,7 @@
       "sandbox": false,
       "mudbox": false,
       "ignore_host_agents_md": false,
+      "host": false,
       "name": "n",
       "log": "",
       "config": false,
@@ -519,6 +539,7 @@
       "sandbox": false,
       "mudbox": false,
       "ignore_host_agents_md": false,
+      "host": false,
       "name": "stored",
       "log": false,
       "config": false,

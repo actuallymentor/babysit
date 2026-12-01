@@ -12,7 +12,8 @@ import { publish_thread } from '../web_bridge/publish.js'
 import { create_queue_executor, select_queue_item } from '../queue/executor.js'
 import { seed_thread_queue } from '../queue/seed.js'
 import { loop_idle_timeout } from '../modes/loop.js'
-import { container_python, ingest_source, live_roots } from './ingest.js'
+import { container_python, host_python, ingest_source, live_roots } from './ingest.js'
+import { session_host_roots } from '../runtime/host/layout.js'
 import { append_journal, read_journal, read_thread_meta, update_thread_meta } from './journal.js'
 import { edit_queue, mutate_queue, new_queue_item, settle_after_restart, settle_dropped_asks } from './queue.js'
 import { assess_readiness, needs_of } from './readiness.js'
@@ -114,8 +115,10 @@ export const create_thread_runtime = ( {
         bridge_directory = WEB_BRIDGE_DIR,
         send_text_fn = send_text,
         settings = summary_settings(),
-        run_python = session.container_id ? container_python( session.container_id ) : null,
-        roots = live_roots( session ),
+        // Host launches read the user's own store with the launch's python
+        run_python = session.runtime === `host` ? host_python( { python: session.host_launch?.python } )
+            : session.container_id ? container_python( session.container_id ) : null,
+        roots = session.runtime === `host` ? session_host_roots( session ) : live_roots( session ),
     } = deps
 
     const thread_id = session.thread_id || session.babysit_id

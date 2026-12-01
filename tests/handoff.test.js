@@ -7,6 +7,7 @@ import { join, relative } from 'path'
 
 import { get_agent } from '../src/agents/index.js'
 import { HANDOFF_MAX_CHARS, READ_TRANSCRIPT, build_handoff_markdown, read_parent_transcript } from '../src/sessions/handoff.js'
+import { base_host } from '../src/system_prompt/index.js'
 
 // Each case starts python3 for the reader: seconds on a loaded host, past bun's 5 s default
 setDefaultTimeout( 30_000 )
@@ -38,6 +39,7 @@ describe( `parent transcript reader`, () => {
         mkdirSync( project, { recursive: true } )
         writeFileSync( join( project, `abc.jsonl` ), jsonl( [
             { type: `user`, message: { role: `user`, content: `Running inside a Babysit container. Workspace: /workspace.` } },
+            { type: `user`, message: { role: `user`, content: base_host( `/home/me/project` ) } },
             { type: `user`, message: { role: `user`, content: `Fix the login bug` } },
             { type: `user`, isMeta: true, message: { role: `user`, content: `<local-command-stdout>meta</local-command-stdout>` } },
             { type: `assistant`, message: { role: `assistant`, content: [ { type: `thinking`, thinking: `hidden` }, { type: `text`, text: `Looking at auth.js` } ] } },

@@ -85,6 +85,33 @@ if(agent === 'codex') {
         expect( mirror ).toEqual( JSON.parse( readFileSync( join( directory, `output`, `identity.json` ), `utf8` ) ) )
     } )
 
+    it( `writes receipts to BABYSIT_RECEIPT_DIR off /home/node (host sessions)`, () => {
+        const receipts = join( directory, `session`, `receipts` )
+        env.BABYSIT_RECOVERY_IDENTITY = `1`
+        env.BABYSIT_RECEIPT_DIR = receipts
+        execute( `claude`, [ { hook_event_name: `SessionStart`, session_id: `root` } ] )
+        expect( JSON.parse( readFileSync( join( receipts, `launch-1.json` ), `utf8` ) ).session_id ).toBe( `root` )
+        expect( existsSync( join( directory, `output`, `identity.json` ) ) ).toBe( true )
+    } )
+
+    it( `runs Claude hooks without tomllib (Python < 3.11)`, () => {
+        // A sitecustomize that hides tomllib stands in for macOS/older Pythons
+        const shadow = join( directory, `shadow` )
+        mkdirSync( shadow )
+        writeFileSync( join( shadow, `tomllib.py` ), `raise ImportError('no tomllib here')\n` )
+        env.PYTHONPATH = shadow
+        expect( execute( `claude`, [ { hook_event_name: `SessionStart`, session_id: `root` } ] ) ).toBeNull()
+        expect( JSON.parse( readFileSync( join( directory, `output`, `identity.json` ), `utf8` ) ).session_id ).toBe( `root` )
+    } )
+
+    it( `refuses a world-readable capture dir and logs the hook error`, () => {
+        mkdirSync( join( directory, `output` ), { mode: 0o755 } )
+        chmodSync( join( directory, `output` ), 0o755 )
+        execute( `claude`, [ { hook_event_name: `SessionStart`, session_id: `root` } ] )
+        expect( existsSync( join( directory, `output`, `identity.json` ) ) ).toBe( false )
+        expect( readFileSync( join( directory, `output`, `hook-errors.log` ), `utf8` ) ).toContain( `unsafe capture directory` )
+    } )
+
     it( `captures only the final Claude reply and preserves it through empty events`, () => {
         const record = execute( `claude`, [
             { hook_event_name: `SessionStart`, session_id: `root` },
@@ -275,6 +302,17 @@ main()
         expect( settings.hooks.Stop ).toHaveLength( 2 )
         for( const name of [ `SessionStart`, `UserPromptSubmit`, `StopFailure`, `Notification` ] ) expect( settings.hooks[ name ] ).toHaveLength( 1 )
         expect( settings.hooks.Notification[ 0 ].matcher ).toBe( `permission_prompt` )
+        // Docker's command stays byte-identical
+        expect( settings.hooks.Stop[ 1 ].hooks[ 0 ].command ).toBe( `python3 ${ COMPLETION_HELPER_PATH } claude` )
+    } )
+
+    it( `shell-quotes host interpreter and helper paths`, () => {
+        const settings = add_completion_hooks( {}, `claude`, { python: `/usr/bin/python3`, helper: `/home/a b/it's/capture.py` } )
+        const { command } = settings.hooks.Stop[ 0 ].hooks[ 0 ]
+        expect( command ).toBe( `/usr/bin/python3 '/home/a b/it'\\''s/capture.py' claude` )
+        // The shell hands python exactly the path
+        const argv = spawnSync( `sh`, [ `-c`, command.replace( `/usr/bin/python3`, `printf '%s\\n'` ) ], { encoding: `utf8` } ).stdout.trim().split( `\n` )
+        expect( argv ).toEqual( [ `/home/a b/it's/capture.py`, `claude` ] )
     } )
 
     describe( `launch event channel`, () => {

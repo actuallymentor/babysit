@@ -28,6 +28,12 @@ const INITIAL_PROMPT_BLOCKERS = [
     /Update available/i,
     /Bypass Permissions mode/i,
     /Do you trust the files in this folder/i,
+    // 2.1.330+ folder trust (default "No, exit": never answer it with Enter)
+    /Quick safety check/i,
+    /Yes, I trust this folder/i,
+    // An ANTHROPIC_API_KEY in the env asks once; the answer persists
+    /Detected a custom API key/i,
+    /Do you want to use this API key/i,
 ]
 
 // Claude Code <=2.1.28x shows "? for shortcuts" under an idle composer; 2.1.287+
@@ -41,11 +47,40 @@ const COMPOSER_FOOTERS = [ /\?\s+for shortcuts/i, /shift\+tab to cycle/i ]
 const has_bottom_composer = output => {
 
     const tail = output.split( `\n` ).filter( line => line.trim() ).slice( -8 )
-    const input = tail.findIndex( line => /^\s*❯(?!\s*\d+\.)/.test( line ) )
+    // The live input line is the last one: history above it shows past `❯ prompt` lines too
+    const input = tail.findLastIndex( line => /^\s*❯(?!\s*\d+\.)/.test( line ) )
 
     return input !== -1
         && /^\s*[─╌-]{10,}/.test( tail[ input + 1 ] || `` )
         && COMPOSER_FOOTERS.some( pattern => tail.slice( input + 1 ).some( line => pattern.test( line ) ) )
+
+}
+
+// Startup dialogs that own the pane before the composer exists. Trust and
+// bypass default to "No, exit": any Enter Babysit sends there ends Claude.
+const STARTUP_DIALOGS = [
+    [ `trust`, [ /Quick safety check/i, /Yes, I trust this folder/i, /Do you trust the files in this folder/i ] ],
+    [ `api_key`, [ /Detected a custom API key/i, /Do you want to use this API key/i ] ],
+    [ `onboarding`, [ /Choose the text style/i, /Select (?:a )?login method/i, /Press Enter to continue/i, /Bypass Permissions mode/i ] ],
+]
+
+// The theme picker's preview makes it the tallest; the composer check keeps history out
+const STARTUP_DIALOG_LINES = 40
+
+/**
+ * Name the startup dialog holding the pane bottom. Only the bottom counts:
+ * the same words in transcript history above a live composer never match.
+ * @param {string} screen - ANSI-free pane capture
+ * @returns {'trust'|'api_key'|'onboarding'|null} Dialog kind
+ */
+export const startup_dialog = screen => {
+
+    if( has_bottom_composer( screen ) ) return null
+
+    const tail = screen.split( `\n` ).filter( line => line.trim() ).slice( -STARTUP_DIALOG_LINES ).join( `\n` )
+    const [ kind ] = STARTUP_DIALOGS.find( ( [ , patterns ] ) => patterns.some( pattern => pattern.test( tail ) ) ) || []
+
+    return kind || null
 
 }
 
@@ -273,6 +308,9 @@ export const claude = {
     // First-run/theme/trust screens reuse the splash and consume Enter too.
     // The shortcuts footer appears only with the interactive composer.
     initial_prompt_ready: is_initial_prompt_ready,
+
+    // Trust, API-key and first-run screens: Babysit keeps its input off them
+    startup_dialog,
 
     // `babysit reset`: new conversation in the same process
     reset_command: `/clear`,

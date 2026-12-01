@@ -1,4 +1,4 @@
-import { constants, closeSync, fstatSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
@@ -42,6 +42,9 @@ export function control_store( input, env = process.env ) {
     if( !UUID.test( launch_id || `` ) || input.launch_id !== launch_id ) throw new Error( `Control launch is unavailable or stale; start a new managed session.` )
     const directory = control_directory( env )
     mkdirSync( directory, { recursive: true, mode: 0o700 } )
+    // Shared /tmp on a host: never follow a planted dir or use a foreign one
+    const status = lstatSync( directory )
+    if( !status.isDirectory() || status.uid !== process.getuid() || status.mode & 0o077 ) throw new Error( `Unsafe control directory` )
     const file = id => {
         if( !UUID.test( id || `` ) ) throw new Error( `Invalid control request id` )
         return join( directory, `${ id }.json` )

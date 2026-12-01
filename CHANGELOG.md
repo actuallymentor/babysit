@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.14.0 — 2026-12-01
+
+### Added
+- Experimental `--host` (Linux, Claude, regular + clone): the agent runs on this machine inside babysit's tmux, no container. Same monitor, rules, loop, list/web, effort/stuck/exit, resume and boot recovery. Babysit credentials only (setup-token or a babysit-configured API route), never Claude's own `/login`; nested `claude` in any shell keeps the session's account. Teardown stops the pane's systemd scope, so detached children go too. Refused with `--docker`, devices, ports, `--sandbox`, `--mudbox`, fork and non-Claude agents.
+- `host` badge in `babysit list` and the web sidebar.
+
+### Fixed
+- Claude 2.1.330+ folder-trust and API-key dialogs no longer swallow the launch prompt: it waits and is typed once Claude is ready (Docker too). Rules, the loop, the watchdog and web messages never press Enter into a startup dialog.
+- Resumed or recovered Claude sessions with a short history became ready again (readiness read a past prompt as the composer).
+- Completion capture: hook failures are logged to `hook-errors.log` instead of silently dropping identity and replies; zsh hook runners accepted; Python < 3.11 works for Claude.
+- `--env-exclude` warns when it drops keys the rc excludes by default.
+
 ## 2.13.2 — 2026-11-30
 
 ### Fixed

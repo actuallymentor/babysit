@@ -25,11 +25,13 @@ import { setup_github_cli_credentials } from '../credentials/github.js'
 import { pick_devices } from '../devices/kinds.js'
 import { REMOTE_KINDS, setup_remote_credentials } from '../remote/store.js'
 import { resolve_claude_login } from './claude_accounts.js'
+import { HOST_ROUTE_ENV, claude_settings_route } from './claude_token.js'
 import { private_credential_tmpdir, build_private_tmpfile } from '../utils/tmpfile.js'
 import {
     BABYSIT_RC_CONTAINER_PATH,
     DEFAULT_BABYSIT_RC_PATH,
     DEFAULT_DOCKER_SOCKET,
+    build_agent_command,
     docker_daemon_status,
     resolve_docker_socket_path,
     shell_quote,
@@ -42,8 +44,10 @@ import {
 } from '../docker/file_transport.js'
 import { warn_if_unrecognized_watchtower_is_running } from '../docker/watchtower.js'
 import { image_facts } from '../docker/facts.js'
-import { build_system_prompt } from '../modes/prompt.js'
-import { clone as clone_prompt } from '../system_prompt/index.js'
+import { build_system_prompt, ensure_clone_safety_prompt } from '../modes/prompt.js'
+import { host_refusal, host_resume_refusal } from '../modes/host.js'
+import { host_identity, prepare_host_launch, sweep_stale_host_sessions } from '../runtime/host/index.js'
+import { defer_initial_prompt } from '../sessions/initial_prompt.js'
 import { confirm_continue_with_unauthenticated_agents } from '../agents/auth.js'
 import { launch_auth_cache_contexts, local_auth_state } from '../agents/auth_gate.js'
 import { acquire_host_auth_lease } from '../agents/auth_lease.js'
@@ -59,6 +63,7 @@ import {
     list_stored_sessions,
     generate_session_id,
     session_original_workspace,
+    session_runtime,
     session_workspace,
     update_session,
     fork_lineage,
@@ -295,6 +300,9 @@ export const recover_clone_container = async ( session = {}, {
     state_options = {},
 } = {} ) => {
 
+    // A host session leaves no container behind
+    if( session_runtime( session ) === `host` ) return false
+
     const container = session.container_id || session.container_name
     const state = await inspect_container( container )
     if( !state ) return false
@@ -355,19 +363,8 @@ export const resolve_initial_prompt = ( config = {} ) => {
 
 }
 
-/**
- * Clone safety is mandatory because /original stays writable for deliberate
- * merge-back work. Existing custom or empty prompts still receive the guard.
- * @param {string} prompt - Configured launch prompt
- * @param {Object} mode - Active launch mode
- * @returns {string} Prompt with clone safety instructions when required
- */
-export const ensure_clone_safety_prompt = ( prompt, mode = {} ) => {
-
-    if( !mode.clone || prompt.includes( clone_prompt ) ) return prompt
-    return [ prompt, clone_prompt ].filter( Boolean ).join( `\n\n` )
-
-}
+// Clone safety guard lives with the prompt builders (host + Docker variants)
+export { ensure_clone_safety_prompt }
 
 /**
  * Decide whether Babysit should type the configured startup prompt.
@@ -965,13 +962,120 @@ export const create_launch_transaction = ( {
 }
 
 /**
+ * Every Docker and host-runtime call the launch phases make. Swappable so a
+ * test can prove a host launch never reaches Docker.
+ */
+export const LAUNCH_SEAMS = {
+    docker_socket: resolve_docker_socket_path,
+    docker_daemon: docker_daemon_status,
+    watchtower: warn_if_unrecognized_watchtower_is_running,
+    image_facts,
+    docker_identity,
+    prepare_docker_launch,
+    container_image,
+    recover_clone_container,
+    host_identity,
+    prepare_host_launch,
+    record_progress: record_launch_progress,
+    update_session,
+    write_loop_deadline,
+    create_session,
+    has_session,
+    send_text,
+    wait_ready: wait_for_initial_prompt_ready,
+    defer_initial_prompt,
+    wait,
+}
+
+/**
+ * Warn when a typed --env-exclude drops `default: false` rc groups: the list
+ * replaces the defaults, so those values reach the agent. Launcher picks are
+ * deliberate and never warn.
+ * @param {Object} flags - Parsed launch flags
+ * @param {Object} [options]
+ * @param {Object|null} [options.env_picks] - The launcher's picks, when it chose
+ * @param {Object[]} [options.groups] - ~/.babysitrc groups (names only)
+ * @param {boolean} [options.host] - Host launch: nothing contains the values
+ * @returns {string|null} Warning text
+ */
+export const env_exclude_warning = ( flags = {}, { env_picks = null, groups = [], host = false } = {} ) => {
+
+    if( !flags.env_exclude || env_picks ) return null
+
+    const dropped = default_env_exclude( groups ).filter( key => !flags.env_exclude.includes( key ) )
+    if( !dropped.length ) return null
+
+    const reach = host ? `will reach the agent, which runs as you on this machine with no container` : `will reach the agent`
+    return `--env-exclude replaces the default exclusions; ${ dropped.join( `, ` ) } ${ reach }. List them to keep them out.`
+
+}
+
+/**
+ * Why a host launch on a babysit account must stop: the agent reads the
+ * user's and the project's settings files, whose `env` routes and
+ * apiKeyHelper outrank the account token, and no env scrub reaches them.
+ * @param {Object} options
+ * @param {Object} options.mode - Launch mode descriptor
+ * @param {Object|null} options.account - Selected babysit Claude account
+ * @param {Object} options.env - Launch env (finds CLAUDE_CONFIG_DIR)
+ * @param {string} [options.workspace] - Dir the agent runs in (project settings)
+ * @param {Function} [options.settings_route] - claude_settings_route seam
+ * @returns {string|null}
+ */
+export const host_settings_refusal = ( { mode, account, env, workspace = null, settings_route = claude_settings_route } ) => {
+
+    const route = mode.host && account && settings_route( { env, workspace, env_keys: HOST_ROUTE_ENV } )
+    return route ? `${ route.path } sets ${ route.key }, which would replace the babysit account in a --host session; remove it there, or run without --host.` : null
+
+}
+
+/**
+ * Docker preconditions of a launch: socket, daemon, Watchtower and the image
+ * inspect. A host launch makes none of these calls.
+ * @param {Object} mode - Launch mode descriptor
+ * @param {Object} [seams] - LAUNCH_SEAMS
+ * @returns {{ docker_socket_path: string|null, docker_id: string|null, watchtower_check: Promise|null }}
+ */
+export const prepare_runtime = ( mode, seams = LAUNCH_SEAMS ) => {
+
+    if( mode.host ) return { docker_socket_path: null, docker_id: null, watchtower_check: null }
+
+    const docker_socket_path = mode.docker ? seams.docker_socket() : null
+    if( mode.docker && !docker_socket_path ) {
+        log.error( `--docker requested, but no local Docker socket is available on the host.` )
+        log.error( `Checked ${ DEFAULT_DOCKER_SOCKET }, Docker Desktop's macOS user socket, DOCKER_HOST, and the active Docker context.` )
+        throw new Error( `Session launch aborted; see diagnostic above` )
+    }
+
+    const docker_status = time_phase_sync( `docker daemon`, seams.docker_daemon )
+    if( !docker_status.available ) {
+        print_error( `Docker is not running or is not reachable.` )
+        if( docker_status.reason ) print_error( docker_status.reason )
+        print_error( `Start Docker and try again.` )
+        throw new Error( `Session launch aborted; see diagnostic above` )
+    }
+
+    // Confirmed Watchtower releases either honor Babysit's opt-out label or
+    // require explicit targets. Warn loudly when a similarly named daemon has
+    // not been confirmed safe. `docker ps` can take seconds on a busy daemon,
+    // so it runs alongside the launch and is awaited before tmux appears.
+    const watchtower_check = time_phase( `watchtower inspection`, seams.watchtower, { slow_ms: Infinity } )
+
+    // Start the image inspect now so it overlaps credential and account work
+    seams.image_facts()
+
+    return { docker_socket_path, docker_id: docker_status.id, watchtower_check }
+
+}
+
+/**
  * Phase 1: everything decided before any credential is touched (agent,
  * resume target, mode, Claude login, workspace/clone, launch identity),
  * ending with the saved `preparing` record so a power loss can recover it.
  * @param {Object} cmd - Parsed command
  * @returns {Promise<Object>} Launch context, with its failure transaction
  */
-async function resolve_launch( cmd ) {
+async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
 
     const { agent: agent_name, flags, passthrough } = cmd
 
@@ -1052,6 +1156,8 @@ async function resolve_launch( cmd ) {
             ...protected_recovery_paths,
         ],
     } )
+    // Crashed host launches leave session secrets and run dirs behind
+    sweep_stale_host_sessions()
 
     // Build mode descriptor
     const mode = {
@@ -1062,10 +1168,27 @@ async function resolve_launch( cmd ) {
         ...pick_devices( flags ),
         clone: Boolean( flags.clone || stored_is_clone ),
         ignore_host_agents_md: should_ignore_host_agent_context( flags, sticky_session ),
+        // Runtime is fixed per conversation: a host record resumes on the host
+        host: Boolean( flags.host || stored_resume_session && session_runtime( stored_resume_session ) === `host` ),
+    }
+
+    // Everything --host cannot honour fails here, before the record is saved
+    const host_blocker = host_refusal( {
+        flags, mode, agent: agent.name, fork: Boolean( cmd.fork ),
+        stored_runtime: stored_resume_session ? session_runtime( stored_resume_session ) : null,
+    } ) || mode.host && host_resume_refusal( {
+        resume_latest: resolve_agent_resume_target( cmd, agent ).resume_latest,
+        passthrough,
+    } )
+    if( host_blocker ) {
+        log.error( host_blocker )
+        throw new Error( `Session launch aborted; see diagnostic above` )
     }
     // Only names are read here; the rc's values stay out of every decision
     const rc_groups = read_babysitrc_groups()
     mode.env_exclude = resolve_env_exclude( flags, { stored: stored_resume_session, fork: cmd.fork, groups: rc_groups } )
+    const exclude_warning = env_exclude_warning( flags, { env_picks: cmd.env_picks, groups: rc_groups, host: mode.host } )
+    if( exclude_warning ) log.warn( exclude_warning )
     // Host-side discovery (credentials, Claude login) never sees excluded variables
     const launch_env = Object.fromEntries( Object.entries( process.env ).filter( ( [ key ] ) => !mode.env_exclude.includes( key ) ) )
 
@@ -1080,29 +1203,7 @@ async function resolve_launch( cmd ) {
         throw new Error( `Session launch aborted; see diagnostic above` )
     }
 
-    const docker_socket_path = mode.docker ? resolve_docker_socket_path() : null
-    if( mode.docker && !docker_socket_path ) {
-        log.error( `--docker requested, but no local Docker socket is available on the host.` )
-        log.error( `Checked ${ DEFAULT_DOCKER_SOCKET }, Docker Desktop's macOS user socket, DOCKER_HOST, and the active Docker context.` )
-        throw new Error( `Session launch aborted; see diagnostic above` )
-    }
-
-    const docker_status = time_phase_sync( `docker daemon`, docker_daemon_status )
-    if( !docker_status.available ) {
-        print_error( `Docker is not running or is not reachable.` )
-        if( docker_status.reason ) print_error( docker_status.reason )
-        print_error( `Start Docker and try again.` )
-        throw new Error( `Session launch aborted; see diagnostic above` )
-    }
-
-    // Confirmed Watchtower releases either honor Babysit's opt-out label or
-    // require explicit targets. Warn loudly when a similarly named daemon has
-    // not been confirmed safe. `docker ps` can take seconds on a busy daemon,
-    // so it runs alongside the launch and is awaited before tmux appears.
-    const watchtower_check = time_phase( `watchtower inspection`, warn_if_unrecognized_watchtower_is_running, { slow_ms: Infinity } )
-
-    // Start the image inspect now so it overlaps credential and account work
-    image_facts()
+    const { docker_socket_path, docker_id, watchtower_check } = prepare_runtime( mode, seams )
 
     // A directory launch already showed this warning in its overview and was confirmed.
     if( should_confirm_docker_restricted_mode( mode ) && !cmd.recovering && !cmd.batch ) {
@@ -1134,14 +1235,25 @@ async function resolve_launch( cmd ) {
     }
 
     // The token lives in Claude's credentials file, so a limit switches
-    // subscriptions in place instead of restarting the session
-    const claude_hot_swap = Boolean( launch_account )
+    // subscriptions in place instead of restarting the session. Host has no such file.
+    const claude_hot_swap = Boolean( launch_account ) && !mode.host
 
     const launch_cwd = canonical_workspace( process.cwd() )
     const stored_original = session_original_workspace( stored_resume_session )
     const original_workspace = canonical_workspace( stored_original || launch_cwd )
     const original_exists = existsSync( original_workspace )
     let original_mount = original_exists ? original_workspace : null
+
+    // On the host the agent reads the user's and the project's settings files,
+    // whose env and apiKeyHelper outrank the account token and no env scrub can
+    // reach. Checked on the source before a clone, then on the final workspace.
+    const refuse_host_settings = workspace => {
+        const blocker = host_settings_refusal( { mode, account: launch_account, env: launch_env, workspace } )
+        if( !blocker ) return
+        log.error( blocker )
+        throw new Error( `Session launch aborted; see diagnostic above` )
+    }
+    refuse_host_settings( original_exists ? original_workspace : launch_cwd )
 
     if( mode.clone && stored_resume_session && !original_exists ) {
         log.warn( `Original workspace no longer exists: ${ original_workspace }` )
@@ -1269,8 +1381,10 @@ async function resolve_launch( cmd ) {
     // babysit fork: chat state, handoff mounts and prompt need the final workspace
     const fork_launch = cmd.fork ? await cmd.fork.prepare( { workspace, mode, clone_branch } ) : null
 
+    if( workspace !== original_workspace ) refuse_host_settings( workspace )
+
     // Lifecycle identity is stable even when a tmux name is reused after reboot.
-    const owner = await docker_identity( { id: docker_status.id } )
+    const owner = mode.host ? seams.host_identity() : await seams.docker_identity( { id: docker_id } )
     const replay = recovery_arguments( agent, passthrough, mode )
     const release_clone_lock = mode.clone ? acquire_clone_lock( workspace ) : null
     cmd.release_clone_lock = release_clone_lock
@@ -1281,7 +1395,7 @@ async function resolve_launch( cmd ) {
     const modifiers = modifiers_from_flags( { ...mode, loop: flags.loop } )
 
     const session_name = make_session_name( workspace, agent.name )
-    const container_name = `babysit-${ babysit_id }`
+    const container_name = mode.host ? null : `babysit-${ babysit_id }`
     const monitor_token = randomUUID()
     const started_at = new Date().toISOString()
     const base_session_data = {
@@ -1320,7 +1434,9 @@ async function resolve_launch( cmd ) {
         recovery_version: 1,
         ...owner,
         tmux_socket: TMUX_SOCKET,
-        image_id: stored_resume_session?.image_id || null,
+        image_id: mode.host ? null : stored_resume_session?.image_id || null,
+        // Absent means docker (session_runtime)
+        ...mode.host && { runtime: `host` },
         launch_spec: {
             args: replay.args, unsupported: replay.unsupported, log: flags.log,
             config_hash: stored_resume_session?.launch_spec?.config_hash || null,
@@ -1349,7 +1465,7 @@ async function resolve_launch( cmd ) {
     return {
         cmd, agent, flags, passthrough, mode,
         stored_resume_session, session_display_name,
-        docker_socket_path, watchtower_check, claude_login,
+        docker_socket_path, watchtower_check, claude_login, seams,
         workspace, original_workspace, original_mount, config_path,
         fork_launch, modifiers, launch_env,
         babysit_id, session_name, container_name, monitor_token,
@@ -1381,6 +1497,14 @@ export const acquire_credentials = async ( launch, {
 
     const { agent, cmd, transaction } = launch
     transaction.context = `credential setup failure`
+
+    // Host: nothing to stage into a container. The account token reaches the
+    // agent through the host runtime's own env; the login gate already ran.
+    if( launch.mode.host ) {
+        launch.credentials = { mounts: [], sync: null, states: {}, tmpfiles: {} }
+        launch.auth_cache_contexts = {}
+        return
+    }
 
     // Gotcha 94: lease BEFORE capture. A concurrent doctor/checker probe can
     // rotate a one-use refresh token while this launch copies it. One live
@@ -1432,29 +1556,78 @@ export const acquire_credentials = async ( launch, {
 }
 
 /**
- * Phase 3: config, prompt, agent args, and the stopped (or gated) container.
- * @param {Object} launch - Context; gains config, prompt, log paths and `prepared_launch`
+ * Phase 3, host: the same agent command a container would run, handed to the
+ * host runtime, which owns the session dirs, shim, capture and pane command.
+ * @param {Object} launch - Context; gains `prepared_launch`
+ * @param {Object} ids - agent_args, completion_capture, agent_exit_sentinel
+ * @param {Object} seams - LAUNCH_SEAMS
  */
-const prepare_container = async launch => {
+const prepare_host = async ( launch, { agent_args, completion_capture, agent_exit_sentinel }, seams ) => {
+
+    const { agent, mode, workspace, transaction, base_session_data } = launch
+
+    // One builder for both runtimes: yolo bypass, default model and effort
+    const agent_cmd = build_agent_command( agent, mode, agent_args, { workspace, include_host_preferences: true } )
+
+    launch.startup_status?.set( `preparing host launch` )
+    const prepared_launch = await time_phase( `host launch preparation`, () => seams.prepare_host_launch( {
+        babysit_id: launch.babysit_id,
+        agent,
+        agent_cmd,
+        launch_env: launch.launch_env,
+        claude_login: launch.claude_login,
+        mode,
+        workspace,
+        completion_capture,
+        control_id: completion_capture.launch_id,
+        exit_sentinel: agent_exit_sentinel,
+        env_exclude: mode.env_exclude,
+        tmux_session: base_session_data.tmux_session,
+    } ) )
+    // Owned from here: any later failure aborts it (tmux, owned processes, secrets)
+    transaction.prepared_launch = prepared_launch
+    launch.prepared_launch = prepared_launch
+
+    Object.assign( base_session_data, {
+        runtime: `host`,
+        host_launch: prepared_launch.host_launch,
+        completion_capture,
+        control_id: completion_capture.launch_id,
+        agent_exit_sentinel,
+        container_id: null,
+        image_id: null,
+    } )
+    seams.record_progress( launch.babysit_id, base_session_data )
+
+}
+
+/**
+ * Phase 3: config, prompt, agent args, and the stopped (or gated) container,
+ * or the prepared host pane command.
+ * @param {Object} launch - Context; gains config, prompt, log paths and `prepared_launch`
+ * @param {Object} [seams] - LAUNCH_SEAMS
+ */
+export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
 
     const { agent, cmd, flags, mode, workspace, config_path, fork_launch, transaction, base_session_data } = launch
     transaction.context = `launch failure`
+    const paths = { workspace, original: launch.original_workspace }
 
     // Load the workspace config (or the --config file). Configs that omit
     // initial_prompt receive the generated mode-aware launch prompt.
     const { config, rules } = load_config( workspace, {
-        default_initial_prompt: build_system_prompt( mode ),
+        default_initial_prompt: build_system_prompt( mode, paths ),
         config_path,
         source_dir: mode.clone ? launch.original_workspace : null,
     } )
 
     base_session_data.launch_spec.config_hash = workspace_config_hash( workspace, config_path )
     // The yaml's rules as list/watch FLAGS; --loop's rule is already the `loop` modifier
-    update_session( launch.babysit_id, { launch_spec: base_session_data.launch_spec, config_flags: config_flags( rules, config_path ) } )
+    seams.update_session( launch.babysit_id, { launch_spec: base_session_data.launch_spec, config_flags: config_flags( rules, config_path ) } )
 
     // Initialize the loop deadline file before docker mounts it.
     // "idle" tells the statusline there's no active countdown yet.
-    write_loop_deadline( `idle` )
+    seams.write_loop_deadline( `idle` )
 
     // Apply loop override if --loop flag is set. The detached monitor will
     // re-apply this when it boots, but doing it here too is harmless and
@@ -1468,7 +1641,7 @@ const prepare_container = async launch => {
     // /original remains writable for deliberate merge-back work, so clone
     // safety cannot be disabled by a custom or empty configured prompt.
     const launch_prompt = should_send_initial_prompt( cmd )
-        ? ensure_clone_safety_prompt( resolve_initial_prompt( config ), mode )
+        ? ensure_clone_safety_prompt( resolve_initial_prompt( config ), mode, paths )
         : ``
     // A fork adds its notes; after a native fork they replace the launch prompt
     launch.initial_prompt = fork_launch ? fork_launch.prompt( launch_prompt ) : launch_prompt
@@ -1510,6 +1683,8 @@ const prepare_container = async launch => {
     }
     launch.diagnostic_log_path = launch.log_path || startup_diagnostic_log_path( launch.session_name )
 
+    if( mode.host ) return prepare_host( launch, { agent_args, completion_capture, agent_exit_sentinel }, seams )
+
     // GitHub's isolated credential profile is uploaded through Docker's API to
     // a stopped container. The host file is removed only after `docker cp`
     // acknowledges it, before tmux starts the container.
@@ -1526,7 +1701,7 @@ const prepare_container = async launch => {
     const all_creds_mounts = [ ...github_cli_mounts, ...rc_mounts, ...remote_mounts, ...launch.credentials.mounts, ...fork_launch?.mounts || [] ]
 
     launch.startup_status?.set( `preparing container` )
-    const prepared_launch = await time_phase( `main container preparation`, () => prepare_docker_launch( {
+    const prepared_launch = await time_phase( `main container preparation`, () => seams.prepare_docker_launch( {
         agent, workspace, original_workspace: launch.original_mount, mode,
         agent_args,
         creds_mounts: all_creds_mounts,
@@ -1558,9 +1733,9 @@ const prepare_container = async launch => {
         control_id: completion_capture.launch_id,
         agent_exit_sentinel,
         container_id: prepared_launch.container_id,
-        image_id: await container_image( prepared_launch.container_id ),
+        image_id: await seams.container_image( prepared_launch.container_id ),
     } )
-    record_launch_progress( launch.babysit_id, base_session_data )
+    seams.record_progress( launch.babysit_id, base_session_data )
 
 }
 
@@ -1568,16 +1743,18 @@ const prepare_container = async launch => {
  * Phase 4: tmux pane, container start, deferred credential upload, gate
  * release, and the initial prompt.
  * @param {Object} launch - Context; gains `pipe_started`
+ * @param {Object} [seams] - LAUNCH_SEAMS
  */
-const start_tmux_and_prompt = async launch => {
+export const start_tmux_and_prompt = async ( launch, seams = LAUNCH_SEAMS ) => {
 
-    const { agent, session_name, prepared_launch, log_path, diagnostic_log_path, transaction } = launch
+    const { agent, session_name, prepared_launch, log_path, diagnostic_log_path, transaction, mode = {} } = launch
     const { sync } = launch.credentials
+    const runtime_name = mode.host ? `host agent` : `container`
 
     await launch.watchtower_check
 
     launch.startup_status?.set( `creating tmux session` )
-    const { pipe_started } = await time_phase( `tmux session creation`, () => create_session( session_name, prepared_launch.command, {
+    const { pipe_started } = await time_phase( `tmux session creation`, () => seams.create_session( session_name, prepared_launch.command, {
         log_path,
         startup_log_path: log_path ? null : diagnostic_log_path,
         status_label: format_session_status_label( {
@@ -1588,9 +1765,9 @@ const start_tmux_and_prompt = async launch => {
     } ) )
     launch.pipe_started = pipe_started
 
-    launch.startup_status?.set( `waiting for the container to start` )
-    if( !await time_phase( `main container start`, () => prepared_launch.await_started() ) ) {
-        throw new Error( `Docker container did not reach a running state after launch` )
+    launch.startup_status?.set( `waiting for the ${ runtime_name } to start` )
+    if( !await time_phase( `main ${ runtime_name } start`, () => prepared_launch.await_started() ) ) {
+        throw new Error( mode.host ? `Host agent did not start; see the startup output` : `Docker container did not reach a running state after launch` )
     }
 
     if( prepared_launch.deferred ) {
@@ -1611,12 +1788,16 @@ const start_tmux_and_prompt = async launch => {
     if( launch.initial_prompt ) {
         const readiness_timeout_ms = resolve_initial_prompt_ready_timeout( agent )
         log.info( `Waiting up to ${ readiness_timeout_ms / 1_000 }s for ${ agent.name } to accept the initial prompt` )
-        prompt_ready = await time_phase( `tui readiness`, () => wait_for_initial_prompt_ready( session_name, agent, {
+        prompt_ready = await time_phase( `tui readiness`, () => seams.wait_ready( session_name, agent, {
             timeout_ms: readiness_timeout_ms,
         } ) )
         if( prompt_ready ) {
             log.info( `Sending initial prompt` )
-            await send_text( session_name, launch.initial_prompt )
+            await seams.send_text( session_name, launch.initial_prompt )
+        } else if( mode.host ) {
+            // A startup dialog (trust defaults to "No, exit") holds the composer; the monitor sends it later
+            seams.defer_initial_prompt( launch.babysit_id, launch.initial_prompt )
+            log.warn( `${ agent.name } may be asking to trust ${ launch.workspace }; answer in the session, and Babysit sends the task once ${ agent.name } is ready.` )
         } else {
             log.warn( `Skipped initial prompt because ${ agent.name } did not reach its ready screen.` )
         }
@@ -1626,9 +1807,9 @@ const start_tmux_and_prompt = async launch => {
     // session before we save resumable metadata. Without this, tmux attach
     // can print only "no sessions" while the Docker error disappears. A TUI
     // observed on screen already proves the container survived its boot.
-    if( !prompt_ready ) await wait( STARTUP_EXIT_GRACE_MS )
+    if( !prompt_ready ) await seams.wait( STARTUP_EXIT_GRACE_MS )
 
-    if( !await has_session( session_name ) ) {
+    if( !await seams.has_session( session_name ) ) {
         report_startup_failure( agent, diagnostic_log_path )
         transaction.context = `startup failure`
         if( !log_path ) transaction.after_failure.push( () => remove_startup_diagnostic_log( diagnostic_log_path ) )
@@ -1747,7 +1928,7 @@ async function start_session( cmd ) {
         // A resume first finalizes the container its previous launch left
         if( stored_resume_session && !cmd.container_reconciled ) {
             transaction.context = `previous container recovery`
-            await recover_clone_container( stored_resume_session )
+            await launch.seams.recover_clone_container( stored_resume_session )
         }
 
         launch.startup_status = start_startup_status( `Starting ${ launch.agent.name }` )
@@ -1787,6 +1968,18 @@ export const monitor_log_path = ( babysit_id, { babysit_dir = BABYSIT_DIR } = {}
 }
 
 /**
+ * Environment for a session's detached monitor. Rule shell commands run in it,
+ * so a host monitor gets the launch's filtered env (env_exclude applied), never
+ * the raw launcher env; a Docker monitor never runs agent code.
+ * @param {Object|null} session - Stored session
+ * @param {Object} [env] - Launcher environment
+ * @returns {Object}
+ */
+export const monitor_environment = ( session, env = process.env ) => session_runtime( session ) === `host`
+    ? Object.fromEntries( Object.entries( env ).filter( ( [ key ] ) => !( session.env_exclude || [] ).includes( key ) ) )
+    : { ...env }
+
+/**
  * Spawn `babysit __monitor <id>` as a detached background process.
  * Works for both `node src/index.js` and bun-compiled binaries by detecting
  * which one is running and re-spawning accordingly.
@@ -1814,7 +2007,7 @@ export function spawn_monitor_daemon( babysit_id, monitor_token = null ) {
         const child = spawn( cmd, args, {
             detached: true,
             stdio: [ `ignore`, log_fd, log_fd ],
-            env: { ...process.env },
+            env: monitor_environment( load_session( babysit_id ) ),
         } )
         closeSync( log_fd )
 

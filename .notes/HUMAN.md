@@ -137,3 +137,6 @@ Round 3 answer: "we're just gonna remove push notifications for now". Plan remov
 - Run `systemctl --user restart babysit-web` and `stop` while a web-launched session runs; the session should survive (it should sit under a `run-*.scope`). This could not be tested in the container.
 - Codex placeholder phrases for detecting an empty composer (src/agents/screens/codex.js) partly come from memory. Watch whether queued items stall on Codex threads with an "unknown" blocked state.
 - Shipped as v2.13.0 on main (2026-11-30).
+- OPEN 2026-11-29 (S0 spike): spike ran without a Mac or bare Ubuntu 24.04 host (inside a babysit container). Rerun E2/E4/E5/E6/E10 + Part B on real devices before P1's macOS smoke. See HOST_MODE_SPIKE_REPORT.md
+- DECIDED 2026-11-30 (yolo exec call, review?): Claude restricted modes use `allowAllUnixSockets` only as a probed fallback + denyRead tmux dirs; host tmux on `~/.babysit/tmux/host.sock`. Codex restricted modes run with **network off** (it reaches tmux sockets and reads `~/.babysitrc` otherwise); revisit via codex permission profiles
+- DECIDED 2026-12-01: host mode is **Linux only** (macOS dropped from host mode; Docker-on-Mac untouched). P1 (Claude, regular + clone) gets implemented, **shipped** in the next release as experimental `--host`, branch pushed + PR. Ubuntu 26.04 accepted as the test host (24.04 assumed similar)

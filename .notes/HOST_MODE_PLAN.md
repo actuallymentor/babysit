@@ -1,6 +1,111 @@
-# Host mode plan v2 (option 3: runtime seam + native agent sandboxes)
+# Host mode plan v4 (Linux only)
 
-Status: v2 2026-11-29, after phoneafriend (Codex gpt-6.1-sol × DHH/Linus/Jobs/Primeagen/Theo + Fable × all five). v1 superseded. Decisions in `HUMAN.md`. S0 spike: `HOST_MODE_SPIKE.md`.
+Status: v4 2026-12-01. **Host mode is Linux only** (user decision; macOS stays Docker-only). v4 wins over v3 amendments, which win over the v2 body. Evidence: `HOST_MODE_SPIKE_REPORT.md` (run 1 container + run 2 real Linux host / Mac). P1 implementation reference (file:line map, lanes, tests): `HOST_MODE_P1_MAP.md`.
+
+## v4 changes
+
+- **Linux only**: `--host` refused off Linux (preflight + `resolve_launch`). Drop every macOS item (Keychain, Seatbelt, `lstart`/`kern.boottime`, brew, macOS smoke). `/proc` is fine; `capture.py` ancestry stays
+- **P1 ships** as experimental `--host` (Claude, regular + clone) in the next release. Mudbox/sandbox/Codex/OpenCode/fork/devices/ports/docker refused with `--host`
+- **Nested claude: fix, don't document** (run 2: stock Ubuntu `~/.profile` puts `~/.local/bin` first → `bash -lc`/`zsh -ic` silently use the user's `/login`). Session `BASH_ENV` + `ZDOTDIR` wrappers re-prepend the shim dir; live matrix must report `oauth_token` for `bash -lc|-ic`, `zsh -lc|-ic`, `sh -c`. Residual gaps (fish, `.zshenv` that sets `ZDOTDIR`) documented
+- **Teardown**: record the pane's `tmux-spawn-*.scope` (tmux 3.6 on 26.04) in `owned.json`; stop = TERM owned pgid → grace → `systemctl --user stop <scope>` → KILL pgid. Identity = `/proc` stat22 + `boot_id`. Ubuntu 24.04 (tmux 3.4) assumed similar, pgid fallback covers it
+- **Capture**: `BABYSIT_RECEIPT_DIR` (receipts in `sessions/<id>/receipts/`), lazy `tomllib`, zsh allowed, no silent swallow (`hook-errors.log`). Reader in-process (no external `node`)
+- **Docker calls gated on runtime** incl. transcript archive `docker run`, `buildx du`/`DockerRootDir` hints, forced close, credential setup in the monitor, restart image inspect
+- **Pane cmd passes the session dir**; `index.js` dispatches `__host-entry` before rc/paths init (split `index.js` → `cli/main.js`)
+- **In-session `babysit`** = launcher's own binary via `run/<id>/bin/babysit` (no version skew)
+- **`--env-exclude`**: keep "complete list" semantics (launcher, tests); warn when a CLI list drops default-off groups
+- **Initial prompt never dropped**: deferred to `sessions/<id>/initial_prompt.txt` while a startup dialog (trust: default "No, exit"; API key; onboarding) is up; input (rules/loop/watchdog/control) gated while a dialog is visible; monitor delivers once ready
+- **Recovery**: host branch in `recovery_blocker`/`recover_session`; host transcript + receipt readers; resume without a native id fails closed (incl. `--force`, `--continue`, bare `--resume`)
+- **Web**: `host` badge; journal/ingest via host python + host roots; attachments off for host (documented); web can't launch host sessions in P1
+- P1 limits (documented): no boot-recovery unit on Docker-less machines (`recover init` needs Docker), no transcript archive mirror, judge Claude-only
+
+## P1 review amendments (Codex ×5, 2026-12-01; win over `HOST_MODE_P1_MAP.md`)
+
+- **Don't touch `merge_resume_flags`**: the parser fills absent switches with `false`; "keep false" would wipe inherited yolo/loop/sandbox on every resume
+- **Nested claude = `CLAUDE_ENV_FILE`**, not BASH_ENV/ZDOTDIR wrappers (BASH_ENV ignores `bash -i`; ZDOTDIR restore breaks inheritance). Session env file (sourced by Claude before each Bash command, after its auth scrub) exports the selected token and unsets competing routes → every nested `claude`, whatever PATH, uses the babysit account. Shim stays on PATH as a second layer. Live matrix still required
+- **Effective settings auth**: with an account route, refuse a host launch when the user's Claude `settings.json` `env` carries a competing route (`ANTHROPIC_API_KEY`, `*_AUTH_TOKEN`, `CLAUDE_CODE_USE_*`) or `apiKeyHelper`; the env scrub can't reach those. Fail closed with the file + key named
+- **Teardown doesn't need a live entry**: `owned.json` (0600, ours) records the scope; stop it whenever it's still active, independent of the entry pid (the entry is dead at normal exit; the monitor kills tmux first). Pid identity check only guards pgid signalling. No scope (non-systemd tmux) → pgid kill + a one-line warning that detached processes may survive. Don't claim the fallback covers escapees
+- **Readiness keeps its boolean contract**. Add a separate `startup_dialog(screen)` classifier; startup waits as today, and if not ready the prompt is deferred (no 30-min pre-monitor wait). Delivery runs from the **monitor tick** once `is_initial_prompt_ready && !startup_dialog`. Recovery/reset untouched
+- **Input gate covers web**: while `startup_dialog` is visible, rules, loop, watchdog, control and **web message submission** don't press Enter (trust default is "No, exit"). Deliberate key presses (web keys, user typing) still pass
+- **Undelivered prompt survives**: `initial_prompt.txt` is removed only after delivery or user close; recovery carries it
+- **Cleanup**: normal teardown also removes the `/tmp/.babysit-{completion,control}-<id>` dirs after final reads; crash sweep keys on liveness (launcher/monitor/entry pids + start time), covering `preparing`/`active` records, and removes `launch.json` + `account.env`
+- **Preflight (90%)**: `--host` on the command line → host deps; everything else keeps today's Docker preflight. Docker-less YAML/numbered host resumes = P4, documented
+- **Monitor env for host** = the filtered launch env (rule shell commands run in it), not the raw launcher env
+- **Agent args**: reuse `build_agent_command` (yolo bypass flag, default model/effort); no second builder
+- **Fail-closed resume** also covers `-r` and optional-value forms
+
+## Phases (v4)
+
+| # | Work | Exit |
+|---|---|---|
+| S0 ✅ | spike, run 1 container + run 2 real devices | report |
+| P1 | Claude regular + clone on Linux (map lanes A–D) | live e2e on `chonki`: launch → trust → deferred prompt → rules/loop/effort/stuck → exit → resume → `kill-server` → recover; nested-shell matrix; no orphans; secrets removed |
+| P2 | Codex (`--no-daemon`, `-c` set, supervisor transport auth, `launch.mjs` capture path env) | Codex regular/clone parity |
+| P3 | Mudbox + sandbox (variant B), AAUS probed fallback, Codex network off | S0 write-denial tests as e2e |
+| P4 | extract `src/runtime/`, OpenCode, fork, archive mirror, `recover init` without Docker, docs | Docker suite unchanged |
+
+---
+
+# Host mode plan v3 (option 3: runtime seam + native agent sandboxes)
+
+Status: v3 2026-11-30. v2 (2026-11-29, reviewed by Codex ×5 personalities + Fable) + **S0 spike amendments** below, which win wherever they conflict with the v2 body. Evidence: `HOST_MODE_SPIKE_REPORT.md`. S0b rerun on real devices: `HOST_MODE_SPIKE.md` § S0b. Decisions: `HUMAN.md`.
+
+## v3: S0 spike amendments (supersede the v2 body)
+
+S0 ran inside a babysit container (Linux), sandbox tests in an unconfined sibling container; no Mac, no bare Ubuntu 24.04. Linux findings are strong signals, not host proof → S0b.
+
+**§1 Runtime selection**: also gate the dep preflight (`index.js:181`) and `docker_identity()` (`start.js:1255`) on runtime; post-detach/watch Docker hints (build-cache warning) too.
+
+**§2 Host entry**
+- Agent shares the entry's process group: in a TTY pane only the foreground group may read the tty (`SIGTTIN`); Node has no `tcsetpgrp`. The entry `exec`s from `sh -c`, leads the pane group. Record `{ entry pid = pgid, entry start_time, boot_id, agent pid }`
+- Pane cmd passes the **session dir**, and `index.js` dispatches `__host-entry` **before** `boot_babysitrc` / `BABYSIT_DIR` init (the tmux server env must not choose the dir or re-source the rc)
+- Snapshot keeps `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENCODE_CONFIG_DIR` (lost → Claude onboarding) and **the auth route babysit selected** (account token *or* API/Bedrock/Vertex vars); scrub only competing routes. The spike prototype dropped API routes → silent `/login` fall-through
+- Agent path resolution skips babysit's own shims
+- Shell-quote every path baked into hook commands
+
+**Runtime file layout** (fixes the `~/.babysit` denyRead collision):
+- `~/.babysit/sessions/<id>/`: `launch.env`, `account.env`, receipts, `owned.json`. Never readable by restricted-mode agents
+- `~/.babysit/run/<id>/`: shim `bin/`, `capture.py`, overlays, plugin dirs. Agent-readable (non-secret)
+- Nested `claude` in restricted modes needs the token → shim reads `account.env` via `filesystem.allowRead: [<own sessions/<id>/account.env>]` over `denyRead: [~/.babysit]` (precedence unverified → S0b E13). If allowRead can't punch through: restricted modes keep the token in the agent env only (nested claude falls back = documented)
+- Host sandbox scratch: `${XDG_STATE_HOME:-~/.local/state}/babysit/sandboxes/<id>` (outside `~/.babysit`)
+- Remove `sessions/<id>/` secrets on close (prototype never did)
+
+**§3 Credentials**
+- `ANTHROPIC_API_KEY` scrub proven necessary: wins in `-p` silently; interactive approval persists in `.claude.json` `customApiKeyResponses`
+- Nested-claude gap (`bash -l`, `bash -i`, `zsh -l` with an rc prepending the claude dir) → document, don't fix
+- Codex `-c`: `check_for_update_on_startup=false`, **`features.apps=false`** (`apps=false` is fatal), trust via **inline table** `projects={"<p>"={trust_level="trusted"}}` (dotted key ignored; verify it doesn't hide the user's other trusted projects)
+- Codex: **always explicit `--no-daemon`**, incl. the native resume fallback (`launch.mjs:73`). 0.171 otherwise starts a setsid'd app-server daemon per `CODEX_HOME` that outlives tmux and keeps the *first* session's env (`BABYSIT_CONTROL_ID` cross-wired)
+
+**§5 Gates**: capture + control gates worked with ~10 lines each. Capture reads in-process with `fs` (the prototype spawned `node` per poll: undeclared dep). Event dedupe needs a producer identity (tag events with the launch-specific helper path); `turn_id` can be null.
+
+**§6 Teardown**: node `detached:true` = setsid → every detaching helper must record its group (mandatory). Match `ps` on pid/ppid/pgid or `args=`, never `comm` (`MainThread`, `2.1.330`, 15-char cut). Forced close must not call Docker (`monitor.js:485`). Escalate TERM→KILL over owned groups. macOS identity = `ps -o lstart=` + `kern.boottime` (S0b).
+
+**§7 Helpers**
+- `persist_receipt` hardcodes `/home/node/...` and runs **before** identity/event writes → off `/home/node` the whole capture hook dies silently (no identity, events, replies). **P1 blocker**
+- Transports with auth exist: Codex `app-server --ws-auth capability-token --ws-token-file <0600>` (TUI `--remote-auth-token-env`) or `unix://PATH`; OpenCode `OPENCODE_SERVER_PASSWORD` (clients already send Basic). `rpc.mjs` must send the bearer. Managed effort stays in host v1
+- Hook latency fine on Linux (p95 36 ms); measure macOS
+
+**§8 Modes ↔ sandboxes**
+- Mudbox = **variant B** (cwd = scratch) for both agents; prompt names absolute `CLAUDE.md`/`AGENTS.md` (not auto-loaded)
+- Claude overlay:
+  - `permissions.blockWritesOutsideWorkingDirectories` (file tools only) + the sandbox (Bash)
+  - deny rules use `Edit(//abs/**)`; drop `Write(…)`/`NotebookEdit(…)` (never match)
+  - `permissions.deny: Read(~/.babysitrc), Read(~/.ssh/**), Read(~/.babysit/**)`: sandbox `denyRead` is Bash-only
+  - `skipDangerousModePermissionPrompt` works from `--settings` (GOTCHA 40 stale) and avoids the dialog rewriting user `settings.json`
+  - `allowAllUnixSockets: true` only as a **probed fallback** when the default sandbox fails (Ubuntu `apparmor_restrict_unprivileged_userns=1` in a container; anthropics/sandbox-runtime#429), always paired with `denyRead: [/tmp/tmux-$UID, ~/.babysit/tmux]`
+- tmux socket: host sessions run on `-S ~/.babysit/tmux/host.sock` (`-L` shares `/tmp/tmux-$UID`)
+- **Codex restricted modes: network off** (executive call, HUMAN.md): with `network_access=true` Codex reaches any tmux socket and reads `~/.babysitrc`. Revisit with `permission_profiles` / `deny_read` / `network_proxy` (present in 0.171 strings, unverified)
+- `failIfUnavailable` only checks binaries; bwrap present but namespaces blocked → Claude starts and every Bash call fails
+
+**§9 Deps**: capability probes must **run** a sandboxed command (`bwrap --ro-bind / / --unshare-user --unshare-net true`; Claude: `srt -c true` or a `claude -p` Bash smoke) and pick the unix-socket fallback only when the default probe fails. Ubuntu 24.04 guidance (unverified): `bwrap-userns-restrict` AppArmor profile. Never suggest flipping the sysctl.
+
+**§10 Lifecycle**
+- Readiness: queue the initial prompt until ready (`start.js:1622` drops it at timeout today); handle the Claude trust dialog (2.1.330: "Quick safety check… ❯ No, exit / Yes, I trust this folder", shown under bypass, default exit) and the API-key dialog; never a bare Enter before ready. Fix `claude.js:30` regex (stale for Docker too → ship independently)
+- Recovery: host records are skipped at `recovery_blocker` ("Missing saved image identity") before any Docker reader → host eligibility branch there (native id + receipt in `sessions/<id>/`)
+
+**Risks**: skew is live (Claude 2.1.330 → 2.1.332 mid-spike). Minimum versions + host e2e per release.
+
+**Prototype (`spike/host-mode`) is reference only**, not a base: bugs listed in the report (dropped API routes, unquoted hook paths, `--settings` for every agent, unsandboxed `--host --mudbox`, missing `abort()`, no teardown).
+
 
 ## Goal
 
@@ -177,7 +282,7 @@ Agent mechanics (docs-verified, see RESEARCH.md):
 
 | # | Work | Exit criteria | Parallel lanes |
 |---|---|---|---|
-| S0 | Spike on Linux + macOS: fake agent + real Claude through `__host-entry` with `if host` branches | Proven: token selection (Keychain/`/login` ignored), nested-claude shim per shell, `--settings` hook merge + `skipDangerousModePermissionPrompt`, mudbox A vs B write denial (Bash + file tools, yolo + resume), sandboxed write to control dir, unix-socket/tmux reachability, teardown of detached descendants, Codex managed resume with sandbox flags, hook latency (python start) | spike tracks: auth · sandbox · process/helpers |
+| S0 ✅ Linux (container) / S0b ⏳ | Spike on Linux + macOS: fake agent + real Claude through `__host-entry` with `if host` branches | Proven: token selection (Keychain/`/login` ignored), nested-claude shim per shell, `--settings` hook merge + `skipDangerousModePermissionPrompt`, mudbox A vs B write denial (Bash + file tools, yolo + resume), sandboxed write to control dir, unix-socket/tmux reachability, teardown of detached descendants, Codex managed resume with sandbox flags, hook latency (python start) | spike tracks: auth · sandbox · process/helpers |
 | P1 | Claude-only vertical slice, regular + clone: runtime selection, deps installer, env snapshot, credentials, host prompt, gates (capture, control, judge, close), recovery skip→host recovery, resume fail-closed | launch → monitor → rules → exit → resume → reboot recovery on a Linux host, then a macOS smoke | deps · prompt · entry/credentials · recovery |
 | P2 | Helper portability + Codex: `ps` tree, capture path env, Python 3.11, codex `-c` overrides, supervisor transport | Codex regular/clone parity minus live effort if transport unproven | |
 | P3 | Mudbox + sandbox via native sandboxes (Claude, Codex), OpenCode refusals | the S0 write-denial tests are now e2e | |

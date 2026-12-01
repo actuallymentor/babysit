@@ -15,12 +15,24 @@ import { cached_account_usage, list_claude_accounts, probe_accounts } from './cl
 import { fork_tree_prefixes, order_active_sessions, stored_by_tmux } from './list.js'
 import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { default_fork_filesystem, merge_fork_flags } from './fork.js'
+import { host_conflicts } from '../modes/host.js'
 
 const MODES = [ `regular`, `sandbox`, `mudbox` ]
 
 const ADVANCED_TEXT = [ `ports`, `log`, `args` ]
 const TEXT_LABELS = { name: `Name`, ports: `Ports`, log: `Log`, args: `Args` }
 const TEXT_HINTS = { name: `(optional)`, ports: `(e.g. 5173, 3000:80)`, log: `(off; "on" for the default path)`, args: `(agent arguments, e.g. --model opus)` }
+
+/**
+ * Host (experimental) is Claude-only and containerless: refuse what it cannot honour.
+ * @param {Object} chosen - Parsed menu choice { agent, flags }
+ */
+export const refuse_host_choice = ( { agent, flags = {} } ) => {
+    if( !flags.host ) return
+    if( agent !== `claude` ) throw new Error( `Host supports Claude only for now` )
+    const conflicts = host_conflicts( flags )
+    if( conflicts.length ) throw new Error( `Host cannot be combined with ${ conflicts.join( `, ` ) }` )
+}
 
 // Share of the tightest rate window spent, from a probe reading's headroom
 const used_text = reading => typeof reading?.headroom === `number` ? `${ 100 - reading.headroom }% used` : `usage unknown`
@@ -232,6 +244,7 @@ export const launch_menu = async ( {
                 if( key.name === `return` ) {
                     try {
                         const chosen = to_command()
+                        refuse_host_choice( chosen )
                         validate( chosen )
                         return resolve( chosen )
                     } catch ( failure ) {
@@ -463,7 +476,7 @@ const RESTART_KEYS = [ ...Object.keys( flags_from_modifiers() ), `devices`, `nam
 
 /**
  * Launch menu for `babysit restart`, prefilled with the session as it runs.
- * The agent and the clone workspace are fixed, and Sandbox is refused (no
+ * The agent, the clone workspace and the runtime (host) are fixed, and Sandbox is refused (no
  * conversation storage); everything else may change.
  * @param {Object} session - Stored session
  * @param {Object} [options]
@@ -490,7 +503,8 @@ export const restart_from_menu = async ( session, { account = false, menu = laun
             ...Array.isArray( session.env_exclude ) && { env_exclude: session.env_exclude },
         },
         submit: `restart`,
-        fixed: [ `agent`, `clone` ],
+        // Runtime is fixed per conversation
+        fixed: [ `agent`, `clone`, `host` ],
         validate: ( { flags: next } ) => {
             // Sandbox mounts no conversation storage, so the resumed agent would start blank
             if( next.sandbox ) throw new Error( `Sandbox has no conversation storage; a restart would lose the conversation` )
