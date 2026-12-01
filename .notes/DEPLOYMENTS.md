@@ -72,3 +72,4 @@
 
 - 2026-11-30: v2.13.0 (web thread app) released via push to main → publish.yml (tests, build, GitHub release, deploy-web + deploy-docker). Push from containers uses HTTPS with GH_TOKEN (no ssh key here).
 - 2026-12-01: v2.14.0 (experimental `--host`, Linux + Claude) via PR #18 merge (`82f7160`) → publish.yml green (regression e2e needed one rerun: GitHub release download HTTP 618 during image build), Docker image green, 8 release assets. Linux x64 binary checksum-verified, `--version` = v2.14.0, `--help` lists `--host`. Push/PR via HTTPS + GH_TOKEN.
+- 2026-12-01: v2.15.0 (web UX round 4, `5b9b42e`) released via push to main, Build & Release 46665464342 green incl. deploy-web + deploy-docker. v2.15.1 (review fixes, `a357920`) run 46668533800 green incl. deploy-web + deploy-docker.
