@@ -88,7 +88,7 @@ export const group_threads = sessions => {
  * @returns {Promise<number|null>}
  */
 export const measure_disk = path => new Promise( resolve => {
-    const child = spawn( `du`, [ `-sk`, path ], { stdio: [ `ignore`, `pipe`, `ignore` ] } )
+    const child = spawn( `du`, [ `-sk`, `--`, path ], { stdio: [ `ignore`, `pipe`, `ignore` ] } )
     let output = ``
     const timer = setTimeout( () => child.kill( `SIGKILL` ), DISK_TIMEOUT_MS )
     child.stdout.on( `data`, chunk => output += chunk )

@@ -139,9 +139,12 @@ export const create_dispatcher = ( {
         return was || marked.length > 0
     }
 
-    // The person's first words for a woken thread go out before anything else queued
-    const queue_first = ( thread_id, text ) => mutate_queue( thread_id, queue => {
-        apply_queue_op( queue, { op: `add`, item: { id: randomUUID(), text, trigger: `idle` } }, { source: `web`, now } )
+    // The person's first words for a woken thread go out before anything else queued.
+    // The item id derives from the request, so a repeated wake queues them once
+    const queue_first = ( thread_id, text, request_id = randomUUID() ) => mutate_queue( thread_id, queue => {
+        const id = `wake-${ request_id }`
+        if( ( queue.items || [] ).some( item => item.id === id ) ) return queue
+        apply_queue_op( queue, { op: `add`, item: { id, text, trigger: `idle` } }, { source: `web`, now } )
         queue.items.unshift( queue.items.pop() )
         return queue
     }, { root: threads_root } )
@@ -153,15 +156,20 @@ export const create_dispatcher = ( {
      * @param {string} [text] - First queue item
      * @returns {Promise<Object>} Outcome (an op unless the thread is running)
      */
-    const wake_now = async ( thread_id, text ) => {
+    const wake_now = async ( thread_id, text, request_id ) => {
         const latest = latest_launch( thread_id )
         const running_now = latest.tmux_session && ( await live_tmux() ).has( latest.tmux_session )
         if( !running_now ) authorized( session_original_workspace( latest ) )
-        if( text ) queue_first( thread_id, text )
-        unarchive( thread_id, { resume_queue: true } )
+        if( text ) queue_first( thread_id, text, request_id )
         const ref = { thread_id, babysit_id: latest.babysit_id }
         // `babysit archive` keeps a session running: waking it only lifts the marks
-        if( running_now ) return { message: `Un-archived; it was still running`, ref }
+        if( running_now ) {
+            unarchive( thread_id, { resume_queue: true } )
+            return { message: `Un-archived; it was still running`, ref }
+        }
+        // The marks stay until the resumed runtime starts (it clears them): a
+        // resume that fails leaves the thread archived and its clone protected
+        mutate_queue( thread_id, queue => ( { ...queue, paused: false } ), { root: threads_root } )
         return { op: { kind: `resume`, babysit_id: latest.babysit_id }, message: `Waking…`, ref }
     }
 
@@ -244,9 +252,9 @@ export const create_dispatcher = ( {
             const ref = { thread_id: request.thread_id }
             // A time (or null without words) only schedules; nothing launches
             const schedule = typeof request.wake_at === `string` || request.wake_at === null && request.text === undefined
-            if( !schedule ) return wake_now( request.thread_id, request.text )
+            if( !schedule ) return wake_now( request.thread_id, request.text, request.request_id )
             if( !schedule_wake( request.thread_id, request.wake_at, { root: threads_root } ) ) refuse( `That thread is not archived` )
-            if( request.text ) queue_first( request.thread_id, request.text )
+            if( request.text ) queue_first( request.thread_id, request.text, request.request_id )
             return { message: request.wake_at ? `Wakes at ${ new Date( Date.parse( request.wake_at ) ).toISOString() }` : `Scheduled wake cleared`, ref }
         }
 
@@ -467,7 +475,12 @@ export const create_dispatcher = ( {
                 }
             }
 
-            await run_due_wakes()
+            // One unreadable thread must not stall result publishing every tick
+            try {
+                await run_due_wakes()
+            } catch ( error ) {
+                log.info( `Scheduled wakes skipped: ${ error.message }` )
+            }
 
             publish_results( results_body( host_root, running ) )
             return claimed.length

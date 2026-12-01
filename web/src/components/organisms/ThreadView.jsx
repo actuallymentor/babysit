@@ -563,7 +563,7 @@ export function ThreadView( { thread_id } ) {
         </Column>
 
         { /* Wide screens: where we're at as a side rail */ }
-        { wide && <Rail agent={ agent_name } at={ where_at } open={ rail_open } plan={ plan } report={ can_report ? report : null } summary={ summary } toggle={ toggle_rail } where={ where } /> }
+        { wide && <Rail agent={ agent_name } at={ where_at } live={ Boolean( session?.live ) } open={ rail_open } plan={ plan } report={ can_report ? report : null } summary={ summary } toggle={ toggle_rail } where={ where } /> }
 
         { /* Narrow screens: the status report as a sheet */ }
         { !wide && report_sheet && <Sheet close={ () => set_report_sheet( false ) } title="Status report" width="28rem">

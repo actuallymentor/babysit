@@ -325,7 +325,7 @@ try {
         assert.deepEqual( loops.sort(), [ `th-triage`, `th-wait` ] )
         // Loops leave the repo groups
         assert.equal( await page.$( `section[aria-labelledby="threads-heading"] [data-thread="th-wait"]` ), null )
-        assert.match( await text_of( page, `section[aria-labelledby="loops-heading"]` ), /next in/ )
+        assert.match( await text_of( page, `section[aria-labelledby="loops-heading"]` ), /next \d{1,2}:\d{2}/ )
 
         // th-triage finished a run (needs: done): routine for a loop
         assert.equal( await page.$( `#needs-heading + ul [data-thread="th-triage"]` ), null )

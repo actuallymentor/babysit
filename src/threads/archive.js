@@ -3,7 +3,7 @@ import { existsSync, readdirSync } from 'fs'
 import { THREADS_DIR } from '../utils/paths.js'
 import { IDENTIFIER } from '../web_bridge/protocol.js'
 import { read_thread_meta, update_thread_meta } from './journal.js'
-import { mutate_queue } from './queue.js'
+import { mutate_queue, read_queue } from './queue.js'
 
 /**
  * Archive = close + keep. The thread meta carries `archived: { at, wake_at }`
@@ -32,20 +32,20 @@ export const read_archived = ( thread_id, { root = THREADS_DIR } = {} ) => {
  * @returns {Object} Written meta
  */
 export const archive_thread = ( thread_id, { root = THREADS_DIR, now = Date.now } = {} ) => {
-    let paused_here = false
-    mutate_queue( thread_id, queue => {
-        paused_here = queue.paused !== true
-        return { ...queue, paused: true }
-    }, { root } )
-    return update_thread_meta( thread_id, meta => ( {
+    // Mark first, pause second: a crash in between leaves a mark that knows
+    // it owns the pause, never a pause nobody will lift
+    const paused_already = read_queue( thread_id, { root } ).paused === true
+    const written = update_thread_meta( thread_id, meta => ( {
         ...meta,
         archived: {
             at: new Date( now() ).toISOString(),
             wake_at: meta.archived?.wake_at || null,
             // Un-archiving restores what the person had: only a pause archive made is lifted
-            queue_paused: paused_here || meta.archived?.queue_paused === true,
+            queue_paused: !paused_already || meta.archived?.queue_paused === true,
         },
     } ), { root } )
+    mutate_queue( thread_id, queue => ( { ...queue, paused: true } ), { root } )
+    return written
 }
 
 /**

@@ -74,7 +74,7 @@ export function Palette() {
     const results = [
         ...commands.filter( command => !words || command.label.toLowerCase().includes( words ) ),
         ...model.rows.filter( row => matches( row, query ) ).map( row => ( { id: `jump-${ row.thread_id }`, row, label: row.name, hint: row.repo, run: () => navigate( `/t/${ row.thread_id }` ) } ) ),
-        ...words ? model.history.filter( thread => ( thread.name || `` ).toLowerCase().includes( words ) ).slice( 0, 5 ).map( thread => ( { id: `history-${ thread.thread_id }`, glyph: `closed`, label: thread.name, hint: `closed`, run: () => navigate( `/t/${ thread.thread_id }` ) } ) ) : [],
+        ...words ? model.history.filter( thread => ( thread.name || `` ).toLowerCase().includes( words ) ).slice( 0, 5 ).map( thread => ( { id: `history-${ thread.thread_id }`, glyph: thread.archived ? `archived` : `closed`, label: thread.name, hint: thread.archived ? `archived` : `closed`, run: () => navigate( `/t/${ thread.thread_id }` ) } ) ) : [],
     ].slice( 0, 60 )
     const selected = Math.min( index, results.length - 1 )
 

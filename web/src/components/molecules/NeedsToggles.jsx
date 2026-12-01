@@ -1,3 +1,4 @@
+import { Check, Plus } from 'lucide-react'
 import styled from 'styled-components'
 import { patch_prefs } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
@@ -29,6 +30,8 @@ const Chip = styled.button`
     /* Taller invisible hit area than the 1.1rem face */
     &::before { content: ''; inset: -0.5rem -0.125rem; position: absolute; }
     &:hover { color: var(--primary); }
+    display: inline-flex; align-items: center; gap: 0.125rem;
+    svg { height: 0.625rem; width: 0.625rem; }
 `
 
 const TOGGLES = [
@@ -45,6 +48,9 @@ export function NeedsToggles() {
     const toggle = key => patch_prefs( { view: { ...view, [ key ]: !view[ key ] } } )
 
     return <Chips>
-        { TOGGLES.map( ( [ key, label, hint ] ) => <Chip aria-pressed={ view[ key ] } key={ key } onClick={ () => toggle( key ) } title={ hint } type="button">+ { label }</Chip> ) }
+        { /* State shows as icon and fill, not color alone */ }
+        { TOGGLES.map( ( [ key, label, hint ] ) => <Chip aria-pressed={ view[ key ] } key={ key } onClick={ () => toggle( key ) } title={ hint } type="button">
+            { view[ key ] ? <Check aria-hidden="true" strokeWidth={ 2.5 } /> : <Plus aria-hidden="true" strokeWidth={ 2.5 } /> }{ label }
+        </Chip> ) }
     </Chips>
 }

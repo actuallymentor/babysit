@@ -27,6 +27,7 @@ export function use_report( session ) {
     const [ messages, set_messages ] = useState( [] )
     const [ { status, error }, set_status ] = useState( { status: `idle`, error: null } )
     const controller_ref = useRef( null )
+    const pending_ref = useRef( false )
     const last_ref = useRef( null )
 
     // Leaving the thread stops polling
@@ -34,7 +35,9 @@ export function use_report( session ) {
 
     // A fresh report starts a fresh chat; a follow-up sends the chat so far
     const run = async ( question, base ) => {
-        if( !session || status === `pending` ) return
+        // A ref, not state: two clicks in one render both see status `idle`
+        if( !session || pending_ref.current ) return
+        pending_ref.current = true
 
         const context = base.map( message => ( { role: message.role, text: message.role === `user` ? message.text : report_text( message.report ) } ) ).filter( message => message.text )
         last_ref.current = question || null
@@ -53,6 +56,8 @@ export function use_report( session ) {
             set_status( { status: `idle`, error: null } )
         } catch ( failure ) {
             if( !controller.signal.aborted ) set_status( { status: `failed`, error: failure.message } )
+        } finally {
+            if( controller_ref.current === controller ) pending_ref.current = false
         }
     }
 

@@ -8,7 +8,7 @@ import { cmd_resume } from '../cli/resume.js'
 import { cmd_freeze } from '../cli/freeze.js'
 import { inspect_docker_container_state, stop_docker_container } from '../docker/file_transport.js'
 import { update_session } from '../sessions/store.js'
-import { archive_thread } from '../threads/archive.js'
+import { archive_thread, unarchive_thread } from '../threads/archive.js'
 import { THREADS_DIR } from '../utils/paths.js'
 import { write_atomic_json } from '../web_bridge/files.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
@@ -135,9 +135,17 @@ export const run_web_op = async ( op, {
         await fenced( async session => {
             // Marks first: a close that dies half-way still leaves the clone
             // protected (prune skips archived families) and the queue paused
+            const thread_id = op.thread_id || session.thread_id || session.babysit_id
             update( session.babysit_id, { archived_at: new Date( now() ).toISOString() } )
-            archive_thread( op.thread_id || session.thread_id || session.babysit_id, { root: threads_root, now } )
-            await close( session, {}, { lock: held, stop } )
+            archive_thread( thread_id, { root: threads_root, now } )
+            try {
+                await close( session, {}, { lock: held, stop } )
+            } catch ( error ) {
+                // Still running: an archive mark and a paused queue would hide it from every view
+                unarchive_thread( thread_id, { root: threads_root } )
+                update( session.babysit_id, { archived_at: null } )
+                throw error
+            }
         } )
         return { message: `Archived; wake it from the archive`, ref: { babysit_id: op.babysit_id, thread_id: op.thread_id } }
     }

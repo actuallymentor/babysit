@@ -14,7 +14,7 @@ import { use_model } from '../../modules/triage.js'
 import { use_calm_order, use_freeze } from '../../hooks/use_calm_order.js'
 import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
 import { bulk, recover, resume } from '../../modules/actions.js'
-import { ago, countdown, day_time, disk_size } from '../../modules/format.js'
+import { ago, clock, day_time, disk_size } from '../../modules/format.js'
 
 const Panel = styled.div`
     display: grid;
@@ -367,7 +367,8 @@ export function ThreadList( { new_thread } ) {
         { loops.length > 0 && <Section aria-labelledby="loops-heading">
             <SectionHead>
                 <h2 id="loops-heading"><Repeat aria-hidden="true" strokeWidth={ 1.5 } />Loops <LoopCount>{ loops.length }</LoopCount></h2>
-                { next_loop && <small>next { countdown( next_loop ) }</small> }
+                { /* A clock time stays true without a ticking render */ }
+                { next_loop && <small>next { clock( next_loop ) }</small> }
             </SectionHead>
             <ul>{ loops.map( row => <ThreadRow key={ row.thread_id } { ...row_props( row ) } /> ) }</ul>
         </Section> }

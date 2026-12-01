@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, CircleAlert, Clock3, ListOrdered, MessageCircleQuestion, Repeat, RotateCw, ServerCog, Trash2 } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
@@ -453,14 +453,15 @@ export function Timeline( { entries, truncated, sends = [], fallback = ``, live 
 
     const [ open, set_open ] = useState( {} )
     const [ limit, set_limit ] = useState( 30 )
-    const items = timeline_items( entries )
-    const { statuses, pending } = match_sends( items, sends )
+    // Grouping walks every entry: redo it only when entries, sends or asks change, not on a card toggle
+    const items = useMemo( () => timeline_items( entries ), [ entries ] )
+    const { statuses, pending } = useMemo( () => match_sends( items, sends ), [ items, sends ] )
     const latest_send = sends.reduce( ( newest, send ) => !newest || send.at > newest.at ? send : newest, null )?.request_id
-    const { flow, open: unanswered } = turn_cards( items, { hidden_asks } )
+    const { flow, open: unanswered } = useMemo( () => turn_cards( items, { hidden_asks } ), [ items, hidden_asks ] )
     const shown = flow.slice( -limit )
 
     const key_of = item => item.id || `${ item.kind }-${ item.at }`
-    const flip = key => set_open( { ...open, [ key ]: !open[ key ] } )
+    const flip = key => set_open( current => ( { ...current, [ key ]: !current[ key ] } ) )
 
     const empty = !items.length && !pending.length
     const has_turn = flow.some( item => item.kind === `turn` )

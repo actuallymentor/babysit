@@ -61,7 +61,7 @@ const ReportButton = styled( Button ).attrs( { $quiet: true, type: `button` } )`
  * @param {string} props.agent - Agent display name
  * @param {number|null} [props.at] - When the plan was last rebuilt
  */
-export function Rail( { plan, where, summary, open, toggle, report, agent, at } ) {
+export function Rail( { plan, where, summary, open, toggle, report, agent, at, live = true } ) {
 
     const [ mode, set_mode ] = useState( `plan` )
 
@@ -94,7 +94,10 @@ export function Rail( { plan, where, summary, open, toggle, report, agent, at } 
                 ? <p style={ { color: `var(--muted)`, fontSize: `0.875rem`, margin: 0 } }>No plan yet: it appears after the first turn.</p>
                 : <WhereSteps plan={ plan } summary={ summary } where={ where } /> }
         </div>
-        <p>Rebuilt each turn{ plan.length ? ` from the agent's plan` : `` }{ age ? ` · ${ age === `now` ? `just now` : `${ age } ago` }` : `` }</p>
+        { /* A closed or archived thread's summary is history, not a live view */ }
+        <p>{ live
+            ? <>Rebuilt each turn{ plan.length ? ` from the agent's plan` : `` }{ age ? ` · ${ age === `now` ? `just now` : `${ age } ago` }` : `` }</>
+            : <>Last summary{ age ? ` · ${ age === `now` ? `just now` : `${ age } ago` }` : `` }. Nothing is running.</> }</p>
     </Aside>
 
 }

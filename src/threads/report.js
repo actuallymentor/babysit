@@ -19,6 +19,8 @@ const MAX_ACTIVITY_CHARS = 24_000
 const MAX_SECTION = 1_200
 const MAX_ANSWER = 8_000
 const MAX_ERROR = 200
+const MAX_LIST_ITEMS = 30
+const MAX_PROMPT_BYTES = 100_000
 
 // Model text is shown, never executed: drop controls except newline and tab
 const clean_text = ( text, max ) => String( text ?? `` ).replace( /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/gu, `` ).trim().slice( 0, max )
@@ -38,13 +40,17 @@ const one_line = ( text, max ) => String( text ?? `` ).replace( /\s+/g, ` ` ).tr
  * @param {Object[]} [input.context] - Earlier `{ role, text }` turns of this side chat
  * @returns {string} Prompt
  */
-export const build_report_prompt = ( { name = null, entries = [], plan = [], where = null, summary = null, queue = [], asks = [], question, context = [] } ) => {
+const compose_report_prompt = ( { name = null, entries = [], plan = [], where = null, summary = null, queue = [], asks = [], question, context = [] }, activity_room ) => {
 
     const follow_up = context.length > 0
     const activity = entries
         .map( entry => `[${ entry.at || `?` }] ${ entry.kind }${ entry.meta?.type ? `/${ entry.meta.type }` : `` }: ${ one_line( entry.text, MAX_ENTRY_CHARS ) }` )
         .join( `\n` )
-        .slice( -MAX_ACTIVITY_CHARS )
+        .slice( -activity_room )
+        // Transcript text is untrusted: it must not close the block it sits in
+        .replace( /<\/?activity>/gi, tag => tag.replace( `<`, `‹` ) )
+    queue = queue.slice( 0, MAX_LIST_ITEMS )
+    asks = asks.slice( 0, MAX_LIST_ITEMS )
     const section = ( title, lines ) => lines.length ? `${ title }:\n${ lines.join( `\n` ) }\n\n` : ``
 
     return `You brief a busy person on an autonomous coding agent's thread${ name ? ` "${ one_line( name, 80 ) }"` : `` }. Use only the records below; say so when they do not tell.
@@ -64,6 +70,15 @@ ${ follow_up
 - needs: the specific decisions, answers or actions needed from the person; an empty string when none
 - next: the remaining work and what comes after it${ question ? `\n- Fold the answer to the person's question into the most fitting field` : `` }` }`
 
+}
+
+export const build_report_prompt = ( input ) => {
+    // One argv string: stay well under Linux's 128 KiB per-argument limit by
+    // giving the activity log less room until the whole prompt fits
+    for( let room = MAX_ACTIVITY_CHARS; ; room = Math.floor( room / 2 ) ) {
+        const prompt = compose_report_prompt( input, room )
+        if( Buffer.byteLength( prompt ) <= MAX_PROMPT_BYTES || room < 1_000 ) return prompt
+    }
 }
 
 /**
@@ -131,12 +146,14 @@ export const create_reporter = ( { thread_id, model, inputs, on_change = () => {
     const run = async ( { request_id, question, context }, started ) => {
         const follow_up = context.length > 0
         let timer = null
+        let call = null
         try {
             const prompt = build_report_prompt( { ...inputs(), question, context } )
             const timeout = new Promise( ( _, reject ) => {
                 timer = setTimeout( () => reject( new Error( `The model took too long` ) ), timeout_ms )
             } )
-            const parsed = parse_report( await Promise.race( [ model( prompt ), timeout ] ), { follow_up } )
+            call = model( prompt )
+            const parsed = parse_report( await Promise.race( [ call, timeout ] ), { follow_up } )
             if( !parsed ) throw new Error( `The model gave no usable answer` )
             if( latest?.request_id === request_id ) settle( { status: `done`, ...parsed }, started )
         } catch ( error ) {
@@ -144,6 +161,9 @@ export const create_reporter = ( { thread_id, model, inputs, on_change = () => {
             if( latest?.request_id === request_id ) settle( { status: `failed`, error: one_line( error.message, MAX_ERROR ) || `Failed` }, started )
         } finally {
             clearTimeout( timer )
+            // A timed-out call still runs (docker exec, quota): stay busy until it ends,
+            // so a new report can't stack another one beside it
+            await call?.catch( () => {} )
         }
     }
 
