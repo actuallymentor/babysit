@@ -388,6 +388,20 @@ Welcome back Mentor!
         expect( is_initial_prompt_ready( claude, `Welcome to Claude Code v2.1.237` ) ).toBe( false )
     } )
 
+    it( `recognises a resumed Claude composer under recent prompt history (no banner)`, () => {
+        // Live S0 e2e: a short resumed conversation leaves a past `❯ prompt` in the last 8 lines
+        const output = `
+❯ Reply with exactly: LOOPED
+● LOOPED
+✻ Churned for 2s · done 11:07 AM
+────────────────────────────────────────
+❯ 
+────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+`
+        expect( is_initial_prompt_ready( claude, output ) ).toBe( true )
+    } )
+
     it( `rejects Claude's theme dialog even if its footer is visible`, () => {
         const output = `
 Welcome to Claude Code v2.1.237

@@ -47,7 +47,8 @@ const COMPOSER_FOOTERS = [ /\?\s+for shortcuts/i, /shift\+tab to cycle/i ]
 const has_bottom_composer = output => {
 
     const tail = output.split( `\n` ).filter( line => line.trim() ).slice( -8 )
-    const input = tail.findIndex( line => /^\s*❯(?!\s*\d+\.)/.test( line ) )
+    // The live input line is the last one: history above it shows past `❯ prompt` lines too
+    const input = tail.findLastIndex( line => /^\s*❯(?!\s*\d+\.)/.test( line ) )
 
     return input !== -1
         && /^\s*[─╌-]{10,}/.test( tail[ input + 1 ] || `` )
