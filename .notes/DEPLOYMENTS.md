@@ -71,3 +71,4 @@
 - 2026-11-29: Published v2.12.2 (`8cb3897`, Claude More-models picker fix; 2.12.1 release blocked by web e2e race). Web `2.12.2` image via dispatched web-docker run 46254936468 after test fix `c9763b2`; regression 46254936664 green.
 
 - 2026-11-30: v2.13.0 (web thread app) released via push to main → publish.yml (tests, build, GitHub release, deploy-web + deploy-docker). Push from containers uses HTTPS with GH_TOKEN (no ssh key here).
+- 2026-12-01: v2.14.0 (experimental `--host`, Linux + Claude) via PR #18 merge (`82f7160`) → publish.yml green (regression e2e needed one rerun: GitHub release download HTTP 618 during image build), Docker image green, 8 release assets. Linux x64 binary checksum-verified, `--version` = v2.14.0, `--help` lists `--host`. Push/PR via HTTPS + GH_TOKEN.
