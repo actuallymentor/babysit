@@ -21,7 +21,7 @@ import { HOST_ROOTS, assert_host_id, capture_dir, control_dir, host_run_dir, hos
 // Without a scope (tmux outside a systemd user manager) only the recorded
 // groups are reachable; processes that left them may survive.
 
-const SCOPE_NAME = /^tmux-spawn-[0-9a-f-]+\.scope$/
+const SCOPE_NAME = /^(?:tmux-spawn-[0-9a-f-]+|babysit-host-[\w.-]+)\.scope$/
 const SYSTEMCTL_TIMEOUT_MS = 10_000
 
 // What a host session dir may hold; anything else is not ours to sweep

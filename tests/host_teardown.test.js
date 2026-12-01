@@ -53,6 +53,16 @@ describe( `stop_host_session`, () => {
         expect( result ).toMatchObject( { signalled: true, scope_stopped: true } )
     } )
 
+    it( `stops a recovered session's own babysit-host scope, never a foreign unit`, async () => {
+        const recovered = `babysit-host-abc-1f2e.scope`
+        const { state, seams } = world( { alive: false } )
+        await stop_host_session( { babysit_id: `a` }, {}, { ...seams, read: () => owned( { scope: recovered } ) } )
+        expect( state.systemctl ).toEqual( [ `is-active ${ recovered }`, `stop ${ recovered }` ] )
+        const foreign = world( { alive: false } )
+        await stop_host_session( { babysit_id: `a` }, {}, { ...foreign.seams, read: () => owned( { scope: `ssh.service` } ) } )
+        expect( foreign.state.systemctl ).toEqual( [] )
+    } )
+
     it( `stops the scope even after the entry died (normal exit with stragglers)`, async () => {
         const { state, seams } = world( { alive: false } )
         await stop_host_session( { babysit_id: `a` }, {}, { ...seams, read: () => owned() } )
