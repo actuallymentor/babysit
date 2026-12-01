@@ -18,6 +18,21 @@ Status: v4 2026-12-01. **Host mode is Linux only** (user decision; macOS stays D
 - **Web**: `host` badge; journal/ingest via host python + host roots; attachments off for host (documented); web can't launch host sessions in P1
 - P1 limits (documented): no boot-recovery unit on Docker-less machines (`recover init` needs Docker), no transcript archive mirror, judge Claude-only
 
+## P1 review amendments (Codex ×5, 2026-12-01; win over `HOST_MODE_P1_MAP.md`)
+
+- **Don't touch `merge_resume_flags`**: the parser fills absent switches with `false`; "keep false" would wipe inherited yolo/loop/sandbox on every resume
+- **Nested claude = `CLAUDE_ENV_FILE`**, not BASH_ENV/ZDOTDIR wrappers (BASH_ENV ignores `bash -i`; ZDOTDIR restore breaks inheritance). Session env file (sourced by Claude before each Bash command, after its auth scrub) exports the selected token and unsets competing routes → every nested `claude`, whatever PATH, uses the babysit account. Shim stays on PATH as a second layer. Live matrix still required
+- **Effective settings auth**: with an account route, refuse a host launch when the user's Claude `settings.json` `env` carries a competing route (`ANTHROPIC_API_KEY`, `*_AUTH_TOKEN`, `CLAUDE_CODE_USE_*`) or `apiKeyHelper`; the env scrub can't reach those. Fail closed with the file + key named
+- **Teardown doesn't need a live entry**: `owned.json` (0600, ours) records the scope; stop it whenever it's still active, independent of the entry pid (the entry is dead at normal exit; the monitor kills tmux first). Pid identity check only guards pgid signalling. No scope (non-systemd tmux) → pgid kill + a one-line warning that detached processes may survive. Don't claim the fallback covers escapees
+- **Readiness keeps its boolean contract**. Add a separate `startup_dialog(screen)` classifier; startup waits as today, and if not ready the prompt is deferred (no 30-min pre-monitor wait). Delivery runs from the **monitor tick** once `is_initial_prompt_ready && !startup_dialog`. Recovery/reset untouched
+- **Input gate covers web**: while `startup_dialog` is visible, rules, loop, watchdog, control and **web message submission** don't press Enter (trust default is "No, exit"). Deliberate key presses (web keys, user typing) still pass
+- **Undelivered prompt survives**: `initial_prompt.txt` is removed only after delivery or user close; recovery carries it
+- **Cleanup**: normal teardown also removes the `/tmp/.babysit-{completion,control}-<id>` dirs after final reads; crash sweep keys on liveness (launcher/monitor/entry pids + start time), covering `preparing`/`active` records, and removes `launch.json` + `account.env`
+- **Preflight (90%)**: `--host` on the command line → host deps; everything else keeps today's Docker preflight. Docker-less YAML/numbered host resumes = P4, documented
+- **Monitor env for host** = the filtered launch env (rule shell commands run in it), not the raw launcher env
+- **Agent args**: reuse `build_agent_command` (yolo bypass flag, default model/effort); no second builder
+- **Fail-closed resume** also covers `-r` and optional-value forms
+
 ## Phases (v4)
 
 | # | Work | Exit |
