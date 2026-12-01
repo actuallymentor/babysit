@@ -63,6 +63,14 @@ Status: v5 wins over v4/v3/v2 for P2–P4. Details per item: `HOST_MODE_P2_MAP.m
 - Unix-socket fallback (`allowAllUnixSockets`) kept per HUMAN.md decision, with resolved endpoint denies; probe errs closed (a wrong "filtered" fails every Bash call, never opens). Claude version floor = soft; behaviour proven in e2e
 - Retention documented: native transcripts outlive the sandbox scratch
 
+**P3 spike facts → design (`p3-spike.md`, chonki 26.04, claude 2.1.333, codex 0.172)**
+- Claude default sandbox fails here (apply-seccomp nested userns); probe `bwrap … -- unshare -Ur true` matches → `allowAllUnixSockets` fallback. **socat hard dep** (refuse with install hint)
+- Claude writable by default: cwd + `$TMPDIR` (`/tmp/claude-$UID`, shared by all Claude sessions) → set `CLAUDE_CODE_TMPDIR` per session (`run/<id>/tmp`); `allowWrite: [own control dir]`; `denyWrite` wins
+- Bypass mode lets the Write tool overwrite `<cwd>/.claude/settings*.json` → deny `Edit(//S/.claude/**)`, `Edit(//S/.mcp.json)`
+- MCP off = `permissions.deny: ["mcp__*"]` in the overlay (no flag)
+- **Restricted Codex ships** via a permission profile, never `-s`: `-c 'permissions.babysit={extends=":workspace", filesystem={…}}' -c default_permissions="babysit"`; filesystem: `:slash_tmp`/`:tmpdir` = read, own control dir = write, secrets + tmux dir + `/run/user/$UID` = deny. `-s` silently overrides a profile. `network.unix_sockets` deny is macOS-only; the fs deny on the tmux dir blocks
+- `-c projects={…}` merges (other trusted projects kept)
+
 **P4 (scope cut, executive call, HUMAN.md)**
 - **Deferred to P5**: OpenCode on host, web Host switch, Claude clone-fork transcript copy, runtime factory
 - P4 = compare cleanup (`session_runtime`, drop `is_host_session`), fork (same runtime + agent + cwd; refuse clone/restricted/handoff forks on host), archive (root + ancestry from the conversation, not `started_at`), Docker-less preflight split, `recover init`/boot recovery needing Docker only for recoverable Docker records, recovered host sessions get their own scope (`systemd-run --user --scope` when the user manager is reachable) else pgid fallback + warning, docs
