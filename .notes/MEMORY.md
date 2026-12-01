@@ -16,6 +16,7 @@
 | [HOST_MODE_P1_MAP.md](HOST_MODE_P1_MAP.md) | Host mode P1 implementation map: file:line call sites, lanes A–D, tests, merge order | Before implementing or reviewing host mode P1 |
 | [p1-live-e2e.md](p1-live-e2e.md) | Host mode P1 live e2e on chonki: per-check evidence, bugs fixed, open notes | Before releasing or changing host mode P1 |
 | [p2-live-e2e.md](p2-live-e2e.md) | Host mode P2 (Codex --host) live e2e on chonki: per-check evidence, 4 fixes, open issues, codex files created | Before releasing or changing host Codex |
+| [p3-live-e2e.md](p3-live-e2e.md) | Host mode P3 (mudbox/sandbox on --host, Claude + Codex) live e2e on chonki: per-row evidence, 5 fixes (Codex --remote drops permission profiles → native; bwrap deny paths must exist), open issues | Before releasing or changing host restricted modes |
 | [HOST_MODE_SPIKE.md](HOST_MODE_SPIKE.md) | Host mode S0 spike: experiments, pass criteria, report format | Before running or reviewing the host mode spike |
 | [WEB_THREADS_REDESIGN.md](WEB_THREADS_REDESIGN.md) | Web thread-app redesign: options artifact URL, where user picks live, constraints | Before planning or building the web redesign |
 | [WEB_THREADS_DECISIONS.md](WEB_THREADS_DECISIONS.md) | Consolidated product decisions for the web thread-app redesign | Before planning, building or reviewing any web redesign work |
