@@ -40,6 +40,33 @@ Status: v5 wins over v4/v3/v2 for P2–P4. Details per item: `HOST_MODE_P2_MAP.m
 - Web: optional Host switch behind `host_capable` (lane W, last)
 - Launcher: keep advanced unpersisted `host:`
 
+## v5 review amendments (Codex ×5, 2026-12-01; win over v5 decisions and the maps)
+
+**P2**
+- Supervisor threads the generated bearer **explicitly** to its own connections (readiness, observer); `process.env` default only for in-session CLIs
+- `on_spawn` covers **every** detached group (app-server, completion helpers, notify chain); group stop follows the existing entry-group rule (a dead leader doesn't strand live members)
+- **Sweep stops owned groups + scope before deleting files** (crashed entry/monitor)
+- Judge: explicit "unavailable" path; `null` host must never fall through to Docker
+- Nested `codex` shim stays (PATH-first case); scope stop bounds a stray daemon's life; documented
+
+**P3**
+- Monitor control writes: exclusive + `O_NOFOLLOW` temp files (symlink plant in agent-writable `/tmp`); fix for Docker too
+- **Per-session write confinement**: restricted agents may write scratch + **own** control dir only, not `/tmp` broadly (Codex: `exclude_slash_tmp`, `exclude_tmpdir_env_var`, `writable_roots=[own control dir]`; Claude: `allowWrite` own dir; verify defaults in spike). Closes cross-session control forgery and mudbox projects under `/tmp`
+- **Passthrough in restricted modes: allowlist only** (model/effort-type args); everything else refused. Claude `permissions.additionalDirectories` → refuse, not warn
+- **MCP off in restricted Claude** (`--strict-mcp-config`, no config); user hooks stay (user's own code, outside agent control)
+- One secret list feeds both `denyRead` and `Read(...)`: babysit dir, rc, `.ssh`, `.docker`, `.credentials.json`, `~/.codex/auth.json`, OpenCode auth, resolved `DOCKER_HOST`/`DBUS_SESSION_BUS_ADDRESS`/`SSH_AUTH_SOCK` endpoints, tmux dir, `/run/user/$UID`
+- **Restricted Codex only if read-deny of secrets works** (permission profile `deny_read`, spike); else refused on host with a clear message
+- Scratch: stable path per thread, **wiped and recreated empty at every launch** → auto-trust only that fresh empty dir; no reused-settings problem; release under the thread lock
+- Path overlap refusals: scratch inside W, W inside scratch, state root inside babysit dir
+- Mode context survives a custom startup prompt (like the clone guard)
+- Record stores resolved non-secret roots (`host_launch.roots`: run, scratch, agent state roots)
+- Unix-socket fallback (`allowAllUnixSockets`) kept per HUMAN.md decision, with resolved endpoint denies; probe errs closed (a wrong "filtered" fails every Bash call, never opens). Claude version floor = soft; behaviour proven in e2e
+- Retention documented: native transcripts outlive the sandbox scratch
+
+**P4 (scope cut, executive call, HUMAN.md)**
+- **Deferred to P5**: OpenCode on host, web Host switch, Claude clone-fork transcript copy, runtime factory
+- P4 = compare cleanup (`session_runtime`, drop `is_host_session`), fork (same runtime + agent + cwd; refuse clone/restricted/handoff forks on host), archive (root + ancestry from the conversation, not `started_at`), Docker-less preflight split, `recover init`/boot recovery needing Docker only for recoverable Docker records, recovered host sessions get their own scope (`systemd-run --user --scope` when the user manager is reachable) else pgid fallback + warning, docs
+
 ## Waves (parallel lanes, disjoint files)
 
 | Wave | Lanes | Docker impact |
