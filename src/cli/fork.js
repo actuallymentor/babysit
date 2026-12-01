@@ -14,7 +14,7 @@ import { get_image_name } from '../docker/update.js'
 import { attach_session, list_sessions } from '../tmux/session.js'
 import { post_attach_hint } from './exit_notice.js'
 import { follow_workspace } from './shell_init.js'
-import { list_stored_sessions, session_original_workspace, session_workspace } from '../sessions/store.js'
+import { list_stored_sessions, session_original_workspace, session_runtime, session_workspace } from '../sessions/store.js'
 import { build_handoff_markdown, read_parent_transcript } from '../sessions/handoff.js'
 import { replayable_options } from '../sessions/recovery.js'
 import { load_managed_clone } from '../prune.js'
@@ -477,6 +477,8 @@ export const cmd_fork = async ( cmd, {
     const live = await list_sessions_fn()
     const ordered = order_active_sessions( live, stored )
     const { parent, number } = select_fork_parent( cmd.session_id, ordered, stored )
+    // Fork copies Docker state volumes; host forks arrive in P4
+    if( session_runtime( parent ) === `host` || cmd.flags?.host ) throw new Error( `Forking ${ cmd.flags?.host ? `with --host` : `a host session` } is not supported yet (P4).` )
     const parent_live = live.some( tmux => tmux.name === parent.tmux_session )
     const parent_state = !parent_live ? `exited` : parent.stuck_at ? `stuck` : `live`
     const label = `${ number ? `#${ number } ` : `` }${ parent.name || parent.babysit_id }`

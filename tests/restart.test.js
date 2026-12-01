@@ -99,6 +99,21 @@ describe( `babysit restart`, () => {
         await expect( cmd_restart( { session_id: `1`, flags: {} }, dialog.seams ) ).rejects.toThrow( `shows no idle control` )
     } )
 
+    it( `refuses a host session without a native id, --force included, and never inspects an image for host`, async () => {
+        const host = { runtime: `host`, modifiers: [ `host` ] }
+        expect( restart_blocker( { ...session, ...host, agent_session_id: null } ) ).toContain( `native id` )
+        for( const flags of [ {}, { force: true } ] ) {
+            const { events, seams } = harness( { overrides: { ...host, agent_session_id: null } } )
+            await expect( cmd_restart( { session_id: `1`, flags }, seams ) ).rejects.toThrow( `cannot be restarted` )
+            expect( events.some( event => event.startsWith( `close` ) ) ).toBe( false )
+        }
+
+        const { events, seams } = harness( { overrides: host } )
+        await cmd_restart( { session_id: `1`, flags: {} }, seams )
+        expect( events ).not.toContain( `image` )
+        expect( events.at( -1 ) ).toBe( `Restarted s1 on host runtime.` )
+    } )
+
     it( `treats a stuck flag as not restartable, and --force skips the pane check`, async () => {
         const stuck = harness( { overrides: { stuck_at: `now` } } )
         await expect( cmd_restart( { session_id: `1`, flags: {} }, stuck.seams ) ).rejects.toThrow( `shows stuck` )

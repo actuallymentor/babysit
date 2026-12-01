@@ -221,6 +221,35 @@ export const setup_claude_token = async ( cmd, {
 // Claude settings keys that select a non-subscription route on their own
 const ROUTE_SETTINGS = [ `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport` ]
 
+// The route variables; CLAUDE_CONFIG_DIR only moves the login
+const ROUTE_ENV = OUTRANKING_ENV.filter( key => key !== `CLAUDE_CONFIG_DIR` )
+
+const default_settings_path = env => join( env.CLAUDE_CONFIG_DIR || join( env.HOME || homedir(), `.claude` ), `settings.json` )
+
+/**
+ * The route Claude's own settings.json selects: an `env` route variable or a
+ * route key such as apiKeyHelper. No environment scrub can reach these.
+ * @param {Object} [options] - Environment and settings seams
+ * @returns {{ path: string, key: string }|null}
+ */
+export const claude_settings_route = ( {
+    env = process.env,
+    settings_path = default_settings_path( env ),
+    read = path => JSON.parse( readFileSync( path, `utf8` ) ),
+} = {} ) => {
+
+    let settings = null
+    try {
+        settings = read( settings_path )
+    } catch {
+        return null
+    }
+
+    const key = ROUTE_ENV.find( name => settings?.env?.[ name ] ) || ROUTE_SETTINGS.find( name => settings?.[ name ] )
+    return key ? { path: settings_path, key } : null
+
+}
+
 /**
  * Name the configured Claude route that outranks a setup-token: an API key,
  * Bedrock, Vertex or Foundry, set in the environment (the host sources
@@ -231,23 +260,6 @@ const ROUTE_SETTINGS = [ `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`
  */
 export const claude_api_route = ( {
     env = process.env,
-    settings_path = join( env.CLAUDE_CONFIG_DIR || join( env.HOME || homedir(), `.claude` ), `settings.json` ),
-    read = path => JSON.parse( readFileSync( path, `utf8` ) ),
-} = {} ) => {
-
-    const routes = OUTRANKING_ENV.filter( key => key !== `CLAUDE_CONFIG_DIR` )
-    const from_env = routes.find( key => env[ key ] )
-    if( from_env ) return from_env
-
-    let settings = null
-    try {
-        settings = read( settings_path )
-    } catch {
-        return null
-    }
-
-    return routes.find( key => settings?.env?.[ key ] )
-        || ROUTE_SETTINGS.find( key => settings?.[ key ] )
-        || null
-
-}
+    settings_path = default_settings_path( env ),
+    read,
+} = {} ) => ROUTE_ENV.find( key => env[ key ] ) || claude_settings_route( { env, settings_path, read } )?.key || null

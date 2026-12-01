@@ -26,6 +26,7 @@ import { DEVICE_KINDS, DEVICE_NAMES } from '../devices/kinds.js'
  *   rows       several [ usage, summary ] help rows instead of usage + summary
  *   yaml       `launch:` key in babysit.yaml (toggle for booleans)
  *   yaml_note  comment written above the key by babysit init
+ *   yaml_template  false keeps the key out of the babysit init template (still accepted)
  *   modifier   stored session modifier (babysit list flags, resume, recovery)
  *   negatable  `babysit fork --no-X` drops it from the parent
  *   menu       launch menu switch: { group: top|advanced, rank, label }
@@ -66,6 +67,8 @@ export const FLAGS = [
         summary: `Read-only workspace mount` },
     { name: `ignore-host-agents-md`, type: `boolean`, scope: `launch`, yaml: `ignore_host_agents_md`, modifier: `ignore-host-agents-md`, menu: { group: `advanced`, label: `Ignore host AGENTS.md` },
         summary: `Leave out host instructions, skills, preferences, and ~/.babysitrc setup; keep credentials` },
+    { name: `host`, type: `boolean`, scope: `launch`, yaml: `host`, yaml_template: false, modifier: `host`, menu: { group: `advanced`, label: `Host (experimental)` },
+        summary: `Experimental, Linux + Claude only: run the agent on this machine, no container (no docker, devices, ports, sandbox or mudbox)` },
     { name: `yes`, type: `boolean`, scope: `launch`,
         summary: `Skip clone safety and --config DIR/ confirmation prompts; with "audit", apply required fixes` },
 
@@ -231,7 +234,7 @@ export const COMMANDS = [
         [ `babysit config --transcripts PATH`, `Archive agent transcripts in PATH (off disables; default ~/.babysit/transcripts)` ],
         [ `babysit config --transcripts-remote PATH`, `Also ship the archive to a mounted share at PATH (off unbinds)` ],
     ] },
-    { name: `mode`, quiet: true, usage: [ [ `babysit mode`, `Print container inside a babysit agent container, else host` ] ] },
+    { name: `mode`, quiet: true, usage: [ [ `babysit mode`, `Print container inside a babysit agent container; host anywhere else, --host sessions included` ] ] },
     { name: `web`, usage: [
         [ `babysit web init [--remove]`, `Initialize or rotate babysit-web access; installs (or removes) the host dispatcher service` ],
         [ `babysit web serve`, `Run the host dispatcher in the foreground (what the service runs)` ],

@@ -1,0 +1,77 @@
+import { DEVICE_NAMES } from '../devices/kinds.js'
+
+/*
+ * Experimental --host (P1): Claude, regular or clone, on Linux. Everything a
+ * host launch cannot honour yet is refused before the session record exists.
+ */
+
+// Linux-only by decision: macOS keeps Docker (no Keychain/Seatbelt work in P1)
+export const HOST_LINUX_ONLY = `--host is Linux only; run without --host to use Docker.`
+
+/**
+ * Launch switches a host session cannot have, as the flags the user typed.
+ * @param {Object} [flags] - Parsed flags or a menu choice
+ * @returns {string[]} e.g. [ '--docker', '--port' ]; empty when none
+ */
+export const host_conflicts = ( flags = {} ) => [
+    flags.docker && `--docker`,
+    ...DEVICE_NAMES.filter( name => flags[ name ] ).map( name => `--${ name }` ),
+    flags.ports?.length && `--port`,
+    flags.sandbox && `--sandbox (P3)`,
+    flags.mudbox && `--mudbox (P3)`,
+].filter( Boolean )
+
+/**
+ * Why this launch cannot run on the host, or null. Runtime is fixed per
+ * conversation, so --host on a stored Docker session is refused too.
+ * @param {Object} options
+ * @param {Object} options.flags - Parsed launch flags
+ * @param {Object} options.mode - Launch mode descriptor (`host` already resolved)
+ * @param {string} options.agent - Agent name
+ * @param {string|null} [options.stored_runtime] - session_runtime of the resumed record
+ * @param {boolean} [options.fork] - The launch is a fork
+ * @param {string} [options.platform] - process.platform seam
+ * @returns {string|null}
+ */
+export const host_refusal = ( { flags = {}, mode = {}, agent, stored_runtime = null, fork = false, platform = process.platform } ) => {
+
+    if( flags.host && stored_runtime === `docker` ) return `This conversation runs in Docker and its runtime is fixed; resume it without --host.`
+    if( !mode.host ) return null
+
+    if( platform !== `linux` ) return HOST_LINUX_ONLY
+    if( agent !== `claude` ) return `--host supports Claude only for now; ${ agent } still needs Docker.`
+    if( fork ) return `Forking a host session is not supported yet (P4).`
+
+    const conflicts = host_conflicts( { ...flags, ...mode } )
+    if( conflicts.length ) return `--host cannot be combined with ${ conflicts.join( `, ` ) }.`
+    if( mode.ignore_host_agents_md ) return `--host runs in your real home, so host AGENTS.md cannot be hidden; drop --ignore-host-agents-md.`
+
+    return null
+
+}
+
+// Agent arguments that open "the latest" conversation instead of a named one
+const LATEST = [ `--continue`, `-c` ]
+const OPTIONAL_ID = [ `--resume`, `-r` ]
+
+/**
+ * Why a host resume would fail open, or null. Without a native id Claude picks
+ * the latest conversation of a shared ~/.claude, which may be someone else's.
+ * @param {Object} options
+ * @param {boolean} [options.resume_latest] - Babysit would pass the latest-resume flag
+ * @param {string[]} [options.passthrough] - Raw agent arguments
+ * @returns {string|null}
+ */
+export const host_resume_refusal = ( { resume_latest = false, passthrough = [] } = {} ) => {
+
+    if( resume_latest ) return `No native Claude session id was captured, and resuming "latest" on a shared ~/.claude could open another conversation. Resume by native id: babysit claude resume <session-uuid>.`
+
+    const end = passthrough.includes( `--` ) ? passthrough.indexOf( `--` ) : passthrough.length
+    const args = passthrough.slice( 0, end )
+    const latest = args.find( ( arg, index ) => LATEST.includes( arg.split( `=` )[0] )
+        || OPTIONAL_ID.includes( arg ) && ( !args[ index + 1 ] || args[ index + 1 ].startsWith( `-` ) ) )
+    if( latest ) return `${ latest } without a session id picks the latest conversation, which on the host may be another one; pass the native session id.`
+
+    return null
+
+}

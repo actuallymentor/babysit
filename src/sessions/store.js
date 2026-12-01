@@ -40,6 +40,13 @@ export const session_workspace = ( session = {} ) =>
     session?.clone_path || session_original_workspace( session )
 
 /**
+ * Where a session's agent runs: `host` (experimental --host) or `docker`.
+ * @param {Object|null} session - Stored session metadata
+ * @returns {'host'|'docker'}
+ */
+export const session_runtime = session => session?.runtime === `host` ? `host` : `docker`
+
+/**
  * Fork fields a resumed launch keeps, so list nesting and fork details survive.
  * @param {Object|null} session - Launch being resumed
  * @returns {Object} forked_from, fork_filesystem, fork_history, fork_base, fork_handoff
