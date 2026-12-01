@@ -8,6 +8,7 @@ import { Monogram, AGENT_ACCENTS } from '../atoms/Monogram.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
+import { ArchivedBanner } from './ArchivedBanner.jsx'
 import { Composer } from '../molecules/Composer.jsx'
 import { PanelPopover, Popover } from '../molecules/Popover.jsx'
 import { QueueChip, QueuePanel, waiting_items } from '../molecules/QueuePanel.jsx'
@@ -518,7 +519,8 @@ export function ThreadView( { thread_id } ) {
                     { session?.status === `frozen` && <Notice>Frozen: the container is paused. Unfreeze from the ⋯ menu.</Notice> }
                     { BLOCKED[ session?.blocked ] && <Notice $warning>{ BLOCKED[ session.blocked ] }</Notice> }
                     { session && !session.capabilities.length && <Notice>This session runs an older Babysit: queue, keys and attachments are off. Restart session to enable them.</Notice> }
-                    { closed && <Notice>
+                    <ArchivedBanner thread={ closed } />
+                    { closed && !closed.archived && <Notice>
                         This thread is closed. <Button onClick={ () => resume( closed ) } style={ { marginLeft: `0.5rem` } } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Resume</Button>
                     </Notice> }
 

@@ -61,6 +61,22 @@ export const local_input_time = at => {
     return `${ date.getFullYear() }-${ pad( date.getMonth() + 1 ) }-${ pad( date.getDate() ) }T${ pad( date.getHours() ) }:${ pad( date.getMinutes() ) }`
 }
 
+/** Disk footprint: `640 MB`, `2.1 GB`; empty when unknown. */
+export const disk_size = bytes => {
+    if( !Number.isFinite( bytes ) || bytes < 0 ) return ``
+    const [ unit, size ] = [ [ `GB`, 1024 ** 3 ], [ `MB`, 1024 ** 2 ], [ `KB`, 1024 ] ].find( ( [ , unit_size ] ) => bytes >= unit_size ) || [ `B`, 1 ]
+    const value = bytes / size
+    return `${ value < 10 && unit !== `B` ? value.toFixed( 1 ).replace( /\.0$/, `` ) : Math.round( value ) } ${ unit }`
+}
+
+/** A day with its time, for schedules: `Mon 8 Dec 09:00`. */
+export const day_time = at => {
+    if( !at ) return ``
+    const date = new Date( at )
+    const day = date.toLocaleDateString( [], { weekday: `short`, day: `numeric`, month: `short` } ).replace( /,/g, `` )
+    return `${ day } ${ date.toLocaleTimeString( [], { hour: `2-digit`, minute: `2-digit` } ) }`
+}
+
 export const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode` }
 
 // Apple keyboards say ⌘ where everyone else says Ctrl

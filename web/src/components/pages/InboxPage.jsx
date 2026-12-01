@@ -4,6 +4,7 @@ import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { ThreadCard } from '../molecules/ThreadCard.jsx'
 import { Overview } from '../molecules/Overview.jsx'
+import { NeedsToggles } from '../molecules/NeedsToggles.jsx'
 import { BoardColumns } from './ListPages.jsx'
 import { mark_read, shelve } from '../../modules/actions.js'
 import { set_ui } from '../../modules/store.js'
@@ -24,7 +25,7 @@ const Page = styled.div`
     > header { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: space-between; }
     > header h1 { font-size: 1.625rem; margin: 0; }
     > header p { color: var(--muted); margin: 0.125rem 0 0; }
-    > header > div:last-child { display: flex; gap: 0.5rem; }
+    > header > div:last-child { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem; }
 `
 
 const Deck = styled.div`
@@ -113,14 +114,17 @@ export function InboxPage() {
     const model = use_model()
     const desktop = use_desktop()
     const count = model.needs.length
+    const loops = model.loops.length
+    const live = `${ model.rows.length } live${ loops ? ` · ${ loops } ${ loops === 1 ? `loop` : `loops` } running` : `` }`
 
     return <Page $wide={ desktop }>
         <header>
             <div>
                 <h1>Inbox</h1>
-                <p>{ count ? `${ count } ${ count === 1 ? `thread needs` : `threads need` } you · ${ model.rows.length } live` : `${ model.rows.length } live threads, nothing waiting` }</p>
+                <p>{ count ? `${ count } ${ count === 1 ? `thread needs` : `threads need` } you · ${ live }` : `${ live }, nothing waiting` }</p>
             </div>
             <div>
+                <NeedsToggles />
                 <Button $quiet onClick={ () => set_ui( { brief: true } ) } type="button"><Newspaper aria-hidden="true" strokeWidth={ 1.5 } />Brief</Button>
                 { desktop && <Button onClick={ () => set_ui( { sheet: {} } ) } type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } />New thread</Button> }
             </div>

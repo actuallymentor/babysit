@@ -609,6 +609,39 @@ test( `notify levels: mute hides, turn adds finished unread turns, default is ne
     assert.equal( need_for( summary( { needs: `ask`, session_id: `legacy`, thread_id: null } ), { notify: { legacy: `mute` } } ), null )
 } )
 
+test( `loops reach needs-you only for ask, stuck and auth unless view.include_loops`, () => {
+    const loop = need => summary( { modifiers: [ `yolo`, `loop` ], needs: need, session_id: need, thread_id: need } )
+
+    for( const need of [ `ask`, `stuck`, `auth` ] ) assert.equal( need_for( loop( need ), {} ), need, `${ need } always escalates` )
+    for( const need of [ `done`, `dry` ] ) assert.equal( need_for( loop( need ), {} ), null, `${ need } is a loop's routine` )
+    assert.equal( need_for( loop( `done` ), { view: { include_loops: true } } ), `done` )
+
+    // A finished unread turn under notify=turn is routine for a loop too
+    const turn = summary( { modifiers: [ `loop` ], thread_id: `turn`, unread: true } )
+    assert.equal( need_for( turn, { notify: { turn: `turn` } } ), null )
+    assert.equal( need_for( turn, { notify: { turn: `turn` }, view: { include_loops: true } } ), `turn` )
+
+    // Mute still wins over the toggle; plain threads ignore it
+    assert.equal( need_for( loop( `ask` ), { notify: { ask: `mute` }, view: { include_loops: true } } ), null )
+    assert.equal( need_for( summary( { needs: `done` } ), {} ), `done` )
+
+    const ranked = needs_you( [ loop( `done` ), loop( `stuck` ), summary( { needs: `dry`, session_id: `plain`, thread_id: `plain` } ) ], {} )
+    assert.deepEqual( ranked.map( entry => entry.session_id ), [ `stuck`, `plain` ] )
+} )
+
+test( `quiet (parked) threads join needs-you only with view.include_quiet`, () => {
+    const parked = summary( { needs: `ask`, parked: true, thread_id: `parked` } )
+
+    assert.equal( need_for( parked, {} ), null )
+    assert.equal( need_for( parked, { view: { include_quiet: false } } ), null )
+    assert.equal( need_for( parked, { view: { include_quiet: true } } ), `ask` )
+
+    // Both rules apply to a parked loop
+    const parked_loop = summary( { modifiers: [ `loop` ], needs: `done`, parked: true, thread_id: `parked-loop` } )
+    assert.equal( need_for( parked_loop, { view: { include_quiet: true } } ), null )
+    assert.equal( need_for( parked_loop, { view: { include_loops: true, include_quiet: true } } ), `done` )
+} )
+
 test( `cost share: thread tokens over agent tokens times the window used percent`, () => {
     const usage = { agents: [
         { agent: `claude`, limits: [ { used_percent: 20 }, { used_percent: 40 } ], status: `ok` },

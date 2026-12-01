@@ -16,13 +16,30 @@ export const BOARD_COLUMNS = [ `needs`, `running`, `waiting`, `idle` ]
 
 // ── Per-session derivations ─────────────────────────────────────────
 
+/** A loop = a live session whose runtime keeps the `loop` modifier (repeat queue item). */
+export const is_loop = session => Boolean( session?.modifiers?.includes( `loop` ) )
+
+// Needs a loop always escalates; finished turns and a dry queue are its routine
+const LOOP_ESCALATES = [ `ask`, `stuck`, `auth` ]
+
 /**
- * Why a session needs the person, or null. Prefers the server's verdict and
- * derives one for servers that do not publish `needs` yet.
+ * Whether a need reaches Needs you under the view toggles. Mirrors
+ * `escalates` in web/server/views.js (the web image builds src/ alone, so
+ * the client cannot import it): loops escalate only ask/stuck/auth unless
+ * `include_loops`; quiet threads stay out unless `include_quiet`.
  * @param {Object} session - Normalized session
- * @param {Object[]} asks - Open asks
+ * @param {string|null} need - Need kind
+ * @param {Object} [view] - Prefs view
  */
-export const needs_of = ( session, asks = [] ) => {
+export const escalates = ( session, need, view = {} ) => {
+    if( !need ) return false
+    if( session.parked && !view.include_quiet ) return false
+    if( is_loop( session ) && !view.include_loops ) return LOOP_ESCALATES.includes( need )
+    return true
+}
+
+// The monitor's verdict, or one derived for servers that do not publish `needs`
+const raw_need = ( session, asks ) => {
     if( session.needs ) return session.needs === `limit` ? `auth` : session.needs
     if( asks.some( ask => ask.status === `open` && ask.thread_id === session.thread_id ) ) return `ask`
     if( session.status === `stuck` ) return `stuck`
@@ -32,10 +49,23 @@ export const needs_of = ( session, asks = [] ) => {
 }
 
 /**
- * The one state a glyph shows: a needs reason outranks host status, which
- * outranks observed activity.
+ * Why a session needs the person, or null. Prefers the server's verdict and
+ * derives one for servers that do not publish `needs` yet. Loops and quiet
+ * threads pass the view toggles.
+ * @param {Object} session - Normalized session
+ * @param {Object[]} asks - Open asks
+ * @param {Object} [view] - Prefs view (`include_loops`, `include_quiet`)
  */
-export const glyph_state = row => row.needs || row.session?.status || row.session?.activity || `closed`
+export const needs_of = ( session, asks = [], view = {} ) => {
+    const need = raw_need( session, asks )
+    return escalates( session, need, view ) ? need : null
+}
+
+/**
+ * The one state a glyph shows: a needs reason outranks host status, then a
+ * loop, then observed activity.
+ */
+export const glyph_state = row => row.needs || row.session?.status || ( is_loop( row.session ) ? `loop` : row.session?.activity ) || `closed`
 
 /** Board column for a row. */
 export const column_of = row => row.needs ? `needs` : row.session?.activity === `running` ? `running` : row.session?.activity === `waiting` ? `waiting` : `idle`
@@ -63,8 +93,10 @@ export const display_name = ( name, title ) => title && /^[a-z0-9]+(?:[-_][a-z0-
  * @param {Object[]} asks - All asks
  */
 export const build_rows = ( sessions, prefs, asks, server_needs = null ) => sessions.map( session => {
-    // The server ranks and honours notify levels; derive only for older servers
-    const needs = server_needs ? server_needs.get( session.session_id ) || null : needs_of( session, asks )
+    // The server ranks and honours notify levels; derive only for older servers.
+    // Toggles re-apply locally so switching one off shows before the host echoes it.
+    const server_need = server_needs && server_needs.get( session.session_id )
+    const needs = server_needs ? escalates( session, server_need, prefs.view ) ? server_need : null : needs_of( session, asks, prefs.view )
     return {
         key: session.thread_id,
         thread_id: session.thread_id,
@@ -186,7 +218,14 @@ const select_model = state => {
         cost: snapshot.status?.cost || {},
         active: rows.filter( row => !row.session.parked ),
         quiet: rows.filter( row => row.session.parked ),
+        // Loops live in their own sidebar section, out of the repo groups
+        loops: rows.filter( row => !row.session.parked && is_loop( row.session ) ),
+        // Board columns: loops and quiet threads only when toggled in
+        board: rows.filter( row => ( prefs.view.include_quiet || !row.session.parked ) && ( prefs.view.include_loops || !is_loop( row.session ) ) ),
+        // Every closed thread (the thread view looks archived ones up here too)
         history: fleet?.history || [],
+        // Archived: closed with the clone kept and a wake trigger
+        archive: ( fleet?.history || [] ).filter( thread => thread.archived ),
         // Interrupted sessions the host can bring back (reboot, crash)
         recover: fleet?.recover || [],
     }

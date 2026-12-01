@@ -1,18 +1,20 @@
-import { Activity, CircleAlert, CircleCheck, CircleCheckBig, CircleDot, CircleHelp, Gauge, Hourglass, ListX, MessageCircleQuestion, Moon, Snowflake } from 'lucide-react'
+import { Activity, Archive, CircleAlert, CircleCheck, CircleCheckBig, CircleDot, CircleHelp, Gauge, Hourglass, ListX, MessageCircleQuestion, Moon, Repeat, Snowflake } from 'lucide-react'
 import styled, { css, keyframes } from 'styled-components'
 
 // Icon + color + words: the icon carries meaning, color only reinforces it
 export const GLYPHS = {
-    ask: { icon: MessageCircleQuestion, label: `Asks you`, color: `var(--accent)`, text: `var(--primary)` },
+    ask: { icon: MessageCircleQuestion, label: `Asks you`, color: `var(--warning)`, text: `var(--warning-text)` },
     stuck: { icon: CircleAlert, label: `Stuck`, color: `var(--danger)`, text: `var(--danger)` },
     auth: { icon: Gauge, label: `Logged out or limit hit`, color: `var(--critical)`, text: `var(--critical-text)` },
-    done: { icon: CircleCheck, label: `Finished, unread`, color: `var(--primary)`, text: `var(--primary)` },
+    done: { icon: CircleCheck, label: `Finished, unread`, color: `var(--success)`, text: `var(--success)` },
     turn: { icon: CircleCheckBig, label: `Turn ended, unread`, color: `var(--accent)`, text: `var(--primary)` },
     dry: { icon: ListX, label: `Queue ran dry`, color: `var(--warning)`, text: `var(--warning-text)` },
     running: { icon: Activity, label: `Running`, color: `var(--accent)`, text: `var(--primary)` },
     waiting: { icon: Hourglass, label: `Waiting on background work`, color: `var(--warning)`, text: `var(--warning-text)` },
     idle: { icon: Moon, label: `Idle`, color: `var(--muted)`, text: `var(--muted)` },
     frozen: { icon: Snowflake, label: `Frozen`, color: `var(--accent)`, text: `var(--muted)` },
+    loop: { icon: Repeat, label: `Loop`, color: `var(--loop)`, text: `var(--loop)` },
+    archived: { icon: Archive, label: `Archived`, color: `var(--cold)`, text: `var(--cold)` },
     closed: { icon: CircleDot, label: `Closed`, color: `var(--muted)`, text: `var(--muted)` },
     unknown: { icon: CircleHelp, label: `Activity unknown`, color: `var(--muted)`, text: `var(--muted)` },
 }
