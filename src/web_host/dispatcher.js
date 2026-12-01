@@ -7,17 +7,19 @@ import { dismiss_ask, read_asks, respond_ask } from '../asks/store.js'
 import { acquire_session_lock } from '../sessions/lock.js'
 import { generate_session_id, list_stored_sessions, load_session, session_original_workspace, update_session } from '../sessions/store.js'
 import { list_sessions } from '../tmux/session.js'
+import { claim_due_wakes, schedule_wake, unarchive_thread } from '../threads/archive.js'
+import { thread_id_of } from '../threads/identity.js'
 import { thread_dir } from '../threads/journal.js'
 import { apply_queue_op, edit_queue, mutate_queue } from '../threads/queue.js'
 import { ASKS_DIR, THREADS_DIR, WEB_HOST_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
 import { web_bridge_initialized } from '../web_bridge/bridge.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
-import { validate_host_request } from '../web_bridge/protocol.js'
+import { PROTOCOL, validate_host_request } from '../web_bridge/protocol.js'
 import { patch_prefs, set_notify_level } from './prefs.js'
 import { begin_receipt, finish_receipt, note_receipt, read_receipt, recent_receipts } from './receipts.js'
 import { authorize_workspace, NO_ROOTS_MESSAGE, read_web_roots } from './authorize.js'
 import { build_catalog, resolve_preset_path } from './catalog.js'
-import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
+import { assert_live_launch, load_exact } from './fence.js'
 import { rename_thread, thread_launches } from './rename.js'
 import { create_request_claimer, read_claimed_request } from './requests.js'
 import { log } from '../utils/log.js'
@@ -27,19 +29,24 @@ import { log } from '../utils/log.js'
  * (durable receipts: a repeated request id gets the stored outcome, a
  * `claimed` one is never re-run) and publishes `state/host/results.json`.
  *
- * Quick kinds run in-process (prefs, notify, ask, queue, rename, archive).
- * Lifecycle kinds run as owned children (`babysit __web-op`, see op.js) that
- * outlive the dispatcher; their outcome lands in a host-only result file, so
- * a dispatcher restart finishes the receipt from that file instead of losing it.
+ * Quick kinds run in-process (prefs, notify, ask, queue, rename, unarchive,
+ * a scheduled-only wake). Lifecycle kinds run as owned children (`babysit
+ * __web-op`, see op.js) that outlive the dispatcher; their outcome lands in a
+ * host-only result file, so a dispatcher restart finishes the receipt from
+ * that file instead of losing it. Archive = close + keep (an `archive` op);
+ * a wake un-archives in-process, then resumes through the `resume` op.
+ * Scheduled wakes (`archived.wake_at`) run from the tick, once each.
  */
 
 const MAX_REQUESTS_PER_TICK = 8
 const MAX_CHILDREN = 6
 const CATALOG_TTL_MS = 60_000
 const OP_FILE_TTL_MS = 7 * 24 * 60 * 60_000
+// Scheduled wakes need minute precision, not a meta scan every second
+const WAKE_SCAN_MS = 30_000
 
 const FENCED = [ `close`, `restart`, `account`, `freeze`, `archive` ]
-const LIFECYCLE = [ `launch`, `close`, `restart`, `account`, `freeze`, `resume`, `recover` ]
+const LIFECYCLE = [ `launch`, `close`, `restart`, `account`, `freeze`, `resume`, `recover`, `archive`, `wake` ]
 
 const INTERRUPTED_MESSAGE = `Interrupted by a dispatcher restart; check the result before retrying`
 const NOT_STARTED_MESSAGE = `Interrupted by a dispatcher restart before it started; try again`
@@ -100,6 +107,7 @@ export const create_dispatcher = ( {
 
     const ops_dir = join( host_root, `ops` )
     const running = new Map()
+    let wakes_scanned_at = -Infinity
     const receipt_options = { root: host_root, now }
     const fence = { load, bridge_dir }
     let claimer = null
@@ -120,6 +128,42 @@ export const create_dispatcher = ( {
         || refuse( `Unknown preset; refresh the preset list` )
 
     const latest_launch = thread_id => thread_launches( thread_id, sessions() )[0] || refuse( `No session belongs to that thread` )
+
+    const known_thread = thread_id => thread_launches( thread_id, sessions() ).length || existsSync( thread_dir( thread_id, threads_root ) )
+
+    // Clear every archive mark: thread meta (queue restored) and launch records (prune protection)
+    const unarchive = ( thread_id, { resume_queue = false } = {} ) => {
+        const was = unarchive_thread( thread_id, { root: threads_root, resume_queue } )
+        const marked = thread_launches( thread_id, sessions() ).filter( launch => launch.archived_at )
+        marked.forEach( launch => update( launch.babysit_id, { archived_at: null } ) )
+        return was || marked.length > 0
+    }
+
+    // The person's first words for a woken thread go out before anything else queued
+    const queue_first = ( thread_id, text ) => mutate_queue( thread_id, queue => {
+        apply_queue_op( queue, { op: `add`, item: { id: randomUUID(), text, trigger: `idle` } }, { source: `web`, now } )
+        queue.items.unshift( queue.items.pop() )
+        return queue
+    }, { root: threads_root } )
+
+    /**
+     * Wake a thread now: un-archive, un-pause, optional first message, resume.
+     * Authorization comes first, so a refused wake leaves the thread archived.
+     * @param {string} thread_id - Thread
+     * @param {string} [text] - First queue item
+     * @returns {Promise<Object>} Outcome (an op unless the thread is running)
+     */
+    const wake_now = async ( thread_id, text ) => {
+        const latest = latest_launch( thread_id )
+        const running_now = latest.tmux_session && ( await live_tmux() ).has( latest.tmux_session )
+        if( !running_now ) authorized( session_original_workspace( latest ) )
+        if( text ) queue_first( thread_id, text )
+        unarchive( thread_id, { resume_queue: true } )
+        const ref = { thread_id, babysit_id: latest.babysit_id }
+        // `babysit archive` keeps a session running: waking it only lifts the marks
+        if( running_now ) return { message: `Un-archived; it was still running`, ref }
+        return { op: { kind: `resume`, babysit_id: latest.babysit_id }, message: `Waking…`, ref }
+    }
 
     const ask_repo = ask_id => {
         if( !existsSync( asks_root ) ) refuse( `Ask not found` )
@@ -190,8 +234,26 @@ export const create_dispatcher = ( {
             return { op: { kind: `freeze`, ...target, unfreeze: Boolean( request.unfreeze ) }, message: request.unfreeze ? `Unfreezing…` : `Freezing…`, ref: target }
 
         case `archive`: {
-            await with_fenced_launch( target, session => update( session.babysit_id, { archived_at: new Date( now() ).toISOString() } ), { ...fence, lock } )
-            return { message: `Archived`, ref: target }
+            // Close + keep: the child marks, pauses and closes under the lifecycle lock
+            const thread_id = thread_id_of( load_exact( request.babysit_id, load ), load )
+            return { op: { kind: `archive`, ...target, thread_id }, message: `Archiving…`, ref: { ...target, thread_id } }
+        }
+
+        case `wake`: {
+            if( !known_thread( request.thread_id ) ) refuse( `Unknown thread` )
+            const ref = { thread_id: request.thread_id }
+            // A time (or null without words) only schedules; nothing launches
+            const schedule = typeof request.wake_at === `string` || request.wake_at === null && request.text === undefined
+            if( !schedule ) return wake_now( request.thread_id, request.text )
+            if( !schedule_wake( request.thread_id, request.wake_at, { root: threads_root } ) ) refuse( `That thread is not archived` )
+            if( request.text ) queue_first( request.thread_id, request.text )
+            return { message: request.wake_at ? `Wakes at ${ new Date( Date.parse( request.wake_at ) ).toISOString() }` : `Scheduled wake cleared`, ref }
+        }
+
+        case `unarchive`: {
+            if( !known_thread( request.thread_id ) ) refuse( `Unknown thread` )
+            if( !unarchive( request.thread_id ) ) refuse( `That thread is not archived` )
+            return { message: `Moved to History`, ref: { thread_id: request.thread_id } }
         }
 
         case `rename`: {
@@ -230,7 +292,7 @@ export const create_dispatcher = ( {
 
         case `queue`: {
             // Never create a queue for a thread nobody knows
-            if( !thread_launches( request.thread_id, sessions() ).length && !existsSync( thread_dir( request.thread_id, threads_root ) ) ) refuse( `Unknown thread` )
+            if( !known_thread( request.thread_id ) ) refuse( `Unknown thread` )
             const body = Object.fromEntries( [ `op`, `item`, `item_id`, `to`, `resolution` ].filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
             edit_queue( request.thread_id, body, { source: `web`, now, root: threads_root, asks_root } )
             return { message: `Queue updated`, ref: { thread_id: request.thread_id } }
@@ -296,6 +358,25 @@ export const create_dispatcher = ( {
 
     // ── Requests ────────────────────────────────────────────────────
 
+    // The receipt is claimed: turn the request into an outcome or a child
+    const run_request = async ( request_id, request ) => {
+        try {
+            if( running.size >= MAX_CHILDREN && LIFECYCLE.includes( request.kind ) ) {
+                refuse( `Too many operations are running; try again shortly` )
+            }
+            const outcome = await handle( request )
+            if( outcome.op ) {
+                // Progress first, so the web shows the claim before the child reports
+                note_receipt( request_id, { message: outcome.message, ref: outcome.ref }, receipt_options )
+                start_child( request_id, outcome.op )
+            } else {
+                finish_receipt( request_id, { status: `done`, message: outcome.message, ref: outcome.ref }, receipt_options )
+            }
+        } catch ( error ) {
+            finish_receipt( request_id, { status: `failed`, message: first_line( error ) }, receipt_options )
+        }
+    }
+
     const process_claim = async ( { request_id, path } ) => {
 
         let request
@@ -313,22 +394,22 @@ export const create_dispatcher = ( {
         // A retry of a request we already took: the stored outcome stands
         if( !begin_receipt( request_id, request, receipt_options ).fresh ) return
 
-        try {
-            if( running.size >= MAX_CHILDREN && LIFECYCLE.includes( request.kind ) ) {
-                refuse( `Too many operations are running; try again shortly` )
-            }
-            const outcome = await handle( request )
-            if( outcome.op ) {
-                // Progress first, so the web shows the claim before the child reports
-                note_receipt( request_id, { message: outcome.message, ref: outcome.ref }, receipt_options )
-                start_child( request_id, outcome.op )
-            } else {
-                finish_receipt( request_id, { status: `done`, message: outcome.message, ref: outcome.ref }, receipt_options )
-            }
-        } catch ( error ) {
-            finish_receipt( request_id, { status: `failed`, message: first_line( error ) }, receipt_options )
-        }
+        await run_request( request_id, request )
 
+    }
+
+    /**
+     * Scheduled wakes: each due thread is claimed (wake_at cleared) before it
+     * runs, and runs under its own receipt so the web sees the outcome. A
+     * crash in between leaves the thread archived, never woken twice.
+     */
+    const run_due_wakes = async () => {
+        if( now() - wakes_scanned_at < WAKE_SCAN_MS ) return
+        wakes_scanned_at = now()
+        for( const thread_id of claim_due_wakes( { root: threads_root, now } ) ) {
+            const request = { protocol: PROTOCOL, request_id: randomUUID(), kind: `wake`, thread_id }
+            if( begin_receipt( request.request_id, request, receipt_options ).fresh ) await run_request( request.request_id, request )
+        }
     }
 
     /**
@@ -385,6 +466,8 @@ export const create_dispatcher = ( {
                     claimer.release( claim.path )
                 }
             }
+
+            await run_due_wakes()
 
             publish_results( results_body( host_root, running ) )
             return claimed.length

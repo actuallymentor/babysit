@@ -7,8 +7,9 @@ import { append_journal, read_thread_meta, update_thread_meta } from './journal.
 
 /**
  * TL;DR + "where we're at": a workhorse model reads what happened since the last
- * summary and answers JSON { substantial, tldr, summary, plan }. The summary
- * is a three-sentence catch-up: now, needs from you, ahead. A TL;DR
+ * summary and answers JSON { substantial, tldr, now, needs, next, plan }.
+ * The three fields are the catch-up (now, needs from you, ahead), stored as
+ * meta `where` and joined into `summary` for older clients. A TL;DR
  * entry lands only when it judged the stretch substantial; summary and plan
  * refresh at every turn end. One call in flight per session; failures are
  * logged and skipped. Kill switch: `web: { summaries: false }` in
@@ -26,13 +27,17 @@ export const RUNNING_INTERVAL_MS = 10 * 60_000
 const MAX_INPUT_CHARS = 16_000
 const MAX_TLDR = 160
 const MAX_SUMMARY = 400
+const MAX_WHERE = 200
 const MAX_PLAN = 12
 const EXEC_TIMEOUT_MS = 120_000
 const FETCH_TIMEOUT_MS = 60_000
+const SUMMARY_MAX_TOKENS = 800
 
 // Workhorse of each family. Config: web.codex_summary_model (legacy: web.codex_small_model)
 export const CODEX_SUMMARY_MODEL = `gpt-6.2-sol`
-const CLAUDE_SUMMARY_MODEL = `claude-opus-5-5`
+export const CLAUDE_SUMMARY_MODEL = `claude-opus-5-5`
+// What the web shows for a report's `model`
+const CLAUDE_SUMMARY_LABEL = `Opus 5.5`
 // OAuth subscription tokens only answer requests that identify as Claude Code
 const CLAUDE_CODE_IDENTITY = `You are Claude Code, Anthropic's official CLI for Claude.`
 
@@ -72,21 +77,32 @@ ${ text.slice( -MAX_INPUT_CHARS ) }
 </activity>
 
 Reply with only JSON:
-{"substantial": true or false, "tldr": "<= ${ MAX_TLDR } chars", "summary": "<= ${ MAX_SUMMARY } chars", "plan": [{"text": "...", "status": "pending" | "active" | "done"}]}
+{"substantial": true or false, "tldr": "<= ${ MAX_TLDR } chars", "now": "<= ${ MAX_WHERE } chars", "needs": "<= ${ MAX_WHERE } chars", "next": "<= ${ MAX_WHERE } chars", "plan": [{"text": "...", "status": "pending" | "active" | "done"}]}
 
 - substantial: false for non-events (acknowledgements, idle check-ins, "keep going", retries with no new outcome)
 - tldr: what changed in this stretch, one line, outcome first
-- summary: the catch-up for someone glancing at the thread asking "what did I miss?". Exactly three short sentences, in this order:
-  1. Right now: what the agent is doing, or what it is waiting for
-  2. From the person: the specific decision, answer or action needed from them, or "Nothing needed from you."
-  3. Ahead: the remaining work, in one line
-  Plain sentences without these labels. Rewrite it from scratch each time; the previous summary is context, not something to append to. No history recap, no lists, no project overview.
+- now, needs, next: the catch-up for someone glancing at the thread asking "what did I miss?". One short plain sentence each:
+  - now: Right now, what the agent is doing, or what it is waiting for
+  - needs: From the person, the specific decision, answer or action needed from them; an empty string when nothing is needed from you
+  - next: Ahead, the remaining work, in one line
+  Rewrite them from scratch each time; the previous summary is context, not something to append to. No history recap, no lists, no project overview.
 - plan: the remaining steps, at most ${ MAX_PLAN }; prefer the agent's own todo list`
+
+/**
+ * Join the three catch-up sentences into the legacy one-paragraph summary.
+ * @param {{ now: string, needs: string, next: string }} where - Catch-up fields
+ * @returns {string}
+ */
+export const join_where = ( { now, needs, next } ) => [ now, needs || ( now || next ? `Nothing needed from you.` : `` ), next ]
+    .filter( Boolean )
+    .map( sentence => /[.!?]$/.test( sentence ) ? sentence : `${ sentence }.` )
+    .join( ` ` )
+    .slice( 0, MAX_SUMMARY )
 
 /**
  * Pull the JSON verdict out of a model reply.
  * @param {string} output - Model text
- * @returns {{ substantial: boolean, tldr: string, summary: string, plan: Object[] }|null}
+ * @returns {{ substantial: boolean, tldr: string, summary: string, now: string, needs: string, next: string, plan: Object[] }|null}
  */
 export const parse_summary = output => {
 
@@ -99,10 +115,15 @@ export const parse_summary = output => {
         const value = JSON.parse( text.slice( start, end + 1 ) )
         if( typeof value?.substantial !== `boolean` ) return null
         const clean = ( string, max ) => String( string ?? `` ).replace( /\s+/g, ` ` ).trim().slice( 0, max )
+        const where = { now: clean( value.now, MAX_WHERE ), needs: clean( value.needs, MAX_WHERE ), next: clean( value.next, MAX_WHERE ) }
+        // "Nothing needed" in words still means nothing needed
+        if( /^nothing (is )?needed/i.test( where.needs ) ) where.needs = ``
         return {
             substantial: value.substantial,
             tldr: clean( value.tldr, MAX_TLDR ),
-            summary: clean( value.summary, MAX_SUMMARY ),
+            ...where,
+            // Older prompts (and models that ignore the new fields) answer one paragraph
+            summary: where.now || where.next ? join_where( where ) : clean( value.summary, MAX_SUMMARY ),
             plan: ( Array.isArray( value.plan ) ? value.plan : [] ).slice( 0, MAX_PLAN ).flatMap( item => {
                 const step = clean( item?.text, 200 )
                 return step ? [ { text: step, status: [ `pending`, `active`, `done` ].includes( item.status ) ? item.status : `pending` } ] : []
@@ -117,13 +138,13 @@ export const parse_summary = output => {
 // ── Model seams ─────────────────────────────────────────────────────
 
 /**
- * Haiku over HTTPS with a setup-token (the body-reading sibling of
+ * Opus over HTTPS with a setup-token (the body-reading sibling of
  * usage/providers.mjs claude_header_request). Never logs the token or body.
  * @param {string} token - Claude setup-token
- * @param {Object} [options] - `{ fetch_fn }` seam
+ * @param {Object} [options] - `{ fetch_fn, max_tokens, timeout_ms }`
  * @returns {Function} async ( prompt ) => text
  */
-export const claude_http_model = ( token, { fetch_fn = fetch } = {} ) => async prompt => {
+export const claude_http_model = ( token, { fetch_fn = fetch, max_tokens = SUMMARY_MAX_TOKENS, timeout_ms = FETCH_TIMEOUT_MS } = {} ) => async prompt => {
     const response = await fetch_fn( `https://api.anthropic.com/v1/messages`, {
         method: `POST`,
         headers: {
@@ -134,11 +155,11 @@ export const claude_http_model = ( token, { fetch_fn = fetch } = {} ) => async p
         },
         body: JSON.stringify( {
             model: CLAUDE_SUMMARY_MODEL,
-            max_tokens: 800,
+            max_tokens,
             system: CLAUDE_CODE_IDENTITY,
             messages: [ { role: `user`, content: prompt } ],
         } ),
-        signal: AbortSignal.timeout( FETCH_TIMEOUT_MS ),
+        signal: AbortSignal.timeout( timeout_ms ),
         redirect: `error`,
     } )
     if( !response.ok ) {
@@ -172,9 +193,10 @@ export const container_model = ( container_id, cli, { run_command = run, codex_m
 }
 
 /**
- * The model for a session: its family's workhorse, on its own login.
+ * The model for a session: its family's workhorse, on its own login. The
+ * returned function carries `model_name`, a display label (what the web shows as `model`).
  * @param {Object} session - Stored session (agent, claude_account, container_id)
- * @param {Object} [options] - `{ accounts, settings, run_command, fetch_fn }` seams
+ * @param {Object} [options] - `{ accounts, settings, run_command, fetch_fn, max_tokens, timeout_ms }` seams
  * @returns {Function|null} async ( prompt ) => text, or null when none can answer
  */
 export const session_model = ( session, {
@@ -182,16 +204,22 @@ export const session_model = ( session, {
     settings = summary_settings(),
     run_command = run,
     fetch_fn = fetch,
+    max_tokens,
+    timeout_ms,
 } = {} ) => {
+
+    const named = ( fn, model_name ) => Object.assign( fn, { model_name } )
 
     if( session.agent === `claude` ) {
         const name = session.claude_account || DEFAULT_ACCOUNT
         const token = accounts().find( account => account.name === name )?.token
-        if( token ) return claude_http_model( token, { fetch_fn } )
-        return session.container_id ? container_model( session.container_id, `claude`, { run_command } ) : null
+        if( token ) return named( claude_http_model( token, { fetch_fn, max_tokens, timeout_ms } ), CLAUDE_SUMMARY_LABEL )
+        return session.container_id ? named( container_model( session.container_id, `claude`, { run_command } ), `Opus` ) : null
     }
 
-    return session.container_id ? container_model( session.container_id, `codex`, { run_command, codex_model: settings.codex_summary_model } ) : null
+    return session.container_id
+        ? named( container_model( session.container_id, `codex`, { run_command, codex_model: settings.codex_summary_model } ), settings.codex_summary_model )
+        : null
 
 }
 
@@ -226,12 +254,15 @@ export const create_summarizer = ( { thread_id, model, enabled = true, on_change
 
         if( verdict.substantial && verdict.tldr ) append_journal( thread_id, [ { kind: `tldr`, text: verdict.tldr, ...turn_id ? { turn_id } : {}, meta: { turn_end } } ], store )
         if( turn_end || verdict.substantial ) {
+            const at = new Date( now() ).toISOString()
             update_thread_meta( thread_id, current => ( {
                 ...current,
                 summary: verdict.summary || current.summary || null,
+                // The structured catch-up; absent when the model only gave a paragraph
+                ...verdict.now || verdict.next ? { where: { now: verdict.now, needs: verdict.needs, next: verdict.next, at } } : {},
                 // The agent's own todo list outranks the model's guess
                 ...current.plan_source === `agent` ? {} : { plan: verdict.plan },
-                summary_at: new Date( now() ).toISOString(),
+                summary_at: at,
             } ), store )
         }
         on_change()

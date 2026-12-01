@@ -113,6 +113,38 @@ const normalize_plan = plan => Array.isArray( plan )
     } )
     : []
 
+// Structured "where we're at"; monitors before round 5 publish only `summary`
+const normalize_where = where => where && typeof where === `object` && !Array.isArray( where ) && [ `now`, `needs`, `next` ].some( key => typeof where[ key ] === `string` && where[ key ] )
+    ? {
+        at: iso_time( where.at ),
+        needs: typeof where.needs === `string` ? where.needs.slice( 0, 400 ) : ``,
+        next: typeof where.next === `string` ? where.next.slice( 0, 400 ) : ``,
+        now: typeof where.now === `string` ? where.now.slice( 0, 400 ) : ``,
+    }
+    : null
+
+const REPORT_STATUSES = [ `pending`, `done`, `failed` ]
+const report_text = ( value, max ) => typeof value === `string` ? value.replace( /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu, `` ).slice( 0, max ) : ``
+
+// The latest status report a monitor answered (one per launch, in memory there)
+const normalize_report = report => {
+    if( !report || typeof report !== `object` || typeof report.request_id !== `string` || !REQUEST_ID.test( report.request_id ) ) return null
+
+    const sections = report.sections && typeof report.sections === `object` && !Array.isArray( report.sections )
+        ? Object.fromEntries( [ `done`, `now`, `needs`, `next` ].map( key => [ key, report_text( report.sections[ key ], 2_000 ) ] ) )
+        : null
+    return {
+        at: iso_time( report.at ),
+        model: label( report.model ) || `unknown`,
+        ms: finite( report.ms ) ?? 0,
+        request_id: report.request_id,
+        status: enum_or_null( report.status, REPORT_STATUSES ) || `failed`,
+        ...sections ? { sections } : {},
+        ...typeof report.answer === `string` ? { answer: report_text( report.answer, 10_000 ) } : {},
+        ...typeof report.error === `string` ? { error: report_text( report.error, 300 ) } : {},
+    }
+}
+
 // Free-form numeric counters (tokens, active_ms, …): keep the finite ones
 const normalize_stats = stats => stats && typeof stats === `object` && !Array.isArray( stats )
     ? Object.fromEntries( Object.entries( stats ).filter( ( [ key, value ] ) => IDENTIFIER.test( key ) && finite( value ) !== null ).slice( 0, 24 ) )
@@ -183,6 +215,7 @@ const state_summary = state => ( {
     last_activity_at: state.last_activity_at,
     stats: state.stats,
     summary: state.summary,
+    where: state.where,
     thread_id: state.thread_id,
     versions: state.versions,
     agent: state.agent,
@@ -215,6 +248,8 @@ const normalize_state = parsed => {
         ready: typeof parsed.ready === `boolean` ? parsed.ready : null,
         stats: normalize_stats( parsed.stats ),
         summary: typeof parsed.summary === `string` && parsed.summary ? parsed.summary.slice( 0, 1_000 ) : null,
+        where: normalize_where( parsed.where ),
+        report: normalize_report( parsed.report ),
         thread_id: identifier( parsed.thread_id ),
         versions: normalize_versions( parsed.versions ),
         attachment: [ `attached`, `detached`, `unknown` ].includes( parsed.attachment ) ? parsed.attachment : `unknown`,
@@ -389,7 +424,8 @@ export class BridgeStore {
      * @param {string} capability - Capability name, e.g. `keys`
      */
     require_capability( session, capability ) {
-        if( !session.capabilities.includes( capability ) ) throw http_error( restart_notice( capability === `queue` ? `the message queue` : capability === `keys` ? `key presses` : `attachments` ), 409 )
+        const what = { queue: `the message queue`, keys: `key presses`, report: `status reports` }[ capability ] || `attachments`
+        if( !session.capabilities.includes( capability ) ) throw http_error( restart_notice( what ), 409 )
     }
 
     /**
@@ -417,6 +453,22 @@ export class BridgeStore {
         const fields = Object.fromEntries( Object.entries( { op, item, item_id, to, resolution } ).filter( ( [ , value ] ) => value !== undefined ) )
 
         return this.queue( session, { kind: `queue`, ...fields }, { request_id } )
+    }
+
+    /**
+     * Ask the live launch's monitor for a status report (its workhorse model
+     * answers in the background; the outcome lands in state `report`).
+     * @param {Object} options
+     * @param {Object} options.session - Normalized session state
+     * @param {string} [options.question] - The person's question (≤ 2000 chars)
+     * @param {Object[]} [options.context] - Earlier `{ role, text }` side-chat turns (≤ 8)
+     * @param {string} [options.request_id] - Client operation id
+     */
+    report( { session, question, context, request_id } ) {
+        this.require_capability( session, `report` )
+        const fields = Object.fromEntries( Object.entries( { question, context } ).filter( ( [ , value ] ) => value !== undefined ) )
+
+        return this.queue( session, { kind: `report`, ...fields }, { request_id } )
     }
 
     /**

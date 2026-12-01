@@ -15,9 +15,11 @@ import { loop_idle_timeout } from '../modes/loop.js'
 import { container_python, host_python, ingest_source, live_roots } from './ingest.js'
 import { session_host_roots } from '../runtime/host/layout.js'
 import { append_journal, read_journal, read_thread_meta, update_thread_meta } from './journal.js'
+import { unarchive_thread } from './archive.js'
 import { edit_queue, mutate_queue, new_queue_item, settle_after_restart, settle_dropped_asks } from './queue.js'
 import { assess_readiness, needs_of } from './readiness.js'
 import { create_summarizer, session_model, summary_settings } from './summary.js'
+import { REPORT_JOURNAL_ENTRIES, REPORT_MAX_TOKENS, REPORT_TIMEOUT_MS, create_reporter } from './report.js'
 
 /**
  * The monitor's thread side, one per live launch: readiness, the message
@@ -93,7 +95,7 @@ export const live_threads_in_repo = ( repo_key, { directory = WEB_BRIDGE_DIR, no
  * @param {Function} [options.publishing] - () => whether the web bridge is open
  * @param {Function} [options.identity] - () => current native session id
  * @param {Function} [options.update_session_fn] - Session record writer (loop modifier sync)
- * @param {Object} [options.deps] - Seams: run_python, model, send_text_fn, now, store, asks_store, bridge_directory, settings
+ * @param {Object} [options.deps] - Seams: run_python, model, report_model, send_text_fn, now, store, asks_store, bridge_directory, settings
  * @returns {Object} Thread runtime
  */
 export const create_thread_runtime = ( {
@@ -324,6 +326,33 @@ export const create_thread_runtime = ( {
         },
     } )
 
+    // Status reports: the same workhorse with room for a longer answer. An
+    // injected `model` (tests) stands in unless `report_model` is given too
+    const report_model = deps.report_model !== undefined ? deps.report_model
+        : deps.model !== undefined ? deps.model
+            : session_model( session, { settings, max_tokens: REPORT_MAX_TOKENS, timeout_ms: REPORT_TIMEOUT_MS } )
+
+    const reporter = create_reporter( {
+        thread_id,
+        model: report_model,
+        now,
+        on_change: mark_dirty,
+        // Read when a report starts, in its background task
+        inputs: () => {
+            const meta = read_thread_meta( thread_id, store )
+            const asks = repo_key ? ( read_asks( repo_key, asks_store ).asks || [] ).filter( ask => ask.thread_id === thread_id && ask.status === `open` ) : []
+            return {
+                name: meta.name || session.name || null,
+                entries: read_journal( thread_id, { limit: REPORT_JOURNAL_ENTRIES, ...store } ),
+                plan: meta.plan || [],
+                where: meta.where || null,
+                summary: meta.summary || null,
+                queue: ( executor.read().items || [] ).filter( item => item.state === `pending` ),
+                asks,
+            }
+        },
+    } )
+
     const read_queue_cached = () => {
         queue = executor.read()
         if( queue.rev !== queue_rev ) {
@@ -395,9 +424,12 @@ export const create_thread_runtime = ( {
                 launches: meta.launches || [ session.babysit_id ],
                 name: meta.name || session.name || null,
                 summary: meta.summary || null,
+                where: meta.where || null,
                 plan: meta.plan || [],
                 stats: meta.stats || null,
                 entries,
+                // An archive closes the launch: its last publication says so too
+                archived: meta.archived?.at ? { at: meta.archived.at, wake_at: meta.archived.wake_at || null } : null,
                 tools: meta.tools || [],
             }, { directory: bridge_directory, now } )
         } catch ( error ) {
@@ -409,6 +441,10 @@ export const create_thread_runtime = ( {
 
         thread_id,
         summarizer,
+        reporter,
+
+        /** Whether a model can answer status reports (the `report` capability) */
+        can_report: reporter.available,
 
         /**
          * First tick of a launch: settle interrupted deliveries, seed once,
@@ -418,6 +454,9 @@ export const create_thread_runtime = ( {
          */
         start( { recovered = false } = {} ) {
             try {
+                // Any launch of an archived thread wakes it (`babysit resume` from the
+                // terminal, not only the web's wake): drop the mark, lift archive's pause
+                if( read_thread_meta( thread_id, store ).archived ) unarchive_thread( thread_id, store )
                 settle_after_restart( thread_id, store )
                 seed_thread_queue( { thread_id, session, config, rules, workspace, store } )
                 update_thread_meta( thread_id, meta => ( {
@@ -520,6 +559,15 @@ export const create_thread_runtime = ( {
             return { add: `Queued`, update: `Updated`, remove: `Removed`, move: `Moved`, pause: `Queue paused`, resume: `Queue resumed`, clear: `Queue cleared`, ack_uncertain: resolution === `drop` ? `Dropped` : `Will resend` }[ op ]
         },
 
+        /**
+         * A web status report request: starts in the background, answers at once.
+         * @param {Object} request - Validated monitor request `{ request_id, question?, context? }`
+         * @returns {string} Result message
+         */
+        report( request ) {
+            return reporter.request( request )
+        },
+
         /** Whether a pending repeat item (the loop) will nudge an idle agent */
         has_repeat: () => !queue.paused && ( queue.items || [] ).some( item => item.trigger === `repeat` && item.state === `pending` ),
 
@@ -558,6 +606,9 @@ export const create_thread_runtime = ( {
                 needs: needs_of( { ready, blocked: readiness.blocked, ask: open_ask, stuck, unread, dry } ),
                 queue: { paused: Boolean( queue.paused ), next_at: queue.paused ? null : next_due_at(), items: queue.items || [] },
                 summary: meta.summary || null,
+                // The structured catch-up; old metas only have `summary`
+                ...meta.where ? { where: meta.where } : {},
+                ...reporter.latest ? { report: reporter.latest } : {},
                 ...preview ? { preview } : {},
                 last_activity_at: [ last_entry_at, active_at && new Date( active_at ).toISOString() ].filter( Boolean ).sort().at( -1 ) || null,
                 plan: meta.plan || [],

@@ -58,6 +58,8 @@ describe( `web threads protocol`, () => {
             { kind: `queue`, op: `move`, item_id: `item-2`, to: 0 },
             { kind: `queue`, op: `ack_uncertain`, item_id: `item-1`, resolution: `drop` },
             { kind: `queue`, op: `pause` },
+            { kind: `report` },
+            { kind: `report`, question: `What is left?`, context: [ { role: `user`, text: `Status?` }, { role: `assistant`, text: `Tests next` } ] },
         ]
 
         bodies.forEach( body => store.queue( session, body ) )
@@ -81,6 +83,11 @@ describe( `web threads protocol`, () => {
             { kind: `restart`, babysit_id: `b1`, epoch: `e1`, force: true },
             { kind: `freeze`, babysit_id: `b1`, epoch: `e1`, unfreeze: true },
             { kind: `archive`, babysit_id: `b1`, epoch: `e1` },
+            { kind: `wake`, thread_id: `t1` },
+            { kind: `wake`, thread_id: `t1`, text: `pick it up` },
+            { kind: `wake`, thread_id: `t1`, wake_at: `2026-12-02T08:00:00.000Z` },
+            { kind: `wake`, thread_id: `t1`, wake_at: null },
+            { kind: `unarchive`, thread_id: `t1` },
             { kind: `rename`, thread_id: `t1`, name: `New name` },
             { kind: `account`, babysit_id: `b1`, epoch: `e1`, account: `work` },
             { kind: `prefs`, patch: { pins: [ `t1` ], view: { sort: `state`, group_repo: true } } },
@@ -118,6 +125,11 @@ describe( `web threads protocol`, () => {
             () => store.host_request( { kind: `launch`, repo_key: `r`, agent: `claude`, clone: true, mode: `sandbox` } ),
             () => store.host_request( { kind: `prefs`, patch: { pins: [ `a/b` ] } } ),
             () => store.host_request( { kind: `ask`, ask_id: `a1`, op: `dismiss`, text: `no` } ),
+            () => store.host_request( { kind: `wake`, thread_id: `t1`, wake_at: `soon` } ),
+            () => store.host_request( { kind: `wake`, thread_id: `../t1` } ),
+            () => store.host_request( { kind: `unarchive`, thread_id: `t1`, text: `x` } ),
+            () => store.queue( session, { kind: `report`, question: `` } ),
+            () => store.queue( session, { kind: `report`, context: [ { role: `user`, text: `x`, extra: 1 } ] } ),
         ]
         for( const attempt of bad ) expect( attempt ).toThrow()
         expect( read_requests( paths ) ).toHaveLength( 0 )

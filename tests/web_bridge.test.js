@@ -296,6 +296,72 @@ describe( `per-session web bridge`, () => {
         }
     } )
 
+    it( `takes status report requests the web server queues, only with the report capability`, async () => {
+        let report = null
+        const asked = []
+        const thread = {
+            can_report: true,
+            state: () => ( { ready: true, queue: { paused: false, items: [] }, plan: [], summary: `s`, where: { now: `Testing`, needs: ``, next: `Ship`, at: null }, ...report ? { report } : {} } ),
+            queue: async () => `ok`,
+            report: request => {
+                asked.push( request )
+                if( asked.length > 2 ) throw new Error( `A report is already being written; wait for it` )
+                report = { request_id: request.request_id, status: `pending`, model: `claude-opus-5-5`, ms: 0, at: `2026-12-01T10:00:00.000Z` }
+                return `Writing report…`
+            },
+        }
+        const { bridge, directory, sent } = setup( { thread, stage_fn: null } )
+        await bridge.publish( { output: `ready`, activity: `idle` } )
+
+        const paths = { state_dir: join( directory, `state` ), request_dir: join( directory, `requests` ) }
+        const store = new BridgeStore( { ...paths, request_ttl_ms: 20_000, heartbeat_ttl_ms: 15_000 } )
+
+        try {
+            const state = store.session( bridge.session_id )
+            expect( state.capabilities ).toContain( `report` )
+            expect( state.where ).toEqual( { now: `Testing`, needs: ``, next: `Ship`, at: null } )
+            const revision = read_state( directory, bridge ).revision
+
+            // Real server shapes → real monitor validation → the runtime seam
+            const first = store.report( { session: state } )
+            await bridge.process_requests()
+            const follow = store.report( { session: state, question: `What is left?`, context: [ { role: `user`, text: `Status?` }, { role: `assistant`, text: `Testing, then ship` } ] } )
+            await bridge.process_requests()
+            const busy = store.report( { session: state, question: `And now?` } )
+            await bridge.process_requests()
+
+            const results = read_state( directory, bridge ).results
+            const verdict = id => results.find( entry => entry.request_id === id )
+            expect( verdict( first.request_id ) ).toMatchObject( { status: `accepted`, message: `Writing report…` } )
+            expect( verdict( follow.request_id ) ).toMatchObject( { status: `accepted` } )
+            expect( verdict( busy.request_id ) ).toMatchObject( { status: `rejected`, message: `A report is already being written; wait for it` } )
+            expect( asked[1] ).toMatchObject( { kind: `report`, question: `What is left?`, context: [ { role: `user`, text: `Status?` }, { role: `assistant`, text: `Testing, then ship` } ] } )
+            expect( sent ).toEqual( [] )
+
+            // The report moves the detail revision and reaches the server normalized
+            expect( read_state( directory, bridge ).revision ).toBeGreaterThan( revision )
+            expect( store.session( bridge.session_id ).report ).toEqual( { request_id: follow.request_id, status: `pending`, model: `claude-opus-5-5`, ms: 0, at: `2026-12-01T10:00:00.000Z` } )
+
+            // Malformed shapes never reach the bridge
+            expect( () => store.report( { session: state, question: `x`.repeat( 2_001 ) } ) ).toThrow( /too long/ )
+            expect( () => store.report( { session: state, context: [ { role: `system`, text: `x` } ] } ) ).toThrow( /context/ )
+            expect( () => store.report( { session: state, context: Array.from( { length: 9 }, () => ( { role: `user`, text: `x` } ) ) } ) ).toThrow( /context/ )
+
+            // A monitor without a model (or from before reports) is refused up front
+            const legacy = read_state( directory, bridge )
+            legacy.capabilities = legacy.capabilities.filter( kind => kind !== `report` )
+            writeFileSync( join( paths.state_dir, `${ bridge.session_id }.json` ), JSON.stringify( legacy ) )
+            expect( () => store.report( { session: store.session( bridge.session_id ) } ) ).toThrow( /Restart this session to enable status reports/ )
+        } finally {
+            clearInterval( store.cleanup_timer )
+        }
+
+        // No model: the monitor never advertises reports
+        const { bridge: no_model, directory: other } = setup( { thread: { ...thread, can_report: false }, stage_fn: null } )
+        await no_model.publish( { output: `ready`, activity: `idle` } )
+        expect( read_state( other, no_model ).capabilities ).not.toContain( `report` )
+    } )
+
     it( `never resurrects its state when a detached action finishes after close`, async () => {
         let finish = null
         const { bridge, directory } = setup( { run_fn: () => new Promise( resolve => finish = resolve ) } )

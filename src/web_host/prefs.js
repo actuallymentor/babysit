@@ -11,7 +11,7 @@ export const default_prefs = () => ( {
     pins: [],
     labels: {},
     label_colors: {},
-    view: { sort: `recent`, group_repo: true, density: `comfortable`, rail: false, board: false },
+    view: { sort: `recent`, group_repo: true, density: `comfortable`, rail: false, board: false, where_rail: true, include_loops: false, include_quiet: false },
     notify: {},
     last_active_at: null,
     brief_seen_at: null,

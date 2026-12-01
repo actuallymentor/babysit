@@ -9,10 +9,12 @@ import { run_ask, ASK_ACKNOWLEDGEMENT } from '../src/docker/assets/effort/comman
 import { create_control_bridge } from '../src/control/bridge.js'
 import { create_ask_handler } from '../src/control/ask.js'
 import { read_asks, repo_key_for, respond_ask } from '../src/asks/store.js'
-import { append_journal, read_journal } from '../src/threads/journal.js'
+import { append_journal, read_journal, read_thread_meta, update_thread_meta } from '../src/threads/journal.js'
 import { mutate_queue, read_queue } from '../src/threads/queue.js'
 import { create_thread_runtime } from '../src/threads/runtime.js'
 import { build_summary_prompt, create_summarizer, parse_summary } from '../src/threads/summary.js'
+import { build_report_prompt, create_reporter, parse_report } from '../src/threads/report.js'
+import { archive_thread } from '../src/threads/archive.js'
 import { create_web_bridge } from '../src/web_bridge/bridge.js'
 import { initialize_web_bridge } from '../src/web_bridge/init.js'
 import { claim_attachment, magic_matches, with_attachments } from '../src/threads/attachments.js'
@@ -249,10 +251,138 @@ describe( `TL;DR summarizer (stub model)`, () => {
     it( `asks for a now / needs-you / ahead catch-up, aware of the agent state`, () => {
         const idle = build_summary_prompt( { text: `Agent: done`, turn_end: true } )
         expect( idle ).toMatch( /Right now/ )
-        expect( idle ).toMatch( /Nothing needed from you/ )
+        expect( idle ).toMatch( /empty string when nothing is needed/ )
         expect( idle ).toMatch( /Ahead/ )
+        expect( idle ).toMatch( /"now": .*"needs": .*"next"/ )
         expect( idle ).toMatch( /idle until the person replies/ )
         expect( build_summary_prompt( { text: `Agent: working` } ) ).toMatch( /Agent state: still working/ )
+    } )
+
+} )
+
+describe( `where we're at (structured summary)`, () => {
+
+    it( `stores now / needs / next with the joined summary, and publishes them in state and the thread doc`, async () => {
+        const store = { root: join( dir, `threads` ) }
+        const summarizer = create_summarizer( { thread_id: `t6`, store, now: () => Date.parse( `2026-12-01T10:00:00Z` ), model: async () => JSON.stringify( {
+            substantial: true, tldr: `Migrated the schema`, now: `Running the test suite`, needs: `Nothing needed from you.`, next: `Ship the release notes`, plan: [],
+        } ) } )
+        summarizer.add( `Agent: ${ `migrating `.repeat( 30 ) }` )
+        await summarizer.run( { turn_end: true } )
+
+        const meta = read_thread_meta( `t6`, store )
+        expect( meta.where ).toEqual( { now: `Running the test suite`, needs: ``, next: `Ship the release notes`, at: `2026-12-01T10:00:00.000Z` } )
+        expect( meta.summary ).toBe( `Running the test suite. Nothing needed from you. Ship the release notes.` )
+
+        // Older replies (one paragraph) keep working and leave `where` alone
+        expect( parse_summary( JSON.stringify( { substantial: true, tldr: `x`, summary: `Old style paragraph` } ) ) ).toMatchObject( { summary: `Old style paragraph`, now: ``, needs: ``, next: `` } )
+        expect( parse_summary( JSON.stringify( { substantial: true, tldr: `x`, now: `Waiting`, needs: `Pick a database`, next: `Build it` } ) ).summary ).toBe( `Waiting. Pick a database. Build it.` )
+
+        const session = { babysit_id: `b6`, thread_id: `t6`, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers: [] }
+        const bridge = join( dir, `bridge` )
+        const runtime = create_thread_runtime( {
+            session, agent: get_agent( `claude` ), config: {}, rules: [], workspace: join( dir, `repo` ),
+            publishing: () => true,
+            deps: { now: () => Date.parse( `2026-12-01T10:00:05Z` ), store, asks_store: { root: join( dir, `asks` ) }, bridge_directory: bridge, run_python: null, model: null, settings: { enabled: false } },
+        } )
+        expect( runtime.state().where ).toEqual( meta.where )
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `running` } )
+        const doc = JSON.parse( readFileSync( join( bridge, `state`, `threads`, `t6.json` ), `utf8` ) )
+        expect( doc ).toMatchObject( { summary: meta.summary, where: meta.where, archived: null } )
+    } )
+
+} )
+
+describe( `archived thread launched again`, () => {
+
+    it( `drops the archive mark and lifts archive's queue pause on start (terminal resume)`, () => {
+        const store = { root: join( dir, `threads` ) }
+        archive_thread( `t9`, store )
+        expect( read_queue( `t9`, store ).paused ).toBe( true )
+        const { runtime } = runtime_for( { babysit_id: `b9`, thread_id: `t9`, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers: [] } )
+        runtime.start()
+        expect( read_thread_meta( `t9`, store ).archived ).toBeUndefined()
+        expect( read_queue( `t9`, store ).paused ).toBe( false )
+    } )
+
+} )
+
+describe( `status report`, () => {
+
+    const ask_session = () => ( { babysit_id: `b7`, thread_id: `t7`, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers: [] } )
+    const ID = n => `00000000-0000-4000-8000-${ String( n ).padStart( 12, `0` ) }`
+
+    it( `answers sections in the background from the thread's records, then free-text follow-ups`, async () => {
+        const store = { root: join( dir, `threads` ) }
+        append_journal( `t7`, [ { kind: `tldr`, text: `Added the login form`, at: `2026-12-01T09:00:00.000Z` } ], store )
+        update_thread_meta( `t7`, { name: `Login`, plan: [ { text: `wire the API`, status: `active` } ], where: { now: `Wiring the API`, needs: ``, next: `Tests`, at: `2026-12-01T09:00:00.000Z` } }, store )
+        mutate_queue( `t7`, queue => ( { ...queue, items: [ { id: `q1`, text: `then deploy`, trigger: `idle`, busy: `wait`, state: `pending`, source: `web` } ] } ), store )
+
+        const prompts = []
+        let release
+        const model = Object.assign( async prompt => {
+            prompts.push( prompt )
+            await new Promise( resolve => release = resolve )
+            return prompts.length === 1
+                ? `Sure: ${ JSON.stringify( { done: `Login form added`, now: `Wiring the API`, needs: `Nothing needed`, next: `Tests, then deploy` } ) }`
+                : `The API needs a token.\u0007`
+        }, { model_name: `claude-opus-5-5` } )
+
+        const { runtime, sent } = runtime_for( ask_session(), { report_model: model } )
+        expect( runtime.can_report ).toBe( true )
+        expect( runtime.report( { request_id: ID( 1 ) } ) ).toBe( `Writing report…` )
+        expect( runtime.state().report ).toMatchObject( { request_id: ID( 1 ), status: `pending`, model: `claude-opus-5-5` } )
+        // One in flight
+        expect( () => runtime.report( { request_id: ID( 2 ) } ) ).toThrow( /already being written/ )
+
+        await Promise.resolve()
+        release()
+        await runtime.reporter.settled()
+        expect( runtime.state().report ).toMatchObject( {
+            request_id: ID( 1 ), status: `done`,
+            sections: { done: `Login form added`, now: `Wiring the API`, needs: ``, next: `Tests, then deploy` },
+        } )
+        expect( prompts[0] ).toMatch( /Added the login form/ )
+        expect( prompts[0] ).toMatch( /\[active\] wire the API/ )
+        expect( prompts[0] ).toMatch( /then deploy/ )
+        expect( prompts[0] ).toMatch( /"done"/ )
+
+        runtime.report( { request_id: ID( 3 ), question: `What blocks the API?`, context: [ { role: `user`, text: `Status?` }, { role: `assistant`, text: `Wiring the API` } ] } )
+        await Promise.resolve()
+        release()
+        await runtime.reporter.settled()
+        expect( prompts[1] ).toMatch( /Person: What blocks the API\?/ )
+        expect( prompts[1] ).toMatch( /No JSON/ )
+        expect( runtime.state().report ).toMatchObject( { request_id: ID( 3 ), status: `done`, answer: `The API needs a token.` } )
+
+        // Never typed into the pane
+        expect( sent ).toEqual( [] )
+    } )
+
+    it( `publishes failures and timeouts with a short error; no model means no capability`, async () => {
+        let now = 0
+        const reporter = create_reporter( {
+            thread_id: `t8`, now: () => now, timeout_ms: 20,
+            model: Object.assign( () => new Promise( () => {} ), { model_name: `gpt-6.2-sol` } ),
+            inputs: () => ( {} ),
+        } )
+        reporter.request( { request_id: ID( 4 ) } )
+        now = 1_500
+        await reporter.settled()
+        expect( reporter.latest ).toMatchObject( { request_id: ID( 4 ), status: `failed`, error: `The model took too long`, model: `gpt-6.2-sol`, ms: 1_500 } )
+
+        const broken = create_reporter( { thread_id: `t8`, model: async () => `no json here`, inputs: () => ( {} ) } )
+        broken.request( { request_id: ID( 5 ) } )
+        await broken.settled()
+        expect( broken.latest ).toMatchObject( { status: `failed`, error: `The model gave no usable answer` } )
+
+        const { runtime } = runtime_for( ask_session() )
+        expect( runtime.can_report ).toBe( false )
+        expect( () => runtime.report( { request_id: ID( 6 ) } ) ).toThrow( /No model/ )
+        expect( runtime.state().report ).toBeUndefined()
+
+        expect( parse_report( `{"answer":"  "}`, { follow_up: true } ) ).toBe( null )
+        expect( build_report_prompt( { question: `Why?`, context: [] } ) ).toMatch( /The person asks: Why\?/ )
     } )
 
 } )
