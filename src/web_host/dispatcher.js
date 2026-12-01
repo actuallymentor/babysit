@@ -7,7 +7,7 @@ import { dismiss_ask, read_asks, respond_ask } from '../asks/store.js'
 import { acquire_session_lock } from '../sessions/lock.js'
 import { generate_session_id, list_stored_sessions, load_session, session_original_workspace, update_session } from '../sessions/store.js'
 import { list_sessions } from '../tmux/session.js'
-import { claim_due_wakes, schedule_wake, unarchive_thread } from '../threads/archive.js'
+import { claim_due_wakes, read_archived, schedule_wake, unarchive_thread } from '../threads/archive.js'
 import { thread_id_of } from '../threads/identity.js'
 import { thread_dir } from '../threads/journal.js'
 import { apply_queue_op, edit_queue, mutate_queue } from '../threads/queue.js'
@@ -157,6 +157,9 @@ export const create_dispatcher = ( {
      * @returns {Promise<Object>} Outcome (an op unless the thread is running)
      */
     const wake_now = async ( thread_id, text, request_id ) => {
+        // A late or repeated wake must not un-pause a live thread's queue the person paused
+        const marked = read_archived( thread_id, { root: threads_root } ) || thread_launches( thread_id, sessions() ).some( launch => launch.archived_at )
+        if( !marked ) refuse( `That thread is not archived` )
         const latest = latest_launch( thread_id )
         const running_now = latest.tmux_session && ( await live_tmux() ).has( latest.tmux_session )
         if( !running_now ) authorized( session_original_workspace( latest ) )
@@ -413,8 +416,10 @@ export const create_dispatcher = ( {
      */
     const run_due_wakes = async () => {
         if( now() - wakes_scanned_at < WAKE_SCAN_MS ) return
+        // Full: a claimed wake would be refused and lost; leave it scheduled for the next scan
+        if( running.size >= MAX_CHILDREN ) return
         wakes_scanned_at = now()
-        for( const thread_id of claim_due_wakes( { root: threads_root, now } ) ) {
+        for( const thread_id of claim_due_wakes( { root: threads_root, now, limit: MAX_CHILDREN - running.size } ) ) {
             const request = { protocol: PROTOCOL, request_id: randomUUID(), kind: `wake`, thread_id }
             if( begin_receipt( request.request_id, request, receipt_options ).fresh ) await run_request( request.request_id, request )
         }

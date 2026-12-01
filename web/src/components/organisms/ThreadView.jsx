@@ -492,7 +492,8 @@ export function ThreadView( { thread_id } ) {
             </Header>
 
             { /* Narrow screens: where we're at as one line under the header, opened on demand */ }
-            { !wide && ( strip_line || plan.length > 0 ) ? <Strip aria-label="Where we're at">
+            { /* Shown with a summary, a plan, or a report to ask for */ }
+            { !wide && ( strip_line || plan.length > 0 || can_report ) ? <Strip aria-label="Where we're at">
                 <div>
                     <button aria-controls="where-panel" aria-expanded={ Boolean( strip ) } onClick={ () => set_strip( !strip ) } type="button">
                         <strong>Where we're at</strong>

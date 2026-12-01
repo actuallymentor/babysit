@@ -211,6 +211,7 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         event.preventDefault()
         if( answer ) return answer_on_idle()
         if( event.shiftKey ) return can_queue && add_to_queue( `idle` )
+        if( !live && wakes ) return wake_and_send()
         if( !live ) return can_queue && add_to_queue( `idle` )
         send_now()
     }

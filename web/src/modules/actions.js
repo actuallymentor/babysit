@@ -78,7 +78,12 @@ export const archive = async sessions => {
     const list = [ sessions ].flat().filter( session => session?.live )
     if( !list.length ) return
     const names = list.length === 1 ? list[ 0 ].name : `${ list.length } threads`
-    const ok = await confirm( { title: `Archive ${ names }?`, body: `Closes the session and frees its memory. Keeps the clone, transcript, queue, pins and labels; wake it any time.`, action: `Archive` } )
+    // Dispatchers before 2.18 only mark the session archived; it keeps running
+    const closes = select_model( get_state() ).fleet?.host_kinds?.includes( `wake` )
+    const body = closes
+        ? `Closes the session and frees its memory. Keeps the clone, transcript, queue, pins and labels; wake it any time.`
+        : `This host's Babysit only marks it archived; the session keeps running. Run babysit update on the host to archive by closing and keeping.`
+    const ok = await confirm( { title: `Archive ${ names }?`, body, action: `Archive` } )
     if( ok ) list.forEach( session => host( `archive`, launch_ref( session ), `Archive ${ session.name }` ).catch( report ) )
 }
 

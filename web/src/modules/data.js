@@ -341,17 +341,20 @@ export const keys_op = ( session, keys ) => post( `/api/sessions/${ session.sess
 
 export const action_op = ( session, action ) => post( `/api/sessions/${ session.session_id }/actions`, { action } )
 
-// The server caps a request body at 17 KB: keep the newest turns that fit in ~12 KB of text
+// The server caps a request body at 17 KB: keep the newest turns that fit in ~12 KB.
+// Bytes, not characters: CJK and emoji take up to four bytes each in the JSON body
 const CONTEXT_BUDGET = 12_000
+const utf8 = new TextEncoder()
 const fit_context = context => {
     const kept = []
     let used = 0
     for( const { role, text: said } of [ ...context ].reverse().slice( 0, 8 ) ) {
         const room = CONTEXT_BUDGET - used
         if( room < 200 ) break
-        const clipped = said.slice( 0, Math.min( 8_000, room ) )
+        let clipped = said.slice( 0, 8_000 )
+        while( utf8.encode( clipped ).length > room ) clipped = clipped.slice( 0, Math.floor( clipped.length * 0.8 ) )
         kept.unshift( { role, text: clipped } )
-        used += clipped.length
+        used += utf8.encode( clipped ).length
     }
     return kept
 }
@@ -380,9 +383,12 @@ export const await_report = async ( session_id, request_id, { timeout_ms = 120_0
     const deadline = Date.now() + timeout_ms
     while( Date.now() < deadline && !signal?.aborted ) {
         try {
-            const { session } = await load_session( session_id )
+            const { session, pending } = await load_session( session_id )
             const { report } = session
             if( report?.request_id === request_id && report.status !== `pending` ) return report
+            // Refused before it started (another tab's report is running): say so now
+            const refused = [ ...pending, ...session.results ].find( entry => entry.request_id === request_id && [ `rejected`, `failed` ].includes( entry.status ) )
+            if( refused ) return { request_id, status: `failed`, error: refused.message || `The monitor refused the report` }
         } catch { /* A blip: keep asking until the deadline */ }
         await new Promise( resolve => setTimeout( resolve, every_ms ) )
     }

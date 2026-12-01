@@ -183,7 +183,9 @@ const read_route = ( request, response, pathname, identity, { bridge, hub, reval
     if( session_match ) {
         const state = bridge.session( session_match[ 1 ] )
         if( !state ) return json( response, 404, { error: `Session is unavailable or stale` } )
-        return json( response, 200, { pending: bridge.pending_for( state ), session: state } )
+        // A report is the owner's side chat: read-only keys don't get its text
+        const visible = identity.role === `write` ? state : ( ( { report, ...rest } ) => rest )( state )
+        return json( response, 200, { pending: bridge.pending_for( state ), session: visible } )
     }
 
     return json( response, 404, { error: `Not found` } )

@@ -457,11 +457,10 @@ export const create_thread_runtime = ( {
                 // Any launch of an archived thread wakes it (`babysit resume` from the
                 // terminal, not only the web's wake): drop the mark, lift archive's pause
                 const archived_meta = read_thread_meta( thread_id, store )
-                if( archived_meta.archived ) {
-                    unarchive_thread( thread_id, store )
-                    // Older launches keep archived_at, which would protect the clone from prune forever
-                    ;( archived_meta.launches || [] ).forEach( id => update_session_fn( id, { archived_at: null } ) )
-                }
+                if( archived_meta.archived ) unarchive_thread( thread_id, store )
+                // Older launches keep archived_at (web archive or `babysit archive`, which
+                // writes no meta mark), and prune would protect the clone forever
+                ;( archived_meta.launches || [] ).filter( id => id !== session.babysit_id ).forEach( id => update_session_fn( id, { archived_at: null } ) )
                 settle_after_restart( thread_id, store )
                 seed_thread_queue( { thread_id, session, config, rules, workspace, store } )
                 update_thread_meta( thread_id, meta => ( {

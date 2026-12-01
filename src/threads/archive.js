@@ -90,10 +90,10 @@ export const schedule_wake = ( thread_id, wake_at, { root = THREADS_DIR } = {} )
  * lock: `wake_at` is cleared and `woke_at` stamped BEFORE anything launches,
  * so a crash mid-wake never wakes it twice (fail closed: it stays archived
  * and the person wakes it by hand).
- * @param {Object} [options] - `{ root, now }`
+ * @param {Object} [options] - `{ root, now, limit }`; limit = free dispatcher slots
  * @returns {string[]} Thread ids claimed for waking
  */
-export const claim_due_wakes = ( { root = THREADS_DIR, now = Date.now } = {} ) => {
+export const claim_due_wakes = ( { root = THREADS_DIR, now = Date.now, limit = Infinity } = {} ) => {
 
     if( !existsSync( root ) ) return []
 
@@ -102,7 +102,10 @@ export const claim_due_wakes = ( { root = THREADS_DIR, now = Date.now } = {} ) =
         return Number.isFinite( wake_at ) && wake_at <= now()
     } )
 
+    // Claim only what can launch now; the rest stay scheduled for the next scan
+    let taken = 0
     return due.filter( thread_id => {
+        if( taken >= limit ) return false
         let claimed = false
         update_thread_meta( thread_id, meta => {
             const wake_at = Date.parse( meta.archived?.wake_at || `` )
@@ -110,6 +113,7 @@ export const claim_due_wakes = ( { root = THREADS_DIR, now = Date.now } = {} ) =
             claimed = true
             return { ...meta, archived: { ...meta.archived, wake_at: null, woke_at: new Date( now() ).toISOString() } }
         }, { root } )
+        if( claimed ) taken += 1
         return claimed
     } )
 

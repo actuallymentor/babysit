@@ -148,7 +148,8 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
         }
     } )
     .sort( ( a, b ) => ( b.closed_at || `` ).localeCompare( a.closed_at || `` ) )
-    .slice( 0, MAX_HISTORY )
+    // The cap is for History; archived threads always publish, or their wake controls vanish
+    .filter( ( thread, index ) => thread.archived || index < MAX_HISTORY )
 
 /**
  * Every repo's asks for the web: open ones, then the newest closed.
