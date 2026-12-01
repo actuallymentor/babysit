@@ -87,6 +87,16 @@ config:
         exclude: ['node_modules']   # copy mode
 ```
 
+### Host mode (experimental)
+
+`babysit claude --host` runs Claude directly on this machine (Linux only) inside babysit's tmux: no container, no isolation, your real home and tools. Monitor, rules, loop, list/web, `babysit effort|stuck|exit`, resume and recovery work as in Docker.
+
+- Credentials: babysit's setup-token (or a babysit-configured API/Bedrock/Vertex route), never Claude's own `/login`. A competing route in Claude `settings.json` (user or project) refuses the launch. Nested `claude` in any shell keeps the session's account
+- Needs `tmux`, `git`, `python3` ≥3.9 and the `claude` CLI on PATH; Docker not required for `--host` launches
+- Per-session files: `~/.babysit/sessions/<id>/` (0700; token and env snapshot removed at session end), `~/.babysit/run/<id>/`
+- Teardown stops the pane's systemd scope (tmux ≥3.5 with systemd), so detached children end too; otherwise only the process group
+- Not yet: `--sandbox`, `--mudbox`, Codex/OpenCode, fork, devices, ports, `--docker`; the web can't launch host sessions; boot recovery unit (`recover init`) still needs Docker
+
 ## Sessions
 
 Status: `running` (foreground work), `waiting` (background shells/subagents), `idle`. Idle rules don't fire while waiting.
