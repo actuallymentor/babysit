@@ -1,5 +1,7 @@
 # Timeline
 
+- **2026-12-01 (web round 5 build)**: Implemented user picks (turn cards collapsed, side rail + on-demand status report on workhorse models, loops section/escalation, archive = close+keep with wake triggers, calm repo order, state-edge rows) via 3 parallel worktree lanes merged on the UX branch; debug drawer explains Needs-you membership.
+
 - **2026-12-01 (web UX round 5)**: Root-caused unread→idle and stuck queue (Claude ghost suggestion broke readiness) and hover-cleared unread (mouse motion bumps session_activity); fixed both. Shipped sidebar edge chevron, strip collapsed by default, queue Send now, card context menu. Design options artifact for chat view, Where we're at, loops/archive, repo order, row separation awaits picks.
 
 - **2026-09-26 (Codex re-login sync)**: Added debounced host credential watching with periodic fallback. Dummy-credential Docker smoke verified automatic propagation through both platform adapters without restarting the container. Codex in-memory recovery remains its own responsibility; no forced reload/restart added.
