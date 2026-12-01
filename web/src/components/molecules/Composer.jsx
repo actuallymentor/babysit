@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, Clock, Hourglass, ImagePlus, ListPlus, MessageCircleQuestion, Repeat, Send, X } from 'lucide-react'
+import { ChevronDown, Clock, Hourglass, ImagePlus, ListPlus, MessageCircleQuestion, Repeat, Send, Sun, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Popover } from './Popover.jsx'
@@ -119,8 +119,9 @@ const QueueMenu = styled.fieldset`
  * @param {Object} [props.textarea_ref] - Lets the page focus the composer
  * @param {Object} [props.chip] - Queue chip for the action row
  * @param {string} [props.title] - The thread's display name, for the placeholder
+ * @param {boolean} [props.wakes=false] - Archived thread on a dispatcher that wakes: sending wakes it with the message
  */
-export function Composer( { session, thread_id, answer, clear_answer, textarea_ref, chip = null, title } ) {
+export function Composer( { session, thread_id, answer, clear_answer, textarea_ref, chip = null, title, wakes = false } ) {
 
     const coarse = use_coarse()
     const own_ref = useRef( null )
@@ -190,6 +191,9 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         return attempt( operation, `Send` ).then( () => refresh_detail( session.session_id ) )
     }
 
+    // Archived: the message rides the wake as its first queue item
+    const wake_and_send = () => valid && attempt( host_op( `wake`, { thread_id, text: text.trim(), request_id: request_id() } ), `Wake and send` )
+
     const answer_on_idle = () => valid && attempt( host_op( `ask`, { ask_id: answer.id, op: `respond`, text, deliver: `idle`, request_id: request_id() } ), `Answer` )
 
     const add_to_queue = when => {
@@ -241,6 +245,7 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         event.preventDefault()
         if( answer ) answer_on_idle()
         else if( live ) send_now()
+        else if( wakes ) wake_and_send()
         else add_to_queue( `idle` )
     } }
     >
@@ -268,7 +273,7 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
                 set_text( event.target.value )
             } }
             onKeyDown={ keydown }
-            placeholder={ answer ? `Your answer…` : live ? `Message ${ title || session.name }…` : `Queue a message for when it resumes…` }
+            placeholder={ answer ? `Your answer…` : live ? `Message ${ title || session.name }…` : wakes ? `Message wakes the thread and sends when it's ready…` : `Queue a message for when it resumes…` }
             ref={ editor }
             rows={ 1 }
             value={ text }
@@ -307,10 +312,12 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
                                 // Older monitor: say why queueing is missing instead of hiding it
                                 : <Button aria-label="Queue options: restart session to enable queue" disabled title="Restart session to enable queue" type="button"><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
                         </Split>
-                        : can_queue && <Split>
-                            <Button disabled={ !valid } type="submit"><ListPlus aria-hidden="true" strokeWidth={ 1.5 } />Queue</Button>
-                            <Popover button={ { $bare: false, disabled: !valid } } items={ queue_options.slice( 1 ) } label="Queue options"><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Popover>
-                        </Split> }
+                        : wakes
+                            ? <Button disabled={ !valid } type="submit"><Sun aria-hidden="true" strokeWidth={ 1.5 } />Wake and send</Button>
+                            : can_queue && <Split>
+                                <Button disabled={ !valid } type="submit"><ListPlus aria-hidden="true" strokeWidth={ 1.5 } />Queue</Button>
+                                <Popover button={ { $bare: false, disabled: !valid } } items={ queue_options.slice( 1 ) } label="Queue options"><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Popover>
+                            </Split> }
             </div>
         </Bar>
 

@@ -3,6 +3,11 @@
 ## 2.18.0 — 2026-12-01
 
 ### Added
+- Web thread view: one card per turn (TL;DR title, the prompt that started it, one-line preview), every card collapsed until opened; Babysit events fold into one line; the running turn is a live card with plan step and elapsed time; slim header with details behind an info button.
+- Web "Where we're at" side rail: the plan as a vertical timeline, the current step with what's happening and what's needed from you, foldable (synced). Phones keep the strip.
+- Web Status report: on demand, a side chat with the thread's workhorse model (Done · Happening now · Needs from you · Next, follow-ups). Never typed into the session. Needs the monitor's `report` capability (restart old sessions).
+- Web sidebar: state-colored row edges, a Loops section, "+ Loops" / "+ Quiet" toggles on Needs you; loops reach Needs you only when they ask, get stuck or are logged out. Repo groups stay put (move up only when 30+ min fresher; frozen while the pointer is over the sidebar).
+- Archive closes the session and frees its memory, keeping clone, transcript, paused queue, pins and labels. Archive drawer with disk sizes; Wake, Wake and send, wake on a date, Close for good; typing in an archived thread wakes it with the message. fleet.json publishes `host_kinds`; wake needs a 2.18 dispatcher.
 - Web: collapse chevron on the sidebar's edge (out of View options; ⌘K keeps it).
 - Web queue: Send now on each pending item. It waits for the monitor to confirm each step: out of the queue, then typed, and back in the queue if the message is refused. Not offered on dialogs, logins, startup, frozen, uncertain or multi-step items; asks first if the input box may hold text. A loop's repeat item sends a copy.
 - Web inbox and board cards: the thread ⋯ menu on hover and right-click, like sidebar rows.

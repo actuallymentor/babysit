@@ -487,7 +487,7 @@ export function ThreadView( { thread_id } ) {
                 <Meta>
                     { agent && <span><Monogram agent={ agent } />{ [ AGENT_NAMES[ agent ] || agent, session?.model ].filter( Boolean ).join( ` · ` ) }</span> }
                     { ( session?.directory || closed?.directory ) && <span><Folder aria-hidden="true" strokeWidth={ 1.5 } />{ session?.directory || closed.directory }</span> }
-                    <span><StatusGlyph labelled state={ row ? glyph_state( row ) : `closed` } /></span>
+                    <span><StatusGlyph labelled state={ row ? glyph_state( row ) : closed?.archived ? `archived` : `closed` } /></span>
                 </Meta>
             </Header>
 
@@ -556,6 +556,7 @@ export function ThreadView( { thread_id } ) {
                     textarea_ref={ composer_ref }
                     thread_id={ thread_id }
                     title={ heading }
+                    wakes={ Boolean( closed?.archived && model.fleet?.host_kinds?.includes( `wake` ) ) }
                 />
             </Dock>
 
