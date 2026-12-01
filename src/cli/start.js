@@ -25,7 +25,7 @@ import { setup_github_cli_credentials } from '../credentials/github.js'
 import { pick_devices } from '../devices/kinds.js'
 import { REMOTE_KINDS, setup_remote_credentials } from '../remote/store.js'
 import { resolve_claude_login } from './claude_accounts.js'
-import { claude_settings_route } from './claude_token.js'
+import { HOST_ROUTE_ENV, claude_settings_route } from './claude_token.js'
 import { private_credential_tmpdir, build_private_tmpfile } from '../utils/tmpfile.js'
 import {
     BABYSIT_RC_CONTAINER_PATH,
@@ -1012,18 +1012,19 @@ export const env_exclude_warning = ( flags = {}, { env_picks = null, groups = []
 
 /**
  * Why a host launch on a babysit account must stop: the agent reads the
- * user's own settings.json, whose `env` routes and apiKeyHelper outrank the
- * account token, and no env scrub reaches them.
+ * user's and the project's settings files, whose `env` routes and
+ * apiKeyHelper outrank the account token, and no env scrub reaches them.
  * @param {Object} options
  * @param {Object} options.mode - Launch mode descriptor
  * @param {Object|null} options.account - Selected babysit Claude account
  * @param {Object} options.env - Launch env (finds CLAUDE_CONFIG_DIR)
+ * @param {string} [options.workspace] - Dir the agent runs in (project settings)
  * @param {Function} [options.settings_route] - claude_settings_route seam
  * @returns {string|null}
  */
-export const host_settings_refusal = ( { mode, account, env, settings_route = claude_settings_route } ) => {
+export const host_settings_refusal = ( { mode, account, env, workspace = null, settings_route = claude_settings_route } ) => {
 
-    const route = mode.host && account && settings_route( { env } )
+    const route = mode.host && account && settings_route( { env, workspace, env_keys: HOST_ROUTE_ENV } )
     return route ? `${ route.path } sets ${ route.key }, which would replace the babysit account in a --host session; remove it there, or run without --host.` : null
 
 }
@@ -1233,14 +1234,6 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         throw new Error( `Session launch aborted; see diagnostic above` )
     }
 
-    // On the host the agent reads the user's own settings.json, whose env and
-    // apiKeyHelper outrank the account token and no env scrub can reach
-    const settings_blocker = host_settings_refusal( { mode, account: launch_account, env: launch_env } )
-    if( settings_blocker ) {
-        log.error( settings_blocker )
-        throw new Error( `Session launch aborted; see diagnostic above` )
-    }
-
     // The token lives in Claude's credentials file, so a limit switches
     // subscriptions in place instead of restarting the session. Host has no such file.
     const claude_hot_swap = Boolean( launch_account ) && !mode.host
@@ -1250,6 +1243,17 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     const original_workspace = canonical_workspace( stored_original || launch_cwd )
     const original_exists = existsSync( original_workspace )
     let original_mount = original_exists ? original_workspace : null
+
+    // On the host the agent reads the user's and the project's settings files,
+    // whose env and apiKeyHelper outrank the account token and no env scrub can
+    // reach. Checked on the source before a clone, then on the final workspace.
+    const refuse_host_settings = workspace => {
+        const blocker = host_settings_refusal( { mode, account: launch_account, env: launch_env, workspace } )
+        if( !blocker ) return
+        log.error( blocker )
+        throw new Error( `Session launch aborted; see diagnostic above` )
+    }
+    refuse_host_settings( original_exists ? original_workspace : launch_cwd )
 
     if( mode.clone && stored_resume_session && !original_exists ) {
         log.warn( `Original workspace no longer exists: ${ original_workspace }` )
@@ -1376,6 +1380,8 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
 
     // babysit fork: chat state, handoff mounts and prompt need the final workspace
     const fork_launch = cmd.fork ? await cmd.fork.prepare( { workspace, mode, clone_branch } ) : null
+
+    if( workspace !== original_workspace ) refuse_host_settings( workspace )
 
     // Lifecycle identity is stable even when a tmux name is reused after reboot.
     const owner = mode.host ? seams.host_identity() : await seams.docker_identity( { id: docker_id } )
@@ -1576,6 +1582,7 @@ const prepare_host = async ( launch, { agent_args, completion_capture, agent_exi
         control_id: completion_capture.launch_id,
         exit_sentinel: agent_exit_sentinel,
         env_exclude: mode.env_exclude,
+        tmux_session: base_session_data.tmux_session,
     } ) )
     // Owned from here: any later failure aborts it (tmux, owned processes, secrets)
     transaction.prepared_launch = prepared_launch

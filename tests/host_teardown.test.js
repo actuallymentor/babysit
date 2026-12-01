@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,6 +8,7 @@ import { join } from 'node:path'
 import {
     cleanup_host_launch, host_entry_alive, remove_host_session, stop_host_session, sweep_stale_host_sessions,
 } from '../src/runtime/host/teardown.js'
+import { get_boot_id } from '../src/utils/process_identity.js'
 
 const SCOPE = `tmux-spawn-0b6f1d4e-1c2d-4e5f-8a9b-0c1d2e3f4a5b.scope`
 const owned = ( extra = {} ) => ( { version: 1, entry_pid: 4242, pgid: 4242, start_time: `99`, boot_id: `b`, agent_pid: 4243, scope: SCOPE, ...extra } )
@@ -18,7 +20,12 @@ const world = ( { alive = true, scope_active = true, survives_term = false } = {
         state,
         seams: {
             alive: () => state.alive,
+            boot_id: () => `b`,
+            // The leader's /proc identity: gone once the group died
+            identity: () => state.alive ? `99` : null,
             kill: ( pid, signal ) => {
+                if( !state.alive ) throw Object.assign( new Error( `ESRCH` ), { code: `ESRCH` } )
+                if( signal === 0 ) return
                 state.signals.push( [ pid, signal ] )
                 if( !survives_term || signal === `SIGKILL` ) state.alive = false
             },
@@ -53,8 +60,44 @@ describe( `stop_host_session`, () => {
     it( `sends no signal when the pid identity does not match (reused pid)`, async () => {
         const { state, seams } = world()
         const read = () => owned( { scope: null } )
-        await stop_host_session( { babysit_id: `a` }, {}, { ...seams, read, alive: owned => host_entry_alive( owned, { boot_id: () => `b`, identity: () => `other` } ) } )
+        await stop_host_session( { babysit_id: `a` }, {}, { ...seams, read, identity: () => `other` } )
         expect( state.signals ).toEqual( [] )
+        await stop_host_session( { babysit_id: `a` }, {}, { ...seams, read, boot_id: () => `rebooted` } )
+        expect( state.signals ).toEqual( [] )
+    } )
+
+    it( `still signals the group once the leader is gone`, async () => {
+        const { state, seams } = world( { survives_term: true } )
+        await stop_host_session( { babysit_id: `a` }, { grace_ms: 300 }, { ...seams, read: () => owned( { scope: null } ), identity: () => null } )
+        expect( state.signals ).toEqual( [ [ -4242, `SIGTERM` ], [ -4242, `SIGKILL` ] ] )
+    } )
+
+    it( `kills a TERM-resistant child left in the group after its leader exited (real processes)`, async () => {
+        // Leader prints the child's pid and exits; the child ignores TERM and stays in the group
+        const leader = spawn( `sh`, [ `-c`, `(trap "" TERM; exec sleep 60) & echo $!` ], { detached: true, stdio: [ `ignore`, `pipe`, `ignore` ] } )
+        let out = ``
+        leader.stdout.on( `data`, chunk => out += chunk )
+        await new Promise( resolve => leader.on( `exit`, resolve ) )
+        const child = Number( out.trim() )
+        const exists = pid => {
+            try {
+                return !/^\S+ \(.*\) Z/.test( readFileSync( `/proc/${ pid }/stat`, `utf8` ) )
+            } catch {
+                return false
+            }
+        }
+        try {
+            expect( exists( child ) ).toBe( true )
+            const record = { version: 1, entry_pid: leader.pid, pgid: leader.pid, start_time: `gone`, boot_id: get_boot_id(), scope: null }
+            const result = await stop_host_session( { babysit_id: `a` }, { grace_ms: 300 }, { read: () => record } )
+            expect( result.signalled ).toBe( true )
+            for( let waited = 0; exists( child ) && waited < 2_000; waited += 50 ) await new Promise( resolve => setTimeout( resolve, 50 ) )
+            expect( exists( child ) ).toBe( false )
+        } finally {
+            try {
+                process.kill( child, `SIGKILL` )
+            } catch {}
+        }
     } )
 
     it( `falls back to KILL on the group without a scope`, async () => {
@@ -148,6 +191,16 @@ describe( `host session files`, () => {
         expect( readdirSync( dir ).sort() ).toEqual( [ `initial_prompt.txt`, `owned.json`, `receipts` ] )
         expect( existsSync( join( roots.sessions, `foreign-1` ) ) ).toBe( true )
         expect( existsSync( join( roots.sessions, `.locks` ) ) ).toBe( true )
+
+        // A crash mid-write strands write_private_file temporaries: secrets too
+        writeFileSync( join( dir, `account.env.123.tmp` ), `x` )
+        writeFileSync( join( dir, `launch.json.123.tmp` ), `x` )
+        expect( sweep( false ) ).toEqual( [ id ] )
+        expect( readdirSync( dir ).sort() ).toEqual( [ `initial_prompt.txt`, `owned.json`, `receipts` ] )
+        mkdirSync( join( roots.sessions, `orphan-2` ) )
+        writeFileSync( join( roots.sessions, `orphan-2`, `launch.json.9.tmp` ), `x` )
+        expect( sweep( false ) ).toEqual( [ `orphan-2` ] )
+        expect( existsSync( join( roots.sessions, `orphan-2` ) ) ).toBe( false )
 
         // Nothing left to clean: not reported again; a Docker record is never touched
         expect( sweep( false ) ).toEqual( [] )

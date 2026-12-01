@@ -1,12 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
-import { mkdtempSync, rmSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 
 import { get_agent } from '../src/agents/index.js'
 import { parse_args } from '../src/cli/parse.js'
 import { refuse_host_choice } from '../src/cli/launcher.js'
-import { claude_settings_route } from '../src/cli/claude_token.js'
+import { HOST_ROUTE_ENV, claude_settings_route } from '../src/cli/claude_token.js'
 import { check_dependencies, find_real_claude, runtime_hint } from '../src/deps/check.js'
 import { host_conflicts, host_refusal, host_resume_refusal, HOST_LINUX_ONLY } from '../src/modes/host.js'
 import { session_runtime } from '../src/sessions/store.js'
@@ -157,8 +157,8 @@ describe( `host resume fails closed`, () => {
         expect( host_resume_refusal( { resume_latest: false } ) ).toBeNull()
     } )
 
-    it( `refuses --continue, -c and a valueless --resume / -r, but not a named resume`, () => {
-        for( const passthrough of [ [ `--continue` ], [ `-c` ], [ `--model`, `opus`, `--resume` ], [ `-r`, `--model`, `opus` ], [ `--continue=yes` ] ] ) {
+    it( `refuses --continue, -c and a valueless --resume / -r (bare or empty =), but not a named resume`, () => {
+        for( const passthrough of [ [ `--continue` ], [ `-c` ], [ `--model`, `opus`, `--resume` ], [ `-r`, `--model`, `opus` ], [ `--continue=yes` ], [ `--resume=` ], [ `-r=` ], [ `--resume=`, `0b5c-uuid` ] ] ) {
             expect( host_resume_refusal( { passthrough } ) ).toContain( `without a session id` )
         }
         for( const passthrough of [ [ `--resume`, `0b5c-uuid` ], [ `-r`, `0b5c-uuid` ], [ `--resume=0b5c-uuid` ], [ `--`, `-c` ], [ `--model`, `opus` ] ] ) {
@@ -198,6 +198,38 @@ describe( `host settings.json auth`, () => {
         expect( route( { apiKeyHelper: `/bin/key` } )?.key ).toBe( `apiKeyHelper` )
         expect( route( { env: { EDITOR: `vim` } } ) ).toBeNull()
         expect( claude_settings_route( { env: { CLAUDE_CONFIG_DIR: `/cfg` }, read: read_settings( { apiKeyHelper: `x` } ) } )?.path ).toBe( `/cfg/settings.json` )
+    } )
+
+    it( `checks project settings too, local > project > user, and an OAuth token in settings env`, () => {
+        const files = {
+            '/w/.claude/settings.local.json': { env: { CLAUDE_CODE_OAUTH_TOKEN: `sk-ant-oat-x` } },
+            '/w/.claude/settings.json': { apiKeyHelper: `/bin/key` },
+            '/h/.claude/settings.json': { env: { ANTHROPIC_API_KEY: `sk` } },
+        }
+        const read = path => {
+            if( !files[ path ] ) throw new Error( `ENOENT` )
+            return files[ path ]
+        }
+        const route = workspace => claude_settings_route( { env: { HOME: `/h` }, workspace, env_keys: HOST_ROUTE_ENV, read } )
+        expect( route( `/w` ) ).toEqual( { path: `/w/.claude/settings.local.json`, key: `CLAUDE_CODE_OAUTH_TOKEN` } )
+        delete files[ `/w/.claude/settings.local.json` ]
+        expect( route( `/w` ) ).toEqual( { path: `/w/.claude/settings.json`, key: `apiKeyHelper` } )
+        delete files[ `/w/.claude/settings.json` ]
+        expect( route( `/w` ) ).toEqual( { path: `/h/.claude/settings.json`, key: `ANTHROPIC_API_KEY` } )
+
+        // The real refusal reads the workspace files and names file and key
+        const workspace = mkdtempSync( join( tmpdir(), `babysit-host-settings-` ) )
+        try {
+            mkdirSync( join( workspace, `.claude` ) )
+            writeFileSync( join( workspace, `.claude`, `settings.local.json` ), JSON.stringify( { env: { CLAUDE_CODE_OAUTH_TOKEN: `sk-ant-oat-x` } } ) )
+            const refusal = host_settings_refusal( { mode: { host: true }, account: { name: `work` }, env: { HOME: workspace }, workspace } )
+            expect( refusal ).toContain( `${ join( workspace, `.claude`, `settings.local.json` ) } sets CLAUDE_CODE_OAUTH_TOKEN` )
+        } finally {
+            rmSync( workspace, { recursive: true, force: true } )
+        }
+
+        // Docker's claude_api_route keeps its keys: a settings OAuth token is not an API route
+        expect( claude_settings_route( { env: { HOME: `/x` }, read: () => ( { env: { CLAUDE_CODE_OAUTH_TOKEN: `t` } } ) } ) ).toBeNull()
     } )
 
     it( `refuses a host launch on a babysit account only`, () => {

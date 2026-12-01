@@ -1,8 +1,9 @@
 import { spawnSync } from 'child_process'
-import { accessSync, constants, readFileSync } from 'fs'
+import { accessSync, constants } from 'fs'
 import { delimiter, join } from 'path'
 import { command_exists } from '../utils/exec.js'
 import { log } from '../utils/log.js'
+import { second_line } from '../utils/file_head.js'
 import { HOST_LINUX_ONLY } from '../modes/host.js'
 
 // Required dependencies, their install hints, and the runtimes that need them
@@ -39,14 +40,6 @@ const older = ( a, b ) => {
     return index !== -1 && ( a[ index ] || 0 ) < b[ index ]
 }
 
-const second_line_of = path => {
-    try {
-        return readFileSync( path, `utf8` ).slice( 0, 512 ).split( `\n` )[1] || ``
-    } catch {
-        return ``
-    }
-}
-
 const executable = path => {
     try {
         accessSync( path, constants.X_OK )
@@ -64,10 +57,10 @@ const executable = path => {
  * @param {Function} [options.second_line] - Reads a file's second line
  * @returns {string|null} Absolute path, or null when none
  */
-export const find_real_claude = ( { env = process.env, is_executable = executable, second_line = second_line_of } = {} ) =>
+export const find_real_claude = ( { env = process.env, is_executable = executable, second_line: line_two = second_line } = {} ) =>
     String( env.PATH || `` ).split( delimiter ).filter( Boolean )
         .map( dir => join( dir, `claude` ) )
-        .find( path => is_executable( path ) && second_line( path ) !== SHIM_MARKER ) || null
+        .find( path => is_executable( path ) && line_two( path ) !== SHIM_MARKER ) || null
 
 const probe = ( cmd, args ) => {
     const { status, stdout } = spawnSync( cmd, args, { encoding: `utf8`, timeout: 10_000, stdio: [ `ignore`, `pipe`, `ignore` ] } )

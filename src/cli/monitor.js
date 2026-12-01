@@ -10,7 +10,7 @@ import { load_session, session_original_workspace, session_workspace, update_ses
 import { load_config } from '../babysit/yaml.js'
 import { get_agent, retired_agent_message } from '../agents/index.js'
 import { build_system_prompt, ensure_clone_safety_prompt } from '../modes/prompt.js'
-import { deliver_initial_prompt } from '../sessions/initial_prompt.js'
+import { deliver_initial_prompt, release_initial_prompt_claim } from '../sessions/initial_prompt.js'
 import { credential_state_tmpfiles, session_credential_states, setup_credentials } from '../credentials/index.js'
 import { start_monitor } from '../babysit/monitor.js'
 import { create_watchdog } from '../babysit/watchdog.js'
@@ -541,8 +541,10 @@ export const cmd_monitor = async ( cmd ) => {
             } ),
         } ) : null
 
-        // A launch prompt the agent was not ready for waits for the tick to deliver it
+        // A launch prompt the agent was not ready for waits for the tick to deliver it.
+        // A predecessor monitor that died mid-delivery left `sending`: retry it.
         const { is_initial_prompt_ready } = await import( './start.js' )
+        if( release_initial_prompt_claim( session.babysit_id ) ) log.warn( `Deferred initial prompt delivery for ${ session.babysit_id } was interrupted; retrying it` )
 
         await start_monitor( {
             session_name: session.tmux_session,

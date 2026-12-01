@@ -6,8 +6,8 @@ import { join } from 'path'
 import { claude, startup_dialog } from '../src/agents/claude.js'
 import { start_monitor } from '../src/babysit/monitor.js'
 import { is_initial_prompt_ready } from '../src/cli/start.js'
-import { defer_initial_prompt, deliver_initial_prompt, initial_prompt_path, owes_initial_prompt } from '../src/sessions/initial_prompt.js'
-import { load_session, save_session } from '../src/sessions/store.js'
+import { defer_initial_prompt, deliver_initial_prompt, initial_prompt_path, owes_initial_prompt, release_initial_prompt_claim } from '../src/sessions/initial_prompt.js'
+import { load_session, save_session, update_session } from '../src/sessions/store.js'
 
 const fixture = name => readFileSync( new URL( `./fixtures/claude/${ name }`, import.meta.url ), `utf8` )
 
@@ -89,6 +89,24 @@ describe( `deferred initial prompt`, () => {
         await expect( failing ).rejects.toThrow( `tmux gone` )
         expect( state() ).toBe( `pending` )
         expect( existsSync( initial_prompt_path( id, { directory } ) ) ).toBe( true )
+    } )
+
+    it( `a restarted monitor releases a crashed predecessor's sending claim and retries`, async () => {
+        defer_initial_prompt( id, `Fix the bug`, { directory } )
+        // The old monitor claimed it, then died before sent/pending was written
+        update_session( id, { initial_prompt_state: `sending` }, { directory } )
+        expect( await deliver_initial_prompt( id, `%7`, { directory, send: async () => {} } ) ).toBe( false )
+
+        expect( release_initial_prompt_claim( id, { directory } ) ).toBe( true )
+        expect( state() ).toBe( `pending` )
+        expect( release_initial_prompt_claim( id, { directory } ) ).toBe( false )
+
+        const sent = []
+        expect( await deliver_initial_prompt( id, `%7`, { directory, send: async ( ...args ) => sent.push( args ) } ) ).toBe( true )
+        expect( sent ).toHaveLength( 1 )
+        // Nothing to release once delivered
+        expect( release_initial_prompt_claim( id, { directory } ) ).toBe( false )
+        expect( state() ).toBe( `sent` )
     } )
 
     it( `releases the gate when the file vanished`, async () => {
