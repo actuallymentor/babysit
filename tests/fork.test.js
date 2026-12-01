@@ -505,6 +505,14 @@ describe( `cmd_fork`, () => {
 
     } )
 
+    it( `refuses a host parent and fork --host before anything starts (P4)`, async () => {
+
+        const host_parent = { ...parent(), runtime: `host`, modifiers: [ `host` ] }
+        await expect( run_fork( [ `fork`, `1` ], host_parent ) ).rejects.toThrow( `a host session is not supported yet` )
+        await expect( run_fork( [ `fork`, `1`, `--host` ], parent() ) ).rejects.toThrow( `with --host is not supported yet` )
+
+    } )
+
     it( `asks about the filesystem and takeover when interactive`, async () => {
 
         const quiet = { ...parent(), modifiers: [] }

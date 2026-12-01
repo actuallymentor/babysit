@@ -878,7 +878,7 @@ export const build_docker_command = ( options ) => {
  * @param {Object} [options] - Host context for dynamic defaults
  * @returns {string[]} Command parts
  */
-const build_agent_command = ( agent, mode, agent_args, options = {} ) => {
+export const build_agent_command = ( agent, mode, agent_args, options = {} ) => {
 
     const parts = [ agent.bin ]
 
