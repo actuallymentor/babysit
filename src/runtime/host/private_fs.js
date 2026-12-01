@@ -1,4 +1,5 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, writeFileSync } from 'fs'
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, renameSync, rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
 
 // Private-file primitives for host sessions. Imports only `fs`: the pane
 // entry loads this before ~/.babysitrc or BABYSIT_HOME are resolved.
@@ -64,4 +65,35 @@ export const write_private_file = ( path, content, mode = 0o600 ) => {
     writeFileSync( temporary, content, { mode, flag: `wx` } )
     renameSync( temporary, path )
 
+}
+
+/** Give every real dir of ours below `path` back u+rwx; lstat only, links never followed. */
+const restore_access = path => {
+
+    const status = lstatSync( path )
+    if( status.isSymbolicLink() || !status.isDirectory() || status.uid !== process.getuid() ) return
+    chmodSync( path, status.mode & 0o7777 | 0o700 )
+    for( const name of readdirSync( path ) ) {
+        try {
+            restore_access( join( path, name ) )
+        } catch {
+            // Gone or foreign: rmSync reports what really blocks
+        }
+    }
+
+}
+
+/**
+ * rmSync -rf, retried once after restoring u+rwx on our own dirs: an agent's
+ * `chmod 000` subdir (EACCES) must not strand the tree.
+ * @param {string} path - Tree to remove
+ */
+export const remove_tree = path => {
+    try {
+        rmSync( path, { recursive: true, force: true } )
+    } catch ( error ) {
+        if( ![ `EACCES`, `EPERM` ].includes( error.code ) ) throw error
+        restore_access( path )
+        rmSync( path, { recursive: true, force: true } )
+    }
 }

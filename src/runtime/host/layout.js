@@ -79,9 +79,20 @@ export const private_owned_dir = path => {
 }
 
 /**
+ * Whether teardown may traverse `root`: it and its babysit-owned base (its
+ * parent: `<state>/babysit` for run/sandboxes, the babysit dir for
+ * sessions and legacy run) are both private_owned_dir. A symlinked base
+ * would otherwise redirect deletion into another tree. Nothing above the
+ * base is checked: the user's own `~/.local` may well be a link.
+ * @param {string} root - Layout root
+ * @returns {boolean}
+ */
+export const private_owned_root = root => private_owned_dir( dirname( root ) ) && private_owned_dir( root )
+
+/**
  * The root of a recorded per-launch dir (`host_launch.roots.run`, a record's
  * `run_workspace`) while it still has babysit's shape and is ours:
- * `<…>/babysit/<kind>/<name>`, normalised, the root a private dir we own,
+ * `<…>/babysit/<kind>/<name>`, normalised, the root and its base private dirs we own,
  * the dir itself (when present) a real dir of ours. A record is never trusted as a bare path.
  * @param {string} path - Recorded path
  * @param {'run'|'sandboxes'} kind - Root it must sit in
@@ -100,7 +111,7 @@ export const recorded_root = ( path, kind, name = null ) => {
     } catch {
         return null
     }
-    if( !private_owned_dir( root ) ) return null
+    if( !private_owned_root( root ) ) return null
 
     // Gone already is fine; present must be our real dir (its mode is the agent's business)
     try {

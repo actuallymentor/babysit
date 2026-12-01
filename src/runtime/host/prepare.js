@@ -8,13 +8,13 @@ import { shell_quote } from '../../docker/run.js'
 import { self_command } from '../../utils/run_babysit.js'
 import { CLAUDE_TOKEN_ENV } from '../../cli/claude_token.js'
 import { has_session, kill_session } from '../../tmux/session.js'
-import { assert_private_dir, write_private_file } from './private_fs.js'
+import { assert_private_dir, remove_tree, write_private_file } from './private_fs.js'
 import { build_host_env, claude_env_script, resolve_host_bin } from './env.js'
 import { HOST_ROOTS, capture_dir, control_dir, host_run_dir, host_session_dir, host_state_roots, scratch_dir } from './layout.js'
 import { CODEX_SHIM_SOURCE, assert_tomllib, codex_host_command } from './codex.js'
 import { claude_sandbox_overlay, codex_deny_paths, create_host_tmp, remove_host_tmp, restricted_mode, secret_paths } from './sandbox.js'
 import { CODEX_PERMISSION_PROFILE } from '../../agents/codex.js'
-import { read_owned, remove_host_session, stop_host_session } from './teardown.js'
+import { read_owned, remove_host_session, stop_host_session, with_scratch_lock } from './teardown.js'
 
 const STARTED_TIMEOUT_MS = 10_000
 const wait = ms => new Promise( resolve => setTimeout( resolve, ms ) )
@@ -35,8 +35,9 @@ const fresh_private_dir = ( path, created ) => {
 /**
  * Restricted Codex: build_agent_command emitted the permission profile from
  * the scratch alone; the full one also opens this session's control dir and
- * denies the secret list, resolved from the launch env. Fails closed when the
- * profile is missing or a bypass flag slipped in.
+ * denies the secret list, resolved from the launch env. Apps stay off whatever
+ * the user's config says (codex_apps is an MCP server outside the sandbox; a
+ * later `-c` wins). Fails closed when the profile is missing or a bypass flag slipped in.
  * @param {string[]} args - Agent args (build_agent_command minus [0])
  * @param {Object} options - `agent`, `mode`, `scratch`, `control_dir`, `launch_env`, `host_env`
  * @returns {string[]} Args with the full profile
@@ -49,7 +50,7 @@ const codex_restricted_args = ( args, { agent, mode, scratch, control_dir, launc
     if( index < 1 || args[ index - 1 ] !== `-c` || bypass ) throw new Error( `A restricted host Codex launch needs babysit's permission profile and no sandbox override` )
 
     const full = agent.flags.restricted( mode, { scratch, control_dir, deny: codex_deny_paths( secret_paths( { env: launch_env, host_env } ) ) } )
-    return args.with( index, full.find( arg => arg.startsWith( profile ) ) )
+    return args.with( index, full.find( arg => arg.startsWith( profile ) ) ).toSpliced( index - 1, 0, `-c`, `features.apps=false` )
 
 }
 
@@ -72,18 +73,23 @@ const fresh_scratch = ( path, roots, created ) => {
     mkdirSync( roots.scratch, { recursive: true, mode: 0o700 } )
     assert_private_dir( roots.scratch )
 
-    let status = null
-    try {
-        status = lstatSync( path )
-    } catch ( error ) {
-        if( error.code !== `ENOENT` ) throw error
-    }
-    if( status && ( status.isSymbolicLink() || !status.isDirectory() || status.uid !== process.getuid() ) ) {
-        throw new Error( `Unsafe sandbox scratch dir (not our directory): ${ path }` )
-    }
-    if( status ) rmSync( path, { recursive: true, force: true } )
+    // The sweep deletes under the same lock: never between our wipe and mkdir
+    return with_scratch_lock( path, roots, () => {
 
-    return fresh_private_dir( path, created )
+        let status = null
+        try {
+            status = lstatSync( path )
+        } catch ( error ) {
+            if( error.code !== `ENOENT` ) throw error
+        }
+        if( status && ( status.isSymbolicLink() || !status.isDirectory() || status.uid !== process.getuid() ) ) {
+            throw new Error( `Unsafe sandbox scratch dir (not our directory): ${ path }` )
+        }
+        if( status ) remove_tree( path )
+
+        return fresh_private_dir( path, created )
+
+    }, { wait_ms: 10_000 } )
 
 }
 

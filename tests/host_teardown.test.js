@@ -6,9 +6,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
-    cleanup_host_launch, host_entry_alive, release_run_workspace, remove_host_session, stop_host_session, sweep_stale_host_sessions,
+    cleanup_host_launch, host_entry_alive, release_run_workspace, remove_host_session, stop_host_session, sweep_stale_host_sessions, with_scratch_lock,
 } from '../src/runtime/host/teardown.js'
-import { HOST_ROOTS, scratch_dir, state_root } from '../src/runtime/host/layout.js'
+import { HOST_ROOTS, recorded_root, scratch_dir, state_root } from '../src/runtime/host/layout.js'
+import { acquire_session_lock } from '../src/sessions/lock.js'
 import { create_host_tmp } from '../src/runtime/host/sandbox.js'
 import { BABYSIT_DIR } from '../src/utils/paths.js'
 import { get_boot_id } from '../src/utils/process_identity.js'
@@ -285,6 +286,36 @@ describe( `host session files`, () => {
         expect( await sweep( false ) ).toEqual( [] )
     } )
 
+    it( `an unreadable (chmod 000) dir in the temp root is still removed, and so is the rest`, () => {
+        const tmp = create_host_tmp()
+        mkdirSync( join( tmp, `locked`, `deep` ), { recursive: true } )
+        writeFileSync( join( tmp, `locked`, `deep`, `f` ), `x` )
+        chmodSync( join( tmp, `locked` ), 0o000 )
+        const record = { ...session(), host_launch: { version: 1, tmp } }
+        const dir = populate( record )
+        cleanup_host_launch( record, roots )
+        expect( existsSync( tmp ) ).toBe( false )
+        expect( existsSync( join( roots.run, id ) ) ).toBe( false )
+        expect( existsSync( join( dir, `account.env` ) ) ).toBe( false )
+        expect( existsSync( `/tmp/.babysit-control-${ record.control_id }` ) ).toBe( false )
+    } )
+
+    it( `a linked sessions base never loses files, even when the run root is safe`, async () => {
+        // ~/.babysit → victim: victim/sessions/<id>/account.env must survive
+        const victim = join( root, `victim` )
+        mkdirSync( join( victim, `sessions`, id ), { recursive: true, mode: 0o700 } )
+        writeFileSync( join( victim, `sessions`, id, `account.env` ), `keep` )
+        symlinkSync( victim, join( root, `home` ) )
+        const linked = { sessions: join( root, `home`, `sessions` ), run: roots.run }
+        mkdirSync( join( roots.run, id ), { recursive: true } )
+        const record = session()
+
+        cleanup_host_launch( record, linked )
+        remove_host_session( record, linked )
+        await sweep_stale_host_sessions( { roots: linked, load: () => record, owner_alive: () => false, entry_alive: () => false, stop: async () => {} } )
+        expect( readFileSync( join( victim, `sessions`, id, `account.env` ), `utf8` ) ).toBe( `keep` )
+    } )
+
     it( `the sweep stops a crashed session's groups and scope before deleting its files`, async () => {
         const record = session()
         const dir = populate( record )
@@ -412,6 +443,51 @@ describe( `host scratch dirs`, () => {
         mkdirSync( join( roots.legacy_run, `p1-1`, `bin` ), { recursive: true } )
         expect( await sweep( () => true ) ).toEqual( [] )
         expect( existsSync( join( roots.legacy_run, `p1-1` ) ) ).toBe( true )
+    } )
+
+    it( `a symlinked <state>/babysit base is never traversed or deleted below`, async () => {
+        // <state>/babysit → victim: victim/run/<id> and victim/sandboxes/<thread> stay
+        const victim = join( root, `victim` )
+        mkdirSync( join( victim, `run`, `a-1` ), { recursive: true, mode: 0o700 } )
+        mkdirSync( join( victim, `sandboxes`, thread ), { recursive: true, mode: 0o700 } )
+        mkdirSync( join( root, `xdg` ) )
+        symlinkSync( victim, join( root, `xdg`, `babysit` ) )
+        const linked = { ...roots, run: join( root, `xdg`, `babysit`, `run` ), scratch: join( root, `xdg`, `babysit`, `sandboxes` ) }
+
+        const cleaned = await sweep_stale_host_sessions( { roots: linked, load: () => null, list: () => [], owner_alive: () => false, entry_alive: () => false, stop: async () => {}, min_scratch_age_ms: 0 } )
+        expect( cleaned ).toEqual( [] )
+        expect( existsSync( join( victim, `run`, `a-1` ) ) ).toBe( true )
+        expect( existsSync( join( victim, `sandboxes`, thread ) ) ).toBe( true )
+        // A recorded root through the link is not trusted either
+        expect( recorded_root( join( linked.scratch, thread ), `sandboxes` ) ).toBeNull()
+    } )
+
+    it( `scratch deletion holds the scratch lock: a launcher is held off, a held lock spares the dir`, async () => {
+        make()
+        const records = []
+        const sweep = list => sweep_stale_host_sessions( { roots, load: () => null, list, owner_alive: () => false, entry_alive: () => false, stop: async () => {}, min_scratch_age_ms: 0 } )
+
+        // A launch preparing this thread holds the lock: the sweep keeps the dir
+        const release = acquire_session_lock( thread, { directory: roots.sessions, namespace: `scratch` } )
+        try {
+            expect( await sweep( () => records ) ).toEqual( [] )
+        } finally {
+            release()
+        }
+        expect( existsSync( path() ) ).toBe( true )
+
+        // The records are re-read under the lock: a launcher (fresh_scratch) can't take it meanwhile
+        const attempts = []
+        const contended = () => {
+            try {
+                with_scratch_lock( path(), roots, () => attempts.push( `acquired` ) )
+            } catch ( error ) {
+                attempts.push( error.code )
+            }
+            return records
+        }
+        expect( await sweep( contended ) ).toEqual( [ `scratch:${ thread }` ] )
+        expect( attempts ).toEqual( [ `BABYSIT_SESSION_LOCKED` ] )
     } )
 
     it( `superseded and closed records no longer pin a scratch`, () => {

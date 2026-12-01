@@ -1,3 +1,4 @@
+import { spawnSync } from 'child_process'
 import { describe, expect, it } from 'bun:test'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -372,6 +373,24 @@ describe( `restricted_readiness`, () => {
             inside.seams.babysit_dir = join( project, `.babysit` )
             inside.seams.roots = { run: join( base, `state`, `.babysit`, `run` ), scratch: join( base, `state`, `.babysit`, `sandboxes` ) }
             expect( ( await ready( {}, inside ) ).error ).toContain( `inside the babysit dir` )
+        } finally {
+            rmSync( base, { recursive: true, force: true } )
+        }
+    } )
+
+    it( `refuses a state dir inside a git work tree (repo .codex/.claude config would apply)`, async () => {
+        const base = mkdtempSync( join( tmpdir(), `babysit-state-repo-` ) )
+        try {
+            spawnSync( `git`, [ `init`, `-q`, base ] )
+            const world = host()
+            world.seams.roots = { run: join( base, `babysit`, `run` ), scratch: join( base, `babysit`, `sandboxes` ) }
+            for( const agent of [ `claude`, `codex` ] ) {
+                const result = await ready( { agent, scratch: join( base, `babysit`, `sandboxes`, `t1` ) }, world )
+                expect( result.error ).toContain( `XDG state dir is inside a git repository` )
+            }
+            expect( world.calls ).toEqual( [] )
+            // Outside any repo: fine
+            expect( ( await ready( {}, host() ) ).ok ).toBe( true )
         } finally {
             rmSync( base, { recursive: true, force: true } )
         }

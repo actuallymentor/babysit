@@ -300,3 +300,4 @@
 - 2026-12-01: UX round 4 proposals published as a picks artifact (see WEB_THREADS_REDESIGN.md). Awaiting user picks before implementing.
 - 2026-12-01: UX round 4 picks implemented (30 of 40 + home = status board per user note) by 3 parallel forks split by file ownership, independent review → fixes. 2.15.0. Interpretations in HUMAN.md.
 - 2026-12-01: 2.16.0 — "where we're at" summary redefined as a 3-sentence catch-up (now / needs you / ahead), prompt gets agent state (turn_end); new-thread Name moved out of Options, always visible. Verified prompt live against Haiku.
+- 2026-12-01: Host review round 2 fixes: ancestor-checked teardown roots, scratch lock shared by prepare/sweep, git-repo state dir refused + Codex apps forced off, isolated cleanup steps with chmod-restore retry.

@@ -1,6 +1,6 @@
 import { spawnSync } from 'child_process'
 import { randomBytes } from 'crypto'
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'fs'
 import { homedir, tmpdir } from 'os'
 import { basename, dirname, isAbsolute, join, resolve } from 'path'
 
@@ -8,7 +8,7 @@ import { CODEX_PERMISSION_PROFILE } from '../../agents/codex.js'
 import { parse_codex_config } from '../../agents/setup.js'
 import { BABYSIT_DIR } from '../../utils/paths.js'
 import { resolve_host_bin } from './env.js'
-import { assert_private_dir } from './private_fs.js'
+import { assert_private_dir, remove_tree } from './private_fs.js'
 import { HOST_ROOTS, host_codex_home, scratch_dir } from './layout.js'
 
 // Host mudbox + sandbox ("restricted"): the agent's own OS sandbox, not
@@ -178,7 +178,7 @@ export const remove_host_tmp = session => {
     }
     if( status.isSymbolicLink() || !status.isDirectory() || status.uid !== process.getuid() ) return false
 
-    rmSync( path, { recursive: true, force: true } )
+    remove_tree( path )
     return true
 
 }
@@ -463,6 +463,17 @@ const run_probe = ( command, args, { env } = {} ) => {
     return { status: result.status, stderr: result.stderr || result.error?.message || `` }
 }
 
+/**
+ * The git work tree holding `dir` (its nearest existing ancestor: scratch
+ * may not exist yet), or null. Never throws; no git, no answer.
+ */
+const scratch_repo = dir => {
+    let probe = dir
+    while( probe !== dirname( probe ) && !existsSync( probe ) ) probe = dirname( probe )
+    const result = spawnSync( `git`, [ `-C`, probe, `rev-parse`, `--show-toplevel` ], { encoding: `utf8`, timeout: PROBE_TIMEOUT_MS, stdio: [ `ignore`, `pipe`, `ignore` ] } )
+    return result.status === 0 ? result.stdout.trim() || null : null
+}
+
 const first_line = text => ( text || `` ).trim().split( `\n` ).find( Boolean ) || `no output`
 
 /**
@@ -470,8 +481,10 @@ const first_line = text => ( text || `` ).trim().split( `\n` ).find( Boolean ) |
  * Fails closed: a wrong "filtered" would break every Bash call, never open one.
  *
  * - paths: the state root must sit
- *   outside the babysit dir (the agent can't read the latter). Mudbox only:
- *   scratch and project must not nest
+ *   outside the babysit dir (the agent can't read the latter) and outside any
+ *   git work tree (both agents load project config from the repo root up:
+ *   Codex `.codex/config.toml` MCP servers, Claude `.claude/settings*.json`
+ *   read grants). Mudbox only: scratch and project must not nest
  * - Claude: settings refusals, bwrap + socat on PATH, a base bwrap sandbox,
  *   then a nested user namespace (apply-seccomp's need); without it unix
  *   sockets stay open (`allowAllUnixSockets`) and their dirs are denied
@@ -483,7 +496,7 @@ const first_line = text => ( text || `` ).trim().split( `\n` ).find( Boolean ) |
  * @param {string} options.workspace - Project dir
  * @param {string} options.scratch - Agent cwd to be
  * @param {Object} options.launch_env - Launch environment
- * @param {Object} [seams] - `roots`, `babysit_dir`, `run`, `which`, `read_settings`, `read_codex`, `temp` for tests
+ * @param {Object} [seams] - `roots`, `babysit_dir`, `run`, `which`, `read_settings`, `read_codex`, `temp`, `repo` for tests
  * @returns {Promise<{ ok: boolean, error?: string, unix_sockets?: 'filtered'|'open' }>}
  */
 export const restricted_readiness = async ( { agent, mode, workspace, scratch, launch_env = process.env }, {
@@ -494,6 +507,7 @@ export const restricted_readiness = async ( { agent, mode, workspace, scratch, l
     read_settings = read_json,
     read_codex = read_codex_config,
     temp = () => mkdtempSync( join( tmpdir(), `babysit-sandbox-probe-` ) ),
+    repo = scratch_repo,
 } = {} ) => {
 
     const fail = error => ( { ok: false, error } )
@@ -509,6 +523,8 @@ export const restricted_readiness = async ( { agent, mode, workspace, scratch, l
     if( restricted_mode( mode ) === `mudbox` && workspace && scratch && ( within( scratch, workspace ) || within( workspace, scratch ) ) ) {
         return fail( `The mudbox scratch dir ${ scratch } and the project ${ workspace } overlap; run from another directory.` )
     }
+    const repo_root = scratch && repo( dirname( scratch ) )
+    if( repo_root ) return fail( `The XDG state dir is inside a git repository (${ repo_root }); project config there would apply to the sandbox. Set XDG_STATE_HOME outside it.` )
 
     if( name === `codex` ) {
         const refusal = codex_config_refusal( { env: launch_env, read: read_codex } )

@@ -242,6 +242,8 @@ describe( `prepare_host_launch restricted`, () => {
         mkdirSync( join( root, `.ssh` ) )
         mkdirSync( join( root, `codex-home` ) )
         writeFileSync( join( root, `codex-home`, `auth.json` ), `{}` )
+        // A user's apps=true would keep the codex_apps MCP server, outside the sandbox
+        writeFileSync( join( root, `codex-home`, `config.toml` ), `[features]\napps = true\n` )
         const prepared = await restricted( {
             agent: get_agent( `codex` ),
             agent_cmd: build_agent_command( get_agent( `codex` ), { yolo: true, host: true, mudbox: true }, [], { restricted: true, scratch: scratch() } ),
@@ -258,6 +260,9 @@ describe( `prepare_host_launch restricted`, () => {
         expect( filesystem[ join( root, `codex-home`, `auth.json` ) ] ).toBe( `deny` )
         expect( filesystem[ join( root, `.babysitrc` ) ] ).toBeUndefined()
         expect( spec().command ).toContain( `default_permissions="babysit"` )
+        const apps = spec().command.indexOf( `features.apps=false` )
+        expect( apps ).toBeGreaterThan( spec().command.indexOf( `-c` ) )
+        expect( spec().command[ apps - 1 ] ).toBe( `-c` )
         expect( spec().command ).not.toContain( `--dangerously-bypass-approvals-and-sandbox` )
         expect( spec().command ).toContain( `projects={${ JSON.stringify( scratch() ) }={trust_level="trusted"}}` )
         expect( spec().env.CLAUDE_CODE_TMPDIR ).toBeUndefined()
