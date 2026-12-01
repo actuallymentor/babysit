@@ -467,6 +467,8 @@ Stored as `web: roots:` in `~/.babysitrc.yaml` (comments kept). `web: { summarie
 | Composer | **Send** = now; its ▾ queues: on idle, at a time, or repeat on idle (`--loop` is the repeat item; Ctrl/⌘+Shift+Enter). Queue shows as a chip that opens the list (reorder, edit, Send now); survives restart/resume/recover. Delivery status sits on your message; an interrupted send shows Resend/Drop, never replays itself |
 | Asks | Agents run `babysit ask "…"` and keep working; answers go out on the agent's next idle (or now). Kept per repo, survive sessions |
 | Lifecycle | New thread (repo preselected from the open/last thread, first message, agent, Preset ▾; Options line: mode, YOLO/clone/loop (clone on by default), Docker, account from usage meters, presets from `babysit.yaml`; Ctrl/⌘+Enter launches), close (always confirms), restart, freeze, archive, rename, resume, recover, bulk |
+| Archive | Close + keep: the session stops, clone/transcript/queue stay (prune skips them). Archive drawer shows clone size; **Wake** resumes (optionally with a first message), or schedule a wake time; **Unarchive** moves it to History |
+| Status report | On demand, never automatic: the thread's workhorse model (Claude Opus · `gpt-6.2-sol`) writes done · now · needs you · next from the journal, plan and queue; follow-up questions in the side chat. Never typed into the session |
 | Brief | What finished, open asks, stuck threads since the last brief you saw; on demand or after 2 h away |
 | Keys | `j`/`k` move, `e` done → next, `x` close, `r` restart, `f` freeze, `n` new, `/` search, `⌘K` palette, `?` help |
 
@@ -502,8 +504,8 @@ curl -H "Authorization: Bearer $BABYSIT_KEY" https://babysit.example.com/api/sta
 | `GET /api/sessions/:id` | `{ session, pending }` incl. queue + plan |
 | `GET /api/threads/:id` · `/api/fleet` · `/api/asks` · `/api/brief` · `/api/prefs` · `/api/results` | Published thread / host documents |
 | `GET /api/stream` | SSE: `snapshot`, `sessions`, `host`, `thread:<id>` |
-| `POST /api/sessions/:id/messages` · `/queue` · `/keys` · `/actions` | Write key only; `request_id` = retry-safe operation id |
-| `POST /api/host` | Lifecycle, prefs, asks: `{ request_id?, kind, … }` |
+| `POST /api/sessions/:id/messages` · `/queue` · `/keys` · `/actions` · `/report` | Write key only; `request_id` = retry-safe operation id. Report outcome → `session.report` |
+| `POST /api/host` | Lifecycle, prefs, asks, `archive` / `wake` / `unarchive`: `{ request_id?, kind, … }`; supported kinds in `/api/fleet` `host_kinds` |
 | `POST /api/uploads` | Raw image (≤5 MB) → `{ id }` for message attachments |
 
 ## Transcript archive

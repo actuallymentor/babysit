@@ -173,6 +173,11 @@ describe( `receipts and prefs`, () => {
         expect( prefs.pins ).toEqual( [ `t1` ] )
         expect( prefs.notify ).toEqual( { t1: `mute` } )
         expect( () => patch_prefs( { view: { sort: `random` } }, { path } ) ).toThrow()
+        // Round 5 toggles: defaults, then the whole normalized view the client sends
+        expect( prefs.view ).toMatchObject( { where_rail: true, include_loops: false, include_quiet: false } )
+        patch_prefs( { view: { ...prefs.view, where_rail: false, include_loops: true, include_quiet: true } }, { path } )
+        expect( read_prefs( { path } ).view ).toMatchObject( { sort: `state`, where_rail: false, include_loops: true, include_quiet: true } )
+        expect( () => patch_prefs( { view: { include_loops: `yes` } }, { path } ) ).toThrow( /include_loops/ )
     } )
 
 } )

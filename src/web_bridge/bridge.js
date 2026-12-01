@@ -200,8 +200,9 @@ const read_claimed_request = ( path, now_ms ) => {
 
 // Request kinds this monitor executes; published as `capabilities` so the web
 // can hide controls an older or partial monitor would refuse. `attachments`
-// is a capability, not a kind: text requests may carry upload ids.
-export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `queue`, `attachments` ]
+// is a capability, not a kind: text requests may carry upload ids. `report`
+// needs a model that can answer for the session (thread.can_report).
+export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `queue`, `attachments`, `report` ]
 // Without a thread runtime (queue store, container) a bridge only types and presses keys
 const BASIC_CAPABILITIES = [ `text`, `action`, `keys` ]
 
@@ -215,7 +216,7 @@ const RECEIPT_TTL_MS = 7 * 24 * 60 * 60_000
 // Fields whose change means the web's open detail (queue panel, plan, summary)
 // is stale. Counters that tick every second (stats, activity times) stay out,
 // or every watcher would refetch on every heartbeat.
-const DETAIL_FIELDS = [ `name`, `ready`, `blocked`, `needs`, `queue`, `summary`, `plan`, `preview` ]
+const DETAIL_FIELDS = [ `name`, `ready`, `blocked`, `needs`, `queue`, `summary`, `where`, `plan`, `preview`, `report` ]
 
 const detail_fingerprint = fields => createHash( `sha256` )
     .update( JSON.stringify( DETAIL_FIELDS.map( key => fields?.[ key ] ?? null ) ) )
@@ -385,7 +386,7 @@ export const create_web_bridge = ( {
     let staging = null
     const staged_sends = []
     const capabilities = thread
-        ? MONITOR_CAPABILITIES.filter( kind => kind !== `attachments` || stage_fn )
+        ? MONITOR_CAPABILITIES.filter( kind => ( kind !== `attachments` || stage_fn ) && ( kind !== `report` || thread.can_report ) )
         : BASIC_CAPABILITIES
 
     // The monitor's sampler caches docker stats on the session record; reuse it.
@@ -808,6 +809,17 @@ export const create_web_bridge = ( {
                         let message
                         try {
                             message = await thread.queue( request )
+                        } catch ( error ) {
+                            throw new RejectedRequest( error.message )
+                        }
+                        add_result( request_id, `accepted`, message )
+                        continue
+                    }
+                    // A report only reads host records and asks a model: never the pane
+                    if( request.kind === `report` ) {
+                        let message
+                        try {
+                            message = thread.report( request )
                         } catch ( error ) {
                             throw new RejectedRequest( error.message )
                         }

@@ -314,6 +314,68 @@ test( `queue, keys and messages: shapes, client request ids and capability 409s`
     }
 } )
 
+test( `status report: write-only POST, shapes, capability 409, where + report normalized`, async () => {
+    const env = await start_server()
+    try {
+        const cookie = await env.login()
+        const post = body => env.call( `/api/sessions/session-1/report`, { body, cookie, method: `POST` } )
+
+        // Old monitor: no `report` capability, nothing queued
+        const refused = await post( {} )
+        assert.equal( refused.status, 409 )
+        assert.match( refused.body.error, /status reports/ )
+        assert.equal( readdirSync( env.request_dir ).filter( name => name.endsWith( `.json` ) ).length, 0 )
+
+        const report_id = randomUUID()
+        const at = new Date().toISOString()
+        write_json( join( env.state_dir, `session-1.json` ), session_document( {
+            capabilities: [ `text`, `action`, `keys`, `queue`, `report` ],
+            where: { now: `Testing`, needs: ``, next: `Ship`, at, junk: 1 },
+            report: { request_id: report_id, status: `done`, model: `claude-opus-5-5`, ms: 4200, at, sections: { done: `Built it\u0007`, now: `Testing`, needs: ``, next: `Ship`, extra: `x` }, secret: `no` },
+        } ) )
+
+        const first = await post( { request_id: report_id } )
+        assert.equal( first.status, 202 )
+        assert.deepEqual( read_request( env.request_dir, `session-1--epoch-1--${ report_id }.json` ), { epoch: `epoch-1`, kind: `report`, protocol: 1, request_id: report_id, session_id: `session-1` } )
+
+        const context = [ { role: `user`, text: `Status?` }, { role: `assistant`, text: `Testing` } ]
+        const follow = await post( { question: `What is left?`, context } )
+        assert.equal( follow.status, 202 )
+        assert.deepEqual( read_request( env.request_dir, `session-1--epoch-1--${ follow.body.request_id }.json` ), {
+            context, epoch: `epoch-1`, kind: `report`, protocol: 1, question: `What is left?`, request_id: follow.body.request_id, session_id: `session-1`,
+        } )
+
+        assert.equal( ( await post( { question: `x`.repeat( 2_001 ) } ) ).status, 400 )
+        assert.equal( ( await post( { context: [ { role: `system`, text: `x` } ] } ) ).status, 400 )
+        assert.equal( ( await post( { context: `x` } ) ).status, 400 )
+        // Same body cap as messages
+        assert.equal( ( await post( { context: [ { role: `user`, text: `x`.repeat( 8_000 ) }, { role: `assistant`, text: `y`.repeat( 8_000 ) }, { role: `user`, text: `z`.repeat( 8_000 ) } ] } ) ).status, 413 )
+
+        const { body } = await env.call( `/api/sessions/session-1`, { cookie } )
+        assert.deepEqual( body.session.where, { at, needs: ``, next: `Ship`, now: `Testing` } )
+        assert.deepEqual( body.session.report, { at, model: `claude-opus-5-5`, ms: 4200, request_id: report_id, sections: { done: `Built it`, needs: ``, next: `Ship`, now: `Testing` }, status: `done` } )
+        const summary = ( await env.call( `/api/sessions`, { cookie } ) ).body.sessions[ 0 ]
+        assert.deepEqual( summary.where, body.session.where )
+
+        // Old monitors: no where, no report
+        write_json( join( env.state_dir, `session-1.json` ), session_document( { where: `x`, report: { request_id: `nope` } } ) )
+        const old = ( await env.call( `/api/sessions/session-1`, { cookie } ) ).body.session
+        assert.deepEqual( [ old.where, old.report ], [ null, null ] )
+    } finally {
+        env.stop()
+    }
+} )
+
+test( `read-only keys cannot ask for a status report`, async () => {
+    const env = await start_server( { role: `read` } )
+    try {
+        const cookie = await env.login()
+        assert.equal( ( await env.call( `/api/sessions/session-1/report`, { body: {}, cookie, method: `POST` } ) ).status, 403 )
+    } finally {
+        env.stop()
+    }
+} )
+
 // ── Uploads ─────────────────────────────────────────────────────────
 
 test( `uploads: types, magic bytes, limits, atomic spool, expiry sweep`, async () => {

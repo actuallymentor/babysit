@@ -215,7 +215,7 @@ const write_route = async ( request, response, pathname, bridge ) => {
         return json( response, 202, bridge.host_request( body, { request_id } ) )
     }
 
-    const match = pathname.match( new RegExp( `^/api/sessions/${ SESSION_ID }/(messages|queue|keys|actions)$` ) )
+    const match = pathname.match( new RegExp( `^/api/sessions/${ SESSION_ID }/(messages|queue|keys|actions|report)$` ) )
     if( !match ) return json( response, 404, { error: `Not found` } )
 
     const state = bridge.session( match[ 1 ] )
@@ -227,6 +227,7 @@ const write_route = async ( request, response, pathname, bridge ) => {
     if( match[ 2 ] === `messages` ) return json( response, 202, bridge.send( { attachments: body.attachments, request_id, session: state, text: body.text } ) )
     if( match[ 2 ] === `keys` ) return json( response, 202, bridge.send_keys( { keys: body.keys, request_id, session: state } ) )
     if( match[ 2 ] === `queue` ) return json( response, 202, bridge.queue_op( { operation: body, request_id, session: state } ) )
+    if( match[ 2 ] === `report` ) return json( response, 202, bridge.report( { context: body.context, question: body.question, request_id, session: state } ) )
 
     return json( response, 202, bridge.act( { action: body.action, request_id, session: state } ) )
 

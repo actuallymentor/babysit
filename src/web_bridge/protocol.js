@@ -24,6 +24,9 @@ export const MAX_PINS = 64
 export const MAX_KEYS = 8
 export const MAX_ATTACHMENTS = 4
 export const MAX_QUEUE_ITEMS = 50
+export const MAX_REPORT_QUESTION_CHARACTERS = 2_000
+export const MAX_REPORT_CONTEXT = 8
+export const MAX_REPORT_CONTEXT_CHARACTERS = 8_000
 export const ATTACHMENT_MAX_BYTES = 5 * 1_024 * 1_024
 export const UPLOAD_MAX_FILES = 20
 export const UPLOAD_MAX_TOTAL_BYTES = 50 * 1_024 * 1_024
@@ -36,7 +39,7 @@ export const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/
 export const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const UNSAFE_INPUT_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/u
 
-export const MONITOR_KINDS = [ `text`, `action`, `keys`, `queue` ]
+export const MONITOR_KINDS = [ `text`, `action`, `keys`, `queue`, `report` ]
 export const ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart` ]
 export const KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c` ]
 
@@ -45,15 +48,18 @@ export const QUEUE_TRIGGERS = [ `idle`, `at`, `repeat` ]
 export const QUEUE_BUSY = [ `wait`, `interrupt` ]
 export const QUEUE_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
 
-export const HOST_KINDS = [ `launch`, `close`, `resume`, `recover`, `restart`, `freeze`, `archive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue` ]
+export const HOST_KINDS = [ `launch`, `close`, `resume`, `recover`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue` ]
 export const AGENTS = [ `claude`, `codex`, `opencode` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 export const NOTIFY_LEVELS = [ `needs`, `turn`, `mute` ]
 export const ASK_OPS = [ `respond`, `dismiss` ]
 export const DELIVER = [ `idle`, `now` ]
 export const ATTACHMENT_TYPES = [ `png`, `jpg`, `webp`, `gif` ]
+export const REPORT_ROLES = [ `user`, `assistant` ]
 export const VIEW_SORTS = [ `recent`, `state` ]
 export const DENSITIES = [ `comfortable`, `compact` ]
+// Round 5 view toggles: where-we're-at rail, loops and quiet threads in Needs you / board
+export const VIEW_FLAGS = [ `where_rail`, `include_loops`, `include_quiet` ]
 
 // ── Errors ──────────────────────────────────────────────────────────
 
@@ -123,6 +129,39 @@ const checked_time = value => {
     if( typeof value !== `string` || Number.isNaN( Date.parse( value ) ) ) fail( `Invalid time` )
 
     return value
+
+}
+
+// Character-capped free text (report questions and side-chat turns)
+const checked_chars = ( text, max, what ) => {
+
+    if( typeof text !== `string` || !text.trim() ) fail( `${ what } is empty` )
+    if( text.length > max ) fail( `${ what } is too long` )
+    if( UNSAFE_INPUT_TEXT.test( text ) ) fail( `${ what } contains unsafe control characters` )
+
+    return text
+
+}
+
+/**
+ * Validate a status report's optional question and side-chat context.
+ * @param {Object} request - `{ question?, context? }`
+ * @returns {Object} The request
+ */
+export const validate_report_fields = request => {
+
+    if( request.question !== undefined ) checked_chars( request.question, MAX_REPORT_QUESTION_CHARACTERS, `Question` )
+    if( request.context !== undefined ) {
+        const { context } = request
+        if( !Array.isArray( context ) || context.length > MAX_REPORT_CONTEXT ) fail( `Invalid report context` )
+        for( const turn of context ) {
+            exact_keys( turn, [ `role`, `text` ], [], `report context` )
+            if( !is_one_of( turn.role, REPORT_ROLES ) ) fail( `Invalid report context` )
+            checked_chars( turn.text, MAX_REPORT_CONTEXT_CHARACTERS, `Report context` )
+        }
+    }
+
+    return request
 
 }
 
@@ -214,10 +253,10 @@ export const validate_prefs_patch = patch => {
         }
     }
     if( patch.view !== undefined ) {
-        exact_keys( patch.view, [], [ `sort`, `group_repo`, `density`, `rail`, `board` ], `view` )
+        exact_keys( patch.view, [], [ `sort`, `group_repo`, `density`, `rail`, `board`, ...VIEW_FLAGS ], `view` )
         if( patch.view.sort !== undefined && !is_one_of( patch.view.sort, VIEW_SORTS ) ) fail( `Invalid sort` )
         if( patch.view.density !== undefined && !is_one_of( patch.view.density, DENSITIES ) ) fail( `Invalid density` )
-        for( const flag of [ `group_repo`, `rail`, `board` ] ) {
+        for( const flag of [ `group_repo`, `rail`, `board`, ...VIEW_FLAGS ] ) {
             if( patch.view[ flag ] !== undefined && typeof patch.view[ flag ] !== `boolean` ) fail( `Invalid ${ flag }` )
         }
     }
@@ -247,6 +286,7 @@ export const validate_monitor_request = request => {
         action: [ [ ...base, `action` ], [ `created_at` ] ],
         keys: [ [ ...base, `keys` ], [ `created_at` ] ],
         queue: [ [ ...base, ... QUEUE_OP_KEYS[ request.op ]?.[ 0 ] || [ `op` ]  ], [ `created_at` ] ],
+        report: [ base, [ `created_at`, `question`, `context` ] ],
     }
     exact_keys( request, ...shapes[ kind ] )
 
@@ -268,6 +308,7 @@ export const validate_monitor_request = request => {
         if( !Array.isArray( keys ) || !keys.length || keys.length > MAX_KEYS || !keys.every( key => is_one_of( key, KEYS ) ) ) fail( `Invalid keys` )
     }
     if( kind === `queue` ) validate_queue_op( request )
+    if( kind === `report` ) validate_report_fields( request )
 
     return request
 
@@ -283,6 +324,8 @@ const HOST_SHAPES = {
     restart: [ [ `babysit_id`, `epoch` ], [ `force` ] ],
     freeze: [ [ `babysit_id`, `epoch` ], [ `unfreeze` ] ],
     archive: [ [ `babysit_id`, `epoch` ], [] ],
+    wake: [ [ `thread_id` ], [ `text`, `wake_at` ] ],
+    unarchive: [ [ `thread_id` ], [] ],
     rename: [ [ `thread_id`, `name` ], [] ],
     account: [ [ `babysit_id`, `epoch`, `account` ], [] ],
     prefs: [ [ `patch` ], [] ],
@@ -322,6 +365,11 @@ export const validate_host_request = request => {
         if( request.name !== undefined ) checked_name( request.name )
         if( request.account !== undefined ) checked_name( request.account, `Account` )
         if( request.message !== undefined ) checked_text( request.message )
+    }
+    if( kind === `wake` ) {
+        if( request.text !== undefined ) checked_text( request.text, { what: `Message` } )
+        // null clears a scheduled wake; a time sets one
+        if( request.wake_at !== undefined && request.wake_at !== null ) checked_time( request.wake_at )
     }
     if( kind === `rename` ) checked_name( request.name )
     if( kind === `account` ) checked_name( request.account, `Account` )
