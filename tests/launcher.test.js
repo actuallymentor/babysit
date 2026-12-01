@@ -233,8 +233,8 @@ describe( `interactive launch menu`, () => {
         expect( menu.rendered() ).toContain( `Advanced ▸` )
         expect( menu.rendered() ).not.toContain( `Ports` )
 
-        // Open Advanced (row 8), then ADB, skip iOS, Mac, Windows and AGENTS.md, type ports, log and args
-        menu.input.write( `${ down.repeat( 8 ) } ${ down } ${ down.repeat( 5 ) }5173, 3000:80${ down }on${ down }--model "opus 4"\r` )
+        // Open Advanced (row 8), then ADB, skip iOS, Mac, Windows, AGENTS.md and Host, type ports, log and args
+        menu.input.write( `${ down.repeat( 8 ) } ${ down } ${ down.repeat( 6 ) }5173, 3000:80${ down }on${ down }--model "opus 4"\r` )
         const cmd = await menu.result
         expect( cmd.flags ).toMatchObject( { adb: true, ios: false, devices: false, log: `` } )
         expect( cmd.flags.ports ).toEqual( [ `5173:5173`, `3000:80` ] )
@@ -272,7 +272,7 @@ describe( `interactive launch menu`, () => {
         // Advanced, then the Account row after Args; probe once, cached value first
         const menu = await open_menu( accounts )
         expect( menu.rendered() ).not.toContain( `Account` )
-        menu.input.write( `${ down.repeat( 8 ) } ${ down.repeat( 9 ) }` )
+        menu.input.write( `${ down.repeat( 8 ) } ${ down.repeat( 10 ) }` )
         await new Promise( resolve => setTimeout( resolve, 20 ) )
         expect( menu.rendered() ).toContain( `most headroom → default, 10% used` )
         expect( menu.rendered() ).toContain( `most headroom → default, 30% used` )
@@ -291,7 +291,7 @@ describe( `interactive launch menu`, () => {
 
         // A typo stays selected so the launch can reject it; a failed probe reads as unknown
         const typo = await open_menu( { ...accounts, initial: { account: `wrok` }, probe_usage: async () => [ { name: `default`, status: `error`, headroom: null } ] } )
-        typo.input.write( `${ down.repeat( 17 ) }${ right }` )
+        typo.input.write( `${ down.repeat( 18 ) }${ right }` )
         await new Promise( resolve => setTimeout( resolve, 20 ) )
         expect( typo.rendered() ).toContain( `most headroom` )
         expect( typo.rendered() ).not.toContain( `→ default` )
@@ -300,7 +300,7 @@ describe( `interactive launch menu`, () => {
 
         // A fork's auto keeps the parent's account, and says so
         const fork = await open_menu( { ...accounts, submit: `fork` } )
-        fork.input.write( `${ down.repeat( 8 ) } ${ down.repeat( 8 ) }` )
+        fork.input.write( `${ down.repeat( 8 ) } ${ down.repeat( 9 ) }` )
         await new Promise( resolve => setTimeout( resolve, 20 ) )
         expect( fork.rendered() ).toContain( `‹ inherit ›  parent's account` )
         fork.input.write( `\x03` )
@@ -318,7 +318,7 @@ describe( `interactive launch menu`, () => {
     it( `reports a bad port under the menu instead of launching`, async () => {
 
         const menu = await open_menu()
-        menu.input.write( `${ down.repeat( 8 ) } ${ down.repeat( 6 ) }nope\r` )
+        menu.input.write( `${ down.repeat( 8 ) } ${ down.repeat( 7 ) }nope\r` )
         await new Promise( resolve => setTimeout( resolve, 50 ) )
         expect( menu.rendered() ).toMatch( /Invalid --port/ )
         menu.input.write( `\x03` )
@@ -495,7 +495,7 @@ describe( `restart menu`, () => {
         const { opened, menu } = recording( () => null )
         await restart_from_menu( { ...session, clone_path: `/clones/s1`, launch_spec: { args: [], log: `` } }, { menu } )
         const [ { validate, fixed, initial } ] = opened
-        expect( fixed ).toEqual( [ `agent`, `clone` ] )
+        expect( fixed ).toEqual( [ `agent`, `clone`, `host` ] )
         expect( initial.log ).toBe( true )
         expect( () => validate( parse_args( [ `codex`, `--sandbox` ] ) ) ).toThrow( `Sandbox has no conversation storage` )
         expect( () => validate( parse_args( [ `codex`, `--clone`, `--docker` ] ) ) ).not.toThrow()

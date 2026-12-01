@@ -37,6 +37,14 @@ describe( `launch: section`, () => {
         expect( validate_launch( { agent: `claude`, ios: `yes` } ).errors ).toEqual( [ expect.stringContaining( `launch.ios` ) ] )
     } )
 
+    it( `host: true becomes --host, but init never writes a host line`, () => {
+        expect( launch_flags( default_launch( { host: true } ) ) ).toEqual( [ `--host` ] )
+        expect( launch_to_command( default_launch( { host: true } ) ).flags.host ).toBe( true )
+        expect( validate_launch( { agent: `claude`, host: true } ).errors ).toEqual( [] )
+        expect( build_launch_yaml( default_launch() ) ).not.toContain( `host:` )
+        expect( build_launch_yaml( default_launch( { host: true } ) ) ).not.toContain( `host:` )
+    } )
+
     it( `strict mode requires the section and its agent; other keys default`, () => {
         expect( validate_launch( default_launch(), { strict: true } ).errors ).toEqual( [] )
 

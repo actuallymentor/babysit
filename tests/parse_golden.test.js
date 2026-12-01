@@ -45,6 +45,7 @@ const CASES = [
     [ `claude`, `--devices` ],
     [ `claude`, `--adb`, `--ios`, `--docker` ],
     [ `claude`, `--ignore-host-agents-md` ],
+    [ `claude`, `--host`, `--clone`, `--model`, `opus` ],
     [ `claude`, `--account`, `work` ],
     [ `claude`, `--account=work`, `--yolo` ],
     [ `claude`, `--model`, `opus`, `--effort`, `high` ],

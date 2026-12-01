@@ -55,6 +55,7 @@ Mode: Regular → Sandbox → Mudbox (Clone forces Regular). Agent, mode and swi
 | `--sandbox` | No workspace mount; the container and its files are thrown away |
 | `--mudbox` | Read-only workspace mount |
 | `--ignore-host-agents-md` | Leave out host instructions, skills, preferences, and `~/.babysitrc` setup; keep credentials |
+| `--host` | Experimental, Linux + Claude only: run the agent on this machine, no container (no docker, devices, ports, sandbox or mudbox) |
 | `--yes` | Skip clone safety and `--config DIR/` confirmation prompts; with "audit", apply required fixes |
 | `--name NAME` | Human-readable session name (shown in babysit list, usable with open) |
 | `--config FILE` | Use FILE instead of `./babysit.yaml`; kept on resume and in clones |
@@ -115,7 +116,7 @@ Status: `running` (foreground work), `waiting` (background shells/subagents), `i
 | `babysit auth accounts [remove NAME]` | Claude subscriptions; see [Claude accounts](#claude-accounts) |
 | `babysit auth init [--remove] [--no-linger]` | Install/remove the 10-min checker (systemd user timer / launchd) |
 | `babysit config` | Effective paths, image, defaults, web/recovery status |
-| `babysit mode` | `container` inside a session, `host` otherwise |
+| `babysit mode` | `container` inside a container session, `host` otherwise (`--host` sessions too) |
 | `babysit update [--auto]` | Update Babysit, agent tools, image, web container. `--auto`: background updates on new releases |
 
 Numbers refer to the listing of the command they're used with: `open`/`close`/`archive` → `babysit list`; `resume N` → `babysit resume` (`resume N --all` for `resume --all` rows); `recover N` → `babysit recover --dry-run`. Re-list after changes, or use IDs.

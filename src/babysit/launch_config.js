@@ -193,7 +193,7 @@ export const build_launch_yaml = launch => {
     }
 
     // One line per toggle, with its registry note above it
-    const toggles = FLAGS.filter( flag => LAUNCH_TOGGLES.includes( flag.yaml ) )
+    const toggles = FLAGS.filter( flag => LAUNCH_TOGGLES.includes( flag.yaml ) && flag.yaml_template !== false )
         .flatMap( flag => [ ...flag.yaml_note ? [ `# ${ flag.yaml_note }` ] : [], entry( flag.yaml, launch[ flag.yaml ] ) ] )
         .join( `\n    ` )
 
