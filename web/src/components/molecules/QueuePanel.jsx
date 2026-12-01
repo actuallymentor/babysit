@@ -4,9 +4,9 @@ import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
-import { can, host_op, message_op, queue_op } from '../../modules/data.js'
+import { can, host_op, message_op, new_request_id, queue_op } from '../../modules/data.js'
 import { submit, toast } from '../../modules/store.js'
-import { hold_reason } from '../../modules/queue_hold.js'
+import { has_due_items, hold_reason } from '../../modules/queue_hold.js'
 import { clock } from '../../modules/format.js'
 
 // Opens above the composer; the list scrolls inside so the composer stays put
@@ -121,9 +121,9 @@ export function QueueChip( { queue, session, open, toggle } ) {
     if( !items.length ) return null
     const uncertain = items.some( item => item.state === `uncertain` )
     const next = TRIGGER[ items[ 0 ].trigger ]
-    const held = !queue.paused && items.some( item => item.state === `pending` ) && hold_reason( session )
-    const when = uncertain ? `delivery uncertain` : queue.paused ? `paused` : held ? `on hold` : `next ${ next.label( items[ 0 ] ) }`
-    return <Chip $uncertain={ uncertain } aria-controls="queue-panel" aria-expanded={ open } onClick={ toggle } title={ held || undefined } type="button">
+    const held = !queue.paused && has_due_items( items ) && hold_reason( session )
+    const when = uncertain ? `delivery uncertain` : queue.paused ? `paused` : held ? `on hold: ${ held.short }` : `next ${ next.label( items[ 0 ] ) }`
+    return <Chip $uncertain={ uncertain } aria-controls="queue-panel" aria-expanded={ open } onClick={ toggle } title={ held?.long } type="button">
         { uncertain ? <TriangleAlert aria-hidden="true" strokeWidth={ 1.5 } /> : <ListOrdered aria-hidden="true" strokeWidth={ 1.5 } /> }
         <span>{ items.length } queued<small> · { when }</small></span>
         <ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
@@ -144,6 +144,8 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
 
     const [ editing, set_editing ] = useState( null )
     const [ drag, set_drag ] = useState( null )
+    // The item Send now is moving, so a double click can't send it twice
+    const [ skipping, set_skipping ] = useState( null )
     const [ over, set_over ] = useState( null )
 
     const done = <Button $bare $icon aria-label="Close queue" onClick={ close } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
@@ -171,19 +173,30 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
     }
 
     /**
-     * Skip the line: type the item now as a plain message (the web path the
-     * monitor never refuses), then drop it from the queue. A loop's repeat item
-     * stays; it only sends a copy. Ask answers keep their own flow (Asks).
+     * Skip the line: take the item out of the queue first, so the monitor can't
+     * also deliver it, then type it as a plain message (the web path the monitor
+     * never refuses). A rejected send puts the item back at the end. A loop's
+     * repeat item stays; it only sends a copy. Ask answers keep their own flow
+     * (Asks), and nothing is sent while the agent shows a dialog.
      */
     const send_now = async item => {
-        const sent = await submit( message_op( session, item.text ), { label: `Send now` } ).catch( error => {
-            toast( `Send now: ${ error.message }`, { error: true } )
-            return null
-        } )
-        if( !sent || item.trigger === `repeat` ) return
-        run( { op: `remove`, item_id: item.id }, `Remove sent item` )
+        if( skipping ) return
+        set_skipping( item.id )
+        try {
+            const repeat = item.trigger === `repeat`
+            if( !repeat && !await run( { op: `remove`, item_id: item.id }, `Send now` ) ) return
+            const sent = await submit( message_op( session, item.text ), { label: `Send now` } ).catch( error => {
+                toast( `Send now: ${ error.message }`, { error: true } )
+                return null
+            } )
+            if( sent || repeat ) return
+            const { text, trigger, at, busy } = item
+            run( { op: `add`, item: { id: new_request_id(), text, trigger, ...trigger === `at` && { at, busy } } }, `Back in the queue` )
+        } finally {
+            set_skipping( null )
+        }
     }
-    const can_send_now = item => session?.live && item.source !== `ask` && [ `pending`, `uncertain` ].includes( item.state )
+    const can_send_now = item => session?.live && session.blocked !== `dialog` && item.source !== `ask` && [ `pending`, `uncertain` ].includes( item.state )
 
     const save = item => {
         if( !editing.text.trim() ) return
@@ -209,7 +222,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
             </div>
         </header>
 
-        { !queue.paused && items.some( item => item.state === `pending` ) && hold_reason( session ) && <Notice>On hold: { hold_reason( session ) }</Notice> }
+        { !queue.paused && has_due_items( items ) && hold_reason( session ) && <Notice>On hold. { hold_reason( session ).long }</Notice> }
 
         <ol aria-label="Queued messages">
             { items.map( ( item, index ) => {
@@ -242,7 +255,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
                         { editing?.id === item.id
                             ? <Button onClick={ () => save( item ) } type="button">Save</Button>
                             : <>
-                                { can_send_now( item ) && <Button $bare $icon aria-label="Send now" onClick={ () => send_now( item ) } title={ item.trigger === `repeat` ? `Send a copy now; the loop keeps its schedule` : `Send now` } type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
+                                { can_send_now( item ) && <Button $bare $icon aria-label="Send now" disabled={ Boolean( skipping ) } onClick={ () => send_now( item ) } title={ item.trigger === `repeat` ? `Send a copy now; the loop keeps its schedule` : `Send now` } type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
                                 <Button $bare $icon aria-label="Move up" disabled={ index === 0 } onClick={ () => move( item, index - 1 ) } type="button"><ArrowUp aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                                 <Button $bare $icon aria-label="Move down" disabled={ index === items.length - 1 } onClick={ () => move( item, index + 1 ) } type="button"><ArrowDown aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                                 <Button $bare $icon aria-label="Edit" disabled={ item.state === `sending` } onClick={ () => set_editing( { id: item.id, text: item.text } ) } type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>

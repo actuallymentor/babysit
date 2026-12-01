@@ -4,13 +4,13 @@
 
 ### Added
 - Web: collapse chevron on the sidebar's edge (out of View options; ⌘K keeps it).
-- Web queue: Send now on each pending item; a loop's repeat item sends a copy and keeps its schedule.
+- Web queue: Send now on each pending item (takes it out of the queue first, puts it back if the send fails; hidden while the agent shows a dialog); a loop's repeat item sends a copy and keeps its schedule.
 - Web inbox and board cards: the thread ⋯ menu on hover and right-click, like sidebar rows.
-- Web queue says why it's on hold (dialog, draft or unknown screen, startup, limit) instead of "next on idle".
+- Web queue says why due items are on hold ("on hold: dialog open", input not empty, starting up, logged out, usage limit) instead of "next on idle".
 
 ### Changed
 - Web "Where we're at" starts collapsed on every visit.
-- Unread clears only on Mark read (web, watch space) or when the next turn starts, no longer on any tmux input.
+- Unread clears only on Mark read (web, watch space) or when a new turn starts from idle, no longer on any tmux input.
 
 ### Fixed
 - Queue items stuck on "waits for idle" and finished threads shown idle instead of Finished: Claude's dim suggested prompt was read as a draft, so the thread never counted as ready.

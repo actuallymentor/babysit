@@ -172,7 +172,7 @@ describe( `publish_agent_status`, () => {
 
     } )
 
-    it( `clears unread when a turn starts, never on a first observation`, async () => {
+    it( `clears unread when a turn starts from idle, never on a first observation or a waiting flip`, async () => {
 
         const cleared = []
         const clear = async session_name => cleared.push( session_name )
@@ -181,6 +181,7 @@ describe( `publish_agent_status`, () => {
         await publish_agent_status( { session_name: `babysit_first`, agent_status: `running`, last_agent_status: null, publish, clear } )
         await publish_agent_status( { session_name: `babysit_turn`, agent_status: `running`, last_agent_status: `idle`, publish, clear } )
         await publish_agent_status( { session_name: `babysit_bg`, agent_status: `waiting`, last_agent_status: `idle`, publish, clear } )
+        await publish_agent_status( { session_name: `babysit_flip`, agent_status: `running`, last_agent_status: `waiting`, publish, clear } )
 
         expect( cleared ).toEqual( [ `babysit_turn` ] )
 

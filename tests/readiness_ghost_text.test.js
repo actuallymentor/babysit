@@ -30,4 +30,20 @@ describe( `readiness over Claude's suggested prompt`, () => {
         expect( ready( without_ghost_text( pane( `my own draft` ) ) ) ).toEqual( { ready: false, blocked: `unknown` } )
     } )
 
+    it( `keeps dim text beside a person's text: the whole thing is a draft`, () => {
+        const styled = pane( `fix the \x1b[2m[Pasted text #1 +30 lines]\x1b[0m` )
+        expect( without_ghost_text( styled ) ).toBe( strip_ansi( styled ) )
+    } )
+
+    it( `never strips inside a dialog's numbered options`, () => {
+        const styled = [ `Do you want to proceed?`, `\x1b[39m❯ 1. Yes`, `  \x1b[2m2. No, exit\x1b[0m`, rule, `  \x1b[2mEsc to cancel\x1b[0m` ].join( `\n` )
+        expect( without_ghost_text( styled ) ).toBe( strip_ansi( styled ) )
+    } )
+
+    it( `only strips the composer at the bottom of the pane`, () => {
+        const transcript = Array.from( { length: 12 }, ( _, index ) => `output line ${ index }` )
+        const styled = [ `\x1b[39m❯\u00a0\x1b[2mold echo\x1b[0m`, rule, ...transcript ].join( `\n` )
+        expect( without_ghost_text( styled ) ).toBe( strip_ansi( styled ) )
+    } )
+
 } )

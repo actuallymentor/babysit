@@ -103,7 +103,7 @@ export const agent_exit_status = ( output = ``, sentinel = null ) => {
  * Publish an activity transition, retaining the previous state on failure so
  * the monitor retries next tick. Going idle stamps the idle stretch: a
  * finished turn (running or waiting → idle) restarts its age and marks the
- * session unread; starting a turn clears it; a monitor's first observation has
+ * session unread; a turn starting from idle clears it; a monitor's first observation has
  * no previous state and only fills in a missing age (see mark_idle).
  * @param {Object} options
  * @param {string} options.session_name - Babysit tmux session name
@@ -134,7 +134,7 @@ export const publish_agent_status = async ( {
 
     // A new turn supersedes the unread one: the person (or the queue) answered it.
     // Spurious flips self-heal, the turn's end stamps unread again
-    if( agent_status === `running` && last_agent_status ) await clear( session_name )
+    if( agent_status === `running` && last_agent_status === `idle` ) await clear( session_name )
 
     return agent_status
 
