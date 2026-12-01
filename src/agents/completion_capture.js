@@ -435,15 +435,21 @@ export const completion_capture_mounts = agent => {
 
 }
 
+// Hook commands run through a shell: quote anything beyond path-safe characters
+const hook_quote = value => /^[a-zA-Z0-9_=:./@%+,-]+$/.test( value ) ? value : `'${ value.replace( /'/g, `'\\''` ) }'`
+
 /**
  * Append completion and session-binding hooks, retaining the user's hooks.
  * @param {Object} settings - Claude settings snapshot
  * @param {string} agent - Claude
+ * @param {Object} [options] - Host launches pass absolute paths
+ * @param {string} [options.python=python3] - Interpreter
+ * @param {string} [options.helper] - capture.py path
  * @returns {Object} Updated settings
  */
-export const add_completion_hooks = ( settings, agent ) => {
+export const add_completion_hooks = ( settings, agent, { python = `python3`, helper = COMPLETION_HELPER_PATH } = {} ) => {
 
-    const command = `python3 ${ COMPLETION_HELPER_PATH } ${ agent }`
+    const command = [ python, helper, agent ].map( hook_quote ).join( ` ` )
     const hook = { hooks: [ { type: `command`, command, timeout: 5 } ] }
     settings.hooks = { ...settings.hooks }
 

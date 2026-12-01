@@ -95,6 +95,7 @@ describe( `disk health`, () => {
             },
             find_root_dir: async () => `/var/lib/docker`,
             measure_directory: async () => 40e9,
+            uses_docker: () => true,
             clones_dir: `/clones`,
             now: () => clock,
             path,
@@ -114,6 +115,21 @@ describe( `disk health`, () => {
         expect( ( await check() ).build_cache_bytes ).toBe( 120e9 )
         expect( calls ).toBe( 2 )
         expect( read_disk_health( path ).checked_at ).toBe( clock )
+    } )
+
+    it( `skips Docker on a machine without Docker sessions`, async () => {
+        let docker_calls = 0
+        const health = await refresh_disk_health( {
+            measure_cache: async () => docker_calls++,
+            find_root_dir: async () => docker_calls++,
+            measure_directory: async () => 40e9,
+            uses_docker: () => false,
+            clones_dir: `/clones`,
+            now: () => 0,
+            path: join( temp_dir(), `disk-health.json` ),
+        } )
+        expect( docker_calls ).toBe( 0 )
+        expect( health ).toMatchObject( { clones_bytes: 40e9, docker_root_dir: null, build_cache_bytes: null } )
     } )
 
     it( `needs low space AND a heavy share, or a nearly full disk`, () => {

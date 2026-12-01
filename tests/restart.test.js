@@ -72,6 +72,13 @@ describe( `babysit restart`, () => {
         expect( events.at( -1 ) ).toContain( `(unchanged)` )
     } )
 
+    it( `skips the image inspect for a host launch`, async () => {
+        const { events, seams } = harness( { overrides: { runtime: `host`, image_id: null } } )
+        await cmd_restart( { session_id: `s1`, flags: {} }, seams )
+        expect( events ).not.toContain( `image` )
+        expect( events.at( -1 ) ).toBe( `Restarted s1 on host runtime.` )
+    } )
+
     it( `refuses a running turn or an unrecognised screen without --force`, async () => {
         for( const [ pane, message ] of [ [ RUNNING_PANE, `shows running` ], [ `Connecting to provider…`, `shows no idle control` ] ] ) {
             const { events, seams } = harness( { pane } )

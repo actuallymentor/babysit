@@ -57,7 +57,7 @@ export const save_claude_token = ( token, {
 // Claude prefers these over CLAUDE_CODE_OAUTH_TOKEN; with any of them set, the
 // proof prompt would test that route instead of the pasted token. The config
 // dir is dropped so the host probe always runs (the env token outranks /login).
-const OUTRANKING_ENV = [ `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_PROFILE`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CONFIG_DIR` ]
+export const OUTRANKING_ENV = [ `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_PROFILE`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CONFIG_DIR` ]
 
 /**
  * Environment that can only authenticate with the given token.

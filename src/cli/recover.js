@@ -17,7 +17,8 @@ import { merge_resume_flags } from './resume.js'
 import { is_monitor_alive } from './monitor_process.js'
 import { set_container_paused } from './freeze.js'
 import { log } from '../utils/log.js'
-import { container_python, ingest_source, live_roots } from '../threads/ingest.js'
+import { container_python, host_python, ingest_source, live_roots } from '../threads/ingest.js'
+import { host_entry_alive, host_identity, host_session_dir, read_owned, remove_host_session, session_host_roots, stop_host_session } from '../runtime/host/index.js'
 
 // The last transcript read before a close stops the container: bounded, best effort
 const FINAL_READ_MS = 15_000
@@ -31,7 +32,8 @@ const FINAL_READ_MS = 15_000
  * @returns {Promise<void>}
  */
 const final_transcript_read = async session => {
-    if( !session.container_id || !session.agent ) return
+    const host = session.runtime === `host`
+    if( !host && !session.container_id || !session.agent ) return
     let timer = null
     const deadline = new Promise( resolve => {
         timer = setTimeout( resolve, FINAL_READ_MS )
@@ -42,8 +44,8 @@ const final_transcript_read = async session => {
                 thread_id: session.thread_id || session.babysit_id,
                 agent: session.agent,
                 ident: session.agent_session_id || ``,
-                roots: live_roots( session ),
-                run_python: container_python( session.container_id ),
+                roots: host ? session_host_roots( session ) : live_roots( session ),
+                run_python: host ? host_python( { python: session.host_launch?.python } ) : container_python( session.container_id ),
                 flush: true,
             } ),
             deadline,
@@ -56,7 +58,7 @@ const final_transcript_read = async session => {
 }
 
 /** Explain why a durable launch cannot be automatically replayed. */
-export const recovery_blocker = ( session, { replay = true } = {} ) => {
+export const recovery_blocker = ( session, { replay = true, host_files = id => existsSync( host_session_dir( id ) ) } = {} ) => {
 
     if( retired_agent_message( session.agent ) ) return retired_agent_message( session.agent )
     if( session.recovery_version !== 1 ) return `Legacy session has no recovery intent; use babysit resume explicitly`
@@ -68,7 +70,10 @@ export const recovery_blocker = ( session, { replay = true } = {} ) => {
     if( !session_workspace( session ) || !existsSync( session_workspace( session ) ) ) return `Workspace is unavailable`
     if( !replay ) return null
     if( session.clone_path && session.original_pwd && !existsSync( session.original_pwd ) ) return `Original clone source is unavailable; use babysit resume explicitly`
-    if( !/^sha256:[a-f0-9]{64}$/.test( session.image_id || `` ) ) return `Immutable launch image was not recorded`
+    if( session.runtime === `host` ) {
+        if( process.platform !== `linux` ) return `Host recovery is Linux-only`
+        if( !host_files( session.babysit_id ) ) return `Host session files are missing`
+    } else if( !/^sha256:[a-f0-9]{64}$/.test( session.image_id || `` ) ) return `Immutable launch image was not recorded`
     if( !session.agent_session_id || session.agent_session_id_source !== `structured` ) return `Exact native conversation identity was not captured`
     if( session.launch_spec?.unsupported ) return `Launch contains unsupported replay arguments; use babysit resume explicitly`
     if( !session.launch_spec || session.launch_spec.config_hash !== workspace_config_hash( session_workspace( session ), session.config_path || null ) ) return `Workspace configuration changed; use babysit resume explicitly`
@@ -118,6 +123,9 @@ export const recover_session = async ( record, flags = {}, {
     identity = docker_identity,
     start = cmd_start,
     wait_continuation = wait_for_continuation,
+    entry_alive = session => host_entry_alive( read_owned( session.babysit_id ) ),
+    remove_host = remove_host_session,
+    host_files = undefined,
 } = {} ) => {
 
     const release = lock( session_lock_key( record ) )
@@ -127,22 +135,26 @@ export const recover_session = async ( record, flags = {}, {
     try {
         const session = load( record.babysit_id )
         if( !session || session.superseded_by ) return { id: record.babysit_id, status: `skipped`, reason: `Superseded launch` }
-        const blocked = recovery_blocker( session, { replay: false } )
+        const blocked = recovery_blocker( session, { replay: false, host_files } )
         if( blocked ) return { id: session.babysit_id, status: `skipped`, reason: blocked }
         if( session.status === `preparing` && session.launch_owner && !lock_owner_is_stale( session.launch_owner ) ) {
             return { id: session.babysit_id, status: `preparing`, reason: `Launch is still in progress` }
         }
         restore_environment = use_launch_environment( session )
 
-        const owner = await identity()
+        // Host launches own no container: the entry process stands in for it
+        const host = session.runtime === `host`
+        const owner = host ? host_identity() : await identity()
         if( owner.docker_id !== session.docker_id ) throw new Error( `Docker daemon differs from the original launch` )
+        const agent_running = async () => host ? entry_alive( session ) : [ `running`, `paused` ].includes( await inspect( session.container_id ) )
+        const container_left = async () => !host && await inspect( session.container_id || session.container_name )
         const active = ( await sessions( { strict: true } ) ).some( live => live.name === session.tmux_session )
         const monitoring = monitor_alive( session.monitor_pid, session.monitor_token, { boot_id: session.boot_id } )
         if( active ) {
             const target = await pane( session.tmux_session )
             if( target.pane_id !== session.pane_id || session.boot_id !== get_boot_id() ) throw new Error( `Tmux launch identity differs from saved session` )
             // A frozen session (`babysit freeze`) is alive, just paused
-            if( ![ `running`, `paused` ].includes( await inspect( session.container_id ) ) ) throw new Error( `Agent container is not running; inspect session before recovery` )
+            if( !await agent_running() ) throw new Error( `Agent ${ host ? `process` : `container` } is not running; inspect session before recovery` )
             if( flags.dry_run ) return { id: session.babysit_id, status: monitoring ? `active` : `repairable` }
             if( flags.no_continue && [ `pending`, `blocked`, `sending` ].includes( session.continuation ) ) {
                 const acknowledged = update( session.babysit_id, current => monitoring && current.continuation === `sending`
@@ -165,8 +177,8 @@ export const recover_session = async ( record, flags = {}, {
         const receipt = await durable_exit( session )
         if( receipt?.exit_status === 0 && !receipt.interrupted ) {
             if( !flags.dry_run ) {
-                await reconcile( session )
-                if( await inspect( session.container_id || session.container_name ) ) throw new Error( `Closed agent container retained for credential recovery` )
+                if( !host ) await reconcile( session )
+                if( await container_left() ) throw new Error( `Closed agent container retained for credential recovery` )
                 update( session.babysit_id, { expected_open: false, close_reason: `agent_exit`, closed_at: receipt.exited_at } )
             }
             return { id: session.babysit_id, status: `closed`, reason: `Agent exited normally before its monitor recorded closure` }
@@ -180,7 +192,7 @@ export const recover_session = async ( record, flags = {}, {
                 agent_session_id_source: `structured`,
             } )
         }
-        const replay_blocker = recovery_blocker( session )
+        const replay_blocker = recovery_blocker( session, { host_files } )
         if( replay_blocker ) return { id: session.babysit_id, status: `blocked`, reason: replay_blocker }
         if( session.continuation === `sending` && !flags.no_continue ) {
             return { id: session.babysit_id, status: `blocked`, reason: `Previous continuation delivery is uncertain; inspect history or acknowledge with --no-continue` }
@@ -188,13 +200,13 @@ export const recover_session = async ( record, flags = {}, {
         await verify( session )
         if( flags.dry_run ) return { id: session.babysit_id, status: `recoverable` }
 
-        await reconcile( session )
+        if( !host ) await reconcile( session )
         const reconciled = load( session.babysit_id )
-        if( await inspect( session.container_id || session.container_name ) ) {
+        if( await container_left() ) {
             throw new Error( `Previous container retained for credential recovery; inspect credentials before retrying` )
         }
         process.chdir( session_workspace( session ) )
-        process.env.BABYSIT_DOCKER_IMAGE = session.image_id
+        if( !host ) process.env.BABYSIT_DOCKER_IMAGE = session.image_id
         const resumed = await start( {
             verb: `resume`, agent: session.agent,
             session_id: session.agent_session_id,
@@ -205,6 +217,8 @@ export const recover_session = async ( record, flags = {}, {
             passthrough: session.launch_spec.args || [],
         } )
         if( !resumed ) throw new Error( `Recovery launch did not complete` )
+        // The relaunch has its own files; the superseded launch's are spent
+        if( host ) remove_host( session )
         const completed = await wait_continuation( resumed.babysit_id )
         const reason = continuation_result( completed )
         return { id: session.babysit_id, recovered_id: resumed.babysit_id, status: reason ? `blocked` : `recovered`, ... reason ? { reason } : {}  }
@@ -304,6 +318,8 @@ export const close_session = async ( session, { shutdown = false } = {}, {
     reconcile = recover_clone_container,
     unpause = container => set_container_paused( container, false ),
     final_read = final_transcript_read,
+    stop_host = stop_host_session,
+    remove_host = remove_host_session,
 } = {} ) => {
 
     const release = lock( session_lock_key( session ) )
@@ -323,7 +339,8 @@ export const close_session = async ( session, { shutdown = false } = {}, {
         update( latest.babysit_id, shutdown
             ? { shutdown_boot_id: get_boot_id() }
             : { expected_open: false, close_reason: `user`, closed_at: new Date().toISOString() } )
-        const owner = await identity()
+        const host = latest.runtime === `host`
+        const owner = host ? host_identity() : await identity()
         if( latest.docker_id && owner.docker_id !== latest.docker_id ) throw new Error( `Docker daemon differs from saved launch` )
         const active = ( await sessions( { strict: true } ) ).some( live => live.name === latest.tmux_session )
         if( active ) {
@@ -331,12 +348,15 @@ export const close_session = async ( session, { shutdown = false } = {}, {
             if( latest.pane_id && target.pane_id !== latest.pane_id ) throw new Error( `Tmux pane belongs to another launch` )
         }
         // A paused container cannot take SIGTERM: stop would wait out its whole grace period
-        if( latest.frozen_at ) await unpause( latest.container_id ).catch( error => log.debug( `Unpause before close failed: ${ error.message }` ) )
+        if( latest.frozen_at && !host ) await unpause( latest.container_id ).catch( error => log.debug( `Unpause before close failed: ${ error.message }` ) )
         // A person's close keeps the final reply: read the transcript while the container runs
         if( !shutdown && active ) await final_read( latest )
-        await stop( latest.container_id || latest.container_name )
+        if( host ) await stop_host( latest )
+        else await stop( latest.container_id || latest.container_name )
         if( active ) await kill( latest.tmux_session )
-        if( !monitor_alive( latest.monitor_pid, latest.monitor_token, { boot_id: latest.boot_id } ) ) await reconcile( load( latest.babysit_id ) )
+        // A person's close leaves nothing of a host launch; shutdown keeps recovery evidence
+        if( host && !shutdown ) remove_host( latest )
+        if( !host && !monitor_alive( latest.monitor_pid, latest.monitor_token, { boot_id: latest.boot_id } ) ) await reconcile( load( latest.babysit_id ) )
     } finally {
         restore_environment()
         release()

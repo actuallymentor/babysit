@@ -40,6 +40,8 @@ import {
 } from '../agents/auth_cache.js'
 import { resolve_checker_command } from './auth.js'
 import { flags_from_modifiers } from './registry.js'
+import { list_claude_accounts } from './claude_accounts.js'
+import { build_host_env, cleanup_host_launch, stop_host_session } from '../runtime/host/index.js'
 
 /**
  * Ask a detached `babysit auth check <agent> --force` for a verdict. It
@@ -108,6 +110,21 @@ export const was_clean_native_exit = async ( session, exit_status, { read_exit =
     }
     return exit_status === 0 && !shutting_down
 
+}
+
+/**
+ * Judge input for a host launch: the session's own account (or route) in a
+ * clean host env. The monitor's env is the launcher's filtered launch env.
+ * @param {Object} session - Stored host record
+ * @param {Object} [seams] - `env`, `accounts`
+ * @returns {{ env: Object, claude_bin: string }}
+ */
+export const host_judge = ( session, { env = process.env, accounts = list_claude_accounts } = {} ) => {
+    const account = session.claude_account ? accounts( { env } ).find( ( { name } ) => name === session.claude_account ) || null : null
+    return {
+        env: build_host_env( { launch_env: env, claude_login: { account }, env_exclude: session.env_exclude || [] } ),
+        claude_bin: session.host_launch?.agent_bin || `claude`,
+    }
 }
 
 /**
@@ -267,6 +284,7 @@ export const cmd_monitor = async ( cmd ) => {
 
     // One live exec per poll feeds identity, the web bridge reply and turn events
     const launch_channel = create_launch_channel( session )
+    const host = session.runtime === `host`
     let frozen_checked_at = 0
     let observed_identity = session.agent_session_id
     let { continuation } = session
@@ -356,8 +374,26 @@ export const cmd_monitor = async ( cmd ) => {
         return credential_cleanup_task
     }
 
+    // A host launch's "container": once its pane is gone, stop stragglers in
+    // its scope and remove secrets, run dir and /tmp dirs. A live pane (a
+    // monitor that failed early) keeps everything for close or the sweep.
+    const cleanup_host = async () => {
+        if( await has_session( session.tmux_session ) ) return false
+        await stop_host_session( session )
+        cleanup_host_launch( session )
+        return true
+    }
+
     const cleanup_container = async () => {
         if( container_cleanup_result !== null ) return container_cleanup_result
+        if( host ) {
+            container_cleanup_task ||= cleanup_host().catch( error => {
+                log.debug( `Host session cleanup failed: ${ error.message }` )
+                return false
+            } )
+            container_cleanup_result = await container_cleanup_task
+            return container_cleanup_result
+        }
         if( container_cleaned || !session.container_id ) {
             container_cleanup_result = true
             return true
@@ -390,7 +426,8 @@ export const cmd_monitor = async ( cmd ) => {
         // Set up our own credential sync before loading monitor configuration.
         // If config parsing then fails, the outer teardown can still perform a
         // final Docker pull instead of deleting the only refreshed copy.
-        const credential_setup = await setup_credentials( agent, {
+        // Host launches stage nothing: the agent reads the host's own stores
+        const credential_setup = host ? { sync: null } : await setup_credentials( agent, {
             existing_states: credential_states,
         } )
         creds_sync = credential_setup.sync
@@ -398,8 +435,8 @@ export const cmd_monitor = async ( cmd ) => {
         if( creds_sync && session.container_id ) creds_sync.connect( session.container_id )
         // Cache CPU/memory on the session record so `babysit list` never waits on Docker.
         if( session.container_id ) usage_sampler = start_usage_sampler( session )
-        // Mirror native transcripts (subagents included) into the configured archive
-        transcript_archiver = start_transcript_archiver( () => load_session( session.babysit_id ) || session )
+        // Mirror native transcripts (subagents included) into the configured archive (host mirror: P4)
+        if( !host ) transcript_archiver = start_transcript_archiver( () => load_session( session.babysit_id ) || session )
 
         // Long sessions rotate OAuth tokens while they run. Re-stamp the host
         // auth cache on each trusted writeback so a parallel launch still hits
@@ -444,10 +481,13 @@ export const cmd_monitor = async ( cmd ) => {
             // pane directly: the user-facing close adds workspace-lock and
             // ownership checks that can refuse a session closing itself
             force_close: async () => {
-                if( load_session( session.babysit_id )?.frozen_at ) {
-                    await set_container_paused( session.container_id, false ).catch( error => log.debug( `Unpause before forced close failed: ${ error.message }` ) )
+                if( host ) await stop_host_session( session )
+                else {
+                    if( load_session( session.babysit_id )?.frozen_at ) {
+                        await set_container_paused( session.container_id, false ).catch( error => log.debug( `Unpause before forced close failed: ${ error.message }` ) )
+                    }
+                    await stop_docker_container( session.container_id || session.container_name )
                 }
-                await stop_docker_container( session.container_id || session.container_name )
                 await kill_session( session.tmux_session )
                 // kill_session swallows tmux errors; a survivor earns a retry
                 if( await has_session( session.tmux_session ) ) throw new Error( `tmux session ${ session.tmux_session } is still open` )
@@ -481,9 +521,10 @@ export const cmd_monitor = async ( cmd ) => {
         } )
 
         // Nudge agents that went quiet mid-task. Judging runs in the session
-        // container, so containerless sessions are left alone.
+        // container, or as a host `claude -p` for host launches; other
+        // containerless sessions are left alone.
         const tmux_target = session.pane_id || session.tmux_session
-        const watchdog = session.container_id ? create_watchdog( {
+        const watchdog = session.container_id || host ? create_watchdog( {
             session_name: session.tmux_session,
             idle_s: config.watchdog_idle_s,
             waiting_s: config.watchdog_waiting_s,
@@ -493,6 +534,7 @@ export const cmd_monitor = async ( cmd ) => {
             skips_idle: () => rules.some( rule => rule.on.type === `idle` ) || Boolean( thread?.has_repeat() ),
             judge: async ( { status, quiet_minutes } ) => judge_session( {
                 container_id: session.container_id,
+                host: host ? host_judge( session ) : null,
                 screen: strip_ansi( await capture_history( tmux_target, 150 ) ),
                 status,
                 quiet_minutes,

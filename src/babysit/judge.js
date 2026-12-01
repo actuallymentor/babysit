@@ -1,3 +1,5 @@
+import { tmpdir } from 'os'
+
 import { docker_command_prefix } from '../docker/run.js'
 import { run } from '../utils/exec.js'
 import { log } from '../utils/log.js'
@@ -91,19 +93,45 @@ export const parse_verdict = output => {
 }
 
 /**
+ * Host judge: the session's own Claude login, a headless `claude -p` from
+ * /tmp. Detached so the timeout kills its whole group. Codex is skipped: its
+ * CLI starts a daemon that outlives the call (host P2).
+ * @param {string} prompt - Judge prompt
+ * @param {{ env: Object, claude_bin?: string }} host - Environment and binary
+ * @param {Function} run_command - Async process runner
+ * @returns {Promise<Object|null>} Verdict
+ */
+const judge_on_host = async ( prompt, { env, claude_bin = `claude` }, run_command ) => {
+
+    const [ { name, command } ] = JUDGES
+    try {
+        const [ , ...args ] = command( prompt )
+        const verdict = parse_verdict( await run_command( claude_bin, args, { env, cwd: tmpdir(), detached: true }, EXEC_TIMEOUT_MS ) )
+        if( verdict ) return { ...verdict, judge: name }
+        log.debug( `Watchdog: host ${ name } answered without a verdict` )
+    } catch ( error ) {
+        log.debug( `Watchdog: host ${ name } judge failed: ${ error.message }` )
+    }
+    return null
+
+}
+
+/**
  * Judge a quiet session with the first CLI that answers.
  * @param {Object} options
  * @param {string} options.container_id - Session container
  * @param {string} options.screen - ANSI-free terminal tail
  * @param {'idle'|'waiting'} options.status - Activity while quiet
  * @param {number} options.quiet_minutes - Minutes since the agent last worked
+ * @param {Object} [options.host] - Host launch: `{ env, claude_bin }` (build_host_env); Claude only
  * @param {Object} [seams]
  * @param {Function} [seams.run_command=run] - Async process runner
  * @returns {Promise<{ nudge: boolean, reason: string, judge: string }|null>} Verdict, or null when no judge answered
  */
-export const judge_session = async ( { container_id, screen, status, quiet_minutes }, { run_command = run } = {} ) => {
+export const judge_session = async ( { container_id, screen, status, quiet_minutes, host = null }, { run_command = run } = {} ) => {
 
     const prompt = build_judge_prompt( { screen, status, quiet_minutes } )
+    if( host ) return judge_on_host( prompt, host, run_command )
     const [ command, ...prefix ] = docker_command_prefix()
 
     for( const { name, command: judge_command } of JUDGES ) {

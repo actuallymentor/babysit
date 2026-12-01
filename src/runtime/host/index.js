@@ -1,12 +1,18 @@
-// STUB (Lane A): the host runtime package (Lane R) replaces this file on merge.
-// Only the names start.js imports exist here; the host-only ones throw.
+// Host runtime (Linux, Claude, P1): the agent runs as a host process in the
+// tmux pane instead of `docker run`. Launcher, monitor and recovery import
+// from here; the pane entry (entry.js) is loaded directly by src/index.js.
 
-const not_implemented = name => () => {
-    throw new Error( `${ name }: host runtime not implemented` )
-}
-
-export const prepare_host_launch = async () => not_implemented( `prepare_host_launch` )()
-export const host_identity = not_implemented( `host_identity` )
-
-// Runs before every launch, Docker ones too, so the stub is a no-op
-export const sweep_stale_host_sessions = () => {}
+export { prepare_host_launch } from './prepare.js'
+export { host_entry } from './entry.js'
+export { build_host_env, claude_env_script, resolve_host_bin, COMPETING_ROUTES } from './env.js'
+export { host_identity, host_session_dir, host_run_dir, host_state_roots, session_host_roots, is_host_session } from './layout.js'
+export {
+    stop_host_session,
+    remove_host_secrets,
+    cleanup_host_launch,
+    remove_host_session,
+    sweep_stale_host_sessions,
+    read_owned,
+    host_entry_alive,
+} from './teardown.js'
+export { OUTRANKING_ENV } from '../../cli/claude_token.js'
