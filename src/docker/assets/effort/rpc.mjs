@@ -1,12 +1,13 @@
 /** Connect to a session-local Codex server without taking ownership of its turns. */
-export const connect_rpc = async ( endpoint, { timeout_ms = 10000, on_notification = () => {} } = {} ) => {
+export const connect_rpc = async ( endpoint, { timeout_ms = 10000, on_notification = () => {}, token = process.env.BABYSIT_EFFORT_AUTH } = {} ) => {
 
     const address = new URL( endpoint )
     if( address.protocol !== `ws:` || address.hostname !== `127.0.0.1` ) {
         throw new Error( `Effort control requires a loopback WebSocket endpoint` )
     }
 
-    const socket = new WebSocket( address )
+    // Host app servers require a capability bearer (node 24 and bun send headers)
+    const socket = token ? new WebSocket( address, { headers: { Authorization: `Bearer ${ token }` } } ) : new WebSocket( address )
     const pending = new Map()
     let next_id = 0
     let closed = false

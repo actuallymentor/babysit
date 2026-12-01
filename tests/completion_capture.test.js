@@ -209,6 +209,29 @@ require('child_process').spawnSync(${ JSON.stringify( native ) }, [${ JSON.strin
         expect( JSON.parse( readFileSync( arguments_file, `utf8` ) ) ).toEqual( [ `--version` ] )
     } )
 
+    it( `defaults CODEX_HOME to ~/.codex for rollouts and the notify chain (host without CODEX_HOME)`, () => {
+        delete env.CODEX_HOME
+        const codex_home = join( directory, `.codex` )
+        mkdirSync( join( codex_home, `sessions` ), { recursive: true } )
+        writeFileSync( join( codex_home, `sessions`, `rollout-date-root.jsonl` ), JSON.stringify( { type: `session_meta`, payload: { id: `root`, source: `cli` } } ) + `\n` )
+        const original = join( directory, `original.json` )
+        writeFileSync( join( codex_home, `config.toml` ), `notify = ['node', '-e', 'require("fs").writeFileSync(process.argv[1], process.argv[2])', '${ original }']\n` )
+        expect( execute( `codex`, [ { type: `agent-turn-complete`, 'thread-id': `root`, 'last-assistant-message': `Host final` } ] ).text ).toBe( `Host final` )
+        expect( JSON.parse( readFileSync( original, `utf8` ) )[ `last-assistant-message` ] ).toBe( `Host final` )
+    } )
+
+    it( `chains Codex notify through the launching interpreter, not PATH python3`, () => {
+        const arguments_file = join( directory, `arguments.json` )
+        writeFileSync( fixture, `#!/usr/bin/env node\nrequire('fs').writeFileSync(${ JSON.stringify( arguments_file ) }, JSON.stringify(process.argv.slice(2)))\n` )
+        const result = spawnSync( `python3`, [ helper, `launch`, `codex`, fixture ], { env, encoding: `utf8` } )
+        expect( result.status ).toBe( 0 )
+        const [ flag, assignment ] = JSON.parse( readFileSync( arguments_file, `utf8` ) )
+        expect( flag ).toBe( `-c` )
+        const notify = JSON.parse( assignment.slice( `notify=`.length ) )
+        const interpreter = spawnSync( `python3`, [ `-c`, `import sys; print(sys.executable)` ], { encoding: `utf8` } ).stdout.trim()
+        expect( notify.slice( 0, 3 ) ).toEqual( [ interpreter, helper, `codex` ] )
+    } )
+
     it( `captures app-server roots after native resume while excluding child sessions`, () => {
         codex_metadata( `root`, `vscode` )
         codex_metadata( `child`, { subagent: { parent_thread_id: `root` } } )

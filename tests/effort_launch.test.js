@@ -4,7 +4,9 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
-import { codex_launch_plan, opencode_launch_plan } from '../src/docker/assets/effort/launch.mjs'
+import { createHash } from 'node:crypto'
+import { codex_launch_plan, opencode_launch_plan, launch } from '../src/docker/assets/effort/launch.mjs'
+import { get_process_identity } from '../src/utils/process_identity.js'
 
 const temporary_dirs = []
 afterEach( () => temporary_dirs.splice( 0 ).forEach( directory => rmSync( directory, { recursive: true, force: true } ) ) )
@@ -16,15 +18,20 @@ const fixture = () => {
     writeFileSync( executable, `#!${ process.execPath }
 import { writeFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 const args = process.argv.slice(2)
 const server = args.includes('app-server')
-const record = kind => writeFileSync(process.env.RECORD_DIR + '/' + kind + '.json', JSON.stringify({args,pid:process.pid,endpoint:process.env.BABYSIT_EFFORT_ENDPOINT,agent:process.env.BABYSIT_EFFORT_AGENT,capture:process.env.CAPTURE_SEEN}))
+const record = kind => writeFileSync(process.env.RECORD_DIR + '/' + kind + '.json', JSON.stringify({args,pid:process.pid,endpoint:process.env.BABYSIT_EFFORT_ENDPOINT,agent:process.env.BABYSIT_EFFORT_AGENT,capture:process.env.CAPTURE_SEEN,auth:process.env.BABYSIT_EFFORT_AUTH,marker:process.env.MARKER}))
+// Mirrors app-server --ws-auth capability-token: bearer must hash to the digest
+const digest = args.includes('--ws-token-sha256') ? args[args.indexOf('--ws-token-sha256') + 1] : null
+const authorized = request => !digest || createHash('sha256').update((request.headers.get('authorization') || '').replace(/^Bearer /, '')).digest('hex') === digest
 record(server ? 'server' : 'tui')
 if (server) {
   if (process.env.SERVER_NOISE) writeFileSync(2, 'background diagnostic\\n'.repeat(8192) + 'server diagnostic tail\\n')
   if (process.env.SERVER_FAIL) process.exit(17)
+  if (!args.includes('--listen')) process.exit(0)
   const endpoint = new URL(args[args.indexOf('--listen') + 1])
-  Bun.serve({ hostname: endpoint.hostname, port: Number(endpoint.port), fetch(request, server) { if(server.upgrade(request)) return; return new Response('no', {status:400}) }, websocket: { message(socket, value) {
+  Bun.serve({ hostname: endpoint.hostname, port: Number(endpoint.port), fetch(request, server) { if(!authorized(request)) return new Response('unauthorized', {status:401}); if(server.upgrade(request)) return; return new Response('no', {status:400}) }, websocket: { message(socket, value) {
     const request = JSON.parse(value)
     if (request.method === 'thread/read' && process.env.OBSERVER_FAIL) { socket.send(JSON.stringify({id:request.id,error:{message:'observer failure'}})); return }
     const result = request.method === 'config/read' ? {config:{notify:['python3','/home/node/.babysit-capture/capture.py','codex','[]']}} : request.method === 'thread/loaded/list' ? {data:[]} : {userAgent:'fixture'}
@@ -306,5 +313,88 @@ describe( `managed launcher lifecycle`, () => {
         if( existsSync( `/proc/${ tool.pid }/stat` ) ) expect( readFileSync( `/proc/${ tool.pid }/stat`, `utf8` ) ).toMatch( /\) Z / )
         else expect( alive( tool.pid ) ).toBe( false )
     }, 10_000 )
+
+} )
+
+describe( `host launch options`, () => {
+
+    // In-process, as the host entry runs it; RECORD_DIR rides options.env only
+    const host_launch = ( files, argv, { env = {}, ...options } = {} ) => launch( argv, { env: { ...process.env, RECORD_DIR: files.directory, ...env }, ...options } )
+    const tui_args = files => JSON.parse( readFileSync( join( files.directory, `tui.json` ), `utf8` ) ).args
+
+    it( `inserts --no-daemon after the executable only on interactive native passthrough`, async () => {
+        const files = fixture()
+        const bypass = `--dangerously-bypass-approvals-and-sandbox`
+        for( const args of [ [ bypass, `resume`, `thread-id` ], [ bypass, `fork`, `thread-id` ], [ `-p`, `work` ], [ `-p`, `work`, `fix the bug` ] ] ) {
+            expect( await host_launch( files, [ files.executable, ...args ], { no_daemon: true } ) ).toBe( 0 )
+            expect( tui_args( files ) ).toEqual( [ `--no-daemon`, ...args ] )
+        }
+        for( const args of [ [ `login`, `status` ], [ `exec`, `hi` ], [ `--remote`, `ws://127.0.0.1:1` ], [ `--remote=ws://127.0.0.1:1`, `resume`, `id` ] ] ) {
+            expect( await host_launch( files, [ files.executable, ...args ], { no_daemon: true } ) ).toBe( 0 )
+            expect( tui_args( files ) ).toEqual( args )
+        }
+        // app-server rejects --no-daemon (the fixture records it as a server)
+        expect( await host_launch( files, [ files.executable, `app-server`, `generate-ts` ], { no_daemon: true } ) ).toBe( 0 )
+        expect( ( await wait_for_file( join( files.directory, `server.json` ) ) ).args ).toEqual( [ `app-server`, `generate-ts` ] )
+
+        // Default (Docker) never inserts it
+        expect( await host_launch( files, [ files.executable, bypass, `resume`, `thread-id` ] ) ).toBe( 0 )
+        expect( tui_args( files ) ).toEqual( [ bypass, `resume`, `thread-id` ] )
+    }, 20_000 )
+
+    it( `never adds --no-daemon to the managed server or its remote TUI`, async () => {
+        const files = fixture()
+        expect( await host_launch( files, [ files.executable, `resume`, `thread-id` ], { no_daemon: true } ) ).toBe( 0 )
+        const server = await wait_for_file( join( files.directory, `server.json` ) )
+        expect( server.args ).not.toContain( `--no-daemon` )
+        expect( tui_args( files )[ 0 ] ).toBe( `--remote` )
+        expect( tui_args( files ) ).not.toContain( `--no-daemon` )
+    }, 10_000 )
+
+    it( `uses options.env over process.env and drops a stale auth token on passthrough`, async () => {
+        const files = fixture()
+        process.env.MARKER = `stale tmux env`
+        try {
+            expect( await host_launch( files, [ files.executable, `login`, `status` ], { env: { MARKER: `snapshot`, BABYSIT_EFFORT_AUTH: `stale` } } ) ).toBe( 0 )
+        } finally {
+            delete process.env.MARKER
+        }
+        const tui = await wait_for_file( join( files.directory, `tui.json` ) )
+        expect( tui.marker ).toBe( `snapshot` )
+        expect( tui.auth ).toBeUndefined()
+    }, 10_000 )
+
+    it( `captures with an absolute python and BABYSIT_CAPTURE_HELPER, authenticates, and reports the server group`, async () => {
+        const files = fixture()
+        const helper = join( files.directory, `run`, `capture.py` )
+        const python = join( files.directory, `python3.12` )
+        writeFileSync( python, `#!/bin/sh\nif [ "$2" = notify-command ]; then printf '[]'; exit 0; fi\nif [ "$2" = codex ]; then exit 0; fi\nexport CAPTURE_SEEN="$1|$2|$3"\nshift 3\nexec "$@"\n`, { mode: 0o755 } )
+        const token = `a`.repeat( 64 )
+        const spawned = []
+        const status = await host_launch( files, [ python, helper, `launch`, `codex`, files.executable ], {
+            env: { BABYSIT_CAPTURE_HELPER: helper },
+            ws_auth: { token },
+            on_spawn: group => spawned.push( { ...group, live_start: get_process_identity( group.pid ) } ),
+        } )
+        expect( status ).toBe( 0 )
+        const server = await wait_for_file( join( files.directory, `server.json` ) )
+        const tui = await wait_for_file( join( files.directory, `tui.json` ) )
+        expect( server.capture ).toBe( `${ helper }|launch|codex` )
+        expect( tui.capture ).toBe( server.capture )
+
+        // Only the digest rides argv; the token travels in child env
+        expect( server.args.slice( -4 ) ).toEqual( [ `--ws-auth`, `capability-token`, `--ws-token-sha256`, createHash( `sha256` ).update( token ).digest( `hex` ) ] )
+        expect( server.args ).not.toContain( token )
+        expect( tui.args.slice( 0, 4 ) ).toEqual( [ `--remote`, server.endpoint, `--remote-auth-token-env`, `BABYSIT_EFFORT_AUTH` ] )
+        expect( tui.auth ).toBe( token )
+        expect( server.auth ).toBe( token )
+
+        // Server first, then the observer's notify-command helper group
+        expect( spawned.map( group => group.role ) ).toEqual( [ `codex-app-server`, `codex-completion-helper` ] )
+        expect( spawned[ 0 ] ).toMatchObject( { pid: server.pid, pgid: server.pid } )
+        expect( spawned[ 0 ].start_time ).toMatch( /^\d+$/ )
+        expect( spawned[ 0 ].start_time ).toBe( spawned[ 0 ].live_start )
+        expect( alive( server.pid ) ).toBe( false )
+    }, 15_000 )
 
 } )

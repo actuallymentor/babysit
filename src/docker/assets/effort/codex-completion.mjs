@@ -1,7 +1,19 @@
 import { spawn } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { connect_rpc } from './rpc.mjs'
 
 const capture_path = `/home/node/.babysit-capture/capture.py`
+
+// Start ticks (stat field 22) tell a live group from a reused PID. Inline:
+// this directory ships alone into the image and cannot import src/.
+export const process_start_time = pid => {
+    try {
+        const stat = readFileSync( `/proc/${ pid }/stat`, `utf8` )
+        return stat.slice( stat.lastIndexOf( `)` ) + 2 ).split( ` ` )[ 19 ] || null
+    } catch {
+        return null
+    }
+}
 
 const final_text = items => {
     const messages = items.filter( item => item.type === `agentMessage` && item.delivery !== `async` && typeof item.text === `string` && item.text.trim() )
@@ -10,7 +22,7 @@ const final_text = items => {
 }
 
 /** Forward native app-server completions to the existing capture/notify chain. */
-export const observe_completions = async ( endpoint, { env = process.env, args = [], on_warning = warning => process.stderr.write( `${ warning }\n` ) } = {} ) => {
+export const observe_completions = async ( endpoint, { env = process.env, args = [], python = `python3`, helper = capture_path, token = null, on_spawn = null, on_warning = warning => process.stderr.write( `${ warning }\n` ) } = {} ) => {
 
     const roots = new Map()
     const joined = new Set()
@@ -58,6 +70,8 @@ export const observe_completions = async ( endpoint, { env = process.env, args =
             detached: true,
         } )
         children.add( child )
+        // Each helper leads its own group; host owners record it for teardown
+        if( on_spawn && child.pid ) on_spawn( { role: `codex-completion-helper`, pid: child.pid, pgid: child.pid, start_time: process_start_time( child.pid ) } )
         let output = ``
         child.stdout?.on( `data`, chunk => {
             output += chunk
@@ -122,7 +136,7 @@ export const observe_completions = async ( endpoint, { env = process.env, args =
             && await root_thread( thread_id ) ) {
             // Publish root identity before the first response; identity events
             // bypass user completion callbacks and never select a latest log.
-            await execute( [ `python3`, capture_path, `codex`, `[]`, JSON.stringify( { type: `babysit-session-identity`, 'thread-id': thread_id } ) ] )
+            await execute( [ python, helper, `codex`, `[]`, JSON.stringify( { type: `babysit-session-identity`, 'thread-id': thread_id } ) ] )
         }
         if( method === `turn/started` ) {
             if( await root_thread( thread_id ) ) await boundary( `babysit-turn-started`, thread_id, params.turn )
@@ -147,6 +161,8 @@ export const observe_completions = async ( endpoint, { env = process.env, args =
     try {
         rpc = await connect_rpc( endpoint, {
             timeout_ms: 3_000,
+            // Explicit: env is the launch's, never an ambient process token
+            token,
             on_notification: message => {
                 if( !accepting || ![ `thread/started`, `thread/status/changed`, `turn/started`, `turn/completed` ].includes( message.method ) ) return
                 if( initialized ) enqueue( message )
@@ -155,7 +171,7 @@ export const observe_completions = async ( endpoint, { env = process.env, args =
         } )
         // config/read omits CLI notify overrides. Reuse the capture helper's
         // parser so file settings and passthrough callbacks retain one meaning.
-        const encoded = await execute( [ `python3`, capture_path, `notify-command`, JSON.stringify( args ) ], true )
+        const encoded = await execute( [ python, helper, `notify-command`, JSON.stringify( args ) ], true )
         let previous
         try {
             previous = JSON.parse( encoded )
@@ -165,7 +181,7 @@ export const observe_completions = async ( endpoint, { env = process.env, args =
         if( !Array.isArray( previous ) || !previous.every( value => typeof value === `string` ) ) {
             throw new Error( `The configured Codex completion callback must be a command array.` )
         }
-        notify = [ `python3`, capture_path, `codex`, JSON.stringify( previous ) ]
+        notify = [ python, helper, `codex`, JSON.stringify( previous ) ]
 
         // Joining existing root sessions supplies future turn events, but an
         // idle historical turn must never become a new completion on resume.

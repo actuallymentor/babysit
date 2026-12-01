@@ -11,6 +11,7 @@ afterEach( () => {
 
 const fixture = ( overrides = {} ) => {
     const calls = []
+    const bearers = []
     const replies = {
         initialize: {},
         'thread/loaded/list': { data: [ `mine` ] },
@@ -24,6 +25,7 @@ const fixture = ( overrides = {} ) => {
     const server = serve( {
         hostname: `127.0.0.1`, port: 0,
         fetch( request, server ) {
+            bearers.push( request.headers.get( `authorization` ) )
             if( !server.upgrade( request ) ) return new Response( `upgrade required`, { status: 400 } )
         },
         websocket: {
@@ -38,12 +40,12 @@ const fixture = ( overrides = {} ) => {
         },
     } )
     servers.push( server )
-    return { endpoint: `ws://127.0.0.1:${ server.port }`, calls }
+    return { endpoint: `ws://127.0.0.1:${ server.port }`, calls, bearers }
 }
 
-const run = ( args, endpoint, thread_id = `mine` ) => new Promise( resolve => {
+const run = ( args, endpoint, thread_id = `mine`, env = {} ) => new Promise( resolve => {
     const child = spawn( `node`, [ `--input-type=module`, `-e`, `import { model } from ${ JSON.stringify( `file://${ helper }` ) }; model(process.argv[1]).then(console.log).catch(error => { console.error(error.message); process.exitCode = 1 })`, ...args ], {
-        env: { ...process.env, BABYSIT_EFFORT_AGENT: `codex`, BABYSIT_EFFORT_ENDPOINT: endpoint || ``, CODEX_THREAD_ID: thread_id },
+        env: { ...process.env, BABYSIT_EFFORT_AGENT: `codex`, BABYSIT_EFFORT_ENDPOINT: endpoint || ``, CODEX_THREAD_ID: thread_id, ...env },
         stdio: [ `ignore`, `pipe`, `pipe` ],
     } )
     let output = ``
@@ -98,5 +100,13 @@ describe( `Codex model controls`, () => {
         const result = await run( [ `target` ], failed.endpoint )
         expect( result.code ).toBe( 1 )
         expect( result.output ).toContain( `Future turns now use target, but updating the active turn failed` )
+    } )
+    it( `sends the session bearer only when BABYSIT_EFFORT_AUTH is set`, async () => {
+        const secured = fixture()
+        expect( ( await run( [ `target` ], secured.endpoint, `mine`, { BABYSIT_EFFORT_AUTH: `capability` } ) ).code ).toBe( 0 )
+        expect( secured.bearers ).toEqual( [ `Bearer capability` ] )
+        const open = fixture()
+        expect( ( await run( [ `target` ], open.endpoint, `mine`, { BABYSIT_EFFORT_AUTH: `` } ) ).code ).toBe( 0 )
+        expect( open.bearers ).toEqual( [ null ] )
     } )
 } )

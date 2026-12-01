@@ -49,7 +49,8 @@ def root_hook(agent):
 def codex_root_session(session):
     if not re.fullmatch(r'[a-zA-Z0-9-]+', session):
         return False
-    home = pathlib.Path(os.environ.get('CODEX_HOME', '/home/node/.codex'))
+    # HOME-relative default: /home/node/.codex in Docker, ~/.codex on host
+    home = pathlib.Path(os.environ.get('CODEX_HOME', pathlib.Path.home() / '.codex'))
     # Remote roots retain vscode provenance after native resume.
     # root_hook checks current process ancestry; structured subagent
     # sources remain excluded regardless of the current transport.
@@ -272,7 +273,7 @@ def save_message(agent, payload, path, session, turn):
 def codex_notify(command):
     # Lazy: only Codex needs TOML, and tomllib needs Python 3.11+
     import tomllib
-    config = pathlib.Path(os.environ.get('CODEX_HOME', '/home/node/.codex'), 'config.toml')
+    config = pathlib.Path(os.environ.get('CODEX_HOME', pathlib.Path.home() / '.codex'), 'config.toml')
     existing = tomllib.loads(config.read_text()).get('notify', []) if config.exists() else []
     # CLI overrides are resolved after the file, in their original order.
     for index, argument in enumerate(command):
@@ -297,7 +298,8 @@ def launch(agent, command):
     try:
         if agent == 'codex':
             existing = codex_notify(command)
-            notify = ['python3', __file__, 'codex', json.dumps(existing)]
+            # Same interpreter: PATH python3 may predate tomllib on host
+            notify = [sys.executable, __file__, 'codex', json.dumps(existing)]
             command[1:1] = ['-c', 'notify=' + json.dumps(notify)]
             # The capture override must win over an explicit notify passthrough.
             index = 3
