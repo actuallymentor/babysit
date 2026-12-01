@@ -800,6 +800,7 @@ describe( `prune command interaction`, () => {
         read_health: () => ( {} ),
         find_root_dir: async () => null,
         clones_dir: `/tmp/clones`,
+        sweep_host: () => [],
     }
 
     it( `parses whole custom day amounts`, () => {
@@ -945,6 +946,23 @@ describe( `prune command interaction`, () => {
         expect( docker_calls ).toBe( 1 )
         expect( rendered() ).toContain( `Total reclaimed space: 1GB` )
         expect( rendered() ).toContain( `No clone workspaces found.` )
+
+    } )
+
+    it( `sweeps ended host sessions before planning`, async () => {
+
+        const { output, rendered } = output_collector()
+        await cmd_prune( { flags: {} }, {
+            input: { isTTY: true },
+            output,
+            ask: async () => `n`,
+            ...offline,
+            inspect_inventory: async () => ( { ...inventory, clones: [] } ),
+            recover_prunes: async () => ( { recovered: [], failed: [] } ),
+            sweep_host: () => [ `a`, `b` ],
+        } )
+
+        expect( rendered() ).toContain( `Removed files of 2 ended host sessions` )
 
     } )
 

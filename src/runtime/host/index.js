@@ -1,0 +1,18 @@
+// Host runtime (Linux, Claude, P1): the agent runs as a host process in the
+// tmux pane instead of `docker run`. Launcher, monitor and recovery import
+// from here; the pane entry (entry.js) is loaded directly by src/index.js.
+
+export { prepare_host_launch } from './prepare.js'
+export { host_entry } from './entry.js'
+export { build_host_env, claude_env_script, resolve_host_bin, COMPETING_ROUTES } from './env.js'
+export { host_identity, host_session_dir, host_run_dir, host_state_roots, session_host_roots, is_host_session } from './layout.js'
+export {
+    stop_host_session,
+    remove_host_secrets,
+    cleanup_host_launch,
+    remove_host_session,
+    sweep_stale_host_sessions,
+    read_owned,
+    host_entry_alive,
+} from './teardown.js'
+export { OUTRANKING_ENV } from '../../cli/claude_token.js'

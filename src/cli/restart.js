@@ -131,9 +131,11 @@ const restart_session = async ( session, { force = false, detach = false, accoun
     assert_restartable( session, { force, account } )
 
     // Slow Docker work first, so the pane check sits right before the close.
-    const next_image = await image_id()
+    // A host launch has no image: it restarts on the host's own CLI.
+    const host = session.runtime === `host`
+    const next_image = host ? null : await image_id()
     const updated = next_image && session.image_id && next_image !== session.image_id
-    const image_note = next_image
+    const image_note = host ? `host runtime` : next_image
         ? `image ${ short_id( next_image ) } (${ updated ? `updated from ${ short_id( session.image_id ) }` : `unchanged` })`
         : `image unknown`
 

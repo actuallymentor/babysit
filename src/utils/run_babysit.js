@@ -4,6 +4,18 @@ import { spawn } from 'node:child_process'
 const ESCAPE_SEQUENCE_ALL = /\x1b\[[\d;]*[A-Za-z]/g
 
 /**
+ * How to run this very babysit again: the compiled binary alone, or the
+ * runtime plus its script. Bun-compiled binaries put a synthetic /$bunfs path
+ * in argv[1]; node and bun put the script there.
+ * @returns {string[]} Command prefix
+ */
+export const self_command = () => {
+    const script = process.argv[1] || ``
+    const compiled = script.startsWith( `/$bunfs` ) || script === ``
+    return compiled ? [ process.execPath ] : [ process.execPath, script ]
+}
+
+/**
  * Run a babysit command in the background, detached so it outlives its caller
  * (a restart takes minutes and kills the monitor that asked for it). Output is
  * collected, not shown; its first line is the result (errors lead, stack frames follow).
@@ -13,10 +25,8 @@ const ESCAPE_SEQUENCE_ALL = /\x1b\[[\d;]*[A-Za-z]/g
  */
 export const run_babysit = args => new Promise( resolve => {
 
-    // Bun-compiled binaries put a synthetic /$bunfs path in argv[1]; node puts the script
-    const script = process.argv[1] || ``
-    const compiled = script.startsWith( `/$bunfs` ) || script === ``
-    const child = spawn( process.execPath, compiled ? args : [ script, ...args ], { detached: true, stdio: [ `ignore`, `pipe`, `pipe` ] } )
+    const [ command, ...prefix ] = self_command()
+    const child = spawn( command, [ ...prefix, ...args ], { detached: true, stdio: [ `ignore`, `pipe`, `pipe` ] } )
 
     let output = ``
     const collect = chunk => output += chunk

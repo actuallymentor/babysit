@@ -9,6 +9,14 @@ const REQUIRED_DEPS = [
 ]
 
 /**
+ * Runtime a command will launch in, for the dependency preflight.
+ * TEMPORARY STUB (host lane R); lane A replaces it with the real resolver.
+ * @param {Object} cmd - Parsed command
+ * @returns {'host'|'docker'}
+ */
+export const runtime_hint = cmd => cmd?.flags?.host ? `host` : `docker`
+
+/**
  * Check that all required system dependencies are installed
  * @returns {boolean} True if all deps are present
  */

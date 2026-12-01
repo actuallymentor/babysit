@@ -191,7 +191,8 @@ export const archive_session_transcripts = async ( session, {
     ship = hot => ship_archive( { hot, remote: read_babysit_config().transcript_remote } ),
 } = {} ) => {
 
-    if( !root ) return false
+    // Host launches have no state volumes to mirror (host archive mirror: P4)
+    if( !root || session.runtime === `host` ) return false
     const agent = get_agent( session.agent )
     if( !agent ) return false
 

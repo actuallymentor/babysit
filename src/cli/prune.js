@@ -18,6 +18,7 @@ import { docker_root_dir } from '../docker/disk_usage.js'
 import { inspect_stored_sessions, update_session } from '../sessions/store.js'
 import { list_sessions } from '../tmux/session.js'
 import { CLONES_DIR, SESSIONS_DIR } from '../utils/paths.js'
+import { sweep_stale_host_sessions } from '../runtime/host/index.js'
 import { is_monitor_alive } from './monitor_process.js'
 import { format_table } from './list.js'
 
@@ -487,6 +488,7 @@ const session_marker = sessions_dir => async ( session_ids, pruned_at ) => {
  * @param {Function} [dependencies.find_root_dir] - Docker data path lookup when nothing is cached
  * @param {Object} [dependencies.disk_seams] - statfs/stat seams for free space
  * @param {Function} [dependencies.now] - Epoch millisecond reader
+ * @param {Function} [dependencies.sweep_host] - Dead host launch file cleanup
  * @returns {Promise<void>}
  */
 export const cmd_prune = async ( cmd, {
@@ -506,6 +508,7 @@ export const cmd_prune = async ( cmd, {
     disk_seams = undefined,
     ask = null,
     now = Date.now,
+    sweep_host = sweep_stale_host_sessions,
 } = {} ) => {
 
     if( !cmd.flags.list && !input.isTTY ) {
@@ -535,6 +538,9 @@ export const cmd_prune = async ( cmd, {
         recovery.failed.forEach( ( { path, clone_id, error } ) => write_line( output, error.code === `EFOREIGN`
             ? `Skipping quarantined clone ${ clone_id }: it has files owned by another user and Docker could not delete them. Run: sudo rm -rf ${ error.path }`
             : `Could not finish interrupted prune ${ path }: ${ error.message }` ) )
+        // Host launches whose processes all died keep no secrets or run files
+        const swept = sweep_host()
+        if( swept.length ) write_line( output, `Removed files of ${ swept.length } ended host session${ swept.length === 1 ? `` : `s` }` )
     }
 
     const initial = await inspect_inventory( inventory_options )

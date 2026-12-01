@@ -4,6 +4,8 @@ import { join } from 'path'
 import { directory_bytes, format_bytes, group_by_filesystem, tilde } from './disk.js'
 import { docker_root_dir, measure_build_cache } from './docker/disk_usage.js'
 import { BABYSIT_DIR, CLONES_DIR } from './utils/paths.js'
+import { command_exists } from './utils/exec.js'
+import { list_stored_sessions, session_runtime } from './sessions/store.js'
 import { write_atomic_json } from './web_bridge/files.js'
 
 // What Babysit stores (clones, Docker build cache) is slow to measure: `du`
@@ -47,6 +49,13 @@ export const read_disk_health = ( path = DISK_HEALTH_PATH ) => {
 }
 
 /**
+ * Whether Docker storage is Babysit's to measure: a host-only machine may
+ * have no Docker at all, and its daemon is someone else's business.
+ * @returns {boolean}
+ */
+export const docker_in_use = () => command_exists( `docker` ) && list_stored_sessions().some( session => session_runtime( session ) === `docker` )
+
+/**
  * Measure Babysit's storage when the last answer is over an hour old and no
  * other process is measuring right now. Never throws: each measurement that
  * fails keeps its previous value, and the next one is due after the claim.
@@ -57,6 +66,7 @@ export const refresh_disk_health = async ( {
     measure_cache = measure_build_cache,
     find_root_dir = docker_root_dir,
     measure_directory = directory_bytes,
+    uses_docker = docker_in_use,
     clones_dir = CLONES_DIR,
     now = Date.now,
     path = DISK_HEALTH_PATH,
@@ -79,10 +89,11 @@ export const refresh_disk_health = async ( {
     save( { ...health, claimed_at: now() } )
 
     const settle = promise => promise.then( value => value ?? null, () => null )
+    const docker = uses_docker()
     const [ cache, root_dir, clones_bytes ] = await Promise.all( [
-        settle( measure_cache() ),
+        docker ? settle( measure_cache() ) : null,
         // Only changes with daemon config, and `docker info` is slow
-        health.docker_root_dir ? health.docker_root_dir : settle( find_root_dir() ),
+        health.docker_root_dir || !docker ? health.docker_root_dir : settle( find_root_dir() ),
         settle( measure_directory( clones_dir ) ),
     ] )
 

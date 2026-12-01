@@ -1,6 +1,9 @@
+import * as fs from 'fs'
+
 import { docker_command_prefix } from '../docker/run.js'
 import { run } from '../utils/exec.js'
 import { log } from '../utils/log.js'
+import { assert_private_dir } from '../runtime/host/private_fs.js'
 
 /**
  * The live launch channel: one `docker exec` per poll reads the capture
@@ -39,59 +42,67 @@ const EVENT_TYPES = new Set( [ `session_id`, `turn_started`, `turn_completed`, `
 // Bounded descriptor reads: no symlinks, no FIFOs, no hard links, no trusting
 // a size alone. Unchanged files (same inode/size/mtime key) come back empty,
 // and events.jsonl resumes from the caller's byte offset on the same inode.
-// Output is ASCII (base64 payloads): the runner may split UTF-8 chunks.
-export const READ_LAUNCH_CHANNEL = `
-const fs = require('fs')
-const [dir, message_key, identity_key, events_ino, events_offset, message_limit, identity_limit, window] = process.argv.slice(1)
-const flags = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK
-const range = (fd, start, length) => {
-    const buffer = Buffer.alloc(length)
-    let size = 0
-    while (size < length) {
-        const count = fs.readSync(fd, buffer, size, length - size, start + size)
-        if (!count) break
-        size += count
+// Payloads are base64 (ASCII): a runner may split UTF-8 chunks.
+// Self-contained (only `fs` and globals): Docker runs its source with `node -e`
+// inside the container; host launches call it in-process.
+export function read_capture_snapshot( fs, argv ) {
+    const [ dir, message_key, identity_key, events_ino, events_offset, message_limit, identity_limit, window ] = argv
+    const flags = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK
+    const range = ( fd, start, length ) => {
+        const buffer = Buffer.alloc( length )
+        let size = 0
+        while( size < length ) {
+            const count = fs.readSync( fd, buffer, size, length - size, start + size )
+            if( !count ) break
+            size += count
+        }
+        return buffer.subarray( 0, size )
     }
-    return buffer.subarray(0, size)
+    const open = ( name, read ) => {
+        let fd
+        try {
+            fd = fs.openSync( dir + '/' + name, flags )
+            const stat = fs.fstatSync( fd )
+            return stat.isFile() && stat.nlink === 1 ? read( fd, stat ) : null
+        } catch {
+            return null
+        } finally {
+            if( fd !== undefined ) fs.closeSync( fd )
+        }
+    }
+    const whole = ( name, limit, known ) => open( name, ( fd, stat ) => {
+        if( stat.size > limit ) return null
+        const key = stat.ino + ':' + stat.size + ':' + stat.mtimeMs
+        if( key === known ) return { key }
+        const data = range( fd, 0, Number( limit ) + 1 )
+        return data.length > limit ? null : { key, data: data.toString( 'base64' ) }
+    } )
+    const events = open( 'events.jsonl', ( fd, stat ) => {
+        const ino = String( stat.ino )
+        let start = ino === events_ino && stat.size >= Number( events_offset ) ? Number( events_offset ) : 0
+        const truncated = stat.size - start > Number( window )
+        if( truncated ) start = stat.size - Number( window )
+        return { ino, start, truncated, data: range( fd, start, stat.size - start ).toString( 'base64' ) }
+    } )
+    return {
+        message: whole( 'message.json', Number( message_limit ), message_key ),
+        identity: whole( 'identity.json', Number( identity_limit ), identity_key ),
+        events,
+    }
 }
-const open = (name, read) => {
-    let fd
-    try {
-        fd = fs.openSync(dir + '/' + name, flags)
-        const stat = fs.fstatSync(fd)
-        return stat.isFile() && stat.nlink === 1 ? read(fd, stat) : null
-    } catch { return null }
-    finally { if (fd !== undefined) fs.closeSync(fd) }
-}
-const whole = (name, limit, known) => open(name, (fd, stat) => {
-    if (stat.size > limit) return null
-    const key = stat.ino + ':' + stat.size + ':' + stat.mtimeMs
-    if (key === known) return { key }
-    const data = range(fd, 0, Number(limit) + 1)
-    return data.length > limit ? null : { key, data: data.toString('base64') }
-})
-const events = open('events.jsonl', (fd, stat) => {
-    const ino = String(stat.ino)
-    let start = ino === events_ino && stat.size >= Number(events_offset) ? Number(events_offset) : 0
-    const truncated = stat.size - start > Number(window)
-    if (truncated) start = stat.size - Number(window)
-    return { ino, start, truncated, data: range(fd, start, stat.size - start).toString('base64') }
-})
-process.stdout.write(JSON.stringify({
-    message: whole('message.json', Number(message_limit), message_key),
-    identity: whole('identity.json', Number(identity_limit), identity_key),
-    events,
-}))
-`
+
+// The `node -e` script: argv after the script are the reader's arguments
+export const READ_LAUNCH_CHANNEL = `process.stdout.write(JSON.stringify((${ read_capture_snapshot })(require('fs'), process.argv.slice(1))))`
 
 const identifier = value => typeof value === `string` && value.length > 0 && value.length <= 256
 const timestamp = value => typeof value === `string` && Number.isFinite( Date.parse( value ) )
 
 /**
  * Whether stored metadata names a capture directory this channel may read.
- * Old launches without capture metadata stay disabled (pane-only).
+ * Old launches without capture metadata stay disabled (pane-only). Docker
+ * reads it inside the container; a host launch reads the host's /tmp.
  * @param {Object} session - Stored Babysit launch metadata
- * @returns {string|null} Container capture directory
+ * @returns {string|null} Capture directory
  */
 export const launch_channel_directory = session => {
 
@@ -99,7 +110,7 @@ export const launch_channel_directory = session => {
     if( !LAUNCH_ID.test( capture?.launch_id || `` ) ) return null
     const directory = `/tmp/.babysit-completion-${ capture.launch_id }`
     if( capture.file !== `${ directory }/message.json` ) return null
-    if( !/^[a-f0-9]{12,64}$/.test( session.container_id || `` ) ) return null
+    if( session.runtime !== `host` && !/^[a-f0-9]{12,64}$/.test( session.container_id || `` ) ) return null
     return directory
 
 }
@@ -164,9 +175,11 @@ export const next_turn_state = ( turn, event ) => {
 export const create_launch_channel = ( session, {
     run_command = run,
     now_fn = Date.now,
+    read_snapshot = read_capture_snapshot,
 } = {} ) => {
 
     const directory = launch_channel_directory( session )
+    const host = session?.runtime === `host`
     const [ command, ...prefix ] = docker_command_prefix()
     const controller = new AbortController()
     const created_at = now_fn()
@@ -250,15 +263,25 @@ export const create_launch_channel = ( session, {
         events_offset = offset + last + 1
     }
 
+    // Host: same reader, in-process, on a dir that must be ours alone (shared /tmp)
+    const read_host = args => {
+        assert_private_dir( directory )
+        return read_snapshot( fs, args )
+    }
+
+    const read_container = async args => {
+        const output = await run_command( command, [ ...prefix, `exec`, session.container_id, `node`, `-e`, READ_LAUNCH_CHANNEL, ...args ], { signal: controller.signal }, READ_TIMEOUT_MS )
+        return output.length > MAX_OUTPUT_BYTES ? null : JSON.parse( output )
+    }
+
     const poll = async () => {
         try {
-            const output = await run_command( command, [
-                ...prefix, `exec`, session.container_id, `node`, `-e`, READ_LAUNCH_CHANNEL,
+            const args = [
                 directory, message_key, identity_key, events_ino, String( events_offset ),
                 String( MAX_MESSAGE_BYTES ), String( MAX_IDENTITY_BYTES ), String( EVENT_WINDOW_BYTES ),
-            ], { signal: controller.signal }, READ_TIMEOUT_MS )
-            if( closed || output.length > MAX_OUTPUT_BYTES ) return
-            const snapshot = JSON.parse( output )
+            ]
+            const snapshot = host ? read_host( args ) : await read_container( args )
+            if( closed || !snapshot ) return
 
             // Each part fails alone: a bad message must not hide turn events.
             // A rejected record keeps its key: the same bytes stay rejected.
