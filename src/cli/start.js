@@ -1282,6 +1282,7 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     } ) || mode.host && host_resume_refusal( {
         agent: agent.name,
         resume_latest: resolve_agent_resume_target( cmd, agent ).resume_latest,
+        bare_resume: cmd.verb === `resume` && !cmd.session_id && !cmd.resume_latest,
         passthrough,
     } )
     if( host_blocker ) {

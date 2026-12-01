@@ -263,6 +263,14 @@ describe( `host resume fails closed`, () => {
             expect( message ).toContain( `babysit codex resume <session-uuid>` )
         } )
 
+        // live: `babysit codex --host resume --last` parsed as Babysit's resume verb, passthrough [ --last ]
+        it( `refuses Babysit's selector-less resume verb as Codex's own resume form`, () => {
+            expect( host_resume_refusal( { agent: `codex`, bare_resume: true, passthrough: [ `--last` ] } ) ).toContain( `resume --last without a session id` )
+            expect( host_resume_refusal( { agent: `codex`, bare_resume: true } ) ).toContain( `resume without a session id` )
+            expect( host_resume_refusal( { agent: `codex`, bare_resume: true, passthrough: [ `-c`, `model=x` ] } ) ).toContain( `resume without` )
+            expect( host_resume_refusal( { agent: `codex`, passthrough: [ `-c`, `model=x` ] } ) ).toBeNull()
+        } )
+
         it( `refuses --last, --all and bare resume / fork (the picker)`, () => {
             const refused = [
                 [ [ `resume`, `--last` ], `resume --last` ],

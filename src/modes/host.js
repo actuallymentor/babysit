@@ -137,15 +137,17 @@ const codex_latest = args => {
  * @param {Object} options
  * @param {string} [options.agent=`claude`] - Agent name
  * @param {boolean} [options.resume_latest] - Babysit would pass the latest-resume flag
+ * @param {boolean} [options.bare_resume] - `babysit <agent> resume` with no selector: the parser ate the word `resume`
  * @param {string[]} [options.passthrough] - Raw agent arguments
  * @returns {string|null}
  */
-export const host_resume_refusal = ( { agent = `claude`, resume_latest = false, passthrough = [] } = {} ) => {
+export const host_resume_refusal = ( { agent = `claude`, resume_latest = false, bare_resume = false, passthrough = [] } = {} ) => {
 
     const { label, home } = AGENT_STATE[ agent ] || AGENT_STATE.claude
     if( resume_latest ) return `No native ${ label } session id was captured, and resuming "latest" on a shared ${ home } could open another conversation. Resume by native id: babysit ${ agent } resume <session-uuid>.`
 
-    const args = before_separator( passthrough )
+    // `babysit codex resume --last` reaches here as passthrough [ --last ]: judge the agent's own form
+    const args = before_separator( bare_resume ? [ `resume`, ...passthrough ] : passthrough )
     const latest = agent === `codex` ? codex_latest( args ) : claude_latest( args )
     if( latest ) return `${ latest } without a session id picks the latest conversation, which on the host may be another one; pass the native session id.`
 
