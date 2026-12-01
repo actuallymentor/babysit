@@ -1206,7 +1206,7 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         ],
     } )
     // Crashed host launches leave session secrets and run dirs behind
-    sweep_stale_host_sessions()
+    await sweep_stale_host_sessions()
 
     // Build mode descriptor
     const mode = {
