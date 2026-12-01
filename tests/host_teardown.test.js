@@ -1,0 +1,159 @@
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import {
+    cleanup_host_launch, host_entry_alive, remove_host_session, stop_host_session, sweep_stale_host_sessions,
+} from '../src/runtime/host/teardown.js'
+
+const SCOPE = `tmux-spawn-0b6f1d4e-1c2d-4e5f-8a9b-0c1d2e3f4a5b.scope`
+const owned = ( extra = {} ) => ( { version: 1, entry_pid: 4242, pgid: 4242, start_time: `99`, boot_id: `b`, agent_pid: 4243, scope: SCOPE, ...extra } )
+
+// A fake world: which processes are alive, which signals were sent, which systemctl calls ran
+const world = ( { alive = true, scope_active = true, survives_term = false } = {} ) => {
+    const state = { alive, signals: [], systemctl: [] }
+    return {
+        state,
+        seams: {
+            alive: () => state.alive,
+            kill: ( pid, signal ) => {
+                state.signals.push( [ pid, signal ] )
+                if( !survives_term || signal === `SIGKILL` ) state.alive = false
+            },
+            run_command: async ( command, args ) => {
+                state.systemctl.push( args.slice( 1 ).join( ` ` ) )
+                if( args[ 1 ] === `is-active` ) return scope_active ? `active\n` : `inactive\n`
+                state.alive = false
+                return ``
+            },
+            sleep: async () => {},
+        },
+    }
+}
+
+describe( `stop_host_session`, () => {
+
+    it( `TERMs the live group, then stops a still-active scope`, async () => {
+        const { state, seams } = world()
+        const result = await stop_host_session( { babysit_id: `a` }, {}, { ...seams, read: () => owned() } )
+        expect( state.signals ).toEqual( [ [ -4242, `SIGTERM` ] ] )
+        expect( state.systemctl ).toEqual( [ `is-active ${ SCOPE }`, `stop ${ SCOPE }` ] )
+        expect( result ).toMatchObject( { signalled: true, scope_stopped: true } )
+    } )
+
+    it( `stops the scope even after the entry died (normal exit with stragglers)`, async () => {
+        const { state, seams } = world( { alive: false } )
+        await stop_host_session( { babysit_id: `a` }, {}, { ...seams, read: () => owned() } )
+        expect( state.signals ).toEqual( [] )
+        expect( state.systemctl ).toEqual( [ `is-active ${ SCOPE }`, `stop ${ SCOPE }` ] )
+    } )
+
+    it( `sends no signal when the pid identity does not match (reused pid)`, async () => {
+        const { state, seams } = world()
+        const read = () => owned( { scope: null } )
+        await stop_host_session( { babysit_id: `a` }, {}, { ...seams, read, alive: owned => host_entry_alive( owned, { boot_id: () => `b`, identity: () => `other` } ) } )
+        expect( state.signals ).toEqual( [] )
+    } )
+
+    it( `falls back to KILL on the group without a scope`, async () => {
+        const { state, seams } = world( { survives_term: true } )
+        await stop_host_session( { babysit_id: `a` }, { grace_ms: 300 }, { ...seams, read: () => owned( { scope: null } ) } )
+        expect( state.signals ).toEqual( [ [ -4242, `SIGTERM` ], [ -4242, `SIGKILL` ] ] )
+        expect( state.systemctl ).toEqual( [] )
+    } )
+
+    it( `signals the pid alone when the entry does not lead its group`, async () => {
+        const { state, seams } = world()
+        await stop_host_session( { babysit_id: `a` }, {}, { ...seams, read: () => owned( { pgid: 1, scope: null } ) } )
+        expect( state.signals ).toEqual( [ [ 4242, `SIGTERM` ] ] )
+    } )
+
+    it( `is a no-op without an ownership record`, async () => {
+        const { state, seams } = world()
+        expect( await stop_host_session( { babysit_id: `a` }, {}, { ...seams, read: () => null } ) ).toEqual( { signalled: false, scope: null, scope_stopped: false } )
+        expect( state.signals.length + state.systemctl.length ).toBe( 0 )
+    } )
+
+} )
+
+describe( `host_entry_alive`, () => {
+
+    it( `requires the same boot and start time`, () => {
+        const same = { boot_id: () => `b`, identity: () => `99` }
+        expect( host_entry_alive( owned(), same ) ).toBe( true )
+        expect( host_entry_alive( owned(), { ...same, boot_id: () => `rebooted` } ) ).toBe( false )
+        expect( host_entry_alive( owned(), { ...same, identity: () => null } ) ).toBe( false )
+        expect( host_entry_alive( null, same ) ).toBe( false )
+    } )
+
+} )
+
+describe( `host session files`, () => {
+
+    let root
+    let roots
+    const id = `20261201-120000-abcdef123456`
+    const session = () => ( { babysit_id: id, runtime: `host`, completion_capture: { launch_id: randomUUID() }, control_id: randomUUID() } )
+    const populate = record => {
+        const dir = join( roots.sessions, id )
+        mkdirSync( join( dir, `receipts` ), { recursive: true, mode: 0o700 } )
+        for( const name of [ `launch.json`, `account.env`, `owned.json`, `initial_prompt.txt` ] ) writeFileSync( join( dir, name ), `x`, { mode: 0o600 } )
+        writeFileSync( join( dir, `receipts`, `l.exit.json` ), `{}` )
+        mkdirSync( join( roots.run, id, `bin` ), { recursive: true } )
+        mkdirSync( `/tmp/.babysit-completion-${ record.completion_capture.launch_id }`, { mode: 0o700 } )
+        mkdirSync( `/tmp/.babysit-control-${ record.control_id }`, { mode: 0o700 } )
+        return dir
+    }
+
+    beforeEach( () => {
+        root = mkdtempSync( join( tmpdir(), `babysit-host-teardown-` ) )
+        roots = { sessions: join( root, `sessions` ), run: join( root, `run` ) }
+    } )
+    afterEach( () => rmSync( root, { recursive: true, force: true } ) )
+
+    it( `session end removes secrets, run dir and /tmp dirs, keeping recovery evidence`, () => {
+        const record = session()
+        const dir = populate( record )
+        cleanup_host_launch( record, roots )
+        expect( readdirSync( dir ).sort() ).toEqual( [ `initial_prompt.txt`, `owned.json`, `receipts` ] )
+        expect( existsSync( join( roots.run, id ) ) ).toBe( false )
+        expect( existsSync( `/tmp/.babysit-completion-${ record.completion_capture.launch_id }` ) ).toBe( false )
+        expect( existsSync( `/tmp/.babysit-control-${ record.control_id }` ) ).toBe( false )
+    } )
+
+    it( `a user close removes everything`, () => {
+        const record = session()
+        populate( record )
+        remove_host_session( record, roots )
+        expect( existsSync( join( roots.sessions, id ) ) ).toBe( false )
+    } )
+
+    it( `the sweep cleans dead launches, skips live ones, Docker records and foreign dirs`, () => {
+        const record = session()
+        const dir = populate( record )
+        mkdirSync( join( roots.sessions, `.locks` ), { recursive: true } )
+        mkdirSync( join( roots.sessions, `orphan-1` ) )
+        writeFileSync( join( roots.sessions, `orphan-1`, `account.env` ), `x` )
+        mkdirSync( join( roots.sessions, `foreign-1` ) )
+        writeFileSync( join( roots.sessions, `foreign-1`, `notes.txt` ), `x` )
+        const records = { [ id ]: record }
+        const sweep = alive => sweep_stale_host_sessions( { roots, load: name => records[ name ] || null, owner_alive: () => alive, entry_alive: () => false } )
+
+        expect( sweep( true ) ).toEqual( [ `orphan-1` ] )
+        expect( existsSync( join( dir, `account.env` ) ) ).toBe( true )
+
+        expect( sweep( false ) ).toEqual( [ id ] )
+        expect( readdirSync( dir ).sort() ).toEqual( [ `initial_prompt.txt`, `owned.json`, `receipts` ] )
+        expect( existsSync( join( roots.sessions, `foreign-1` ) ) ).toBe( true )
+        expect( existsSync( join( roots.sessions, `.locks` ) ) ).toBe( true )
+
+        // Nothing left to clean: not reported again; a Docker record is never touched
+        expect( sweep( false ) ).toEqual( [] )
+        records[ id ] = { ...record, runtime: undefined }
+        writeFileSync( join( dir, `account.env` ), `x` )
+        expect( sweep( false ) ).toEqual( [] )
+    } )
+
+} )

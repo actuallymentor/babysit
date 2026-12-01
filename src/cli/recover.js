@@ -58,7 +58,7 @@ const final_transcript_read = async session => {
 }
 
 /** Explain why a durable launch cannot be automatically replayed. */
-export const recovery_blocker = ( session, { replay = true } = {} ) => {
+export const recovery_blocker = ( session, { replay = true, host_files = id => existsSync( host_session_dir( id ) ) } = {} ) => {
 
     if( retired_agent_message( session.agent ) ) return retired_agent_message( session.agent )
     if( session.recovery_version !== 1 ) return `Legacy session has no recovery intent; use babysit resume explicitly`
@@ -72,7 +72,7 @@ export const recovery_blocker = ( session, { replay = true } = {} ) => {
     if( session.clone_path && session.original_pwd && !existsSync( session.original_pwd ) ) return `Original clone source is unavailable; use babysit resume explicitly`
     if( session.runtime === `host` ) {
         if( process.platform !== `linux` ) return `Host recovery is Linux-only`
-        if( !existsSync( host_session_dir( session.babysit_id ) ) ) return `Host session files are missing`
+        if( !host_files( session.babysit_id ) ) return `Host session files are missing`
     } else if( !/^sha256:[a-f0-9]{64}$/.test( session.image_id || `` ) ) return `Immutable launch image was not recorded`
     if( !session.agent_session_id || session.agent_session_id_source !== `structured` ) return `Exact native conversation identity was not captured`
     if( session.launch_spec?.unsupported ) return `Launch contains unsupported replay arguments; use babysit resume explicitly`
@@ -125,6 +125,7 @@ export const recover_session = async ( record, flags = {}, {
     wait_continuation = wait_for_continuation,
     entry_alive = session => host_entry_alive( read_owned( session.babysit_id ) ),
     remove_host = remove_host_session,
+    host_files = undefined,
 } = {} ) => {
 
     const release = lock( session_lock_key( record ) )
@@ -134,7 +135,7 @@ export const recover_session = async ( record, flags = {}, {
     try {
         const session = load( record.babysit_id )
         if( !session || session.superseded_by ) return { id: record.babysit_id, status: `skipped`, reason: `Superseded launch` }
-        const blocked = recovery_blocker( session, { replay: false } )
+        const blocked = recovery_blocker( session, { replay: false, host_files } )
         if( blocked ) return { id: session.babysit_id, status: `skipped`, reason: blocked }
         if( session.status === `preparing` && session.launch_owner && !lock_owner_is_stale( session.launch_owner ) ) {
             return { id: session.babysit_id, status: `preparing`, reason: `Launch is still in progress` }
@@ -191,7 +192,7 @@ export const recover_session = async ( record, flags = {}, {
                 agent_session_id_source: `structured`,
             } )
         }
-        const replay_blocker = recovery_blocker( session )
+        const replay_blocker = recovery_blocker( session, { host_files } )
         if( replay_blocker ) return { id: session.babysit_id, status: `blocked`, reason: replay_blocker }
         if( session.continuation === `sending` && !flags.no_continue ) {
             return { id: session.babysit_id, status: `blocked`, reason: `Previous continuation delivery is uncertain; inspect history or acknowledge with --no-continue` }

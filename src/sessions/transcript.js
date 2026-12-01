@@ -117,6 +117,32 @@ except FileNotFoundError:
 `
 
 /**
+ * A host launch's receipt from `sessions/<id>/receipts/` (BABYSIT_RECEIPT_DIR),
+ * read in-process with the container reader's limits.
+ * @returns {string} Raw content; empty when no receipt was written
+ */
+const read_host_receipt = ( session, launch_id, suffix, roots ) => {
+    try {
+        return read_private_file( join( host_session_dir( session.babysit_id, roots ), `receipts`, `${ launch_id }${ suffix }.json` ), { max_bytes: 4_096 } ) ?? ``
+    } catch ( error ) {
+        throw new Error( `Unreadable durable session receipt: ${ error.message }` )
+    }
+}
+
+/** Parse and bind a raw receipt to its launch; empty means none was written. */
+const valid_receipt = ( output, session, launch_id ) => {
+
+    if( !output.trim() ) return null
+    if( Buffer.byteLength( output ) > 4096 ) throw new Error( `Oversized durable session identity` )
+    const record = JSON.parse( output )
+    if( record?.version !== 1 || record.launch_id !== launch_id || record.agent !== session.agent ) {
+        throw new Error( `Invalid durable session receipt` )
+    }
+    return record
+
+}
+
+/**
  * Recover the last fsynced root binding even when host polling missed /clear.
  * Returns null when no mirror was written; unreadable existing state fails closed.
  * @param {Object} session - Launch with verified owner, immutable image and capture ID
@@ -140,32 +166,6 @@ const read_durable_receipt = async ( session, suffix, run_command, roots = HOST_
         `--entrypoint`, `python3`, session.image_id, `-c`, READ_IDENTITY, mount.target, launch_id, suffix,
     ], {}, PROBE_TIMEOUT_MS )
     return valid_receipt( output, session, launch_id )
-
-}
-
-/**
- * A host launch's receipt from `sessions/<id>/receipts/` (BABYSIT_RECEIPT_DIR),
- * read in-process with the container reader's limits.
- * @returns {string} Raw content; empty when no receipt was written
- */
-const read_host_receipt = ( session, launch_id, suffix, roots ) => {
-    try {
-        return read_private_file( join( host_session_dir( session.babysit_id, roots ), `receipts`, `${ launch_id }${ suffix }.json` ), { max_bytes: 4_096 } ) ?? ``
-    } catch ( error ) {
-        throw new Error( `Unreadable durable session receipt: ${ error.message }` )
-    }
-}
-
-/** Parse and bind a raw receipt to its launch; empty means none was written. */
-const valid_receipt = ( output, session, launch_id ) => {
-
-    if( !output.trim() ) return null
-    if( Buffer.byteLength( output ) > 4096 ) throw new Error( `Oversized durable session identity` )
-    const record = JSON.parse( output )
-    if( record?.version !== 1 || record.launch_id !== launch_id || record.agent !== session.agent ) {
-        throw new Error( `Invalid durable session receipt` )
-    }
-    return record
 
 }
 

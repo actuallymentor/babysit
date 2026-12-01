@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir, hostname } from 'os'
 import { join } from 'path'
 import { parse_args } from '../src/cli/parse.js'
-import { recover_session, recovery_blocker } from '../src/cli/recover.js'
+import { close_session, recover_session, recovery_blocker } from '../src/cli/recover.js'
 import { continuation_awaits_person, continue_recovered_session } from '../src/sessions/continuation.js'
 import { get_boot_id } from '../src/sessions/lock.js'
 import { workspace_config_hash } from '../src/sessions/recovery.js'
@@ -160,6 +160,82 @@ describe( `continuation awaiting a person`, () => {
         expect( continuation_awaits_person( { continuation: `blocked`, recovery_error: `Recovery pane identity changed` } ) ).toBe( false )
         expect( continuation_awaits_person( { continuation: `sending`, recovery_error: `Agent input did not become ready` } ) ).toBe( false )
         expect( continuation_awaits_person( null ) ).toBe( false )
+    } )
+
+} )
+
+describe( `host launch recovery`, () => {
+
+    // Docker seams that must never run for a host record
+    const docker_free = f => {
+        const forbidden = name => async () => {
+            throw new Error( `${ name } called for a host launch` )
+        }
+        return {
+            ...f.dependencies,
+            identity: forbidden( `docker identity` ),
+            inspect: forbidden( `docker inspect` ),
+            reconcile: forbidden( `clone reconcile` ),
+            host_files: () => true,
+            entry_alive: () => false,
+            remove_host: session => f.calls.push( [ `remove_host`, session.babysit_id ] ),
+        }
+    }
+    const host = f => Object.assign( f.session, { agent: `claude`, runtime: `host`, container_id: null, container_name: null, image_id: null, docker_id: null } )
+
+    it( `is not blocked on an image; missing host files block`, () => {
+        const f = fixture()
+        try {
+            host( f )
+            expect( recovery_blocker( f.session, { host_files: () => true } ) ).toBeNull()
+            expect( recovery_blocker( f.session, { host_files: () => false } ) ).toBe( `Host session files are missing` )
+            // Docker records keep the image requirement
+            expect( recovery_blocker( { ...f.session, runtime: undefined }, { host_files: () => true } ) ).toContain( `image` )
+        } finally { f.dispose() }
+    } )
+
+    it( `dry-run reaches recoverable and a replay relaunches without any Docker call`, async () => {
+        const f = fixture()
+        const image = process.env.BABYSIT_DOCKER_IMAGE
+        try {
+            host( f )
+            const dependencies = docker_free( f )
+            expect( ( await recover_session( f.session, { dry_run: true }, dependencies ) ).status ).toBe( `recoverable` )
+            expect( ( await recover_session( f.session, {}, dependencies ) ).status ).toBe( `recovered` )
+            expect( process.env.BABYSIT_DOCKER_IMAGE ).toBe( image )
+            expect( f.calls.filter( ( [ name ] ) => [ `start`, `remove_host` ].includes( name ) ).map( ( [ name ] ) => name ) ).toEqual( [ `start`, `remove_host` ] )
+        } finally { f.dispose() }
+    } )
+
+    it( `a live pane counts the entry process as the running agent`, async () => {
+        const f = fixture()
+        try {
+            host( f )
+            const dependencies = { ...docker_free( f ), sessions: async () => [ { name: `pane` } ] }
+            await expect( recover_session( f.session, {}, dependencies ) ).rejects.toThrow( `Agent process is not running` )
+            expect( ( await recover_session( f.session, {}, { ...dependencies, entry_alive: () => true } ) ).status ).toBe( `repaired` )
+        } finally { f.dispose() }
+    } )
+
+    it( `close stops the host launch and removes its files; shutdown keeps them`, async () => {
+        const f = fixture()
+        try {
+            host( f )
+            const calls = []
+            const dependencies = {
+                ...docker_free( f ),
+                stop: async () => {
+                    throw new Error( `docker stop called for a host launch` )
+                },
+                kill: async () => {},
+                stop_host: async session => calls.push( [ `stop_host`, session.babysit_id ] ),
+                remove_host: async session => calls.push( [ `remove_host`, session.babysit_id ] ),
+            }
+            await close_session( f.session, { shutdown: true }, dependencies )
+            expect( calls ).toEqual( [ [ `stop_host`, `launch` ] ] )
+            await close_session( f.session, {}, dependencies )
+            expect( calls ).toEqual( [ [ `stop_host`, `launch` ], [ `stop_host`, `launch` ], [ `remove_host`, `launch` ] ] )
+        } finally { f.dispose() }
     } )
 
 } )

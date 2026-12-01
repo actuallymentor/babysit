@@ -154,3 +154,23 @@ test( `codex sessions without an exit handler get no bridge, and terminal contro
     expect( results[0].message ).toContain( `not a terminal control` )
     await bridge.close()
 } )
+
+test( `a host launch uses the in-process store, never docker exec`, async () => {
+    const calls = []
+    const bridge = create_control_bridge( { ...session, container_id: null, runtime: `host` }, {
+        runner: async () => {
+            throw new Error( `no docker for host launches` )
+        },
+        local_store: async ( input, env ) => {
+            calls.push( { input, env } )
+            return null
+        },
+    } )
+    expect( bridge ).not.toBeNull()
+    bridge.tick()
+    await settle( bridge )
+    expect( calls ).toEqual( [ { input: { action: `take`, launch_id: session.control_id }, env: { BABYSIT_CONTROL_ID: session.control_id } } ] )
+    await bridge.close()
+    // Without the runtime marker a containerless session stays disabled
+    expect( create_control_bridge( { ...session, container_id: null } ) ).toBeNull()
+} )

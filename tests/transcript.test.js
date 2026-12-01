@@ -143,3 +143,66 @@ describe( `durable root identity`, () => {
     } )
 
 } )
+
+describe( `host launch receipts and verification`, () => {
+
+    let root
+    const launch_id = `22222222-2222-2222-2222-222222222222`
+    const id = `20261201-120000-abcdef123456`
+    const session = { babysit_id: id, agent: `claude`, runtime: `host`, completion_capture: { launch_id }, agent_session_id: `native-1`, host_launch: { python: `/usr/bin/python3` } }
+    const roots = () => ( { sessions: join( root, `sessions` ), run: join( root, `run` ) } )
+    const receipts = () => join( root, `sessions`, id, `receipts` )
+    const no_docker = async () => {
+        throw new Error( `no docker for host launches` )
+    }
+
+    beforeEach( () => {
+        root = mkdtempSync( join( tmpdir(), `babysit-host-receipts-` ) )
+        mkdirSync( receipts(), { recursive: true } )
+    } )
+    afterEach( () => rmSync( root, { recursive: true, force: true } ) )
+
+    it( `reads exit and identity receipts in-process, bound to the launch`, async () => {
+        expect( await read_durable_exit( session, { run_command: no_docker, roots: roots() } ) ).toBeNull()
+        writeFileSync( join( receipts(), `${ launch_id }.exit.json` ), JSON.stringify( { version: 1, launch_id, agent: `claude`, exit_status: 0, interrupted: false, exited_at: `2026-12-01T12:00:00Z` } ) )
+        writeFileSync( join( receipts(), `${ launch_id }.json` ), JSON.stringify( { version: 1, launch_id, agent: `claude`, session_id: `native-2`, captured_at: `2026-12-01T12:00:00Z` } ) )
+        expect( await read_durable_exit( session, { run_command: no_docker, roots: roots() } ) ).toMatchObject( { exit_status: 0, interrupted: false } )
+        expect( await refresh_durable_identity( session, { run_command: no_docker, roots: roots() } ) ).toMatchObject( { session_id: `native-2` } )
+    } )
+
+    it( `fails closed on oversized, linked or foreign receipts`, async () => {
+        const file = join( receipts(), `${ launch_id }.exit.json` )
+        writeFileSync( file, `x`.repeat( 5_000 ) )
+        await expect( read_durable_exit( session, { roots: roots() } ) ).rejects.toThrow( /Oversized/ )
+
+        rmSync( file )
+        writeFileSync( join( root, `other.json` ), `{}` )
+        symlinkSync( join( root, `other.json` ), file )
+        await expect( read_durable_exit( session, { roots: roots() } ) ).rejects.toThrow( /Unreadable durable session receipt/ )
+
+        rmSync( file )
+        writeFileSync( file, JSON.stringify( { version: 1, launch_id: `33333333-3333-3333-3333-333333333333`, agent: `claude`, exit_status: 0, interrupted: false, exited_at: `2026-12-01T12:00:00Z` } ) )
+        await expect( read_durable_exit( session, { roots: roots() } ) ).rejects.toThrow( `Invalid durable session receipt` )
+    } )
+
+    it( `verifies against the host store with the launch's python, no Docker`, async () => {
+        const calls = []
+        await verify_session_transcript( { ...session, launch_spec: { environment: { CLAUDE_CONFIG_DIR: `/cfg` } } }, {
+            run_command: async ( command, args ) => calls.push( [ command, ...args ] ),
+        } )
+        expect( calls ).toEqual( [ [ `/usr/bin/python3`, `-I`, `-c`, CHECK_TRANSCRIPT, `claude`, `native-1`, `/cfg/projects`, `/cfg/plans`, `/cfg/todos` ] ] )
+
+        await expect( verify_session_transcript( session, { run_command: async () => {
+            throw new Error( `exit 1` )
+        } } ) ).rejects.toThrow( `Exact conversation could not be read from the host store: native-1` )
+    } )
+
+    it( `finds a real conversation in a host store through the actual Python program`, async () => {
+        const project = join( root, `cfg`, `projects`, `-work` )
+        mkdirSync( project, { recursive: true } )
+        writeFileSync( join( project, `native-1.jsonl` ), `${ JSON.stringify( { sessionId: `native-1`, type: `user` } ) }\n` )
+        await verify_session_transcript( { ...session, host_launch: {}, launch_spec: { environment: { CLAUDE_CONFIG_DIR: join( root, `cfg` ) } } } )
+        await expect( verify_session_transcript( { ...session, agent_session_id: `missing`, host_launch: {}, launch_spec: { environment: { CLAUDE_CONFIG_DIR: join( root, `cfg` ) } } } ) ).rejects.toThrow( /host store/ )
+    } )
+
+} )

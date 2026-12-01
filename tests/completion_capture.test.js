@@ -302,6 +302,17 @@ main()
         expect( settings.hooks.Stop ).toHaveLength( 2 )
         for( const name of [ `SessionStart`, `UserPromptSubmit`, `StopFailure`, `Notification` ] ) expect( settings.hooks[ name ] ).toHaveLength( 1 )
         expect( settings.hooks.Notification[ 0 ].matcher ).toBe( `permission_prompt` )
+        // Docker's command stays byte-identical
+        expect( settings.hooks.Stop[ 1 ].hooks[ 0 ].command ).toBe( `python3 ${ COMPLETION_HELPER_PATH } claude` )
+    } )
+
+    it( `shell-quotes host interpreter and helper paths`, () => {
+        const settings = add_completion_hooks( {}, `claude`, { python: `/usr/bin/python3`, helper: `/home/a b/it's/capture.py` } )
+        const { command } = settings.hooks.Stop[ 0 ].hooks[ 0 ]
+        expect( command ).toBe( `/usr/bin/python3 '/home/a b/it'\\''s/capture.py' claude` )
+        // The shell hands python exactly the path
+        const argv = spawnSync( `sh`, [ `-c`, command.replace( `/usr/bin/python3`, `printf '%s\\n'` ) ], { encoding: `utf8` } ).stdout.trim().split( `\n` )
+        expect( argv ).toEqual( [ `/home/a b/it's/capture.py`, `claude` ] )
     } )
 
     describe( `launch event channel`, () => {

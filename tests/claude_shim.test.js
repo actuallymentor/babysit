@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { CLAUDE_SHIM_SOURCE } from '../src/docker/assets/claude_shim.js'
 
 const shim = new URL( `../src/docker/assets/claude-shim.sh`, import.meta.url ).pathname
 let root
@@ -95,6 +96,15 @@ describe( `claude shim`, () => {
         const missing = run( { env: { PATH: `${ join( root, `shim` ) }:/usr/bin:/bin` } } )
         expect( missing.code ).toBe( 127 )
         expect( missing.err ).toBe( `claude: not found on PATH` )
+    } )
+
+    it( `embeds a byte-identical copy for host launches (compiled binaries have no assets dir)`, () => {
+        expect( CLAUDE_SHIM_SOURCE ).toBe( readFileSync( shim, `utf8` ) )
+    } )
+
+    it( `keeps the token for a host account env, which carries no hot-swap flag`, () => {
+        // Host prepare writes exactly this line; the shim must not unset it
+        expect( run( { account: `CLAUDE_CODE_OAUTH_TOKEN=host-token\n` } ).out ).toBe( `token=host-token args=-p hi` )
     } )
 
 } )

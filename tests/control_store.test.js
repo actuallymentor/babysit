@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, writeFileSync, rmSync, symlinkSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -96,4 +96,17 @@ test( `exit and stuck requests queue like other controls`, () => {
         expect( request( { action: `status`, id } ).status ).toBe( `applied` )
     }
     expect( () => request( { action: `enqueue`, id: randomUUID(), operation: `reboot` } ) ).toThrow( /Invalid control operation/ )
+} )
+
+test( `refuses a control dir that is shared or not a real directory`, () => {
+    const { root, launch_id, request } = fixture()
+    const directory = join( root, `.babysit-control-${ launch_id }` )
+    mkdirSync( directory, { mode: 0o755 } )
+    chmodSync( directory, 0o755 )
+    expect( () => request( { action: `take` } ) ).toThrow( `Unsafe control directory` )
+
+    rmSync( directory, { recursive: true } )
+    mkdirSync( join( root, `elsewhere` ), { mode: 0o700 } )
+    symlinkSync( join( root, `elsewhere` ), directory )
+    expect( () => request( { action: `take` } ) ).toThrow( `Unsafe control directory` )
 } )
