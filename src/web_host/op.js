@@ -136,9 +136,9 @@ export const run_web_op = async ( op, {
             // Marks first: a close that dies half-way still leaves the clone
             // protected (prune skips archived families) and the queue paused
             const thread_id = op.thread_id || session.thread_id || session.babysit_id
-            update( session.babysit_id, { archived_at: new Date( now() ).toISOString() } )
-            archive_thread( thread_id, { root: threads_root, now } )
             try {
+                update( session.babysit_id, { archived_at: new Date( now() ).toISOString() } )
+                archive_thread( thread_id, { root: threads_root, now } )
                 await close( session, {}, { lock: held, stop } )
             } catch ( error ) {
                 // Still running: an archive mark and a paused queue would hide it from every view

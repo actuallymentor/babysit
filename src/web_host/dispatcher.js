@@ -9,7 +9,7 @@ import { generate_session_id, list_stored_sessions, load_session, session_origin
 import { list_sessions } from '../tmux/session.js'
 import { claim_due_wakes, read_archived, schedule_wake, unarchive_thread } from '../threads/archive.js'
 import { thread_id_of } from '../threads/identity.js'
-import { thread_dir } from '../threads/journal.js'
+import { thread_dir, update_thread_meta } from '../threads/journal.js'
 import { apply_queue_op, edit_queue, mutate_queue } from '../threads/queue.js'
 import { ASKS_DIR, THREADS_DIR, WEB_HOST_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
 import { web_bridge_initialized } from '../web_bridge/bridge.js'
@@ -253,11 +253,13 @@ export const create_dispatcher = ( {
         case `wake`: {
             if( !known_thread( request.thread_id ) ) refuse( `Unknown thread` )
             const ref = { thread_id: request.thread_id }
-            // A time (or null without words) only schedules; nothing launches
-            const schedule = typeof request.wake_at === `string` || request.wake_at === null && request.text === undefined
+            // Words mean wake now (contract); a time or null without words only schedules
+            const schedule = request.text === undefined && ( typeof request.wake_at === `string` || request.wake_at === null )
             if( !schedule ) return wake_now( request.thread_id, request.text, request.request_id )
+            // `babysit archive` marks launches only: promote that mark so it can carry a schedule
+            const legacy = !read_archived( request.thread_id, { root: threads_root } ) && thread_launches( request.thread_id, sessions() ).find( launch => launch.archived_at )
+            if( legacy ) update_thread_meta( request.thread_id, meta => ( { ...meta, archived: { at: legacy.archived_at, wake_at: null, queue_paused: false } } ), { root: threads_root } )
             if( !schedule_wake( request.thread_id, request.wake_at, { root: threads_root } ) ) refuse( `That thread is not archived` )
-            if( request.text ) queue_first( request.thread_id, request.text, request.request_id )
             return { message: request.wake_at ? `Wakes at ${ new Date( Date.parse( request.wake_at ) ).toISOString() }` : `Scheduled wake cleared`, ref }
         }
 
