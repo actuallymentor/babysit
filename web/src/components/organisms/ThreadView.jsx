@@ -305,8 +305,10 @@ export function ThreadView( { thread_id } ) {
     const composer_ref = useRef( null )
     // Follow new messages while you are at the bottom, as a messenger does
     const stick_ref = useRef( true )
-    // Narrow screens: where we're at starts folded to one line, opened on demand
-    const [ strip, set_strip ] = useState( false )
+    // Where we're at: open by default; folding it (rail or strip) is one synced
+    // pref, so the choice holds across threads and devices
+    const strip = model.prefs.view.where_rail
+    const set_strip = open => patch_prefs( { view: { ...model.prefs.view, where_rail: open } } )
     const [ report_sheet, set_report_sheet ] = useState( false )
     const [ queue_open, set_queue_open ] = useState( false )
     const [ dropped, set_dropped ] = useState( [] )
@@ -439,8 +441,8 @@ export function ThreadView( { thread_id } ) {
     const where_at = where?.at || Date.parse( doc?.updated_at ) || null
     const agent_name = AGENT_NAMES[ agent ] || agent || `The agent`
     const can_report = Boolean( session?.live ) && can( session, `report` )
-    const rail_open = model.prefs.view.where_rail
-    const toggle_rail = () => patch_prefs( { view: { ...model.prefs.view, where_rail: !rail_open } } )
+    const rail_open = strip
+    const toggle_rail = () => set_strip( !rail_open )
     // The running turn's card: plan step and elapsed time
     const active_index = plan.findIndex( step => step.status === `active` )
     const live = working ? {

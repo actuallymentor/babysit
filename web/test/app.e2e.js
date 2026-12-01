@@ -451,7 +451,8 @@ try {
         assert.equal( await phone.$( `nav[aria-label="Main"]` ), null )
         // No side rail on a phone: where we're at is the strip, the report a sheet
         assert.equal( await phone.$( `aside[aria-label="Where we're at"]` ), null )
-        await phone.click( `section[aria-label="Where we're at"] button[aria-controls="where-panel"]` )
+        // Open by default, with the fold shared across threads (synced pref)
+        if( !await phone.$( `#where-panel` ) ) await phone.click( `section[aria-label="Where we're at"] button[aria-controls="where-panel"]` )
         await phone.waitForSelector( `#where-panel [aria-label="Plan"] li` )
         await click_text( phone, `#where-panel button`, `Status report` )
         await phone.waitForSelector( `dialog[open] [aria-label="Suggested follow-ups"]`, { timeout: 8_000 } )

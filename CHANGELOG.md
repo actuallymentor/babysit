@@ -15,7 +15,7 @@
 - Web queue says why due items are on hold ("on hold: dialog open", input not empty, starting up, logged out, usage limit) instead of "next on idle".
 
 ### Changed
-- Web "Where we're at" starts collapsed on every visit.
+- Web "Where we're at" is open by default; folding it is remembered across threads and devices (synced view pref, rail and phone strip alike).
 - TL;DRs and "where we're at" use each family's workhorse (Claude Opus, Codex/OpenCode `gpt-6.2-sol`) instead of the smallest model; `web.codex_summary_model` overrides (`codex_small_model` still read).
 - Unread clears only on Mark read (web, watch space) or when a new turn starts from idle, no longer on any tmux input. A monitor's first look settles older stamps the old way once, so upgrading doesn't resurrect them.
 
