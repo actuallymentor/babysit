@@ -43,6 +43,17 @@ export const column_of = row => row.needs ? `needs` : row.session?.activity === 
 // `directory` is the host's last two path levels; `workspace` is only a hash
 const repo_name = session => session.directory.split( `/` ).filter( Boolean ).pop() || `Unknown repo`
 
+/**
+ * One name per thread. Launches get a slug (`thread-view-phone`); the agent
+ * writes a human title. The title stands in for a slug-shaped name (lowercase
+ * words joined by - or _), so a name you typed yourself ("Payments", "payments")
+ * always wins. There is no "user-set" flag on the host, hence the shape test.
+ * @param {string} name - Thread name
+ * @param {string} [title] - The agent's human title
+ * @returns {string}
+ */
+export const display_name = ( name, title ) => title && /^[a-z0-9]+(?:[-_][a-z0-9]+)+$/.test( name || `` ) ? title : name
+
 // ── Rows ────────────────────────────────────────────────────────────
 
 /**
@@ -59,6 +70,7 @@ export const build_rows = ( sessions, prefs, asks, server_needs = null ) => sess
         thread_id: session.thread_id,
         session,
         name: session.name,
+        title: display_name( session.name, session.title ),
         repo_key: session.repo_key,
         repo: repo_name( session ),
         needs,

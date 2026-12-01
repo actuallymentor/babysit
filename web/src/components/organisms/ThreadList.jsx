@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
-import { useParams } from 'react-router-dom'
-import { ChevronDown, CircleCheck, FolderGit2, History, LifeBuoy, ListChecks, Moon, Plus, RotateCcw, Search, Snowflake, Power, Archive, MailOpen, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMatch } from 'react-router-dom'
+import { ChevronDown, CircleCheck, FolderGit2, History, LifeBuoy, ListChecks, Moon, PanelLeftClose, Plus, RotateCcw, Search, SlidersHorizontal, Snowflake, Power, Archive, MailOpen, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Count } from '../atoms/Badge.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
+import { Switch } from '../atoms/Switch.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { ThreadRow } from '../molecules/ThreadRow.jsx'
 import { group_rows, matches, nest_forks, sort_rows } from '../../modules/triage.js'
@@ -12,6 +13,7 @@ import { use_model } from '../../modules/triage.js'
 import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
 import { bulk, recover, resume } from '../../modules/actions.js'
 import { ago } from '../../modules/format.js'
+import { use_desktop } from '../../hooks/use_media.js'
 
 const Panel = styled.div`
     display: grid;
@@ -20,9 +22,13 @@ const Panel = styled.div`
     padding-bottom: 1rem;
 `
 
+// Search plus one View button: the rarely changed list options live behind it
 const Tools = styled.div`
-    display: grid;
-    gap: 0.5rem;
+    align-items: center;
+    display: flex;
+    gap: 0.25rem;
+
+    > label { flex: 1; min-width: 0; }
 `
 
 const SearchBox = styled.label`
@@ -42,19 +48,32 @@ const SearchBox = styled.label`
     kbd { border: 1px solid var(--line); border-radius: 0.25rem; color: var(--muted); font-size: 0.6875rem; padding: 0 0.3rem; }
 `
 
-const Controls = styled.div`
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    justify-content: space-between;
-
-    > div { align-items: center; display: flex; gap: 0.25rem; }
+const ViewAnchor = styled.div`
+    position: relative;
 `
 
-const Toggle = styled( Button ).attrs( { $bare: true, $icon: true, type: `button` } )`
-    color: ${ ( { 'aria-pressed': pressed } ) => pressed ? `var(--primary)` : `var(--muted)` };
-    background: ${ ( { 'aria-pressed': pressed } ) => pressed ? `var(--soft)` : `transparent` };
+const ViewButton = styled( Button ).attrs( { $bare: true, $icon: true, type: `button` } )`
+    color: ${ ( { 'aria-expanded': open, $changed } ) => open || $changed ? `var(--primary)` : `var(--muted)` };
+    background: ${ ( { 'aria-expanded': open } ) => open ? `var(--soft)` : `transparent` };
+`
+
+const ViewPanel = styled.div`
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.75rem;
+    position: absolute;
+    right: 0;
+    top: calc(100% + 0.375rem);
+    width: 15rem;
+    z-index: 5;
+
+    > div:first-child { align-items: center; display: flex; justify-content: space-between; }
+    > div:first-child span { font-weight: 500; }
+    > button { justify-content: flex-start; }
 `
 
 const Section = styled.section`
@@ -146,6 +165,49 @@ const HistorySearch = styled( SearchBox )`
 `
 
 /**
+ * View options in one popover: sort, group by repo, bulk select and, on
+ * desktop, collapsing the sidebar. Outside click and Escape close it without
+ * undoing anything.
+ */
+function ViewMenu( { view, set_view, selecting, toggle_selecting } ) {
+    const [ open, set_open ] = useState( false )
+    const desktop = use_desktop()
+    const anchor = useRef( null )
+
+    useEffect( () => {
+        if( !open ) return
+        const outside = event => !anchor.current?.contains( event.target ) && set_open( false )
+        const escape = event => event.key === `Escape` && set_open( false )
+        document.addEventListener( `pointerdown`, outside )
+        document.addEventListener( `keydown`, escape )
+        return () => {
+            document.removeEventListener( `pointerdown`, outside )
+            document.removeEventListener( `keydown`, escape )
+        }
+    }, [ open ] )
+
+    return <ViewAnchor ref={ anchor }>
+        <ViewButton $changed={ view.sort !== `recent` || !view.group_repo } aria-expanded={ open } aria-haspopup="dialog" aria-label="View options" onClick={ () => set_open( !open ) } title="View options">
+            <SlidersHorizontal aria-hidden="true" strokeWidth={ 1.5 } />
+        </ViewButton>
+        { open && <ViewPanel aria-label="View options" role="dialog">
+            <div>
+                <span>Sort</span>
+                <Segmented change={ sort => set_view( { sort } ) } label="Sort" options={ [ [ `recent`, `Recent` ], [ `state`, `State` ] ] } value={ view.sort } />
+            </div>
+            <Switch change={ group_repo => set_view( { group_repo } ) } checked={ view.group_repo } label="Group by repo" />
+            <Button $bare aria-pressed={ selecting } onClick={ () => {
+                toggle_selecting()
+                set_open( false )
+            } } type="button">
+                <ListChecks aria-hidden="true" strokeWidth={ 1.5 } />{ selecting ? `Stop selecting` : `Select threads` }
+            </Button>
+            { desktop && <Button $bare onClick={ () => set_view( { rail: true } ) } type="button"><PanelLeftClose aria-hidden="true" strokeWidth={ 1.5 } />Collapse sidebar</Button> }
+        </ViewPanel> }
+    </ViewAnchor>
+}
+
+/**
  * Every thread with triage built in: Needs you on top, then threads (sorted,
  * optionally grouped by repo, forks nested), the quiet drawer and history.
  * Shared by the desktop sidebar and the phone Threads tab.
@@ -155,7 +217,8 @@ const HistorySearch = styled( SearchBox )`
 export function ThreadList( { new_thread } ) {
 
     const model = use_model()
-    const { thread_id: open_id } = useParams()
+    // The list renders outside <Routes>, so match the path instead of useParams
+    const open_id = useMatch( `/t/:thread_id` )?.params.thread_id
     const cursor = use_store( state => state.ui.cursor )
     const selection = use_store( state => state.ui.selection )
     const query = use_store( state => state.ui.query || `` )
@@ -177,10 +240,15 @@ export function ThreadList( { new_thread } ) {
     useEffect( () => set_ui( { order } ), [ order_key ] )
 
     const set_view = patch => patch_prefs( { view: { ...view, ...patch } } )
+    const toggle_selecting = () => {
+        set_selecting( !selecting )
+        set_ui( { selection: [] } )
+    }
     const selected_sessions = model.rows.filter( row => selection.includes( row.thread_id ) ).map( row => row.session )
-    const row_props = row => ( {
+    const row_props = ( row, context = `list` ) => ( {
         active: row.thread_id === open_id,
         compact: view.density === `compact`,
+        context,
         cursor: row.thread_id === cursor,
         label_colors,
         row,
@@ -190,23 +258,14 @@ export function ThreadList( { new_thread } ) {
 
     return <Panel>
 
-        { /* Search and view controls; every toggle is a synced pref */ }
+        { /* Search plus the View popover; every option is a synced pref */ }
         <Tools>
             <SearchBox>
                 <Search aria-hidden="true" strokeWidth={ 1.5 } />
                 <input aria-label="Search threads" data-search onChange={ event => set_ui( { query: event.target.value } ) } placeholder="Search threads" type="search" value={ query } />
                 <kbd aria-hidden="true">/</kbd>
             </SearchBox>
-            <Controls>
-                <Segmented change={ sort => set_view( { sort } ) } label="Sort" options={ [ [ `recent`, `Recent` ], [ `state`, `State` ] ] } value={ view.sort } />
-                <div>
-                    <Toggle aria-label="Group by repo" aria-pressed={ view.group_repo } onClick={ () => set_view( { group_repo: !view.group_repo } ) } title="Group by repo"><FolderGit2 aria-hidden="true" strokeWidth={ 1.5 } /></Toggle>
-                    <Toggle aria-label="Select threads" aria-pressed={ selecting } onClick={ () => {
-                        set_selecting( !selecting )
-                        set_ui( { selection: [] } )
-                    } } title="Select threads"><ListChecks aria-hidden="true" strokeWidth={ 1.5 } /></Toggle>
-                </div>
-            </Controls>
+            <ViewMenu selecting={ selecting } set_view={ set_view } toggle_selecting={ toggle_selecting } view={ view } />
         </Tools>
 
         { /* Needs you: ranked by the server (ask > stuck > auth > finished > dry) */ }
@@ -214,7 +273,7 @@ export function ThreadList( { new_thread } ) {
             <h2 id="needs-heading">Needs you { needs.length > 0 && <Count>{ needs.length }</Count> }</h2>
             { needs.length === 0
                 ? <Empty><CircleCheck aria-hidden="true" strokeWidth={ 1.5 } />Nothing needs you</Empty>
-                : <ul>{ needs.map( row => <ThreadRow key={ row.thread_id } { ...row_props( row ) } /> ) }</ul> }
+                : <ul>{ needs.map( row => <ThreadRow key={ row.thread_id } { ...row_props( row, `needs` ) } /> ) }</ul> }
         </Section>
 
         { /* Threads */ }
@@ -226,7 +285,7 @@ export function ThreadList( { new_thread } ) {
                     <FolderGit2 aria-hidden="true" strokeWidth={ 1.5 } /><span>{ group.name }</span>
                     { new_thread && <Button $bare $icon aria-label={ `New thread in ${ group.name }` } onClick={ () => new_thread( { repo_key: group.rows[ 0 ]?.session.repo_key || group.key } ) } type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
                 </RepoHeader> }
-                <ul>{ group.rows.map( row => <ThreadRow key={ row.thread_id } { ...row_props( row ) } /> ) }</ul>
+                <ul>{ group.rows.map( row => <ThreadRow key={ row.thread_id } { ...row_props( row, view.group_repo ? `grouped` : `list` ) } /> ) }</ul>
             </div> ) }
         </Section>
 
@@ -285,10 +344,7 @@ export function ThreadList( { new_thread } ) {
             <Button $quiet $icon aria-label="Restart" disabled={ !selection.length } onClick={ () => bulk( `restart`, selected_sessions ) } title="Restart"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } /></Button>
             <Button $quiet $icon aria-label="Archive" disabled={ !selection.length } onClick={ () => bulk( `archive`, selected_sessions ) } title="Archive"><Archive aria-hidden="true" strokeWidth={ 1.5 } /></Button>
             <Button $quiet $icon aria-label="Close selected" disabled={ !selection.length } onClick={ () => bulk( `close`, selected_sessions ) } title="Close"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Button>
-            <Button $bare $icon aria-label="Stop selecting" onClick={ () => {
-                set_selecting( false )
-                set_ui( { selection: [] } )
-            } }><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+            <Button $bare $icon aria-label="Stop selecting" onClick={ toggle_selecting }><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         </BulkBar> }
 
     </Panel>

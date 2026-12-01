@@ -79,19 +79,26 @@ try {
         assert.deepEqual( needs, [ `th-ask`, `th-stuck`, `th-limit`, `th-done`, `th-dry` ] )
 
         await page.click( `[data-thread="th-done"] a` )
-        await page.waitForSelector( `#reply-heading` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
         await page.keyboard.press( `e` )
         await posted( request => request.path === `/api/sessions/bs-done/actions` && request.body.action === `read` )
         await page.waitForFunction( () => location.pathname === `/t/th-ask` )
         await page.waitForFunction( () => !document.querySelector( `#needs-heading + ul [data-thread="th-done"]` ) )
     } )
 
-    await step( `thread status page renders summary, plan, reply, timeline, queue`, async () => {
+    await step( `thread page: summary strip, stream with the latest reply open, queue chip`, async () => {
         await go( page, `/t/th-run` )
-        await page.waitForSelector( `[aria-label="Plan"] li` )
-        const body = await text_of( page, `main` )
-        for( const expected of [ `Where we're at`, `Latest reply`, `Timeline`, `Queue`, `thread-view-phone` ] ) assert.match( body, new RegExp( expected ) )
         await page.waitForSelector( `[aria-label="Timeline"] li` )
+        const body = await text_of( page, `main` )
+        for( const expected of [ `Where we're at`, `Phone layout for thread view`, `thread-view-phone`, `Claude is working` ] ) assert.match( body, new RegExp( expected ) )
+        // Newest turn starts open: its full reply is the stream's last bubble
+        assert.match( await text_of( page, `[aria-label="Timeline"]` ), /Started on the bottom tab bar/ )
+        // Strip opens into the plan
+        if( !await page.$( `[aria-label="Plan"]` ) ) await page.click( `[aria-label="Where we're at"] button` )
+        await page.waitForSelector( `[aria-label="Plan"] li` )
+        // Queue is a chip that opens the list
+        await page.waitForFunction( () => document.querySelector( `[aria-controls="queue-panel"]` )?.textContent.includes( `3 queued` ) )
+        await page.click( `[aria-controls="queue-panel"]` )
         await page.waitForFunction( () => document.querySelectorAll( `[aria-label="Queued messages"] li` ).length === 3 )
         assert.match( await text_of( page, `[aria-label="Queued messages"]` ), /delivery uncertain/ )
         assert.ok( await page.$( `button::-p-text(Resend)` ) )
@@ -101,9 +108,9 @@ try {
         await go( page, `/t/th-run` )
         await page.waitForFunction( () => document.querySelectorAll( `[aria-label="Queued messages"] li` ).length === 3 )
         await page.type( `textarea[aria-label="Message"]`, `Run lint after the e2e pass` )
-        await click_text( page, `button`, `Queue` )
-        await page.click( `input[name="trigger"]:nth-of-type(1)` ).catch( () => {} )
-        await click_text( page, `button`, `Add to queue` )
+        // Queue options sit on Send's ▾
+        await page.click( `[aria-label="Queue options"]` )
+        await click_text( page, `[role="menuitem"]`, `Queue for idle` )
         const add = await posted( request => request.path === `/api/sessions/bs-run/queue` && request.body.op === `add` )
         assert.equal( add.body.item.trigger, `idle` )
         assert.equal( add.body.item.text, `Run lint after the e2e pass` )
@@ -130,6 +137,8 @@ try {
         assert.match( await text_of( page, `[aria-label="Queued messages"]` ), /dormant/ )
 
         await go( page, `/t/th-closed-1` )
+        await page.waitForSelector( `[aria-controls="queue-panel"]` )
+        await page.click( `[aria-controls="queue-panel"]` )
         await page.waitForFunction( () => document.querySelector( `[aria-label="Queued messages"]` )?.textContent.includes( `Pick the meters back up tomorrow` ) )
         await page.click( `[aria-label="Queued messages"] li:first-child [aria-label="Remove"]` )
         const remove = await posted( request => request.path === `/api/host` && request.body?.kind === `queue` && request.body.op === `remove` )
@@ -153,11 +162,16 @@ try {
         await go( page, `/` )
         await page.waitForSelector( `#needs-heading` )
         await page.keyboard.press( `n` )
+        // Most recent repo is preselected as a chip; clear it to search
+        await page.waitForSelector( `dialog[open] [aria-label="Clear repo"]` )
+        await page.click( `dialog [aria-label="Clear repo"]` )
         await page.waitForSelector( `dialog[open] [aria-label="Search repos"]` )
         await page.type( `[aria-label="Search repos"]`, `couch` )
         await click_text( page, `[role="option"]`, `couchcaster` )
         await click_text( page, `dialog [role="radio"]`, `Codex` )
         await page.type( `#first-message`, `Add retry logging` )
+        await click_text( page, `dialog button`, `Options` )
+        await page.waitForSelector( `#thread-name` )
         await page.type( `#thread-name`, `retry-logs` )
         await click_text( page, `dialog button`, `Launch` )
         const launch = await posted( request => request.body?.kind === `launch` )
@@ -174,7 +188,7 @@ try {
 
     await step( `close always confirms (x key)`, async () => {
         await go( page, `/t/th-done` )
-        await page.waitForSelector( `#reply-heading` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
         await page.keyboard.press( `x` )
         await page.waitForSelector( `dialog[open] [data-confirm]` )
         await click_text( page, `dialog[open] button`, `Cancel` )
@@ -215,15 +229,18 @@ try {
 
     await step( `prefs: view toggles are host requests`, async () => {
         await go( page, `/` )
-        await page.click( `[aria-label="Group by repo"]` )
-        const prefs = await posted( request => request.body?.kind === `prefs` && request.body.patch.view )
-        assert.equal( prefs.body.patch.view.group_repo, true )
+        // Grouped by default; the toggle lives in the View options popover
         await page.waitForSelector( `[aria-label="New thread in babysit"]` )
+        await page.click( `[aria-label="View options"]` )
+        await click_text( page, `[role="dialog"][aria-label="View options"] label`, `Group by repo` )
+        const prefs = await posted( request => request.body?.kind === `prefs` && request.body.patch.view )
+        assert.equal( prefs.body.patch.view.group_repo, false )
+        await page.waitForFunction( () => !document.querySelector( `[aria-label="New thread in babysit"]` ) )
     } )
 
     await step( `capability gating: old monitor shows restart notices`, async () => {
         await go( page, `/t/th-parked` )
-        await page.waitForSelector( `#reply-heading` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
         assert.match( await text_of( page, `main` ), /Restart session to enable/ )
         assert.equal( await page.$( `[aria-label="Attach image"]` ), null )
         await page.click( `[aria-label="Thread actions"]` )
@@ -275,8 +292,9 @@ try {
         fixture.set_sse( false )
         const fallback = await open_page()
         await fallback.waitForSelector( `#needs-heading + ul [data-thread="th-ask"]` )
-        fixture.state.sessions.find( session => session.session_id === `bs-dry` ).name = `queue-docs-renamed`
-        await fallback.waitForFunction( () => document.body.textContent.includes( `queue-docs-renamed` ), { timeout: 8_000 } )
+        // Rows show the human title, so rename that
+        fixture.state.sessions.find( session => session.session_id === `bs-dry` ).title = `Queue docs renamed`
+        await fallback.waitForFunction( () => document.body.textContent.includes( `Queue docs renamed` ), { timeout: 8_000 } )
         fixture.set_sse( true )
         await fallback.close()
     } )

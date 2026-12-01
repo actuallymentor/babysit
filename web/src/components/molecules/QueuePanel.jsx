@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowDown, ArrowUp, Clock, GripVertical, Hourglass, Pause, Pencil, Play, Repeat, RotateCw, Trash2, Zap } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, Clock, GripVertical, Hourglass, ListOrdered, Pause, Pencil, Play, Repeat, RotateCw, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
@@ -8,17 +8,54 @@ import { can, host_op, queue_op } from '../../modules/data.js'
 import { submit, toast } from '../../modules/store.js'
 import { clock } from '../../modules/format.js'
 
+// Opens above the composer; the list scrolls inside so the composer stays put
 const Card = styled.section`
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 0.75rem;
+    box-shadow: 0 -4px 18px rgb(0 0 0 / 6%);
     display: grid;
     gap: 0.5rem;
-    padding: 0.75rem 1rem 1rem;
+    margin-bottom: 0.5rem;
+    max-height: min(45vh, 28rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0.5rem 0.75rem 0.75rem;
 
     > header { align-items: center; display: flex; gap: 0.5rem; justify-content: space-between; min-height: 2.25rem; }
     > header h2 { align-items: center; display: flex; font-size: 1rem; gap: 0.5rem; margin: 0; }
+    > header > div { display: flex; gap: 0.5rem; }
     ol { display: grid; gap: 0.25rem; list-style: none; margin: 0; padding: 0; }
+`
+
+// Composer-row chip: how many, and when the next one fires
+const Chip = styled.button`
+    align-items: center;
+    background: ${ ( { $uncertain } ) => $uncertain ? `color-mix(in srgb, var(--warning) 14%, var(--surface))` : `var(--soft)` };
+    border: 1px solid ${ ( { $uncertain } ) => $uncertain ? `var(--warning)` : `var(--line)` };
+    border-radius: 999px;
+    color: var(--text);
+    cursor: pointer;
+    display: inline-flex;
+    font: inherit;
+    font-size: 0.8125rem;
+    gap: 0.375rem;
+    min-height: 2rem;
+    min-width: 0;
+    padding: 0 0.625rem;
+    position: relative;
+    transition: background 160ms ease;
+
+    &::before { content: ''; inset: -0.375rem 0; position: absolute; }
+    &:hover { background: var(--hover); }
+    > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    svg { color: ${ ( { $uncertain } ) => $uncertain ? `var(--warning)` : `var(--muted)` }; flex-shrink: 0; height: 0.875rem; width: 0.875rem; }
+    > svg:last-child { transition: transform 160ms ease; }
+    &[aria-expanded='true'] > svg:last-child { transform: rotate(180deg); }
+
+    > span small { font-size: inherit; }
+    /* Phones: just the count, so the chip and Send share a row */
+    @media (max-width: 30rem) { > span small { display: none; } }
 `
 
 const Item = styled.li`
@@ -66,6 +103,30 @@ const TRIGGER = {
 
 const STATE_LABELS = { sending: `sending…`, delivered: `delivered`, uncertain: `delivery uncertain` }
 
+/** Items still waiting to go (delivered ones linger briefly on the host). */
+export const waiting_items = queue => queue.items.filter( item => item.state !== `delivered` )
+
+/**
+ * The queue at a glance: a chip in the composer row, absent when nothing is
+ * queued. Amber when a delivery is uncertain; click opens the full list.
+ * @param {Object} props
+ * @param {Object} props.queue - `{ paused, items }`
+ * @param {boolean} props.open - The list is showing
+ * @param {Function} props.toggle - Open or close the list
+ */
+export function QueueChip( { queue, open, toggle } ) {
+    const items = waiting_items( queue )
+    if( !items.length ) return null
+    const uncertain = items.some( item => item.state === `uncertain` )
+    const next = TRIGGER[ items[ 0 ].trigger ]
+    const when = uncertain ? `delivery uncertain` : queue.paused ? `paused` : `next ${ next.label( items[ 0 ] ) }`
+    return <Chip $uncertain={ uncertain } aria-controls="queue-panel" aria-expanded={ open } onClick={ toggle } type="button">
+        { uncertain ? <TriangleAlert aria-hidden="true" strokeWidth={ 1.5 } /> : <ListOrdered aria-hidden="true" strokeWidth={ 1.5 } /> }
+        <span>{ items.length } queued<small> · { when }</small></span>
+        <ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
+    </Chip>
+}
+
 /**
  * The thread's host-side queue: reorder (drag or ↑↓), edit, remove, pause,
  * and settle uncertain deliveries. Live threads talk to their monitor; a
@@ -74,19 +135,22 @@ const STATE_LABELS = { sending: `sending…`, delivered: `delivered`, uncertain:
  * @param {Object} props.session - Full session (live), or a closed-thread stand-in
  * @param {string} props.thread_id - Thread the queue belongs to
  * @param {Object} props.queue - `{ paused, items }`
+ * @param {Function} props.close - Hide the list again
  */
-export function QueuePanel( { session, thread_id, queue } ) {
+export function QueuePanel( { session, thread_id, queue, close } ) {
 
     const [ editing, set_editing ] = useState( null )
     const [ drag, set_drag ] = useState( null )
     const [ over, set_over ] = useState( null )
 
-    if( session?.live && !can( session, `queue` ) ) return <Card aria-label="Queue">
-        <header><h2>Queue</h2></header>
+    const done = <Button $bare $icon aria-label="Close queue" onClick={ close } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+
+    if( session?.live && !can( session, `queue` ) ) return <Card aria-label="Queue" id="queue-panel">
+        <header><h2>Queue</h2>{ done }</header>
         <Notice>This session runs an older Babysit. Restart session to enable the queue.</Notice>
     </Card>
 
-    const items = queue.items.filter( item => item.state !== `delivered` )
+    const items = waiting_items( queue )
 
     // Live: the monitor; dormant: the dispatcher edits the store directly
     const run = ( body, label ) => {
@@ -109,15 +173,16 @@ export function QueuePanel( { session, thread_id, queue } ) {
         set_over( null )
     }
 
-    return <Card aria-label="Queue">
+    return <Card aria-label="Queue" id="queue-panel">
         <header>
             <h2>Queue { queue.paused && <Badge><Pause aria-hidden="true" strokeWidth={ 1.5 } />paused</Badge> }</h2>
-            { items.length > 0 && <Button $quiet onClick={ () => run( { op: queue.paused ? `resume` : `pause` }, queue.paused ? `Resume queue` : `Pause queue` ) } type="button">
-                { queue.paused ? <Play aria-hidden="true" strokeWidth={ 1.5 } /> : <Pause aria-hidden="true" strokeWidth={ 1.5 } /> }{ queue.paused ? `Resume` : `Pause` }
-            </Button> }
+            <div>
+                { items.length > 0 && <Button $quiet onClick={ () => run( { op: queue.paused ? `resume` : `pause` }, queue.paused ? `Resume queue` : `Pause queue` ) } type="button">
+                    { queue.paused ? <Play aria-hidden="true" strokeWidth={ 1.5 } /> : <Pause aria-hidden="true" strokeWidth={ 1.5 } /> }{ queue.paused ? `Resume` : `Pause` }
+                </Button> }
+                { done }
+            </div>
         </header>
-
-        { items.length === 0 && <Notice>Nothing queued. Use Queue in the composer to send something on idle, at a time, or on repeat.</Notice> }
 
         <ol aria-label="Queued messages">
             { items.map( ( item, index ) => {
@@ -143,7 +208,8 @@ export function QueuePanel( { session, thread_id, queue } ) {
                         ? <textarea aria-label="Edit queued message" autoFocus onChange={ event => set_editing( { ...editing, text: event.target.value } ) } onKeyDown={ event => {
                             if( event.key === `Escape` ) set_editing( null )
                             if( event.key === `Enter` && ( event.metaKey || event.ctrlKey ) ) save( item )
-                        } } value={ editing.text } />
+                        } } value={ editing.text }
+                        />
                         : <p>{ item.text }</p> }
                     <Tools>
                         { editing?.id === item.id

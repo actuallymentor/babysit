@@ -141,3 +141,7 @@ Round 3 answer: "we're just gonna remove push notifications for now". Plan remov
 - DECIDED 2026-11-30 (yolo exec call, review?): Claude restricted modes use `allowAllUnixSockets` only as a probed fallback + denyRead tmux dirs; host tmux on `~/.babysit/tmux/host.sock`. Codex restricted modes run with **network off** (it reaches tmux sockets and reads `~/.babysitrc` otherwise); revisit via codex permission profiles
 - DECIDED 2026-12-01: host mode is **Linux only** (macOS dropped from host mode; Docker-on-Mac untouched). P1 (Claude, regular + clone) gets implemented, **shipped** in the next release as experimental `--host`, branch pushed + PR. Ubuntu 26.04 accepted as the test host (24.04 assumed similar)
 - SHIPPED 2026-12-01: v2.14.0 experimental `--host` (PR #18). Open, minor: `exit_status` never stored on records (Docker too); `--loop` vs a YAML `on: idle` rule race; Docker-less host machines get no `recover init` unit; Ubuntu 24.04 (tmux 3.4) scope teardown untested. Next phases: P2 Codex, P3 mudbox/sandbox, P4 extract/docs (HOST_MODE_PLAN.md v4)
+
+## 2026-12-01 · UX round 4 picks: interpretations
+- Home: user picked "none" + note "I'd like the card status column thing" → read as: desktop home = Board-style status columns of cards (needs/running/waiting/idle). Verify.
+- th-header not picked, note "very unclear what this is or what it does" → header left as is apart from th-name/th-notify/m-inline. Ask whether the note meant the proposal or the current header.

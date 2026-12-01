@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react'
-import { Check, FolderGit2, Rocket, Search, Sparkles } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation } from 'react-router-dom'
+import { Check, ChevronDown, FolderGit2, Rocket, Search, Sparkles, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Meter } from '../atoms/Meter.jsx'
@@ -9,7 +10,7 @@ import { Sheet } from '../atoms/Sheet.jsx'
 import { Switch } from '../atoms/Switch.jsx'
 import { host, set_ui, toast } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
-import { AGENT_NAMES, ago } from '../../modules/format.js'
+import { AGENT_NAMES, ago, shortcut_hint } from '../../modules/format.js'
 
 const Field = styled.div`
     display: grid;
@@ -24,47 +25,147 @@ const Field = styled.div`
         padding: 0.5rem 0.75rem;
         width: 100%;
     }
-    textarea { min-height: 5rem; resize: vertical; }
+    textarea { line-height: 1.5; min-height: 8.5rem; resize: vertical; }
     input:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); outline: 2px solid transparent; }
 `
 
-const Picker = styled.div`
-    border: 1px solid var(--line);
-    border-radius: 0.5rem;
-    overflow: hidden;
+// Closed: a search field (or the picked repo as a chip). Open: the list floats below it.
+const Combo = styled.div`
+    position: relative;
 
-    > label { align-items: center; border-bottom: 1px solid var(--line); display: flex; gap: 0.5rem; padding: 0 0.75rem; }
+    > label {
+        align-items: center;
+        border: 1px solid var(--border);
+        border-radius: 0.5rem;
+        display: flex;
+        gap: 0.5rem;
+        padding: 0 0.75rem;
+    }
+    > label:focus-within { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); }
     > label svg { color: var(--muted); height: 1rem; width: 1rem; }
-    > label input { background: transparent; border: 0; flex: 1; min-height: 2.5rem; min-width: 0; outline: none; }
-    ul { list-style: none; margin: 0; max-height: 13rem; overflow-y: auto; padding: 0.25rem; }
+    > label input { background: transparent; border: 0; color: var(--text); flex: 1; font: inherit; min-height: 2.5rem; min-width: 0; outline: none; }
+    > label input:focus-visible { box-shadow: none; }
+
+    ul {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 0.5rem;
+        box-shadow: 0 10px 28px rgb(0 0 0 / 14%);
+        left: 0;
+        list-style: none;
+        margin: 0.25rem 0 0;
+        max-height: 15rem;
+        overflow-y: auto;
+        padding: 0.25rem;
+        position: absolute;
+        right: 0;
+        top: 100%;
+        z-index: 2;
+    }
+    li > small { color: var(--muted); display: block; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; padding: 0.375rem 0.5rem 0.125rem; text-transform: uppercase; }
     li button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: grid; gap: 0 0.5rem; grid-template-columns: auto minmax(0, 1fr) auto; min-height: 2.5rem; padding: 0.25rem 0.5rem; text-align: left; width: 100%; }
-    li button:hover, li button[aria-selected='true'] { background: var(--soft); }
+    li button:hover, li button[data-active='true'] { background: var(--hover); }
     li button svg { color: var(--muted); height: 1rem; width: 1rem; }
     li button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     li button small { color: var(--muted); font-size: 0.75rem; grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     li button > svg:last-child { color: var(--primary); grid-row: 1 / 3; grid-column: 3; }
 `
 
-const Row = styled.div`
+// The picked repo: tap the name to change it, × to clear
+const Chip = styled.div`
     align-items: center;
+    background: var(--soft);
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    display: flex;
+    gap: 0.25rem;
+    min-height: 2.5rem;
+    padding: 0 0.25rem 0 0.75rem;
+
+    > button:first-child {
+        align-items: center;
+        background: none;
+        border: 0;
+        color: var(--text);
+        cursor: pointer;
+        display: flex;
+        flex: 1;
+        font: inherit;
+        gap: 0.5rem;
+        min-height: 2.5rem;
+        min-width: 0;
+        padding: 0;
+        text-align: left;
+    }
+    > button:first-child svg { color: var(--primary); flex-shrink: 0; height: 1rem; width: 1rem; }
+    > button:first-child span { font-weight: 600; white-space: nowrap; }
+    > button:first-child small { color: var(--muted); font-size: 0.8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+`
+
+const Row = styled.div`
+    align-items: end;
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem 1rem;
     justify-content: space-between;
 `
 
+// Preset ▾: an inline menu (portals would land behind the modal <dialog>)
+const PresetMenu = styled.div`
+    position: relative;
+
+    > div {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 0.5rem;
+        box-shadow: 0 10px 28px rgb(0 0 0 / 14%);
+        display: grid;
+        min-width: 13rem;
+        padding: 0.25rem;
+        position: absolute;
+        right: 0;
+        top: calc(100% + 0.25rem);
+        z-index: 2;
+    }
+    > div button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: flex; font: inherit; gap: 0.5rem; min-height: 2.5rem; padding: 0 0.5rem; text-align: left; }
+    > div button:hover, > div button:focus-visible { background: var(--hover); outline: none; }
+    > div button svg { color: var(--muted); height: 1rem; width: 1rem; }
+    > div button[aria-checked='true'] svg { color: var(--primary); }
+    > div button small { color: var(--muted); font-size: 0.75rem; margin-left: auto; padding-left: 0.75rem; }
+`
+
+// One line saying what will launch; expands in place to every option
+const Options = styled.div`
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+
+    > button {
+        align-items: center;
+        background: none;
+        border: 0;
+        border-radius: 0.5rem;
+        color: var(--text);
+        cursor: pointer;
+        display: flex;
+        font: inherit;
+        gap: 0.75rem;
+        min-height: 2.75rem;
+        padding: 0 0.75rem;
+        text-align: left;
+        width: 100%;
+    }
+    > button:hover { background: var(--hover); }
+    > button b { font-size: 0.875rem; }
+    > button span { color: var(--muted); flex: 1; font-size: 0.875rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > button svg { color: var(--muted); flex-shrink: 0; height: 1rem; transition: transform 160ms ease; width: 1rem; }
+    > button[aria-expanded='true'] svg { transform: rotate(180deg); }
+    > div { border-top: 1px solid var(--line); display: grid; gap: 1rem; padding: 0.75rem; }
+`
+
 const Switches = styled.div`
     display: grid;
     gap: 0 1.5rem;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-`
-
-const Presets = styled.div`
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-
-    button[aria-pressed='true'] { background: var(--soft); border-color: var(--accent); }
 `
 
 const Accounts = styled.div`
@@ -88,6 +189,28 @@ const Accounts = styled.div`
     button small { color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 `
 
+// Launch stays in view however long the sheet gets
+const Footer = styled.div`
+    align-items: center;
+    background: var(--surface);
+    border-top: 1px solid var(--line);
+    bottom: 0;
+    display: flex;
+    gap: 0.5rem 1rem;
+    justify-content: space-between;
+    margin: 0 -1.25rem -1.25rem;
+    padding: 0.75rem 1.25rem;
+    position: sticky;
+    z-index: 1;
+
+    > span { color: var(--muted); font-size: 0.875rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    kbd { font: inherit; font-size: 0.75rem; }
+    i { font-style: normal; }
+
+    /* Phones have no ⌘ */
+    @media (max-width: 47.99rem) { i, kbd { display: none; } }
+`
+
 const Code = styled.pre`
     background: var(--code-bg);
     border-radius: 0.5rem;
@@ -97,21 +220,206 @@ const Code = styled.pre`
     padding: 0.75rem;
 `
 
+const MODES = [ [ `regular`, `Regular` ], [ `sandbox`, `Sandbox` ], [ `mudbox`, `Mudbox` ] ]
+
 // Busiest window decides headroom: a 90%-used weekly limit blocks a fresh 5-hour one
 const used_of = entry => Math.max( 0, ...( entry.limits || [] ).map( limit => limit.used_percent ?? ( limit.remaining_percent !== null && limit.remaining_percent !== undefined ? 100 - limit.remaining_percent : 0 ) ) )
 
+// Recents first, then alphabetical
+const by_recency = ( first, second ) => ( second.recent_at || 0 ) - ( first.recent_at || 0 ) || first.name.localeCompare( second.name )
+
+/** Close a floating list on outside pointer-down; Escape is handled by its owner. */
+const use_outside = ( open, ref, close ) => {
+
+    // Latest close in a ref: it reads the render's state, the listener lives across renders
+    const close_ref = useRef( close )
+    close_ref.current = close
+
+    useEffect( () => {
+        if( !open ) return
+        const outside = event => !ref.current?.contains( event.target ) && close_ref.current()
+        document.addEventListener( `pointerdown`, outside )
+        return () => document.removeEventListener( `pointerdown`, outside )
+    }, [ open ] )
+
+}
+
 /**
- * New thread: repo (recents first + search), agent, first message, mode,
- * YOLO/Clone/Loop/Docker, name, presets, and the account with most headroom
- * (tap another to override). Submits one `launch` host request.
+ * Repo combobox: closed until focus, recents on focus, search as you type.
+ * A pick becomes a chip; tap it to change, × to clear.
+ * @param {Object} props
+ * @param {Object[]} props.repos - Fleet repos
+ * @param {Object} [props.value] - Picked repo
+ * @param {Function} props.pick - Receives a repo, or null to clear
+ * @param {string[]} props.roots - Launch roots, for the no-match line
+ */
+function RepoPicker( { repos, value, pick, roots } ) {
+
+    const [ editing, set_editing ] = useState( !value )
+    const [ open, set_open ] = useState( false )
+    const [ query, set_query ] = useState( `` )
+    const [ active, set_active ] = useState( 0 )
+    const ref = useRef( null )
+    const input_ref = useRef( null )
+
+    // Empty query: recent repos only (all of them when none are recent); typing searches everything
+    const shown = useMemo( () => {
+        const sorted = [ ...repos ].sort( by_recency )
+        if( !query ) return sorted.some( repo => repo.recent_at ) ? sorted.filter( repo => repo.recent_at ).slice( 0, 6 ) : sorted.slice( 0, 6 )
+        const needle = query.toLowerCase()
+        return sorted.filter( repo => `${ repo.name } ${ repo.path }`.toLowerCase().includes( needle ) ).slice( 0, 40 )
+    }, [ repos, query ] )
+
+    const close = () => {
+        set_open( false )
+        if( value ) set_editing( false )
+    }
+    use_outside( open, ref, close )
+
+    const choose = repo => {
+        pick( repo )
+        set_query( `` )
+        set_open( false )
+        set_editing( false )
+    }
+
+    const edit = () => {
+        set_editing( true )
+        set_open( true )
+        set_active( 0 )
+        requestAnimationFrame( () => input_ref.current?.focus() )
+    }
+
+    const keys = event => {
+
+        // ⌘/Ctrl+Enter belongs to the form (launch with the repo already picked), not to the list
+        if( event.metaKey || event.ctrlKey ) return
+
+        if( event.key === `Escape` && ( open || value ) ) {
+            // Close the list (or return to the chip) without closing the sheet
+            event.preventDefault()
+            event.stopPropagation()
+            return close()
+        }
+        if( event.key === `Enter` ) {
+            event.preventDefault()
+            if( open && shown[ active ] ) choose( shown[ active ] )
+            return
+        }
+        if( ![ `ArrowDown`, `ArrowUp` ].includes( event.key ) ) return
+        event.preventDefault()
+        if( !open ) return set_open( true )
+        set_active( ( active + ( event.key === `ArrowDown` ? 1 : -1 ) + shown.length ) % Math.max( shown.length, 1 ) )
+    }
+
+    if( value && !editing ) return <Chip>
+        <button aria-label={ `Repo: ${ value.name }, change` } onClick={ edit } type="button">
+            <FolderGit2 aria-hidden="true" strokeWidth={ 1.5 } />
+            <span>{ value.name }</span>
+            <small>{ value.path }</small>
+        </button>
+        <Button $bare $icon aria-label="Clear repo" onClick={ () => {
+            pick( null )
+            edit()
+        } } type="button"
+        ><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+    </Chip>
+
+    return <Combo ref={ ref }>
+        <label>
+            <Search aria-hidden="true" strokeWidth={ 1.5 } />
+            <input
+                aria-activedescendant={ open && shown[ active ] ? `repo-${ shown[ active ].key }` : undefined }
+                aria-autocomplete="list"
+                aria-controls="repo-list"
+                aria-expanded={ open }
+                aria-label="Search repos"
+                onChange={ event => {
+                    set_query( event.target.value )
+                    set_active( 0 )
+                    set_open( true )
+                } }
+                onFocus={ () => set_open( true ) }
+                onKeyDown={ keys }
+                placeholder={ value ? value.name : `Search repos` }
+                ref={ input_ref }
+                role="combobox"
+                type="search"
+                value={ query }
+            />
+        </label>
+        { open && <ul aria-labelledby="repo-label" id="repo-list" role="listbox">
+            { !query && shown.some( repo => repo.recent_at ) && <li role="presentation"><small>Recent</small></li> }
+            { shown.map( ( repo, index ) => <li key={ repo.key } role="presentation">
+                <button aria-selected={ repo.key === value?.key } data-active={ index === active } id={ `repo-${ repo.key }` } onClick={ () => choose( repo ) } onMouseEnter={ () => set_active( index ) } role="option" tabIndex={ -1 } type="button">
+                    <FolderGit2 aria-hidden="true" strokeWidth={ 1.5 } />
+                    <span>{ repo.name }</span>
+                    <small>{ repo.path }{ repo.recent_at ? ` · ${ ago( repo.recent_at ) } ago` : `` }</small>
+                    { repo.key === value?.key && <Check aria-hidden="true" strokeWidth={ 1.5 } /> }
+                </button>
+            </li> ) }
+            { shown.length === 0 && <li style={ { color: `var(--muted)`, padding: `0.5rem` } }>No git repos match under { roots.join( `, ` ) }</li> }
+        </ul> }
+    </Combo>
+
+}
+
+/**
+ * Preset ▾ menu; picking the checked preset again clears it.
+ * @param {Object} props
+ * @param {Object[]} props.presets
+ * @param {string} [props.value] - Chosen preset id
+ * @param {Function} props.change - Receives a preset or null
+ */
+function Presets( { presets, value, change } ) {
+
+    const [ open, set_open ] = useState( false )
+    const ref = useRef( null )
+    use_outside( open, ref, () => set_open( false ) )
+    const chosen = presets.find( preset => preset.id === value )
+
+    return <PresetMenu onKeyDown={ event => {
+        if( event.key !== `Escape` || !open ) return
+        event.preventDefault()
+        event.stopPropagation()
+        set_open( false )
+    } } ref={ ref }
+    >
+        <Button $quiet aria-expanded={ open } aria-haspopup="menu" onClick={ () => set_open( !open ) } type="button">
+            <Sparkles aria-hidden="true" strokeWidth={ 1.5 } />{ chosen ? chosen.label : `Preset` }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
+        </Button>
+        { open && <div aria-label="Presets" role="menu">
+            { presets.map( preset => <button aria-checked={ preset.id === value } key={ preset.id } onClick={ () => {
+                change( preset.id === value ? null : preset )
+                set_open( false )
+            } } role="menuitemradio" type="button"
+            >
+                { preset.id === value ? <Check aria-hidden="true" strokeWidth={ 1.5 } /> : <Sparkles aria-hidden="true" strokeWidth={ 1.5 } /> }{ preset.label }{ preset.repo_label && <small>{ preset.repo_label }</small> }
+            </button> ) }
+        </div> }
+    </PresetMenu>
+
+}
+
+/**
+ * New thread: repo (preselected from the open thread or the most recent one),
+ * first message, agent, then everything rarer behind one Options line: mode,
+ * YOLO/Clone/Loop/Docker, name and the account with most headroom. Launch sits
+ * in a sticky footer; ⌘/Ctrl+Enter launches from anywhere. One `launch` request.
  * @param {Object} props
  * @param {Object} props.prefill - `{ repo_key? }` from a repo header "+"
  */
 export function NewThreadSheet( { prefill } ) {
 
-    const { fleet, usage } = use_model()
-    const [ query, set_query ] = useState( `` )
-    const [ repo_key, set_repo_key ] = useState( prefill?.repo_key || null )
+    const { fleet, usage, rows } = use_model()
+    const { pathname } = useLocation()
+    const repos = fleet?.repos || []
+
+    // Likely repo: explicit prefill, else the open thread's, else the most recent
+    const open_thread = pathname.match( /^\/t\/([^/]+)/ )?.[ 1 ]
+    const likely = prefill?.repo_key || rows?.find( row => row.thread_id === open_thread )?.repo_key || [ ...repos ].sort( by_recency ).find( repo => repo.recent_at )?.key || null
+
+    const [ repo_key, set_repo_key ] = useState( likely )
     const [ agent, set_agent ] = useState( `claude` )
     const [ message, set_message ] = useState( `` )
     const [ mode, set_mode ] = useState( `regular` )
@@ -119,32 +427,47 @@ export function NewThreadSheet( { prefill } ) {
     const [ name, set_name ] = useState( `` )
     const [ preset_id, set_preset_id ] = useState( null )
     const [ account, set_account ] = useState( null )
+    const [ expanded, set_expanded ] = useState( false )
     const [ busy, set_busy ] = useState( false )
 
     const close = () => set_ui( { sheet: null } )
-    const repos = fleet?.repos || []
     const known_repo = repos.find( repo => repo.key === repo_key || repo.path === repo_key )
+    const message_ref = useRef( null )
 
-    const shown = useMemo( () => [ ...repos ]
-        .filter( repo => !query || `${ repo.name } ${ repo.path }`.toLowerCase().includes( query.toLowerCase() ) )
-        .sort( ( first, second ) => ( second.recent_at || 0 ) - ( first.recent_at || 0 ) || first.name.localeCompare( second.name ) )
-        .slice( 0, 40 ), [ repos, query ] )
+    // A preselected repo means the message is the next thing to write
+    useEffect( () => {
+        if( known_repo ) message_ref.current?.focus()
+    }, [] )
 
     const accounts = ( usage?.agents || [] ).filter( entry => entry.agent === agent && entry.status !== `unauthenticated` )
     const auto = [ ...accounts ].sort( ( first, second ) => used_of( first ) - used_of( second ) )[ 0 ]
     const chosen = accounts.find( entry => entry.account === account ) || auto
-    const presets = ( fleet?.presets || [] ).filter( preset => !known_repo || preset.repo_key === known_repo.key )
+    // Every preset: this repo's first, others labelled with their repo (picking one switches repo)
+    const presets = ( fleet?.presets || [] )
+        .map( preset => ( { ...preset, repo_label: preset.repo_key === known_repo?.key ? null : repos.find( repo => repo.key === preset.repo_key )?.name } ) )
+        .sort( ( first, second ) => Boolean( first.repo_label ) - Boolean( second.repo_label ) )
+    const clone = mode === `regular` && flags.clone
+
+    const summary = [
+        MODES.find( ( [ value ] ) => value === mode )[ 1 ],
+        flags.yolo && `YOLO`,
+        clone && `Clone`,
+        flags.loop && `Loop`,
+        flags.docker && `Docker`,
+        name.trim() && `“${ name.trim() }”`,
+        chosen?.account && `${ chosen.account }${ account ? `` : ` (auto)` }`,
+    ].filter( Boolean ).join( ` · ` )
 
     const submit = async event => {
         event.preventDefault()
-        if( !known_repo ) return
+        if( !known_repo || busy ) return
         set_busy( true )
         const fields = {
             repo_key: known_repo.key,
             agent,
             mode,
             yolo: flags.yolo,
-            clone: mode === `regular` && flags.clone,
+            clone,
             loop: flags.loop,
             docker: flags.docker,
             ...name.trim() && { name: name.trim() },
@@ -163,98 +486,98 @@ export function NewThreadSheet( { prefill } ) {
         }
     }
 
+    // ⌘/Ctrl+Enter launches from any field
+    const shortcut = event => {
+        if( event.key !== `Enter` || !( event.metaKey || event.ctrlKey ) ) return
+        event.preventDefault()
+        event.currentTarget.requestSubmit()
+    }
+
     if( !fleet ) return <Sheet close={ close } title="New thread">
         <Notice>Launching from the web needs the host dispatcher. Run <code>babysit web init</code> on the host to install it.</Notice>
     </Sheet>
 
     if( !fleet.roots.length ) return <Sheet close={ close } title="New thread">
         <Notice>No launch roots configured, so the web cannot start threads. Allow folders on the host:</Notice>
-        <Code>{ `babysit web roots add ~/dev` }</Code>
+        <Code>babysit web roots add ~/dev</Code>
         <p style={ { color: `var(--muted)`, margin: 0 } }>Git repos under these folders appear here. Existing folders only; nothing outside them can launch.</p>
     </Sheet>
 
     return <Sheet close={ close } title="New thread" width="38rem">
-        <form onSubmit={ submit } style={ { display: `grid`, gap: `1.25rem` } }>
+        <form onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.25rem` } }>
 
             { /* Repo */ }
             <Field>
                 <span id="repo-label">Repo</span>
-                <Picker>
-                    <label><Search aria-hidden="true" strokeWidth={ 1.5 } /><input aria-label="Search repos" autoFocus={ !repo_key } onChange={ event => set_query( event.target.value ) } placeholder={ known_repo ? known_repo.name : `Search repos` } type="search" value={ query } /></label>
-                    <ul aria-labelledby="repo-label" role="listbox">
-                        { shown.map( repo => <li key={ repo.key }>
-                            <button aria-selected={ repo.key === known_repo?.key } onClick={ () => {
-                                set_repo_key( repo.key )
-                                set_preset_id( null )
-                            } } role="option" type="button">
-                                <FolderGit2 aria-hidden="true" strokeWidth={ 1.5 } />
-                                <span>{ repo.name }</span>
-                                <small>{ repo.path }{ repo.recent_at ? ` · ${ ago( repo.recent_at ) } ago` : `` }</small>
-                                { repo.key === known_repo?.key && <Check aria-hidden="true" strokeWidth={ 1.5 } /> }
-                            </button>
-                        </li> ) }
-                        { shown.length === 0 && <li style={ { color: `var(--muted)`, padding: `0.5rem` } }>No git repos match under { fleet.roots.join( `, ` ) }</li> }
-                    </ul>
-                </Picker>
+                <RepoPicker pick={ repo => {
+                    set_repo_key( repo?.key || null )
+                    set_preset_id( null )
+                    if( repo ) requestAnimationFrame( () => message_ref.current?.focus() )
+                } } repos={ repos } roots={ fleet.roots } value={ known_repo }
+                />
             </Field>
 
-            { /* Presets */ }
-            { presets.length > 0 && <Field>
-                <span>Preset</span>
-                <Presets>
-                    { presets.map( preset => <Button $quiet aria-pressed={ preset_id === preset.id } key={ preset.id } onClick={ () => {
-                        set_preset_id( preset_id === preset.id ? null : preset.id )
-                        set_repo_key( preset.repo_key )
-                    } } type="button"><Sparkles aria-hidden="true" strokeWidth={ 1.5 } />{ preset.label }</Button> ) }
-                </Presets>
-            </Field> }
+            { /* First message: the actual work */ }
+            <Field>
+                <label htmlFor="first-message">First message</label>
+                <textarea id="first-message" onChange={ event => set_message( event.target.value ) } placeholder="What should it work on? (optional)" ref={ message_ref } value={ message } />
+            </Field>
 
-            { /* Agent and mode */ }
+            { /* Agent, and presets for this repo */ }
             <Row>
                 <Field><span>Agent</span><Segmented change={ value => {
                     set_agent( value )
                     set_account( null )
-                } } label="Agent" options={ [ [ `claude`, `Claude` ], [ `codex`, `Codex` ], [ `opencode`, `OpenCode` ] ] } value={ agent } /></Field>
-                <Field><span>Mode</span><Segmented change={ set_mode } label="Mode" options={ [ [ `regular`, `Regular` ], [ `sandbox`, `Sandbox` ], [ `mudbox`, `Mudbox` ] ] } value={ mode } /></Field>
+                } } label="Agent" options={ [ [ `claude`, `Claude` ], [ `codex`, `Codex` ], [ `opencode`, `OpenCode` ] ] } value={ agent }
+                /></Field>
+                { presets.length > 0 && <Presets change={ preset => {
+                    set_preset_id( preset?.id || null )
+                    if( preset ) set_repo_key( preset.repo_key )
+                } } presets={ presets } value={ preset_id }
+                /> }
             </Row>
 
-            { /* First message */ }
-            <Field>
-                <label htmlFor="first-message">First message</label>
-                <textarea id="first-message" onChange={ event => set_message( event.target.value ) } placeholder="What should it work on? (optional)" value={ message } />
-            </Field>
+            { /* Everything rarer, summarised on one line */ }
+            <Options>
+                <button aria-controls="launch-options" aria-expanded={ expanded } onClick={ () => set_expanded( !expanded ) } type="button">
+                    <b>Options</b><span>{ summary }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
+                </button>
+                { expanded && <div id="launch-options">
+                    <Field><span>Mode</span><Segmented change={ set_mode } label="Mode" options={ MODES } value={ mode } /></Field>
 
-            <Switches>
-                <Switch change={ yolo => set_flags( { ...flags, yolo } ) } checked={ flags.yolo } hint="Skip permission prompts" label="YOLO" />
-                <Switch change={ clone => set_flags( { ...flags, clone } ) } checked={ flags.clone && mode === `regular` } disabled={ mode !== `regular` } hint={ mode === `regular` ? `Work in a fresh clone` : `Regular mode only` } label="Clone" />
-                <Switch change={ loop => set_flags( { ...flags, loop } ) } checked={ flags.loop } hint="Seed a repeat-on-idle item" label="Loop" />
-                <Switch change={ docker => set_flags( { ...flags, docker } ) } checked={ flags.docker } hint="Docker access inside" label="Docker" />
-            </Switches>
+                    <Switches>
+                        <Switch change={ yolo => set_flags( { ...flags, yolo } ) } checked={ flags.yolo } hint="Skip permission prompts" label="YOLO" />
+                        <Switch change={ clone => set_flags( { ...flags, clone } ) } checked={ clone } disabled={ mode !== `regular` } hint={ mode === `regular` ? `Work in a fresh clone` : `Regular mode only` } label="Clone" />
+                        <Switch change={ loop => set_flags( { ...flags, loop } ) } checked={ flags.loop } hint="Seed a repeat-on-idle item" label="Loop" />
+                        <Switch change={ docker => set_flags( { ...flags, docker } ) } checked={ flags.docker } hint="Docker access inside" label="Docker" />
+                    </Switches>
 
-            <Field>
-                <label htmlFor="thread-name">Name</label>
-                <input id="thread-name" maxLength={ 80 } onChange={ event => set_name( event.target.value ) } placeholder="Optional" type="text" value={ name } />
-            </Field>
+                    <Field>
+                        <label htmlFor="thread-name">Name</label>
+                        <input id="thread-name" maxLength={ 80 } onChange={ event => set_name( event.target.value ) } placeholder="Optional" type="text" value={ name } />
+                    </Field>
 
-            { /* Account: most headroom wins unless overridden */ }
-            { accounts.length > 0 && <Field>
-                <span id="account-label">Account { !account && <small style={ { color: `var(--muted)`, fontWeight: 400 } }>· auto-picked, tap to override</small> }</span>
-                <Accounts aria-labelledby="account-label" role="radiogroup">
-                    { accounts.map( entry => {
-                        const used = used_of( entry )
-                        return <button aria-checked={ entry === chosen } key={ `${ entry.account }-${ entry.provider }` } onClick={ () => set_account( entry.account ) } role="radio" type="button">
-                            <span>{ entry.account || AGENT_NAMES[ agent ] }</span>
-                            <Meter label={ `${ entry.account } used` } percent={ used } />
-                            <small>{ Math.round( used ) }% used</small>
-                        </button>
-                    } ) }
-                </Accounts>
-            </Field> }
+                    { /* Account: most headroom wins unless overridden */ }
+                    { accounts.length > 0 && <Field>
+                        <span id="account-label">Account { !account && <small style={ { color: `var(--muted)`, fontWeight: 400 } }>· auto-picked, tap to override</small> }</span>
+                        <Accounts aria-labelledby="account-label" role="radiogroup">
+                            { accounts.map( entry => {
+                                const used = used_of( entry )
+                                return <button aria-checked={ entry === chosen } key={ `${ entry.account }-${ entry.provider }` } onClick={ () => set_account( entry.account ) } role="radio" type="button">
+                                    <span>{ entry.account || AGENT_NAMES[ agent ] }</span>
+                                    <Meter label={ `${ entry.account } used` } percent={ used } />
+                                    <small>{ Math.round( used ) }% used</small>
+                                </button>
+                            } ) }
+                        </Accounts>
+                    </Field> }
+                </div> }
+            </Options>
 
-            <Row>
-                <span style={ { color: `var(--muted)`, fontSize: `0.875rem` } }>{ known_repo ? `In ${ known_repo.path }` : `Pick a repo to launch` }</span>
+            <Footer>
+                <span>{ known_repo ? <>In { known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span>
                 <Button disabled={ !known_repo || busy } type="submit"><Rocket aria-hidden="true" strokeWidth={ 1.5 } />{ busy ? `Launching…` : `Launch` }</Button>
-            </Row>
+            </Footer>
 
         </form>
     </Sheet>

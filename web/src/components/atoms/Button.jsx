@@ -56,8 +56,8 @@ export const Button = styled.button`
     &:hover:not(:disabled) { transform: translateY(-1px); }
     &:active:not(:disabled) { transform: scale(0.985); }
 
-    &:disabled {
-        cursor: not-allowed;
-        opacity: 0.5;
-    }
+    &:disabled { cursor: not-allowed; }
+
+    /* Disabled primary turns into a muted outline: a pale solid pill still reads as clickable */
+    ${ ( { $quiet, $bare } ) => $quiet || $bare ? `&:disabled { opacity: 0.5; }` : `&:disabled { background: transparent; border-color: var(--line); color: var(--muted); }` }
 `

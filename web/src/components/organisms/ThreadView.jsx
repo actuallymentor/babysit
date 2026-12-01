@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Bot, ChevronLeft, Circle, CircleCheck, CircleDot, Clock, Folder, Gauge, MessageCircleQuestion, Pencil, RotateCcw, TriangleAlert, UserRound, X } from 'lucide-react'
+import { BellOff, Bot, ChevronDown, ChevronLeft, Circle, CircleCheck, CircleDot, Clock, Folder, Gauge, Hash, MailOpen, MessageCircleQuestion, Pencil, Pin, PinOff, RotateCcw, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
@@ -8,20 +8,22 @@ import { Monogram, AGENT_ACCENTS } from '../atoms/Monogram.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Composer } from '../molecules/Composer.jsx'
-import { MarkdownMessage } from '../molecules/MarkdownMessage.jsx'
 import { Popover } from '../molecules/Popover.jsx'
-import { QueuePanel } from '../molecules/QueuePanel.jsx'
+import { QueueChip, QueuePanel, waiting_items } from '../molecules/QueuePanel.jsx'
 import { Timeline } from '../molecules/Timeline.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
-import { glyph_state, use_model } from '../../modules/triage.js'
-import { host, recent_sends, refresh_detail, sent_preview, set_ui, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
-import { rename, resume, set_notify } from '../../modules/actions.js'
+import { display_name, glyph_state, use_model } from '../../modules/triage.js'
+import { forget_send, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
+import { mark_read, rename, resume, toggle_pin } from '../../modules/actions.js'
+import { message_op, new_request_id } from '../../modules/data.js'
+import { read_seen, write_seen } from '../../modules/drafts.js'
 import { ago, AGENT_NAMES, duration, compact_number } from '../../modules/format.js'
 import { use_desktop } from '../../hooks/use_media.js'
 
 const Page = styled.div`
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
     height: 100%;
     min-height: 0;
 `
@@ -46,7 +48,27 @@ const TitleRow = styled.div`
     h1 { font-size: 1.375rem; line-height: 1.25; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     form { display: flex; flex: 1; gap: 0.5rem; min-width: 0; }
     form input { border: 1px solid var(--accent); border-radius: 0.5rem; flex: 1; font-family: 'Montserrat Variable', system-ui, sans-serif; font-size: 1.25rem; min-width: 0; padding: 0.125rem 0.5rem; }
-    > span:last-child { margin-left: auto; }
+    > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
+`
+
+// Mark read, Pin and ⋯ at the row's end
+const Actions = styled.div`
+    align-items: center;
+    display: flex;
+    flex-shrink: 0;
+    gap: 0.25rem;
+    margin-left: auto;
+`
+
+// Icon button whose label slides out on hover or keyboard focus
+const Expanding = styled( Button )`
+    gap: 0;
+    min-width: 2rem;
+    padding: 0 0.5rem;
+
+    > span { max-width: 0; overflow: hidden; transition: max-width 200ms ease, margin 200ms ease; white-space: nowrap; }
+    &:hover > span, &:focus-visible > span { margin-left: 0.375rem; max-width: 8rem; }
+    @media (prefers-reduced-motion: reduce) { > span { transition: none; } }
 `
 
 const Back = styled( Link )`
@@ -63,15 +85,6 @@ const Back = styled( Link )`
     svg { height: 1.5rem; width: 1.5rem; }
 `
 
-const Subtitle = styled.p`
-    color: var(--muted);
-    font-size: 0.875rem;
-    margin: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-`
-
 const Meta = styled.div`
     align-items: center;
     color: var(--muted);
@@ -82,14 +95,46 @@ const Meta = styled.div`
 
     > span { align-items: center; display: inline-flex; gap: 0.3rem; min-width: 0; }
     svg { flex-shrink: 0; height: 0.875rem; width: 0.875rem; }
-    @media (max-width: 47.99rem) { .notify-level { display: none; } }
-    select { background: transparent; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 0.8125rem; padding: 0.125rem 0.5rem; }
 `
 
+// The bottom fades out under the composer, so cut-off content reads as scrollable
 const Scroll = styled.div`
+    mask-image: linear-gradient(to bottom, black calc(100% - 1.5rem), transparent);
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
+`
+
+// Where we're at, pinned under the header: one line until opened
+const Strip = styled.section`
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+
+    > div { margin: 0 auto; max-width: 52rem; padding: 0 1rem; }
+    > div > button {
+        align-items: center;
+        background: none;
+        border: 0;
+        color: var(--text);
+        cursor: pointer;
+        display: flex;
+        font: inherit;
+        font-size: 0.875rem;
+        gap: 0.5rem;
+        margin: 0 -0.5rem;
+        min-height: 2.5rem;
+        padding: 0 0.5rem;
+        text-align: left;
+        width: calc(100% + 1rem);
+    }
+    > div > button:hover { background: var(--hover); }
+    > div > button strong { color: var(--muted); flex-shrink: 0; font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+    > div > button span { color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > div > button small { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+    > div > button svg { color: var(--muted); flex-shrink: 0; height: 1rem; transition: transform 160ms ease; width: 1rem; }
+    > div > button[aria-expanded='true'] svg { transform: rotate(180deg); }
+    > div > div { display: grid; gap: 0.75rem; max-height: 40vh; overflow-y: auto; padding: 0.25rem 0 0.875rem; }
+    > div > div > p { margin: 0; max-width: 65ch; }
 `
 
 const Body = styled.div`
@@ -98,7 +143,7 @@ const Body = styled.div`
     grid-template-columns: minmax(0, 1fr);
     margin: 0 auto;
     max-width: 52rem;
-    padding: 1rem 1rem 1.5rem;
+    padding: 1rem 1rem 2rem;
 `
 
 const Card = styled.section`
@@ -155,21 +200,6 @@ const Skeleton = styled.div`
     @keyframes sweep { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 `
 
-const Sends = styled.ul`
-    color: var(--muted);
-    display: grid;
-    font-size: 0.8125rem;
-    gap: 0.125rem;
-    list-style: none;
-    margin: 0 0 0.375rem;
-    padding: 0 0.25rem;
-
-    li { display: flex; gap: 0.5rem; min-width: 0; }
-    strong { color: var(--text); flex-shrink: 0; font-weight: 600; }
-    span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-`
-
-const SEND_STATUS = { pending: `Queued`, claimed: `Delivering`, accepted: `Delivered to agent`, rejected: `Rejected`, failed: `Failed`, uncertain: `Delivery uncertain`, timed_out: `Timed out` }
 const UNSETTLED = [ `pending`, `claimed` ]
 
 const PLAN_ICONS = { done: CircleCheck, active: CircleDot, pending: Circle }
@@ -194,18 +224,18 @@ const merge_session = ( summary, detail ) => {
 }
 
 /** Header name: click the pencil (or ⋯ → Rename) to edit, Enter saves. */
-function Name( { thread_id, name } ) {
+function Name( { thread_id, heading } ) {
     const editing = use_store( state => state.ui.rename === thread_id )
-    const [ value, set_value ] = useState( name )
+    const [ value, set_value ] = useState( heading )
 
     useEffect( () => {
-        if( editing ) set_value( name )
+        if( editing ) set_value( heading )
     }, [ editing ] )
 
     const stop = () => set_ui( { rename: null } )
     const save = event => {
         event.preventDefault()
-        if( value.trim() && value.trim() !== name ) rename( thread_id, value.trim() )
+        if( value.trim() && value.trim() !== heading ) rename( thread_id, value.trim() )
         stop()
     }
 
@@ -214,15 +244,31 @@ function Name( { thread_id, name } ) {
     </form>
 
     return <>
-        <h1 title={ name }>{ name }</h1>
+        <h1 title={ heading }>{ heading }</h1>
         <Button $bare $icon aria-label="Rename thread" onClick={ () => set_ui( { rename: thread_id } ) } type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>
     </>
 }
 
+
 /**
- * One thread as a status page (layout A): header, where we're at, latest
- * reply, asks, queue, TL;DR timeline, composer. Works for live threads and,
- * read-mostly, for closed ones from history (Resume instead of Send).
+ * Open "Where we're at" only when you are catching up: never seen here, away
+ * for 30+ minutes, or 2+ turns finished since you last looked.
+ * @param {Object[]} entries - Thread entries
+ * @param {number|null} seen - When this browser last showed the thread
+ * @returns {boolean} Start expanded
+ */
+const catching_up = ( entries, seen ) => {
+    if( !seen || Date.now() - seen >= 30 * 60_000 ) return true
+    const since = kind => entries.filter( entry => entry.kind === kind && ( entry.at || 0 ) > seen ).length
+    return ( since( `tldr` ) || since( `reply` ) ) >= 2
+}
+
+/**
+ * One thread as a conversation: header, a pinned "where we're at" strip,
+ * asks, then the stream (oldest at the top, latest reply right above the
+ * composer). The queue is a chip in the composer row that opens the list.
+ * Works for live threads and, read-mostly, for closed ones from history
+ * (Resume instead of Send).
  * @param {Object} props
  * @param {string} props.thread_id - Thread to show
  */
@@ -239,6 +285,19 @@ export function ThreadView( { thread_id } ) {
     const thread = use_store( state => state.threads[ thread_id ] )
     const answer_id = use_store( state => state.ui.answer?.thread_id === thread_id ? state.ui.answer.ask_id : null )
     const composer_ref = useRef( null )
+    // Follow new messages while you are at the bottom, as a messenger does
+    const stick_ref = useRef( true )
+    // The previous visit, read once before this one is stamped below
+    const [ seen ] = useState( () => read_seen( thread_id ) )
+    const [ strip, set_strip ] = useState( null )
+    const [ queue_open, set_queue_open ] = useState( false )
+    const [ dropped, set_dropped ] = useState( [] )
+
+    // Stamp this visit (and its end) for the next one
+    useEffect( () => {
+        write_seen( thread_id )
+        return () => write_seen( thread_id )
+    }, [ thread_id ] )
 
     useEffect( () => watch_thread( thread_id ), [ thread_id ] )
     useEffect( () => session_id ? watch_session( session_id ) : undefined, [ session_id ] )
@@ -251,7 +310,9 @@ export function ThreadView( { thread_id } ) {
     const answer = asks.find( ask => ask.id === answer_id ) || null
 
     // Text sends from this page, with the server's delivery status
-    const sends = ( detail?.pending || [] ).filter( entry => sent_preview( entry.request_id ) )
+    const sends = ( detail?.pending || [] )
+        .filter( entry => sent_send( entry.request_id ) && !dropped.includes( entry.request_id ) )
+        .map( entry => ( { ...sent_send( entry.request_id ), ...entry } ) )
     // Poll while a recent send has no final status yet (status changes move no revision)
     const settled = new Set( sends.filter( entry => !UNSETTLED.includes( entry.status ) ).map( entry => entry.request_id ) )
     const unsettled = Boolean( session_id ) && recent_sends( session_id ).some( request_id => !settled.has( request_id ) )
@@ -267,6 +328,56 @@ export function ThreadView( { thread_id } ) {
     }
     const dismiss = ask => host( `ask`, { ask_id: ask.id, op: `dismiss` }, `Dismiss note` ).catch( error => toast( error.message, { error: true } ) )
 
+    // A failed send leaves the stream when dropped, or is sent again as a new request
+    const drop = send => {
+        forget_send( send.request_id )
+        set_dropped( current => [ ...current, send.request_id ] )
+    }
+    const resend = send => {
+        if( !session?.live ) return toast( `This thread is closed. Resume it to send.`, { error: true } )
+        const operation = message_op( session, send.text, [] )
+        operation.body.request_id = new_request_id()
+        remember_send( operation.body.request_id, send.text, session.session_id )
+        drop( send )
+        submit( operation, { label: `Resend` } ).then( () => refresh_detail( session.session_id ) ).catch( error => toast( `Resend: ${ error.message }`, { error: true } ) )
+    }
+
+    // Decide the strip once the thread document is in
+    const entries = thread?.doc?.entries
+    useEffect( () => {
+        if( strip === null && entries ) set_strip( catching_up( entries, seen ) )
+    }, [ entries, strip, seen ] )
+
+    // Land at the latest reply and keep following while you are at the bottom:
+    // any resize of the pane or its content re-pins. Opening an entry is
+    // reading back, so it stops following until you scroll down again.
+    const working = summary_session?.activity === `running`
+    const [ scroll_element, set_scroll_element ] = useState( null )
+    const pin = () => {
+        if( scroll_element && stick_ref.current ) scroll_element.scrollTop = scroll_element.scrollHeight
+    }
+    useLayoutEffect( pin, [ scroll_element, entries?.length, sends.length, working ] )
+    useEffect( () => {
+        if( !scroll_element ) return
+        const observer = new ResizeObserver( pin )
+        observer.observe( scroll_element )
+        if( scroll_element.firstElementChild ) observer.observe( scroll_element.firstElementChild )
+        return () => observer.disconnect()
+    }, [ scroll_element ] )
+    // Scroll events land a frame late, after content may have grown: only a
+    // move up lets go, reaching the bottom again picks it back up
+    const last_top_ref = useRef( 0 )
+    const follow = () => {
+        const { scrollTop, scrollHeight, clientHeight } = scroll_element
+        if( scrollHeight - scrollTop - clientHeight < 96 ) stick_ref.current = true
+        else if( scrollTop < last_top_ref.current - 1 ) stick_ref.current = false
+        last_top_ref.current = scrollTop
+    }
+    // Opening an entry is reading back: stop following until you scroll down again
+    const release_follow = event => {
+        if( event.target.closest( `[aria-expanded]` ) ) stick_ref.current = false
+    }
+
     if( !row && !closed && !doc ) {
         if( thread?.error || model.rows.length || model.history.length ) return <Body>
             { !desktop && <Back aria-label="Back to threads" to="/threads"><ChevronLeft aria-hidden="true" strokeWidth={ 1.5 } /></Back> }
@@ -276,6 +387,7 @@ export function ThreadView( { thread_id } ) {
     }
 
     const name = row?.name || closed?.name || doc?.name || thread_id
+    const heading = display_name( name, session?.title )
     const agent = session?.agent || closed?.agent
     const summary = doc?.summary || session?.summary || closed?.summary || ``
     const plan = session?.plan?.length ? session.plan : doc?.plan || []
@@ -283,10 +395,15 @@ export function ThreadView( { thread_id } ) {
     const cost = model.cost[ thread_id ]
     const stand_in = row || { thread_id, name, pinned: model.prefs.pins.includes( thread_id ), labels: model.prefs.labels[ thread_id ] || [], session: null }
     const modes = session?.modifiers || []
-    const notify = model.prefs.notify[ thread_id ] || `needs`
+    const muted = model.prefs.notify[ thread_id ] === `mute`
+    const unread = Boolean( session?.live && ( session.unread || row?.needs ) )
     // No live session: the dispatcher-published host queue of the dormant thread
     const queue = session ? session.queue : doc?.queue || { paused: false, items: [] }
     const queue_known = !session || session.queue.detailed || !session.capabilities.includes( `queue` )
+    const queued = queue_known && waiting_items( queue ).length > 0
+    // An emptied queue closes its panel, so the next queued item doesn't pop it open again
+    if( queue_open && queue_known && !queued ) set_queue_open( false )
+    const plan_done = plan.filter( step => step.status === `done` ).length
 
     return <Page>
 
@@ -295,25 +412,24 @@ export function ThreadView( { thread_id } ) {
             <TitleRow>
                 { !desktop && <Back aria-label="Back to threads" to="/threads"><ChevronLeft aria-hidden="true" strokeWidth={ 1.5 } /></Back> }
                 <StatusGlyph state={ row ? glyph_state( row ) : `closed` } />
-                <Name name={ name } thread_id={ thread_id } />
-                <span><Popover items={ thread_menu( stand_in, { navigate, in_thread: true } ) } label="Thread actions" /></span>
+                <Name heading={ heading } thread_id={ thread_id } />
+                { muted && <BellOff aria-label="Notifications muted" role="img" strokeWidth={ 1.5 } /> }
+                <Actions>
+                    { unread && <Expanding $bare onClick={ () => mark_read( session ) } type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /><span>Mark read</span></Expanding> }
+                    <Expanding $bare onClick={ () => toggle_pin( thread_id ) } type="button">
+                        { stand_in.pinned ? <PinOff aria-hidden="true" strokeWidth={ 1.5 } /> : <Pin aria-hidden="true" strokeWidth={ 1.5 } /> }<span>{ stand_in.pinned ? `Unpin` : `Pin` }</span>
+                    </Expanding>
+                    <Popover items={ thread_menu( stand_in, { navigate, in_thread: true } ) } label="Thread actions" />
+                </Actions>
             </TitleRow>
-            { session?.title && <Subtitle>{ session.title }</Subtitle> }
             <Meta>
                 { agent && <span><Monogram agent={ agent } />{ [ AGENT_NAMES[ agent ] || agent, session?.model, session?.effort ].filter( Boolean ).join( ` · ` ) }</span> }
                 { ( session?.directory || closed?.directory ) && <span><Folder aria-hidden="true" strokeWidth={ 1.5 } />{ session?.directory || closed.directory }</span> }
+                { heading !== name && <span title="Thread name"><Hash aria-hidden="true" strokeWidth={ 1.5 } />{ name }</span> }
                 { session?.account && <span><UserRound aria-hidden="true" strokeWidth={ 1.5 } />{ session.account }</span> }
                 { session?.started_at && <span title="Uptime"><Clock aria-hidden="true" strokeWidth={ 1.5 } />up { duration( Date.now() - session.started_at ) }</span> }
                 { cost?.tokens > 0 && <span title="Tokens, and share of the account window this thread used"><Gauge aria-hidden="true" strokeWidth={ 1.5 } />{ compact_number( cost.tokens ) } tokens{ cost.percent !== null && cost.percent !== undefined ? ` · ${ cost.percent.toFixed( 1 ) }% of window` : `` }</span> }
                 { closed && <span><Bot aria-hidden="true" strokeWidth={ 1.5 } />closed { ago( closed.closed_at ) } ago</span> }
-                <label className="notify-level">
-                    <span className="visually-hidden">Notify level</span>
-                    <select aria-label="Notify level" onChange={ event => set_notify( thread_id, event.target.value ) } value={ notify }>
-                        <option value="needs">Notify: needs me</option>
-                        <option value="turn">Notify: every turn</option>
-                        <option value="mute">Notify: muted</option>
-                    </select>
-                </label>
             </Meta>
             { ( modes.length > 0 || stand_in.labels.length > 0 || row?.old_helpers ) && <Meta>
                 { stand_in.labels.map( label => <Badge $color={ model.prefs.label_colors[ label ] || `var(--accent)` } key={ label }>{ label }</Badge> ) }
@@ -322,7 +438,28 @@ export function ThreadView( { thread_id } ) {
             </Meta> }
         </Header>
 
-        <Scroll>
+        { /* Where we're at: one line, open when you are catching up */ }
+        { summary || plan.length > 0 ? <Strip aria-label="Where we're at">
+            <div>
+                <button aria-controls="where-panel" aria-expanded={ Boolean( strip ) } onClick={ () => set_strip( !strip ) } type="button">
+                    <strong>Where we're at</strong>
+                    <span>{ strip ? `` : summary }</span>
+                    { plan.length > 0 && <small>{ plan_done }/{ plan.length } steps</small> }
+                    <ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
+                </button>
+                { strip && <div id="where-panel">
+                    { summary && <p>{ summary }</p> }
+                    { plan.length > 0 && <Plan aria-label="Plan">
+                        { plan.map( ( step, index ) => {
+                            const Icon = PLAN_ICONS[ step.status ] || Circle
+                            return <li data-status={ step.status } key={ index }><Icon aria-label={ step.status } strokeWidth={ 1.5 } /><span>{ step.text }</span></li>
+                        } ) }
+                    </Plan> }
+                </div> }
+            </div>
+        </Strip> : <div /> }
+
+        <Scroll onClickCapture={ release_follow } onScroll={ follow } ref={ set_scroll_element }>
             <Body>
 
                 { /* State notices */ }
@@ -334,7 +471,12 @@ export function ThreadView( { thread_id } ) {
                     This thread is closed. <Button onClick={ () => resume( closed ) } style={ { marginLeft: `0.5rem` } } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Resume</Button>
                 </Notice> }
 
-                { /* Asks: the agent's notes to you */ }
+                { /* The conversation: oldest first, latest reply last */ }
+                { doc || last_reply || thread?.error
+                    ? <Timeline drop={ drop } entries={ doc?.entries || [] } fallback={ last_reply } resend={ resend } sends={ sends } truncated={ Boolean( doc?.truncated ) } working={ working ? AGENT_NAMES[ agent ] || `It` : null } />
+                    : <Skeleton $height="12rem" /> }
+
+                { /* Asks: the agent's notes to you, right above the composer */ }
                 { asks.map( ask => <Ask aria-label="Note from the agent" key={ ask.id }>
                     <div>
                         <MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } />
@@ -346,47 +488,22 @@ export function ThreadView( { thread_id } ) {
                     </div>
                 </Ask> ) }
 
-                { /* Where we're at: summary + plan */ }
-                { ( summary || plan.length > 0 ) && <Card aria-labelledby="where-heading">
-                    <h2 id="where-heading">Where we're at</h2>
-                    { summary && <p>{ summary }</p> }
-                    { plan.length > 0 && <Plan aria-label="Plan">
-                        { plan.map( ( step, index ) => {
-                            const Icon = PLAN_ICONS[ step.status ] || Circle
-                            return <li data-status={ step.status } key={ index }><Icon aria-label={ step.status } strokeWidth={ 1.5 } /><span>{ step.text }</span></li>
-                        } ) }
-                    </Plan> }
-                </Card> }
-
-                { /* Latest final reply */ }
-                <Card aria-labelledby="reply-heading">
-                    <h2 id="reply-heading">Latest reply</h2>
-                    { session?.activity === `running` && last_reply && <Subtitle>Previous reply; it is working on the next.</Subtitle> }
-                    { last_reply ? <MarkdownMessage>{ last_reply }</MarkdownMessage> : <Subtitle>No completed reply yet.</Subtitle> }
-                </Card>
-
-                { /* Queue */ }
-                { queue_known && <QueuePanel queue={ queue } session={ session } thread_id={ thread_id } /> }
-
-                { /* TL;DR timeline */ }
-                <Card aria-labelledby="timeline-heading">
-                    <h2 id="timeline-heading">Timeline</h2>
-                    { doc ? <Timeline entries={ doc.entries } truncated={ doc.truncated } /> : thread?.error ? <Subtitle>Timeline appears once the host publishes this thread.</Subtitle> : <Skeleton $height="6rem" /> }
-                </Card>
-
             </Body>
         </Scroll>
 
         { /* Composer */ }
         <Dock>
-            { sends.length > 0 && <Sends aria-label="Recent sends" aria-live="polite">
-                { sends.slice( -3 ).map( entry => <li key={ entry.request_id }>
-                    <strong>{ SEND_STATUS[ entry.status ] || `Delivery unknown` }</strong>
-                    <span>{ sent_preview( entry.request_id ) }</span>
-                    { entry.message && <span>{ entry.message }</span> }
-                </li> ) }
-            </Sends> }
-            <Composer answer={ answer } clear_answer={ () => set_ui( { answer: null } ) } key={ thread_id } session={ session } textarea_ref={ composer_ref } thread_id={ thread_id } />
+            { queue_open && queued && <QueuePanel close={ () => set_queue_open( false ) } queue={ queue } session={ session } thread_id={ thread_id } /> }
+            <Composer
+                answer={ answer }
+                chip={ queue_known && <QueueChip open={ queue_open && queued } queue={ queue } toggle={ () => set_queue_open( !queue_open ) } /> }
+                clear_answer={ () => set_ui( { answer: null } ) }
+                key={ thread_id }
+                session={ session }
+                textarea_ref={ composer_ref }
+                thread_id={ thread_id }
+                title={ heading }
+            />
         </Dock>
 
     </Page>

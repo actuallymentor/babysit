@@ -345,7 +345,7 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
             pins: [ `th-ask` ],
             labels: { 'th-ask': [ `urgent` ], 'th-frozen': [ `infra` ] },
             label_colors: { urgent: `#e07c5a`, infra: `#7ec0d0` },
-            view: { sort: `recent`, group_repo: false, density: `comfortable`, rail: false, board: false },
+            view: { sort: `recent`, group_repo: true, density: `comfortable`, rail: false, board: false },
             notify: { 'th-wait': `mute` },
             last_active_at: new Date( now - away_ms ).toISOString(),
             brief_seen_at: iso( now, 3 * 60 ),

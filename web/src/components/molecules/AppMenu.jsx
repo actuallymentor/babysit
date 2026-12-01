@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { BookOpen, ChevronRight, Columns3, Download, Info, Keyboard, ListOrdered, LogOut, Menu as MenuIcon, MessageCircleQuestion, Minus, Newspaper, Plus, RefreshCw, X } from 'lucide-react'
+import { BookOpen, ChevronRight, Columns3, Download, Info, Keyboard, ListOrdered, LogOut, Menu as MenuIcon, Minus, Plus, RefreshCw, X } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
+import { Segmented } from '../atoms/Segmented.jsx'
 import { Switch } from '../atoms/Switch.jsx'
 import { patch_prefs, set_ui } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
+import { use_desktop } from '../../hooks/use_media.js'
 
 const slide_in = keyframes`
     from { opacity: 0; transform: translateX(1.5rem); }
@@ -45,7 +47,7 @@ const MenuHeader = styled.div`
 
 const Group = styled.div`
     display: grid;
-    gap: 1rem;
+    gap: 0.25rem;
 
     > h3 {
         color: var(--muted);
@@ -54,16 +56,16 @@ const Group = styled.div`
         font-weight: 600;
         margin: 0;
     }
+`
 
-    label { display: grid; font-weight: 500; gap: 0.375rem; }
-    select {
-        appearance: auto;
-        border: 1px solid var(--border);
-        border-radius: 0.5rem;
-        min-height: 2.75rem;
-        padding: 0 0.625rem;
-        width: 100%;
-    }
+// Label left, control right, the same shape as the switch and text-size rows
+const Setting = styled.div`
+    align-items: center;
+    display: flex;
+    font-weight: 500;
+    gap: 0.75rem;
+    justify-content: space-between;
+    min-height: 2.75rem;
 `
 
 const TextSize = styled.div`
@@ -117,8 +119,9 @@ const Divider = styled.hr`
 `
 
 /**
- * Top-right hamburger: secondary destinations, appearance, density, and app
- * maintenance (install, update, log out).
+ * Top-right hamburger: app things only (about, shortcuts, appearance,
+ * density, install, update, log out). Views live in the sidebar nav; on
+ * phones, Board and Outbox stay here since the tabs have no room for them.
  */
 export function AppMenu( { logout, force_update, can_install, install, reading } ) {
     const [ menu_open, set_menu_open ] = useState( false )
@@ -128,6 +131,7 @@ export function AppMenu( { logout, force_update, can_install, install, reading }
     const toggle = useRef( null )
     const { pathname } = useLocation()
     const { prefs } = use_model()
+    const desktop = use_desktop()
 
     useEffect( () => set_menu_open( false ), [ pathname ] )
 
@@ -182,10 +186,8 @@ export function AppMenu( { logout, force_update, can_install, install, reading }
             </MenuHeader>
 
             <Rows>
-                <MenuLink to="/board"><Columns3 aria-hidden="true" strokeWidth={ 1.5 } /><span>State board</span><ChevronRight aria-hidden="true" strokeWidth={ 1.5 } /></MenuLink>
-                <MenuLink to="/asks"><MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } /><span>Asks</span><ChevronRight aria-hidden="true" strokeWidth={ 1.5 } /></MenuLink>
-                <MenuLink to="/outbox"><ListOrdered aria-hidden="true" strokeWidth={ 1.5 } /><span>Outbox</span><ChevronRight aria-hidden="true" strokeWidth={ 1.5 } /></MenuLink>
-                <MenuAction onClick={ () => open_ui( { brief: true } ) }><Newspaper aria-hidden="true" strokeWidth={ 1.5 } /><span>Brief</span></MenuAction>
+                { !desktop && <MenuLink to="/board"><Columns3 aria-hidden="true" strokeWidth={ 1.5 } /><span>State board</span><ChevronRight aria-hidden="true" strokeWidth={ 1.5 } /></MenuLink> }
+                { !desktop && <MenuLink to="/outbox"><ListOrdered aria-hidden="true" strokeWidth={ 1.5 } /><span>Outbox</span><ChevronRight aria-hidden="true" strokeWidth={ 1.5 } /></MenuLink> }
                 <MenuLink to="/about"><Info aria-hidden="true" strokeWidth={ 1.5 } /><span>About</span><ChevronRight aria-hidden="true" strokeWidth={ 1.5 } /></MenuLink>
                 <MenuAction onClick={ () => open_ui( { help: true } ) }><Keyboard aria-hidden="true" strokeWidth={ 1.5 } /><span>Keyboard shortcuts</span></MenuAction>
             </Rows>
@@ -194,14 +196,10 @@ export function AppMenu( { logout, force_update, can_install, install, reading }
 
             <Group>
                 <h3>Appearance</h3>
-                <label>
-                    Theme
-                    <select aria-label="Theme" onChange={ event => reading.set_theme( event.target.value ) } value={ reading.theme }>
-                        <option value="system">Match device</option>
-                        <option value="light">Light</option>
-                        <option value="dark">Dark</option>
-                    </select>
-                </label>
+                <Setting>
+                    <span>Theme</span>
+                    <Segmented change={ theme => reading.set_theme( theme ) } label="Theme" options={ [ [ `system`, `Device` ], [ `light`, `Light` ], [ `dark`, `Dark` ] ] } value={ reading.theme } />
+                </Setting>
                 <TextSize>
                     <span>Text size</span>
                     <div>

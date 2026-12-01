@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { Clock, Hourglass, ImagePlus, ListPlus, MessageCircleQuestion, Repeat, Send, X } from 'lucide-react'
+import { ChevronDown, Clock, Hourglass, ImagePlus, ListPlus, MessageCircleQuestion, Repeat, Send, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
-import { Notice } from '../atoms/Notice.jsx'
+import { Popover } from './Popover.jsx'
 import { can, host_op, message_op, new_request_id, queue_op, upload_image } from '../../modules/data.js'
 import { refresh_detail, remember_send, submit, toast } from '../../modules/store.js'
 import { read_draft, write_draft } from '../../modules/drafts.js'
-import { local_input_time } from '../../modules/format.js'
+import { local_input_time, shortcut_hint } from '../../modules/format.js'
 import { use_coarse } from '../../hooks/use_media.js'
 
 const MAX_BYTES = 16_384
@@ -36,6 +36,8 @@ const Form = styled.form`
         resize: none;
         width: 100%;
     }
+    /* The form draws the one focus halo; the global one would box the textarea inside it */
+    textarea:focus-visible { box-shadow: none; }
 `
 
 const Bar = styled.div`
@@ -44,8 +46,25 @@ const Bar = styled.div`
     flex-wrap: wrap;
     gap: 0.5rem;
 
-    > small { color: var(--muted); font-size: 0.75rem; margin-right: auto; }
-    > span { flex: 1; }
+    > small { color: var(--muted); flex: 1; font-size: 0.75rem; min-width: 0; }
+    > small:empty { display: none; }
+    > div:last-child { display: flex; gap: 0.5rem; margin-left: auto; }
+
+    /* Phones: the status line takes its own row above the actions */
+    @media (max-width: 30rem) { > small { flex-basis: 100%; order: -1; } }
+`
+
+// Send with its queue options on an attached ▾: one pill, two segments
+const Split = styled.div`
+    display: inline-flex;
+    flex-shrink: 0;
+
+    > button { border-radius: 999px 0 0 999px; padding-right: 0.75rem; }
+    > button:only-child { border-radius: 999px; padding-right: 0.875rem; }
+    > div > button { border-left-color: color-mix(in srgb, var(--on-primary) 35%, var(--primary)); border-radius: 0 999px 999px 0; width: 2rem; }
+    > div > button:not(:disabled) { background: var(--primary); border-color: var(--primary) var(--primary) var(--primary) color-mix(in srgb, var(--on-primary) 35%, var(--primary)); color: var(--on-primary); }
+    > div > button:not(:disabled):hover { background: color-mix(in srgb, black 12%, var(--primary)); }
+    > div > button:disabled { border-left-color: transparent; }
 `
 
 const Answering = styled.div`
@@ -81,25 +100,27 @@ const QueueMenu = styled.fieldset`
 
     legend { font-size: 0.8125rem; font-weight: 600; padding: 0 0.25rem; }
     label { align-items: center; display: flex; gap: 0.5rem; min-height: 2rem; }
-    label svg { color: var(--muted); height: 1rem; width: 1rem; }
-    input[type='radio'], input[type='checkbox'] { accent-color: var(--primary); }
+    input[type='checkbox'] { accent-color: var(--primary); }
     input[type='datetime-local'] { border: 1px solid var(--border); border-radius: 0.5rem; min-height: 2.25rem; padding: 0 0.5rem; }
     > div { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; }
 `
 
 /**
- * Message composer. Send = send now; Queue = a separate action with a trigger
- * (on idle, at a time, repeat on idle). Enter sends on desktop and inserts a
- * newline on touch devices. Drafts persist per thread in this browser.
- * In answer mode it responds to an ask: delivered on idle by default.
+ * Message composer. Send is the one big action; its ▾ holds the queue
+ * triggers (on idle, at a time, repeat on idle). Enter sends on desktop and
+ * inserts a newline on touch devices; ⌘/Ctrl+Shift+Enter queues for idle. A closed thread
+ * can only queue, so Queue takes Send's place. Drafts persist per thread in
+ * this browser. In answer mode it responds to an ask: delivered on idle by default.
  * @param {Object} props
  * @param {Object|null} props.session - Live session, null for a closed thread
  * @param {string} props.thread_id - Thread (draft key, dormant queue target)
  * @param {Object|null} props.answer - Ask being answered
  * @param {Function} props.clear_answer - Leave answer mode
  * @param {Object} [props.textarea_ref] - Lets the page focus the composer
+ * @param {Object} [props.chip] - Queue chip for the action row
+ * @param {string} [props.title] - The thread's display name, for the placeholder
  */
-export function Composer( { session, thread_id, answer, clear_answer, textarea_ref } ) {
+export function Composer( { session, thread_id, answer, clear_answer, textarea_ref, chip = null, title } ) {
 
     const coarse = use_coarse()
     const own_ref = useRef( null )
@@ -108,7 +129,6 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
     const [ text, set_text ] = useState( () => read_draft( thread_id ) )
     const [ attachments, set_attachments ] = useState( [] )
     const [ queueing, set_queueing ] = useState( false )
-    const [ trigger, set_trigger ] = useState( `idle` )
     const [ at, set_at ] = useState( () => local_input_time( Date.now() + 30 * 60_000 ) )
     const [ interrupt, set_interrupt ] = useState( false )
     const [ sending, set_sending ] = useState( false )
@@ -131,6 +151,7 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
     const valid = text.trim().length > 0 && bytes <= MAX_BYTES && !unsafe && !uploading && !sending
     const live = Boolean( session?.live )
     const running = live && session.activity !== `idle`
+    const can_queue = !live || can( session, `queue` )
 
     const reset = () => {
         set_text( `` )
@@ -162,24 +183,28 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         const operation = message_op( session, text, ids )
         operation.body.request_id = request_id()
         remember_send( operation.body.request_id, text, session.session_id )
-        // Pull the server's delivery status for "Recent sends" right away
+        // Pull the server's delivery status for the bubble right away
         return attempt( operation, `Send` ).then( () => refresh_detail( session.session_id ) )
     }
 
     const answer_on_idle = () => valid && attempt( host_op( `ask`, { ask_id: answer.id, op: `respond`, text, deliver: `idle`, request_id: request_id() } ), `Answer` )
 
-    const add_to_queue = () => {
+    const add_to_queue = when => {
         if( !valid ) return
-        const item = { id: new_request_id(), text, trigger, ...trigger === `at` && { at: new Date( at ).toISOString(), busy: interrupt ? `interrupt` : `wait` } }
+        const item = { id: new_request_id(), text, trigger: when, ...when === `at` && { at: new Date( at ).toISOString(), busy: interrupt ? `interrupt` : `wait` } }
         const body = { op: `add`, item, request_id: request_id() }
         attempt( live ? queue_op( session, body ) : host_op( `queue`, { thread_id, ...body } ), `Queue` )
     }
 
     const keydown = event => {
-        if( event.key !== `Enter` || event.shiftKey || event.isComposing ) return
+        // Shift+Enter is a newline; ⌘/Ctrl+Shift+Enter queues for idle
+        if( event.key !== `Enter` || event.isComposing ) return
+        if( event.shiftKey && !event.metaKey && !event.ctrlKey ) return
         if( coarse && !event.metaKey && !event.ctrlKey ) return
         event.preventDefault()
         if( answer ) return answer_on_idle()
+        if( event.shiftKey ) return can_queue && add_to_queue( `idle` )
+        if( !live ) return can_queue && add_to_queue( `idle` )
         send_now()
     }
 
@@ -200,14 +225,22 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         }
     }
 
-    const can_queue = !live || can( session, `queue` )
     const can_attach = live && can( session, `attachments` ) && !answer
+
+    // The ▾ beside Send: idle and repeat queue at once; a time needs the picker
+    const queue_options = [
+        { id: `queue-idle`, label: `Queue for idle`, hint: `After anything queued before · ${ shortcut_hint( `Shift Enter` ) }`, icon: Hourglass, run: () => add_to_queue( `idle` ) },
+        { id: `queue-at`, label: `Queue at a time…`, icon: Clock, run: () => set_queueing( true ) },
+        { id: `queue-repeat`, label: `Repeat on every idle`, hint: `Loop until removed`, icon: Repeat, run: () => add_to_queue( `repeat` ) },
+    ]
 
     return <Form aria-label="Composer" onSubmit={ event => {
         event.preventDefault()
         if( answer ) answer_on_idle()
-        else send_now()
-    } }>
+        else if( live ) send_now()
+        else add_to_queue( `idle` )
+    } }
+    >
 
         { answer && <Answering>
             <MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } />
@@ -232,47 +265,52 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
                 set_text( event.target.value )
             } }
             onKeyDown={ keydown }
-            placeholder={ answer ? `Your answer…` : live ? `Message ${ session.name }…` : `Queue a message for when it resumes…` }
+            placeholder={ answer ? `Your answer…` : live ? `Message ${ title || session.name }…` : `Queue a message for when it resumes…` }
             ref={ editor }
             rows={ 1 }
             value={ text }
         />
 
         { queueing && <QueueMenu>
-            <legend>Queue it</legend>
-            <label><input checked={ trigger === `idle` } name="trigger" onChange={ () => set_trigger( `idle` ) } type="radio" /><Hourglass aria-hidden="true" strokeWidth={ 1.5 } />On idle, after anything queued before</label>
-            <label><input checked={ trigger === `at` } name="trigger" onChange={ () => set_trigger( `at` ) } type="radio" /><Clock aria-hidden="true" strokeWidth={ 1.5 } />At a time</label>
-            { trigger === `at` && <>
-                <input aria-label="Send at" onChange={ event => set_at( event.target.value ) } type="datetime-local" value={ at } />
-                <label><input checked={ interrupt } onChange={ event => set_interrupt( event.target.checked ) } type="checkbox" />Interrupt if it is busy (default: wait for idle)</label>
-            </> }
-            <label><input checked={ trigger === `repeat` } name="trigger" onChange={ () => set_trigger( `repeat` ) } type="radio" /><Repeat aria-hidden="true" strokeWidth={ 1.5 } />Repeat on every idle (loop)</label>
+            <legend>Queue it for a time</legend>
+            <input aria-label="Send at" onChange={ event => set_at( event.target.value ) } type="datetime-local" value={ at } />
+            <label><input checked={ interrupt } onChange={ event => set_interrupt( event.target.checked ) } type="checkbox" />Interrupt if it is busy (default: wait for idle)</label>
             <div>
                 <Button $quiet onClick={ () => set_queueing( false ) } type="button">Cancel</Button>
-                <Button disabled={ !valid } onClick={ add_to_queue } type="button"><ListPlus aria-hidden="true" strokeWidth={ 1.5 } />Add to queue</Button>
+                <Button disabled={ !valid } onClick={ () => add_to_queue( `at` ) } type="button"><ListPlus aria-hidden="true" strokeWidth={ 1.5 } />Add to queue</Button>
             </div>
         </QueueMenu> }
 
         <Bar>
+            { chip }
             <small id="composer-help" role="status">
                 { unsafe ? `Unsupported control characters` : bytes > MAX_BYTES * 0.9 ? `${ bytes.toLocaleString() } / 16,384 bytes` : running && !answer ? `Running: Send goes into its active turn` : `` }
             </small>
-            { can_attach && <>
-                <input accept="image/png,image/jpeg,image/webp,image/gif" hidden multiple onChange={ pick } ref={ file_ref } type="file" />
-                <Button $bare $icon aria-label="Attach image" disabled={ attachments.length >= 4 } onClick={ () => file_ref.current.click() } title="Attach image" type="button"><ImagePlus aria-hidden="true" strokeWidth={ 1.5 } /></Button>
-            </> }
-            { answer
-                ? <>
-                    <Button $quiet disabled={ !valid } onClick={ send_now } type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } />Send now</Button>
-                    <Button disabled={ !valid } type="submit"><Hourglass aria-hidden="true" strokeWidth={ 1.5 } />Answer on idle</Button>
-                </>
-                : <>
-                    { can_queue && !queueing && <Button $quiet aria-expanded={ queueing } disabled={ !text.trim() } onClick={ () => set_queueing( true ) } type="button"><ListPlus aria-hidden="true" strokeWidth={ 1.5 } />Queue</Button> }
-                    { live && <Button disabled={ !valid } type="submit"><Send aria-hidden="true" strokeWidth={ 1.5 } />{ sending ? `Sending…` : `Send` }</Button> }
+            <div>
+                { can_attach && <>
+                    <input accept="image/png,image/jpeg,image/webp,image/gif" hidden multiple onChange={ pick } ref={ file_ref } type="file" />
+                    <Button $bare $icon aria-label="Attach image" disabled={ attachments.length >= 4 } onClick={ () => file_ref.current.click() } title="Attach image" type="button"><ImagePlus aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                 </> }
+                { answer
+                    ? <>
+                        <Button $quiet disabled={ !valid } onClick={ send_now } type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } />Send now</Button>
+                        <Button disabled={ !valid } type="submit"><Hourglass aria-hidden="true" strokeWidth={ 1.5 } />Answer on idle</Button>
+                    </>
+                    : live
+                        ? <Split>
+                            <Button disabled={ !valid } type="submit"><Send aria-hidden="true" strokeWidth={ 1.5 } />{ sending ? `Sending…` : `Send` }</Button>
+                            { can_queue
+                                ? <Popover button={ { $bare: false, disabled: !valid } } items={ queue_options } label="Queue options"><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Popover>
+                                // Older monitor: say why queueing is missing instead of hiding it
+                                : <Button aria-label="Queue options: restart session to enable queue" disabled title="Restart session to enable queue" type="button"><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
+                        </Split>
+                        : can_queue && <Split>
+                            <Button disabled={ !valid } type="submit"><ListPlus aria-hidden="true" strokeWidth={ 1.5 } />Queue</Button>
+                            <Popover button={ { $bare: false, disabled: !valid } } items={ queue_options.slice( 1 ) } label="Queue options"><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Popover>
+                        </Split> }
+            </div>
         </Bar>
 
-        { live && !can_queue && queueing && <Notice>Restart session to enable the queue.</Notice> }
     </Form>
 
 }

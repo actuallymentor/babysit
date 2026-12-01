@@ -296,3 +296,4 @@
 - 2026-12-01: Host mode → Linux only (user). Branch feat/host-mode from GitHub main 2.13.2 + plan v3 (was local-only 39b9c12) + S0 run-2 report. P1 to ship as experimental --host.
 - 2026-12-01: Host mode P1 built: lanes P/A/R in parallel worktrees → merged; plan + code reviewed by Codex ×5 each; live e2e on chonki 12/12 (.notes/p1-live-e2e.md); fixed Docker-affecting readiness bug (last ❯ line). 2.14.0 with experimental --host.
 - 2026-12-01: UX round 4 proposals published as a picks artifact (see WEB_THREADS_REDESIGN.md). Awaiting user picks before implementing.
+- 2026-12-01: UX round 4 picks implemented (30 of 40 + home = status board per user note) by 3 parallel forks split by file ownership, independent review → fixes. 2.15.0. Interpretations in HUMAN.md.

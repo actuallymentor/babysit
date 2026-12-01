@@ -110,7 +110,9 @@ try {
     await page.click( `nav[aria-label="Main"] a[aria-label="Threads"]` )
     await page.waitForSelector( `[data-thread="mobile-session"]` )
     assert.match( await page.$eval( `main`, element => element.textContent ), /Mobile release/ )
-    assert.match( await page.$eval( `main`, element => element.textContent ), /yolo/ )
+    // Grouped by repo by default (the header names it); rows carry no launch flags
+    assert.match( await page.$eval( `main`, element => element.textContent ), /babysit/ )
+    assert.doesNotMatch( await page.$eval( `[data-thread="mobile-session"]`, element => element.textContent ), /yolo/ )
 
     // A vanished heartbeat drops the thread; it comes back with the state file
     const initial_state = readFileSync( state_file, `utf8` )
@@ -142,7 +144,7 @@ try {
     await page.emulateMediaFeatures( [ { name: `prefers-color-scheme`, value: `dark` } ] )
     const dark_background = await page.$eval( `html`, element => getComputedStyle( element ).backgroundColor )
     await open_menu()
-    await page.select( `[aria-label="Theme"]`, `light` )
+    await page.click( `[aria-label="Theme"] [role="radio"]:nth-child(2)` )
     await page.waitForFunction( background => getComputedStyle( document.documentElement ).backgroundColor !== background, {}, dark_background )
     const light_background = await page.$eval( `html`, element => getComputedStyle( element ).backgroundColor )
     const original_size = await page.$eval( `html`, element => parseFloat( getComputedStyle( element ).fontSize ) )
@@ -151,7 +153,7 @@ try {
     assert.equal( await page.$eval( `html`, element => getComputedStyle( element ).backgroundColor ), light_background )
     assert.ok( await page.$eval( `html`, element => parseFloat( getComputedStyle( element ).fontSize ) ) > original_size )
     await open_menu()
-    await page.select( `[aria-label="Theme"]`, `system` )
+    await page.click( `[aria-label="Theme"] [role="radio"]:nth-child(1)` )
     await page.click( `[aria-label="Decrease text size"]` )
     await page.click( `[aria-label="Close menu"]` )
 

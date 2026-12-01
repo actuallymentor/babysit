@@ -1,5 +1,5 @@
 import { Link, NavLink, useMatch } from 'react-router-dom'
-import { CloudOff, Columns3, Inbox, ListOrdered, MessageCircleQuestion, MessagesSquare, Newspaper, PanelLeftClose, PanelLeftOpen, RefreshCw, SquarePen } from 'lucide-react'
+import { CloudOff, Inbox, ListOrdered, MessageCircleQuestion, MessagesSquare, PanelLeftOpen, RefreshCw, SquarePen } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Count } from '../atoms/Badge.jsx'
@@ -53,31 +53,34 @@ const Brand = styled( Link )`
     img { height: 1.5rem; width: 1.5rem; }
 `
 
+// Labelled views (icon + text, active underline); the rail keeps icons only
 const Nav = styled.nav`
-    display: flex;
-    gap: 0.125rem;
-    flex-direction: ${ ( { $rail } ) => $rail ? `column` : `row` };
     align-items: center;
+    display: flex;
+    flex-direction: ${ ( { $rail } ) => $rail ? `column` : `row` };
+    gap: 0.125rem;
 
-    a, button {
+    a {
         align-items: center;
-        background: none;
-        border: 0;
         border-radius: 0.5rem;
         color: var(--muted);
-        cursor: pointer;
         display: inline-flex;
-        height: 2.5rem;
+        font-size: 0.875rem;
+        font-weight: 600;
+        gap: 0.375rem;
+        height: 2.25rem;
         justify-content: center;
+        padding: 0 ${ ( { $rail } ) => $rail ? `0` : `0.625rem` };
         position: relative;
+        text-decoration: none;
         transition: background 160ms ease, color 160ms ease;
-        width: 2.5rem;
+        width: ${ ( { $rail } ) => $rail ? `2.5rem` : `auto` };
     }
-    a:hover, button:hover { background: var(--hover); color: var(--text); }
+    a:hover { background: var(--hover); color: var(--text); }
     a[aria-current='page'] { color: var(--primary); }
-    a[aria-current='page']::after { background: var(--primary); border-radius: 2px; bottom: 0.125rem; content: ''; height: 2px; left: 25%; position: absolute; width: 50%; }
-    svg { height: 1.25rem; width: 1.25rem; }
-    ${ Count } { position: absolute; right: -0.125rem; top: 0; }
+    a[aria-current='page']::after { background: var(--primary); border-radius: 2px; bottom: 0; content: ''; height: 2px; left: 0.625rem; position: absolute; right: 0.625rem; }
+    svg { flex-shrink: 0; height: 1.125rem; width: 1.125rem; }
+    ${ Count } { ${ ( { $rail } ) => $rail ? `position: absolute; right: -0.125rem; top: 0;` : `` } }
 `
 
 const SideScroll = styled.div`
@@ -183,8 +186,9 @@ function StaleBar() {
 }
 
 /**
- * The app shell. Desktop: sidebar (triage + threads, collapsible to an icon
- * rail) beside the routed view. Phone: top bar with the menu, routed view, and
+ * The app shell. Desktop: sidebar (logo · New · menu, labelled views, then
+ * triage + threads; collapsible to an icon rail) beside the routed view. Home
+ * is the status board, so the board has no separate nav entry. Phone: top bar with the menu, routed view, and
  * bottom icon tabs (Inbox · Threads · New · Asks), hidden inside a thread.
  * @param {Object} props
  * @param {Object} props.menu - Props for AppMenu (reading, install, logout, …)
@@ -209,18 +213,15 @@ export function Shell( { menu, has_update, update, children } ) {
                 <div style={ rail ? { flexDirection: `column` } : undefined }>
                     { !rail && <Brand to="/"><img alt="" src="/icon.svg" />Babysit</Brand> }
                     { !rail && update_button }
+                    { /* Collapsing lives in the list's View options; the rail needs its own way back */ }
+                    { rail && <Button $bare $icon aria-label="Expand sidebar" onClick={ () => patch_prefs( { view: { ...model.prefs.view, rail: false } } ) } title="Expand sidebar" type="button"><PanelLeftOpen aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
                     <Button $bare $icon aria-label="New thread (n)" onClick={ () => new_thread() } title="New thread (n)" type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></Button>
-                    <Button $bare $icon aria-label={ rail ? `Expand sidebar` : `Collapse sidebar` } onClick={ () => patch_prefs( { view: { ...model.prefs.view, rail: !rail } } ) } title={ rail ? `Expand sidebar` : `Collapse sidebar` } type="button">
-                        { rail ? <PanelLeftOpen aria-hidden="true" strokeWidth={ 1.5 } /> : <PanelLeftClose aria-hidden="true" strokeWidth={ 1.5 } /> }
-                    </Button>
                     <AppMenu { ...menu } />
                 </div>
                 <Nav $rail={ rail } aria-label="Views">
-                    <NavLink aria-label="Needs you" end title="Needs you" to="/"><Inbox aria-hidden="true" strokeWidth={ 1.5 } />{ needs > 0 && <Count>{ needs }</Count> }</NavLink>
-                    <NavLink aria-label="State board" title="State board" to="/board"><Columns3 aria-hidden="true" strokeWidth={ 1.5 } /></NavLink>
-                    <NavLink aria-label="Asks" title="Asks" to="/asks"><MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } />{ open_asks > 0 && <Count>{ open_asks }</Count> }</NavLink>
-                    <NavLink aria-label="Outbox" title="Outbox" to="/outbox"><ListOrdered aria-hidden="true" strokeWidth={ 1.5 } /></NavLink>
-                    <button aria-label="Brief" onClick={ () => set_ui( { brief: true } ) } title="Brief" type="button"><Newspaper aria-hidden="true" strokeWidth={ 1.5 } /></button>
+                    <NavLink aria-label={ rail ? `Inbox` : undefined } end title={ rail ? `Inbox` : undefined } to="/"><Inbox aria-hidden="true" strokeWidth={ 1.5 } />{ !rail && `Inbox` }{ needs > 0 && <Count>{ needs }</Count> }</NavLink>
+                    <NavLink aria-label={ rail ? `Asks` : undefined } title={ rail ? `Asks` : undefined } to="/asks"><MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } />{ !rail && `Asks` }{ open_asks > 0 && <Count>{ open_asks }</Count> }</NavLink>
+                    <NavLink aria-label={ rail ? `Outbox` : undefined } title={ rail ? `Outbox` : undefined } to="/outbox"><ListOrdered aria-hidden="true" strokeWidth={ 1.5 } />{ !rail && `Outbox` }</NavLink>
                 </Nav>
             </SideTop>
             <SideScroll>

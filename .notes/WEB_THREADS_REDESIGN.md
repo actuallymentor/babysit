@@ -21,3 +21,4 @@ Constraints to carry into the plan:
 - Picks artifact: https://claude.ai/artifact/An8sHFicZ7owSESUHr4ypi — read picks via ArtifactData `get` collection `review` doc `picks` ({picks, choices, notes, general})
 - User thesis: too much info where unneeded (flag chips, previews, 12-item flat menu, queued-message text, stacked cards), missing where needed (repo in sidebar). Frequency → placement
 - Screens were captured from the fixture server (`npm run fixture --prefix web`, key "fixture")
+- Implemented in 2.15.0 (picks version 40): all sidebar, thread (not th-header), queue (not q-items), menu, new-sheet, shell, bug items; layout = stream, menu = groups, home = status board (user note). Not picked: th-header, q-items, home-brief/open/keep, lay-tabs/split, menu-top

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.15.0 — 2026-12-01
+
+### Changed
+- Web sidebar: rows are title · time over repo · agent · labels; launch flags moved to the thread's meta; Needs-you rows say why. Grouped by repo by default. Labelled Inbox · Asks · Outbox nav; sort, grouping and select live in one View popover. Selected row is a tint with a brand edge; row ⋯ shows on focus and the open row, right-click opens it.
+- Web desktop home shows the status board (needs you · running · waiting · idle). Brief lives only in the home header; the app menu holds app things only. Theme is a segmented control.
+- Web thread page is a messenger stream: oldest to newest, latest reply at the bottom above the composer, follows new turns. A one-line "where we're at" strip expands on its own after you've been away. Lifecycle events fold into one row; a live "working…" line replaces the "previous reply" caption. The human title is the heading; Notify left the header (bell-off mark when muted).
+- Sending: delivery status sits on your message, with Resend / Drop on failure; nothing stacks above the composer. The queue is a chip (amber when a delivery is uncertain) that opens the list; Send has a ▾ for queue options (Ctrl/⌘+Shift+Enter queues).
+- Thread ⋯ menu grouped (Organise · Session · Advanced · Archive/Close), same in rows; Mark read and Pin are header buttons.
+- New-thread sheet: repo combobox preselects the open thread's or most recent repo and collapses to a chip; the first message is the main field; options fold into one summary line; Preset ▾ menu; sticky Launch with Ctrl/⌘+Enter.
+
+### Fixed
+- Web: composer double focus ring, hard cut-off under the composer, disabled Send looking enabled, timeline entries only expandable via a tiny chevron, the open thread's row styled as the keyboard cursor.
+
 ## 2.14.0 — 2026-12-01
 
 ### Added

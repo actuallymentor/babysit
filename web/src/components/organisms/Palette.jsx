@@ -56,7 +56,7 @@ export function Palette() {
 
     const commands = useMemo( () => [
         { id: `new`, icon: Plus, label: `New thread`, hint: `n`, run: () => set_ui( { sheet: {} } ) },
-        ...current ? thread_menu( current, { navigate, in_thread: true } ).filter( item => !item.disabled ).map( item => ( { ...item, id: `thread-${ item.id }`, label: `${ item.label.replace( /…$/, `` ) }: ${ current.name }` } ) ) : [],
+        ...current ? thread_menu( current, { navigate, in_thread: true, inline: false } ).filter( item => !item.disabled ).map( item => ( { ...item, id: `thread-${ item.id }`, label: `${ item.label.replace( /…$/, `` ) }: ${ current.name }` } ) ) : [],
         { id: `inbox`, icon: Inbox, label: `Go to Inbox`, run: () => navigate( `/` ) },
         { id: `board`, icon: Columns3, label: `Go to State board`, run: () => navigate( `/board` ) },
         { id: `asks`, icon: MessageCircleQuestion, label: `Go to Asks`, run: () => navigate( `/asks` ) },
