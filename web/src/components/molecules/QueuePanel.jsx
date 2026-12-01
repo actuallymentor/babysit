@@ -4,8 +4,9 @@ import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
-import { can, host_op, message_op, new_request_id, queue_op } from '../../modules/data.js'
-import { submit, toast } from '../../modules/store.js'
+import { await_request, can, host_op, message_op, new_request_id, queue_op, send_op } from '../../modules/data.js'
+import { remember_send, submit, toast } from '../../modules/store.js'
+import { confirm } from '../../modules/actions.js'
 import { has_due_items, hold_reason } from '../../modules/queue_hold.js'
 import { clock } from '../../modules/format.js'
 
@@ -173,30 +174,42 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
     }
 
     /**
-     * Skip the line: take the item out of the queue first, so the monitor can't
-     * also deliver it, then type it as a plain message (the web path the monitor
-     * never refuses). A rejected send puts the item back at the end. A loop's
-     * repeat item stays; it only sends a copy. Ask answers keep their own flow
-     * (Asks), and nothing is sent while the agent shows a dialog.
+     * Skip the line. A plain item leaves the queue first and is typed only once
+     * the monitor confirms the removal, so it can't go out twice; a rejected
+     * message puts it back at the end. Requests skip the offline outbox: a
+     * half-done skip must fail loudly, not replay later. A loop's repeat item
+     * stays and sends a copy. Not offered for ask answers (Asks has its own),
+     * uncertain or multi-step items, or while the agent waits on a dialog, a
+     * login or startup, or is frozen.
      */
     const send_now = async item => {
         if( skipping ) return
+        if( session.blocked === `unknown` && !await confirm( { title: `Send now?`, body: `${ session.agent === `claude` ? `Claude` : `The agent` }'s input box may hold unsent text; this message is typed after it.`, action: `Send now` } ) ) return
         set_skipping( item.id )
         try {
-            const repeat = item.trigger === `repeat`
-            if( !repeat && !await run( { op: `remove`, item_id: item.id }, `Send now` ) ) return
-            const sent = await submit( message_op( session, item.text ), { label: `Send now` } ).catch( error => {
-                toast( `Send now: ${ error.message }`, { error: true } )
-                return null
-            } )
-            if( sent || repeat ) return
+            const fail = message => toast( `Send now: ${ message }`, { error: true } )
+            if( item.trigger !== `repeat` ) {
+                const removal = queue_op( session, { op: `remove`, item_id: item.id } )
+                await send_op( removal )
+                const removed = await await_request( session.session_id, removal.body.request_id )
+                if( removed.status !== `accepted` ) return fail( removed.message || `the queue didn't confirm; nothing was sent` )
+            }
+            const message = message_op( session, item.text )
+            remember_send( message.body.request_id, item.text, session.session_id )
+            const typed = await send_op( message ).then( () => await_request( session.session_id, message.body.request_id ), error => ( { status: `failed`, message: error.message } ) )
+            if( ![ `rejected`, `failed` ].includes( typed.status ) || item.trigger === `repeat` ) return
             const { text, trigger, at, busy } = item
-            run( { op: `add`, item: { id: new_request_id(), text, trigger, ...trigger === `at` && { at, busy } } }, `Back in the queue` )
+            run( { op: `add`, item: { id: new_request_id(), text, trigger, busy, ...trigger === `at` && { at } } }, `Back in the queue` )
+            fail( `${ typed.message || `not delivered` }. It's back in the queue.` )
+        } catch ( error ) {
+            toast( `Send now: ${ error.message }`, { error: true } )
         } finally {
             set_skipping( null )
         }
     }
-    const can_send_now = item => session?.live && session.blocked !== `dialog` && item.source !== `ask` && [ `pending`, `uncertain` ].includes( item.state )
+    const can_send_now = item => session?.live && session.status !== `frozen` && [ null, `background`, `unknown` ].includes( session.blocked ) && item.source !== `ask` && item.state === `pending`
+        // A multi-step item (=== between steps) goes one step per idle; raw, it would resend done steps
+        && !/^===\s*$/m.test( item.text )
 
     const save = item => {
         if( !editing.text.trim() ) return

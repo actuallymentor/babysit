@@ -255,6 +255,27 @@ export const load_session = async session_id => {
     return { session: normalize_session( session ), pending: list( pending ) }
 }
 
+/**
+ * Wait for the monitor's verdict on one request: the session detail lists
+ * each recent request with its status. `submit` only means the request was filed.
+ * @param {string} session_id - Session
+ * @param {string} request_id - Request to watch
+ * @param {Object} [options] - `{ timeout_ms, every_ms }`
+ * @returns {Promise<{ status: string, message?: string }>} `unknown` on timeout
+ */
+export const await_request = async ( session_id, request_id, { timeout_ms = 20_000, every_ms = 700 } = {} ) => {
+    const deadline = Date.now() + timeout_ms
+    while( Date.now() < deadline ) {
+        try {
+            const { pending } = await load_session( session_id )
+            const hit = pending.find( entry => entry.request_id === request_id )
+            if( hit && ![ `pending`, `claimed` ].includes( hit.status ) ) return hit
+        } catch { /* A blip: keep asking until the deadline */ }
+        await new Promise( resolve => setTimeout( resolve, every_ms ) )
+    }
+    return { status: `unknown` }
+}
+
 // ── Writes ──────────────────────────────────────────────────────────
 // Each write is a plain `{ path, body }` operation so the offline outbox can
 // persist it and replay it later with the same request_id.

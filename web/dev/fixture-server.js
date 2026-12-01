@@ -500,7 +500,7 @@ const apply_queue_op = ( queue, body ) => {
  */
 export async function start_fixture_server( { port = 0, static_dir = null, sse = true, no_roots = false, away_ms } = {} ) {
 
-    const fixture = { state: seed_state( { no_roots, away_ms } ), requests: [], sse_enabled: sse }
+    const fixture = { state: seed_state( { no_roots, away_ms } ), requests: [], sse_enabled: sse, verdicts: new Map() }
     const streams = new Set()
     const host_receipts = new Map()
     const timers = new Set()
@@ -718,7 +718,8 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         if( read_routes[ pathname ] ) return json( response, 200, read_routes[ pathname ]() )
 
         const session_match = pathname.match( /^\/api\/sessions\/([A-Za-z0-9-]+)$/ )
-        if( session_match ) return json( response, 200, { session: live_session( session_match[ 1 ] ), pending: [] } )
+        // Recent monitor requests with their verdicts, like the real bridge's pending_for
+        if( session_match ) return json( response, 200, { session: live_session( session_match[ 1 ] ), pending: [ ...fixture.verdicts.values() ].filter( entry => entry.session_id === session_match[ 1 ] ).map( ( { session_id, ...entry } ) => entry ) } )
 
         const thread_match = pathname.match( /^\/api\/threads\/([A-Za-z0-9-]+)$/ )
         if( thread_match ) {
@@ -797,6 +798,11 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         if( !session_match ) throw failure( 404, `Not found` )
 
         const [ , session_id, verb ] = session_match
+        // The monitor accepts everything it applies; the detail lists the verdict
+        const ok = () => {
+            fixture.verdicts.set( request_id, { session_id, request_id, status: `accepted`, message: `Done` } )
+            return accepted()
+        }
         const session = live_session( session_id )
         const capable = kind => session.capabilities?.includes( kind )
 
@@ -806,7 +812,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             add_entry( session.thread_id, `user`, body.text, body.attachments?.length ? { attachments: body.attachments } : undefined )
             Object.assign( session, { activity: `running`, unread: false, needs: null, ready: false, last_activity_at: new Date().toISOString() } )
             changed( { sessions: true, threads: [ session.thread_id ] } )
-            return accepted()
+            return ok()
         }
 
         if( verb === `queue` ) {
@@ -814,13 +820,13 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             apply_queue_op( session.queue, body )
             if( session.needs === `dry` && session.queue.items.length ) session.needs = null
             changed( { sessions: true } )
-            return accepted()
+            return ok()
         }
 
         if( verb === `keys` ) {
             if( !capable( `keys` ) ) throw failure( 409, `Restart session to enable` )
             if( !Array.isArray( body.keys ) || !body.keys.length ) throw failure( 400, `Invalid keys` )
-            return accepted()
+            return ok()
         }
 
         // actions
@@ -832,7 +838,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         if( body.action.endsWith( `restart` ) ) Object.assign( session, { activity: `running`, status: null, needs: null } )
         session.results = [ ...session.results, { request_id, status: `accepted`, message: `Done`, completed_at: new Date().toISOString() } ].slice( -20 )
         changed( { sessions: true } )
-        return accepted()
+        return ok()
     }
 
     // ── Server ──────────────────────────────────────────────────────
@@ -878,6 +884,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         fixture.state = seed_state( { no_roots, away_ms } )
         fixture.requests.length = 0
         host_receipts.clear()
+        fixture.verdicts.clear()
         markers.sessions.clear()
         changed( { sessions: true, host: [ `fleet`, `asks`, `brief`, `prefs`, `results` ] } )
     }

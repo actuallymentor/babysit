@@ -273,6 +273,27 @@ describe( `mark_idle`, () => {
         expect( sets( calls ) ).toEqual( [ [ `-o`, `-t`, `=babysit_one:`, `@babysit_idle_since`, `1700000000` ] ] )
     } )
 
+    it( `settles a pre-2.18 stamp once on a first observation: input after it meant read`, async () => {
+        const stamps = values => {
+            const calls = []
+            const run_command = async ( command, args ) => {
+                calls.push( args )
+                return args.includes( `display-message` ) ? `${ values }\n` : ``
+            }
+            return { calls, run_command }
+        }
+        const typed = stamps( `1700000500:1700000100:1700000200` )
+        await mark_idle( `babysit_one`, { finished: false, run_command: typed.run_command, now } )
+        expect( sets( typed.calls ).at( -1 ) ).toEqual( [ `-u`, `-t`, `=babysit_one:`, `@babysit_unread_since` ] )
+
+        // Attach alone never counted, and neither does no stamp
+        for( const values of [ `1700000300:1700000300:1700000200`, `1700000500:1700000100:` ] ) {
+            const looked = stamps( values )
+            await mark_idle( `babysit_one`, { finished: false, run_command: looked.run_command, now } )
+            expect( sets( looked.calls ).some( args => args.includes( `-u` ) ) ).toBe( false )
+        }
+    } )
+
     it( `mark_read unsets the unread stamp on the exact session`, async () => {
         const { calls, run_command } = runner( `detached` )
 

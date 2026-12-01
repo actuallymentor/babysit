@@ -372,6 +372,22 @@ export const get_session_attachment = async ( session_name, { run_command = run 
 }
 
 /**
+ * Until 2.18 any tmux input after the unread stamp meant read, so an old stamp
+ * can outlive a reply someone already answered in the terminal. Unread is the
+ * stamp alone now: a monitor's first look settles such a stamp the old way,
+ * once, instead of resurrecting it. Keys and mouse are indistinguishable, which
+ * is why this only ever runs on stamps written before the monitor started.
+ * @param {string} target - Exact tmux target
+ * @param {Function} run_command - Command runner seam
+ * @returns {Promise<void>}
+ */
+const settle_legacy_unread = async ( target, run_command ) => {
+    const output = await run_command( `tmux`, [ `-L`, TMUX_SOCKET, `display-message`, `-p`, `-t`, target, `#{session_activity}:#{session_last_attached}:#{${ UNREAD_OPTION }}` ] ).catch( () => `` )
+    const [ activity, last_attached, since ] = String( output ).trim().split( `:` ).map( value => Number( value ) || 0 )
+    if( since && activity > Math.max( since, last_attached ) ) await run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-u`, `-t`, target, UNREAD_OPTION ] ).catch( () => {} )
+}
+
+/**
  * Stamp the start of an idle stretch. A finished turn stamps `@babysit_idle_since`
  * and `@babysit_unread_since`, attached or not: an open terminal is not proof
  * anyone read it. It stays unread until marked read or the next turn starts
@@ -396,6 +412,7 @@ export const mark_idle = async ( session_name, { finished = true, run_command = 
         // -o refuses to overwrite: an already-set stamp keeps its age
         if( !finished ) {
             await set( `-o`, `-t`, target, IDLE_OPTION, stamp ).catch( () => {} )
+            await settle_legacy_unread( target, run_command )
             return false
         }
 
