@@ -17,8 +17,8 @@ export const host_conflicts = ( flags = {} ) => [
     flags.docker && `--docker`,
     ...DEVICE_NAMES.filter( name => flags[ name ] ).map( name => `--${ name }` ),
     flags.ports?.length && `--port`,
-    flags.sandbox && `--sandbox (P3)`,
-    flags.mudbox && `--mudbox (P3)`,
+    flags.sandbox && `--sandbox (not yet supported on host)`,
+    flags.mudbox && `--mudbox (not yet supported on host)`,
 ].filter( Boolean )
 
 /**
@@ -40,7 +40,7 @@ export const host_refusal = ( { flags = {}, mode = {}, agent, stored_runtime = n
 
     if( platform !== `linux` ) return HOST_LINUX_ONLY
     if( agent !== `claude` ) return `--host supports Claude only for now; ${ agent } still needs Docker.`
-    if( fork ) return `Forking a host session is not supported yet (P4).`
+    if( fork ) return `Forking a host session is not supported yet.`
 
     const conflicts = host_conflicts( { ...flags, ...mode } )
     if( conflicts.length ) return `--host cannot be combined with ${ conflicts.join( `, ` ) }.`

@@ -478,7 +478,7 @@ export const cmd_fork = async ( cmd, {
     const ordered = order_active_sessions( live, stored )
     const { parent, number } = select_fork_parent( cmd.session_id, ordered, stored )
     // Fork copies Docker state volumes; host forks arrive in P4
-    if( session_runtime( parent ) === `host` || cmd.flags?.host ) throw new Error( `Forking ${ cmd.flags?.host ? `with --host` : `a host session` } is not supported yet (P4).` )
+    if( session_runtime( parent ) === `host` || cmd.flags?.host ) throw new Error( `Forking ${ cmd.flags?.host ? `with --host` : `a host session` } is not supported yet.` )
     const parent_live = live.some( tmux => tmux.name === parent.tmux_session )
     const parent_state = !parent_live ? `exited` : parent.stuck_at ? `stuck` : `live`
     const label = `${ number ? `#${ number } ` : `` }${ parent.name || parent.babysit_id }`
