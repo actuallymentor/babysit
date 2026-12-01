@@ -85,6 +85,33 @@ if(agent === 'codex') {
         expect( mirror ).toEqual( JSON.parse( readFileSync( join( directory, `output`, `identity.json` ), `utf8` ) ) )
     } )
 
+    it( `writes receipts to BABYSIT_RECEIPT_DIR off /home/node (host sessions)`, () => {
+        const receipts = join( directory, `session`, `receipts` )
+        env.BABYSIT_RECOVERY_IDENTITY = `1`
+        env.BABYSIT_RECEIPT_DIR = receipts
+        execute( `claude`, [ { hook_event_name: `SessionStart`, session_id: `root` } ] )
+        expect( JSON.parse( readFileSync( join( receipts, `launch-1.json` ), `utf8` ) ).session_id ).toBe( `root` )
+        expect( existsSync( join( directory, `output`, `identity.json` ) ) ).toBe( true )
+    } )
+
+    it( `runs Claude hooks without tomllib (Python < 3.11)`, () => {
+        // A sitecustomize that hides tomllib stands in for macOS/older Pythons
+        const shadow = join( directory, `shadow` )
+        mkdirSync( shadow )
+        writeFileSync( join( shadow, `tomllib.py` ), `raise ImportError('no tomllib here')\n` )
+        env.PYTHONPATH = shadow
+        expect( execute( `claude`, [ { hook_event_name: `SessionStart`, session_id: `root` } ] ) ).toBeNull()
+        expect( JSON.parse( readFileSync( join( directory, `output`, `identity.json` ), `utf8` ) ).session_id ).toBe( `root` )
+    } )
+
+    it( `refuses a world-readable capture dir and logs the hook error`, () => {
+        mkdirSync( join( directory, `output` ), { mode: 0o755 } )
+        chmodSync( join( directory, `output` ), 0o755 )
+        execute( `claude`, [ { hook_event_name: `SessionStart`, session_id: `root` } ] )
+        expect( existsSync( join( directory, `output`, `identity.json` ) ) ).toBe( false )
+        expect( readFileSync( join( directory, `output`, `hook-errors.log` ), `utf8` ) ).toContain( `unsafe capture directory` )
+    } )
+
     it( `captures only the final Claude reply and preserves it through empty events`, () => {
         const record = execute( `claude`, [
             { hook_event_name: `SessionStart`, session_id: `root` },

@@ -342,6 +342,26 @@ Choose the text style that looks best with your terminal
         expect( is_initial_prompt_ready( claude, output ) ).toBe( false )
     } )
 
+    it( `rejects Claude 2.1.330's folder trust and API-key dialogs even under a footer`, () => {
+        // Verbatim from the S0 spike; the trust default is "No, exit"
+        const trust = `
+ Quick safety check: Is this a project you created or one you trust?
+ ❯ No, exit
+   Yes, I trust this folder
+ Enter to confirm · Esc to cancel
+⏵⏵ bypass permissions on (shift+tab to cycle)
+`
+        const api_key = `
+  Detected a custom API key in your environment
+  Do you want to use this API key?
+    Yes
+  ❯ No (recommended)
+? for shortcuts
+`
+        expect( is_initial_prompt_ready( claude, trust ) ).toBe( false )
+        expect( is_initial_prompt_ready( claude, api_key ) ).toBe( false )
+    } )
+
     it( `does not treat early Claude pane echo as ready`, () => {
         const output = `
 You are running inside a Docker container.

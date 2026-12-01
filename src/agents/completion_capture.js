@@ -12,7 +12,7 @@ export const COMPLETION_HOOK_EVENTS = [ `SessionStart`, `UserPromptSubmit`, `Sto
 // existing Codex notify arrays without guessing at TOML syntax. The shared
 // state readers ride along (codex_root_rollout).
 export const COMPLETION_HELPER_SOURCE = STATE_READERS + String.raw`
-import json, os, pathlib, subprocess, sys, tempfile, datetime, tomllib, re, fcntl, uuid
+import json, os, pathlib, subprocess, sys, tempfile, datetime, re, fcntl, uuid
 
 
 def root_hook(agent):
@@ -35,7 +35,7 @@ def root_hook(agent):
         executable = os.path.basename(command[0].decode()) if command else ''
         # Shell hook runners are expected. A second CLI/runtime between the
         # hook and root identifies an independently launched nested agent.
-        if executable not in ('sh', 'bash', 'dash'):
+        if executable not in ('sh', 'bash', 'dash', 'zsh'):
             # Only the npm entrypoint needs one native child. A native root
             # must not grant the same exception to a nested native CLI.
             if codex_shim and executable == 'codex' and native == 0:
@@ -77,10 +77,13 @@ def durable_write(path, content):
 def persist_receipt(agent, name, content):
     if os.environ.get('BABYSIT_RECOVERY_IDENTITY') != '1':
         return
-    state = {'claude': '/home/node/.claude/projects', 'codex': '/home/node/.codex/sessions', 'opencode': '/home/node/.local/share/opencode'}[agent]
-    persisted = pathlib.Path(state, '.babysit-identities')
+    # Host sessions keep receipts in their own session dir; the container keeps
+    # them in the mounted native state, which outlives the container
+    receipts = os.environ.get('BABYSIT_RECEIPT_DIR')
+    state = receipts or {'claude': '/home/node/.claude/projects', 'codex': '/home/node/.codex/sessions', 'opencode': '/home/node/.local/share/opencode'}[agent]
+    persisted = pathlib.Path(state) if receipts else pathlib.Path(state, '.babysit-identities')
     persisted.mkdir(mode=0o700, parents=True, exist_ok=True)
-    parent = os.open(state, os.O_RDONLY | os.O_DIRECTORY)
+    parent = os.open(persisted.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(parent)
     finally:
@@ -101,6 +104,10 @@ EVENTS_MAX_BYTES = 256 * 1024
 def lock_capture():
     directory = pathlib.Path(os.environ['BABYSIT_COMPLETION_FILE']).parent
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Shared /tmp on a host: never follow a planted dir or write into a foreign one
+    status = os.lstat(directory)
+    if not os.path.isdir(directory) or os.path.islink(directory) or status.st_uid != os.getuid() or status.st_mode & 0o077:
+        raise PermissionError('unsafe capture directory')
     lock = (directory / 'lock').open('a')
     fcntl.flock(lock, fcntl.LOCK_EX)
     return lock
@@ -263,6 +270,8 @@ def save_message(agent, payload, path, session, turn):
 
 
 def codex_notify(command):
+    # Lazy: only Codex needs TOML, and tomllib needs Python 3.11+
+    import tomllib
     config = pathlib.Path(os.environ.get('CODEX_HOME', '/home/node/.codex'), 'config.toml')
     existing = tomllib.loads(config.read_text()).get('notify', []) if config.exists() else []
     # CLI overrides are resolved after the file, in their original order.
@@ -299,11 +308,21 @@ def launch(agent, command):
                     del command[index]
                 else:
                     index += 1
-    except (OSError, UnicodeError, tomllib.TOMLDecodeError):
+    except (OSError, UnicodeError, ValueError, ImportError):
         # Let the native CLI resolve/report configurations this parser cannot
         # read. Optional capture must not replace its normal startup behavior.
         command = original
     os.execvpe(command[0], command, os.environ)
+
+
+def log_hook_error(error):
+    # Never silent: a swallowed hook failure loses identity, events and replies
+    try:
+        path = pathlib.Path(os.environ['BABYSIT_COMPLETION_FILE']).parent / 'hook-errors.log'
+        with open(path, 'a') as file:
+            file.write(now() + ' ' + type(error).__name__ + ': ' + str(error)[:300] + '\n')
+    except Exception:
+        pass
 
 
 if __name__ == '__main__':
@@ -320,8 +339,8 @@ if __name__ == '__main__':
         try:
             payload = json.loads(sys.argv[3]) if mode == 'codex' else json.load(sys.stdin)
             save(mode, payload)
-        except Exception:
-            pass
+        except Exception as error:
+            log_hook_error(error)
         if mode == 'codex':
             try:
                 previous = json.loads(sys.argv[2])

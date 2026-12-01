@@ -28,6 +28,12 @@ const INITIAL_PROMPT_BLOCKERS = [
     /Update available/i,
     /Bypass Permissions mode/i,
     /Do you trust the files in this folder/i,
+    // 2.1.330+ folder trust (default "No, exit": never answer it with Enter)
+    /Quick safety check/i,
+    /Yes, I trust this folder/i,
+    // An ANTHROPIC_API_KEY in the env asks once; the answer persists
+    /Detected a custom API key/i,
+    /Do you want to use this API key/i,
 ]
 
 // Claude Code <=2.1.28x shows "? for shortcuts" under an idle composer; 2.1.287+
