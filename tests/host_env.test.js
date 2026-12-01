@@ -6,6 +6,7 @@ import { join } from 'node:path'
 
 import { build_host_env, claude_env_script, resolve_host_bin, COMPETING_ROUTES } from '../src/runtime/host/env.js'
 import { shell_quote } from '../src/docker/run.js'
+import { read_head, second_line } from '../src/utils/file_head.js'
 import { detect_mode } from '../src/utils/platform.js'
 import { get_agent } from '../src/agents/index.js'
 
@@ -116,6 +117,15 @@ describe( `resolve_host_bin`, () => {
         expect( resolve_host_bin( `claude`, dirs.slice( 0, 2 ).join( `:` ), { run_root: join( root, `run` ) } ) ).toBeNull()
         // Relative PATH entries never resolve
         expect( resolve_host_bin( `claude`, `relative:` ) ).toBeNull()
+    } )
+
+    it( `reads only a file's head for the shim marker, never a whole binary`, () => {
+        const big = join( root, `big` )
+        writeFileSync( big, `#!/bin/sh\n# Installed ahead of the real claude on PATH.\n${ `x`.repeat( 4 * 1024 * 1024 ) }` )
+        expect( read_head( big ).length ).toBe( 512 )
+        expect( second_line( big ) ).toBe( `# Installed ahead of the real claude on PATH.` )
+        expect( read_head( join( root, `missing` ) ) ).toBe( `` )
+        expect( second_line( join( root, `missing` ) ) ).toBe( `` )
     } )
 
 } )

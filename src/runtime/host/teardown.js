@@ -11,11 +11,11 @@ import { read_private_file } from './private_fs.js'
 import { HOST_ROOTS, assert_host_id, capture_dir, control_dir, host_run_dir, host_session_dir } from './layout.js'
 
 // Host teardown: what a stopped container gives Docker for free.
-// 1. TERM the entry's process group, only while the entry is verifiably alive
+// 1. TERM the entry's process group, unless the leader pid was reused
 // 2. after a grace period, stop the pane's systemd scope. It kills setsid'd and
 //    detached escapees too. Recorded in owned.json and stopped whenever still
 //    active, independent of the entry (already dead at a normal exit)
-// 3. KILL the group if its leader survived
+// 3. KILL whatever of the group survived
 // Without a scope (tmux outside a systemd user manager) only the group is
 // reachable; processes that left it may survive.
 
@@ -25,6 +25,20 @@ const SYSTEMCTL_TIMEOUT_MS = 10_000
 // What a host session dir may hold; anything else is not ours to sweep
 const HOST_FILES = new Set( [ `launch.json`, `account.env`, `owned.json`, `receipts`, `initial_prompt.txt` ] )
 const SECRETS = [ `launch.json`, `account.env` ]
+
+// write_private_file's temporaries (`<name>.<pid>.tmp`): a crash mid-write strands a secret
+const is_temporary = name => name.endsWith( `.tmp` )
+
+/** The secrets a session dir still holds, temporaries included. */
+const secret_paths = session_dir => {
+    let names = []
+    try {
+        names = readdirSync( session_dir ).filter( is_temporary )
+    } catch {
+        // No dir, no temporaries
+    }
+    return [ ...SECRETS, ...names ].map( name => join( session_dir, name ) )
+}
 
 const wait = ms => new Promise( resolve => setTimeout( resolve, ms ) )
 
@@ -65,17 +79,35 @@ const scope_active = async ( scope, run_command ) => {
 }
 
 /**
+ * Whether group signals still reach this launch only. A pgid cannot be reused
+ * while any member lives, and a new group with that number needs a live
+ * leader with that pid, so only a leader pid of a different identity (pid
+ * reuse) or another boot rules the group out. A gone leader does not.
+ * @param {Object} owned - From read_owned
+ * @param {Object} seams - Identity readers
+ * @returns {boolean}
+ */
+const group_is_ours = ( owned, { boot_id, identity } ) => {
+    if( !Number.isSafeInteger( owned.pgid ) || owned.pgid <= 1 || !owned.start_time ) return false
+    if( owned.boot_id && owned.boot_id !== boot_id() ) return false
+    const current = identity( owned.entry_pid )
+    return !current || current === owned.start_time
+}
+
+/**
  * Stop everything a host launch started. Safe to repeat; never throws.
  * @param {Object} session - Stored record (`babysit_id`)
  * @param {Object} [options]
  * @param {number} [options.grace_ms=5000] - TERM → scope stop/KILL grace
- * @param {Object} [seams] - `run_command`, `kill`, `alive`, `read`, `sleep` for tests
+ * @param {Object} [seams] - `run_command`, `kill`, `alive`, `boot_id`, `identity`, `read`, `sleep` for tests
  * @returns {Promise<{ signalled: boolean, scope: string|null, scope_stopped: boolean }>}
  */
 export const stop_host_session = async ( session, { grace_ms = 5_000 } = {}, {
     run_command = run,
     kill = ( pid, signal ) => process.kill( pid, signal ),
     alive = host_entry_alive,
+    boot_id = get_boot_id,
+    identity = get_process_identity,
     read = read_owned,
     sleep = wait,
 } = {} ) => {
@@ -84,20 +116,22 @@ export const stop_host_session = async ( session, { grace_ms = 5_000 } = {}, {
     const owned = read( session.babysit_id )
     if( !owned ) return result
 
-    // Pid identity only guards group signals: a reused pid is someone else's
+    // A group leader's group outlives it: signal the group unless its pid was
+    // reused. A non-leader entry is signalled alone, only while verifiably alive.
     const leader = owned.pgid === owned.entry_pid
     const signal = name => {
-        if( !alive( owned ) ) return false
+        if( leader ? !group_is_ours( owned, { boot_id, identity } ) : !alive( owned ) ) return false
         try {
-            kill( leader ? -owned.entry_pid : owned.entry_pid, name )
+            kill( leader ? -owned.pgid : owned.entry_pid, name )
             return true
         } catch {
+            // ESRCH: nothing of the group is left
             return false
         }
     }
 
     result.signalled = signal( `SIGTERM` )
-    for( let waited = 0; result.signalled && waited < grace_ms && alive( owned ); waited += 100 ) await sleep( 100 )
+    for( let waited = 0; result.signalled && waited < grace_ms && signal( 0 ); waited += 100 ) await sleep( 100 )
 
     // Scope names are per-spawn UUIDs: safe to stop without a live entry
     const scope = SCOPE_NAME.test( owned.scope || `` ) ? owned.scope : null
@@ -128,13 +162,13 @@ const remove = path => {
 
 /**
  * Remove a launch's credentials: launch.json (if the entry never consumed
- * it) and account.env. owned.json, receipts/ and an undelivered
+ * it), account.env and any stranded `*.tmp`. owned.json, receipts/ and an undelivered
  * initial_prompt.txt stay for recovery and the clean-exit check.
  * @param {string} id - Babysit session id
  * @param {Object} [roots] - Layout roots
  */
 export const remove_host_secrets = ( id, roots = HOST_ROOTS ) => {
-    SECRETS.forEach( name => remove( join( host_session_dir( id, roots ), name ) ) )
+    secret_paths( host_session_dir( id, roots ) ).forEach( remove )
 }
 
 /** The live /tmp dirs a record names, when they are ours to remove. */
@@ -195,7 +229,7 @@ const id_dirs = path => {
 /** Whether a record-less dir holds nothing but host session files. */
 const only_host_files = path => {
     try {
-        return readdirSync( path ).every( name => HOST_FILES.has( name ) )
+        return readdirSync( path ).every( name => HOST_FILES.has( name ) || is_temporary( name ) )
     } catch {
         return true
     }
@@ -235,7 +269,7 @@ export const sweep_stale_host_sessions = ( {
                 remove( session_dir )
                 remove( host_run_dir( id, roots ) )
             } else {
-                const leftovers = SECRETS.some( name => existsSync( join( session_dir, name ) ) )
+                const leftovers = secret_paths( session_dir ).some( path => existsSync( path ) )
                     || existsSync( host_run_dir( id, roots ) )
                     || live_dirs( session ).length > 0
                 if( !leftovers ) continue

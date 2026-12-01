@@ -1,7 +1,8 @@
-import { accessSync, constants, readFileSync, statSync } from 'fs'
+import { accessSync, constants, statSync } from 'fs'
 import { delimiter, join, resolve } from 'path'
 
 import { CLAUDE_TOKEN_ENV, OUTRANKING_ENV } from '../../cli/claude_token.js'
+import { second_line } from '../../utils/file_head.js'
 
 // Second line of every babysit claude shim (claude-shim.sh)
 const SHIM_MARKER = `# Installed ahead of the real claude on PATH.`
@@ -119,13 +120,7 @@ const executable = path => {
 }
 
 /** Whether `path` is a babysit claude shim (marker on its second line). */
-const is_shim = path => {
-    try {
-        return readFileSync( path ).subarray( 0, 512 ).toString( `latin1` ).split( `\n` )[ 1 ] === SHIM_MARKER
-    } catch {
-        return false
-    }
-}
+const is_shim = path => second_line( path ) === SHIM_MARKER
 
 /**
  * First real executable `name` on PATH: never a babysit shim, never a

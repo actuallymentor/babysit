@@ -7,6 +7,7 @@ import { CLAUDE_SHIM_SOURCE } from '../../docker/assets/claude_shim.js'
 import { shell_quote } from '../../docker/run.js'
 import { self_command } from '../../utils/run_babysit.js'
 import { CLAUDE_TOKEN_ENV } from '../../cli/claude_token.js'
+import { has_session, kill_session } from '../../tmux/session.js'
 import { assert_private_dir, write_private_file } from './private_fs.js'
 import { build_host_env, claude_env_script, resolve_host_bin } from './env.js'
 import { HOST_ROOTS, capture_dir, control_dir, host_run_dir, host_session_dir } from './layout.js'
@@ -50,18 +51,21 @@ const fresh_private_dir = ( path, created ) => {
  * @param {{ launch_id: string, file: string }} options.completion_capture - Capture ids
  * @param {string} options.control_id - Control queue id
  * @param {string} options.exit_sentinel - Pane exit marker id
+ * @param {string} [options.tmux_session] - Pane session name, killed on abort
  * @param {string[]} [options.env_exclude] - Excluded variables
- * @param {Object} [seams] - `roots`, `self`, `stop`, `sleep` for tests
+ * @param {Object} [seams] - `roots`, `self`, `stop`, `sleep`, `tmux_alive`, `tmux_kill` for tests
  * @returns {Promise<Object>} prepared_launch: `{ command, container_id, deferred, await_started, handoff, abort, host_launch }`
  */
 export const prepare_host_launch = async ( {
     babysit_id, agent, agent_cmd, launch_env, claude_login, mode = {}, workspace,
-    completion_capture, control_id, exit_sentinel, env_exclude = [],
+    completion_capture, control_id, exit_sentinel, env_exclude = [], tmux_session = null,
 }, {
     roots = HOST_ROOTS,
     self = self_command(),
     stop = stop_host_session,
     sleep = wait,
+    tmux_alive = has_session,
+    tmux_kill = kill_session,
 } = {} ) => {
 
     const session_dir = host_session_dir( babysit_id, roots )
@@ -167,11 +171,13 @@ export const prepare_host_launch = async ( {
             handed_off = true
         },
 
-        // Failed launch: stop whatever started, then remove every file
+        // Failed launch: stop whatever started, close the pane (it may predate
+        // owned.json: entry still starting, or dead early), then remove every file
         abort: () => {
             if( handed_off ) return Promise.resolve()
             abort_task ||= ( async () => {
                 if( read_owned( babysit_id, roots ) ) await stop( { babysit_id }, { grace_ms: 2_000 }, { read: id => read_owned( id, roots ) } )
+                if( tmux_session && await tmux_alive( tmux_session ) ) await tmux_kill( tmux_session )
                 remove_host_session( { babysit_id, completion_capture, control_id }, roots )
             } )()
             return abort_task

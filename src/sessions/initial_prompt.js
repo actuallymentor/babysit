@@ -60,6 +60,48 @@ export const defer_initial_prompt = ( session_id, prompt, { directory = SESSIONS
 }
 
 /**
+ * Hand an undelivered prompt to the launch that replaces this one (recovery),
+ * before the old session dir goes. `sending` counts: the old monitor died
+ * without confirming it, so the replacement owes it as `pending`.
+ * @param {string} from_id - Superseded session id
+ * @param {string} to_id - Replacement session id
+ * @param {string|null} state - The superseded record's initial_prompt_state
+ * @param {Object} [options]
+ * @param {string} [options.directory] - Sessions directory override
+ * @param {Function} [options.update] - Session record updater
+ * @returns {boolean} True when a prompt was carried over
+ */
+export const carry_initial_prompt = ( from_id, to_id, state, { directory = SESSIONS_DIR, update = update_session } = {} ) => {
+
+    if( !owes_initial_prompt( state ) ) return false
+
+    let prompt
+    try {
+        prompt = readFileSync( initial_prompt_path( from_id, { directory } ), `utf8` )
+    } catch {
+        return false
+    }
+
+    defer_initial_prompt( to_id, prompt, { directory, update } )
+    return true
+
+}
+
+/**
+ * Release a claim a crashed monitor left behind: `sending` back to `pending`,
+ * so the new monitor retries and input owners stop waiting on a dead claim.
+ * Call once at monitor startup, before the first tick.
+ * @param {string} session_id - Babysit session id
+ * @param {Object} [options]
+ * @param {string} [options.directory] - Sessions directory override
+ * @param {Function} [options.update] - Session record updater
+ * @returns {boolean} True when a stale claim was released
+ */
+export const release_initial_prompt_claim = ( session_id, { directory = SESSIONS_DIR, update = update_session } = {} ) => Boolean(
+    update( session_id, latest => latest.initial_prompt_state === `sending` ? { initial_prompt_state: `pending` } : null, { directory } )
+)
+
+/**
  * Type and submit the deferred prompt once. The caller has checked that the
  * pane is ready and no startup dialog shows. The record is marked sent and the
  * file removed only after the paste-and-submit succeeded.

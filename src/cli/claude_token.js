@@ -226,27 +226,52 @@ const ROUTE_ENV = OUTRANKING_ENV.filter( key => key !== `CLAUDE_CONFIG_DIR` )
 
 const default_settings_path = env => join( env.CLAUDE_CONFIG_DIR || join( env.HOME || homedir(), `.claude` ), `settings.json` )
 
+// A host agent runs on the account token; a settings.json OAuth token replaces it too
+export const HOST_ROUTE_ENV = [ ...ROUTE_ENV, `CLAUDE_CODE_OAUTH_TOKEN` ]
+
 /**
- * The route Claude's own settings.json selects: an `env` route variable or a
- * route key such as apiKeyHelper. No environment scrub can reach these.
+ * Claude's settings files in precedence order: local project > project > user.
+ * @param {string|null} workspace - Project dir, null for the user file only
+ * @param {string} settings_path - The user's settings.json
+ * @returns {string[]}
+ */
+export const claude_settings_paths = ( workspace, settings_path ) => [
+    ...workspace ? [ join( workspace, `.claude`, `settings.local.json` ), join( workspace, `.claude`, `settings.json` ) ] : [],
+    settings_path,
+]
+
+/**
+ * The route Claude's own settings select: an `env` route variable or a route
+ * key such as apiKeyHelper, in the user's settings.json or, given a
+ * workspace, its project files. No environment scrub can reach these.
  * @param {Object} [options] - Environment and settings seams
- * @returns {{ path: string, key: string }|null}
+ * @param {string} [options.workspace] - Project dir whose .claude/ settings also apply
+ * @param {string[]} [options.env_keys] - Route variables to look for in `env`
+ * @returns {{ path: string, key: string }|null} The highest-precedence hit
  */
 export const claude_settings_route = ( {
     env = process.env,
     settings_path = default_settings_path( env ),
+    workspace = null,
+    env_keys = ROUTE_ENV,
     read = path => JSON.parse( readFileSync( path, `utf8` ) ),
 } = {} ) => {
 
-    let settings = null
-    try {
-        settings = read( settings_path )
-    } catch {
-        return null
+    for( const path of claude_settings_paths( workspace, settings_path ) ) {
+
+        let settings = null
+        try {
+            settings = read( path )
+        } catch {
+            continue
+        }
+
+        const key = env_keys.find( name => settings?.env?.[ name ] ) || ROUTE_SETTINGS.find( name => settings?.[ name ] )
+        if( key ) return { path, key }
+
     }
 
-    const key = ROUTE_ENV.find( name => settings?.env?.[ name ] ) || ROUTE_SETTINGS.find( name => settings?.[ name ] )
-    return key ? { path: settings_path, key } : null
+    return null
 
 }
 

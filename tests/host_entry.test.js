@@ -34,7 +34,7 @@ const fake_claude = body => {
     chmodSync( join( root, `bin`, `claude` ), 0o755 )
 }
 
-const prepare = ( overrides = {} ) => prepare_host_launch( {
+const prepare = ( overrides = {}, seams = {} ) => prepare_host_launch( {
     babysit_id: `20261201-120000-abcdef123456`,
     agent: get_agent( `claude` ),
     agent_cmd: [ `claude`, `--dangerously-skip-permissions` ],
@@ -47,7 +47,7 @@ const prepare = ( overrides = {} ) => prepare_host_launch( {
     exit_sentinel: `sentinel-1`,
     env_exclude: [],
     ...overrides,
-}, { roots, self: [ process.execPath, index ] } )
+}, { roots, self: [ process.execPath, index ], ...seams } )
 
 beforeEach( () => {
     root = mkdtempSync( join( tmpdir(), `babysit-host-entry-` ) )
@@ -90,6 +90,32 @@ describe( `prepare_host_launch`, () => {
 
         await prepared.abort()
         expect( existsSync( session_dir ) || existsSync( run_dir ) || existsSync( `/tmp/.babysit-completion-${ launch_id }` ) ).toBe( false )
+    } )
+
+    it( `abort kills a live tmux session by name even without owned.json`, async () => {
+        fake_claude( `exit 0` )
+        const calls = []
+        const tmux = live => ( {
+            stop: async () => calls.push( `stop` ),
+            tmux_alive: async name => ( calls.push( `has ${ name }` ), live ),
+            tmux_kill: async name => calls.push( `kill ${ name }` ),
+        } )
+        const prepared = await prepare( { tmux_session: `babysit-ws-claude` }, tmux( true ) )
+        await prepared.abort()
+        expect( calls ).toEqual( [ `has babysit-ws-claude`, `kill babysit-ws-claude` ] )
+        expect( existsSync( join( roots.sessions, `20261201-120000-abcdef123456` ) ) ).toBe( false )
+
+        // A pane already gone is left alone; a handed-off launch is the monitor's
+        calls.length = 0
+        await ( await prepare( { tmux_session: `babysit-ws-claude` }, tmux( false ) ) ).abort()
+        expect( calls ).toEqual( [ `has babysit-ws-claude` ] )
+        calls.length = 0
+        const handed = await prepare( { tmux_session: `babysit-ws-claude` }, tmux( true ) )
+        handed.handoff()
+        await handed.abort()
+        expect( calls ).toEqual( [] )
+        rmSync( join( roots.sessions, `20261201-120000-abcdef123456` ), { recursive: true, force: true } )
+        rmSync( join( roots.run, `20261201-120000-abcdef123456` ), { recursive: true, force: true } )
     } )
 
     it( `refuses a planted capture dir and leaves it alone`, async () => {
@@ -140,7 +166,8 @@ describe( `host_entry`, () => {
     } )
 
     it( `forwards a hangup and reports the interrupted zero as 143`, async () => {
-        fake_claude( `trap 'exit 0' HUP; while :; do sleep 0.05; done` )
+        // The agent marks its trap armed: a hangup before that would kill it outright (129)
+        fake_claude( `trap 'exit 0' HUP; touch "$HOME/trapped"; while :; do sleep 0.05; done` )
         const prepared = await prepare()
         const session_dir = join( roots.sessions, `20261201-120000-abcdef123456` )
 
@@ -149,7 +176,7 @@ describe( `host_entry`, () => {
         child.stdout.on( `data`, chunk => output += chunk )
         const closed = new Promise( resolve => child.on( `close`, resolve ) )
 
-        expect( await wait_for( () => existsSync( join( session_dir, `owned.json` ) ) ) ).toBe( true )
+        expect( await wait_for( () => existsSync( join( session_dir, `owned.json` ) ) && existsSync( join( root, `trapped` ) ) ) ).toBe( true )
         const { entry_pid } = JSON.parse( readFileSync( join( session_dir, `owned.json` ), `utf8` ) )
         process.kill( entry_pid, `SIGHUP` )
         await closed

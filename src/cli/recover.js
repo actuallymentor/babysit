@@ -19,6 +19,7 @@ import { set_container_paused } from './freeze.js'
 import { log } from '../utils/log.js'
 import { container_python, host_python, ingest_source, live_roots } from '../threads/ingest.js'
 import { host_entry_alive, host_identity, host_session_dir, read_owned, remove_host_session, session_host_roots, stop_host_session } from '../runtime/host/index.js'
+import { carry_initial_prompt } from '../sessions/initial_prompt.js'
 
 // The last transcript read before a close stops the container: bounded, best effort
 const FINAL_READ_MS = 15_000
@@ -124,7 +125,9 @@ export const recover_session = async ( record, flags = {}, {
     start = cmd_start,
     wait_continuation = wait_for_continuation,
     entry_alive = session => host_entry_alive( read_owned( session.babysit_id ) ),
+    stop_host = stop_host_session,
     remove_host = remove_host_session,
+    carry_prompt = carry_initial_prompt,
     host_files = undefined,
 } = {} ) => {
 
@@ -200,7 +203,11 @@ export const recover_session = async ( record, flags = {}, {
         await verify( session )
         if( flags.dry_run ) return { id: session.babysit_id, status: `recoverable` }
 
-        if( !host ) await reconcile( session )
+        // Host stands in for reconcile: whatever survived the pane (setsid'd
+        // agent, scope members) goes before a second agent joins the
+        // conversation. Never throws; owned.json is still on disk to find them.
+        if( host ) await stop_host( session )
+        else await reconcile( session )
         const reconciled = load( session.babysit_id )
         if( await container_left() ) {
             throw new Error( `Previous container retained for credential recovery; inspect credentials before retrying` )
@@ -217,8 +224,12 @@ export const recover_session = async ( record, flags = {}, {
             passthrough: session.launch_spec.args || [],
         } )
         if( !resumed ) throw new Error( `Recovery launch did not complete` )
-        // The relaunch has its own files; the superseded launch's are spent
-        if( host ) remove_host( session )
+        // The relaunch has its own files; the superseded launch's are spent,
+        // except an undelivered initial prompt, which moves over first
+        if( host ) {
+            carry_prompt( session.babysit_id, resumed.babysit_id, reconciled?.initial_prompt_state )
+            remove_host( session )
+        }
         const completed = await wait_continuation( resumed.babysit_id )
         const reason = continuation_result( completed )
         return { id: session.babysit_id, recovered_id: resumed.babysit_id, status: reason ? `blocked` : `recovered`, ... reason ? { reason } : {}  }
