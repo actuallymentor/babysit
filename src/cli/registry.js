@@ -68,7 +68,7 @@ export const FLAGS = [
     { name: `ignore-host-agents-md`, type: `boolean`, scope: `launch`, yaml: `ignore_host_agents_md`, modifier: `ignore-host-agents-md`, menu: { group: `advanced`, label: `Ignore host AGENTS.md` },
         summary: `Leave out host instructions, skills, preferences, and ~/.babysitrc setup; keep credentials` },
     { name: `host`, type: `boolean`, scope: `launch`, yaml: `host`, yaml_template: false, modifier: `host`, menu: { group: `advanced`, label: `Host (experimental)` },
-        summary: `Experimental, Linux; Claude, Codex: run the agent on this machine, no container (no docker, devices, ports, sandbox or mudbox)` },
+        summary: `Experimental, Linux; Claude, Codex: run the agent on this machine, no container (no docker, devices or ports; sandbox/mudbox: guard rails, not isolation)` },
     { name: `yes`, type: `boolean`, scope: `launch`,
         summary: `Skip clone safety and --config DIR/ confirmation prompts; with "audit", apply required fixes` },
 

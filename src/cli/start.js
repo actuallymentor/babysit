@@ -1,7 +1,7 @@
 import { spawn } from 'child_process'
 import { randomUUID } from 'crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync } from 'fs'
-import { join, relative, resolve } from 'path'
+import { isAbsolute, join, relative, resolve } from 'path'
 import { createInterface } from 'readline/promises'
 import { wait } from 'mentie'
 
@@ -47,6 +47,7 @@ import { image_facts } from '../docker/facts.js'
 import { build_system_prompt, ensure_clone_safety_prompt } from '../modes/prompt.js'
 import { host_refusal, host_resume_refusal } from '../modes/host.js'
 import { host_identity, prepare_host_launch, sweep_stale_host_sessions } from '../runtime/host/index.js'
+import { restricted_mode, restricted_passthrough_refusal, restricted_readiness, scratch_dir } from '../runtime/host/sandbox.js'
 import { defer_initial_prompt } from '../sessions/initial_prompt.js'
 import { confirm_continue_with_unauthenticated_agents } from '../agents/auth.js'
 import { host_auth_state, launch_auth_cache_contexts, local_auth_state } from '../agents/auth_gate.js'
@@ -65,6 +66,7 @@ import {
     session_original_workspace,
     session_runtime,
     session_workspace,
+    session_agent_cwd,
     update_session,
     fork_lineage,
 } from '../sessions/store.js'
@@ -1010,6 +1012,9 @@ export const LAUNCH_SEAMS = {
     recover_clone_container,
     host_identity,
     prepare_host_launch,
+    scratch_dir,
+    restricted_passthrough_refusal,
+    restricted_readiness,
     record_progress: record_launch_progress,
     update_session,
     write_loop_deadline,
@@ -1020,6 +1025,53 @@ export const LAUNCH_SEAMS = {
     defer_initial_prompt,
     startup_dialog: read_startup_dialog,
     wait,
+}
+
+// `child` is `parent` or sits below it
+const path_within = ( child, parent ) => {
+    const rel = relative( parent, child )
+    return rel === `` || !rel.startsWith( `..` ) && !isAbsolute( rel )
+}
+
+/**
+ * Host mudbox/sandbox gate, before the record exists: path overlaps, the
+ * passthrough allowlist, then the agent sandbox's readiness (settings, deps,
+ * probe). Resume, restart and recovery all pass through here.
+ * @param {Object} options
+ * @param {Object} options.mode - Launch mode descriptor
+ * @param {string} options.agent - Agent name
+ * @param {string[]} [options.passthrough] - Raw agent arguments
+ * @param {string} options.workspace - The user's workspace (read-only in mudbox)
+ * @param {string} options.thread_id - Thread the launch belongs to; keys the scratch dir
+ * @param {Object} [options.launch_env] - Filtered launch environment
+ * @param {string} [options.babysit_dir] - Babysit's own dir, denied to the agent
+ * @param {Object} [seams] - LAUNCH_SEAMS (scratch_dir, restricted_passthrough_refusal, restricted_readiness)
+ * @returns {Promise<{ run_workspace?: string, unix_sockets?: 'filtered'|'open' }>} Empty when not restricted
+ */
+export const restricted_host_gate = async ( { mode, agent, passthrough = [], workspace, thread_id, launch_env = process.env, babysit_dir = BABYSIT_DIR }, seams = LAUNCH_SEAMS ) => {
+
+    if( !restricted_mode( mode ) ) return {}
+
+    const refuse = reason => {
+        log.error( reason )
+        throw new Error( `Session launch aborted; see diagnostic above` )
+    }
+
+    // The sandbox's write rules key on these paths staying apart. Only mudbox
+    // denies writes to the workspace; a sandbox attaches none, so home is fine there
+    const scratch = seams.scratch_dir( thread_id )
+    if( mode.mudbox && path_within( scratch, workspace ) ) refuse( `The host scratch dir ${ scratch } would sit inside the read-only workspace ${ workspace }; launch from the project directory, or set XDG_STATE_HOME outside it.` )
+    if( path_within( workspace, scratch ) ) refuse( `The workspace ${ workspace } sits inside the host scratch dir ${ scratch }; launch from another directory.` )
+    if( path_within( scratch, babysit_dir ) ) refuse( `The host scratch dir ${ scratch } would sit inside ${ babysit_dir }, which the sandbox hides; set XDG_STATE_HOME elsewhere.` )
+
+    const passthrough_blocker = seams.restricted_passthrough_refusal( { agent, passthrough } )
+    if( passthrough_blocker ) refuse( passthrough_blocker )
+
+    const readiness = await time_phase( `host sandbox readiness`, () => seams.restricted_readiness( { agent, mode, workspace, scratch, launch_env } ) )
+    if( !readiness?.ok ) refuse( readiness?.error || `The ${ agent } sandbox is not available on this machine.` )
+
+    return { run_workspace: scratch, unix_sockets: readiness.unix_sockets }
+
 }
 
 /**
@@ -1225,6 +1277,8 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     const host_blocker = host_refusal( {
         flags, mode, agent: agent.name, fork: Boolean( cmd.fork ),
         stored_runtime: stored_resume_session ? session_runtime( stored_resume_session ) : null,
+        // Recovery never relaunches a sandbox (recovery_blocker); a resume finds its scratch gone
+        resuming_sandbox: cmd.verb === `resume` && !cmd.recovering && Boolean( stored_resume_session?.modifiers?.includes( `sandbox` ) ),
     } ) || mode.host && host_resume_refusal( {
         agent: agent.name,
         resume_latest: resolve_agent_resume_target( cmd, agent ).resume_latest,
@@ -1437,6 +1491,13 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
 
     if( workspace !== original_workspace ) refuse_host_settings( workspace )
 
+    // One thread spans every resume, restart and recovery of a conversation;
+    // forks start their own. Web state (journal, queue, pins) keys on it.
+    const thread_id = stored_resume_session ? thread_id_of( stored_resume_session ) : babysit_id
+
+    // Host mudbox/sandbox: the agent works in a per-thread scratch dir under its own sandbox
+    const restricted_launch = await restricted_host_gate( { mode, agent: agent.name, passthrough, workspace, thread_id, launch_env }, seams )
+
     // Lifecycle identity is stable even when a tmux name is reused after reboot.
     const owner = mode.host ? seams.host_identity() : await seams.docker_identity( { id: docker_id } )
     const replay = recovery_arguments( agent, passthrough, mode )
@@ -1476,9 +1537,9 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         container_name,
         status: `preparing`,
         resumed_from: stored_resume_session?.babysit_id || null,
-        // One thread spans every resume, restart and recovery of a conversation;
-        // forks start their own. Web state (journal, queue, pins) keys on it.
-        thread_id: stored_resume_session ? thread_id_of( stored_resume_session ) : babysit_id,
+        thread_id,
+        // Host mudbox/sandbox: the agent's cwd, saved now so crash sweeps find it
+        ...restricted_launch.run_workspace && { run_workspace: restricted_launch.run_workspace },
         // Fork lineage survives resumes so babysit list keeps nesting the fork
         ...fork_lineage( stored_resume_session ),
         started_at,
@@ -1521,7 +1582,7 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         stored_resume_session, session_display_name,
         docker_socket_path, watchtower_check, claude_login, seams,
         workspace, original_workspace, original_mount, config_path,
-        fork_launch, modifiers, launch_env,
+        fork_launch, modifiers, launch_env, restricted_launch,
         babysit_id, session_name, container_name, monitor_token,
         base_session_data,
         // The record exists from here on: every later failure goes through it
@@ -1633,9 +1694,14 @@ export const acquire_credentials = async ( launch, {
 const prepare_host = async ( launch, { agent_args, completion_capture, agent_exit_sentinel }, seams ) => {
 
     const { agent, mode, workspace, transaction, base_session_data } = launch
+    const { run_workspace = null, unix_sockets = null } = launch.restricted_launch || {}
 
-    // One builder for both runtimes: yolo bypass, default model and effort
-    const agent_cmd = build_agent_command( agent, mode, agent_args, { workspace, include_host_preferences: true } )
+    // One builder for both runtimes: yolo bypass, default model and effort;
+    // a restricted launch gets the agent's own sandbox args instead of a bypass
+    const agent_cmd = build_agent_command( agent, mode, agent_args, {
+        workspace, include_host_preferences: true,
+        restricted: Boolean( run_workspace ), scratch: run_workspace,
+    } )
 
     launch.startup_status?.set( `preparing host launch` )
     const prepared_launch = await time_phase( `host launch preparation`, () => seams.prepare_host_launch( {
@@ -1651,6 +1717,9 @@ const prepare_host = async ( launch, { agent_args, completion_capture, agent_exi
         exit_sentinel: agent_exit_sentinel,
         env_exclude: mode.env_exclude,
         tmux_session: base_session_data.tmux_session,
+        // Restricted: the agent's cwd and the probed socket mode (host_launch.sandbox)
+        run_workspace,
+        unix_sockets,
     } ) )
     // Owned from here: any later failure aborts it (tmux, owned processes, secrets)
     transaction.prepared_launch = prepared_launch
@@ -1679,7 +1748,7 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
 
     const { agent, cmd, flags, mode, workspace, config_path, fork_launch, transaction, base_session_data } = launch
     transaction.context = `launch failure`
-    const paths = { workspace, original: launch.original_workspace }
+    const paths = { workspace, original: launch.original_workspace, scratch: base_session_data.run_workspace }
 
     // Load the workspace config (or the --config file). Configs that omit
     // initial_prompt receive the generated mode-aware launch prompt.
@@ -1866,7 +1935,7 @@ export const start_tmux_and_prompt = async ( launch, seams = LAUNCH_SEAMS ) => {
             // A startup dialog (trust defaults to "No, exit") holds the composer; the monitor sends it later
             seams.defer_initial_prompt( launch.babysit_id, launch.initial_prompt )
             const dialog = await seams.startup_dialog( session_name, agent )
-            log.warn( deferred_prompt_warning( agent.name, dialog, launch.workspace ) )
+            log.warn( deferred_prompt_warning( agent.name, dialog, session_agent_cwd( launch.base_session_data ) ) )
         } else {
             log.warn( `Skipped initial prompt because ${ agent.name } did not reach its ready screen.` )
         }

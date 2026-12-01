@@ -155,8 +155,8 @@ export const mode_from_modifiers = ( modifiers = [] ) => Object.fromEntries(
     Object.entries( flags_from_modifiers( modifiers ) ).filter( ( [ key ] ) => key !== `loop` )
 )
 
-// Real paths for the host prompt fragments (Docker ignores them)
-const prompt_paths = session => ( { workspace: session_workspace( session ), original: session_original_workspace( session ) } )
+// Real paths for the host prompt fragments, scratch for mudbox/sandbox (Docker ignores them)
+const prompt_paths = session => ( { workspace: session_workspace( session ), original: session_original_workspace( session ), scratch: session.run_workspace } )
 
 /**
  * Load babysit config for a detached monitor using the original launch mode.
@@ -605,6 +605,8 @@ export const cmd_monitor = async ( cmd ) => {
             on_limit_screen: agent.accounts && config.claude_account_auto_switch !== false
                 ? create_account_switcher( session, { prompt: config.prompts.account_switch } ) : null,
             approve_dialogs: session.modifiers?.includes( `yolo` ) && config.yolo_approve_dangerous_commands !== false,
+            // Host mudbox/sandbox: the fresh scratch dir babysit made is the only folder ever trusted for the user
+            trust_path: session.run_workspace || null,
             tmux_target,
             agent_exit_sentinel: session.agent_exit_sentinel,
             on_tick: () => {

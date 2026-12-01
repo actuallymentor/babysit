@@ -163,6 +163,7 @@ export const should_fire_rule = ( rule, context, now ) => {
  * @param {Object|null} [options.web_bridge] - Optional filesystem bridge controller
  * @param {Function|null} [options.open_web_bridge_fn] - Retry bridge initialization until enabled
  * @param {boolean} [options.approve_dialogs=false] - YOLO: accept the agent's blocking prompts whose default is yes
+ * @param {string|null} [options.trust_path] - Host mudbox/sandbox scratch dir: the one folder whose trust dialog Babysit answers
  * @param {string} [options.tmux_target] - Launch-bound agent pane when known
  * @param {Function} [options.on_session_id] - Callback when agent session ID is captured
  * @param {Function} [options.on_logout_screen] - Callback with the agent name when the pane shows a lost login
@@ -189,6 +190,7 @@ export const start_monitor = async ( {
     open_web_bridge_fn = null,
     control_bridge = null,
     approve_dialogs = false,
+    trust_path = null,
     tmux_target = session_name,
     on_session_id,
     on_logout_screen = null,
@@ -235,6 +237,7 @@ export const start_monitor = async ( {
     let frozen = false
     let acked_mark = null
     let limit_seen = false
+    let trust_answered = false
 
     // Long segmented actions wait for the agent between messages. Keep the
     // monitor heartbeat and pane publishing alive while that happens, but
@@ -505,6 +508,21 @@ export const start_monitor = async ( {
                 await finish_action()
                 if( on_exit ) await on_exit( { exit_status } )
                 break
+            }
+
+            // Host mudbox/sandbox: Claude asks to trust the fresh, empty scratch
+            // dir babysit just made. Answer "Yes" (one Down off "No, exit") only
+            // for that exact path, once per launch; every other folder stays the user's call.
+            const trust_dialog = startup_dialog === `trust` && trust_path && !trust_answered && !action_busy
+            if( trust_dialog && agent?.trust_dialog_path?.( clean_output ) === trust_path ) {
+                trust_answered = true
+                log.info( `Trusting the session scratch dir ${ trust_path }` )
+                await send_keys_fn( agent_target, `Down` )
+                await send_keys_fn( agent_target, `Enter` )
+                thread?.event( `dialog`, `Trusted the session scratch dir` )
+                idle_tracker.reset()
+                await wait_fn( POLL_INTERVAL_MS )
+                continue
             }
 
             // The deferred launch prompt goes in once the agent can take it

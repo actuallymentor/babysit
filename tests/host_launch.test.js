@@ -9,8 +9,8 @@ import { parse_args } from '../src/cli/parse.js'
 import { refuse_host_choice } from '../src/cli/launcher.js'
 import { HOST_ROUTE_ENV, claude_settings_route } from '../src/cli/claude_token.js'
 import { check_dependencies, find_real_claude, runtime_hint } from '../src/deps/check.js'
-import { host_conflicts, host_refusal, host_resume_refusal, HOST_LINUX_ONLY } from '../src/modes/host.js'
-import { session_runtime } from '../src/sessions/store.js'
+import { host_conflicts, host_refusal, host_resume_refusal, HOST_LINUX_ONLY, HOST_OPENCODE_RESTRICTED, HOST_SANDBOX_RESUME } from '../src/modes/host.js'
+import { session_agent_cwd, session_runtime, session_workspace } from '../src/sessions/store.js'
 import {
     LAUNCH_SEAMS,
     acquire_credentials,
@@ -20,6 +20,7 @@ import {
     host_settings_refusal,
     host_settings_warning,
     monitor_environment,
+    restricted_host_gate,
     prepare_container,
     prepare_runtime,
     start_tmux_and_prompt,
@@ -158,6 +159,18 @@ describe( `host dependency preflight`, () => {
 
 } )
 
+describe( `agent cwd`, () => {
+
+    it( `is the recorded scratch for restricted host launches; the workspace stays the project`, () => {
+        const mudbox = { pwd: `/home/u/app`, run_workspace: `/home/u/.local/state/babysit/sandboxes/t1` }
+        expect( session_agent_cwd( mudbox ) ).toBe( mudbox.run_workspace )
+        expect( session_workspace( mudbox ) ).toBe( `/home/u/app` )
+        expect( session_agent_cwd( { pwd: `/a`, clone_path: `/c` } ) ).toBe( `/c` )
+        expect( session_agent_cwd( null ) ).toBeNull()
+    } )
+
+} )
+
 describe( `host refusals`, () => {
 
     const base = { flags: {}, agent: `claude`, platform: `linux` }
@@ -174,12 +187,26 @@ describe( `host refusals`, () => {
         expect( refusal( {}, { agent: `codex` } ) ).toBeNull()
         expect( refusal( {}, { agent: `opencode` } ) ).toContain( `--host supports Claude and Codex for now` )
         expect( refusal( {}, { fork: true } ) ).toContain( `not supported yet` )
-        expect( refusal( { sandbox: true } ) ).toContain( `--sandbox (not yet supported on host)` )
-        expect( refusal( { mudbox: true } ) ).toContain( `--mudbox (not yet supported on host)` )
         expect( refusal( { docker: true } ) ).toContain( `--docker` )
         expect( refusal( { adb: true } ) ).toContain( `--adb` )
         expect( refusal( {}, { flags: { ports: [ `3000:3000` ] } } ) ).toContain( `--port` )
         expect( refusal( { ignore_host_agents_md: true } ) ).toContain( `--ignore-host-agents-md` )
+    } )
+
+    it( `accepts mudbox and sandbox for Claude and Codex, refuses them for OpenCode`, () => {
+        for( const agent of [ `claude`, `codex` ] ) {
+            expect( refusal( { sandbox: true }, { agent } ) ).toBeNull()
+            expect( refusal( { mudbox: true, yolo: true }, { agent } ) ).toBeNull()
+        }
+        expect( refusal( { sandbox: true }, { agent: `opencode` } ) ).toBe( HOST_OPENCODE_RESTRICTED )
+        expect( refusal( { mudbox: true }, { agent: `opencode` } ) ).toBe( HOST_OPENCODE_RESTRICTED )
+        expect( host_conflicts( { sandbox: true, mudbox: true } ) ).toEqual( [] )
+    } )
+
+    it( `refuses resuming a closed host sandbox, after the platform and agent checks`, () => {
+        expect( refusal( { sandbox: true }, { resuming_sandbox: true } ) ).toBe( HOST_SANDBOX_RESUME )
+        expect( refusal( { sandbox: true }, { resuming_sandbox: true, platform: `darwin` } ) ).toBe( HOST_LINUX_ONLY )
+        expect( refusal( { mudbox: true } ) ).toBeNull()
     } )
 
     it( `keeps runtime fixed per conversation`, () => {
@@ -199,8 +226,9 @@ describe( `host refusals`, () => {
         expect( choose( [ `claude`, `--host`, `--docker` ] ) ).toThrow( `--docker` )
         expect( choose( [ `claude`, `--host`, `--devices` ] ) ).toThrow( `--adb` )
         expect( choose( [ `claude`, `--host`, `--port`, `80` ] ) ).toThrow( `--port` )
-        expect( choose( [ `claude`, `--host`, `--sandbox` ] ) ).toThrow( `--sandbox` )
-        expect( choose( [ `claude`, `--host`, `--mudbox` ] ) ).toThrow( `--mudbox` )
+        expect( choose( [ `claude`, `--host`, `--sandbox` ] ) ).not.toThrow()
+        expect( choose( [ `codex`, `--host`, `--mudbox` ] ) ).not.toThrow()
+        expect( choose( [ `opencode`, `--host`, `--sandbox` ] ) ).toThrow( `OpenCode has no OS sandbox` )
         expect( choose( [ `codex`, `--host` ] ) ).not.toThrow()
         expect( choose( [ `codex`, `--host`, `--docker` ] ) ).toThrow( `--docker` )
         expect( choose( [ `opencode`, `--host` ] ) ).toThrow( `Claude and Codex` )
@@ -476,6 +504,33 @@ describe( `host launch phases make zero Docker calls`, () => {
         expect( deferred_prompt_warning( `claude`, null, `/w` ) ).toContain( `may be asking to trust /w` )
     } )
 
+    it( `restricted: prepare gets the scratch cwd and socket mode, the prompt works in the scratch`, async () => {
+        const { calls, seams } = harness()
+        const scratch = join( dir, `state`, `sandboxes`, `host-test` )
+        const launch = {
+            ...host_launch(),
+            mode: { host: true, mudbox: true, env_exclude: [] },
+            restricted_launch: { run_workspace: scratch, unix_sockets: `open` },
+            base_session_data: { babysit_id: `host-test`, launch_spec: {}, run_workspace: scratch },
+        }
+        await acquire_credentials( launch )
+        await quietly( () => prepare_container( launch, seams ) )
+
+        const [ { args: [ options ] } ] = calls.filter( call => call.name === `prepare_host_launch` )
+        expect( options ).toMatchObject( { workspace: dir, run_workspace: scratch, unix_sockets: `open` } )
+        expect( launch.initial_prompt ).toContain( `Workspace: ${ scratch }.` )
+        expect( launch.initial_prompt ).toContain( `the project ${ dir } is read-only` )
+    } )
+
+    it( `unrestricted: prepare gets no scratch`, async () => {
+        const { calls, seams } = harness()
+        const launch = host_launch()
+        await acquire_credentials( launch )
+        await quietly( () => prepare_container( launch, seams ) )
+        const [ { args: [ options ] } ] = calls.filter( call => call.name === `prepare_host_launch` )
+        expect( options ).toMatchObject( { run_workspace: null, unix_sockets: null } )
+    } )
+
     describe( `codex auth gate`, () => {
 
         const codex_launch = ( cmd = { verb: `start` } ) => ( { ...host_launch(), agent: get_agent( `codex` ), cmd } )
@@ -586,6 +641,87 @@ describe( `host codex shim`, () => {
         const result = spawnSync( join( dir, `shim`, `codex` ), [], { encoding: `utf8`, env: { PATH: `${ join( dir, `shim` ) }:${ join( dir, `copy` ) }` } } )
         expect( result.status ).toBe( 127 )
         expect( result.stderr ).toContain( `codex: not found on PATH` )
+    } )
+
+} )
+
+describe( `restricted host gate`, () => {
+
+    const state = `/home/u/.local/state/babysit/sandboxes`
+    const gate_seams = ( overrides = {} ) => {
+        const calls = []
+        const seams = {
+            scratch_dir: thread_id => `${ state }/${ thread_id }`,
+            restricted_passthrough_refusal: options => {
+                calls.push( [ `passthrough`, options ] )
+                return null
+            },
+            restricted_readiness: async options => {
+                calls.push( [ `readiness`, options ] )
+                return { ok: true, unix_sockets: `filtered` }
+            },
+            ...overrides,
+        }
+        return { calls, seams }
+    }
+
+    // Run the gate quietly: { result } when it passes, { refused } with the logged reason when it throws
+    const gate = async ( options = {}, seams = gate_seams().seams ) => {
+        const { result, lines } = await quietly( () => restricted_host_gate( {
+            mode: { host: true, mudbox: true }, agent: `claude`, passthrough: [ `--model`, `opus` ],
+            workspace: `/home/u/app`, thread_id: `t1`, launch_env: { PATH: `/bin` }, babysit_dir: `/home/u/.babysit`,
+            ...options,
+        }, seams ).catch( error => ( { error } ) ) )
+        if( result?.error ) return { refused: lines.join( `\n` ), error: result.error.message }
+        return { result }
+    }
+
+    it( `does nothing for unrestricted launches`, async () => {
+        const { calls, seams } = gate_seams()
+        expect( ( await gate( { mode: { host: true } }, seams ) ).result ).toEqual( {} )
+        expect( ( await gate( { mode: { sandbox: true } }, seams ) ).result ).toEqual( {} )
+        expect( calls ).toEqual( [] )
+    } )
+
+    it( `returns the thread's scratch and probed socket mode, after passthrough then readiness`, async () => {
+        const { calls, seams } = gate_seams()
+        const { result } = await gate( {}, seams )
+        expect( result ).toEqual( { run_workspace: `${ state }/t1`, unix_sockets: `filtered` } )
+        expect( calls ).toEqual( [
+            [ `passthrough`, { agent: `claude`, passthrough: [ `--model`, `opus` ] } ],
+            [ `readiness`, { agent: `claude`, mode: { host: true, mudbox: true }, workspace: `/home/u/app`, scratch: `${ state }/t1`, launch_env: { PATH: `/bin` } } ],
+        ] )
+    } )
+
+    it( `refuses overlapping paths before any probe`, async () => {
+        const overlaps = [
+            [ { workspace: `/home/u` }, `would sit inside the read-only workspace /home/u` ],
+            [ { workspace: state }, `would sit inside the read-only workspace` ],
+            [ { workspace: `${ state }/t1`, mode: { host: true, sandbox: true } }, `sits inside the host scratch dir` ],
+            [ { workspace: `${ state }/t1/sub` }, `sits inside the host scratch dir` ],
+            [ { babysit_dir: `/home/u/.local` }, `which the sandbox hides` ],
+        ]
+        for( const [ options, reason ] of overlaps ) {
+            const { calls, seams } = gate_seams()
+            const { refused, error } = await gate( options, seams )
+            expect( error ).toBe( `Session launch aborted; see diagnostic above` )
+            expect( refused ).toContain( reason )
+            expect( calls ).toEqual( [] )
+        }
+        expect( ( await gate( { workspace: `/home/u/.local/state/babysit/sandboxes-other` } ) ).result.run_workspace ).toBe( `${ state }/t1` )
+        // A sandbox attaches no workspace: launching from home is fine
+        expect( ( await gate( { workspace: `/home/u`, mode: { host: true, sandbox: true } } ) ).result.run_workspace ).toBe( `${ state }/t1` )
+    } )
+
+    it( `refuses a passthrough the allowlist rejects, without probing`, async () => {
+        const { calls, seams } = gate_seams( { restricted_passthrough_refusal: () => `--add-dir is not allowed with --mudbox on the host.` } )
+        expect( ( await gate( {}, seams ) ).refused ).toBe( `--add-dir is not allowed with --mudbox on the host.` )
+        expect( calls ).toEqual( [] )
+    } )
+
+    it( `refuses with the readiness error`, async () => {
+        const { seams } = gate_seams( { restricted_readiness: async () => ( { ok: false, error: `socat is missing: sudo apt-get install -y socat` } ) } )
+        expect( ( await gate( { mode: { host: true, sandbox: true } }, seams ) ).refused ).toBe( `socat is missing: sudo apt-get install -y socat` )
     } )
 
 } )

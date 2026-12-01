@@ -40,6 +40,15 @@ export const session_workspace = ( session = {} ) =>
     session?.clone_path || session_original_workspace( session )
 
 /**
+ * Where a session's agent process runs. A restricted host launch (mudbox,
+ * sandbox) works in its scratch dir; everything else in its workspace.
+ * Config, resume listings and mounts keep using session_workspace.
+ * @param {Object} session - Stored session metadata
+ * @returns {string|null} Scratch dir when recorded, otherwise the workspace
+ */
+export const session_agent_cwd = s => s?.run_workspace || session_workspace( s )
+
+/**
  * Where a session's agent runs: `host` (experimental --host) or `docker`.
  * @param {Object|null} session - Stored session metadata
  * @returns {'host'|'docker'}

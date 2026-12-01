@@ -1,19 +1,26 @@
 import { DEVICE_KINDS } from '../devices/kinds.js'
-import { base, base_host, yolo, sandbox, mudbox, clone, clone_host, docker_mode, host_agent_context_ignored } from '../system_prompt/index.js'
+import {
+    base, base_host, yolo, sandbox, mudbox, clone, clone_host, docker_mode, host_agent_context_ignored,
+    host_guard_rails, mudbox_host, sandbox_host,
+} from '../system_prompt/index.js'
 
 /**
  * Build the full system prompt based on active mode flags
  * @param {Object} mode - { yolo, sandbox, mudbox, clone, docker, host, ignore_host_agents_md }
  * @param {Object} [paths] - Real paths, required in host mode
- * @param {string} [paths.workspace] - Workspace the agent runs in
+ * @param {string} [paths.workspace] - The user's workspace (the project, or the clone)
  * @param {string} [paths.original] - Clone source directory
+ * @param {string} [paths.scratch] - Host mudbox/sandbox: the scratch dir the agent works in
  * @returns {string} Combined system prompt
  */
-export const build_system_prompt = ( mode, { workspace, original } = {} ) => {
+export const build_system_prompt = ( mode, { workspace, original, scratch } = {} ) => {
 
-    // Host mode (Claude, regular or clone): the container-only modes are refused at launch
+    // Host mode: a restricted launch (mudbox, sandbox) works in its scratch dir under guard rails
+    const guarded = Boolean( mode.host && ( mode.mudbox || mode.sandbox ) )
     if( mode.host ) return [
-        base_host( workspace ),
+        base_host( guarded ? scratch : workspace, { guarded } ),
+        mode.mudbox && mudbox_host( scratch, workspace ),
+        mode.sandbox && sandbox_host( scratch ),
         mode.clone && clone_host( workspace, original ),
         mode.yolo && yolo,
     ].filter( Boolean ).join( `\n\n` )
@@ -33,22 +40,42 @@ export const build_system_prompt = ( mode, { workspace, original } = {} ) => {
 }
 
 /**
- * Clone safety is mandatory because the original stays writable for deliberate
- * merge-back work. Existing custom or empty prompts still receive the guard.
+ * The mode context a launch prompt must carry whatever the config says: clone
+ * safety (the original stays writable for deliberate merge-back work) and the
+ * host mudbox/sandbox guard rails (where to work, what is read-only).
+ * @param {Object} mode - Active launch mode
+ * @param {Object} paths - { workspace, original, scratch }
+ * @returns {string[]} Fragments, in prompt order
+ */
+const required_fragments = ( mode, { workspace, original, scratch } ) => {
+
+    if( !mode.host ) return mode.clone ? [ clone ] : []
+
+    return [
+        ( mode.mudbox || mode.sandbox ) && host_guard_rails( scratch ),
+        mode.mudbox && mudbox_host( scratch, workspace ),
+        mode.sandbox && sandbox_host( scratch ),
+        mode.clone && clone_host( workspace, original ),
+    ].filter( Boolean )
+
+}
+
+/**
+ * Clone safety and host mudbox/sandbox context are mandatory. Existing custom
+ * or empty prompts still receive each missing fragment.
  * @param {string} prompt - Configured launch prompt
  * @param {Object} [mode] - Active launch mode
  * @param {Object} [paths] - Real paths, required in host mode
- * @param {string} [paths.workspace] - The clone the agent works in
+ * @param {string} [paths.workspace] - The workspace (the clone, or the read-only project in mudbox)
  * @param {string} [paths.original] - Clone source directory
- * @returns {string} Prompt with clone safety instructions when required
+ * @param {string} [paths.scratch] - Host mudbox/sandbox scratch dir
+ * @returns {string} Prompt with the required mode context appended
  */
-export const ensure_clone_safety_prompt = ( prompt, mode = {}, { workspace, original } = {} ) => {
+export const ensure_clone_safety_prompt = ( prompt, mode = {}, paths = {} ) => {
 
-    if( !mode.clone ) return prompt
+    const missing = required_fragments( mode, paths ).filter( fragment => !prompt.includes( fragment ) )
+    if( !missing.length ) return prompt
 
-    const guard = mode.host ? clone_host( workspace, original ) : clone
-    if( prompt.includes( guard ) ) return prompt
-
-    return [ prompt, guard ].filter( Boolean ).join( `\n\n` )
+    return [ prompt, ...missing ].filter( Boolean ).join( `\n\n` )
 
 }

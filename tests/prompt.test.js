@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { build_system_prompt, ensure_clone_safety_prompt } from '../src/modes/prompt.js'
-import { BABYSIT_PROMPT_MARKERS, HOST_PROMPT_MARKER, base, clone } from '../src/system_prompt/index.js'
+import { BABYSIT_PROMPT_MARKERS, HOST_PROMPT_MARKER, base, clone, host_guard_rails, mudbox_host, sandbox_host } from '../src/system_prompt/index.js'
 import { load_monitor_config } from '../src/cli/monitor.js'
 import {
     is_initial_prompt_ready,
@@ -163,6 +163,72 @@ describe( `host system prompt`, () => {
         // Docker keeps its fixed text
         expect( ensure_clone_safety_prompt( `Custom task`, { clone: true } ) ).toBe( `Custom task\n\n${ clone }` )
         expect( ensure_clone_safety_prompt( `Custom task`, { host: true } ) ).toBe( `Custom task` )
+    } )
+
+} )
+
+describe( `host mudbox and sandbox prompts`, () => {
+
+    const workspace = `/home/me/projects/app`
+    const scratch = `/home/me/.local/state/babysit/sandboxes/t1`
+    const paths = { workspace, scratch }
+
+    // SPECIFICATION.md documents each fragment with <scratch>/<workspace> placeholders
+    const documented = intro => {
+        const spec = readFileSync( new URL( `../SPECIFICATION.md`, import.meta.url ), `utf8` )
+        const [ , text ] = spec.match( new RegExp( `${ intro }[^\n]*\n\n\`\`\`\n([\\s\\S]*?)\n\`\`\`` ) )
+        return text.replaceAll( `<scratch>`, scratch ).replaceAll( `<workspace>`, workspace )
+    }
+
+    it( `mirrors SPECIFICATION.md verbatim`, () => {
+        expect( host_guard_rails( scratch ) ).toBe( documented( `its second paragraph is replaced with these guard rails:` ) )
+        expect( mudbox_host( scratch, workspace ) ).toBe( documented( `In host mudbox mode this is APPENDED` ) )
+        expect( sandbox_host( scratch ) ).toBe( documented( `In host sandbox mode this is APPENDED:` ) )
+    } )
+
+    it( `mudbox works in the scratch, reads the project by absolute path, and is guarded`, () => {
+        const prompt = build_system_prompt( { host: true, mudbox: true, yolo: true }, paths )
+        expect( prompt.startsWith( HOST_PROMPT_MARKER ) ).toBe( true )
+        expect( prompt ).toContain( `Workspace: ${ scratch }.` )
+        expect( prompt ).toContain( host_guard_rails( scratch ) )
+        expect( prompt ).toContain( `guard rails, not isolation` )
+        expect( prompt ).not.toContain( `Nothing isolates you` )
+        expect( prompt ).toContain( `read ${ workspace }/CLAUDE.md and ${ workspace }/AGENTS.md first` )
+        expect( prompt ).toContain( `YOLO mode:` )
+        expect( prompt ).not.toContain( `/workspace` )
+        expect( prompt ).not.toContain( `Sandbox:` )
+    } )
+
+    it( `sandbox gets an empty scratch and no project`, () => {
+        const prompt = build_system_prompt( { host: true, sandbox: true }, paths )
+        expect( prompt ).toContain( `Workspace: ${ scratch }.` )
+        expect( prompt ).toContain( sandbox_host( scratch ) )
+        expect( prompt ).not.toContain( workspace + `.` )
+        expect( prompt ).not.toContain( `Mudbox:` )
+    } )
+
+    it( `appends the guard rails and mode fragment to a custom or empty prompt, once`, () => {
+        const mudbox = { host: true, mudbox: true }
+        const guarded = ensure_clone_safety_prompt( `Custom task`, mudbox, paths )
+        expect( guarded ).toBe( `Custom task\n\n${ host_guard_rails( scratch ) }\n\n${ mudbox_host( scratch, workspace ) }` )
+        expect( ensure_clone_safety_prompt( guarded, mudbox, paths ) ).toBe( guarded )
+        expect( ensure_clone_safety_prompt( ``, { host: true, sandbox: true }, paths ) ).toBe( `${ host_guard_rails( scratch ) }\n\n${ sandbox_host( scratch ) }` )
+        // The generated prompt already carries both
+        const full = build_system_prompt( mudbox, paths )
+        expect( ensure_clone_safety_prompt( full, mudbox, paths ) ).toBe( full )
+        // Docker mudbox/sandbox keep their prompts untouched
+        expect( ensure_clone_safety_prompt( `Custom task`, { mudbox: true } ) ).toBe( `Custom task` )
+    } )
+
+    it( `the monitor rebuilds the prompt with the recorded scratch`, () => {
+        const dir = mkdtempSync( join( tmpdir(), `babysit-host-mudbox-config-` ) )
+        try {
+            const { config } = load_monitor_config( { pwd: dir, runtime: `host`, run_workspace: scratch, modifiers: [ `host`, `mudbox` ] } )
+            expect( config.initial_prompt ).toContain( `Workspace: ${ scratch }.` )
+            expect( config.initial_prompt ).toContain( `the project ${ dir } is read-only` )
+        } finally {
+            rmSync( dir, { recursive: true, force: true } )
+        }
     } )
 
 } )

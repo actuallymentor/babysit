@@ -132,6 +132,9 @@ describe( `babysit restart`, () => {
 
     it( `never restarts a sandbox and needs --force without a native id`, async () => {
         expect( restart_blocker( { ...session, modifiers: [ `sandbox` ] } ) ).toContain( `Sandbox` )
+        // A host sandbox names its scratch dir, never a container; a host mudbox restarts like any host session
+        expect( restart_blocker( { ...session, runtime: `host`, modifiers: [ `host`, `sandbox` ] } ) ).toBe( `Sandbox sessions keep their files only in a scratch dir that is wiped on relaunch; restarting would discard them.` )
+        expect( restart_blocker( { ...session, runtime: `host`, modifiers: [ `host`, `mudbox` ] } ) ).toBeNull()
         expect( restart_blocker( { ...session, agent_session_id: null } ) ).toContain( `--force` )
         expect( restart_blocker( session ) ).toBeNull()
         const sandbox = harness( { overrides: { modifiers: [ `sandbox` ] } } )

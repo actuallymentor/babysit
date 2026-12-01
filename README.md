@@ -55,7 +55,7 @@ Mode: Regular → Sandbox → Mudbox (Clone forces Regular). Agent, mode and swi
 | `--sandbox` | No workspace mount; the container and its files are thrown away |
 | `--mudbox` | Read-only workspace mount |
 | `--ignore-host-agents-md` | Leave out host instructions, skills, preferences, and `~/.babysitrc` setup; keep credentials |
-| `--host` | Experimental, Linux; Claude, Codex: run the agent on this machine, no container (no docker, devices, ports, sandbox or mudbox) |
+| `--host` | Experimental, Linux; Claude, Codex: run the agent on this machine, no container (no docker, devices or ports; sandbox/mudbox: guard rails, not isolation) |
 | `--yes` | Skip clone safety and `--config DIR/` confirmation prompts; with "audit", apply required fixes |
 | `--name NAME` | Human-readable session name (shown in babysit list, usable with open) |
 | `--config FILE` | Use FILE instead of `./babysit.yaml`; kept on resume and in clones |
@@ -97,7 +97,8 @@ config:
 - Resume needs a native id (`babysit codex resume <uuid>`): `--continue`, `resume --last`, bare `resume`/`fork` (picker) are refused, since `~/.claude`/`~/.codex` are shared
 - Per-session files: `~/.babysit/sessions/<id>/` (0700; token and env snapshot removed at session end), `~/.babysit/run/<id>/`
 - Teardown stops the pane's systemd scope (tmux ≥3.5 with systemd), so detached children end too; otherwise only the process group
-- Not yet: `--sandbox`, `--mudbox`, OpenCode, fork, devices, ports, `--docker`; the web can't launch host sessions; boot recovery unit (`recover init`) still needs Docker; the watchdog judge on host is the real `claude` only (no Codex judge)
+- `--mudbox` / `--sandbox` (Claude, Codex; not OpenCode): the agent works in `${XDG_STATE_HOME:-~/.local/state}/babysit/sandboxes/<thread>` (emptied at every launch, removed at close) under its own OS sandbox (bubblewrap; Claude also needs `socat`). **Guard rails, not isolation**: writes outside the scratch fail and known secrets are hidden, but it runs as you and reads most of your machine. Mudbox reads the project read-only by absolute path (its CLAUDE.md/AGENTS.md aren't auto-loaded; the prompt says to read them). Readiness (deps, settings, probe) is checked at every launch; agent args are allowlisted. Nested `claude` is unavailable. Claude's trust dialog for that scratch dir (only that path) is answered for you. Sandbox can't be resumed, restarted or recovered; mudbox can
+- Not yet: OpenCode, fork, devices, ports, `--docker`; the web can't launch host sessions; boot recovery unit (`recover init`) still needs Docker; the watchdog judge on host is the real `claude` only (no Codex judge)
 
 ## Sessions
 

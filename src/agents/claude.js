@@ -84,6 +84,29 @@ export const startup_dialog = screen => {
 
 }
 
+/**
+ * The folder Claude's trust dialog asks about ("Accessing workspace: <path>"),
+ * or null. Claude hard-wraps a long path, so its lines join without spaces;
+ * a path with spaces may then misread, which only ever means "no match".
+ * @param {string} screen - ANSI-free pane capture
+ * @returns {string|null} Path as shown
+ */
+export const trust_dialog_path = screen => {
+
+    if( startup_dialog( screen ) !== `trust` ) return null
+
+    // The path sits between the "Accessing workspace:" label and the question
+    const lines = screen.split( `\n` )
+    const label = lines.findLastIndex( line => /^\s*Accessing workspace:\s*$/.test( line ) )
+    if( label === -1 ) return null
+    const question = lines.findIndex( ( line, index ) => index > label && /Quick safety check|Do you trust the files/i.test( line ) )
+    if( question === -1 ) return null
+
+    const path = lines.slice( label + 1, question ).map( line => line.trim() ).join( `` )
+    return path.startsWith( `/` ) ? path : null
+
+}
+
 const is_initial_prompt_ready = output => {
 
     const has_composer = COMPOSER_FOOTERS.some( pattern => pattern.test( output ) )
@@ -311,6 +334,7 @@ export const claude = {
 
     // Trust, API-key and first-run screens: Babysit keeps its input off them
     startup_dialog,
+    trust_dialog_path,
 
     // `babysit reset`: new conversation in the same process
     reset_command: `/clear`,

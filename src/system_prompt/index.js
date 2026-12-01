@@ -15,14 +15,27 @@ Browser automation: Puppeteer is installed. Use \`xvfb-run -a\` for headful Chro
 
 ${ babysit_commands }`
 
+// Host mode, regular or clone: nothing between the agent and the machine
+const host_unguarded = `Nothing isolates you: files, processes, credentials and the network are the user's own, and every command runs as the user. Stay inside the workspace unless asked to leave it, never use sudo, and prefer reversible steps.`
+
+/**
+ * Host mudbox/sandbox: what the agent's own OS sandbox does and does not do.
+ * Also appended to custom startup prompts, like the clone guard.
+ * @param {string} scratch - The scratch dir the agent works in
+ * @returns {string} Guard rails fragment
+ */
+export const host_guard_rails = scratch => `A sandbox guards your shell commands and file edits: writes outside ${ scratch } fail, and the network may be off. These are guard rails, not isolation: you still run as the user on their real machine and can read much of it. Don't work around the sandbox; if it blocks something you need, say so. Nested \`claude\` is unavailable here.`
+
 /**
  * Host mode base prompt: no container, the user's own machine and paths.
- * @param {string} workspace - Real workspace path on the host
+ * @param {string} workspace - Where the agent works: the real workspace, or the scratch dir when guarded
+ * @param {Object} [options]
+ * @param {boolean} [options.guarded] - Mudbox/sandbox: swap the "nothing isolates you" paragraph for the guard rails
  * @returns {string} Base fragment
  */
-export const base_host = workspace => `${ HOST_PROMPT_MARKER } No container: this is the user's real machine. Workspace: ${ workspace }. First, before anything else, read ~/.agents/AGENTS.md if it exists. Never add Co-Authored-By commit lines.
+export const base_host = ( workspace, { guarded = false } = {} ) => `${ HOST_PROMPT_MARKER } No container: this is the user's real machine. Workspace: ${ workspace }. First, before anything else, read ~/.agents/AGENTS.md if it exists. Never add Co-Authored-By commit lines.
 
-Nothing isolates you: files, processes, credentials and the network are the user's own, and every command runs as the user. Stay inside the workspace unless asked to leave it, never use sudo, and prefer reversible steps.
+${ guarded ? host_guard_rails( workspace ) : host_unguarded }
 
 ${ babysit_commands }`
 
@@ -31,6 +44,21 @@ export const yolo = `YOLO mode: complete the tasks you are given autonomously: r
 export const sandbox = `Sandbox: /workspace is empty and container-local; no project is mounted.`
 
 export const mudbox = `Mudbox: /workspace is read-only. Write temporary files elsewhere.`
+
+/**
+ * Host mudbox fragment: the project stays put and read-only, work goes to scratch.
+ * @param {string} scratch - The scratch dir the agent works in
+ * @param {string} workspace - The user's project, read-only
+ * @returns {string} Mudbox fragment
+ */
+export const mudbox_host = ( scratch, workspace ) => `Mudbox: the project ${ workspace } is read-only for you; read it by absolute path. Its CLAUDE.md and AGENTS.md are not loaded automatically: read ${ workspace }/CLAUDE.md and ${ workspace }/AGENTS.md first if they exist. Work in ${ scratch }, a scratch directory emptied at every launch and removed when the session closes.`
+
+/**
+ * Host sandbox fragment: an empty scratch dir and no project.
+ * @param {string} scratch - The scratch dir the agent works in
+ * @returns {string} Sandbox fragment
+ */
+export const sandbox_host = scratch => `Sandbox: ${ scratch } is an empty scratch directory, removed when the session closes; no project is attached.`
 
 export const clone = `Clone: /workspace is a copy of /original. Work in /workspace. Modify /original only when explicitly instructed. Dependencies and ignored build output are not copied; install them before use.`
 

@@ -40,7 +40,10 @@ export const local_image_id = async ( { run_command = run } = {} ) => {
  */
 const restart_refusal = session => {
 
-    if( session.modifiers?.includes( `sandbox` ) ) return { hard: true, reason: `Sandbox sessions keep their conversation only inside the container; restarting would discard it.` }
+    // Docker keeps the conversation in the container, host the work in its scratch dir: both go
+    if( session.modifiers?.includes( `sandbox` ) ) return { hard: true, reason: session_runtime( session ) === `host`
+        ? `Sandbox sessions keep their files only in a scratch dir that is wiped on relaunch; restarting would discard them.`
+        : `Sandbox sessions keep their conversation only inside the container; restarting would discard it.` }
     if( session.agent_session_id ) return null
     // A shared host ~/.claude makes "latest" someone else's conversation, so host fails closed
     if( session_runtime( session ) === `host` ) return { hard: true, reason: `No native ${ session.agent } session id was captured; a host session resumes only by its native id, so it cannot be restarted.` }

@@ -1,9 +1,10 @@
 import { DEVICE_NAMES } from '../devices/kinds.js'
 
 /*
- * Experimental --host: Claude (P1) and Codex (P2), regular or clone, on Linux.
- * Everything a host launch cannot honour yet is refused before the session
- * record exists.
+ * Experimental --host: Claude (P1) and Codex (P2), regular or clone, on Linux;
+ * mudbox and sandbox (P3) run the agent in a scratch dir under its own OS
+ * sandbox. Everything a host launch cannot honour yet is refused before the
+ * session record exists.
  */
 
 // Agents a host launch can run; OpenCode still needs Docker
@@ -21,9 +22,13 @@ export const host_conflicts = ( flags = {} ) => [
     flags.docker && `--docker`,
     ...DEVICE_NAMES.filter( name => flags[ name ] ).map( name => `--${ name }` ),
     flags.ports?.length && `--port`,
-    flags.sandbox && `--sandbox (not yet supported on host)`,
-    flags.mudbox && `--mudbox (not yet supported on host)`,
 ].filter( Boolean )
+
+// OpenCode ships no OS sandbox to lean on
+export const HOST_OPENCODE_RESTRICTED = `OpenCode has no OS sandbox; --sandbox/--mudbox need Docker or Claude/Codex.`
+
+// The scratch dir goes with the session, so there is nothing to resume into
+export const HOST_SANDBOX_RESUME = `A host sandbox's scratch dir is removed on close; start a new --sandbox session.`
 
 /**
  * Why this launch cannot run on the host, or null. Runtime is fixed per
@@ -34,21 +39,24 @@ export const host_conflicts = ( flags = {} ) => [
  * @param {string} options.agent - Agent name
  * @param {string|null} [options.stored_runtime] - session_runtime of the resumed record
  * @param {boolean} [options.fork] - The launch is a fork
+ * @param {boolean} [options.resuming_sandbox] - Resume (not recovery) of a stored sandbox record
  * @param {string} [options.platform] - process.platform seam
  * @returns {string|null}
  */
-export const host_refusal = ( { flags = {}, mode = {}, agent, stored_runtime = null, fork = false, platform = process.platform } ) => {
+export const host_refusal = ( { flags = {}, mode = {}, agent, stored_runtime = null, fork = false, resuming_sandbox = false, platform = process.platform } ) => {
 
     if( flags.host && stored_runtime === `docker` ) return `This conversation runs in Docker and its runtime is fixed; resume it without --host.`
     if( !mode.host ) return null
 
     if( platform !== `linux` ) return HOST_LINUX_ONLY
+    if( agent === `opencode` && ( mode.sandbox || mode.mudbox ) ) return HOST_OPENCODE_RESTRICTED
     if( !HOST_AGENTS.includes( agent ) ) return `--host supports Claude and Codex for now; ${ agent } still needs Docker.`
     if( fork ) return `Forking a host session is not supported yet.`
 
     const conflicts = host_conflicts( { ...flags, ...mode } )
     if( conflicts.length ) return `--host cannot be combined with ${ conflicts.join( `, ` ) }.`
     if( mode.ignore_host_agents_md ) return `--host runs in your real home, so host AGENTS.md cannot be hidden; drop --ignore-host-agents-md.`
+    if( resuming_sandbox ) return HOST_SANDBOX_RESUME
 
     return null
 

@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
-import { claude, startup_dialog } from '../src/agents/claude.js'
+import { claude, startup_dialog, trust_dialog_path } from '../src/agents/claude.js'
 import { codex, startup_dialog as codex_startup_dialog } from '../src/agents/codex.js'
 import { start_monitor } from '../src/babysit/monitor.js'
 import { is_initial_prompt_ready } from '../src/cli/start.js'
@@ -38,6 +38,21 @@ describe( `Claude startup dialogs`, () => {
         expect( startup_dialog( composer ) ).toBeNull()
         expect( startup_dialog( `> what does "Quick safety check" mean?\n⏺ It is Claude's folder trust prompt.\n${ composer }` ) ).toBeNull()
         expect( startup_dialog( `${ trust }\n${ `⏺ output line\n`.repeat( 45 ) }` ) ).toBeNull()
+    } )
+
+    it( `reads the trust dialog's folder, joining a hard-wrapped path`, () => {
+        expect( trust_dialog_path( trust ) ).toBe( `/home/node/spike-host/auth/fresh1` )
+        expect( trust_dialog_path( trust_numbered ) ).toBe( `/home/me/projects/app` )
+        const wrapped = trust.replace( `/home/node/spike-host/auth/fresh1`, `/home/me/.local/state/babysit/sandboxes/20261201-1200\n 00-abcdef123456` )
+        expect( trust_dialog_path( wrapped ) ).toBe( `/home/me/.local/state/babysit/sandboxes/20261201-120000-abcdef123456` )
+        expect( claude.trust_dialog_path ).toBe( trust_dialog_path )
+    } )
+
+    it( `reads no folder off other screens`, () => {
+        expect( trust_dialog_path( api_key ) ).toBeNull()
+        expect( trust_dialog_path( composer ) ).toBeNull()
+        expect( trust_dialog_path( `${ trust }\n${ composer }` ) ).toBeNull()
+        expect( trust_dialog_path( trust.replace( `Accessing workspace:`, `` ) ) ).toBeNull()
     } )
 
 } )
@@ -203,6 +218,19 @@ describe( `monitor input while a startup dialog shows`, () => {
         expect( seen.keys ).toEqual( [] )
         expect( seen.web.every( Boolean ) ).toBe( true )
         expect( seen.control.every( Boolean ) ).toBe( true )
+    } )
+
+    it( `answers "Yes" to the trust dialog for the session's scratch dir, once`, async () => {
+        const scratch = `/home/node/spike-host/auth/fresh1`
+        const seen = await run( [ trust, trust, trust ], () => ( { trust_path: scratch } ) )
+        expect( seen.keys ).toEqual( [ [ `%3`, `Down` ], [ `%3`, `Enter` ] ] )
+        expect( seen.actions ).toEqual( [] )
+    } )
+
+    it( `never answers the trust dialog for any other folder`, async () => {
+        expect( ( await run( [ trust, trust_numbered ], () => ( { trust_path: `/home/node/spike-host/auth` } ) ) ).keys ).toEqual( [] )
+        expect( ( await run( [ trust_numbered ], () => ( { trust_path: `/home/me/projects/app/` } ) ) ).keys ).toEqual( [] )
+        expect( ( await run( [ trust, api_key ], () => ( { trust_path: null } ) ) ).keys ).toEqual( [] )
     } )
 
     it( `delivers a deferred prompt on the first ready tick, then lets rules run`, async () => {

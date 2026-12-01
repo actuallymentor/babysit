@@ -142,7 +142,7 @@ With `--ignore-host-agents-md` this is APPENDED:
 Host instructions, skills, and preferences are omitted. Project instructions and authentication remain available.
 ```
 
-Host mode (`--host`, experimental: Linux, Claude or Codex, regular or clone) replaces the base prompt with this one; `<workspace>` is the real workspace path. Every base prompt opens with a fixed marker line (`Running inside a Babysit container.` or `Running under Babysit on this host.`); transcript readers (web journal, fork handoff) skip messages carrying either, since Babysit types the prompt as the first user message:
+Host mode (`--host`, experimental: Linux, Claude or Codex; regular, clone, mudbox or sandbox) replaces the base prompt with this one; `<workspace>` is the real workspace path. Every base prompt opens with a fixed marker line (`Running inside a Babysit container.` or `Running under Babysit on this host.`); transcript readers (web journal, fork handoff) skip messages carrying either, since Babysit types the prompt as the first user message:
 
 ```
 Running under Babysit on this host. No container: this is the user's real machine. Workspace: <workspace>. First, before anything else, read ~/.agents/AGENTS.md if it exists. Never add Co-Authored-By commit lines.
@@ -158,7 +158,27 @@ In host clone mode this is APPENDED (with the same guarantee as the Docker clone
 Clone: <workspace> is a copy of <original>. Work in <workspace>. Modify <original> only when explicitly instructed. Dependencies and ignored build output are not copied; install them before use.
 ```
 
-Host mode appends the yolo fragment as usual and no other mode fragment (sandbox, mudbox, `--docker`, devices and `--ignore-host-agents-md` are refused with `--host`).
+Host mudbox and sandbox (`--host --mudbox|--sandbox`, Claude or Codex) run the agent in a per-thread scratch dir `<scratch>` (`${XDG_STATE_HOME:-~/.local/state}/babysit/sandboxes/<thread_id>`, recorded as `run_workspace`) under the agent's own OS sandbox. The base prompt's `Workspace:` is `<scratch>`, and its second paragraph is replaced with these guard rails:
+
+```
+A sandbox guards your shell commands and file edits: writes outside <scratch> fail, and the network may be off. These are guard rails, not isolation: you still run as the user on their real machine and can read much of it. Don't work around the sandbox; if it blocks something you need, say so. Nested `claude` is unavailable here.
+```
+
+In host mudbox mode this is APPENDED, `<workspace>` being the read-only project:
+
+```
+Mudbox: the project <workspace> is read-only for you; read it by absolute path. Its CLAUDE.md and AGENTS.md are not loaded automatically: read <workspace>/CLAUDE.md and <workspace>/AGENTS.md first if they exist. Work in <scratch>, a scratch directory emptied at every launch and removed when the session closes.
+```
+
+In host sandbox mode this is APPENDED:
+
+```
+Sandbox: <scratch> is an empty scratch directory, removed when the session closes; no project is attached.
+```
+
+Like the clone guard, the guard rails and the mudbox/sandbox fragment are appended to a custom or empty `initial_prompt` that lacks them. Claude's folder-trust dialog for `<scratch>` (and only that exact path) is answered "Yes" once per launch: babysit creates it empty at every launch.
+
+Host mode appends the yolo fragment as usual and no other mode fragment (`--docker`, devices and `--ignore-host-agents-md` are refused with `--host`).
 
 ## Feature flags:
 
