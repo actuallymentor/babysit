@@ -155,6 +155,16 @@ export const mode_from_modifiers = ( modifiers = [] ) => Object.fromEntries(
     Object.entries( flags_from_modifiers( modifiers ) ).filter( ( [ key ] ) => key !== `loop` )
 )
 
+/**
+ * The transcript archiver for a monitored session, Docker or host, reading
+ * the latest record on each run (the native id arrives after launch).
+ * @param {Object} session - Stored session
+ * @param {Object} [seams] - Record loader and archiver factory
+ * @returns {{ run: Function, stop: Function }}
+ */
+export const session_archiver = ( session, { load = load_session, start = start_transcript_archiver } = {} ) =>
+    start( () => load( session.babysit_id ) || session )
+
 // Real paths for the host prompt fragments, scratch for mudbox/sandbox (Docker ignores them)
 const prompt_paths = session => ( { workspace: session_workspace( session ), original: session_original_workspace( session ), scratch: session.run_workspace } )
 
@@ -453,8 +463,9 @@ export const cmd_monitor = async ( cmd ) => {
         if( creds_sync && session.container_id ) creds_sync.connect( session.container_id )
         // Cache CPU/memory on the session record so `babysit list` never waits on Docker.
         if( session.container_id ) usage_sampler = start_usage_sampler( session )
-        // Mirror native transcripts (subagents included) into the configured archive (host mirror: P4)
-        if( !host ) transcript_archiver = start_transcript_archiver( () => load_session( session.babysit_id ) || session )
+        // Mirror native transcripts (subagents included) into the configured archive;
+        // a host session mirrors only its own files out of the user's stores
+        transcript_archiver = session_archiver( session )
 
         // Long sessions rotate OAuth tokens while they run. Re-stamp the host
         // auth cache on each trusted writeback so a parallel launch still hits

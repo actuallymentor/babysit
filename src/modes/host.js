@@ -38,12 +38,11 @@ export const HOST_SANDBOX_RESUME = `A host sandbox's scratch dir is removed on c
  * @param {Object} options.mode - Launch mode descriptor (`host` already resolved)
  * @param {string} options.agent - Agent name
  * @param {string|null} [options.stored_runtime] - session_runtime of the resumed record
- * @param {boolean} [options.fork] - The launch is a fork
  * @param {boolean} [options.resuming_sandbox] - Resume (not recovery) of a stored sandbox record
  * @param {string} [options.platform] - process.platform seam
  * @returns {string|null}
  */
-export const host_refusal = ( { flags = {}, mode = {}, agent, stored_runtime = null, fork = false, resuming_sandbox = false, platform = process.platform } ) => {
+export const host_refusal = ( { flags = {}, mode = {}, agent, stored_runtime = null, resuming_sandbox = false, platform = process.platform } ) => {
 
     if( flags.host && stored_runtime === `docker` ) return `This conversation runs in Docker and its runtime is fixed; resume it without --host.`
     if( !mode.host ) return null
@@ -51,12 +50,41 @@ export const host_refusal = ( { flags = {}, mode = {}, agent, stored_runtime = n
     if( platform !== `linux` ) return HOST_LINUX_ONLY
     if( agent === `opencode` && ( mode.sandbox || mode.mudbox ) ) return HOST_OPENCODE_RESTRICTED
     if( !HOST_AGENTS.includes( agent ) ) return `--host supports Claude and Codex for now; ${ agent } still needs Docker.`
-    if( fork ) return `Forking a host session is not supported yet.`
 
     const conflicts = host_conflicts( { ...flags, ...mode } )
     if( conflicts.length ) return `--host cannot be combined with ${ conflicts.join( `, ` ) }.`
     if( mode.ignore_host_agents_md ) return `--host runs in your real home, so host AGENTS.md cannot be hidden; drop --ignore-host-agents-md.`
     if( resuming_sandbox ) return HOST_SANDBOX_RESUME
+
+    return null
+
+}
+
+/**
+ * Why `babysit fork` cannot fork this parent, by runtime, or null. Runtime is
+ * fixed per conversation, both ways. A host fork is the agent's own native
+ * fork (or a fresh start with --no-history) in the parent's cwd: the native
+ * store is the user's own and keyed by cwd, so a clone, a scratch dir or
+ * another agent would not find the conversation (clone transcript copy: P5).
+ * @param {Object} options
+ * @param {Object} options.parent - Parent session record
+ * @param {string} options.agent - Fork agent name
+ * @param {Object} options.flags - Merged fork flags (mode inherited)
+ * @param {Object} [options.typed] - Flags the user typed
+ * @param {{ kind: string, reason: string }} options.history - plan_fork_history result
+ * @returns {string|null}
+ */
+export const host_fork_refusal = ( { parent, agent, flags, typed = {}, history } ) => {
+
+    const host = parent.runtime === `host`
+    if( typed.host && !host ) return `This conversation runs in Docker and its runtime is fixed; fork it without --host.`
+    if( !host ) return null
+
+    const restricted = [ `sandbox`, `mudbox` ].some( mode => flags[ mode ] || parent.modifiers?.includes( mode ) )
+    if( agent !== parent.agent ) return `A host fork keeps its agent (${ parent.agent }); a handoff to ${ agent } is not supported on the host.`
+    if( restricted ) return `Host --sandbox/--mudbox sessions cannot be forked, nor forked into; their scratch dir is not the parent's workspace.`
+    if( flags.clone ) return `A host fork shares the parent's workspace; --clone is not supported on the host yet.`
+    if( history.kind === `handoff` ) return `A host fork is the agent's own fork, unavailable here (${ history.reason }); pass --no-history to start fresh in the same workspace.`
 
     return null
 

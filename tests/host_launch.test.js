@@ -186,7 +186,6 @@ describe( `host refusals`, () => {
         expect( refusal( {}, { platform: `darwin` } ) ).toBe( HOST_LINUX_ONLY )
         expect( refusal( {}, { agent: `codex` } ) ).toBeNull()
         expect( refusal( {}, { agent: `opencode` } ) ).toContain( `--host supports Claude and Codex for now` )
-        expect( refusal( {}, { fork: true } ) ).toContain( `not supported yet` )
         expect( refusal( { docker: true } ) ).toContain( `--docker` )
         expect( refusal( { adb: true } ) ).toContain( `--adb` )
         expect( refusal( {}, { flags: { ports: [ `3000:3000` ] } } ) ).toContain( `--port` )

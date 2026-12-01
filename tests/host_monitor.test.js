@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { tmpdir } from 'node:os'
 
-import { host_judge } from '../src/cli/monitor.js'
+import { host_judge, session_archiver } from '../src/cli/monitor.js'
 import { judge_session } from '../src/babysit/judge.js'
 
 describe( `host watchdog judge`, () => {
@@ -68,6 +68,20 @@ describe( `host watchdog judge`, () => {
             },
         } )
         expect( verdict ).toBeNull()
+    } )
+
+} )
+
+describe( `host transcript archiver`, () => {
+
+    it( `starts for a host session and archives its latest record`, () => {
+        const record = { babysit_id: `h1`, runtime: `host`, agent: `codex` }
+        const started = []
+        session_archiver( record, {
+            load: id => ( { ...record, babysit_id: id, agent_session_id: `native` } ),
+            start: current => started.push( current() ),
+        } )
+        expect( started ).toEqual( [ { ...record, agent_session_id: `native` } ] )
     } )
 
 } )

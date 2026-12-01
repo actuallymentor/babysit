@@ -1275,7 +1275,7 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
 
     // Everything --host cannot honour fails here, before the record is saved
     const host_blocker = host_refusal( {
-        flags, mode, agent: agent.name, fork: Boolean( cmd.fork ),
+        flags, mode, agent: agent.name,
         stored_runtime: stored_resume_session ? session_runtime( stored_resume_session ) : null,
         // Recovery never relaunches a sandbox (recovery_blocker); a resume finds its scratch gone
         resuming_sandbox: cmd.verb === `resume` && !cmd.recovering && Boolean( stored_resume_session?.modifiers?.includes( `sandbox` ) ),
@@ -1696,6 +1696,9 @@ const prepare_host = async ( launch, { agent_args, completion_capture, agent_exi
 
     const { agent, mode, workspace, transaction, base_session_data } = launch
     const { run_workspace = null, unix_sockets = null } = launch.restricted_launch || {}
+
+    // Fork mounts upload into a container; a host fork must never carry one
+    if( launch.fork_launch?.mounts?.length ) throw new Error( `A host launch cannot take fork mounts (handoff forks need Docker)` )
 
     // One builder for both runtimes: yolo bypass, default model and effort;
     // a restricted launch gets the agent's own sandbox args instead of a bypass

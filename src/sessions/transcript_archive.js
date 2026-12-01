@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { chmodSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { get_agent } from '../agents/index.js'
 import { docker_command_prefix, get_agent_state_mounts } from '../docker/run.js'
@@ -12,6 +12,8 @@ import { write_atomic_json } from '../web_bridge/files.js'
 import { log } from '../utils/log.js'
 import { run } from '../utils/exec.js'
 import { session_workspace } from './store.js'
+import { STATE_READERS } from './state_readers.js'
+import { session_host_roots } from '../runtime/host/layout.js'
 
 /*
  * Transcript archive: mirror each agent's native transcripts into a host
@@ -19,6 +21,7 @@ import { session_workspace } from './store.js'
  *
  *   <root>/volumes/<volume>/…         persistent agent state, mirrored incrementally
  *   <root>/sandbox/<babysit_id>/<dir>/ sandbox sessions, copied before removal
+ *   <root>/host/<babysit_id>/<agent>/  host sessions: only their own files
  *   <root>/sessions/<babysit_id>.json  index: agent, workspace, account, native id
  *
  * Native files carry every message, tool call, tool result and per-turn token
@@ -36,10 +39,12 @@ const ARCHIVE_TIMEOUT_MS = 10 * 60_000
 
 
 /*
- * Incremental mirror, run inside the session image: argv is the destination
- * root, then (source dir, destination name) pairs. A copy carries its
- * source's exact mtime, so an unchanged file costs one stat. SQLite databases
- * go through the backup API against the live file (its locking makes the
+ * Incremental mirror, run inside the session image (host: by the launch's
+ * python after HOST_SELECT_SCRIPT): argv is the destination root, then
+ * (source, destination name) pairs. A directory source mirrors its tree under
+ * the name; a file source lands in the name dir. A copy carries its source's
+ * exact mtime, so an unchanged file costs one stat. SQLite databases go
+ * through the backup API against the live file (its locking makes the
  * snapshot consistent, WAL included; the volume is mounted writable only for
  * the -shm lock file), stamped with the newest mtime of the db and its WAL.
  * Unique temp names keep concurrent monitors sharing a volume from colliding.
@@ -77,11 +82,17 @@ def backup(source, target):
             if os.path.isfile(source + suffix): shutil.copyfile(source + suffix, private + suffix)
         with sqlite3.connect(private) as reader, sqlite3.connect(target) as writer: reader.backup(writer)
 
-for source_root, name in zip(pairs[::2], pairs[1::2]):
+def tree(source_root, name):
+    if os.path.isfile(source_root):
+        yield os.path.dirname(source_root), [os.path.basename(source_root)], os.path.join(root, name)
+        return
     for directory, folders, files in os.walk(source_root):
         folders[:] = [folder for folder in folders if not os.path.islink(os.path.join(directory, folder))]
         relative = os.path.relpath(directory, source_root)
-        out = os.path.normpath(os.path.join(root, name, relative))
+        yield directory, files, os.path.normpath(os.path.join(root, name, relative))
+
+for source_root, name in zip(pairs[::2], pairs[1::2]):
+    for directory, files, out in tree(source_root, name):
         for file in files:
             source = os.path.join(directory, file)
             if secret.search(file) or file.endswith(('-wal', '-shm', '-journal')) or os.path.islink(source): continue
@@ -105,6 +116,71 @@ for source_root, name in zip(pairs[::2], pairs[1::2]):
 print(copied)
 `
 
+/*
+ * Host selection, prepended to MIRROR_SCRIPT and run with the launch's python:
+ * argv is the destination, agent, native id, then the transcript root
+ * (session_host_roots()[0]). The host stores are the user's own, so only this
+ * conversation's files become mirror pairs, named relative to the transcript
+ * root's parent:
+ *   claude  projects/<slug>/<id>.jsonl and projects/<slug>/<id>/ (subagents)
+ *   codex   the root rollout-...<id>.jsonl and every rollout descending from it
+ * Codex descent follows each rollout's session_meta source, whose subagent
+ * spawn names its parent_thread_id. Children are spawned after their root,
+ * so date dirs older than the root's are skipped; started_at is no bound,
+ * a resume resets it.
+ */
+export const HOST_SELECT_SCRIPT = `
+import os, sys
+destination, agent, ident, transcripts = sys.argv[1], sys.argv[2], sys.argv[3], pathlib.Path(sys.argv[4])
+selected = []
+
+def pick(path):
+    # A file lands in its parent's mirror dir; a directory mirrors under its own name
+    if path.is_symlink() or not path.exists(): return
+    relative = path.relative_to(transcripts.parent)
+    selected.extend([str(path), str(relative.parent if path.is_file() else relative)])
+
+def session_meta(file):
+    record = next(json_records(file, limit=1), {})
+    data = record.get('payload')
+    return data if record.get('type') == 'session_meta' and isinstance(data, dict) else {}
+
+def spawned_by(source):
+    # {'subagent': {'thread_spawn': {'parent_thread_id': ...}}}; nesting varies by version
+    if not isinstance(source, dict): return None
+    if isinstance(source.get('parent_thread_id'), str): return source['parent_thread_id']
+    return next(filter(None, map(spawned_by, source.values())), None)
+
+def claude():
+    for project in transcripts.iterdir():
+        if project.is_symlink() or not project.is_dir(): continue
+        pick(project / (ident + '.jsonl'))
+        pick(project / ident)
+
+def codex():
+    roots = [file for file in codex_rollouts(transcripts, ident) if session_meta(file).get('id') == ident]
+    if not roots: return
+    floor = min(file.parent.relative_to(transcripts).parts for file in roots)
+    children = {}
+    for file in codex_rollouts(transcripts):
+        if file.parent.relative_to(transcripts).parts < floor: continue
+        meta = session_meta(file)
+        parent = spawned_by(meta.get('source'))
+        if parent: children.setdefault(parent, []).append((meta.get('id'), file))
+    for file in roots: pick(file)
+    family, queue = {ident}, [ident]
+    while queue:
+        for child, file in children.get(queue.pop(), []):
+            pick(file)
+            if child and child not in family:
+                family.add(child)
+                queue.append(child)
+
+if transcripts.is_dir() and not transcripts.is_symlink():
+    {'claude': claude, 'codex': codex}.get(agent, lambda: None)()
+sys.argv = [sys.argv[0], destination] + selected
+`
+
 /**
  * Archive root from the host config, or null when archiving is off.
  * @param {Object} [options] - Config reader seam
@@ -113,6 +189,19 @@ print(copied)
 export const transcript_archive_root = ( { read_config = read_babysit_config } = {} ) => read_config().transcript_archive || null
 
 const is_sandbox = session => Boolean( session.mode?.sandbox || session.sandbox || session.modifiers?.includes( `sandbox` ) )
+
+// Host agents whose own files can be picked out of the shared store (OpenCode: one global SQLite)
+const HOST_ARCHIVED = [ `claude`, `codex` ]
+
+// A native id is a glob and path fragment in the host selection
+const NATIVE_ID = /^[A-Za-z0-9_-]{1,256}$/
+
+/**
+ * A host session's archive dir, relative to the root: `host/<babysit_id>/<agent>`.
+ * @param {Object} session - Stored host record
+ * @returns {string}
+ */
+const host_archive_dir = session => join( `host`, session.babysit_id, session.agent )
 
 /**
  * Stream a container path out as tar and unpack it as the current user. A plain
@@ -155,6 +244,20 @@ const remove_secrets = directory => readdirSync( directory, { recursive: true } 
     .forEach( path => rmSync( join( directory, String( path ) ), { force: true } ) )
 
 /**
+ * Where a session's transcripts land, relative to the archive root. A host
+ * session lists its archived transcript root, the copy of
+ * session_host_roots()[0], so readers use it like a volume.
+ * @param {Object} session - Stored session
+ * @param {Array<{ source: string, target: string }>} mounts - Agent state mounts
+ * @returns {string[]}
+ */
+const archived_transcripts = ( session, mounts ) => {
+    if( session.runtime === `host` ) return [ join( host_archive_dir( session ), basename( session_host_roots( session )[ 0 ] ) ) ]
+    if( is_sandbox( session ) ) return mounts.map( ( { target } ) => join( `sandbox`, session.babysit_id, target.split( `/` ).at( -1 ) ) )
+    return mounts.map( ( { source } ) => join( `volumes`, source ) )
+}
+
+/**
  * Index entry for one session: enough to find its files and who paid for them.
  * Pure.
  * @param {Object} session - Stored session
@@ -172,10 +275,27 @@ export const archive_index_entry = ( session, mounts ) => ( {
     agent_session_id: session.agent_session_id || null,
     claude_account: session.claude_account || null,
     account_switches: session.account_switches || [],
-    transcripts: is_sandbox( session )
-        ? mounts.map( ( { target } ) => join( `sandbox`, session.babysit_id, target.split( `/` ).at( -1 ) ) )
-        : mounts.map( ( { source } ) => join( `volumes`, source ) ),
+    transcripts: archived_transcripts( session, mounts ),
 } )
+
+/**
+ * Mirror a host session's own files with the launch's python, no Docker.
+ * @param {Object} session - Stored host record
+ * @param {string} root - Archive root
+ * @param {Function} run_command - Async process runner
+ */
+const archive_host_session = async ( session, root, run_command ) => {
+
+    const [ transcripts ] = session_host_roots( session )
+    const destination = join( root, host_archive_dir( session ) )
+    mkdirSync( destination, { recursive: true, mode: 0o700 } )
+    const python = session.host_launch?.python || `python3`
+    await run_command( python, [
+        `-I`, `-c`, `${ STATE_READERS }${ HOST_SELECT_SCRIPT }${ MIRROR_SCRIPT }`,
+        destination, session.agent, session.agent_session_id, transcripts,
+    ], {}, ARCHIVE_TIMEOUT_MS )
+
+}
 
 /**
  * Mirror one session's transcripts into the archive and refresh its index.
@@ -191,22 +311,29 @@ export const archive_session_transcripts = async ( session, {
     ship = hot => ship_archive( { hot, remote: read_babysit_config().transcript_remote } ),
 } = {} ) => {
 
-    // Host launches have no state volumes to mirror (host archive mirror: P4)
-    if( !root || session.runtime === `host` ) return false
+    if( !root ) return false
     const agent = get_agent( session.agent )
     if( !agent ) return false
+
+    // Host: the user's own stores, read in place, so only a known conversation
+    const host = session.runtime === `host`
+    if( host && ( !HOST_ARCHIVED.includes( agent.name ) || !NATIVE_ID.test( session.agent_session_id || `` ) ) ) return false
 
     try {
 
         const sandbox = is_sandbox( session )
-        const mounts = get_agent_state_mounts( agent, session_workspace( session ) )
-        if( !mounts.length ) return false
+        const mounts = host ? [] : get_agent_state_mounts( agent, session_workspace( session ) )
+        if( !host && !mounts.length ) return false
 
         mkdirSync( root, { recursive: true, mode: 0o700 } )
         chmodSync( root, 0o700 )
-        const [ command, ...prefix ] = docker_command_prefix()
+        const [ command, ...prefix ] = host ? [] : docker_command_prefix()
 
-        if( sandbox ) {
+        if( host ) {
+
+            await archive_host_session( session, root, run_command )
+
+        } else if( sandbox ) {
 
             // No volumes: the state only lives in the container, stopped or not
             if( !session.container_id ) return false

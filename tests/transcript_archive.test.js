@@ -1,11 +1,12 @@
-import { describe, it, expect } from 'bun:test'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'fs'
+import { afterEach, beforeEach, describe, it, expect } from 'bun:test'
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { dirname, join } from 'path'
 
 import { spawnSync } from 'child_process'
 
 import { MIRROR_SCRIPT, archive_index_entry, archive_session_transcripts, start_transcript_archiver } from '../src/sessions/transcript_archive.js'
+import { run } from '../src/utils/exec.js'
 
 const session = { babysit_id: `b1`, agent: `codex`, pwd: `/work/repo`, started_at: `2026-11-07T10:00:00.000Z`, container_id: `c1`, image_id: `sha256:${ `a`.repeat( 64 ) }` }
 
@@ -99,6 +100,95 @@ describe( `transcript archive`, () => {
         // Nothing changed: nothing copied
         expect( mirror().stdout.trim() ).toBe( `0` )
         rmSync( work, { recursive: true, force: true } )
+    } )
+
+
+    describe.skipIf( spawnSync( `python3`, [ `--version` ] ).status !== 0 )( `host sessions`, () => {
+
+        let work
+        let root
+        beforeEach( () => {
+            work = mkdtempSync( join( tmpdir(), `babysit-host-archive-` ) )
+            root = join( work, `archive` )
+        } )
+        afterEach( () => rmSync( work, { recursive: true, force: true } ) )
+
+        // Runs the real host python, recording every command
+        const archive = async record => {
+            const calls = []
+            const run_command = ( command, args, ...rest ) => calls.push( [ command, ...args ] ) && run( command, args, ...rest )
+            const ran = await archive_session_transcripts( record, { root, run_command, ship: async () => {} } )
+            return { ran, calls }
+        }
+
+        const write = ( path, text = `{}\n` ) => {
+            mkdirSync( dirname( path ), { recursive: true } )
+            writeFileSync( path, text )
+        }
+
+        const host_record = ( agent, state, extra = {} ) => ( {
+            babysit_id: `h1`, agent, pwd: `/work/repo`, runtime: `host`, agent_session_id: `root-id`,
+            host_launch: { python: `python3`, roots: { state } }, ...extra,
+        } )
+
+        it( `mirrors only the Claude conversation and its subagents, without Docker`, async () => {
+
+            const projects = join( work, `claude`, `projects` )
+            write( join( projects, `-work-repo`, `root-id.jsonl` ), `{"type":"user"}\n` )
+            write( join( projects, `-work-repo`, `root-id`, `subagents`, `agent-a.jsonl` ) )
+            write( join( projects, `-work-repo`, `stranger.jsonl` ) )
+            write( join( projects, `-elsewhere`, `other.jsonl` ) )
+
+            const { ran, calls } = await archive( host_record( `claude`, [ projects, join( work, `claude`, `plans` ) ] ) )
+            expect( ran ).toBe( true )
+            expect( calls.map( ( [ command ] ) => command ) ).toEqual( [ `python3` ] )
+            expect( calls[ 0 ][ 1 ] ).toBe( `-I` )
+
+            const out = join( root, `host`, `h1`, `claude`, `projects` )
+            expect( readdirSync( out ) ).toEqual( [ `-work-repo` ] )
+            expect( readdirSync( join( out, `-work-repo` ) ).sort() ).toEqual( [ `root-id`, `root-id.jsonl` ] )
+            expect( readFileSync( join( out, `-work-repo`, `root-id.jsonl` ), `utf8` ) ).toContain( `user` )
+            expect( existsSync( join( out, `-work-repo`, `root-id`, `subagents`, `agent-a.jsonl` ) ) ).toBe( true )
+
+            const index = JSON.parse( readFileSync( join( root, `sessions`, `h1.json` ), `utf8` ) )
+            expect( index.transcripts ).toEqual( [ `host/h1/claude/projects` ] )
+
+        } )
+
+        it( `mirrors the Codex root rollout and its descendants by ancestry, not by started_at`, async () => {
+
+            const sessions = join( work, `codex`, `sessions` )
+            const rollout = ( day, id, source ) => write(
+                join( sessions, `2026`, `11`, day, `rollout-2026-11-${ day }T10-00-00-${ id }.jsonl` ),
+                `${ JSON.stringify( { type: `session_meta`, payload: { id, source } } ) }\n`,
+            )
+            rollout( `07`, `root-id`, `cli` )
+            // Current shape, then the flattened one older builds wrote
+            rollout( `08`, `child`, { subagent: { thread_spawn: { parent_thread_id: `root-id`, depth: 1 } } } )
+            rollout( `09`, `grandchild`, { subagent: { parent_thread_id: `child` } } )
+            rollout( `08`, `stranger`, `cli` )
+            rollout( `08`, `stranger-child`, { subagent: { thread_spawn: { parent_thread_id: `stranger` } } } )
+
+            // A resume moved started_at past every child; ancestry still finds them
+            const record = host_record( `codex`, [ sessions, join( work, `codex` ) ], { started_at: `2026-11-10T00:00:00.000Z` } )
+            expect( ( await archive( record ) ).ran ).toBe( true )
+
+            const out = join( root, `host`, `h1`, `codex`, `sessions`, `2026`, `11` )
+            const copied = [ `07`, `08`, `09` ].flatMap( day => existsSync( join( out, day ) ) ? readdirSync( join( out, day ) ) : [] )
+            expect( copied.map( name => name.replace( /^rollout-[\dT-]{19}-/, `` ) ).sort() ).toEqual( [ `child.jsonl`, `grandchild.jsonl`, `root-id.jsonl` ] )
+            expect( JSON.parse( readFileSync( join( root, `sessions`, `h1.json` ), `utf8` ) ).transcripts ).toEqual( [ `host/h1/codex/sessions` ] )
+
+        } )
+
+        it( `skips OpenCode and sessions without a native id`, async () => {
+
+            for( const record of [ host_record( `opencode`, [ work ] ), host_record( `claude`, [ work ], { agent_session_id: null } ) ] ) {
+                expect( await archive( record ) ).toEqual( { ran: false, calls: [] } )
+            }
+            expect( existsSync( root ) ).toBe( false )
+
+        } )
+
     } )
 
 } )

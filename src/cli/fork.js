@@ -23,6 +23,7 @@ import { FORK_NEGATABLE_FLAGS } from './parse.js'
 import { merge_resume_flags } from './resume.js'
 import { cmd_start } from './start.js'
 import { close_session } from './recover.js'
+import { host_fork_refusal } from '../modes/host.js'
 
 // Container paths the fork reads its handoff and the parent's raw transcript from
 export const HANDOFF_CONTAINER_PATH = `/tmp/babysit-fork-handoff.md`
@@ -96,7 +97,8 @@ export const fork_name = ( name, taken = [] ) => {
 /**
  * Start from the parent's launch flags, then apply what the user typed.
  * Clone and ports are never inherited: the filesystem is chosen per fork,
- * and a live parent still holds its published ports.
+ * and a live parent still holds its published ports. The runtime is always
+ * inherited: a host conversation forks on the host.
  * @param {Object} parent - Parent session record
  * @param {Object} flags - Parsed fork flags (see parse.js)
  * @param {string[]} [taken=[]] - Session names already in use
@@ -129,6 +131,7 @@ export const merge_fork_flags = ( parent, flags = {}, taken = [] ) => {
         name: flags.name || fork_name( parent.name, taken ),
         config: flags.config || parent.config_path || false,
         ports: flags.ports || [],
+        host: session_runtime( parent ) === `host`,
     }
 
 }
@@ -436,11 +439,12 @@ const copy_mount = ( source, target ) => {
  * @param {string|null} options.parent_branch - Branch the parent works on
  * @param {string|null} options.clone_branch - Branch created for a clone fork
  * @param {boolean} options.parent_live - Whether the parent keeps running
+ * @param {string} [options.workspace=`/workspace`] - Workspace as the agent sees it (host: the real path)
  * @returns {string[]} Prompt paragraphs
  */
-export const fork_prompt_notes = ( { filesystem, history, parent_branch, clone_branch, parent_live } ) => [
+export const fork_prompt_notes = ( { filesystem, history, parent_branch, clone_branch, parent_live, workspace = `/workspace` } ) => [
     ... history === `native` ? [ `This conversation was forked by babysit into a new session; the original session ${ parent_live ? `keeps running` : `has ended` }.` ] : [],
-    ... filesystem === `share` && parent_live ? [ `You share /workspace with the original session, which may still be editing it.` ] : [],
+    ... filesystem === `share` && parent_live ? [ `You share ${ workspace } with the original session, which may still be editing it.` ] : [],
     ... filesystem === `clone` ? [
         `/workspace is now a snapshot clone of the original session's tree${ clone_branch ? ` on the new branch ${ clone_branch }` : `` }.`,
         ... parent_branch ? [ `Do not push to the parent's branch ${ parent_branch }.` ] : [],
@@ -477,8 +481,7 @@ export const cmd_fork = async ( cmd, {
     const live = await list_sessions_fn()
     const ordered = order_active_sessions( live, stored )
     const { parent, number } = select_fork_parent( cmd.session_id, ordered, stored )
-    // Fork copies Docker state volumes; host forks arrive in P4
-    if( session_runtime( parent ) === `host` || cmd.flags?.host ) throw new Error( `Forking ${ cmd.flags?.host ? `with --host` : `a host session` } is not supported yet.` )
+    const host = session_runtime( parent ) === `host`
     const parent_live = live.some( tmux => tmux.name === parent.tmux_session )
     const parent_state = !parent_live ? `exited` : parent.stuck_at ? `stuck` : `live`
     const label = `${ number ? `#${ number } ` : `` }${ parent.name || parent.babysit_id }`
@@ -509,14 +512,19 @@ export const cmd_fork = async ( cmd, {
     log.info( `Forking ${ label } (${ parent.agent } → ${ agent.name })` )
     log.info( `  ${ format_parent_state( tree, parent_state ) }` )
 
-    const filesystem = await choose_fork_filesystem( {
+    // Runtime is fixed per conversation; a host fork stays native and in place
+    const history = plan_fork_history( { parent, agent, flags } )
+    const host_blocker = host_fork_refusal( { parent, agent: agent.name, flags, typed, history } )
+    if( host_blocker ) throw new Error( host_blocker )
+
+    // Host forks only share: the parent's cwd is where its native store finds the chat
+    const filesystem = host ? `share` : await choose_fork_filesystem( {
         flags,
         fallback: default_fork_filesystem( { parent_live, parent_stuck: parent_state === `stuck`, flags } ),
         assume_default: autonomous,
         ask,
         input,
     } )
-    const history = plan_fork_history( { parent, agent, flags } )
     if( parent_sandbox && history.kind !== `none` ) log.warn( `The parent ran in a sandbox: its conversation lives only in its container, so the fork gets a summary${ parent_live ? `` : ` without the transcript` }.` )
     log.info( `  filesystem: ${ filesystem }, history: ${ history.kind } (${ history.reason })` )
 
@@ -591,8 +599,9 @@ export const cmd_fork = async ( cmd, {
 
             const native = history.kind === `native`
 
-            // Volumes are keyed by the workspace the parent ran in
-            if( native ) await copy_volumes( agent, { from_workspace: session_workspace( parent ), to_workspace: workspace, live: parent_live } )
+            // Volumes are keyed by the workspace the parent ran in; the host
+            // store is the user's own, shared by parent and fork
+            if( native && !host ) await copy_volumes( agent, { from_workspace: session_workspace( parent ), to_workspace: workspace, live: parent_live } )
 
             const notes = fork_prompt_notes( {
                 filesystem,
@@ -600,6 +609,7 @@ export const cmd_fork = async ( cmd, {
                 parent_branch: tree.branch,
                 clone_branch,
                 parent_live,
+                ... host && { workspace },
             } )
             return {
                 agent_args: native ? agent.flags.fork( parent.agent_session_id ) : [],

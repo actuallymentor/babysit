@@ -505,11 +505,56 @@ describe( `cmd_fork`, () => {
 
     } )
 
-    it( `refuses a host parent and fork --host before anything starts (P4)`, async () => {
+    describe( `host parents`, () => {
 
-        const host_parent = { ...parent(), runtime: `host`, modifiers: [ `host` ] }
-        await expect( run_fork( [ `fork`, `1` ], host_parent ) ).rejects.toThrow( `a host session is not supported yet` )
-        await expect( run_fork( [ `fork`, `1`, `--host` ], parent() ) ).rejects.toThrow( `with --host is not supported yet` )
+        const host_parent = ( overrides = {} ) => ( { ...parent(), runtime: `host`, modifiers: [ `yolo`, `host` ], ...overrides } )
+
+        it( `natively fork in the parent's workspace, on the host, without copying volumes or asking`, async () => {
+
+            const copies = []
+            const { started } = await run_fork( [ `fork`, `1` ], host_parent(), { env: { AGENT_AUTONOMY_MODE: `yolo` }, run: { copy_volumes: async ( ...call ) => copies.push( call ) } } )
+            const [ cmd ] = started
+
+            // A live parent would default to a clone in Docker; the host only shares
+            expect( cmd.flags ).toMatchObject( { host: true, clone: false, yolo: true } )
+            expect( cmd.fork.record ).toMatchObject( { fork_filesystem: `share`, fork_history: `native` } )
+            expect( cmd.launch.agent_args ).toEqual( [ `--resume`, `native-1`, `--fork-session` ] )
+            expect( cmd.launch.mounts ).toEqual( [] )
+            expect( copies ).toEqual( [] )
+            expect( cmd.launch.prompt( `LAUNCH` ) ).toContain( `You share ${ workspace } with the original session` )
+
+            const codex = await run_fork( [ `fork`, `1` ], host_parent( { agent: `codex` } ) )
+            expect( codex.started[0].launch.agent_args ).toEqual( [ `fork`, `native-1` ] )
+
+        } )
+
+        it( `start fresh in place with --no-history`, async () => {
+
+            const { started } = await run_fork( [ `fork`, `1`, `--no-history` ], host_parent( { agent_session_id: null } ) )
+            expect( started[0].fork.record.fork_history ).toBe( `none` )
+            expect( started[0].launch ).toMatchObject( { agent_args: [], mounts: [] } )
+
+        } )
+
+        it( `refuse cross-runtime, handoff, clone and restricted forks before anything starts`, async () => {
+
+            const refused = async ( argv, record, message ) => {
+                const run = run_fork( argv, record )
+                await expect( run ).rejects.toThrow( message )
+            }
+
+            // Runtime is fixed both ways: a host parent always forks on the host
+            await refused( [ `fork`, `1`, `--host` ], parent(), `runs in Docker and its runtime is fixed` )
+            expect( merge_fork_flags( host_parent(), {} ).host ).toBe( true )
+            expect( merge_fork_flags( parent(), { host: true } ).host ).toBe( false )
+
+            await refused( [ `fork`, `1`, `codex` ], host_parent(), `keeps its agent (claude)` )
+            await refused( [ `fork`, `1` ], host_parent( { agent_session_id: null } ), `never captured); pass --no-history` )
+            await refused( [ `fork`, `1`, `--clone` ], host_parent(), `--clone is not supported on the host` )
+            await refused( [ `fork`, `1`, `--sandbox` ], host_parent(), `--sandbox/--mudbox` )
+            await refused( [ `fork`, `1`, `--regular` ], host_parent( { modifiers: [ `host`, `mudbox` ] } ), `--sandbox/--mudbox` )
+
+        } )
 
     } )
 
