@@ -385,7 +385,13 @@ export async function launch( argv, { env: base_env = process.env, no_daemon = f
 
 }
 
-if( process.argv[ 1 ] && import.meta.url === pathToFileURL( resolve( process.argv[ 1 ] ) ).href ) {
+// Run as a script only. Bundled into the compiled babysit, every module shares
+// the binary's URL, so the URL check alone would start a second supervisor
+// for `babysit __host-entry …` ("Executable not found: __host-entry").
+export const is_main = ( argv = process.argv, url = import.meta.url ) => Boolean( argv[ 1 ] )
+    && basename( argv[ 1 ] ) === `launch.mjs` && url === pathToFileURL( resolve( argv[ 1 ] ) ).href
+
+if( is_main() ) {
     launch( process.argv.slice( 2 ) ).then( code => {
         process.exitCode = code
     } ).catch( error => {

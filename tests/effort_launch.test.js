@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
-import { codex_launch_plan, opencode_launch_plan, launch } from '../src/docker/assets/effort/launch.mjs'
+import { codex_launch_plan, is_main, opencode_launch_plan, launch } from '../src/docker/assets/effort/launch.mjs'
 import { get_process_identity } from '../src/utils/process_identity.js'
 
 const temporary_dirs = []
@@ -100,6 +100,17 @@ const alive = pid => {
         return false
     }
 }
+
+describe( `launch.mjs as a script`, () => {
+
+    it( `runs only as launch.mjs, never bundled into the babysit binary (chonki p3e2e)`, () => {
+        expect( is_main( [ `node`, `/opt/babysit-effort/launch.mjs`, `codex` ], `file:///opt/babysit-effort/launch.mjs` ) ).toBe( true )
+        // bun --compile: every module carries the binary's URL
+        expect( is_main( [ `bun`, `/$bunfs/root/babysit`, `__host-entry`, `/s` ], `file:///$bunfs/root/babysit` ) ).toBe( false )
+        expect( is_main( [ `node` ], `file:///x/launch.mjs` ) ).toBe( false )
+    } )
+
+} )
 
 describe( `Codex managed launch arguments`, () => {
 
