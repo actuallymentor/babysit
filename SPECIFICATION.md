@@ -142,6 +142,24 @@ With `--ignore-host-agents-md` this is APPENDED:
 Host instructions, skills, and preferences are omitted. Project instructions and authentication remain available.
 ```
 
+Host mode (`--host`, experimental: Linux, Claude, regular or clone) replaces the base prompt with this one; `<workspace>` is the real workspace path. Every base prompt opens with a fixed marker line (`Running inside a Babysit container.` or `Running under Babysit on this host.`); transcript readers (web journal, fork handoff) skip messages carrying either, since Babysit types the prompt as the first user message:
+
+```
+Running under Babysit on this host. No container: this is the user's real machine. Workspace: <workspace>. First, before anything else, read ~/.agents/AGENTS.md if it exists. Never add Co-Authored-By commit lines.
+
+Nothing isolates you: files, processes, credentials and the network are the user's own, and every command runs as the user. Stay inside the workspace unless asked to leave it, never use sudo, and prefer reversible steps.
+
+Use `babysit model` and `babysit effort` to inspect or change session settings. Run `babysit exit` only when the user explicitly tells you to end the session, never because your work is done, and `babysit stuck` when you are blocked and need the user. To leave the user a note (question, decision, heads-up) without stopping, run `babysit ask "…"` and keep working.
+```
+
+In host clone mode this is APPENDED (with the same guarantee as the Docker clone text), `<original>` being the source directory:
+
+```
+Clone: <workspace> is a copy of <original>. Work in <workspace>. Modify <original> only when explicitly instructed. Dependencies and ignored build output are not copied; install them before use.
+```
+
+Host mode appends the yolo fragment as usual and no other mode fragment (sandbox, mudbox, `--docker`, devices and `--ignore-host-agents-md` are refused with `--host`).
+
 ## Feature flags:
 
 `--yolo` add --dangerously-skip-permissions or equivalent flag to the coding cli, also inject AGENT_AUTONOMY_MODE='yolo' into the container env. Also passes adds the following to the system prompt of the agent: `
@@ -182,7 +200,7 @@ Check if the specification is fully implemented
 - Babysit Web parity with `babysit watch`: each monitor's bridge state adds `last_opened` (epoch s of the last human attach), `unread`, `parked` (the watch idle list: `is_idle_session`), `status` (`frozen`/`stuck` or null) and `title` from one tmux listing per 2 s. The server sorts newest opened first; the app groups workspaces in that order and shows parked sessions in a condensed Idle list below. A per-row `…` menu (write role) posts `POST /api/sessions/:id/actions { action }` with `read`, `shelve`, `freeze`, `unfreeze`, `restart` or `force_restart`; the server queues `{ kind: action, action }` requests beside text ones and the monitor runs them: tmux stamps in place, freeze/unfreeze/restart as detached `babysit` children (`restart` keeps the CLI's busy guard; the app asks twice for a non-idle session, like `rr`, and only then sends `force_restart` = `--force`). A frozen monitor still opens the bridge, keeps the heartbeat and accepts actions only, so the web can unfreeze it. Configured `prompts:` reach `execute_action` as `{ text }` and are typed literally, never parsed as `enter`, a command or a `.md` path. Invalid global `babysit:` rules warn and are dropped.
 - Babysit Web API keys: `babysit web key add|list|remove NAME` keeps `{ protocol: 1, keys: [ { name, token_sha256, created_at } ] }` in `access/api-keys.json` (0600, atomic, next to `access.json`, which `web init` rewrites without touching keys). Keys are `bsk_` + 32 random bytes base64url, shown once. The server re-reads the file per request; `Authorization: Bearer <key>` authenticates as role `read`, GET endpoints only (anything else 403), no cookie, renewal or origin check. A missing file means no keys. The app menu links an API docs page (`/api-docs`).
 - Babysit Web sessions are stateless HMAC-signed cookies keyed on the access-token hash: they survive server restarts and redeploys, last 30 days (`BABYSIT_WEB_SESSION_TTL_MS`), renew on `/api/me` past half-life, and end on logout or token rotation. The app only treats a 401 as logged out; other failures retry with backoff
-- startup prompt injection waits for a verified per-agent composer-ready screen, bracket-pastes the message, lets paste handling settle, and sends Enter exactly once. Loading, update, onboarding, authentication, provider-selection, and model-error screens time out without receiving the prompt; resume never injects it again
+- startup prompt injection waits for a verified per-agent composer-ready screen, bracket-pastes the message, lets paste handling settle, and sends Enter exactly once. Loading, update, onboarding, authentication, provider-selection, and model-error screens time out without receiving the prompt, which is then deferred, never dropped: it is parked in `~/.babysit/sessions/<id>/initial_prompt.txt` (0600, dir 0700) with `initial_prompt_state: pending`, and the monitor tick types it once the pane is ready and no startup dialog shows (`sending` → `sent`, file removed after delivery). Resume never injects it again. Claude startup dialogs (folder trust, whose default is "No, exit"; custom API key; onboarding) are recognised at the pane bottom; while one shows, or while a deferred prompt is owed, rules, the idle loop, the watchdog, YOLO answers, control-bridge requests and web messages never paste or press Enter (web messages are rejected with a reason). Web key presses and the person's own typing still pass
 - clone launches report other live clones of the source. A live non-clone editor requires a default-yes `[Y/n]` confirmation; non-interactive use requires `--yes`. Clone copies are retained until explicitly pruned, preserve Git remotes with a warning, relocate contained nested worktrees, reject external Git metadata and linked-worktree roots, and treat repository subdirectories as plain folders with a warning
 - New Linux clones use one rsync transfer to preserve supported ACLs/xattrs, hard links, sparse files, permissions, and timestamps without copying source-root attributes or sharing source inodes. Require rsync only for new copies; nonzero exits abort and clean up. Run as the caller, without privilege escalation.
 - clone session metadata is written atomically before Docker launch. Resume reuses the clone and clone-local config, restarts a missing monitor for live tmux sessions, and finalizes a surviving container before relaunch after abrupt shutdown. A missing original requires a warning and `[Y/n]` confirmation, then resumes without `/original`; a missing clone is fatal

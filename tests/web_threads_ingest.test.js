@@ -6,6 +6,7 @@ import { execFileSync } from 'child_process'
 
 import { host_python, ingest_source as ingest_thread, ingest_thread as ingest_archive, reduce_records } from '../src/threads/ingest.js'
 import { read_journal, read_thread_meta } from '../src/threads/journal.js'
+import { base_host } from '../src/system_prompt/index.js'
 
 const run_python = host_python( { run_command: async ( command, args ) => execFileSync( command, args, { encoding: `utf8` } ) } )
 
@@ -27,7 +28,7 @@ describe( `journal ingester: Claude`, () => {
     const user = ( uuid, content ) => ( { type: `user`, uuid, timestamp: at, message: { role: `user`, content } } )
     const assistant = ( uuid, id, content, extra = {} ) => ( { type: `assistant`, uuid, timestamp: at, message: { id, role: `assistant`, content, usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 100 }, ...extra } } )
 
-    it( `captures terminal input, skips the launch prompt, finds final replies across several turns`, async () => {
+    it( `captures terminal input, skips Docker and host launch prompts, finds final replies across several turns`, async () => {
 
         const projects = join( dir, `projects` )
         mkdirSync( join( projects, `-workspace` ), { recursive: true } )
@@ -35,6 +36,8 @@ describe( `journal ingester: Claude`, () => {
 
         jsonl( file, [
             user( `u0`, `Running inside a Babysit container. Workspace: /workspace.` ),
+            // Host launches open with their own marker
+            user( `u0h`, base_host( `/home/me/project` ) ),
             user( `u1`, `fix the login bug` ),
             assistant( `a1`, `m1`, [ { type: `text`, text: `Let me look.` } ] ),
             assistant( `a2`, `m1`, [ { type: `tool_use`, id: `t1`, name: `Read`, input: { file_path: `/workspace/login.js` } } ] ),

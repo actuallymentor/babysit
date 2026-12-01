@@ -1,0 +1,5 @@
+  Detected a custom API key in your environment
+  ANTHROPIC_API_KEY: sk-ant-...bogus
+  Do you want to use this API key?
+    Yes
+  ❯ No (recommended)
