@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
-import { check_recovery_environment, install_recovery_service, LOGIND_DROP_IN, render_logind_drop_in, render_notice_service, render_recovery_service } from '../src/cli/recover_init.js'
+import { check_recovery_environment, cmd_recover_init, install_recovery_service, recovery_needs, LOGIND_DROP_IN, render_logind_drop_in, render_notice_service, render_recovery_service } from '../src/cli/recover_init.js'
 
 const settings = { uid: 1000, gid: 1000, home: `/home/alice`, command: [ `/usr/bin/true` ], path: `/usr/bin:/bin`, babysit_home: `/home/alice/.babysit` }
 
@@ -257,4 +257,84 @@ describe( `boot recovery prerequisites`, () => {
             rmSync( directory, { recursive: true, force: true } )
         }
     } )
+} )
+
+describe( `recover init without Docker`, () => {
+
+    // A home whose babysit storage holds these session records
+    const with_records = ( records, task ) => async () => {
+        const home = mkdtempSync( join( tmpdir(), `babysit-recover-init-` ) )
+        const sessions = join( home, `.babysit`, `sessions` )
+        mkdirSync( sessions, { recursive: true } )
+        records.forEach( ( record, index ) => writeFileSync( join( sessions, `s${ index }.json` ), JSON.stringify( record ) ) )
+        try {
+            await task( home )
+        } finally {
+            rmSync( home, { recursive: true, force: true } )
+        }
+    }
+
+    // Every execute call as one line, the clean env prefix dropped
+    const run_init = async ( home, env = {} ) => {
+        const calls = []
+        const printed = []
+        const execute = async ( binary, args ) => {
+            if( binary === `/usr/bin/getent` ) return `alice:x:1000:1000::${ home }:/bin/sh\n`
+            const tail = binary === `/usr/bin/env` ? args.slice( args.findIndex( arg => arg.startsWith( `DOCKER_HOST=` ) ) + 1 ) : [ binary, ...args ]
+            calls.push( tail.join( ` ` ) )
+            if( binary === `/usr/bin/systemctl` ) return `loaded`
+            return args.includes( `command -v "$1"` ) ? `/usr/bin/${ args.at( -1 ) }` : `ok`
+        }
+        const install = async () => ( { name: `babysit-recover-1000.service`, notice_name: `babysit-reboot-notice-1000.service`, reloaded: true } )
+        await cmd_recover_init( {}, {
+            execute, install, print: line => printed.push( line ),
+            env: { PATH: `/usr/bin:/bin`, ...env }, systemd: () => true, os_release: () => `ID=ubuntu\n`, current_uid: 1000, lingering: () => false,
+        } )
+        return { calls, printed }
+    }
+
+    const docker_only = [ { expected_open: true, agent: `claude` } ]
+    const host_only = [ { expected_open: true, runtime: `host`, agent: `claude` }, { expected_open: true, runtime: `host`, agent: `codex` }, { expected_open: false, agent: `claude` } ]
+
+    it( `needs Docker only for recoverable Docker records`, () => {
+        expect( recovery_needs( docker_only ) ).toEqual( { docker: true, host_agents: [] } )
+        expect( recovery_needs( host_only.filter( record => record.expected_open ) ) ).toEqual( { docker: false, host_agents: [ `claude`, `codex` ] } )
+        expect( recovery_needs( [] ) ).toEqual( { docker: false, host_agents: [] } )
+    } )
+
+    it( `host records only: no Docker probe, service or context refusal; python3 and the agent CLIs instead`, with_records( host_only, async home => {
+        const { calls, printed } = await run_init( home, { DOCKER_HOST: `tcp://remote:2375` } )
+        expect( calls.some( call => call.includes( `docker` ) ) ).toBe( false )
+        for( const tool of [ `python3`, `claude`, `codex` ] ) {
+            expect( calls ).toContain( `/bin/sh -c command -v "$1" sh ${ tool }` )
+            expect( calls ).toContain( `/usr/bin/${ tool } --version` )
+        }
+        expect( printed ).toContain( `No recoverable Docker sessions: Docker was not checked.` )
+        expect( printed.join( `\n` ) ).toContain( `loginctl enable-linger alice` )
+    } ) )
+
+    it( `no records at all: nothing Docker is probed, installed binary or not`, with_records( [], async home => {
+        const { calls } = await run_init( home )
+        expect( calls.some( call => call.includes( `docker` ) ) ).toBe( false )
+        expect( calls.some( call => call.includes( `python3` ) ) ).toBe( false )
+    } ) )
+
+    it( `Docker records: today's sequence, byte for byte`, with_records( docker_only, async home => {
+        const { calls, printed } = await run_init( home )
+        const probe = ( tool, args ) => [ `/bin/sh -c command -v "$1" sh ${ tool }`, `/usr/bin/${ tool } ${ args }` ]
+        expect( calls[ 0 ] ).toBe( `/usr/bin/systemctl show docker.service --property=LoadState --value` )
+        expect( calls.slice( 4 ) ).toEqual( [
+            ...probe( `sh`, `-c true` ),
+            ...probe( `tmux`, `-V` ),
+            ...probe( `docker`, `--version` ),
+            ...probe( `cat`, `--version` ),
+            ...probe( `ps`, `--version` ),
+            ...probe( `systemd-inhibit`, `--version` ),
+            ...probe( `gdbus`, `help` ),
+            `docker --host unix:///var/run/docker.sock info --format {{.ID}}`,
+        ] )
+        expect( printed.join( `\n` ) ).not.toContain( `Docker was not checked` )
+        await expect( run_init( home, { DOCKER_CONTEXT: `rootless` } ) ).rejects.toThrow( `local system Docker daemon` )
+    } ) )
+
 } )

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { EventEmitter } from 'node:events'
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
@@ -6,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { prepare_host_launch } from '../src/runtime/host/prepare.js'
-import { host_entry, parse_scope } from '../src/runtime/host/entry.js'
+import { NO_SCOPE_WARNING, SCOPED_ENV, host_entry, parse_scope, user_manager_dir } from '../src/runtime/host/entry.js'
 import { CLAUDE_SHIM_SOURCE } from '../src/docker/assets/claude_shim.js'
 import { get_agent } from '../src/agents/index.js'
 import { build_agent_command } from '../src/docker/run.js'
@@ -316,7 +317,7 @@ describe( `host_entry`, () => {
 
     it( `refuses a session dir that is not private, a symlink, or relative`, async () => {
         const lines = []
-        const seams = { write: line => lines.push( line ), exit: code => code }
+        const seams = { write: line => lines.push( line ), exit: code => code, manager_dir: () => null }
 
         const open = join( root, `open` )
         mkdirSync( open, { mode: 0o755 } )
@@ -413,7 +414,7 @@ describe( `host Codex`, () => {
             return 7
         }
 
-        const status = await host_entry( session_dir(), { load_launch: async () => supervise, write: line => lines.push( line ), exit: code => code } )
+        const status = await host_entry( session_dir(), { load_launch: async () => supervise, write: line => lines.push( line ), exit: code => code, manager_dir: () => null } )
         expect( status ).toBe( 7 )
 
         const [ { argv, options, owned } ] = calls
@@ -441,7 +442,7 @@ describe( `host Codex`, () => {
             process.emit( `SIGHUP`, `SIGHUP` )
             return 0
         }
-        expect( await host_entry( session_dir(), { load_launch: async () => supervise, write: line => lines.push( line ), exit: code => code } ) ).toBe( 0 )
+        expect( await host_entry( session_dir(), { load_launch: async () => supervise, write: line => lines.push( line ), exit: code => code, manager_dir: () => null } ) ).toBe( 0 )
         expect( lines.at( -1 ) ).toContain( `:sentinel-1:143` )
         const receipt = JSON.parse( readFileSync( join( session_dir(), `receipts`, `${ launch_id }.exit.json` ), `utf8` ) )
         expect( receipt ).toMatchObject( { exit_status: 0, interrupted: true } )
@@ -454,23 +455,148 @@ describe( `host Codex`, () => {
         const lines = []
         const status = await host_entry( session_dir(), { load_launch: async () => async () => {
             throw new Error( `app server never ready` )
-        }, write: line => lines.push( line ), exit: code => code } )
+        }, write: line => lines.push( line ), exit: code => code, manager_dir: () => null } )
         expect( status ).toBe( 1 )
         expect( lines.join( `` ) ).toContain( `could not start codex: app server never ready` )
         expect( lines.at( -1 ) ).toContain( `:sentinel-1:1` )
         await prepared.abort()
     } )
 
+
+    describe( `scopeless pane (boot recovery)`, () => {
+
+        // A fake systemd-run that stands in for the scoped entry (consuming the
+        // spec, or not when systemd-run fails); the capture helper runs for real
+        const fake_systemd_run = ( { consume = true, code = 0 } = {} ) => {
+            const calls = []
+            const spawn_fn = ( command, args, options ) => {
+                calls.push( { command, args, options } )
+                if( command !== `systemd-run` ) return spawn( command, args, options )
+                const child = new EventEmitter()
+                child.kill = () => {}
+                setTimeout( () => {
+                    if( consume ) rmSync( join( session_dir(), `launch.json` ) )
+                    child.emit( `exit`, code, null )
+                }, 5 )
+                return child
+            }
+            return { calls, spawn_fn }
+        }
+        const supervise = async () => 0
+
+        it( `re-execs the entry once under systemd-run --user --scope, guarded by an env flag`, async () => {
+            fake_codex()
+            const prepared = await codex_prepare()
+            const lines = []
+            const { calls, spawn_fn } = fake_systemd_run( { code: 5 } )
+
+            const status = await host_entry( session_dir(), {
+                spawn_fn, load_launch: async () => supervise, write: line => lines.push( line ), exit: code => code,
+                find_scope: () => null, manager_dir: () => `/run/user/1000`, scoped: false,
+            } )
+            expect( status ).toBe( 5 )
+            expect( lines ).toEqual( [] )
+
+            const [ { command, args, options } ] = calls
+            expect( command ).toBe( `systemd-run` )
+            const unit = args[ args.indexOf( `--unit` ) + 1 ]
+            expect( unit ).toMatch( /^babysit-host-20261201-120000-abcdef123456-[0-9a-f]{6}$/ )
+            expect( args.slice( 0, 4 ) ).toEqual( [ `--user`, `--scope`, `--quiet`, `--collect` ] )
+            expect( args.slice( args.indexOf( `--` ) + 1 ).slice( -2 ) ).toEqual( [ `__host-entry`, session_dir() ] )
+            expect( options.stdio ).toBe( `inherit` )
+            expect( options.env ).toMatchObject( { [ SCOPED_ENV ]: unit, XDG_RUNTIME_DIR: `/run/user/1000`, DBUS_SESSION_BUS_ADDRESS: `unix:path=/run/user/1000/bus` } )
+
+            // The scoped entry's own cgroup names the unit
+            expect( parse_scope( `0::/user.slice/user-1000.slice/user@1000.service/app.slice/${ unit }.scope\n`, 1000 ) ).toBe( `${ unit }.scope` )
+            await prepared.abort()
+        } )
+
+        it( `the scoped entry never re-execs again`, async () => {
+            fake_codex()
+            const prepared = await codex_prepare()
+            const lines = []
+            const { calls, spawn_fn } = fake_systemd_run()
+            const status = await host_entry( session_dir(), {
+                spawn_fn, load_launch: async () => supervise, write: line => lines.push( line ), exit: code => code,
+                find_scope: () => null, manager_dir: () => `/run/user/1000`, scoped: true,
+            } )
+            expect( status ).toBe( 0 )
+            expect( calls.filter( call => call.command === `systemd-run` ) ).toEqual( [] )
+            expect( lines[ 0 ] ).toBe( NO_SCOPE_WARNING )
+            await prepared.abort()
+        } )
+
+        it( `a failed systemd-run (launch spec untouched) carries on unscoped, with the warning`, async () => {
+            fake_codex()
+            const prepared = await codex_prepare()
+            const lines = []
+            const { calls, spawn_fn } = fake_systemd_run( { consume: false, code: 1 } )
+            const status = await host_entry( session_dir(), {
+                spawn_fn, load_launch: async () => async () => 4, write: line => lines.push( line ), exit: code => code,
+                find_scope: () => null, manager_dir: () => `/run/user/1000`, scoped: false,
+            } )
+            expect( calls.map( call => call.command ) ).toContain( `systemd-run` )
+            expect( status ).toBe( 4 )
+            expect( lines[ 0 ] ).toBe( NO_SCOPE_WARNING )
+            expect( JSON.parse( readFileSync( join( session_dir(), `owned.json` ), `utf8` ) ).scope ).toBeNull()
+            await prepared.abort()
+        } )
+
+        it( `no user manager: pgid fallback, one warning line, no systemd-run`, async () => {
+            fake_codex()
+            const prepared = await codex_prepare()
+            const lines = []
+            const { calls, spawn_fn } = fake_systemd_run()
+            await host_entry( session_dir(), {
+                spawn_fn, load_launch: async () => supervise, write: line => lines.push( line ), exit: code => code,
+                find_scope: () => null, manager_dir: () => null, scoped: false,
+            } )
+            expect( calls.filter( call => call.command === `systemd-run` ) ).toEqual( [] )
+            expect( lines.filter( line => line === NO_SCOPE_WARNING ) ).toHaveLength( 1 )
+            await prepared.abort()
+        } )
+
+        it( `a pane scope needs neither re-exec nor warning, and lands in owned.json`, async () => {
+            fake_codex()
+            const prepared = await codex_prepare()
+            const lines = []
+            const { calls, spawn_fn } = fake_systemd_run()
+            await host_entry( session_dir(), {
+                spawn_fn, load_launch: async () => supervise, write: line => lines.push( line ), exit: code => code,
+                find_scope: () => `tmux-spawn-0b6f.scope`, manager_dir: () => `/run/user/1000`, scoped: false,
+            } )
+            expect( calls.filter( call => call.command === `systemd-run` ) ).toEqual( [] )
+            expect( lines ).not.toContain( NO_SCOPE_WARNING )
+            expect( JSON.parse( readFileSync( join( session_dir(), `owned.json` ), `utf8` ) ).scope ).toBe( `tmux-spawn-0b6f.scope` )
+            await prepared.abort()
+        } )
+
+    } )
+
 } )
 
 describe( `parse_scope`, () => {
 
-    it( `keeps only a tmux spawn scope under this user's manager`, () => {
+    it( `keeps only a tmux spawn or babysit host scope under this user's manager`, () => {
         const scope = `tmux-spawn-0b6f1d4e-1c2d-4e5f-8a9b-0c1d2e3f4a5b.scope`
         expect( parse_scope( `0::/user.slice/user-1000.slice/user@1000.service/app.slice/${ scope }\n`, 1000 ) ).toBe( scope )
+        expect( parse_scope( `0::/user.slice/user-1000.slice/user@1000.service/app.slice/babysit-host-20261201-120000-abc-0a1b2c.scope\n`, 1000 ) ).toBe( `babysit-host-20261201-120000-abc-0a1b2c.scope` )
+        expect( parse_scope( `0::/user.slice/user-1000.slice/session-3.scope\n`, 1000 ) ).toBeNull()
         expect( parse_scope( `0::/user.slice/user-1001.slice/user@1001.service/app.slice/${ scope }\n`, 1000 ) ).toBeNull()
         expect( parse_scope( `0::/system.slice/docker-abc.scope\n`, 1000 ) ).toBeNull()
         expect( parse_scope( ``, 1000 ) ).toBeNull()
+    } )
+
+} )
+
+describe( `user_manager_dir`, () => {
+
+    it( `finds the user bus in XDG_RUNTIME_DIR, else under /run/user/<uid>`, () => {
+        const buses = new Set( [ `/xdg/bus`, `/run/user/1000/bus` ] )
+        const exists = path => buses.has( path )
+        expect( user_manager_dir( { env: { XDG_RUNTIME_DIR: `/xdg` }, uid: 1000, exists } ) ).toBe( `/xdg` )
+        expect( user_manager_dir( { env: {}, uid: 1000, exists } ) ).toBe( `/run/user/1000` )
+        expect( user_manager_dir( { env: { XDG_RUNTIME_DIR: `relative` }, uid: 1001, exists } ) ).toBeNull()
     } )
 
 } )

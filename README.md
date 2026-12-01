@@ -93,12 +93,12 @@ config:
 
 - Claude credentials: babysit's setup-token (or a babysit-configured API/Bedrock/Vertex route), never Claude's own `/login`. A competing route in Claude `settings.json` (user or project) refuses the launch (Codex sessions: warns, it only reaches nested claude). Nested `claude` in any shell keeps the session's account
 - Codex credentials: your own `${CODEX_HOME:-~/.codex}/auth.json`, used in place (or `CODEX_API_KEY`/`OPENAI_API_KEY`); none → launch asks, recovery skips
-- Needs `tmux`, `git`, `python3` (≥3.9 Claude, ≥3.11 Codex) and the agent CLI on PATH (Codex: ≥0.171, `--no-daemon` + `--ws-token-sha256`; `claude` optional, for nested claude and the watchdog judge); Docker not required for `--host` launches
+- Needs `tmux`, `git`, `python3` (≥3.9 Claude, ≥3.11 Codex) and the agent CLI on PATH (Codex: ≥0.171, `--no-daemon` + `--ws-token-sha256`; `claude` optional, for nested claude and the watchdog judge). No Docker needed: on a Docker-less box `list`/`watch`/`open` and resuming host sessions (numbered, YAML `host: true`) work; a Docker session there fails with "Docker not found … or run with --host"
 - Resume needs a native id (`babysit codex resume <uuid>`): `--continue`, `resume --last`, bare `resume`/`fork` (picker) are refused, since `~/.claude`/`~/.codex` are shared
 - Per-session files: `~/.babysit/sessions/<id>/` (0700; token and env snapshot removed at session end), `~/.babysit/run/<id>/`
-- Teardown stops the pane's systemd scope (tmux ≥3.5 with systemd), so detached children end too; otherwise only the process group
+- Teardown stops the pane's systemd scope (tmux ≥3.5 with systemd), so detached children end too. Boot-recovered sessions have none: they get their own `systemd-run --user --scope` when the user manager runs (`loginctl enable-linger`), else only the process group (the pane warns)
 - `--mudbox` / `--sandbox` (Claude, Codex; not OpenCode): the agent works in `${XDG_STATE_HOME:-~/.local/state}/babysit/sandboxes/<thread>` (emptied at every launch, removed at close) under its own OS sandbox (bubblewrap; Claude also needs `socat`). **Guard rails, not isolation**: writes outside the scratch fail and known secrets are hidden, but it runs as you and reads most of your machine. Mudbox reads the project read-only by absolute path (its CLAUDE.md/AGENTS.md aren't auto-loaded; the prompt says to read them). Readiness (deps, settings, probe) is checked at every launch; agent args are allowlisted. Nested `claude` is unavailable. Claude's trust dialog for that scratch dir (only that path) is answered for you. Sandbox can't be resumed, restarted or recovered; mudbox can
-- Not yet: OpenCode, fork, devices, ports, `--docker`; the web can't launch host sessions; boot recovery unit (`recover init`) still needs Docker; the watchdog judge on host is the real `claude` only (no Codex judge)
+- Not yet: OpenCode, fork, devices, ports, `--docker`; the web can't launch host sessions; the watchdog judge on host is the real `claude` only (no Codex judge)
 
 ## Sessions
 
@@ -162,7 +162,7 @@ echo "$TOKEN" | babysit auth init --claude-token --token-stdin    # no TTY; --na
 
 Resumes the saved conversation and sends "You were interrupted. Check the current state, then continue unfinished work." Normal exit or `close` retires a session. Unflushed work and in-flight subprocesses are lost; sandboxes stay ephemeral. Missing transcripts, changed config or unsupported args block recovery. Custom tmux sockets need the same `BABYSIT_TMUX_SOCKET`.
 
-**Boot recovery (Ubuntu):** needs system Docker and home/workspaces/credentials available before login.
+**Boot recovery (Ubuntu):** needs home/workspaces/credentials available before login, and system Docker only while Docker sessions are recoverable (host sessions: `python3` + the agent CLI on the service PATH).
 
 ```bash
 babysit recover init

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { spawnSync } from 'child_process'
 import { join } from 'path'
 import { tmpdir } from 'os'
@@ -21,6 +21,7 @@ import {
     host_settings_warning,
     monitor_environment,
     restricted_host_gate,
+    runtime_preflight,
     prepare_container,
     prepare_runtime,
     start_tmux_and_prompt,
@@ -44,11 +45,14 @@ const quietly = async task => {
 
 describe( `runtime selection`, () => {
 
-    it( `hints host only for --host on the command line`, () => {
+    it( `hints host for a typed --host, Docker for Docker-driving verbs, else runtime-neutral`, () => {
         expect( runtime_hint( parse_args( [ `claude`, `--host` ] ) ) ).toBe( `host` )
-        expect( runtime_hint( parse_args( [ `claude` ] ) ) ).toBe( `docker` )
-        expect( runtime_hint( parse_args( [ `resume`, `3` ] ) ) ).toBe( `docker` )
-        expect( runtime_hint( {} ) ).toBe( `docker` )
+        expect( runtime_hint( parse_args( [ `claude` ] ) ) ).toBe( `any` )
+        expect( runtime_hint( parse_args( [ `resume`, `3` ] ) ) ).toBe( `any` )
+        expect( runtime_hint( parse_args( [ `list` ] ) ) ).toBe( `any` )
+        expect( runtime_hint( { verb: `doctor`, flags: {} } ) ).toBe( `docker` )
+        expect( runtime_hint( { verb: `auth`, flags: {} } ) ).toBe( `docker` )
+        expect( runtime_hint( {} ) ).toBe( `any` )
     } )
 
     it( `reads a record's runtime, docker when absent`, () => {
@@ -96,6 +100,20 @@ describe( `host dependency preflight`, () => {
         const { result, lines } = await quietly( () => check_dependencies( { exists: cmd => cmd !== `docker` } ) )
         expect( result ).toBe( false )
         expect( lines.join( `\n` ) ).toContain( `or run with --host` )
+    } )
+
+    it( `runtime-neutral: tmux and git only, never Docker or a host probe`, async () => {
+        const probed = []
+        const exists = cmd => probed.push( cmd ) && cmd !== `docker`
+        const never = () => {
+            throw new Error( `host probe on a runtime-neutral check` )
+        }
+        expect( ( await quietly( () => check_dependencies( { runtime: `any`, exists, run: never, find_claude: never } ) ) ).result ).toBe( true )
+        expect( probed ).toEqual( [ `tmux`, `git` ] )
+
+        const { result, lines } = await quietly( () => check_dependencies( { runtime: `any`, exists: cmd => cmd !== `tmux` } ) )
+        expect( result ).toBe( false )
+        expect( lines.join( `\n` ) ).toContain( `tmux not found` )
     } )
 
     describe( `codex`, () => {
@@ -156,6 +174,71 @@ describe( `host dependency preflight`, () => {
         expect( found ).toBe( `/real/claude` )
         expect( find_real_claude( { env: { PATH: `/shim` }, is_executable: path => path in files, second_line: path => files[ path ] } ) ).toBeNull()
     } )
+
+} )
+
+describe( `Docker-less preflight`, () => {
+
+    const healthy = { platform: `linux`, run: cmd => cmd === `python3` ? `3.12` : `2.1.330 (Claude Code)`, find_claude: () => `/usr/bin/claude` }
+    const no_docker = args => check_dependencies( { ...healthy, ...args, exists: cmd => cmd !== `docker` } )
+
+    // The runtime resolve_launch derives from a stored record
+    const resolved = record => ( { host: session_runtime( record ) === `host` } )
+
+    it( `a stored host record resumes without a docker binary`, async () => {
+        const { lines } = await quietly( () => runtime_preflight( { cmd: { verb: `resume` }, mode: resolved( { runtime: `host` } ), agent: `claude` }, no_docker ) )
+        expect( lines ).toEqual( [] )
+    } )
+
+    it( `a stored Docker record fails with "Docker not found … or run with --host"`, async () => {
+        const lines = []
+        const saved = log.error
+        log.error = line => lines.push( line )
+        try {
+            expect( () => runtime_preflight( { cmd: { verb: `resume` }, mode: resolved( {} ), agent: `claude` }, no_docker ) ).toThrow( `Session launch aborted` )
+        } finally {
+            log.error = saved
+        }
+        expect( lines.join( `\n` ) ).toMatch( /Docker not found[\s\S]*or run with --host/ )
+    } )
+
+    it( `checks the resolved runtime with the agent, once per what main already passed`, () => {
+        const calls = []
+        const check = args => calls.push( args ) && true
+        runtime_preflight( { cmd: {}, mode: { host: true }, agent: `codex` }, check )
+        runtime_preflight( { cmd: { preflight: { runtime: `any`, agent: null } }, mode: {}, agent: `claude` }, check )
+        // A typed `babysit codex --host` was checked up front
+        runtime_preflight( { cmd: { preflight: { runtime: `host`, agent: `codex` } }, mode: { host: true }, agent: `codex` }, check )
+        // `babysit resume 3 --host` knew no agent then
+        runtime_preflight( { cmd: { preflight: { runtime: `host`, agent: null } }, mode: { host: true }, agent: `codex` }, check )
+        expect( calls ).toEqual( [
+            { runtime: `host`, agent: `codex` },
+            { runtime: `docker`, agent: `claude` },
+            { runtime: `host`, agent: `codex` },
+        ] )
+    } )
+
+    it( `babysit list runs with no docker on PATH`, () => {
+        const root = mkdtempSync( join( tmpdir(), `babysit-no-docker-` ) )
+        try {
+            const bin = join( root, `bin` )
+            mkdirSync( bin )
+            for( const tool of [ `tmux`, `git` ] ) symlinkSync( spawnSync( `sh`, [ `-c`, `command -v ${ tool }` ], { encoding: `utf8` } ).stdout.trim(), join( bin, tool ) )
+            const index = new URL( `../src/index.js`, import.meta.url ).pathname
+            const env = { HOME: root, PATH: bin, BABYSIT_HOME: join( root, `state` ), BABYSIT_TMUX_SOCKET: `babysit-no-docker-${ process.pid }`, TERM: `dumb` }
+
+            const list = spawnSync( process.execPath, [ index, `list` ], { encoding: `utf8`, env, timeout: 30_000 } )
+            expect( list.stderr ).not.toContain( `not found` )
+            expect( list.status ).toBe( 0 )
+
+            // A Docker-driving verb still names Docker up front
+            const doctor = spawnSync( process.execPath, [ index, `doctor`, `--auth`, `claude` ], { encoding: `utf8`, env, timeout: 30_000 } )
+            expect( doctor.status ).toBe( 1 )
+            expect( `${ doctor.stdout }${ doctor.stderr }` ).toContain( `or run with --host` )
+        } finally {
+            rmSync( root, { recursive: true, force: true } )
+        }
+    }, 60_000 )
 
 } )
 

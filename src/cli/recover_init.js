@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os'
 import { run } from '../utils/exec.js'
 import { resolve_babysit_home } from '../utils/paths.js'
 import { INHIBIT_DELAY_SEC } from '../sessions/recovery.js'
+import { session_runtime } from '../sessions/store.js'
+
+// Host agents boot recovery relaunches straight from the service PATH
+const HOST_AGENT_BINS = [ `claude`, `codex`, `opencode` ]
 
 // systemd applies specifier expansion even inside quotes. Exec arguments also
 // expand dollars; Environment= values do not.
@@ -152,14 +156,14 @@ export const install_recovery_service = async ( { unit, notice_unit = null, uid,
     }
 }
 
-const workspace_mounts = babysit_home => {
+// Sessions boot recovery will relaunch: still expected open, not superseded
+const recoverable_records = babysit_home => {
     const directory = join( babysit_home, `sessions` )
     if( !existsSync( directory ) ) return []
     return readdirSync( directory ).filter( name => name.endsWith( `.json` ) ).flatMap( name => {
         try {
             const record = JSON.parse( readFileSync( join( directory, name ), `utf8` ) )
-            if( !record.expected_open || record.superseded_by ) return []
-            return [ record.original_pwd || record.pwd, record.clone_path ].filter( path => typeof path === `string` && isAbsolute( path ) )
+            return record.expected_open && !record.superseded_by ? [ record ] : []
         } catch {
             // A broken legacy record must not prevent installing boot recovery.
             return []
@@ -167,8 +171,26 @@ const workspace_mounts = babysit_home => {
     } )
 }
 
+const workspace_mounts = records => records.flatMap( record =>
+    [ record.original_pwd || record.pwd, record.clone_path ].filter( path => typeof path === `string` && isAbsolute( path ) ) )
+
+/**
+ * What boot recovery needs for these records: Docker only when a Docker
+ * session will be relaunched (an installed docker binary alone is no reason),
+ * plus the host agent CLIs of host sessions.
+ * @param {Object[]} records - Recoverable session records
+ * @returns {{ docker: boolean, host_agents: string[] }}
+ */
+export const recovery_needs = ( records = [] ) => {
+    const runtimes = records.map( record => [ session_runtime( record ), record.agent ] )
+    return {
+        docker: runtimes.some( ( [ runtime ] ) => runtime === `docker` ),
+        host_agents: [ ...new Set( runtimes.filter( ( [ runtime, agent ] ) => runtime === `host` && HOST_AGENT_BINS.includes( agent ) ).map( ( [ , agent ] ) => agent ) ) ],
+    }
+}
+
 /** Verify boot executables with the service account's environment, before sudo installation. */
-export const check_recovery_environment = async ( { uid, username, home, babysit_home = resolve_babysit_home( home ), path, command }, {
+export const check_recovery_environment = async ( { uid, username, home, babysit_home = resolve_babysit_home( home ), path, command, docker = true, host_agents = [] }, {
     execute = run, current_uid = process.getuid(),
 } = {} ) => {
     // Clear login-only configuration *after* runuser/PAM. Otherwise root's
@@ -201,16 +223,19 @@ export const check_recovery_environment = async ( { uid, username, home, babysit
         test -d "$directory" && test -r "$directory" && test -w "$directory" && test -x "$directory"
     `, `sh`, babysit_home ] )
     await check( `Babysit executable`, command[ 0 ], [ ...command.slice( 1 ), `--version` ] )
-    // Agent CLIs run inside Docker; only these host tools are needed by recovery.
+    // Docker agent CLIs run inside Docker; host ones need python3 for capture
+    // and their own CLI on the service PATH.
     const probes = [
         [ `sh`, [ `-c`, `true` ] ],
         [ `tmux`, [ `-V` ] ],
-        [ `docker`, [ `--version` ] ],
+        ...docker ? [ [ `docker`, [ `--version` ] ] ] : [],
         [ `cat`, [ `--version` ] ],
         [ `ps`, [ `--version` ] ],
         // The reboot notice: a logind delay lock, and a listener for its signal
         [ `systemd-inhibit`, [ `--version` ] ],
         [ `gdbus`, [ `help` ] ],
+        ...host_agents.length ? [ [ `python3`, [ `--version` ] ] ] : [],
+        ...host_agents.map( agent => [ agent, [ `--version` ] ] ),
     ]
     for( const [ binary, args ] of probes ) {
         const location = await check( `${ binary } on the service PATH`, `/bin/sh`, [ `-c`, `command -v "$1"`, `sh`, binary ] )
@@ -218,37 +243,51 @@ export const check_recovery_environment = async ( { uid, username, home, babysit
         await check( binary, location, args )
         dependencies.push( location )
     }
-    await check( `Docker access`, `docker`, [ `--host`, `unix:///var/run/docker.sock`, `info`, `--format`, `{{.ID}}` ] )
+    if( docker ) await check( `Docker access`, `docker`, [ `--host`, `unix:///var/run/docker.sock`, `info`, `--format`, `{{.ID}}` ] )
     return dependencies
 }
 
+const systemd_linux = () => process.platform === `linux` && existsSync( `/run/systemd/system` )
+const read_os_release = () => readFileSync( `/etc/os-release`, `utf8` )
+
 /** Install Ubuntu boot recovery for the invoking account, including through sudo. */
-export const cmd_recover_init = async ( _cmd = {}, { execute = run, install = install_recovery_service, print = console.log } = {} ) => {
-    if( process.platform !== `linux` || !existsSync( `/run/systemd/system` ) ) throw new Error( `babysit recover init requires an Ubuntu host running systemd` )
-    const release = readFileSync( `/etc/os-release`, `utf8` )
-    if( !/^ID=["']?ubuntu["']?$/m.test( release ) ) throw new Error( `babysit recover init currently supports Ubuntu hosts` )
-    if( process.env.DOCKER_CONTEXT && process.env.DOCKER_CONTEXT !== `default` || process.env.DOCKER_HOST && process.env.DOCKER_HOST !== `unix:///var/run/docker.sock` ) throw new Error( `Boot recovery requires the local system Docker daemon; rootless and remote Docker are unsupported` )
+export const cmd_recover_init = async ( _cmd = {}, {
+    execute = run, install = install_recovery_service, print = console.log,
+    env = process.env, systemd = systemd_linux, os_release = read_os_release, current_uid = process.getuid(),
+    lingering = name => existsSync( `/var/lib/systemd/linger/${ name }` ),
+} = {} ) => {
+    if( !systemd() ) throw new Error( `babysit recover init requires an Ubuntu host running systemd` )
+    if( !/^ID=["']?ubuntu["']?$/m.test( os_release() ) ) throw new Error( `babysit recover init currently supports Ubuntu hosts` )
 
     // Resolve HOME from the account database, never sudo's root HOME.
-    const uid = process.getuid() === 0 && process.env.SUDO_UID ? Number( process.env.SUDO_UID ) : process.getuid()
+    const uid = current_uid === 0 && env.SUDO_UID ? Number( env.SUDO_UID ) : current_uid
     if( !Number.isInteger( uid ) || uid < 0 ) throw new Error( `Invalid invoking user ID` )
     const account = await execute( `/usr/bin/getent`, [ `passwd`, String( uid ) ] )
     const [ username, , account_uid, account_gid, , home ] = account.trim().split( `:` )
     if( Number( account_uid ) !== uid || !home || !username ) throw new Error( `Cannot resolve invoking account ${ uid }` )
     const gid = Number( account_gid )
-    const babysit_home = resolve_babysit_home( home )
+    const babysit_home = resolve_babysit_home( home, env.BABYSIT_HOME )
     const compiled = !process.argv[ 1 ] || process.argv[ 1 ].startsWith( `/$bunfs` )
     const command = compiled ? [ process.execPath ] : [ process.execPath, resolve( process.argv[ 1 ] ) ]
-    const path = [ ...new Set( [ join( home, `.local`, `bin` ), ...command.map( dirname ), ...( process.env.PATH || `` ).split( `:` ).filter( isAbsolute ), `/usr/local/bin`, `/usr/bin`, `/bin` ] ) ].join( `:` )
+    const path = [ ...new Set( [ join( home, `.local`, `bin` ), ...command.map( dirname ), ...( env.PATH || `` ).split( `:` ).filter( isAbsolute ), `/usr/local/bin`, `/usr/bin`, `/bin` ] ) ].join( `:` )
 
-    await execute( `/usr/bin/systemctl`, [ `show`, `docker.service`, `--property=LoadState`, `--value` ] ).then( state => {
-        if( state !== `loaded` ) throw new Error( `The system Docker service is not installed` )
-    } )
-    const dependencies = await check_recovery_environment( { uid, username, home, babysit_home, path, command }, { execute } )
+    // Docker is a prerequisite only while a Docker session is recoverable
+    const records = recoverable_records( babysit_home )
+    const { docker, host_agents } = recovery_needs( records )
+    if( docker ) {
+        if( env.DOCKER_CONTEXT && env.DOCKER_CONTEXT !== `default` || env.DOCKER_HOST && env.DOCKER_HOST !== `unix:///var/run/docker.sock` ) throw new Error( `Boot recovery requires the local system Docker daemon; rootless and remote Docker are unsupported` )
+        await execute( `/usr/bin/systemctl`, [ `show`, `docker.service`, `--property=LoadState`, `--value` ] ).then( state => {
+            if( state !== `loaded` ) throw new Error( `The system Docker service is not installed` )
+        } )
+    }
+    const dependencies = await check_recovery_environment( { uid, username, home, babysit_home, path, command, docker, host_agents }, { execute, current_uid } )
 
-    const settings = { uid, gid, home, babysit_home, command, path, workspaces: [ ...workspace_mounts( babysit_home ), ...dependencies.map( dirname ) ], tmux_socket: process.env.BABYSIT_TMUX_SOCKET || `babysit` }
+    const settings = { uid, gid, home, babysit_home, command, path, workspaces: [ ...workspace_mounts( records ), ...dependencies.map( dirname ) ], tmux_socket: env.BABYSIT_TMUX_SOCKET || `babysit` }
     const installed = await install( { unit: render_recovery_service( settings ), notice_unit: render_notice_service( settings ), uid }, { execute } )
     print( `Enabled ${ installed.name } for ${ username }; recovery runs on the next boot.` )
+    if( !docker ) print( `No recoverable Docker sessions: Docker was not checked.` )
+    // Recovered host sessions get their own scope only from a running user manager
+    if( host_agents.length && !lingering( username ) ) print( `Host sessions recover without a systemd scope until the user manager runs at boot: loginctl enable-linger ${ username }` )
     print( `Started ${ installed.notice_name }; agents get up to two minutes' notice before a clean shutdown or reboot${ installed.reloaded ? `` : ` (from the next boot)` }.` )
     print( `Babysit storage: ${ babysit_home }` )
     print( `Logs: journalctl -u ${ installed.name } -u ${ installed.notice_name }` )

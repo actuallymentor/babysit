@@ -178,14 +178,18 @@ const main = async () => {
     // run `babysit update` when they want to refresh the repo, docker image,
     // and host agent CLIs. Auto-pulling on every command was surprising and
     // slowed session start, especially on flaky networks.
-    // Reading the durable session registry is a local filesystem operation.
-    // Keep bare `babysit resume` useful even before Docker/tmux are installed;
-    // selecting a session still performs the normal dependency preflight.
+    // Runtime-neutral (tmux, git) unless the verb drives Docker or `--host` is
+    // typed: list/watch/open and host resumes work on a Docker-less box, and
+    // `start` checks the runtime it resolves. Reading the durable session
+    // registry is a local filesystem operation, so bare `babysit resume` skips it.
     if( DEP_CHECK_VERBS.has( cmd.verb ) && !is_resume_listing( cmd ) ) {
-        if( !time_phase_sync( `dependencies`, () => check_dependencies( { runtime: runtime_hint( cmd ), agent: cmd.agent } ) ) ) {
+        const runtime = runtime_hint( cmd )
+        if( !time_phase_sync( `dependencies`, () => check_dependencies( { runtime, agent: cmd.agent } ) ) ) {
             log.error( `Missing dependencies. Install them and try again.` )
             process.exit( 1 )
         }
+        // What passed here, so start does not probe it twice
+        cmd = { ...cmd, preflight: { runtime, agent: cmd.agent || null } }
     }
 
     // Opt-in (`babysit update --auto`): a known newer release installs in the background

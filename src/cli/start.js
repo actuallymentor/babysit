@@ -46,6 +46,7 @@ import { warn_if_unrecognized_watchtower_is_running } from '../docker/watchtower
 import { image_facts } from '../docker/facts.js'
 import { build_system_prompt, ensure_clone_safety_prompt } from '../modes/prompt.js'
 import { host_refusal, host_resume_refusal } from '../modes/host.js'
+import { check_dependencies } from '../deps/check.js'
 import { host_identity, prepare_host_launch, sweep_stale_host_sessions } from '../runtime/host/index.js'
 import { restricted_mode, restricted_passthrough_refusal, restricted_readiness, scratch_dir } from '../runtime/host/sandbox.js'
 import { defer_initial_prompt } from '../sessions/initial_prompt.js'
@@ -1002,6 +1003,7 @@ export const deferred_prompt_warning = ( name, kind, workspace ) => {
  * test can prove a host launch never reaches Docker.
  */
 export const LAUNCH_SEAMS = {
+    dependencies: check_dependencies,
     docker_socket: resolve_docker_socket_path,
     docker_daemon: docker_daemon_status,
     watchtower: warn_if_unrecognized_watchtower_is_running,
@@ -1025,6 +1027,29 @@ export const LAUNCH_SEAMS = {
     defer_initial_prompt,
     startup_dialog: read_startup_dialog,
     wait,
+}
+
+/**
+ * Preflight the resolved runtime: YAML `host: true`, stored records, forks,
+ * web launches and recovery all land here once the runtime is known. main
+ * only checked the runtime-neutral deps, or host deps for a typed `--host`;
+ * what it already passed (`cmd.preflight`) is not probed twice.
+ * @param {Object} options
+ * @param {Object} [options.cmd] - Parsed command
+ * @param {Object} options.mode - Mode descriptor (`host`)
+ * @param {string} options.agent - Agent name
+ * @param {Function} [check] - check_dependencies seam
+ */
+export const runtime_preflight = ( { cmd = {}, mode, agent }, check = check_dependencies ) => {
+
+    const runtime = mode.host ? `host` : `docker`
+    const { preflight } = cmd
+    if( preflight?.runtime === runtime && preflight.agent === agent ) return
+    if( check( { runtime, agent } ) ) return
+
+    log.error( `Missing dependencies. Install them and try again.` )
+    throw new Error( `Session launch aborted; see diagnostic above` )
+
 }
 
 // `child` is `parent` or sits below it
@@ -1289,6 +1314,7 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         log.error( host_blocker )
         throw new Error( `Session launch aborted; see diagnostic above` )
     }
+    time_phase_sync( `dependencies`, () => runtime_preflight( { cmd, mode, agent: agent.name }, seams.dependencies ) )
     // Only names are read here; the rc's values stay out of every decision
     const rc_groups = read_babysitrc_groups()
     mode.env_exclude = resolve_env_exclude( flags, { stored: stored_resume_session, fork: cmd.fork, groups: rc_groups } )

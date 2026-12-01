@@ -399,10 +399,12 @@ Examples:
     'recover init': () => `Usage: babysit recover init
 
 Installs a systemd system service (Ubuntu) that runs babysit recover at boot
-for your account, so sessions come back without logging in. Needs system
-Docker, direct Docker access, and home/workspaces available before login.
-Run it as yourself; it asks for sudo itself (a sudo prefix can strip PATH).
-Rerun after moving the executable or BABYSIT_HOME.
+for your account, so sessions come back without logging in. Needs
+home/workspaces available before login. System Docker (direct access) is
+checked only while Docker sessions are recoverable; host sessions need python3
+and their agent CLI on PATH, and get their own systemd scope only with
+loginctl enable-linger. Run it as yourself; it asks for sudo itself (a sudo
+prefix can strip PATH). Rerun after moving the executable or BABYSIT_HOME.
 
 Also starts a reboot notice service: before a clean shutdown or reboot, live
 agents are told to stop and save a note, and the host waits until they are

@@ -11,8 +11,8 @@ import { RUN_DIR } from '../runtime/host/layout.js'
 // Required dependencies, their install hints, and the runtimes that need them
 const REQUIRED_DEPS = [
     { cmd: `docker`, name: `Docker`, hint: `https://docs.docker.com/get-docker/, or run with --host (Linux, experimental)`, runtimes: [ `docker` ] },
-    { cmd: `tmux`, name: `tmux`, hint: `brew install tmux (macOS) or apt install tmux (Linux)`, runtimes: [ `docker`, `host` ] },
-    { cmd: `git`, name: `git`, hint: `brew install git (macOS) or apt install git (Linux)`, runtimes: [ `docker`, `host` ] },
+    { cmd: `tmux`, name: `tmux`, hint: `brew install tmux (macOS) or apt install tmux (Linux)`, runtimes: [ `docker`, `host`, `any` ] },
+    { cmd: `git`, name: `git`, hint: `brew install git (macOS) or apt install git (Linux)`, runtimes: [ `docker`, `host`, `any` ] },
 ]
 
 // Host mode runs capture.py on the host python; tomllib-free since 3.9 is enough
@@ -32,14 +32,21 @@ const TESTED_CLAUDE = [ 2, 1, 330 ]
 // Second line of babysit's own claude shim (src/docker/assets/claude-shim.sh)
 const SHIM_MARKER = `# Installed ahead of the real claude on PATH.`
 
+// Verbs that drive Docker themselves, whatever runtime a session uses
+const DOCKER_VERBS = new Set( [ `doctor`, `auth` ] )
+
 /**
- * Runtime a command will launch in, for the preflight only. 90%: `--host` on
- * the command line means host; numbered or YAML host resumes keep the Docker
- * preflight (Docker-less host resumes are P4). `resolve_launch` stays the authority.
+ * Runtime the up-front preflight checks, before any session is resolved.
+ * `--host` typed: host deps now, for a friendly early error. Docker-driving
+ * verbs: Docker. Everything else: runtime-neutral (tmux, git); `start` checks
+ * the resolved runtime once YAML, stored records and forks have decided it.
  * @param {Object} cmd - Parsed command
- * @returns {'host'|'docker'}
+ * @returns {'host'|'docker'|'any'}
  */
-export const runtime_hint = cmd => cmd?.flags?.host ? `host` : `docker`
+export const runtime_hint = cmd => {
+    if( cmd?.flags?.host ) return `host`
+    return DOCKER_VERBS.has( cmd?.verb ) ? `docker` : `any`
+}
 
 // Dotted version from free text: "2.1.330 (Claude Code)" -> [ 2, 1, 330 ]
 const parse_version = text => String( text || `` ).match( /(\d+)\.(\d+)(?:\.(\d+))?/ )?.slice( 1 ).map( part => Number( part || 0 ) ) || null
@@ -77,8 +84,8 @@ const probe = ( cmd, args ) => {
     return status === 0 ? stdout.trim() : null
 }
 
-const missing = ( name, hint ) => {
-    log.error( `Missing dependency: ${ name }` )
+const missing = ( name, hint, problem = `Missing dependency: ${ name }` ) => {
+    log.error( problem )
     log.error( `  Install: ${ hint }` )
     return false
 }
@@ -153,10 +160,10 @@ const check_claude = ( agent, run, find_claude ) => {
 
 /**
  * Check the system dependencies of the runtime a launch resolves to. Docker is
- * never required for host. Host Claude needs python3 >= 3.9 and a real claude;
+ * never required for host; `any` is the runtime-neutral subset. Host Claude needs python3 >= 3.9 and a real claude;
  * host Codex needs python3 >= 3.11 and a real codex >= 0.171 (claude optional).
  * @param {Object} [options]
- * @param {'docker'|'host'} [options.runtime='docker'] - From runtime_hint
+ * @param {'docker'|'host'|'any'} [options.runtime='docker'] - From runtime_hint, or the resolved runtime
  * @param {string|null} [options.agent] - Agent name, when the command names one
  * @param {string} [options.platform] - process.platform seam
  * @param {Function} [options.exists] - command_exists seam
@@ -182,7 +189,7 @@ export const check_dependencies = ( {
 
     // Every check runs so one preflight names everything that is missing
     const results = REQUIRED_DEPS.filter( dep => dep.runtimes.includes( runtime ) )
-        .map( dep => exists( dep.cmd ) || missing( dep.name, dep.hint ) )
+        .map( dep => exists( dep.cmd ) || missing( dep.name, dep.hint, `${ dep.name } not found` ) )
     if( runtime !== `host` ) return results.every( Boolean )
 
     results.push( check_python( agent, run ) )

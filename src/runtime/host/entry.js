@@ -1,10 +1,11 @@
 import { spawn } from 'child_process'
 import { randomBytes } from 'crypto'
-import { readFileSync, rmSync } from 'fs'
+import { existsSync, readFileSync, rmSync } from 'fs'
 import { constants } from 'os'
-import { isAbsolute, join } from 'path'
+import { basename, isAbsolute, join } from 'path'
 
 import { get_boot_id, get_process_group, get_process_identity } from '../../utils/process_identity.js'
+import { self_command } from '../../utils/run_babysit.js'
 import { assert_private_dir, read_private_file, write_private_file } from './private_fs.js'
 import { next_groups } from './groups.js'
 
@@ -17,8 +18,14 @@ import { next_groups } from './groups.js'
 
 const load_supervisor = async () => ( await import( '../../docker/assets/effort/launch.mjs' ) ).launch
 
-// tmux 3.6 (systemd user manager) spawns each pane in its own transient scope
-const scope_pattern = uid => new RegExp( `/user@${ uid }\\.service/.*/(tmux-spawn-[0-9a-f-]+\\.scope)$` )
+// tmux 3.6 (systemd user manager) spawns each pane in its own transient scope;
+// a scopeless pane (boot recovery's system tmux) re-execs into babysit's own
+const scope_pattern = uid => new RegExp( `/user@${ uid }\\.service/.*/((?:tmux-spawn-[0-9a-f-]+|babysit-host-[\\w.-]+)\\.scope)$` )
+
+// Set on the re-exec'd entry: it never re-execs again, whatever its cgroup says
+export const SCOPED_ENV = `BABYSIT_HOST_SCOPE`
+
+export const NO_SCOPE_WARNING = `babysit: no systemd user scope for this session; detached processes may survive close\r\n`
 
 /**
  * The pane's systemd scope from /proc/self/cgroup, or null off systemd.
@@ -37,6 +44,66 @@ const read_scope = () => {
     } catch {
         return null
     }
+}
+
+/**
+ * The user's runtime dir when its systemd user manager listens there (lingering
+ * or logged in), so `systemd-run --user` works. The pane env may lack
+ * XDG_RUNTIME_DIR (boot recovery runs from a system unit): the uid path stands in.
+ * @param {Object} [options]
+ * @param {Object} [options.env] - Environment
+ * @param {number} [options.uid] - Owning user
+ * @param {Function} [options.exists] - existsSync seam
+ * @returns {string|null} Runtime dir holding the `bus` socket
+ */
+export const user_manager_dir = ( { env = process.env, uid = process.getuid(), exists = existsSync } = {} ) =>
+    [ env.XDG_RUNTIME_DIR, `/run/user/${ uid }` ].filter( dir => dir && isAbsolute( dir ) ).find( dir => exists( join( dir, `bus` ) ) ) || null
+
+// A valid session dir whose launch spec nobody has consumed yet
+const launch_pending = session_dir => {
+    try {
+        assert_private_dir( session_dir )
+        return existsSync( join( session_dir, `launch.json` ) )
+    } catch {
+        return false
+    }
+}
+
+const finished = child => new Promise( done => {
+    child.once( `error`, error => done( { code: 127, error } ) )
+    child.once( `exit`, ( code, signal ) => done( { code: code ?? 128 + ( constants.signals[ signal ] || 15 ) } ) )
+} )
+
+/**
+ * Re-run this entry under its own `systemd-run --user --scope`, so teardown
+ * can stop everything the session spawned. A scope execs in place: same pid,
+ * process group and tty, so the agent stays in the pane's foreground group.
+ * This process only waits: tmux's hangup reaches the whole group directly.
+ * @param {string} session_dir - Absolute sessions/<id>/
+ * @param {Object} options
+ * @param {string} options.runtime_dir - From user_manager_dir
+ * @param {Function} options.spawn_fn - spawn seam
+ * @returns {Promise<{ code: number }>} The scoped entry's exit
+ */
+const run_in_scope = ( session_dir, { runtime_dir, spawn_fn } ) => {
+
+    const unit = `babysit-host-${ basename( session_dir ).replace( /[^\w.-]/g, `_` ) }-${ randomBytes( 3 ).toString( `hex` ) }`
+    const child = spawn_fn( `systemd-run`, [ `--user`, `--scope`, `--quiet`, `--collect`, `--unit`, unit, `--`, ...self_command(), `__host-entry`, session_dir ], {
+        stdio: `inherit`,
+        env: { ...process.env, XDG_RUNTIME_DIR: runtime_dir, DBUS_SESSION_BUS_ADDRESS: `unix:path=${ join( runtime_dir, `bus` ) }`, [ SCOPED_ENV ]: unit },
+    } )
+
+    // Teardown signals the scoped entry; a stray TERM here is passed on
+    process.on( `SIGHUP`, () => {} )
+    process.on( `SIGINT`, () => {} )
+    process.on( `SIGTERM`, () => {
+        try {
+            child.kill( `SIGTERM` )
+        } catch { /* Already gone */ }
+    } )
+
+    return finished( child )
+
 }
 
 /**
@@ -124,8 +191,13 @@ const run_supervised = async ( { launch, env, owned, record, load_launch, interr
  * and the TUI, and reports every detached group it starts; those land in
  * owned.json for teardown.
  *
+ * Without a pane scope (boot recovery's system tmux) the entry first re-execs
+ * itself under `systemd-run --user --scope` when the user manager is
+ * reachable, once (SCOPED_ENV); otherwise teardown falls back to the process
+ * group and the pane says so.
+ *
  * @param {string} session_dir - Absolute sessions/<id>/
- * @param {Object} [seams] - `spawn_fn`, `load_launch`, `write` and `exit` for tests
+ * @param {Object} [seams] - `spawn_fn`, `load_launch`, `write`, `exit`, `find_scope`, `manager_dir` and `scoped` for tests
  * @returns {Promise<number>} Agent exit status
  */
 export const host_entry = async ( session_dir, {
@@ -133,10 +205,23 @@ export const host_entry = async ( session_dir, {
     load_launch = load_supervisor,
     write = text => process.stdout.write( text ),
     exit = code => process.exit( code ),
+    find_scope = read_scope,
+    manager_dir = user_manager_dir,
+    scoped = Boolean( process.env[ SCOPED_ENV ] ),
 } = {} ) => {
 
     // A hung-up pane must not crash the receipt or sentinel writes
     process.stdout.on?.( `error`, () => {} )
+
+    // Scopeless pane: one re-exec under a user scope. An unconsumed launch.json
+    // afterwards means the scoped entry never ran: carry on here, unscoped
+    const scope = find_scope()
+    const runtime_dir = !scope && !scoped && launch_pending( session_dir ) && manager_dir()
+    if( runtime_dir ) {
+        const { code } = await run_in_scope( session_dir, { runtime_dir, spawn_fn } )
+        if( !launch_pending( session_dir ) ) return exit( code )
+    }
+    if( !scope ) write( NO_SCOPE_WARNING )
 
     let launch
     try {
@@ -153,10 +238,6 @@ export const host_entry = async ( session_dir, {
         ...process.env.COLORTERM && { COLORTERM: process.env.COLORTERM },
     }
     const helper = ( ...args ) => spawn_fn( launch.python, [ launch.helper, ...args ], { stdio: `inherit`, env, cwd: launch.cwd } )
-    const finished = child => new Promise( done => {
-        child.once( `error`, error => done( { code: 127, error } ) )
-        child.once( `exit`, ( code, signal ) => done( { code: code ?? 128 + ( constants.signals[ signal ] || 15 ) } ) )
-    } )
 
     // Ownership record for teardown: the scope outlives us; the pgid only
     // counts while this entry (its leader) is verifiably alive
@@ -166,7 +247,7 @@ export const host_entry = async ( session_dir, {
         pgid: get_process_group(),
         start_time: get_process_identity(),
         boot_id: get_boot_id(),
-        scope: read_scope(),
+        scope,
     }
     const record = extra => {
         Object.assign( owned, extra )
