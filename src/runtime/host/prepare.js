@@ -1,6 +1,6 @@
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, rmSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
-import { join } from 'path'
+import { basename, dirname, join, resolve } from 'path'
 
 import { add_completion_hooks, COMPLETION_HELPER_SOURCE } from '../../agents/completion_capture.js'
 import { CLAUDE_SHIM_SOURCE } from '../../docker/assets/claude_shim.js'
@@ -10,8 +10,10 @@ import { CLAUDE_TOKEN_ENV } from '../../cli/claude_token.js'
 import { has_session, kill_session } from '../../tmux/session.js'
 import { assert_private_dir, write_private_file } from './private_fs.js'
 import { build_host_env, claude_env_script, resolve_host_bin } from './env.js'
-import { HOST_ROOTS, capture_dir, control_dir, host_run_dir, host_session_dir, host_state_roots } from './layout.js'
+import { HOST_ROOTS, capture_dir, control_dir, host_run_dir, host_session_dir, host_state_roots, scratch_dir } from './layout.js'
 import { CODEX_SHIM_SOURCE, assert_tomllib, codex_host_command } from './codex.js'
+import { claude_sandbox_overlay, restricted_mode, secret_paths } from './sandbox.js'
+import { CODEX_PERMISSION_PROFILE } from '../../agents/codex.js'
 import { read_owned, remove_host_session, stop_host_session } from './teardown.js'
 
 const STARTED_TIMEOUT_MS = 10_000
@@ -31,14 +33,71 @@ const fresh_private_dir = ( path, created ) => {
 }
 
 /**
+ * Restricted Codex: build_agent_command emitted the permission profile from
+ * the scratch alone; the full one also opens this session's control dir and
+ * denies the secret list, resolved from the launch env. Fails closed when the
+ * profile is missing or a bypass flag slipped in.
+ * @param {string[]} args - Agent args (build_agent_command minus [0])
+ * @param {Object} options - `agent`, `mode`, `scratch`, `control_dir`, `launch_env`
+ * @returns {string[]} Args with the full profile
+ */
+const codex_restricted_args = ( args, { agent, mode, scratch, control_dir, launch_env } ) => {
+
+    const profile = `permissions.${ CODEX_PERMISSION_PROFILE }=`
+    const index = args.findIndex( arg => arg.startsWith( profile ) )
+    const bypass = args.some( arg => [ `-s`, `--sandbox`, `--yolo`, `--dangerously-bypass-approvals-and-sandbox` ].includes( arg ) )
+    if( index < 1 || args[ index - 1 ] !== `-c` || bypass ) throw new Error( `A restricted host Codex launch needs babysit's permission profile and no sandbox override` )
+
+    const full = agent.flags.restricted( mode, { scratch, control_dir, deny: secret_paths( { env: launch_env } ) } )
+    return args.with( index, full.find( arg => arg.startsWith( profile ) ) )
+
+}
+
+/**
+ * A restricted launch's scratch dir, wiped and recreated empty 0700. Only the
+ * exact `<roots.scratch>/<thread>` shape is touched, and an existing entry
+ * only when it is a real directory of ours (never a followed link).
+ * @param {string} path - Recorded run_workspace
+ * @param {Object} roots - Layout roots
+ * @param {string[]} created - Collects what this launch created
+ * @returns {string} The path
+ */
+const fresh_scratch = ( path, roots, created ) => {
+
+    const expected = roots.scratch && scratch_dir( basename( path || `` ), roots )
+    if( !expected || resolve( path ) !== path || path !== expected || dirname( path ) !== roots.scratch ) {
+        throw new Error( `Invalid sandbox scratch dir for a host launch: ${ path }` )
+    }
+
+    mkdirSync( roots.scratch, { recursive: true, mode: 0o700 } )
+    assert_private_dir( roots.scratch )
+
+    let status = null
+    try {
+        status = lstatSync( path )
+    } catch ( error ) {
+        if( error.code !== `ENOENT` ) throw error
+    }
+    if( status && ( status.isSymbolicLink() || !status.isDirectory() || status.uid !== process.getuid() ) ) {
+        throw new Error( `Unsafe sandbox scratch dir (not our directory): ${ path }` )
+    }
+    if( status ) rmSync( path, { recursive: true, force: true } )
+
+    return fresh_private_dir( path, created )
+
+}
+
+/**
  * The host Claude command: the settings overlay carries the completion hooks
- * (merged with the user's) and, under --yolo only, the bypass dialog skip.
- * @param {Object} options - `binary`, `args`, `run_dir`, `mode`, `python`, `helper`
+ * (merged with the user's), under --yolo only the bypass dialog skip, and in
+ * restricted modes the sandbox overlay.
+ * @param {Object} options - `binary`, `args`, `run_dir`, `mode`, `python`, `helper`, `sandbox` (overlay or null)
  * @returns {string[]} Command
  */
-const claude_command = ( { binary, args, run_dir, mode, python, helper } ) => {
+const claude_command = ( { binary, args, run_dir, mode, python, helper, sandbox = null } ) => {
     const settings = join( run_dir, `claude-settings.json` )
-    const overlay = add_completion_hooks( mode.yolo ? { skipDangerousModePermissionPrompt: true } : {}, `claude`, { python, helper } )
+    const base = { ...mode.yolo && { skipDangerousModePermissionPrompt: true }, ...sandbox }
+    const overlay = add_completion_hooks( base, `claude`, { python, helper } )
     writeFileSync( settings, `${ JSON.stringify( overlay, null, 2 ) }\n`, { mode: 0o600 } )
     return [ binary, ...args, `--settings`, settings ]
 }
@@ -55,6 +114,8 @@ const claude_command = ( { binary, args, run_dir, mode, python, helper } ) => {
  *   quoted absolute paths, passed as --settings). Codex: bin/codex shim
  *   (nested runs stay daemon-free); `-c` first-run overrides instead
  * - /tmp capture and control dirs, pre-created 0700 so nobody else owns them
+ * - restricted (--sandbox/--mudbox): the scratch dir (agent cwd), wiped at
+ *   every launch; Claude also gets the sandbox overlay and run/<id>/tmp
  *
  * @param {Object} options
  * @param {string} options.babysit_id - Session id
@@ -69,12 +130,15 @@ const claude_command = ( { binary, args, run_dir, mode, python, helper } ) => {
  * @param {string} options.exit_sentinel - Pane exit marker id
  * @param {string} [options.tmux_session] - Pane session name, killed on abort
  * @param {string[]} [options.env_exclude] - Excluded variables
+ * @param {string} [options.run_workspace] - Restricted: the scratch dir (scratch_dir of the thread)
+ * @param {'filtered'|'open'} [options.unix_sockets] - Restricted Claude: restricted_readiness result
  * @param {Object} [seams] - `roots`, `self`, `stop`, `sleep`, `tmux_alive`, `tmux_kill`, `tomllib`, `codex_command` for tests
  * @returns {Promise<Object>} prepared_launch: `{ command, container_id, deferred, await_started, handoff, abort, host_launch }`
  */
 export const prepare_host_launch = async ( {
     babysit_id, agent, agent_cmd, launch_env, claude_login, mode = {}, workspace,
     completion_capture, control_id, exit_sentinel, env_exclude = [], tmux_session = null,
+    run_workspace = null, unix_sockets = null,
 }, {
     roots = HOST_ROOTS,
     self = self_command(),
@@ -101,11 +165,15 @@ export const prepare_host_launch = async ( {
     if( !python ) throw new Error( `python3 not found on PATH; host sessions need it for completion capture` )
     const codex = agent.name === `codex`
     if( codex ) tomllib( python )
+    const restricted = restricted_mode( mode )
+    if( restricted && !run_workspace ) throw new Error( `A host --${ restricted } launch needs its scratch dir` )
+    const cwd = restricted ? run_workspace : workspace
 
     // Only what this launch created goes on failure: never a pre-existing dir
     const created = []
     const cleanup = () => created.reverse().forEach( path => rmSync( path, { recursive: true, force: true } ) )
-    const [ , ...args ] = agent_cmd
+    const [ , ...agent_args ] = agent_cmd
+    const args = restricted && codex ? codex_restricted_args( agent_args, { agent, mode, scratch: run_workspace, control_dir: live.control, launch_env } ) : agent_args
 
     try {
 
@@ -114,6 +182,8 @@ export const prepare_host_launch = async ( {
         for( const path of [ session_dir, run_dir, join( session_dir, `receipts` ), join( run_dir, `bin` ), live.capture, live.control ] ) {
             fresh_private_dir( path, created )
         }
+        if( restricted ) fresh_scratch( run_workspace, roots, created )
+        const claude_tmp = restricted && !codex ? fresh_private_dir( join( run_dir, `tmp` ), created ) : null
 
         const paths = {
             bin_dir: join( run_dir, `bin` ),
@@ -136,21 +206,27 @@ export const prepare_host_launch = async ( {
         writeFileSync( helper, COMPLETION_HELPER_SOURCE, { mode: 0o600 } )
 
         // Chain the user's own env file, never a parent babysit session's
-        const user_env_file = launch_env.CLAUDE_ENV_FILE?.startsWith( `${ roots.run }/` ) ? null : launch_env.CLAUDE_ENV_FILE || null
+        const parent_run = [ roots.run, roots.legacy_run ].filter( Boolean ).some( root => launch_env.CLAUDE_ENV_FILE?.startsWith( `${ root }/` ) )
+        const user_env_file = parent_run ? null : launch_env.CLAUDE_ENV_FILE || null
         writeFileSync( paths.env_file, claude_env_script( { account_env: paths.account_env, user_env_file, quote: shell_quote } ), { mode: 0o600 } )
 
         const env = build_host_env( {
             launch_env, claude_login, env_exclude, agent, mode,
             ids: { babysit_id, launch_id: completion_capture.launch_id, control_id, exit_sentinel },
-            paths: { ...paths, helper },
+            paths: { ...paths, helper, claude_tmp },
         } )
+        const sandbox = restricted && !codex
+            ? claude_sandbox_overlay( { mode, workspace, scratch: run_workspace, control_dir: live.control, unix_sockets, env: launch_env } )
+            : null
         write_private_file( join( session_dir, `launch.json` ), JSON.stringify( {
             version: 1,
             agent: agent.name,
-            cwd: workspace,
+            cwd,
             python,
             helper,
-            command: codex ? codex_command( { binary, args, workspace, launch_env, path: env.PATH } ) : claude_command( { binary, args, run_dir, mode, python, helper } ),
+            command: codex
+                ? codex_command( { binary, args, workspace: cwd, launch_env, path: env.PATH } )
+                : claude_command( { binary, args, run_dir, mode, python, helper, sandbox } ),
             env,
         } ) )
 
@@ -160,7 +236,7 @@ export const prepare_host_launch = async ( {
     }
 
     // The pane gets the tmux server's env: the session dir is the only input
-    const command = `cd ${ shell_quote( workspace ) } && exec ${ [ ...self, `__host-entry`, session_dir ].map( shell_quote ).join( ` ` ) }`
+    const command = `cd ${ shell_quote( cwd ) } && exec ${ [ ...self, `__host-entry`, session_dir ].map( shell_quote ).join( ` ` ) }`
 
     let handed_off = false
     let abort_task = null
@@ -170,7 +246,13 @@ export const prepare_host_launch = async ( {
         container_id: null,
         deferred: false,
         // Non-secret record data (session.host_launch)
-        host_launch: { version: 1, python, agent_bin: binary, roots: { run: run_dir, state: host_state_roots( agent.name, launch_env ) } },
+        host_launch: {
+            version: 1,
+            python,
+            agent_bin: binary,
+            roots: { run: run_dir, ...restricted && { scratch: run_workspace }, state: host_state_roots( agent.name, launch_env ) },
+            ...restricted && { sandbox: { version: 1, unix_sockets: codex ? null : unix_sockets || `filtered` } },
+        },
 
         // The entry writes owned.json as the agent starts
         await_started: async ( { timeout_ms = STARTED_TIMEOUT_MS } = {} ) => {
@@ -194,7 +276,7 @@ export const prepare_host_launch = async ( {
             abort_task ||= ( async () => {
                 if( read_owned( babysit_id, roots ) ) await stop( { babysit_id }, { grace_ms: 2_000 }, { read: id => read_owned( id, roots ) } )
                 if( tmux_session && await tmux_alive( tmux_session ) ) await tmux_kill( tmux_session )
-                remove_host_session( { babysit_id, completion_capture, control_id }, roots )
+                remove_host_session( { babysit_id, completion_capture, control_id, run_workspace: restricted ? run_workspace : null }, roots )
             } )()
             return abort_task
         },

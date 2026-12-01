@@ -34,7 +34,7 @@ export const COMPETING_ROUTES = OUTRANKING_ENV.filter( key => key !== `CLAUDE_CO
  * @param {Object} [options.agent] - Adapter; `extra_env( mode )` is merged in
  * @param {Object} [options.mode] - Launch mode (`yolo`)
  * @param {Object} [options.ids] - `{ babysit_id, launch_id, control_id, exit_sentinel }`
- * @param {Object} [options.paths] - `{ bin_dir, account_env, receipt_dir, env_file, completion_file, rc_path, helper }`
+ * @param {Object} [options.paths] - `{ bin_dir, account_env, receipt_dir, env_file, completion_file, rc_path, helper, claude_tmp }`
  * @returns {Object} Environment
  */
 export const build_host_env = ( { launch_env = {}, claude_login = null, env_exclude = [], agent = null, mode = {}, ids = null, paths = null } = {} ) => {
@@ -78,6 +78,8 @@ export const build_host_env = ( { launch_env = {}, claude_login = null, env_excl
         ...paths.helper && { BABYSIT_CAPTURE_HELPER: paths.helper },
         // Claude sources this before every Bash command: nested claude keeps the account
         CLAUDE_ENV_FILE: paths.env_file,
+        // Restricted Claude: a per-session temp dir, not the uid-wide /tmp/claude-$UID
+        ...paths.claude_tmp && { CLAUDE_CODE_TMPDIR: paths.claude_tmp },
     } )
 
     // Explicit beats capture.py's default; Codex reads its own home in place
@@ -134,7 +136,7 @@ const is_shim = path => SHIM_MARKERS.has( second_line( path ) )
  * @param {string} name - Command name
  * @param {string} path - PATH to search
  * @param {Object} [options]
- * @param {string} [options.run_root] - `~/.babysit/run`; its dirs are skipped
+ * @param {string} [options.run_root] - Host run root (`<state>/run`); its dirs are skipped
  * @returns {string|null} Absolute path
  */
 export const resolve_host_bin = ( name, path = ``, { run_root = null } = {} ) => {

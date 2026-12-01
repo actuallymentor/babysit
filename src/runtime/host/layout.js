@@ -1,5 +1,5 @@
 import { homedir, hostname } from 'os'
-import { join } from 'path'
+import { isAbsolute, join } from 'path'
 
 import { BABYSIT_DIR, SESSIONS_DIR } from '../../utils/paths.js'
 
@@ -9,14 +9,34 @@ import { BABYSIT_DIR, SESSIONS_DIR } from '../../utils/paths.js'
 // | -------------------------------------- | -------------------------------------------------- | --------------------------- |
 // | sessions/<id>/  (0700, secret)         | launch.json, account.env, owned.json (+groups),    | close; secrets at teardown  |
 // |                                        | receipts/, initial_prompt.txt                      |                             |
-// | run/<id>/       (0700, agent-readable) | bin/{claude,codex,babysit}, capture.py, env.sh,    | teardown                    |
-// |                                        | claude-settings.json (claude only)                 |                             |
+// | <state>/run/<id>/  (0700, readable)    | bin/{claude,codex,babysit}, capture.py, env.sh,    | teardown                    |
+// |                                        | claude-settings.json, tmp/ (claude only)           |                             |
+// | <state>/sandboxes/<thread>/  (0700)    | restricted agent cwd (scratch), wiped every launch | sandbox: teardown;          |
+// |                                        |                                                    | mudbox: close               |
 // | /tmp/.babysit-{completion,control}-<x> | live capture + control queue (validated paths)     | teardown                    |
 //
 // `sessions/<id>.json` stays the registry record; its `<id>/` sibling is safe
-// because inspect_stored_sessions only reads `.json` files.
+// because inspect_stored_sessions only reads `.json` files. `<state>` sits
+// outside the babysit dir on purpose: restricted modes deny reading the whole
+// babysit dir, and the agent must still reach its run dir and scratch.
 
-export const RUN_DIR = join( BABYSIT_DIR, `run` )
+/**
+ * `${XDG_STATE_HOME:-~/.local/state}/babysit`. A relative XDG_STATE_HOME is
+ * invalid per the spec and ignored.
+ * @param {Object} [env=process.env] - Environment (XDG_STATE_HOME, HOME)
+ * @returns {string} Absolute path
+ */
+export const state_root = ( env = process.env ) => {
+    const xdg = isAbsolute( env.XDG_STATE_HOME || `` ) ? env.XDG_STATE_HOME : join( env.HOME || homedir(), `.local`, `state` )
+    return join( xdg, `babysit` )
+}
+
+export const STATE_ROOT = state_root()
+export const RUN_DIR = join( STATE_ROOT, `run` )
+export const SCRATCH_DIR = join( STATE_ROOT, `sandboxes` )
+
+// P1 run dirs lived in the babysit dir; the sweep removes what is left there
+export const LEGACY_RUN_DIR = join( BABYSIT_DIR, `run` )
 
 // Session ids become path segments: 20260428-110000-a1b2c3d4e5f6 and friends
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
@@ -29,13 +49,16 @@ export const assert_host_id = id => {
 }
 
 // Default roots; tests pass their own
-export const HOST_ROOTS = { sessions: SESSIONS_DIR, run: RUN_DIR }
+export const HOST_ROOTS = { sessions: SESSIONS_DIR, run: RUN_DIR, scratch: SCRATCH_DIR, legacy_run: LEGACY_RUN_DIR }
 
 /** Secret per-launch dir: `~/.babysit/sessions/<id>/` */
 export const host_session_dir = ( id, roots = HOST_ROOTS ) => join( roots.sessions, assert_host_id( id ) )
 
-/** Non-secret per-launch dir the agent may read: `~/.babysit/run/<id>/` */
+/** Non-secret per-launch dir the agent may read: `<state>/run/<id>/` */
 export const host_run_dir = ( id, roots = HOST_ROOTS ) => join( roots.run, assert_host_id( id ) )
+
+/** A restricted thread's agent cwd: `<state>/sandboxes/<thread_id>/`, stable across resumes. */
+export const scratch_dir = ( thread_id, roots = HOST_ROOTS ) => join( roots.scratch, assert_host_id( thread_id ) )
 
 /** Live capture dir, the same validated path Docker launches use. */
 export const capture_dir = launch_id => LAUNCH_ID.test( launch_id || `` ) ? `/tmp/.babysit-completion-${ launch_id }` : null

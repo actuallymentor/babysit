@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
-    cleanup_host_launch, host_entry_alive, remove_host_session, stop_host_session, sweep_stale_host_sessions,
+    cleanup_host_launch, host_entry_alive, release_run_workspace, remove_host_session, stop_host_session, sweep_stale_host_sessions,
 } from '../src/runtime/host/teardown.js'
+import { HOST_ROOTS, scratch_dir, state_root } from '../src/runtime/host/layout.js'
+import { BABYSIT_DIR } from '../src/utils/paths.js'
 import { get_boot_id } from '../src/utils/process_identity.js'
 import { MAX_HELPER_GROUPS, next_groups } from '../src/runtime/host/groups.js'
 
@@ -262,6 +264,119 @@ describe( `host session files`, () => {
         } )
         expect( order ).toEqual( [ [ id, true, `function` ] ] )
         expect( existsSync( join( dir, `account.env` ) ) ).toBe( false )
+    } )
+
+} )
+
+describe( `host layout`, () => {
+
+    it( `run and scratch roots live in the XDG state dir, outside the babysit dir; P1 run dirs are legacy`, () => {
+        expect( state_root( { HOME: `/h` } ) ).toBe( `/h/.local/state/babysit` )
+        expect( state_root( { HOME: `/h`, XDG_STATE_HOME: `/x` } ) ).toBe( `/x/babysit` )
+        expect( state_root( { HOME: `/h`, XDG_STATE_HOME: `relative` } ) ).toBe( `/h/.local/state/babysit` )
+        expect( HOST_ROOTS.run ).toBe( join( state_root(), `run` ) )
+        expect( HOST_ROOTS.scratch ).toBe( join( state_root(), `sandboxes` ) )
+        expect( HOST_ROOTS.legacy_run ).toBe( join( BABYSIT_DIR, `run` ) )
+        expect( HOST_ROOTS.run.startsWith( `${ BABYSIT_DIR }/` ) ).toBe( false )
+        expect( scratch_dir( `t-1`, { scratch: `/s` } ) ).toBe( `/s/t-1` )
+        expect( () => scratch_dir( `../x`, { scratch: `/s` } ) ).toThrow( /Invalid host session id/ )
+    } )
+
+} )
+
+describe( `host scratch dirs`, () => {
+
+    let root
+    let roots
+    const thread = `20261130-090000-0123456789ab`
+    const path = () => join( roots.scratch, thread )
+    const record = ( id, extra = {} ) => ( { babysit_id: id, runtime: `host`, run_workspace: path(), modifiers: [ `host`, `mudbox` ], status: `exited`, ...extra } )
+    const make = () => {
+        mkdirSync( join( path(), `.claude` ), { recursive: true, mode: 0o700 } )
+        writeFileSync( join( path(), `work.txt` ), `x` )
+    }
+
+    beforeEach( () => {
+        root = mkdtempSync( join( tmpdir(), `babysit-host-scratch-` ) )
+        roots = { sessions: join( root, `sessions` ), run: join( root, `state`, `run` ), scratch: join( root, `state`, `sandboxes` ), legacy_run: join( root, `run` ) }
+    } )
+    afterEach( () => rmSync( root, { recursive: true, force: true } ) )
+
+    it( `close releases the scratch unless another record still needs it`, () => {
+        make()
+        const mine = record( `a-1` )
+        const dead = () => false
+        // A restart's new launch (same thread) is preparing: keep
+        expect( release_run_workspace( mine, roots, { list: () => [ mine, record( `a-2`, { status: `preparing` } ) ], live: dead } ) ).toBe( false )
+        // A recoverable mudbox (expected open): keep
+        expect( release_run_workspace( mine, roots, { list: () => [ record( `a-2`, { expected_open: true } ) ], live: dead } ) ).toBe( false )
+        expect( existsSync( path() ) ).toBe( true )
+        // Only this record: gone
+        expect( release_run_workspace( mine, roots, { list: () => [ mine ], live: dead } ) ).toBe( true )
+        expect( existsSync( path() ) ).toBe( false )
+    } )
+
+    it( `never removes a path that is not exactly a scratch dir we own`, () => {
+        const victim = join( root, `project` )
+        mkdirSync( victim )
+        writeFileSync( join( victim, `keep` ), `x` )
+        const seams = { list: () => [], live: () => false }
+        for( const run_workspace of [ victim, `${ roots.scratch }/../project`, roots.scratch, `relative/${ thread }`, null ] ) {
+            expect( release_run_workspace( { babysit_id: `a-1`, run_workspace }, roots, seams ) ).toBe( false )
+        }
+        // A planted link in the scratch root is not followed
+        mkdirSync( roots.scratch, { recursive: true } )
+        symlinkSync( victim, path() )
+        expect( release_run_workspace( record( `a-1` ), roots, seams ) ).toBe( false )
+        expect( existsSync( join( victim, `keep` ) ) ).toBe( true )
+    } )
+
+    it( `session end: a sandbox's scratch goes, a mudbox's stays until close`, () => {
+        make()
+        const seams = { list: () => [], live: () => false }
+        cleanup_host_launch( record( `a-1` ), roots, seams )
+        expect( existsSync( path() ) ).toBe( true )
+        remove_host_session( record( `a-1` ), roots, seams )
+        expect( existsSync( path() ) ).toBe( false )
+
+        make()
+        cleanup_host_launch( record( `a-1`, { modifiers: [ `host`, `sandbox` ] } ), roots, seams )
+        expect( existsSync( path() ) ).toBe( false )
+    } )
+
+    it( `the sweep removes scratch no record needs and P1 run dirs of dead launches`, async () => {
+        make()
+        const records = []
+        const sweep = ( alive = () => false ) => sweep_stale_host_sessions( { roots, load: id => records.find( r => r.babysit_id === id ) || null, list: () => records, owner_alive: alive, entry_alive: () => false, stop: async () => {} } )
+
+        // A live sandbox keeps it; a dead one doesn't (sandboxes are never resumed)
+        records.push( record( `a-1`, { modifiers: [ `host`, `sandbox` ], status: `active`, expected_open: true } ) )
+        expect( await sweep( () => true ) ).toEqual( [] )
+        expect( existsSync( path() ) ).toBe( true )
+
+        // A dead mudbox that may be recovered keeps it
+        records[ 0 ] = record( `a-1`, { status: `active`, expected_open: true } )
+        expect( await sweep() ).toEqual( [] )
+        expect( existsSync( path() ) ).toBe( true )
+
+        records[ 0 ] = record( `a-1`, { modifiers: [ `host`, `sandbox` ], status: `active`, expected_open: true } )
+        expect( await sweep() ).toEqual( [ `scratch:${ thread }` ] )
+        expect( existsSync( path() ) ).toBe( false )
+
+        // Record-less scratch and a P1 run dir (~/.babysit/run/<id>) of a dead launch
+        make()
+        records.length = 0
+        records.push( { babysit_id: `p1-1`, runtime: `host`, status: `exited` } )
+        mkdirSync( join( roots.legacy_run, `p1-1`, `bin` ), { recursive: true } )
+        mkdirSync( join( roots.legacy_run, `p1-2`, `bin` ), { recursive: true } )
+        expect( ( await sweep() ).sort() ).toEqual( [ `p1-1`, `p1-2`, `scratch:${ thread }` ] )
+        expect( readdirSync( roots.legacy_run ) ).toEqual( [] )
+        expect( existsSync( path() ) ).toBe( false )
+
+        // A still-running P1 launch keeps its run dir
+        mkdirSync( join( roots.legacy_run, `p1-1`, `bin` ), { recursive: true } )
+        expect( await sweep( () => true ) ).toEqual( [] )
+        expect( existsSync( join( roots.legacy_run, `p1-1` ) ) ).toBe( true )
     } )
 
 } )

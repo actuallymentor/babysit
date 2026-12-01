@@ -12,6 +12,39 @@ import { codex_screen } from './screens/codex.js'
  */
 export const get_host_codex_home = () => ( process.env.CODEX_HOME || `~/.codex` ).replace( /\/$/, `` )
 
+// The permission profile restricted host launches define inline (`-c`)
+export const CODEX_PERMISSION_PROFILE = `babysit`
+
+/**
+ * Codex's restricted host args: a permission profile, never `-s` (it silently
+ * wins over `default_permissions`) and never the bypass flag. The profile
+ * extends `:workspace` (cwd writable, network off), takes /tmp and $TMPDIR
+ * back to read-only, opens this session's control dir for writes and denies
+ * the secret list. One inline table: dotted path keys keep their quotes and
+ * fail (p3-spike Q6).
+ * @param {Object} mode - Launch mode (`yolo`)
+ * @param {Object} options
+ * @param {string} options.scratch - Agent cwd
+ * @param {string} [options.control_dir] - This session's control queue dir
+ * @param {string[]} [options.deny] - Absolute paths denied for read and write
+ * @returns {string[]} Args
+ */
+const restricted_args = ( mode, { scratch, control_dir = null, deny = [] } ) => {
+    const filesystem = {
+        ':slash_tmp': `read`,
+        ':tmpdir': `read`,
+        ...control_dir && { [ control_dir ]: `write` },
+        ...Object.fromEntries( deny.map( path => [ path, `deny` ] ) ),
+    }
+    const entries = Object.entries( filesystem ).map( ( [ path, access ] ) => `${ JSON.stringify( path ) }=${ JSON.stringify( access ) }` )
+    return [
+        `-a`, mode.yolo ? `never` : `on-request`,
+        `-C`, scratch,
+        `-c`, `permissions.${ CODEX_PERMISSION_PROFILE }={extends=":workspace", filesystem={${ entries.join( `, ` ) }}}`,
+        `-c`, `default_permissions="${ CODEX_PERMISSION_PROFILE }"`,
+    ]
+}
+
 /**
  * Resolve the host Codex auth file path.
  * @returns {string} Host auth.json path, possibly with a leading ~
@@ -193,6 +226,8 @@ export const codex = {
         // unprivileged Docker container. Use Codex's no-sandbox mode while
         // preserving its approval policy.
         bypass_sandbox: () => [ `--sandbox`, `danger-full-access` ],
+        // Host --sandbox/--mudbox: Codex's own sandbox through a permission profile
+        restricted: restricted_args,
         // Interactive resume — `codex resume <id>`. The non-interactive form
         // (`codex exec resume`) wouldn't be supervisable through tmux.
         resume: ( id ) => [ `resume`, id ],

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +9,8 @@ import { prepare_host_launch } from '../src/runtime/host/prepare.js'
 import { host_entry, parse_scope } from '../src/runtime/host/entry.js'
 import { CLAUDE_SHIM_SOURCE } from '../src/docker/assets/claude_shim.js'
 import { get_agent } from '../src/agents/index.js'
+import { build_agent_command } from '../src/docker/run.js'
+import { parse as parse_toml } from 'smol-toml'
 import { CODEX_SHIM_SOURCE } from '../src/runtime/host/codex.js'
 import { get_process_identity } from '../src/utils/process_identity.js'
 
@@ -136,6 +138,123 @@ describe( `prepare_host_launch`, () => {
 
     it( `refuses when only babysit shims are on PATH`, async () => {
         await expect( prepare( { launch_env: { PATH: `/nonexistent`, HOME: root } } ) ).rejects.toThrow( /claude not found on PATH/ )
+    } )
+
+} )
+
+describe( `prepare_host_launch restricted`, () => {
+
+    const id = `20261201-120000-abcdef123456`
+    const thread = `20261130-090000-0123456789ab`
+    const scratch = () => join( roots.scratch, thread )
+    const spec = () => JSON.parse( readFileSync( join( roots.sessions, id, `launch.json` ), `utf8` ) )
+    const restricted = ( overrides = {}, seams = {} ) => prepare( { mode: { yolo: true, host: true, mudbox: true }, run_workspace: scratch(), ...overrides }, { stop: async () => {}, ...seams } )
+    beforeEach( () => {
+        roots.scratch = join( root, `state`, `sandboxes` )
+    } )
+
+    it( `Claude mudbox: cwd is a freshly wiped scratch, overlay merged with the hooks, per-session TMPDIR`, async () => {
+        fake_claude( `exit 0` )
+        mkdirSync( join( scratch(), `.claude` ), { recursive: true, mode: 0o700 } )
+        writeFileSync( join( scratch(), `.claude`, `settings.json` ), `{"sandbox":{"enabled":false}}` )
+        const prepared = await restricted( { unix_sockets: `open` } )
+
+        // Wiped and recreated empty, private
+        expect( readdirSync( scratch() ) ).toEqual( [] )
+        expect( mode_of( scratch() ) ).toBe( 0o700 )
+        expect( spec().cwd ).toBe( scratch() )
+        expect( prepared.command.startsWith( `cd ${ scratch() } && exec ` ) ).toBe( true )
+
+        // Claude's temp dir is the session's own, not /tmp/claude-$UID
+        const tmp = join( roots.run, id, `tmp` )
+        expect( spec().env.CLAUDE_CODE_TMPDIR ).toBe( tmp )
+        expect( mode_of( tmp ) ).toBe( 0o700 )
+
+        const settings = JSON.parse( readFileSync( join( roots.run, id, `claude-settings.json` ), `utf8` ) )
+        expect( settings.skipDangerousModePermissionPrompt ).toBe( true )
+        expect( settings.hooks.Stop ).toBeDefined()
+        expect( settings.sandbox ).toMatchObject( { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, network: { allowAllUnixSockets: true } } )
+        expect( settings.sandbox.filesystem.allowWrite ).toEqual( [ `/tmp/.babysit-control-${ control_id }` ] )
+        expect( settings.sandbox.filesystem.denyWrite ).toEqual( [ join( root, `my 'ws'` ) ] )
+        expect( settings.sandbox.filesystem.denyRead ).toContain( join( root, `.babysitrc` ) )
+        expect( settings.permissions.deny ).toContain( `mcp__*` )
+
+        expect( prepared.host_launch ).toMatchObject( { roots: { run: join( roots.run, id ), scratch: scratch() }, sandbox: { version: 1, unix_sockets: `open` } } )
+
+        // Abort takes the scratch with it
+        await prepared.abort()
+        expect( existsSync( scratch() ) ).toBe( false )
+    } )
+
+    it( `Claude sandbox defaults to filtered sockets; a plain host launch keeps the project cwd and no overlay`, async () => {
+        fake_claude( `exit 0` )
+        const sandboxed = await restricted( { mode: { host: true, sandbox: true } } )
+        const settings = JSON.parse( readFileSync( join( roots.run, id, `claude-settings.json` ), `utf8` ) )
+        expect( settings.sandbox.network ).toEqual( {} )
+        expect( settings.sandbox.filesystem.denyWrite ).toEqual( [] )
+        expect( settings.skipDangerousModePermissionPrompt ).toBeUndefined()
+        expect( sandboxed.host_launch.sandbox ).toEqual( { version: 1, unix_sockets: `filtered` } )
+        await sandboxed.abort()
+
+        const plain = await prepare( { mode: { host: true, yolo: true }, run_workspace: scratch() } )
+        expect( spec().cwd ).toBe( join( root, `my 'ws'` ) )
+        expect( spec().env.CLAUDE_CODE_TMPDIR ).toBeUndefined()
+        expect( JSON.parse( readFileSync( join( roots.run, id, `claude-settings.json` ), `utf8` ) ).sandbox ).toBeUndefined()
+        expect( plain.host_launch.sandbox ).toBeUndefined()
+        expect( existsSync( scratch() ) ).toBe( false )
+        await plain.abort()
+    } )
+
+    it( `Codex: cwd and trust are the scratch, no Claude temp dir or overlay`, async () => {
+        mkdirSync( join( root, `bin` ), { recursive: true } )
+        writeFileSync( join( root, `bin`, `codex` ), `#!/bin/sh\nexit 0\n` )
+        chmodSync( join( root, `bin`, `codex` ), 0o755 )
+        const prepared = await restricted( {
+            agent: get_agent( `codex` ),
+            agent_cmd: build_agent_command( get_agent( `codex` ), { yolo: true, host: true, mudbox: true }, [], { restricted: true, scratch: scratch() } ),
+            launch_env: { PATH: `${ join( root, `bin` ) }:/usr/bin:/bin`, HOME: root, CODEX_HOME: join( root, `codex-home` ) },
+            claude_login: null,
+        } )
+        expect( spec().cwd ).toBe( scratch() )
+
+        // The profile gains this session's control dir and the secret list from the launch env
+        const value = spec().command.find( arg => arg.startsWith( `permissions.babysit=` ) )
+        const { filesystem } = parse_toml( `p=${ value.slice( `permissions.babysit=`.length ) }` ).p
+        expect( filesystem[ `/tmp/.babysit-control-${ control_id }` ] ).toBe( `write` )
+        expect( filesystem[ join( root, `.ssh` ) ] ).toBe( `deny` )
+        expect( filesystem[ join( root, `codex-home`, `auth.json` ) ] ).toBe( `deny` )
+        expect( spec().command ).toContain( `default_permissions="babysit"` )
+        expect( spec().command ).not.toContain( `--dangerously-bypass-approvals-and-sandbox` )
+        expect( spec().command ).toContain( `projects={${ JSON.stringify( scratch() ) }={trust_level="trusted"}}` )
+        expect( spec().env.CLAUDE_CODE_TMPDIR ).toBeUndefined()
+        expect( existsSync( join( roots.run, id, `claude-settings.json` ) ) ).toBe( false )
+        expect( prepared.host_launch.sandbox ).toEqual( { version: 1, unix_sockets: null } )
+        await prepared.abort()
+    } )
+
+    it( `Codex fails closed without the profile or with a bypass flag`, async () => {
+        fake_codex()
+        const codex_launch = agent_cmd => restricted( { agent: get_agent( `codex` ), agent_cmd, claude_login: null, launch_env: { PATH: `${ join( root, `bin` ) }:/usr/bin:/bin`, HOME: root, CODEX_HOME: join( root, `codex-home` ) } } )
+        await expect( codex_launch( [ `codex`, `--dangerously-bypass-approvals-and-sandbox` ] ) ).rejects.toThrow( /permission profile/ )
+        const with_bypass = [ ...build_agent_command( get_agent( `codex` ), { host: true, mudbox: true }, [], { restricted: true, scratch: scratch() } ), `-s`, `danger-full-access` ]
+        await expect( codex_launch( with_bypass ) ).rejects.toThrow( /permission profile/ )
+        expect( existsSync( join( roots.sessions, id ) ) ).toBe( false )
+    } )
+
+    it( `refuses a missing, misplaced or linked scratch and never follows the link`, async () => {
+        fake_claude( `exit 0` )
+        await expect( restricted( { run_workspace: null } ) ).rejects.toThrow( /needs its scratch dir/ )
+        await expect( restricted( { run_workspace: join( root, `elsewhere` ) } ) ).rejects.toThrow( /Invalid sandbox scratch dir/ )
+        await expect( restricted( { run_workspace: `${ scratch() }/../${ thread }` } ) ).rejects.toThrow( /Invalid sandbox scratch dir/ )
+
+        const target = join( root, `precious` )
+        mkdirSync( target )
+        writeFileSync( join( target, `keep` ), `x` )
+        mkdirSync( roots.scratch, { recursive: true, mode: 0o700 } )
+        symlinkSync( target, scratch() )
+        await expect( restricted() ).rejects.toThrow( /Unsafe sandbox scratch dir/ )
+        expect( readFileSync( join( target, `keep` ), `utf8` ) ).toBe( `x` )
+        expect( existsSync( join( roots.sessions, id ) ) ).toBe( false )
     } )
 
 } )

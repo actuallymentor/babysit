@@ -875,15 +875,20 @@ export const build_docker_command = ( options ) => {
  * @param {Object} agent - Agent adapter
  * @param {Object} mode - Mode flags
  * @param {string[]} agent_args - Extra args for the agent
- * @param {Object} [options] - Host context for dynamic defaults
+ * @param {Object} [options] - Host context for dynamic defaults; host restricted
+ *   launches add `restricted`, `scratch`, `control_dir`, `deny`
  * @returns {string[]} Command parts
  */
 export const build_agent_command = ( agent, mode, agent_args, options = {} ) => {
 
     const parts = [ agent.bin ]
 
-    // Skip permissions in yolo mode
-    if( mode.yolo && agent.flags.skip_permissions ) {
+    // Host --sandbox/--mudbox: the agent's own sandbox, never a bypass flag.
+    // Docker never sets `restricted`; Claude has no such flag (its overlay
+    // holds under its yolo bypass) and falls through.
+    if( options.restricted && agent.flags.restricted ) {
+        parts.push( ...agent.flags.restricted( mode, options ) )
+    } else if( mode.yolo && agent.flags.skip_permissions ) {
         const flag = agent.flags.skip_permissions()
         if( Array.isArray( flag ) ) parts.push( ...flag )
         else parts.push( flag )

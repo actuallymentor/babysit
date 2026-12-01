@@ -5,6 +5,8 @@ import { join } from 'path'
 import { tmpdir, totalmem } from 'os'
 import { fileURLToPath } from 'url'
 import { parse } from 'yaml'
+import { parse as parse_toml } from 'smol-toml'
+import { codex_launch_plan } from '../src/docker/assets/effort/launch.mjs'
 import { get_image_name } from '../src/docker/update.js'
 import {
     CHROME_SECCOMP_SOURCE,
@@ -16,6 +18,7 @@ import {
     BABYSIT_RC_EXCLUDE_ENV,
     BABYSIT_RC_CONTAINER_PATH,
     WATCHTOWER_DISABLE_LABEL,
+    build_agent_command,
     build_agent_state_volume_name,
     build_docker_command,
     build_docker_command_args,
@@ -422,6 +425,62 @@ describe( `codex adapter`, () => {
 
     it( `can bypass the internal sandbox without skipping approvals`, () => {
         expect( codex.flags.bypass_sandbox() ).toEqual( [ `--sandbox`, `danger-full-access` ] )
+    } )
+
+} )
+
+describe( `restricted host codex`, () => {
+
+    const options = { workspace: `/w`, restricted: true, scratch: `/s/thread-1`, control_dir: `/tmp/.babysit-control-x`, deny: [ `/home/u/.ssh`, `/tmp/tmux-1000` ] }
+    const restricted = ( mode = {}, args = [] ) => build_agent_command( codex, mode, args, options )
+
+    // The inline table as Codex reads it: `-c key=value` is TOML
+    const profile = args => parse_toml( `p=${ args[ args.indexOf( `default_permissions="babysit"` ) - 2 ].replace( /^permissions\.babysit=/, `` ) }` ).p
+
+    it( `uses a permission profile: approvals per yolo, cwd scratch, never -s or a bypass flag`, () => {
+        for( const yolo of [ true, false ] ) {
+            const args = restricted( { yolo } )
+            expect( args.slice( 0, 5 ) ).toEqual( [ `codex`, `-a`, yolo ? `never` : `on-request`, `-C`, `/s/thread-1` ] )
+            expect( args ).toContain( `default_permissions="babysit"` )
+            for( const banned of [ `-s`, `--sandbox`, `--dangerously-bypass-approvals-and-sandbox`, `--yolo`, `danger-full-access` ] ) expect( args ).not.toContain( banned )
+        }
+    } )
+
+    it( `start passes only restricted + scratch: a profile without extra entries (prepare completes it)`, () => {
+        const args = build_agent_command( codex, {}, [], { workspace: `/w`, restricted: true, scratch: `/s/t` } )
+        expect( profile( args ) ).toEqual( { extends: `:workspace`, filesystem: { ':slash_tmp': `read`, ':tmpdir': `read` } } )
+    } )
+
+    it( `profile: extends :workspace, /tmp and $TMPDIR read-only, own control dir writable, secrets denied`, () => {
+        expect( profile( restricted() ) ).toEqual( {
+            extends: `:workspace`,
+            filesystem: { ':slash_tmp': `read`, ':tmpdir': `read`, '/tmp/.babysit-control-x': `write`, '/home/u/.ssh': `deny`, '/tmp/tmux-1000': `deny` },
+        } )
+    } )
+
+    it( `keeps an explicit model and the default effort after the profile`, () => {
+        const args = restricted( {}, [ `-m`, `gpt-x` ] )
+        expect( args ).not.toContain( `gpt-6-astra` )
+        expect( args.indexOf( `model_reasoning_effort="medium"` ) ).toBeGreaterThan( args.indexOf( `default_permissions="babysit"` ) )
+    } )
+
+    it( `managed launch forwards the profile to the app-server; resume falls back to native`, () => {
+        const fresh = codex_launch_plan( restricted( { yolo: true } ).slice( 1 ) )
+        expect( fresh ).toMatchObject( { managed: true, cwd: `/s/thread-1` } )
+        expect( fresh.server_args ).toContain( `default_permissions="babysit"` )
+        expect( fresh.server_args ).toContain( `approval_policy="never"` )
+        expect( fresh.server_args.some( arg => arg.startsWith( `permissions.babysit={` ) ) ).toBe( true )
+        expect( fresh.server_args ).not.toContain( `sandbox_mode="danger-full-access"` )
+
+        const resumed = codex_launch_plan( [ ...restricted().slice( 1 ), `resume`, `abc` ] )
+        expect( resumed ).toMatchObject( { managed: false, command: `resume` } )
+        expect( resumed.warning ).toMatch( /native CLI/ )
+    } )
+
+    it( `Docker and Claude are unchanged`, () => {
+        expect( build_agent_command( codex, { yolo: true }, [], { workspace: `/w` } )[ 1 ] ).toBe( `--dangerously-bypass-approvals-and-sandbox` )
+        expect( build_agent_command( codex, {}, [], { workspace: `/w` } ).slice( 1, 3 ) ).toEqual( [ `--sandbox`, `danger-full-access` ] )
+        expect( build_agent_command( claude, { yolo: true }, [], options )[ 1 ] ).toBe( `--dangerously-skip-permissions` )
     } )
 
 } )
