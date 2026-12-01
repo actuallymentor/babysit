@@ -4,6 +4,7 @@ import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { close_for_good, set_wake_at, wake } from '../../modules/actions.js'
 import { day_time, disk_size, local_input_time } from '../../modules/format.js'
+import { use_model } from '../../modules/triage.js'
 
 const DAY = 24 * 60 * 60_000
 
@@ -71,6 +72,8 @@ export function ArchivedBanner( { thread } ) {
     const [ mode, set_mode ] = useState( null )
     const [ text, set_text ] = useState( `` )
     const [ wake_at, set_wake_input ] = useState( `` )
+    // Wake and unarchive need a 2.18+ dispatcher; older ones reject the kinds
+    const can_wake = use_model().fleet?.host_kinds?.includes( `wake` )
 
     if( !thread?.archived ) return null
     const { at, wake_at: scheduled } = thread.archived
@@ -113,12 +116,13 @@ export function ArchivedBanner( { thread } ) {
         </div>
 
         { /* Wake triggers */ }
-        <Actions>
+        { !can_wake && <small>Update Babysit on the host (<code>babysit update</code>) to wake archived threads from here.</small> }
+        { can_wake && <Actions>
             <Button onClick={ () => wake( thread ) } type="button"><Sun aria-hidden="true" strokeWidth={ 1.5 } />Wake</Button>
             <Button $quiet aria-expanded={ mode === `send` } onClick={ () => open( `send` ) } type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } />Wake and send…</Button>
             <Button $quiet aria-expanded={ mode === `date` } onClick={ () => open( `date` ) } type="button"><CalendarClock aria-hidden="true" strokeWidth={ 1.5 } />Change wake date</Button>
             <Button $quiet onClick={ () => close_for_good( thread ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } />Close for good</Button>
-        </Actions>
+        </Actions> }
 
         { /* Inline sheets */ }
         { mode === `send` && <Inline onSubmit={ send }>
