@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'bun:test'
-import { post_attach_hint, take_exit_notice } from '../src/cli/exit_notice.js'
+import { post_attach_hint, session_ended_hint, take_exit_notice } from '../src/cli/exit_notice.js'
 
 describe( `post_attach_hint`, () => {
 
@@ -16,6 +16,21 @@ describe( `post_attach_hint`, () => {
         expect( printed ).toEqual( [] )
         expect( take_exit_notice() ).toBe( `Detached. Re-attach with: babysit open x` )
         expect( take_exit_notice() ).toBeNull()
+    } )
+
+} )
+
+describe( `session_ended_hint`, () => {
+
+    it( `names the native id to resume with, else the babysit id`, () => {
+        expect( session_ended_hint( { agent_session_id: `abc` }, `b-1` ) ).toBe( `Session ended. Resume with: babysit resume abc` )
+        expect( session_ended_hint( null, `b-1` ) ).toBe( `Session ended. Resume with: babysit resume b-1` )
+        // Docker keeps its hint
+        expect( session_ended_hint( { modifiers: [ `sandbox` ], agent_session_id: `abc` }, `b-1` ) ).toContain( `babysit resume abc` )
+    } )
+
+    it( `offers no resume for a host sandbox (refused; scratch gone)`, () => {
+        expect( session_ended_hint( { runtime: `host`, modifiers: [ `yolo`, `sandbox`, `host` ], agent_session_id: `abc` }, `b-1` ) ).not.toContain( `babysit resume` )
     } )
 
 } )

@@ -56,7 +56,7 @@ import { host_auth_state, launch_auth_cache_contexts, local_auth_state } from '.
 import { acquire_host_auth_lease } from '../agents/auth_lease.js'
 import { start_startup_status } from './startup_status.js'
 import { apply_loop } from '../modes/loop.js'
-import { post_attach_hint } from './exit_notice.js'
+import { post_attach_hint, session_ended_hint } from './exit_notice.js'
 import { attach_session, create_session, make_session_name, has_session, list_sessions } from '../tmux/session.js'
 import { send_text } from '../tmux/send.js'
 import { capture_pane, stop_pipe_pane } from '../tmux/capture.js'
@@ -2083,7 +2083,7 @@ const attach_foreground = async ( launch, session_data ) => {
         // Prefer the agent's own session id: its native --resume accepts it,
         // and load_session resolves either form back to the record.
         const final = load_session( babysit_id ) || session_data
-        post_attach_hint( `Session ended. Resume with: babysit resume ${ final.agent_session_id || babysit_id }` )
+        post_attach_hint( session_ended_hint( final, babysit_id ) )
     }
 
 }

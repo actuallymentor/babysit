@@ -19,6 +19,18 @@ export const post_attach_hint = ( text, { print = console.log, follows = watch_f
     else print( `\n${ text }\n` )
 }
 
+/**
+ * The hint after the agent exits. A host sandbox can't be resumed (its scratch
+ * is gone), so it gets no resume command.
+ * @param {Object} session - Stored record
+ * @param {string} babysit_id - Fallback id
+ * @returns {string}
+ */
+export const session_ended_hint = ( session, babysit_id ) => {
+    if( session?.runtime === `host` && session.modifiers?.includes( `sandbox` ) ) return `Session ended. A host sandbox can't be resumed; start a new one.`
+    return `Session ended. Resume with: babysit resume ${ session?.agent_session_id || babysit_id }`
+}
+
 /** @returns {string|null} The held hint, once */
 export const take_exit_notice = () => {
     const text = held
