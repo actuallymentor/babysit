@@ -329,6 +329,21 @@ export const keys_op = ( session, keys ) => post( `/api/sessions/${ session.sess
 
 export const action_op = ( session, action ) => post( `/api/sessions/${ session.session_id }/actions`, { action } )
 
+// The server caps a request body at 17 KB: keep the newest turns that fit in ~12 KB of text
+const CONTEXT_BUDGET = 12_000
+const fit_context = context => {
+    const kept = []
+    let used = 0
+    for( const { role, text: said } of [ ...context ].reverse().slice( 0, 8 ) ) {
+        const room = CONTEXT_BUDGET - used
+        if( room < 200 ) break
+        const clipped = said.slice( 0, Math.min( 8_000, room ) )
+        kept.unshift( { role, text: clipped } )
+        used += clipped.length
+    }
+    return kept
+}
+
 /**
  * Status report request: a side chat with the session's workhorse model,
  * never typed into the pane. The first ask has no question.
@@ -337,8 +352,9 @@ export const action_op = ( session, action ) => post( `/api/sessions/${ session.
  */
 export const report_op = ( session, { question, context } = {} ) => post( `/api/sessions/${ session.session_id }/report`, {
     ...question ? { question: question.slice( 0, 2_000 ) } : {},
-    ...context?.length ? { context: context.slice( -8 ).map( ( { role, text: said } ) => ( { role, text: said.slice( 0, 8_000 ) } ) ) } : {},
+    ...context?.length ? { context: fit_context( context ) } : {},
 } )
+
 
 /**
  * Wait for the monitor's report on one request: it publishes the latest
