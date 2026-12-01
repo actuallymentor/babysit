@@ -78,8 +78,31 @@ export const archive = async sessions => {
     const list = [ sessions ].flat().filter( session => session?.live )
     if( !list.length ) return
     const names = list.length === 1 ? list[ 0 ].name : `${ list.length } threads`
-    const ok = await confirm( { title: `Archive ${ names }?`, body: `Closes the session and archives its workspace changes on the host.`, action: `Archive` } )
+    const ok = await confirm( { title: `Archive ${ names }?`, body: `Closes the session and frees its memory. Keeps the clone, transcript, queue, pins and labels; wake it any time.`, action: `Archive` } )
     if( ok ) list.forEach( session => host( `archive`, launch_ref( session ), `Archive ${ session.name }` ).catch( report ) )
+}
+
+// ── Archived threads (host kinds `wake` / `unarchive`) ──────────────
+
+/**
+ * Wake an archived thread: un-archive, resume, un-pause its queue. With text,
+ * the text becomes the first queue item, delivered once the agent is ready.
+ * @param {Object} thread - Fleet history entry
+ * @param {string} [text] - First message after waking
+ */
+export const wake = ( thread, text = `` ) => host( `wake`, { thread_id: thread.thread_id, ...text.trim() && { text: text.trim() } }, `Wake ${ thread.name || `thread` }` ).catch( report )
+
+/**
+ * Schedule (or clear, with null) when an archived thread wakes; nothing launches now.
+ * @param {Object} thread - Fleet history entry
+ * @param {number|null} at - Epoch ms, or null to clear
+ */
+export const set_wake_at = ( thread, at ) => host( `wake`, { thread_id: thread.thread_id, wake_at: at ? new Date( at ).toISOString() : null }, at ? `Wake date` : `Clear wake date` ).catch( report )
+
+/** Close for good: drop the archived state, so the thread moves to History. Confirms. */
+export const close_for_good = async thread => {
+    const ok = await confirm( { title: `Close ${ thread.name || `this thread` } for good?`, body: `It moves to History and is no longer kept for waking. The transcript stays and you can still resume it.`, action: `Close for good`, danger: true } )
+    if( ok ) return host( `unarchive`, { thread_id: thread.thread_id }, `Close ${ thread.name || `thread` } for good` ).catch( report )
 }
 
 export const rename = ( thread_id, name ) => host( `rename`, { thread_id, name }, `Rename` ).catch( report )

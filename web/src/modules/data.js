@@ -149,6 +149,12 @@ export const normalize_thread = raw => ( {
     updated_at: raw?.updated_at || null,
 } )
 
+/** Archived threads (kept clone, wake triggers): `archived` null for plain closed ones. */
+const normalize_archived = thread => ( {
+    archived: thread.archived ? { at: time( thread.archived.at ), wake_at: time( thread.archived.wake_at ) } : null,
+    disk_bytes: Number.isFinite( thread.disk_bytes ) ? thread.disk_bytes : null,
+} )
+
 /** fleet.json: allowed roots, repos, presets, closed threads, recoverables. */
 export const normalize_fleet = raw => raw ? {
     version: text( raw.version ),
@@ -158,6 +164,7 @@ export const normalize_fleet = raw => raw ? {
     history: list( raw.history ).map( thread => ( {
         ...thread,
         closed_at: time( thread.closed_at ),
+        ...normalize_archived( thread ),
         queue: {
             count: Number.isFinite( thread.queue?.count ) ? thread.queue.count : 0,
             paused: thread.queue?.paused === true,
@@ -190,6 +197,9 @@ export const normalize_prefs = raw => {
             density: view.density === `compact` ? `compact` : `comfortable`,
             rail: view.rail === true,
             board: view.board === true,
+            // Needs-you toggles: loops escalate only ask/stuck/auth, quiet threads stay out
+            include_loops: view.include_loops === true,
+            include_quiet: view.include_quiet === true,
         },
         notify: object( raw?.notify ),
         last_active_at: time( raw?.last_active_at ),

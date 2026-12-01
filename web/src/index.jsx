@@ -29,6 +29,9 @@ const dark_colors = `
     --critical-text: #f2a487;
     --code-bg: #00212a;
     --code-text: #e6ecf0;
+    --success: #8fcf9f;
+    --loop: #c3aef0;
+    --cold: #8ec2ef;
 `
 
 const GlobalStyle = createGlobalStyle`
@@ -57,6 +60,9 @@ const GlobalStyle = createGlobalStyle`
         --critical-text: #a4431f;
         --code-bg: #0b2530;
         --code-text: #e6ecf0;
+        --success: #2f7a55;
+        --loop: #7a5fb8;
+        --cold: #3f7fb8;
         background: var(--background);
         color: var(--text);
         font-size: 100%;

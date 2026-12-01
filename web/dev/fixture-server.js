@@ -51,6 +51,9 @@ const HOST_REQUIRED = {
     notify: [ `thread_id`, `level` ],
     ask: [ `ask_id`, `op` ],
     queue: [ `thread_id`, `op` ],
+    // Archived threads (round 5): wake now / with text / schedule, or drop the archived state
+    wake: [ `thread_id` ],
+    unarchive: [ `thread_id` ],
 }
 
 // ── Seed data ───────────────────────────────────────────────────────
@@ -189,6 +192,24 @@ const SEEDS = [
     },
 ]
 
+// ── Loops (round 5) ─────────────────────────────────────────────────
+// A second loop whose finished run stays out of Needs you unless "+ Loops" is on
+SEEDS.push( {
+    id: `bs-triage`, thread: `th-triage`, name: `inbox-triage`, title: `Inbox triage`, repo: `mentie`,
+    agent: `claude`, model: `sonnet`, effort: `low`, account: `work`, modifiers: [ `loop` ],
+    activity: `idle`, needs: `done`, ready: true, unread: true, opened: 900, active: 64,
+    last_message: `Run finished: nothing new in the inbox.`, preview: `Nothing new in the inbox`,
+    summary: `Loop that triages the issue inbox every hour.`, plan: [ [ `Triage new issues`, true ] ],
+    queue: [ { id: `q-triage`, text: `Continue with LOOP.md`, trigger: `repeat`, busy: `wait`, state: `pending`, source: `loop` } ],
+} )
+
+// Minutes until each loop's next run (the summary's queue.next_at)
+const LOOP_NEXT_MINUTES = { 'bs-wait': 12, 'bs-triage': 56 }
+
+const apply_loop_timers = ( sessions, now ) => sessions.forEach( session => {
+    if( LOOP_NEXT_MINUTES[ session.session_id ] ) session.queue.next_at = new Date( now + LOOP_NEXT_MINUTES[ session.session_id ] * MINUTE ).toISOString()
+} )
+
 // Plan rows as the bridge normalizes them: the first open step is the active one
 const plan_entries = plan => plan.map( ( [ text, done ], index ) => ( {
     status: done ? `done` : index === plan.findIndex( ( [ , open_done ] ) => !open_done ) ? `active` : `pending`,
@@ -280,6 +301,41 @@ const HISTORY = [
     { thread_id: `th-closed-4`, name: `log-levels`, repo_key: `mentie`, agent: `opencode`, closed: 9 * 24 * 60, summary: `Tidied log level defaults.` },
 ]
 
+// ── Archived threads (round 5) ──────────────────────────────────────
+// History entries with `archived: { at, wake_at }` and the kept clone's `disk_bytes`
+const ARCHIVED = [
+    { thread_id: `th-arch-1`, name: `host-mode-spike`, repo_key: `couchcaster`, agent: `claude`, days: 9, wake_days: 7, mb: 640, summary: `Spiked the host runtime: tmux + native sandbox without Docker.`,
+        queue: [ { id: `q-arch-1`, text: `Pick up the three open questions`, trigger: `idle`, busy: `wait`, state: `pending`, source: `web` } ] },
+    { thread_id: `th-arch-2`, name: `pricing-copy`, repo_key: `notes-site`, agent: `codex`, days: 35, mb: 120, summary: `Pricing page copy, second draft.` },
+    { thread_id: `th-arch-3`, name: `cast-receiver-spike`, repo_key: `couchcaster`, agent: `claude`, days: 42, mb: 1_126, summary: `Cast receiver spike on the new SDK.` },
+    { thread_id: `th-arch-4`, name: `old-auth-refactor`, repo_key: `babysit`, agent: `opencode`, days: 56, mb: 210, summary: `Auth refactor, parked before 2.0.` },
+]
+
+const DAY_MINUTES = 24 * 60
+
+const seed_archived = ( now, threads ) => ARCHIVED.map( entry => {
+    const repo = REPOS.find( ( { key } ) => key === entry.repo_key )
+    const archived_at = iso( now, entry.days * DAY_MINUTES )
+    threads[ entry.thread_id ] = {
+        thread_id: entry.thread_id, launches: [ `bs-${ entry.name }` ], name: entry.name, summary: entry.summary, plan: [],
+        stats: thread_stats( 120 ),
+        entries: [
+            { id: `${ entry.thread_id }-e0`, at: iso( now, entry.days * DAY_MINUTES + 180 ), kind: `event`, text: `Launched`, meta: { type: `launch` } },
+            { id: `${ entry.thread_id }-e1`, at: iso( now, entry.days * DAY_MINUTES + 30 ), kind: `tldr`, text: entry.summary, meta: { turn_end: true } },
+            { id: `${ entry.thread_id }-e2`, at: archived_at, kind: `event`, text: `Archived · session closed, clone kept`, meta: { type: `close` } },
+        ],
+        truncated: false, tools: [], updated_at: archived_at,
+        queue: { rev: 1, paused: true, items: entry.queue || [] },
+    }
+    return {
+        thread_id: entry.thread_id, name: entry.name, agent: entry.agent, repo_key: entry.repo_key, directory: compact_directory( repo.path ),
+        closed_at: archived_at, summary: entry.summary, launches: [ `bs-${ entry.name }` ],
+        queue: { count: ( entry.queue || [] ).length, paused: true, uncertain: 0, rev: 1 },
+        archived: { at: archived_at, wake_at: entry.wake_days ? iso( now, -entry.wake_days * DAY_MINUTES ) : null },
+        disk_bytes: entry.mb * 1024 ** 2,
+    }
+} )
+
 const usage_limits = ( now, five, seven ) => [
     { name: `five_hour`, used_percent: five, remaining_percent: null, used: null, limit: null, unit: null, unlimited: false, resets_at: iso( now, -72 ) },
     { name: `seven_day`, used_percent: seven, remaining_percent: null, used: null, limit: null, unit: null, unlimited: false, resets_at: iso( now, -3 * 24 * 60 ) },
@@ -316,6 +372,8 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
             queue: { count: ( closed.queue || [] ).length, paused: false, uncertain: 0, rev: 1 },
         }
     } )
+    history.push( ...seed_archived( now, threads ) )
+    apply_loop_timers( sessions, now )
 
     const asks = [
         { id: `ask-density`, repo_key: `babysit`, repo_name: `babysit`, thread_id: `th-ask`, babysit_id: `bs-ask`, agent: `claude`, text: `Should compact density be the default on desktop, or comfortable?`, created_at: iso( now, 6 ), status: `open` },
@@ -345,7 +403,7 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
             pins: [ `th-ask` ],
             labels: { 'th-ask': [ `urgent` ], 'th-frozen': [ `infra` ] },
             label_colors: { urgent: `#e07c5a`, infra: `#7ec0d0` },
-            view: { sort: `recent`, group_repo: true, density: `comfortable`, rail: false, board: false },
+            view: { sort: `recent`, group_repo: true, density: `comfortable`, rail: false, board: false, include_loops: false, include_quiet: false },
             notify: { 'th-wait': `mute` },
             last_active_at: new Date( now - away_ms ).toISOString(),
             brief_seen_at: iso( now, 3 * 60 ),
@@ -608,6 +666,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         if( body.kind === `close` || body.kind === `archive` ) {
             const session = by_babysit()
             retire( session, body.kind === `close` ? `Closed from the web` : `Archived` )
+            if( body.kind === `archive` ) Object.assign( state.fleet.history[ 0 ], { archived: { at: new Date().toISOString(), wake_at: null }, disk_bytes: 512 * 1024 ** 2, queue: { count: session.queue.items.length, paused: true, uncertain: 0, rev: 1 } } )
             return { message: `${ body.kind === `close` ? `Closed` : `Archived` } ${ session.name }`, sessions: true, host: [ `fleet` ], threads: [ session.thread_id ] }
         }
 
@@ -697,6 +756,26 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             doc.queue.rev += 1
             closed.queue = { ...closed.queue, count: doc.queue.items.length, paused: doc.queue.paused === true, rev: doc.queue.rev }
             return { message: `Queue updated`, host: [ `fleet` ], threads: [ body.thread_id ] }
+        }
+
+        // Archived threads: schedule a wake, wake now (optionally with a first message), or drop the archived state
+        if( body.kind === `wake` || body.kind === `unarchive` ) {
+            const archived = state.fleet.history.find( ( { thread_id } ) => thread_id === body.thread_id )
+            if( !archived?.archived ) throw failure( 404, `Thread is not archived` )
+            if( body.kind === `unarchive` ) {
+                delete archived.archived
+                return { message: `Closed ${ archived.name } for good`, host: [ `fleet` ] }
+            }
+            if( `wake_at` in body && !body.text ) {
+                archived.archived = { ...archived.archived, wake_at: body.wake_at }
+                return { message: body.wake_at ? `${ archived.name } wakes at ${ body.wake_at }` : `Wake date cleared`, host: [ `fleet` ] }
+            }
+            delete archived.archived
+            const outcome = apply_host( { kind: `resume`, thread_id: body.thread_id } )
+            const session = find_session( outcome.ref.babysit_id )
+            const dormant = state.threads[ body.thread_id ]?.queue?.items || []
+            session.queue.items = [ ...body.text ? [ { id: randomUUID(), text: body.text, trigger: `idle`, busy: `wait`, state: `pending`, source: `web` } ] : [], ...dormant ]
+            return { ...outcome, message: `Woke ${ archived.name }` }
         }
 
         throw failure( 400, `Unsupported request kind` )
@@ -855,6 +934,14 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
                 return json( response, 200, { ok: true } )
             }
             if( pathname === `/healthz` ) return text( response, 200, `ok\n` )
+            // Test hook: fresh activity on one session (reorder checks)
+            if( pathname === `/__fixture/touch` && request.method === `POST` ) {
+                const session = find_session( new URL( request.url, `http://localhost` ).searchParams.get( `session` ) )
+                if( !session ) return json( response, 404, { error: `No such session` } )
+                session.last_activity_at = new Date().toISOString()
+                changed( { sessions: true } )
+                return json( response, 200, { ok: true } )
+            }
 
             if( pathname.startsWith( `/api/` ) ) {
                 if( pathname === `/api/login` && request.method === `POST` ) {

@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMatch } from 'react-router-dom'
-import { ChevronDown, CircleCheck, FolderGit2, History, LifeBuoy, ListChecks, Moon, Plus, RotateCcw, Search, SlidersHorizontal, Snowflake, Power, Archive, MailOpen, X } from 'lucide-react'
+import { ChevronDown, CircleCheck, FolderGit2, History, LifeBuoy, ListChecks, Moon, Plus, Repeat, RotateCcw, Search, SlidersHorizontal, Snowflake, Power, Archive, MailOpen, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Count } from '../atoms/Badge.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
 import { Switch } from '../atoms/Switch.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
-import { ThreadRow } from '../molecules/ThreadRow.jsx'
-import { group_rows, matches, nest_forks, sort_rows } from '../../modules/triage.js'
+import { ClosedRow, ThreadRow } from '../molecules/ThreadRow.jsx'
+import { NeedsToggles } from '../molecules/NeedsToggles.jsx'
+import { group_rows, is_loop, matches, nest_forks, sort_rows } from '../../modules/triage.js'
 import { use_model } from '../../modules/triage.js'
+import { use_calm_order, use_freeze } from '../../hooks/use_calm_order.js'
 import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
 import { bulk, recover, resume } from '../../modules/actions.js'
-import { ago } from '../../modules/format.js'
+import { ago, countdown, day_time, disk_size } from '../../modules/format.js'
 
 const Panel = styled.div`
     display: grid;
@@ -98,6 +100,45 @@ const Section = styled.section`
     > details > summary > svg:last-child { margin-left: auto; transform: rotate(-90deg); transition: transform 160ms ease; }
     > details[open] > summary > svg:last-child { transform: none; }
     ul { display: grid; gap: 0.125rem; margin: 0; padding: 0; }
+`
+
+// Section title with controls on the right (Needs you toggles, loop countdown)
+const SectionHead = styled.div`
+    align-items: center;
+    display: flex;
+    gap: 0.375rem;
+    margin: 0.25rem 0 0.125rem;
+    padding: 0 0.5rem;
+
+    > h2 {
+        align-items: center;
+        color: var(--muted);
+        display: flex;
+        font-family: 'Nunito Variable', system-ui, sans-serif;
+        font-size: 0.75rem;
+        font-weight: 700;
+        gap: 0.375rem;
+        letter-spacing: 0.04em;
+        margin: 0;
+        text-transform: uppercase;
+    }
+    > small { color: var(--muted); font-size: 0.75rem; font-weight: 600; margin-left: auto; }
+`
+
+// Needs you keeps its heading right above the list; the toggles sit in the corner
+const NeedsSection = styled( Section )`
+    position: relative;
+`
+
+const Corner = styled.div`
+    display: flex;
+    position: absolute;
+    right: 0.5rem;
+    top: 0.3125rem;
+`
+
+const LoopCount = styled( Count )`
+    background: var(--loop);
 `
 
 const RepoHeader = styled.h3`
@@ -203,10 +244,28 @@ function ViewMenu( { view, set_view, selecting, toggle_selecting } ) {
     </ViewAnchor>
 }
 
+// Soonest known next run across loops (repeat timers publish no time yet)
+const soonest = rows => rows.map( row => row.session.queue.next_at ).filter( Boolean ).sort()[ 0 ] || null
+
+// Line 2 of an archived thread (after when it wakes): repo, queue and disk
+const archive_details = thread => [
+    ( thread.directory || `` ).split( `/` ).filter( Boolean ).pop(),
+    thread.queue.count > 0 && `${ thread.queue.count } queued`,
+    disk_size( thread.disk_bytes ),
+]
+
+const open_closed = thread_id => event => {
+    event.preventDefault()
+    window.history.pushState( {}, ``, `/t/${ thread_id }` )
+    window.dispatchEvent( new PopStateEvent( `popstate` ) )
+}
+
 /**
- * Every thread with triage built in: Needs you on top, then threads (sorted,
- * optionally grouped by repo, forks nested), the quiet drawer and history.
- * Shared by the desktop sidebar and the phone Threads tab.
+ * Every thread with triage built in: Needs you on top (with the + Loops /
+ * + Quiet toggles), then threads (sorted, optionally grouped by repo, forks
+ * nested), loops, the quiet drawer, archive and history. Repo groups keep a
+ * calm order, and nothing reorders while the pointer is over the list or for
+ * 5 s after a click in it. Shared by the desktop sidebar and the phone Threads tab.
  * @param {Object} props
  * @param {Function} [props.new_thread] - Open the new-thread sheet, optionally for a repo
  */
@@ -220,18 +279,36 @@ export function ThreadList( { new_thread } ) {
     const query = use_store( state => state.ui.query || `` )
     const [ selecting, set_selecting ] = useState( false )
     const [ history_query, set_history_query ] = useState( `` )
+    const [ frozen, freeze_bind ] = use_freeze()
     const { view, label_colors } = model.prefs
 
-    // Needs-you rows lead; the threads list shows the rest
-    const needs = model.needs.filter( row => matches( row, query ) )
-    const needs_ids = new Set( needs.map( row => row.thread_id ) )
-    const rest = sort_rows( model.active.filter( row => !needs_ids.has( row.thread_id ) && matches( row, query ) ), view.sort )
-    const groups = view.group_repo ? group_rows( rest ).map( group => ( { ...group, rows: nest_forks( group.rows ) } ) ) : [ { key: `all`, rows: nest_forks( rest ) } ]
-    const quiet = model.quiet.filter( row => !needs_ids.has( row.thread_id ) && matches( row, query ) )
-    const history = model.history.filter( thread => matches( { name: thread.name || ``, labels: [], repo: thread.directory || ``, session: { title: thread.summary } }, history_query ) )
+    // Needs-you rows lead; loops get their own section; the threads list shows the rest
+    const needs_ids = new Set( model.needs.map( row => row.thread_id ) )
+    const visible = row => !needs_ids.has( row.thread_id ) && matches( row, query )
+    const rest = sort_rows( model.active.filter( row => visible( row ) && !is_loop( row.session ) ), view.sort )
+    const natural_groups = view.group_repo ? group_rows( rest ) : [ { key: `all`, rows: rest } ]
+
+    // Calm order: groups settle with a margin; frozen while pointing at the list
+    const calm = use_calm_order( {
+        groups: natural_groups,
+        lists: {
+            needs: model.needs.filter( row => matches( row, query ) ),
+            loops: sort_rows( model.loops.filter( visible ), `recent` ),
+            quiet: model.quiet.filter( visible ),
+        },
+    }, frozen )
+    const { needs, loops, quiet } = calm.lists
+    const groups = calm.groups.map( group => ( { ...group, rows: nest_forks( group.rows ) } ) )
+    const next_loop = soonest( loops )
+
+    // Closed threads: archived ones (clone kept, wake triggers) apart from plain history
+    const { archive } = model
+    const archive_bytes = archive.reduce( ( total, thread ) => total + ( thread.disk_bytes || 0 ), 0 )
+    const closed = model.history.filter( thread => !thread.archived )
+    const history = closed.filter( thread => matches( { name: thread.name || ``, labels: [], repo: thread.directory || ``, session: { title: thread.summary } }, history_query ) )
 
     // Publish the visible order so j/k walk exactly what the person sees
-    const order = useMemo( () => [ ...needs, ...groups.flatMap( group => group.rows ), ...quiet ].map( row => row.thread_id ), [ needs, groups, quiet ] )
+    const order = useMemo( () => [ ...needs, ...groups.flatMap( group => group.rows ), ...loops, ...quiet ].map( row => row.thread_id ), [ needs, groups, loops, quiet ] )
     const order_key = order.join( `,` )
     useEffect( () => set_ui( { order } ), [ order_key ] )
 
@@ -252,7 +329,7 @@ export function ThreadList( { new_thread } ) {
         selecting,
     } )
 
-    return <Panel>
+    return <Panel { ...freeze_bind } data-frozen={ frozen || undefined }>
 
         { /* Search plus the View popover; every option is a synced pref */ }
         <Tools>
@@ -264,15 +341,16 @@ export function ThreadList( { new_thread } ) {
             <ViewMenu selecting={ selecting } set_view={ set_view } toggle_selecting={ toggle_selecting } view={ view } />
         </Tools>
 
-        { /* Needs you: ranked by the server (ask > stuck > auth > finished > dry) */ }
-        <Section aria-labelledby="needs-heading">
+        { /* Needs you: ranked by the server (ask > stuck > auth > finished > dry); loops and quiet threads only when toggled in */ }
+        <NeedsSection aria-labelledby="needs-heading">
+            <Corner><NeedsToggles /></Corner>
             <h2 id="needs-heading">Needs you { needs.length > 0 && <Count>{ needs.length }</Count> }</h2>
             { needs.length === 0
                 ? <Empty><CircleCheck aria-hidden="true" strokeWidth={ 1.5 } />Nothing needs you</Empty>
                 : <ul>{ needs.map( row => <ThreadRow key={ row.thread_id } { ...row_props( row, `needs` ) } /> ) }</ul> }
-        </Section>
+        </NeedsSection>
 
-        { /* Threads */ }
+        { /* Threads, grouped by repo; loops live in their own section below */ }
         <Section aria-labelledby="threads-heading">
             <h2 id="threads-heading">Threads</h2>
             { rest.length === 0 && <Empty>{ query ? `No matching threads` : `No other live threads` }</Empty> }
@@ -284,6 +362,15 @@ export function ThreadList( { new_thread } ) {
                 <ul>{ group.rows.map( row => <ThreadRow key={ row.thread_id } { ...row_props( row, view.group_repo ? `grouped` : `list` ) } /> ) }</ul>
             </div> ) }
         </Section>
+
+        { /* Loops: repeat-queue sessions, out of the repo groups */ }
+        { loops.length > 0 && <Section aria-labelledby="loops-heading">
+            <SectionHead>
+                <h2 id="loops-heading"><Repeat aria-hidden="true" strokeWidth={ 1.5 } />Loops <LoopCount>{ loops.length }</LoopCount></h2>
+                { next_loop && <small>next { countdown( next_loop ) }</small> }
+            </SectionHead>
+            <ul>{ loops.map( row => <ThreadRow key={ row.thread_id } { ...row_props( row ) } /> ) }</ul>
+        </Section> }
 
         { /* Quiet drawer: parked threads, back on their next finished turn */ }
         <Section>
@@ -308,23 +395,38 @@ export function ThreadList( { new_thread } ) {
             </details>
         </Section> }
 
+        { /* Archive drawer: closed threads with their clone kept; open one to wake it */ }
+        { archive.length > 0 && <Section>
+            <details>
+                <summary><Archive aria-hidden="true" strokeWidth={ 1.5 } />Archive <span>· { archive.length }{ archive_bytes > 0 && ` · ${ disk_size( archive_bytes ) }` }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></summary>
+                <ul>
+                    { archive.map( thread => <ClosedRow
+                        active={ thread.thread_id === open_id }
+                        at={ thread.archived.at || thread.closed_at }
+                        details={ archive_details( thread ) }
+                        key={ thread.thread_id }
+                        state="archived"
+                        thread_id={ thread.thread_id }
+                        title={ thread.name || thread.thread_id }
+                        word={ thread.archived.wake_at ? `Wakes ${ day_time( thread.archived.wake_at ) }` : `` }
+                    /> ) }
+                </ul>
+            </details>
+        </Section> }
+
         { /* History drawer: closed threads, resumable */ }
         <Section>
             <details>
-                <summary><History aria-hidden="true" strokeWidth={ 1.5 } />History { model.history.length > 0 && <span>· { model.history.length }</span> }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></summary>
-                { model.history.length > 0 && <HistorySearch>
+                <summary><History aria-hidden="true" strokeWidth={ 1.5 } />History { closed.length > 0 && <span>· { closed.length }</span> }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></summary>
+                { closed.length > 0 && <HistorySearch>
                     <Search aria-hidden="true" strokeWidth={ 1.5 } />
                     <input aria-label="Search history" onChange={ event => set_history_query( event.target.value ) } placeholder="Search closed threads" type="search" value={ history_query } />
                 </HistorySearch> }
-                { model.history.length === 0 && <Empty>{ model.fleet ? `No closed threads yet` : `History appears once the host dispatcher runs` }</Empty> }
+                { closed.length === 0 && <Empty>{ model.fleet ? `No closed threads yet` : `History appears once the host dispatcher runs` }</Empty> }
                 <ul>
                     { history.slice( 0, 60 ).map( thread => <HistoryRow key={ thread.thread_id }>
                         <StatusGlyph state="closed" />
-                        <a href={ `/t/${ thread.thread_id }` } onClick={ event => {
-                            event.preventDefault()
-                            window.history.pushState( {}, ``, `/t/${ thread.thread_id }` )
-                            window.dispatchEvent( new PopStateEvent( `popstate` ) )
-                        } }>{ thread.name || thread.thread_id }</a>
+                        <a href={ `/t/${ thread.thread_id }` } onClick={ open_closed( thread.thread_id ) }>{ thread.name || thread.thread_id }</a>
                         <small>{ [ thread.directory, thread.closed_at && `closed ${ ago( thread.closed_at ) } ago` ].filter( Boolean ).join( ` · ` ) }</small>
                         <Button $quiet onClick={ () => resume( thread ) } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Resume</Button>
                     </HistoryRow> ) }

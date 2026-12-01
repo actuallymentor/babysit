@@ -1,0 +1,76 @@
+import { useEffect, useRef, useState } from 'react'
+import { hold_order, settle_groups } from '../modules/group_order.js'
+
+/**
+ * Freeze reordering while a mouse or pen is over the element, and for
+ * `hold_ms` after any click in it (touch included), so a row never moves
+ * out from under the pointer.
+ * @param {number} [hold_ms=5000] - Hold after a click
+ * @returns {[boolean, Object]} Whether order is frozen, and handlers to spread on the element
+ */
+export const use_freeze = ( hold_ms = 5_000 ) => {
+
+    const [ hovering, set_hovering ] = useState( false )
+    const [ held, set_held ] = useState( false )
+    const timer = useRef( null )
+
+    useEffect( () => () => clearTimeout( timer.current ), [] )
+
+    const hold = () => {
+        clearTimeout( timer.current )
+        set_held( true )
+        timer.current = setTimeout( () => set_held( false ), hold_ms )
+    }
+
+    const bind = {
+        onPointerEnter: event => event.pointerType !== `touch` && set_hovering( true ),
+        onPointerLeave: () => set_hovering( false ),
+        onClickCapture: hold,
+    }
+
+    return [ hovering || held, bind ]
+
+}
+
+// Latest activity of a group = its freshest row
+const group_recent = group => Math.max( 0, ...group.rows.map( row => row.recent_at || 0 ) )
+
+/**
+ * Calm order for the sidebar: repo groups settle with a freshness margin
+ * (see `settle_groups`); while frozen, groups and the rows of every list keep
+ * the order last shown and the pending order applies once it thaws.
+ * @param {Object} input
+ * @param {{ key: string, rows: Object[] }[]} input.groups - Repo groups in natural order
+ * @param {Object<string, Object[]>} input.lists - Other row lists by name (needs, loops, quiet)
+ * @param {boolean} frozen - Hold the current order
+ * @returns {{ groups: Object[], lists: Object<string, Object[]> }}
+ */
+export const use_calm_order = ( { groups, lists }, frozen ) => {
+
+    const memory = useRef( { groups: [], rows: {} } )
+    const { groups: shown_groups, rows: shown_rows } = memory.current
+
+    const group_keys = frozen
+        ? hold_order( shown_groups, groups.map( group => group.key ) )
+        : settle_groups( shown_groups, groups.map( group => ( { key: group.key, recent_at: group_recent( group ) } ) ) )
+
+    const hold = ( name, rows ) => frozen ? hold_order( shown_rows[ name ] || [], rows, row => row.thread_id ) : rows
+    const by_key = new Map( groups.map( group => [ group.key, group ] ) )
+    const calm_groups = group_keys.map( key => by_key.get( key ) ).map( group => ( { ...group, rows: hold( `repo:${ group.key }`, group.rows ) } ) )
+    const calm_lists = Object.fromEntries( Object.entries( lists ).map( ( [ name, rows ] ) => [ name, hold( name, rows ) ] ) )
+
+    // Remember what was shown once it is on screen
+    useEffect( () => {
+        const ids = rows => rows.map( row => row.thread_id )
+        memory.current = {
+            groups: group_keys,
+            rows: Object.fromEntries( [
+                ...calm_groups.map( group => [ `repo:${ group.key }`, ids( group.rows ) ] ),
+                ...Object.entries( calm_lists ).map( ( [ name, rows ] ) => [ name, ids( rows ) ] ),
+            ] ),
+        }
+    } )
+
+    return { groups: calm_groups, lists: calm_lists }
+
+}

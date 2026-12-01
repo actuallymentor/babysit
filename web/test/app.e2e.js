@@ -239,6 +239,94 @@ try {
         await page.waitForFunction( () => !document.querySelector( `[aria-label="New thread in babysit"]` ) )
     } )
 
+    await step( `loops: own section, routine runs stay out of Needs you until + Loops`, async () => {
+        // The View popover from the step before covers the Needs you corner
+        await page.keyboard.press( `Escape` )
+        await go( page, `/` )
+        await page.waitForSelector( `#loops-heading` )
+        const loops = await page.$$eval( `section[aria-labelledby="loops-heading"] [data-thread]`, items => items.map( item => item.dataset.thread ) )
+        assert.deepEqual( loops.sort(), [ `th-triage`, `th-wait` ] )
+        // Loops leave the repo groups
+        assert.equal( await page.$( `section[aria-labelledby="threads-heading"] [data-thread="th-wait"]` ), null )
+        assert.match( await text_of( page, `section[aria-labelledby="loops-heading"]` ), /next in/ )
+
+        // th-triage finished a run (needs: done): routine for a loop
+        assert.equal( await page.$( `#needs-heading + ul [data-thread="th-triage"]` ), null )
+        await page.click( `section[aria-labelledby="needs-heading"] button::-p-text(Loops)` )
+        const prefs = await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.include_loops === true )
+        assert.equal( prefs.body.patch.view.include_quiet, false )
+        await page.waitForSelector( `#needs-heading + ul [data-thread="th-triage"]` )
+        assert.equal( await page.$eval( `section[aria-labelledby="needs-heading"] button::-p-text(Loops)`, button => button.getAttribute( `aria-pressed` ) ), `true` )
+
+        // The board (desktop home) follows the same toggle
+        assert.ok( await page.$( `main section[aria-label="Needs you"] ::-p-text(Inbox triage)` ) )
+        await page.click( `section[aria-labelledby="needs-heading"] button::-p-text(Loops)` )
+        await page.waitForFunction( () => !document.querySelector( `#needs-heading + ul [data-thread="th-triage"]` ) )
+        assert.equal( await page.$( `main ::-p-text(Inbox triage)` ), null )
+
+        // + Quiet brings parked threads to the board
+        await page.click( `main header button::-p-text(Quiet)` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.include_quiet === true )
+        await page.waitForSelector( `main ::-p-text(Host mode spike)` )
+    } )
+
+    await step( `archive: drawer with sizes, archived thread banner, wake and close for good`, async () => {
+        await go( page, `/` )
+        await click_text( page, `summary`, `Archive` )
+        assert.match( await text_of( page, `summary::-p-text(Archive)` ), /Archive · 4 · 2 GB/ )
+        const archived = await page.$$eval( `details[open] li[data-state="archived"]`, items => items.map( item => item.dataset.thread ) )
+        assert.deepEqual( archived, [ `th-arch-1`, `th-arch-2`, `th-arch-3`, `th-arch-4` ] )
+        assert.match( await text_of( page, `[data-thread="th-arch-1"]` ), /Wakes .*couchcaster · 1 queued · 640 MB/ )
+        // History holds only plain closed threads
+        assert.match( await text_of( page, `summary::-p-text(History)` ), /History · 4/ )
+
+        await page.click( `[data-thread="th-arch-1"] a` )
+        await page.waitForSelector( `[aria-label="Archived thread"]` )
+        const banner = await text_of( page, `[aria-label="Archived thread"]` )
+        assert.match( banner, /Archived 9 days ago\. Nothing is running\./ )
+        assert.match( banner, /Kept: clone \(640 MB\), transcript, 1 queued message \(paused\), pins and labels\./ )
+        assert.equal( await page.$( `main ::-p-text(This thread is closed)` ), null )
+
+        // Change wake date: only wake_at, nothing launches
+        await click_text( page, `[aria-label="Archived thread"] button`, `Change wake date` )
+        // datetime-local typing is locale-bound: set it the way React hears it
+        await page.$eval( `#wake-at`, input => {
+            Object.getOwnPropertyDescriptor( HTMLInputElement.prototype, `value` ).set.call( input, `2030-01-01T09:00` )
+            input.dispatchEvent( new Event( `input`, { bubbles: true } ) )
+        } )
+        await click_text( page, `[aria-label="Archived thread"] button`, `Save wake date` )
+        const schedule = await posted( request => request.body?.kind === `wake` )
+        assert.equal( schedule.body.thread_id, `th-arch-1` )
+        assert.match( schedule.body.wake_at, /^2030-01-01T/ )
+        assert.equal( schedule.body.text, undefined )
+
+        // Close for good confirms, then unarchives
+        await click_text( page, `[aria-label="Archived thread"] button`, `Close for good` )
+        await page.waitForSelector( `dialog[open] [data-confirm]` )
+        await page.click( `dialog[open] [data-confirm]` )
+        await posted( request => request.body?.kind === `unarchive` && request.body.thread_id === `th-arch-1` )
+        await page.waitForFunction( () => !document.querySelector( `[aria-label="Archived thread"]` ) )
+
+        // Wake and send… wakes with a first message
+        await go( page, `/t/th-arch-2` )
+        await click_text( page, `[aria-label="Archived thread"] button`, `Wake and send` )
+        await page.type( `#wake-text`, `Pick it back up` )
+        await page.click( `[aria-label="Archived thread"] form button[type="submit"]` )
+        const woken = await posted( request => request.body?.kind === `wake` && request.body.thread_id === `th-arch-2` )
+        assert.equal( woken.body.text, `Pick it back up` )
+        await page.waitForSelector( `section[aria-labelledby="threads-heading"] [data-thread="th-arch-2"]` )
+    } )
+
+    await step( `archive confirm says what is kept`, async () => {
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `[aria-label="Thread actions"]` )
+        await page.click( `[aria-label="Thread actions"]` )
+        await click_text( page, `[role="menuitem"]`, `Archive` )
+        await page.waitForSelector( `dialog[open] [data-confirm]` )
+        assert.match( await text_of( page, `dialog[open]` ), /Closes the session and frees its memory\. Keeps the clone, transcript, queue, pins and labels; wake it any time\./ )
+        await click_text( page, `dialog[open] button`, `Cancel` )
+    } )
+
     await step( `capability gating: old monitor shows restart notices`, async () => {
         await go( page, `/t/th-parked` )
         await page.waitForSelector( `[aria-label="Timeline"]` )

@@ -74,13 +74,14 @@ const COLUMN_TITLES = { needs: `Needs you`, running: `Running`, waiting: `Waitin
 
 /**
  * The status columns: needs / running / waiting / idle, read-only, no drag.
+ * Loops and quiet threads join only when toggled in (+ Loops / + Quiet).
  * Shared by the State board and the desktop home.
  */
 export function BoardColumns() {
     const model = use_model()
     return <Columns>
         { BOARD_COLUMNS.map( column => {
-            const rows = column === `needs` ? model.needs : model.rows.filter( row => column_of( row ) === column )
+            const rows = column === `needs` ? model.needs : model.board.filter( row => column_of( row ) === column )
             return <Column aria-label={ COLUMN_TITLES[ column ] } key={ column }>
                 <h2>{ COLUMN_TITLES[ column ] } · { rows.length }</h2>
                 { rows.map( row => <ThreadCard key={ row.thread_id } row={ row } /> ) }
