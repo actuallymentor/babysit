@@ -92,6 +92,13 @@ describe( `credential coverage`, () => {
     const codex = get_agent( `codex` )
     const opencode = get_agent( `opencode` )
 
+    it( `codex pins its SQLite home only inside Docker`, () => {
+        // /home/node is the container's home; host Codex keeps its own paths
+        expect( codex.extra_env() ).toEqual( { CODEX_SQLITE_HOME: `/home/node/.codex/sqlite` } )
+        expect( codex.extra_env( { yolo: true } ) ).toEqual( { CODEX_SQLITE_HOME: `/home/node/.codex/sqlite` } )
+        expect( codex.extra_env( { host: true } ) ).toEqual( {} )
+    } )
+
     it( `codex resolves the OAuth auth.json file from host CODEX_HOME`, () => {
         // codex login writes to `${CODEX_HOME}/auth.json` when CODEX_HOME is
         // set. Hardcoding ~/.codex/auth.json silently mounts stale creds for

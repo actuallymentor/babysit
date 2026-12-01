@@ -4,6 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 
 import { claude, startup_dialog } from '../src/agents/claude.js'
+import { codex, startup_dialog as codex_startup_dialog } from '../src/agents/codex.js'
 import { start_monitor } from '../src/babysit/monitor.js'
 import { is_initial_prompt_ready } from '../src/cli/start.js'
 import { defer_initial_prompt, deliver_initial_prompt, initial_prompt_path, owes_initial_prompt, release_initial_prompt_claim } from '../src/sessions/initial_prompt.js'
@@ -37,6 +38,40 @@ describe( `Claude startup dialogs`, () => {
         expect( startup_dialog( composer ) ).toBeNull()
         expect( startup_dialog( `> what does "Quick safety check" mean?\n⏺ It is Claude's folder trust prompt.\n${ composer }` ) ).toBeNull()
         expect( startup_dialog( `${ trust }\n${ `⏺ output line\n`.repeat( 45 ) }` ) ).toBeNull()
+    } )
+
+} )
+
+describe( `Codex startup dialogs`, () => {
+
+    const codex_fixture = name => readFileSync( new URL( `./fixtures/codex/${ name }`, import.meta.url ), `utf8` )
+
+    // Captured from codex 0.171 in a fresh git repo (path anonymised)
+    const trust = codex_fixture( `trust-dialog-0.171.txt` )
+    const intro = codex_fixture( `intro-before-trust-0.171.txt` )
+    const composer = codex_fixture( `idle-placeholder-0.171.txt` )
+    // Reconstructed from the E11 spike notes (blocking update modal, 0.171)
+    const update = `  ✨ Update available! 0.171.0 -> 0.172.0\n\n› 1. Update now\n  2. Skip\n  3. Skip until next version\n\n  Press enter to continue\n`
+    const sign_in = `  Welcome to Codex\n\n  Sign in to Codex\n\n› 1. Sign in with ChatGPT\n  2. Provide your own API key\n\n  Press enter to continue\n`
+
+    it( `names the trust, update and onboarding screens`, () => {
+        expect( codex_startup_dialog( trust ) ).toBe( `trust` )
+        expect( codex_startup_dialog( update ) ).toBe( `update` )
+        expect( codex_startup_dialog( sign_in ) ).toBe( `onboarding` )
+        expect( codex.startup_dialog ).toBe( codex_startup_dialog )
+    } )
+
+    it( `keeps every dialog, and the intro frame painted before trust, from counting as ready`, () => {
+        [ trust, update, sign_in, intro ].forEach( screen => expect( is_initial_prompt_ready( codex, screen ) ).toBe( false ) )
+        expect( is_initial_prompt_ready( codex, composer ) ).toBe( true )
+    } )
+
+    it( `ignores the same words in history above a live composer, empty or drafted`, () => {
+        const history = `› what does "Trust this folder?" mean\n\n• It is Codex's trust prompt: 1. Trust and continue, 2. Back.\n\n`
+        expect( codex_startup_dialog( composer ) ).toBeNull()
+        expect( codex_startup_dialog( `${ history }${ composer }` ) ).toBeNull()
+        expect( codex_startup_dialog( `${ history }› half-typed draft\n\n  ? for shortcuts\n` ) ).toBeNull()
+        expect( codex_startup_dialog( `${ trust }\n${ `• output line\n`.repeat( 25 ) }` ) ).toBeNull()
     } )
 
 } )

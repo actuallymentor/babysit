@@ -51,6 +51,17 @@ describe( `adapter screen knowledge`, () => {
         expect( opencode.owned_dialog( `Select variant esc\n` ) ).toBe( true )
     } )
 
+    test( `Codex 0.171 trust and update modals block readiness even with a composer behind them`, () => {
+        const { initial_prompt_ready, screen } = get_agent( `codex` )
+        const composer = `› Ask Codex to do anything\n\n  ? for shortcuts`
+        expect( initial_prompt_ready( composer ) ).toBe( true )
+        for( const blocker of [ `Trust this folder? Codex can read, edit, and run files here`, `› 1. Trust and continue`, `› 1. Update now`, `  3. Skip until next version` ] ) {
+            expect( initial_prompt_ready( `${ composer }\n${ blocker }` ) ).toBe( false )
+        }
+        // The dialog's selected option is not an empty composer
+        expect( screen.composer( `  Trust this folder?\n› 1. Trust and continue\n  2. Back to Agent Command Center\n\n  enter continue · esc back` ) ).toBe( false )
+    } )
+
     test( `Codex has no terminal controller, and waits out a busy turn first`, async () => {
         await expect( terminal_control( { agent: `codex`, operation: `model`, value: `x`, ...io( `›` ) } ) )
             .rejects.toMatchObject( { code: `CONTROL_UNSUPPORTED` } )

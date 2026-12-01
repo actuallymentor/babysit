@@ -46,9 +46,15 @@ const refresh_free = ( credential, now = Date.now() ) => {
 
 const INITIAL_PROMPT_BLOCKERS = [
     /\b(?:model|directory):\s*loading\b/i,
+    // 0.171 paints the logo and a composer for ~0.6s before the trust dialog replaces them
+    /⣿{4,}/,
     /Update available/i,
+    /Update now/i,
+    /Skip until next version/i,
     /Press enter to continue/i,
     /Do you trust the contents of this directory/i,
+    /Trust this folder\?/i,
+    /Trust and continue/i,
     /Choose an approval mode/i,
     /Sign in to Codex/i,
 ]
@@ -59,6 +65,42 @@ const is_initial_prompt_ready = output => {
     const has_startup_blocker = INITIAL_PROMPT_BLOCKERS.some( pattern => pattern.test( output ) )
 
     return has_composer && !has_startup_blocker
+
+}
+
+// Startup dialogs that own the pane before the composer is usable. Both
+// defaults are dangerous: trust Enter persists trust into the user's
+// config.toml, update Enter updates the codex binary mid-session.
+const STARTUP_DIALOGS = [
+    [ `trust`, [ /Trust this folder\?/i, /Trust and continue/i, /Do you trust the contents of this directory/i ] ],
+    [ `update`, [ /Update now/i, /Skip until next version/i, /Update available/i ] ],
+    [ `onboarding`, [ /Sign in to Codex/i, /Choose an approval mode/i, /Press enter to continue/i ] ],
+]
+
+// Dialogs are short; the logo above them is blank-padded
+const STARTUP_DIALOG_LINES = 20
+
+// A live composer near the bottom, empty or drafted: a `›` row that is not a
+// dialog's numbered option (`› 1. Trust and continue`)
+const has_bottom_composer = screen => screen.split( `\n` )
+    .filter( line => line.trim() )
+    .slice( -8 )
+    .some( line => /^\s*›(?!\s*\d+\.)/.test( line ) )
+
+/**
+ * Name the startup dialog holding the pane bottom. Only the bottom counts:
+ * the same words in transcript history above a live composer never match.
+ * @param {string} screen - ANSI-free pane capture
+ * @returns {'trust'|'update'|'onboarding'|null} Dialog kind
+ */
+export const startup_dialog = screen => {
+
+    if( has_bottom_composer( screen ) ) return null
+
+    const tail = screen.split( `\n` ).filter( line => line.trim() ).slice( -STARTUP_DIALOG_LINES ).join( `\n` )
+    const [ kind ] = STARTUP_DIALOGS.find( ( [ , patterns ] ) => patterns.some( pattern => pattern.test( tail ) ) ) || []
+
+    return kind || null
 
 }
 
@@ -195,6 +237,9 @@ export const codex = {
     // reject every known startup blocker before typing.
     initial_prompt_ready: is_initial_prompt_ready,
 
+    // Gates monitor input and defers the initial prompt while a dialog shows
+    startup_dialog,
+
     // Pane knowledge: activity, owned dialogs, composer drafts, native controls
     screen: codex_screen,
 
@@ -206,12 +251,14 @@ export const codex = {
      * Keep Codex's newer SQLite-backed state under CODEX_HOME too. The
      * matching Docker volume is mounted in docker/run.js; the env var covers
      * Codex versions that would otherwise choose a temp sqlite home in some
-     * sandbox modes.
+     * sandbox modes. Host Codex keeps its own state paths: /home/node is
+     * the container's home, not the user's.
+     * @param {Object} [mode={}] - Launch mode
      * @returns {Object} Environment variables
      */
-    extra_env: () => ( {
+    extra_env: ( mode = {} ) => mode.host ? {} : {
         CODEX_SQLITE_HOME: `/home/node/.codex/sqlite`,
-    } ),
+    },
 
     // Codex has no documented brew formula and no built-in self-update — the
     // canonical upgrade path per OpenAI's docs is `npm install -g @openai/codex@latest`.
