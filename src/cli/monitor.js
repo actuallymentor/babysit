@@ -9,7 +9,8 @@ import { log } from '../utils/log.js'
 import { load_session, session_original_workspace, session_workspace, update_session } from '../sessions/store.js'
 import { load_config } from '../babysit/yaml.js'
 import { get_agent, retired_agent_message } from '../agents/index.js'
-import { build_system_prompt } from '../modes/prompt.js'
+import { build_system_prompt, ensure_clone_safety_prompt } from '../modes/prompt.js'
+import { deliver_initial_prompt } from '../sessions/initial_prompt.js'
 import { credential_state_tmpfiles, session_credential_states, setup_credentials } from '../credentials/index.js'
 import { start_monitor } from '../babysit/monitor.js'
 import { create_watchdog } from '../babysit/watchdog.js'
@@ -119,13 +120,16 @@ export const mode_from_modifiers = ( modifiers = [] ) => Object.fromEntries(
     Object.entries( flags_from_modifiers( modifiers ) ).filter( ( [ key ] ) => key !== `loop` )
 )
 
+// Real paths for the host prompt fragments (Docker ignores them)
+const prompt_paths = session => ( { workspace: session_workspace( session ), original: session_original_workspace( session ) } )
+
 /**
  * Load babysit config for a detached monitor using the original launch mode.
  * @param {Object} session - Stored session metadata
  * @returns {{ config: Object, rules: Array }} Parsed config and rules
  */
 export const load_monitor_config = ( session = {} ) => load_config( session_workspace( session ), {
-    default_initial_prompt: build_system_prompt( mode_from_modifiers( session.modifiers ) ),
+    default_initial_prompt: build_system_prompt( mode_from_modifiers( session.modifiers ), prompt_paths( session ) ),
     config_path: session.config_path || null,
     source_dir: session.clone ? session_original_workspace( session ) : null,
 } )
@@ -466,8 +470,8 @@ export const cmd_monitor = async ( cmd ) => {
         const reset_controller = create_reset_controller( session, {
             clear_command: agent.reset_command || null,
             prompt: async () => {
-                const { resolve_initial_prompt, ensure_clone_safety_prompt } = await import( './start.js' )
-                return ensure_clone_safety_prompt( resolve_initial_prompt( load_monitor_config( session ).config ), mode_from_modifiers( session.modifiers ) )
+                const { resolve_initial_prompt } = await import( './start.js' )
+                return ensure_clone_safety_prompt( resolve_initial_prompt( load_monitor_config( session ).config ), mode_from_modifiers( session.modifiers ), prompt_paths( session ) )
             },
             send_text,
             wait_ready: async () => {
@@ -494,6 +498,9 @@ export const cmd_monitor = async ( cmd ) => {
                 quiet_minutes,
             } ),
         } ) : null
+
+        // A launch prompt the agent was not ready for waits for the tick to deliver it
+        const { is_initial_prompt_ready } = await import( './start.js' )
 
         await start_monitor( {
             session_name: session.tmux_session,
@@ -547,6 +554,11 @@ export const cmd_monitor = async ( cmd ) => {
                 }
             },
             input_allowed: () => input_allowed( load_session( session.babysit_id ) ),
+            initial_prompt: {
+                state: () => load_session( session.babysit_id )?.initial_prompt_state,
+                ready: screen => is_initial_prompt_ready( agent, screen ),
+                deliver: target => deliver_initial_prompt( session.babysit_id, target ),
+            },
             // The record decides each tick; Docker is asked at most every
             // FROZEN_RECHECK_MS whether a mark is stale (reboot, outside
             // unpause, a freeze killed before its pause), the first time at once

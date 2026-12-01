@@ -1,0 +1,180 @@
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+
+import { claude, startup_dialog } from '../src/agents/claude.js'
+import { start_monitor } from '../src/babysit/monitor.js'
+import { is_initial_prompt_ready } from '../src/cli/start.js'
+import { defer_initial_prompt, deliver_initial_prompt, initial_prompt_path, owes_initial_prompt } from '../src/sessions/initial_prompt.js'
+import { load_session, save_session } from '../src/sessions/store.js'
+
+const fixture = name => readFileSync( new URL( `./fixtures/claude/${ name }`, import.meta.url ), `utf8` )
+
+// Verbatim from the S0 spike (Claude 2.1.330): folder trust and the API-key prompt
+const trust = fixture( `trust-dialog-2.1.330.txt` )
+const trust_numbered = fixture( `trust-dialog-numbered.txt` )
+const api_key = fixture( `api-key-dialog.txt` )
+const theme = ` Let's get started.\n\n Choose the text style that looks best with your terminal\n ❯ 1. Dark mode ✔\n   2. Light mode\n`
+const composer = ` ✻ Welcome to Claude Code v2.1.330\n\n────────────────\n❯ \n────────────────\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n`
+
+describe( `Claude startup dialogs`, () => {
+
+    it( `names the trust, API-key and onboarding screens, numbered or not`, () => {
+        expect( startup_dialog( trust ) ).toBe( `trust` )
+        expect( startup_dialog( trust_numbered ) ).toBe( `trust` )
+        expect( startup_dialog( api_key ) ).toBe( `api_key` )
+        expect( startup_dialog( theme ) ).toBe( `onboarding` )
+        expect( claude.startup_dialog ).toBe( startup_dialog )
+    } )
+
+    it( `keeps every dialog from counting as ready (the readiness contract stays boolean)`, () => {
+        [ trust, trust_numbered, api_key, theme ].forEach( screen => expect( is_initial_prompt_ready( claude, screen ) ).toBe( false ) )
+        expect( is_initial_prompt_ready( claude, composer ) ).toBe( true )
+    } )
+
+    it( `ignores the same words in history above a live composer`, () => {
+        expect( startup_dialog( composer ) ).toBeNull()
+        expect( startup_dialog( `> what does "Quick safety check" mean?\n⏺ It is Claude's folder trust prompt.\n${ composer }` ) ).toBeNull()
+        expect( startup_dialog( `${ trust }\n${ `⏺ output line\n`.repeat( 45 ) }` ) ).toBeNull()
+    } )
+
+} )
+
+describe( `deferred initial prompt`, () => {
+
+    const id = `20261201-120000-abcdef123456`
+    let directory
+
+    beforeEach( () => {
+        directory = mkdtempSync( join( tmpdir(), `babysit-initial-prompt-` ) )
+        save_session( { babysit_id: id, tmux_session: `babysit_test` }, { directory } )
+    } )
+
+    afterEach( () => rmSync( directory, { recursive: true, force: true } ) )
+
+    const state = () => load_session( id, { directory } ).initial_prompt_state
+
+    it( `parks the prompt owner-only and marks the record pending`, () => {
+        defer_initial_prompt( id, `Fix the bug`, { directory } )
+
+        const path = initial_prompt_path( id, { directory } )
+        expect( readFileSync( path, `utf8` ) ).toBe( `Fix the bug` )
+        expect( statSync( path ).mode & 0o777 ).toBe( 0o600 )
+        expect( statSync( join( directory, id ) ).mode & 0o777 ).toBe( 0o700 )
+        expect( state() ).toBe( `pending` )
+        expect( owes_initial_prompt( state() ) ).toBe( true )
+    } )
+
+    it( `delivers once, then marks it sent and removes the file`, async () => {
+        const sent = []
+        defer_initial_prompt( id, `Fix the bug`, { directory } )
+
+        expect( await deliver_initial_prompt( id, `%7`, { directory, send: async ( ...args ) => sent.push( args ) } ) ).toBe( true )
+        expect( await deliver_initial_prompt( id, `%7`, { directory, send: async ( ...args ) => sent.push( args ) } ) ).toBe( false )
+
+        expect( sent ).toEqual( [ [ `%7`, `Fix the bug`, { redact: true } ] ] )
+        expect( state() ).toBe( `sent` )
+        expect( owes_initial_prompt( state() ) ).toBe( false )
+        expect( existsSync( initial_prompt_path( id, { directory } ) ) ).toBe( false )
+    } )
+
+    it( `keeps the prompt pending when the paste fails`, async () => {
+        defer_initial_prompt( id, `Fix the bug`, { directory } )
+
+        const failing = deliver_initial_prompt( id, `%7`, { directory, send: async () => {
+            throw new Error( `tmux gone` )
+        } } )
+
+        await expect( failing ).rejects.toThrow( `tmux gone` )
+        expect( state() ).toBe( `pending` )
+        expect( existsSync( initial_prompt_path( id, { directory } ) ) ).toBe( true )
+    } )
+
+    it( `releases the gate when the file vanished`, async () => {
+        defer_initial_prompt( id, `Fix the bug`, { directory } )
+        rmSync( initial_prompt_path( id, { directory } ) )
+
+        expect( await deliver_initial_prompt( id, `%7`, { directory, send: async () => {} } ) ).toBe( false )
+        expect( owes_initial_prompt( state() ) ).toBe( false )
+    } )
+
+} )
+
+describe( `monitor input while a startup dialog shows`, () => {
+
+    // Runs the real monitor over a scripted pane, one screen per tick.
+    // `extra` gets the tick counter and returns more monitor options.
+    const run = async ( screens, extra = () => ( {} ) ) => {
+        const seen = { actions: [], keys: [], web: [], control: [] }
+        let tick = 0
+        await start_monitor( {
+            session_name: `babysit_test`,
+            config: { idle_timeout_s: 1 },
+            rules: [ { on: { type: `regex`, value: /trust|ready|API key/i }, do: { text: `rule text` }, timeout_s: null, last_fired_at: 0 } ],
+            agent: claude,
+            approve_dialogs: true,
+            web_bridge: {
+                tmux_target: `%3`,
+                publish: async () => {},
+                process_requests: async ( flags = {} ) => ( seen.web.push( flags.submit_blocked ), { sent: false } ),
+                close: async () => {},
+            },
+            control_bridge: { busy: false, revision: 0, tick: flags => seen.control.push( flags.blocked ), close: async () => {} },
+            has_session_fn: async () => tick < screens.length,
+            capture_pane_fn: async () => screens[ tick++ ],
+            publish_agent_status_fn: async ( { agent_status } ) => agent_status,
+            publish_model_fn: async () => true,
+            set_next_turn_fn: async () => true,
+            write_loop_deadline_fn: () => {},
+            execute_action_fn: async ( target, action ) => seen.actions.push( [ tick, action.text ] ),
+            send_keys_fn: async ( ...args ) => seen.keys.push( args ),
+            on_exit: async () => {},
+            wait_fn: async () => {},
+            ...extra( () => tick ),
+        } )
+        return seen
+    }
+
+    it( `fires no rule, YOLO answer or control/web submission until the dialog clears`, async () => {
+        const seen = await run( [ trust, trust_numbered, api_key ] )
+
+        expect( seen.actions ).toEqual( [] )
+        expect( seen.keys ).toEqual( [] )
+        expect( seen.web.every( Boolean ) ).toBe( true )
+        expect( seen.control.every( Boolean ) ).toBe( true )
+    } )
+
+    it( `delivers a deferred prompt on the first ready tick, then lets rules run`, async () => {
+        const id = `20261201-130000-abcdef123456`
+        const directory = mkdtempSync( join( tmpdir(), `babysit-initial-prompt-` ) )
+        const sent = []
+
+        try {
+            save_session( { babysit_id: id, tmux_session: `babysit_test` }, { directory } )
+            defer_initial_prompt( id, `Fix the bug`, { directory } )
+
+            const seen = await run( [ trust, trust, composer, composer, composer, `${ composer }ready` ], tick => ( {
+                initial_prompt: {
+                    state: () => load_session( id, { directory } ).initial_prompt_state,
+                    ready: screen => is_initial_prompt_ready( claude, screen ),
+                    deliver: target => deliver_initial_prompt( id, target, { directory, send: async ( ...args ) => sent.push( [ tick(), ...args ] ) } ),
+                },
+            } ) )
+
+            // Typed once, into the web bridge's pane, after the dialog cleared
+            expect( sent ).toEqual( [ [ 3, `%3`, `Fix the bug`, { redact: true } ] ] )
+            expect( load_session( id, { directory } ).initial_prompt_state ).toBe( `sent` )
+            expect( existsSync( initial_prompt_path( id, { directory } ) ) ).toBe( false )
+            // Web messages waited on the dialog and on the owed prompt, then flowed
+            expect( seen.web.slice( 0, 2 ) ).toEqual( [ true, true ] )
+            expect( seen.web.at( -1 ) ).toBe( false )
+            // The rule only fired once the prompt was in
+            expect( seen.actions.length ).toBeGreaterThan( 0 )
+            expect( seen.actions.every( ( [ at ] ) => at > 3 ) ).toBe( true )
+        } finally {
+            rmSync( directory, { recursive: true, force: true } )
+        }
+    } )
+
+} )

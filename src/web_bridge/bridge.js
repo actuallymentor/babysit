@@ -728,13 +728,15 @@ export const create_web_bridge = ( {
          * Claim and handle a bounded request batch before monitor rules run.
          * @param {Object} [options]
          * @param {boolean} [options.frozen=false] - Monitor stood down: actions only, no typing into the paused pane
+         * @param {boolean} [options.submit_blocked=false] - A startup dialog or an owed launch prompt: keys pass, messages wait
          * @returns {Promise<{ sent: boolean, processed: number }>} Batch outcome
          */
-        async process_requests( { frozen = false } = {} ) {
+        async process_requests( { frozen = false, submit_blocked = false } = {} ) {
 
-            // An attached message keeps its place in line
-            if( staged_sends.length && !frozen ) return { sent: await deliver_staged(), processed: 1 }
-            if( staging || staged_sends.length ) return { sent: false, processed: 0 }
+            // An attached message keeps its place in line; keys still reach a
+            // startup dialog meanwhile, since new messages are refused until it clears
+            if( staged_sends.length && !frozen && !submit_blocked ) return { sent: await deliver_staged(), processed: 1 }
+            if( staging || staged_sends.length && !submit_blocked ) return { sent: false, processed: 0 }
 
             // Preserve the cursor across bounded scans. Restarting at entry one
             // lets requests for other sessions starve this monitor indefinitely.
@@ -813,6 +815,8 @@ export const create_web_bridge = ( {
                         continue
                     }
                     if( frozen ) throw new RejectedRequest( `Session is frozen; unfreeze it first` )
+                    // Its Enter would answer the dialog (trust defaults to "No, exit")
+                    if( submit_blocked && request.kind !== `keys` ) throw new RejectedRequest( `The agent is showing a startup dialog or taking its launch prompt; answer it with keys, then send again` )
 
                     if( request.kind === `keys` ) {
                         await send_keys_fn( tmux_target, ...request.keys.map( key => TMUX_KEYS[ key ] ) )

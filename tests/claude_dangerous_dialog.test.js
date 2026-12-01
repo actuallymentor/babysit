@@ -66,6 +66,12 @@ describe( `Claude YOLO dialog`, () => {
         expect( find_yolo_dialog( dialog( `You've hit your limit. Keep going?`, [ `Yes, use extra usage`, `No` ] ) ) ).toBeNull()
     } )
 
+    test( `never answers the 2.1.330 folder trust dialog: its default is "No, exit"`, () => {
+        expect( find_yolo_dialog( fixture( `trust-dialog-2.1.330.txt` ) ) ).toBeNull()
+        expect( find_yolo_dialog( fixture( `trust-dialog-numbered.txt` ) ) ).toBeNull()
+        expect( find_yolo_dialog( fixture( `api-key-dialog.txt` ) ) ).toBeNull()
+    } )
+
     test( `leaves defaults that do not approve`, () => {
         expect( find_yolo_dialog( dialog( `Do you want to use this API key?`, [ `No (recommended)`, `Yes` ] ) ) ).toBeNull()
         expect( find_yolo_dialog( dialog( `What should happen next?`, [ `Retry`, `Skip` ] ) ) ).toBeNull()

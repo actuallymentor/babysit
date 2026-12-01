@@ -3,6 +3,7 @@ import {
     cmd_list,
     observe_session_activity,
     format_session_directory,
+    format_session_flags,
     format_session_status_label,
     format_session_tree,
     print_active_sessions_table,
@@ -382,6 +383,11 @@ describe( `format_session_status_label`, () => {
             pwd: `/home/mentor/dev/benchmark-server-PRIVATE`,
             modifiers: [ `yolo`, `docker`, `clone` ],
         } ) ).toBe( `Check out settings · dev/benchmark-server-PRIVATE · [yolo, docker, clone]` )
+    } )
+
+    it( `shows the host modifier in the status bar and the list flags column`, () => {
+        expect( format_session_status_label( { pwd: `/home/me/dev/app`, modifiers: [ `host`, `clone` ] } ) ).toBe( `dev/app · [host, clone]` )
+        expect( format_session_flags( [ `host`, `yolo` ], [ `on:idle/30m` ] ) ).toBe( `host,yolo,on:idle/30m` )
     } )
 
     it( `omits unavailable names and empty flag groups`, () => {
