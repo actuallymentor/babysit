@@ -6,7 +6,7 @@ import { log } from '../utils/log.js'
 import { append_journal, read_thread_meta, update_thread_meta } from './journal.js'
 
 /**
- * TL;DR + "where we're at": a small model reads what happened since the last
+ * TL;DR + "where we're at": a workhorse model reads what happened since the last
  * summary and answers JSON { substantial, tldr, summary, plan }. The summary
  * is a three-sentence catch-up: now, needs from you, ahead. A TL;DR
  * entry lands only when it judged the stretch substantial; summary and plan
@@ -14,10 +14,11 @@ import { append_journal, read_thread_meta, update_thread_meta } from './journal.
  * logged and skipped. Kill switch: `web: { summaries: false }` in
  * ~/.babysitrc.yaml.
  *
- * Model per family, same login as the session (decisions file):
- *   Claude  → Haiku over HTTPS with the session account's setup-token;
- *             without one, `claude -p --model haiku` inside the container
- *   Codex / OpenCode → `codex exec -m <codex_small_model>` inside the container
+ * Model per family, same login as the session. Workhorses, not the smallest
+ * models (user decision 2026-12-01: these summaries are worth a good model):
+ *   Claude  → Opus over HTTPS with the session account's setup-token;
+ *             without one, `claude -p --model opus` inside the container
+ *   Codex / OpenCode → `codex exec -m <codex_summary_model>` inside the container
  */
 
 export const MIN_NEW_CHARS = 200
@@ -29,22 +30,23 @@ const MAX_PLAN = 12
 const EXEC_TIMEOUT_MS = 120_000
 const FETCH_TIMEOUT_MS = 60_000
 
-// Smallest listed model in Codex's own catalog (~/.codex/models_cache.json, CLI 0.171):
-// "gpt-6-luna — Fast and affordable model for easier tasks". Config: web.codex_small_model
-export const CODEX_SMALL_MODEL = `gpt-6-luna`
-const CLAUDE_SMALL_MODEL = `claude-haiku-5-5`
+// Workhorse of each family. Config: web.codex_summary_model (legacy: web.codex_small_model)
+export const CODEX_SUMMARY_MODEL = `gpt-6.2-sol`
+const CLAUDE_SUMMARY_MODEL = `claude-opus-5-5`
 // OAuth subscription tokens only answer requests that identify as Claude Code
 const CLAUDE_CODE_IDENTITY = `You are Claude Code, Anthropic's official CLI for Claude.`
 
 /**
  * @param {Object} [options] - `{ read_global }` seam
- * @returns {{ enabled: boolean, codex_small_model: string }}
+ * @returns {{ enabled: boolean, codex_summary_model: string }}
  */
 export const summary_settings = ( { read_global = read_global_config } = {} ) => {
     const web = read_global()?.web || {}
+    const valid = value => typeof value === `string` && /^[\w.-]{1,64}$/.test( value )
+    const configured = [ web.codex_summary_model, web.codex_small_model ].find( valid )
     return {
         enabled: web.summaries !== false,
-        codex_small_model: typeof web.codex_small_model === `string` && /^[\w.-]{1,64}$/.test( web.codex_small_model ) ? web.codex_small_model : CODEX_SMALL_MODEL,
+        codex_summary_model: configured || CODEX_SUMMARY_MODEL,
     }
 }
 
@@ -131,7 +133,7 @@ export const claude_http_model = ( token, { fetch_fn = fetch } = {} ) => async p
             'content-type': `application/json`,
         },
         body: JSON.stringify( {
-            model: CLAUDE_SMALL_MODEL,
+            model: CLAUDE_SUMMARY_MODEL,
             max_tokens: 800,
             system: CLAUDE_CODE_IDENTITY,
             messages: [ { role: `user`, content: prompt } ],
@@ -161,16 +163,16 @@ exec timeout -k 5 110 "$@" < /dev/null`
  * @param {Object} [options] - `{ run_command, codex_model }`
  * @returns {Function} async ( prompt ) => text
  */
-export const container_model = ( container_id, cli, { run_command = run, codex_model = CODEX_SMALL_MODEL } = {} ) => async prompt => {
+export const container_model = ( container_id, cli, { run_command = run, codex_model = CODEX_SUMMARY_MODEL } = {} ) => async prompt => {
     const [ command, ...prefix ] = docker_command_prefix()
     const argv = cli === `claude`
-        ? [ `claude`, `-p`, prompt, `--model`, `haiku`, `--no-session-persistence`, `--safe-mode`, `--strict-mcp-config`, `--tools`, `` ]
+        ? [ `claude`, `-p`, prompt, `--model`, `opus`, `--no-session-persistence`, `--safe-mode`, `--strict-mcp-config`, `--tools`, `` ]
         : [ `codex`, `exec`, `--ephemeral`, `--skip-git-repo-check`, `--sandbox`, `read-only`, `--color`, `never`, `-m`, codex_model, `-c`, `mcp_servers={}`, `-c`, `model_reasoning_effort=low`, prompt ]
     return run_command( command, [ ...prefix, `exec`, `--user`, `node`, `--workdir`, `/tmp`, container_id, `bash`, `-c`, AGENT_ENV, `summary`, ...argv ], {}, EXEC_TIMEOUT_MS )
 }
 
 /**
- * The model for a session: its family's smallest, on its own login.
+ * The model for a session: its family's workhorse, on its own login.
  * @param {Object} session - Stored session (agent, claude_account, container_id)
  * @param {Object} [options] - `{ accounts, settings, run_command, fetch_fn }` seams
  * @returns {Function|null} async ( prompt ) => text, or null when none can answer
@@ -189,7 +191,7 @@ export const session_model = ( session, {
         return session.container_id ? container_model( session.container_id, `claude`, { run_command } ) : null
     }
 
-    return session.container_id ? container_model( session.container_id, `codex`, { run_command, codex_model: settings.codex_small_model } ) : null
+    return session.container_id ? container_model( session.container_id, `codex`, { run_command, codex_model: settings.codex_summary_model } ) : null
 
 }
 

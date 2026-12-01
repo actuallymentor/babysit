@@ -60,3 +60,8 @@ Source of truth for the redesign. Raw picks: artifacts listed in WEB_THREADS_RED
 - Keep React + styled-components, new app shell; ambitious OK
 - Parallel lanes → one long-lived branch → main at end
 - Done = npm run test:all green + new e2e (launch/queue/asks) + real-browser click-through desktop+phone. Parallelize test suites; e2e no longer than needed
+
+## Round 5 (2026-12-01)
+- Summary/TL;DR/where-we're-at model = family WORKHORSE (Claude Opus, Codex/OpenCode gpt-6.2-sol), not the smallest. Supersedes "smallest model" above
+- Where we're at = side rail (variant C) + on-demand "Status report" button: a side chat with a good model (done / happening / next), never automatic
+- Turn cards (all collapsed by default, latest too); loops section (escalate ask/stuck/auth only); archive = close + keep clone/transcript/queue + wake triggers; repo order 30-min margin + hover freeze; rows with state edge

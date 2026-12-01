@@ -457,7 +457,7 @@ babysit web roots add ~/dev        # existing folders and everything under them
 babysit web roots                  # list; remove with: babysit web roots remove ~/dev
 ```
 
-Stored as `web: roots:` in `~/.babysitrc.yaml` (comments kept). `web: { summaries: false }` there turns off TL;DRs / "where we're at" (each agent's smallest model).
+Stored as `web: roots:` in `~/.babysitrc.yaml` (comments kept). `web: { summaries: false }` there turns off TL;DRs / "where we're at" (each agent's workhorse: Claude Opus, Codex/OpenCode `gpt-6.2-sol`; `web: { codex_summary_model: … }` overrides).
 
 | Area | What it does |
 |---|---|

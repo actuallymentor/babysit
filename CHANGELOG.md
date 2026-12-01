@@ -6,10 +6,12 @@
 - Web: collapse chevron on the sidebar's edge (out of View options; ⌘K keeps it).
 - Web queue: Send now on each pending item. It waits for the monitor to confirm each step: out of the queue, then typed, and back in the queue if the message is refused. Not offered on dialogs, logins, startup, frozen, uncertain or multi-step items; asks first if the input box may hold text. A loop's repeat item sends a copy.
 - Web inbox and board cards: the thread ⋯ menu on hover and right-click, like sidebar rows.
+- Web debug drawer says why a thread is or isn't in Needs you (activity, unread, ready, block reason, monitor version).
 - Web queue says why due items are on hold ("on hold: dialog open", input not empty, starting up, logged out, usage limit) instead of "next on idle".
 
 ### Changed
 - Web "Where we're at" starts collapsed on every visit.
+- TL;DRs and "where we're at" use each family's workhorse (Claude Opus, Codex/OpenCode `gpt-6.2-sol`) instead of the smallest model; `web.codex_summary_model` overrides (`codex_small_model` still read).
 - Unread clears only on Mark read (web, watch space) or when a new turn starts from idle, no longer on any tmux input. A monitor's first look settles older stamps the old way once, so upgrading doesn't resurrect them.
 
 ### Fixed
