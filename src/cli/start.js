@@ -49,7 +49,7 @@ import { host_refusal, host_resume_refusal } from '../modes/host.js'
 import { host_identity, prepare_host_launch, sweep_stale_host_sessions } from '../runtime/host/index.js'
 import { defer_initial_prompt } from '../sessions/initial_prompt.js'
 import { confirm_continue_with_unauthenticated_agents } from '../agents/auth.js'
-import { launch_auth_cache_contexts, local_auth_state } from '../agents/auth_gate.js'
+import { host_auth_state, launch_auth_cache_contexts, local_auth_state } from '../agents/auth_gate.js'
 import { acquire_host_auth_lease } from '../agents/auth_lease.js'
 import { start_startup_status } from './startup_status.js'
 import { apply_loop } from '../modes/loop.js'
@@ -962,6 +962,40 @@ export const create_launch_transaction = ( {
 }
 
 /**
+ * The startup dialog holding a pane, or null when none (or it can't be read).
+ * @param {string} session_name - tmux session
+ * @param {Object} agent - Agent adapter (`startup_dialog` classifier)
+ * @returns {Promise<string|null>} Dialog kind
+ */
+const read_startup_dialog = async ( session_name, agent ) => {
+    try {
+        return agent.startup_dialog?.( strip_ansi( await capture_pane( session_name ) ) ) || null
+    } catch {
+        return null
+    }
+}
+
+// What the agent is showing, per startup dialog kind, for the deferred prompt warning
+const DIALOG_ASKS = {
+    trust: ( { workspace } ) => `is asking to trust ${ workspace }`,
+    update: ( { name } ) => `is offering an update (accepting it updates ${ name } mid-session; skip it)`,
+    api_key: () => `is asking whether to use a custom API key`,
+    onboarding: () => `is showing a first-run setup screen`,
+}
+
+/**
+ * Why the initial prompt waits, named after the dialog on screen.
+ * @param {string} name - Agent name
+ * @param {string|null} kind - startup_dialog kind; null when unread
+ * @param {string} workspace - Launch workspace
+ * @returns {string} Warning text
+ */
+export const deferred_prompt_warning = ( name, kind, workspace ) => {
+    const asks = DIALOG_ASKS[ kind ]?.( { name, workspace } ) || `may be asking to trust ${ workspace }`
+    return `${ name } ${ asks }; answer in the session, and Babysit sends the task once ${ name } is ready.`
+}
+
+/**
  * Every Docker and host-runtime call the launch phases make. Swappable so a
  * test can prove a host launch never reaches Docker.
  */
@@ -984,6 +1018,7 @@ export const LAUNCH_SEAMS = {
     send_text,
     wait_ready: wait_for_initial_prompt_ready,
     defer_initial_prompt,
+    startup_dialog: read_startup_dialog,
     wait,
 }
 
@@ -1019,13 +1054,27 @@ export const env_exclude_warning = ( flags = {}, { env_picks = null, groups = []
  * @param {Object|null} options.account - Selected babysit Claude account
  * @param {Object} options.env - Launch env (finds CLAUDE_CONFIG_DIR)
  * @param {string} [options.workspace] - Dir the agent runs in (project settings)
+ * @param {string} [options.agent=`claude`] - Agent name; only Claude sessions refuse
  * @param {Function} [options.settings_route] - claude_settings_route seam
  * @returns {string|null}
  */
-export const host_settings_refusal = ( { mode, account, env, workspace = null, settings_route = claude_settings_route } ) => {
+export const host_settings_refusal = ( { mode, account, env, workspace = null, agent = `claude`, settings_route = claude_settings_route } ) => {
 
-    const route = mode.host && account && settings_route( { env, workspace, env_keys: HOST_ROUTE_ENV } )
+    const route = agent === `claude` && mode.host && account && settings_route( { env, workspace, env_keys: HOST_ROUTE_ENV } )
     return route ? `${ route.path } sets ${ route.key }, which would replace the babysit account in a --host session; remove it there, or run without --host.` : null
+
+}
+
+/**
+ * The same competing route in a non-Claude host session only reaches nested
+ * claude, so it warns instead of refusing.
+ * @param {Object} options - host_settings_refusal options
+ * @returns {string|null} Warning text
+ */
+export const host_settings_warning = ( { mode, account, env, workspace = null, agent, settings_route = claude_settings_route } ) => {
+
+    const route = agent !== `claude` && mode.host && account && settings_route( { env, workspace, env_keys: HOST_ROUTE_ENV } )
+    return route ? `${ route.path } sets ${ route.key }: nested claude in this --host session will use it instead of the babysit account.` : null
 
 }
 
@@ -1177,6 +1226,7 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         flags, mode, agent: agent.name, fork: Boolean( cmd.fork ),
         stored_runtime: stored_resume_session ? session_runtime( stored_resume_session ) : null,
     } ) || mode.host && host_resume_refusal( {
+        agent: agent.name,
         resume_latest: resolve_agent_resume_target( cmd, agent ).resume_latest,
         passthrough,
     } )
@@ -1247,8 +1297,12 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     // On the host the agent reads the user's and the project's settings files,
     // whose env and apiKeyHelper outrank the account token and no env scrub can
     // reach. Checked on the source before a clone, then on the final workspace.
+    // Codex sessions only warn: the route reaches nested claude, not the agent.
     const refuse_host_settings = workspace => {
-        const blocker = host_settings_refusal( { mode, account: launch_account, env: launch_env, workspace } )
+        const route_check = { mode, account: launch_account, env: launch_env, workspace, agent: agent.name }
+        const warning = host_settings_warning( route_check )
+        if( warning ) log.warn( warning )
+        const blocker = host_settings_refusal( route_check )
         if( !blocker ) return
         log.error( blocker )
         throw new Error( `Session launch aborted; see diagnostic above` )
@@ -1481,6 +1535,27 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
 }
 
 /**
+ * Only a plainly missing login stops a launch, and only once the user says so.
+ * Recovery and directory launches cannot stop to ask, so they skip the session.
+ * @param {Object} launch - resolve_launch context
+ * @param {string} gate_state - Local auth gate state
+ * @param {Function} confirm - Asks whether to continue without a login
+ */
+const confirm_missing_login = async ( { agent, cmd, transaction, startup_status }, gate_state, confirm ) => {
+
+    if( gate_state !== `missing` ) return log.debug( `Launch auth gate: ${ agent.name } ${ gate_state }` )
+
+    startup_status?.pause()
+    const proceed = !cmd.recovering && !cmd.batch && await confirm( [ agent.name ] )
+    if( proceed ) return
+
+    transaction.context = `authentication abort`
+    log.error( `Aborted: ${ agent.name } has no login to stage. Log in on the host, then retry.` )
+    throw new Error( `Session launch aborted; see diagnostic above` )
+
+}
+
+/**
  * Phase 2: capture every agent's login under the host auth lease, run the
  * local auth gate, and inherit fresh cache trust. No model call.
  * @param {Object} launch - resolve_launch context; gains `credentials` and auth cache contexts
@@ -1491,18 +1566,21 @@ export const acquire_credentials = async ( launch, {
     setup = setup_credentials,
     register_recovery = register_credential_recovery,
     gate = local_auth_state,
+    host_gate = host_auth_state,
     confirm = confirm_continue_with_unauthenticated_agents,
     cache_contexts = launch_auth_cache_contexts,
 } = {} ) => {
 
-    const { agent, cmd, transaction } = launch
+    const { agent, transaction } = launch
     transaction.context = `credential setup failure`
 
     // Host: nothing to stage into a container. The account token reaches the
-    // agent through the host runtime's own env; the login gate already ran.
+    // agent through the host runtime's own env; the Claude login gate already
+    // ran. Codex reads the user's own auth.json in place: gate that here.
     if( launch.mode.host ) {
         launch.credentials = { mounts: [], sync: null, states: {}, tmpfiles: {} }
         launch.auth_cache_contexts = {}
+        if( agent.name !== `claude` ) await confirm_missing_login( launch, host_gate( agent, launch.launch_env ), confirm )
         return
     }
 
@@ -1534,17 +1612,7 @@ export const acquire_credentials = async ( launch, {
     // Local gate, no model call: only a login that is plainly missing stops
     // the launch. Real probes belong to doctor --auth and auth check.
     const { mounts } = launch.credentials
-    const gate_state = gate( agent, mounts, { route: launch.claude_login.route } )
-    if( gate_state === `missing` ) {
-        startup_status?.pause()
-        // Recovery and directory launches cannot stop to ask, so they skip the session.
-        const proceed = !cmd.recovering && !cmd.batch && await confirm( [ agent.name ] )
-        if( !proceed ) {
-            transaction.context = `authentication abort`
-            log.error( `Aborted: ${ agent.name } has no login to stage. Log in on the host, then retry.` )
-            throw new Error( `Session launch aborted; see diagnostic above` )
-        }
-    } else log.debug( `Launch auth gate: ${ agent.name } ${ gate_state }` )
+    await confirm_missing_login( launch, gate( agent, mounts, { route: launch.claude_login.route } ), confirm )
 
     // Inherit fresh verified cache entries so session rotations keep them warm
     launch.auth_cache_contexts = await time_phase( `authentication cache`, () => cache_contexts( agent, mounts, {
@@ -1797,7 +1865,8 @@ export const start_tmux_and_prompt = async ( launch, seams = LAUNCH_SEAMS ) => {
         } else if( mode.host ) {
             // A startup dialog (trust defaults to "No, exit") holds the composer; the monitor sends it later
             seams.defer_initial_prompt( launch.babysit_id, launch.initial_prompt )
-            log.warn( `${ agent.name } may be asking to trust ${ launch.workspace }; answer in the session, and Babysit sends the task once ${ agent.name } is ready.` )
+            const dialog = await seams.startup_dialog( session_name, agent )
+            log.warn( deferred_prompt_warning( agent.name, dialog, launch.workspace ) )
         } else {
             log.warn( `Skipped initial prompt because ${ agent.name } did not reach its ready screen.` )
         }

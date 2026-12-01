@@ -142,7 +142,7 @@ With `--ignore-host-agents-md` this is APPENDED:
 Host instructions, skills, and preferences are omitted. Project instructions and authentication remain available.
 ```
 
-Host mode (`--host`, experimental: Linux, Claude, regular or clone) replaces the base prompt with this one; `<workspace>` is the real workspace path. Every base prompt opens with a fixed marker line (`Running inside a Babysit container.` or `Running under Babysit on this host.`); transcript readers (web journal, fork handoff) skip messages carrying either, since Babysit types the prompt as the first user message:
+Host mode (`--host`, experimental: Linux, Claude or Codex, regular or clone) replaces the base prompt with this one; `<workspace>` is the real workspace path. Every base prompt opens with a fixed marker line (`Running inside a Babysit container.` or `Running under Babysit on this host.`); transcript readers (web journal, fork handoff) skip messages carrying either, since Babysit types the prompt as the first user message:
 
 ```
 Running under Babysit on this host. No container: this is the user's real machine. Workspace: <workspace>. First, before anything else, read ~/.agents/AGENTS.md if it exists. Never add Co-Authored-By commit lines.

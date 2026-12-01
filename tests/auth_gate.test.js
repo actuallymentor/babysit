@@ -1,12 +1,12 @@
 import { describe, it, expect } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 
 import { claude } from '../src/agents/claude.js'
 import { codex } from '../src/agents/codex.js'
 import { opencode } from '../src/agents/opencode.js'
-import { launch_auth_cache_contexts, local_auth_state } from '../src/agents/auth_gate.js'
+import { host_auth_state, launch_auth_cache_contexts, local_auth_state } from '../src/agents/auth_gate.js'
 import { fingerprint_agent_credentials, record_host_auth_success } from '../src/agents/auth_cache.js'
 
 const NOW = Date.parse( `2026-11-07T12:00:00Z` )
@@ -61,6 +61,50 @@ describe( `launch auth gate`, () => {
 
     it( `adapters without a gate read as unknown`, () => {
         expect( local_auth_state( { name: `x`, container_paths: {} }, [] ) ).toBe( `unknown` )
+    } )
+
+} )
+
+describe( `host auth gate`, () => {
+
+    // A temp HOME with an optional ~/.codex/auth.json, or a CODEX_HOME elsewhere
+    const with_home = ( content, task, { codex_home = null } = {} ) => {
+        const home = mkdtempSync( join( tmpdir(), `babysit-host-auth-` ) )
+        const directory = codex_home ? join( home, codex_home ) : join( home, `.codex` )
+        try {
+            mkdirSync( directory, { recursive: true } )
+            if( content !== null ) writeFileSync( join( directory, `auth.json` ), content )
+            return task( home, directory )
+        } finally {
+            rmSync( home, { recursive: true, force: true } )
+        }
+    }
+    const tokens = access => JSON.stringify( { tokens: { access_token: access, refresh_token: `r` } } )
+
+    it( `codex: reads ~/.codex/auth.json against the launch env's HOME`, () => {
+        const state = content => with_home( content, home => host_auth_state( codex, { HOME: home }, { now: NOW } ) )
+        expect( state( tokens( jwt( NOW + 3_600_000 ) ) ) ).toBe( `usable` )
+        expect( state( tokens( jwt( NOW - 3_600_000 ) ) ) ).toBe( `refreshable` )
+        expect( state( null ) ).toBe( `missing` )
+    } )
+
+    it( `codex: CODEX_HOME wins, with ~ expanded from the launch env`, () => {
+        const usable = tokens( jwt( NOW + 3_600_000 ) )
+        expect( with_home( usable, ( home, directory ) => host_auth_state( codex, { HOME: `/nowhere`, CODEX_HOME: directory }, { now: NOW } ), { codex_home: `alt` } ) ).toBe( `usable` )
+        expect( with_home( usable, home => host_auth_state( codex, { HOME: home, CODEX_HOME: `~/alt` }, { now: NOW } ), { codex_home: `alt` } ) ).toBe( `usable` )
+        expect( with_home( usable, home => host_auth_state( codex, { HOME: home, CODEX_HOME: `~/other` }, { now: NOW } ), { codex_home: `alt` } ) ).toBe( `missing` )
+    } )
+
+    it( `codex: an API key in the launch env is usable without a file`, () => {
+        for( const key of [ `CODEX_API_KEY`, `OPENAI_API_KEY` ] ) {
+            expect( with_home( null, home => host_auth_state( codex, { HOME: home, [ key ]: `sk-x` }, { now: NOW } ) ) ).toBe( `usable` )
+        }
+        expect( with_home( null, home => host_auth_state( codex, { HOME: home, CODEX_API_KEY: `` }, { now: NOW } ) ) ).toBe( `missing` )
+    } )
+
+    it( `agents without a host login file are unknown, never missing`, () => {
+        expect( host_auth_state( claude, { HOME: `/nowhere` } ) ).toBe( `unknown` )
+        expect( host_auth_state( opencode, { HOME: `/nowhere` } ) ).toBe( `unknown` )
     } )
 
 } )

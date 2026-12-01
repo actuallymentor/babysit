@@ -6,14 +6,45 @@ import { judge_session } from '../src/babysit/judge.js'
 
 describe( `host watchdog judge`, () => {
 
-    it( `uses the session's own account in a scrubbed host env and the recorded binary`, () => {
-        const judge = host_judge( { claude_account: `work`, env_exclude: [ `SECRET` ], host_launch: { agent_bin: `/opt/claude` } }, {
-            env: { PATH: `/usr/bin`, ANTHROPIC_API_KEY: `user-key`, SECRET: `x`, TMUX: `t` },
-            accounts: () => [ { name: `default`, token: `rc` }, { name: `work`, token: `work-token` } ],
-        } )
-        expect( judge.claude_bin ).toBe( `/opt/claude` )
-        expect( judge.env ).toMatchObject( { PATH: `/usr/bin`, CLAUDE_CODE_OAUTH_TOKEN: `work-token` } )
+    const seams = ( overrides = {} ) => ( {
+        env: { PATH: `/usr/bin:/home/u/.babysit/run/x/bin`, ANTHROPIC_API_KEY: `user-key`, SECRET: `x`, TMUX: `t` },
+        accounts: () => [ { name: `default`, token: `rc` }, { name: `work`, token: `work-token` } ],
+        resolve_bin: () => `/usr/bin/claude`,
+        route: () => null,
+        run_root: `/home/u/.babysit/run`,
+        ...overrides,
+    } )
+
+    it( `uses the session's own account in a scrubbed host env and the real claude from PATH`, () => {
+        const judge = host_judge( { claude_account: `work`, env_exclude: [ `SECRET` ], host_launch: { agent_bin: `/opt/claude` } }, seams() )
+        expect( judge.claude_bin ).toBe( `/usr/bin/claude` )
+        expect( judge.env ).toMatchObject( { CLAUDE_CODE_OAUTH_TOKEN: `work-token` } )
         for( const key of [ `ANTHROPIC_API_KEY`, `SECRET`, `TMUX` ] ) expect( judge.env[ key ] ).toBeUndefined()
+    } )
+
+    it( `a codex session resolves claude from PATH past session bin dirs, never host_launch.agent_bin`, () => {
+        const resolved = []
+        const resolve_bin = ( ...args ) => resolved.push( args ) && `/usr/bin/claude`
+        const judge = host_judge( { agent: `codex`, claude_account: `work`, host_launch: { agent_bin: `/usr/bin/codex` } }, seams( { resolve_bin } ) )
+        expect( judge.claude_bin ).toBe( `/usr/bin/claude` )
+        expect( resolved ).toEqual( [ [ `claude`, `/usr/bin:/home/u/.babysit/run/x/bin`, { run_root: `/home/u/.babysit/run` } ] ] )
+    } )
+
+    it( `is explicitly unavailable without a real claude or a Claude login`, () => {
+        expect( host_judge( { claude_account: `work` }, seams( { resolve_bin: () => null } ) ) ).toEqual( { unavailable: `no claude on PATH` } )
+        expect( host_judge( { claude_account: null }, seams() ) ).toEqual( { unavailable: `no Claude login` } )
+        expect( host_judge( { claude_account: `gone` }, seams() ) ).toEqual( { unavailable: `no Claude login` } )
+        // A configured API route is a login
+        expect( host_judge( { claude_account: null }, seams( { route: () => `ANTHROPIC_API_KEY` } ) ).claude_bin ).toBe( `/usr/bin/claude` )
+    } )
+
+    it( `an unavailable host judge gives no verdict and never falls through to Docker`, async () => {
+        const calls = []
+        const verdict = await judge_session( { container_id: null, screen: `idle`, status: `idle`, quiet_minutes: 5, host: { unavailable: `no claude on PATH` } }, {
+            run_command: async ( command, args ) => calls.push( [ command, ...args ] ) && `{"nudge": true, "reason": "stalled"}`,
+        } )
+        expect( verdict ).toBeNull()
+        expect( calls ).toEqual( [] )
     } )
 
     it( `runs claude -p locally from /tmp, detached, without docker or codex`, async () => {

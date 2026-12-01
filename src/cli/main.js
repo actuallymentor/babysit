@@ -182,7 +182,7 @@ const main = async () => {
     // Keep bare `babysit resume` useful even before Docker/tmux are installed;
     // selecting a session still performs the normal dependency preflight.
     if( DEP_CHECK_VERBS.has( cmd.verb ) && !is_resume_listing( cmd ) ) {
-        if( !time_phase_sync( `dependencies`, () => check_dependencies( { runtime: runtime_hint( cmd ) } ) ) ) {
+        if( !time_phase_sync( `dependencies`, () => check_dependencies( { runtime: runtime_hint( cmd ), agent: cmd.agent } ) ) ) {
             log.error( `Missing dependencies. Install them and try again.` )
             process.exit( 1 )
         }

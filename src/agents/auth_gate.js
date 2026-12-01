@@ -1,7 +1,10 @@
 import { readFileSync } from 'fs'
+import { homedir } from 'os'
+import { join } from 'path'
 
 import { get_agent, SUPPORTED_AGENTS } from './index.js'
 import { resolve_host_auth_context_files, resolve_host_auth_context_values } from './auth.js'
+import { credential_env_keys } from '../credentials/paths.js'
 import {
     credential_mounts_for_agent,
     find_host_auth_cache_hit,
@@ -74,6 +77,46 @@ export const local_auth_state = ( agent, mounts = [], options = {} ) => {
     if( typeof gate !== `function` ) return `unknown`
 
     const state = gate( launch_auth_evidence( agent, mounts, options ) )
+    return AUTH_GATE_STATES.includes( state ) ? state : `unknown`
+
+}
+
+// Where a host session's agent reads its own login, in place (no staging)
+const HOST_AUTH_FILES = {
+    codex: env => join( env.CODEX_HOME || `~/.codex`, `auth.json` ),
+}
+
+// A leading ~ against the launch env's HOME, not the launcher's
+const expand_home = ( path, env ) => path.replace( /^~(?=\/|$)/, env.HOME || homedir() )
+
+/**
+ * Judge a host session's login locally: the agent reads the user's own file
+ * (`${CODEX_HOME:-~/.codex}/auth.json`) and env keys from the launch env.
+ * @param {Object} agent - Agent adapter
+ * @param {Object} [launch_env] - Filtered launch env (CODEX_HOME, HOME, keys)
+ * @param {Object} [options]
+ * @param {number} [options.now] - Clock
+ * @param {Function} [options.read_file] - Reader seam
+ * @returns {'usable'|'refreshable'|'unknown'|'missing'} Gate state; `unknown` for agents without a host file
+ */
+export const host_auth_state = ( agent, launch_env = process.env, {
+    now = Date.now(),
+    read_file = path => readFileSync( path, `utf8` ),
+} = {} ) => {
+
+    const gate = agent?.credentials?.gate
+    const auth_file = HOST_AUTH_FILES[ agent?.name ]
+    if( typeof gate !== `function` || !auth_file ) return `unknown`
+
+    let file = null
+    try {
+        file = read_file( expand_home( auth_file( launch_env ), launch_env ) )
+    } catch {
+        file = null
+    }
+
+    const env = credential_env_keys( agent ).some( key => launch_env[ key ] )
+    const state = gate( { file, env, account: null, route: null, now } )
     return AUTH_GATE_STATES.includes( state ) ? state : `unknown`
 
 }

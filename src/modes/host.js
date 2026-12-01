@@ -1,9 +1,13 @@
 import { DEVICE_NAMES } from '../devices/kinds.js'
 
 /*
- * Experimental --host (P1): Claude, regular or clone, on Linux. Everything a
- * host launch cannot honour yet is refused before the session record exists.
+ * Experimental --host: Claude (P1) and Codex (P2), regular or clone, on Linux.
+ * Everything a host launch cannot honour yet is refused before the session
+ * record exists.
  */
+
+// Agents a host launch can run; OpenCode still needs Docker
+export const HOST_AGENTS = [ `claude`, `codex` ]
 
 // Linux-only by decision: macOS keeps Docker (no Keychain/Seatbelt work in P1)
 export const HOST_LINUX_ONLY = `--host is Linux only; run without --host to use Docker.`
@@ -39,7 +43,7 @@ export const host_refusal = ( { flags = {}, mode = {}, agent, stored_runtime = n
     if( !mode.host ) return null
 
     if( platform !== `linux` ) return HOST_LINUX_ONLY
-    if( agent !== `claude` ) return `--host supports Claude only for now; ${ agent } still needs Docker.`
+    if( !HOST_AGENTS.includes( agent ) ) return `--host supports Claude and Codex for now; ${ agent } still needs Docker.`
     if( fork ) return `Forking a host session is not supported yet.`
 
     const conflicts = host_conflicts( { ...flags, ...mode } )
@@ -50,30 +54,91 @@ export const host_refusal = ( { flags = {}, mode = {}, agent, stored_runtime = n
 
 }
 
-// Agent arguments that open "the latest" conversation instead of a named one
+// Claude arguments that open "the latest" conversation instead of a named one
 const LATEST = [ `--continue`, `-c` ]
 const OPTIONAL_ID = [ `--resume`, `-r` ]
 
+// Codex options whose next argument is a value, never a subcommand or session id
+const CODEX_VALUE_FLAGS = new Set( [
+    `-c`, `--config`, `-m`, `--model`, `-p`, `--profile`, `-s`, `--sandbox`, `-a`, `--ask-for-approval`,
+    `-C`, `--cd`, `-i`, `--image`, `--add-dir`, `--enable`, `--disable`, `--local-provider`, `--remote`, `--remote-auth-token-env`,
+] )
+
+// Codex subcommands that pick a conversation: bare = interactive picker
+const CODEX_PICKERS = [ `resume`, `fork` ]
+
+// Who owns the shared state a "latest" resume could reach into
+const AGENT_STATE = {
+    claude: { label: `Claude`, home: `~/.claude` },
+    codex: { label: `Codex`, home: `~/.codex` },
+}
+
+// Agent arguments up to a literal `--`
+const before_separator = args => args.includes( `--` ) ? args.slice( 0, args.indexOf( `--` ) ) : args
+
 /**
- * Why a host resume would fail open, or null. Without a native id Claude picks
- * the latest conversation of a shared ~/.claude, which may be someone else's.
- * @param {Object} options
- * @param {boolean} [options.resume_latest] - Babysit would pass the latest-resume flag
- * @param {string[]} [options.passthrough] - Raw agent arguments
+ * Positional arguments, skipping the values of value-taking Codex options.
+ * @param {string[]} args - Codex arguments
+ * @returns {{ arg: string, index: number }[]}
+ */
+const codex_positionals = args => args
+    .map( ( arg, index ) => ( { arg, index } ) )
+    .filter( ( { arg, index } ) => !arg.startsWith( `-` ) && !CODEX_VALUE_FLAGS.has( args[ index - 1 ] ) )
+
+/**
+ * The Claude argument that resumes "latest", or null.
+ * @param {string[]} args - Claude arguments before `--`
  * @returns {string|null}
  */
-export const host_resume_refusal = ( { resume_latest = false, passthrough = [] } = {} ) => {
+const claude_latest = args => {
 
-    if( resume_latest ) return `No native Claude session id was captured, and resuming "latest" on a shared ~/.claude could open another conversation. Resume by native id: babysit claude resume <session-uuid>.`
-
-    const end = passthrough.includes( `--` ) ? passthrough.indexOf( `--` ) : passthrough.length
-    const args = passthrough.slice( 0, end )
     // Bare --resume / -r takes the next arg as its id; --resume= / -r= carries none
     const continues = arg => LATEST.includes( arg.split( `=` )[ 0 ] )
     const bare_resume = ( arg, next ) => OPTIONAL_ID.includes( arg ) && ( !next || next.startsWith( `-` ) )
     const empty_resume = arg => OPTIONAL_ID.some( flag => arg === `${ flag }=` )
 
-    const latest = args.find( ( arg, index ) => continues( arg ) || bare_resume( arg, args[ index + 1 ] ) || empty_resume( arg ) )
+    return args.find( ( arg, index ) => continues( arg ) || bare_resume( arg, args[ index + 1 ] ) || empty_resume( arg ) ) || null
+
+}
+
+/**
+ * The Codex resume/fork form that picks by recency or interactively, or null.
+ * `-c` is Codex's config override, never "continue".
+ * @param {string[]} args - Codex arguments before `--`
+ * @returns {string|null} e.g. `resume --last`, `fork` (picker)
+ */
+const codex_latest = args => {
+
+    // Only the first positional can be a subcommand; later ones are prompt text
+    const [ picker ] = codex_positionals( args )
+    if( !CODEX_PICKERS.includes( picker?.arg ) ) return null
+
+    // Everything after the subcommand belongs to it
+    const rest = args.slice( picker.index + 1 )
+    const recency = rest.find( arg => [ `--last`, `--all` ].includes( arg ) )
+    if( recency ) return `${ picker.arg } ${ recency }`
+
+    return codex_positionals( rest ).length ? null : picker.arg
+
+}
+
+/**
+ * Why a host resume would fail open, or null. Without a native id the agent
+ * picks the latest conversation of a shared ~/.claude or ~/.codex, which may
+ * be someone else's.
+ * @param {Object} options
+ * @param {string} [options.agent=`claude`] - Agent name
+ * @param {boolean} [options.resume_latest] - Babysit would pass the latest-resume flag
+ * @param {string[]} [options.passthrough] - Raw agent arguments
+ * @returns {string|null}
+ */
+export const host_resume_refusal = ( { agent = `claude`, resume_latest = false, passthrough = [] } = {} ) => {
+
+    const { label, home } = AGENT_STATE[ agent ] || AGENT_STATE.claude
+    if( resume_latest ) return `No native ${ label } session id was captured, and resuming "latest" on a shared ${ home } could open another conversation. Resume by native id: babysit ${ agent } resume <session-uuid>.`
+
+    const args = before_separator( passthrough )
+    const latest = agent === `codex` ? codex_latest( args ) : claude_latest( args )
     if( latest ) return `${ latest } without a session id picks the latest conversation, which on the host may be another one; pass the native session id.`
 
     return null

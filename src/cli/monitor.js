@@ -41,7 +41,9 @@ import {
 import { resolve_checker_command } from './auth.js'
 import { flags_from_modifiers } from './registry.js'
 import { list_claude_accounts } from './claude_accounts.js'
-import { build_host_env, cleanup_host_launch, stop_host_session } from '../runtime/host/index.js'
+import { build_host_env, cleanup_host_launch, resolve_host_bin, stop_host_session } from '../runtime/host/index.js'
+import { RUN_DIR } from '../runtime/host/layout.js'
+import { claude_api_route } from './claude_token.js'
 
 /**
  * Ask a detached `babysit auth check <agent> --force` for a verdict. It
@@ -113,18 +115,34 @@ export const was_clean_native_exit = async ( session, exit_status, { read_exit =
 }
 
 /**
- * Judge input for a host launch: the session's own account (or route) in a
- * clean host env. The monitor's env is the launcher's filtered launch env.
+ * Judge input for a host launch: the real `claude` from PATH (never the
+ * session's agent binary, which is codex in a Codex session) on the session's
+ * own account (or route) in a clean host env. The monitor's env is the
+ * launcher's filtered launch env. Without a claude or a Claude login the judge
+ * is explicitly unavailable: a host session never falls through to Docker.
  * @param {Object} session - Stored host record
- * @param {Object} [seams] - `env`, `accounts`
- * @returns {{ env: Object, claude_bin: string }}
+ * @param {Object} [seams] - `env`, `accounts`, `resolve_bin`, `route`, `run_root`
+ * @returns {{ env: Object, claude_bin: string }|{ unavailable: string }}
  */
-export const host_judge = ( session, { env = process.env, accounts = list_claude_accounts } = {} ) => {
+export const host_judge = ( session, {
+    env = process.env,
+    accounts = list_claude_accounts,
+    resolve_bin = resolve_host_bin,
+    route = claude_api_route,
+    run_root = RUN_DIR,
+} = {} ) => {
+
+    const claude_bin = resolve_bin( `claude`, env.PATH || ``, { run_root } )
+    if( !claude_bin ) return { unavailable: `no claude on PATH` }
+
     const account = session.claude_account ? accounts( { env } ).find( ( { name } ) => name === session.claude_account ) || null : null
+    if( !account && !route( { env } ) ) return { unavailable: `no Claude login` }
+
     return {
         env: build_host_env( { launch_env: env, claude_login: { account }, env_exclude: session.env_exclude || [] } ),
-        claude_bin: session.host_launch?.agent_bin || `claude`,
+        claude_bin,
     }
+
 }
 
 /**

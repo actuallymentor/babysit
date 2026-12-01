@@ -123,12 +123,18 @@ const judge_on_host = async ( prompt, { env, claude_bin = `claude` }, run_comman
  * @param {string} options.screen - ANSI-free terminal tail
  * @param {'idle'|'waiting'} options.status - Activity while quiet
  * @param {number} options.quiet_minutes - Minutes since the agent last worked
- * @param {Object} [options.host] - Host launch: `{ env, claude_bin }` (build_host_env); Claude only
+ * @param {Object} [options.host] - Host launch: `{ env, claude_bin }` (build_host_env), or `{ unavailable }`; Claude only
  * @param {Object} [seams]
  * @param {Function} [seams.run_command=run] - Async process runner
  * @returns {Promise<{ nudge: boolean, reason: string, judge: string }|null>} Verdict, or null when no judge answered
  */
 export const judge_session = async ( { container_id, screen, status, quiet_minutes, host = null }, { run_command = run } = {} ) => {
+
+    // A host session without a usable judge gets no verdict; it never falls through to Docker
+    if( host?.unavailable ) {
+        log.debug( `Watchdog: host judge unavailable (${ host.unavailable })` )
+        return null
+    }
 
     const prompt = build_judge_prompt( { screen, status, quiet_minutes } )
     if( host ) return judge_on_host( prompt, host, run_command )

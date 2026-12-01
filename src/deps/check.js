@@ -5,6 +5,8 @@ import { command_exists } from '../utils/exec.js'
 import { log } from '../utils/log.js'
 import { second_line } from '../utils/file_head.js'
 import { HOST_LINUX_ONLY } from '../modes/host.js'
+import { resolve_host_bin } from '../runtime/host/env.js'
+import { RUN_DIR } from '../runtime/host/layout.js'
 
 // Required dependencies, their install hints, and the runtimes that need them
 const REQUIRED_DEPS = [
@@ -14,7 +16,15 @@ const REQUIRED_DEPS = [
 ]
 
 // Host mode runs capture.py on the host python; tomllib-free since 3.9 is enough
-const MIN_PYTHON = [ 3, 9 ]
+// for Claude. Codex's notify hook parses config.toml, so it needs tomllib (3.11).
+const MIN_PYTHON = { claude: [ 3, 9 ], codex: [ 3, 11 ] }
+
+// Flags host Codex relies on (no shared daemon, bearer-authenticated app-server), new in 0.171
+const CODEX_CAPABILITIES = [
+    { args: [ `--help` ], flag: `--no-daemon` },
+    { args: [ `app-server`, `--help` ], flag: `--ws-token-sha256` },
+]
+const CODEX_HINT = `npm install -g @openai/codex@latest`
 
 // Claude version the host spike was proven on; older ones only warn
 const TESTED_CLAUDE = [ 2, 1, 330 ]
@@ -74,22 +84,95 @@ const missing = ( name, hint ) => {
 }
 
 /**
+ * The real host `codex`, never a babysit shim or a session's own bin dir.
+ * @param {Object} [env] - Environment whose PATH is walked
+ * @returns {string|null} Absolute path
+ */
+export const find_real_codex = ( env = process.env ) => resolve_host_bin( `codex`, env.PATH, { run_root: RUN_DIR } )
+
+/**
+ * Host python floor for an agent, probed with what capture.py imports.
+ * @param {string|null} agent - Agent name
+ * @param {Function} run - ( cmd, args ) => stdout|null
+ * @returns {boolean} Present and new enough (logs when not)
+ */
+const check_python = ( agent, run ) => {
+
+    const floor = MIN_PYTHON[ agent ] || MIN_PYTHON.claude
+    // Codex: the tomllib import itself is the proof, whatever the version says
+    const imports = agent === `codex` ? `sys, tomllib` : `sys`
+    const python = parse_version( run( `python3`, [ `-c`, `import ${ imports }; print("%d.%d" % sys.version_info[:2])` ] ) )
+    if( python && !older( python, floor ) ) return true
+
+    return missing( `python3 >= ${ floor.join( `.` ) }`, `apt install python3` )
+
+}
+
+/**
+ * Real codex with the host-mode flags. Capability probes, not version numbers.
+ * @param {Function} run - ( cmd, args ) => stdout|null
+ * @param {Function} find_codex - find_real_codex seam
+ * @returns {boolean}
+ */
+const check_codex = ( run, find_codex ) => {
+
+    const codex = find_codex()
+    if( !codex ) return missing( `codex (the real CLI, not a babysit shim)`, CODEX_HINT )
+
+    const absent = CODEX_CAPABILITIES.filter( ( { args, flag } ) => !run( codex, args )?.includes( flag ) )
+    if( !absent.length ) return true
+
+    return missing( `codex >= 0.171 for --host (no ${ absent.map( ( { flag } ) => flag ).join( `, ` ) })`, CODEX_HINT )
+
+}
+
+/**
+ * Real claude: the agent of a Claude session, only nested claude and the
+ * watchdog judge of a Codex one, so there it merely warns.
+ * @param {string|null} agent - Agent name
+ * @param {Function} run - ( cmd, args ) => stdout|null
+ * @param {Function} find_claude - find_real_claude seam
+ * @returns {boolean}
+ */
+const check_claude = ( agent, run, find_claude ) => {
+
+    const claude = find_claude()
+    if( !claude && agent === `codex` ) {
+        log.warn( `No real claude on PATH: nested claude and the watchdog judge are unavailable in this Codex session.` )
+        return true
+    }
+    if( !claude ) return missing( `claude (the real CLI, not a babysit shim)`, `https://docs.anthropic.com/en/docs/claude-code` )
+
+    const claude_version = parse_version( run( claude, [ `--version` ] ) )
+    if( claude_version && older( claude_version, TESTED_CLAUDE ) ) {
+        log.warn( `claude ${ claude_version.join( `.` ) } is older than ${ TESTED_CLAUDE.join( `.` ) }, the version --host was tested on; run claude update if the session misbehaves.` )
+    }
+    return true
+
+}
+
+/**
  * Check the system dependencies of the runtime a launch resolves to. Docker is
- * never required for host; host needs python3 >= 3.9 and a real claude.
+ * never required for host. Host Claude needs python3 >= 3.9 and a real claude;
+ * host Codex needs python3 >= 3.11 and a real codex >= 0.171 (claude optional).
  * @param {Object} [options]
  * @param {'docker'|'host'} [options.runtime='docker'] - From runtime_hint
+ * @param {string|null} [options.agent] - Agent name, when the command names one
  * @param {string} [options.platform] - process.platform seam
  * @param {Function} [options.exists] - command_exists seam
  * @param {Function} [options.run] - ( cmd, args ) => stdout|null seam
  * @param {Function} [options.find_claude] - find_real_claude seam
+ * @param {Function} [options.find_codex] - find_real_codex seam
  * @returns {boolean} True if all deps are present
  */
 export const check_dependencies = ( {
     runtime = `docker`,
+    agent = null,
     platform = process.platform,
     exists = command_exists,
     run = probe,
     find_claude = find_real_claude,
+    find_codex = find_real_codex,
 } = {} ) => {
 
     if( runtime === `host` && platform !== `linux` ) {
@@ -102,15 +185,9 @@ export const check_dependencies = ( {
         .map( dep => exists( dep.cmd ) || missing( dep.name, dep.hint ) )
     if( runtime !== `host` ) return results.every( Boolean )
 
-    const python = parse_version( run( `python3`, [ `-c`, `import sys; print("%d.%d" % sys.version_info[:2])` ] ) )
-    if( !python || older( python, MIN_PYTHON ) ) results.push( missing( `python3 >= ${ MIN_PYTHON.join( `.` ) }`, `apt install python3` ) )
-
-    const claude = find_claude()
-    if( !claude ) results.push( missing( `claude (the real CLI, not a babysit shim)`, `https://docs.anthropic.com/en/docs/claude-code` ) )
-    const claude_version = claude && parse_version( run( claude, [ `--version` ] ) )
-    if( claude_version && older( claude_version, TESTED_CLAUDE ) ) {
-        log.warn( `claude ${ claude_version.join( `.` ) } is older than ${ TESTED_CLAUDE.join( `.` ) }, the version --host was tested on; run claude update if the session misbehaves.` )
-    }
+    results.push( check_python( agent, run ) )
+    if( agent === `codex` ) results.push( check_codex( run, find_codex ) )
+    results.push( check_claude( agent, run, find_claude ) )
 
     return results.every( Boolean )
 

@@ -15,7 +15,9 @@ import {
     acquire_credentials,
     create_launch_transaction,
     env_exclude_warning,
+    deferred_prompt_warning,
     host_settings_refusal,
+    host_settings_warning,
     monitor_environment,
     prepare_container,
     prepare_runtime,
@@ -93,6 +95,58 @@ describe( `host dependency preflight`, () => {
         expect( lines.join( `\n` ) ).toContain( `or run with --host` )
     } )
 
+    describe( `codex`, () => {
+
+        const help = { codex: `--no-daemon`, app: `--ws-token-sha256` }
+        const codex_run = ( { python = `3.12`, root = help.codex, app = help.app } = {} ) => ( cmd, args ) => {
+            if( cmd === `python3` ) return python
+            if( cmd === `/usr/bin/codex` ) return args[ 0 ] === `app-server` ? app : root
+            return `2.1.330 (Claude Code)`
+        }
+        const codex_host = ( overrides = {} ) => quietly( () => check_dependencies( { ...healthy, runtime: `host`, agent: `codex`, run: codex_run(), find_codex: () => `/usr/bin/codex`, ...overrides } ) )
+
+        it( `passes with python >= 3.11 (tomllib) and a capable codex, probing both help screens`, async () => {
+            const calls = []
+            const run = ( cmd, args ) => calls.push( [ cmd, ...args ] ) && codex_run()( cmd, args )
+            expect( ( await codex_host( { run } ) ).result ).toBe( true )
+            expect( calls ).toContainEqual( [ `/usr/bin/codex`, `--help` ] )
+            expect( calls ).toContainEqual( [ `/usr/bin/codex`, `app-server`, `--help` ] )
+            expect( calls.find( ( [ cmd ] ) => cmd === `python3` ).join( ` ` ) ).toContain( `import sys, tomllib` )
+        } )
+
+        it( `refuses python 3.10 (Ubuntu 22.04), or a failed tomllib import`, async () => {
+            for( const python of [ `3.10`, null ] ) {
+                const { result, lines } = await codex_host( { run: codex_run( { python } ) } )
+                expect( result ).toBe( false )
+                expect( lines.join( `\n` ) ).toContain( `python3 >= 3.11` )
+            }
+        } )
+
+        it( `refuses a missing codex or one without --no-daemon / --ws-token-sha256`, async () => {
+            const missing = await codex_host( { find_codex: () => null } )
+            expect( missing.result ).toBe( false )
+            expect( missing.lines.join( `\n` ) ).toContain( `codex (the real CLI` )
+
+            const old = await codex_host( { run: codex_run( { root: `--remote`, app: null } ) } )
+            expect( old.result ).toBe( false )
+            expect( old.lines.join( `\n` ) ).toContain( `codex >= 0.171 for --host (no --no-daemon, --ws-token-sha256)` )
+        } )
+
+        it( `only warns without a real claude`, async () => {
+            const { result, lines } = await codex_host( { find_claude: () => null } )
+            expect( result ).toBe( true )
+            expect( lines.join( `\n` ) ).toContain( `nested claude and the watchdog judge are unavailable` )
+        } )
+
+        it( `never probes codex for a Claude session`, async () => {
+            const find_codex = () => {
+                throw new Error( `codex probed` )
+            }
+            expect( ( await quietly( () => check_dependencies( { ...healthy, runtime: `host`, agent: `claude`, find_codex } ) ) ).result ).toBe( true )
+        } )
+
+    } )
+
     it( `skips babysit's claude shim on PATH`, () => {
         const files = { '/shim/claude': `# Installed ahead of the real claude on PATH.`, '/real/claude': `` }
         const found = find_real_claude( { env: { PATH: `/none:/shim:/real` }, is_executable: path => path in files, second_line: path => files[ path ] } )
@@ -115,8 +169,8 @@ describe( `host refusals`, () => {
 
     it( `refuses every combination P1 cannot honour`, () => {
         expect( refusal( {}, { platform: `darwin` } ) ).toBe( HOST_LINUX_ONLY )
-        expect( refusal( {}, { agent: `codex` } ) ).toContain( `Claude only` )
-        expect( refusal( {}, { agent: `opencode` } ) ).toContain( `Claude only` )
+        expect( refusal( {}, { agent: `codex` } ) ).toBeNull()
+        expect( refusal( {}, { agent: `opencode` } ) ).toContain( `--host supports Claude and Codex for now` )
         expect( refusal( {}, { fork: true } ) ).toContain( `not supported yet` )
         expect( refusal( { sandbox: true } ) ).toContain( `--sandbox (not yet supported on host)` )
         expect( refusal( { mudbox: true } ) ).toContain( `--mudbox (not yet supported on host)` )
@@ -136,7 +190,7 @@ describe( `host refusals`, () => {
         expect( host_conflicts( parse_args( [ `claude`, `--host`, `--clone`, `--yolo` ] ).flags ) ).toEqual( [] )
     } )
 
-    it( `the launch menu refuses host with docker, devices, ports, sandbox, mudbox or another agent`, () => {
+    it( `the launch menu refuses host with docker, devices, ports, sandbox, mudbox or OpenCode`, () => {
         const choose = argv => () => refuse_host_choice( parse_args( argv ) )
         expect( choose( [ `claude`, `--host`, `--clone` ] ) ).not.toThrow()
         expect( choose( [ `codex`, `--docker` ] ) ).not.toThrow()
@@ -145,7 +199,9 @@ describe( `host refusals`, () => {
         expect( choose( [ `claude`, `--host`, `--port`, `80` ] ) ).toThrow( `--port` )
         expect( choose( [ `claude`, `--host`, `--sandbox` ] ) ).toThrow( `--sandbox` )
         expect( choose( [ `claude`, `--host`, `--mudbox` ] ) ).toThrow( `--mudbox` )
-        expect( choose( [ `codex`, `--host` ] ) ).toThrow( `Claude only` )
+        expect( choose( [ `codex`, `--host` ] ) ).not.toThrow()
+        expect( choose( [ `codex`, `--host`, `--docker` ] ) ).toThrow( `--docker` )
+        expect( choose( [ `opencode`, `--host` ] ) ).toThrow( `Claude and Codex` )
     } )
 
 } )
@@ -164,6 +220,41 @@ describe( `host resume fails closed`, () => {
         for( const passthrough of [ [ `--resume`, `0b5c-uuid` ], [ `-r`, `0b5c-uuid` ], [ `--resume=0b5c-uuid` ], [ `--`, `-c` ], [ `--model`, `opus` ] ] ) {
             expect( host_resume_refusal( { passthrough } ) ).toBeNull()
         }
+    } )
+
+    describe( `codex`, () => {
+
+        const codex = passthrough => host_resume_refusal( { agent: `codex`, passthrough } )
+
+        it( `refuses resume-latest naming Codex, the shared ~/.codex and the uuid form`, () => {
+            const message = host_resume_refusal( { agent: `codex`, resume_latest: true } )
+            expect( message ).toContain( `No native Codex session id` )
+            expect( message ).toContain( `shared ~/.codex` )
+            expect( message ).toContain( `babysit codex resume <session-uuid>` )
+        } )
+
+        it( `refuses --last, --all and bare resume / fork (the picker)`, () => {
+            const refused = [
+                [ [ `resume`, `--last` ], `resume --last` ],
+                [ [ `fork`, `--last` ], `fork --last` ],
+                [ [ `resume`, `--all` ], `resume --all` ],
+                [ [ `resume` ], `resume` ],
+                [ [ `fork` ], `fork` ],
+                [ [ `-m`, `gpt-5`, `resume`, `-c`, `model=x` ], `resume` ],
+                [ [ `--yolo`, `resume`, `--last`, `fix it` ], `resume --last` ],
+            ]
+            for( const [ passthrough, form ] of refused ) expect( codex( passthrough ) ).toStartWith( `${ form } without a session id` )
+        } )
+
+        it( `never reads -c as continue; allows named resume / fork and plain prompts`, () => {
+            const allowed = [
+                [ `-c`, `model=x` ], [ `-c` ], [ `--continue` ],
+                [ `resume`, `0b5c-uuid` ], [ `fork`, `0b5c-uuid`, `-c`, `k=v` ], [ `resume`, `0b5c-uuid`, `next prompt` ],
+                [ `-c`, `resume` ], [ `fix the resume bug` ], [ `do this`, `resume` ], [ `--`, `resume` ],
+            ]
+            for( const passthrough of allowed ) expect( codex( passthrough ) ).toBeNull()
+        } )
+
     } )
 
 } )
@@ -241,6 +332,15 @@ describe( `host settings.json auth`, () => {
         expect( host_settings_refusal( { mode: { host: true }, account, env: {}, settings_route: () => null } ) ).toBeNull()
     } )
 
+    it( `only warns for a Codex session: the route reaches nested claude, not the agent`, () => {
+        const settings_route = () => ( { path: `/h/.claude/settings.json`, key: `ANTHROPIC_API_KEY` } )
+        const check = { mode: { host: true }, account: { name: `work` }, env: {}, settings_route }
+        expect( host_settings_refusal( { ...check, agent: `codex` } ) ).toBeNull()
+        expect( host_settings_warning( { ...check, agent: `codex` } ) ).toContain( `nested claude in this --host session will use it` )
+        expect( host_settings_warning( { ...check, agent: `claude` } ) ).toBeNull()
+        expect( host_settings_warning( { ...check, agent: `codex`, account: null } ) ).toBeNull()
+    } )
+
 } )
 
 describe( `host launch phases make zero Docker calls`, () => {
@@ -284,6 +384,7 @@ describe( `host launch phases make zero Docker calls`, () => {
             send_text: record( `send_text` ),
             wait_ready: async () => false,
             defer_initial_prompt: record( `defer_initial_prompt` ),
+            startup_dialog: async () => null,
             wait: async () => {},
         }
         return { calls, seams, prepared, aborted, docker_calls: () => calls.filter( call => DOCKER_KEYS.includes( call.name ) ) }
@@ -352,6 +453,66 @@ describe( `host launch phases make zero Docker calls`, () => {
         expect( calls.filter( call => call.name === `defer_initial_prompt` ).map( call => call.args ) ).toEqual( [ [ `host-test`, `Build the thing` ] ] )
         expect( calls.some( call => call.name === `send_text` ) ).toBe( false )
         expect( lines.join( `\n` ) ).toContain( `may be asking to trust` )
+    } )
+
+    it( `names the startup dialog on screen when deferring`, async () => {
+        const { seams } = harness()
+        seams.startup_dialog = async () => `update`
+        const launch = { ...host_launch(), agent: get_agent( `codex` ) }
+        await acquire_credentials( launch, { host_gate: () => `usable` } )
+        await quietly( () => prepare_container( launch, seams ) )
+        launch.initial_prompt = `Build the thing`
+
+        const { lines } = await quietly( () => start_tmux_and_prompt( launch, seams ) )
+        expect( lines.join( `\n` ) ).toContain( `codex is offering an update (accepting it updates codex mid-session; skip it)` )
+    } )
+
+    it( `deferred prompt warning per dialog kind`, () => {
+        expect( deferred_prompt_warning( `codex`, `trust`, `/w` ) ).toStartWith( `codex is asking to trust /w; answer in the session` )
+        expect( deferred_prompt_warning( `claude`, `onboarding`, `/w` ) ).toContain( `first-run setup screen` )
+        expect( deferred_prompt_warning( `claude`, `api_key`, `/w` ) ).toContain( `custom API key` )
+        expect( deferred_prompt_warning( `claude`, null, `/w` ) ).toContain( `may be asking to trust /w` )
+    } )
+
+    describe( `codex auth gate`, () => {
+
+        const codex_launch = ( cmd = { verb: `start` } ) => ( { ...host_launch(), agent: get_agent( `codex` ), cmd } )
+        const no_capture = {
+            acquire_lease: () => {
+                throw new Error( `lease on a host launch` )
+            },
+            setup: () => {
+                throw new Error( `credential capture on a host launch` )
+            },
+        }
+
+        it( `gates the user's own login from the launch env, never staging`, async () => {
+            const envs = []
+            const launch = codex_launch()
+            await acquire_credentials( launch, { ...no_capture, host_gate: ( agent, env ) => envs.push( [ agent.name, env ] ) && `usable` } )
+            expect( envs ).toEqual( [ [ `codex`, launch.launch_env ] ] )
+            expect( launch.credentials.mounts ).toEqual( [] )
+        } )
+
+        it( `missing: asks, and aborts when declined or when nobody can be asked`, async () => {
+            const asked = []
+            const confirm = async names => asked.push( names ) && false
+            await expect( quietly( () => acquire_credentials( codex_launch(), { ...no_capture, host_gate: () => `missing`, confirm } ) ) ).rejects.toThrow( `Session launch aborted` )
+            expect( asked ).toEqual( [ [ `codex` ] ] )
+
+            for( const cmd of [ { verb: `start`, recovering: true }, { verb: `start`, batch: true } ] ) {
+                const launch = codex_launch( cmd )
+                await expect( quietly( () => acquire_credentials( launch, { ...no_capture, host_gate: () => `missing`, confirm } ) ) ).rejects.toThrow( `Session launch aborted` )
+                expect( launch.transaction.context ).toBe( `authentication abort` )
+            }
+            expect( asked ).toHaveLength( 1 )
+        } )
+
+        it( `missing but confirmed, refreshable and unknown all launch`, async () => {
+            await acquire_credentials( codex_launch(), { ...no_capture, host_gate: () => `missing`, confirm: async () => true } )
+            for( const state of [ `refreshable`, `unknown` ] ) await acquire_credentials( codex_launch(), { ...no_capture, host_gate: () => state } )
+        } )
+
     } )
 
     it( `a failure after prepare aborts the host launch`, async () => {

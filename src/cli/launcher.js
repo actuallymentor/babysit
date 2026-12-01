@@ -15,7 +15,7 @@ import { cached_account_usage, list_claude_accounts, probe_accounts } from './cl
 import { fork_tree_prefixes, order_active_sessions, stored_by_tmux } from './list.js'
 import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { default_fork_filesystem, merge_fork_flags } from './fork.js'
-import { host_conflicts } from '../modes/host.js'
+import { HOST_AGENTS, host_conflicts } from '../modes/host.js'
 
 const MODES = [ `regular`, `sandbox`, `mudbox` ]
 
@@ -24,12 +24,12 @@ const TEXT_LABELS = { name: `Name`, ports: `Ports`, log: `Log`, args: `Args` }
 const TEXT_HINTS = { name: `(optional)`, ports: `(e.g. 5173, 3000:80)`, log: `(off; "on" for the default path)`, args: `(agent arguments, e.g. --model opus)` }
 
 /**
- * Host (experimental) is Claude-only and containerless: refuse what it cannot honour.
+ * Host (experimental) runs Claude or Codex without a container: refuse what it cannot honour.
  * @param {Object} chosen - Parsed menu choice { agent, flags }
  */
 export const refuse_host_choice = ( { agent, flags = {} } ) => {
     if( !flags.host ) return
-    if( agent !== `claude` ) throw new Error( `Host supports Claude only for now` )
+    if( !HOST_AGENTS.includes( agent ) ) throw new Error( `Host supports Claude and Codex for now` )
     const conflicts = host_conflicts( flags )
     if( conflicts.length ) throw new Error( `Host cannot be combined with ${ conflicts.join( `, ` ) }` )
 }
