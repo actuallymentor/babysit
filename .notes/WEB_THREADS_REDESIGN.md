@@ -16,3 +16,8 @@ Constraints to carry into the plan:
 - Web container stays sealed (GOTCHA 125): launch/close/fork need a host-side dispatcher consuming bridge requests
 - Bridge publishes only last reply + raw screen; thread history needs transcripts or a rolling bridge log
 - iOS 16 JS limits; web push needs iOS 16.4+ home-screen PWA
+
+## UX round 4 (2026-12-01): perception pass
+- Picks artifact: https://claude.ai/artifact/An8sHFicZ7owSESUHr4ypi — read picks via ArtifactData `get` collection `review` doc `picks` ({picks, choices, notes, general})
+- User thesis: too much info where unneeded (flag chips, previews, 12-item flat menu, queued-message text, stacked cards), missing where needed (repo in sidebar). Frequency → placement
+- Screens were captured from the fixture server (`npm run fixture --prefix web`, key "fixture")
