@@ -15,6 +15,8 @@ export {
     claude_settings_refusal,
     codex_config_refusal,
     secret_paths,
+    create_host_tmp,
+    remove_host_tmp,
 } from './sandbox.js'
 export { codex_host_command } from './codex.js'
 export {

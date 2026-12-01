@@ -18,7 +18,8 @@ export const CODEX_PERMISSION_PROFILE = `babysit`
 /**
  * Codex's restricted host args: a permission profile, never `-s` (it silently
  * wins over `default_permissions`) and never the bypass flag. The profile
- * extends `:workspace` (cwd writable, network off), takes /tmp and $TMPDIR
+ * extends `:workspace` (cwd writable), pins network off (`:workspace` only
+ * defaults it: a host `[network]` would re-enable it), takes /tmp and $TMPDIR
  * back to read-only, opens this session's control dir for writes and denies
  * the secret list. One inline table: dotted path keys keep their quotes and
  * fail (p3-spike Q6).
@@ -40,7 +41,7 @@ const restricted_args = ( mode, { scratch, control_dir = null, deny = [] } ) => 
     return [
         `-a`, mode.yolo ? `never` : `on-request`,
         `-C`, scratch,
-        `-c`, `permissions.${ CODEX_PERMISSION_PROFILE }={extends=":workspace", filesystem={${ entries.join( `, ` ) }}}`,
+        `-c`, `permissions.${ CODEX_PERMISSION_PROFILE }={extends=":workspace", network={enabled=false}, filesystem={${ entries.join( `, ` ) }}}`,
         `-c`, `default_permissions="${ CODEX_PERMISSION_PROFILE }"`,
     ]
 }

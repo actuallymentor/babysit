@@ -448,12 +448,13 @@ describe( `restricted host codex`, () => {
 
     it( `start passes only restricted + scratch: a profile without extra entries (prepare completes it)`, () => {
         const args = build_agent_command( codex, {}, [], { workspace: `/w`, restricted: true, scratch: `/s/t` } )
-        expect( profile( args ) ).toEqual( { extends: `:workspace`, filesystem: { ':slash_tmp': `read`, ':tmpdir': `read` } } )
+        expect( profile( args ) ).toEqual( { extends: `:workspace`, network: { enabled: false }, filesystem: { ':slash_tmp': `read`, ':tmpdir': `read` } } )
     } )
 
-    it( `profile: extends :workspace, /tmp and $TMPDIR read-only, own control dir writable, secrets denied`, () => {
+    it( `profile: extends :workspace, network pinned off, /tmp and $TMPDIR read-only, own control dir writable, secrets denied`, () => {
         expect( profile( restricted() ) ).toEqual( {
             extends: `:workspace`,
+            network: { enabled: false },
             filesystem: { ':slash_tmp': `read`, ':tmpdir': `read`, '/tmp/.babysit-control-x': `write`, '/home/u/.ssh': `deny`, '/tmp/tmux-1000': `deny` },
         } )
     } )

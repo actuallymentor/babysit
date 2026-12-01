@@ -351,6 +351,20 @@ describe( `host launch options`, () => {
         expect( tui_args( files ) ).not.toContain( `--no-daemon` )
     }, 10_000 )
 
+    it( `an explicit --no-daemon stays native and is never doubled`, async () => {
+        expect( codex_launch_plan( [ `--no-daemon` ] ).managed ).toBe( false )
+        expect( codex_launch_plan( [ `resume`, `thread-id`, `--no-daemon` ] ).managed ).toBe( false )
+        // After `--` it is prompt text, not an option
+        expect( codex_launch_plan( [ `--`, `--no-daemon` ] ).managed ).toBe( true )
+
+        const files = fixture()
+        for( const args of [ [ `--no-daemon` ], [ `resume`, `thread-id`, `--no-daemon` ] ] ) {
+            expect( await host_launch( files, [ files.executable, ...args ], { no_daemon: true } ) ).toBe( 0 )
+            expect( tui_args( files ) ).toEqual( args )
+        }
+        expect( existsSync( join( files.directory, `server.json` ) ) ).toBe( false )
+    }, 10_000 )
+
     it( `uses options.env over process.env and drops a stale auth token on passthrough`, async () => {
         const files = fixture()
         process.env.MARKER = `stale tmux env`

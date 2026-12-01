@@ -12,7 +12,7 @@ import { assert_private_dir, write_private_file } from './private_fs.js'
 import { build_host_env, claude_env_script, resolve_host_bin } from './env.js'
 import { HOST_ROOTS, capture_dir, control_dir, host_run_dir, host_session_dir, host_state_roots, scratch_dir } from './layout.js'
 import { CODEX_SHIM_SOURCE, assert_tomllib, codex_host_command } from './codex.js'
-import { claude_sandbox_overlay, restricted_mode, secret_paths } from './sandbox.js'
+import { claude_sandbox_overlay, create_host_tmp, remove_host_tmp, restricted_mode, secret_paths } from './sandbox.js'
 import { CODEX_PERMISSION_PROFILE } from '../../agents/codex.js'
 import { read_owned, remove_host_session, stop_host_session } from './teardown.js'
 
@@ -38,17 +38,17 @@ const fresh_private_dir = ( path, created ) => {
  * denies the secret list, resolved from the launch env. Fails closed when the
  * profile is missing or a bypass flag slipped in.
  * @param {string[]} args - Agent args (build_agent_command minus [0])
- * @param {Object} options - `agent`, `mode`, `scratch`, `control_dir`, `launch_env`
+ * @param {Object} options - `agent`, `mode`, `scratch`, `control_dir`, `launch_env`, `host_env`
  * @returns {string[]} Args with the full profile
  */
-const codex_restricted_args = ( args, { agent, mode, scratch, control_dir, launch_env } ) => {
+const codex_restricted_args = ( args, { agent, mode, scratch, control_dir, launch_env, host_env } ) => {
 
     const profile = `permissions.${ CODEX_PERMISSION_PROFILE }=`
     const index = args.findIndex( arg => arg.startsWith( profile ) )
     const bypass = args.some( arg => [ `-s`, `--sandbox`, `--yolo`, `--dangerously-bypass-approvals-and-sandbox` ].includes( arg ) )
     if( index < 1 || args[ index - 1 ] !== `-c` || bypass ) throw new Error( `A restricted host Codex launch needs babysit's permission profile and no sandbox override` )
 
-    const full = agent.flags.restricted( mode, { scratch, control_dir, deny: secret_paths( { env: launch_env } ) } )
+    const full = agent.flags.restricted( mode, { scratch, control_dir, deny: secret_paths( { env: launch_env, host_env } ) } )
     return args.with( index, full.find( arg => arg.startsWith( profile ) ) )
 
 }
@@ -115,13 +115,15 @@ const claude_command = ( { binary, args, run_dir, mode, python, helper, sandbox 
  *   (nested runs stay daemon-free); `-c` first-run overrides instead
  * - /tmp capture and control dirs, pre-created 0700 so nobody else owns them
  * - restricted (--sandbox/--mudbox): the scratch dir (agent cwd), wiped at
- *   every launch; Claude also gets the sandbox overlay and run/<id>/tmp
+ *   every launch; Claude also gets the sandbox overlay and a short private
+ *   /tmp/bsy-<hex> temp root (host_launch.tmp; remove_host_tmp at teardown)
  *
  * @param {Object} options
  * @param {string} options.babysit_id - Session id
  * @param {Object} options.agent - Adapter (Claude or Codex)
  * @param {string[]} options.agent_cmd - build_agent_command output; [0] is replaced by the real binary
  * @param {Object} options.launch_env - Launcher env after ~/.babysitrc and --env-exclude
+ * @param {Object} [options.host_env] - Launcher env before --env-exclude (default process.env): excluded endpoints stay denied
  * @param {Object} options.claude_login - resolve_claude_login result
  * @param {Object} options.mode - Launch mode
  * @param {string} options.workspace - Agent cwd (the clone for --clone)
@@ -132,13 +134,13 @@ const claude_command = ( { binary, args, run_dir, mode, python, helper, sandbox 
  * @param {string[]} [options.env_exclude] - Excluded variables
  * @param {string} [options.run_workspace] - Restricted: the scratch dir (scratch_dir of the thread)
  * @param {'filtered'|'open'} [options.unix_sockets] - Restricted Claude: restricted_readiness result
- * @param {Object} [seams] - `roots`, `self`, `stop`, `sleep`, `tmux_alive`, `tmux_kill`, `tomllib`, `codex_command` for tests
+ * @param {Object} [seams] - `roots`, `self`, `stop`, `sleep`, `tmux_alive`, `tmux_kill`, `tomllib`, `codex_command`, `host_tmp` for tests
  * @returns {Promise<Object>} prepared_launch: `{ command, container_id, deferred, await_started, handoff, abort, host_launch }`
  */
 export const prepare_host_launch = async ( {
     babysit_id, agent, agent_cmd, launch_env, claude_login, mode = {}, workspace,
     completion_capture, control_id, exit_sentinel, env_exclude = [], tmux_session = null,
-    run_workspace = null, unix_sockets = null,
+    run_workspace = null, unix_sockets = null, host_env = process.env,
 }, {
     roots = HOST_ROOTS,
     self = self_command(),
@@ -148,6 +150,7 @@ export const prepare_host_launch = async ( {
     tmux_kill = kill_session,
     tomllib = assert_tomllib,
     codex_command = codex_host_command,
+    host_tmp = create_host_tmp,
 } = {} ) => {
 
     const session_dir = host_session_dir( babysit_id, roots )
@@ -173,7 +176,9 @@ export const prepare_host_launch = async ( {
     const created = []
     const cleanup = () => created.reverse().forEach( path => rmSync( path, { recursive: true, force: true } ) )
     const [ , ...agent_args ] = agent_cmd
-    const args = restricted && codex ? codex_restricted_args( agent_args, { agent, mode, scratch: run_workspace, control_dir: live.control, launch_env } ) : agent_args
+    const args = restricted && codex ? codex_restricted_args( agent_args, { agent, mode, scratch: run_workspace, control_dir: live.control, launch_env, host_env } ) : agent_args
+    // Outlives the try: recorded as host_launch.tmp, removed on abort
+    let claude_tmp = null
 
     try {
 
@@ -183,7 +188,10 @@ export const prepare_host_launch = async ( {
             fresh_private_dir( path, created )
         }
         if( restricted ) fresh_scratch( run_workspace, roots, created )
-        const claude_tmp = restricted && !codex ? fresh_private_dir( join( run_dir, `tmp` ), created ) : null
+        if( restricted && !codex ) {
+            claude_tmp = host_tmp()
+            created.push( claude_tmp )
+        }
 
         const paths = {
             bin_dir: join( run_dir, `bin` ),
@@ -216,7 +224,7 @@ export const prepare_host_launch = async ( {
             paths: { ...paths, helper, claude_tmp },
         } )
         const sandbox = restricted && !codex
-            ? claude_sandbox_overlay( { mode, workspace, scratch: run_workspace, control_dir: live.control, unix_sockets, env: launch_env } )
+            ? claude_sandbox_overlay( { mode, workspace, scratch: run_workspace, control_dir: live.control, unix_sockets, env: launch_env, host_env } )
             : null
         write_private_file( join( session_dir, `launch.json` ), JSON.stringify( {
             version: 1,
@@ -251,6 +259,7 @@ export const prepare_host_launch = async ( {
             python,
             agent_bin: binary,
             roots: { run: run_dir, ...restricted && { scratch: run_workspace }, state: host_state_roots( agent.name, launch_env ) },
+            ...claude_tmp && { tmp: claude_tmp },
             ...restricted && { sandbox: { version: 1, unix_sockets: codex ? null : unix_sockets || `filtered` } },
         },
 
@@ -277,6 +286,7 @@ export const prepare_host_launch = async ( {
                 if( read_owned( babysit_id, roots ) ) await stop( { babysit_id }, { grace_ms: 2_000 }, { read: id => read_owned( id, roots ) } )
                 if( tmux_session && await tmux_alive( tmux_session ) ) await tmux_kill( tmux_session )
                 remove_host_session( { babysit_id, completion_capture, control_id, run_workspace: restricted ? run_workspace : null }, roots )
+                remove_host_tmp( { host_launch: { tmp: claude_tmp } } )
             } )()
             return abort_task
         },

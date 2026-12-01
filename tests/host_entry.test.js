@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { prepare_host_launch } from '../src/runtime/host/prepare.js'
+import { create_host_tmp } from '../src/runtime/host/sandbox.js'
 import { NO_SCOPE_WARNING, SCOPED_ENV, host_entry, parse_scope, user_manager_dir } from '../src/runtime/host/entry.js'
 import { CLAUDE_SHIM_SOURCE } from '../src/docker/assets/claude_shim.js'
 import { get_agent } from '../src/agents/index.js'
@@ -166,10 +167,12 @@ describe( `prepare_host_launch restricted`, () => {
         expect( spec().cwd ).toBe( scratch() )
         expect( prepared.command.startsWith( `cd ${ scratch() } && exec ` ) ).toBe( true )
 
-        // Claude's temp dir is the session's own, not /tmp/claude-$UID
-        const tmp = join( roots.run, id, `tmp` )
-        expect( spec().env.CLAUDE_CODE_TMPDIR ).toBe( tmp )
+        // Claude's temp dir is the session's own, short enough that Claude
+        // never falls back to the shared /tmp/claude-$UID; recorded for teardown
+        const tmp = spec().env.CLAUDE_CODE_TMPDIR
+        expect( tmp ).toMatch( /^\/tmp\/bsy-[0-9a-f]{8}$/ )
         expect( mode_of( tmp ) ).toBe( 0o700 )
+        expect( prepared.host_launch.tmp ).toBe( tmp )
 
         const settings = JSON.parse( readFileSync( join( roots.run, id, `claude-settings.json` ), `utf8` ) )
         expect( settings.skipDangerousModePermissionPrompt ).toBe( true )
@@ -182,9 +185,34 @@ describe( `prepare_host_launch restricted`, () => {
 
         expect( prepared.host_launch ).toMatchObject( { roots: { run: join( roots.run, id ), scratch: scratch() }, sandbox: { version: 1, unix_sockets: `open` } } )
 
-        // Abort takes the scratch with it
+        // Abort takes the scratch and the temp root with it
         await prepared.abort()
         expect( existsSync( scratch() ) ).toBe( false )
+        expect( existsSync( tmp ) ).toBe( false )
+    } )
+
+    it( `Claude: endpoints --env-exclude hid from the launch env stay denied`, async () => {
+        fake_claude( `exit 0` )
+        const launch_env = { PATH: `${ join( root, `bin` ) }:/usr/bin:/bin`, HOME: root }
+        const host_env = { ...launch_env, SSH_AUTH_SOCK: `/tmp/ssh-excluded/agent.1`, DOCKER_HOST: `unix:///srv/excluded.sock` }
+        const prepared = await restricted( { launch_env, host_env } )
+        const settings = JSON.parse( readFileSync( join( roots.run, id, `claude-settings.json` ), `utf8` ) )
+        expect( settings.sandbox.filesystem.denyRead ).toEqual( expect.arrayContaining( [ `/tmp/ssh-excluded`, `/srv/excluded.sock` ] ) )
+        expect( spec().env.SSH_AUTH_SOCK ).toBeUndefined()
+        await prepared.abort()
+    } )
+
+    it( `Claude: a failed preparation removes the temp root it created`, async () => {
+        fake_claude( `exit 0` )
+        const made = []
+        const host_tmp = () => {
+            const path = create_host_tmp()
+            made.push( path )
+            return path
+        }
+        await expect( restricted( {}, { host_tmp, self: null } ) ).rejects.toThrow()
+        expect( made ).toHaveLength( 1 )
+        expect( existsSync( made[ 0 ] ) ).toBe( false )
     } )
 
     it( `Claude sandbox defaults to filtered sockets; a plain host launch keeps the project cwd and no overlay`, async () => {

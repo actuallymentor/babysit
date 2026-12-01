@@ -1,12 +1,14 @@
 import { spawnSync } from 'child_process'
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'fs'
+import { randomBytes } from 'crypto'
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'fs'
 import { homedir, tmpdir } from 'os'
-import { dirname, isAbsolute, join, resolve } from 'path'
-import { parse as parse_toml } from 'smol-toml'
+import { basename, dirname, isAbsolute, join, resolve } from 'path'
 
 import { CODEX_PERMISSION_PROFILE } from '../../agents/codex.js'
+import { parse_codex_config } from '../../agents/setup.js'
 import { BABYSIT_DIR } from '../../utils/paths.js'
 import { resolve_host_bin } from './env.js'
+import { assert_private_dir } from './private_fs.js'
 import { HOST_ROOTS, host_codex_home, scratch_dir } from './layout.js'
 
 // Host mudbox + sandbox ("restricted"): the agent's own OS sandbox, not
@@ -23,7 +25,8 @@ import { HOST_ROOTS, host_codex_home, scratch_dir } from './layout.js'
 export { scratch_dir }
 
 const PROBE_TIMEOUT_MS = 10_000
-const MANAGED_SETTINGS = `/etc/claude-code/managed-settings.json`
+// Claude's policy dir: managed-settings.json + managed-settings.d/*.json
+const MANAGED_DIR = `/etc/claude-code`
 
 const INSTALL_HINT = `sudo apt-get install -y bubblewrap socat (Fedora: sudo dnf install -y bubblewrap socat; Arch: sudo pacman -S bubblewrap socat)`
 const USERNS_HINT = `Unprivileged user namespaces are blocked for bwrap. On Ubuntu 24.04+, install and load the bwrap-userns-restrict AppArmor profile (apparmor >= 4.0), or use Docker (drop --host).`
@@ -44,14 +47,23 @@ export const restricted_mode = mode => {
     return null
 }
 
-/** `inner` is `outer` or lies under it, compared as resolved real paths. */
+/**
+ * A path's canonical form: the deepest existing ancestor through realpath,
+ * the missing rest appended, so a symlinked parent of a not-yet-created dir
+ * still resolves to where it would really land.
+ */
 const real = path => {
+    const absolute = resolve( path )
     try {
-        return realpathSync( path )
+        return realpathSync( absolute )
     } catch {
-        return resolve( path )
+        const parent = dirname( absolute )
+        if( parent === absolute ) return absolute
+        return join( real( parent ), basename( absolute ) )
     }
 }
+
+/** `inner` is `outer` or lies under it, compared as canonical paths. */
 const within = ( inner, outer ) => {
     const [ a, b ] = [ real( inner ), real( outer ) ]
     return a === b || a.startsWith( `${ b }/` )
@@ -67,18 +79,8 @@ const dbus_sockets = value => ( value || `` ).split( `;` )
     .filter( pair => pair.startsWith( `path=` ) )
     .map( pair => pair.slice( `path=`.length ) )
 
-/**
- * The one secret list: denyRead and Read() deny for Claude, `deny` entries in
- * Codex's permission profile. Credentials, babysit's own state, and every
- * endpoint that reaches outside the sandbox (tmux servers, the user bus,
- * Docker, ssh-agent).
- * @param {Object} [options]
- * @param {Object} [options.env] - Launch environment
- * @param {number} [options.uid] - User id
- * @param {string} [options.babysit_dir] - BABYSIT_HOME-aware babysit dir
- * @returns {string[]} Absolute paths, unique
- */
-export const secret_paths = ( { env = process.env, uid = process.getuid(), babysit_dir = BABYSIT_DIR } = {} ) => {
+/** One env's share of the secret list (see secret_paths). */
+const env_secret_paths = ( env, uid, babysit_dir ) => {
 
     const home = env.HOME || homedir()
     const claude_config = env.CLAUDE_CONFIG_DIR || join( home, `.claude` )
@@ -105,6 +107,82 @@ export const secret_paths = ( { env = process.env, uid = process.getuid(), babys
 
 }
 
+/**
+ * The one secret list: denyRead and Read() deny for Claude, `deny` entries in
+ * Codex's permission profile. Credentials, babysit's own state, and every
+ * endpoint that reaches outside the sandbox (tmux servers, the user bus,
+ * Docker, ssh-agent). Derived from the launch env and the launcher's own,
+ * unfiltered one: `--env-exclude SSH_AUTH_SOCK` hides the variable, never
+ * the socket.
+ * @param {Object} [options]
+ * @param {Object} [options.env] - Launch environment
+ * @param {Object} [options.host_env] - Launcher env before --env-exclude
+ * @param {number} [options.uid] - User id
+ * @param {string} [options.babysit_dir] - BABYSIT_HOME-aware babysit dir
+ * @returns {string[]} Absolute paths, unique
+ */
+export const secret_paths = ( { env = process.env, host_env = env, uid = process.getuid(), babysit_dir = BABYSIT_DIR } = {} ) => {
+    const paths = [ env, host_env ].flatMap( source => env_secret_paths( source, uid, babysit_dir ) )
+    return [ ...new Set( paths ) ]
+}
+
+// Restricted Claude's per-session temp root (CLAUDE_CODE_TMPDIR). Claude
+// 2.1.332 falls back to the shared /tmp/claude-$UID once
+// `<CLAUDE_CODE_TMPDIR>/claude-<uid>` passes 44 bytes (AF_UNIX limit), so
+// this stays short: /tmp/bsy-<8 hex>/claude-1000 is 29
+const HOST_TMP = /^\/tmp\/bsy-[0-9a-f]{8}$/
+const HOST_TMP_ATTEMPTS = 8
+
+/**
+ * Create a fresh 0700 `/tmp/bsy-<8 hex>`; a taken name (planted or a
+ * neighbour's) is never reused, a new one is drawn.
+ * @param {Object} [seams] - `random` (→ 8 hex chars) for tests
+ * @returns {string} The path
+ */
+export const create_host_tmp = ( { random = () => randomBytes( 4 ).toString( `hex` ) } = {} ) => {
+
+    for( let attempt = 0; attempt < HOST_TMP_ATTEMPTS; attempt++ ) {
+        const path = `/tmp/bsy-${ random() }`
+        if( !HOST_TMP.test( path ) ) throw new Error( `Invalid host temp dir name: ${ path }` )
+        try {
+            mkdirSync( path, { mode: 0o700 } )
+        } catch ( error ) {
+            if( error.code === `EEXIST` ) continue
+            throw error
+        }
+        chmodSync( path, 0o700 )
+        return assert_private_dir( path )
+    }
+
+    throw new Error( `Could not create a private host temp dir under /tmp` )
+
+}
+
+/**
+ * Remove a session's recorded temp root (`host_launch.tmp`). Only the exact
+ * `/tmp/bsy-<8 hex>` shape, and only a real directory of ours: a planted
+ * link or foreign dir is left alone.
+ * @param {Object} session - Session record (or `{ host_launch }`)
+ * @returns {boolean} Whether it was removed
+ */
+export const remove_host_tmp = session => {
+
+    const path = session?.host_launch?.tmp
+    if( typeof path !== `string` || !HOST_TMP.test( path ) ) return false
+
+    let status = null
+    try {
+        status = lstatSync( path )
+    } catch {
+        return false
+    }
+    if( status.isSymbolicLink() || !status.isDirectory() || status.uid !== process.getuid() ) return false
+
+    rmSync( path, { recursive: true, force: true } )
+    return true
+
+}
+
 // Permission rules take `//abs` for absolute paths (single slash = settings-relative)
 const rule_path = path => `/${ path }`
 
@@ -118,14 +196,15 @@ const rule_path = path => `/${ path }`
  * @param {string} options.control_dir - This session's control queue dir
  * @param {'filtered'|'open'} [options.unix_sockets] - Readiness probe result
  * @param {Object} [options.env] - Launch environment
+ * @param {Object} [options.host_env] - Launcher env before --env-exclude (secret_paths)
  * @param {number} [options.uid] - User id
  * @param {string} [options.babysit_dir] - Babysit dir
  * @returns {Object} Settings
  */
-export const claude_sandbox_overlay = ( { mode, workspace, scratch, control_dir, unix_sockets = `filtered`, env = process.env, uid = process.getuid(), babysit_dir = BABYSIT_DIR } ) => {
+export const claude_sandbox_overlay = ( { mode, workspace, scratch, control_dir, unix_sockets = `filtered`, env = process.env, host_env = env, uid = process.getuid(), babysit_dir = BABYSIT_DIR } ) => {
 
     const mudbox = restricted_mode( mode ) === `mudbox`
-    const secrets = secret_paths( { env, uid, babysit_dir } )
+    const secrets = secret_paths( { env, host_env, uid, babysit_dir } )
 
     return {
         sandbox: {
@@ -166,14 +245,36 @@ const read_json = path => {
     }
 }
 
+/** A dir's entry names, [] when missing or unreadable. */
+const list_dir = path => {
+    try {
+        return readdirSync( path )
+    } catch {
+        return []
+    }
+}
+
 const non_empty = value => Array.isArray( value ) ? value.length > 0 : Boolean( value )
+
+// File-tool allow rules double as sandbox write grants: only ones that stay
+// inside the scratch (relative to cwd, or `//abs` under it) pass
+const WRITE_TOOL_RULE = /^(?:Edit|Write|MultiEdit|NotebookEdit)\((.*)\)$/s
+const widening_write_rule = ( rule, scratch ) => {
+    const [ , specifier ] = typeof rule === `string` && rule.match( WRITE_TOOL_RULE ) || []
+    if( specifier === undefined ) return false
+    if( specifier.startsWith( `//` ) ) return !scratch || !within( specifier.slice( 1 ), scratch )
+    if( /^[/~]/.test( specifier ) ) return true
+    return specifier.split( `/` ).includes( `..` )
+}
 
 // What in a settings file would widen the overlay, and what it does
 const SETTINGS_REFUSALS = [
     [ `sandbox.excludedCommands`, s => non_empty( s?.sandbox?.excludedCommands ), `runs commands outside the sandbox` ],
     [ `sandbox.filesystem.disabled`, s => s?.sandbox?.filesystem?.disabled === true, `turns filesystem enforcement off` ],
     [ `sandbox.filesystem.allowWrite`, s => non_empty( s?.sandbox?.filesystem?.allowWrite ), `widens sandboxed writes` ],
+    [ `sandbox.filesystem.allowRead`, s => non_empty( s?.sandbox?.filesystem?.allowRead ), `re-opens denied reads (it outranks denyRead)` ],
     [ `permissions.additionalDirectories`, s => non_empty( s?.permissions?.additionalDirectories ), `adds writable working directories` ],
+    [ `permissions.allow`, ( s, { scratch } ) => [ s?.permissions?.allow ].flat().some( rule => widening_write_rule( rule, scratch ) ), `grants file-tool writes outside the scratch dir (they become sandbox write grants)` ],
 ]
 
 // Managed settings outrank --settings
@@ -183,20 +284,35 @@ const MANAGED_REFUSALS = [
 ]
 
 /**
+ * Every managed settings file Claude loads from a policy dir:
+ * managed-settings.json, then managed-settings.d/*.json (sorted, no dotfiles).
+ * A `.json` path is taken as the file itself.
+ */
+const managed_files = ( dir, list ) => {
+    if( dir.endsWith( `.json` ) ) return [ dir ]
+    const drop_in = join( dir, `managed-settings.d` )
+    const names = list( drop_in ).filter( name => name.endsWith( `.json` ) && !name.startsWith( `.` ) ).sort()
+    return [ join( dir, `managed-settings.json` ), ...names.map( name => join( drop_in, name ) ) ]
+}
+
+/**
  * A Claude settings key that would undo the restricted overlay: the user's
- * settings.json, the scratch dir's project settings, managed settings.
+ * settings.json, the scratch dir's project settings, and every managed
+ * source (the policy dir, its drop-ins, CLAUDE_CODE_MANAGED_SETTINGS_PATH).
  * @param {Object} options
  * @param {string} options.scratch - Agent cwd (its .claude/ applies)
  * @param {Object} [options.env] - Launch environment
  * @param {Function} [options.read] - Path → parsed JSON or null
- * @param {string} [options.managed] - Managed settings path
+ * @param {Function} [options.list] - Dir → entry names
+ * @param {string} [options.managed] - Managed policy dir
  * @returns {string|null} Refusal naming the file and key
  */
-export const claude_settings_refusal = ( { scratch, env = process.env, read = read_json, managed = MANAGED_SETTINGS } ) => {
+export const claude_settings_refusal = ( { scratch, env = process.env, read = read_json, list = list_dir, managed = MANAGED_DIR } ) => {
 
     const config = env.CLAUDE_CONFIG_DIR || join( env.HOME || homedir(), `.claude` )
+    const managed_dirs = [ managed, env.CLAUDE_CODE_MANAGED_SETTINGS_PATH ].filter( dir => dir && isAbsolute( dir ) )
     const files = [
-        [ managed, [ ...MANAGED_REFUSALS, ...SETTINGS_REFUSALS ] ],
+        ...managed_dirs.flatMap( dir => managed_files( dir, list ) ).map( path => [ path, [ ...MANAGED_REFUSALS, ...SETTINGS_REFUSALS ] ] ),
         [ join( config, `settings.json` ), SETTINGS_REFUSALS ],
         ...scratch ? [ `settings.json`, `settings.local.json` ].map( name => [ join( scratch, `.claude`, name ), SETTINGS_REFUSALS ] ) : [],
     ]
@@ -204,7 +320,7 @@ export const claude_settings_refusal = ( { scratch, env = process.env, read = re
     for( const [ path, rules ] of files ) {
         const settings = read( path )
         if( !settings ) continue
-        const hit = rules.find( ( [ , test ] ) => test( settings ) )
+        const hit = rules.find( ( [ , test ] ) => test( settings, { scratch } ) )
         if( hit ) return `${ path } sets ${ hit[ 0 ] }, which ${ hit[ 2 ] }; host --sandbox/--mudbox refuses it. Remove the key or use Docker (drop --host).`
     }
 
@@ -212,7 +328,10 @@ export const claude_settings_refusal = ( { scratch, env = process.env, read = re
 
 }
 
-/** The user's Codex config.toml, parsed; null when missing. Invalid TOML throws. */
+/**
+ * The user's Codex config.toml, parsed; null when missing. Invalid TOML
+ * throws line and column only: parser excerpts may contain secrets.
+ */
 const read_codex_config = path => {
     let raw
     try {
@@ -221,14 +340,20 @@ const read_codex_config = path => {
         if( error.code === `ENOENT` ) return null
         throw error
     }
-    return parse_toml( raw )
+    return parse_codex_config( raw )
 }
+
+/** Configured MCP servers that would start (`enabled = false` ones don't). */
+const active_mcp_servers = config => Object.entries( config.mcp_servers || {} )
+    .filter( ( [ , server ] ) => server?.enabled !== false )
+    .map( ( [ name ] ) => name )
 
 /**
  * A Codex config.toml setting that would undo the restricted profile:
  * - `sandbox_mode` (top level or the active profile) silently wins over
  *   `default_permissions`, like `-s` does (p3-spike Q6)
  * - an existing `[permissions.babysit]` would mix with the one babysit passes
+ * - MCP servers: their tools run outside Codex's sandbox
  * A user `default_permissions` is fine: the launch's `-c` replaces it.
  * @param {Object} [options]
  * @param {Object} [options.env] - Launch environment (CODEX_HOME, HOME)
@@ -242,7 +367,7 @@ export const codex_config_refusal = ( { env = process.env, read = read_codex_con
     try {
         config = read( path )
     } catch ( error ) {
-        return `${ path } does not parse (${ error.message }); fix it before a host --sandbox/--mudbox launch.`
+        return `${ path }: ${ error.message }`
     }
     if( !config ) return null
 
@@ -251,6 +376,10 @@ export const codex_config_refusal = ( { env = process.env, read = read_codex_con
     if( config.sandbox_mode !== undefined ) return refuse( `sandbox_mode` )
     const profile = typeof config.profile === `string` ? config.profile : null
     if( profile && config.profiles?.[ profile ]?.sandbox_mode !== undefined ) return refuse( `profiles.${ profile }.sandbox_mode` )
+
+    const mcp = active_mcp_servers( config )
+    if( mcp.length ) return `${ path } configures MCP servers (${ mcp.join( `, ` ) }), whose tools run outside Codex's sandbox; host --sandbox/--mudbox refuses them. Remove or disable them (enabled = false), or use Docker (drop --host).`
+
     return null
 
 }

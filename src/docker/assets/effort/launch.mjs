@@ -50,6 +50,8 @@ export function codex_launch_plan( args ) {
 
         if( [ `--help`, `-h`, `--version`, `-V` ].includes( flag ) ) return { managed: false, command }
         if( [ `--remote`, `--remote-auth-token-env` ].includes( flag ) ) return { managed: false, command }
+        // An explicit daemonless launch stays native: Codex rejects --no-daemon with --remote
+        if( flag === `--no-daemon` ) return { managed: false, command }
         if( PERMISSION_FLAGS.has( flag ) ) permission_override = true
         if( [ `-c`, `--config` ].includes( flag ) && PERMISSION_CONFIG.has( value?.split( /[.=]/ )[ 0 ].trim().replace( /["']/g, `` ) ) ) permission_override = true
         if( !token.startsWith( `-` ) && !command ) command = token
@@ -218,7 +220,10 @@ const stop_children = async children => {
 const wants_no_daemon = ( plan, args ) => {
     const interactive = !COMMANDS.has( plan.command ) || [ `resume`, `fork` ].includes( plan.command )
     const remote = args.some( token => /^--remote(=|$)/.test( token ) )
-    return interactive && !remote
+    // Codex rejects a repeated --no-daemon (options only: `--` ends them)
+    const separator = args.indexOf( `--` )
+    const present = ( separator < 0 ? args : args.slice( 0, separator ) ).includes( `--no-daemon` )
+    return interactive && !remote && !present
 }
 
 const wait_for_server = async ( server, endpoint, token ) => {

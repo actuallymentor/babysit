@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'bun:test'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
 
 import {
     claude_sandbox_overlay,
     claude_settings_refusal,
     codex_config_refusal,
+    create_host_tmp,
+    remove_host_tmp,
     restricted_mode,
     restricted_passthrough_refusal,
     restricted_readiness,
@@ -55,6 +60,16 @@ describe( `secret_paths`, () => {
             `/run/user/1000/bus`,
             `/tmp/ssh-abc`,
         ] )
+    } )
+
+    it( `keeps endpoints --env-exclude hid from the launch env (host_env)`, () => {
+        const host_env = { ...env, SSH_AUTH_SOCK: `/tmp/ssh-X/agent.1`, DOCKER_HOST: `unix:///srv/docker.sock`, DBUS_SESSION_BUS_ADDRESS: `unix:path=/srv/bus` }
+        const filtered = { HOME: `/home/u` }
+        const paths = secret_paths( { env: filtered, host_env, uid: 1000, babysit_dir } )
+        expect( paths ).toEqual( expect.arrayContaining( [ `/tmp/ssh-X`, `/srv/docker.sock`, `/srv/bus` ] ) )
+        expect( secret_paths( { env: filtered, uid: 1000, babysit_dir } ) ).not.toContain( `/tmp/ssh-X` )
+        // The overlay threads it through to denyRead
+        expect( overlay( { host: true, sandbox: true }, { env: filtered, host_env } ).sandbox.filesystem.denyRead ).toContain( `/tmp/ssh-X` )
     } )
 
     it( `follows CLAUDE_CONFIG_DIR, CODEX_HOME, XDG_DATA_HOME; skips tcp endpoints`, () => {
@@ -114,7 +129,9 @@ describe( `claude_sandbox_overlay`, () => {
 
 describe( `claude_settings_refusal`, () => {
 
-    const refusal = ( files, extra = {} ) => claude_settings_refusal( { scratch: S, env: { HOME: `/home/u` }, managed: `/etc/m.json`, read: path => files[ path ] || null, ...extra } )
+    const drop_ins = { '/etc/m/managed-settings.d': [ `10-a.json`, `.hidden.json`, `notes.txt` ], '/opt/policy/managed-settings.d': [] }
+    const refusal = ( files, extra = {} ) => claude_settings_refusal( { scratch: S, env: { HOME: `/home/u` }, managed: `/etc/m`, read: path => files[ path ] || null, list: dir => drop_ins[ dir ] || [], ...extra } )
+    const managed = `/etc/m/managed-settings.json`
     const user = `/home/u/.claude/settings.json`
 
     it( `passes clean settings`, () => {
@@ -128,6 +145,11 @@ describe( `claude_settings_refusal`, () => {
             [ { sandbox: { filesystem: { disabled: true } } }, `sandbox.filesystem.disabled` ],
             [ { sandbox: { filesystem: { allowWrite: [ `/` ] } } }, `sandbox.filesystem.allowWrite` ],
             [ { permissions: { additionalDirectories: [ `/x` ] } }, `permissions.additionalDirectories` ],
+            [ { sandbox: { filesystem: { allowRead: [ `~/.ssh` ] } } }, `sandbox.filesystem.allowRead` ],
+            [ { permissions: { allow: [ `Edit(//home/u/other-project/**)` ] } }, `permissions.allow` ],
+            [ { permissions: { allow: [ `Write(~/notes/**)` ] } }, `permissions.allow` ],
+            [ { permissions: { allow: [ `Edit(/src/**)` ] } }, `permissions.allow` ],
+            [ { permissions: { allow: [ `MultiEdit(../up/**)` ] } }, `permissions.allow` ],
         ]
         for( const [ settings, key ] of cases ) {
             const message = refusal( { [ user ]: settings } )
@@ -141,11 +163,30 @@ describe( `claude_settings_refusal`, () => {
         expect( refusal( { '/c/settings.json': { sandbox: { excludedCommands: [ `x` ] } } }, { env: { HOME: `/home/u`, CLAUDE_CONFIG_DIR: `/c` } } ) ).toContain( `/c/settings.json` )
     } )
 
+    it( `lets file-tool allows that stay inside the scratch through`, () => {
+        const allow = [ `Edit`, `Edit(src/**)`, `Write(./notes.md)`, `Edit(/${ S }/**)`, `Bash(git:*)`, `Read(//etc/**)` ]
+        expect( refusal( { [ user ]: { permissions: { allow } } } ) ).toBe( null )
+    } )
+
     it( `managed settings outrank --settings: sandbox off or unsandboxed commands refuse`, () => {
-        expect( refusal( { '/etc/m.json': { sandbox: { enabled: false } } } ) ).toContain( `/etc/m.json sets sandbox.enabled` )
-        expect( refusal( { '/etc/m.json': { sandbox: { allowUnsandboxedCommands: true } } } ) ).toContain( `sandbox.allowUnsandboxedCommands` )
+        expect( refusal( { [ managed ]: { sandbox: { enabled: false } } } ) ).toContain( `${ managed } sets sandbox.enabled` )
+        expect( refusal( { [ managed ]: { sandbox: { allowUnsandboxedCommands: true } } } ) ).toContain( `sandbox.allowUnsandboxedCommands` )
+        expect( refusal( { [ managed ]: { sandbox: { filesystem: { allowRead: [ `/` ] } } } } ) ).toContain( `sandbox.filesystem.allowRead` )
         // Only managed: the user's own is overridden by --settings
         expect( refusal( { [ user ]: { sandbox: { allowUnsandboxedCommands: true } } } ) ).toBe( null )
+    } )
+
+    it( `checks every managed source: drop-ins and CLAUDE_CODE_MANAGED_SETTINGS_PATH`, () => {
+        const drop_in = `/etc/m/managed-settings.d/10-a.json`
+        expect( refusal( { [ drop_in ]: { sandbox: { enabled: false } } } ) ).toContain( `${ drop_in } sets sandbox.enabled` )
+        expect( refusal( { [ drop_in ]: { sandbox: { excludedCommands: [ `docker` ] } } } ) ).toContain( `sandbox.excludedCommands` )
+        // Dotfiles and non-JSON drop-ins are not loaded
+        expect( refusal( { '/etc/m/managed-settings.d/.hidden.json': { sandbox: { enabled: false } } } ) ).toBe( null )
+
+        const env = { HOME: `/home/u`, CLAUDE_CODE_MANAGED_SETTINGS_PATH: `/opt/policy` }
+        expect( refusal( { '/opt/policy/managed-settings.json': { sandbox: { filesystem: { disabled: true } } } }, { env } ) ).toContain( `/opt/policy/managed-settings.json sets sandbox.filesystem.disabled` )
+        const file_env = { HOME: `/home/u`, CLAUDE_CODE_MANAGED_SETTINGS_PATH: `/opt/one.json` }
+        expect( refusal( { '/opt/one.json': { sandbox: { allowUnsandboxedCommands: true } } }, { env: file_env } ) ).toContain( `/opt/one.json` )
     } )
 
 } )
@@ -166,11 +207,26 @@ describe( `codex_config_refusal`, () => {
         expect( refusal( { profiles: { p: { sandbox_mode: `workspace-write` } } } ) ).toBe( null )
     } )
 
-    it( `refuses a config that does not parse`, () => {
-        const message = codex_config_refusal( { env: { HOME: `/h` }, read: () => {
-            throw new Error( `bad toml` )
-        } } )
-        expect( message ).toContain( `does not parse (bad toml)` )
+    it( `refuses active MCP servers (their tools run outside the sandbox)`, () => {
+        const message = refusal( { mcp_servers: { files: { command: `fs-mcp` }, off: { command: `x`, enabled: false } } } )
+        expect( message ).toContain( `MCP servers (files)` )
+        expect( message ).toContain( `Remove or disable them` )
+        expect( refusal( { mcp_servers: { off: { command: `x`, enabled: false } } } ) ).toBe( null )
+        expect( refusal( { mcp_servers: {} } ) ).toBe( null )
+    } )
+
+    it( `refuses a config that does not parse, naming line and column only`, () => {
+        const home = mkdtempSync( join( tmpdir(), `babysit-codex-config-` ) )
+        try {
+            writeFileSync( join( home, `config.toml` ), `model = "x"\ntoken = "sk-FAKE-SECRET-123" junk\n` )
+            const message = codex_config_refusal( { env: { HOME: `/h`, CODEX_HOME: home } } )
+            expect( message ).toContain( `${ home }/config.toml` )
+            expect( message ).toMatch( /line 2, column \d+/ )
+            expect( message ).not.toContain( `sk-FAKE-SECRET` )
+            expect( message ).not.toContain( `junk` )
+        } finally {
+            rmSync( home, { recursive: true, force: true } )
+        }
     } )
 
 } )
@@ -283,6 +339,29 @@ describe( `restricted_readiness`, () => {
         expect( ( await ready( {}, inside ) ).error ).toContain( `inside the babysit dir` )
     } )
 
+    it( `catches overlap through a symlinked ancestor of a not-yet-created dir`, async () => {
+        const base = mkdtempSync( join( tmpdir(), `babysit-overlap-` ) )
+        try {
+            // XDG_STATE_HOME is a link into the project; the scratch under it doesn't exist yet
+            const project = join( base, `project` )
+            mkdirSync( project )
+            symlinkSync( project, join( base, `state` ) )
+            const linked_scratch = join( base, `state`, `babysit`, `sandboxes`, `t1` )
+            const world = host()
+            world.seams.roots = { run: join( base, `state`, `babysit`, `run` ), scratch: join( base, `state`, `babysit`, `sandboxes` ) }
+            const result = await ready( { mode: { host: true, mudbox: true }, workspace: project, scratch: linked_scratch }, world )
+            expect( result.error ).toContain( `overlap` )
+
+            // And a babysit dir reached through a link
+            const inside = host()
+            inside.seams.babysit_dir = join( project, `.babysit` )
+            inside.seams.roots = { run: join( base, `state`, `.babysit`, `run` ), scratch: join( base, `state`, `.babysit`, `sandboxes` ) }
+            expect( ( await ready( {}, inside ) ).error ).toContain( `inside the babysit dir` )
+        } finally {
+            rmSync( base, { recursive: true, force: true } )
+        }
+    } )
+
     it( `refuses OpenCode and non-restricted modes`, async () => {
         expect( ( await ready( { agent: `opencode` }, host() ) ).ok ).toBe( false )
         expect( ( await ready( { mode: { host: true } }, host() ) ).ok ).toBe( false )
@@ -312,6 +391,58 @@ describe( `restricted_readiness`, () => {
             expect( ( await codex_ready( host( { missing: [ `bwrap`, `socat` ] } ) ) ).ok ).toBe( true )
         } )
 
+    } )
+
+} )
+
+describe( `host temp root`, () => {
+
+    it( `creates a short private /tmp/bsy-<hex>, skipping taken names`, () => {
+        const names = [ `00000000`, `00000000`, `0000000a` ]
+        mkdirSync( `/tmp/bsy-00000000`, { recursive: true } )
+        try {
+            const path = create_host_tmp( { random: () => names.shift() } )
+            expect( path ).toBe( `/tmp/bsy-0000000a` )
+            const status = lstatSync( path )
+            expect( status.isDirectory() ).toBe( true )
+            expect( status.mode & 0o777 ).toBe( 0o700 )
+            // Claude's per-uid dir under it stays within its 44-byte cutoff
+            expect( Buffer.byteLength( join( path, `claude-${ 4_294_967_294 }` ) ) ).toBeLessThanOrEqual( 44 )
+            expect( remove_host_tmp( { host_launch: { tmp: path } } ) ).toBe( true )
+            expect( existsSync( path ) ).toBe( false )
+        } finally {
+            rmSync( `/tmp/bsy-00000000`, { recursive: true, force: true } )
+            rmSync( `/tmp/bsy-0000000a`, { recursive: true, force: true } )
+        }
+    } )
+
+    it( `creates a fresh random name by default`, () => {
+        const path = create_host_tmp()
+        try {
+            expect( path ).toMatch( /^\/tmp\/bsy-[0-9a-f]{8}$/ )
+        } finally {
+            remove_host_tmp( { host_launch: { tmp: path } } )
+        }
+        expect( existsSync( path ) ).toBe( false )
+    } )
+
+    it( `removes only the exact shape, never a link or another path`, () => {
+        const target = mkdtempSync( join( tmpdir(), `babysit-tmp-target-` ) )
+        const link = `/tmp/bsy-0000000b`
+        rmSync( link, { recursive: true, force: true } )
+        symlinkSync( target, link )
+        try {
+            expect( remove_host_tmp( { host_launch: { tmp: link } } ) ).toBe( false )
+            expect( existsSync( target ) ).toBe( true )
+            for( const tmp of [ target, `/tmp/bsy-../etc`, `/tmp/bsy-0000000g`, null, 7 ] ) {
+                expect( remove_host_tmp( { host_launch: { tmp } } ) ).toBe( false )
+            }
+            expect( remove_host_tmp( {} ) ).toBe( false )
+            expect( remove_host_tmp( null ) ).toBe( false )
+        } finally {
+            rmSync( link, { force: true } )
+            rmSync( target, { recursive: true, force: true } )
+        }
     } )
 
 } )
