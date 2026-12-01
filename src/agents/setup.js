@@ -208,6 +208,20 @@ export const build_claude_json_tmpfile = ( host_claude_json_path, {
 export const CODEX_KNOWN_MODELS_FOR_NUX = [ `gpt-5`, `gpt-5.1`, `gpt-5.2`, `gpt-5.3`, `gpt-5.3-codex`, `gpt-5.4`, `gpt-5.5`, `gpt-5.5-codex`, `gpt-5.6`, `gpt-5.6-sol`, `gpt-6-astra` ]
 
 /**
+ * Parse a host config.toml, keeping integer types (large ints included).
+ * @param {string} raw - TOML source
+ * @returns {Object} Parsed config
+ * @throws {Error} Line and column only: parser excerpts may contain secrets
+ */
+const parse_codex_config = raw => {
+    try {
+        return parse_toml( raw, { integersAsBigInt: true } )
+    } catch ( error ) {
+        throw new Error( `Invalid Codex config.toml at line ${ error.line }, column ${ error.column }. Fix the host configuration before launching.` )
+    }
+}
+
+/**
  * Inject the "trust /workspace" + "model nux seen" entries into a codex
  * config.toml, plus disable the `apps` feature flag (which spawns the
  * codex_apps MCP). Idempotent: re-running on output of itself produces
@@ -227,14 +241,7 @@ export const CODEX_KNOWN_MODELS_FOR_NUX = [ `gpt-5`, `gpt-5.1`, `gpt-5.2`, `gpt-
  */
 const inject_codex_first_run_bypass = ( raw ) => {
 
-    let config
-    try {
-        // Preserve integer/float types and large integers in the temporary copy.
-        config = parse_toml( raw, { integersAsBigInt: true } )
-    } catch ( error ) {
-        // Parser messages include source excerpts, which may contain secrets.
-        throw new Error( `Invalid Codex config.toml at line ${ error.line }, column ${ error.column }. Fix the host configuration before launching.` )
-    }
+    const config = parse_codex_config( raw )
 
     const table = ( parent, key ) => {
         parent[key] ??= {}
@@ -261,6 +268,41 @@ const inject_codex_first_run_bypass = ( raw ) => {
     // Fail before staging a file if serialization ever produces invalid TOML.
     parse_toml( output, { integersAsBigInt: true } )
     return output
+
+}
+
+/**
+ * The Docker first-run bypass as `-c` overrides for a host Codex, which reads
+ * the user's own config.toml in place (never rewritten). `-c` tables
+ * deep-merge with config.toml, so the user's other projects and nux counts
+ * survive. Same rules as inject_codex_first_run_bypass: what the user set
+ * wins (`??=`), update check off, apps off unless set.
+ *
+ * Never a bare `-c apps=false` (fatal), never a dotted
+ * `projects."<p>".trust_level` (ignored): projects ride an inline table.
+ *
+ * @param {string} raw_config - Host config.toml content, or empty string
+ * @param {Object} [options]
+ * @param {string[]} [options.workspaces] - Absolute dirs to trust (cwd, its git toplevel)
+ * @returns {string[]} `-c key=value` pairs, flattened
+ */
+export const codex_host_overrides = ( raw_config = ``, { workspaces = [] } = {} ) => {
+
+    const config = parse_codex_config( raw_config )
+    const user_set = ( table, key ) => table && typeof table === `object` && table[ key ] !== undefined
+
+    // TOML basic strings accept JSON string escapes: quotes, spaces, unicode
+    const inline_table = entries => `{${ entries.map( ( [ key, value ] ) => `${ JSON.stringify( key ) }=${ value }` ).join( `,` ) }}`
+
+    const trusted = [ ...new Set( workspaces.filter( Boolean ) ) ].filter( path => !user_set( config.projects, path ) )
+    const unseen = CODEX_KNOWN_MODELS_FOR_NUX.filter( model => !user_set( config.tui?.model_availability_nux, model ) )
+
+    return [
+        `-c`, `check_for_update_on_startup=false`,
+        ...user_set( config.features, `apps` ) ? [] : [ `-c`, `features.apps=false` ],
+        ...trusted.length ? [ `-c`, `projects=${ inline_table( trusted.map( path => [ path, `{trust_level="trusted"}` ] ) ) }` ] : [],
+        ...unseen.length ? [ `-c`, `tui.model_availability_nux=${ inline_table( unseen.map( model => [ model, `2` ] ) ) }` ] : [],
+    ]
 
 }
 

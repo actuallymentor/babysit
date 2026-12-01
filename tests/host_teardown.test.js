@@ -9,6 +9,7 @@ import {
     cleanup_host_launch, host_entry_alive, remove_host_session, stop_host_session, sweep_stale_host_sessions,
 } from '../src/runtime/host/teardown.js'
 import { get_boot_id } from '../src/utils/process_identity.js'
+import { MAX_HELPER_GROUPS, next_groups } from '../src/runtime/host/groups.js'
 
 const SCOPE = `tmux-spawn-0b6f1d4e-1c2d-4e5f-8a9b-0c1d2e3f4a5b.scope`
 const owned = ( extra = {} ) => ( { version: 1, entry_pid: 4242, pgid: 4242, start_time: `99`, boot_id: `b`, agent_pid: 4243, scope: SCOPE, ...extra } )
@@ -113,6 +114,44 @@ describe( `stop_host_session`, () => {
         expect( state.signals ).toEqual( [ [ 4242, `SIGTERM` ] ] )
     } )
 
+    it( `signals recorded detached groups with the entry group, only on identity match`, async () => {
+        const { state, seams } = world( { survives_term: true } )
+        const groups = [
+            { role: `codex-app-server`, pgid: 5000, start_time: `50` },
+            { role: `codex-completion-helper`, pgid: 6000, start_time: `60` },
+            { role: `codex-completion-helper`, pgid: 7000, start_time: `70` },
+        ]
+        // 5000 matches, 6000's leader is gone (members may live), 7000's pid was reused
+        const leaders = { 4242: `99`, 5000: `50`, 6000: null, 7000: `other` }
+        const kill = ( pid, signal ) => {
+            if( signal !== 0 ) state.signals.push( [ pid, signal ] )
+        }
+        await stop_host_session( { babysit_id: `a` }, { grace_ms: 300 }, { ...seams, kill, read: () => owned( { scope: null, groups } ), identity: pid => leaders[ pid ] } )
+        expect( state.signals ).toEqual( [
+            [ -4242, `SIGTERM` ], [ -5000, `SIGTERM` ], [ -6000, `SIGTERM` ],
+            [ -4242, `SIGKILL` ], [ -5000, `SIGKILL` ], [ -6000, `SIGKILL` ],
+        ] )
+    } )
+
+    it( `reaches escaped groups without a scope, never across a reboot`, async () => {
+        const { state, seams } = world()
+        const groups = [ { role: `codex-app-server`, pgid: 5000, start_time: `50` } ]
+        const kill = ( pid, signal ) => {
+            if( signal !== 0 ) state.signals.push( [ pid, signal ] )
+            else throw new Error( `ESRCH` )
+        }
+        // Entry already gone (normal exit), app-server escaped the pane group
+        const identity = pid => ( { 5000: `50` } )[ pid ] || null
+        const result = await stop_host_session( { babysit_id: `a` }, {}, { ...seams, kill, identity, read: () => owned( { scope: null, start_time: `99`, groups } ) } )
+        expect( state.signals ).toContainEqual( [ -5000, `SIGTERM` ] )
+        expect( state.signals ).toContainEqual( [ -5000, `SIGKILL` ] )
+        expect( result.signalled ).toBe( true )
+
+        state.signals.length = 0
+        await stop_host_session( { babysit_id: `a` }, {}, { ...seams, kill, identity, boot_id: () => `rebooted`, read: () => owned( { scope: null, groups } ) } )
+        expect( state.signals ).toEqual( [] )
+    } )
+
     it( `is a no-op without an ownership record`, async () => {
         const { state, seams } = world()
         expect( await stop_host_session( { babysit_id: `a` }, {}, { ...seams, read: () => null } ) ).toEqual( { signalled: false, scope: null, scope_stopped: false } )
@@ -173,7 +212,7 @@ describe( `host session files`, () => {
         expect( existsSync( join( roots.sessions, id ) ) ).toBe( false )
     } )
 
-    it( `the sweep cleans dead launches, skips live ones, Docker records and foreign dirs`, () => {
+    it( `the sweep cleans dead launches, skips live ones, Docker records and foreign dirs`, async () => {
         const record = session()
         const dir = populate( record )
         mkdirSync( join( roots.sessions, `.locks` ), { recursive: true } )
@@ -182,12 +221,14 @@ describe( `host session files`, () => {
         mkdirSync( join( roots.sessions, `foreign-1` ) )
         writeFileSync( join( roots.sessions, `foreign-1`, `notes.txt` ), `x` )
         const records = { [ id ]: record }
-        const sweep = alive => sweep_stale_host_sessions( { roots, load: name => records[ name ] || null, owner_alive: () => alive, entry_alive: () => false } )
+        const stopped = []
+        const sweep = alive => sweep_stale_host_sessions( { roots, load: name => records[ name ] || null, owner_alive: () => alive, entry_alive: () => false, stop: async ( { babysit_id } ) => stopped.push( babysit_id ) } )
 
-        expect( sweep( true ) ).toEqual( [ `orphan-1` ] )
+        expect( await sweep( true ) ).toEqual( [ `orphan-1` ] )
         expect( existsSync( join( dir, `account.env` ) ) ).toBe( true )
 
-        expect( sweep( false ) ).toEqual( [ id ] )
+        expect( await sweep( false ) ).toEqual( [ id ] )
+        expect( stopped ).toEqual( [ `orphan-1`, id ] )
         expect( readdirSync( dir ).sort() ).toEqual( [ `initial_prompt.txt`, `owned.json`, `receipts` ] )
         expect( existsSync( join( roots.sessions, `foreign-1` ) ) ).toBe( true )
         expect( existsSync( join( roots.sessions, `.locks` ) ) ).toBe( true )
@@ -195,18 +236,66 @@ describe( `host session files`, () => {
         // A crash mid-write strands write_private_file temporaries: secrets too
         writeFileSync( join( dir, `account.env.123.tmp` ), `x` )
         writeFileSync( join( dir, `launch.json.123.tmp` ), `x` )
-        expect( sweep( false ) ).toEqual( [ id ] )
+        expect( await sweep( false ) ).toEqual( [ id ] )
         expect( readdirSync( dir ).sort() ).toEqual( [ `initial_prompt.txt`, `owned.json`, `receipts` ] )
         mkdirSync( join( roots.sessions, `orphan-2` ) )
         writeFileSync( join( roots.sessions, `orphan-2`, `launch.json.9.tmp` ), `x` )
-        expect( sweep( false ) ).toEqual( [ `orphan-2` ] )
+        expect( await sweep( false ) ).toEqual( [ `orphan-2` ] )
         expect( existsSync( join( roots.sessions, `orphan-2` ) ) ).toBe( false )
 
-        // Nothing left to clean: not reported again; a Docker record is never touched
-        expect( sweep( false ) ).toEqual( [] )
+        // Nothing left to clean: not reported again, not stopped again; a Docker record is never touched
+        stopped.length = 0
+        expect( await sweep( false ) ).toEqual( [] )
+        expect( stopped ).toEqual( [] )
         records[ id ] = { ...record, runtime: undefined }
         writeFileSync( join( dir, `account.env` ), `x` )
-        expect( sweep( false ) ).toEqual( [] )
+        expect( await sweep( false ) ).toEqual( [] )
+    } )
+
+    it( `the sweep stops a crashed session's groups and scope before deleting its files`, async () => {
+        const record = session()
+        const dir = populate( record )
+        const order = []
+        await sweep_stale_host_sessions( {
+            roots, load: () => record, owner_alive: () => false, entry_alive: () => false,
+            stop: async ( { babysit_id }, options, { read } ) => order.push( [ babysit_id, existsSync( join( dir, `account.env` ) ), typeof read ] ),
+        } )
+        expect( order ).toEqual( [ [ id, true, `function` ] ] )
+        expect( existsSync( join( dir, `account.env` ) ) ).toBe( false )
+    } )
+
+} )
+
+describe( `next_groups`, () => {
+
+    const seams = ( { members = [], leaders = {} } = {} ) => ( {
+        kill: pid => {
+            if( !members.includes( -pid ) ) throw new Error( `ESRCH` )
+        },
+        identity: pid => leaders[ pid ] ?? null,
+        boot_id: () => `b`,
+    } )
+
+    it( `appends the spawned group, dropping ended and reused ones`, () => {
+        const groups = [
+            { role: `codex-app-server`, pgid: 10, start_time: `1` },
+            { role: `codex-completion-helper`, pgid: 11, start_time: `2` },
+            { role: `codex-completion-helper`, pgid: 12, start_time: `3` },
+        ]
+        // 11 has no members left; 12's leader pid now belongs to someone else
+        const next = next_groups( groups, { role: `codex-completion-helper`, pid: 13, pgid: 13, start_time: `4` }, seams( { members: [ 10, 12 ], leaders: { 10: `1`, 12: `other` } } ) )
+        expect( next.map( group => group.pgid ) ).toEqual( [ 10, 13 ] )
+        expect( next[ 1 ] ).toEqual( { role: `codex-completion-helper`, pgid: 13, start_time: `4` } )
+    } )
+
+    it( `keeps every app-server and only the newest helpers`, () => {
+        const helpers = Array.from( { length: MAX_HELPER_GROUPS + 5 }, ( _, index ) => ( { role: `codex-completion-helper`, pgid: 100 + index, start_time: `t` } ) )
+        const groups = [ { role: `codex-app-server`, pgid: 10, start_time: `1` }, ...helpers ]
+        const members = groups.map( group => group.pgid )
+        const next = next_groups( groups, { role: `codex-completion-helper`, pgid: 999, start_time: `t` }, seams( { members } ) )
+        expect( next.length ).toBe( MAX_HELPER_GROUPS + 1 )
+        expect( next[ 0 ].role ).toBe( `codex-app-server` )
+        expect( next.at( -1 ).pgid ).toBe( 999 )
     } )
 
 } )

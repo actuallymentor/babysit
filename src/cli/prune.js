@@ -539,7 +539,7 @@ export const cmd_prune = async ( cmd, {
             ? `Skipping quarantined clone ${ clone_id }: it has files owned by another user and Docker could not delete them. Run: sudo rm -rf ${ error.path }`
             : `Could not finish interrupted prune ${ path }: ${ error.message }` ) )
         // Host launches whose processes all died keep no secrets or run files
-        const swept = sweep_host()
+        const swept = await sweep_host()
         if( swept.length ) write_line( output, `Removed files of ${ swept.length } ended host session${ swept.length === 1 ? `` : `s` }` )
     }
 

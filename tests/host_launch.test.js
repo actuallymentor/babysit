@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { spawnSync } from 'child_process'
 import { join } from 'path'
 import { tmpdir } from 'os'
 
@@ -24,6 +25,7 @@ import {
     start_tmux_and_prompt,
 } from '../src/cli/start.js'
 import { log } from '../src/utils/log.js'
+import { CODEX_SHIM_SOURCE } from '../src/runtime/host/codex.js'
 
 const claude = get_agent( `claude` )
 
@@ -534,6 +536,56 @@ describe( `monitor environment`, () => {
         expect( monitor_environment( { runtime: `host`, env_exclude: [ `GH_TOKEN` ] }, env ) ).toEqual( { PATH: `/bin` } )
         expect( monitor_environment( { env_exclude: [ `GH_TOKEN` ] }, env ) ).toEqual( env )
         expect( monitor_environment( null, env ) ).toEqual( env )
+    } )
+
+} )
+
+describe( `host codex shim`, () => {
+
+    let dir
+    beforeEach( () => {
+        dir = mkdtempSync( join( tmpdir(), `babysit-codex-shim-` ) )
+        for( const name of [ `shim`, `copy`, `real` ] ) mkdirSync( join( dir, name ) )
+        writeFileSync( join( dir, `shim`, `codex` ), CODEX_SHIM_SOURCE )
+        // A second babysit shim further along must be skipped, not chained into
+        writeFileSync( join( dir, `copy`, `codex` ), CODEX_SHIM_SOURCE.replace( `exec "$real" --no-daemon`, `exec "$real" --twice` ) )
+        writeFileSync( join( dir, `real`, `codex` ), `#!/bin/sh\nprintf '%s\\n' "$@"\n` )
+        for( const name of [ `shim`, `copy`, `real` ] ) chmodSync( join( dir, name, `codex` ), 0o755 )
+    } )
+    afterEach( () => rmSync( dir, { recursive: true, force: true } ) )
+
+    const run = ( ...args ) => {
+        const PATH = [ `shim`, `copy`, `real` ].map( name => join( dir, name ) ).join( `:` ) + `:/usr/bin:/bin`
+        const result = spawnSync( join( dir, `shim`, `codex` ), args, { encoding: `utf8`, env: { PATH } } )
+        expect( result.status ).toBe( 0 )
+        return result.stdout.split( `\n` ).filter( Boolean )
+    }
+
+    it( `adds --no-daemon to the interactive forms`, () => {
+        expect( run() ).toEqual( [ `--no-daemon` ] )
+        expect( run( `fix the bug` ) ).toEqual( [ `--no-daemon`, `fix the bug` ] )
+        expect( run( `resume`, `abc` ) ).toEqual( [ `--no-daemon`, `resume`, `abc` ] )
+        expect( run( `-c`, `model="x"`, `fork`, `--last` ) ).toEqual( [ `--no-daemon`, `-c`, `model="x"`, `fork`, `--last` ] )
+        // A flag value that looks like a subcommand is not one
+        expect( run( `-m`, `exec`, `hello` ) ).toEqual( [ `--no-daemon`, `-m`, `exec`, `hello` ] )
+    } )
+
+    it( `passes everything else through untouched`, () => {
+        expect( run( `exec`, `hi` ) ).toEqual( [ `exec`, `hi` ] )
+        expect( run( `-c`, `a=b`, `app-server`, `--listen`, `ws://x` ) ).toEqual( [ `-c`, `a=b`, `app-server`, `--listen`, `ws://x` ] )
+        expect( run( `login`, `status` ) ).toEqual( [ `login`, `status` ] )
+        expect( run( `features`, `list` ) ).toEqual( [ `features`, `list` ] )
+        // --remote and --no-daemon are fatal together; one already given stays single
+        expect( run( `resume`, `--remote`, `ws://x`, `abc` ) ).toEqual( [ `resume`, `--remote`, `ws://x`, `abc` ] )
+        expect( run( `--remote=ws://x` ) ).toEqual( [ `--remote=ws://x` ] )
+        expect( run( `--no-daemon`, `resume` ) ).toEqual( [ `--no-daemon`, `resume` ] )
+        expect( run( `--help` ) ).toEqual( [ `--help` ] )
+    } )
+
+    it( `fails cleanly without a real codex`, () => {
+        const result = spawnSync( join( dir, `shim`, `codex` ), [], { encoding: `utf8`, env: { PATH: `${ join( dir, `shim` ) }:${ join( dir, `copy` ) }` } } )
+        expect( result.status ).toBe( 127 )
+        expect( result.stderr ).toContain( `codex: not found on PATH` )
     } )
 
 } )

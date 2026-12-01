@@ -9,6 +9,8 @@ import { prepare_host_launch } from '../src/runtime/host/prepare.js'
 import { host_entry, parse_scope } from '../src/runtime/host/entry.js'
 import { CLAUDE_SHIM_SOURCE } from '../src/docker/assets/claude_shim.js'
 import { get_agent } from '../src/agents/index.js'
+import { CODEX_SHIM_SOURCE } from '../src/runtime/host/codex.js'
+import { get_process_identity } from '../src/utils/process_identity.js'
 
 // End to end without tmux: prepare writes the files, the pane command runs
 // the real entry, real python3 and capture.py, and a fake `claude`.
@@ -27,6 +29,12 @@ let root
 let roots
 let launch_id
 let control_id
+
+const fake_codex = () => {
+    mkdirSync( join( root, `bin` ), { recursive: true } )
+    writeFileSync( join( root, `bin`, `codex` ), `#!/bin/sh\nexit 0\n` )
+    chmodSync( join( root, `bin`, `codex` ), 0o755 )
+}
 
 const fake_claude = body => {
     mkdirSync( join( root, `bin` ), { recursive: true } )
@@ -206,6 +214,132 @@ describe( `host_entry`, () => {
 
         expect( await host_entry( `relative/dir`, seams ) ).toBe( 1 )
         expect( lines.pop() ).toMatch( /absolute/ )
+    } )
+
+} )
+
+describe( `host Codex`, () => {
+
+    // owned.json names this very process: abort must never signal it
+    const codex_prepare = ( overrides = {}, seams = {} ) => prepare( {
+        agent: get_agent( `codex` ),
+        agent_cmd: [ `codex`, `--dangerously-bypass-approvals-and-sandbox`, `--model`, `gpt-6-astra` ],
+        launch_env: { PATH: `${ join( root, `bin` ) }:/usr/bin:/bin`, HOME: root, CODEX_HOME: join( root, `codex-home` ) },
+        claude_login: null,
+        mode: { yolo: true, host: true },
+        ...overrides,
+    }, { stop: async () => {}, ...seams } )
+    const session_dir = () => join( roots.sessions, `20261201-120000-abcdef123456` )
+    const run_dir = () => join( roots.run, `20261201-120000-abcdef123456` )
+    const spec = () => JSON.parse( readFileSync( join( session_dir(), `launch.json` ), `utf8` ) )
+
+    // host_entry runs in this process here: drop the signal handlers it adds
+    const signals = [ `SIGINT`, `SIGHUP`, `SIGTERM` ]
+    let listeners
+    beforeEach( () => {
+        listeners = Object.fromEntries( signals.map( signal => [ signal, process.listeners( signal ) ] ) )
+    } )
+    afterEach( () => signals.forEach( signal => process.listeners( signal )
+        .filter( listener => !listeners[ signal ].includes( listener ) )
+        .forEach( listener => process.off( signal, listener ) ) ) )
+
+    it( `prepare: no Claude settings, first-run overrides after the binary, codex shim, resolved roots`, async () => {
+        fake_codex()
+        mkdirSync( join( root, `codex-home` ) )
+        writeFileSync( join( root, `codex-home`, `config.toml` ), `[features]\napps = true\n` )
+        const prepared = await codex_prepare()
+
+        expect( existsSync( join( run_dir(), `claude-settings.json` ) ) ).toBe( false )
+        expect( readFileSync( join( run_dir(), `bin`, `codex` ), `utf8` ) ).toBe( CODEX_SHIM_SOURCE )
+        expect( existsSync( join( run_dir(), `bin`, `claude` ) ) ).toBe( true )
+
+        const { command, env, agent } = spec()
+        expect( agent ).toBe( `codex` )
+        expect( command[ 0 ] ).toBe( join( root, `bin`, `codex` ) )
+        expect( command.slice( 1, 3 ) ).toEqual( [ `-c`, `check_for_update_on_startup=false` ] )
+        expect( command ).not.toContain( `--settings` )
+        expect( command ).not.toContain( `features.apps=false` )
+        expect( command ).toContain( `projects={${ JSON.stringify( join( root, `my 'ws'` ) ) }={trust_level="trusted"}}` )
+        expect( command.slice( -3 ) ).toEqual( [ `--dangerously-bypass-approvals-and-sandbox`, `--model`, `gpt-6-astra` ] )
+        expect( env ).toMatchObject( { CODEX_HOME: join( root, `codex-home` ), BABYSIT_CAPTURE_HELPER: join( run_dir(), `capture.py` ) } )
+        expect( env.CODEX_SQLITE_HOME ).toBeUndefined()
+
+        expect( prepared.host_launch.roots ).toEqual( { run: run_dir(), state: [ join( root, `codex-home`, `sessions` ), join( root, `codex-home` ) ] } )
+        await prepared.abort()
+    } )
+
+    it( `prepare refuses a python without tomllib, and invalid config.toml, leaving nothing behind`, async () => {
+        fake_codex()
+        await expect( codex_prepare( {}, { tomllib: () => {
+            throw new Error( `Host Codex sessions need python >= 3.11 (tomllib)` )
+        } } ) ).rejects.toThrow( /python >= 3.11/ )
+        expect( existsSync( session_dir() ) ).toBe( false )
+
+        mkdirSync( join( root, `codex-home` ) )
+        writeFileSync( join( root, `codex-home`, `config.toml` ), `token = "sk-secret" junk` )
+        await expect( codex_prepare() ).rejects.toThrow( /^Invalid Codex config.toml at line 1/ )
+        expect( existsSync( session_dir() ) || existsSync( run_dir() ) || existsSync( `/tmp/.babysit-completion-${ launch_id }` ) ).toBe( false )
+    } )
+
+    it( `entry: runs the supervisor in-process, records each spawned group, persists the receipt`, async () => {
+        fake_codex()
+        const prepared = await codex_prepare()
+        const { command, python, helper } = spec()
+        const lines = []
+        const calls = []
+        const supervise = async ( argv, options ) => {
+            calls.push( { argv, options, owned: JSON.parse( readFileSync( join( session_dir(), `owned.json` ), `utf8` ) ) } )
+            // This process's own group stands in for a live detached group
+            options.on_spawn( { role: `codex-app-server`, pid: process.pid, pgid: process.pid, start_time: get_process_identity() } )
+            return 7
+        }
+
+        const status = await host_entry( session_dir(), { load_launch: async () => supervise, write: line => lines.push( line ), exit: code => code } )
+        expect( status ).toBe( 7 )
+
+        const [ { argv, options, owned } ] = calls
+        expect( argv ).toEqual( [ python, helper, `launch`, `codex`, ...command ] )
+        expect( options ).toMatchObject( { no_daemon: true, env: { BABYSIT_CAPTURE_HELPER: helper, CODEX_HOME: join( root, `codex-home` ) } } )
+        expect( options.ws_auth.token ).toMatch( /^[0-9a-f]{64}$/ )
+        expect( owned ).toMatchObject( { version: 1, entry_pid: process.pid, groups: [] } )
+        expect( owned.agent_pid ).toBeUndefined()
+
+        const recorded = JSON.parse( readFileSync( join( session_dir(), `owned.json` ), `utf8` ) )
+        expect( recorded.groups ).toEqual( [ { role: `codex-app-server`, pgid: process.pid, start_time: get_process_identity() } ] )
+        expect( mode_of( join( session_dir(), `owned.json` ) ) ).toBe( 0o600 )
+
+        const receipt = JSON.parse( readFileSync( join( session_dir(), `receipts`, `${ launch_id }.exit.json` ), `utf8` ) )
+        expect( receipt ).toMatchObject( { agent: `codex`, exit_status: 7, interrupted: false } )
+        expect( lines.at( -1 ) ).toBe( `\r\n__BABYSIT_AGENT_EXIT__:sentinel-1:7\r\n` )
+        await prepared.abort()
+    } )
+
+    it( `entry: a hangup only marks the exit interrupted; the supervisor stops its own children`, async () => {
+        fake_codex()
+        const prepared = await codex_prepare()
+        const lines = []
+        const supervise = async () => {
+            process.emit( `SIGHUP`, `SIGHUP` )
+            return 0
+        }
+        expect( await host_entry( session_dir(), { load_launch: async () => supervise, write: line => lines.push( line ), exit: code => code } ) ).toBe( 0 )
+        expect( lines.at( -1 ) ).toContain( `:sentinel-1:143` )
+        const receipt = JSON.parse( readFileSync( join( session_dir(), `receipts`, `${ launch_id }.exit.json` ), `utf8` ) )
+        expect( receipt ).toMatchObject( { exit_status: 0, interrupted: true } )
+        await prepared.abort()
+    } )
+
+    it( `entry: a supervisor failure still writes the receipt and the sentinel`, async () => {
+        fake_codex()
+        const prepared = await codex_prepare()
+        const lines = []
+        const status = await host_entry( session_dir(), { load_launch: async () => async () => {
+            throw new Error( `app server never ready` )
+        }, write: line => lines.push( line ), exit: code => code } )
+        expect( status ).toBe( 1 )
+        expect( lines.join( `` ) ).toContain( `could not start codex: app server never ready` )
+        expect( lines.at( -1 ) ).toContain( `:sentinel-1:1` )
+        await prepared.abort()
     } )
 
 } )

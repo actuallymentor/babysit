@@ -3,14 +3,14 @@ import { join } from 'path'
 
 import { BABYSIT_DIR, SESSIONS_DIR } from '../../utils/paths.js'
 
-// Host session layout (Linux, P1):
+// Host session layout (Linux; Claude, Codex):
 //
 // | Path                                   | Holds                                              | Lifetime                    |
 // | -------------------------------------- | -------------------------------------------------- | --------------------------- |
-// | sessions/<id>/  (0700, secret)         | launch.json, account.env, owned.json, receipts/,   | close; secrets at teardown  |
-// |                                        | initial_prompt.txt                                 |                             |
-// | run/<id>/       (0700, agent-readable) | bin/{claude,babysit}, capture.py, env.sh,          | teardown                    |
-// |                                        | claude-settings.json                               |                             |
+// | sessions/<id>/  (0700, secret)         | launch.json, account.env, owned.json (+groups),    | close; secrets at teardown  |
+// |                                        | receipts/, initial_prompt.txt                      |                             |
+// | run/<id>/       (0700, agent-readable) | bin/{claude,codex,babysit}, capture.py, env.sh,    | teardown                    |
+// |                                        | claude-settings.json (claude only)                 |                             |
 // | /tmp/.babysit-{completion,control}-<x> | live capture + control queue (validated paths)     | teardown                    |
 //
 // `sessions/<id>.json` stays the registry record; its `<id>/` sibling is safe
@@ -44,18 +44,48 @@ export const capture_dir = launch_id => LAUNCH_ID.test( launch_id || `` ) ? `/tm
 export const control_dir = control_id => LAUNCH_ID.test( control_id || `` ) ? `/tmp/.babysit-control-${ control_id }` : null
 
 /**
- * Claude's native state roots on this host, in adapter order (projects first:
- * transcripts, then plans and todos). Mirrors the Docker state volumes.
- * @param {Object} [env=process.env] - Launch environment (CLAUDE_CONFIG_DIR, HOME)
- * @returns {string[]} Absolute roots
+ * The host Codex home, expanded: `CODEX_HOME` or `~/.codex`.
+ * @param {Object} [env=process.env] - Launch environment (CODEX_HOME, HOME)
+ * @returns {string} Absolute path
  */
-export const host_state_roots = ( env = process.env ) => {
-    const config = env.CLAUDE_CONFIG_DIR || join( env.HOME || homedir(), `.claude` )
-    return [ `projects`, `plans`, `todos` ].map( name => join( config, name ) )
+export const host_codex_home = ( env = process.env ) => {
+    const home = env.HOME || homedir()
+    const configured = env.CODEX_HOME?.replace( /^~(?=$|\/)/, home ).replace( /(.)\/+$/, `$1` )
+    return configured || join( home, `.codex` )
 }
 
-/** A stored host launch's state roots, from its saved launch environment. */
-export const session_host_roots = session => host_state_roots( { HOME: homedir(), ...session?.launch_spec?.environment } )
+/**
+ * An agent's native state roots on this host, transcripts first (readers use
+ * `roots[0]`). Mirrors the Docker state volumes:
+ * - claude: `<CLAUDE_CONFIG_DIR|~/.claude>/{projects,plans,todos}`
+ * - codex: `<CODEX_HOME>/sessions`, then `<CODEX_SQLITE_HOME|CODEX_HOME>`
+ * @param {string} [agent=`claude`] - Agent name
+ * @param {Object} [env=process.env] - Launch environment
+ * @returns {string[]} Absolute roots
+ */
+export const host_state_roots = ( agent = `claude`, env = process.env ) => {
+
+    if( agent === `codex` ) {
+        const codex_home = host_codex_home( env )
+        return [ join( codex_home, `sessions` ), env.CODEX_SQLITE_HOME || codex_home ]
+    }
+
+    const config = env.CLAUDE_CONFIG_DIR || join( env.HOME || homedir(), `.claude` )
+    return [ `projects`, `plans`, `todos` ].map( name => join( config, name ) )
+
+}
+
+/**
+ * A stored host launch's state roots: the resolved ones recorded at launch,
+ * else derived from its saved launch environment (older records).
+ * @param {Object} session - Stored record
+ * @returns {string[]} Absolute roots
+ */
+export const session_host_roots = session => {
+    const recorded = session?.host_launch?.roots?.state
+    if( Array.isArray( recorded ) && recorded.length ) return recorded
+    return host_state_roots( session?.agent, { HOME: homedir(), ...session?.launch_spec?.environment } )
+}
 
 /** Record identity for a host launch; `recovery_blocker` keys on `host`. */
 export const host_identity = () => ( { host: hostname(), docker_id: null } )

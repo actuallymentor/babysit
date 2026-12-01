@@ -8,6 +8,7 @@ import {
     build_claude_settings_tmpfile,
     build_claude_json_tmpfile,
     build_codex_config_tmpdir,
+    codex_host_overrides,
     claude_extra_mounts,
     codex_extra_mounts,
     opencode_extra_mounts,
@@ -599,6 +600,75 @@ describe( `get_extra_mounts`, () => {
         // Unknown agent → no-op builder, never throws.
         expect( get_extra_mounts( `unknown` )() ).toEqual( [] )
 
+    } )
+
+} )
+
+describe( `codex_host_overrides`, () => {
+
+    // Pairs as a { key: value } map; every override is `-c key=value`
+    const as_map = args => {
+        const pairs = {}
+        for( let index = 0; index < args.length; index += 2 ) {
+            expect( args[ index ] ).toBe( `-c` )
+            const [ key, ...value ] = args[ index + 1 ].split( `=` )
+            pairs[ key ] = value.join( `=` )
+        }
+        return pairs
+    }
+    // Each value must be valid TOML on its own
+    const value_of = text => parse_toml( `v = ${ text }` ).v
+
+    it( `turns the update check and apps off, trusts the workspaces, marks nux seen`, () => {
+        const pairs = as_map( codex_host_overrides( ``, { workspaces: [ `/w/repo/sub`, `/w/repo`, `/w/repo` ] } ) )
+        expect( pairs.check_for_update_on_startup ).toBe( `false` )
+        expect( pairs[ `features.apps` ] ).toBe( `false` )
+        expect( value_of( pairs.projects ) ).toEqual( {
+            '/w/repo/sub': { trust_level: `trusted` },
+            '/w/repo': { trust_level: `trusted` },
+        } )
+        const nux = value_of( pairs[ `tui.model_availability_nux` ] )
+        expect( Object.keys( nux ) ).toEqual( CODEX_KNOWN_MODELS_FOR_NUX )
+        expect( Object.values( nux ).every( count => count === 2 ) ).toBe( true )
+    } )
+
+    it( `quotes paths with spaces, quotes and backslashes as TOML keys`, () => {
+        const path = `/home/u/my "odd" dir\\x`
+        const { projects } = as_map( codex_host_overrides( ``, { workspaces: [ path ] } ) )
+        expect( value_of( projects ) ).toEqual( { [ path ]: { trust_level: `trusted` } } )
+    } )
+
+    it( `keeps what the user set: features.apps, a project entry, nux counts`, () => {
+        const raw = [
+            `[features]`,
+            `apps = true`,
+            `[projects."/w"]`,
+            `trust_level = "untrusted"`,
+            `[tui.model_availability_nux]`,
+            ...CODEX_KNOWN_MODELS_FOR_NUX.map( model => `"${ model }" = 1` ),
+        ].join( `\n` )
+        const pairs = as_map( codex_host_overrides( raw, { workspaces: [ `/w`, `/other` ] } ) )
+        expect( pairs[ `features.apps` ] ).toBeUndefined()
+        expect( value_of( pairs.projects ) ).toEqual( { '/other': { trust_level: `trusted` } } )
+        expect( pairs[ `tui.model_availability_nux` ] ).toBeUndefined()
+        // Explicit false is a user value too
+        expect( as_map( codex_host_overrides( `[features]\napps = false` ) )[ `features.apps` ] ).toBeUndefined()
+    } )
+
+    it( `never uses the fatal or ignored forms`, () => {
+        const args = codex_host_overrides( ``, { workspaces: [ `/w` ] } )
+        expect( args ).not.toContain( `apps=false` )
+        expect( args.some( arg => arg.startsWith( `projects."` ) ) ).toBe( false )
+    } )
+
+    it( `refuses invalid TOML with Docker's wording, never echoing content`, () => {
+        const raw = `model = "x"\napi_key = "sk-secret" broken`
+        expect( () => codex_host_overrides( raw ) ).toThrow( /^Invalid Codex config.toml at line 2, column \d+\. Fix the host configuration before launching\.$/ )
+        try {
+            codex_host_overrides( raw )
+        } catch ( error ) {
+            expect( error.message ).not.toContain( `sk-secret` )
+        }
     } )
 
 } )

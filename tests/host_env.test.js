@@ -9,6 +9,8 @@ import { shell_quote } from '../src/docker/run.js'
 import { read_head, second_line } from '../src/utils/file_head.js'
 import { detect_mode } from '../src/utils/platform.js'
 import { get_agent } from '../src/agents/index.js'
+import { host_codex_home, host_state_roots, session_host_roots } from '../src/runtime/host/layout.js'
+import { CODEX_SHIM_SOURCE } from '../src/runtime/host/codex.js'
 
 const account = { name: `work`, token: `account-token` }
 const routes = { ANTHROPIC_API_KEY: `key`, ANTHROPIC_AUTH_TOKEN: `auth`, CLAUDE_CODE_USE_BEDROCK: `1`, CLAUDE_CODE_USE_VERTEX: `1`, CLAUDE_CODE_USE_FOUNDRY: `1`, ANTHROPIC_PROFILE: `p` }
@@ -77,6 +79,18 @@ describe( `build_host_env`, () => {
         expect( detect_mode( { env } ) ).toBe( `host` )
     } )
 
+    it( `codex: names the capture helper and its own home, never the container SQLite path`, () => {
+        const paths = { bin_dir: `/run/id1/bin`, account_env: `/s/account.env`, receipt_dir: `/s/receipts`, env_file: `/run/id1/env.sh`, completion_file: `/tmp/x/message.json`, rc_path: `/home/u/.babysitrc`, helper: `/run/id1/capture.py` }
+        const ids = { babysit_id: `id1`, launch_id: `l`, control_id: `c`, exit_sentinel: `s` }
+        const codex = build_host_env( { launch_env: { PATH: `/usr/bin`, HOME: `/home/u` }, agent: get_agent( `codex` ), mode: { host: true }, ids, paths } )
+        expect( codex ).toMatchObject( { BABYSIT_CAPTURE_HELPER: `/run/id1/capture.py`, CODEX_HOME: `/home/u/.codex`, BABYSIT_CONTROL_AGENT: `codex`, CLAUDE_ENV_FILE: `/run/id1/env.sh` } )
+        expect( codex.CODEX_SQLITE_HOME ).toBeUndefined()
+
+        // A configured home is expanded; Claude gets no CODEX_HOME of its own
+        expect( build_host_env( { launch_env: { HOME: `/home/u`, CODEX_HOME: `~/alt/` }, agent: get_agent( `codex` ), mode: { host: true }, ids, paths } ).CODEX_HOME ).toBe( `/home/u/alt` )
+        expect( build_host_env( { launch_env: { HOME: `/home/u` }, agent: get_agent( `claude` ), ids, paths } ).CODEX_HOME ).toBeUndefined()
+    } )
+
 } )
 
 describe( `claude_env_script (CLAUDE_ENV_FILE)`, () => {
@@ -119,6 +133,15 @@ describe( `resolve_host_bin`, () => {
         expect( resolve_host_bin( `claude`, `relative:` ) ).toBeNull()
     } )
 
+    it( `skips the host codex shim too`, () => {
+        const dirs = [ `shim`, `real` ].map( name => join( root, name ) )
+        dirs.forEach( dir => mkdirSync( dir, { recursive: true } ) )
+        writeFileSync( join( dirs[ 0 ], `codex` ), CODEX_SHIM_SOURCE )
+        writeFileSync( join( dirs[ 1 ], `codex` ), `#!/bin/sh\n` )
+        dirs.forEach( dir => chmodSync( join( dir, `codex` ), 0o755 ) )
+        expect( resolve_host_bin( `codex`, dirs.join( `:` ) ) ).toBe( join( dirs[ 1 ], `codex` ) )
+    } )
+
     it( `reads only a file's head for the shim marker, never a whole binary`, () => {
         const big = join( root, `big` )
         writeFileSync( big, `#!/bin/sh\n# Installed ahead of the real claude on PATH.\n${ `x`.repeat( 4 * 1024 * 1024 ) }` )
@@ -126,6 +149,28 @@ describe( `resolve_host_bin`, () => {
         expect( second_line( big ) ).toBe( `# Installed ahead of the real claude on PATH.` )
         expect( read_head( join( root, `missing` ) ) ).toBe( `` )
         expect( second_line( join( root, `missing` ) ) ).toBe( `` )
+    } )
+
+} )
+
+describe( `host state roots`, () => {
+
+    it( `claude: config dir projects, plans, todos`, () => {
+        expect( host_state_roots( `claude`, { HOME: `/h` } ) ).toEqual( [ `/h/.claude/projects`, `/h/.claude/plans`, `/h/.claude/todos` ] )
+        expect( host_state_roots( `claude`, { CLAUDE_CONFIG_DIR: `/cfg` } )[ 0 ] ).toBe( `/cfg/projects` )
+    } )
+
+    it( `codex: sessions first, then the SQLite home`, () => {
+        expect( host_state_roots( `codex`, { HOME: `/h` } ) ).toEqual( [ `/h/.codex/sessions`, `/h/.codex` ] )
+        expect( host_state_roots( `codex`, { HOME: `/h`, CODEX_HOME: `/c` } ) ).toEqual( [ `/c/sessions`, `/c` ] )
+        expect( host_state_roots( `codex`, { HOME: `/h`, CODEX_HOME: `/c`, CODEX_SQLITE_HOME: `/sql` } ) ).toEqual( [ `/c/sessions`, `/sql` ] )
+        expect( host_codex_home( { HOME: `/h`, CODEX_HOME: `~` } ) ).toBe( `/h` )
+    } )
+
+    it( `a record prefers its resolved roots, else derives them from its agent and environment`, () => {
+        expect( session_host_roots( { agent: `codex`, host_launch: { roots: { run: `/r`, state: [ `/x/sessions`, `/x` ] } } } ) ).toEqual( [ `/x/sessions`, `/x` ] )
+        expect( session_host_roots( { agent: `codex`, launch_spec: { environment: { CODEX_HOME: `/c` } } } ) ).toEqual( [ `/c/sessions`, `/c` ] )
+        expect( session_host_roots( { launch_spec: { environment: { CLAUDE_CONFIG_DIR: `/cfg` } } } )[ 0 ] ).toBe( `/cfg/projects` )
     } )
 
 } )

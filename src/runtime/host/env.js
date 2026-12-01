@@ -3,9 +3,10 @@ import { delimiter, join, resolve } from 'path'
 
 import { CLAUDE_TOKEN_ENV, OUTRANKING_ENV } from '../../cli/claude_token.js'
 import { second_line } from '../../utils/file_head.js'
+import { host_codex_home } from './layout.js'
 
-// Second line of every babysit claude shim (claude-shim.sh)
-const SHIM_MARKER = `# Installed ahead of the real claude on PATH.`
+// Second line of every babysit shim (claude-shim.sh, the host codex shim)
+const SHIM_MARKERS = new Set( [ `# Installed ahead of the real claude on PATH.`, `# Installed ahead of the real codex on PATH.` ] )
 
 // Babysit's own state reaches nested babysit runs; every other BABYSIT_* is
 // launch-scoped (a parent session's control id, sentinel, modifiers)
@@ -33,7 +34,7 @@ export const COMPETING_ROUTES = OUTRANKING_ENV.filter( key => key !== `CLAUDE_CO
  * @param {Object} [options.agent] - Adapter; `extra_env( mode )` is merged in
  * @param {Object} [options.mode] - Launch mode (`yolo`)
  * @param {Object} [options.ids] - `{ babysit_id, launch_id, control_id, exit_sentinel }`
- * @param {Object} [options.paths] - `{ bin_dir, account_env, receipt_dir, env_file, completion_file, rc_path }`
+ * @param {Object} [options.paths] - `{ bin_dir, account_env, receipt_dir, env_file, completion_file, rc_path, helper }`
  * @returns {Object} Environment
  */
 export const build_host_env = ( { launch_env = {}, claude_login = null, env_exclude = [], agent = null, mode = {}, ids = null, paths = null } = {} ) => {
@@ -73,9 +74,14 @@ export const build_host_env = ( { launch_env = {}, claude_login = null, env_excl
         BABYSIT_CLAUDE_ACCOUNT_ENV: paths.account_env,
         BABYSIT_COMPLETION_FILE: paths.completion_file,
         BABYSIT_RECEIPT_DIR: paths.receipt_dir,
+        // The supervisor recognises its capture prefix by this path
+        ...paths.helper && { BABYSIT_CAPTURE_HELPER: paths.helper },
         // Claude sources this before every Bash command: nested claude keeps the account
         CLAUDE_ENV_FILE: paths.env_file,
     } )
+
+    // Explicit beats capture.py's default; Codex reads its own home in place
+    if( agent?.name === `codex` ) env.CODEX_HOME = host_codex_home( launch_env )
 
     return env
 
@@ -119,8 +125,8 @@ const executable = path => {
     }
 }
 
-/** Whether `path` is a babysit claude shim (marker on its second line). */
-const is_shim = path => second_line( path ) === SHIM_MARKER
+/** Whether `path` is a babysit shim (marker on its second line). */
+const is_shim = path => SHIM_MARKERS.has( second_line( path ) )
 
 /**
  * First real executable `name` on PATH: never a babysit shim, never a

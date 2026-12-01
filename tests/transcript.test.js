@@ -197,6 +197,15 @@ describe( `host launch receipts and verification`, () => {
         } } ) ).rejects.toThrow( `Exact conversation could not be read from the host store: native-1` )
     } )
 
+    it( `verifies a Codex host launch against its Codex roots, recorded ones first`, async () => {
+        const calls = []
+        const run_command = async ( command, args ) => calls.push( args.slice( 3 ) )
+        const codex = { ...session, agent: `codex` }
+        await verify_session_transcript( { ...codex, launch_spec: { environment: { CODEX_HOME: `/c` } } }, { run_command } )
+        await verify_session_transcript( { ...codex, host_launch: { ...codex.host_launch, roots: { run: `/r`, state: [ `/x/sessions`, `/x` ] } }, launch_spec: { environment: { CODEX_HOME: `/c` } } }, { run_command } )
+        expect( calls ).toEqual( [ [ `codex`, `native-1`, `/c/sessions`, `/c` ], [ `codex`, `native-1`, `/x/sessions`, `/x` ] ] )
+    } )
+
     it( `finds a real conversation in a host store through the actual Python program`, async () => {
         const project = join( root, `cfg`, `projects`, `-work` )
         mkdirSync( project, { recursive: true } )

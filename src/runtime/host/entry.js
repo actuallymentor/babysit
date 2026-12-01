@@ -1,16 +1,21 @@
 import { spawn } from 'child_process'
+import { randomBytes } from 'crypto'
 import { readFileSync, rmSync } from 'fs'
 import { constants } from 'os'
 import { isAbsolute, join } from 'path'
 
 import { get_boot_id, get_process_group, get_process_identity } from '../../utils/process_identity.js'
 import { assert_private_dir, read_private_file, write_private_file } from './private_fs.js'
+import { next_groups } from './groups.js'
 
 // The tmux pane process of a host session: `babysit __host-entry <abs sessions/<id>>`.
 // JS port of entrypoint.sh's supervised tail. src/index.js dispatches here
 // before ~/.babysitrc or BABYSIT_HOME load, so the tmux server's (stale)
 // environment chooses nothing: everything comes from launch.json.
-// Imports stay at fs/child_process/path plus dependency-free helpers.
+// Imports stay at fs/child_process/path plus dependency-free helpers; the
+// Codex supervisor (effort/launch.mjs, pure ESM) loads only for Codex.
+
+const load_supervisor = async () => ( await import( '../../docker/assets/effort/launch.mjs' ) ).launch
 
 // tmux 3.6 (systemd user manager) spawns each pane in its own transient scope
 const scope_pattern = uid => new RegExp( `/user@${ uid }\\.service/.*/(tmux-spawn-[0-9a-f-]+\\.scope)$` )
@@ -56,14 +61,76 @@ export const consume_launch = session_dir => {
 }
 
 /**
+ * Claude: capture.py execs the agent as our child. Not detached: only the
+ * pane's foreground process group may read the tty (SIGTTIN otherwise), and
+ * Node has no tcsetpgrp. The agent pid is the capture root pid.
+ * Hangup/terminate reach us from tmux or teardown; the agent gets the same.
+ */
+const run_captured = ( { launch, helper, finished, record, interrupt } ) => {
+
+    const agent = helper( `launch`, launch.agent, ...launch.command )
+    const agent_done = finished( agent )
+    if( agent.pid ) record( { agent_pid: agent.pid } )
+
+    for( const signal of [ `SIGHUP`, `SIGTERM` ] ) process.on( signal, () => {
+        interrupt()
+        try {
+            agent.kill( signal )
+        } catch { /* Already gone */ }
+    } )
+
+    return agent_done
+
+}
+
+/**
+ * Codex: the effort supervisor in-process, daemon-free, bearer-authenticated.
+ * owned.json exists before anything spawns, then gains each detached group
+ * (app-server, completion helpers) as the supervisor reports it. Hangup and
+ * terminate only mark the exit interrupted: launch() stops its own children.
+ * The cwd is already the workspace: the pane command cds there first.
+ */
+const run_supervised = async ( { launch, env, owned, record, load_launch, interrupt } ) => {
+
+    record( { groups: [] } )
+    for( const signal of [ `SIGHUP`, `SIGTERM` ] ) process.on( signal, interrupt )
+
+    try {
+        const supervise = await load_launch()
+        const code = await supervise( [ launch.python, launch.helper, `launch`, `codex`, ...launch.command ], {
+            env,
+            no_daemon: true,
+            ws_auth: { token: randomBytes( 32 ).toString( `hex` ) },
+            // Best effort: a failed write must not take the supervisor down (the scope still covers it)
+            on_spawn: spawned => {
+                try {
+                    record( { groups: next_groups( owned.groups, spawned ) } )
+                } catch { /* owned.json keeps the previous groups */ }
+            },
+        } )
+        return { code }
+    } catch ( error ) {
+        return { code: 1, error }
+    }
+
+}
+
+/**
  * Run the agent under the capture helper in this pane, then persist its exit
  * and print the sentinel the monitor waits for (entrypoint.sh contract).
+ *
+ * Claude: capture.py execs the agent as a child of this entry. Codex: the
+ * effort supervisor runs in-process (no node on hosts), owns the app-server
+ * and the TUI, and reports every detached group it starts; those land in
+ * owned.json for teardown.
+ *
  * @param {string} session_dir - Absolute sessions/<id>/
- * @param {Object} [seams] - `spawn_fn`, `write` and `exit` for tests
+ * @param {Object} [seams] - `spawn_fn`, `load_launch`, `write` and `exit` for tests
  * @returns {Promise<number>} Agent exit status
  */
 export const host_entry = async ( session_dir, {
     spawn_fn = spawn,
+    load_launch = load_supervisor,
     write = text => process.stdout.write( text ),
     exit = code => process.exit( code ),
 } = {} ) => {
@@ -91,36 +158,27 @@ export const host_entry = async ( session_dir, {
         child.once( `exit`, ( code, signal ) => done( { code: code ?? 128 + ( constants.signals[ signal ] || 15 ) } ) )
     } )
 
-    // Not detached: only the pane's foreground process group may read the tty
-    // (SIGTTIN otherwise), and Node has no tcsetpgrp. capture.py execs the
-    // agent, so the agent pid is the capture root pid.
-    const agent = helper( `launch`, launch.agent, ...launch.command )
-    const agent_done = finished( agent )
-
     // Ownership record for teardown: the scope outlives us; the pgid only
     // counts while this entry (its leader) is verifiably alive
-    if( agent.pid ) write_private_file( join( session_dir, `owned.json` ), JSON.stringify( {
+    const owned = {
         version: 1,
         entry_pid: process.pid,
         pgid: get_process_group(),
         start_time: get_process_identity(),
         boot_id: get_boot_id(),
-        agent_pid: agent.pid,
         scope: read_scope(),
-    } ) )
+    }
+    const record = extra => {
+        Object.assign( owned, extra )
+        write_private_file( join( session_dir, `owned.json` ), JSON.stringify( owned ) )
+    }
 
-    // Hangup/terminate reach us from tmux or teardown; the agent gets the same.
-    // A raw-mode TUI never produces SIGINT from the tty: survive stray ones.
+    // A raw-mode TUI never produces SIGINT from the tty: survive stray ones
     let interrupted = 0
     process.on( `SIGINT`, () => {} )
-    for( const signal of [ `SIGHUP`, `SIGTERM` ] ) process.on( signal, () => {
-        interrupted = 1
-        try {
-            agent.kill( signal )
-        } catch { /* Already gone */ }
-    } )
 
-    const { code: status, error } = await agent_done
+    const run = launch.agent === `codex` ? run_supervised : run_captured
+    const { code: status, error } = await run( { launch, env, helper, finished, owned, record, load_launch, interrupt: () => interrupted = 1 } )
     if( error ) write( `babysit: could not start ${ launch.agent }: ${ error.message }\r\n` )
 
     // Durable receipt and the live `exit` event, before the sentinel
