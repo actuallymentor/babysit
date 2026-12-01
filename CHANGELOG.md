@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.16.0 — 2026-12-01
+
+### Changed
+- Web "where we're at" is now a catch-up, not an overview: three sentences — what the agent is doing or waiting on, what it needs from you (or nothing), the work ahead. Rewritten fresh each turn, aware of whether the agent is working or idle.
+- New-thread sheet: Name is always visible under the first message, no longer tucked into Options.
+
 ## 2.15.1 — 2026-12-01
 
 ### Fixed
