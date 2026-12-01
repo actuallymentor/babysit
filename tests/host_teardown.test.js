@@ -342,6 +342,10 @@ describe( `host scratch dirs`, () => {
         // A recoverable mudbox (expected open): keep
         expect( release_run_workspace( mine, roots, { list: () => [ record( `a-2`, { expected_open: true } ) ], live: dead } ) ).toBe( false )
         expect( existsSync( path() ) ).toBe( true )
+        // A dead launch recovery superseded, left `active`: doesn't hold it (chonki p3e2e)
+        expect( release_run_workspace( mine, roots, { list: () => [ mine, record( `a-0`, { status: `active`, superseded_by: `a-1` } ) ], live: dead } ) ).toBe( true )
+        expect( existsSync( path() ) ).toBe( false )
+        make()
         // Only this record: gone
         expect( release_run_workspace( mine, roots, { list: () => [ mine ], live: dead } ) ).toBe( true )
         expect( existsSync( path() ) ).toBe( false )
