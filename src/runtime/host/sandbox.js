@@ -183,6 +183,27 @@ export const remove_host_tmp = session => {
 
 }
 
+/**
+ * The secret list as Codex's profile can take it. Its bwrap mounts over every
+ * `deny` entry, so a missing path, or one behind a symlinked dir
+ * (`/var/run` → `/run`), fails the whole sandbox: "bwrap: Can't create file
+ * at /var/run/docker.sock" (chonki p3e2e). Keep existing paths, resolved;
+ * drop any inside another. A secret created after launch is not covered.
+ * @param {string[]} paths - secret_paths()
+ * @param {Object} [seams] - `real` (realpath, throws when missing)
+ * @returns {string[]}
+ */
+export const codex_deny_paths = ( paths, { real: real_path = realpathSync } = {} ) => {
+    const resolved = [ ...new Set( paths.flatMap( path => {
+        try {
+            return [ real_path( path ) ]
+        } catch {
+            return []
+        }
+    } ) ) ]
+    return resolved.filter( path => !resolved.some( other => other !== path && path.startsWith( `${ other }/` ) ) )
+}
+
 // Permission rules take `//abs` for absolute paths (single slash = settings-relative)
 const rule_path = path => `/${ path }`
 

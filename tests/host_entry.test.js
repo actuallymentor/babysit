@@ -238,6 +238,10 @@ describe( `prepare_host_launch restricted`, () => {
         mkdirSync( join( root, `bin` ), { recursive: true } )
         writeFileSync( join( root, `bin`, `codex` ), `#!/bin/sh\nexit 0\n` )
         chmodSync( join( root, `bin`, `codex` ), 0o755 )
+        // Codex denies existing secrets only (bwrap mounts over each)
+        mkdirSync( join( root, `.ssh` ) )
+        mkdirSync( join( root, `codex-home` ) )
+        writeFileSync( join( root, `codex-home`, `auth.json` ), `{}` )
         const prepared = await restricted( {
             agent: get_agent( `codex` ),
             agent_cmd: build_agent_command( get_agent( `codex` ), { yolo: true, host: true, mudbox: true }, [], { restricted: true, scratch: scratch() } ),
@@ -252,6 +256,7 @@ describe( `prepare_host_launch restricted`, () => {
         expect( filesystem[ `/tmp/.babysit-control-${ control_id }` ] ).toBe( `write` )
         expect( filesystem[ join( root, `.ssh` ) ] ).toBe( `deny` )
         expect( filesystem[ join( root, `codex-home`, `auth.json` ) ] ).toBe( `deny` )
+        expect( filesystem[ join( root, `.babysitrc` ) ] ).toBeUndefined()
         expect( spec().command ).toContain( `default_permissions="babysit"` )
         expect( spec().command ).not.toContain( `--dangerously-bypass-approvals-and-sandbox` )
         expect( spec().command ).toContain( `projects={${ JSON.stringify( scratch() ) }={trust_level="trusted"}}` )

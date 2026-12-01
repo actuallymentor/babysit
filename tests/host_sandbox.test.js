@@ -7,6 +7,7 @@ import {
     claude_sandbox_overlay,
     claude_settings_refusal,
     codex_config_refusal,
+    codex_deny_paths,
     create_host_tmp,
     remove_host_tmp,
     restricted_mode,
@@ -79,6 +80,20 @@ describe( `secret_paths`, () => {
         expect( paths ).toContain( `/d/opencode/auth.json` )
         expect( paths ).toContain( `/tmp/tmux-7` )
         expect( paths.some( path => path.includes( `1.2.3.4` ) ) ).toBe( false )
+    } )
+
+} )
+
+describe( `codex_deny_paths`, () => {
+
+    it( `keeps existing secrets, resolved and outermost (bwrap fails on the rest; chonki p3e2e)`, () => {
+        const files = { '/home/u/.ssh': `/home/u/.ssh`, '/var/run/docker.sock': `/run/docker.sock`, '/run/docker.sock': `/run/docker.sock`, '/run/user/1000': `/run/user/1000`, '/run/user/1000/bus': `/run/user/1000/bus` }
+        const real = path => {
+            if( !files[ path ] ) throw new Error( `ENOENT` )
+            return files[ path ]
+        }
+        expect( codex_deny_paths( [ `/home/u/.ssh`, `/home/u/.babysitrc`, `/var/run/docker.sock`, `/run/docker.sock`, `/run/user/1000`, `/run/user/1000/bus` ], { real } ) )
+            .toEqual( [ `/home/u/.ssh`, `/run/docker.sock`, `/run/user/1000` ] )
     } )
 
 } )

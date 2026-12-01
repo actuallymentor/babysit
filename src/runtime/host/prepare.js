@@ -12,7 +12,7 @@ import { assert_private_dir, write_private_file } from './private_fs.js'
 import { build_host_env, claude_env_script, resolve_host_bin } from './env.js'
 import { HOST_ROOTS, capture_dir, control_dir, host_run_dir, host_session_dir, host_state_roots, scratch_dir } from './layout.js'
 import { CODEX_SHIM_SOURCE, assert_tomllib, codex_host_command } from './codex.js'
-import { claude_sandbox_overlay, create_host_tmp, remove_host_tmp, restricted_mode, secret_paths } from './sandbox.js'
+import { claude_sandbox_overlay, codex_deny_paths, create_host_tmp, remove_host_tmp, restricted_mode, secret_paths } from './sandbox.js'
 import { CODEX_PERMISSION_PROFILE } from '../../agents/codex.js'
 import { read_owned, remove_host_session, stop_host_session } from './teardown.js'
 
@@ -48,7 +48,7 @@ const codex_restricted_args = ( args, { agent, mode, scratch, control_dir, launc
     const bypass = args.some( arg => [ `-s`, `--sandbox`, `--yolo`, `--dangerously-bypass-approvals-and-sandbox` ].includes( arg ) )
     if( index < 1 || args[ index - 1 ] !== `-c` || bypass ) throw new Error( `A restricted host Codex launch needs babysit's permission profile and no sandbox override` )
 
-    const full = agent.flags.restricted( mode, { scratch, control_dir, deny: secret_paths( { env: launch_env, host_env } ) } )
+    const full = agent.flags.restricted( mode, { scratch, control_dir, deny: codex_deny_paths( secret_paths( { env: launch_env, host_env } ) ) } )
     return args.with( index, full.find( arg => arg.startsWith( profile ) ) )
 
 }
