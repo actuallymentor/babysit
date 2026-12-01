@@ -158,7 +158,14 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
         return submit( operation, { label } ).catch( error => toast( `${ label }: ${ error.message }`, { error: true } ) )
     }
 
-    const move = ( item, to ) => to >= 0 && to < items.length && run( { op: `move`, item_id: item.id, to }, `Reorder` )
+    // `to` is a slot in the visible list; the host splices the full list, where
+    // delivered items may still linger, so land next to the item in that slot
+    const move = ( item, to ) => {
+        if( to < 0 || to >= items.length ) return
+        const rest = queue.items.filter( other => other.id !== item.id )
+        const after = to > items.indexOf( item ) ? 1 : 0
+        run( { op: `move`, item_id: item.id, to: rest.indexOf( items[ to ] ) + after }, `Reorder` )
+    }
 
     const save = item => {
         if( !editing.text.trim() ) return

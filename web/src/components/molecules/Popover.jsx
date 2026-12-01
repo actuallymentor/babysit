@@ -16,6 +16,7 @@ const Menu = styled.div`
     box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
     display: grid;
     min-width: 13.5rem;
+    overscroll-behavior: contain;
     padding: 0.25rem;
     position: fixed;
     z-index: 70;
@@ -27,10 +28,11 @@ const EDGE = 8
 
 /**
  * Fixed position for the menu: right-aligned to the trigger, below it when it
- * fits, else above, else pinned inside the viewport. Never scrolls internally.
+ * fits, else above, else pinned inside the viewport. Scrolls internally only
+ * as a last resort, when the window is shorter than the menu.
  * @param {DOMRect} trigger - Trigger bounds
  * @param {number} height - Menu height
- * @returns {{ top: number, right: number }} Style
+ * @returns {{ top: number, right: number, maxHeight?: number, overflowY?: string }} Style
  */
 const place = ( trigger, height ) => {
     const right = Math.max( EDGE, window.innerWidth - trigger.right )
@@ -38,6 +40,8 @@ const place = ( trigger, height ) => {
     const above = trigger.top - GAP - height
     if( below + height <= window.innerHeight - EDGE ) return { right, top: below }
     if( above >= EDGE ) return { right, top: above }
+    const room = window.innerHeight - EDGE * 2
+    if( height > room ) return { right, top: EDGE, maxHeight: room, overflowY: `auto` }
     return { right, top: Math.max( EDGE, window.innerHeight - EDGE - height ) }
 }
 
@@ -124,7 +128,7 @@ export function Popover( { label, items, children, button = {} } ) {
     // scrolling containers like the sidebar cannot clip it
     useLayoutEffect( () => {
         if( !open ) return set_position( null )
-        const update = () => trigger_ref.current && menu_ref.current && set_position( place( trigger_ref.current.getBoundingClientRect(), menu_ref.current.offsetHeight ) )
+        const update = () => trigger_ref.current && menu_ref.current && set_position( place( trigger_ref.current.getBoundingClientRect(), menu_ref.current.scrollHeight ) )
         update()
         // Only a scroll that moves the trigger closes it: a pane auto-following
         // new messages elsewhere must not shut the menu under the cursor
@@ -152,11 +156,16 @@ export function Popover( { label, items, children, button = {} } ) {
                 set_open( false )
                 return trigger_ref.current?.focus()
             }
+            // Tab leaves the menu: close it and carry on from the trigger
+            if( event.key === `Tab` ) {
+                set_open( false )
+                return trigger_ref.current?.focus()
+            }
             if( ![ `ArrowDown`, `ArrowUp` ].includes( event.key ) ) return
             event.preventDefault()
             const buttons = [ ...menu_ref.current?.querySelectorAll( `button:not(:disabled)` ) || [] ]
             const at = buttons.indexOf( document.activeElement )
-            buttons[ ( at + ( event.key === `ArrowDown` ? 1 : -1 ) + buttons.length ) % buttons.length ]?.focus( { preventScroll: true } )
+            buttons[ ( at + ( event.key === `ArrowDown` ? 1 : -1 ) + buttons.length ) % buttons.length ]?.focus()
         }
 
         document.addEventListener( `pointerdown`, outside )

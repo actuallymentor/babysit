@@ -276,6 +276,16 @@ function RepoPicker( { repos, value, pick, roots } ) {
     }
     use_outside( open, ref, close )
 
+    // Set from outside (a preset, a late preselect) while the list is shut: show the chip
+    useEffect( () => {
+        if( value && !open ) set_editing( false )
+    }, [ value?.key ] )
+
+    // Keep the keyboard choice in view in a long result list
+    useEffect( () => {
+        if( open ) ref.current?.querySelector( `[data-active='true']` )?.scrollIntoView( { block: `nearest` } )
+    }, [ active, open ] )
+
     const choose = repo => {
         pick( repo )
         set_query( `` )
@@ -411,13 +421,14 @@ function Presets( { presets, value, change } ) {
  */
 export function NewThreadSheet( { prefill } ) {
 
-    const { fleet, usage, rows } = use_model()
+    const { fleet, usage, rows, history } = use_model()
     const { pathname } = useLocation()
     const repos = fleet?.repos || []
 
     // Likely repo: explicit prefill, else the open thread's, else the most recent
     const open_thread = pathname.match( /^\/t\/([^/]+)/ )?.[ 1 ]
-    const likely = prefill?.repo_key || rows?.find( row => row.thread_id === open_thread )?.repo_key || [ ...repos ].sort( by_recency ).find( repo => repo.recent_at )?.key || null
+    const open_repo = [ ...rows || [], ...history || [] ].find( thread => thread.thread_id === open_thread )?.repo_key
+    const likely = prefill?.repo_key || open_repo || [ ...repos ].sort( by_recency ).find( repo => repo.recent_at )?.key || null
 
     const [ repo_key, set_repo_key ] = useState( likely )
     const [ agent, set_agent ] = useState( `claude` )
@@ -434,10 +445,15 @@ export function NewThreadSheet( { prefill } ) {
     const known_repo = repos.find( repo => repo.key === repo_key || repo.path === repo_key )
     const message_ref = useRef( null )
 
-    // A preselected repo means the message is the next thing to write
+    // A preselected repo means the message is the next thing to write. The
+    // fleet can land after the sheet opened: preselect then, once
+    const seeded_ref = useRef( false )
     useEffect( () => {
-        if( known_repo ) message_ref.current?.focus()
-    }, [] )
+        if( seeded_ref.current || !likely || !repos.length ) return
+        seeded_ref.current = true
+        if( !repo_key ) set_repo_key( likely )
+        requestAnimationFrame( () => message_ref.current?.focus() )
+    }, [ likely, repos.length ] )
 
     const accounts = ( usage?.agents || [] ).filter( entry => entry.agent === agent && entry.status !== `unauthenticated` )
     const auto = [ ...accounts ].sort( ( first, second ) => used_of( first ) - used_of( second ) )[ 0 ]

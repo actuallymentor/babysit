@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, CircleAlert, Clock3, MessageCircleQuestion, RotateCw, ServerCog, Trash2 } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
@@ -73,8 +73,31 @@ const Mine = styled.li`
         padding: 0.5rem 0.875rem;
         white-space: pre-wrap;
     }
-    > div p { -webkit-box-orient: vertical; display: -webkit-box; -webkit-line-clamp: 8; margin: 0; overflow: hidden; }
+    > div p { margin: 0; }
+    > div p[data-clamped='true'] { -webkit-box-orient: vertical; display: -webkit-box; -webkit-line-clamp: 8; overflow: hidden; }
+    > div button { background: none; border: 0; color: var(--primary); cursor: pointer; font: inherit; font-size: 0.8125rem; margin-top: 0.25rem; padding: 0; text-decoration: underline; }
 `
+
+/** Bubble text: long messages clamp to 8 lines with Show more / Show less. */
+function BubbleText( { text } ) {
+    const [ clamped, set_clamped ] = useState( true )
+    const [ long, set_long ] = useState( false )
+    const ref = useRef( null )
+    // Measure on text, toggle and width changes: a narrower pane can push a bubble past 8 lines
+    useLayoutEffect( () => {
+        const element = ref.current
+        if( !clamped || !element ) return
+        const measure = () => set_long( element.scrollHeight > element.clientHeight + 1 )
+        measure()
+        const observer = new ResizeObserver( measure )
+        observer.observe( element )
+        return () => observer.disconnect()
+    }, [ text, clamped ] )
+    return <div>
+        <p data-clamped={ clamped } ref={ ref }>{ text }</p>
+        { long && <button aria-expanded={ !clamped } onClick={ () => set_clamped( !clamped ) } type="button">{ clamped ? `Show more` : `Show less` }</button> }
+    </div>
+}
 
 // Under a bubble: time and delivery status, small and muted
 const Status = styled.small`
@@ -190,10 +213,19 @@ const normalise = text => text.replace( /\s+/g, ` ` ).trim()
  * @param {Object[]} sends - `{ request_id, status, message?, preview, at }`
  * @returns {{ statuses: Map<string, Object>, pending: Object[] }} Status per user entry id, and unjournaled sends
  */
+const NEVER_ARRIVED = [ `rejected`, `failed` ]
+const UNSURE = [ `timed_out`, `uncertain` ]
 const match_sends = ( items, sends ) => {
     const statuses = new Map()
     const pending = sends.filter( send => {
-        const entry = items.find( item => item.kind === `user` && !statuses.has( item.id ) && ( item.at || 0 ) >= send.at - 60_000 && normalise( item.text ).startsWith( send.preview ) )
+        // Rejected or failed sends never reached the agent: a look-alike earlier message is not theirs
+        if( NEVER_ARRIVED.includes( send.status ) ) return true
+        const candidates = items.filter( item => item.kind === `user` && !statuses.has( item.id ) && ( item.at || 0 ) >= send.at - 60_000 )
+        const preview = normalise( send.preview )
+        // Timed-out or uncertain receipts need the exact text: a prefix look-alike would hide their Resend
+        const loose = !UNSURE.includes( send.status )
+        const entry = candidates.find( item => normalise( item.text ) === normalise( send.text || `` ) )
+            || loose && candidates.find( item => normalise( item.text ).startsWith( preview ) )
         if( !entry ) return true
         // In the journal means the agent got it, whatever the receipt said: never invite a double Resend
         statuses.set( entry.id, { ...send, status: `delivered` } )
@@ -203,6 +235,8 @@ const match_sends = ( items, sends ) => {
 }
 
 const SENDING = [ `pending`, `claimed` ]
+// Images are accepted first ("Attaching…") and only sent once copied in
+export const sending = send => !send.status || SENDING.includes( send.status ) || send.status === `accepted` && send.message === `Attaching…`
 const PROBLEM = { rejected: `Not delivered`, failed: `Not delivered`, timed_out: `Timed out`, uncertain: `Delivery uncertain` }
 
 /**
@@ -220,7 +254,7 @@ function Delivery( { at, send, resend, drop, latest } ) {
     </Status>
     return <Status role={ role }>
         <time>{ clock( at ) }</time>
-        { SENDING.includes( send.status ) || !send.status
+        { sending( send )
             ? <span><Clock3 aria-hidden="true" strokeWidth={ 1.5 } />Sending…</span>
             : <span><Check aria-hidden="true" strokeWidth={ 1.5 } />Delivered</span> }
     </Status>
@@ -256,7 +290,19 @@ export function Timeline( { entries, truncated, sends = [], fallback = ``, worki
     const is_open = item => open[ key_of( item ) ] ?? item === latest
     const flip = item => set_open( { ...open, [ key_of( item ) ]: !is_open( item ) } )
 
+    // A new reply must not snap shut the one you were reading: the previous
+    // latest keeps its open state unless you had closed it yourself
+    const latest_key = latest && key_of( latest )
+    const previous_ref = useRef( latest_key )
+    useEffect( () => {
+        const previous = previous_ref.current
+        previous_ref.current = latest_key
+        if( previous && previous !== latest_key ) set_open( current => previous in current ? current : { ...current, [ previous ]: true } )
+    }, [ latest_key ] )
+
     const empty = !items.length && !pending.length
+    // No journaled reply yet (a fresh launch, an older monitor): show the last one we know
+    const orphan_fallback = !empty && !latest && fallback
 
     return <>
         { folded.length > limit && <More><button onClick={ () => set_limit( limit + 30 ) } type="button">Show older entries</button></More> }
@@ -285,7 +331,7 @@ export function Timeline( { entries, truncated, sends = [], fallback = ``, worki
                 }
 
                 if( item.kind === `user` ) return <Mine key={ key }>
-                    <div><p>{ item.text }</p></div>
+                    <BubbleText text={ item.text } />
                     <Delivery at={ item.at } drop={ drop } latest={ statuses.get( item.id )?.request_id === latest_send } resend={ resend } send={ statuses.get( item.id ) } />
                 </Mine>
 
@@ -303,8 +349,10 @@ export function Timeline( { entries, truncated, sends = [], fallback = ``, worki
                 </Turn>
             } ) }
 
+            { orphan_fallback && <Turn><Reply><MarkdownMessage>{ fallback }</MarkdownMessage></Reply></Turn> }
+
             { pending.map( send => <Mine key={ send.request_id }>
-                <div><p>{ send.text || send.preview }</p></div>
+                <BubbleText text={ send.text || send.preview } />
                 <Delivery at={ send.at } drop={ drop } latest={ send.request_id === latest_send } resend={ resend } send={ send } />
             </Mine> ) }
 

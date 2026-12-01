@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.15.1 — 2026-12-01
+
+### Fixed
+- Web thread: your own send scrolls back to the bottom; the reply you were reading stays open when a new one lands; long messages of yours get Show more; the last reply shows even when only lifecycle events are journaled.
+- Web sends: Resend keeps the failed message until the new one is in and ignores a double click; timed-out or uncertain sends only count as delivered on an exact match; text typed while a send is in flight is no longer wiped; a rejected send can't borrow an earlier message's Delivered; image sends show Sending… until actually sent.
+- Web rename: Escape cancels, Enter saves once. Queue reorder lands in the right slot while delivered items linger.
+- Web menus: Tab closes them; very short windows scroll the menu instead of cutting it off.
+- New-thread sheet: a preset's repo shows as the chip; the repo is preselected when repos load late or from a closed thread; arrow keys keep the highlighted repo in view.
+
 ## 2.15.0 — 2026-12-01
 
 ### Changed

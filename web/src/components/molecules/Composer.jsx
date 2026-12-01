@@ -153,18 +153,21 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
     const running = live && session.activity !== `idle`
     const can_queue = !live || can( session, `queue` )
 
-    const reset = () => {
-        set_text( `` )
-        set_attachments( [] )
+    // Clear only what was sent: anything typed or attached while the request
+    // was in flight stays in the composer
+    const reset = ( sent_text, sent_attachments ) => {
+        set_text( current => current === sent_text ? `` : current )
+        set_attachments( current => current.filter( attachment => !sent_attachments.includes( attachment ) ) )
         set_queueing( false )
         request_ref.current = null
     }
 
     const attempt = async ( operation, label ) => {
+        const sent = [ text, attachments ]
         set_sending( true )
         try {
             await submit( operation, { label } )
-            reset()
+            reset( ...sent )
             clear_answer?.()
         } catch ( error ) {
             toast( `${ label }: ${ error.message }`, { error: true } )

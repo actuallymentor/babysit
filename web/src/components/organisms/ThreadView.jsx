@@ -10,7 +10,7 @@ import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Composer } from '../molecules/Composer.jsx'
 import { Popover } from '../molecules/Popover.jsx'
 import { QueueChip, QueuePanel, waiting_items } from '../molecules/QueuePanel.jsx'
-import { Timeline } from '../molecules/Timeline.jsx'
+import { Timeline, sending } from '../molecules/Timeline.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { display_name, glyph_state, use_model } from '../../modules/triage.js'
 import { forget_send, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
@@ -200,8 +200,6 @@ const Skeleton = styled.div`
     @keyframes sweep { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 `
 
-const UNSETTLED = [ `pending`, `claimed` ]
-
 const PLAN_ICONS = { done: CircleCheck, active: CircleDot, pending: Circle }
 
 const BLOCKED = {
@@ -232,15 +230,31 @@ function Name( { thread_id, heading } ) {
         if( editing ) set_value( heading )
     }, [ editing ] )
 
-    const stop = () => set_ui( { rename: null } )
+    // Enter, Escape and the blur that follows unmounting all end the edit:
+    // only the first one counts, so Escape cancels and Enter saves once
+    const done_ref = useRef( false )
+    useEffect( () => {
+        if( editing ) done_ref.current = false
+    }, [ editing ] )
+
+    const stop = () => {
+        done_ref.current = true
+        set_ui( { rename: null } )
+    }
     const save = event => {
         event.preventDefault()
+        if( done_ref.current ) return
         if( value.trim() && value.trim() !== heading ) rename( thread_id, value.trim() )
+        stop()
+    }
+    const cancel = event => {
+        if( event.key !== `Escape` ) return
+        event.preventDefault()
         stop()
     }
 
     if( editing ) return <form onSubmit={ save }>
-        <input aria-label="Thread name" autoFocus maxLength={ 80 } onBlur={ save } onChange={ event => set_value( event.target.value ) } onKeyDown={ event => event.key === `Escape` && stop() } value={ value } />
+        <input aria-label="Thread name" autoFocus maxLength={ 80 } onBlur={ save } onChange={ event => set_value( event.target.value ) } onKeyDown={ cancel } value={ value } />
     </form>
 
     return <>
@@ -314,7 +328,7 @@ export function ThreadView( { thread_id } ) {
         .filter( entry => sent_send( entry.request_id ) && !dropped.includes( entry.request_id ) )
         .map( entry => ( { ...sent_send( entry.request_id ), ...entry } ) )
     // Poll while a recent send has no final status yet (status changes move no revision)
-    const settled = new Set( sends.filter( entry => !UNSETTLED.includes( entry.status ) ).map( entry => entry.request_id ) )
+    const settled = new Set( sends.filter( entry => !sending( entry ) ).map( entry => entry.request_id ) )
     const unsettled = Boolean( session_id ) && recent_sends( session_id ).some( request_id => !settled.has( request_id ) )
     useEffect( () => {
         if( !unsettled || !session_id ) return
@@ -329,17 +343,31 @@ export function ThreadView( { thread_id } ) {
     const dismiss = ask => host( `ask`, { ask_id: ask.id, op: `dismiss` }, `Dismiss note` ).catch( error => toast( error.message, { error: true } ) )
 
     // A failed send leaves the stream when dropped, or is sent again as a new request
+    const resending = useRef( new Set() )
     const drop = send => {
         forget_send( send.request_id )
         set_dropped( current => [ ...current, send.request_id ] )
     }
     const resend = send => {
         if( !session?.live ) return toast( `This thread is closed. Resume it to send.`, { error: true } )
+
+        // One replacement per failed send: a second click while the first is in flight is ignored
+        if( resending.current.has( send.request_id ) ) return
+        resending.current.add( send.request_id )
         const operation = message_op( session, send.text, [] )
         operation.body.request_id = new_request_id()
         remember_send( operation.body.request_id, send.text, session.session_id )
-        drop( send )
-        submit( operation, { label: `Resend` } ).then( () => refresh_detail( session.session_id ) ).catch( error => toast( `Resend: ${ error.message }`, { error: true } ) )
+        // The failed bubble stays until the replacement is in, so a failed resend loses nothing
+        submit( operation, { label: `Resend` } )
+            .then( () => {
+                drop( send )
+                return refresh_detail( session.session_id )
+            } )
+            .catch( error => {
+                forget_send( operation.body.request_id )
+                toast( `Resend: ${ error.message }`, { error: true } )
+            } )
+            .finally( () => resending.current.delete( send.request_id ) )
     }
 
     // Decide the strip once the thread document is in
@@ -356,6 +384,12 @@ export function ThreadView( { thread_id } ) {
     const pin = () => {
         if( scroll_element && stick_ref.current ) scroll_element.scrollTop = scroll_element.scrollHeight
     }
+    // Your own send always brings you back to the bottom, as in a messenger
+    const sends_ref = useRef( sends.length )
+    useLayoutEffect( () => {
+        if( sends.length > sends_ref.current ) stick_ref.current = true
+        sends_ref.current = sends.length
+    }, [ sends.length ] )
     useLayoutEffect( pin, [ scroll_element, entries?.length, sends.length, working ] )
     useEffect( () => {
         if( !scroll_element ) return

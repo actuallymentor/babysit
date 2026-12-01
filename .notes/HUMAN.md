@@ -145,3 +145,4 @@ Round 3 answer: "we're just gonna remove push notifications for now". Plan remov
 ## 2026-12-01 · UX round 4 picks: interpretations
 - Home: user picked "none" + note "I'd like the card status column thing" → read as: desktop home = Board-style status columns of cards (needs/running/waiting/idle). Verify.
 - th-header not picked, note "very unclear what this is or what it does" → header left as is apart from th-name/th-notify/m-inline. Ask whether the note meant the proposal or the current header.
+- Follow-ups from 2.15.1 review (not done, bigger): Resend/Queue drop image attachments; failed-send bubbles vanish after the bridge's 120 s receipt expiry or a reload (previews in memory only); slow image sends can sit on "Sending…" after 30 s polling window; slug-shaped explicit renames lose to the agent title (host has no user-set flag); queue chip "next" ignores executor order; th-smart catch-up counting nuance.
