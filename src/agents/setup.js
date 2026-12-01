@@ -274,9 +274,13 @@ const inject_codex_first_run_bypass = ( raw ) => {
 /**
  * The Docker first-run bypass as `-c` overrides for a host Codex, which reads
  * the user's own config.toml in place (never rewritten). `-c` tables
- * deep-merge with config.toml, so the user's other projects and nux counts
- * survive. Same rules as inject_codex_first_run_bypass: what the user set
- * wins (`??=`), update check off, apps off unless set.
+ * deep-merge with config.toml, so the user's other projects survive. Same
+ * rules as inject_codex_first_run_bypass: what the user set wins (`??=`),
+ * update check off, apps off unless set.
+ *
+ * No `tui.model_availability_nux`: when Codex counts a new-model notice it
+ * persists the whole effective table, `-c` values included, into the user's
+ * config.toml (live, 0.172). The 0.172 notice does not block the composer.
  *
  * Never a bare `-c apps=false` (fatal), never a dotted
  * `projects."<p>".trust_level` (ignored): projects ride an inline table.
@@ -295,13 +299,11 @@ export const codex_host_overrides = ( raw_config = ``, { workspaces = [] } = {} 
     const inline_table = entries => `{${ entries.map( ( [ key, value ] ) => `${ JSON.stringify( key ) }=${ value }` ).join( `,` ) }}`
 
     const trusted = [ ...new Set( workspaces.filter( Boolean ) ) ].filter( path => !user_set( config.projects, path ) )
-    const unseen = CODEX_KNOWN_MODELS_FOR_NUX.filter( model => !user_set( config.tui?.model_availability_nux, model ) )
 
     return [
         `-c`, `check_for_update_on_startup=false`,
         ...user_set( config.features, `apps` ) ? [] : [ `-c`, `features.apps=false` ],
         ...trusted.length ? [ `-c`, `projects=${ inline_table( trusted.map( path => [ path, `{trust_level="trusted"}` ] ) ) }` ] : [],
-        ...unseen.length ? [ `-c`, `tui.model_availability_nux=${ inline_table( unseen.map( model => [ model, `2` ] ) ) }` ] : [],
     ]
 
 }

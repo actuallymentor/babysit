@@ -619,7 +619,7 @@ describe( `codex_host_overrides`, () => {
     // Each value must be valid TOML on its own
     const value_of = text => parse_toml( `v = ${ text }` ).v
 
-    it( `turns the update check and apps off, trusts the workspaces, marks nux seen`, () => {
+    it( `turns the update check and apps off, trusts the workspaces, leaves nux to Codex`, () => {
         const pairs = as_map( codex_host_overrides( ``, { workspaces: [ `/w/repo/sub`, `/w/repo`, `/w/repo` ] } ) )
         expect( pairs.check_for_update_on_startup ).toBe( `false` )
         expect( pairs[ `features.apps` ] ).toBe( `false` )
@@ -627,9 +627,8 @@ describe( `codex_host_overrides`, () => {
             '/w/repo/sub': { trust_level: `trusted` },
             '/w/repo': { trust_level: `trusted` },
         } )
-        const nux = value_of( pairs[ `tui.model_availability_nux` ] )
-        expect( Object.keys( nux ) ).toEqual( CODEX_KNOWN_MODELS_FOR_NUX )
-        expect( Object.values( nux ).every( count => count === 2 ) ).toBe( true )
+        // Codex persists the effective nux table, -c values included, into config.toml (live, 0.172)
+        expect( pairs[ `tui.model_availability_nux` ] ).toBeUndefined()
     } )
 
     it( `quotes paths with spaces, quotes and backslashes as TOML keys`, () => {
@@ -638,7 +637,7 @@ describe( `codex_host_overrides`, () => {
         expect( value_of( projects ) ).toEqual( { [ path ]: { trust_level: `trusted` } } )
     } )
 
-    it( `keeps what the user set: features.apps, a project entry, nux counts`, () => {
+    it( `keeps what the user set: features.apps, a project entry`, () => {
         const raw = [
             `[features]`,
             `apps = true`,
