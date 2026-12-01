@@ -4,7 +4,7 @@ import { get_agent } from '../agents/index.js'
 import { docker_command_prefix, get_agent_state_mounts } from '../docker/run.js'
 import { run } from '../utils/exec.js'
 import { STATE_READERS } from './state_readers.js'
-import { session_workspace } from './store.js'
+import { is_host_session, session_workspace } from './store.js'
 import { read_private_file } from '../runtime/host/private_fs.js'
 import { HOST_ROOTS, host_session_dir, session_host_roots } from '../runtime/host/layout.js'
 
@@ -76,7 +76,7 @@ export const verify_session_transcript = async ( session, { run_command = run } 
     if( !/^[a-zA-Z0-9_-]{1,256}$/.test( session.agent_session_id || `` ) ) {
         throw new Error( `Missing exact native conversation ID` )
     }
-    if( session.runtime === `host` ) return verify_host_transcript( session, run_command )
+    if( is_host_session( session ) ) return verify_host_transcript( session, run_command )
     if( !/^sha256:[a-f0-9]{64}$/.test( session.image_id || `` ) ) throw new Error( `Missing saved image identity` )
     const agent = get_agent( session.agent )
     if( !agent ) throw new Error( `Unsupported agent: ${ session.agent }` )
@@ -153,7 +153,7 @@ const read_durable_receipt = async ( session, suffix, run_command, roots = HOST_
 
     const launch_id = session.completion_capture?.launch_id
     if( !/^[a-f0-9-]{36}$/.test( launch_id || `` ) || session.mode?.sandbox || session.sandbox || session.modifiers?.includes( `sandbox` ) ) return null
-    if( session.runtime === `host` ) return valid_receipt( read_host_receipt( session, launch_id, suffix, roots ), session, launch_id )
+    if( is_host_session( session ) ) return valid_receipt( read_host_receipt( session, launch_id, suffix, roots ), session, launch_id )
     if( !/^sha256:[a-f0-9]{64}$/.test( session.image_id || `` ) ) throw new Error( `Missing saved image identity` )
     const agent = get_agent( session.agent )
     if( !agent ) throw new Error( `Unsupported agent: ${ session.agent }` )

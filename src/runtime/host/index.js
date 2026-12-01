@@ -6,7 +6,7 @@
 export { prepare_host_launch } from './prepare.js'
 export { host_entry } from './entry.js'
 export { build_host_env, claude_env_script, resolve_host_bin, COMPETING_ROUTES } from './env.js'
-export { host_identity, host_session_dir, host_run_dir, host_codex_home, host_state_roots, session_host_roots, is_host_session, scratch_dir } from './layout.js'
+export { host_identity, host_session_dir, host_run_dir, host_codex_home, host_state_roots, session_host_roots, scratch_dir } from './layout.js'
 export {
     restricted_mode,
     restricted_readiness,

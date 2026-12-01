@@ -4,7 +4,7 @@ import { randomUUID } from 'crypto'
 import { wait } from 'mentie'
 import { TMUX_SOCKET } from '../utils/paths.js'
 import { retired_agent_message } from '../agents/index.js'
-import { inspect_stored_sessions, load_session, session_workspace, update_session } from '../sessions/store.js'
+import { inspect_stored_sessions, is_host_session, load_session, session_workspace, update_session } from '../sessions/store.js'
 import { acquire_session_lock, get_boot_id, lock_owner_is_stale } from '../sessions/lock.js'
 import { docker_identity, recovery_candidates, select_recovery_sessions, session_lock_key, workspace_config_hash } from '../sessions/recovery.js'
 import { verify_session_transcript, refresh_durable_identity, read_durable_exit } from '../sessions/transcript.js'
@@ -33,7 +33,7 @@ const FINAL_READ_MS = 15_000
  * @returns {Promise<void>}
  */
 const final_transcript_read = async session => {
-    const host = session.runtime === `host`
+    const host = is_host_session( session )
     if( !host && !session.container_id || !session.agent ) return
     let timer = null
     const deadline = new Promise( resolve => {
@@ -71,7 +71,7 @@ export const recovery_blocker = ( session, { replay = true, host_files = id => e
     if( !session_workspace( session ) || !existsSync( session_workspace( session ) ) ) return `Workspace is unavailable`
     if( !replay ) return null
     if( session.clone_path && session.original_pwd && !existsSync( session.original_pwd ) ) return `Original clone source is unavailable; use babysit resume explicitly`
-    if( session.runtime === `host` ) {
+    if( is_host_session( session ) ) {
         if( process.platform !== `linux` ) return `Host recovery is Linux-only`
         if( !host_files( session.babysit_id ) ) return `Host session files are missing`
     } else if( !/^sha256:[a-f0-9]{64}$/.test( session.image_id || `` ) ) return `Immutable launch image was not recorded`
@@ -146,7 +146,7 @@ export const recover_session = async ( record, flags = {}, {
         restore_environment = use_launch_environment( session )
 
         // Host launches own no container: the entry process stands in for it
-        const host = session.runtime === `host`
+        const host = is_host_session( session )
         const owner = host ? host_identity() : await identity()
         if( owner.docker_id !== session.docker_id ) throw new Error( `Docker daemon differs from the original launch` )
         const agent_running = async () => host ? entry_alive( session ) : [ `running`, `paused` ].includes( await inspect( session.container_id ) )
@@ -350,7 +350,7 @@ export const close_session = async ( session, { shutdown = false } = {}, {
         update( latest.babysit_id, shutdown
             ? { shutdown_boot_id: get_boot_id() }
             : { expected_open: false, close_reason: `user`, closed_at: new Date().toISOString() } )
-        const host = latest.runtime === `host`
+        const host = is_host_session( latest )
         const owner = host ? host_identity() : await identity()
         if( latest.docker_id && owner.docker_id !== latest.docker_id ) throw new Error( `Docker daemon differs from saved launch` )
         const active = ( await sessions( { strict: true } ) ).some( live => live.name === latest.tmux_session )

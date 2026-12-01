@@ -112,6 +112,3 @@ export const session_host_roots = session => {
 
 /** Record identity for a host launch; `recovery_blocker` keys on `host`. */
 export const host_identity = () => ( { host: hostname(), docker_id: null } )
-
-/** Whether a stored record is a host launch. */
-export const is_host_session = session => session?.runtime === `host`

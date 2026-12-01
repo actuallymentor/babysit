@@ -1,4 +1,5 @@
 import { DEVICE_NAMES } from '../devices/kinds.js'
+import { is_host_session } from '../sessions/store.js'
 
 /*
  * Experimental --host: Claude (P1) and Codex (P2), regular or clone, on Linux;
@@ -76,7 +77,7 @@ export const host_refusal = ( { flags = {}, mode = {}, agent, stored_runtime = n
  */
 export const host_fork_refusal = ( { parent, agent, flags, typed = {}, history } ) => {
 
-    const host = parent.runtime === `host`
+    const host = is_host_session( parent )
     if( typed.host && !host ) return `This conversation runs in Docker and its runtime is fixed; fork it without --host.`
     if( !host ) return null
 

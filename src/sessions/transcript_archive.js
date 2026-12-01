@@ -11,7 +11,7 @@ import { SECRET_FILE, ship_archive } from './archive_remote.js'
 import { write_atomic_json } from '../web_bridge/files.js'
 import { log } from '../utils/log.js'
 import { run } from '../utils/exec.js'
-import { session_workspace } from './store.js'
+import { is_host_session, session_workspace } from './store.js'
 import { STATE_READERS } from './state_readers.js'
 import { session_host_roots } from '../runtime/host/layout.js'
 
@@ -252,7 +252,7 @@ const remove_secrets = directory => readdirSync( directory, { recursive: true } 
  * @returns {string[]}
  */
 const archived_transcripts = ( session, mounts ) => {
-    if( session.runtime === `host` ) return [ join( host_archive_dir( session ), basename( session_host_roots( session )[ 0 ] ) ) ]
+    if( is_host_session( session ) ) return [ join( host_archive_dir( session ), basename( session_host_roots( session )[ 0 ] ) ) ]
     if( is_sandbox( session ) ) return mounts.map( ( { target } ) => join( `sandbox`, session.babysit_id, target.split( `/` ).at( -1 ) ) )
     return mounts.map( ( { source } ) => join( `volumes`, source ) )
 }
@@ -316,7 +316,7 @@ export const archive_session_transcripts = async ( session, {
     if( !agent ) return false
 
     // Host: the user's own stores, read in place, so only a known conversation
-    const host = session.runtime === `host`
+    const host = is_host_session( session )
     if( host && ( !HOST_ARCHIVED.includes( agent.name ) || !NATIVE_ID.test( session.agent_session_id || `` ) ) ) return false
 
     try {

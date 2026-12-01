@@ -4,6 +4,7 @@ import { run } from '../utils/exec.js'
 import { capture_pane } from '../tmux/capture.js'
 import { send_text, send_keys } from '../tmux/send.js'
 import { log } from '../utils/log.js'
+import { is_host_session } from '../sessions/store.js'
 import { terminal_control } from './terminal.js'
 
 /**
@@ -27,7 +28,7 @@ export const create_control_bridge = ( session, {
     // session-level handlers (exit, stuck) the monitor registers.
     const terminal_agent = [ `claude`, `opencode` ].includes( session.agent )
     if( !terminal_agent && !Object.keys( handlers ).length ) return null
-    const host = session.runtime === `host`
+    const host = is_host_session( session )
     if( !/^[a-f0-9-]{36}$/.test( launch_id || `` ) || !/^%\d+$/.test( pane || `` ) ) return null
     if( !host && !/^[a-f0-9]{12,64}$/.test( session.container_id || `` ) ) return null
     const [ command, ...prefix ] = docker_command_prefix()

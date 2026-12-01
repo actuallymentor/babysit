@@ -5,7 +5,7 @@ import { log } from '../utils/log.js'
 import { send_text } from '../tmux/send.js'
 import { expand_segments, split_segments } from '../babysit/segments.js'
 import { claim_current, claim_deliveries, delivery_text, mark_ask_delivered, mark_asks_dropped, orphaned_claims, read_asks, release_claim, repo_key_for } from '../asks/store.js'
-import { session_original_workspace } from '../sessions/store.js'
+import { is_host_session, session_original_workspace } from '../sessions/store.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { PROTOCOL } from '../web_bridge/protocol.js'
 import { publish_thread } from '../web_bridge/publish.js'
@@ -116,9 +116,9 @@ export const create_thread_runtime = ( {
         send_text_fn = send_text,
         settings = summary_settings(),
         // Host launches read the user's own store with the launch's python
-        run_python = session.runtime === `host` ? host_python( { python: session.host_launch?.python } )
+        run_python = is_host_session( session ) ? host_python( { python: session.host_launch?.python } )
             : session.container_id ? container_python( session.container_id ) : null,
-        roots = session.runtime === `host` ? session_host_roots( session ) : live_roots( session ),
+        roots = is_host_session( session ) ? session_host_roots( session ) : live_roots( session ),
     } = deps
 
     const thread_id = session.thread_id || session.babysit_id

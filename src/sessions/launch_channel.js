@@ -4,6 +4,7 @@ import { docker_command_prefix } from '../docker/run.js'
 import { run } from '../utils/exec.js'
 import { log } from '../utils/log.js'
 import { assert_private_dir } from '../runtime/host/private_fs.js'
+import { is_host_session } from './store.js'
 
 /**
  * The live launch channel: one `docker exec` per poll reads the capture
@@ -179,7 +180,7 @@ export const create_launch_channel = ( session, {
 } = {} ) => {
 
     const directory = launch_channel_directory( session )
-    const host = session?.runtime === `host`
+    const host = is_host_session( session )
     const [ command, ...prefix ] = docker_command_prefix()
     const controller = new AbortController()
     const created_at = now_fn()

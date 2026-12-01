@@ -6,7 +6,7 @@ import { spawn } from 'child_process'
 import { existsSync } from 'fs'
 
 import { log } from '../utils/log.js'
-import { load_session, session_original_workspace, session_workspace, update_session } from '../sessions/store.js'
+import { is_host_session, load_session, session_original_workspace, session_workspace, update_session } from '../sessions/store.js'
 import { load_config } from '../babysit/yaml.js'
 import { get_agent, retired_agent_message } from '../agents/index.js'
 import { build_system_prompt, ensure_clone_safety_prompt } from '../modes/prompt.js'
@@ -312,7 +312,7 @@ export const cmd_monitor = async ( cmd ) => {
 
     // One live exec per poll feeds identity, the web bridge reply and turn events
     const launch_channel = create_launch_channel( session )
-    const host = session.runtime === `host`
+    const host = is_host_session( session )
     let frozen_checked_at = 0
     let observed_identity = session.agent_session_id
     let { continuation } = session

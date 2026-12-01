@@ -53,7 +53,9 @@ export const session_agent_cwd = s => s?.run_workspace || session_workspace( s )
  * @param {Object|null} session - Stored session metadata
  * @returns {'host'|'docker'}
  */
-export const session_runtime = session => session?.runtime === `host` ? `host` : `docker`
+/** Whether a record runs as a host process (P1+); absent runtime = Docker. */
+export const is_host_session = session => session?.runtime === `host`
+export const session_runtime = session => is_host_session( session ) ? `host` : `docker`
 
 /**
  * Fork fields a resumed launch keeps, so list nesting and fork details survive.

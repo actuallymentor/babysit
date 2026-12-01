@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from 'path'
 import { run } from '../../utils/exec.js'
 import { log } from '../../utils/log.js'
 import { get_boot_id, get_process_identity } from '../../utils/process_identity.js'
-import { list_stored_sessions, load_session } from '../../sessions/store.js'
+import { is_host_session, list_stored_sessions, load_session } from '../../sessions/store.js'
 import { lock_owner_is_stale } from '../../sessions/lock.js'
 import { is_monitor_alive } from '../../cli/monitor_process.js'
 import { read_private_file } from './private_fs.js'
@@ -220,7 +220,7 @@ const owned_scratch = ( path, roots ) => {
  * @returns {boolean}
  */
 const scratch_in_use = ( path, { exclude = null, list, live } ) => list().some( record => record?.babysit_id !== exclude
-    && record.runtime === `host`
+    && is_host_session( record )
     && record.run_workspace === path
     && ( live( record ) || !is_sandbox( record ) && ( record.expected_open || [ `preparing`, `active` ].includes( record.status ) ) ) )
 
