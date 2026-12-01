@@ -12,7 +12,7 @@ import { read_asks, repo_key_for, respond_ask } from '../src/asks/store.js'
 import { append_journal, read_journal } from '../src/threads/journal.js'
 import { mutate_queue, read_queue } from '../src/threads/queue.js'
 import { create_thread_runtime } from '../src/threads/runtime.js'
-import { create_summarizer, parse_summary } from '../src/threads/summary.js'
+import { build_summary_prompt, create_summarizer, parse_summary } from '../src/threads/summary.js'
 import { create_web_bridge } from '../src/web_bridge/bridge.js'
 import { initialize_web_bridge } from '../src/web_bridge/init.js'
 import { claim_attachment, magic_matches, with_attachments } from '../src/threads/attachments.js'
@@ -244,6 +244,15 @@ describe( `TL;DR summarizer (stub model)`, () => {
         await summarizer.run( { turn_end: true } )
         expect( read_journal( `t3`, store ).map( entry => [ entry.kind, entry.text ] ) ).toEqual( [ [ `tldr`, `Fixed the login redirect loop` ] ] )
         expect( parse_summary( `noise` ) ).toBe( null )
+    } )
+
+    it( `asks for a now / needs-you / ahead catch-up, aware of the agent state`, () => {
+        const idle = build_summary_prompt( { text: `Agent: done`, turn_end: true } )
+        expect( idle ).toMatch( /Right now/ )
+        expect( idle ).toMatch( /Nothing needed from you/ )
+        expect( idle ).toMatch( /Ahead/ )
+        expect( idle ).toMatch( /idle until the person replies/ )
+        expect( build_summary_prompt( { text: `Agent: working` } ) ).toMatch( /Agent state: still working/ )
     } )
 
 } )

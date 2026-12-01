@@ -470,7 +470,6 @@ export function NewThreadSheet( { prefill } ) {
         clone && `Clone`,
         flags.loop && `Loop`,
         flags.docker && `Docker`,
-        name.trim() && `“${ name.trim() }”`,
         chosen?.account && `${ chosen.account }${ account ? `` : ` (auto)` }`,
     ].filter( Boolean ).join( ` · ` )
 
@@ -539,6 +538,12 @@ export function NewThreadSheet( { prefill } ) {
                 <textarea id="first-message" onChange={ event => set_message( event.target.value ) } placeholder="What should it work on? (optional)" ref={ message_ref } value={ message } />
             </Field>
 
+            { /* Name: always visible, never tucked into Options */ }
+            <Field>
+                <label htmlFor="thread-name">Name</label>
+                <input id="thread-name" maxLength={ 80 } onChange={ event => set_name( event.target.value ) } placeholder="Optional" type="text" value={ name } />
+            </Field>
+
             { /* Agent, and presets for this repo */ }
             <Row>
                 <Field><span>Agent</span><Segmented change={ value => {
@@ -567,11 +572,6 @@ export function NewThreadSheet( { prefill } ) {
                         <Switch change={ loop => set_flags( { ...flags, loop } ) } checked={ flags.loop } hint="Seed a repeat-on-idle item" label="Loop" />
                         <Switch change={ docker => set_flags( { ...flags, docker } ) } checked={ flags.docker } hint="Docker access inside" label="Docker" />
                     </Switches>
-
-                    <Field>
-                        <label htmlFor="thread-name">Name</label>
-                        <input id="thread-name" maxLength={ 80 } onChange={ event => set_name( event.target.value ) } placeholder="Optional" type="text" value={ name } />
-                    </Field>
 
                     { /* Account: most headroom wins unless overridden */ }
                     { accounts.length > 0 && <Field>

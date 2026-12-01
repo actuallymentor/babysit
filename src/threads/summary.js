@@ -7,7 +7,8 @@ import { append_journal, read_thread_meta, update_thread_meta } from './journal.
 
 /**
  * TL;DR + "where we're at": a small model reads what happened since the last
- * summary and answers JSON { substantial, tldr, summary, plan }. A TL;DR
+ * summary and answers JSON { substantial, tldr, summary, plan }. The summary
+ * is a three-sentence catch-up: now, needs from you, ahead. A TL;DR
  * entry lands only when it judged the stretch substantial; summary and plan
  * refresh at every turn end. One call in flight per session; failures are
  * logged and skipped. Kill switch: `web: { summaries: false }` in
@@ -23,7 +24,7 @@ export const MIN_NEW_CHARS = 200
 export const RUNNING_INTERVAL_MS = 10 * 60_000
 const MAX_INPUT_CHARS = 16_000
 const MAX_TLDR = 160
-const MAX_SUMMARY = 600
+const MAX_SUMMARY = 400
 const MAX_PLAN = 12
 const EXEC_TIMEOUT_MS = 120_000
 const FETCH_TIMEOUT_MS = 60_000
@@ -48,16 +49,21 @@ export const summary_settings = ( { read_global = read_global_config } = {} ) =>
 }
 
 /**
+ * The summary is a catch-up, not an overview: "what did I miss?" when
+ * walking into the meeting. Three sentences, rewritten fresh each time:
+ * now (doing / waiting on), needs from you, work ahead.
  * @param {Object} input
  * @param {string} input.text - New transcript text (Person/Agent/Tool lines)
  * @param {string|null} [input.summary] - Previous summary
  * @param {Object[]} [input.plan] - The agent's own todo list, when it keeps one
+ * @param {boolean} [input.turn_end=false] - The agent just ended its turn (idle, waiting on the person)
  * @returns {string} Prompt
  */
-export const build_summary_prompt = ( { text, summary = null, plan = [] } ) => `You keep a busy person up to date on an autonomous coding agent's thread.
+export const build_summary_prompt = ( { text, summary = null, plan = [], turn_end = false } ) => `You keep a busy person up to date on an autonomous coding agent's thread.
 
 Previous summary: ${ summary || `(none yet)` }
-${ plan?.length ? `Agent's own todo list:\n${ plan.map( item => `- [${ item.status }] ${ item.text }` ).join( `\n` ) }\n` : `` }
+${ plan?.length ? `Agent's own todo list:\n${ plan.map( item => `- [${ item.status }] ${ item.text }` ).join( `\n` ) }\n` : `` }Agent state: ${ turn_end ? `just finished its turn, now idle until the person replies or it is nudged` : `still working` }
+
 New activity since the last update:
 <activity>
 ${ text.slice( -MAX_INPUT_CHARS ) }
@@ -68,7 +74,11 @@ Reply with only JSON:
 
 - substantial: false for non-events (acknowledgements, idle check-ins, "keep going", retries with no new outcome)
 - tldr: what changed in this stretch, one line, outcome first
-- summary: where the whole thread is at now (goal, done, next), updating the previous summary
+- summary: the catch-up for someone glancing at the thread asking "what did I miss?". Exactly three short sentences, in this order:
+  1. Right now: what the agent is doing, or what it is waiting for
+  2. From the person: the specific decision, answer or action needed from them, or "Nothing needed from you."
+  3. Ahead: the remaining work, in one line
+  Plain sentences without these labels. Rewrite it from scratch each time; the previous summary is context, not something to append to. No history recap, no lists, no project overview.
 - plan: the remaining steps, at most ${ MAX_PLAN }; prefer the agent's own todo list`
 
 /**
@@ -209,7 +219,7 @@ export const create_summarizer = ( { thread_id, model, enabled = true, on_change
         last_at = now()
 
         const meta = read_thread_meta( thread_id, store )
-        const verdict = parse_summary( await model( build_summary_prompt( { text, summary: meta.summary, plan: meta.plan } ) ) )
+        const verdict = parse_summary( await model( build_summary_prompt( { text, summary: meta.summary, plan: meta.plan, turn_end } ) ) )
         if( !verdict ) throw new Error( `model answered without a summary` )
 
         if( verdict.substantial && verdict.tldr ) append_journal( thread_id, [ { kind: `tldr`, text: verdict.tldr, ...turn_id ? { turn_id } : {}, meta: { turn_end } } ], store )
