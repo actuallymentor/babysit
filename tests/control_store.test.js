@@ -57,6 +57,20 @@ test( `status does not follow a symlinked record`, () => {
     expect( () => request( { action: `status`, id } ) ).toThrow()
 } )
 
+test( `result writes never follow a planted temp-file link`, () => {
+    const { request, file, root } = fixture()
+    const id = randomUUID()
+    request( { action: `enqueue`, id, operation: `effort`, value: `high` } )
+    // The old predictable name: <record>.<pid>.tmp
+    const victim = join( root, `victim` )
+    writeFileSync( victim, `untouched` )
+    symlinkSync( victim, `${ file( id ) }.${ process.pid }.tmp` )
+    request( { action: `take` } )
+    request( { action: `result`, id, status: `applied`, message: `done` } )
+    expect( readFileSync( victim, `utf8` ) ).toBe( `untouched` )
+    expect( request( { action: `status`, id } ).status ).toBe( `applied` )
+} )
+
 test( `queued changes run in submission order, beyond retained result files`, () => {
     const { request, file } = fixture()
     const earlier = `ffffffff-ffff-ffff-ffff-ffffffffffff`

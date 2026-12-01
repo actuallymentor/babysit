@@ -1,4 +1,5 @@
-import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
@@ -23,6 +24,24 @@ const read_record = path => {
     } finally {
         closeSync( fd )
     }
+}
+
+/**
+ * Atomic replace that never follows a planted link: the agent can write into
+ * the control dir (shared /tmp on a host), so a predictable temp name could
+ * point the unsandboxed monitor's write anywhere. Fresh random name, O_EXCL.
+ * @param {string} destination - Final path
+ * @param {string} content - File content
+ */
+const replace_file = ( destination, content ) => {
+    const temporary = `${ destination }.${ randomBytes( 8 ).toString( `hex` ) }.tmp`
+    const fd = openSync( temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600 )
+    try {
+        writeSync( fd, content )
+    } finally {
+        closeSync( fd )
+    }
+    renameSync( temporary, destination )
 }
 
 /** Native OpenCode selection precedes its next user-message model record. */
@@ -50,10 +69,7 @@ export function control_store( input, env = process.env ) {
         return join( directory, `${ id }.json` )
     }
     const write = record => {
-        const destination = file( record.id )
-        const temporary = `${ destination }.${ process.pid }.tmp`
-        writeFileSync( temporary, JSON.stringify( record ), { mode: 0o600 } )
-        renameSync( temporary, destination )
+        replace_file( file( record.id ), JSON.stringify( record ) )
         return record
     }
     if( input.action === `enqueue` ) {
@@ -86,9 +102,7 @@ export function control_store( input, env = process.env ) {
         if( record.expires_at <= Date.now() ) return write( { ...record, status: `failed`, message: `Timed out awaiting confirmation. Inspect the current setting before retrying.` } )
         const result = { ...record, status: input.status, message: String( input.message ).slice( 0, 32_768 ), completed_at: Date.now() }
         if( input.status === `applied` && record.operation === `model` && record.target && record.session_id ) {
-            const temporary = join( directory, `selection.${ process.pid }.tmp` )
-            writeFileSync( temporary, JSON.stringify( result ), { mode: 0o600 } )
-            renameSync( temporary, join( directory, `selection.json` ) )
+            replace_file( join( directory, `selection.json` ), JSON.stringify( result ) )
         }
         return write( result )
     }
