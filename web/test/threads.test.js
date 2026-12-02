@@ -155,9 +155,10 @@ test( `thread-era state fields are normalized and old monitors get safe defaults
         assert.deepEqual( detail.body.session.plan, [ { status: `pending`, text: `one` }, { status: `done`, text: `two` } ] )
 
         // Old monitor: none of the fields exist, and hostile types are ignored
-        write_json( join( env.state_dir, `session-1.json` ), session_document( { thread_id: undefined, capabilities: undefined, queue: `x`, needs: { a: 1 }, ready: `yes`, stats: [ 1 ], plan: `x`, summary: 5, blocked: `nope` } ) )
+        write_json( join( env.state_dir, `session-1.json` ), session_document( { thread_id: undefined, capabilities: undefined, queue: `x`, loop: `yes`, needs: { a: 1 }, ready: `yes`, stats: [ 1 ], plan: `x`, summary: 5, blocked: `nope` } ) )
         const old = ( await env.call( `/api/sessions`, { cookie } ) ).body.sessions[ 0 ]
         assert.deepEqual( [ old.thread_id, old.needs, old.ready, old.blocked, old.summary, old.capabilities ], [ null, null, null, null, null, [] ] )
+        assert.equal( old.loop, null, `monitors before 2.18.2 publish no loop verdict` )
         assert.deepEqual( old.queue, { count: 0, paused: false, next_at: null, uncertain: 0 } )
         assert.deepEqual( [ old.model, old.preview, old.repo_key ], [ null, null, null ] )
         assert.deepEqual( old.stats, {} )
@@ -620,6 +621,10 @@ test( `loops reach needs-you only for ask, stuck and auth unless view.include_lo
     const turn = summary( { modifiers: [ `loop` ], thread_id: `turn`, unread: true } )
     assert.equal( need_for( turn, { notify: { turn: `turn` } } ), null )
     assert.equal( need_for( turn, { notify: { turn: `turn` }, view: { include_loops: true } } ), `turn` )
+
+    // The monitor's verdict wins: a yaml idle-rule loop has no modifier, a stale modifier no loop
+    assert.equal( need_for( summary( { loop: true, needs: `done` } ), {} ), null )
+    assert.equal( need_for( summary( { loop: false, modifiers: [ `loop` ], needs: `done` } ), {} ), `done` )
 
     // A paused loop won't run again: its finished turn is the person's to act on
     assert.equal( need_for( summary( { modifiers: [ `loop` ], needs: `done`, queue: { paused: true } } ), {} ), `done` )

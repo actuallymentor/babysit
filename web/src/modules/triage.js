@@ -16,8 +16,14 @@ export const BOARD_COLUMNS = [ `needs`, `running`, `waiting`, `idle` ]
 
 // ── Per-session derivations ─────────────────────────────────────────
 
-/** A loop = a live session whose runtime keeps the `loop` modifier (repeat queue item). */
-export const is_loop = session => Boolean( session?.modifiers?.includes( `loop` ) )
+/**
+ * A loop: the monitor's `loop` verdict (idle rule or repeat item). Monitors
+ * before 2.18.2 publish none; the `loop` launch modifier stands in. Mirrors
+ * `is_loop` in web/server/views.js.
+ */
+export const is_loop = session => typeof session?.loop === `boolean`
+    ? session.loop
+    : Boolean( session?.modifiers?.includes( `loop` ) )
 
 // Needs a loop always escalates; finished turns and a dry queue are its routine
 const LOOP_ESCALATES = [ `ask`, `stuck`, `auth` ]

@@ -97,6 +97,8 @@ export const normalize_session = raw => {
         status: [ `frozen`, `stuck` ].includes( raw?.status ) ? raw.status : null,
         blocked: text( raw?.blocked ) || null,
         needs: text( raw?.needs ) || null,
+        // null = a monitor before 2.18.2; is_loop falls back to the modifier
+        loop: typeof raw?.loop === `boolean` ? raw.loop : null,
         ready: raw?.ready === true,
         unread: raw?.unread === true,
         parked: raw?.parked === true,

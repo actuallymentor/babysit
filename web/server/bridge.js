@@ -203,6 +203,7 @@ const state_summary = state => ( {
     blocked: state.blocked,
     capabilities: state.capabilities,
     needs: state.needs,
+    loop: state.loop,
     queue: { count: state.queue.items.length, paused: state.queue.paused, next_at: state.queue.next_at, uncertain: state.queue.items.filter( item => item.state === `uncertain` ).length },
     ready: state.ready,
     repo_key: state.repo_key,
@@ -243,6 +244,8 @@ const normalize_state = parsed => {
         blocked: enum_or_null( parsed.blocked, BLOCKED_REASONS ),
         capabilities: Array.isArray( parsed.capabilities ) ? [ ...new Set( parsed.capabilities.filter( value => typeof value === `string` && /^[a-z_]{1,32}$/.test( value ) ) ) ].slice( 0, 16 ) : [],
         needs: enum_or_null( parsed.needs, NEEDS ),
+        // The monitor's own verdict (idle rule or repeat item); null from monitors before 2.18.2
+        loop: typeof parsed.loop === `boolean` ? parsed.loop : null,
         plan: normalize_plan( parsed.plan ),
         queue: normalize_queue( parsed.queue ),
         ready: typeof parsed.ready === `boolean` ? parsed.ready : null,

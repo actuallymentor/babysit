@@ -22,6 +22,16 @@ export const notify_level = ( prefs, thread_id ) => {
     return [ `needs`, `turn`, `mute` ].includes( level ) ? level : NOTIFY_DEFAULT
 }
 
+/**
+ * A loop: the monitor's `loop` verdict (idle rule or repeat item); monitors
+ * before 2.18.2 publish none, so the `loop` launch modifier stands in.
+ * @param {Object} session - Session summary
+ * @returns {boolean}
+ */
+export const is_loop = session => typeof session?.loop === `boolean`
+    ? session.loop
+    : Boolean( Array.isArray( session?.modifiers ) && session.modifiers.includes( `loop` ) )
+
 // Needs a loop always escalates; finished turns and a dry queue are its routine
 export const LOOP_ESCALATES = [ `ask`, `stuck`, `auth` ]
 
@@ -38,7 +48,7 @@ export const escalates = ( session, need, prefs ) => {
     const view = prefs?.view || {}
     if( session.parked === true && view.include_quiet !== true ) return false
     // A paused loop won't run again by itself: its needs escalate like any thread's
-    const loop = Array.isArray( session.modifiers ) && session.modifiers.includes( `loop` ) && session.queue?.paused !== true
+    const loop = is_loop( session ) && session.queue?.paused !== true
     if( loop && view.include_loops !== true ) return LOOP_ESCALATES.includes( need )
     return true
 }

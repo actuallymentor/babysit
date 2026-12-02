@@ -608,6 +608,9 @@ export const create_thread_runtime = ( {
                 ready,
                 blocked: frozen ? null : readiness.blocked,
                 needs: needs_of( { ready, blocked: readiness.blocked, ask: open_ask, stuck, unread, dry } ),
+                // Looping = anything that types on idle: a repeat item (--loop, web) or an
+                // `on: idle` rule from any yaml layer. The `loop` modifier misses the latter
+                loop: rules.some( rule => rule.on?.type === `idle` ) || ( queue.items || [] ).some( item => item.trigger === `repeat` ),
                 queue: { paused: Boolean( queue.paused ), next_at: queue.paused ? null : next_due_at(), items: queue.items || [] },
                 summary: meta.summary || null,
                 // The structured catch-up; old metas only have `summary`

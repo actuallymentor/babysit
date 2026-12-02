@@ -179,6 +179,30 @@ describe( `thread runtime state`, () => {
         expect( runtime.next_delivery() ).toBe( null )
     } )
 
+    it( `publishes loop: true for an on: idle rule (no loop modifier) and for a repeat item`, () => {
+        const make = ( thread_id, { rules = [], modifiers = [] } = {} ) => create_thread_runtime( {
+            session: { babysit_id: `b-${ thread_id }`, thread_id, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers },
+            agent: get_agent( `claude` ),
+            config: { prompts: { loop: `Keep going` }, idle_timeout_s: 300 },
+            rules,
+            workspace: join( dir, `repo` ),
+            deps: { now: () => Date.parse( `2026-11-30T12:00:00Z` ), store: { root: join( dir, `threads` ) }, asks_store: { root: join( dir, `asks` ) }, bridge_directory: join( dir, `bridge` ), run_python: null, model: null, settings: { enabled: false } },
+        } )
+
+        // A yaml idle rule loops without --loop: the web must still see a loop
+        const yaml_loop = make( `t-yaml`, { rules: [ { on: { type: `idle` }, do: `Next task`, timeout_s: 300 } ] } )
+        expect( yaml_loop.state().loop ).toBe( true )
+
+        // --loop seeds a repeat item on start
+        const flag_loop = make( `t-flag`, { modifiers: [ `loop` ] } )
+        flag_loop.start()
+        flag_loop.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        expect( flag_loop.state().loop ).toBe( true )
+
+        // Other rules are not loops
+        expect( make( `t-plain`, { rules: [ { on: { type: `match`, pattern: `x` }, do: `y` } ] } ).state().loop ).toBe( false )
+    } )
+
 } )
 
 describe( `thread runtime row facts`, () => {

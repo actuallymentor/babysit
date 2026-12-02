@@ -248,11 +248,11 @@ const report_result = ( session, { request_id, question } ) => {
 // A second loop whose finished run stays out of Needs you unless "+ Loops" is on
 SEEDS.push( {
     id: `bs-triage`, thread: `th-triage`, name: `inbox-triage`, title: `Inbox triage`, repo: `mentie`,
-    agent: `claude`, model: `sonnet`, effort: `low`, account: `work`, modifiers: [ `loop` ],
+    // A babysit.yaml `on: idle` loop: no --loop modifier, no repeat item, only the monitor's verdict
+    agent: `claude`, model: `sonnet`, effort: `low`, account: `work`, modifiers: [], loop: true,
     activity: `idle`, needs: `done`, ready: true, unread: true, opened: 900, active: 64,
     last_message: `Run finished: nothing new in the inbox.`, preview: `Nothing new in the inbox`,
     summary: `Loop that triages the issue inbox every hour.`, plan: [ [ `Triage new issues`, true ] ],
-    queue: [ { id: `q-triage`, text: `Continue with LOOP.md`, trigger: `repeat`, busy: `wait`, state: `pending`, source: `loop` } ],
 } )
 
 // Minutes until each loop's next run (the summary's queue.next_at)
@@ -285,6 +285,8 @@ const build_session = ( seed, now ) => {
         session_id: seed.id, babysit_id: seed.id, thread_id: seed.thread, forked_from: seed.forked_from || null,
         epoch: `ep-${ seed.id }`, name: seed.name, title: seed.title,
         agent: seed.agent, model: seed.model, effort: seed.effort, account: seed.account, modifiers: seed.modifiers,
+        // The monitor's loop verdict: idle rule or repeat item
+        loop: Boolean( seed.loop || seed.modifiers.includes( `loop` ) ),
         directory: compact_directory( repo.path ), workspace: repo.key, repo_key: repo.key,
         activity: seed.activity, status: seed.status || null, blocked: seed.blocked || null, needs: seed.needs || null,
         ready: !!seed.ready, unread: !!seed.unread, parked: !!seed.parked,
@@ -493,7 +495,7 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
 // The server's state_summary shape, key for key
 const SUMMARY_KEYS = [
     `activity`, `actions`, `last_opened`, `parked`, `status`, `title`, `unread`,
-    `babysit_id`, `blocked`, `capabilities`, `needs`, `ready`, `stats`, `summary`, `thread_id`, `versions`,
+    `babysit_id`, `blocked`, `capabilities`, `needs`, `loop`, `ready`, `stats`, `summary`, `thread_id`, `versions`,
     `agent`, `attachment`, `container`, `directory`, `workspace`, `epoch`, `modifiers`, `name`, `revision`, `session_id`,
     `model`, `effort`, `account`, `repo_key`, `forked_from`, `preview`, `started_at`, `last_activity_at`,
 ]

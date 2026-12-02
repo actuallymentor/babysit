@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.18.2 — 2026-12-02
+
+### Fixed
+- Web: loops driven by a yaml `on: idle` rule (babysit.yaml, `--config`, global) now show in the Loops section and stay out of Needs you. The monitor publishes its own loop verdict (idle rule or repeat item); before, only `--loop` launches counted. Running sessions need `babysit restart` to publish it.
+
 ## 2.18.1 — 2026-12-01
 
 ### Fixed
