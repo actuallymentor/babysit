@@ -116,7 +116,7 @@ try {
 
         // Side rail: plan as a timeline, the current step says what is happening now
         await page.waitForSelector( `aside[aria-label="Where we're at"] [aria-label="Plan"] li` )
-        assert.match( await text_of( page, `aside[aria-label="Where we're at"]` ), /Building the Board swipe deck[\s\S]*Rebuilt each turn/ )
+        assert.match( await text_of( page, `aside[aria-label="Where we're at"]` ), /Building the Board swipe deck[\s\S]*Updated \d{1,2}:\d{2}.* · 4m ago/ )
         // Queue is a chip that opens the list
         await page.waitForFunction( () => document.querySelector( `[aria-controls="queue-panel"]` )?.textContent.includes( `3 queued` ) )
         await page.click( `[aria-controls="queue-panel"]` )
@@ -219,7 +219,7 @@ try {
         await page.waitForSelector( `${ rail } [aria-label="Refreshing summary"][disabled]` )
         await page.waitForFunction( css => document.querySelector( css ).textContent.includes( `Refreshed at` ), { timeout: 8_000 }, rail )
         await page.waitForSelector( `${ rail } [aria-label="Refresh summary"]:not([disabled])` )
-        assert.match( await text_of( page, rail ), /just now/ )
+        assert.match( await text_of( page, `${ rail } footer` ), /^Updated \d{1,2}:\d{2}.* · just now$/ )
 
         // Phone: the button sits beside the one-line strip
         const phone = await open_page( { width: 390, height: 844, mobile: true } )
@@ -229,6 +229,8 @@ try {
         await phone.click( `section[aria-label="Where we're at"] [aria-label="Refresh summary"]` )
         await posted( request => request.path === `/api/sessions/bs-ask/actions` && request.body.action === `summarize` )
         await phone.waitForFunction( () => document.querySelector( `section[aria-label="Where we're at"]` ).textContent.includes( `Refreshed at` ), { timeout: 8_000 } )
+        // The open strip says when it was updated
+        await phone.waitForFunction( () => /Updated \d{1,2}:\d{2}.* · just now/.test( document.querySelector( `#where-panel time` )?.textContent || `` ) )
         await phone.close()
     } )
 

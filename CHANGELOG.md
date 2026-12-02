@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.20.1 — 2026-12-02
+
+### Added
+- Web "where we're at": an "Updated 14:32 · 6m ago" stamp (rail footer on desktop, bottom of the open strip on phones); a closed thread reads "Last summary …".
+
 ## 2.20.0 — 2026-12-02
 
 ### Added

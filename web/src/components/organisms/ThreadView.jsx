@@ -17,7 +17,7 @@ import { StatusReport, use_report } from '../molecules/StatusReport.jsx'
 import { Timeline, sending } from '../molecules/Timeline.jsx'
 import { WhereSteps } from '../molecules/WhereSteps.jsx'
 import { Rail } from './Rail.jsx'
-import { RefreshButton, use_where_refresh } from '../molecules/WhereRefresh.jsx'
+import { RefreshButton, UpdatedAt, use_where_refresh } from '../molecules/WhereRefresh.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { display_name, glyph_state, use_model } from '../../modules/triage.js'
 import { forget_send, host, patch_prefs, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
@@ -172,6 +172,7 @@ const Strip = styled.section`
     > div > div { display: grid; gap: 0.75rem; max-height: 50vh; overflow-y: auto; padding: 0.25rem 0 0.875rem; }
     > div > div > p { margin: 0; max-width: 65ch; }
     > div > div > button { justify-self: start; }
+    > div > div > small { color: var(--muted); font-size: 0.75rem; }
 `
 
 const Body = styled.div`
@@ -519,6 +520,7 @@ export function ThreadView( { thread_id } ) {
                     </header>
                     { strip && <div id="where-panel">
                         <WhereSteps plan={ plan } summary={ summary } where={ where } />
+                        { where_at && <small><UpdatedAt at={ where_at } /></small> }
                         { can_report && <Button $quiet onClick={ () => {
                             set_report_sheet( true )
                             if( !report.started ) report.ask()

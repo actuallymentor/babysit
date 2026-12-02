@@ -3,9 +3,8 @@ import { ChevronLeft, ChevronRight, ClipboardList } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { StatusReport } from '../molecules/StatusReport.jsx'
-import { RefreshButton } from '../molecules/WhereRefresh.jsx'
+import { RefreshButton, UpdatedAt } from '../molecules/WhereRefresh.jsx'
 import { WhereSteps } from '../molecules/WhereSteps.jsx'
-import { ago } from '../../modules/format.js'
 
 const Aside = styled.aside`
     background: var(--surface);
@@ -84,7 +83,6 @@ export function Rail( { plan, where, summary, open, toggle, report, refresh = nu
     </Aside>
 
     const empty = !plan.length && !where && !summary
-    const age = ago( at )
 
     return <Aside aria-label="Where we're at">
         <header>
@@ -98,9 +96,10 @@ export function Rail( { plan, where, summary, open, toggle, report, refresh = nu
                 : <WhereSteps plan={ plan } summary={ summary } where={ where } /> }
         </div>
         { /* A closed or archived thread's summary is history, not a live view */ }
-        <footer><p title={ live && plan.length ? `Steps come from the agent's own plan` : undefined }>{ live
-            ? <>Rebuilt each turn{ age ? ` · ${ age === `now` ? `just now` : `${ age } ago` }` : `` }</>
-            : <>Last summary{ age ? ` · ${ age === `now` ? `just now` : `${ age } ago` }` : `` }. Nothing is running.</> }</p>
+        <footer>
+            { live
+                ? <p title={ `Rebuilt each turn${ plan.length ? ` from the agent's own plan` : `` }` }>{ at ? <UpdatedAt at={ at } /> : `Rebuilt each turn` }</p>
+                : <p>{ at ? <UpdatedAt at={ at } label="Last summary" /> : `Last summary` }. Nothing is running.</p> }
             <RefreshButton at={ at } refresh={ refresh } />
         </footer>
     </Aside>

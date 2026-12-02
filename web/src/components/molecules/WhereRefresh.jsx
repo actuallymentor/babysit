@@ -4,7 +4,7 @@ import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { action_op, can_act } from '../../modules/data.js'
 import { refresh_detail, submit, toast } from '../../modules/store.js'
-import { ago } from '../../modules/format.js'
+import { ago, clock } from '../../modules/format.js'
 
 /**
  * Manual "where we're at" refresh: asks the monitor to rewrite the summary
@@ -80,6 +80,20 @@ const Face = styled( Button ).attrs( { $bare: true, $icon: true, type: `button` 
     &[aria-busy='true'] svg { animation: ${ spin } 900ms linear infinite; }
     @media (prefers-reduced-motion: reduce) { &[aria-busy='true'] svg { animation: none; opacity: 0.5; } }
 `
+
+/**
+ * "Updated 14:32 · 6m ago": when the summary last landed, clock time plus age.
+ * @param {Object} props
+ * @param {number|null} props.at - Epoch ms
+ * @param {string} [props.label=`Updated`] - Leading word
+ */
+export function UpdatedAt( { at, label = `Updated` } ) {
+    if( !at ) return null
+    const age = ago( at )
+    return <time dateTime={ new Date( at ).toISOString() } title={ new Date( at ).toLocaleString() }>
+        { label } { clock( at ) } · { age === `now` ? `just now` : `${ age } ago` }
+    </time>
+}
 
 /**
  * Icon button for a use_where_refresh result; renders nothing when unavailable.
