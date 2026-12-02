@@ -47,7 +47,7 @@ const ACCOUNT_USAGE_CHECK_MS = 60_000
 const LISTING_REFRESH_MS = 2_000
 
 // The `babysit watch` shortcuts a web request may trigger: space, e, f, r and rr
-const ACTIONS = new Set( [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart` ] )
+const ACTIONS = new Set( [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ] )
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/
 const TOKEN_HASH = /^[a-f0-9]{64}$/
 const UNSAFE_DISPLAY_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu
@@ -497,7 +497,8 @@ export const create_web_bridge = ( {
         results: [ ...results ],
         // Actions this monitor runs. Monitors from before 2.8.0 omit it and reject
         // action requests as schema errors, so the web offers them nothing.
-        actions: [ ...ACTIONS ],
+        // `summarize` only where a thread runtime has a model to ask
+        actions: [ ...ACTIONS ].filter( action => action !== `summarize` || thread?.can_summarize?.() ),
         // Request kinds this monitor executes (web hides the rest)
         capabilities: [ ...capabilities ],
         // The stable conversation this launch belongs to; repo key = `workspace`
@@ -596,6 +597,24 @@ export const create_web_bridge = ( {
             listing = { ...listing, unread: false }
             listing_read_at = -Infinity
             return add_result( request_id, `accepted`, `Moved to the idle list` )
+        }
+
+        // Refresh "where we're at": the model call runs detached, the result follows
+        if( action === `summarize` ) {
+            if( !thread?.can_summarize?.() ) throw new RejectedRequest( `Summaries are off for this session` )
+            if( frozen ) throw new RejectedRequest( `Session is frozen; unfreeze it first` )
+            add_result( request_id, `accepted`, `Refreshing summary…` )
+            thread.summarize()
+                .catch( () => false )
+                .then( ok => {
+                    add_result( request_id, ok ? `accepted` : `failed`, ok ? `Summary refreshed` : `Could not refresh the summary` )
+                    try {
+                        write_state()
+                    } catch {
+                        log.debug( `Could not publish summary refresh for ${ session_id }` )
+                    }
+                } )
+            return
         }
 
         if( action === `freeze` && frozen ) throw new RejectedRequest( `Session is already frozen` )

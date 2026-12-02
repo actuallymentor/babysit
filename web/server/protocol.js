@@ -44,7 +44,7 @@ export const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 export const UNSAFE_INPUT_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/u
 
 export const MONITOR_KINDS = [ `text`, `action`, `keys`, `queue`, `report` ]
-export const ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart` ]
+export const ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
 export const KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c` ]
 
 export const QUEUE_OPS = [ `add`, `update`, `remove`, `move`, `pause`, `resume`, `clear`, `ack_uncertain` ]

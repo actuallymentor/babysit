@@ -272,6 +272,36 @@ describe( `TL;DR summarizer (stub model)`, () => {
         expect( parse_summary( `noise` ) ).toBe( null )
     } )
 
+    it( `a forced refresh rewrites where we're at from recent context without a duplicate TL;DR`, async () => {
+        const store = { root: join( dir, `threads` ) }
+        const prompts = []
+        let answer = { substantial: true, tldr: `Fixed login`, now: `Login fixed.`, needs: ``, next: `Tests.`, plan: [] }
+        let clock = Date.parse( `2026-12-02T12:00:00Z` )
+        const summarizer = create_summarizer( { thread_id: `t6`, store, now: () => clock, model: async prompt => {
+            prompts.push( prompt )
+            return JSON.stringify( answer )
+        } } )
+        expect( summarizer.available() ).toBe( true )
+
+        summarizer.add( `Agent: ${ `fixed the login `.repeat( 20 ) }` )
+        await summarizer.run( { turn_end: true } )
+
+        // Nothing new, not substantial, not a turn end: only a forced run lands
+        answer = { substantial: false, tldr: `Same`, now: `Still on login.`, needs: ``, next: `Tests.`, plan: [] }
+        clock += 60_000
+        expect( await summarizer.run() ).toBe( null )
+        expect( await summarizer.run( { force: true } ) ).toMatchObject( { now: `Still on login.` } )
+        expect( prompts.at( -1 ) ).toMatch( /fixed the login/ )
+        expect( read_thread_meta( `t6`, store ) ).toMatchObject( { where: { now: `Still on login.`, at: `2026-12-02T12:01:00.000Z` }, summary_at: `2026-12-02T12:01:00.000Z` } )
+
+        // A substantial verdict on old context adds no second TL;DR
+        answer = { ...answer, substantial: true, tldr: `Fixed login again` }
+        await summarizer.run( { force: true } )
+        expect( read_journal( `t6`, store ).filter( entry => entry.kind === `tldr` ) ).toHaveLength( 1 )
+
+        expect( create_summarizer( { thread_id: `t7`, store, model: null } ).available() ).toBe( false )
+    } )
+
     it( `asks for a now / needs-you / ahead catch-up, aware of the agent state`, () => {
         const idle = build_summary_prompt( { text: `Agent: done`, turn_end: true } )
         expect( idle ).toMatch( /Right now/ )
@@ -598,6 +628,75 @@ describe( `monitor loop with a thread runtime`, () => {
         expect( fired[ 0 ][ 0 ] ).toBeGreaterThan( sent[ 0 ][ 0 ] )
         expect( read_queue( `t5`, store ).items ).toEqual( [] )
         expect( read_journal( `t5`, store ).map( entry => entry.meta?.type ) ).toEqual( expect.arrayContaining( [ `launch`, `queue`, `rule` ] ) )
+    } )
+
+} )
+
+describe( `where-we're-at refresh action`, () => {
+
+    const session = { babysit_id: `20261202-120000-abcdef123456`, name: `n`, agent: `claude`, tmux_session: `babysit_n`, pwd: `/w`, modifiers: [] }
+    const request = fields => ( { protocol: 1, session_id: session.babysit_id, epoch: `e1`, request_id: randomUUID(), ...fields } )
+    const write = ( directory, body ) => writeFileSync( join( directory, `requests`, `${ body.session_id }--${ body.epoch }--${ body.request_id }.json` ), JSON.stringify( body ) )
+    const result_for = ( state, body ) => state.results.findLast( result => result.request_id === body.request_id )
+
+    const setup = thread => {
+        const directory = join( dir, `bridge` )
+        mkdirSync( directory )
+        initialize_web_bridge( { directory } )
+        const bridge = create_web_bridge( {
+            session, tmux_target: `%9`, directory, epoch: `e1`,
+            attachment_fn: async () => `detached`, mark_read_fn: async () => {}, load_session_fn: () => null,
+            refresh_usage_fn: async () => false, list_sessions_fn: async () => [],
+            send_text_fn: async () => {}, send_keys_fn: async () => {},
+            thread: { state: () => ( { ready: false } ), queue: async () => `Queued`, ...thread },
+            staging_dir: join( dir, `staging` ),
+        } )
+        const state = () => JSON.parse( readFileSync( join( directory, `state`, `${ session.babysit_id }.json` ), `utf8` ) )
+        return { bridge, directory, state }
+    }
+
+    it( `refreshes in the background and reports the outcome`, async () => {
+        let finish
+        let calls = 0
+        const { bridge, directory, state } = setup( {
+            can_summarize: () => true,
+            summarize: () => new Promise( resolve => {
+                calls += 1
+                finish = resolve
+            } ),
+        } )
+        const body = request( { kind: `action`, action: `summarize` } )
+        write( directory, body )
+        await bridge.process_requests()
+
+        expect( state().actions ).toContain( `summarize` )
+        expect( calls ).toBe( 1 )
+        expect( result_for( state(), body ) ).toMatchObject( { status: `accepted`, message: `Refreshing summary…` } )
+
+        finish( false )
+        await new Promise( resolve => setTimeout( resolve, 10 ) )
+        expect( result_for( state(), body ) ).toMatchObject( { status: `failed`, message: `Could not refresh the summary` } )
+    } )
+
+    it( `is not offered, and is refused, without a model`, async () => {
+        const { bridge, directory, state } = setup( { can_summarize: () => false, summarize: async () => true } )
+        const body = request( { kind: `action`, action: `summarize` } )
+        write( directory, body )
+        await bridge.process_requests()
+        expect( state().actions ).not.toContain( `summarize` )
+        expect( result_for( state(), body ) ).toMatchObject( { status: `rejected` } )
+    } )
+
+    it( `the thread runtime rewrites the summary on demand`, async () => {
+        const thread_session = { babysit_id: `b9`, thread_id: `t9`, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers: [] }
+        const { runtime } = runtime_for( thread_session, {
+            settings: { enabled: true },
+            model: async () => JSON.stringify( { substantial: false, tldr: ``, now: `Waiting on you.`, needs: `Pick a name.`, next: `Ship.`, plan: [] } ),
+        } )
+        expect( runtime.can_summarize() ).toBe( true )
+        expect( await runtime.summarize() ).toBe( true )
+        expect( runtime.state() ).toMatchObject( { where: { now: `Waiting on you.`, needs: `Pick a name.` } } )
+        expect( runtime_for( { ...thread_session, babysit_id: `b8`, thread_id: `t8` } ).runtime.can_summarize() ).toBe( false )
     } )
 
 } )

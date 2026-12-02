@@ -1,0 +1,105 @@
+import { useEffect, useState } from 'react'
+import { RefreshCw } from 'lucide-react'
+import styled, { keyframes } from 'styled-components'
+import { Button } from '../atoms/Button.jsx'
+import { action_op, can_act } from '../../modules/data.js'
+import { refresh_detail, submit, toast } from '../../modules/store.js'
+import { ago } from '../../modules/format.js'
+
+/**
+ * Manual "where we're at" refresh: asks the monitor to rewrite the summary
+ * now instead of at the next turn end. Spins until a new summary lands, the
+ * monitor reports failure, or it times out.
+ */
+
+// Past this the button lets go; the summary still lands when the model answers
+const TIMEOUT_MS = 150_000
+// Results move no revision: poll the detail while waiting
+const POLL_MS = 2_000
+
+/**
+ * @param {Object|null} session - Merged live session
+ * @param {string} stamp - Changes whenever a new summary lands (where.at + text)
+ * @returns {{ available: boolean, busy: boolean, run: Function, at: number|null }}
+ */
+export const use_where_refresh = ( session, stamp ) => {
+
+    // `{ request_id, stamp, at }` while a refresh is in flight
+    const [ pending, set_pending ] = useState( null )
+
+    const failure = pending && ( session?.results || [] ).find( result => result.request_id === pending.request_id && result.status === `failed` )
+    const landed = pending && stamp !== pending.stamp
+
+    useEffect( () => {
+
+        if( !pending ) return
+        if( landed || failure ) {
+            if( failure ) toast( failure.message || `Could not refresh the summary`, { error: true } )
+            set_pending( null )
+            return
+        }
+
+        const poll = setInterval( () => session?.session_id && refresh_detail( session.session_id ), POLL_MS )
+        const give_up = setTimeout( () => {
+            toast( `The summary is taking a while; it shows up when the model answers`, { error: true } )
+            set_pending( null )
+        }, Math.max( 0, pending.at + TIMEOUT_MS - Date.now() ) )
+
+        return () => {
+            clearInterval( poll )
+            clearTimeout( give_up )
+        }
+
+    }, [ pending, landed, failure, session?.session_id ] )
+
+    const run = () => {
+        if( !session || pending ) return
+        const operation = action_op( session, `summarize` )
+        set_pending( { request_id: operation.body.request_id, stamp, at: Date.now() } )
+        submit( operation, { label: `Refresh summary` } ).catch( error => {
+            toast( error.message, { error: true } )
+            set_pending( null )
+        } )
+    }
+
+    return { available: Boolean( can_act( session, `summarize` ) ), busy: Boolean( pending ), run }
+
+}
+
+const spin = keyframes`
+    to { transform: rotate(360deg); }
+`
+
+const Face = styled( Button ).attrs( { $bare: true, $icon: true, type: `button` } )`
+    color: var(--muted);
+
+    &:hover:not(:disabled) { color: var(--text); }
+    &:disabled { cursor: progress; opacity: 1; }
+
+    svg { height: 1rem; width: 1rem; }
+    &[aria-busy='true'] svg { animation: ${ spin } 900ms linear infinite; }
+    @media (prefers-reduced-motion: reduce) { &[aria-busy='true'] svg { animation: none; opacity: 0.5; } }
+`
+
+/**
+ * Icon button for a use_where_refresh result; renders nothing when unavailable.
+ * @param {Object} props
+ * @param {Object} props.refresh - use_where_refresh result
+ * @param {number|null} [props.at] - When the summary last landed
+ */
+export function RefreshButton( { refresh, at = null } ) {
+
+    if( !refresh?.available ) return null
+
+    const age = ago( at )
+    const title = refresh.busy ? `Refreshing…` : `Refresh now${ age ? ` · updated ${ age === `now` ? `just now` : `${ age } ago` }` : `` }`
+
+    return <Face
+        aria-busy={ refresh.busy }
+        aria-label={ refresh.busy ? `Refreshing summary` : `Refresh summary` }
+        disabled={ refresh.busy }
+        onClick={ refresh.run }
+        title={ title }
+    ><RefreshCw aria-hidden="true" strokeWidth={ 1.5 } /></Face>
+
+}

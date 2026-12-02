@@ -35,7 +35,7 @@ const CONTENT_TYPES = {
     '.txt': `text/plain; charset=utf-8`,
 }
 
-const ALL_ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart` ]
+const ALL_ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
 const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `queue`, `attachments` ]
 
 const HOST_REQUIRED = {
@@ -1008,6 +1008,12 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         if( body.action === `freeze` ) session.status = `frozen`
         if( body.action === `unfreeze` ) session.status = null
         if( body.action.endsWith( `restart` ) ) Object.assign( session, { activity: `running`, status: null, needs: null } )
+        // A refresh answers after a model-ish pause with a rewritten "where we're at"
+        if( body.action === `summarize` ) setTimeout( () => {
+            const now = `Refreshed at ${ new Date().toLocaleTimeString() }: ${ ( session.where?.now || session.summary || `` ).replace( /^Refreshed at [^:]+: /, `` ) }`
+            Object.assign( session, { summary: now, where: { ...session.where, now, at: new Date().toISOString() } } )
+            changed( { sessions: true } )
+        }, 1_500 )
         session.results = [ ...session.results, { request_id, status: `accepted`, message: `Done`, completed_at: new Date().toISOString() } ].slice( -20 )
         changed( { sessions: true } )
         return ok()

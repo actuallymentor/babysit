@@ -11,8 +11,8 @@ import { append_journal, read_thread_meta, update_thread_meta } from './journal.
  * The three fields are the catch-up (now, needs from you, ahead), stored as
  * meta `where` and joined into `summary` for older clients. A TL;DR
  * entry lands only when it judged the stretch substantial; summary and plan
- * refresh at every turn end. One call in flight per session; failures are
- * logged and skipped. Kill switch: `web: { summaries: false }` in
+ * refresh at every turn end, or on demand (web Refresh: `run({ force })`).
+ * One call in flight per session; failures are logged and skipped. Kill switch: `web: { summaries: false }` in
  * ~/.babysitrc.yaml.
  *
  * Model per family, same login as the session. Workhorses, not the smallest
@@ -240,11 +240,15 @@ export const session_model = ( session, {
 export const create_summarizer = ( { thread_id, model, enabled = true, on_change = () => {}, store = {}, now = Date.now } ) => {
 
     let pending = ``
+    // Rolling context that survives a summary, so a manual refresh has something to read
+    let recent = ``
     let in_flight = null
     let last_at = now()
 
-    const summarize = async ( { turn_end, turn_id } ) => {
-        const text = pending
+    const summarize = async ( { turn_end, turn_id, force } ) => {
+        const text = force ? recent : pending
+        // A refresh re-reads old context: a TL;DR only for a stretch that is actually new
+        const fresh = pending.trim().length >= MIN_NEW_CHARS
         pending = ``
         last_at = now()
 
@@ -252,8 +256,8 @@ export const create_summarizer = ( { thread_id, model, enabled = true, on_change
         const verdict = parse_summary( await model( build_summary_prompt( { text, summary: meta.summary, plan: meta.plan, turn_end } ) ) )
         if( !verdict ) throw new Error( `model answered without a summary` )
 
-        if( verdict.substantial && verdict.tldr ) append_journal( thread_id, [ { kind: `tldr`, text: verdict.tldr, ...turn_id ? { turn_id } : {}, meta: { turn_end } } ], store )
-        if( turn_end || verdict.substantial ) {
+        if( verdict.substantial && verdict.tldr && fresh ) append_journal( thread_id, [ { kind: `tldr`, text: verdict.tldr, ...turn_id ? { turn_id } : {}, meta: { turn_end } } ], store )
+        if( turn_end || force || verdict.substantial ) {
             const at = new Date( now() ).toISOString()
             update_thread_meta( thread_id, current => ( {
                 ...current,
@@ -277,8 +281,13 @@ export const create_summarizer = ( { thread_id, model, enabled = true, on_change
 
         /** New transcript text since the last summary */
         add( text ) {
-            if( text ) pending = `${ pending }\n${ text }`.slice( -MAX_INPUT_CHARS )
+            if( !text ) return
+            pending = `${ pending }\n${ text }`.slice( -MAX_INPUT_CHARS )
+            recent = `${ recent }\n${ text }`.slice( -MAX_INPUT_CHARS )
         },
+
+        /** Whether a model can answer at all (the web offers Refresh only then) */
+        available: () => Boolean( enabled && model ),
 
         /** While running: every RUNNING_INTERVAL_MS */
         due: () => now() - last_at >= RUNNING_INTERVAL_MS,
@@ -287,15 +296,18 @@ export const create_summarizer = ( { thread_id, model, enabled = true, on_change
          * @param {Object} [options]
          * @param {boolean} [options.turn_end=false] - Refresh summary and plan too
          * @param {string} [options.turn_id] - The turn's reply, so the TL;DR pairs with it
+         * @param {boolean} [options.force=false] - Manual refresh: rewrite from recent context, however little is new
          * @returns {Promise<Object|null>} Verdict, or null when skipped
          */
-        run( { turn_end = false, turn_id = null } = {} ) {
-            if( !enabled || !model || in_flight ) return Promise.resolve( null )
-            if( pending.trim().length < MIN_NEW_CHARS ) {
+        run( { turn_end = false, turn_id = null, force = false } = {} ) {
+            if( !enabled || !model ) return Promise.resolve( null )
+            // A refresh during a call rides along with it
+            if( in_flight ) return force ? in_flight : Promise.resolve( null )
+            if( !force && pending.trim().length < MIN_NEW_CHARS ) {
                 last_at = now()
                 return Promise.resolve( null )
             }
-            in_flight = summarize( { turn_end, turn_id } )
+            in_flight = summarize( { turn_end, turn_id, force } )
                 .catch( error => {
                     log.info( `Thread summary skipped for ${ thread_id }: ${ error.message }` )
                     return null

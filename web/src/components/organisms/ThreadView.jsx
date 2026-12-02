@@ -17,6 +17,7 @@ import { StatusReport, use_report } from '../molecules/StatusReport.jsx'
 import { Timeline, sending } from '../molecules/Timeline.jsx'
 import { WhereSteps } from '../molecules/WhereSteps.jsx'
 import { Rail } from './Rail.jsx'
+import { RefreshButton, use_where_refresh } from '../molecules/WhereRefresh.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { display_name, glyph_state, use_model } from '../../modules/triage.js'
 import { forget_send, host, patch_prefs, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
@@ -143,28 +144,31 @@ const Strip = styled.section`
     background: var(--surface);
 
     > div { margin: 0 auto; max-width: 52rem; padding: 0 1rem; }
-    > div > button {
+    /* The toggle row: fold button, then Refresh */
+    > div > header { align-items: center; display: flex; gap: 0.25rem; margin-right: -0.25rem; }
+    > div > header > button[aria-controls] {
         align-items: center;
         background: none;
         border: 0;
         color: var(--text);
         cursor: pointer;
         display: flex;
+        flex: 1;
         font: inherit;
         font-size: 0.875rem;
         gap: 0.5rem;
-        margin: 0 -0.5rem;
+        margin-left: -0.5rem;
         min-height: 2.5rem;
+        min-width: 0;
         padding: 0 0.5rem;
         text-align: left;
-        width: calc(100% + 1rem);
     }
-    > div > button:hover { background: var(--hover); }
-    > div > button strong { color: var(--muted); flex-shrink: 0; font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
-    > div > button span { color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    > div > button small { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
-    > div > button svg { color: var(--muted); flex-shrink: 0; height: 1rem; transition: transform 160ms ease; width: 1rem; }
-    > div > button[aria-expanded='true'] svg { transform: rotate(180deg); }
+    > div > header > button[aria-controls]:hover { background: var(--hover); }
+    > div > header > button[aria-controls] strong { color: var(--muted); flex-shrink: 0; font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+    > div > header > button[aria-controls] span { color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > div > header > button[aria-controls] small { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+    > div > header > button[aria-controls] svg { color: var(--muted); flex-shrink: 0; height: 1rem; transition: transform 160ms ease; width: 1rem; }
+    > div > header > button[aria-expanded='true'] svg { transform: rotate(180deg); }
     > div > div { display: grid; gap: 0.75rem; max-height: 50vh; overflow-y: auto; padding: 0.25rem 0 0.875rem; }
     > div > div > p { margin: 0; max-width: 65ch; }
     > div > div > button { justify-self: start; }
@@ -322,6 +326,9 @@ export function ThreadView( { thread_id } ) {
     const session = summary_session && merge_session( summary_session, detail?.session )
     // Status report side chat, kept across rail folds and the phone sheet
     const report = use_report( session )
+    // Manual "where we're at" refresh; the stamp moves when a new summary lands
+    const where_stamp = `${ ( session?.where || thread?.doc?.where )?.at || `` }|${ session?.summary || `` }`
+    const refresh = use_where_refresh( session, where_stamp )
     const doc = thread?.doc
     const asks = model.asks.filter( ask => ask.thread_id === thread_id && ask.status === `open` )
     const answer = asks.find( ask => ask.id === answer_id ) || null
@@ -423,7 +430,8 @@ export function ThreadView( { thread_id } ) {
     const name = row?.name || closed?.name || doc?.name || thread_id
     const heading = display_name( name, session?.title )
     const agent = session?.agent || closed?.agent
-    const summary = doc?.summary || session?.summary || closed?.summary || ``
+    // The live session is the freshest (a refresh lands there first), then the thread doc
+    const summary = session?.summary || doc?.summary || closed?.summary || ``
     const plan = session?.plan?.length ? session.plan : doc?.plan || []
     const last_reply = session?.last_message || [ ...doc?.entries || [] ].reverse().find( entry => entry.kind === `reply` )?.text || ``
     const cost = model.cost[ thread_id ]
@@ -498,14 +506,17 @@ export function ThreadView( { thread_id } ) {
 
             { /* Narrow screens: where we're at as one line under the header, opened on demand */ }
             { /* Shown with a summary, a plan, or a report to ask for */ }
-            { !wide && ( strip_line || plan.length > 0 || can_report ) ? <Strip aria-label="Where we're at">
+            { !wide && ( strip_line || plan.length > 0 || can_report || refresh.available ) ? <Strip aria-label="Where we're at">
                 <div>
-                    <button aria-controls="where-panel" aria-expanded={ Boolean( strip ) } onClick={ () => set_strip( !strip ) } type="button">
-                        <strong>Where we're at</strong>
-                        <span>{ strip ? `` : strip_line }</span>
-                        { plan.length > 0 && <small>{ plan_done }/{ plan.length } steps</small> }
-                        <ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
-                    </button>
+                    <header>
+                        <button aria-controls="where-panel" aria-expanded={ Boolean( strip ) } onClick={ () => set_strip( !strip ) } type="button">
+                            <strong>Where we're at</strong>
+                            <span>{ strip ? `` : strip_line || `No summary yet` }</span>
+                            { plan.length > 0 && <small>{ plan_done }/{ plan.length } steps</small> }
+                            <ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
+                        </button>
+                        <RefreshButton at={ where_at } refresh={ refresh } />
+                    </header>
                     { strip && <div id="where-panel">
                         <WhereSteps plan={ plan } summary={ summary } where={ where } />
                         { can_report && <Button $quiet onClick={ () => {
@@ -569,7 +580,7 @@ export function ThreadView( { thread_id } ) {
         </Column>
 
         { /* Wide screens: where we're at as a side rail */ }
-        { wide && <Rail agent={ agent_name } at={ where_at } live={ Boolean( session?.live ) } open={ rail_open } plan={ plan } report={ can_report ? report : null } summary={ summary } toggle={ toggle_rail } where={ where } /> }
+        { wide && <Rail agent={ agent_name } at={ where_at } live={ Boolean( session?.live ) } open={ rail_open } plan={ plan } refresh={ refresh } report={ can_report ? report : null } summary={ summary } toggle={ toggle_rail } where={ where } /> }
 
         { /* Narrow screens: the status report as a sheet */ }
         { !wide && report_sheet && <Sheet close={ () => set_report_sheet( false ) } title="Status report" width="28rem">

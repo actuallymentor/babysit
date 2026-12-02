@@ -572,6 +572,22 @@ export const create_thread_runtime = ( {
             return reporter.request( request )
         },
 
+        /** Whether a manual "where we're at" refresh can run (a model and summaries on) */
+        can_summarize: () => summarizer.available(),
+
+        /**
+         * Web Refresh on "where we're at": read the transcript, then rewrite the
+         * summary and plan now instead of waiting for the turn end.
+         * @returns {Promise<boolean>} Whether a fresh summary landed
+         */
+        async summarize() {
+            await wake()
+            // Idle and ready = the turn is over; tells the model who waits on whom
+            const verdict = await summarizer.run( { force: true, turn_end: readiness.ready && !frozen } )
+            mark_dirty()
+            return Boolean( verdict )
+        },
+
         /** Whether a pending repeat item (the loop) will nudge an idle agent */
         has_repeat: () => !queue.paused && ( queue.items || [] ).some( item => item.trigger === `repeat` && item.state === `pending` ),
 

@@ -209,6 +209,29 @@ try {
         assert.doesNotMatch( await text_of( page, `aside[aria-label="Where we're at"]` ), /Status report/ )
     } )
 
+    await step( `where we're at: Refresh spins until the new summary lands (rail and phone strip)`, async () => {
+        await go( page, `/t/th-run` )
+        const rail = `aside[aria-label="Where we're at"]`
+        await page.waitForSelector( `${ rail } [aria-label="Refresh summary"]` )
+        assert.match( await page.$eval( `${ rail } [aria-label="Refresh summary"]`, element => element.title ), /^Refresh now · updated 4m ago$/ )
+        await page.click( `${ rail } [aria-label="Refresh summary"]` )
+        await posted( request => request.path === `/api/sessions/bs-run/actions` && request.body.action === `summarize` )
+        await page.waitForSelector( `${ rail } [aria-label="Refreshing summary"][disabled]` )
+        await page.waitForFunction( css => document.querySelector( css ).textContent.includes( `Refreshed at` ), { timeout: 8_000 }, rail )
+        await page.waitForSelector( `${ rail } [aria-label="Refresh summary"]:not([disabled])` )
+        assert.match( await text_of( page, rail ), /just now/ )
+
+        // Phone: the button sits beside the one-line strip
+        const phone = await open_page( { width: 390, height: 844, mobile: true } )
+        await go( phone, `/t/th-ask` )
+        await phone.waitForSelector( `section[aria-label="Where we're at"] [aria-label="Refresh summary"]` )
+        assert.equal( await phone.evaluate( () => document.documentElement.scrollWidth <= innerWidth ), true )
+        await phone.click( `section[aria-label="Where we're at"] [aria-label="Refresh summary"]` )
+        await posted( request => request.path === `/api/sessions/bs-ask/actions` && request.body.action === `summarize` )
+        await phone.waitForFunction( () => document.querySelector( `section[aria-label="Where we're at"]` ).textContent.includes( `Refreshed at` ), { timeout: 8_000 } )
+        await phone.close()
+    } )
+
     await step( `loop: runs are numbered cards`, async () => {
         await go( page, `/t/th-wait` )
         await page.waitForSelector( `[data-turn]` )

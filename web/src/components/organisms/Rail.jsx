@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, ClipboardList } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { StatusReport } from '../molecules/StatusReport.jsx'
+import { RefreshButton } from '../molecules/WhereRefresh.jsx'
 import { WhereSteps } from '../molecules/WhereSteps.jsx'
 import { ago } from '../../modules/format.js'
 
@@ -19,7 +20,8 @@ const Aside = styled.aside`
     > header { align-items: center; display: flex; gap: 0.25rem; justify-content: space-between; }
     > header h3 { font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.9375rem; font-weight: 600; margin: 0 auto 0 0; }
     > div { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-    > p { color: var(--muted); font-size: 0.75rem; margin: 0; }
+    > footer { align-items: center; display: flex; gap: 0.5rem; justify-content: space-between; margin-bottom: -0.375rem; }
+    > footer p { color: var(--muted); font-size: 0.75rem; margin: 0; }
 
     /* The report is a chat: it owns the whole rail */
     &[data-mode='report'] { grid-template-rows: minmax(0, 1fr); }
@@ -58,10 +60,11 @@ const ReportButton = styled( Button ).attrs( { $quiet: true, type: `button` } )`
  * @param {boolean} props.open - Unfolded (host-synced pref)
  * @param {Function} props.toggle - Fold or unfold
  * @param {Object|null} props.report - use_report result, null when the monitor can't report
+ * @param {Object|null} [props.refresh] - use_where_refresh result (manual summary refresh)
  * @param {string} props.agent - Agent display name
  * @param {number|null} [props.at] - When the plan was last rebuilt
  */
-export function Rail( { plan, where, summary, open, toggle, report, agent, at, live = true } ) {
+export function Rail( { plan, where, summary, open, toggle, report, refresh = null, agent, at, live = true } ) {
 
     const [ mode, set_mode ] = useState( `plan` )
 
@@ -95,9 +98,11 @@ export function Rail( { plan, where, summary, open, toggle, report, agent, at, l
                 : <WhereSteps plan={ plan } summary={ summary } where={ where } /> }
         </div>
         { /* A closed or archived thread's summary is history, not a live view */ }
-        <p>{ live
-            ? <>Rebuilt each turn{ plan.length ? ` from the agent's plan` : `` }{ age ? ` · ${ age === `now` ? `just now` : `${ age } ago` }` : `` }</>
+        <footer><p title={ live && plan.length ? `Steps come from the agent's own plan` : undefined }>{ live
+            ? <>Rebuilt each turn{ age ? ` · ${ age === `now` ? `just now` : `${ age } ago` }` : `` }</>
             : <>Last summary{ age ? ` · ${ age === `now` ? `just now` : `${ age } ago` }` : `` }. Nothing is running.</> }</p>
+            <RefreshButton at={ at } refresh={ refresh } />
+        </footer>
     </Aside>
 
 }

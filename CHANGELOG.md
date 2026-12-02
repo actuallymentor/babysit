@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.20.0 — 2026-12-02
+
+### Added
+- Web "where we're at": a Refresh button (rail footer on desktop, beside the strip on phones) rewrites the summary and plan now instead of at the next turn end; spins until it lands, hover shows its age. New monitor action `summarize`; running sessions need `babysit restart` to offer it.
+
 ## 2.19.3 — 2026-12-02
 
 ### Changed
