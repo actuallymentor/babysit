@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
+import { open_search } from '../components/molecules/SidebarSearch.jsx'
 import { close, mark_read, restart, toggle_freeze } from '../modules/actions.js'
 import { get_state, on_launch_result, patch_prefs, set_ui, start_live, use_store } from '../modules/store.js'
 import { select_model } from '../modules/triage.js'
@@ -89,11 +90,10 @@ export const use_shortcuts = () => {
                 r: () => row && restart( row.session ),
                 f: () => row && toggle_freeze( row.session ),
                 n: () => set_ui( { sheet: {} } ),
+                // Search hides behind a magnifier: open the field (phone: on the Threads tab)
                 '/': () => {
-                    const search = document.querySelector( `[data-search]` )
-                    if( search ) return search.focus()
-                    navigate( `/threads` )
-                    setTimeout( () => document.querySelector( `[data-search]` )?.focus(), 50 )
+                    if( !document.querySelector( `[data-sidebar]` ) && window.location.pathname !== `/threads` ) navigate( `/threads` )
+                    open_search()
                 },
                 '?': () => set_ui( { help: true } ),
             }

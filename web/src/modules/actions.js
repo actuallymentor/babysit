@@ -5,6 +5,7 @@
 import { action_op, can_act, keys_op, launch_ref } from './data.js'
 import { get_state, host, override_session, patch_prefs, set_ui, submit, toast } from './store.js'
 import { select_model } from './triage.js'
+import { note_of, set_note } from './notes.js'
 
 // ── Confirm dialog ──────────────────────────────────────────────────
 
@@ -74,17 +75,28 @@ export const close = async sessions => {
     return true
 }
 
+/**
+ * Archive one or more threads; confirms. A single thread's dialog also takes
+ * a note to self (prefilled with its current note), saved on confirm.
+ * @param {Object|Object[]} sessions - Live session(s)
+ * @returns {Promise<boolean>} True once confirmed and sent, false on cancel
+ */
 export const archive = async sessions => {
     const list = [ sessions ].flat().filter( session => session?.live )
-    if( !list.length ) return
+    if( !list.length ) return false
     const names = list.length === 1 ? list[ 0 ].name : `${ list.length } threads`
     // Dispatchers before 2.18 only mark the session archived; it keeps running
     const closes = select_model( get_state() ).fleet?.host_kinds?.includes( `wake` )
     const body = closes
         ? `Closes the session and frees its memory. Keeps the clone, transcript, queue, pins and labels; wake it any time.`
         : `This host's Babysit only marks it archived; the session keeps running. Run babysit update on the host to archive by closing and keeping.`
-    const ok = await confirm( { title: `Archive ${ names }?`, body, action: `Archive` } )
-    if( ok ) list.forEach( session => host( `archive`, launch_ref( session ), `Archive ${ session.name }` ).catch( report ) )
+    const single = list.length === 1 ? list[ 0 ] : null
+    const current = single && note_of( select_model( get_state() ).prefs, single.thread_id )?.text || ``
+    const ok = await confirm( { title: `Archive ${ names }?`, body, action: `Archive`, ...single && { note: current } } )
+    if( !ok ) return false
+    if( single && ok.note.trim() !== current ) set_note( single.thread_id, ok.note )
+    list.forEach( session => host( `archive`, launch_ref( session ), `Archive ${ session.name }` ).catch( report ) )
+    return true
 }
 
 // ── Archived threads (host kinds `wake` / `unarchive`) ──────────────

@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.19.0 — 2026-12-02
+
+### Added
+- Web note to self: a per-thread post-it kept in host prefs, never seen by the agent. Archive dialog field, ⋯ → Add note…, thread header sticky, board card chip, Archive/History rows.
+- Web Settings modal behind a gear at the sidebar's bottom left (phone: top right): Appearance, Lists, System (usage, host, versions), Shortcuts, Account. Replaces the side menu and the About page.
+- Web sidebar footer: the tightest account limit as a one-line meter; click for Settings → System.
+- Web collapsed sidebar: section icons only (Needs you, Threads, Loops, Archive, History), each opening a flyout; it never expands by itself.
+
+### Changed
+- Web Inbox renamed Board; running and waiting share one Working column; columns fill the window and scroll on their own; host and usage moved off it.
+- Web sidebar: compact one-line rows by default (the need reason replaces the time); stored layouts reset to compact once. Search sits behind a magnifier next to New (`/` still opens it). One header row; Needs you hides when empty; Loops loses its count pill; section folding is remembered per device.
+- Web: idle threads stay in their repo group, muted with a hollow glyph, instead of moving to a Quiet drawer; they reach Needs you like any thread. Swipe left now archives (with an optional note).
+- Web Status report: sections and answers render as markdown.
+
+### Removed
+- Web Quiet drawer, + Quiet toggle and Move to quiet.
+- Web Outbox and Asks pages (asks still show in their thread; `babysit ask` unchanged).
+
 ## 2.18.3 — 2026-12-02
 
 ### Changed

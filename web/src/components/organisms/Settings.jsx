@@ -1,0 +1,336 @@
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { BookOpen, Download, Gauge, Keyboard, LayoutList, LogOut, Minus, Palette as PaletteIcon, Plus, RefreshCw, TriangleAlert, UserRound, X } from 'lucide-react'
+import styled, { keyframes } from 'styled-components'
+import { Badge } from '../atoms/Badge.jsx'
+import { Button } from '../atoms/Button.jsx'
+import { Notice } from '../atoms/Notice.jsx'
+import { Segmented } from '../atoms/Segmented.jsx'
+import { Switch } from '../atoms/Switch.jsx'
+import { Overview } from '../molecules/Overview.jsx'
+import { SHORTCUTS } from './Overlays.jsx'
+import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
+import { use_model } from '../../modules/triage.js'
+import { use_desktop } from '../../hooks/use_media.js'
+
+/** Settings sections, in nav order: [ id, label, icon ]. */
+export const SETTINGS_SECTIONS = [
+    [ `appearance`, `Appearance`, PaletteIcon ],
+    [ `lists`, `Lists`, LayoutList ],
+    [ `system`, `System`, Gauge ],
+    [ `shortcuts`, `Shortcuts`, Keyboard ],
+    [ `account`, `Account`, UserRound ],
+]
+
+const rise = keyframes`
+    from { opacity: 0; transform: translateY(0.5rem) scale(0.985); }
+    to { opacity: 1; transform: none; }
+`
+
+// Desktop: centered modal, nav down the left. Phone: full screen, nav as a scrolling strip.
+const Dialog = styled.dialog`
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: ${ ( { $desktop } ) => $desktop ? `0.875rem` : `0` };
+    box-shadow: 0 18px 48px rgb(0 0 0 / 28%);
+    color: var(--text);
+    height: ${ ( { $desktop } ) => $desktop ? `min(40rem, calc(100dvh - 4rem))` : `100dvh` };
+    margin: auto;
+    max-height: 100dvh;
+    max-width: ${ ( { $desktop } ) => $desktop ? `calc(100vw - 2rem)` : `100vw` };
+    overflow: hidden;
+    padding: 0;
+    width: ${ ( { $desktop } ) => $desktop ? `56rem` : `100vw` };
+
+    &[open] { animation: ${ rise } 220ms cubic-bezier(0.2, 0.8, 0.2, 1); display: grid; grid-template-columns: ${ ( { $desktop } ) => $desktop ? `12rem minmax(0, 1fr)` : `minmax(0, 1fr)` }; grid-template-rows: ${ ( { $desktop } ) => $desktop ? `minmax(0, 1fr)` : `auto auto minmax(0, 1fr)` }; }
+    &::backdrop { background: rgb(0 20 28 / 40%); }
+    @media (prefers-reduced-motion: reduce) { &[open] { animation: none; } }
+`
+
+const Side = styled.nav`
+    background: var(--sidebar);
+    display: flex;
+    flex-direction: ${ ( { $desktop } ) => $desktop ? `column` : `row` };
+    gap: 0.125rem;
+    overflow-x: ${ ( { $desktop } ) => $desktop ? `visible` : `auto` };
+    padding: ${ ( { $desktop } ) => $desktop ? `1rem 0.5rem` : `0.25rem 0.5rem` };
+
+    > h2 { font-size: 1.0625rem; margin: 0 0 0.75rem; padding: 0 0.625rem; }
+    button {
+        align-items: center;
+        background: none;
+        border: 0;
+        border-radius: 0.5rem;
+        color: var(--muted);
+        cursor: pointer;
+        display: flex;
+        flex-shrink: 0;
+        font: inherit;
+        font-size: 0.875rem;
+        font-weight: 600;
+        gap: 0.5rem;
+        min-height: 2.5rem;
+        padding: 0 0.625rem;
+        text-align: left;
+        transition: background 160ms ease, color 160ms ease;
+    }
+    button:hover { background: var(--hover); color: var(--text); }
+    button[aria-current='true'] { background: var(--soft); color: var(--primary); }
+    button:focus-visible { box-shadow: inset 0 0 0 3px var(--halo); outline: none; }
+    svg { flex-shrink: 0; height: 1rem; width: 1rem; }
+`
+
+const Top = styled.header`
+    align-items: center;
+    display: flex;
+    justify-content: space-between;
+    min-height: 3rem;
+    padding: max(0.5rem, env(safe-area-inset-top)) 0.75rem 0 1rem;
+
+    h2 { font-size: 1.125rem; margin: 0; }
+`
+
+const Pane = styled.div`
+    align-content: start;
+    display: grid;
+    gap: 1.25rem;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 1.25rem 1.5rem max(1.5rem, env(safe-area-inset-bottom));
+    position: relative;
+
+    > header { align-items: center; display: flex; justify-content: space-between; }
+    > header h3 { font-size: 1.125rem; margin: 0; }
+`
+
+// Label left, control right
+const Row = styled.div`
+    align-items: center;
+    display: flex;
+    font-weight: 500;
+    gap: 0.75rem;
+    justify-content: space-between;
+    min-height: 2.75rem;
+
+    > div { align-items: center; display: flex; gap: 0.5rem; }
+    output { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 4ch; text-align: center; }
+`
+
+const Hint = styled.p`
+    color: var(--muted);
+    font-size: 0.875rem;
+    margin: 0;
+`
+
+// Full-width action rows (API docs, install, update, log out)
+const action_row = `
+    align-items: center;
+    background: none;
+    border: 0;
+    border-radius: 0.5rem;
+    color: var(--text);
+    cursor: pointer;
+    display: flex;
+    font: inherit;
+    gap: 0.75rem;
+    margin: 0 -0.5rem;
+    min-height: 2.75rem;
+    padding: 0 0.5rem;
+    text-align: left;
+    text-decoration: none;
+    transition: background 160ms ease;
+
+    &:hover:not(:disabled) { background: var(--hover); }
+    &:disabled { cursor: not-allowed; opacity: 0.5; }
+    svg { color: var(--muted); flex-shrink: 0; height: 1.25rem; width: 1.25rem; }
+`
+const ActionLink = styled( Link )`${ action_row }`
+const Action = styled.button`${ action_row }`
+const Actions = styled.div`
+    display: grid;
+    gap: 0.125rem;
+`
+
+const Versions = styled.ul`
+    display: grid;
+    gap: 0.375rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+
+    li { align-items: center; color: var(--muted); display: flex; flex-wrap: wrap; font-size: 0.8125rem; gap: 0.25rem 0.75rem; }
+    li a { color: var(--primary); font-weight: 600; }
+    svg { height: 0.875rem; width: 0.875rem; }
+`
+
+
+const Keys = styled.dl`
+    display: grid;
+    gap: 0.5rem 1rem;
+    grid-template-columns: auto minmax(0, 1fr);
+    margin: 0;
+
+    dt kbd { border: 1px solid var(--line); border-radius: 0.25rem; color: var(--text); font-size: 0.8125rem; padding: 0.0625rem 0.375rem; }
+    dd { color: var(--muted); margin: 0; }
+`
+
+/** Theme and text size (per device). */
+function AppearancePane( { reading } ) {
+    return <>
+        <Row>
+            <span>Theme</span>
+            <Segmented change={ theme => reading.set_theme( theme ) } label="Theme" options={ [ [ `system`, `Device` ], [ `light`, `Light` ], [ `dark`, `Dark` ] ] } value={ reading.theme } />
+        </Row>
+        <Row>
+            <span>Text size</span>
+            <div>
+                <Button $icon $quiet aria-label="Decrease text size" disabled={ reading.text_size === 100 } onClick={ () => reading.resize_text( -10 ) }><Minus aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+                <output aria-live="polite">{ reading.text_size }%</output>
+                <Button $icon $quiet aria-label="Increase text size" disabled={ reading.text_size === 150 } onClick={ () => reading.resize_text( 10 ) }><Plus aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+            </div>
+        </Row>
+        <Hint>Theme and text size apply to this device only.</Hint>
+    </>
+}
+
+/** Thread list options, synced to every device through host prefs. */
+function ListsPane() {
+    const { prefs } = use_model()
+    const { view } = prefs
+    const set_view = patch => patch_prefs( { view: { ...view, ...patch } } )
+
+    return <>
+        <Switch change={ compact => set_view( { density: compact ? `compact` : `comfortable` } ) } checked={ view.density === `compact` } hint="One line per thread" label="Compact lists" />
+        <Row>
+            <span>Sort threads</span>
+            <Segmented change={ sort => set_view( { sort } ) } label="Sort" options={ [ [ `recent`, `Recent` ], [ `state`, `State` ] ] } value={ view.sort } />
+        </Row>
+        <Switch change={ group_repo => set_view( { group_repo } ) } checked={ view.group_repo } label="Group by repo" />
+        <Hint>Synced to every device.</Hint>
+    </>
+}
+
+/** Usage and host (the old Overview), then versions (the old About page). */
+function SystemPane() {
+    const model = use_model()
+    const old = model.rows.filter( row => row.old_helpers )
+
+    return <>
+        { old.length > 0 && <Notice $warning>{ old.length } { old.length === 1 ? `thread runs` : `threads run` } older helpers; restart to update: { old.map( row => row.name ).join( `, ` ) }</Notice> }
+        { model.containers || model.usage
+            ? <Overview status={ { containers: model.containers, usage: model.usage } } />
+            : <Hint>Host and account usage appear once a session monitor reports them.</Hint> }
+        <h3 style={ { fontSize: `1rem`, margin: 0 } }>Versions</h3>
+        <Hint>Babysit web { __APP_VERSION__ }{ model.fleet?.version ? ` · host ${ model.fleet.version }` : `` }</Hint>
+        { model.rows.length > 0 && <Versions aria-label="Thread versions">
+            { model.rows.map( row => <li key={ row.thread_id }>
+                <Link onClick={ () => set_ui( { settings: null } ) } to={ `/t/${ row.thread_id }` }>{ row.name }</Link>
+                { Object.entries( row.session.versions ).map( ( [ name, version ] ) => <span key={ name }>{ name } { version }</span> ) }
+                { !Object.keys( row.session.versions ).length && <span>versions not published</span> }
+                { row.old_helpers && <Badge><TriangleAlert aria-hidden="true" strokeWidth={ 1.5 } />old</Badge> }
+            </li> ) }
+        </Versions> }
+    </>
+}
+
+/** Every keyboard shortcut (the same list as the ? sheet). */
+function ShortcutsPane() {
+    return <Keys>{ SHORTCUTS.map( ( [ key, label ] ) => <div key={ key } style={ { display: `contents` } }><dt><kbd>{ key }</kbd></dt><dd>{ label }</dd></div> ) }</Keys>
+}
+
+/** API docs, install, update and log out. */
+function AccountPane( { can_install, install, force_update, logout } ) {
+    const [ error, set_error ] = useState( null )
+    const [ working, set_working ] = useState( false )
+
+    const run = async action => {
+        set_error( null )
+        set_working( true )
+        try {
+            await action()
+        } catch ( failure ) {
+            set_error( failure.message )
+        } finally {
+            set_working( false )
+        }
+    }
+
+    return <>
+        <Actions>
+            <ActionLink onClick={ () => set_ui( { settings: null } ) } to="/api-docs"><BookOpen aria-hidden="true" strokeWidth={ 1.5 } />API docs</ActionLink>
+            { can_install && <Action disabled={ working } onClick={ () => run( install ) } type="button"><Download aria-hidden="true" strokeWidth={ 1.5 } />Install app</Action> }
+            { force_update && <Action disabled={ working } onClick={ () => run( force_update ) } title="Clear the app cache and reload" type="button"><RefreshCw aria-hidden="true" strokeWidth={ 1.5 } />Update app</Action> }
+            { logout && <Action disabled={ working } onClick={ () => run( logout ) } type="button"><LogOut aria-hidden="true" strokeWidth={ 1.5 } />Log out</Action> }
+        </Actions>
+        { error && <Notice $error role="alert">{ error }</Notice> }
+    </>
+}
+
+/**
+ * Settings modal, opened by the gear (`set_ui( { settings: 'appearance' } )`)
+ * or the usage footer (`'system'`). Desktop: centered, sections down the
+ * left. Phone: full screen. Escape, the close button and a backdrop click
+ * close it. Mount once; it renders nothing while closed.
+ * @param {Object} props - The app actions the old menu took
+ * @param {Object} props.reading - Theme and text size controls
+ * @param {boolean} [props.can_install] - Offer Install app
+ * @param {Function} [props.install] - Install the PWA
+ * @param {Function} [props.force_update] - Clear caches and reload
+ * @param {Function} [props.logout] - End the session
+ */
+export function Settings( props ) {
+    const section = use_store( state => state.ui.settings || null )
+    const desktop = use_desktop()
+    const dialog = useRef( null )
+    const open = Boolean( section )
+    const current = SETTINGS_SECTIONS.find( ( [ id ] ) => id === section ) || SETTINGS_SECTIONS[ 0 ]
+    const close = () => set_ui( { settings: null } )
+
+    // Native modal: traps focus, keeps the app inert, Escape fires cancel
+    useEffect( () => {
+        if( !open || !dialog.current ) return
+        const node = dialog.current
+        const previous_focus = document.activeElement
+        const previous_overflow = document.body.style.overflow
+        document.body.style.overflow = `hidden`
+        if( !node.open ) node.showModal()
+        return () => {
+            if( node.open ) node.close()
+            document.body.style.overflow = previous_overflow
+            previous_focus?.focus?.()
+        }
+    }, [ open ] )
+
+    if( !open ) return null
+
+    const backdrop = event => {
+        if( event.target !== dialog.current ) return
+        const { left, right, top, bottom } = dialog.current.getBoundingClientRect()
+        if( event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom ) close()
+    }
+
+    const [ id, label ] = current
+    const close_button = <Button $bare $icon aria-label="Close settings" onClick={ close } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+
+    return <Dialog $desktop={ desktop } aria-labelledby="settings-title" id="settings" onCancel={ event => {
+        event.preventDefault()
+        close()
+    } } onClick={ backdrop } ref={ dialog }
+    >
+        { !desktop && <Top><h2 id="settings-title">Settings</h2>{ close_button }</Top> }
+        <Side $desktop={ desktop } aria-label="Settings sections">
+            { desktop && <h2 id="settings-title">Settings</h2> }
+            { SETTINGS_SECTIONS.map( ( [ key, name, Icon ] ) => <button aria-current={ key === id } key={ key } onClick={ () => set_ui( { settings: key } ) } type="button">
+                <Icon aria-hidden="true" strokeWidth={ 1.5 } />{ name }
+            </button> ) }
+        </Side>
+        <Pane aria-label={ label } role="region">
+            <header><h3>{ label }</h3>{ desktop && close_button }</header>
+            { id === `appearance` && <AppearancePane reading={ props.reading } /> }
+            { id === `lists` && <ListsPane /> }
+            { id === `system` && <SystemPane /> }
+            { id === `shortcuts` && <ShortcutsPane /> }
+            { id === `account` && <AccountPane { ...props } /> }
+        </Pane>
+    </Dialog>
+}

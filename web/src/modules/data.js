@@ -225,10 +225,14 @@ export const normalize_prefs = raw => {
         pins: list( raw?.pins ),
         labels: object( raw?.labels ),
         label_colors: object( raw?.label_colors ),
+        // Notes to self, thread_id → { text, at (ms) }; never sent to an agent
+        notes: Object.fromEntries( Object.entries( object( raw?.notes ) )
+            .filter( ( [ , note ] ) => text( note?.text ).trim() )
+            .map( ( [ thread_id, note ] ) => [ thread_id, { text: note.text, at: typeof note.at === `number` ? note.at : time( note.at ) } ] ) ),
         view: {
             sort: view.sort === `state` ? `state` : `recent`,
             group_repo: view.group_repo !== false,
-            density: view.density === `compact` ? `compact` : `comfortable`,
+            density: view.density === `comfortable` ? `comfortable` : `compact`,
             rail: view.rail === true,
             board: view.board === true,
             // Thread view's "Where we're at" side rail, open unless folded

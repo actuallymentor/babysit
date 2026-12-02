@@ -21,6 +21,10 @@ export const MAX_NAME_CHARACTERS = 80
 export const MAX_LABEL_CHARACTERS = 32
 export const MAX_LABELS = 64
 export const MAX_PINS = 64
+// Notes to self: one post-it per thread, merged per thread (null deletes)
+export const MAX_NOTE_CHARACTERS = 500
+export const MAX_NOTES = 200
+export const MAX_NOTES_PER_PATCH = 50
 export const MAX_KEYS = 8
 export const MAX_ATTACHMENTS = 4
 export const MAX_QUEUE_ITEMS = 50
@@ -224,12 +228,13 @@ const QUEUE_OP_KEYS = {
 
 /**
  * Validate a preferences patch. Every top-level key replaces that key.
- * @param {Object} patch - Subset of `{ pins, labels, label_colors, view, last_active_at, brief_seen_at }`
+ * `notes` is the exception: it merges per thread, and `null` deletes one.
+ * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, last_active_at, brief_seen_at }`
  * @returns {Object} The patch
  */
 export const validate_prefs_patch = patch => {
 
-    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `view`, `last_active_at`, `brief_seen_at` ], `preferences` )
+    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `last_active_at`, `brief_seen_at` ], `preferences` )
     if( !Object.keys( patch ).length ) fail( `Empty preferences patch` )
 
     if( patch.pins !== undefined ) {
@@ -250,6 +255,17 @@ export const validate_prefs_patch = patch => {
         for( const [ label, color ] of Object.entries( patch.label_colors ) ) {
             checked_name( label, `Label` )
             if( typeof color !== `string` || !/^#[0-9a-f]{6}$/i.test( color ) ) fail( `Invalid label color` )
+        }
+    }
+    if( patch.notes !== undefined ) {
+        if( !is_object( patch.notes ) || Object.keys( patch.notes ).length > MAX_NOTES_PER_PATCH ) fail( `Invalid notes` )
+        for( const [ thread_id, note ] of Object.entries( patch.notes ) ) {
+            if( !is_identifier( thread_id ) ) fail( `Invalid notes` )
+            if( note === null ) continue
+            if( !is_object( note ) ) fail( `Invalid note` )
+            exact_keys( note, [ `text`, `at` ], [], `note` )
+            checked_chars( note.text, MAX_NOTE_CHARACTERS, `Note` )
+            checked_time( note.at )
         }
     }
     if( patch.view !== undefined ) {

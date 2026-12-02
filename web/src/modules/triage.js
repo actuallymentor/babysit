@@ -11,9 +11,6 @@ export const NEEDS = [ `ask`, `stuck`, `auth`, `done`, `dry`, `turn` ]
 
 export const NEEDS_LABELS = { ask: `Asks you`, stuck: `Stuck`, auth: `Logged out or limit`, done: `Finished`, dry: `Queue ran dry`, turn: `Turn ended` }
 
-/** Board columns, left to right. */
-export const BOARD_COLUMNS = [ `needs`, `running`, `waiting`, `idle` ]
-
 // ── Per-session derivations ─────────────────────────────────────────
 
 /**
@@ -32,14 +29,14 @@ const LOOP_ESCALATES = [ `ask`, `stuck`, `auth` ]
  * Whether a need reaches Needs you under the view toggles. Mirrors
  * `escalates` in web/server/views.js (the web image builds src/ alone, so
  * the client cannot import it): running loops escalate only ask/stuck/auth unless
- * `include_loops`; quiet threads stay out unless `include_quiet`.
+ * `include_loops`; parked threads stay out unless `include_quiet` (the flag
+ * outlived the Quiet drawer; the UI no longer offers it).
  * @param {Object} session - Normalized session
  * @param {string|null} need - Need kind
  * @param {Object} [view] - Prefs view
  */
 export const escalates = ( session, need, view = {} ) => {
     if( !need ) return false
-    if( session.parked && !view.include_quiet ) return false
     // A paused loop won't run again by itself: its needs escalate like any thread's
     if( is_loop( session ) && !session.queue?.paused && !view.include_loops ) return LOOP_ESCALATES.includes( need )
     return true
@@ -119,6 +116,10 @@ export const build_rows = ( sessions, prefs, asks, server_needs = null ) => sess
         recent_at: session.last_activity_at || ( session.last_opened || 0 ) * 1_000,
         open_asks: asks.filter( ask => ask.status === `open` && ask.thread_id === session.thread_id ),
         old_helpers: false,
+        // Parked = idle a day or shelved: shown in place, muted (the Quiet drawer is gone)
+        inactive: Boolean( session.parked ),
+        // Note to self: host prefs only, never sent to the agent
+        note: prefs.notes?.[ session.thread_id ]?.text || ``,
     }
 } )
 
@@ -223,12 +224,12 @@ const select_model = state => {
         rows,
         needs: rank_needs( rows, server_needs && server_needs.map( entry => entry.session_id ) ),
         cost: snapshot.status?.cost || {},
-        active: rows.filter( row => !row.session.parked ),
-        quiet: rows.filter( row => row.session.parked ),
+        // Every live thread; parked ones stay in place and render inactive
+        active: rows,
         // Loops live in their own sidebar section, out of the repo groups
-        loops: rows.filter( row => !row.session.parked && is_loop( row.session ) ),
-        // Board columns: loops and quiet threads only when toggled in
-        board: rows.filter( row => ( prefs.view.include_quiet || !row.session.parked ) && ( prefs.view.include_loops || !is_loop( row.session ) ) ),
+        loops: rows.filter( row => is_loop( row.session ) ),
+        // Board columns: loops only when toggled in
+        board: rows.filter( row => prefs.view.include_loops || !is_loop( row.session ) ),
         // Every closed thread (the thread view looks archived ones up here too)
         history: fleet?.history || [],
         // Archived: closed with the clone kept and a wake trigger

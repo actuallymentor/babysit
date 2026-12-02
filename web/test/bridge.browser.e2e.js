@@ -41,7 +41,7 @@ export async function drive_bridge_browser( { origin, token, session_id, message
     }
 }
 
-/** Moves a live session to the quiet drawer through its ⋯ menu, as a person would. */
+/** Marks a live session read through its ⋯ menu, as a person would (Quiet is gone since 2.19). */
 export async function drive_bridge_menu( { origin, token, name } ) {
     const chrome_path = process.env.CHROME_PATH || [ `/usr/bin/google-chrome`, `/usr/bin/chromium` ].find( existsSync )
     if( !chrome_path ) throw new Error( `Set CHROME_PATH to run the browser test` )
@@ -62,19 +62,18 @@ export async function drive_bridge_menu( { origin, token, name } ) {
         const deadline = Date.now() + 20_000
         while( true ) {
             await page.click( trigger )
-            const item = await page.waitForSelector( `[role="menu"] [data-item="quiet"]`, { timeout: 2_000 } ).catch( () => null )
+            const item = await page.waitForSelector( `[role="menu"] [data-item="read"]`, { timeout: 2_000 } ).catch( () => null )
             if( item && !await item.evaluate( element => element.disabled ) ) {
                 await item.click()
                 break
             }
-            if( Date.now() > deadline ) throw new Error( `Move to quiet never became available` )
+            if( Date.now() > deadline ) throw new Error( `Mark read never became available` )
             await page.keyboard.press( `Escape` )
             await new Promise( resolve_wait => setTimeout( resolve_wait, 500 ) )
         }
 
-        // The thread lands in the quiet drawer once the monitor parks it
-        await page.click( `summary::-p-text(Quiet)` )
-        await page.waitForFunction( expected => [ ...document.querySelectorAll( `details[open] [data-thread]` ) ].some( row => row.textContent.includes( expected ) ), { timeout: 20_000 }, name )
+        // The menu item goes once the monitor clears unread
+        await page.waitForFunction( () => !document.querySelector( `[role="menu"] [data-item="read"]` ), { timeout: 20_000 } )
         assert.doesNotMatch( await page.$eval( `body`, element => element.textContent ), /Invalid request schema/ )
         assert.deepEqual( errors, [] )
     } finally {

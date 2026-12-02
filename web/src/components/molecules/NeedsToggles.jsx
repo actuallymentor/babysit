@@ -36,12 +36,11 @@ const Chip = styled.button`
 
 const TOGGLES = [
     [ `include_loops`, `Loops`, `Loops reach Needs you only when they ask, get stuck or log out. On: their finished runs too.` ],
-    [ `include_quiet`, `Quiet`, `Quiet threads stay out of Needs you. On: they come back in.` ],
 ]
 
 /**
- * "+ Loops" and "+ Quiet": bring loops' routine turns and quiet threads into
- * Needs you and the board. Host-synced view prefs, so every device agrees.
+ * "+ Loops": bring loops' routine turns into Needs you and the board.
+ * (The Quiet drawer and its toggle are gone; parked threads show inactive.) Host-synced view prefs, so every device agrees.
  */
 export function NeedsToggles() {
     const { view } = use_model().prefs

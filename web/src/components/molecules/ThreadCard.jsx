@@ -1,10 +1,12 @@
 import { Link, useNavigate } from 'react-router-dom'
+import { StickyNote } from 'lucide-react'
 import styled from 'styled-components'
 import { Monogram } from '../atoms/Monogram.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
 import { thread_menu } from './thread_menu.js'
-import { glyph_state } from '../../modules/triage.js'
+import { glyph_state, use_model } from '../../modules/triage.js'
+import { note_of } from '../../modules/notes.js'
 import { set_ui } from '../../modules/store.js'
 import { ago } from '../../modules/format.js'
 
@@ -39,9 +41,29 @@ const Card = styled( Link )`
     small { color: var(--muted); font-size: 0.75rem; }
 `
 
+// Note to self as a post-it chip: one line, the full text in the tooltip
+const NoteChip = styled.span`
+    align-items: center;
+    background: var(--note);
+    border-radius: 0.375rem;
+    color: var(--note-text);
+    display: inline-flex;
+    font-size: 0.75rem;
+    font-weight: 600;
+    gap: 0.25rem;
+    justify-self: start;
+    max-width: 100%;
+    min-width: 0;
+    padding: 0.125rem 0.375rem;
+
+    svg { flex-shrink: 0; height: 0.75rem; width: 0.75rem; }
+    span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+`
+
 /**
  * A thread as a card (board columns, inbox deck): glyph with words, agent,
- * title (the slug is the tooltip), repo, and the most useful line (open ask, else summary, else preview).
+ * title (the slug is the tooltip), repo, and the most useful line (open ask, else summary, else preview),
+ * plus the note to self as a chip when there is one.
  * Like a sidebar row it has the thread's ⋯ menu: on hover, and on right-click.
  * @param {Object} props
  * @param {Object} props.row - Thread row
@@ -51,6 +73,8 @@ const Card = styled( Link )`
 export function ThreadCard( { row, lines = 2, menu = true, ...props } ) {
 
     const navigate = useNavigate()
+    const { prefs } = use_model()
+    const note = row.note ?? note_of( prefs, row.thread_id )?.text
     const text = row.open_asks?.[ 0 ]?.text || row.session?.summary || row.session?.preview || row.session?.title
 
     // Same rules as the sidebar: the ⋯ menu where it shows, else the touch sheet.
@@ -74,6 +98,7 @@ export function ThreadCard( { row, lines = 2, menu = true, ...props } ) {
                 <strong title={ row.title !== row.name ? row.name : undefined }>{ row.title || row.name }</strong>
             </div>
             { text && <p>{ text }</p> }
+            { note && <NoteChip title={ note }><StickyNote aria-label="Note to self" strokeWidth={ 1.75 } /><span>{ note }</span></NoteChip> }
             <small>{ row.repo }</small>
         </Card>
         { menu && <div><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } /></div> }

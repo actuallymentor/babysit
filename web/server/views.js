@@ -37,16 +37,15 @@ export const LOOP_ESCALATES = [ `ask`, `stuck`, `auth` ]
 
 /**
  * Whether a need reaches Needs you, given the view toggles. Running (unpaused)
- * loops escalate only ask/stuck/auth unless `view.include_loops`; quiet (parked) threads
- * stay out unless `view.include_quiet`. Shared with the client fallback.
+ * loops escalate only ask/stuck/auth unless `view.include_loops`. Parked
+ * (inactive) threads escalate like any other. Shared with the client fallback.
  * @param {Object} session - Session summary (`modifiers`, `parked`, `queue.paused`)
  * @param {string} need - Need kind
- * @param {Object} [prefs] - Published prefs (`view.include_loops`, `view.include_quiet`)
+ * @param {Object} [prefs] - Published prefs (`view.include_loops`)
  * @returns {boolean}
  */
 export const escalates = ( session, need, prefs ) => {
     const view = prefs?.view || {}
-    if( session.parked === true && view.include_quiet !== true ) return false
     // A paused loop won't run again by itself: its needs escalate like any thread's
     const loop = is_loop( session ) && session.queue?.paused !== true
     if( loop && view.include_loops !== true ) return LOOP_ESCALATES.includes( need )
@@ -57,7 +56,7 @@ export const escalates = ( session, need, prefs ) => {
  * The reason a session wants the person, or null.
  *   mute => never; needs => the monitor's `needs`; turn => also any finished
  *   unread turn the monitor did not call "done" (e.g. background work still running).
- *   Loops and quiet threads pass `escalates` first.
+ *   Loops pass `escalates` first.
  * @param {Object} session - Session summary
  * @param {Object} [prefs] - Published prefs
  * @returns {string|null} Need kind, `turn`, or null

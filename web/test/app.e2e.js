@@ -43,7 +43,7 @@ const open_page = async ( { width = 1280, height = 820, mobile = false } = {} ) 
         await page.type( `input[name="access-key"]`, `fixture` )
         await page.click( `button[type="submit"]` )
     }
-    await page.waitForSelector( `[aria-label="App menu"]` )
+    await page.waitForSelector( `[aria-label="Settings"]` )
     return page
 }
 
@@ -116,7 +116,7 @@ try {
 
         // Side rail: plan as a timeline, the current step says what is happening now
         await page.waitForSelector( `aside[aria-label="Where we're at"] [aria-label="Plan"] li` )
-        assert.match( await text_of( page, `aside[aria-label="Where we're at"]` ), /Building the Inbox swipe deck[\s\S]*Rebuilt each turn/ )
+        assert.match( await text_of( page, `aside[aria-label="Where we're at"]` ), /Building the Board swipe deck[\s\S]*Rebuilt each turn/ )
         // Queue is a chip that opens the list
         await page.waitForFunction( () => document.querySelector( `[aria-controls="queue-panel"]` )?.textContent.includes( `3 queued` ) )
         await page.click( `[aria-controls="queue-panel"]` )
@@ -152,11 +152,7 @@ try {
         assert.equal( ack.body.resolution, `drop` )
     } )
 
-    await step( `dormant queue: visible on the closed thread and in the outbox, edited through the dispatcher`, async () => {
-        await go( page, `/outbox` )
-        await page.waitForFunction( () => document.querySelector( `[aria-label="Queued messages"]` )?.textContent.includes( `usage-meters` ) )
-        assert.match( await text_of( page, `[aria-label="Queued messages"]` ), /dormant/ )
-
+    await step( `dormant queue: visible on the closed thread, edited through the dispatcher`, async () => {
         await go( page, `/t/th-closed-1` )
         await page.waitForSelector( `[aria-controls="queue-panel"]` )
         await page.click( `[aria-controls="queue-panel"]` )
@@ -300,9 +296,11 @@ try {
         await page.keyboard.press( `KeyK` )
         await page.keyboard.up( `Control` )
         await page.waitForSelector( `dialog[open][aria-label="Command palette"] input` )
-        await page.type( `dialog[open] input`, `state board` )
+        await page.type( `dialog[open] input`, `go to board` )
         await page.keyboard.press( `Enter` )
-        await page.waitForFunction( () => location.pathname === `/board` && document.querySelector( `main section[aria-label="Running"]` ) )
+        await page.waitForFunction( () => location.pathname === `/` && document.querySelector( `main section[aria-label="Working"]` ) )
+        // Three columns: running and waiting share Working
+        assert.deepEqual( await page.$$eval( `main section[aria-label]`, sections => sections.map( section => section.getAttribute( `aria-label` ) ) ), [ `Needs you`, `Working`, `Idle` ] )
     } )
 
     await step( `prefs: view toggles are host requests`, async () => {
@@ -327,7 +325,7 @@ try {
         assert.equal( await page.$( `section[aria-labelledby="threads-heading"] [data-thread="th-wait"]` ), null )
         assert.match( await text_of( page, `section[aria-labelledby="loops-heading"]` ), /next \d{1,2}:\d{2}/ )
 
-        // Needs you, Threads and Loops fold like Quiet; the Loops icon matches the other headings
+        // Needs you, Threads and Loops fold; the Loops icon matches the other headings
         for( const id of [ `needs-heading`, `threads-heading`, `loops-heading` ] ) {
             await page.click( `#${ id }` )
             assert.equal( await page.$eval( `#${ id }`, summary => summary.parentElement.open ), false, `${ id } folds` )
@@ -350,10 +348,46 @@ try {
         await page.waitForFunction( () => !document.querySelector( `#needs-heading + ul [data-thread="th-triage"]` ) )
         assert.equal( await page.$( `main ::-p-text(Inbox triage)` ), null )
 
-        // + Quiet brings parked threads to the board
-        await page.click( `main header button::-p-text(Quiet)` )
-        await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.include_quiet === true )
-        await page.waitForSelector( `main ::-p-text(Host mode spike)` )
+        // Quiet is gone: no chip, and the parked thread stays in its repo group, muted with a hollow glyph
+        assert.equal( await page.$( `button::-p-text(Quiet)` ), null )
+        assert.equal( await page.$( `summary::-p-text(Quiet)` ), null )
+        assert.ok( await page.$( `section[aria-labelledby="threads-heading"] li[data-inactive][data-thread="th-parked"]` ) )
+        assert.equal( await page.$eval( `[data-thread="th-parked"] strong`, title => getComputedStyle( title ).fontWeight ), `500` )
+    } )
+
+    await step( `sidebar: search hides behind the magnifier, sections remember folding, rail lists sections only`, async () => {
+        await go( page, `/` )
+        // No field until asked; / opens and focuses it; the query filters the list
+        assert.equal( await page.$( `[data-search]` ), null )
+        await page.keyboard.press( `/` )
+        await page.waitForFunction( () => document.activeElement?.matches( `[data-search]` ) )
+        await page.keyboard.type( `spike` )
+        await page.waitForFunction( () => [ ...document.querySelectorAll( `section[aria-labelledby="threads-heading"] li[data-thread]` ) ].every( row => row.dataset.thread === `th-parked` ) )
+        assert.ok( await page.$( `section[aria-labelledby="threads-heading"] [data-thread="th-parked"]` ) )
+        // Escape clears and closes it
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `[data-search]` ) )
+        assert.ok( await page.$( `[aria-label="Search threads (/)"]` ) )
+
+        // A folded section stays folded after a reload
+        await page.click( `#threads-heading` )
+        await go( page, `/` )
+        await page.waitForSelector( `#threads-heading` )
+        assert.equal( await page.$eval( `#threads-heading`, summary => summary.parentElement.open ), false )
+        await page.click( `#threads-heading` )
+
+        // Rail: section icons, no thread rows; a section opens as a flyout, never the sidebar
+        await page.click( `[aria-label="Collapse sidebar"]` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.rail === true )
+        await page.waitForSelector( `nav[aria-label="Sections"]` )
+        assert.equal( await page.$( `aside [data-thread]` ), null )
+        await page.click( `nav[aria-label="Sections"] button[aria-label="Threads"]` )
+        await page.waitForSelector( `#rail-flyout [data-thread]` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `#rail-flyout` ) )
+        assert.ok( await page.$( `nav[aria-label="Sections"]` ), `rail stays collapsed` )
+        await page.click( `[aria-label="Expand sidebar"]` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.rail === false )
     } )
 
     await step( `archive: drawer with sizes, archived thread banner, wake and close for good`, async () => {
@@ -411,6 +445,40 @@ try {
         await page.waitForSelector( `dialog[open] [data-confirm]` )
         assert.match( await text_of( page, `dialog[open]` ), /Closes the session and frees its memory\. Keeps the clone, transcript, queue, pins and labels; wake it any time\./ )
         await click_text( page, `dialog[open] button`, `Cancel` )
+    } )
+
+    await step( `archive takes a note to self; the thread shows it as a post-it`, async () => {
+        await go( page, `/t/th-wait` )
+        await page.waitForSelector( `[aria-label="Thread actions"]` )
+        await page.click( `[aria-label="Thread actions"]` )
+        await click_text( page, `[role="menuitem"]`, `Archive` )
+        await page.waitForSelector( `dialog[open] textarea[data-note]` )
+        await page.type( `dialog[open] textarea[data-note]`, `flip DNS, then delete the old worker` )
+        await page.keyboard.down( `Control` )
+        await page.keyboard.press( `Enter` )
+        await page.keyboard.up( `Control` )
+        const prefs = await posted( request => request.body?.kind === `prefs` && request.body.patch.notes?.[ `th-wait` ] )
+        assert.equal( prefs.body.patch.notes[ `th-wait` ].text, `flip DNS, then delete the old worker` )
+        await posted( request => request.body?.kind === `archive` && request.body.babysit_id )
+        await page.waitForSelector( `[aria-label="Note to self"]` )
+        assert.match( await text_of( page, `section[aria-label="Note to self"]` ), /flip DNS, then delete the old worker/ )
+
+        // Done clears it
+        await click_text( page, `section[aria-label="Note to self"] button`, `Done` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.notes?.[ `th-wait` ] === null )
+        await page.waitForFunction( () => !document.querySelector( `section[aria-label="Note to self"]` ) )
+    } )
+
+    await step( `⋯ → Add note… opens the editor`, async () => {
+        await go( page, `/t/th-stuck` )
+        await page.waitForSelector( `[aria-label="Thread actions"]` )
+        await page.click( `[aria-label="Thread actions"]` )
+        await click_text( page, `[role="menuitem"]`, `Add note` )
+        await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
+        await page.type( `section[aria-label="Note to self"] textarea[data-note]`, `check the deploy` )
+        await click_text( page, `section[aria-label="Note to self"] button`, `Save` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.notes?.[ `th-stuck` ]?.text === `check the deploy` )
+        await page.waitForFunction( () => document.querySelector( `section[aria-label="Note to self"] p` )?.textContent === `check the deploy` )
     } )
 
     await step( `capability gating: old monitor shows restart notices`, async () => {

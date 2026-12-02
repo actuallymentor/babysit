@@ -1,7 +1,7 @@
+import { useEffect } from 'react'
 import { Navigate, Route, Routes as RouterRoutes, useParams } from 'react-router-dom'
 import { ApiDocsPage } from '../components/pages/ApiDocsPage.jsx'
-import { InboxPage } from '../components/pages/InboxPage.jsx'
-import { AboutPage, AsksPage, BoardPage, OutboxPage } from '../components/pages/ListPages.jsx'
+import { BoardPage } from '../components/pages/BoardPage.jsx'
 import { ThreadList } from '../components/organisms/ThreadList.jsx'
 import { ThreadView } from '../components/organisms/ThreadView.jsx'
 import { set_ui } from '../modules/store.js'
@@ -29,17 +29,20 @@ const ThreadsRoute = () => {
     return <div style={ { padding: `0.5rem 0.5rem 1rem` } }><ThreadList new_thread={ prefill => set_ui( { sheet: prefill || {} } ) } /></div>
 }
 
+// Old About page: its content lives in Settings → System now
+const AboutRoute = () => {
+    useEffect( () => set_ui( { settings: `system` } ), [] )
+    return <Navigate replace to="/" />
+}
+
 /** Maps authenticated application routes; deep link per thread at /t/:thread_id. */
 export function Routes() {
     return <RouterRoutes>
-        <Route element={ <InboxPage /> } path="/" />
+        <Route element={ <BoardPage /> } path="/" />
         <Route element={ <ThreadsRoute /> } path="/threads" />
         <Route element={ <ThreadRoute /> } path="/t/:thread_id" />
         <Route element={ <LegacySessionRoute /> } path="/sessions/:session_id" />
-        <Route element={ <BoardPage /> } path="/board" />
-        <Route element={ <AsksPage /> } path="/asks" />
-        <Route element={ <OutboxPage /> } path="/outbox" />
-        <Route element={ <AboutPage /> } path="/about" />
+        <Route element={ <AboutRoute /> } path="/about" />
         <Route element={ <ApiDocsPage /> } path="/api-docs" />
         <Route element={ <Navigate replace to="/" /> } path="*" />
     </RouterRoutes>

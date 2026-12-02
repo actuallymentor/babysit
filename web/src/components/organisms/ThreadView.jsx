@@ -10,6 +10,7 @@ import { Sheet } from '../atoms/Sheet.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { ArchivedBanner } from './ArchivedBanner.jsx'
 import { Composer } from '../molecules/Composer.jsx'
+import { NoteSticky } from '../molecules/NoteSticky.jsx'
 import { PanelPopover, Popover } from '../molecules/Popover.jsx'
 import { QueueChip, QueuePanel, waiting_items } from '../molecules/QueuePanel.jsx'
 import { StatusReport, use_report } from '../molecules/StatusReport.jsx'
@@ -491,6 +492,8 @@ export function ThreadView( { thread_id } ) {
                     { ( session?.directory || closed?.directory ) && <span><Folder aria-hidden="true" strokeWidth={ 1.5 } />{ session?.directory || closed.directory }</span> }
                     <span><StatusGlyph labelled state={ row ? glyph_state( row ) : closed?.archived ? `archived` : `closed` } /></span>
                 </Meta>
+                { /* Note to self: a post-it only you see, never sent to the agent */ }
+                <NoteSticky thread_id={ thread_id } />
             </Header>
 
             { /* Narrow screens: where we're at as one line under the header, opened on demand */ }

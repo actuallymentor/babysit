@@ -197,7 +197,7 @@ const SEEDS = [
 
 // Structured "where we're at" on a few sessions; the rest fall back to `summary`
 const WHERE = {
-    'bs-run': { now: `Building the Inbox swipe deck: right marks read, left moves to quiet. Nothing needed from you.`, needs: ``, next: `Long-press opens the thread menu.`, minutes: 4 },
+    'bs-run': { now: `Building the Board swipe deck: right marks read, left archives. Nothing needed from you.`, needs: ``, next: `Long-press opens the thread menu.`, minutes: 4 },
     'bs-ask': { now: `Header, summary card, timeline and composer are in.`, needs: `Your call: compact or comfortable as the desktop default?`, next: `Phone pass after prefs are stored on the host.`, minutes: 6 },
     'bs-wait': { now: `Run 3 done: three minor bumps, tests green. React 20 left for you (major).`, needs: ``, next: `Next run once the background audit finishes.`, minutes: 2 },
 }
@@ -473,7 +473,7 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
             pins: [ `th-ask` ],
             labels: { 'th-ask': [ `urgent` ], 'th-frozen': [ `infra` ] },
             label_colors: { urgent: `#e07c5a`, infra: `#7ec0d0` },
-            view: { sort: `recent`, group_repo: true, density: `comfortable`, rail: false, board: false, include_loops: false, include_quiet: false },
+            view: { sort: `recent`, group_repo: true, density: `compact`, rail: false, board: false, include_loops: false, include_quiet: false },
             notify: { 'th-wait': `mute` },
             last_active_at: new Date( now - away_ms ).toISOString(),
             brief_seen_at: iso( now, 3 * 60 ),
@@ -790,7 +790,13 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         }
 
         if( body.kind === `prefs` ) {
-            Object.assign( state.prefs, body.patch, { rev: state.prefs.rev + 1 } )
+            // Notes merge per thread (null deletes), as the host does
+            const { notes, ...rest } = body.patch
+            Object.assign( state.prefs, rest, { rev: state.prefs.rev + 1 } )
+            if( notes ) {
+                state.prefs.notes = { ...state.prefs.notes, ...notes }
+                Object.keys( notes ).forEach( thread_id => notes[ thread_id ] === null && delete state.prefs.notes[ thread_id ] )
+            }
             return { message: `Preferences saved`, sessions: true, host: [ `prefs`, ...`brief_seen_at` in body.patch ? [ `brief` ] : [] ] }
         }
 

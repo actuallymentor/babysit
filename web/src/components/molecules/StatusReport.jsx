@@ -3,6 +3,7 @@ import { ChevronLeft, RotateCw, Send } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
+import { MarkdownMessage } from './MarkdownMessage.jsx'
 import { await_report, report_op, send_op } from '../../modules/data.js'
 
 // What the first ask means, shown as your bubble (the request carries no question)
@@ -119,9 +120,16 @@ const Answer = styled.div`
     font-size: 0.8125rem;
     gap: 0.25rem;
 
-    h4 { color: var(--muted); font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.65625rem; font-weight: 800; letter-spacing: 0.06em; margin: 0.375rem 0 0; text-transform: uppercase; }
-    p { margin: 0; white-space: pre-wrap; }
-    p[data-you='true'] { color: var(--warning-text); font-weight: 700; }
+    > section > h4 { color: var(--muted); font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.65625rem; font-weight: 800; letter-spacing: 0.06em; margin: 0.375rem 0 0; text-transform: uppercase; }
+    > section > p { margin: 0; }
+
+    /* Markdown, tightened for the side chat */
+    article { line-height: 1.5; max-width: none; }
+    article p, article ul, article ol, article pre, article blockquote, article table { margin: 0 0 0.375rem; }
+    article ul, article ol { padding-left: 1.125rem; }
+    article li + li { margin-top: 0.125rem; }
+    article h1, article h2, article h3, article h4 { font-size: 0.875rem; font-weight: 600; margin: 0.5rem 0 0.25rem; }
+    [data-you='true'] article { color: var(--warning-text); font-weight: 700; }
 `
 
 const Chips = styled.div`
@@ -169,7 +177,8 @@ const seconds = ms => ms === null ? `` : ` · ${ Math.max( 1, Math.round( ms / 1
 
 /**
  * The status report as a short side chat: Done / Happening now / Needs from
- * you / Next, then suggested and free-form follow-ups. Never typed into the
+ * you / Next, then suggested and free-form follow-ups. Answers render as
+ * (restricted) markdown. Never typed into the
  * session.
  * @param {Object} props
  * @param {Object} props.report - From use_report
@@ -215,9 +224,11 @@ export function StatusReport( { report, agent, back } ) {
                     { message.report.sections
                         ? SECTIONS.map( ( [ key, label ] ) => <section key={ key }>
                             <h4>{ label }</h4>
-                            <p data-you={ key === `needs` && Boolean( message.report.sections.needs ) }>{ message.report.sections[ key ] || ( key === `needs` ? `Nothing right now.` : `–` ) }</p>
+                            { message.report.sections[ key ]
+                                ? <div data-you={ key === `needs` }><MarkdownMessage>{ message.report.sections[ key ] }</MarkdownMessage></div>
+                                : <p>{ key === `needs` ? `Nothing right now.` : `–` }</p> }
                         </section> )
-                        : <p>{ message.report.answer }</p> }
+                        : <MarkdownMessage>{ message.report.answer }</MarkdownMessage> }
                 </Answer> ) }
             { status === `pending` && <Writing><span aria-hidden="true"><i /><i /><i /></span>Writing the report…</Writing> }
             { status === `failed` && <Notice $error role="alert">

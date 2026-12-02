@@ -6,7 +6,7 @@ Supports [Claude](https://docs.anthropic.com/en/docs/claude-code), [Codex](https
 
 ## Quick start
 
-<p align="center"><img src="docs/screenshots/web-inbox.png" alt="Babysit web app: Needs you, threads and loops in the sidebar, status board on the right" width="900"></p>
+<p align="center"><img src="docs/screenshots/web-inbox.png" alt="Babysit web app: compact sidebar with Needs you, threads and loops; the Board on the right" width="900"></p>
 
 **1 · Install.** Needs macOS/Linux, Docker, tmux, Git (+ rsync on Linux). Goes to `~/.local/bin`, no sudo.
 
@@ -44,7 +44,7 @@ docker compose -f examples/compose.web.local.yml up --build -d   # → http://12
 
 <p align="center">
   <img src="docs/screenshots/web-thread.png" alt="Thread view: turn cards, plan progress, queued follow-ups" width="640">
-  <img src="docs/screenshots/web-phone.png" alt="Phone: swipeable Needs-you deck and thread view" width="250">
+  <img src="docs/screenshots/web-phone.png" alt="Phone: Board swipe deck and thread view" width="250">
 </p>
 
 More: [Web app](#web-app) · [Flags](#flags) · [Supervision](#supervision) · [Configuration](#configuration--storage)
@@ -486,11 +486,12 @@ Stored as `web: roots:` in `~/.babysitrc.yaml` (comments kept). `web: { summarie
 
 | Area | What it does |
 |---|---|
-| Sidebar | **Needs you** on top (agent asked · stuck · logged out/limit · finished+unread · queue ran dry, each saying why), then threads grouped by repo. Rows: title · time over repo · agent · labels. View popover: sort Recent/State, grouping, select. Chevron on the sidebar edge collapses it to an icon rail. Search, pins, labels, fork tree, quiet + history drawers. Right-click any row or inbox card for its ⋯ menu. Synced across devices |
-| Home | Desktop: status board (needs you · running · waiting · idle) + host overview. Phone: swipe deck |
+| Sidebar | **Needs you** on top (agent asked · stuck · logged out/limit · finished+unread · queue ran dry; the reason replaces the time), then threads grouped by repo, Loops, Archive, History. Compact one-line rows by default (comfortable in Settings → Lists); idle threads (a day without activity, or swiped left) show muted with a hollow glyph. Search behind the magnifier next to New (`/`). Collapsed: section icons only, each opening a flyout. Section folding is remembered per device. Footer: tightest usage meter + ⚙ Settings (appearance, lists, system/usage/versions, shortcuts, account). Right-click any row or board card for its ⋯ menu. Synced across devices |
+| Board | Desktop: full-height columns needs you · working (running + waiting) · idle. Phone: swipe deck (right = done, left = archive) |
 | Thread | Messenger stream: TL;DR turns oldest → newest, latest reply at the bottom, lifecycle events folded. Where we're at (now · needs you · ahead) + plan in a one-line strip, collapsed until you open it. ⋯ menu grouped Organise · Session · Advanced. Terminal snapshot + tool calls in the debug drawer; **Send keys…** for stuck dialogs |
 | Composer | **Send** = now; its ▾ queues: on idle, at a time, or repeat on idle (`--loop` is the repeat item; Ctrl/⌘+Shift+Enter). Queue shows as a chip that opens the list (reorder, edit, Send now); survives restart/resume/recover. Delivery status sits on your message; an interrupted send shows Resend/Drop, never replays itself |
-| Asks | Agents run `babysit ask "…"` and keep working; answers go out on the agent's next idle (or now). Kept per repo, survive sessions |
+| Asks | Agents run `babysit ask "…"` and keep working; the ask shows in the thread (Respond/Dismiss) and ranks it first in Needs you. Answers go out on the agent's next idle (or now). Kept per repo, survive sessions |
+| Note to self | A post-it per thread, stored with your host prefs and never shown to the agent: add it in the Archive dialog or ⋯ → Add note…; shows in the thread header, on board cards and in Archive/History rows |
 | Lifecycle | New thread (repo preselected from the open/last thread, first message, agent, Preset ▾; Options line: mode, YOLO/clone/loop (clone on by default), Docker, account from usage meters, presets from `babysit.yaml`; Ctrl/⌘+Enter launches), close (always confirms), restart, freeze, archive, rename, resume, recover, bulk |
 | Archive | Close + keep: the session stops, clone/transcript/queue stay (prune skips them). Archive drawer shows clone size; **Wake** resumes (optionally with a first message), or schedule a wake time; **Unarchive** moves it to History |
 | Status report | On demand, never automatic: the thread's workhorse model (Claude Opus · `gpt-6.2-sol`) writes done · now · needs you · next from the journal, plan and queue; follow-up questions in the side chat. Never typed into the session |

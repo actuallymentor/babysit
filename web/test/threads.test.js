@@ -637,17 +637,13 @@ test( `loops reach needs-you only for ask, stuck and auth unless view.include_lo
     assert.deepEqual( ranked.map( entry => entry.session_id ), [ `stuck`, `plain` ] )
 } )
 
-test( `quiet (parked) threads join needs-you only with view.include_quiet`, () => {
+test( `parked (inactive) threads escalate like any thread; parked loops keep the loop rule`, () => {
     const parked = summary( { needs: `ask`, parked: true, thread_id: `parked` } )
+    assert.equal( need_for( parked, {} ), `ask` )
 
-    assert.equal( need_for( parked, {} ), null )
-    assert.equal( need_for( parked, { view: { include_quiet: false } } ), null )
-    assert.equal( need_for( parked, { view: { include_quiet: true } } ), `ask` )
-
-    // Both rules apply to a parked loop
     const parked_loop = summary( { modifiers: [ `loop` ], needs: `done`, parked: true, thread_id: `parked-loop` } )
-    assert.equal( need_for( parked_loop, { view: { include_quiet: true } } ), null )
-    assert.equal( need_for( parked_loop, { view: { include_loops: true, include_quiet: true } } ), `done` )
+    assert.equal( need_for( parked_loop, {} ), null )
+    assert.equal( need_for( parked_loop, { view: { include_loops: true } } ), `done` )
 } )
 
 test( `cost share: thread tokens over agent tokens times the window used percent`, () => {

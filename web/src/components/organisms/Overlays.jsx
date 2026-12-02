@@ -61,14 +61,38 @@ const DangerButton = styled( Button )`
     color: var(--background);
 `
 
+const NoteField = styled.label`
+    display: grid;
+    gap: 0.375rem;
+
+    > span { color: var(--muted); font-size: 0.8125rem; font-weight: 600; }
+    textarea { background: var(--background); border: 1px solid var(--line); border-radius: 0.5rem; color: var(--text); font: inherit; min-height: 4.5rem; padding: 0.5rem 0.625rem; resize: vertical; }
+    textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); outline: none; }
+`
+
+/**
+ * Yes/no sheet. With `confirm.note` (a string, maybe empty) it also offers a
+ * "Note to self" field and resolves `{ note }` on confirm instead of `true`.
+ */
 function Confirm( { confirm } ) {
+    const with_note = typeof confirm.note === `string`
+    const [ note, set_note ] = useState( confirm.note || `` )
     const finish = answer => {
         set_ui( { confirm: null } )
-        confirm.resolve( answer )
+        confirm.resolve( answer && with_note ? { note } : answer )
     }
     const Primary = confirm.danger ? DangerButton : Button
     return <Sheet close={ () => finish( false ) } title={ confirm.title } width="26rem">
         { confirm.body && <p style={ { margin: 0 } }>{ confirm.body }</p> }
+        { with_note && <NoteField>
+            <span>Note to self (optional, only you see it)</span>
+            <textarea data-note maxLength={ 500 } onChange={ event => set_note( event.target.value ) } onKeyDown={ event => {
+                if( event.key === `Enter` && ( event.metaKey || event.ctrlKey ) ) {
+                    event.preventDefault()
+                    finish( true )
+                }
+            } } placeholder="What still needs doing?" value={ note } />
+        </NoteField> }
         <Actions>
             <Button $quiet onClick={ () => finish( false ) } type="button">Cancel</Button>
             <Primary autoFocus data-confirm onClick={ () => finish( true ) } type="button">{ confirm.action }</Primary>

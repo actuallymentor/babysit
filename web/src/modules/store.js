@@ -421,11 +421,13 @@ const settle_follows = results => {
 
 /**
  * Patch synced preferences: applied locally at once, then stored on the host.
- * Every top-level key replaces that key, as the host does.
- * @param {Object} patch - Subset of pins, labels, label_colors, view, last_active_at, brief_seen_at
+ * Every top-level key replaces that key, as the host does; `notes` merges per
+ * thread (null deletes).
+ * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, last_active_at, brief_seen_at
  */
 export const patch_prefs = patch => {
-    set_state( { prefs_patch: { ...state.prefs_patch, ...patch, at: Date.now(), rev: state.snapshot?.prefs?.rev || 0 } } )
+    const notes = patch.notes && { ...state.prefs_patch.notes, ...patch.notes }
+    set_state( { prefs_patch: { ...state.prefs_patch, ...patch, ...notes && { notes }, at: Date.now(), rev: state.snapshot?.prefs?.rev || 0 } } )
     return submit( host_op( `prefs`, { patch } ), { label: `Preferences` } ).catch( error => toast( `Preferences: ${ error.message }`, { error: true } ) )
 }
 
@@ -435,7 +437,9 @@ export const select_prefs = current => {
     const { at, rev, ...patch } = current.prefs_patch
     const fresh = at && Date.now() - at < 30_000 && ( base.rev || 0 ) <= ( rev || 0 )
     if( !fresh || !Object.keys( patch ).length ) return base
-    const normalized = normalize_prefs( { ...base, ...patch, view: { ...base.view, ...patch.view } } )
+    const notes = { ...base.notes }
+    Object.entries( patch.notes || {} ).forEach( ( [ thread_id, note ] ) => note ? notes[ thread_id ] = note : delete notes[ thread_id ] )
+    const normalized = normalize_prefs( { ...base, ...patch, notes, view: { ...base.view, ...patch.view } } )
     return { ...normalized, last_active_at: patch.last_active_at ? Date.parse( patch.last_active_at ) : base.last_active_at, brief_seen_at: patch.brief_seen_at ? Date.parse( patch.brief_seen_at ) : base.brief_seen_at }
 }
 

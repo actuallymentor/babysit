@@ -1,0 +1,131 @@
+import { useEffect, useRef, useState } from 'react'
+import { useLocation, useMatch } from 'react-router-dom'
+import { Archive, BellRing, History, LifeBuoy, MessagesSquare, Repeat } from 'lucide-react'
+import styled from 'styled-components'
+import { Count } from '../atoms/Badge.jsx'
+import { ThreadRow } from '../molecules/ThreadRow.jsx'
+import { ArchiveRows, HistoryRows, RecoverRows, section_lists } from './ThreadList.jsx'
+import { use_model } from '../../modules/triage.js'
+import { use_store } from '../../modules/store.js'
+
+const Icons = styled.ul`
+    align-items: center;
+    display: grid;
+    gap: 0.25rem;
+    justify-items: center;
+    list-style: none;
+    margin: 0;
+    padding: 0.5rem 0;
+`
+
+const IconButton = styled.button`
+    align-items: center;
+    background: ${ ( { 'aria-expanded': open } ) => open ? `var(--soft)` : `transparent` };
+    border: 0;
+    border-radius: 0.5rem;
+    color: ${ ( { 'aria-expanded': open } ) => open ? `var(--primary)` : `var(--muted)` };
+    cursor: pointer;
+    display: inline-flex;
+    height: 2.5rem;
+    justify-content: center;
+    position: relative;
+    transition: background 160ms ease, color 160ms ease;
+    width: 2.5rem;
+
+    &:hover { background: var(--hover); color: var(--text); }
+    &:focus-visible { box-shadow: inset 0 0 0 3px var(--halo); outline: none; }
+    svg { height: 1.125rem; width: 1.125rem; }
+    ${ Count } { position: absolute; right: -0.125rem; top: 0; }
+`
+
+// Flyout beside the rail, at the icon's height; scrolls on its own
+const Flyout = styled.div`
+    background: var(--sidebar);
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    box-shadow: 0 12px 32px rgb(0 0 0 / 18%);
+    display: grid;
+    gap: 0.25rem;
+    left: 4.5rem;
+    max-height: min(32rem, calc(100dvh - 1rem));
+    overflow-y: auto;
+    padding: 0.5rem;
+    position: fixed;
+    width: 20rem;
+    z-index: 20;
+    --surface-sidebar: var(--sidebar);
+
+    > h2 { color: var(--muted); font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; margin: 0.25rem 0.5rem; text-transform: uppercase; }
+    ul { display: grid; gap: 0.125rem; margin: 0; padding: 0; }
+    > p { color: var(--muted); font-size: 0.875rem; margin: 0; padding: 0.5rem; }
+`
+
+/**
+ * The collapsed sidebar: one icon per section (Needs you with its count,
+ * Threads, Loops, Recover, Archive, History), never a list of threads. An
+ * icon opens that section as a flyout beside the rail; picking a thread,
+ * Escape or a click outside closes it. Nothing here expands the sidebar:
+ * only the edge handle does.
+ */
+export function SectionRail() {
+
+    const model = use_model()
+    const query = use_store( state => state.ui.query || `` )
+    const open_id = useMatch( `/t/:thread_id` )?.params.thread_id
+    const { pathname } = useLocation()
+    const [ open, set_open ] = useState( null )
+    const [ top, set_top ] = useState( 0 )
+    const root = useRef( null )
+    const lists = section_lists( model, query )
+    const compact = model.prefs.view.density !== `comfortable`
+    const { label_colors } = model.prefs
+
+    // Navigating (a thread picked) closes the flyout
+    useEffect( () => set_open( null ), [ pathname ] )
+
+    useEffect( () => {
+        if( !open ) return
+        const outside = event => !root.current?.contains( event.target ) && set_open( null )
+        const escape = event => event.key === `Escape` && set_open( null )
+        document.addEventListener( `pointerdown`, outside )
+        document.addEventListener( `keydown`, escape )
+        return () => {
+            document.removeEventListener( `pointerdown`, outside )
+            document.removeEventListener( `keydown`, escape )
+        }
+    }, [ open ] )
+
+    const rows = list => <ul>{ list.map( row => <ThreadRow active={ row.thread_id === open_id } compact={ compact } key={ row.thread_id } label_colors={ label_colors } row={ row } /> ) }</ul>
+
+    // Sections that exist right now; Threads and History always do
+    const sections = [
+        lists.needs.length > 0 && { id: `needs`, label: `Needs you`, icon: BellRing, count: lists.needs.length, body: () => rows( lists.needs ) },
+        { id: `threads`, label: `Threads`, icon: MessagesSquare, body: () => lists.threads.length ? rows( lists.threads ) : <p>No other live threads</p> },
+        lists.loops.length > 0 && { id: `loops`, label: `Loops`, icon: Repeat, body: () => rows( lists.loops ) },
+        lists.recover.length > 0 && { id: `recover`, label: `Recover`, icon: LifeBuoy, body: () => <RecoverRows candidates={ lists.recover } /> },
+        lists.archive.length > 0 && { id: `archive`, label: `Archive`, icon: Archive, body: () => <ArchiveRows open_id={ open_id } prefs={ model.prefs } threads={ lists.archive } /> },
+        { id: `history`, label: `History`, icon: History, body: () => lists.history.length ? <HistoryRows prefs={ model.prefs } threads={ lists.history } /> : <p>No closed threads yet</p> },
+    ].filter( Boolean )
+    const current = sections.find( section => section.id === open )
+
+    const toggle = ( id, event ) => {
+        set_top( Math.max( 8, event.currentTarget.getBoundingClientRect().top - 8 ) )
+        set_open( open === id ? null : id )
+    }
+
+    return <nav aria-label="Sections" ref={ root }>
+        <Icons>
+            { sections.map( ( { id, label, icon: Icon, count } ) => <li key={ id }>
+                <IconButton aria-controls={ open === id ? `rail-flyout` : undefined } aria-expanded={ open === id } aria-label={ count ? `${ label }, ${ count }` : label } onClick={ event => toggle( id, event ) } title={ label } type="button">
+                    <Icon aria-hidden="true" strokeWidth={ 1.5 } />
+                    { count > 0 && <Count>{ count }</Count> }
+                </IconButton>
+            </li> ) }
+        </Icons>
+        { current && <Flyout aria-label={ current.label } id="rail-flyout" role="dialog" style={ { maxHeight: `min(32rem, calc(100dvh - ${ top + 8 }px))`, top } }>
+            <h2>{ current.label }</h2>
+            { current.body() }
+        </Flyout> }
+    </nav>
+
+}

@@ -49,6 +49,14 @@ const Glyph = styled.span`
         `
         : css`height: 1.5rem; width: 1.5rem;` }
     ${ ( { $pulse } ) => $pulse && css`svg { animation: ${ pulse } 2.4s ease-in-out infinite; }` }
+
+    /* Inactive: an outline ring, no tint and no pulse, so the row reads as resting */
+    ${ ( { $hollow } ) => $hollow && css`
+        background: transparent;
+        box-shadow: inset 0 0 0 1px var(--line);
+        color: var(--muted);
+        svg { animation: none; }
+    ` }
 `
 
 /**
@@ -57,11 +65,12 @@ const Glyph = styled.span`
  * @param {Object} props
  * @param {string} props.state - Key of GLYPHS
  * @param {boolean} [props.labelled] - Show the words
+ * @param {boolean} [props.hollow] - Inactive thread: outline ring instead of the tint
  */
-export function StatusGlyph( { state, labelled = false } ) {
+export function StatusGlyph( { state, labelled = false, hollow = false } ) {
     const { icon: Icon, label, color, text } = GLYPHS[ state ] || GLYPHS.unknown
 
-    return <Glyph $color={ color } $labelled={ labelled } $pulse={ state === `running` } $text={ text } data-state={ state } title={ labelled ? undefined : label }>
+    return <Glyph $color={ color } $hollow={ hollow } $labelled={ labelled } $pulse={ state === `running` && !hollow } $text={ text } data-state={ state } title={ labelled ? undefined : label }>
         <Icon aria-hidden="true" strokeWidth={ 1.75 } />
         { labelled ? <span>{ label }</span> : <span className="visually-hidden">{ label }</span> }
     </Glyph>
