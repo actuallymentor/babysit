@@ -346,10 +346,10 @@ describe( `dispatcher`, () => {
     it( `schedules a wake for a thread archived by the CLI (launch mark only)`, async () => {
         const world = make_world()
         world.sessions.push( { babysit_id: `b1`, agent: `claude`, original_pwd: world.repo, tmux_session: `babysit-b1`, thread_id: `t1`, archived_at: `2026-11-20T10:00:00.000Z` } )
-        world.store.host_request( { kind: `wake`, thread_id: `t1`, wake_at: `2026-12-02T08:00:00Z` }, { request_id: ID( 90 ) } )
+        world.store.host_request( { kind: `wake`, thread_id: `t1`, wake_at: `2099-12-02T08:00:00Z` }, { request_id: ID( 90 ) } )
         await world.settle()
         expect( world.ops ).toEqual( [] )
-        expect( read_archived( `t1`, { root: world.threads_root } ) ).toEqual( { at: `2026-11-20T10:00:00.000Z`, wake_at: `2026-12-02T08:00:00.000Z` } )
+        expect( read_archived( `t1`, { root: world.threads_root } ) ).toEqual( { at: `2026-11-20T10:00:00.000Z`, wake_at: `2099-12-02T08:00:00.000Z` } )
     } )
 
     it( `schedules, clears and refuses wakes; unarchive only clears the marks`, async () => {
@@ -357,13 +357,13 @@ describe( `dispatcher`, () => {
         world.sessions.push( { babysit_id: `b1`, agent: `claude`, original_pwd: world.repo, tmux_session: `babysit-b1`, thread_id: `t1` } )
         archive_thread( `t1`, { root: world.threads_root } )
 
-        world.store.host_request( { kind: `wake`, thread_id: `t1`, wake_at: `2026-12-02T08:00:00Z` }, { request_id: ID( 81 ) } )
+        world.store.host_request( { kind: `wake`, thread_id: `t1`, wake_at: `2099-12-02T08:00:00Z` }, { request_id: ID( 81 ) } )
         world.store.host_request( { kind: `wake`, thread_id: `nobody`, wake_at: null }, { request_id: ID( 82 ) } )
         await world.settle()
         expect( world.ops ).toEqual( [] )
-        expect( read_archived( `t1`, { root: world.threads_root } ) ).toEqual( { at: expect.any( String ), wake_at: `2026-12-02T08:00:00.000Z` } )
+        expect( read_archived( `t1`, { root: world.threads_root } ) ).toEqual( { at: expect.any( String ), wake_at: `2099-12-02T08:00:00.000Z` } )
         expect( read_queue( `t1`, { root: world.threads_root } ) ).toMatchObject( { paused: true } )
-        expect( read_receipt( ID( 81 ), { root: world.host_root } ).message ).toMatch( /^Wakes at 2026-12-02T08:00:00.000Z/ )
+        expect( read_receipt( ID( 81 ), { root: world.host_root } ).message ).toMatch( /^Wakes at 2099-12-02T08:00:00.000Z/ )
         expect( read_receipt( ID( 82 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: `Unknown thread` } )
 
         world.store.host_request( { kind: `wake`, thread_id: `t1`, wake_at: null }, { request_id: ID( 83 ) } )
@@ -378,7 +378,7 @@ describe( `dispatcher`, () => {
         expect( read_queue( `t1`, { root: world.threads_root } ).paused ).toBe( false )
 
         world.store.host_request( { kind: `unarchive`, thread_id: `t1` }, { request_id: ID( 85 ) } )
-        world.store.host_request( { kind: `wake`, thread_id: `t1`, wake_at: `2026-12-02T08:00:00Z` }, { request_id: ID( 86 ) } )
+        world.store.host_request( { kind: `wake`, thread_id: `t1`, wake_at: `2099-12-02T08:00:00Z` }, { request_id: ID( 86 ) } )
         await world.settle()
         expect( read_receipt( ID( 85 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: `That thread is not archived` } )
         expect( read_receipt( ID( 86 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: `That thread is not archived` } )
