@@ -371,3 +371,4 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 - **Prefs `notes` merge per thread** (null deletes), unlike other top-level keys which replace. Cap: 500 chars, 50 per patch, host keeps newest 200.
 - **`[skip ci]` on the tip commit skips the whole push's workflows.** A release push whose last commit is a notes commit tagged `[skip ci]` never triggers `publish.yml`. Push the release commit as the tip, or `gh workflow run publish.yml --ref main` (+ `test.yml`).
 - **Reviewer CLIs can detach HEAD.** After a codex/claude council run, check `git branch --show-current` before committing; reattach with `git checkout -B <branch> HEAD`.
+- **Host dispatcher = separate long-running service.** Any change in `src/web_host` or `src/web_bridge/protocol.js` only reaches users after the dispatcher restarts. Since 2.19.1 `babysit update` does it; tell users on older versions `systemctl --user restart babysit-web.service`.
