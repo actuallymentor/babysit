@@ -98,31 +98,10 @@ const Section = styled.section`
     > details > summary { cursor: pointer; list-style: none; min-height: 2rem; }
     > details > summary::-webkit-details-marker { display: none; }
     > details > summary > svg:last-child { margin-left: auto; transform: rotate(-90deg); transition: transform 160ms ease; }
+    > details > summary > small { color: var(--muted); font-size: 0.75rem; font-weight: 600; letter-spacing: 0; margin-left: auto; text-transform: none; }
+    > details > summary > small + svg:last-child { margin-left: 0.25rem; }
     > details[open] > summary > svg:last-child { transform: none; }
     ul { display: grid; gap: 0.125rem; margin: 0; padding: 0; }
-`
-
-// Section title with controls on the right (Needs you toggles, loop countdown)
-const SectionHead = styled.div`
-    align-items: center;
-    display: flex;
-    gap: 0.375rem;
-    margin: 0.25rem 0 0.125rem;
-    padding: 0 0.5rem;
-
-    > h2 {
-        align-items: center;
-        color: var(--muted);
-        display: flex;
-        font-family: 'Nunito Variable', system-ui, sans-serif;
-        font-size: 0.75rem;
-        font-weight: 700;
-        gap: 0.375rem;
-        letter-spacing: 0.04em;
-        margin: 0;
-        text-transform: uppercase;
-    }
-    > small { color: var(--muted); font-size: 0.75rem; font-weight: 600; margin-left: auto; }
 `
 
 // Needs you keeps its heading right above the list; the toggles sit in the corner
@@ -133,7 +112,7 @@ const NeedsSection = styled( Section )`
 const Corner = styled.div`
     display: flex;
     position: absolute;
-    right: 0.5rem;
+    right: 1.75rem;
     top: 0.3125rem;
 `
 
@@ -343,34 +322,41 @@ export function ThreadList( { new_thread } ) {
 
         { /* Needs you: ranked by the server (ask > stuck > auth > finished > dry); loops and quiet threads only when toggled in */ }
         <NeedsSection aria-labelledby="needs-heading">
+            <details open>
+                <summary id="needs-heading">Needs you { needs.length > 0 && <Count>{ needs.length }</Count> }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></summary>
+                { needs.length === 0
+                    ? <Empty><CircleCheck aria-hidden="true" strokeWidth={ 1.5 } />Nothing needs you</Empty>
+                    : <ul>{ needs.map( row => <ThreadRow key={ row.thread_id } { ...row_props( row, `needs` ) } /> ) }</ul> }
+            </details>
             <Corner><NeedsToggles /></Corner>
-            <h2 id="needs-heading">Needs you { needs.length > 0 && <Count>{ needs.length }</Count> }</h2>
-            { needs.length === 0
-                ? <Empty><CircleCheck aria-hidden="true" strokeWidth={ 1.5 } />Nothing needs you</Empty>
-                : <ul>{ needs.map( row => <ThreadRow key={ row.thread_id } { ...row_props( row, `needs` ) } /> ) }</ul> }
         </NeedsSection>
 
         { /* Threads, grouped by repo; loops live in their own section below */ }
         <Section aria-labelledby="threads-heading">
-            <h2 id="threads-heading">Threads</h2>
-            { rest.length === 0 && <Empty>{ query ? `No matching threads` : `No other live threads` }</Empty> }
-            { groups.map( group => <div key={ group.key }>
-                { view.group_repo && <RepoHeader>
-                    <FolderGit2 aria-hidden="true" strokeWidth={ 1.5 } /><span>{ group.name }</span>
-                    { new_thread && <Button $bare $icon aria-label={ `New thread in ${ group.name }` } onClick={ () => new_thread( { repo_key: group.rows[ 0 ]?.session.repo_key || group.key } ) } type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
-                </RepoHeader> }
-                <ul>{ group.rows.map( row => <ThreadRow key={ row.thread_id } { ...row_props( row, view.group_repo ? `grouped` : `list` ) } /> ) }</ul>
-            </div> ) }
+            <details open>
+                <summary id="threads-heading">Threads { rest.length > 0 && <span>· { rest.length }</span> }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></summary>
+                { rest.length === 0 && <Empty>{ query ? `No matching threads` : `No other live threads` }</Empty> }
+                { groups.map( group => <div key={ group.key }>
+                    { view.group_repo && <RepoHeader>
+                        <FolderGit2 aria-hidden="true" strokeWidth={ 1.5 } /><span>{ group.name }</span>
+                        { new_thread && <Button $bare $icon aria-label={ `New thread in ${ group.name }` } onClick={ () => new_thread( { repo_key: group.rows[ 0 ]?.session.repo_key || group.key } ) } type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
+                    </RepoHeader> }
+                    <ul>{ group.rows.map( row => <ThreadRow key={ row.thread_id } { ...row_props( row, view.group_repo ? `grouped` : `list` ) } /> ) }</ul>
+                </div> ) }
+            </details>
         </Section>
 
         { /* Loops: repeat-queue sessions, out of the repo groups */ }
         { loops.length > 0 && <Section aria-labelledby="loops-heading">
-            <SectionHead>
-                <h2 id="loops-heading"><Repeat aria-hidden="true" strokeWidth={ 1.5 } />Loops <LoopCount>{ loops.length }</LoopCount></h2>
-                { /* A clock time stays true without a ticking render */ }
-                { next_loop && <small>next { clock( next_loop ) }</small> }
-            </SectionHead>
-            <ul>{ loops.map( row => <ThreadRow key={ row.thread_id } { ...row_props( row ) } /> ) }</ul>
+            <details open>
+                <summary id="loops-heading">
+                    <Repeat aria-hidden="true" strokeWidth={ 1.5 } />Loops <LoopCount>{ loops.length }</LoopCount>
+                    { /* A clock time stays true without a ticking render */ }
+                    { next_loop && <small>next { clock( next_loop ) }</small> }
+                    <ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
+                </summary>
+                <ul>{ loops.map( row => <ThreadRow key={ row.thread_id } { ...row_props( row ) } /> ) }</ul>
+            </details>
         </Section> }
 
         { /* Quiet drawer: parked threads, back on their next finished turn */ }

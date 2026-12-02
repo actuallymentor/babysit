@@ -327,6 +327,15 @@ try {
         assert.equal( await page.$( `section[aria-labelledby="threads-heading"] [data-thread="th-wait"]` ), null )
         assert.match( await text_of( page, `section[aria-labelledby="loops-heading"]` ), /next \d{1,2}:\d{2}/ )
 
+        // Needs you, Threads and Loops fold like Quiet; the Loops icon matches the other headings
+        for( const id of [ `needs-heading`, `threads-heading`, `loops-heading` ] ) {
+            await page.click( `#${ id }` )
+            assert.equal( await page.$eval( `#${ id }`, summary => summary.parentElement.open ), false, `${ id } folds` )
+            await page.click( `#${ id }` )
+            assert.equal( await page.$eval( `#${ id }`, summary => summary.parentElement.open ), true, `${ id } unfolds` )
+        }
+        assert.equal( await page.$eval( `#loops-heading svg`, icon => Math.round( icon.getBoundingClientRect().width ) ), 14 )
+
         // th-triage finished a run (needs: done): routine for a loop
         assert.equal( await page.$( `#needs-heading + ul [data-thread="th-triage"]` ), null )
         await page.click( `section[aria-labelledby="needs-heading"] button::-p-text(Loops)` )

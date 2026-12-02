@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.18.3 — 2026-12-02
+
+### Changed
+- Web sidebar: Needs you, Threads and Loops fold like Quiet and History (chevron on the right; the + Loops / + Quiet toggles never fold Needs you). Threads shows its count.
+
+### Fixed
+- Web sidebar: the Loops heading icon is the same size as the other section icons.
+
 ## 2.18.2 — 2026-12-02
 
 ### Fixed
