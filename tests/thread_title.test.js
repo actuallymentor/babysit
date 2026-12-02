@@ -86,6 +86,12 @@ describe( `auto title`, () => {
         expect( prompts[0] ).toContain( `Keep going with the parser migration` )
     } )
 
+    it( `a short launch prompt never swallows the person's message`, async () => {
+        const { titler, prompts } = titler_for( { launch_prompt: `Fix` } )
+        expect( await titler.offer( [ USER( `Fix login` ) ] ) ).toBe( `Fix login redirect loop` )
+        expect( prompts ).toHaveLength( 1 )
+    } )
+
     it( `never retries a thread that was tried before (restart)`, async () => {
         update_thread_meta( `t1`, { auto_title: `claimed` }, store )
         const { titler, prompts } = titler_for()
@@ -138,6 +144,7 @@ describe( `auto title`, () => {
         expect( parse_title( `Dev 👩🏽\u200D💻 setup` ) ).toBe( `Dev 👩🏽\u200D💻 setup` )
         expect( parse_title( `فارسی\u200Cها` ) ).toBe( `فارسی\u200Cها` )
         expect( parse_title( `🚀`.repeat( 60 ) ).length ).toBeLessThanOrEqual( 80 )
+        expect( parse_title( `${ `a`.repeat( 58 ) }👨\u200D👩` ) ).toBe( `${ `a`.repeat( 58 ) }👨` )
         expect( parse_title( `Fix\u200Bbug \u202Egnp.exe` ) ).toBe( `Fixbug gnp.exe` )
         expect( parse_title( `Family 👨\u200D👩\u200D👧 photos` ) ).toBe( `Family 👨\u200D👩\u200D👧 photos` )
         // Never half an emoji

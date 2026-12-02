@@ -56,7 +56,8 @@ export const parse_title = output => {
     // Whole code points (never half an emoji), within the name limit in UTF-16 units
     const points = Array.from( cleaned ).slice( 0, MAX_TITLE )
     while( points.join( `` ).length > MAX_NAME_CHARACTERS ) points.pop()
-    const title = points.join( `` ).trim()
+    // A cut emoji sequence must not end on its joiner
+    const title = points.join( `` ).replace( /\u200D+$/u, `` ).trim()
     if( /^all$/i.test( title ) ) return null
 
     try {
@@ -93,12 +94,14 @@ export const create_titler = ( {
     on_change = () => {},
 } ) => {
 
-    // Babysit's own input, whitespace-normalised. Only the launch prompt matches by
-    // prefix, so "Keep going with the parser" still counts as the person's
+    // Babysit's own input, whitespace-normalised. Only the whole launch prompt matches
+    // as a prefix, so "Keep going with the parser" still counts as the person's
     const squash = text => String( text ).replace( /\s+/g, ` ` ).trim()
-    const launch = typeof launch_prompt === `string` ? squash( launch_prompt ).slice( 0, 200 ) : ``
+    const launch = typeof launch_prompt === `string` ? squash( launch_prompt ) : ``
     const exact = new Set( automated.filter( text => typeof text === `string` ).map( squash ).filter( Boolean ) )
-    const is_babysit = text => Boolean( launch ) && squash( text ).startsWith( launch ) || exact.has( squash( text ) )
+    // A short launch prompt only matches whole, or "Fix" would swallow "Fix login"
+    const launched = text => text === launch || launch.length >= 40 && text.startsWith( launch )
+    const is_babysit = text => Boolean( launch ) && launched( squash( text ) ) || exact.has( squash( text ) )
     const is_person = entry => entry.kind === `user` && Boolean( entry.text?.trim() ) && !is_babysit( entry.text )
 
     // Decided once per runtime: after the first person message, never look again
@@ -148,10 +151,16 @@ export const create_titler = ( {
             if( !first ) return Promise.resolve( null )
             done = true
 
-            // Only the thread's very first person message, not one after a restart or upgrade
-            const earliest = read_journal( thread_id, store ).find( is_person )
-            if( earliest && earliest.id !== first.id ) return Promise.resolve( null )
-            if( !claim() ) return Promise.resolve( null )
+            // Only the thread's very first person message, not one after a restart or upgrade.
+            // A store error (lock timeout) must not throw into the ingest that called us
+            try {
+                const earliest = read_journal( thread_id, store ).find( is_person )
+                if( earliest && earliest.id !== first.id ) return Promise.resolve( null )
+                if( !claim() ) return Promise.resolve( null )
+            } catch ( error ) {
+                log.info( `Thread title skipped for ${ thread_id }: ${ error.message }` )
+                return Promise.resolve( null )
+            }
 
             // Never rejects: the runtime fires this and forgets it
             return title( first.text ).catch( error => {

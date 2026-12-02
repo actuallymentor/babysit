@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.21.3 — 2026-12-03
+
+### Fixed
+- Auto-title: a short custom launch prompt no longer swallows your first message ("Fix" vs "Fix login"); a thread-store hiccup can't skip that turn's summary; a cut emoji never ends on a joiner.
+
 ## 2.21.2 — 2026-12-03
 
 ### Fixed
