@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMatch } from 'react-router-dom'
 import { Archive, ChevronDown, FolderGit2, History, LifeBuoy, ListChecks, MailOpen, Plus, Power, Repeat, RotateCcw, SlidersHorizontal, Snowflake, StickyNote, X } from 'lucide-react'
 import styled from 'styled-components'
@@ -331,9 +331,14 @@ export function ThreadList( { new_thread } ) {
     const archive_bytes = archive.reduce( ( total, thread ) => total + ( thread.disk_bytes || 0 ), 0 )
 
     // Publish the visible order so j/k walk exactly what the person sees
-    const order = useMemo( () => [ ...needs, ...groups.flatMap( group => group.rows ), ...loops ].map( row => row.thread_id ), [ needs, groups, loops ] )
+    // Folded sections are out of reach: j/k and its shortcuts act only on rows the person can see
+    const order = [
+        ...needs_open.open ? needs : [],
+        ...threads_open.open ? groups.flatMap( group => group.rows ) : [],
+        ...loops_open.open ? loops : [],
+    ].map( row => row.thread_id )
     const order_key = order.join( `,` )
-    useEffect( () => set_ui( { order } ), [ order_key ] )
+    useEffect( () => set_ui( ui => ( { order, ...ui.cursor && !order.includes( ui.cursor ) && { cursor: null } } ) ), [ order_key ] )
     // Unmounted (rail, other tab): j/k must not walk a list nobody sees
     useEffect( () => () => set_ui( { order: [], cursor: null } ), [] )
 

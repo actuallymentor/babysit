@@ -217,9 +217,10 @@ export function Shell( { menu, has_update, update, children } ) {
     const toggle_rail = () => patch_prefs( { view: { ...model.prefs.view, rail: !rail } } )
 
     // A filter nobody can see must not keep narrowing the rail's flyouts, however the rail was entered
+    const rail_showing = desktop && rail
     useEffect( () => {
-        if( rail ) set_ui( { search: false, query: `` } )
-    }, [ rail ] )
+        if( rail_showing ) set_ui( { search: false, query: `` } )
+    }, [ rail_showing ] )
 
     if( desktop ) return <Desktop $rail={ rail }>
         <Sidebar aria-label="Threads" data-sidebar>

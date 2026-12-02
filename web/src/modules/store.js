@@ -97,11 +97,17 @@ export const dismiss_toast = id => set_state( { toasts: state.toasts.filter( ent
 
 // ── Snapshot merging ────────────────────────────────────────────────
 
+// Note edits the host copy doesn't reflect yet: a text it lacks, or a delete it still has
+const pending_notes = ( host = {}, local = {} ) => Object.fromEntries( Object.entries( local ).filter( ( [ thread_id, note ] ) => note ? host[ thread_id ]?.text !== note.text?.trim() : thread_id in host ) )
+
 let save_timer = null
 
 const accept = partial => {
     const snapshot = { status: null, fleet: null, asks: [], brief: null, prefs: normalize_prefs( null ), results: [], ...state.snapshot, ...partial }
-    set_state( { snapshot, loaded: true, stale: false, received_at: Date.now() } )
+    // Note edits the host now reflects are done: drop them, or a later edit on another device would be masked
+    const notes = partial.prefs && state.prefs_patch.notes && pending_notes( partial.prefs.notes, state.prefs_patch.notes )
+    const prefs_patch = notes ? { ...state.prefs_patch, notes } : state.prefs_patch
+    set_state( { snapshot, prefs_patch, loaded: true, stale: false, received_at: Date.now() } )
     settle_follows( snapshot.results )
 
     // Offline cache: the last snapshot, written at most every few seconds
@@ -431,9 +437,6 @@ export const patch_prefs = patch => {
     set_state( { prefs_patch: { ...state.prefs_patch, ...patch, ...notes && { notes }, at: Date.now(), rev: state.snapshot?.prefs?.rev || 0 } } )
     return submit( host_op( `prefs`, { patch } ), { label: `Preferences` } ).catch( error => toast( `Preferences: ${ error.message }`, { error: true } ) )
 }
-
-// Note edits the host copy doesn't reflect yet: a text it lacks, or a delete it still has
-const pending_notes = ( host = {}, local = {} ) => Object.fromEntries( Object.entries( local ).filter( ( [ thread_id, note ] ) => note ? host[ thread_id ]?.text !== note.text?.trim() : thread_id in host ) )
 
 /** Effective preferences: host copy plus local patches the host has not echoed yet. */
 export const select_prefs = current => {
