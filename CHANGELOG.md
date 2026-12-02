@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.1 — 2026-12-02
+
+### Fixed
+- `babysit update` restarts the web dispatcher service (systemd/launchd) when `babysit web init` installed it. Before, the dispatcher kept running the old version after an update, so new web requests (archive with a note, notes) could be refused or run old code until a reboot.
+
 ## 2.19.0 — 2026-12-02
 
 ### Added

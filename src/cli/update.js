@@ -18,6 +18,7 @@ import { get_image_name } from '../docker/update.js'
 import { SUPPORTED_AGENTS, get_agent } from '../agents/index.js'
 import { build_update_strategies } from '../deps/agent_update.js'
 import { forget_image_facts } from '../docker/facts.js'
+import { resolve_dispatcher_service } from '../web_host/service.js'
 
 // Keep each remote operation bounded so a hung update cannot hold the user
 // hostage indefinitely.
@@ -440,7 +441,34 @@ export const update_web_container = async ( run_command = run ) => {
         console.log( `      ✗ listing containers failed: ${ e.message }` )
     }
 
+    await restart_web_dispatcher( { run_command } )
+
     console.log( `` )
+
+}
+
+/**
+ * The host dispatcher is a long-running service on the babysit binary: without
+ * a restart it keeps serving the old code after an update (old protocol
+ * validators reject new web requests, old lifecycle ops run). Restart it only
+ * when `babysit web init` installed it; never install it here.
+ * @param {Object} [options] - Seams
+ * @param {Function} [options.run_command=run]
+ * @param {Object|null} [options.service] - From resolve_dispatcher_service
+ * @param {number} [options.uid] - launchd user id
+ */
+export const restart_web_dispatcher = async ( { run_command = run, service = resolve_dispatcher_service(), uid = process.getuid?.() } = {} ) => {
+
+    if( !service?.installed ) return
+
+    try {
+        if( service.kind === `systemd` ) await run_command( `systemctl`, [ `--user`, `try-restart`, service.label ] )
+        else await run_command( `launchctl`, [ `kickstart`, `-k`, `gui/${ uid }/${ service.label }` ] )
+        console.log( `      ✓ web dispatcher restarted on the new version` )
+    } catch ( e ) {
+        const hint = service.kind === `systemd` ? `systemctl --user restart ${ service.label }` : `babysit web init`
+        console.log( `      ✗ web dispatcher restart failed (${ e.message }); run: ${ hint }` )
+    }
 
 }
 

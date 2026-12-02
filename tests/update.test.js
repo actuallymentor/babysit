@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { is_compiled_binary, binary_platform_tag, is_on_path, update_docker_image, update_web_container, configure_auto_update, maybe_auto_update } from '../src/cli/update.js'
+import { is_compiled_binary, binary_platform_tag, is_on_path, update_docker_image, update_web_container, restart_web_dispatcher, configure_auto_update, maybe_auto_update } from '../src/cli/update.js'
 
 // is_compiled_binary reads process.argv[1] live, so we save/restore around each
 // case. Same heuristic the real spawn-monitor-daemon path uses; if this drifts
@@ -307,6 +307,26 @@ describe( `update_web_container`, () => {
         expect( pull ).toContain( `✗ web update failed: docker said no` )
         const { output: list } = await update( [], { fail: args => args[0] === `ps` } )
         expect( list ).toContain( `✗ listing containers failed` )
+    } )
+
+} )
+
+describe( `restart_web_dispatcher`, () => {
+
+    it( `restarts an installed systemd dispatcher, and only that`, async () => {
+        const calls = []
+        const run_command = async ( command, args ) => calls.push( [ command, ...args ].join( ` ` ) )
+        await restart_web_dispatcher( { run_command, service: { kind: `systemd`, label: `babysit-web.service`, installed: true } } )
+        await restart_web_dispatcher( { run_command, service: { kind: `systemd`, label: `babysit-web.service`, installed: false } } )
+        await restart_web_dispatcher( { run_command, service: null } )
+        expect( calls ).toEqual( [ `systemctl --user try-restart babysit-web.service` ] )
+    } )
+
+    it( `kickstarts a launchd dispatcher and survives a failing restart`, async () => {
+        const calls = []
+        await restart_web_dispatcher( { run_command: async ( command, args ) => calls.push( [ command, ...args ].join( ` ` ) ), service: { kind: `launchd`, label: `com.babysit.web`, installed: true }, uid: 501 } )
+        expect( calls ).toEqual( [ `launchctl kickstart -k gui/501/com.babysit.web` ] )
+        await restart_web_dispatcher( { run_command: async () => { throw new Error( `boom` ) }, service: { kind: `systemd`, label: `x.service`, installed: true } } )
     } )
 
 } )

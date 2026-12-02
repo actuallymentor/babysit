@@ -159,7 +159,7 @@ Status: `running` (foreground work), `waiting` (background shells/subagents), `i
 | `babysit auth init [--remove] [--no-linger]` | Install/remove the 10-min checker (systemd user timer / launchd) |
 | `babysit config` | Effective paths, image, defaults, web/recovery status |
 | `babysit mode` | `container` inside a container session, `host` otherwise (`--host` sessions too) |
-| `babysit update [--auto]` | Update Babysit, agent tools, image, web container. `--auto`: background updates on new releases |
+| `babysit update [--auto]` | Update Babysit, agent tools, image, web container; restarts the web dispatcher service. `--auto`: background updates on new releases |
 
 Numbers refer to the listing of the command they're used with: `open`/`close`/`archive` → `babysit list`; `resume N` → `babysit resume` (`resume N --all` for `resume --all` rows); `recover N` → `babysit recover --dry-run`. Re-list after changes, or use IDs.
 
