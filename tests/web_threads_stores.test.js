@@ -211,7 +211,9 @@ describe( `receipts and prefs`, () => {
         expect( Object.keys( read_prefs( { path } ).notes ) ).toEqual( [ `t2` ] )
         expect( () => patch_prefs( { notes: { t3: { text: `x`.repeat( 501 ), at: `2026-12-02T11:00:00.000Z` } } }, { path } ) ).toThrow( /too long/ )
         expect( () => patch_prefs( { notes: { t3: { text: `   `, at: `2026-12-02T11:00:00.000Z` } } }, { path } ) ).toThrow( /empty/ )
-        expect( () => patch_prefs( { notes: { t3: { text: `ok` } } }, { path } ) ).toThrow()
+        // `at` is optional (host stamps it)
+        patch_prefs( { notes: { t3: { text: `ok` } } }, { path } )
+        expect( read_prefs( { path } ).notes.t3.text ).toBe( `ok` )
         expect( () => patch_prefs( { notes: { t3: { text: `ok`, at: `2026-12-02T11:00:00.000Z`, agent: true } } }, { path } ) ).toThrow()
     } )
 

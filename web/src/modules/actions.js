@@ -38,14 +38,6 @@ export const mark_read = session => {
     if( can_act( session, `read` ) ) return monitor_action( session, `read`, `Mark read` )
 }
 
-/** Move to the quiet drawer. */
-export const shelve = session => {
-    if( !session?.live ) return
-    if( !can_act( session, `shelve` ) ) return toast( `Restart ${ session.name } to enable the quiet drawer`, { error: true } )
-    override_session( session.session_id, { parked: true, needs: null } )
-    return monitor_action( session, `shelve`, `Quiet` )
-}
-
 /** Restart; a busy session asks first and then forces. */
 export const restart = async session => {
     if( !session?.live ) return

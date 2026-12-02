@@ -334,6 +334,8 @@ export function ThreadList( { new_thread } ) {
     const order = useMemo( () => [ ...needs, ...groups.flatMap( group => group.rows ), ...loops ].map( row => row.thread_id ), [ needs, groups, loops ] )
     const order_key = order.join( `,` )
     useEffect( () => set_ui( { order } ), [ order_key ] )
+    // Unmounted (rail, other tab): j/k must not walk a list nobody sees
+    useEffect( () => () => set_ui( { order: [], cursor: null } ), [] )
 
     const set_view = patch => patch_prefs( { view: { ...view, ...patch } } )
     const toggle_selecting = () => {

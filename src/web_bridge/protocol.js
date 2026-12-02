@@ -263,9 +263,10 @@ export const validate_prefs_patch = patch => {
             if( !is_identifier( thread_id ) ) fail( `Invalid notes` )
             if( note === null ) continue
             if( !is_object( note ) ) fail( `Invalid note` )
-            exact_keys( note, [ `text`, `at` ], [], `note` )
+            // `at` is accepted for older clients but ignored: the host stamps notes
+            exact_keys( note, [ `text` ], [ `at` ], `note` )
             checked_chars( note.text, MAX_NOTE_CHARACTERS, `Note` )
-            checked_time( note.at )
+            if( note.at !== undefined ) checked_time( note.at )
         }
     }
     if( patch.view !== undefined ) {

@@ -426,21 +426,36 @@ const settle_follows = results => {
  * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, last_active_at, brief_seen_at
  */
 export const patch_prefs = patch => {
-    const notes = patch.notes && { ...state.prefs_patch.notes, ...patch.notes }
+    // Carry only note edits the host has not confirmed yet, so an old one never revives
+    const notes = patch.notes && { ...pending_notes( state.snapshot?.prefs?.notes, state.prefs_patch.notes ), ...patch.notes }
     set_state( { prefs_patch: { ...state.prefs_patch, ...patch, ...notes && { notes }, at: Date.now(), rev: state.snapshot?.prefs?.rev || 0 } } )
     return submit( host_op( `prefs`, { patch } ), { label: `Preferences` } ).catch( error => toast( `Preferences: ${ error.message }`, { error: true } ) )
 }
+
+// Note edits the host copy doesn't reflect yet: a text it lacks, or a delete it still has
+const pending_notes = ( host = {}, local = {} ) => Object.fromEntries( Object.entries( local ).filter( ( [ thread_id, note ] ) => note ? host[ thread_id ]?.text !== note.text?.trim() : thread_id in host ) )
 
 /** Effective preferences: host copy plus local patches the host has not echoed yet. */
 export const select_prefs = current => {
     const base = current.snapshot?.prefs || normalize_prefs( null )
     const { at, rev, ...patch } = current.prefs_patch
-    const fresh = at && Date.now() - at < 30_000 && ( base.rev || 0 ) <= ( rev || 0 )
-    if( !fresh || !Object.keys( patch ).length ) return base
-    const notes = { ...base.notes }
-    Object.entries( patch.notes || {} ).forEach( ( [ thread_id, note ] ) => note ? notes[ thread_id ] = note : delete notes[ thread_id ] )
+    const recent = at && Date.now() - at < 30_000
+    const fresh = recent && ( base.rev || 0 ) <= ( rev || 0 )
+    // Notes retire per entry (other writers bump rev without echoing ours); the rest by rev
+    const unconfirmed = recent ? pending_notes( base.notes, patch.notes ) : {}
+    if( !fresh && !Object.keys( unconfirmed ).length ) return base
+    if( !fresh ) return { ...base, notes: apply_notes( base.notes, unconfirmed ) }
+    if( !Object.keys( patch ).length ) return base
+    const notes = apply_notes( base.notes, unconfirmed )
     const normalized = normalize_prefs( { ...base, ...patch, notes, view: { ...base.view, ...patch.view } } )
     return { ...normalized, last_active_at: patch.last_active_at ? Date.parse( patch.last_active_at ) : base.last_active_at, brief_seen_at: patch.brief_seen_at ? Date.parse( patch.brief_seen_at ) : base.brief_seen_at }
+}
+
+const apply_notes = ( notes = {}, changes = {} ) => {
+    const merged = { ...notes }
+    // Local edits carry ISO stamps; the normalized host copy uses epoch ms
+    Object.entries( changes ).forEach( ( [ thread_id, note ] ) => note ? merged[ thread_id ] = { text: note.text, at: typeof note.at === `string` ? Date.parse( note.at ) : note.at } : delete merged[ thread_id ] )
+    return merged
 }
 
 // ── Optimistic session overrides ────────────────────────────────────

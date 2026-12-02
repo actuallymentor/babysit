@@ -91,7 +91,8 @@ export function SectionRail() {
 
     useEffect( () => {
         if( !open ) return
-        const outside = event => !root.current?.contains( event.target ) && set_open( null )
+        // A row's ⋯ menu renders in a portal: clicks in it belong to the flyout
+        const outside = event => !root.current?.contains( event.target ) && !event.target.closest?.( `[role="menu"]` ) && set_open( null )
         const escape = event => {
             if( event.key !== `Escape` ) return
             set_open( null )

@@ -17,7 +17,8 @@ const Note = styled.section`
     margin-top: 0.25rem;
     padding: 0.5rem 0.75rem;
 
-    > p { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+    /* A long note scrolls inside the post-it instead of pushing the composer away */
+    > p { margin: 0; max-height: 30vh; overflow-wrap: anywhere; overflow-y: auto; white-space: pre-wrap; }
 `
 
 const Head = styled.div`
@@ -40,7 +41,7 @@ const Editor = styled.form`
     display: grid;
     gap: 0.375rem;
 
-    textarea { background: color-mix(in srgb, var(--background) 55%, var(--note)); border: 1px solid color-mix(in srgb, var(--note-text) 25%, transparent); border-radius: 0.375rem; color: var(--note-text); font: inherit; min-height: 3.5rem; padding: 0.375rem 0.5rem; resize: vertical; }
+    textarea { background: color-mix(in srgb, var(--background) 55%, var(--note)); border: 1px solid color-mix(in srgb, var(--note-text) 25%, transparent); border-radius: 0.375rem; color: var(--note-text); font: inherit; max-height: 30vh; min-height: 3.5rem; padding: 0.375rem 0.5rem; resize: vertical; }
     textarea:focus { border-color: var(--note-text); outline: none; }
     > div { align-items: center; display: flex; font-size: 0.75rem; gap: 0.5rem; justify-content: flex-end; }
     > div small { margin-right: auto; opacity: 0.75; }
