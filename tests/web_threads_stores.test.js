@@ -200,10 +200,13 @@ describe( `receipts and prefs`, () => {
         expect( read_prefs( { path } ).notes ).toEqual( {} )
         patch_prefs( { notes: { t1: { text: `  flip DNS  `, at: `2026-12-02T10:00:00.000Z` } } }, { path } )
         patch_prefs( { notes: { t2: { text: `delete old worker`, at: `2026-12-02T11:00:00.000Z` } } }, { path } )
-        expect( read_prefs( { path } ).notes ).toEqual( {
-            t2: { text: `delete old worker`, at: `2026-12-02T11:00:00.000Z` },
-            t1: { text: `flip DNS`, at: `2026-12-02T10:00:00.000Z` },
-        } )
+        // Text is trimmed; the host stamps `at`, whatever the client sent
+        const notes = read_prefs( { path } ).notes
+        expect( notes.t1.text ).toBe( `flip DNS` )
+        expect( notes.t2.text ).toBe( `delete old worker` )
+        expect( Math.abs( Date.parse( notes.t1.at ) - Date.now() ) ).toBeLessThan( 60_000 )
+        expect( read_prefs( { path } ) ).not.toHaveProperty( `compact_default_applied` )
+        expect( patch_prefs( { pins: [] }, { path } ) ).not.toHaveProperty( `compact_default_applied` )
         patch_prefs( { notes: { t1: null } }, { path } )
         expect( Object.keys( read_prefs( { path } ).notes ) ).toEqual( [ `t2` ] )
         expect( () => patch_prefs( { notes: { t3: { text: `x`.repeat( 501 ), at: `2026-12-02T11:00:00.000Z` } } }, { path } ) ).toThrow( /too long/ )
@@ -212,12 +215,17 @@ describe( `receipts and prefs`, () => {
         expect( () => patch_prefs( { notes: { t3: { text: `ok`, at: `2026-12-02T11:00:00.000Z`, agent: true } } }, { path } ) ).toThrow()
     } )
 
-    it( `keeps the newest notes past the cap`, () => {
+    it( `keeps the newest notes past the cap, never the one just written, and ignores client clocks`, () => {
         const stored = Object.fromEntries( Array.from( { length: 200 }, ( _, index ) => [ `t${ index }`, { text: `n`, at: new Date( 1_700_000_000_000 + index * 1_000 ).toISOString() } ] ) )
-        const merged = merge_notes( stored, { fresh: { text: `newest`, at: `2099-01-01T00:00:00.000Z` } } )
+
+        // A skewed client clock (ancient `at`) can't get its own note evicted
+        const merged = merge_notes( stored, { fresh: { text: `newest`, at: `2000-01-01T00:00:00.000Z` } }, 1_600_000_000_000 )
         expect( Object.keys( merged ) ).toHaveLength( 200 )
-        expect( merged.fresh.text ).toBe( `newest` )
+        expect( merged.fresh ).toEqual( { text: `newest`, at: new Date( 1_600_000_000_000 ).toISOString() } )
         expect( merged.t0 ).toBeUndefined()
+
+        // Blank text deletes, like null
+        expect( merge_notes( { a: { text: `x`, at: `2026-01-01T00:00:00.000Z` } }, { a: { text: `  ` } } ) ).toEqual( {} )
     } )
 
 } )

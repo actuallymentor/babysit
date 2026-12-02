@@ -463,8 +463,8 @@ try {
         await page.waitForSelector( `[aria-label="Note to self"]` )
         assert.match( await text_of( page, `section[aria-label="Note to self"]` ), /flip DNS, then delete the old worker/ )
 
-        // Done clears it
-        await click_text( page, `section[aria-label="Note to self"] button`, `Done` )
+        // Clear deletes it
+        await click_text( page, `section[aria-label="Note to self"] button`, `Clear` )
         await posted( request => request.body?.kind === `prefs` && request.body.patch.notes?.[ `th-wait` ] === null )
         await page.waitForFunction( () => !document.querySelector( `section[aria-label="Note to self"]` ) )
     } )

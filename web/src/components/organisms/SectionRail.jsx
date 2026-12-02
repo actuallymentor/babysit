@@ -83,10 +83,20 @@ export function SectionRail() {
     // Navigating (a thread picked) closes the flyout
     useEffect( () => set_open( null ), [ pathname ] )
 
+    // Keyboard path: focus lands on the flyout's first link when it opens
+    const trigger = useRef( null )
+    useEffect( () => {
+        if( open ) requestAnimationFrame( () => root.current?.querySelector( `#rail-flyout a, #rail-flyout button` )?.focus() )
+    }, [ open ] )
+
     useEffect( () => {
         if( !open ) return
         const outside = event => !root.current?.contains( event.target ) && set_open( null )
-        const escape = event => event.key === `Escape` && set_open( null )
+        const escape = event => {
+            if( event.key !== `Escape` ) return
+            set_open( null )
+            trigger.current?.focus()
+        }
         document.addEventListener( `pointerdown`, outside )
         document.addEventListener( `keydown`, escape )
         return () => {
@@ -109,11 +119,12 @@ export function SectionRail() {
     const current = sections.find( section => section.id === open )
 
     const toggle = ( id, event ) => {
+        trigger.current = event.currentTarget
         set_top( Math.max( 8, event.currentTarget.getBoundingClientRect().top - 8 ) )
         set_open( open === id ? null : id )
     }
 
-    return <nav aria-label="Sections" ref={ root }>
+    return <nav aria-label="Sections" data-rail ref={ root }>
         <Icons>
             { sections.map( ( { id, label, icon: Icon, count } ) => <li key={ id }>
                 <IconButton aria-controls={ open === id ? `rail-flyout` : undefined } aria-expanded={ open === id } aria-label={ count ? `${ label }, ${ count }` : label } onClick={ event => toggle( id, event ) } title={ label } type="button">

@@ -42,20 +42,25 @@ export const read_prefs = ( { path = WEB_PREFS_PATH } = {} ) => {
 }
 
 /**
- * Merge per-thread note changes: `null` deletes, text replaces. Past the cap
- * the oldest notes go first.
+ * Merge per-thread note changes: `null` or blank text deletes, text replaces.
+ * The host stamps `at` (client clocks can't skew eviction). Past the cap the
+ * oldest notes go first; notes written by this patch never do.
  * @param {Object} notes - Stored notes, thread_id → { text, at }
- * @param {Object} changes - thread_id → { text, at } | null
+ * @param {Object} changes - thread_id → { text } | null
+ * @param {number} [now=Date.now()] - Epoch ms for the stamp
  * @returns {Object} Merged notes
  */
-export const merge_notes = ( notes = {}, changes = {} ) => {
+export const merge_notes = ( notes = {}, changes = {}, now = Date.now() ) => {
     const merged = { ...notes }
+    const at = new Date( now ).toISOString()
     for( const [ thread_id, note ] of Object.entries( changes ) ) {
-        if( note === null ) delete merged[ thread_id ]
-        else merged[ thread_id ] = { text: note.text.trim(), at: note.at }
+        const text = note?.text?.trim()
+        if( text ) merged[ thread_id ] = { text, at }
+        else delete merged[ thread_id ]
     }
-    const newest_first = Object.entries( merged ).sort( ( [ , first ], [ , second ] ) => Date.parse( second.at ) - Date.parse( first.at ) )
-    return Object.fromEntries( newest_first.slice( 0, MAX_NOTES ) )
+    const fresh = entry => entry[ 0 ] in changes && merged[ entry[ 0 ] ] ? 1 : 0
+    const ranked = Object.entries( merged ).sort( ( first, second ) => fresh( second ) - fresh( first ) || Date.parse( second[ 1 ].at ) - Date.parse( first[ 1 ].at ) )
+    return Object.fromEntries( ranked.slice( 0, MAX_NOTES ) )
 }
 
 /**
@@ -67,7 +72,7 @@ export const merge_notes = ( notes = {}, changes = {} ) => {
  */
 export const patch_prefs = ( patch, { path = WEB_PREFS_PATH } = {} ) => {
     validate_prefs_patch( patch )
-    return mutate_json_store( path, stored => {
+    const written = mutate_json_store( path, stored => {
         const prefs = migrate( stored )
         const { view, notes, ...rest } = patch
         Object.assign( prefs, rest )
@@ -75,6 +80,10 @@ export const patch_prefs = ( patch, { path = WEB_PREFS_PATH } = {} ) => {
         if( notes ) prefs.notes = merge_notes( prefs.notes, notes )
         return prefs
     }, { fallback: default_prefs } )
+    // The marker stays on disk only
+    const published = { ...written }
+    delete published[ COMPACT_MARK ]
+    return published
 }
 
 /**

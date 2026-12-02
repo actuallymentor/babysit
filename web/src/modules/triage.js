@@ -29,8 +29,8 @@ const LOOP_ESCALATES = [ `ask`, `stuck`, `auth` ]
  * Whether a need reaches Needs you under the view toggles. Mirrors
  * `escalates` in web/server/views.js (the web image builds src/ alone, so
  * the client cannot import it): running loops escalate only ask/stuck/auth unless
- * `include_loops`; parked threads stay out unless `include_quiet` (the flag
- * outlived the Quiet drawer; the UI no longer offers it).
+ * `include_loops`. Parked (inactive) threads escalate like any other;
+ * `include_quiet` outlived the Quiet drawer and is ignored.
  * @param {Object} session - Normalized session
  * @param {string|null} need - Need kind
  * @param {Object} [view] - Prefs view
@@ -54,11 +54,11 @@ const raw_need = ( session, asks ) => {
 
 /**
  * Why a session needs the person, or null. Prefers the server's verdict and
- * derives one for servers that do not publish `needs` yet. Loops and quiet
- * threads pass the view toggles.
+ * derives one for servers that do not publish `needs` yet. Loops pass the
+ * view toggles.
  * @param {Object} session - Normalized session
  * @param {Object[]} asks - Open asks
- * @param {Object} [view] - Prefs view (`include_loops`, `include_quiet`)
+ * @param {Object} [view] - Prefs view (`include_loops`)
  */
 export const needs_of = ( session, asks = [], view = {} ) => {
     const need = raw_need( session, asks )

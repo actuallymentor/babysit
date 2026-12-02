@@ -213,7 +213,11 @@ export function Shell( { menu, has_update, update, children } ) {
     const new_button = <Button $bare $icon aria-label="New thread (n)" onClick={ () => new_thread() } title="New thread (n)" type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></Button>
 
     // Only the edge handle folds or unfolds the sidebar
-    const toggle_rail = () => patch_prefs( { view: { ...model.prefs.view, rail: !rail } } )
+    const toggle_rail = () => {
+        // A filter nobody can see must not keep narrowing the rail's flyouts
+        if( !rail ) set_ui( { search: false, query: `` } )
+        patch_prefs( { view: { ...model.prefs.view, rail: !rail } } )
+    }
 
     if( desktop ) return <Desktop $rail={ rail }>
         <Sidebar aria-label="Threads" data-sidebar>

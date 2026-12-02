@@ -92,6 +92,8 @@ export const use_shortcuts = () => {
                 n: () => set_ui( { sheet: {} } ),
                 // Search hides behind a magnifier: open the field (phone: on the Threads tab)
                 '/': () => {
+                    // Collapsed sidebar never expands by itself: search through the palette
+                    if( document.querySelector( `[data-rail]` ) ) return set_ui( { palette: true } )
                     if( !document.querySelector( `[data-sidebar]` ) && window.location.pathname !== `/threads` ) navigate( `/threads` )
                     open_search()
                 },

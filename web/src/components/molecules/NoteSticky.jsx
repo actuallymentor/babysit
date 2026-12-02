@@ -47,8 +47,7 @@ const Editor = styled.form`
 `
 
 /**
- * The thread's note to self: a post-it under the header with Edit and Done
- * (Done clears it). Hidden without a note unless the editor is open, which
+ * The thread's note to self: a post-it under the header with Edit and Clear. Hidden without a note unless the editor is open, which
  * the ⋯ menu's "Add note…" does through `ui.note_edit`. Notes live in the
  * host's web prefs only; the agent never sees them.
  * @param {Object} props
@@ -70,6 +69,9 @@ export function NoteSticky( { thread_id } ) {
     }, [ editing ] )
 
     const stop = () => set_ui( { note_edit: null } )
+
+    // Leaving the thread mid-edit must not reopen the editor on the next visit
+    useEffect( () => () => set_ui( ui => ui.note_edit === thread_id ? { note_edit: null } : {} ), [ thread_id ] )
     const save = event => {
         event?.preventDefault()
         if( draft.trim() !== ( note?.text || `` ) ) set_note( thread_id, draft )
@@ -85,13 +87,17 @@ export function NoteSticky( { thread_id } ) {
                 { note.at && <time>{ ago( note.at ) } ago</time> }
                 { note.at && `·` }
                 <button onClick={ () => set_ui( { note_edit: thread_id } ) } type="button">Edit</button>
-                <button onClick={ () => set_note( thread_id, `` ) } title="Clear the note" type="button">Done</button>
+                <button onClick={ () => set_note( thread_id, `` ) } title="Delete the note" type="button">Clear</button>
             </span> }
         </Head>
         { editing
             ? <Editor onSubmit={ save }>
                 <textarea aria-label="Note to self" data-note maxLength={ MAX_NOTE_CHARACTERS } onChange={ event => set_draft( event.target.value ) } onKeyDown={ event => {
-                    if( event.key === `Escape` ) stop()
+                    // Keep Escape away from the global shortcuts
+                    if( event.key === `Escape` ) {
+                        event.stopPropagation()
+                        stop()
+                    }
                     if( event.key === `Enter` && ( event.metaKey || event.ctrlKey ) ) save( event )
                 } } placeholder="What still needs doing? Only you see this." ref={ field } value={ draft } />
                 <div>
