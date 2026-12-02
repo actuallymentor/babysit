@@ -202,6 +202,20 @@ describe( `publisher`, () => {
         expect( world.files.fleet.recover ).toEqual( [ { id: `done-1`, name: `Finished`, status: `blocked`, blockers: [ `Intentionally closed` ] } ] )
     } )
 
+    it( `keeps archived threads out of Recover`, async () => {
+        const world = make_publisher( {
+            sessions: () => [
+                { babysit_id: `kept-1`, agent: `claude`, name: `Put away`, original_pwd: `/code/app`, tmux_session: `babysit-kept`, started_at: `2026-11-29T08:00:00.000Z`, archived_at: `2026-11-29T09:00:00.000Z` },
+                { babysit_id: `lost-1`, agent: `claude`, name: `Crashed`, original_pwd: `/code/app`, tmux_session: `babysit-lost`, started_at: `2026-11-29T08:00:00.000Z` },
+            ],
+            recover_candidates: async () => [ { id: `kept-1`, status: `recoverable` }, { id: `lost-1`, status: `recoverable` } ],
+        } )
+        await world.publisher.publish_all()
+        await world.publisher.settled()
+        await world.publisher.publish_all()
+        expect( world.files.fleet.recover.map( candidate => candidate.id ) ).toEqual( [ `lost-1` ] )
+    } )
+
     it( `flags archived history entries with their mark and a cached clone size`, async () => {
         const measured = []
         const world = make_publisher( {

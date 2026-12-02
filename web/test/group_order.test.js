@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { GROUP_MARGIN_MS, hold_order, settle_groups } from '../src/modules/group_order.js'
+import { GROUP_MARGIN_MS, ROW_MARGIN_MS, hold_order, settle_groups, settle_rows } from '../src/modules/group_order.js'
 
 const MINUTE = 60_000
 const NOW = Date.parse( `2026-12-01T12:00:00Z` )
@@ -47,4 +47,27 @@ test( `hold_order keeps the shown order and appends unseen items`, () => {
     const rows = [ { thread_id: `c` }, { thread_id: `new` }, { thread_id: `a` }, { thread_id: `b` } ]
     assert.deepEqual( hold_order( [ `a`, `b`, `c` ], rows, row => row.thread_id ).map( row => row.thread_id ), [ `a`, `b`, `c`, `new` ] )
     assert.deepEqual( hold_order( [], [ `y`, `x` ] ), [ `y`, `x` ] )
+} )
+
+// ── settle_rows ─────────────────────────────────────────────────────
+
+const MIN = 60_000
+const row = ( thread_id, recent_at, extra = {} ) => ( { thread_id, recent_at, ...extra } )
+const flat = () => 0
+const ids = rows => rows.map( entry => entry.thread_id )
+
+test( `rows keep their place until clearly fresher than the row above`, () => {
+    const shown = [ `a`, `b`, `c` ]
+    // b ticked 3 min past a: stays put
+    assert.deepEqual( ids( settle_rows( shown, [ row( `a`, 10 * MIN ), row( `b`, 13 * MIN ), row( `c`, 0 ) ], flat ) ), [ `a`, `b`, `c` ] )
+    // c is now well past both: climbs to the top
+    assert.deepEqual( ids( settle_rows( shown, [ row( `a`, 10 * MIN ), row( `b`, 13 * MIN ), row( `c`, 13 * MIN + ROW_MARGIN_MS + 1 ) ], flat ) ), [ `c`, `a`, `b` ] )
+} )
+
+test( `tiers win at once; new rows slot in by tier and recency`, () => {
+    const tier = entry => entry.pinned ? 0 : 10
+    // A freshly pinned row jumps above unpinned ones even when older
+    assert.deepEqual( ids( settle_rows( [ `a`, `b` ], [ row( `a`, 10 * MIN ), row( `b`, 0, { pinned: true } ) ], tier ) ), [ `b`, `a` ] )
+    // An unseen row goes where its recency puts it
+    assert.deepEqual( ids( settle_rows( [ `a`, `b` ], [ row( `a`, 10 * MIN ), row( `b`, 5 * MIN ), row( `n`, 7 * MIN ) ], flat ) ), [ `a`, `n`, `b` ] )
 } )

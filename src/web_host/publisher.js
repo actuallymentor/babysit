@@ -266,11 +266,13 @@ export const create_publisher = ( {
         if( recovering || now() - recover_at < RECOVER_REFRESH_MS ) return
         recover_at = now()
         const names = new Map( records.map( session => [ session.babysit_id, session.name || null ] ) )
+        // Archived threads live in the Archive drawer (wake, close for good), never in Recover
+        const archived = new Set( records.filter( session => session.archived_at ).map( session => session.babysit_id ) )
         recovering = Promise.resolve()
             .then( recover_candidates )
             .then( results => {
                 recover = ( results || [] )
-                    .filter( result => result && result.status !== `active` && IDENTIFIER.test( result.id || `` ) )
+                    .filter( result => result && result.status !== `active` && IDENTIFIER.test( result.id || `` ) && !archived.has( result.id ) )
                     .map( result => ( { id: result.id, name: names.get( result.id ) ?? null, status: result.status, blockers: result.reason ? [ result.reason ] : [] } ) )
             } )
             .catch( error => log.debug( `Recover candidates unavailable: ${ error.message }` ) )

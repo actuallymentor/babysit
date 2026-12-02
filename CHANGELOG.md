@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.19.2 — 2026-12-02
+
+### Added
+- Web sidebar: a Group by repo toggle beside the Threads heading (same synced setting as the View menu).
+
+### Changed
+- Web sidebar: threads move up only when clearly fresher (5+ minutes) than the row above, so a busy list stops jumping; pins and the State sort's columns still apply at once. Loops settle the same way.
+
+### Fixed
+- Web: archived threads no longer also show under Recover.
+
 ## 2.19.1 — 2026-12-02
 
 ### Fixed

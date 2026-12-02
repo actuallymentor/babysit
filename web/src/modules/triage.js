@@ -138,6 +138,14 @@ export const rank_needs = ( rows, order = null ) => rows
 const STATE_ORDER = [ `needs`, `running`, `waiting`, `idle` ]
 
 /**
+ * The part of a row's sort place that recency never overrides: pins first,
+ * then (State sort) the column. Calm ordering settles recency inside a tier.
+ * @param {string} sort - `recent` or `state`
+ * @returns {Function} Row → number, lower first
+ */
+export const row_tier = sort => row => ( row.pinned ? 0 : 10 ) + ( sort === `state` ? STATE_ORDER.indexOf( column_of( row ) ) : 0 )
+
+/**
  * Sort rows: pins first, then Recent (activity time) or State (column order).
  * @param {Object[]} rows - Thread rows
  * @param {string} sort - `recent` or `state`

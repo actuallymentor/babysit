@@ -312,6 +312,13 @@ try {
         const prefs = await posted( request => request.body?.kind === `prefs` && request.body.patch.view )
         assert.equal( prefs.body.patch.view.group_repo, false )
         await page.waitForFunction( () => !document.querySelector( `[aria-label="New thread in babysit"]` ) )
+
+        // The quick toggle beside the Threads heading flips it back in one click
+        await page.keyboard.press( `Escape` )
+        assert.equal( await page.$eval( `button[aria-label="Group by repo"]`, button => button.getAttribute( `aria-pressed` ) ), `false` )
+        await page.click( `button[aria-label="Group by repo"]` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.group_repo === true )
+        await page.waitForSelector( `[aria-label="New thread in babysit"]` )
     } )
 
     await step( `loops: own section, routine runs stay out of Needs you until + Loops`, async () => {

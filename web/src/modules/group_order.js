@@ -62,3 +62,48 @@ export const hold_order = ( shown, items, key_of = item => item ) => {
         .sort( ( first, second ) => first.rank - second.rank )
         .map( ( { item } ) => item )
 }
+
+/** A thread passes the row directly above only when this much fresher. */
+export const ROW_MARGIN_MS = 5 * 60_000
+
+/**
+ * Next row order inside one list, from the order last shown. Like
+ * `settle_groups`, but rows also carry a tier (pinned first, then the State
+ * sort's column) that always wins: a row in a better tier moves up at once,
+ * inside a tier it passes its upper neighbour only when more than `margin_ms`
+ * fresher. New rows slot in where their tier and recency put them.
+ * @param {string[]} remembered - Thread ids in the order last shown
+ * @param {Object[]} rows - Current rows (`thread_id`, `recent_at`)
+ * @param {Function} tier_of - Row → number, lower first
+ * @param {number} [margin_ms=ROW_MARGIN_MS]
+ * @returns {Object[]} Rows, top first
+ */
+export const settle_rows = ( remembered, rows, tier_of, margin_ms = ROW_MARGIN_MS ) => {
+
+    const by_id = new Map( rows.map( row => [ row.thread_id, row ] ) )
+    const recent = row => row.recent_at || 0
+    // Must `second` sit above `first`? Tier first, then a clear recency lead
+    const outranks = ( second, first ) => tier_of( second ) !== tier_of( first )
+        ? tier_of( second ) < tier_of( first )
+        : recent( second ) - recent( first ) > margin_ms
+
+    const kept = [ ...new Set( remembered ) ].filter( id => by_id.has( id ) ).map( id => by_id.get( id ) )
+    const fresh = rows.filter( row => !kept.includes( row ) )
+    const order = fresh.reduce( ( list, row ) => {
+        const at = list.findIndex( other => tier_of( row ) < tier_of( other ) || tier_of( row ) === tier_of( other ) && recent( row ) > recent( other ) )
+        return at < 0 ? [ ...list, row ] : [ ...list.slice( 0, at ), row, ...list.slice( at ) ]
+    }, kept )
+
+    // Each swap fixes one inversion of (tier, recency), so the passes end
+    let moved = true
+    while( moved ) {
+        moved = false
+        for( let index = 1; index < order.length; index++ ) {
+            if( !outranks( order[ index ], order[ index - 1 ] ) ) continue
+            order.splice( index - 1, 2, order[ index ], order[ index - 1 ] )
+            moved = true
+        }
+    }
+    return order
+
+}

@@ -9,7 +9,7 @@ import { Switch } from '../atoms/Switch.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { ClosedRow, ThreadRow } from '../molecules/ThreadRow.jsx'
 import { NeedsToggles } from '../molecules/NeedsToggles.jsx'
-import { group_rows, is_loop, matches, nest_forks, sort_rows } from '../../modules/triage.js'
+import { group_rows, is_loop, matches, nest_forks, row_tier, sort_rows } from '../../modules/triage.js'
 import { use_model } from '../../modules/triage.js'
 import { use_calm_order, use_freeze } from '../../hooks/use_calm_order.js'
 import { use_section_open } from '../../hooks/use_section_open.js'
@@ -94,6 +94,10 @@ const Corner = styled.div`
     top: 0.25rem;
 `
 
+const GroupToggle = styled( Button ).attrs( { $bare: true, $icon: true, type: `button` } )`
+    color: ${ ( { $on } ) => $on ? `var(--primary)` : `var(--muted)` };
+`
+
 const RepoHeader = styled.h3`
     align-items: center;
     color: var(--muted);
@@ -176,7 +180,7 @@ function ViewMenu( { view, set_view, selecting, toggle_selecting } ) {
     }, [ open ] )
 
     return <ViewAnchor ref={ anchor }>
-        <ViewButton $changed={ view.sort !== `recent` || !view.group_repo } aria-expanded={ open } aria-haspopup="dialog" aria-label="View options" onClick={ () => set_open( !open ) } title="View options">
+        <ViewButton $changed={ view.sort !== `recent` } aria-expanded={ open } aria-haspopup="dialog" aria-label="View options" onClick={ () => set_open( !open ) } title="View options">
             <SlidersHorizontal aria-hidden="true" strokeWidth={ 1.5 } />
         </ViewButton>
         { open && <ViewPanel aria-label="View options" role="dialog">
@@ -317,10 +321,13 @@ export function ThreadList( { new_thread } ) {
     const lists = section_lists( model, query )
     const natural_groups = view.group_repo ? group_rows( lists.threads ) : [ { key: `all`, rows: lists.threads } ]
 
-    // Calm order: groups settle with a margin; frozen while pointing at the list
+    // Calm order: groups and rows settle with a margin (rows: minutes; pins and
+    // State columns still win at once); frozen while pointing at the list
     const calm = use_calm_order( {
         groups: natural_groups,
         lists: { needs: lists.needs, loops: lists.loops },
+        tier_of: row_tier( view.sort ),
+        settled: { loops: row_tier( `recent` ) },
     }, frozen )
     const { needs, loops } = calm.lists
     const groups = calm.groups.map( group => ( { ...group, rows: nest_forks( group.rows ) } ) )
@@ -385,7 +392,13 @@ export function ThreadList( { new_thread } ) {
                     <ul>{ group.rows.map( row => <ThreadRow key={ row.thread_id } { ...row_props( row, view.group_repo ? `grouped` : `list` ) } /> ) }</ul>
                 </div> ) }
             </details>
-            <Corner><ViewMenu selecting={ selecting } set_view={ set_view } toggle_selecting={ toggle_selecting } view={ view } /></Corner>
+            <Corner>
+                { /* One click between repo groups and one flat list; the same synced pref as the View menu */ }
+                <GroupToggle $on={ view.group_repo } aria-label="Group by repo" aria-pressed={ view.group_repo } onClick={ () => set_view( { group_repo: !view.group_repo } ) } title={ view.group_repo ? `Grouped by repo: show one list` : `Group by repo` }>
+                    <FolderGit2 aria-hidden="true" strokeWidth={ 1.5 } />
+                </GroupToggle>
+                <ViewMenu selecting={ selecting } set_view={ set_view } toggle_selecting={ toggle_selecting } view={ view } />
+            </Corner>
         </CornerSection>
 
         { /* Loops: repeat-queue sessions, out of the repo groups */ }
