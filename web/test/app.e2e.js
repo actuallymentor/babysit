@@ -217,10 +217,11 @@ try {
         await page.click( `${ rail } [aria-label="Refresh summary"]` )
         await posted( request => request.path === `/api/sessions/bs-run/actions` && request.body.action === `summarize` )
         await page.waitForSelector( `${ rail } [aria-label="Refreshing summary"][disabled]` )
-        assert.equal( await text_of( page, `${ rail } footer` ), `Refreshing…` )
+        // Waits, not instant reads: a late prefs echo from the fold step can briefly fold the rail
+        await page.waitForFunction( css => document.querySelector( `${ css } footer` )?.textContent === `Refreshing…` || document.querySelector( css )?.textContent.includes( `Refreshed at` ), {}, rail )
         await page.waitForFunction( css => document.querySelector( css ).textContent.includes( `Refreshed at` ), { timeout: 8_000 }, rail )
         await page.waitForSelector( `${ rail } [aria-label="Refresh summary"]:not([disabled])` )
-        assert.match( await text_of( page, `${ rail } footer` ), /^Updated \d{1,2}:\d{2}.* · just now$/ )
+        await page.waitForFunction( css => /^Updated \d{1,2}:\d{2}.* · just now$/.test( document.querySelector( `${ css } footer` )?.textContent || `` ), {}, rail )
 
         // Phone: the button sits beside the one-line strip
         const phone = await open_page( { width: 390, height: 844, mobile: true } )
