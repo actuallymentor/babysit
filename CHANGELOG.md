@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.20.4 — 2026-12-02
+
+### Changed
+- Web: the Brief no longer opens by itself after 2 h away, on any screen (2.19.3 only stopped it on phones); open it from ⌘K or the Board. The web app stops stamping presence.
+
 ## 2.20.3 — 2026-12-02
 
 ### Fixed

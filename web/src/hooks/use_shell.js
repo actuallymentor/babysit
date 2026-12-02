@@ -2,27 +2,8 @@ import { useEffect, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { open_search } from '../components/molecules/SidebarSearch.jsx'
 import { close, mark_read, restart, toggle_freeze } from '../modules/actions.js'
-import { DESKTOP_QUERY } from './use_media.js'
-import { get_state, on_launch_result, patch_prefs, set_ui, start_live, use_store } from '../modules/store.js'
+import { get_state, on_launch_result, set_ui, start_live, use_store } from '../modules/store.js'
 import { select_model } from '../modules/triage.js'
-
-const AWAY_MS = 2 * 60 * 60_000
-const PRESENCE_EVERY_MS = 5 * 60_000
-const PRESENCE_KEY = `babysit.presence_at`
-
-// Private mode or blocked storage: the host stamp alone throttles
-const read_presence = () => {
-    try {
-        return Number( localStorage.getItem( PRESENCE_KEY ) ) || 0
-    } catch {
-        return 0
-    }
-}
-const write_presence = at => {
-    try {
-        localStorage.setItem( PRESENCE_KEY, String( at ) )
-    } catch { /* see read_presence */ }
-}
 
 /** Thread the keyboard acts on: the open one, else the list cursor. */
 const target_row = pathname => {
@@ -119,16 +100,13 @@ export const use_shortcuts = () => {
 
 /**
  * App lifecycle signals: open the live connection, follow launches to their
- * thread, mirror the needs-you count in the tab title and PWA badge, record
- * presence (throttled, host-synced) and open the brief after 2 h away (desktop only).
+ * thread, mirror the needs-you count in the tab title and PWA badge.
+ * The brief never opens by itself: returning lands on the list.
  */
 export const use_app_signals = () => {
 
     const navigate = useNavigate()
     const count = use_store( state => select_model( state ).needs.length )
-    // Fresh host prefs only: the cached snapshot would misjudge presence and the brief
-    const prefs_loaded = use_store( state => Boolean( state.snapshot?.prefs ) && state.loaded && !state.stale )
-    const checked = useRef( false )
 
     useEffect( () => {
         start_live()
@@ -141,31 +119,5 @@ export const use_app_signals = () => {
         if( count && navigator.setAppBadge ) navigator.setAppBadge( count ).catch( () => {} )
         if( !count && navigator.clearAppBadge ) navigator.clearAppBadge().catch( () => {} )
     }, [ count ] )
-
-    // Brief after a long absence, judged once against the host's last presence
-    useEffect( () => {
-        if( !prefs_loaded || checked.current ) return
-        checked.current = true
-        const { last_active_at } = select_model( get_state() ).prefs
-        // Phones open straight to the list: the brief would cover the whole screen
-        const desktop = window.matchMedia( DESKTOP_QUERY ).matches
-        if( desktop && last_active_at && Date.now() - last_active_at >= AWAY_MS ) set_ui( { brief: true } )
-
-        // At most one write per PRESENCE_EVERY_MS across reloads, tabs and devices:
-        // this browser's last write and the host's stamp both count
-        const mark_present = () => {
-            const stamped = Math.max( read_presence(), select_model( get_state() ).prefs.last_active_at || 0 )
-            if( document.visibilityState !== `visible` || Date.now() - stamped < PRESENCE_EVERY_MS ) return
-            write_presence( Date.now() )
-            patch_prefs( { last_active_at: new Date().toISOString() } )
-        }
-        mark_present()
-        const timer = setInterval( mark_present, 60_000 )
-        document.addEventListener( `visibilitychange`, mark_present )
-        return () => {
-            clearInterval( timer )
-            document.removeEventListener( `visibilitychange`, mark_present )
-        }
-    }, [ prefs_loaded ] )
 
 }
