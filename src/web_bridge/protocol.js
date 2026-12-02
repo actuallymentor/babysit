@@ -117,11 +117,18 @@ export const checked_text = ( text, { max_bytes = MAX_TEXT_BYTES, what = `Messag
 
 }
 
+/**
+ * Display-name characters that never belong in a name: C0/C1 controls, bidi
+ * overrides and isolates (Trojan Source look-alikes), line/paragraph
+ * separators, and lone surrogates (half an emoji).
+ */
+export const UNSAFE_NAME = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u2028\u2029]|\p{Cs}/u
+
 const checked_name = ( name, what = `Name` ) => {
 
     if( typeof name !== `string` || !name.trim() ) fail( `${ what } is empty` )
     if( name.length > MAX_NAME_CHARACTERS ) fail( `${ what } is too long` )
-    if( /[\u0000-\u001f\u007f-\u009f]/u.test( name ) ) fail( `${ what } contains control characters` )
+    if( UNSAFE_NAME.test( name ) ) fail( `${ what } contains control characters` )
 
     return name
 

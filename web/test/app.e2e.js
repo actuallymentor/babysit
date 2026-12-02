@@ -34,9 +34,10 @@ const posted = async ( match, timeout = 5_000 ) => {
 
 const host_posts = kind => fixture.requests.filter( request => request.path === `/api/host` && request.body?.kind === kind )
 
-const open_page = async ( { width = 1280, height = 820, mobile = false } = {} ) => {
+const open_page = async ( { width = 1280, height = 820, mobile = false, init = null } = {} ) => {
     const page = await browser.newPage()
     page.on( `pageerror`, error => errors.push( error.message ) )
+    if( init ) await page.evaluateOnNewDocument( init )
     await page.setViewport( { width, height, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: 1 } )
     await page.goto( fixture.origin, { waitUntil: `networkidle2` } )
     if( await page.$( `input[name="access-key"]` ) ) {
@@ -592,10 +593,45 @@ try {
         const fit = await phone.evaluate( () => {
             const dialog = document.querySelector( `dialog[open]` )
             const list = document.querySelector( `#repo-list` ).getBoundingClientRect()
-            const footer = dialog.querySelector( `button[type="submit"]` ).closest( `div` ).getBoundingClientRect()
-            return { flows: getComputedStyle( document.querySelector( `#repo-list` ) ).position === `static`, above_footer: list.top < footer.top, no_hscroll: dialog.scrollWidth <= dialog.clientWidth }
+            const footer = dialog.querySelector( `button[type="submit"]` ).parentElement.getBoundingClientRect()
+            return { flows: getComputedStyle( document.querySelector( `#repo-list` ) ).position === `static`, above_footer: list.bottom <= footer.top, no_hscroll: dialog.scrollWidth <= dialog.clientWidth }
         } )
         assert.deepEqual( fit, { flows: true, above_footer: true, no_hscroll: true } )
+
+        // Arrow keys keep the active repo visible inside the short list
+        for( let presses = 0; presses < 4; presses++ ) await phone.keyboard.press( `ArrowDown` )
+        const visible = await phone.evaluate( () => {
+            const list = document.querySelector( `#repo-list` ).getBoundingClientRect()
+            const item = document.querySelector( `#repo-list [data-active="true"]` ).getBoundingClientRect()
+            return item.top >= list.top - 1 && item.bottom <= list.bottom + 1
+        } )
+        assert.equal( visible, true )
+        await phone.close()
+    } )
+
+    await step( `phone: sheet lifts above an overlaid keyboard, not above a pinch-zoom`, async () => {
+        // iOS-style keyboard: the layout viewport keeps its height, the visual viewport shrinks
+        const fake_viewport = () => {
+            const viewport = new EventTarget()
+            Object.assign( viewport, { height: innerHeight, offsetTop: 0, scale: 1 } )
+            Object.defineProperty( window, `visualViewport`, { value: viewport } )
+            window.__viewport = ( patch ) => {
+                Object.assign( viewport, patch )
+                viewport.dispatchEvent( new Event( `resize` ) )
+            }
+        }
+        const phone = await open_page( { width: 375, height: 667, mobile: true, init: fake_viewport } )
+        await phone.keyboard.press( `n` )
+        await phone.waitForSelector( `dialog[open]` )
+        const lift = () => phone.$eval( `dialog[open]`, dialog => [ dialog.style.getPropertyValue( `--keyboard` ), Math.round( innerHeight - dialog.getBoundingClientRect().bottom ) ] )
+
+        await phone.evaluate( () => window.__viewport( { height: 667 - 300 } ) )
+        await phone.waitForFunction( () => document.querySelector( `dialog[open]` ).style.getPropertyValue( `--keyboard` ) === `300px` )
+        await wait( 600 ) // the sheet's rise animation
+        assert.deepEqual( await lift(), [ `300px`, 300 ] )
+
+        await phone.evaluate( () => window.__viewport( { height: 667 / 2, scale: 2 } ) )
+        await phone.waitForFunction( () => document.querySelector( `dialog[open]` ).style.getPropertyValue( `--keyboard` ) === `0px` )
         await phone.close()
     } )
 

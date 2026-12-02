@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
-import { read_thread_meta, update_thread_meta } from '../src/threads/journal.js'
+import { append_journal, read_thread_meta, update_thread_meta } from '../src/threads/journal.js'
+import { checked_display_name } from '../src/web_host/rename.js'
 import { build_title_prompt, create_titler, parse_title } from '../src/threads/title.js'
 
 let dir
@@ -35,7 +36,9 @@ const titler_for = ( { session = {}, answer = `Fix login redirect loop`, ...rest
     return { titler, prompts, renames }
 }
 
-const USER = text => ( { kind: `user`, text } )
+// Journaled like ingest does, so entries carry ids
+let seq = 0
+const USER = text => append_journal( `t1`, [ { kind: `user`, text, source_id: `user:${ ++seq }` } ], store )[0]
 
 describe( `auto title`, () => {
 
@@ -47,6 +50,7 @@ describe( `auto title`, () => {
         expect( prompts[0] ).not.toContain( `also add tests` )
         expect( await titler.offer( [ USER( `another` ) ] ) ).toBe( null )
         expect( renames ).toEqual( [ `Fix login redirect loop` ] )
+        expect( prompts ).toHaveLength( 1 )
         expect( read_thread_meta( `t1`, store ).auto_title ).toBe( `done` )
     } )
 
@@ -61,8 +65,16 @@ describe( `auto title`, () => {
         expect( renamed.prompts ).toEqual( [] )
     } )
 
+    it( `leaves older threads alone: a later message is not the first`, async () => {
+        USER( `journaled before the upgrade` )
+        const { titler, prompts } = titler_for()
+        expect( await titler.offer( [ USER( `ok do it` ) ] ) ).toBe( null )
+        expect( prompts ).toEqual( [] )
+        expect( read_thread_meta( `t1`, store ).auto_title ).toBeUndefined()
+    } )
+
     it( `never retries a thread that was tried before (restart)`, async () => {
-        update_thread_meta( `t1`, { auto_title: `pending` }, store )
+        update_thread_meta( `t1`, { auto_title: `claimed` }, store )
         const { titler, prompts } = titler_for()
         expect( await titler.offer( [ USER( `x` ) ] ) ).toBe( null )
         expect( prompts ).toEqual( [] )
@@ -75,7 +87,7 @@ describe( `auto title`, () => {
         } } )
         expect( await titler.offer( [ USER( `x` ) ] ) ).toBe( null )
         expect( renames ).toEqual( [] )
-        expect( read_thread_meta( `t1`, store ).name ).toBe( `person picked` )
+        expect( read_thread_meta( `t1`, store ) ).toMatchObject( { name: `person picked`, auto_title: `named` } )
     } )
 
     it( `survives model failure and the kill switch`, async () => {
@@ -83,6 +95,7 @@ describe( `auto title`, () => {
             throw new Error( `HTTP 529` )
         } } )
         expect( await failing.titler.offer( [ USER( `x` ) ] ) ).toBe( null )
+        expect( read_thread_meta( `t1`, store ).auto_title ).toBe( `failed` )
 
         const off = titler_for( { enabled: false } )
         expect( await off.titler.offer( [ USER( `x` ) ] ) ).toBe( null )
@@ -97,7 +110,19 @@ describe( `auto title`, () => {
         expect( parse_title( `` ) ).toBe( null )
         expect( parse_title( `12345` ) ).toBe( null )
         expect( parse_title( `x`.repeat( 200 ) ).length ).toBe( 60 )
+        expect( parse_title( `- all` ) ).toBe( null )
+        expect( parse_title( `Fix\u200Bbug \u202Egnp.exe` ) ).toBe( `Fixbug gnp.exe` )
+        expect( parse_title( `Family 👨\u200D👩\u200D👧 photos` ) ).toBe( `Family 👨\u200D👩\u200D👧 photos` )
+        // Never half an emoji
+        expect( parse_title( `${ `a`.repeat( 59 ) }😀😀` ) ).toBe( `${ `a`.repeat( 59 ) }😀` )
         expect( build_title_prompt( `do the thing` ) ).toContain( `<message>\ndo the thing\n</message>` )
+    } )
+
+    it( `every rename path refuses direction tricks and broken emoji`, () => {
+        expect( () => checked_display_name( `invoice\u202Etxt.exe` ) ).toThrow( /direction/ )
+        expect( () => checked_display_name( `line\u2028break` ) ).toThrow()
+        expect( () => checked_display_name( `half \ud83d` ) ).toThrow()
+        expect( checked_display_name( `Ship it 🚀` ) ).toBe( `Ship it 🚀` )
     } )
 
 } )

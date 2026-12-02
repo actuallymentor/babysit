@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.21.1 — 2026-12-03
+
+### Fixed
+- Auto-title: older unnamed threads are never titled from a later message; the claim is atomic across monitors; a failed attempt is recorded (`failed`), not left pending.
+- Names (every rename path, web included) refuse bidi overrides, line separators and half emoji; auto-titles also drop invisible characters, `all` and a leading `-`.
+- Phone sheets: pinch-zoom no longer lifts the sheet like a keyboard; the repo list fits above the keyboard and footer; arrow keys scroll the list only.
+- New-thread Name placeholder says blank names come from your first message.
+
 ## 2.21.0 — 2026-12-03
 
 ### Added

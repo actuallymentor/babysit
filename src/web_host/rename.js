@@ -2,7 +2,7 @@ import { list_stored_sessions, update_session } from '../sessions/store.js'
 import { thread_id_of } from '../threads/identity.js'
 import { update_thread_meta } from '../threads/journal.js'
 import { set_status_label } from '../tmux/session.js'
-import { MAX_NAME_CHARACTERS } from '../web_bridge/protocol.js'
+import { MAX_NAME_CHARACTERS, UNSAFE_NAME } from '../web_bridge/protocol.js'
 import { frozen_status_label } from '../cli/freeze.js'
 import { log } from '../utils/log.js'
 
@@ -23,7 +23,7 @@ export const checked_display_name = name => {
     if( !clean ) throw new Error( `Name is empty` )
     if( clean.length > MAX_NAME_CHARACTERS ) throw new Error( `Name is longer than ${ MAX_NAME_CHARACTERS } characters` )
     if( /^\d+$/.test( clean ) ) throw new Error( `A name cannot be only digits; numbers are reserved for babysit open N` )
-    if( /[\u0000-\u001f\u007f-\u009f]/u.test( clean ) ) throw new Error( `Name cannot contain control characters` )
+    if( UNSAFE_NAME.test( clean ) ) throw new Error( `Name cannot contain control or direction characters` )
 
     return clean
 

@@ -50,9 +50,10 @@ const Dialog = styled.dialog`
 `
 
 /**
- * Soft keyboard height as `--keyboard` on the dialog. iOS overlays the keyboard
- * without shrinking the layout viewport (so `dvh` ignores it); visualViewport does not.
- * Android resizes the layout viewport, so this stays 0 there.
+ * Soft keyboard height as `--keyboard` on the dialog: the part of the layout
+ * viewport the visual viewport no longer shows. Covers browsers that overlay
+ * the keyboard without shrinking the layout viewport (iOS; `dvh` ignores it).
+ * Pinch-zoom shrinks the visual viewport too, so a zoomed page counts as no keyboard.
  * @param {Object} ref - Dialog ref
  */
 const use_keyboard = ref => useEffect( () => {
@@ -60,9 +61,12 @@ const use_keyboard = ref => useEffect( () => {
     const viewport = window.visualViewport
     if( !viewport ) return
 
+    let last = null
     const measure = () => {
-        const covered = Math.max( 0, window.innerHeight - viewport.height - viewport.offsetTop )
-        ref.current?.style.setProperty( `--keyboard`, `${ Math.round( covered ) }px` )
+        const covered = viewport.scale > 1.01 ? 0 : Math.max( 0, Math.round( window.innerHeight - viewport.height - viewport.offsetTop ) )
+        if( covered === last ) return
+        last = covered
+        ref.current?.style.setProperty( `--keyboard`, `${ covered }px` )
     }
 
     measure()
