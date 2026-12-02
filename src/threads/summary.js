@@ -24,6 +24,8 @@ import { append_journal, read_thread_meta, update_thread_meta } from './journal.
 
 export const MIN_NEW_CHARS = 200
 export const RUNNING_INTERVAL_MS = 10 * 60_000
+// Manual refreshes: at most one model call per window per thread
+export const FORCE_FLOOR_MS = 30_000
 const MAX_INPUT_CHARS = 16_000
 const MAX_TLDR = 160
 const MAX_SUMMARY = 400
@@ -243,17 +245,23 @@ export const create_summarizer = ( { thread_id, model, enabled = true, on_change
     // Rolling context that survives a summary, so a manual refresh has something to read
     let recent = ``
     let in_flight = null
+    // One follow-up run behind the current call; later asks merge into it
+    let queued = null
+    let follow_up = null
     let last_at = now()
+    let forced_at = -Infinity
+    let last_verdict = null
 
-    const summarize = async ( { turn_end, turn_id, force } ) => {
-        const text = force ? recent : pending
-        // A refresh re-reads old context: a TL;DR only for a stretch that is actually new
+    const summarize = async ( { turn_end, turn_id, force, idle } ) => {
+        // Enough new text: a normal stretch (TL;DR, turn pairing). A refresh with
+        // little new re-reads the rolling context and leaves `pending` alone
         const fresh = pending.trim().length >= MIN_NEW_CHARS
-        pending = ``
+        const text = fresh ? pending : recent
+        if( fresh ) pending = ``
         last_at = now()
 
         const meta = read_thread_meta( thread_id, store )
-        const verdict = parse_summary( await model( build_summary_prompt( { text, summary: meta.summary, plan: meta.plan, turn_end } ) ) )
+        const verdict = parse_summary( await model( build_summary_prompt( { text, summary: meta.summary, plan: meta.plan, turn_end: turn_end || idle } ) ) )
         if( !verdict ) throw new Error( `model answered without a summary` )
 
         if( verdict.substantial && verdict.tldr && fresh ) append_journal( thread_id, [ { kind: `tldr`, text: verdict.tldr, ...turn_id ? { turn_id } : {}, meta: { turn_end } } ], store )
@@ -269,8 +277,64 @@ export const create_summarizer = ( { thread_id, model, enabled = true, on_change
                 summary_at: at,
             } ), store )
         }
+        last_verdict = verdict
         on_change()
         return verdict
+    }
+
+    /**
+     * @param {Object} [options]
+     * @param {boolean} [options.turn_end=false] - Refresh summary and plan too
+     * @param {string} [options.turn_id] - The turn's reply, so the TL;DR pairs with it
+     * @param {boolean} [options.force=false] - Manual refresh: write summary and plan now, however little is new
+     * @param {boolean} [options.idle=false] - The agent sits idle (prompt state only; no turn pairing)
+     * @returns {Promise<Object|null>} Verdict (`cached: true` inside the refresh floor), or null when skipped
+     */
+    const run = ( { turn_end = false, turn_id = null, force = false, idle = false } = {} ) => {
+
+        if( !enabled || !model ) return Promise.resolve( null )
+
+        // Busy: a turn end or refresh waits for one shared follow-up run
+        if( in_flight ) {
+            if( !turn_end && !force ) return Promise.resolve( null )
+            queued = {
+                turn_end: turn_end || Boolean( queued?.turn_end ),
+                turn_id: turn_id || queued?.turn_id || null,
+                force: force || Boolean( queued?.force ),
+                idle: idle || Boolean( queued?.idle ),
+            }
+            follow_up ||= in_flight.then( () => {
+                const options = queued
+                queued = null
+                follow_up = null
+                return run( options )
+            } )
+            return follow_up
+        }
+
+        const fresh = pending.trim().length >= MIN_NEW_CHARS
+        if( force && !fresh ) {
+            // Nothing read yet (fresh monitor): no call, no rewrite from thin air
+            if( !recent.trim() ) return Promise.resolve( null )
+            // Spam floor: one paid refresh per window, whoever asks
+            if( now() - forced_at < FORCE_FLOOR_MS ) return Promise.resolve( last_verdict && { ...last_verdict, cached: true } )
+        }
+        if( !force && !fresh ) {
+            last_at = now()
+            return Promise.resolve( null )
+        }
+        if( force ) forced_at = now()
+
+        in_flight = summarize( { turn_end, turn_id, force, idle } )
+            .catch( error => {
+                log.info( `Thread summary skipped for ${ thread_id }: ${ error.message }` )
+                return null
+            } )
+            .finally( () => {
+                in_flight = null
+            } )
+        return in_flight
+
     }
 
     return {
@@ -289,34 +353,13 @@ export const create_summarizer = ( { thread_id, model, enabled = true, on_change
         /** Whether a model can answer at all (the web offers Refresh only then) */
         available: () => Boolean( enabled && model ),
 
+        /** Whether there is anything to summarize on demand */
+        has_context: () => Boolean( recent.trim() ),
+
         /** While running: every RUNNING_INTERVAL_MS */
         due: () => now() - last_at >= RUNNING_INTERVAL_MS,
 
-        /**
-         * @param {Object} [options]
-         * @param {boolean} [options.turn_end=false] - Refresh summary and plan too
-         * @param {string} [options.turn_id] - The turn's reply, so the TL;DR pairs with it
-         * @param {boolean} [options.force=false] - Manual refresh: rewrite from recent context, however little is new
-         * @returns {Promise<Object|null>} Verdict, or null when skipped
-         */
-        run( { turn_end = false, turn_id = null, force = false } = {} ) {
-            if( !enabled || !model ) return Promise.resolve( null )
-            // A refresh during a call rides along with it
-            if( in_flight ) return force ? in_flight : Promise.resolve( null )
-            if( !force && pending.trim().length < MIN_NEW_CHARS ) {
-                last_at = now()
-                return Promise.resolve( null )
-            }
-            in_flight = summarize( { turn_end, turn_id, force } )
-                .catch( error => {
-                    log.info( `Thread summary skipped for ${ thread_id }: ${ error.message }` )
-                    return null
-                } )
-                .finally( () => {
-                    in_flight = null
-                } )
-            return in_flight
-        },
+        run,
 
     }
 

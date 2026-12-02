@@ -98,7 +98,7 @@ export function Rail( { plan, where, summary, open, toggle, report, refresh = nu
         { /* A closed or archived thread's summary is history, not a live view */ }
         <footer>
             { live
-                ? <p title={ `Rebuilt each turn${ plan.length ? ` from the agent's own plan` : `` }` }>{ at ? <UpdatedAt at={ at } /> : `Rebuilt each turn` }</p>
+                ? <p title={ `Rebuilt each turn${ plan.length ? ` from the agent's own plan` : `` }` }>{ at || refresh?.busy ? <UpdatedAt at={ at } busy={ refresh?.busy } /> : `Rebuilt each turn` }</p>
                 : <p>{ at ? <UpdatedAt at={ at } label="Last summary" /> : `Last summary` }. Nothing is running.</p> }
             <RefreshButton at={ at } refresh={ refresh } />
         </footer>

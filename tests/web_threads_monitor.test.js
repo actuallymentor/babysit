@@ -12,7 +12,7 @@ import { read_asks, repo_key_for, respond_ask } from '../src/asks/store.js'
 import { append_journal, read_journal, read_thread_meta, update_thread_meta } from '../src/threads/journal.js'
 import { mutate_queue, read_queue } from '../src/threads/queue.js'
 import { create_thread_runtime } from '../src/threads/runtime.js'
-import { build_summary_prompt, create_summarizer, parse_summary } from '../src/threads/summary.js'
+import { FORCE_FLOOR_MS, build_summary_prompt, create_summarizer, parse_summary } from '../src/threads/summary.js'
 import { build_report_prompt, create_reporter, parse_report } from '../src/threads/report.js'
 import { archive_thread } from '../src/threads/archive.js'
 import { create_web_bridge } from '../src/web_bridge/bridge.js'
@@ -272,7 +272,7 @@ describe( `TL;DR summarizer (stub model)`, () => {
         expect( parse_summary( `noise` ) ).toBe( null )
     } )
 
-    it( `a forced refresh rewrites where we're at from recent context without a duplicate TL;DR`, async () => {
+    it( `a forced refresh rewrites where we're at from recent context, once per floor window`, async () => {
         const store = { root: join( dir, `threads` ) }
         const prompts = []
         let answer = { substantial: true, tldr: `Fixed login`, now: `Login fixed.`, needs: ``, next: `Tests.`, plan: [] }
@@ -283,6 +283,10 @@ describe( `TL;DR summarizer (stub model)`, () => {
         } } )
         expect( summarizer.available() ).toBe( true )
 
+        // Nothing read yet: no call
+        expect( await summarizer.run( { force: true } ) ).toBe( null )
+        expect( prompts ).toHaveLength( 0 )
+
         summarizer.add( `Agent: ${ `fixed the login `.repeat( 20 ) }` )
         await summarizer.run( { turn_end: true } )
 
@@ -290,16 +294,52 @@ describe( `TL;DR summarizer (stub model)`, () => {
         answer = { substantial: false, tldr: `Same`, now: `Still on login.`, needs: ``, next: `Tests.`, plan: [] }
         clock += 60_000
         expect( await summarizer.run() ).toBe( null )
-        expect( await summarizer.run( { force: true } ) ).toMatchObject( { now: `Still on login.` } )
+        expect( await summarizer.run( { force: true, idle: true } ) ).toMatchObject( { now: `Still on login.` } )
         expect( prompts.at( -1 ) ).toMatch( /fixed the login/ )
-        expect( read_thread_meta( `t6`, store ) ).toMatchObject( { where: { now: `Still on login.`, at: `2026-12-02T12:01:00.000Z` }, summary_at: `2026-12-02T12:01:00.000Z` } )
+        expect( prompts.at( -1 ) ).toMatch( /just finished its turn/ )
+        expect( read_thread_meta( `t6`, store ) ).toMatchObject( { where: { now: `Still on login.`, at: `2026-12-02T12:01:00.000Z` } } )
 
-        // A substantial verdict on old context adds no second TL;DR
+        // Inside the floor: the last verdict, no call; old context journals no TL;DR
         answer = { ...answer, substantial: true, tldr: `Fixed login again` }
+        expect( await summarizer.run( { force: true } ) ).toMatchObject( { cached: true } )
+        expect( prompts ).toHaveLength( 2 )
+        clock += FORCE_FLOOR_MS
         await summarizer.run( { force: true } )
+        expect( prompts ).toHaveLength( 3 )
         expect( read_journal( `t6`, store ).filter( entry => entry.kind === `tldr` ) ).toHaveLength( 1 )
 
         expect( create_summarizer( { thread_id: `t7`, store, model: null } ).available() ).toBe( false )
+    } )
+
+    it( `a refresh or turn end during a call queues one merged follow-up instead of riding along`, async () => {
+        const store = { root: join( dir, `threads` ) }
+        const calls = []
+        let release
+        const summarizer = create_summarizer( { thread_id: `t8`, store, model: prompt => {
+            calls.push( prompt )
+            return new Promise( resolve => {
+                release = () => resolve( JSON.stringify( { substantial: false, tldr: ``, now: `Call ${ calls.length }.`, needs: ``, next: `More.`, plan: [] } ) )
+            } )
+        } } )
+
+        // A routine (non-substantial) run is in flight
+        summarizer.add( `Agent: ${ `routine work `.repeat( 20 ) }` )
+        const routine = summarizer.run()
+        summarizer.add( `Agent: ${ `the turn ended `.repeat( 20 ) }` )
+        const forced = [ summarizer.run( { force: true } ), summarizer.run( { force: true } ) ]
+        const turn = summarizer.run( { turn_end: true, turn_id: `reply:x` } )
+        expect( calls ).toHaveLength( 1 )
+
+        release()
+        await routine
+        await new Promise( resolve => setTimeout( resolve, 0 ) )
+        // One follow-up for all three asks, carrying the new stretch and the turn
+        expect( calls ).toHaveLength( 2 )
+        expect( calls[ 1 ] ).toMatch( /the turn ended/ )
+        release()
+        const results = await Promise.all( [ ...forced, turn ] )
+        expect( results.every( result => result?.now === `Call 2.` ) ).toBe( true )
+        expect( read_thread_meta( `t8`, store ).where.now ).toBe( `Call 2.` )
     } )
 
     it( `asks for a now / needs-you / ahead catch-up, aware of the agent state`, () => {
@@ -671,11 +711,12 @@ describe( `where-we're-at refresh action`, () => {
 
         expect( state().actions ).toContain( `summarize` )
         expect( calls ).toBe( 1 )
-        expect( result_for( state(), body ) ).toMatchObject( { status: `accepted`, message: `Refreshing summary…` } )
+        // Only the outcome is published: nothing while the model works
+        expect( result_for( state(), body ) ).toBeUndefined()
 
-        finish( false )
+        finish( `cached` )
         await new Promise( resolve => setTimeout( resolve, 10 ) )
-        expect( result_for( state(), body ) ).toMatchObject( { status: `failed`, message: `Could not refresh the summary` } )
+        expect( state().results.filter( result => result.request_id === body.request_id ) ).toEqual( [ expect.objectContaining( { status: `accepted`, message: `Already up to date` } ) ] )
     } )
 
     it( `is not offered, and is refused, without a model`, async () => {
@@ -694,7 +735,10 @@ describe( `where-we're-at refresh action`, () => {
             model: async () => JSON.stringify( { substantial: false, tldr: ``, now: `Waiting on you.`, needs: `Pick a name.`, next: `Ship.`, plan: [] } ),
         } )
         expect( runtime.can_summarize() ).toBe( true )
-        expect( await runtime.summarize() ).toBe( true )
+        // Nothing read yet
+        expect( await runtime.summarize() ).toBe( `empty` )
+        runtime.summarizer.add( `Agent: picked two names` )
+        expect( await runtime.summarize() ).toBe( `refreshed` )
         expect( runtime.state() ).toMatchObject( { where: { now: `Waiting on you.`, needs: `Pick a name.` } } )
         expect( runtime_for( { ...thread_session, babysit_id: `b8`, thread_id: `t8` } ).runtime.can_summarize() ).toBe( false )
     } )

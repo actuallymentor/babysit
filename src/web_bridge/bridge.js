@@ -216,6 +216,15 @@ const RECEIPT_TTL_MS = 7 * 24 * 60 * 60_000
 // Fields whose change means the web's open detail (queue panel, plan, summary)
 // is stale. Counters that tick every second (stats, activity times) stay out,
 // or every watcher would refetch on every heartbeat.
+// Summary refresh outcome → published result
+const SUMMARIZE_OUTCOMES = {
+    refreshed: [ `accepted`, `Summary refreshed` ],
+    cached: [ `accepted`, `Already up to date` ],
+    empty: [ `failed`, `Nothing to summarize yet` ],
+    frozen: [ `failed`, `Session is frozen; unfreeze it first` ],
+    failed: [ `failed`, `Could not refresh the summary` ],
+}
+
 const DETAIL_FIELDS = [ `name`, `ready`, `blocked`, `needs`, `queue`, `summary`, `where`, `plan`, `preview`, `report` ]
 
 const detail_fingerprint = fields => createHash( `sha256` )
@@ -599,21 +608,19 @@ export const create_web_bridge = ( {
             return add_result( request_id, `accepted`, `Moved to the idle list` )
         }
 
-        // Refresh "where we're at": the model call runs detached, the result follows
+        // Refresh "where we're at": the model call runs detached. Only the outcome
+        // is published, so the web reads any result for this request as final
         if( action === `summarize` ) {
             if( !thread?.can_summarize?.() ) throw new RejectedRequest( `Summaries are off for this session` )
             if( frozen ) throw new RejectedRequest( `Session is frozen; unfreeze it first` )
-            add_result( request_id, `accepted`, `Refreshing summary…` )
             thread.summarize()
-                .catch( () => false )
-                .then( ok => {
-                    add_result( request_id, ok ? `accepted` : `failed`, ok ? `Summary refreshed` : `Could not refresh the summary` )
-                    try {
-                        write_state()
-                    } catch {
-                        log.debug( `Could not publish summary refresh for ${ session_id }` )
-                    }
+                .catch( () => `failed` )
+                .then( outcome => {
+                    const [ status, message ] = SUMMARIZE_OUTCOMES[ outcome ] || SUMMARIZE_OUTCOMES.failed
+                    add_result( request_id, status, message )
+                    write_state()
                 } )
+                .catch( error => log.debug( `Could not publish summary refresh for ${ session_id }: ${ error.message }` ) )
             return
         }
 

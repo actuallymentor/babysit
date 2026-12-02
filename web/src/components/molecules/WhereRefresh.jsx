@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useReducer, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
@@ -16,6 +16,9 @@ import { ago, clock } from '../../modules/format.js'
 const TIMEOUT_MS = 150_000
 // Results move no revision: poll the detail while waiting
 const POLL_MS = 2_000
+const SETTLED = [ `accepted`, `failed`, `rejected` ]
+// The stamp's age re-renders on its own, also on closed threads
+const TICK_MS = 30_000
 
 /**
  * @param {Object|null} session - Merged live session
@@ -27,21 +30,28 @@ export const use_where_refresh = ( session, stamp ) => {
     // `{ request_id, stamp, at }` while a refresh is in flight
     const [ pending, set_pending ] = useState( null )
 
-    const failure = pending && ( session?.results || [] ).find( result => result.request_id === pending.request_id && result.status === `failed` )
+    // The monitor publishes only the outcome (never an ack), so any settled result is final
+    const outcome = pending && ( session?.results || [] ).findLast( result => result.request_id === pending.request_id && SETTLED.includes( result.status ) )
     const landed = pending && stamp !== pending.stamp
 
     useEffect( () => {
 
         if( !pending ) return
-        if( landed || failure ) {
-            if( failure ) toast( failure.message || `Could not refresh the summary`, { error: true } )
+        if( outcome ) {
+            const ok = outcome.status === `accepted`
+            // A landed summary speaks for itself; say so only when nothing visibly changed
+            if( !ok || !landed ) toast( outcome.message || ( ok ? `Already up to date` : `Could not refresh the summary` ), { error: !ok } )
+            set_pending( null )
+            return
+        }
+        if( landed ) {
             set_pending( null )
             return
         }
 
         const poll = setInterval( () => session?.session_id && refresh_detail( session.session_id ), POLL_MS )
         const give_up = setTimeout( () => {
-            toast( `The summary is taking a while; it shows up when the model answers`, { error: true } )
+            toast( `The summary is taking a while; it shows up when the model answers` )
             set_pending( null )
         }, Math.max( 0, pending.at + TIMEOUT_MS - Date.now() ) )
 
@@ -50,7 +60,7 @@ export const use_where_refresh = ( session, stamp ) => {
             clearTimeout( give_up )
         }
 
-    }, [ pending, landed, failure, session?.session_id ] )
+    }, [ pending, landed, outcome, session?.session_id ] )
 
     const run = () => {
         if( !session || pending ) return
@@ -86,8 +96,15 @@ const Face = styled( Button ).attrs( { $bare: true, $icon: true, type: `button` 
  * @param {Object} props
  * @param {number|null} props.at - Epoch ms
  * @param {string} [props.label=`Updated`] - Leading word
+ * @param {boolean} [props.busy=false] - A refresh is running
  */
-export function UpdatedAt( { at, label = `Updated` } ) {
+export function UpdatedAt( { at, label = `Updated`, busy = false } ) {
+    const [ , tick ] = useReducer( count => count + 1, 0 )
+    useEffect( () => {
+        const timer = setInterval( tick, TICK_MS )
+        return () => clearInterval( timer )
+    }, [] )
+    if( busy ) return <span aria-live="polite">Refreshing…</span>
     if( !at ) return null
     const age = ago( at )
     return <time dateTime={ new Date( at ).toISOString() } title={ new Date( at ).toLocaleString() }>

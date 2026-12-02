@@ -578,14 +578,17 @@ export const create_thread_runtime = ( {
         /**
          * Web Refresh on "where we're at": read the transcript, then rewrite the
          * summary and plan now instead of waiting for the turn end.
-         * @returns {Promise<boolean>} Whether a fresh summary landed
+         * @returns {Promise<'refreshed'|'cached'|'empty'|'frozen'|'failed'>} Outcome
          */
         async summarize() {
             await wake()
-            // Idle and ready = the turn is over; tells the model who waits on whom
-            const verdict = await summarizer.run( { force: true, turn_end: readiness.ready && !frozen } )
+            // A freeze that landed while reading: stand down before the paid call
+            if( frozen ) return `frozen`
+            if( !summarizer.has_context() ) return `empty`
+            // Idle and ready tells the model who waits on whom
+            const verdict = await summarizer.run( { force: true, idle: readiness.ready } )
             mark_dirty()
-            return Boolean( verdict )
+            return verdict?.cached ? `cached` : verdict ? `refreshed` : `failed`
         },
 
         /** Whether a pending repeat item (the loop) will nudge an idle agent */

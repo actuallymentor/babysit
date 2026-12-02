@@ -23,7 +23,7 @@ import { display_name, glyph_state, use_model } from '../../modules/triage.js'
 import { forget_send, host, patch_prefs, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
 import { mark_read, rename, resume, toggle_pin } from '../../modules/actions.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
-import { ago, AGENT_NAMES, duration, compact_number } from '../../modules/format.js'
+import { ago, AGENT_NAMES, clock, duration, compact_number } from '../../modules/format.js'
 import { use_desktop, use_media } from '../../hooks/use_media.js'
 
 // The side rail needs room beside the stream; narrower windows get the strip
@@ -448,7 +448,8 @@ export function ThreadView( { thread_id } ) {
     if( queue_open && queue_known && !queued ) set_queue_open( false )
     const plan_done = plan.filter( step => step.status === `done` ).length
     const where = session?.where || doc?.where || null
-    const where_at = where?.at || Date.parse( doc?.updated_at ) || null
+    // Only a real summary time: thread activity is not a summary update
+    const where_at = where?.at || null
     const agent_name = AGENT_NAMES[ agent ] || agent || `The agent`
     const can_report = Boolean( session?.live ) && can( session, `report` )
     const rail_open = strip
@@ -514,13 +515,14 @@ export function ThreadView( { thread_id } ) {
                             <strong>Where we're at</strong>
                             <span>{ strip ? `` : strip_line || `No summary yet` }</span>
                             { plan.length > 0 && <small>{ plan_done }/{ plan.length } steps</small> }
+                            { !strip && where_at && <small title={ `Updated ${ clock( where_at ) }` }>{ ago( where_at ) === `now` ? `just now` : `${ ago( where_at ) } ago` }</small> }
                             <ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
                         </button>
                         <RefreshButton at={ where_at } refresh={ refresh } />
                     </header>
                     { strip && <div id="where-panel">
                         <WhereSteps plan={ plan } summary={ summary } where={ where } />
-                        { where_at && <small><UpdatedAt at={ where_at } /></small> }
+                        { ( where_at || refresh.busy ) && <small><UpdatedAt at={ where_at } busy={ refresh.busy } /></small> }
                         { can_report && <Button $quiet onClick={ () => {
                             set_report_sheet( true )
                             if( !report.started ) report.ask()

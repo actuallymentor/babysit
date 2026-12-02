@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.20.2 — 2026-12-02
+
+### Fixed
+- Web "where we're at" Refresh: a refresh during a routine summary no longer rides that call (which could skip writing and leave the button spinning); it and a turn end queue one merged follow-up, so the turn-end summary and TL;DR pairing survive a mid-turn refresh.
+- Refresh ends on the monitor's outcome (only the outcome is published now), with "Already up to date" / "Nothing to summarize yet" when nothing changed; a slow model is no longer reported as an error.
+- One paid refresh per thread per 30 s, whoever asks; a monitor with nothing read yet makes no call; a freeze during the transcript read cancels the call.
+
+### Changed
+- The "Updated" stamp uses the real summary time only (not thread activity), ticks on its own, reads "Refreshing…" while busy, and the folded phone strip shows its age.
+
 ## 2.20.1 — 2026-12-02
 
 ### Added
