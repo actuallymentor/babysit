@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.21.2 — 2026-12-03
+
+### Fixed
+- Auto-title never overwrites a rename that lands while the model thinks (decided and written under the thread lock; manual renames write meta, then the record).
+- Auto-title skips text Babysit types itself: a custom `initial_prompt` without the marker, loop/watchdog prompts and rule actions (whole-message match, so "Keep going with …" from you still counts).
+- Title sanitizer: stray zero-width joiners go, emoji (skin tones too) and ZWNJ scripts stay; titles fit the 80-unit name limit.
+- CLI `--name` refuses bidi overrides like the web and `babysit rename`.
+- Phone sheets size from the visible area, so a page panned by the keyboard never hides the sheet header.
+
 ## 2.21.1 — 2026-12-03
 
 ### Fixed

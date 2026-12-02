@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync, rmSync } from 'fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
 import { append_journal, read_thread_meta, update_thread_meta } from '../src/threads/journal.js'
-import { checked_display_name } from '../src/web_host/rename.js'
+import { checked_display_name, rename_thread } from '../src/web_host/rename.js'
 import { build_title_prompt, create_titler, parse_title } from '../src/threads/title.js'
 
 let dir
@@ -27,9 +27,12 @@ const titler_for = ( { session = {}, answer = `Fix login redirect loop`, ...rest
             prompts.push( prompt )
             return answer
         },
+        // Like rename_thread's if_unnamed: a name already there wins
         rename: async ( thread_id, name ) => {
+            if( read_thread_meta( thread_id, store ).name ) return null
             renames.push( name )
             update_thread_meta( thread_id, { name }, store )
+            return { name }
         },
         ...rest,
     } )
@@ -73,6 +76,16 @@ describe( `auto title`, () => {
         expect( read_thread_meta( `t1`, store ).auto_title ).toBeUndefined()
     } )
 
+    it( `skips text Babysit typed itself and blank entries`, async () => {
+        const launch = `Read README.md and wait for instructions`
+        const { titler, prompts } = titler_for( { launch_prompt: launch, automated: [ null, `Keep going` ] } )
+        expect( await titler.offer( [ USER( `${ launch }\n\nclone safety tail` ), USER( `   ` ), USER( ` Keep  going ` ) ] ) ).toBe( null )
+        expect( prompts ).toEqual( [] )
+        // Prompts match whole: a person's message that merely starts like one is theirs
+        expect( await titler.offer( [ USER( `Keep going with the parser migration` ) ] ) ).toBe( `Fix login redirect loop` )
+        expect( prompts[0] ).toContain( `Keep going with the parser migration` )
+    } )
+
     it( `never retries a thread that was tried before (restart)`, async () => {
         update_thread_meta( `t1`, { auto_title: `claimed` }, store )
         const { titler, prompts } = titler_for()
@@ -88,6 +101,16 @@ describe( `auto title`, () => {
         expect( await titler.offer( [ USER( `x` ) ] ) ).toBe( null )
         expect( renames ).toEqual( [] )
         expect( read_thread_meta( `t1`, store ) ).toMatchObject( { name: `person picked`, auto_title: `named` } )
+    } )
+
+    it( `never rejects, even when recording the failure fails`, async () => {
+        const { titler } = titler_for( { model: async () => {
+            rmSync( dir, { recursive: true, force: true } )
+            writeFileSync( dir, `not a directory` )
+            throw new Error( `HTTP 529` )
+        } } )
+        expect( await titler.offer( [ USER( `x` ) ] ) ).toBe( null )
+        rmSync( dir, { force: true } )
     } )
 
     it( `survives model failure and the kill switch`, async () => {
@@ -111,6 +134,10 @@ describe( `auto title`, () => {
         expect( parse_title( `12345` ) ).toBe( null )
         expect( parse_title( `x`.repeat( 200 ) ).length ).toBe( 60 )
         expect( parse_title( `- all` ) ).toBe( null )
+        expect( parse_title( `Fix\u200Dbug` ) ).toBe( `Fixbug` )
+        expect( parse_title( `Dev 👩🏽\u200D💻 setup` ) ).toBe( `Dev 👩🏽\u200D💻 setup` )
+        expect( parse_title( `فارسی\u200Cها` ) ).toBe( `فارسی\u200Cها` )
+        expect( parse_title( `🚀`.repeat( 60 ) ).length ).toBeLessThanOrEqual( 80 )
         expect( parse_title( `Fix\u200Bbug \u202Egnp.exe` ) ).toBe( `Fixbug gnp.exe` )
         expect( parse_title( `Family 👨\u200D👩\u200D👧 photos` ) ).toBe( `Family 👨\u200D👩\u200D👧 photos` )
         // Never half an emoji
@@ -123,6 +150,29 @@ describe( `auto title`, () => {
         expect( () => checked_display_name( `line\u2028break` ) ).toThrow()
         expect( () => checked_display_name( `half \ud83d` ) ).toThrow()
         expect( checked_display_name( `Ship it 🚀` ) ).toBe( `Ship it 🚀` )
+    } )
+
+    it( `rename_thread if_unnamed never overwrites a name that landed first`, async () => {
+        const seams = meta => {
+            const writes = []
+            return { writes, seams: {
+                list: () => [ { babysit_id: `b1`, thread_id: `t1` } ],
+                update: ( id, patch ) => writes.push( [ id, patch ] ),
+                update_meta: ( id, patch ) => {
+                    meta = typeof patch === `function` ? patch( meta ) : { ...meta, ...patch }
+                    return meta
+                },
+                label: async () => {},
+                if_unnamed: true,
+            } }
+        }
+        const taken = seams( { name: `person picked` } )
+        expect( await rename_thread( `t1`, `Auto pick`, taken.seams ) ).toBe( null )
+        expect( taken.writes ).toEqual( [] )
+
+        const free = seams( {} )
+        expect( await rename_thread( `t1`, `Auto pick`, free.seams ) ).toMatchObject( { name: `Auto pick` } )
+        expect( free.writes ).toEqual( [ [ `b1`, { name: `Auto pick` } ] ] )
     } )
 
 } )

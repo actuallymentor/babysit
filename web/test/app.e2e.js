@@ -625,7 +625,14 @@ try {
         await phone.waitForSelector( `dialog[open]` )
         const lift = () => phone.$eval( `dialog[open]`, dialog => [ dialog.style.getPropertyValue( `--keyboard` ), Math.round( innerHeight - dialog.getBoundingClientRect().bottom ) ] )
 
-        await phone.evaluate( () => window.__viewport( { height: 667 - 300 } ) )
+        // Keyboard up and the page panned 100 px: the sheet stays inside what is visible
+        await phone.evaluate( () => window.__viewport( { height: 667 - 300 - 100, offsetTop: 100 } ) )
+        await phone.waitForFunction( () => document.querySelector( `dialog[open]` ).style.getPropertyValue( `--keyboard` ) === `300px` )
+        await wait( 600 ) // the sheet's rise animation
+        const panned = await phone.$eval( `dialog[open]`, dialog => dialog.getBoundingClientRect().top )
+        assert.ok( panned >= 100, `sheet top ${ panned } hides above the visible area` )
+
+        await phone.evaluate( () => window.__viewport( { height: 667 - 300, offsetTop: 0 } ) )
         await phone.waitForFunction( () => document.querySelector( `dialog[open]` ).style.getPropertyValue( `--keyboard` ) === `300px` )
         await wait( 600 ) // the sheet's rise animation
         assert.deepEqual( await lift(), [ `300px`, 300 ] )

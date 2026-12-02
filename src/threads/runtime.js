@@ -182,6 +182,8 @@ export const create_thread_runtime = ( {
         enabled: settings.enabled,
         on_change: mark_dirty,
         store,
+        launch_prompt: config?.initial_prompt,
+        automated: [ ...Object.values( config?.prompts || {} ), ...( rules || [] ).map( rule => rule.do ) ],
         ...deps.rename && { rename: deps.rename },
     } )
 

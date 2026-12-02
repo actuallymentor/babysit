@@ -67,7 +67,7 @@ const Combo = styled.div`
        spilling under the footer or the soft keyboard */
     @media (max-width: 47.99rem) {
         > label { scroll-margin-top: 4.5rem; }
-        ul { box-shadow: none; max-height: min(15rem, (100dvh - var(--keyboard, 0px)) * 0.35); position: static; }
+        ul { box-shadow: none; max-height: min(15rem, var(--visible, 100dvh) * 0.35); position: static; }
     }
     li > small { color: var(--muted); display: block; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; padding: 0.375rem 0.5rem 0.125rem; text-transform: uppercase; }
     li button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: grid; gap: 0 0.5rem; grid-template-columns: auto minmax(0, 1fr) auto; min-height: 2.5rem; padding: 0.25rem 0.5rem; text-align: left; width: 100%; }

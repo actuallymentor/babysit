@@ -5,6 +5,7 @@ import { normalise_port_mappings } from '../docker/ports.js'
 import { SHELLS } from './shell_init.js'
 import { normalise_env_exclude } from '../utils/babysitrc.js'
 import { parse_queue_args } from './queue_args.js'
+import { UNSAFE_NAME } from '../web_bridge/protocol.js'
 
 import { BOOLEAN_FLAGS, FLAGS, FORK_NEGATABLE_FLAGS, KNOWN_FLAGS, OPTIONAL_FLAGS, VALUE_FLAGS, command_named, flag_key, local_flags, option_tokens } from './registry.js'
 
@@ -436,7 +437,7 @@ const normalise_session_name = ( value ) => {
 
     if( !name ) throw new Error( `--name requires a non-empty value` )
     if( /^\d+$/.test( name ) ) throw new Error( `--name cannot contain only digits; numbers are reserved for \`babysit open N\`` )
-    if( /[\u0000-\u001f\u007f]/.test( name ) ) throw new Error( `--name cannot contain control characters` )
+    if( UNSAFE_NAME.test( name ) ) throw new Error( `--name cannot contain control characters` )
 
     return name
 
