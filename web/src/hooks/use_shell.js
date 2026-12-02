@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { open_search } from '../components/molecules/SidebarSearch.jsx'
 import { close, mark_read, restart, toggle_freeze } from '../modules/actions.js'
+import { DESKTOP_QUERY } from './use_media.js'
 import { get_state, on_launch_result, patch_prefs, set_ui, start_live, use_store } from '../modules/store.js'
 import { select_model } from '../modules/triage.js'
 
@@ -119,7 +120,7 @@ export const use_shortcuts = () => {
 /**
  * App lifecycle signals: open the live connection, follow launches to their
  * thread, mirror the needs-you count in the tab title and PWA badge, record
- * presence (throttled, host-synced) and open the brief after 2 h away.
+ * presence (throttled, host-synced) and open the brief after 2 h away (desktop only).
  */
 export const use_app_signals = () => {
 
@@ -146,7 +147,9 @@ export const use_app_signals = () => {
         if( !prefs_loaded || checked.current ) return
         checked.current = true
         const { last_active_at } = select_model( get_state() ).prefs
-        if( last_active_at && Date.now() - last_active_at >= AWAY_MS ) set_ui( { brief: true } )
+        // Phones open straight to the list: the brief would cover the whole screen
+        const desktop = window.matchMedia( DESKTOP_QUERY ).matches
+        if( desktop && last_active_at && Date.now() - last_active_at >= AWAY_MS ) set_ui( { brief: true } )
 
         // At most one write per PRESENCE_EVERY_MS across reloads, tabs and devices:
         // this browser's last write and the host's stamp both count

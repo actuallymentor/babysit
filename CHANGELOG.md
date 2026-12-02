@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.3 — 2026-12-02
+
+### Changed
+- Web on phones: the Brief no longer opens by itself after 2 h away; open it from the header when wanted. Desktop unchanged.
+
 ## 2.19.2 — 2026-12-02
 
 ### Added
