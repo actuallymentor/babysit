@@ -580,6 +580,25 @@ try {
         await phone.close()
     } )
 
+    await step( `phone: new thread repo list stays inside the sheet (keyboard up)`, async () => {
+        // 360 px tall ≈ a phone with the soft keyboard open
+        const phone = await open_page( { width: 375, height: 360, mobile: true } )
+        await phone.keyboard.press( `n` )
+        await phone.waitForSelector( `dialog[open] [aria-label="Clear repo"]` )
+        await phone.click( `dialog [aria-label="Clear repo"]` )
+        await phone.type( `[aria-label="Search repos"]`, `e` )
+        await phone.waitForSelector( `#repo-list` )
+        await wait( 600 )
+        const fit = await phone.evaluate( () => {
+            const dialog = document.querySelector( `dialog[open]` )
+            const list = document.querySelector( `#repo-list` ).getBoundingClientRect()
+            const footer = dialog.querySelector( `button[type="submit"]` ).closest( `div` ).getBoundingClientRect()
+            return { flows: getComputedStyle( document.querySelector( `#repo-list` ) ).position === `static`, above_footer: list.top < footer.top, no_hscroll: dialog.scrollWidth <= dialog.clientWidth }
+        } )
+        assert.deepEqual( fit, { flows: true, above_footer: true, no_hscroll: true } )
+        await phone.close()
+    } )
+
     await step( `polling fallback when the stream is refused`, async () => {
         fixture.set_sse( false )
         const fallback = await open_page()

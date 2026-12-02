@@ -62,6 +62,13 @@ const Combo = styled.div`
         top: 100%;
         z-index: 2;
     }
+
+    /* Phone: the list flows inside the sheet, so it scrolls with it instead of
+       spilling under the footer or the soft keyboard */
+    @media (max-width: 47.99rem) {
+        > label { scroll-margin-top: 4.5rem; }
+        ul { box-shadow: none; max-height: min(15rem, 45dvh); position: static; }
+    }
     li > small { color: var(--muted); display: block; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; padding: 0.375rem 0.5rem 0.125rem; text-transform: uppercase; }
     li button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: grid; gap: 0 0.5rem; grid-template-columns: auto minmax(0, 1fr) auto; min-height: 2.5rem; padding: 0.25rem 0.5rem; text-align: left; width: 100%; }
     li button:hover, li button[data-active='true'] { background: var(--hover); }
@@ -280,6 +287,12 @@ function RepoPicker( { repos, value, pick, roots } ) {
     useEffect( () => {
         if( value && !open ) set_editing( false )
     }, [ value?.key ] )
+
+    // Phone: lift the field to the top of the sheet so the list has room above the keyboard
+    useEffect( () => {
+        if( !open || !matchMedia( `(max-width: 47.99rem)` ).matches ) return
+        requestAnimationFrame( () => ref.current?.querySelector( `label` )?.scrollIntoView( { block: `start`, behavior: `smooth` } ) )
+    }, [ open ] )
 
     // Keep the keyboard choice in view in a long result list
     useEffect( () => {

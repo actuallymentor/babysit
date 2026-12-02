@@ -38,16 +38,42 @@ const Dialog = styled.dialog`
     > header h2 { font-size: 1.125rem; margin: 0; }
     > section { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); padding: 1.25rem; }
 
-    /* Phone: a bottom sheet */
+    /* Phone: a bottom sheet, lifted above the soft keyboard (--keyboard, see use_keyboard) */
     @media (max-width: 47.99rem) {
         border-radius: 0.75rem 0.75rem 0 0;
-        margin: auto 0 0;
-        max-height: calc(100dvh - 2.5rem);
+        margin: auto 0 var(--keyboard, 0px);
+        max-height: calc(100dvh - var(--keyboard, 0px) - 2.5rem);
         max-width: 100vw;
         padding-bottom: env(safe-area-inset-bottom);
         width: 100vw;
     }
 `
+
+/**
+ * Soft keyboard height as `--keyboard` on the dialog. iOS overlays the keyboard
+ * without shrinking the layout viewport (so `dvh` ignores it); visualViewport does not.
+ * Android resizes the layout viewport, so this stays 0 there.
+ * @param {Object} ref - Dialog ref
+ */
+const use_keyboard = ref => useEffect( () => {
+
+    const viewport = window.visualViewport
+    if( !viewport ) return
+
+    const measure = () => {
+        const covered = Math.max( 0, window.innerHeight - viewport.height - viewport.offsetTop )
+        ref.current?.style.setProperty( `--keyboard`, `${ Math.round( covered ) }px` )
+    }
+
+    measure()
+    viewport.addEventListener( `resize`, measure )
+    viewport.addEventListener( `scroll`, measure )
+    return () => {
+        viewport.removeEventListener( `resize`, measure )
+        viewport.removeEventListener( `scroll`, measure )
+    }
+
+}, [] )
 
 /**
  * Modal sheet on the native <dialog>: focus trap, Escape and focus return.
@@ -61,6 +87,7 @@ export function Sheet( { title, close, width = `34rem`, children } ) {
     const ref = useRef( null )
     const close_ref = useRef( close )
     close_ref.current = close
+    use_keyboard( ref )
 
     useEffect( () => {
         const dialog = ref.current

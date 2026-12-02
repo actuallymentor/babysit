@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.21.0 — 2026-12-03
+
+### Added
+- Unnamed threads get a title from your first message (not Babysit's launch prompt): the summary model names it once; `--name`, `babysit rename` and web renames always win. Off with `web: { summaries: false }`.
+
+### Fixed
+- Web new-thread sheet on phones: the repo list flows inside the sheet instead of spilling under the footer and the soft keyboard; the search field scrolls to the top when the list opens. Phone sheets sit above the iOS keyboard.
+
 ## 2.20.4 — 2026-12-02
 
 ### Changed

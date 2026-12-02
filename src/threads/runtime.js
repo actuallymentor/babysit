@@ -20,6 +20,7 @@ import { edit_queue, mutate_queue, new_queue_item, settle_after_restart, settle_
 import { assess_readiness, needs_of } from './readiness.js'
 import { create_summarizer, session_model, summary_settings } from './summary.js'
 import { REPORT_JOURNAL_ENTRIES, REPORT_MAX_TOKENS, REPORT_TIMEOUT_MS, create_reporter } from './report.js'
+import { create_titler } from './title.js'
 
 /**
  * The monitor's thread side, one per live launch: readiness, the message
@@ -100,7 +101,7 @@ const journal_digest = ( thread_id, store ) => read_journal( thread_id, { ...sto
  * @param {Function} [options.publishing] - () => whether the web bridge is open
  * @param {Function} [options.identity] - () => current native session id
  * @param {Function} [options.update_session_fn] - Session record writer (loop modifier sync)
- * @param {Object} [options.deps] - Seams: run_python, model, report_model, send_text_fn, now, store, asks_store, bridge_directory, settings
+ * @param {Object} [options.deps] - Seams: run_python, model, report_model, rename, send_text_fn, now, store, asks_store, bridge_directory, settings
  * @returns {Object} Thread runtime
  */
 export const create_thread_runtime = ( {
@@ -162,13 +163,26 @@ export const create_thread_runtime = ( {
         dirty = true
     }
 
+    const model = deps.model !== undefined ? deps.model : settings.enabled ? session_model( session, { settings } ) : null
+
     const summarizer = create_summarizer( {
         thread_id,
-        model: deps.model !== undefined ? deps.model : settings.enabled ? session_model( session, { settings } ) : null,
+        model,
         enabled: settings.enabled,
         on_change: mark_dirty,
         store,
         now,
+    } )
+
+    // Unnamed threads take a title from the person's first message
+    const titler = create_titler( {
+        thread_id,
+        session,
+        model,
+        enabled: settings.enabled,
+        on_change: mark_dirty,
+        store,
+        ...deps.rename && { rename: deps.rename },
     } )
 
     // ── Journal events ──────────────────────────────────────────────
@@ -202,6 +216,7 @@ export const create_thread_runtime = ( {
             .then( result => {
                 if( result.entries.length || result.tools.length || result.plan ) mark_dirty()
                 summarizer.add( result.digest )
+                titler.offer( result.entries )
                 // The TL;DR carries the reply's turn_id so the web pairs them exactly
                 if( flush ) summarizer.run( { turn_end: true, turn_id: result.entries.findLast( entry => entry.kind === `reply` )?.turn_id } )
                 else if( summarizer.due() ) summarizer.run()
