@@ -342,6 +342,77 @@ describe( `TL;DR summarizer (stub model)`, () => {
         expect( read_thread_meta( `t8`, store ).where.now ).toBe( `Call 2.` )
     } )
 
+    it( `a failed call gives its stretch back, and a failing refresh backs off briefly`, async () => {
+        const store = { root: join( dir, `threads` ) }
+        let clock = Date.parse( `2026-12-02T12:00:00Z` )
+        let fail = true
+        const prompts = []
+        const summarizer = create_summarizer( { thread_id: `t9`, store, now: () => clock, model: async prompt => {
+            prompts.push( prompt )
+            if( fail ) throw new Error( `HTTP 529` )
+            return JSON.stringify( { substantial: true, tldr: `Shipped`, now: `Shipped.`, needs: ``, next: `Rest.`, plan: [] } )
+        } } )
+        summarizer.add( `Agent: ${ `shipping the thing `.repeat( 20 ) }` )
+        expect( await summarizer.run( { force: true } ) ).toBe( null )
+        // Backoff: no second paid call right away
+        expect( await summarizer.run( { force: true } ) ).toBe( null )
+        expect( prompts ).toHaveLength( 1 )
+
+        // The stretch survived: the next run still journals its TL;DR
+        fail = false
+        clock += 6_000
+        await summarizer.run( { turn_end: true, turn_id: `reply:a` } )
+        expect( prompts.at( -1 ) ).toMatch( /shipping the thing/ )
+        expect( read_journal( `t9`, store ) ).toMatchObject( [ { kind: `tldr`, turn_id: `reply:a` } ] )
+    } )
+
+    it( `a turn end after a mid-turn summary still rebuilds where we're at`, async () => {
+        const store = { root: join( dir, `threads` ) }
+        const states = []
+        const summarizer = create_summarizer( { thread_id: `t10`, store, model: async prompt => {
+            states.push( /just finished its turn/.test( prompt ) ? `idle` : `working` )
+            return JSON.stringify( { substantial: false, tldr: ``, now: `Now ${ states.length }.`, needs: ``, next: `More.`, plan: [] } )
+        } } )
+        summarizer.add( `Agent: ${ `mid-turn work `.repeat( 20 ) }` )
+        await summarizer.run( { force: true } )
+        // The turn ends with a short reply: still rebuilt, from context
+        summarizer.add( `Agent: Done.` )
+        await summarizer.run( { turn_end: true } )
+        expect( states ).toEqual( [ `working`, `idle` ] )
+        // ...but only once: the next short turn end is a no-op again
+        summarizer.add( `Agent: ok` )
+        await summarizer.run( { turn_end: true } )
+        expect( states ).toHaveLength( 2 )
+    } )
+
+    it( `a mid-turn refresh leaves the turn's stretch and TL;DR to the turn end`, async () => {
+        const store = { root: join( dir, `threads` ) }
+        let answer = { substantial: true, tldr: `Built the parser`, now: `Parser done.`, needs: ``, next: `Tests.`, plan: [ { text: `x`, status: `active` } ] }
+        const summarizer = create_summarizer( { thread_id: `t11`, store, model: async () => JSON.stringify( answer ) } )
+        summarizer.add( `Agent: ${ `building the parser `.repeat( 20 ) }` )
+        await summarizer.run( { force: true } )
+        expect( read_journal( `t11`, store ) ).toEqual( [] )
+
+        // The turn end still has its stretch: paired TL;DR
+        await summarizer.run( { turn_end: true, turn_id: `reply:p` } )
+        expect( read_journal( `t11`, store ) ).toMatchObject( [ { kind: `tldr`, text: `Built the parser`, turn_id: `reply:p` } ] )
+
+        // A paragraph-only answer drops the stale structured catch-up
+        answer = { substantial: true, tldr: ``, summary: `All done, nothing needed.`, plan: [] }
+        summarizer.add( `Agent: ${ `wrapping up `.repeat( 20 ) }` )
+        await summarizer.run( { turn_end: true } )
+        expect( read_thread_meta( `t11`, store ) ).toMatchObject( { where: null, summary: `All done, nothing needed.` } )
+
+        // An answer with nothing to show is a failure: the stretch comes back for the next run
+        answer = { substantial: false }
+        summarizer.add( `Agent: ${ `one more thing `.repeat( 20 ) }` )
+        expect( await summarizer.run( { turn_end: true } ) ).toBe( null )
+        expect( read_thread_meta( `t11`, store ).summary ).toBe( `All done, nothing needed.` )
+        answer = { substantial: true, tldr: `One more thing`, now: `Done.`, needs: ``, next: `Nothing.`, plan: [] }
+        await summarizer.run( { turn_end: true, turn_id: `reply:q` } )
+        expect( read_journal( `t11`, store ).at( -1 ) ).toMatchObject( { text: `One more thing`, turn_id: `reply:q` } )
+    } )
+
     it( `asks for a now / needs-you / ahead catch-up, aware of the agent state`, () => {
         const idle = build_summary_prompt( { text: `Agent: done`, turn_end: true } )
         expect( idle ).toMatch( /Right now/ )
@@ -716,7 +787,7 @@ describe( `where-we're-at refresh action`, () => {
 
         finish( `cached` )
         await new Promise( resolve => setTimeout( resolve, 10 ) )
-        expect( state().results.filter( result => result.request_id === body.request_id ) ).toEqual( [ expect.objectContaining( { status: `accepted`, message: `Already up to date` } ) ] )
+        expect( state().results.filter( result => result.request_id === body.request_id ) ).toEqual( [ expect.objectContaining( { status: `accepted`, message: `Just refreshed; try again in half a minute` } ) ] )
     } )
 
     it( `is not offered, and is refused, without a model`, async () => {
@@ -735,12 +806,29 @@ describe( `where-we're-at refresh action`, () => {
             model: async () => JSON.stringify( { substantial: false, tldr: ``, now: `Waiting on you.`, needs: `Pick a name.`, next: `Ship.`, plan: [] } ),
         } )
         expect( runtime.can_summarize() ).toBe( true )
-        // Nothing read yet
+        // Nothing read yet, nothing journaled
         expect( await runtime.summarize() ).toBe( `empty` )
         runtime.summarizer.add( `Agent: picked two names` )
         expect( await runtime.summarize() ).toBe( `refreshed` )
         expect( runtime.state() ).toMatchObject( { where: { now: `Waiting on you.`, needs: `Pick a name.` } } )
         expect( runtime_for( { ...thread_session, babysit_id: `b8`, thread_id: `t8` } ).runtime.can_summarize() ).toBe( false )
+    } )
+
+    it( `a restarted monitor refreshes from the journal tail`, async () => {
+        const thread_session = { babysit_id: `b7`, thread_id: `t7`, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers: [] }
+        append_journal( `t7`, [ { kind: `user`, text: `Rename the CLI` }, { kind: `reply`, text: `Renamed it to sit` }, { kind: `tldr`, text: `Renamed` } ], { root: join( dir, `threads` ) } )
+        const prompts = []
+        const { runtime } = runtime_for( thread_session, {
+            settings: { enabled: true },
+            model: async prompt => {
+                prompts.push( prompt )
+                return JSON.stringify( { substantial: false, tldr: ``, now: `Renamed.`, needs: ``, next: `Docs.`, plan: [] } )
+            },
+        } )
+        expect( await runtime.summarize() ).toBe( `refreshed` )
+        expect( prompts[ 0 ] ).toMatch( /Person: Rename the CLI\nAgent: Renamed it to sit/ )
+        // Context only: the old stretch journals no TL;DR
+        expect( read_journal( `t7`, { root: join( dir, `threads` ) } ).filter( entry => entry.kind === `tldr` ) ).toHaveLength( 1 )
     } )
 
 } )

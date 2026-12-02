@@ -23,9 +23,10 @@ const TICK_MS = 30_000
 /**
  * @param {Object|null} session - Merged live session
  * @param {string} stamp - Changes whenever a new summary lands (where.at + text)
+ * @param {Object[]} [queued] - Detail `pending`: the server's view of unclaimed requests
  * @returns {{ available: boolean, busy: boolean, run: Function, at: number|null }}
  */
-export const use_where_refresh = ( session, stamp ) => {
+export const use_where_refresh = ( session, stamp, queued = [] ) => {
 
     // `{ request_id, stamp, at }` while a refresh is in flight
     const [ pending, set_pending ] = useState( null )
@@ -33,18 +34,22 @@ export const use_where_refresh = ( session, stamp ) => {
     // The monitor publishes only the outcome (never an ack), so any settled result is final
     const outcome = pending && ( session?.results || [] ).findLast( result => result.request_id === pending.request_id && SETTLED.includes( result.status ) )
     const landed = pending && stamp !== pending.stamp
+    // No monitor picked it up in time (a dead or stuck monitor): no outcome will come
+    const expired = pending && ( queued || [] ).some( entry => entry.request_id === pending.request_id && entry.status === `timed_out` )
 
     useEffect( () => {
 
         if( !pending ) return
-        if( outcome ) {
-            const ok = outcome.status === `accepted`
-            // A landed summary speaks for itself; say so only when nothing visibly changed
-            if( !ok || !landed ) toast( outcome.message || ( ok ? `Already up to date` : `Could not refresh the summary` ), { error: !ok } )
+        // Only this request's own outcome ends it: another summary landing meanwhile
+        // (a turn end) says nothing about whether this refresh worked
+        if( expired ) {
+            toast( `The session did not pick up the refresh; restart it if this keeps happening`, { error: true } )
             set_pending( null )
             return
         }
-        if( landed ) {
+        if( outcome ) {
+            const ok = outcome.status === `accepted`
+            if( !ok || !landed ) toast( outcome.message || ( ok ? `Summary refreshed` : `Could not refresh the summary` ), { error: !ok } )
             set_pending( null )
             return
         }
@@ -60,15 +65,17 @@ export const use_where_refresh = ( session, stamp ) => {
             clearTimeout( give_up )
         }
 
-    }, [ pending, landed, outcome, session?.session_id ] )
+    }, [ pending, outcome, landed, expired, session?.session_id ] )
 
     const run = () => {
         if( !session || pending ) return
         const operation = action_op( session, `summarize` )
         set_pending( { request_id: operation.body.request_id, stamp, at: Date.now() } )
+        const { request_id } = operation.body
         submit( operation, { label: `Refresh summary` } ).catch( error => {
             toast( error.message, { error: true } )
-            set_pending( null )
+            // A late failure never clears a newer refresh
+            set_pending( current => current?.request_id === request_id ? null : current )
         } )
     }
 

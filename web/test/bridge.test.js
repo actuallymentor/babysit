@@ -158,3 +158,21 @@ test( `actions queue an allowlisted watch shortcut for the host`, () => {
         fs.rmSync( directory, { recursive: true, force: true } )
     }
 } )
+
+test( `a published summarize action survives normalization and queues for the monitor`, () => {
+    const directory = fs.mkdtempSync( join( tmpdir(), `babysit-summarize-` ) )
+    const store = new BridgeStore( { request_dir: directory, state_dir: directory, request_ttl_ms: 20_000, heartbeat_ttl_ms: 15_000 } )
+    try {
+        // The server once kept its own action list and silently dropped `summarize`
+        fs.writeFileSync( join( directory, `s.json` ), JSON.stringify( {
+            protocol: 1, session_id: `s`, epoch: `epoch`, name: `s`, activity: `idle`, actions: [ `read`, `summarize` ],
+        } ) )
+        const session = store.session( `s` )
+        assert.deepEqual( session.actions, [ `read`, `summarize` ] )
+        const { request_id } = store.act( { session, action: `summarize` } )
+        assert.ok( fs.readdirSync( directory ).some( name => name.includes( request_id ) ) )
+    } finally {
+        clearInterval( store.cleanup_timer )
+        fs.rmSync( directory, { recursive: true, force: true } )
+    }
+} )

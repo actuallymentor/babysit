@@ -117,6 +117,7 @@ export const normalize_session = raw => {
         summary: text( raw?.summary ),
         plan: normalize_plan( raw?.plan ),
         where: normalize_where( raw?.where ),
+        summary_at: time( raw?.summary_at ),
         report: normalize_report( raw?.report ),
         stats: object( raw?.stats ),
         versions: object( raw?.versions ),

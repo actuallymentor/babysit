@@ -85,6 +85,11 @@ export const live_threads_in_repo = ( repo_key, { directory = WEB_BRIDGE_DIR, no
     [ ...threads_seen_in_repo( repo_key, { directory } ) ].filter( ( [ , at ] ) => now - at < LIVE_STATE_MS ).map( ( [ thread_id ] ) => thread_id )
 )
 
+// Person / Agent lines from the journal tail, the shape of an ingest digest
+const journal_digest = ( thread_id, store ) => read_journal( thread_id, { ...store, limit: 60 } )
+    .flatMap( entry => entry.kind === `user` ? [ `Person: ${ entry.text }` ] : entry.kind === `reply` ? [ `Agent: ${ entry.text }` ] : [] )
+    .join( `\n` )
+
 /**
  * @param {Object} options
  * @param {Object} options.session - Stored session
@@ -582,8 +587,12 @@ export const create_thread_runtime = ( {
          */
         async summarize() {
             await wake()
+            // wake() hands back a read already running; a re-read it queued lands too
+            while( ingest_task ) await ingest_task
             // A freeze that landed while reading: stand down before the paid call
             if( frozen ) return `frozen`
+            // A restarted monitor has read nothing new: the journal tail is the context
+            if( !summarizer.has_context() ) summarizer.seed( journal_digest( thread_id, store ) )
             if( !summarizer.has_context() ) return `empty`
             // Idle and ready tells the model who waits on whom
             const verdict = await summarizer.run( { force: true, idle: readiness.ready } )
@@ -634,6 +643,8 @@ export const create_thread_runtime = ( {
                 summary: meta.summary || null,
                 // The structured catch-up; old metas only have `summary`
                 ...meta.where ? { where: meta.where } : {},
+                // When the summary last changed; the stamp's fallback for paragraph-only summaries
+                summary_at: meta.summary_at || null,
                 ...reporter.latest ? { report: reporter.latest } : {},
                 ...preview ? { preview } : {},
                 last_activity_at: [ last_entry_at, active_at && new Date( active_at ).toISOString() ].filter( Boolean ).sort().at( -1 ) || null,

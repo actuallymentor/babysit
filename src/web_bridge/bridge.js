@@ -219,7 +219,7 @@ const RECEIPT_TTL_MS = 7 * 24 * 60 * 60_000
 // Summary refresh outcome → published result
 const SUMMARIZE_OUTCOMES = {
     refreshed: [ `accepted`, `Summary refreshed` ],
-    cached: [ `accepted`, `Already up to date` ],
+    cached: [ `accepted`, `Just refreshed; try again in half a minute` ],
     empty: [ `failed`, `Nothing to summarize yet` ],
     frozen: [ `failed`, `Session is frozen; unfreeze it first` ],
     failed: [ `failed`, `Could not refresh the summary` ],

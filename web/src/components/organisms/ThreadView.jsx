@@ -328,8 +328,8 @@ export function ThreadView( { thread_id } ) {
     // Status report side chat, kept across rail folds and the phone sheet
     const report = use_report( session )
     // Manual "where we're at" refresh; the stamp moves when a new summary lands
-    const where_stamp = `${ ( session?.where || thread?.doc?.where )?.at || `` }|${ session?.summary || `` }`
-    const refresh = use_where_refresh( session, where_stamp )
+    const where_stamp = `${ ( session?.where || thread?.doc?.where )?.at || session?.summary_at || `` }|${ session?.summary || `` }`
+    const refresh = use_where_refresh( session, where_stamp, detail?.pending )
     const doc = thread?.doc
     const asks = model.asks.filter( ask => ask.thread_id === thread_id && ask.status === `open` )
     const answer = asks.find( ask => ask.id === answer_id ) || null
@@ -447,9 +447,10 @@ export function ThreadView( { thread_id } ) {
     // An emptied queue closes its panel, so the next queued item doesn't pop it open again
     if( queue_open && queue_known && !queued ) set_queue_open( false )
     const plan_done = plan.filter( step => step.status === `done` ).length
-    const where = session?.where || doc?.where || null
+    // A live session's own `where` wins even when empty (a paragraph-only summary cleared it)
+    const where = session ? session.where || null : doc?.where || null
     // Only a real summary time: thread activity is not a summary update
-    const where_at = where?.at || null
+    const where_at = where?.at || session?.summary_at || null
     const agent_name = AGENT_NAMES[ agent ] || agent || `The agent`
     const can_report = Boolean( session?.live ) && can( session, `report` )
     const rail_open = strip

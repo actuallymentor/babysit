@@ -1,7 +1,8 @@
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync, fsyncSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { ATTACHMENT_MAX_BYTES, HOST_REQUEST_FILE, IDENTIFIER, MAX_TEXT_BYTES, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_MAX_TOTAL_BYTES, UPLOAD_TTL_MS, host_request_name, monitor_request_name, validate_host_request, validate_monitor_request } from './protocol.js'
+// ACTIONS: monitor actions (watch shortcuts + summarize), one list shared with the monitor
+import { ACTIONS, ATTACHMENT_MAX_BYTES, HOST_REQUEST_FILE, IDENTIFIER, MAX_TEXT_BYTES, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_MAX_TOTAL_BYTES, UPLOAD_TTL_MS, host_request_name, monitor_request_name, validate_host_request, validate_monitor_request } from './protocol.js'
 import { log } from 'mentie'
 import { compute_views } from './views.js'
 
@@ -20,8 +21,6 @@ const ACCOUNT_USAGE_FILE = `account-usage.json`
 const ACCOUNT_USAGE_STALE_MS = 15 * 60_000
 const ACCOUNT_USAGE_MAX_AGE_MS = 24 * 60 * 60_000
 const USAGE_STATUSES = [ `ok`, `unavailable`, `unauthenticated`, `error` ]
-// `babysit watch` shortcuts the host monitor runs on request: space, e, f, r, rr
-const ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart` ]
 const OUTDATED_MONITOR = `This session runs an older babysit that cannot take web actions. Restart it on the host to enable them.`
 
 const HOST_FILES = [ `fleet`, `prefs`, `asks`, `brief`, `results` ]
@@ -217,6 +216,7 @@ const state_summary = state => ( {
     stats: state.stats,
     summary: state.summary,
     where: state.where,
+    summary_at: state.summary_at,
     thread_id: state.thread_id,
     versions: state.versions,
     agent: state.agent,
@@ -252,6 +252,7 @@ const normalize_state = parsed => {
         stats: normalize_stats( parsed.stats ),
         summary: typeof parsed.summary === `string` && parsed.summary ? parsed.summary.slice( 0, 1_000 ) : null,
         where: normalize_where( parsed.where ),
+        summary_at: typeof parsed.summary_at === `string` ? parsed.summary_at.slice( 0, 40 ) : null,
         report: normalize_report( parsed.report ),
         thread_id: identifier( parsed.thread_id ),
         versions: normalize_versions( parsed.versions ),

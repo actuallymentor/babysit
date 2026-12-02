@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.20.3 — 2026-12-02
+
+### Fixed
+- Web: the Refresh button never showed against the real web server (its own action list dropped `summarize`; now shared with the monitor's protocol).
+- Refresh: waits for a transcript re-read already queued; a plain refresh leaves the turn's text and TL;DR to the turn end; a failed model call gives its text back (5 s backoff); the 30 s floor applies to every refresh and only after one succeeded.
+- A restarted monitor refreshes from the journal tail instead of "Nothing to summarize yet".
+- A turn end after a mid-turn summary still rebuilds "where we're at" (no more stuck "still working").
+- A paragraph-only summary replaces the stale structured one; the stamp falls back to the summary time.
+- The button stops at once when the session never picks up the request.
+
 ## 2.20.2 — 2026-12-02
 
 ### Fixed

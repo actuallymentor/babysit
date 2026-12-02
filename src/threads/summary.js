@@ -26,6 +26,7 @@ export const MIN_NEW_CHARS = 200
 export const RUNNING_INTERVAL_MS = 10 * 60_000
 // Manual refreshes: at most one model call per window per thread
 export const FORCE_FLOOR_MS = 30_000
+const FAILED_FLOOR_MS = 5_000
 const MAX_INPUT_CHARS = 16_000
 const MAX_TLDR = 160
 const MAX_SUMMARY = 400
@@ -250,33 +251,50 @@ export const create_summarizer = ( { thread_id, model, enabled = true, on_change
     let follow_up = null
     let last_at = now()
     let forced_at = -Infinity
+    let failed_at = -Infinity
     let last_verdict = null
+    // The newest written summary was rebuilt while the agent idled (or none yet
+    // this launch): only a mid-turn write makes a short turn end worth a call
+    let idle_written = true
 
     const summarize = async ( { turn_end, turn_id, force, idle } ) => {
-        // Enough new text: a normal stretch (TL;DR, turn pairing). A refresh with
-        // little new re-reads the rolling context and leaves `pending` alone
-        const fresh = pending.trim().length >= MIN_NEW_CHARS
+        // A plain refresh reads the rolling context and leaves `pending` (and its
+        // TL;DR) to the turn end, which pairs it with the reply. Everything else
+        // summarizes the new stretch when there is one
+        const refresh_only = force && !turn_end
+        const fresh = !refresh_only && pending.trim().length >= MIN_NEW_CHARS
         const text = fresh ? pending : recent
         if( fresh ) pending = ``
         last_at = now()
 
         const meta = read_thread_meta( thread_id, store )
-        const verdict = parse_summary( await model( build_summary_prompt( { text, summary: meta.summary, plan: meta.plan, turn_end: turn_end || idle } ) ) )
-        if( !verdict ) throw new Error( `model answered without a summary` )
-
+        let verdict = null
+        try {
+            verdict = parse_summary( await model( build_summary_prompt( { text, summary: meta.summary, plan: meta.plan, turn_end: turn_end || idle } ) ) )
+            // `{ substantial: false }` alone parses, but there is nothing to show
+            if( !verdict || !( verdict.summary || verdict.now || verdict.next ) ) throw new Error( `model answered without a summary` )
+        } catch ( error ) {
+            // Give the stretch back (ahead of what arrived meanwhile), so the next run still journals it
+            if( fresh ) pending = `${ text }\n${ pending }`.slice( -MAX_INPUT_CHARS )
+            if( force ) failed_at = now()
+            throw error
+        }
         if( verdict.substantial && verdict.tldr && fresh ) append_journal( thread_id, [ { kind: `tldr`, text: verdict.tldr, ...turn_id ? { turn_id } : {}, meta: { turn_end } } ], store )
         if( turn_end || force || verdict.substantial ) {
+            idle_written = Boolean( turn_end || idle )
             const at = new Date( now() ).toISOString()
             update_thread_meta( thread_id, current => ( {
                 ...current,
                 summary: verdict.summary || current.summary || null,
-                // The structured catch-up; absent when the model only gave a paragraph
-                ...verdict.now || verdict.next ? { where: { now: verdict.now, needs: verdict.needs, next: verdict.next, at } } : {},
+                // The structured catch-up; a paragraph-only answer drops the stale one
+                where: verdict.now || verdict.next ? { now: verdict.now, needs: verdict.needs, next: verdict.next, at } : null,
                 // The agent's own todo list outranks the model's guess
                 ...current.plan_source === `agent` ? {} : { plan: verdict.plan },
                 summary_at: at,
             } ), store )
         }
+        // The floor counts written refreshes only: a failed one can be retried soon
+        if( force ) forced_at = now()
         last_verdict = verdict
         on_change()
         return verdict
@@ -313,17 +331,22 @@ export const create_summarizer = ( { thread_id, model, enabled = true, on_change
         }
 
         const fresh = pending.trim().length >= MIN_NEW_CHARS
-        if( force && !fresh ) {
+        // A turn end is never a refresh: it keeps its own rules and pairing
+        if( force && !turn_end ) {
             // Nothing read yet (fresh monitor): no call, no rewrite from thin air
             if( !recent.trim() ) return Promise.resolve( null )
-            // Spam floor: one paid refresh per window, whoever asks
-            if( now() - forced_at < FORCE_FLOOR_MS ) return Promise.resolve( last_verdict && { ...last_verdict, cached: true } )
+            // Spam floor: one paid refresh per window, whoever asks, new text or not
+            if( last_verdict && now() - forced_at < FORCE_FLOOR_MS ) return Promise.resolve( { ...last_verdict, cached: true } )
+            // A failing model gets a short breather too
+            if( now() - failed_at < FAILED_FLOOR_MS ) return Promise.resolve( null )
         }
-        if( !force && !fresh ) {
+        // A turn end after a mid-turn summary ate its stretch: rebuild from context,
+        // or the panel keeps saying "still working" (no TL;DR: nothing new to pair)
+        const stale_turn_end = turn_end && !fresh && !idle_written && Boolean( recent.trim() )
+        if( !force && !fresh && !stale_turn_end ) {
             last_at = now()
             return Promise.resolve( null )
         }
-        if( force ) forced_at = now()
 
         in_flight = summarize( { turn_end, turn_id, force, idle } )
             .catch( error => {
@@ -355,6 +378,11 @@ export const create_summarizer = ( { thread_id, model, enabled = true, on_change
 
         /** Whether there is anything to summarize on demand */
         has_context: () => Boolean( recent.trim() ),
+
+        /** Context only (never `pending`, so no TL;DR): the journal tail after a monitor restart */
+        seed( text ) {
+            if( text && !recent.trim() ) recent = String( text ).slice( -MAX_INPUT_CHARS )
+        },
 
         /** While running: every RUNNING_INTERVAL_MS */
         due: () => now() - last_at >= RUNNING_INTERVAL_MS,
