@@ -19,17 +19,6 @@ export const default_prefs = () => ( {
     brief_seen_at: null,
 } )
 
-/**
- * @param {Object} [options]
- * @param {string} [options.path=WEB_PREFS_PATH] - Store file
- * @returns {Object} Preferences with defaults filled in
- */
-export const read_prefs = ( { path = WEB_PREFS_PATH } = {} ) => {
-    const { [ COMPACT_MARK ]: _mark, ...stored } = migrate( read_json_store( path, default_prefs ) )
-    const defaults = default_prefs()
-    return { ...defaults, ...stored, view: { ...defaults.view, ...stored.view } }
-}
-
 // Round 6 made compact the default. Every view patch spreads the whole view, so
 // stores written earlier hold `comfortable` without anyone choosing it: reset
 // once, then a deliberate switch back sticks. Host-only marker, never published.
@@ -38,6 +27,18 @@ const COMPACT_MARK = `compact_default_applied`
 const migrate = prefs => {
     if( prefs[ COMPACT_MARK ] ) return prefs
     return { ...prefs, [ COMPACT_MARK ]: true, view: { ...prefs.view, density: `compact` } }
+}
+
+/**
+ * @param {Object} [options]
+ * @param {string} [options.path=WEB_PREFS_PATH] - Store file
+ * @returns {Object} Preferences with defaults filled in
+ */
+export const read_prefs = ( { path = WEB_PREFS_PATH } = {} ) => {
+    const stored = { ...migrate( read_json_store( path, default_prefs ) ) }
+    delete stored[ COMPACT_MARK ]
+    const defaults = default_prefs()
+    return { ...defaults, ...stored, view: { ...defaults.view, ...stored.view } }
 }
 
 /**
