@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.23.0 — 2026-12-03
+
+### Added
+- Web timeline: the latest card carries the working line and a terminal button while the agent runs; cards show a line count; short updates collapse to slim rows, reports get a kind icon; the latest card opens by default; "New since you left" divider + jump pill (b4e9279)
+- Web header: "Claude Opus" + effort chip, following live model/effort switches made through babysit (142963b)
+- Terminal opens from the sidebar row and board card menus (142963b)
+
+### Changed
+- Terminal: near-fullscreen peek, key pad + text field behind a Keys toggle; why-it's-here and tool calls moved to Thread info (142963b)
+- Sidebar: one-line rows (glyph · title · repo); compact/comfortable density removed (142963b)
+- Working timer counts from the turn start, not the last activity (b4e9279)
+- Phone: Where we're at starts folded; board card ⋯ always visible on touch (142963b)
+- CI: cached e2e base image, concurrent e2e suites, native arm64 Docker builds, 4-way sharded unit tests, release gated on the commit's test run (eafc91d)
+
+### Removed
+- "+ Loops" chip on the Board (sidebar chip stays) (142963b)
+
+### Fixed
+- Question cards, checked against live Claude 2.1.333 / Codex 0.172 / OpenCode 1.19.6: OpenCode questions detected with its sidebar on screen; multi-select always submittable (OpenCode tabs + Confirm); Claude preview questions answer with digit + Enter; digits refused while a free-text field is being edited; wrapped questions read whole; Codex context no longer pulls in the transcript (4d50dd3)
+
 ## 2.22.0 — 2026-12-03
 
 ### Added

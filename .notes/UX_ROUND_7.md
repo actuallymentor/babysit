@@ -9,3 +9,9 @@
 ## Picks (read 2026-12-03, db version 26)
 - working B (merge into latest card + terminal btn), terminal A (near-fullscreen, keys toggle), length A (line chip), kinds B (slim update rows), sidebar B (one line, density concept removed — user likes no compact/comfortable split), header B (mono effort tag), loops board-only, extras all, questions all, CI all
 - Built in 4 worktree lanes: L1 timeline, L2 chrome, L3 question cards, L4 CI
+
+## Built → 2.23.0 (local, not pushed)
+- CI changes unverified until first PR/main run: watch for "Base image cache miss" then "cache hit", 4 shard lines, `tests-passed` gate in publish.yml, arm64+amd64 in docker.yml merge
+- Branch protection may still require old check names ("e2e sessions"/"e2e recovery") → now "e2e"
+- GHCR package babysit-e2e-base starts private; forks fall back to local build
+- Open: effort header misses Codex/hand-typed /effort switches; OpenCode idle at 220 cols reads `unknown` (pre-existing); 1024px board column overlap (pre-existing)
