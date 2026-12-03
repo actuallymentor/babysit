@@ -25,11 +25,36 @@ env:
   IMAGE: actuallymentor/babysit
 
 jobs:
+  # `:latest` (push, nightly, dispatch) needs a green test run on this commit.
+  # Release builds (publish-version-tag) come from publish.yml, already gated.
+  tests-passed:
+    if: github.ref == 'refs/heads/main' && !inputs.publish-version-tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Wait for Behavior regression tests on ${{ github.sha }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: .github/scripts/wait-for-tests.sh
+
   # One native runner per architecture: arm64 under QEMU took 10-16 minutes.
   # Each pushes its image by digest only; `merge` publishes the tag once both
   # exist, so a tag never points at a half-built multi-arch image.
   build:
     name: build ${{ matrix.platform }}
+    needs: tests-passed
+    # Main only; skipped gate = release build, failed/cancelled gate = no image
+    if: >-
+      !cancelled()
+      && github.ref == 'refs/heads/main'
+      && (needs.tests-passed.result == 'success' || needs.tests-passed.result == 'skipped')
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: true

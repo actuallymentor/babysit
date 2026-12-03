@@ -34,14 +34,39 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+  # Pushing `:latest` needs a green test run on this commit, whoever triggers
+  # it: a manual dispatch here, or publish.yml (already gated, so instant)
+  tests-passed:
+    if: github.ref == 'refs/heads/main' && (inputs.push-image == true || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Wait for Behavior regression tests on ${{ github.sha }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: .github/scripts/wait-for-tests.sh
+
+  # PRs build without pushing (gate skipped, same condition as PUSH below);
+  # pushes need a passed gate, never a failed, timed-out or cancelled one
+  build:
+    needs: tests-passed
+    if: >-
+      !cancelled()
+      && (needs.tests-passed.result == 'success' || needs.tests-passed.result == 'skipped')
+      && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    env:
+      PUSH: ${{ github.ref == 'refs/heads/main' && (inputs.push-image == true || github.event_name == 'workflow_dispatch') }}
     steps:
       - uses: actions/checkout@v7
 
-      # Web tests live in test.yml (every PR and main push), and publish.yml
-      # releases only after they pass, so this job just builds the image
       - name: Get version
         id: version
         run: echo "version=$(jq -r .version package.json)" >> "$GITHUB_OUTPUT"
@@ -53,7 +78,7 @@ jobs:
         uses: docker/setup-buildx-action@v4
 
       - name: Login to Docker Hub
-        if: inputs.push-image == true || github.event_name == 'workflow_dispatch'
+        if: env.PUSH == 'true'
         uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -65,7 +90,7 @@ jobs:
           context: .
           file: Dockerfile.web
           platforms: linux/amd64,linux/arm64
-          push: ${{ inputs.push-image == true || github.event_name == 'workflow_dispatch' }}
+          push: ${{ env.PUSH == 'true' }}
           tags: |
             actuallymentor/babysit-web:latest
             ${{ inputs.publish-version-tag == true && format('actuallymentor/babysit-web:{0}', steps.version.outputs.version) || '' }}

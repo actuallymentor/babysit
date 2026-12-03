@@ -9,22 +9,51 @@ on:
 permissions:
   contents: read
 
-# Superseded PR pushes are cancelled. Every main commit finishes: publish.yml
-# releases a commit only after this workflow passed on that exact SHA.
+# PRs: one group per ref, a new push cancels the superseded run.
+# Everything else: one group per commit. GitHub keeps only one *pending* run
+# per group and cancels the older one, so a shared main group would drop
+# queued commits; publish.yml releases a commit only after this workflow
+# passed on that exact SHA, so every main commit must get its own run.
 concurrency:
-  group: behavior-tests-${{ github.ref }}
+  group: behavior-tests-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  LANG: C.UTF-8
+  LC_ALL: C.UTF-8
+
 jobs:
+  # The only job that may write to GHCR. Trusted refs only: main pushes,
+  # manual dispatches and same-repo PRs. Fork PRs skip it and build locally.
+  e2e-base:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish E2E base image
+        env:
+          ASSETS_HASH: ${{ hashFiles('src/docker/assets/**') }}
+          OWNER: ${{ github.repository_owner }}
+        run: .github/scripts/e2e-base.sh publish
+
+  # Host-only suites: they never touch Docker, so they never wait on e2e-base
   test:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 25
     permissions:
       contents: read
-      # E2E base image cache on GHCR. Fork PRs only get read access; they
-      # build the base image locally and skip the push.
-      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -35,58 +64,34 @@ jobs:
             web: true
           - name: host sessions
             suites: prune codex claude-controls numbers
-          # images once, then every E2E case, close and slice at the same time
-          - name: e2e
-            suites: images e2e close slice
-            docker: true
-            e2e_concurrency: 4
-    env:
-      LANG: C.UTF-8
-      LC_ALL: C.UTF-8
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v7
+      - uses: ./.github/actions/test-setup
         with:
-          node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            web/package-lock.json
+          web: ${{ matrix.web }}
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.3.14
+      - name: Exercise ${{ matrix.name }}
+        run: node scripts/test-all.js ${{ matrix.suites }}
 
-      # Pinned agent CLIs rarely change; restore the global prefix instead of
-      # reinstalling them (~1 min) on every run. Bump the key with the versions.
-      - name: Cache agent CLIs
-        id: agent-clis
-        uses: actions/cache@v6
-        with:
-          path: ~/.npm-global
-          key: agent-clis-${{ runner.os }}-codex-0.159.2-claude-2.1.285
+  # images once, then every E2E case, close and slice at the same time.
+  # Waits for e2e-base so it pulls the published tag instead of racing the
+  # push; still runs when e2e-base was skipped (fork PR) and builds locally.
+  e2e:
+    needs: e2e-base
+    if: ${{ !cancelled() && needs.e2e-base.result != 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v7
 
-      - name: Install agent CLIs
-        if: steps.agent-clis.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p "$HOME/.npm-global"
-          npm install -g --prefix "$HOME/.npm-global" @openai/codex@0.159.2 @anthropic-ai/claude-code@2.1.285
+      - uses: ./.github/actions/test-setup
 
-      - name: Install test dependencies
-        env:
-          WITH_WEB_TOOLING: ${{ matrix.web }}
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y tmux python3 jq rsync acl
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.npm-global/bin" >> "$GITHUB_PATH"
-          npm ci
-          # Every job imports web/server; only the web suites need its dev tooling
-          if [ "$WITH_WEB_TOOLING" = "true" ]; then npm ci --prefix web; else npm ci --prefix web --omit=dev; fi
-
+      # Fork PRs may lack registry access entirely; restore then falls back
       - name: Log in to GHCR
-        if: matrix.docker
         continue-on-error: true
         uses: docker/login-action@v4
         with:
@@ -94,36 +99,13 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # The base image is the full production Dockerfile (~3 min to build).
-      # Its tag is a hash of everything it is built from, plus the ISO week so
-      # upstream packages still refresh weekly. A hit pulls; a miss builds,
-      # pushes when allowed, and caches layers from the previous base.
       - name: Restore E2E base image
-        if: matrix.docker
         env:
           ASSETS_HASH: ${{ hashFiles('src/docker/assets/**') }}
           OWNER: ${{ github.repository_owner }}
-        run: |
-          image="ghcr.io/${OWNER,,}/babysit-e2e-base"
-          ref="${image}:${ASSETS_HASH:0:24}-$(date -u +%G-w%V)"
+        run: .github/scripts/e2e-base.sh restore
 
-          if docker pull --quiet "$ref"; then
-            echo "Base image cache hit: $ref"
-          else
-            echo "Base image cache miss: building $ref"
-            docker build --cache-from "${image}:latest" --build-arg BUILDKIT_INLINE_CACHE=1 -t "$ref" src/docker/assets
-            if docker push --quiet "$ref"; then
-              docker tag "$ref" "${image}:latest"
-              docker push --quiet "${image}:latest"
-            else
-              echo "::notice::No GHCR push access (fork PR?); this run uses its local build"
-            fi
-          fi
-
-          docker tag "$ref" babysit:e2e-base
-          echo "BABYSIT_E2E_SKIP_BASE_BUILD=1" >> "$GITHUB_ENV"
-
-      - name: Exercise ${{ matrix.name }}
+      - name: Exercise e2e
         env:
-          BABYSIT_E2E_CONCURRENCY: ${{ matrix.e2e_concurrency }}
-        run: node scripts/test-all.js ${{ matrix.suites }}
+          BABYSIT_E2E_CONCURRENCY: 4
+        run: node scripts/test-all.js images e2e close slice
