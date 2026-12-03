@@ -19,7 +19,12 @@ const Wrap = styled.div`
     > div:last-child { opacity: 0; position: absolute; right: 0.375rem; top: 0.375rem; transition: opacity 160ms ease; }
     &:hover > div:last-child, &:focus-within > div:last-child, > div:last-child:has([aria-expanded='true']) { opacity: 1; }
     &:hover time, &:focus-within time, &:has([aria-expanded='true']) time { opacity: 0; }
-    @media (pointer: coarse) { > div:last-child { display: none; } }
+
+    /* Touch has no hover: ⋯ always shows, and the time moves left of it instead of hiding */
+    @media (pointer: coarse) {
+        > div:last-child { opacity: 1; }
+        && time { margin-right: 2rem; opacity: 1; }
+    }
 `
 
 const Card = styled( Link )`

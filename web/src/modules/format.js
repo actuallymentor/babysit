@@ -79,6 +79,23 @@ export const day_time = at => {
 
 export const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode` }
 
+const capitalise = word => `${ word.charAt( 0 ).toUpperCase() }${ word.slice( 1 ) }`
+
+/**
+ * A model id as the thread header says it: family names read as words
+ * (`opus` → `Opus`, `claude-sonnet-4-5` → `Sonnet 4.5`); versioned ids
+ * such as `gpt-6.1` or `kimi-k2` stay as they are.
+ * @param {string} model - Model id from the launch or a mid-session switch
+ * @returns {string}
+ */
+export const model_label = model => {
+    if( !model ) return ``
+    if( /^[a-z]+$/.test( model ) ) return capitalise( model )
+    const family = model.match( /^(?:claude-)?([a-z]+)-(\d+)-(\d+)$/ )
+    if( family ) return `${ capitalise( family[ 1 ] ) } ${ family[ 2 ] }.${ family[ 3 ] }`
+    return model
+}
+
 // Apple keyboards say ⌘ where everyone else says Ctrl
 const MAC = typeof navigator !== `undefined` && /Mac|iP(hone|ad)/.test( navigator.platform )
 

@@ -77,8 +77,6 @@ export function SectionRail() {
     const [ top, set_top ] = useState( 0 )
     const root = useRef( null )
     const lists = section_lists( model, query )
-    const compact = model.prefs.view.density !== `comfortable`
-    const { label_colors } = model.prefs
 
     // Navigating (a thread picked) closes the flyout
     useEffect( () => set_open( null ), [ pathname ] )
@@ -106,7 +104,7 @@ export function SectionRail() {
         }
     }, [ open ] )
 
-    const rows = list => <ul>{ list.map( row => <ThreadRow active={ row.thread_id === open_id } compact={ compact } key={ row.thread_id } label_colors={ label_colors } row={ row } /> ) }</ul>
+    const rows = list => <ul>{ list.map( row => <ThreadRow active={ row.thread_id === open_id } key={ row.thread_id } row={ row } /> ) }</ul>
 
     // Sections that exist right now; Threads and History always do
     const sections = [

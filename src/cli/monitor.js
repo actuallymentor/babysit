@@ -575,27 +575,30 @@ export const cmd_monitor = async ( cmd ) => {
         const { is_initial_prompt_ready } = await import( './start.js' )
         if( release_initial_prompt_claim( session.babysit_id ) ) log.warn( `Deferred initial prompt delivery for ${ session.babysit_id } was interrupted; retrying it` )
 
+        // Model/effort switches it applies also reach the web header
+        const control_bridge = create_control_bridge( session, { handlers: {
+            exit: () => exit_controller.request(),
+            stuck: () => stuck_controller.request(),
+            loop: () => loop_controller.toggle(),
+            reset: () => reset_controller.request(),
+            // `babysit ask`: filed per repository, answered later through the queue
+            ...thread ? { ask: create_ask_handler( session, { thread_id: thread.thread_id } ) } : {},
+        } } )
+
         await start_monitor( {
             session_name: session.tmux_session,
             config,
             rules,
             agent,
             open_web_bridge_fn: async () => {
-                const bridge = await open_web_bridge( { session, bridge_options: { completion_reader: launch_channel.completion_reader, thread } } )
+                const bridge = await open_web_bridge( { session, bridge_options: { completion_reader: launch_channel.completion_reader, thread, settings_fn: () => control_bridge?.settings } } )
                 bridge_open = Boolean( bridge )
                 return bridge
             },
             launch_channel,
             thread,
             is_stuck: () => stuck_controller.stuck,
-            control_bridge: create_control_bridge( session, { handlers: {
-                exit: () => exit_controller.request(),
-                stuck: () => stuck_controller.request(),
-                loop: () => loop_controller.toggle(),
-                reset: () => reset_controller.request(),
-                // `babysit ask`: filed per repository, answered later through the queue
-                ...thread ? { ask: create_ask_handler( session, { thread_id: thread.thread_id } ) } : {},
-            } } ),
+            control_bridge,
             on_status: async ( status, screen ) => {
                 await exit_controller.on_status( status, screen )
                 await reset_controller.on_status( status )

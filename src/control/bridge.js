@@ -39,6 +39,8 @@ export const create_control_bridge = ( session, {
     let deadline = Infinity
     let revision = 0
     let failures = 0
+    // Model/effort this bridge switched to mid-session; the web header follows it
+    const settings = {}
     // Host: the queue is on this machine's /tmp; the store checks it is ours alone
     const host_store = async input => local_store( { ...input, launch_id }, { BABYSIT_CONTROL_ID: launch_id } )
     const container_store = async input => {
@@ -98,6 +100,7 @@ export const create_control_bridge = ( session, {
                 },
             } )
             revision++
+            settings[ request.operation ] = request.value
             await store( { action: `result`, id: request.id, status: `applied`, message: result.message } )
         } catch ( error ) {
             if( request ) {
@@ -117,6 +120,10 @@ export const create_control_bridge = ( session, {
         },
         get applying() {
             return applying
+        },
+        /** `{ model?, effort? }` last applied through this bridge (launch flags otherwise) */
+        get settings() {
+            return { ...settings }
         },
         get busy() {
             return !!task

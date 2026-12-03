@@ -13,20 +13,22 @@ export const default_prefs = () => ( {
     labels: {},
     label_colors: {},
     notes: {},
-    view: { sort: `recent`, group_repo: true, density: `compact`, rail: false, board: false, where_rail: true, include_loops: false, include_quiet: false },
+    view: { sort: `recent`, group_repo: true, rail: false, board: false, where_rail: true, include_loops: false, include_quiet: false },
     notify: {},
     last_active_at: null,
     brief_seen_at: null,
 } )
 
-// Round 6 made compact the default. Every view patch spreads the whole view, so
-// stores written earlier hold `comfortable` without anyone choosing it: reset
-// once, then a deliberate switch back sticks. Host-only marker, never published.
-const COMPACT_MARK = `compact_default_applied`
+// Round 7 dropped the density switch (rows are always one line). Stores written
+// earlier still hold `view.density` and the round 6 `compact_default_applied`
+// marker: shed both on every read and write so neither is published again.
+const LEGACY_MARK = `compact_default_applied`
 
-const migrate = prefs => {
-    if( prefs[ COMPACT_MARK ] ) return prefs
-    return { ...prefs, [ COMPACT_MARK ]: true, view: { ...prefs.view, density: `compact` } }
+const shed_legacy = prefs => {
+    const shed = { ...prefs, view: { ...prefs.view } }
+    delete shed[ LEGACY_MARK ]
+    delete shed.view.density
+    return shed
 }
 
 /**
@@ -35,8 +37,7 @@ const migrate = prefs => {
  * @returns {Object} Preferences with defaults filled in
  */
 export const read_prefs = ( { path = WEB_PREFS_PATH } = {} ) => {
-    const stored = { ...migrate( read_json_store( path, default_prefs ) ) }
-    delete stored[ COMPACT_MARK ]
+    const stored = shed_legacy( read_json_store( path, default_prefs ) )
     const defaults = default_prefs()
     return { ...defaults, ...stored, view: { ...defaults.view, ...stored.view } }
 }
@@ -72,18 +73,16 @@ export const merge_notes = ( notes = {}, changes = {}, now = Date.now() ) => {
  */
 export const patch_prefs = ( patch, { path = WEB_PREFS_PATH } = {} ) => {
     validate_prefs_patch( patch )
-    const written = mutate_json_store( path, stored => {
-        const prefs = migrate( stored )
+    return mutate_json_store( path, stored => {
+        const prefs = shed_legacy( stored )
         const { view, notes, ...rest } = patch
         Object.assign( prefs, rest )
-        if( view ) prefs.view = { ...prefs.view, ...view }
+
+        // Older clients still send `density`: accepted by the validator, never stored
+        if( view ) prefs.view = shed_legacy( { view: { ...prefs.view, ...view } } ).view
         if( notes ) prefs.notes = merge_notes( prefs.notes, notes )
         return prefs
     }, { fallback: default_prefs } )
-    // The marker stays on disk only
-    const published = { ...written }
-    delete published[ COMPACT_MARK ]
-    return published
 }
 
 /**

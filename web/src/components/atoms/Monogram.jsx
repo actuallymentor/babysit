@@ -28,18 +28,3 @@ export function Monogram( { agent } ) {
     const name = AGENT_NAMES[ agent ] || agent
     return <Circle $accent={ AGENT_ACCENTS[ agent ] || `var(--muted)` } aria-label={ name } role="img" title={ name }>{ LETTERS[ agent ] || name.charAt( 0 ).toUpperCase() }</Circle>
 }
-
-const Letter = styled.abbr`
-    color: ${ ( { $accent } ) => $accent };
-    flex-shrink: 0;
-    font-family: 'Montserrat Variable', system-ui, sans-serif;
-    font-size: 0.6875rem;
-    font-weight: 700;
-    text-decoration: none;
-`
-
-/** Agent initial as plain accent-coloured text, for dense rows where a ring would compete with the status glyph. */
-export function AgentLetter( { agent } ) {
-    const name = AGENT_NAMES[ agent ] || agent
-    return <Letter $accent={ AGENT_ACCENTS[ agent ] || `var(--muted)` } aria-label={ name } title={ name }>{ LETTERS[ agent ] || name.charAt( 0 ).toUpperCase() }</Letter>
-}

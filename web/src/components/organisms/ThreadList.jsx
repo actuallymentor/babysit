@@ -307,7 +307,7 @@ export function ThreadList( { new_thread } ) {
     const query = use_store( state => state.ui.query || `` )
     const [ selecting, set_selecting ] = useState( false )
     const [ frozen, freeze_bind ] = use_freeze()
-    const { view, label_colors } = model.prefs
+    const { view } = model.prefs
 
     // Folded sections stay folded (per device)
     const needs_open = use_section_open( `needs` )
@@ -357,10 +357,8 @@ export function ThreadList( { new_thread } ) {
     const selected_sessions = model.rows.filter( row => selection.includes( row.thread_id ) ).map( row => row.session )
     const row_props = ( row, context = `list` ) => ( {
         active: row.thread_id === open_id,
-        compact: view.density !== `comfortable`,
         context,
         cursor: row.thread_id === cursor,
-        label_colors,
         row,
         selected: selection.includes( row.thread_id ),
         selecting,

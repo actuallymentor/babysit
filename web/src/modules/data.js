@@ -235,7 +235,6 @@ export const normalize_prefs = raw => {
         view: {
             sort: view.sort === `state` ? `state` : `recent`,
             group_repo: view.group_repo !== false,
-            density: view.density === `comfortable` ? `comfortable` : `compact`,
             rail: view.rail === true,
             board: view.board === true,
             // Thread view's "Where we're at" side rail, open unless folded

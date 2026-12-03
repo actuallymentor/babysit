@@ -336,6 +336,17 @@ try {
         await page.waitForFunction( () => location.pathname === `/` && document.querySelector( `main section[aria-label="Working"]` ) )
         // Three columns: running and waiting share Working
         assert.deepEqual( await page.$$eval( `main section[aria-label]`, sections => sections.map( section => section.getAttribute( `aria-label` ) ) ), [ `Needs you`, `Working`, `Idle` ] )
+        // The Loops chip lives in the sidebar only; the board header has Brief and New thread
+        assert.equal( await page.$( `main button::-p-text(Loops)` ), null )
+        assert.ok( await page.$( `section[aria-labelledby="needs-heading"] button::-p-text(Loops)` ) )
+        // Density is gone: no palette command
+        await page.keyboard.down( `Control` )
+        await page.keyboard.press( `KeyK` )
+        await page.keyboard.up( `Control` )
+        await page.waitForSelector( `dialog[open] input` )
+        await page.type( `dialog[open] input`, `density` )
+        assert.doesNotMatch( await text_of( page, `dialog[open]` ), /Density/ )
+        await page.keyboard.press( `Escape` )
     } )
 
     await step( `prefs: view toggles are host requests`, async () => {
@@ -348,10 +359,25 @@ try {
         assert.equal( prefs.body.patch.view.group_repo, false )
         await page.waitForFunction( () => !document.querySelector( `[aria-label="New thread in babysit"]` ) )
 
+        // One line per row: glyph, title, then the repo once groups stop saying it
+        const row = () => page.$eval( `section[aria-labelledby="threads-heading"] [data-thread="th-run"] a`, link => ( {
+            text: link.textContent, tooltip: link.title, label: link.getAttribute( `aria-label` ), height: link.getBoundingClientRect().height, times: link.querySelectorAll( `time` ).length,
+        } ) )
+        await page.waitForFunction( () => document.querySelector( `[data-thread="th-run"] a` )?.textContent.endsWith( `babysit` ) )
+        const flat = await row()
+        assert.equal( flat.times, 0 )
+        assert.ok( flat.height <= 44, `one line, got ${ flat.height }px` )
+        assert.match( flat.tooltip, /babysit · Claude/ )
+        assert.equal( flat.label, flat.tooltip.replaceAll( ` · `, `, ` ) )
+
         // The quick toggle beside the Threads heading flips it back in one click
         await page.keyboard.press( `Escape` )
         assert.equal( await page.$eval( `button[aria-label="Group by repo"]`, button => button.getAttribute( `aria-pressed` ) ), `false` )
         await page.click( `button[aria-label="Group by repo"]` )
+        await page.waitForFunction( () => document.querySelector( `[aria-label="New thread in babysit"]` ) )
+        const grouped = await row()
+        assert.ok( !grouped.text.endsWith( `babysit` ), `grouped rows drop the repo: ${ grouped.text }` )
+        assert.match( grouped.tooltip, /babysit/ )
         await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.group_repo === true )
         await page.waitForSelector( `[aria-label="New thread in babysit"]` )
     } )
@@ -532,6 +558,10 @@ try {
         assert.ok( header.includes( `Archive` ) && header.includes( `Close` ) )
         assert.ok( !header.includes( `Pin` ) && !header.includes( `Unpin` ) )
         assert.equal( await page.$( `main header [aria-label="Thread info"]` ), null )
+        // Agent and model in words, effort as a mono chip; no monogram ring
+        assert.equal( await text_of( page, `main header [data-agent]` ), `Claude Opushigh` )
+        assert.equal( await page.$eval( `main header [data-agent] code`, chip => chip.textContent ), `high` )
+        assert.equal( await page.$( `main header [role="img"][aria-label="Claude"]` ), null )
         // Close is destructive: it wears the danger color, Archive does not
         const colors = await page.evaluate( () => {
             const button = label => [ ...document.querySelectorAll( `header button` ) ].find( element => element.textContent.trim() === label )
@@ -550,6 +580,11 @@ try {
         await page.click( `[role="menu"] [data-group="Organise"]` )
         await page.waitForSelector( `[role="menu"] [data-item="pin"]` )
         assert.ok( await page.$( `[role="menu"] [data-item="read"]` ) )
+
+        // Thread info carries why it sits in Needs you (moved out of the terminal)
+        await page.click( `[role="menu"] [data-item="info"]` )
+        await page.waitForSelector( `dialog[open] [aria-label="Triage facts"] li` )
+        assert.match( await text_of( page, `dialog[open]` ), /Why it's here[\s\S]*Recent tool calls/ )
         await page.keyboard.press( `Escape` )
     } )
 
@@ -559,14 +594,56 @@ try {
         assert.match( await text_of( page, `main` ), /Restart session to enable/ )
         assert.equal( await page.$( `[aria-label="Attach image"]` ), null )
         await page.click( `[aria-label="Thread actions"]` )
-        // The terminal still opens to read; its pad says why it is off
+        // The terminal still opens to read: near-fullscreen, the screen fills it, keys folded
         await page.click( `[data-item="keys"]` )
+        await page.waitForSelector( `dialog[open] pre[aria-label="Terminal output"]` )
+        const layout = await page.$eval( `dialog[open]`, dialog => ( {
+            title: dialog.querySelector( `h2` ).textContent,
+            width: dialog.getBoundingClientRect().width / innerWidth,
+            height: dialog.getBoundingClientRect().height / innerHeight,
+            screen: dialog.querySelector( `pre` ).getBoundingClientRect().height / innerHeight,
+        } ) )
+        assert.match( layout.title, /^Terminal · / )
+        assert.ok( layout.width > 0.9 && layout.height > 0.9, JSON.stringify( layout ) )
+        assert.ok( layout.screen > 0.7, `screen fills the sheet: ${ JSON.stringify( layout ) }` )
+        assert.equal( await page.$( `#terminal-keys` ), null )
+        assert.equal( await page.$( `dialog[open] h3::-p-text(Why it's here)` ), null )
+
+        // Keys opens the tray; its pad says why it is off
+        await page.click( `dialog[open] button[aria-label="Keys"]` )
         await page.waitForFunction( () => document.querySelector( `dialog[open]` )?.textContent.includes( `Restart session to enable keys` ) )
         assert.equal( await page.$eval( `dialog[open] button[aria-label="Send enter"]`, element => element.disabled ), true )
+        await page.keyboard.press( `Escape` )
+
+        // The tray choice is remembered on this device; fold it again
+        await page.click( `[aria-label="Thread actions"]` )
+        await page.click( `[data-item="keys"]` )
+        await page.waitForSelector( `#terminal-keys` )
+        await page.click( `dialog[open] button[aria-label="Keys"]` )
+        await page.waitForFunction( () => !document.querySelector( `#terminal-keys` ) )
         await page.keyboard.press( `Escape` )
     } )
 
     await page.close()
+
+    await step( `touch board: card ⋯ always shows beside the time; Terminal opens in place`, async () => {
+        const tablet = await open_page( { width: 1024, height: 768, mobile: true } )
+        assert.equal( await tablet.evaluate( () => matchMedia( `(pointer: coarse)` ).matches ), true )
+        await tablet.waitForSelector( `main [data-thread="th-run"] [aria-haspopup="menu"]` )
+        const card = await tablet.$eval( `main [data-thread="th-run"]`, wrap => {
+            const menu = wrap.querySelector( `[aria-haspopup="menu"]` ).getBoundingClientRect()
+            const time = wrap.querySelector( `time` ).getBoundingClientRect()
+            return { opacity: getComputedStyle( wrap.querySelector( `[aria-haspopup="menu"]` ).parentElement ).opacity, clear: time.right <= menu.left, time_shown: getComputedStyle( wrap.querySelector( `time` ) ).opacity }
+        } )
+        assert.deepEqual( card, { opacity: `1`, clear: true, time_shown: `1` } )
+
+        // ⋯ → Terminal… opens the viewer without leaving the board
+        await tablet.click( `main [data-thread="th-run"] [aria-haspopup="menu"]` )
+        await tablet.click( `[role="menu"] [data-item="keys"]` )
+        await tablet.waitForSelector( `dialog[open] pre[aria-label="Terminal output"]` )
+        assert.equal( await tablet.evaluate( () => location.pathname ), `/` )
+        await tablet.close()
+    } )
 
     await step( `phone: tabs, inbox deck, thread stack, swipe, long-press`, async () => {
         const phone = await open_page( { width: 390, height: 844, mobile: true } )
@@ -603,8 +680,10 @@ try {
         assert.equal( await phone.$( `nav[aria-label="Main"]` ), null )
         // No side rail on a phone: where we're at is the strip, the report a sheet
         assert.equal( await phone.$( `aside[aria-label="Where we're at"]` ), null )
-        // Open by default, with the fold shared across threads (synced pref)
-        if( !await phone.$( `#where-panel` ) ) await phone.click( `section[aria-label="Where we're at"] button[aria-controls="where-panel"]` )
+        // Phones start with the strip folded to its one-line summary; a tap opens it
+        assert.equal( await phone.$( `#where-panel` ), null )
+        assert.equal( await phone.$eval( `button[aria-controls="where-panel"]`, button => button.getAttribute( `aria-expanded` ) ), `false` )
+        await phone.click( `section[aria-label="Where we're at"] button[aria-controls="where-panel"]` )
         await phone.waitForSelector( `#where-panel [aria-label="Plan"] li` )
         await click_text( phone, `#where-panel button`, `Status report` )
         await phone.waitForSelector( `dialog[open] [aria-label="Suggested follow-ups"]`, { timeout: 8_000 } )
@@ -643,6 +722,7 @@ try {
         await tab.click( `[aria-label="Thread actions"]` )
         await tab.click( `[data-item="keys"]` )
         await tab.waitForSelector( `pre[aria-label="Terminal output"][data-live="true"]` )
+        assert.ok( await tab.$( `#terminal-keys input[aria-label="Text to type"]` ), `typing live shows the keys` )
         await tab.keyboard.type( `ok` )
         await tab.keyboard.press( `Escape` )
         await posted( request => request.path === `/api/sessions/bs-question/keys` && request.body.keys.includes( `esc` ) )
