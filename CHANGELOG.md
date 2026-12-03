@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.23.2 — 2026-12-03
+
+### Fixed
+- Question cards: fingerprint covers how an answer is sent (preview, keys, next, editing), and the host re-reads the pane right before pressing, so a stale or duplicate answer is refused; an older web image's lone digit is mapped through the current option's keys
+- OpenCode: options only from the live panel (a numbered list in the transcript can't pose as choices); long Confirm screens block interrupts; drafts that are indented, wrapped or blank count as editing; sidebar cut by terminal cells and only when the badge is on the last row
+- Claude: a box drawn above an approval no longer clips its command; "Type something." is the only label losing its period
+- Live header: Codex and OpenCode model/effort switches show up; names like "Opus (1M context)" reach the browser
+- Web: "New since you left" is set from the fresh fetch, marks read only once you reach the end, ignores live arrivals and finds cards beyond the first 30; keypad clicks keep live typing; unread rows say so to screen readers
+- CI: only main publishes the e2e base image (keyed by the assets tree); a registry outage never blocks tests; gates need a green main run for the exact commit and honour a newer failed re-run; image manifests must list amd64 and arm64; nightly builds the newest green commit; `test-all` adds build steps a suite needs; unit discovery matches bun's
+
 ## 2.23.1 — 2026-12-03
 
 ### Fixed
