@@ -110,6 +110,8 @@ try {
         // Short untitled replies are slim rows; long or summarised ones are cards with a line count
         assert.equal( ( await page.$$( `[data-weight="update"]` ) ).length, 2 )
         assert.match( await text_of( page, `[aria-label="Timeline"]` ), /Queue executor landed with tests\s*9 lines/ )
+        // One- and two-line replies carry no length chip: their size already says short
+        assert.doesNotMatch( await text_of( page, `[aria-label="Timeline"]` ), /\b[12] lines?\b/ )
         await page.click( `[data-weight="update"] button` )
         await page.waitForSelector( `[data-weight="update"] button[aria-expanded="true"] ~ div [data-testid="markdown-message"]` )
         await page.click( `[data-weight="update"] button` )
@@ -131,7 +133,8 @@ try {
         await page.click( `${ live } button[aria-expanded="false"]` )
         await page.waitForSelector( `${ live } [data-testid="markdown-message"]` )
 
-        // The terminal button opens the terminal sheet without toggling the card
+        // The terminal button (with a tooltip) opens the terminal sheet without toggling the card
+        assert.ok( await page.$( `${ live } [aria-label="Open terminal"][title="Open terminal"]` ) )
         await page.click( `${ live } [aria-label="Open terminal"]` )
         await page.waitForSelector( `pre[aria-label="Terminal output"]` )
         assert.equal( await page.$eval( `${ live } button[aria-expanded]`, button => button.getAttribute( `aria-expanded` ) ), `true` )
@@ -330,23 +333,74 @@ try {
     } )
 
     await step( `new since you left: divider at the last-read point, jump pill to the newest`, async () => {
-        // Last visit ended between the 1st and 2nd turn of th-done (fixture entries are 10 min apart)
+        // Last visit ended between the 1st and 2nd turn of th-done (fixture entries are 10 min apart).
+        // Seeded once per tab: a reload must find what the visit itself remembered
         const reader = await open_page( { init: () => {
             try {
+                if( sessionStorage.getItem( `seeded` ) ) return
                 localStorage.setItem( `babysit-read:th-done`, String( Date.now() - 77 * 60_000 ) )
+                sessionStorage.setItem( `seeded`, `1` )
             } catch { /* about:blank has no storage */ }
         } } )
+        const divider_of = () => reader.waitForFunction( () => [ ...document.querySelectorAll( `[aria-label="Timeline"] li` ) ].find( item => item.textContent === `New since you left` ) )
+        const pill_of = () => reader.waitForFunction( () => [ ...document.querySelectorAll( `button` ) ].find( button => /^\d+ new$/.test( button.textContent.trim() ) ) )
+        const pill_gone = () => reader.waitForFunction( () => ![ ...document.querySelectorAll( `button` ) ].some( button => /^\d+ new$/.test( button.textContent.trim() ) ) )
+        const has_divider = () => reader.evaluate( () => [ ...document.querySelectorAll( `[aria-label="Timeline"] li` ) ].some( item => item.textContent === `New since you left` ) )
+        // The thread's scroller: the Timeline's column sits right inside it
+        const scroller = `main [aria-label="Timeline"]`
+        const box = ( selector_or_handle ) => typeof selector_or_handle === `string`
+            ? reader.$eval( selector_or_handle, element => element.parentElement.parentElement.getBoundingClientRect().toJSON() )
+            : selector_or_handle.evaluate( element => element.getBoundingClientRect().toJSON() )
+
         await go( reader, `/t/th-done` )
         await reader.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
-        const divider = await reader.waitForFunction( () => [ ...document.querySelectorAll( `[aria-label="Timeline"] li` ) ].find( item => item.textContent === `New since you left` ) )
-        // It sits right before the first unseen card
+        const divider = await divider_of()
+        // It sits right before the first unseen card, and the view landed on it instead of pinning to the bottom
         assert.match( await divider.evaluate( item => item.nextElementSibling.textContent ), /Finished the first step/ )
-        const pill = await reader.waitForFunction( () => [ ...document.querySelectorAll( `button` ) ].find( button => /^\d+ new$/.test( button.textContent.trim() ) ) )
+        const scroll_box = await box( scroller )
+        const divider_box = await box( divider )
+        assert.ok( divider_box.top >= scroll_box.top - 1 && divider_box.top < scroll_box.top + 160, `landed on the divider: ${ divider_box.top } vs ${ scroll_box.top }` )
+
+        // The pill sits centered right above the composer, clear of the stream's text
+        const pill = await pill_of()
         assert.equal( await pill.evaluate( button => button.textContent.trim() ), `6 new` )
-        await pill.click()
-        await reader.waitForFunction( () => ![ ...document.querySelectorAll( `button` ) ].some( button => /^\d+ new$/.test( button.textContent.trim() ) ) )
-        // Read now: the next visit marks nothing
+        const pill_box = await box( pill )
+        const composer_box = await reader.$eval( `main textarea`, element => element.closest( `form` )?.getBoundingClientRect().toJSON() || element.getBoundingClientRect().toJSON() )
+        assert.ok( pill_box.top >= scroll_box.bottom - 1, `pill below the stream: ${ pill_box.top } vs ${ scroll_box.bottom }` )
+        assert.ok( pill_box.bottom <= composer_box.top + 1, `pill above the composer` )
+        assert.ok( Math.abs( pill_box.left + pill_box.width / 2 - ( composer_box.left + composer_box.width / 2 ) ) < 4, `pill centered on the composer` )
+
+        // Scrolling down yourself to the end retires the pill; the divider holds still while you read
+        await reader.$eval( scroller, element => {
+            const scroll = element.parentElement.parentElement
+            scroll.scrollTop = scroll.scrollHeight
+        } )
+        await pill_gone()
+        assert.ok( await has_divider() )
+        // Read now: the visit remembered the newest entry
         assert.ok( await reader.evaluate( () => Number( localStorage.getItem( `babysit-read:th-done` ) ) > Date.now() - 30 * 60_000 ) )
+
+        // A reload is a new visit: everything was read, so no divider and no pill
+        await reader.reload( { waitUntil: `networkidle2` } )
+        await reader.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
+        await wait( 300 )
+        assert.equal( await has_divider(), false )
+        await pill_gone()
+
+        // New turns land between visits: the next reload marks exactly those
+        const thread = fixture.state.threads[ `th-done` ]
+        const later = Date.now() + 60_000
+        thread.entries.push(
+            { id: `late-1`, at: new Date( later ).toISOString(), kind: `tldr`, text: `Late turn one`, meta: { turn_end: true } },
+            // Long enough (and open, as the latest) that the end of the stream starts out of view
+            { id: `late-2`, at: new Date( later + 60_000 ).toISOString(), kind: `reply`, text: Array.from( { length: 40 }, ( _, index ) => `Late line ${ index + 1 }.` ).join( `\n\n` ) },
+        )
+        await reader.reload( { waitUntil: `networkidle2` } )
+        const fresh = await divider_of()
+        assert.match( await fresh.evaluate( item => item.nextElementSibling.textContent ), /Late turn one/ )
+        assert.equal( await ( await pill_of() ).evaluate( button => button.textContent.trim() ), `2 new` )
+        await ( await pill_of() ).click()
+        await pill_gone()
         await reader.close()
     } )
 
@@ -783,6 +837,13 @@ try {
         await posted( request => request.path === `/api/sessions/bs-question/keys` && request.body.keys.includes( `esc` ) )
         assert.ok( await tab.$( `pre[aria-label="Terminal output"]` ), `Esc stayed in the terminal` )
         assert.deepEqual( keys_sent().slice( 4 ).flat(), [ `o`, `k`, `esc` ] )
+
+        // Keys while typing live is one clear move: live typing ends and the tray folds away
+        await tab.click( `dialog[open] button[aria-label="Keys"]` )
+        await tab.waitForFunction( () => !document.querySelector( `#terminal-keys` ) )
+        assert.equal( await tab.$eval( `dialog[open] button[aria-label="Keys"]`, button => button.getAttribute( `aria-expanded` ) ), `false` )
+        assert.equal( await tab.$eval( `dialog[open] button[aria-label="Type into terminal"]`, button => button.getAttribute( `aria-pressed` ) ), `false` )
+        assert.ok( await tab.$( `pre[aria-label="Terminal output"][data-live="false"]` ) )
         await tab.close()
     } )
 

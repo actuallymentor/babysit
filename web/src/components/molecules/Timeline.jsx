@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ArrowDown, Check, ChevronDown, CircleAlert, Clock3, Dot, FileText, ListOrdered, MessageCircleQuestion, Repeat, RotateCw, ServerCog, SquareTerminal, Trash2 } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
-import { card_weight, line_count, lines_label, unseen_since } from '../../modules/cards.js'
+import { card_weight, line_count, lines_label, shows_length } from '../../modules/cards.js'
 import { duration } from '../../modules/format.js'
-import { read_last_read, write_last_read } from '../../modules/last_read.js'
 import { set_ui } from '../../modules/store.js'
+import { use_unseen } from '../../hooks/use_unseen.js'
 
 const List = styled.ol`
     display: grid;
@@ -168,18 +169,13 @@ const TerminalButton = styled( Button )`
     &:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 24%, var(--surface)); }
 `
 
-// Floats over the stream's bottom edge until you reach the newest card
+// Sits centered right above the composer (portalled into the view's slot), clear of the stream's text
 const Jump = styled.div`
-    align-items: flex-end;
-    bottom: 0.75rem;
     display: flex;
-    height: 0;
     justify-content: center;
-    pointer-events: none;
-    position: sticky;
-    z-index: 1;
+    padding-bottom: 0.5rem;
 
-    > button { box-shadow: 0 4px 16px rgb(0 0 0 / 18%); pointer-events: auto; }
+    > button { box-shadow: 0 4px 16px rgb(0 0 0 / 18%); }
 `
 
 // Loop runs carry their number
@@ -445,9 +441,10 @@ export const turn_cards = ( items, { hidden_asks = new Set() } = {} ) => {
     items.forEach( item => {
 
         if( item.kind === `event` ) {
-            if( item.meta?.type === `queue` ) deliveries = [ ...deliveries, { ...item } ]
+            // Both arrays are this call's own: growing them in place keeps the walk linear
+            if( item.meta?.type === `queue` ) deliveries.push( { ...item } )
             const last = flow[ flow.length - 1 ]
-            if( last?.kind === `events` ) last.events = [ ...last.events, item ]
+            if( last?.kind === `events` ) last.events.push( item )
             else flow.push( { kind: `events`, id: `events-${ item.id || item.at }`, at: item.at, events: [ item ] } )
             return
         }
@@ -475,11 +472,24 @@ export const turn_cards = ( items, { hidden_asks = new Set() } = {} ) => {
 const strip_line = line => line.replace( /^[#>*\-+\s`|]+/, `` ).replace( /[*_`]/g, `` ).trim()
 const headline_of = markdown => markdown.split( `\n` ).map( strip_line ).find( Boolean ) || markdown
 
-/** One-line preview: the reply as plain prose, code and tables left out. */
-export const preview_of = ( markdown, skip_first = false ) => {
+// Same words, whatever the case, spacing or closing punctuation
+const same_words = ( first, second ) => {
+    const words = text => normalise( text ).replace( /[.!?:;…]+$/, `` ).toLowerCase()
+    return words( first ) === words( second )
+}
+
+/**
+ * One-line preview: the reply as plain prose, code and tables left out.
+ * A first line that only repeats the card title is skipped.
+ * @param {string} markdown - Reply text
+ * @param {string} [title] - The card title above the preview
+ * @returns {string} Up to 300 characters of prose
+ */
+export const preview_of = ( markdown, title = `` ) => {
     const prose = markdown.replace( /```[\s\S]*?```/g, ` ` ).split( `\n` ).filter( line => !/^\s*\|/.test( line ) ).map( strip_line ).filter( Boolean )
+    const fresh = prose.length && same_words( prose[ 0 ], title ) ? prose.slice( 1 ) : prose
     // Headings and list items end without a full stop: give them one so the line reads as prose
-    return prose.slice( skip_first ? 1 : 0 ).map( line => /[.!?:;…]$/.test( line ) ? line : `${ line }.` ).join( ` ` ).slice( 0, 300 )
+    return fresh.map( line => /[.!?:;…]$/.test( line ) ? line : `${ line }.` ).join( ` ` ).slice( 0, 300 )
 }
 
 const hm = at => at ? new Date( at ).toLocaleTimeString( [], { hour: `2-digit`, minute: `2-digit` } ) : ``
@@ -619,11 +629,13 @@ const Terminal = ( { live } ) => {
  * @param {Object[]} [props.sends] - This page's sends, with server status
  * @param {string} [props.fallback] - Latest reply when nothing is journaled yet
  * @param {Object|null} [props.live] - Running turn: `{ agent, step?, started_at?, session_id?, typing? }`
- * @param {Set<string>} [props.hidden_asks] - Asks shown as cards by the view
+ * @param {Set<string>} [props.hidden_asks] - Asks shown as cards by the view (keep it stable: it keys the grouping memo)
  * @param {Function} [props.resend] - Resend a failed send
  * @param {Function} [props.drop] - Forget a failed send
+ * @param {Function} [props.hold] - Makes the view's pin-to-bottom let go (landing on the unseen divider)
+ * @param {HTMLElement|null} [props.jump_slot] - Where the "N new" pill renders, right above the composer
  */
-export function Timeline( { thread_id, entries, truncated, sends = [], fallback = ``, live = null, hidden_asks, resend, drop } ) {
+export function Timeline( { thread_id, entries, truncated, sends = [], fallback = ``, live = null, hidden_asks, resend, drop, hold, jump_slot = null } ) {
 
     const [ open, set_open ] = useState( {} )
     const [ limit, set_limit ] = useState( 30 )
@@ -632,15 +644,16 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
     const { statuses, pending } = useMemo( () => match_sends( items, sends ), [ items, sends ] )
     const latest_send = sends.reduce( ( newest, send ) => !newest || send.at > newest.at ? send : newest, null )?.request_id
     const { flow, open: unanswered } = useMemo( () => turn_cards( items, { hidden_asks } ), [ items, hidden_asks ] )
-    const shown = flow.slice( -limit )
+    const shown = useMemo( () => flow.slice( -limit ), [ flow, limit ] )
 
     const key_of = item => item.id || `${ item.kind }-${ item.at }`
 
-    // Length and weight per turn: one pass per flow change, not per render
-    const facts = useMemo( () => new Map( flow.filter( item => item.kind === `turn` ).map( item => {
+    // Length and weight per shown turn: measured when the flow or the page grows, not per render,
+    // and never for the older cards still behind "Show older entries"
+    const facts = useMemo( () => new Map( shown.filter( item => item.kind === `turn` ).map( item => {
         const reply = item.reply?.text || ``
         return [ key_of( item ), { lines: line_count( reply ), weight: card_weight( { tldr: item.entry_kind === `tldr`, reply } ) } ]
-    } ) ), [ flow ] )
+    } ) ), [ shown ] )
 
     // The latest card opens by default; a toggle of yours wins over that
     const latest = [ ...flow ].reverse().find( item => item.kind === `turn` )
@@ -662,54 +675,8 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
     // ── New since you left ──────────────────────────────────────────
 
-    // Snapshot the last visit's position once per thread, so the marker holds still while you read
-    const [ mark, set_mark ] = useState( () => ( { thread_id, at: read_last_read( thread_id ) } ) )
-    const [ pill, set_pill ] = useState( false )
-    if( mark.thread_id !== thread_id ) {
-        set_mark( { thread_id, at: read_last_read( thread_id ) } )
-        set_pill( false )
-    }
-    const unseen = useMemo( () => unseen_since( flow, mark.at ), [ flow, mark.at ] )
-
-    // Remember the newest entry as read whenever it is on a visible page
     const newest = items.at( -1 )?.at || null
-    useEffect( () => {
-        if( !thread_id || !newest ) return
-        const remember = () => document.visibilityState !== `hidden` && write_last_read( thread_id, newest )
-        remember()
-        document.addEventListener( `visibilitychange`, remember )
-        return () => document.removeEventListener( `visibilitychange`, remember )
-    }, [ thread_id, newest ] )
-
-    // Several unseen cards: land on the divider and offer a jump to the newest.
-    // A beat later than the view's own pin to the bottom, so the move up lets go of it
-    const unseen_ref = useRef( null )
-    const end_ref = useRef( null )
-    const landed = useRef( null )
-    useEffect( () => {
-        if( unseen.count < 2 || landed.current === thread_id ) return
-        const timer = setTimeout( () => {
-            if( !unseen_ref.current ) return
-            landed.current = thread_id
-            unseen_ref.current.scrollIntoView( { block: `start` } )
-            set_pill( true )
-        }, 150 )
-        return () => clearTimeout( timer )
-    }, [ thread_id, unseen.key, unseen.count ] )
-
-    // Reaching the end of the stream retires the pill
-    useEffect( () => {
-        if( !pill || !end_ref.current ) return
-        const observer = new IntersectionObserver( ( [ entry ] ) => entry.isIntersecting && set_pill( false ) )
-        observer.observe( end_ref.current )
-        return () => observer.disconnect()
-    }, [ pill ] )
-
-    const jump = () => {
-        const smooth = !window.matchMedia( `(prefers-reduced-motion: reduce)` ).matches
-        end_ref.current?.scrollIntoView( { block: `end`, behavior: smooth ? `smooth` : `auto` } )
-        set_pill( false )
-    }
+    const { unseen, pill, divider_ref, end_ref, jump } = use_unseen( { thread_id, flow, newest, hold } )
 
 
     // ── Rendering ───────────────────────────────────────────────────
@@ -726,7 +693,7 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
     // The divider goes in front of the first unseen node
     const unseen_break = item => item.id && item.id === unseen.key
-        ? <Unseen key="unseen" ref={ unseen_ref }><span>New since you left</span></Unseen>
+        ? <Unseen key="unseen" ref={ divider_ref }><span>New since you left</span></Unseen>
         : null
 
     const render = item => {
@@ -753,7 +720,8 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
         const { lines, weight } = facts.get( key ) || { lines: 0, weight: `report` }
         const expanded = is_open( open, key ) && Boolean( reply )
         const running = key === live_key
-        const length = lines > 0 && <Lines title="Rendered lines in the reply">{ lines_label( lines ) }</Lines>
+        // Slim rows already read as short: the chip only speaks up from a few lines on
+        const length = shows_length( lines ) && <Lines title="Rendered lines in the reply">{ lines_label( lines ) }</Lines>
 
         // A passing update: a slim row, unless it is the turn still running
         if( weight === `update` && !running ) return <Slim data-turn={ key } data-weight="update" key={ key }>
@@ -772,7 +740,8 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
         // A reply worth reading: the full card with its kind in front
         const kind = kind_of( item )
         const KindIcon = KIND_ICONS[ kind ]
-        const preview = reply && preview_of( reply, item.entry_kind !== `tldr` )
+        // The title is the TL;DR or the reply's own first line: never say it twice
+        const preview = reply && preview_of( reply, title )
         const head = <>
             <Kind $kind={ kind } aria-hidden="true"><KindIcon strokeWidth={ 1.5 } /></Kind>
             { item.run && <Run>Run { item.run }</Run> }
@@ -834,9 +803,9 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
         { /* The stream's end: the jump pill retires once this scrolls into view */ }
         <div aria-hidden="true" ref={ end_ref } />
 
-        { pill && <Jump>
+        { pill && jump_slot && createPortal( <Jump>
             <Button onClick={ jump } type="button">{ unseen.count } new<ArrowDown aria-hidden="true" strokeWidth={ 1.5 } /></Button>
-        </Jump> }
+        </Jump>, jump_slot ) }
     </>
 
 }

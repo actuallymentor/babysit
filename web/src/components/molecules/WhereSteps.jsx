@@ -54,7 +54,8 @@ const Plain = styled.div`
 /**
  * Where we're at: the plan as a vertical timeline. Done steps are greyed with
  * a check, the current one is open with what is happening now (and, in
- * amber, what it needs from you), the next one says what comes next.
+ * amber, what it needs from you), the next one says what comes next. A
+ * finished plan keeps those sentences under its last step.
  * Without a plan the three sentences stand alone; without `where` (older
  * monitors) the summary text takes their place.
  * @param {Object} props
@@ -67,6 +68,13 @@ export function WhereSteps( { plan, where, summary } ) {
     const now = where?.now || summary
     const active_index = plan.findIndex( step => step.status === `active` )
     const next_index = plan.findIndex( ( step, index ) => step.status === `pending` && index > active_index )
+
+    // The step that carries now/needs: the current one, else the last one done
+    // (a finished plan), else the first; its words sit under its label, not under the dot
+    const last_done = plan.findLastIndex( step => step.status === `done` )
+    const host_index = active_index >= 0 ? active_index : Math.max( last_done, 0 )
+    // Next goes under its own step when that comes later, else inline under the host
+    const next_inline = next_index <= host_index
     const needs = where?.needs && <Needs role="note"><MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } /><span>{ where.needs }</span></Needs>
 
     if( !plan.length ) return <Plain>
@@ -75,25 +83,17 @@ export function WhereSteps( { plan, where, summary } ) {
         { where?.next && <p><small>Next</small>{ where.next }</p> }
     </Plain>
 
-    return <>
-        <Steps aria-label="Plan">
-            { plan.map( ( step, index ) => <li data-status={ step.status } key={ index }>
-                <span aria-label={ step.status === `active` ? `current` : step.status }>{ step.status === `done` && <Check aria-hidden="true" strokeWidth={ 2.5 } /> }</span>
-                <div>
-                    <b>{ step.text }</b>
-                    { index === active_index && now && <p>{ now }</p> }
-                    { index === active_index && needs }
-                    { index === active_index && next_index < 0 && where?.next && <p>Next: { where.next }</p> }
-                    { index === next_index && where?.next && <p>{ where.next }</p> }
-                </div>
-            </li> ) }
-        </Steps>
-        { /* Every step done (or none marked current): the sentences still belong somewhere */ }
-        { active_index < 0 && ( now || needs ) && <Plain>
-            { now && <p>{ now }</p> }
-            { needs }
-            { next_index < 0 && where?.next && <p><small>Next</small>{ where.next }</p> }
-        </Plain> }
-    </>
+    return <Steps aria-label="Plan">
+        { plan.map( ( step, index ) => <li data-status={ step.status } key={ index }>
+            <span aria-label={ step.status === `active` ? `current` : step.status }>{ step.status === `done` && <Check aria-hidden="true" strokeWidth={ 2.5 } /> }</span>
+            <div>
+                <b>{ step.text }</b>
+                { index === host_index && now && <p>{ now }</p> }
+                { index === host_index && needs }
+                { index === host_index && next_inline && where?.next && <p>Next: { where.next }</p> }
+                { index === next_index && !next_inline && where?.next && <p>{ where.next }</p> }
+            </div>
+        </li> ) }
+    </Steps>
 
 }

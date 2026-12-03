@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { card_weight, line_count, lines_label, turn_start, unseen_since } from '../src/modules/cards.js'
+import { card_weight, line_count, lines_label, shows_length, turn_start, unseen_since } from '../src/modules/cards.js'
 
 
 // ── line_count ──────────────────────────────────────────────────────
@@ -23,6 +23,13 @@ test( `line_count: non-empty lines, code lines in, fences and table rules out`, 
 test( `lines_label: singular and plural`, () => {
     assert.equal( lines_label( 1 ), `1 line` )
     assert.equal( lines_label( 84 ), `84 lines` )
+} )
+
+test( `shows_length: the chip starts at 3 lines`, () => {
+    assert.equal( shows_length( 0 ), false )
+    assert.equal( shows_length( 2 ), false )
+    assert.equal( shows_length( 3 ), true )
+    assert.equal( shows_length( 84 ), true )
 } )
 
 

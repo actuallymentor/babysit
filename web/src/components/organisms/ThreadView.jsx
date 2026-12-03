@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Archive, ArrowRight, BellOff, Bot, Check, ChevronDown, ChevronLeft, ClipboardList, Clock, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, SquareTerminal, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
@@ -160,11 +160,15 @@ const Diagnose = styled.div`
 `
 
 // The bottom fades out under the composer, so cut-off content reads as scrollable
+const FADE = `1.5rem`
 const Scroll = styled.div`
-    mask-image: linear-gradient(to bottom, black calc(100% - 1.5rem), transparent);
+    mask-image: linear-gradient(to bottom, black calc(100% - ${ FADE }), transparent);
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
+
+    /* Pinned to the bottom, the last card (the live one's working line, its halo) ends clear of the fade */
+    > div { padding-bottom: calc(${ FADE } + 1.25rem); }
 `
 
 // Where we're at, pinned under the header: one line until opened
@@ -523,6 +527,10 @@ export function ThreadView( { thread_id } ) {
     const doc = thread?.doc
     const asks = model.asks.filter( ask => ask.thread_id === thread_id && ask.status === `open` )
     const answer = asks.find( ask => ask.id === answer_id ) || null
+    // Asks shown as cards below the stream drop their "Asked:" line from it. One Set per
+    // change of ids, not per render: the timeline's grouping memo is keyed on it
+    const ask_ids = asks.map( ask => ask.id ).join( `\n` )
+    const hidden_asks = useMemo( () => new Set( ask_ids ? ask_ids.split( `\n` ) : [] ), [ ask_ids ] )
 
     // Text sends from this page, with the server's delivery status
     const sends = ( detail?.pending || [] )
@@ -609,6 +617,12 @@ export function ThreadView( { thread_id } ) {
     const release_follow = event => {
         if( event.target.closest( `[aria-expanded]` ) ) stick_ref.current = false
     }
+    // The timeline landed you on its "New since you left" divider: stay there
+    const hold_follow = () => {
+        stick_ref.current = false
+    }
+    // The "N new" jump pill renders here, right above the composer
+    const [ jump_slot, set_jump_slot ] = useState( null )
 
     if( !row && !closed && !doc ) {
         if( thread?.error || model.rows.length || model.history.length ) return <Body>
@@ -657,8 +671,6 @@ export function ThreadView( { thread_id } ) {
         session_id: session?.live ? session.session_id : null,
         typing: Boolean( session?.live ) && can( session, `typing` ),
     } : null
-    // Asks shown as cards below the stream drop their "Asked:" line from it
-    const hidden_asks = new Set( asks.map( ask => ask.id ) )
     const strip_line = where ? [ where.needs && `Needs you: ${ where.needs }`, where.now ].filter( Boolean )[ 0 ] : summary
 
     return <Page>
@@ -753,9 +765,10 @@ export function ThreadView( { thread_id } ) {
                         This thread is closed. <Button onClick={ () => resume( closed ) } style={ { marginLeft: `0.5rem` } } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Resume</Button>
                     </Notice> }
 
-                    { /* The conversation: oldest first, latest reply last */ }
+                    { /* The conversation: oldest first, latest reply last. Keyed by thread so a switch
+                        starts a fresh visit (unseen marker, landing); open cards and paging reset with it */ }
                     { doc || last_reply || thread?.error
-                        ? <Timeline drop={ drop } entries={ doc?.entries || [] } fallback={ last_reply } hidden_asks={ hidden_asks } live={ live } resend={ resend } sends={ sends } thread_id={ thread_id } truncated={ Boolean( doc?.truncated ) } />
+                        ? <Timeline drop={ drop } entries={ doc?.entries || [] } fallback={ last_reply } hidden_asks={ hidden_asks } hold={ hold_follow } jump_slot={ jump_slot } key={ thread_id } live={ live } resend={ resend } sends={ sends } thread_id={ thread_id } truncated={ Boolean( doc?.truncated ) } />
                         : <Skeleton $height="12rem" /> }
 
                     { /* A dialog on the pane: answer it right here */ }
@@ -778,6 +791,7 @@ export function ThreadView( { thread_id } ) {
 
             { /* Composer */ }
             <Dock>
+                <div ref={ set_jump_slot } />
                 { queue_open && queued && <QueuePanel close={ () => set_queue_open( false ) } queue={ queue } session={ session } thread_id={ thread_id } /> }
                 <Composer
                     answer={ answer }

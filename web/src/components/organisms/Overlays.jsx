@@ -336,11 +336,22 @@ function Terminal( { session, typing: start_typing } ) {
     // Header: live typing on/off, then the Keys fold. Pressing them must not
     // blur the screen first, or the blur ends typing before the click lands
     const keep_focus = event => event.preventDefault()
+
+    // One clear mode: the tray is open while typing live, so Keys then means
+    // "put it away" and ends live typing with it; otherwise it just folds
+    const toggle_keys = () => {
+        if( live ) {
+            set_live( false )
+            set_keys_open( false )
+            return
+        }
+        set_keys_open( !keys_open )
+    }
     const actions = <>
         { typing_on && <HeadButton $quiet={ !live } aria-label={ live ? `Stop typing` : `Type into terminal` } aria-pressed={ live } onClick={ () => live ? set_live( false ) : start() } onMouseDown={ keep_focus } type="button">
             <TextCursorInput aria-hidden="true" strokeWidth={ 1.5 } /><span>{ live ? `Stop typing` : `Type into terminal` }</span>
         </HeadButton> }
-        <HeadButton $bare aria-controls="terminal-keys" aria-expanded={ tray } aria-label="Keys" onClick={ () => set_keys_open( !tray ) } onMouseDown={ keep_focus } type="button">
+        <HeadButton $bare aria-controls="terminal-keys" aria-expanded={ tray } aria-label="Keys" onClick={ toggle_keys } onMouseDown={ keep_focus } type="button">
             <Keyboard aria-hidden="true" strokeWidth={ 1.5 } /><span>Keys</span>
         </HeadButton>
     </>
