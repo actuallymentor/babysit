@@ -20,23 +20,13 @@ export const BLOCKED = [ `dialog`, `auth`, `limit`, `continuation`, `background`
 const INTERRUPTIBLE = new Set( [ null, `background` ] )
 
 /**
- * The pane as the agent's rules read it: OpenCode cuts its wide-pane sidebar.
- * Idempotent, so entry points may each apply it.
- * @param {Object} agent - Adapter (screen.view)
- * @param {string} screen - ANSI-free pane
- * @returns {string}
- */
-export const screen_view = ( agent, screen = `` ) => agent?.screen?.view ? agent.screen.view( screen ) : screen
-
-/**
  * Whether the pane bottom shows a dialog waiting on a person.
  * @param {Object} agent - Adapter (screen.approval, yolo_dialog, screen.owned_dialog)
- * @param {string} screen - ANSI-free pane
+ * @param {string} screen - Viewed pane (agents/screen_view.js)
  * @returns {boolean}
  */
-export const shows_dialog = ( agent, raw = `` ) => {
+export const shows_dialog = ( agent, screen = `` ) => {
 
-    const screen = screen_view( agent, raw )
     const rules = agent?.screen || {}
     const lines = screen.trimEnd().split( `\n` ).slice( -8 )
 
@@ -55,16 +45,16 @@ export const shows_dialog = ( agent, raw = `` ) => {
 
 /**
  * @param {Object} agent - Adapter with screen.composer
- * @param {string} screen - ANSI-free pane
+ * @param {string} screen - Viewed pane
  * @returns {boolean} An empty composer is on screen
  */
-export const shows_composer = ( agent, screen = `` ) => Boolean( agent?.screen?.composer?.( screen_view( agent, screen ) ) )
+export const shows_composer = ( agent, screen = `` ) => Boolean( agent?.screen?.composer?.( screen ) )
 
 /**
  * Assess one tick.
  * @param {Object} input
  * @param {Object} input.agent - Adapter
- * @param {string} input.screen - ANSI-free pane
+ * @param {string} input.screen - Viewed pane
  * @param {'idle'|'running'|'waiting'} input.activity - Monitor activity
  * @param {Object|null} [input.turn] - Launch-channel turn, with `reports_turns`
  * @param {number} [input.idle_seconds=0] - Seconds the pane has been still
@@ -128,12 +118,11 @@ export const interruptible = ( { ready, blocked }, frozen = false ) => !frozen &
  * The question on screen a person should answer, or null. Babysit's own
  * pickers (model/effort switches) are not questions; frozen panes show none.
  * @param {Object} agent - Adapter (screen.owned_dialog)
- * @param {string} screen - ANSI-free pane
+ * @param {string} screen - Viewed pane
  * @param {boolean} [frozen=false] - `babysit freeze` mark
  * @returns {Object|null} parse_question result
  */
-export const question_of = ( agent, raw = ``, frozen = false ) => {
-    const screen = screen_view( agent, raw )
+export const question_of = ( agent, screen = ``, frozen = false ) => {
     if( frozen || agent?.screen?.owned_dialog?.( screen ) ) return null
     return parse_question( screen )
 }

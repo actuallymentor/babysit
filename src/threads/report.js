@@ -23,7 +23,7 @@ const MAX_LIST_ITEMS = 30
 const MAX_PROMPT_BYTES = 100_000
 
 // Model text is shown, never executed: drop controls except newline and tab
-const clean_text = ( text, max ) => String( text ?? `` ).replace( /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/gu, `` ).trim().slice( 0, max )
+const clean_text = ( text, max ) => String( text ?? `` ).replace( /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu, `` ).trim().slice( 0, max )
 const one_line = ( text, max ) => String( text ?? `` ).replace( /\s+/g, ` ` ).trim().slice( 0, max )
 
 /**

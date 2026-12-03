@@ -75,6 +75,7 @@ import {
 import { write_loop_deadline } from '../statusline/render.js'
 import { resolve_log_path, append_session_header } from '../utils/log_file.js'
 import { strip_ansi } from '../babysit/matcher.js'
+import { observe_pane } from '../agents/screen_view.js'
 import { time_phase, time_phase_sync } from '../utils/timing.js'
 import { acquire_clone_lock, grant_clone_source_access, prepare_clone_workspace } from '../clone.js'
 import { cmd_resume, resolve_numbered_resume } from './resume.js'
@@ -587,7 +588,8 @@ export const resolve_agent_resume_target = ( cmd = {}, agent = {}, session_loade
  */
 export const is_initial_prompt_ready = ( agent = {}, output = `` ) => {
 
-    const clean = strip_ansi( output )
+    // A capture site: read the pane as the agent's rules do
+    const clean = observe_pane( agent, output )
     if( typeof agent.initial_prompt_ready === `function` ) {
         return agent.initial_prompt_ready( clean )
     }

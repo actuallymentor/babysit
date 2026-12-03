@@ -10,7 +10,7 @@ import { AGENT_NAMES, local_input_time, shortcut_hint } from '../../modules/form
 import { use_coarse } from '../../hooks/use_media.js'
 
 const MAX_BYTES = 16_384
-const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/u
+const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 
 const Form = styled.form`
     background: var(--surface);

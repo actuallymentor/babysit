@@ -507,11 +507,12 @@ export const create_web_bridge = ( {
         } )(),
     }
 
-    // Only the two switchable facts, and only values a launch flag could hold
+    // Only the two switchable facts, as ids or the agent's own short labels
+    // (Claude's picker reads `Opus 4.6`, `Opus (1M context)`)
     const live_settings = () => {
         const applied = settings_fn() || {}
         return Object.fromEntries( [ `model`, `effort` ]
-            .filter( name => typeof applied[ name ] === `string` && /^[\w./:[\]-]{1,64}$/.test( applied[ name ] ) )
+            .filter( name => typeof applied[ name ] === `string` && /^[\w./:[\]-][\w ./:[\]()-]{0,63}$/.test( applied[ name ] ) )
             .map( name => [ name, applied[ name ] ] ) )
     }
 

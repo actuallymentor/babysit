@@ -39,6 +39,53 @@ test( `each queued request gets its own deadline and exact launch pane`, async (
     await bridge.close()
 } )
 
+// One bridge fed a request list; `answers` maps request ids to execute results
+const settings_after = async ( requests, answers ) => {
+    let time = 1_000
+    let next
+    const bridge = create_control_bridge( session, {
+        now: () => time,
+        runner: async ( command, args ) => {
+            const input = JSON.parse( Buffer.from( args.at( -1 ), `base64` ) )
+            return Buffer.from( JSON.stringify( input.action === `take` ? next : input ) ).toString( `base64` )
+        },
+        capture: async () => `ready`,
+        execute: async ( { value } ) => answers[ value ?? `list` ] || { message: `ok` },
+    } )
+    for( const request of requests ) {
+        next = { remaining_ms: 60_000, ...request }
+        bridge.tick()
+        await settle( bridge )
+        time += 120_000
+    }
+    await bridge.close()
+    return bridge.settings
+}
+
+test( `settings: a listing request never wipes the recorded value`, async () => {
+    const settings = await settings_after( [
+        { id: `set`, operation: `effort`, value: `low` },
+        { id: `list`, operation: `effort` },
+    ], { list: { message: `low, medium, high`, supported: [ `low`, `medium`, `high` ] } } )
+    expect( settings ).toEqual( { effort: `low` } )
+} )
+
+test( `settings: the agent's applied value beats the request`, async () => {
+    // Claude reads its picker (`Opus 4.6`); OpenCode its resolved catalog id
+    const settings = await settings_after( [ { id: `set`, operation: `model`, value: `opus` } ], { opus: { message: `set`, applied: `Opus 4.6` } } )
+    expect( settings ).toEqual( { model: `Opus 4.6` } )
+    // No applied value: the request stands
+    expect( await settings_after( [ { id: `set`, operation: `model`, value: `sonnet` } ], {} ) ).toEqual( { model: `sonnet` } )
+} )
+
+test( `settings: a model switch that moved effort records the new effort too`, async () => {
+    const settings = await settings_after( [
+        { id: `effort`, operation: `effort`, value: `max` },
+        { id: `model`, operation: `model`, value: `haiku` },
+    ], { haiku: { message: `set`, applied: `Haiku`, changed: { effort: `high`, account: `nope` } } } )
+    expect( settings ).toEqual( { model: `Haiku`, effort: `high` } )
+} )
+
 test( `drafts stay pending while a closed worker cannot type`, async () => {
     const results = []
     let calls = 0

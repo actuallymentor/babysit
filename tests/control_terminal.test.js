@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import { terminal_control as live_terminal_control } from '../src/control/terminal.js'
 
 // The doubles below redraw synchronously, so Claude's generous production
@@ -460,6 +461,22 @@ describe( `native terminal controls`, () => {
         expect( screen ).toBe( claude_ready )
     } )
 
+    test( `reports the effort a Claude model switch moved, so the bridge records it`, async () => {
+        const picker = `${ claude_ready }\nSelect model\n❯ 1. Sonnet  Sonnet 5\n  2. Opus  Opus 5\nEnter to set as default · s to use this session only · Esc to cancel`
+        const moved = picker.replace( `❯ 1.`, `  1.` ).replace( `  2. Opus`, `❯ 2. Opus` )
+        // Opus comes up on its own default effort: medium
+        const confirmed = `${ claude_ready.replace( `high · /effort`, `medium · /effort` ) }\n❯ /model\n  ⎿  Set model to Opus 5 for this session only`
+        const io = callbacks( claude_ready, ( screen, action, key ) => {
+            if( action === `text` ) return picker
+            if( key === `Down` ) return moved
+            if( key === `s` ) return confirmed
+            return screen
+        } )
+        const result = await terminal_control( { agent: `claude`, operation: `model`, value: `opus`, ...io } )
+        expect( result ).toMatchObject( { applied: `Opus`, changed: { effort: `medium` } } )
+        expect( result.message ).toContain( `Effort changed from high to medium` )
+    } )
+
     test( `sends one Escape for an unsupported Claude model despite stale rendering`, async () => {
         const picker = `${ claude_ready }\nSelect model\n❯ 1. Sonnet  Sonnet 5\nEnter to set as default · s to use this session only · Esc to cancel`
         const io = callbacks( claude_ready, () => picker )
@@ -539,6 +556,20 @@ describe( `native terminal controls`, () => {
         await expect( terminal_control( { agent: `opencode`, operation: `model`, value: target.id, target, capture, send_text, send_keys: async () => {}, dismiss } ) ).rejects.toThrow( `deadline expired` )
         expect( dismissed ).toBe( true )
         expect( screen ).toBe( ready )
+    } )
+
+    test( `reads a 220-column OpenCode pane through its sidebar cut before touching the composer`, async () => {
+        // Real 1.19.6 sidebar rows (Context, LSP) share the composer rows of a short pane
+        const wide = readFileSync( new URL( `./fixtures/opencode/composer-short-sidebar-1.19.6.txt`, import.meta.url ), `utf8` )
+        for( const styled of [ false, true ] ) {
+            const io = callbacks( wide, screen => screen )
+            const capture_styled = styled ? async () => wide : undefined
+            // Past ensure_safe: the controller itself refuses the unresolved target, nothing pending
+            await expect( terminal_control( { agent: `opencode`, operation: `model`, value: `x/y`, target: {}, ...io, capture_styled } ) ).rejects.toThrow( `resolved catalog target` )
+        }
+        // A draft in the same wide composer is still a draft
+        const draft = wide.replace( `Ask anything… "Fix a TODO in the codebase"`, `half-written instruction` )
+        await expect( terminal_control( { agent: `opencode`, operation: `model`, value: `x/y`, target: {}, ...callbacks( draft, screen => screen ) } ) ).rejects.toMatchObject( { code: `CONTROL_PENDING` } )
     } )
 
     test( `rejects OpenCode when its composer contains a draft`, async () => {

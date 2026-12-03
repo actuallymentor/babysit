@@ -52,6 +52,17 @@ export const create_control_bridge = ( session, {
         return JSON.parse( Buffer.from( output, `base64` ).toString( `utf8` ) )
     }
     const store = host ? host_store : container_store
+
+    // What a switch left in force: the agent's own reading (`applied`) beats the
+    // request; a listing (no value) changes nothing. Side effects the agent
+    // reports (`changed`, e.g. Claude resetting effort on a model switch) land too.
+    const record = ( request, result = {} ) => {
+        if( request.value === undefined ) return
+        settings[ request.operation ] = typeof result.applied === `string` && result.applied ? result.applied : request.value
+        for( const [ name, value ] of Object.entries( result.changed || {} ) ) {
+            if( [ `model`, `effort` ].includes( name ) && typeof value === `string` && value ) settings[ name ] = value
+        }
+    }
     const active = () => {
         if( closed ) throw new Error( `Control monitor stopped; verify the current setting before retrying.` )
         if( now() >= deadline ) throw new Error( `Control request timed out; inspect the current setting before retrying.` )
@@ -100,7 +111,7 @@ export const create_control_bridge = ( session, {
                 },
             } )
             revision++
-            settings[ request.operation ] = request.value
+            record( request, result )
             await store( { action: `result`, id: request.id, status: `applied`, message: result.message } )
         } catch ( error ) {
             if( request ) {

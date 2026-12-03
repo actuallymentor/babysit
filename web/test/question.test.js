@@ -50,8 +50,13 @@ test( `normalize_question: answer keys, editing, next; junk keys fall back to th
         assert.equal( question.editing, true )
         assert.equal( question.preview, true )
         assert.deepEqual( question.next, [ `tab` ] )
-        assert.equal( normalize( { ...raw, next: [ `space` ] } ).next, null )
-        assert.equal( normalize( { ...raw, next: [] } ).next, null )
+        // Present: the monitor knows; junk or empty means no key. Absent: an older monitor
+        assert.deepEqual( normalize( { ...raw, next: [ `space` ] } ).next, [] )
+        assert.deepEqual( normalize( { ...raw, next: [] } ).next, [] )
+        assert.equal( normalize( { ...raw, next: undefined } ).next, null )
+        assert.equal( normalize( { ...raw, next: null } ).next, null )
+        // Server output feeds the client: [] and null survive the round trip
+        for( const next of [ [], undefined ] ) assert.deepEqual( client_normalize( JSON.parse( JSON.stringify( normalize_question( { ...raw, next } ) ) ) ).next, normalize_question( { ...raw, next } ).next )
     }
     // Older monitors: no keys published, every option was its digit
     assert.deepEqual( normalize_question( QUESTION ).options.map( option => option.keys ), [ [ `1` ], [ `2` ] ] )
@@ -74,6 +79,8 @@ test( `card helpers: key badges, the way on for every multi-select, the hint lin
     assert.equal( next_label( multi ), `Review and submit` )
     // No tabs and no `next` from an older monitor: Claude's →
     assert.deepEqual( next_keys( { ...multi, tabs: [], next: null } ), [ `right` ] )
+    // `next: []` from a monitor that knows no key (Codex): no move-on button, never a guessed →
+    assert.equal( next_keys( normalize_question( { ...QUESTION, multi: true, next: [] } ) ), null )
     assert.equal( next_label( { ...multi, tabs: [ { label: `A` }, { label: `B` }, { label: `Submit`, submit: true } ] } ), `Next question` )
 
     assert.equal( option_hint( { recommended: true, description: `Warm.` } ), `Recommended · Warm.` )
