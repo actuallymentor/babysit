@@ -21,7 +21,7 @@ const until = async condition => {
 const message = ( text, phase = `final_answer`, extra = {} ) => ( { type: `agentMessage`, id: text, text, phase, ...extra } )
 const completed = ( id, items, extra = {} ) => ( { id, status: `completed`, itemsView: `full`, items, ...extra } )
 
-const fixture = async ( { loaded = [], turn = completed( `latest`, [ message( `answer` ) ] ), item_pages, notify, delay_ms = 0, host = false, env = {}, token } = {} ) => {
+const fixture = async ( { loaded = [], turn = completed( `latest`, [ message( `answer` ) ] ), item_pages, notify, delay_ms = 0, host = false, env = {}, token, limits } = {} ) => {
     const directory = mkdtempSync( join( tmpdir(), `babysit-completion-observer-` ) )
     cleanups.push( () => rmSync( directory, { recursive: true, force: true } ) )
     const output = join( directory, `invocations.jsonl` )
@@ -64,7 +64,7 @@ const fixture = async ( { loaded = [], turn = completed( `latest`, [ message( `a
     const paths = host ? { python, helper: join( directory, `run`, `capture.py` ) } : {}
     const spawned = []
     const host_options = host ? { ...paths, token, on_spawn: group => spawned.push( group ) } : {}
-    const observer = await observe_completions( `ws://127.0.0.1:${ server.port }`, { env: observer_env, ...host_options } )
+    const observer = await observe_completions( `ws://127.0.0.1:${ server.port }`, { env: observer_env, limits, ...host_options } )
     cleanups.push( () => observer.close() )
     const emit = ( method, params ) => socket.send( JSON.stringify( { method, params } ) )
     const status = ( type, threadId = `root` ) => emit( `thread/status/changed`, { threadId, status: { type } } )
@@ -89,12 +89,15 @@ describe( `Codex app-server completion bridge`, () => {
     } )
 
     it( `lets a slow notification finish while the observer shuts down`, async () => {
-        const test = await fixture( { delay_ms: 5_200 } )
+        // Scaled-down deadlines: the notification outlives the lookup limit
+        // (production 5s vs 12s) yet still lands before close returns
+        const limits = { lookup_ms: 100, notify_ms: 2_000, close_ms: 2_000 }
+        const test = await fixture( { delay_ms: 400, limits } )
         test.emit( `turn/completed`, { threadId: `root`, turn: completed( `slow`, [ message( `final` ) ] ) } )
         await until( () => test.calls.some( call => call.method === `thread/read` ) )
         await test.observer.close()
         expect( test.records() ).toHaveLength( 1 )
-    }, 15_000 )
+    } )
 
     it( `captures the final answer once and invokes the existing notify chain with root identity`, async () => {
         const turn = completed( `turn1`, [ message( `progress`, `commentary` ), message( `final answer` ), message( `background`, `final_answer`, { delivery: `async` } ) ] )

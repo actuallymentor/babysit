@@ -86,7 +86,7 @@ const HANDLERS = {
     },
     freeze: exit_code( cmd_freeze ),
     unfreeze: exit_code( cmd_freeze ),
-    archive: cmd_archive,
+    archive: exit_code( cmd_archive ),
     rename: cmd_rename,
     close: cmd_close,
     restart: cmd_restart,

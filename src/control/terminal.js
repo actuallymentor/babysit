@@ -21,10 +21,11 @@ const ensure_safe = ( agent, rules, screen, busy ) => {
  * Drive one Babysit-owned native TUI control through its exact tmux pane.
  * The host serializes calls and retries CONTROL_PENDING until a safe screen.
  * A failed control never presses Escape on an unowned dialog.
+ * `timing` overrides an adapter's redraw waits (tests); production omits it.
  */
 export const terminal_control = async ( {
     agent, operation, value, target, capture, capture_styled, send_text, send_keys,
-    dismiss, busy = false, timeout_ms = DEFAULT_TIMEOUT_MS,
+    dismiss, busy = false, timeout_ms = DEFAULT_TIMEOUT_MS, timing,
 } ) => {
     if( ![ `model`, `effort` ].includes( operation ) ) throw new Error( `Unknown terminal control '${ operation }'.` )
     if( value !== undefined && !/^[\x20-\x7E]{1,160}$/.test( value ) ) throw new Error( `Control value contains unsupported characters.` )
@@ -47,7 +48,7 @@ export const terminal_control = async ( {
     }
     // A controller that leaves and reopens a picker reacquires the composer first
     const reacquire = async () => ensure_safe( agent, rules, capture_styled ? without_ghost_text( await capture_styled() ) : await capture(), false )
-    const context = { operation, value, target, capture, send_text: tracked_send_text, send_keys: tracked_send_keys, timeout_ms, screen_before: screen, reacquire }
+    const context = { operation, value, target, capture, send_text: tracked_send_text, send_keys: tracked_send_keys, timeout_ms, screen_before: screen, reacquire, timing }
     try {
         if( !rules.control ) throw unsupported( `${ agent } does not have a native terminal controller.` )
         return await rules.control( context )

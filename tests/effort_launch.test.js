@@ -306,7 +306,8 @@ describe( `managed launcher lifecycle`, () => {
 
     it( `reaps a stubborn server after interruption`, async () => {
         const files = fixture()
-        const child = run_fixture( files, [], { SERVER_STUBBORN: `1`, TUI_WAIT: `1` } )
+        // A short SIGTERM grace: the server ignores it either way, so only SIGKILL reaps it
+        const child = run_fixture( files, [], { SERVER_STUBBORN: `1`, TUI_WAIT: `1`, BABYSIT_EFFORT_STOP_GRACE_MS: `200` } )
         const tui = await wait_for_file( join( files.directory, `tui.json` ) )
         const server = await wait_for_file( join( files.directory, `server.json` ) )
         child.kill( `SIGTERM` )

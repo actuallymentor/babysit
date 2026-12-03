@@ -105,9 +105,10 @@ describe( `Claude YOLO dialog`, () => {
 } )
 
 // Early warning without a model call: the installed Claude still ships the
-// dialog strings the approver matches. Skipped where Claude is absent (CI).
+// dialog strings the approver matches. Local only: CI installs Claude for the
+// host suites, but reading its ~250 MB binary there costs seconds per run.
 // On failure, run `npm run test:claude-dialog` for a live capture and report.
-const binary = find_claude_binary()
+const binary = process.env.CI ? null : find_claude_binary()
 describe.skipIf( !binary )( `installed Claude dialog contract`, () => {
 
     test( `still carries the dangerous-command dialog strings`, () => {

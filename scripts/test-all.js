@@ -9,9 +9,14 @@
  *   BABYSIT_TEST_CONCURRENCY=N               suites running at once (default min( 4, cpus ))
  *
  * Every suite owns its temp root, tmux socket and ports (OS-assigned), so they
- * only conflict where one needs what another builds: `close` and `slice` start
- * containers from the fake image that `e2e` builds, and `bridge` drives the web
- * build that `web` produces, so each waits for its provider.
+ * only conflict where one needs what another builds. Builds are their own
+ * suites so consumers wait on the artifact, not on another suite's tests:
+ *
+ *   images     → e2e, close, slice     Docker images (base may be prebuilt: BABYSIT_E2E_SKIP_BASE_BUILD)
+ *   web-build  → web, bridge           web/dist
+ *
+ * A suite's `env` applies only when its providers are selected too, so a lone
+ * `test-all.js e2e` still builds its own images.
  */
 
 import { spawn } from 'node:child_process'
@@ -23,16 +28,18 @@ const repo_root = resolve( dirname( fileURLToPath( import.meta.url ) ), `..` )
 
 // weight = rough minutes, longest first so the tail is short
 const SUITES = [
-    { name: `e2e`, script: `test:e2e`, weight: 20 },
+    { name: `images`, script: `test:e2e:images`, weight: 30 },
+    { name: `e2e`, script: `test:e2e`, weight: 20, after: [ `images` ], env: { BABYSIT_E2E_SKIP_BUILD: `1` } },
+    { name: `web-build`, script: `test:web:build`, weight: 4 },
     { name: `cli`, script: `test:cli`, weight: 3 },
-    { name: `web`, script: `test:web`, weight: 2 },
+    { name: `web`, script: `test:web:run`, weight: 2, after: [ `web-build` ] },
     { name: `codex`, script: `test:codex`, weight: 2 },
-    { name: `bridge`, script: `test:bridge`, weight: 1, after: [ `web` ] },
+    { name: `bridge`, script: `test:bridge`, weight: 1, after: [ `web-build` ] },
     { name: `prune`, script: `test:prune`, weight: 1 },
     { name: `claude-controls`, script: `test:claude-controls`, weight: 1 },
     { name: `numbers`, script: `test:numbers`, weight: 1 },
-    { name: `close`, script: `test:close`, weight: 1, after: [ `e2e` ] },
-    { name: `slice`, script: `test:slice`, weight: 1, after: [ `e2e` ] },
+    { name: `close`, script: `test:close`, weight: 1, after: [ `images` ] },
+    { name: `slice`, script: `test:slice`, weight: 1, after: [ `images` ] },
 ]
 
 const default_concurrency = Math.min( 4, availableParallelism() )
@@ -44,9 +51,15 @@ if( unknown.length ) {
     console.error( `Unknown suite(s): ${ unknown.join( `, ` ) }. Known: ${ SUITES.map( suite => suite.name ).join( `, ` ) }` )
     process.exit( 2 )
 }
+const chosen = name => !requested.length || requested.includes( name )
 const selected = SUITES
-    .filter( suite => !requested.length || requested.includes( suite.name ) )
-    .map( suite => ( { ...suite, after: ( suite.after || [] ).filter( name => !requested.length || requested.includes( name ) ), lines: [], partial: `` } ) )
+    .filter( suite => chosen( suite.name ) )
+    .map( suite => {
+        const after = ( suite.after || [] ).filter( chosen )
+        // Provider missing: the suite falls back to building for itself
+        const env = after.length === ( suite.after || [] ).length ? suite.env : undefined
+        return { ...suite, after, env, lines: [], partial: `` }
+    } )
 
 const tail_lines = 40
 const width = Math.max( ...selected.map( suite => suite.name.length ) )
@@ -75,7 +88,8 @@ const start = suite => new Promise( resolve_suite => {
     suite.started_at = Date.now()
     console.log( `[${ pad( suite.name ) }] start: npm run ${ suite.script }` )
 
-    const child = spawn( `npm`, [ `run`, `--silent`, suite.script ], { cwd: repo_root, stdio: [ `ignore`, `pipe`, `pipe` ] } )
+    const env = { ...process.env, ...suite.env }
+    const child = spawn( `npm`, [ `run`, `--silent`, suite.script ], { cwd: repo_root, env, stdio: [ `ignore`, `pipe`, `pipe` ] } )
     child.stdout.on( `data`, chunk => emit( suite, chunk ) )
     child.stderr.on( `data`, chunk => emit( suite, chunk ) )
 

@@ -21,6 +21,12 @@ const errors = []
 
 const wait = ms => new Promise( done => setTimeout( done, ms ) )
 
+// Layout checks after a sheet opens or lifts: wait for the open dialog's own
+// finite animations to end, not a fixed guess. Status pulses loop forever.
+const animations_done = page => page.waitForFunction( () => document.querySelector( `dialog[open]` )
+    .getAnimations( { subtree: true } )
+    .every( animation => animation.playState !== `running` || animation.effect?.getTiming().iterations === Infinity ) )
+
 /** Poll the fixture's recorded POSTs until one matches. */
 const posted = async ( match, timeout = 5_000 ) => {
     const deadline = Date.now() + timeout
@@ -787,7 +793,7 @@ try {
         await phone.click( `dialog [aria-label="Clear repo"]` )
         await phone.type( `[aria-label="Search repos"]`, `e` )
         await phone.waitForSelector( `#repo-list` )
-        await wait( 600 )
+        await animations_done( phone )
         const fit = await phone.evaluate( () => {
             const dialog = document.querySelector( `dialog[open]` )
             const list = document.querySelector( `#repo-list` ).getBoundingClientRect()
@@ -826,13 +832,13 @@ try {
         // Keyboard up and the page panned 100 px: the sheet stays inside what is visible
         await phone.evaluate( () => window.__viewport( { height: 667 - 300 - 100, offsetTop: 100 } ) )
         await phone.waitForFunction( () => document.querySelector( `dialog[open]` ).style.getPropertyValue( `--keyboard` ) === `300px` )
-        await wait( 600 ) // the sheet's rise animation
+        await animations_done( phone ) // the sheet's rise animation
         const panned = await phone.$eval( `dialog[open]`, dialog => dialog.getBoundingClientRect().top )
         assert.ok( panned >= 100, `sheet top ${ panned } hides above the visible area` )
 
         await phone.evaluate( () => window.__viewport( { height: 667 - 300, offsetTop: 0 } ) )
         await phone.waitForFunction( () => document.querySelector( `dialog[open]` ).style.getPropertyValue( `--keyboard` ) === `300px` )
-        await wait( 600 ) // the sheet's rise animation
+        await animations_done( phone ) // the sheet's rise animation
         assert.deepEqual( await lift(), [ `300px`, 300 ] )
 
         await phone.evaluate( () => window.__viewport( { height: 667 / 2, scale: 2 } ) )

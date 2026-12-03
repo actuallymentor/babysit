@@ -128,7 +128,7 @@ try {
     const pending = await helper( [ `effort`, `low` ] )
     const id = request_id( pending )
     assert.ok( ( await capture() ).includes( draft ) )
-    await delay( 2500 )
+    await delay( 1_000 )
     let deferred
     await until( `draft safety rejection`, async () => {
         deferred = await helper( [ `effort`, `--status`, id ] )

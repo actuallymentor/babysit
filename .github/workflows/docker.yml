@@ -21,18 +21,34 @@ concurrency:
   group: ${{ inputs.publish-version-tag && format('docker-release-{0}', github.sha) || 'docker-build' }}
   cancel-in-progress: false
 
+env:
+  IMAGE: actuallymentor/babysit
+
 jobs:
+  # One native runner per architecture: arm64 under QEMU took 10-16 minutes.
+  # Each pushes its image by digest only; `merge` publishes the tag once both
+  # exist, so a tag never points at a half-built multi-arch image.
   build:
-    runs-on: ubuntu-latest
+    name: build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+            slug: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            slug: arm64
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
+      - name: Get version
+        id: version
+        run: echo "version=$(jq -r .version package.json)" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -43,21 +59,63 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Get version
-        id: version
-        run: |
-          version=$(node -p "require('./package.json').version")
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-
-      - name: Build and push
+      # Layers above `ARG RUNTIME_REFRESH` (apt, CLIs, binaries) come from the
+      # per-arch GHA cache; everything below it reinstalls on every run by design
+      - name: Build and push by digest
+        id: build
         uses: docker/build-push-action@v7
         with:
           context: src/docker/assets
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ inputs.publish-version-tag && format('actuallymentor/babysit:{0}', steps.version.outputs.version) || 'actuallymentor/babysit:latest' }}
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           build-args: |
             BABYSIT_VERSION=${{ steps.version.outputs.version }}
             RUNTIME_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=babysit-${{ matrix.slug }}
+          cache-to: type=gha,mode=max,scope=babysit-${{ matrix.slug }},ignore-error=true
+
+      - name: Export digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/digests"
+          touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ matrix.slug }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Publish multi-arch manifest
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          TAG: ${{ inputs.publish-version-tag && format('{0}:{1}', env.IMAGE, needs.build.outputs.version) || format('{0}:latest', env.IMAGE) }}
+        run: |
+          # Each file name is one architecture's digest
+          sources=()
+          for digest in *; do sources+=( "${IMAGE}@sha256:${digest}" ); done
+          docker buildx imagetools create -t "$TAG" "${sources[@]}"
+          docker buildx imagetools inspect "$TAG"

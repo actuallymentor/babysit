@@ -82,6 +82,8 @@ export const cached_docker_id = async ( {
     path = DOCKER_FACTS_PATH,
     // Only answers from the real daemon are remembered; test runners stay hermetic
     remembers = run_command === run,
+    // How long a stale cached ID waits on a fresh answer (tests shrink it)
+    deadline_ms = DAEMON_ID_DEADLINE_MS,
 } = {} ) => {
 
     const cached = remembers ? read_facts( path ).daemons?.[ endpoint ] : null
@@ -95,7 +97,7 @@ export const cached_docker_id = async ( {
     } )
 
     if( !cached?.id ) return asking
-    return within_deadline( asking.catch( () => cached.id ), DAEMON_ID_DEADLINE_MS, () => cached.id )
+    return within_deadline( asking.catch( () => cached.id ), deadline_ms, () => cached.id )
 
 }
 

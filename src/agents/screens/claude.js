@@ -78,13 +78,20 @@ const composer = screen => {
 
 const selected_row = rows => rows.find( row => row.selected )?.number
 
+// How long the picker walk waits on Claude's redraws. Production keeps these
+// generous; tests inject tiny values through terminal_control's `timing`.
+//   move_ms   a step toward the target row must redraw the cursor
+//   expand_ms "More models" must open after Enter
+//   edge_ms   no redraw this long means the cursor sits at a non-wrapping edge
+export const CLAUDE_TIMING = { move_ms: 2_000, expand_ms: 2_000, edge_ms: 500 }
+
 // Cursor order across numbered rows and Claude's "More models" expander,
 // which carries no number. It ranks half a step after the row above it.
 const cursor_rank = rows => rows.find( row => row.selected )?.rank
 
 // Step one row at a time until the target is selected. Ranks keep the walk
 // honest across the expander; a wrap or stall means the picker moved oddly.
-const move_to = async ( rows, number, send_keys, capture, parse ) => {
+const move_to = async ( rows, number, send_keys, capture, parse, timing = CLAUDE_TIMING ) => {
     let rank = cursor_rank( rows )
     if( rank === undefined ) throw new Error( `Native picker did not show its selected row.` )
     const key = number < rank ? `Up` : `Down`
@@ -93,7 +100,7 @@ const move_to = async ( rows, number, send_keys, capture, parse ) => {
     const moved = rank_of => rank_of !== undefined && rank_of !== rank
     for( let step = 0; rank !== number && step < 40; step++ ) {
         await send_keys( key )
-        const next = cursor_rank( parse( await wait_for( capture, screen => moved( cursor_rank( parse( screen ) ) ), 2_000 ) ) )
+        const next = cursor_rank( parse( await wait_for( capture, screen => moved( cursor_rank( parse( screen ) ) ), timing.move_ms ) ) )
         if( next === undefined || !toward( next ) ) break
         rank = next
     }
@@ -137,7 +144,7 @@ const claude_rows = screen => {
 // the full live catalog; Escape at the call site restores the original model.
 // Newer pickers wrap at both ends, so one returning cycle already saw every row.
 // A collapsed expander is opened in place; the list changed, so the cycle restarts.
-const scan_claude_models = async ( picker, capture, send_keys ) => {
+const scan_claude_models = async ( picker, capture, send_keys, timing = CLAUDE_TIMING ) => {
     const clipped = () => new Error( `Claude model picker is clipped; enlarge the terminal and retry.` )
     const seen = new Map()
     let screen = picker
@@ -154,7 +161,7 @@ const scan_claude_models = async ( picker, capture, send_keys ) => {
             if( before.expander && !before.expanded ) {
                 if( !/Enter to expand/i.test( screen ) ) throw new Error( `Claude's '${ before.label }' row did not offer to expand.` )
                 await send_keys( `Enter` )
-                screen = await wait_for( capture, next => claude_rows( next ).some( row => row.selected && row.expanded ), 2_000 )
+                screen = await wait_for( capture, next => claude_rows( next ).some( row => row.selected && row.expanded ), timing.expand_ms )
                 remember()
                 visited.clear()
                 visited.add( before.rank )
@@ -165,7 +172,7 @@ const scan_claude_models = async ( picker, capture, send_keys ) => {
                 screen = await wait_for( capture, next => {
                     const rank = cursor_rank( claude_rows( next ) )
                     return rank !== undefined && rank !== before.rank
-                }, 500 )
+                }, timing.edge_ms )
             } catch {
                 screen = await capture()
                 if( cursor_rank( claude_rows( screen ) ) === before.rank ) break
@@ -217,7 +224,7 @@ const claude_model_entry = row => {
     return { id, label: row.label, disabled: row.disabled, selected: row.selected }
 }
 
-const choose_claude_model = async ( value, target, rows, capture, send_keys ) => {
+const choose_claude_model = async ( value, target, rows, capture, send_keys, timing ) => {
     const candidates = rows.map( ( row, index ) => ( { row, index } ) ).filter( ( { row } ) => claude_match( row, value, target ) )
     const enabled = candidates.filter( ( { row } ) => !row.disabled )
     const exact = candidates.filter( ( { row } ) => claude_exact( row, value ) )
@@ -230,7 +237,7 @@ const choose_claude_model = async ( value, target, rows, capture, send_keys ) =>
         throw unsupported( `Claude model '${ value }' is not uniquely available in the current picker.${ names ? ` Matches: ${ names }.` : `` }` )
     }
     const [ { row } ] = matches
-    await move_to( claude_rows( await capture() ), row.number, send_keys, capture, claude_rows )
+    await move_to( claude_rows( await capture() ), row.number, send_keys, capture, claude_rows, timing )
     const supports_effort = !/Effort not supported for/i.test( await capture() )
     await send_keys( `s` )
     return { selected: claude_alias( row ), supports_effort }
@@ -316,7 +323,8 @@ const claude_readback = async ( { operation, selected, capture, send_text, send_
     return matches
 }
 
-const control = async ( { operation, value, target, capture, send_text, send_keys, timeout_ms, screen_before, reacquire } ) => {
+const control = async ( { operation, value, target, capture, send_text, send_keys, timeout_ms, screen_before, reacquire, timing: overrides } ) => {
+    const timing = { ...CLAUDE_TIMING, ...overrides }
     await send_text( `/${ operation }` )
     const ready = operation === `model`
         ? screen => selected_row( claude_rows( screen ) ) !== undefined
@@ -324,7 +332,7 @@ const control = async ( { operation, value, target, capture, send_text, send_key
         : screen => /(?:^|\n)\s*Effort\s*(?:\n|$)/i.test( screen )
     const picker = await wait_for( capture, ready, timeout_ms )
 
-    const rows = operation === `model` ? await scan_claude_models( picker, capture, send_keys ) : []
+    const rows = operation === `model` ? await scan_claude_models( picker, capture, send_keys, timing ) : []
     if( !value ) {
         const entries = operation === `model` ? rows.map( claude_model_entry ) : effort_labels( picker )
         await send_keys( `Escape` )
@@ -334,7 +342,7 @@ const control = async ( { operation, value, target, capture, send_text, send_key
 
     let selected
     let supports_effort = true
-    if( operation === `model` ) ( { selected, supports_effort } = await choose_claude_model( value, target, rows, capture, send_keys ) )
+    if( operation === `model` ) ( { selected, supports_effort } = await choose_claude_model( value, target, rows, capture, send_keys, timing ) )
     else {
         const choice = await choose_effort( value, picker, send_keys, capture )
         if( !choice.applied ) throw unsupported( `${ value } is unavailable for the current Claude model. Supported: ${ choice.supported.join( `, ` ) }.` )
@@ -361,7 +369,7 @@ const control = async ( { operation, value, target, capture, send_text, send_key
         // internally. Reset that latent value to its native high default so
         // returning to a reasoning model does not resurrect an incompatible
         // max/xhigh choice. /effort still accepts session-only changes here.
-        await control( { operation: `effort`, value: `high`, capture, send_text, send_keys, timeout_ms, screen_before: result, reacquire } )
+        await control( { operation: `effort`, value: `high`, capture, send_text, send_keys, timeout_ms, screen_before: result, reacquire, timing } )
         return { message: `Model set to ${ selected } for the main Claude thread (subagents keep theirs). This model does not use effort; saved effort reset to high (default).`, applied: selected }
     }
     const effort_notice = operation === `model` && old_effort && new_effort && old_effort !== new_effort

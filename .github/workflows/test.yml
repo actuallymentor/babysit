@@ -9,31 +9,37 @@ on:
 permissions:
   contents: read
 
+# Superseded PR pushes are cancelled. Every main commit finishes: publish.yml
+# releases a commit only after this workflow passed on that exact SHA.
 concurrency:
   group: behavior-tests-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
+      # E2E base image cache on GHCR. Fork PRs only get read access; they
+      # build the base image locally and skip the push.
+      packages: write
     strategy:
       fail-fast: false
       matrix:
         include:
-          # bridge drives the web build, so it rides with web
+          # cli runs as 4 bun shards; web and bridge wait only on the web build
           - name: unit + web
-            suites: cli web bridge
+            suites: cli web-build web bridge
+            web: true
           - name: host sessions
             suites: prune codex claude-controls numbers
-          # recovery alone is the longest E2E case; the rest share a runner
-          - name: e2e recovery
-            suites: e2e
-            e2e_only: recovery
-          - name: e2e sessions
-            suites: e2e close slice
-            e2e_skip: recovery
+          # images once, then every E2E case, close and slice at the same time
+          - name: e2e
+            suites: images e2e close slice
+            docker: true
+            e2e_concurrency: 4
     env:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
@@ -68,16 +74,56 @@ jobs:
           npm install -g --prefix "$HOME/.npm-global" @openai/codex@0.159.2 @anthropic-ai/claude-code@2.1.285
 
       - name: Install test dependencies
+        env:
+          WITH_WEB_TOOLING: ${{ matrix.web }}
         run: |
           sudo apt-get update
           sudo apt-get install -y tmux python3 jq rsync acl
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "$HOME/.npm-global/bin" >> "$GITHUB_PATH"
           npm ci
-          npm ci --prefix web
+          # Every job imports web/server; only the web suites need its dev tooling
+          if [ "$WITH_WEB_TOOLING" = "true" ]; then npm ci --prefix web; else npm ci --prefix web --omit=dev; fi
+
+      - name: Log in to GHCR
+        if: matrix.docker
+        continue-on-error: true
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The base image is the full production Dockerfile (~3 min to build).
+      # Its tag is a hash of everything it is built from, plus the ISO week so
+      # upstream packages still refresh weekly. A hit pulls; a miss builds,
+      # pushes when allowed, and caches layers from the previous base.
+      - name: Restore E2E base image
+        if: matrix.docker
+        env:
+          ASSETS_HASH: ${{ hashFiles('src/docker/assets/**') }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          image="ghcr.io/${OWNER,,}/babysit-e2e-base"
+          ref="${image}:${ASSETS_HASH:0:24}-$(date -u +%G-w%V)"
+
+          if docker pull --quiet "$ref"; then
+            echo "Base image cache hit: $ref"
+          else
+            echo "Base image cache miss: building $ref"
+            docker build --cache-from "${image}:latest" --build-arg BUILDKIT_INLINE_CACHE=1 -t "$ref" src/docker/assets
+            if docker push --quiet "$ref"; then
+              docker tag "$ref" "${image}:latest"
+              docker push --quiet "${image}:latest"
+            else
+              echo "::notice::No GHCR push access (fork PR?); this run uses its local build"
+            fi
+          fi
+
+          docker tag "$ref" babysit:e2e-base
+          echo "BABYSIT_E2E_SKIP_BASE_BUILD=1" >> "$GITHUB_ENV"
 
       - name: Exercise ${{ matrix.name }}
         env:
-          BABYSIT_E2E_ONLY: ${{ matrix.e2e_only }}
-          BABYSIT_E2E_SKIP: ${{ matrix.e2e_skip }}
+          BABYSIT_E2E_CONCURRENCY: ${{ matrix.e2e_concurrency }}
         run: node scripts/test-all.js ${{ matrix.suites }}

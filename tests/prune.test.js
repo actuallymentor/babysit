@@ -571,7 +571,8 @@ describe( `clone prune storage`, () => {
         expect( load_session( `session-two`, { directory: sessions_dir } ).clone_pruned_at ).toBeString()
         expect( load_session( `unrelated`, { directory: sessions_dir } ).status ).toBeUndefined()
 
-    } )
+    // Real quarantine renames and tree removals: bun's 5s default timed out on a loaded CI runner
+    }, 20_000 )
 
     it( `falls back to root removal for foreign-owned quarantine and reports when that fails`, async () => {
 
