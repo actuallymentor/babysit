@@ -15,3 +15,7 @@
 - Branch protection may still require old check names ("e2e sessions"/"e2e recovery") → now "e2e"
 - GHCR package babysit-e2e-base starts private; forks fall back to local build
 - Open: effort header misses Codex/hand-typed /effort switches; OpenCode idle at 220 cols reads `unknown` (pre-existing); 1024px board column overlap (pre-existing)
+
+## Reviews done → 2.23.1 (personality council) + 2.23.2 (model council incl. elite GPT-6.2 Astra)
+- Deferred, still open: build→test→promote image digests; bun.lock vs npm ci parity; OpenCode saved-vs-open free-text indistinguishable without colour; header model/effort not persisted across monitor restart; 1024px board column overlap
+- Branch not pushed; first CI run must confirm GHCR e2e-base publish/restore, per-SHA groups, gates (see GOTCHAS CI entries)
