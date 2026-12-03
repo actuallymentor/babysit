@@ -42,6 +42,10 @@
 
 ### Fixed
 - Question cards, checked against live Claude 2.1.333 / Codex 0.172 / OpenCode 1.19.6: OpenCode questions detected with its sidebar on screen; multi-select always submittable (OpenCode tabs + Confirm); Claude preview questions answer with digit + Enter; digits refused while a free-text field is being edited; wrapped questions read whole; Codex context no longer pulls in the transcript (4d50dd3)
+## 2.22.1 — 2026-12-03
+
+### Fixed
+- Asks created in the same millisecond keep their order when one is answered or dismissed. Ships the 2.22.0 web and agent images (that release run was cut short).
 
 ## 2.22.0 — 2026-12-03
 

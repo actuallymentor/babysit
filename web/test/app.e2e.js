@@ -1063,12 +1063,15 @@ try {
         await phone.type( `[aria-label="Search repos"]`, `e` )
         await phone.waitForSelector( `#repo-list` )
         await animations_done( phone )
-        const fit = await phone.evaluate( () => {
+        const measure = () => phone.evaluate( () => {
             const dialog = document.querySelector( `dialog[open]` )
             const list = document.querySelector( `#repo-list` ).getBoundingClientRect()
             const footer = dialog.querySelector( `button[type="submit"]` ).parentElement.getBoundingClientRect()
             return { flows: getComputedStyle( document.querySelector( `#repo-list` ) ).position === `static`, above_footer: list.bottom <= footer.top, no_hscroll: dialog.scrollWidth <= dialog.clientWidth }
         } )
+        // Slow CI runners are still mid rise-animation / scroll-into-view after a fixed 600 ms: wait for the layout to settle
+        let fit = await measure()
+        for( const deadline = Date.now() + 3_000; !fit.above_footer && Date.now() < deadline; fit = await measure() ) await wait( 100 )
         assert.deepEqual( fit, { flows: true, above_footer: true, no_hscroll: true } )
 
         // Arrow keys keep the active repo visible inside the short list

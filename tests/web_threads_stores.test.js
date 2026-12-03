@@ -139,6 +139,18 @@ describe( `asks`, () => {
         expect( read_asks( key, { root } ).asks.map( ask => ask.status ) ).toEqual( [ `resolved`, `dismissed` ] )
     } )
 
+    it( `asks added in the same millisecond keep their order when one closes`, () => {
+        const root = make_directory()
+        const repo = `/home/me/dev/api`
+        const key = repo_key_for( repo )
+        const now = () => 1_800_000_000_000
+        const first = add_ask( { repo, thread_id: `t1`, babysit_id: `b1`, agent: `claude`, text: `One?` }, { root, now } )
+        const second = add_ask( { repo, thread_id: `t1`, babysit_id: `b1`, agent: `claude`, text: `Two?` }, { root, now } )
+        respond_ask( key, first.id, `yes`, { root } )
+        dismiss_ask( key, second.id, { root } )
+        expect( read_asks( key, { root } ).asks.map( ask => ask.id ) ).toEqual( [ first.id, second.id ] )
+    } )
+
     it( `a live asking thread keeps its own answer`, () => {
         const root = make_directory()
         const repo = `/r`
