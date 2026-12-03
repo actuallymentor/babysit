@@ -2,7 +2,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, re
 import { basename, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 // ACTIONS: monitor actions (watch shortcuts + summarize), one list shared with the monitor
-import { ACTIONS, ATTACHMENT_MAX_BYTES, HOST_REQUEST_FILE, IDENTIFIER, MAX_TEXT_BYTES, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_MAX_TOTAL_BYTES, UPLOAD_TTL_MS, host_request_name, is_key, monitor_request_name, normalize_question, validate_host_request, validate_monitor_request } from './protocol.js'
+import { ACTIONS, ATTACHMENT_MAX_BYTES, HOST_REQUEST_FILE, IDENTIFIER, MAX_TEXT_BYTES, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_MAX_TOTAL_BYTES, UPLOAD_TTL_MS, host_request_name, is_key, monitor_request_name, normalize_question, setting_label, validate_host_request, validate_monitor_request } from './protocol.js'
 import { log } from 'mentie'
 import { compute_views } from './views.js'
 
@@ -268,8 +268,9 @@ const normalize_state = parsed => {
         // Row facts; monitors before the threads UI omit them
         repo_key: identifier( parsed.repo_key ) || identifier( parsed.workspace ),
         forked_from: identifier( parsed.forked_from ),
-        model: label( parsed.model ),
-        effort: label( parsed.effort ),
+        // Live labels may carry parentheses (`Opus (1M context)`): the host's own validator
+        model: setting_label( parsed.model ),
+        effort: setting_label( parsed.effort ),
         account: label( parsed.account ),
         preview: short_text( parsed.preview ),
         started_at: iso_time( parsed.started_at ),

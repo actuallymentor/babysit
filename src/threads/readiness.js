@@ -21,7 +21,7 @@ const INTERRUPTIBLE = new Set( [ null, `background` ] )
 
 /**
  * Whether the pane bottom shows a dialog waiting on a person.
- * @param {Object} agent - Adapter (screen.approval, yolo_dialog, screen.owned_dialog)
+ * @param {Object} agent - Adapter (screen.approval, yolo_dialog, screen.owned_dialog, screen.question_panel)
  * @param {string} screen - Viewed pane (agents/screen_view.js)
  * @returns {boolean}
  */
@@ -33,7 +33,9 @@ export const shows_dialog = ( agent, screen = `` ) => {
     if( rules.approval && lines.some( line => rules.approval.test( line ) ) ) return true
     if( agent?.yolo_dialog?.( screen ) ) return true
     if( rules.owned_dialog?.( screen ) ) return true
-    if( parse_question( screen ) ) return true
+    if( parse_question( screen, agent ) ) return true
+    // The agent's own question panel, even when the parse cannot read it whole
+    if( rules.question_panel?.( screen ) ) return true
 
     // Any numbered menu with a cursor above an Escape footer (Claude's
     // generic dialog shape) is a dialog, approving or not
@@ -124,7 +126,7 @@ export const interruptible = ( { ready, blocked }, frozen = false ) => !frozen &
  */
 export const question_of = ( agent, screen = ``, frozen = false ) => {
     if( frozen || agent?.screen?.owned_dialog?.( screen ) ) return null
-    return parse_question( screen )
+    return parse_question( screen, agent )
 }
 
 /**

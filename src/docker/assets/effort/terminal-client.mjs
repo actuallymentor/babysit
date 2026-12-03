@@ -8,6 +8,21 @@ const describe = record => {
     return `Pending ${ record.operation } request (${ record.id }): ${ record.message } Timeout: 60s. Check: babysit ${ record.operation } --status ${ record.id }`
 }
 
+/**
+ * Tell the host monitor about a switch the agent applied itself (Codex over
+ * RPC, OpenCode's metadata override), so the web header follows it like a
+ * terminal switch. Fire and forget: the switch already happened, and a
+ * launch without a control channel (or a full store) only loses the label.
+ * @param {{ model?: string, effort?: string }} settings
+ */
+export const report_settings = ( settings, env = process.env ) => {
+    try {
+        control_store( { action: `enqueue`, launch_id: env.BABYSIT_CONTROL_ID, id: randomUUID(), operation: `settings`, settings }, env )
+    } catch {
+        // No control channel: nothing to tell
+    }
+}
+
 /** Queue native terminal controls without waiting on the calling agent's turn. */
 export async function terminal_request( operation, { value, target, status_id, text } = {} ) {
     const launch_id = process.env.BABYSIT_CONTROL_ID

@@ -4,7 +4,8 @@ import { wait } from 'mentie'
 import { log } from '../utils/log.js'
 import { send_text, send_enter } from '../tmux/send.js'
 import { expand_segments, load_markdown_segments, split_segments } from './segments.js'
-import { IdleTracker, strip_ansi } from './matcher.js'
+import { IdleTracker } from './matcher.js'
+import { observe_pane } from '../agents/screen_view.js'
 import { capture_pane } from '../tmux/capture.js'
 
 // Debounce for idle-wait between segments (seconds)
@@ -20,12 +21,14 @@ const SEGMENT_POLL_INTERVAL_MS = 2_000
  * @param {Function} [options.send_enter_fn] - Enter key sender
  * @param {Function} [options.send_text_fn] - Text sender, for configured prompts
  * @param {Object|null} [options.launch_channel] - Live turn events; segment waits end at turn_completed
+ * @param {Object|string|null} [options.agent] - Agent adapter or name: segment waits read its viewed pane
  * @returns {Promise<void>}
  */
 export const execute_action = async ( session_name, action, config, {
     send_enter_fn = send_enter,
     send_text_fn = send_text,
     launch_channel = null,
+    agent = null,
 } = {} ) => {
 
     // Configured prompts (babysit.yaml prompts:) arrive as { text }: typed as
@@ -63,7 +66,7 @@ export const execute_action = async ( session_name, action, config, {
     if( action_str.endsWith( `.md` ) ) {
         log.info( `Action: executing markdown file ${ action_str }` )
         const segments = load_markdown_segments( action_str, { config } )
-        if( segments ) await execute_segments( session_name, segments, { launch_channel } )
+        if( segments ) await execute_segments( session_name, segments, { launch_channel, agent } )
         return
     }
 
@@ -71,7 +74,7 @@ export const execute_action = async ( session_name, action, config, {
     if( action_str.includes( `===` ) ) {
         log.info( `Action: executing segmented instruction` )
         const segments = expand_segments( split_segments( action_str ), config )
-        await execute_segments( session_name, segments, { launch_channel } )
+        await execute_segments( session_name, segments, { launch_channel, agent } )
         return
     }
 
@@ -153,6 +156,7 @@ export const segment_turn_done = ( launch_channel, mark ) => {
  * @param {string} session_name - The tmux session name
  * @param {Object} [options]
  * @param {Object|null} [options.launch_channel] - Live turn events
+ * @param {Object|string|null} [options.agent] - Agent adapter or name; the pane is read through its screen view
  * @param {number} [options.mark=0] - Channel seq before the segment was typed
  * @param {number} [options.threshold_s=30] - Seconds of no change to consider idle
  * @param {number} [options.max_wait_s=600] - Maximum time to wait
@@ -160,6 +164,7 @@ export const segment_turn_done = ( launch_channel, mark ) => {
  */
 export const wait_for_idle = async ( session_name, {
     launch_channel = null,
+    agent = null,
     mark = 0,
     threshold_s = SEGMENT_IDLE_THRESHOLD_S,
     max_wait_s = 600,
@@ -182,7 +187,8 @@ export const wait_for_idle = async ( session_name, {
 
         try {
             const raw = await capture_pane_fn( session_name )
-            const idle_seconds = tracker.update( strip_ansi( raw ) )
+            // The viewed pane, like the monitor: OpenCode's sidebar clock must not reset the wait
+            const idle_seconds = tracker.update( observe_pane( agent, raw ) )
 
             if( idle_seconds >= threshold_s ) {
                 log.debug( `Session idle for ${ idle_seconds }s, continuing` )

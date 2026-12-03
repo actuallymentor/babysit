@@ -975,7 +975,8 @@ export const create_launch_transaction = ( {
  */
 const read_startup_dialog = async ( session_name, agent ) => {
     try {
-        return agent.startup_dialog?.( strip_ansi( await capture_pane( session_name ) ) ) || null
+        // The viewed pane, as the monitor reads it (OpenCode's sidebar cut)
+        return agent.startup_dialog?.( observe_pane( agent, await capture_pane( session_name ) ) ) || null
     } catch {
         return null
     }

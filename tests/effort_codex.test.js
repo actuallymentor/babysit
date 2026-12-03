@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { serve } from 'bun'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 const helper = fileURLToPath( new URL( `../src/docker/assets/effort/bin.mjs`, import.meta.url ) )
 const servers = []
@@ -67,6 +70,36 @@ describe( `babysit effort Codex command`, () => {
             { method: `thread/settings/update`, params: { threadId: `mine`, effort: `medium` } },
             { method: `turn/settings/update`, params: { threadId: `mine`, turnId: `turn-1`, effort: `medium` } },
         ] )
+    } )
+
+    it( `reports the switch to the host monitor once the thread default changed, even if the turn update fails`, async () => {
+        const control_id = `22222222-2222-2222-2222-222222222222`
+        for( const [ overrides, code ] of [ [ {}, 0 ], [ { 'turn/settings/update': { error: { message: `feature disabled` } } }, 1 ] ] ) {
+            const root = mkdtempSync( join( tmpdir(), `babysit-codex-report-` ) )
+            try {
+                const { endpoint } = fixture( overrides )
+                const result = await run( [ `high` ], endpoint, `mine`, { BABYSIT_CONTROL_ID: control_id, BABYSIT_CONTROL_TEST_ROOT: root } )
+                expect( result.code ).toBe( code )
+                const directory = join( root, `.babysit-control-${ control_id }` )
+                const records = readdirSync( directory ).map( entry => JSON.parse( readFileSync( join( directory, entry ), `utf8` ) ) )
+                expect( records.map( ( { operation, settings, status } ) => ( { operation, settings, status } ) ) ).toEqual( [ { operation: `settings`, settings: { effort: `high` }, status: `pending` } ] )
+            } finally {
+                rmSync( root, { recursive: true, force: true } )
+            }
+        }
+    } )
+
+    it( `a rejected switch reports nothing; no control channel is no error`, async () => {
+        const root = mkdtempSync( join( tmpdir(), `babysit-codex-report-` ) )
+        try {
+            const control_id = `22222222-2222-2222-2222-222222222222`
+            const { endpoint } = fixture()
+            expect( ( await run( [ `ultra` ], endpoint, `mine`, { BABYSIT_CONTROL_ID: control_id, BABYSIT_CONTROL_TEST_ROOT: root } ) ).code ).toBe( 1 )
+            expect( readdirSync( root ) ).toEqual( [] )
+            expect( ( await run( [ `medium` ], fixture().endpoint, `mine`, { BABYSIT_CONTROL_ID: `` } ) ).code ).toBe( 0 )
+        } finally {
+            rmSync( root, { recursive: true, force: true } )
+        }
     } )
 
     it( `rejects unadvertised values before any effort mutation`, async () => {

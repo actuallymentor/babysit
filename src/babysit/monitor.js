@@ -267,7 +267,7 @@ export const start_monitor = async ( {
         log.info( `Rule matched: on=${ rule.on.type }${ rule.on.value ? ` (${ rule.on.value })` : `` }` )
         rule.last_fired_at = now
         if( rule.on.type !== `watchdog` ) thread?.event( `rule`, `Rule on ${ rule.on.type }${ rule.on.value ? ` ${ rule.on.value }` : `` } fired`, { on: rule.on.type } )
-        own_input( () => execute_action_fn( agent_target, rule.do, config, { launch_channel } ), `Action failed` )
+        own_input( () => execute_action_fn( agent_target, rule.do, config, { launch_channel, agent } ), `Action failed` )
 
     }
 

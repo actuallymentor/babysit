@@ -18,6 +18,9 @@
  * Review screens have their own shapes: Claude's review tab has no footer
  * (its tab bar stands in); OpenCode's Confirm tab has no numbered rows.
  *
+ * OpenCode-only shapes (its plain tab row, its Confirm tab, its `┃` panel and
+ * free-text field) apply only when the caller names the agent `opencode`.
+ *
  * Panes arrive through the agent's `screen.view` first (agents/screen_view.js,
  * at capture), so OpenCode's wide-pane sidebar is already gone here; a row the
  * cut shortened ends in CUT_MARK and makes the parse `truncated`.
@@ -97,11 +100,13 @@ const indent = line => line.length - line.trimStart().length
  * The nearest "which question" row above `before`: its index, kind and tabs.
  * @param {string[]} body
  * @param {number} before - Row index to look above
+ * @param {boolean} [opencode=false] - OpenCode's plain tab row counts (only OpenCode draws one)
+ * @param {number} [scan=CONTEXT_SCAN] - Rows to look up
  * @returns {{ at: number, kind: string|null, tabs: Object[], progress: string }}
  */
-const bar_above = ( body, before ) => {
+const bar_above = ( body, before, opencode = false, scan = CONTEXT_SCAN ) => {
 
-    for( let at = before - 1; at >= Math.max( 0, before - CONTEXT_SCAN ); at-- ) {
+    for( let at = before - 1; at >= Math.max( 0, before - scan ); at-- ) {
         const line = body[ at ]
         if( BORDER.test( line ) ) break
 
@@ -118,7 +123,7 @@ const bar_above = ( body, before ) => {
         if( header ) return { at, kind: `header`, tabs: [ { label: header[ 2 ].trim(), done: header[ 1 ] !== `☐`, submit: false } ], progress: `` }
 
         // OpenCode: plain labels ending in `Confirm`; which one is active is only color
-        if( OPENCODE_TABS.test( line ) ) {
+        if( opencode && OPENCODE_TABS.test( line ) ) {
             const tabs = line.trim().split( /\s{2,}/ ).map( label => ( { label, done: false, submit: label === `Confirm` } ) )
             return { at, kind: `opencode`, tabs, progress: `` }
         }
@@ -133,18 +138,45 @@ const bar_above = ( body, before ) => {
 }
 
 /**
- * OpenCode's open free-text field: under the last option, `Type your own
- * answer`, exactly one row at its label column (the placeholder or the draft),
- * then nothing but blank rows down to the footer.
+ * OpenCode's open free-text field. Under the last option, `Type your own
+ * answer`, the textarea (1 to OPENCODE_FIELD_ROWS rows from the label column
+ * on: placeholder, a draft, a wrapped draft, a draft that starts with or is
+ * only spaces), then the panel's one blank gap row above the footer:
+ *
+ *     4. Type your own answer        ← closed: the gap row follows directly
+ *        my draft, wrapped over      ← open: field rows …
+ *        two rows
+ *                                    ← … then the gap
+ *
+ * A saved answer under a CLOSED field reads the same, but OpenCode marks the
+ * picked custom answer (` ✓` after the label, `[✓]` in a multi-select): not a field.
  * @param {Object} option - The last option, with its raw `rows`
  * @returns {boolean}
  */
+const OPENCODE_FIELD_ROWS = 6
 const opencode_field = option => {
-    if( !option || !OPENCODE_FIELD.test( option.label ) ) return false
-    const [ field, ...after ] = option.rows
-    return Boolean( field?.trim() ) && indent( field ) === option.label_column
-        && after.every( line => !line.trim() )
+    if( !option || !OPENCODE_FIELD.test( option.label ) || option.checked === true ) return false
+    const field = option.rows.slice( 0, -1 )
+    const gap = option.rows.at( -1 )
+    return field.length >= 1 && field.length <= OPENCODE_FIELD_ROWS && gap !== undefined && !gap.trim()
+        && field.every( line => !line.trim() || indent( line ) >= option.label_column )
 }
+
+/**
+ * How a dialog is answered, for its fingerprint: a stale answer from a preview
+ * (digit + Enter) or review card must never validate against a plain dialog
+ * with the same wording, nor the other way round.
+ * @param {Object[]} options - With their `keys`
+ * @param {Object} flags - `preview`, `review`, `editing`, `next`
+ * @returns {string[]}
+ */
+const answer_semantics = ( options, { preview = false, review = false, editing = false, next = [] } ) => [
+    preview ? `preview` : ``,
+    review ? `review` : ``,
+    editing ? `editing` : ``,
+    `next:${ next.join( `+` ) }`,
+    ...options.map( option => `keys:${ option.keys.join( `+` ) }` ),
+]
 
 // The keys that move a multi-select on: Claude walks its tabs with →, OpenCode with Tab
 const NEXT_KEYS = { claude: [ `right` ], opencode: [ `tab` ] }
@@ -157,7 +189,8 @@ const NEXT_KEYS = { claude: [ `right` ], opencode: [ `tab` ] }
 const opencode_review = ( body, footer_line ) => {
 
     if( !SUBMIT.test( footer_line ) ) return null
-    const bar = bar_above( body, body.length )
+    // `body` is OpenCode's panel already: its tab row may sit any distance up (a long review)
+    const bar = bar_above( body, body.length, true, body.length )
     if( bar.kind !== `opencode` ) return null
 
     const rows = body.slice( bar.at + 1 ).map( line => line.trimEnd() ).filter( line => line.trim() )
@@ -181,30 +214,36 @@ const opencode_review = ( body, footer_line ) => {
         editing: false,
         preview: false,
         next: [],
-        fingerprint: fingerprint( [ `opencode-review`, ...context, ...bar.tabs.map( tab => tab.label ) ] ),
+        fingerprint: fingerprint( [ `opencode-review`, ...context, ...bar.tabs.map( tab => tab.label ), ...answer_semantics( options, { review: true } ) ] ),
     }
 
 }
 
 /**
  * @param {string} screen - ANSI-free pane (through the agent's screen.view)
+ * @param {string|Object} [agent] - Agent name or adapter; OpenCode's own shapes need `opencode`
  * @returns {{ text: string, context: string[], truncated: boolean, options: Object[], multi: boolean, tabs: Object[], review: boolean, editing: boolean, preview: boolean, next: string[]|null, fingerprint: string }|null}
  */
-export const parse_question = ( screen = `` ) => {
+export const parse_question = ( screen = ``, agent = null ) => {
+
+    const opencode = ( typeof agent === `string` ? agent : agent?.name ) === `opencode`
 
     // Gutters go; bidi controls become visible: a command must read in its real order
     const raw = String( screen ).split( `\n` ).slice( -TAIL_ROWS )
     const lines = raw.map( line => line.replace( GUTTER, `` ).replace( BIDI, `�` ).trimEnd() )
     while( lines.length && !lines.at( -1 ).trim() ) lines.pop()
 
-    // OpenCode's dialog is the unbroken `┃` panel that holds its footer: the
-    // transcript above it (earlier answers, the prompt) is never context
-    let panel_top = -1
-    if( PANEL.test( raw[ lines.length - 1 ] || `` ) ) {
-        panel_top = lines.length - 1
-        while( panel_top > 0 && PANEL.test( raw[ panel_top - 1 ] ) ) panel_top--
-    }
     if( !lines.length ) return null
+
+    // OpenCode's dialog is the unbroken `┃` panel that holds its footer: the
+    // transcript above it (earlier answers, the prompt, a numbered list) is
+    // never options, question or context, so everything above the panel goes
+    const panel = opencode && PANEL.test( raw[ lines.length - 1 ] || `` )
+    if( panel ) {
+        let panel_top = lines.length - 1
+        while( panel_top > 0 && PANEL.test( raw[ panel_top - 1 ] ) ) panel_top--
+        lines.splice( 0, panel_top )
+    }
 
     // Bottom anchor: a footer, or Claude's review tab (tab bar, options last)
     const footer_line = lines.at( -1 )
@@ -215,13 +254,6 @@ export const parse_question = ( screen = `` ) => {
     let editing = footer && EDITING.test( footer_line )
     let body = footer ? lines.slice( 0, -1 ) : lines
 
-    // A preview box beside the options: everything right of it is the box
-    // (and its `Notes:` line), never option text, and never fingerprinted
-    const box_row = body.findLastIndex( line => OPTION.test( line ) && BOX.test( line ) )
-    const box_column = box_row < 0 ? -1 : body[ box_row ].search( BOX ) + 3
-    if( box_row >= 0 ) body = body.map( ( line, index ) => index >= box_row ? line.slice( 0, box_column ).trimEnd() : line )
-    const preview = box_row >= 0
-
     // The options: the run 1, 2, … that reaches the bottom, in one column. A
     // description may hold its own indented list; the outermost column wins.
     const column = line => OPTION.test( line ) ? line.length - line.replace( /^\s*(?:[❯›>●]\s*)?/, `` ).length : -1
@@ -230,9 +262,11 @@ export const parse_question = ( screen = `` ) => {
         const first = body.findLastIndex( line => column( line ) === at && OPTION.exec( line )[ 2 ] === `1` )
         if( first < 0 ) return null
         const options = []
-        for( const line of body.slice( first ) ) {
+        const option_rows = []
+        for( const [ offset, line ] of body.slice( first ).entries() ) {
             const match = column( line ) === at && OPTION.exec( line )
             if( match && Number( match[ 2 ] ) === options.length + 1 ) {
+                option_rows.push( first + offset )
                 const raw = match[ 3 ]
                 const box = CHECKBOX.exec( raw )
                 options.push( {
@@ -254,24 +288,35 @@ export const parse_question = ( screen = `` ) => {
             const option = options.at( -1 )
             option.description = [ option.description, line.trim() ].filter( Boolean ).join( ` ` )
         }
-        return options.length >= 2 ? { first, options } : null
+        return options.length >= 2 ? { at, first, options, option_rows } : null
     }
-    const run = columns.map( read_run ).find( Boolean )
-    if( !run ) return footer ? opencode_review( body, footer_line ) : null
+    let run = columns.map( read_run ).find( Boolean )
+    if( !run ) return footer && opencode ? opencode_review( body, footer_line ) : null
+
+    // A preview box beside the live options (only their rows: a box drawn
+    // earlier in the transcript is not this dialog's): everything right of it
+    // is the box (and its `Notes:` line), never option text, never fingerprinted
+    const box_row = run.option_rows.find( index => BOX.test( body[ index ] ) ) ?? -1
+    const preview = box_row >= 0
+    if( preview ) {
+        const box_column = body[ box_row ].search( BOX ) + 3
+        body = body.map( ( line, index ) => index >= box_row ? line.slice( 0, box_column ).trimEnd() : line )
+        run = read_run( run.at )
+        if( !run ) return null
+    }
     const { first, options } = run
     if( options.length < 2 || options.length > MAX_OPTIONS ) return null
 
-    // OpenCode opens its text field as ONE row right under `Type your own
-    // answer`, at its label column (placeholder, then the draft), last before
-    // the footer: from then on digits type into it. Any other row there is not the field.
-    editing ||= opencode_field( options.at( -1 ) )
+    // OpenCode opens its text field right under `Type your own answer`, from
+    // its label column, last before the footer: from then on digits type into it
+    editing ||= opencode && opencode_field( options.at( -1 ) )
 
     for( const option of options ) {
         // Codex prints the description on the option row after a wide gap
         const [ label, ...rest ] = option.label.split( /\s{2,}/ )
         if( rest.length ) Object.assign( option, { label, description: [ rest.join( ` ` ), option.description ].filter( Boolean ).join( ` ` ) } )
-        // Claude ends its free-text row with a period: `Type something.`
-        option.label = option.label.replace( /\.$/, `` )
+        // Claude ends its free-text row with a period: `Type something.` (only that row: `Use v2.` keeps it)
+        option.label = option.label.replace( /^(type something)\.$/i, `$1` )
         option.recommended = RECOMMENDED.test( option.label )
         option.label = option.label.replace( RECOMMENDED, `` )
         // While editing, the focused row holds the person's draft, whatever it reads
@@ -280,7 +325,7 @@ export const parse_question = ( screen = `` ) => {
     }
 
     // Which question this is: a tab bar, a lone header, Codex's progress row
-    const bar = bar_above( body, first )
+    const bar = bar_above( body, first, opencode )
 
     // Question: the nearest line above asking something, else the nearest line
     const above = body.slice( Math.max( bar.at + 1, first - 8 ), first ).filter( line => line.trim() && !RULE.test( line ) )
@@ -290,7 +335,7 @@ export const parse_question = ( screen = `` ) => {
     // A question wrapped over several rows: join the paragraph that ends at the `?`.
     // Only on plain question screens (a tab bar, header, `Question N/M`, OpenCode's
     // panel): on a permission dialog the row above the `?` is the command, context.
-    const plain = bar.kind !== null || panel_top >= 0
+    const plain = bar.kind !== null || panel
     let start = asked_at
     if( asking && !review && plain ) {
         const fits = line => line?.trim() && !RULE.test( line ) && !BORDER.test( line ) && !line.includes( `?` )
@@ -303,8 +348,9 @@ export const parse_question = ( screen = `` ) => {
     const text = ( heading || `` ).trim()
 
     // Context: what is being approved (a command, a diff head): the dialog
-    // block above the question, up to its solid top border, a blank gap, or the bar
-    const top = Math.max( bar.at, panel_top - 1 )
+    // block above the question, up to its solid top border, a blank gap, the
+    // bar, or the top of OpenCode's panel (already the top of `body`)
+    const top = bar.at
     const floor = Math.max( top, start - CONTEXT_SCAN, -1 )
     const block = []
     let blanks = 0
@@ -322,8 +368,8 @@ export const parse_question = ( screen = `` ) => {
         }
         if( !RULE.test( line ) && line.trim() !== text ) block.unshift( line.trimEnd() )
     }
-    // Reaching the bar closes it too; running out of scan or pane does not
-    closed ||= floor === top && top >= 0
+    // Reaching the bar or the panel's top closes it too; running out of scan or pane does not
+    closed ||= floor === top && ( top >= 0 || panel )
     // And whatever the dialog says between the question and its options
     // (Claude's trust prompt explains itself after the `?`)
     if( asking && !review ) {
@@ -335,6 +381,9 @@ export const parse_question = ( screen = `` ) => {
     const context = context_lines.slice( 0, MAX_CONTEXT ).map( line => short( line, CONTEXT_WIDTH ) )
 
     const multi = options.some( option => option.checked !== null )
+    // How a multi-select moves on to the next tab (Submit included); `[]`:
+    // no known key (Codex, single choice). The web falls back only when absent.
+    const next = multi ? NEXT_KEYS[ bar.kind ] || [] : []
 
     // A screen view cut text off a dialog row (OpenCode's sidebar): never silently.
     // The dialog is its context, the question down to the options, and the footer.
@@ -352,18 +401,17 @@ export const parse_question = ( screen = `` ) => {
         // Digits would type into the focused text field: answer in the terminal
         editing,
         preview,
-        // How a multi-select moves on to the next tab (Submit included); `[]`:
-        // no known key (Codex, single choice). The web falls back only when absent.
-        next: multi ? NEXT_KEYS[ bar.kind ] || [] : [],
-        // Which dialog this is, over its full text: an answer carries it, the monitor checks it.
-        // Checkmarks and the cursor stay out (a toggle is an answer landing, not a new dialog).
+        next,
+        // Which dialog this is, over its full text and how it is answered: an answer
+        // carries it, the monitor checks it. Checkmarks and the cursor stay out
+        // (a toggle is an answer landing, not a new dialog).
         fingerprint: fingerprint( [
             text,
             ...context_lines,
             ...options.flatMap( option => [ option.label, option.description ] ),
             ...bar.tabs.map( tab => tab.label ),
             bar.progress,
-            editing ? `editing` : ``,
+            ...answer_semantics( options, { preview, review, editing, next } ),
         ] ),
     }
 

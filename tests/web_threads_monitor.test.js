@@ -15,7 +15,9 @@ import { create_thread_runtime } from '../src/threads/runtime.js'
 import { FORCE_FLOOR_MS, build_summary_prompt, create_summarizer, parse_summary } from '../src/threads/summary.js'
 import { build_report_prompt, create_reporter, parse_report } from '../src/threads/report.js'
 import { archive_thread } from '../src/threads/archive.js'
-import { create_web_bridge } from '../src/web_bridge/bridge.js'
+import { create_web_bridge, legacy_answer_keys } from '../src/web_bridge/bridge.js'
+import { question_of } from '../src/threads/readiness.js'
+import { screen_view } from '../src/agents/screen_view.js'
 import { initialize_web_bridge } from '../src/web_bridge/init.js'
 import { claim_attachment, magic_matches, with_attachments } from '../src/threads/attachments.js'
 import { parse_queue_args } from '../src/cli/queue_args.js'
@@ -587,6 +589,7 @@ describe( `keys and attachments`, () => {
 
     const setup = options => {
         const directory = join( dir, `bridge` )
+        rmSync( directory, { recursive: true, force: true } )
         mkdirSync( directory )
         initialize_web_bridge( { directory } )
         mkdirSync( join( directory, `requests`, `uploads` ), { mode: 0o700 } )
@@ -599,6 +602,8 @@ describe( `keys and attachments`, () => {
             send_keys_fn: async ( target, ...keys ) => calls.keys.push( keys ),
             thread: { state: () => ( { ready: false } ), queue: async () => `Queued` },
             staging_dir: join( dir, `staging` ),
+            // The live re-read sees what the runtime saw unless a test captures a real pane
+            live_question_fn: async () => options?.thread?.current_question?.() ?? null,
             ...options,
         } )
         return { bridge, directory, calls, results: () => JSON.parse( readFileSync( join( directory, `state`, `${ session.babysit_id }.json` ), `utf8` ) ).results }
@@ -644,6 +649,71 @@ describe( `keys and attachments`, () => {
         write( directory, request( { kind: `keys`, keys: [ `enter` ], expect: question.fingerprint } ) )
         expect( ( await bridge.process_requests() ).sent ).toBe( true )
         expect( calls.keys ).toEqual( [ [ `Enter` ] ] )
+    } )
+
+    // A card answer through the real capture path: tmux pane → screen view → parse
+    const fixture = path => readFileSync( new URL( `./fixtures/${ path }`, import.meta.url ), `utf8` )
+    const parsed = ( agent, path ) => question_of( get_agent( agent ), screen_view( agent, fixture( path ) ) )
+    const live_setup = ( agent, panes ) => {
+        const pane = { current: panes[ 0 ] }
+        const env = setup( {
+            session: { ...session, agent },
+            stage_fn: null,
+            thread: { state: () => ( { ready: false } ), queue: async () => `Queued`, current_question: () => parsed( agent, panes[ 0 ] ) },
+            live_question_fn: undefined,
+            capture_fn: async target => {
+                expect( target ).toBe( `%9` )
+                return fixture( pane.current )
+            },
+        } )
+        return { ...env, pane }
+    }
+    const answer = async ( env, keys, expect_fingerprint ) => {
+        env.calls.keys.length = 0
+        write( env.directory, request( { kind: `keys`, keys, expect: expect_fingerprint } ) )
+        await env.bridge.process_requests()
+        return { pressed: [ ...env.calls.keys ], result: env.results().at( -1 ) }
+    }
+
+    it( `an old web's lone digit resolves through the current option's keys: preview + Enter, OpenCode Confirm → Enter/Esc`, async () => {
+        const cases = [
+            [ `claude`, `claude/ask-user-question-preview-2.1.333.txt`, `2`, [ [ `-H`, `32` ], [ `Enter` ] ] ],
+            [ `opencode`, `opencode/question-confirm-sidebar-1.19.6.txt`, `1`, [ [ `Enter` ] ] ],
+            [ `opencode`, `opencode/question-confirm-sidebar-1.19.6.txt`, `2`, [ [ `Escape` ] ] ],
+            // Plain questions and Claude's review tab: the digit is the answer
+            [ `claude`, `claude/ask-user-question-single-2.1.333.txt`, `1`, [ [ `-H`, `31` ] ] ],
+            [ `claude`, `claude/ask-user-question-review-2.1.333.txt`, `1`, [ [ `-H`, `31` ] ] ],
+        ]
+        for( const [ agent, path, digit, pressed ] of cases ) {
+            const env = live_setup( agent, [ path ] )
+            expect( ( await answer( env, [ digit ], parsed( agent, path ).fingerprint ) ).pressed ).toEqual( pressed )
+        }
+        // A new web's full key run passes untouched; Claude's review keeps its digits
+        const preview = parsed( `claude`, `claude/ask-user-question-preview-2.1.333.txt` )
+        expect( legacy_answer_keys( preview, [ `2`, `enter` ], `claude` ) ).toEqual( [ `2`, `enter` ] )
+        expect( legacy_answer_keys( preview, [ `down` ], `claude` ) ).toEqual( [ `down` ] )
+        const review = { ...parsed( `claude`, `claude/ask-user-question-review-2.1.333.txt` ), options: [ { key: `1`, keys: [ `enter` ] } ] }
+        expect( legacy_answer_keys( review, [ `1` ], `claude` ) ).toEqual( [ `1` ] )
+    } )
+
+    it( `a card answer re-reads the live pane right before pressing: a moved dialog is refused`, async () => {
+        const path = `claude/ask-user-question-single-2.1.333.txt`
+        const fingerprint = parsed( `claude`, path ).fingerprint
+        // The runtime's last tick still shows the question; the pane moved on (person answered in tmux)
+        const moved = live_setup( `claude`, [ path ] )
+        moved.pane.current = `claude/dangerous-rm-glob-2.1.322.txt`
+        expect( parsed( `claude`, moved.pane.current ).fingerprint ).not.toBe( fingerprint )
+        const refused = await answer( moved, [ `1` ], fingerprint )
+        expect( refused.pressed ).toEqual( [] )
+        expect( refused.result ).toMatchObject( { status: `rejected` } )
+
+        // Two answers against one cached fingerprint: the first lands, the second sees the new pane
+        const env = live_setup( `claude`, [ path ] )
+        expect( ( await answer( env, [ `1` ], fingerprint ) ).pressed ).toEqual( [ [ `-H`, `31` ] ] )
+        env.pane.current = `claude/ask-user-question-single-multi-2.1.333.txt`
+        const second = await answer( env, [ `2` ], fingerprint )
+        expect( second.pressed ).toEqual( [] )
+        expect( second.result.message ).toMatch( /question changed/ )
     } )
 
     it( `claims uploads, checks magic bytes, appends container paths in order`, async () => {

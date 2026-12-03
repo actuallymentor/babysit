@@ -1,5 +1,5 @@
 import { docker_command_prefix } from '../docker/run.js'
-import { control_store } from '../docker/assets/effort/control-store.mjs'
+import { control_store, valid_settings } from '../docker/assets/effort/control-store.mjs'
 import { run } from '../utils/exec.js'
 import { capture_pane } from '../tmux/capture.js'
 import { send_text, send_keys } from '../tmux/send.js'
@@ -39,7 +39,8 @@ export const create_control_bridge = ( session, {
     let deadline = Infinity
     let revision = 0
     let failures = 0
-    // Model/effort this bridge switched to mid-session; the web header follows it
+    // Model/effort switched mid-session, here (terminal) or reported by the agent's
+    // own RPC/metadata switch (`settings`); the web header follows it
     const settings = {}
     // Host: the queue is on this machine's /tmp; the store checks it is ours alone
     const host_store = async input => local_store( { ...input, launch_id }, { BABYSIT_CONTROL_ID: launch_id } )
@@ -56,12 +57,15 @@ export const create_control_bridge = ( session, {
     // What a switch left in force: the agent's own reading (`applied`) beats the
     // request; a listing (no value) changes nothing. Side effects the agent
     // reports (`changed`, e.g. Claude resetting effort on a model switch) land too.
+    const record_settings = ( changed = {} ) => {
+        for( const [ name, value ] of Object.entries( changed ) ) {
+            if( [ `model`, `effort` ].includes( name ) && typeof value === `string` && value ) settings[ name ] = value
+        }
+    }
     const record = ( request, result = {} ) => {
         if( request.value === undefined ) return
         settings[ request.operation ] = typeof result.applied === `string` && result.applied ? result.applied : request.value
-        for( const [ name, value ] of Object.entries( result.changed || {} ) ) {
-            if( [ `model`, `effort` ].includes( name ) && typeof value === `string` && value ) settings[ name ] = value
-        }
+        record_settings( result.changed )
     }
     const active = () => {
         if( closed ) throw new Error( `Control monitor stopped; verify the current setting before retrying.` )
@@ -74,7 +78,7 @@ export const create_control_bridge = ( session, {
             request = await store( { action: `take` } )
             failures = 0
             if( !request ) return
-            if( ![ `model`, `effort`, ...Object.keys( handlers ) ].includes( request.operation ) || request.value !== undefined && ( typeof request.value !== `string` || !/^[^\x00-\x1f\x7f-\x9f]{1,160}$/.test( request.value ) ) ) throw new Error( `Invalid control request` )
+            if( ![ `model`, `effort`, `settings`, ...Object.keys( handlers ) ].includes( request.operation ) || request.value !== undefined && ( typeof request.value !== `string` || !/^[^\x00-\x1f\x7f-\x9f]{1,160}$/.test( request.value ) ) ) throw new Error( `Invalid control request` )
             // Only `ask` carries free text (≤4000 chars, newlines allowed); `value` stays short
             if( request.text !== undefined && ( request.operation !== `ask` || typeof request.text !== `string` || request.text.length > 4_000 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test( request.text ) ) ) throw new Error( `Invalid control request` )
             if( request.target && ( request.target.id !== request.value || typeof request.target.name !== `string` || request.target.name.length > 200 || /[\x00-\x1f\x7f-\x9f]/.test( request.target.name ) ) ) throw new Error( `Invalid model picker target` )
@@ -83,6 +87,14 @@ export const create_control_bridge = ( session, {
             deadline = now() + remaining
             active()
             if( remaining <= 1_000 ) throw new Error( `Control request timed out before applying.` )
+            // A switch the agent made itself (Codex RPC, OpenCode metadata): record only.
+            // Same map, same queue order as terminal switches; nothing is typed.
+            if( request.operation === `settings` ) {
+                if( request.value !== undefined || !valid_settings( request.settings ) ) throw new Error( `Invalid settings report` )
+                record_settings( request.settings )
+                await store( { action: `result`, id: request.id, status: `applied`, message: `Recorded` } )
+                return
+            }
             if( handlers[ request.operation ] ) {
                 await store( { action: `result`, id: request.id, status: `applied`, message: await handlers[ request.operation ]( request ) } )
                 return

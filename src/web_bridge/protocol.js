@@ -41,6 +41,10 @@ export const REQUEST_TTL_MS = 20_000
 
 export const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/
 export const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+// A live model or effort as agents name it: ids (`openai/gpt-5.6`, `sonnet[1m]`)
+// or their own picker labels (`Opus 4.6`, `Opus (1M context)`). Host and server share it.
+export const SETTING_LABEL = /^[\w./:@[\]-][\w ./:@[\]()-]{0,63}$/
+export const setting_label = value => typeof value === `string` && SETTING_LABEL.test( value ) ? value : null
 export const UNSAFE_INPUT_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 
 export const MONITOR_KINDS = [ `text`, `action`, `keys`, `queue`, `report` ]

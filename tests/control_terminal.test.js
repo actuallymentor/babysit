@@ -597,6 +597,8 @@ describe( `native terminal controls`, () => {
         const target = { id: `openrouter/openai/gpt-5.6-luna`, provider_id: `openrouter`, name: `GPT-5.6 Luna`, efforts: [ `low`, `medium`, `high` ], effort: `high` }
         const result = await terminal_control( { agent: `opencode`, operation: `model`, value: target.id, target, ...io } )
         expect( result.applied ).toBe( target.id )
+        // The variant it picked is the live effort now (the web header records it)
+        expect( result.changed ).toEqual( { effort: `high` } )
         expect( io.sent ).toEqual( [ [ `text`, `/models` ], [ `keys`, `-l`, `GPT-5.6 Luna` ], [ `keys`, `Enter` ], [ `keys`, `-l`, `high` ], [ `keys`, `Enter` ] ] )
     } )
 

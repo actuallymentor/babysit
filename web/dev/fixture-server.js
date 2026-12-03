@@ -1147,10 +1147,11 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
      * The step walk stops: the card stays until the next pane is shown.
      * @param {string} session_id
      * @param {string} screen - ANSI-free pane, already through the agent's screen.view
+     * @param {string} [agent=`claude`] - Whose pane: OpenCode's own shapes need `opencode`
      */
-    const show_question = ( session_id, screen ) => {
+    const show_question = ( session_id, screen, agent = `claude` ) => {
         const session = fixture.state.sessions.find( item => item.session_id === session_id )
-        Object.assign( session, { question_step: undefined, question: parse_question( screen ), raw_screen: screen, needs: `question`, blocked: `dialog` } )
+        Object.assign( session, { question_step: undefined, question: parse_question( screen, agent ), raw_screen: screen, needs: `question`, blocked: `dialog` } )
         changed( { sessions: true } )
     }
 

@@ -5,9 +5,14 @@ import { join } from 'node:path'
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 export const CONTROL_TIMEOUT_MS = 60_000
 const MAX_BYTES = 128 * 1_024
-// Operations the host monitor applies; `ask` carries a separate `text` payload
-export const CONTROL_OPERATIONS = [ `model`, `effort`, `exit`, `stuck`, `loop`, `reset`, `ask` ]
+// Operations the host monitor applies; `ask` carries a separate `text` payload,
+// `settings` reports a switch the agent made itself (Codex RPC, OpenCode metadata)
+export const CONTROL_OPERATIONS = [ `model`, `effort`, `exit`, `stuck`, `loop`, `reset`, `ask`, `settings` ]
 export const MAX_ASK_CHARACTERS = 4_000
+// A reported `{ model?, effort? }`: the live values the web header shows
+export const valid_settings = settings => Boolean( settings ) && typeof settings === `object` && !Array.isArray( settings )
+    && Object.keys( settings ).length > 0
+    && Object.entries( settings ).every( ( [ name, value ] ) => [ `model`, `effort` ].includes( name ) && typeof value === `string` && /^[^\x00-\x1f\x7f-\x9f]{1,160}$/.test( value ) )
 const valid_text = text => typeof text === `string` && text.trim().length > 0 && text.length <= MAX_ASK_CHARACTERS && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test( text )
 const control_directory = env => join( env.BABYSIT_CONTROL_TEST_ROOT || `/tmp`, `.babysit-control-${ env.BABYSIT_CONTROL_ID }` )
 
@@ -77,8 +82,10 @@ export function control_store( input, env = process.env ) {
         if( input.value !== undefined && ( typeof input.value !== `string` || !/^[^\x00-\x1f\x7f-\x9f]{1,160}$/.test( input.value ) ) ) throw new Error( `Invalid control value` )
         if(  input.operation === `ask`  !== ( input.text !== undefined ) ) throw new Error( `Only ask carries text` )
         if( input.text !== undefined && !valid_text( input.text ) ) throw new Error( `Ask text must be 1-${ MAX_ASK_CHARACTERS } characters without control characters` )
+        if(  input.operation === `settings`  !== ( input.settings !== undefined ) ) throw new Error( `Only settings carries settings` )
+        if( input.settings !== undefined && !valid_settings( input.settings ) ) throw new Error( `Invalid settings report` )
         const record = {
-            id: input.id, launch_id, operation: input.operation, value: input.value, text: input.text,
+            id: input.id, launch_id, operation: input.operation, value: input.value, text: input.text, settings: input.settings,
             target: input.target, session_id: input.session_id, created_at: Date.now(), expires_at: Date.now() + CONTROL_TIMEOUT_MS,
             status: `pending`, message: `Waiting for a safe terminal state.`,
         }
