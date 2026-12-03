@@ -117,7 +117,7 @@ try {
 
         // Side rail: plan as a timeline, the current step says what is happening now
         await page.waitForSelector( `aside[aria-label="Where we're at"] [aria-label="Plan"] li` )
-        assert.match( await text_of( page, `aside[aria-label="Where we're at"]` ), /Building the Board swipe deck[\s\S]*Updated \d{1,2}:\d{2}.* · 4m ago/ )
+        assert.match( await text_of( page, `aside[aria-label="Where we're at"]` ), /Building the Board swipe deck[\s\S]*Updated (?:\w{3} \d{1,2},? )?\d{1,2}:\d{2}.* · 4m ago/ )
         // Queue is a chip that opens the list
         await page.waitForFunction( () => document.querySelector( `[aria-controls="queue-panel"]` )?.textContent.includes( `3 queued` ) )
         await page.click( `[aria-controls="queue-panel"]` )
