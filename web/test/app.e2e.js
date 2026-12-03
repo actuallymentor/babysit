@@ -87,27 +87,50 @@ try {
         await page.waitForFunction( () => !document.querySelector( `#needs-heading + ul [data-thread="th-done"]` ) )
     } )
 
-    await step( `thread page: slim header, turn cards all collapsed, live card, side rail, queue chip`, async () => {
+    await step( `thread page: slim header, latest card open and live, slim updates, side rail, queue chip`, async () => {
         await go( page, `/t/th-run` )
         await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
         const body = await text_of( page, `main` )
         for( const expected of [ `Where we're at`, `Phone layout for thread view`, `Claude is working. Your message goes into this turn.` ] ) assert.match( body, new RegExp( expected ) )
 
-        // Every turn card starts collapsed, the latest too; a click opens its full reply
+        // The latest card opens by default, every older one starts collapsed
         const toggles = await page.$$eval( `[data-turn] button[aria-expanded]`, buttons => buttons.map( button => button.getAttribute( `aria-expanded` ) ) )
         assert.ok( toggles.length >= 3 )
-        assert.ok( toggles.every( state => state === `false` ) )
-        assert.equal( await page.$( `[data-turn] [data-testid="markdown-message"]` ), null )
+        assert.equal( toggles.at( -1 ), `true` )
+        assert.ok( toggles.slice( 0, -1 ).every( state => state === `false` ) )
+        assert.equal( ( await page.$$( `[data-turn] [data-testid="markdown-message"]` ) ).length, 1 )
+
+        // Short untitled replies are slim rows; long or summarised ones are cards with a line count
+        assert.equal( ( await page.$$( `[data-weight="update"]` ) ).length, 2 )
+        assert.match( await text_of( page, `[aria-label="Timeline"]` ), /Queue executor landed with tests\s*9 lines/ )
+        await page.click( `[data-weight="update"] button` )
+        await page.waitForSelector( `[data-weight="update"] button[aria-expanded="true"] ~ div [data-testid="markdown-message"]` )
+        await page.click( `[data-weight="update"] button` )
+
         // A queue delivery is quoted as such, and folds into one divider line before its card
         assert.match( await text_of( page, `[aria-label="Timeline"]` ), /Queue: Run the full suite/ )
         assert.match( await text_of( page, `[aria-label="Timeline"]` ), /Queue sent "Run the full suite"/ )
-        await page.evaluate( () => [ ...document.querySelectorAll( `[data-turn] button[aria-expanded]` ) ].at( -1 ).click() )
-        await page.waitForSelector( `[data-turn] button[aria-expanded="true"] ~ div [data-testid="markdown-message"]` )
-        await page.click( `[data-turn] button[aria-expanded="true"]` )
-        await page.waitForFunction( () => !document.querySelector( `[data-turn] [data-testid="markdown-message"]` ) )
 
-        // The running turn: live card with the plan step
-        assert.match( await text_of( page, `[aria-label="Running turn"]` ), /Claude is working…[\s\S]*Step 2 of 3 · Swipe deck/ )
+        // The running turn is the latest card itself: working line with the plan step, no separate card
+        const live = `[aria-label="Running turn"]`
+        assert.equal( ( await page.$$( live ) ).length, 1 )
+        assert.ok( await page.$( `${ live }[data-turn][data-live="true"]` ), `Live state merged into the latest card` )
+        assert.match( await text_of( page, live ), /Working · Step 2 of 3 · Swipe deck/ )
+        assert.doesNotMatch( await text_of( page, `[aria-label="Timeline"]` ), /is working…/ )
+
+        // Its toggle still collapses and reopens it
+        await page.click( `${ live } button[aria-expanded="true"]` )
+        await page.waitForFunction( css => !document.querySelector( `${ css } [data-testid="markdown-message"]` ), {}, live )
+        await page.click( `${ live } button[aria-expanded="false"]` )
+        await page.waitForSelector( `${ live } [data-testid="markdown-message"]` )
+
+        // The terminal button opens the terminal sheet without toggling the card
+        await page.click( `${ live } [aria-label="Open terminal"]` )
+        await page.waitForSelector( `pre[aria-label="Terminal output"]` )
+        assert.equal( await page.$eval( `${ live } button[aria-expanded]`, button => button.getAttribute( `aria-expanded` ) ), `true` )
+        // Typing live sends Esc to the agent: close the sheet with its button
+        await page.click( `dialog[aria-label="Terminal"] [aria-label="Close"]` )
+        await page.waitForFunction( () => !document.querySelector( `pre[aria-label="Terminal output"]` ) )
 
         // Account, slug and tokens moved behind ⋯ → Organise → Thread info…
         assert.doesNotMatch( await text_of( page, `main header` ), /thread-view-phone/ )
@@ -293,6 +316,31 @@ try {
         assert.equal( launch.body.clone, true )
         assert.equal( launch.body.protocol, 1 )
         await page.waitForFunction( () => location.pathname.startsWith( `/t/` ) && !location.pathname.includes( `th-ask` ), { timeout: 5_000 } )
+
+        // No card yet: a small live card holds the first prompt and the terminal button
+        await page.waitForSelector( `[aria-label="Running turn"]:not([data-turn]) [aria-label="Open terminal"]` )
+        assert.match( await text_of( page, `[aria-label="Running turn"]` ), /Working[\s\S]*You: Add retry logging/ )
+    } )
+
+    await step( `new since you left: divider at the last-read point, jump pill to the newest`, async () => {
+        // Last visit ended between the 1st and 2nd turn of th-done (fixture entries are 10 min apart)
+        const reader = await open_page( { init: () => {
+            try {
+                localStorage.setItem( `babysit-read:th-done`, String( Date.now() - 77 * 60_000 ) )
+            } catch { /* about:blank has no storage */ }
+        } } )
+        await go( reader, `/t/th-done` )
+        await reader.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
+        const divider = await reader.waitForFunction( () => [ ...document.querySelectorAll( `[aria-label="Timeline"] li` ) ].find( item => item.textContent === `New since you left` ) )
+        // It sits right before the first unseen card
+        assert.match( await divider.evaluate( item => item.nextElementSibling.textContent ), /Finished the first step/ )
+        const pill = await reader.waitForFunction( () => [ ...document.querySelectorAll( `button` ) ].find( button => /^\d+ new$/.test( button.textContent.trim() ) ) )
+        assert.equal( await pill.evaluate( button => button.textContent.trim() ), `6 new` )
+        await pill.click()
+        await reader.waitForFunction( () => ![ ...document.querySelectorAll( `button` ) ].some( button => /^\d+ new$/.test( button.textContent.trim() ) ) )
+        // Read now: the next visit marks nothing
+        assert.ok( await reader.evaluate( () => Number( localStorage.getItem( `babysit-read:th-done` ) ) > Date.now() - 30 * 60_000 ) )
+        await reader.close()
     } )
 
     await step( `close always confirms (x key)`, async () => {

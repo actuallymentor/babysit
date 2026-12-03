@@ -15,6 +15,7 @@ import { Popover } from '../molecules/Popover.jsx'
 import { QueueChip, QueuePanel, waiting_items } from '../molecules/QueuePanel.jsx'
 import { StatusReport, use_report } from '../molecules/StatusReport.jsx'
 import { Timeline, sending } from '../molecules/Timeline.jsx'
+import { turn_start } from '../../modules/cards.js'
 import { WhereSteps } from '../molecules/WhereSteps.jsx'
 import { Rail } from './Rail.jsx'
 import { RefreshButton, UpdatedAt, use_where_refresh } from '../molecules/WhereRefresh.jsx'
@@ -606,7 +607,11 @@ export function ThreadView( { thread_id } ) {
     const live = working ? {
         agent: agent_name,
         step: active_index >= 0 ? { index: active_index + 1, total: plan.length, text: plan[ active_index ].text } : null,
-        started_at: session?.last_activity_at || null,
+        // Elapsed counts from the prompt that started this turn; last activity moves on every tick of work
+        started_at: turn_start( doc?.entries || [] ) || session?.last_activity_at || null,
+        // The running card's terminal button opens the same sheet as ⋯ → Terminal…
+        session_id: session?.live ? session.session_id : null,
+        typing: Boolean( session?.live ) && can( session, `typing` ),
     } : null
     // Asks shown as cards below the stream drop their "Asked:" line from it
     const hidden_asks = new Set( asks.map( ask => ask.id ) )
@@ -693,7 +698,7 @@ export function ThreadView( { thread_id } ) {
 
                     { /* The conversation: oldest first, latest reply last */ }
                     { doc || last_reply || thread?.error
-                        ? <Timeline drop={ drop } entries={ doc?.entries || [] } fallback={ last_reply } hidden_asks={ hidden_asks } live={ live } resend={ resend } sends={ sends } truncated={ Boolean( doc?.truncated ) } />
+                        ? <Timeline drop={ drop } entries={ doc?.entries || [] } fallback={ last_reply } hidden_asks={ hidden_asks } live={ live } resend={ resend } sends={ sends } thread_id={ thread_id } truncated={ Boolean( doc?.truncated ) } />
                         : <Skeleton $height="12rem" /> }
 
                     { /* A dialog on the pane: answer it right here */ }
