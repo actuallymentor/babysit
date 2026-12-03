@@ -34,16 +34,17 @@ const posted = async ( match, timeout = 5_000 ) => {
 
 const host_posts = kind => fixture.requests.filter( request => request.path === `/api/host` && request.body?.kind === kind )
 
-const open_page = async ( { width = 1280, height = 820, mobile = false } = {} ) => {
+const open_page = async ( { width = 1280, height = 820, mobile = false, init = null } = {} ) => {
     const page = await browser.newPage()
     page.on( `pageerror`, error => errors.push( error.message ) )
+    if( init ) await page.evaluateOnNewDocument( init )
     await page.setViewport( { width, height, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: 1 } )
     await page.goto( fixture.origin, { waitUntil: `networkidle2` } )
     if( await page.$( `input[name="access-key"]` ) ) {
         await page.type( `input[name="access-key"]`, `fixture` )
         await page.click( `button[type="submit"]` )
     }
-    await page.waitForSelector( `[aria-label="App menu"]` )
+    await page.waitForSelector( `[aria-label="Settings"]` )
     return page
 }
 
@@ -86,16 +87,39 @@ try {
         await page.waitForFunction( () => !document.querySelector( `#needs-heading + ul [data-thread="th-done"]` ) )
     } )
 
-    await step( `thread page: summary strip, stream with the latest reply open, queue chip`, async () => {
+    await step( `thread page: slim header, turn cards all collapsed, live card, side rail, queue chip`, async () => {
         await go( page, `/t/th-run` )
-        await page.waitForSelector( `[aria-label="Timeline"] li` )
+        await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
         const body = await text_of( page, `main` )
-        for( const expected of [ `Where we're at`, `Phone layout for thread view`, `thread-view-phone`, `Claude is working` ] ) assert.match( body, new RegExp( expected ) )
-        // Newest turn starts open: its full reply is the stream's last bubble
-        assert.match( await text_of( page, `[aria-label="Timeline"]` ), /Started on the bottom tab bar/ )
-        // Strip opens into the plan
-        if( !await page.$( `[aria-label="Plan"]` ) ) await page.click( `[aria-label="Where we're at"] button` )
-        await page.waitForSelector( `[aria-label="Plan"] li` )
+        for( const expected of [ `Where we're at`, `Phone layout for thread view`, `Claude is working. Your message goes into this turn.` ] ) assert.match( body, new RegExp( expected ) )
+
+        // Every turn card starts collapsed, the latest too; a click opens its full reply
+        const toggles = await page.$$eval( `[data-turn] button[aria-expanded]`, buttons => buttons.map( button => button.getAttribute( `aria-expanded` ) ) )
+        assert.ok( toggles.length >= 3 )
+        assert.ok( toggles.every( state => state === `false` ) )
+        assert.equal( await page.$( `[data-turn] [data-testid="markdown-message"]` ), null )
+        // A queue delivery is quoted as such, and folds into one divider line before its card
+        assert.match( await text_of( page, `[aria-label="Timeline"]` ), /Queue: Run the full suite/ )
+        assert.match( await text_of( page, `[aria-label="Timeline"]` ), /Queue sent "Run the full suite"/ )
+        await page.evaluate( () => [ ...document.querySelectorAll( `[data-turn] button[aria-expanded]` ) ].at( -1 ).click() )
+        await page.waitForSelector( `[data-turn] button[aria-expanded="true"] ~ div [data-testid="markdown-message"]` )
+        await page.click( `[data-turn] button[aria-expanded="true"]` )
+        await page.waitForFunction( () => !document.querySelector( `[data-turn] [data-testid="markdown-message"]` ) )
+
+        // The running turn: live card with the plan step
+        assert.match( await text_of( page, `[aria-label="Running turn"]` ), /Claude is working…[\s\S]*Step 2 of 3 · Swipe deck/ )
+
+        // Account, slug and tokens moved behind ⋯ → Organise → Thread info…
+        assert.doesNotMatch( await text_of( page, `main header` ), /thread-view-phone/ )
+        await page.click( `[aria-label="Thread actions"]` )
+        await page.click( `[role="menu"] [data-group="Organise"]` )
+        await page.click( `[role="menu"] [data-item="info"]` )
+        await page.waitForFunction( () => document.querySelector( `dialog[open]` )?.textContent.includes( `thread-view-phone` ) )
+        await page.keyboard.press( `Escape` )
+
+        // Side rail: plan as a timeline, the current step says what is happening now
+        await page.waitForSelector( `aside[aria-label="Where we're at"] [aria-label="Plan"] li` )
+        assert.match( await text_of( page, `aside[aria-label="Where we're at"]` ), /Building the Board swipe deck[\s\S]*Updated (?:\w{3} \d{1,2},? )?\d{1,2}:\d{2}.* · 4m ago/ )
         // Queue is a chip that opens the list
         await page.waitForFunction( () => document.querySelector( `[aria-controls="queue-panel"]` )?.textContent.includes( `3 queued` ) )
         await page.click( `[aria-controls="queue-panel"]` )
@@ -131,11 +155,7 @@ try {
         assert.equal( ack.body.resolution, `drop` )
     } )
 
-    await step( `dormant queue: visible on the closed thread and in the outbox, edited through the dispatcher`, async () => {
-        await go( page, `/outbox` )
-        await page.waitForFunction( () => document.querySelector( `[aria-label="Queued messages"]` )?.textContent.includes( `usage-meters` ) )
-        assert.match( await text_of( page, `[aria-label="Queued messages"]` ), /dormant/ )
-
+    await step( `dormant queue: visible on the closed thread, edited through the dispatcher`, async () => {
         await go( page, `/t/th-closed-1` )
         await page.waitForSelector( `[aria-controls="queue-panel"]` )
         await page.click( `[aria-controls="queue-panel"]` )
@@ -147,8 +167,96 @@ try {
         await page.waitForFunction( () => !document.querySelector( `[aria-label="Queued messages"] li` ) )
     } )
 
+    await step( `rail: status report side chat, follow-up with context, fold remembered in prefs`, async () => {
+        await go( page, `/t/th-ask` )
+        await page.waitForSelector( `aside[aria-label="Where we're at"] [role="note"]` )
+        // The current step holds the person's move in amber
+        assert.match( await text_of( page, `aside [role="note"]` ), /compact or comfortable/ )
+
+        await click_text( page, `aside button`, `Status report` )
+        const first = await posted( request => request.path === `/api/sessions/bs-ask/report` )
+        assert.equal( first.body.question, undefined )
+        assert.match( first.body.request_id, /^[0-9a-f-]{36}$/ )
+        await page.waitForFunction( () => document.querySelector( `[aria-label="Status report chat"]` )?.textContent.includes( `Writing the report` ) )
+        await page.waitForSelector( `[aria-label="Suggested follow-ups"]`, { timeout: 8_000 } )
+        const chat = await text_of( page, `[aria-label="Status report chat"]` )
+        for( const section of [ `Done`, `Happening now`, `Needs from you`, `Next`, `compact or comfortable` ] ) assert.match( chat, new RegExp( section ) )
+        assert.match( await text_of( page, `aside[aria-label="Status report"]` ), /Opus 5\.5 · 14 s[\s\S]*Never sent to Claude in the session/ )
+
+        // A suggested follow-up carries the question and the chat so far
+        await click_text( page, `[aria-label="Suggested follow-ups"] button`, `Any risks?` )
+        const follow = await posted( request => request.path === `/api/sessions/bs-ask/report` && request.body.question === `Any risks?` )
+        assert.deepEqual( follow.body.context.map( entry => entry.role ), [ `user`, `assistant` ] )
+        await page.waitForFunction( () => document.querySelector( `[aria-label="Status report chat"]` ).textContent.includes( `390px` ), { timeout: 8_000 } )
+
+        // A failed report says so and offers Retry
+        await page.type( `[aria-label="Ask a follow-up"]`, `Anything odd? [fail]` )
+        await page.click( `[aria-label="Send follow-up"]` )
+        await page.waitForSelector( `[aria-label="Status report chat"] [role="alert"]`, { timeout: 8_000 } )
+        assert.match( await text_of( page, `[aria-label="Status report chat"] [role="alert"]` ), /timed out/ )
+
+        // Back returns to the plan; the chevron folds the rail through host prefs
+        await page.click( `[aria-label="Back to plan"]` )
+        await page.waitForSelector( `aside[aria-label="Where we're at"] [aria-label="Plan"]` )
+        await page.click( `[aria-label="Fold where we're at"]` )
+        const fold = await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.where_rail === false )
+        assert.equal( fold.body.patch.view.where_rail, false )
+        await page.waitForSelector( `[aria-label="Show where we're at"]` )
+        await page.click( `[aria-label="Show where we're at"]` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.where_rail === true )
+        await page.waitForSelector( `aside[aria-label="Where we're at"] [aria-label="Plan"]` )
+
+        // No report capability, no button
+        await go( page, `/t/th-done` )
+        await page.waitForSelector( `aside[aria-label="Where we're at"]` )
+        assert.doesNotMatch( await text_of( page, `aside[aria-label="Where we're at"]` ), /Status report/ )
+    } )
+
+    await step( `where we're at: Refresh spins until the new summary lands (rail and phone strip)`, async () => {
+        await go( page, `/t/th-run` )
+        const rail = `aside[aria-label="Where we're at"]`
+        await page.waitForSelector( `${ rail } [aria-label="Refresh summary"]` )
+        assert.match( await page.$eval( `${ rail } [aria-label="Refresh summary"]`, element => element.title ), /^Refresh now · updated 4m ago$/ )
+        await page.click( `${ rail } [aria-label="Refresh summary"]` )
+        await posted( request => request.path === `/api/sessions/bs-run/actions` && request.body.action === `summarize` )
+        await page.waitForSelector( `${ rail } [aria-label="Refreshing summary"][disabled]` )
+        // Waits, not instant reads: a late prefs echo from the fold step can briefly fold the rail
+        await page.waitForFunction( css => document.querySelector( `${ css } footer` )?.textContent === `Refreshing…` || document.querySelector( css )?.textContent.includes( `Refreshed at` ), {}, rail )
+        await page.waitForFunction( css => document.querySelector( css ).textContent.includes( `Refreshed at` ), { timeout: 8_000 }, rail )
+        await page.waitForSelector( `${ rail } [aria-label="Refresh summary"]:not([disabled])` )
+        await page.waitForFunction( css => /^Updated \d{1,2}:\d{2}.* · just now$/.test( document.querySelector( `${ css } footer` )?.textContent || `` ), {}, rail )
+
+        // Phone: the button sits beside the one-line strip
+        const phone = await open_page( { width: 390, height: 844, mobile: true } )
+        await go( phone, `/t/th-ask` )
+        await phone.waitForSelector( `section[aria-label="Where we're at"] [aria-label="Refresh summary"]` )
+        // Folded strip: the age sits beside the steps
+        if( await phone.$( `#where-panel` ) ) await phone.click( `[aria-controls="where-panel"]` )
+        await phone.waitForFunction( () => /6m ago/.test( document.querySelector( `[aria-controls="where-panel"]` )?.textContent || `` ) )
+        await phone.click( `[aria-controls="where-panel"]` )
+        await phone.waitForSelector( `#where-panel` )
+        assert.equal( await phone.evaluate( () => document.documentElement.scrollWidth <= innerWidth ), true )
+        await phone.click( `section[aria-label="Where we're at"] [aria-label="Refresh summary"]` )
+        await posted( request => request.path === `/api/sessions/bs-ask/actions` && request.body.action === `summarize` )
+        await phone.waitForFunction( () => document.querySelector( `section[aria-label="Where we're at"]` ).textContent.includes( `Refreshed at` ), { timeout: 8_000 } )
+        // The open strip says when it was updated
+        await phone.waitForFunction( () => /Updated \d{1,2}:\d{2}.* · just now/.test( document.querySelector( `#where-panel time` )?.textContent || `` ) )
+        await phone.close()
+    } )
+
+    await step( `loop: runs are numbered cards`, async () => {
+        await go( page, `/t/th-wait` )
+        await page.waitForSelector( `[data-turn]` )
+        const timeline = await text_of( page, `[aria-label="Timeline"]` )
+        for( const run of [ `Run 1`, `Run 2`, `Run 3`, `Loop: Continue with LOOP.md`, `Loop run sent` ] ) assert.match( timeline, new RegExp( run ) )
+    } )
+
     await step( `ask: respond from the thread, delivered on idle`, async () => {
         await go( page, `/t/th-ask` )
+        await page.waitForSelector( `[aria-label="Note from the agent"]` )
+        // One ask, once: the card, no duplicate "Asked:" line in the stream
+        assert.doesNotMatch( await text_of( page, `[aria-label="Timeline"]` ), /Asked:/ )
+        assert.match( await text_of( page, `[aria-label="Note from the agent"]` ), /Claude asks/ )
         await click_text( page, `[aria-label="Note from the agent"] button`, `Respond` )
         await page.waitForSelector( `textarea[aria-label="Answer"]` )
         await page.type( `textarea[aria-label="Answer"]`, `Comfortable by default` )
@@ -223,9 +331,11 @@ try {
         await page.keyboard.press( `KeyK` )
         await page.keyboard.up( `Control` )
         await page.waitForSelector( `dialog[open][aria-label="Command palette"] input` )
-        await page.type( `dialog[open] input`, `state board` )
+        await page.type( `dialog[open] input`, `go to board` )
         await page.keyboard.press( `Enter` )
-        await page.waitForFunction( () => location.pathname === `/board` && document.querySelector( `main section[aria-label="Running"]` ) )
+        await page.waitForFunction( () => location.pathname === `/` && document.querySelector( `main section[aria-label="Working"]` ) )
+        // Three columns: running and waiting share Working
+        assert.deepEqual( await page.$$eval( `main section[aria-label]`, sections => sections.map( section => section.getAttribute( `aria-label` ) ) ), [ `Needs you`, `Working`, `Idle` ] )
     } )
 
     await step( `prefs: view toggles are host requests`, async () => {
@@ -237,14 +347,191 @@ try {
         const prefs = await posted( request => request.body?.kind === `prefs` && request.body.patch.view )
         assert.equal( prefs.body.patch.view.group_repo, false )
         await page.waitForFunction( () => !document.querySelector( `[aria-label="New thread in babysit"]` ) )
+
+        // The quick toggle beside the Threads heading flips it back in one click
+        await page.keyboard.press( `Escape` )
+        assert.equal( await page.$eval( `button[aria-label="Group by repo"]`, button => button.getAttribute( `aria-pressed` ) ), `false` )
+        await page.click( `button[aria-label="Group by repo"]` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.group_repo === true )
+        await page.waitForSelector( `[aria-label="New thread in babysit"]` )
     } )
 
-    await step( `thread header: archive + red close; menu nests groups, archive/close up front`, async () => {
+    await step( `loops: own section, routine runs stay out of Needs you until + Loops`, async () => {
+        // The View popover from the step before covers the Needs you corner
+        await page.keyboard.press( `Escape` )
+        await go( page, `/` )
+        await page.waitForSelector( `#loops-heading` )
+        const loops = await page.$$eval( `section[aria-labelledby="loops-heading"] [data-thread]`, items => items.map( item => item.dataset.thread ) )
+        assert.deepEqual( loops.sort(), [ `th-triage`, `th-wait` ] )
+        // Loops leave the repo groups
+        assert.equal( await page.$( `section[aria-labelledby="threads-heading"] [data-thread="th-wait"]` ), null )
+        // Near midnight the next run is tomorrow and gains a date ("next Dec 3 12:01 AM")
+        assert.match( await text_of( page, `section[aria-labelledby="loops-heading"]` ), /next (?:\w{3} \d{1,2} )?\d{1,2}:\d{2}/ )
+
+        // Needs you, Threads and Loops fold; the Loops icon matches the other headings
+        for( const id of [ `needs-heading`, `threads-heading`, `loops-heading` ] ) {
+            await page.click( `#${ id }` )
+            assert.equal( await page.$eval( `#${ id }`, summary => summary.parentElement.open ), false, `${ id } folds` )
+            await page.click( `#${ id }` )
+            assert.equal( await page.$eval( `#${ id }`, summary => summary.parentElement.open ), true, `${ id } unfolds` )
+        }
+        assert.equal( await page.$eval( `#loops-heading svg`, icon => Math.round( icon.getBoundingClientRect().width ) ), 14 )
+
+        // th-triage finished a run (needs: done): routine for a loop
+        assert.equal( await page.$( `#needs-heading + ul [data-thread="th-triage"]` ), null )
+        await page.click( `section[aria-labelledby="needs-heading"] button::-p-text(Loops)` )
+        const prefs = await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.include_loops === true )
+        assert.equal( prefs.body.patch.view.include_quiet, false )
+        await page.waitForSelector( `#needs-heading + ul [data-thread="th-triage"]` )
+        assert.equal( await page.$eval( `section[aria-labelledby="needs-heading"] button::-p-text(Loops)`, button => button.getAttribute( `aria-pressed` ) ), `true` )
+
+        // The board (desktop home) follows the same toggle
+        assert.ok( await page.$( `main section[aria-label="Needs you"] ::-p-text(Inbox triage)` ) )
+        await page.click( `section[aria-labelledby="needs-heading"] button::-p-text(Loops)` )
+        await page.waitForFunction( () => !document.querySelector( `#needs-heading + ul [data-thread="th-triage"]` ) )
+        assert.equal( await page.$( `main ::-p-text(Inbox triage)` ), null )
+
+        // Quiet is gone: no chip, and the parked thread stays in its repo group, muted with a hollow glyph
+        assert.equal( await page.$( `button::-p-text(Quiet)` ), null )
+        assert.equal( await page.$( `summary::-p-text(Quiet)` ), null )
+        assert.ok( await page.$( `section[aria-labelledby="threads-heading"] li[data-inactive][data-thread="th-parked"]` ) )
+        assert.equal( await page.$eval( `[data-thread="th-parked"] strong`, title => getComputedStyle( title ).fontWeight ), `500` )
+    } )
+
+    await step( `sidebar: search hides behind the magnifier, sections remember folding, rail lists sections only`, async () => {
+        await go( page, `/` )
+        // No field until asked; / opens and focuses it; the query filters the list
+        assert.equal( await page.$( `[data-search]` ), null )
+        await page.keyboard.press( `/` )
+        await page.waitForFunction( () => document.activeElement?.matches( `[data-search]` ) )
+        await page.keyboard.type( `spike` )
+        await page.waitForFunction( () => [ ...document.querySelectorAll( `section[aria-labelledby="threads-heading"] li[data-thread]` ) ].every( row => row.dataset.thread === `th-parked` ) )
+        assert.ok( await page.$( `section[aria-labelledby="threads-heading"] [data-thread="th-parked"]` ) )
+        // Escape clears and closes it
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `[data-search]` ) )
+        assert.ok( await page.$( `[aria-label="Search threads (/)"]` ) )
+
+        // A folded section stays folded after a reload
+        await page.click( `#threads-heading` )
+        await go( page, `/` )
+        await page.waitForSelector( `#threads-heading` )
+        assert.equal( await page.$eval( `#threads-heading`, summary => summary.parentElement.open ), false )
+        await page.click( `#threads-heading` )
+
+        // Rail: section icons, no thread rows; a section opens as a flyout, never the sidebar
+        await page.click( `[aria-label="Collapse sidebar"]` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.rail === true )
+        await page.waitForSelector( `nav[aria-label="Sections"]` )
+        assert.equal( await page.$( `aside [data-thread]` ), null )
+        await page.click( `nav[aria-label="Sections"] button[aria-label="Threads"]` )
+        await page.waitForSelector( `#rail-flyout [data-thread]` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `#rail-flyout` ) )
+        assert.ok( await page.$( `nav[aria-label="Sections"]` ), `rail stays collapsed` )
+        await page.click( `[aria-label="Expand sidebar"]` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.rail === false )
+    } )
+
+    await step( `archive: drawer with sizes, archived thread banner, wake and close for good`, async () => {
+        await go( page, `/` )
+        await click_text( page, `summary`, `Archive` )
+        assert.match( await text_of( page, `summary::-p-text(Archive)` ), /Archive · 4 · 2 GB/ )
+        const archived = await page.$$eval( `details[open] li[data-state="archived"]`, items => items.map( item => item.dataset.thread ) )
+        assert.deepEqual( archived, [ `th-arch-1`, `th-arch-2`, `th-arch-3`, `th-arch-4` ] )
+        assert.match( await text_of( page, `[data-thread="th-arch-1"]` ), /Wakes .*couchcaster · 1 queued · 640 MB/ )
+        // History holds only plain closed threads
+        assert.match( await text_of( page, `summary::-p-text(History)` ), /History · 4/ )
+
+        await page.click( `[data-thread="th-arch-1"] a` )
+        await page.waitForSelector( `[aria-label="Archived thread"]` )
+        const banner = await text_of( page, `[aria-label="Archived thread"]` )
+        assert.match( banner, /Archived 9 days ago\. Nothing is running\./ )
+        assert.match( banner, /Kept: clone \(640 MB\), transcript, 1 queued message \(paused\), pins and labels\./ )
+        assert.equal( await page.$( `main ::-p-text(This thread is closed)` ), null )
+
+        // Change wake date: only wake_at, nothing launches
+        await click_text( page, `[aria-label="Archived thread"] button`, `Change wake date` )
+        // datetime-local typing is locale-bound: set it the way React hears it
+        await page.$eval( `#wake-at`, input => {
+            Object.getOwnPropertyDescriptor( HTMLInputElement.prototype, `value` ).set.call( input, `2030-01-01T09:00` )
+            input.dispatchEvent( new Event( `input`, { bubbles: true } ) )
+        } )
+        await click_text( page, `[aria-label="Archived thread"] button`, `Save wake date` )
+        const schedule = await posted( request => request.body?.kind === `wake` )
+        assert.equal( schedule.body.thread_id, `th-arch-1` )
+        assert.match( schedule.body.wake_at, /^2030-01-01T/ )
+        assert.equal( schedule.body.text, undefined )
+
+        // Close for good confirms, then unarchives
+        await click_text( page, `[aria-label="Archived thread"] button`, `Close for good` )
+        await page.waitForSelector( `dialog[open] [data-confirm]` )
+        await page.click( `dialog[open] [data-confirm]` )
+        await posted( request => request.body?.kind === `unarchive` && request.body.thread_id === `th-arch-1` )
+        await page.waitForFunction( () => !document.querySelector( `[aria-label="Archived thread"]` ) )
+
+        // Wake and send… wakes with a first message
+        await go( page, `/t/th-arch-2` )
+        await click_text( page, `[aria-label="Archived thread"] button`, `Wake and send` )
+        await page.type( `#wake-text`, `Pick it back up` )
+        await page.click( `[aria-label="Archived thread"] form button[type="submit"]` )
+        const woken = await posted( request => request.body?.kind === `wake` && request.body.thread_id === `th-arch-2` )
+        assert.equal( woken.body.text, `Pick it back up` )
+        await page.waitForSelector( `section[aria-labelledby="threads-heading"] [data-thread="th-arch-2"]` )
+    } )
+
+    await step( `archive confirm says what is kept`, async () => {
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `[aria-label="Thread actions"]` )
+        await page.click( `[aria-label="Thread actions"]` )
+        await click_text( page, `[role="menuitem"]`, `Archive` )
+        await page.waitForSelector( `dialog[open] [data-confirm]` )
+        assert.match( await text_of( page, `dialog[open]` ), /Closes the session and frees its memory\. Keeps the clone, transcript, queue, pins and labels; wake it any time\./ )
+        await click_text( page, `dialog[open] button`, `Cancel` )
+    } )
+
+    await step( `archive takes a note to self; the thread shows it as a post-it`, async () => {
+        await go( page, `/t/th-wait` )
+        await page.waitForSelector( `[aria-label="Thread actions"]` )
+        await page.click( `[aria-label="Thread actions"]` )
+        await click_text( page, `[role="menuitem"]`, `Archive` )
+        await page.waitForSelector( `dialog[open] textarea[data-note]` )
+        await page.type( `dialog[open] textarea[data-note]`, `flip DNS, then delete the old worker` )
+        await page.keyboard.down( `Control` )
+        await page.keyboard.press( `Enter` )
+        await page.keyboard.up( `Control` )
+        const prefs = await posted( request => request.body?.kind === `prefs` && request.body.patch.notes?.[ `th-wait` ] )
+        assert.equal( prefs.body.patch.notes[ `th-wait` ].text, `flip DNS, then delete the old worker` )
+        await posted( request => request.body?.kind === `archive` && request.body.babysit_id )
+        await page.waitForSelector( `[aria-label="Note to self"]` )
+        assert.match( await text_of( page, `section[aria-label="Note to self"]` ), /flip DNS, then delete the old worker/ )
+
+        // Clear deletes it
+        await click_text( page, `section[aria-label="Note to self"] button`, `Clear` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.notes?.[ `th-wait` ] === null )
+        await page.waitForFunction( () => !document.querySelector( `section[aria-label="Note to self"]` ) )
+    } )
+
+    await step( `⋯ → Add note… opens the editor`, async () => {
+        await go( page, `/t/th-stuck` )
+        await page.waitForSelector( `[aria-label="Thread actions"]` )
+        await page.click( `[aria-label="Thread actions"]` )
+        await page.click( `[role="menu"] [data-group="Organise"]` )
+        await click_text( page, `[role="menuitem"]`, `Add note` )
+        await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
+        await page.type( `section[aria-label="Note to self"] textarea[data-note]`, `check the deploy` )
+        await click_text( page, `section[aria-label="Note to self"] button`, `Save` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.notes?.[ `th-stuck` ]?.text === `check the deploy` )
+        await page.waitForFunction( () => document.querySelector( `section[aria-label="Note to self"] p` )?.textContent === `check the deploy` )
+    } )
+
+    await step( `thread header: archive + red close instead of ⓘ and pin; menu nests groups, archive/close up front`, async () => {
         await go( page, `/t/th-ask` )
         await page.waitForSelector( `[aria-label="Timeline"]` )
         const header = await page.$$eval( `header button`, buttons => buttons.map( button => button.textContent.trim() ) )
         assert.ok( header.includes( `Archive` ) && header.includes( `Close` ) )
-        assert.ok( !header.includes( `Pin` ) && !header.includes( `Mark read` ) )
+        assert.ok( !header.includes( `Pin` ) && !header.includes( `Unpin` ) )
+        assert.equal( await page.$( `main header [aria-label="Thread info"]` ), null )
         // Close is destructive: it wears the danger color, Archive does not
         const colors = await page.evaluate( () => {
             const button = label => [ ...document.querySelectorAll( `header button` ) ].find( element => element.textContent.trim() === label )
@@ -314,6 +601,16 @@ try {
         await phone.click( `[data-thread="th-run"] a` )
         await phone.waitForSelector( `[aria-label="Back to threads"]` )
         assert.equal( await phone.$( `nav[aria-label="Main"]` ), null )
+        // No side rail on a phone: where we're at is the strip, the report a sheet
+        assert.equal( await phone.$( `aside[aria-label="Where we're at"]` ), null )
+        // Open by default, with the fold shared across threads (synced pref)
+        if( !await phone.$( `#where-panel` ) ) await phone.click( `section[aria-label="Where we're at"] button[aria-controls="where-panel"]` )
+        await phone.waitForSelector( `#where-panel [aria-label="Plan"] li` )
+        await click_text( phone, `#where-panel button`, `Status report` )
+        await phone.waitForSelector( `dialog[open] [aria-label="Suggested follow-ups"]`, { timeout: 8_000 } )
+        assert.equal( await phone.evaluate( () => document.documentElement.scrollWidth <= innerWidth ), true )
+        await phone.keyboard.press( `Escape` )
+        await phone.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
         await phone.click( `[aria-label="Back to threads"]` )
         await phone.waitForSelector( `nav[aria-label="Main"]` )
         await phone.close()
@@ -342,7 +639,7 @@ try {
         // Card answers name the dialog they were meant for
         assert.ok( fixture.requests.filter( request => request.path === `/api/sessions/bs-question/keys` ).every( request => /^[0-9a-f]{8}$/.test( request.body.expect ) ) )
 
-        // Send keys… opens the terminal typing live; Esc goes to the agent, not the dialog
+        // ⋯ → Terminal… opens it typing live; Esc goes to the agent, not the dialog
         await tab.click( `[aria-label="Thread actions"]` )
         await tab.click( `[data-item="keys"]` )
         await tab.waitForSelector( `pre[aria-label="Terminal output"][data-live="true"]` )
@@ -352,6 +649,67 @@ try {
         assert.ok( await tab.$( `pre[aria-label="Terminal output"]` ), `Esc stayed in the terminal` )
         assert.deepEqual( keys_sent().slice( 4 ).flat(), [ `o`, `k`, `esc` ] )
         await tab.close()
+    } )
+
+    await step( `phone: new thread repo list stays inside the sheet (keyboard up)`, async () => {
+        // 360 px tall ≈ a phone with the soft keyboard open
+        const phone = await open_page( { width: 375, height: 360, mobile: true } )
+        await phone.keyboard.press( `n` )
+        await phone.waitForSelector( `dialog[open] [aria-label="Clear repo"]` )
+        await phone.click( `dialog [aria-label="Clear repo"]` )
+        await phone.type( `[aria-label="Search repos"]`, `e` )
+        await phone.waitForSelector( `#repo-list` )
+        await wait( 600 )
+        const fit = await phone.evaluate( () => {
+            const dialog = document.querySelector( `dialog[open]` )
+            const list = document.querySelector( `#repo-list` ).getBoundingClientRect()
+            const footer = dialog.querySelector( `button[type="submit"]` ).parentElement.getBoundingClientRect()
+            return { flows: getComputedStyle( document.querySelector( `#repo-list` ) ).position === `static`, above_footer: list.bottom <= footer.top, no_hscroll: dialog.scrollWidth <= dialog.clientWidth }
+        } )
+        assert.deepEqual( fit, { flows: true, above_footer: true, no_hscroll: true } )
+
+        // Arrow keys keep the active repo visible inside the short list
+        for( let presses = 0; presses < 4; presses++ ) await phone.keyboard.press( `ArrowDown` )
+        const visible = await phone.evaluate( () => {
+            const list = document.querySelector( `#repo-list` ).getBoundingClientRect()
+            const item = document.querySelector( `#repo-list [data-active="true"]` ).getBoundingClientRect()
+            return item.top >= list.top - 1 && item.bottom <= list.bottom + 1
+        } )
+        assert.equal( visible, true )
+        await phone.close()
+    } )
+
+    await step( `phone: sheet lifts above an overlaid keyboard, not above a pinch-zoom`, async () => {
+        // iOS-style keyboard: the layout viewport keeps its height, the visual viewport shrinks
+        const fake_viewport = () => {
+            const viewport = new EventTarget()
+            Object.assign( viewport, { height: innerHeight, offsetTop: 0, scale: 1 } )
+            Object.defineProperty( window, `visualViewport`, { value: viewport } )
+            window.__viewport = ( patch ) => {
+                Object.assign( viewport, patch )
+                viewport.dispatchEvent( new Event( `resize` ) )
+            }
+        }
+        const phone = await open_page( { width: 375, height: 667, mobile: true, init: fake_viewport } )
+        await phone.keyboard.press( `n` )
+        await phone.waitForSelector( `dialog[open]` )
+        const lift = () => phone.$eval( `dialog[open]`, dialog => [ dialog.style.getPropertyValue( `--keyboard` ), Math.round( innerHeight - dialog.getBoundingClientRect().bottom ) ] )
+
+        // Keyboard up and the page panned 100 px: the sheet stays inside what is visible
+        await phone.evaluate( () => window.__viewport( { height: 667 - 300 - 100, offsetTop: 100 } ) )
+        await phone.waitForFunction( () => document.querySelector( `dialog[open]` ).style.getPropertyValue( `--keyboard` ) === `300px` )
+        await wait( 600 ) // the sheet's rise animation
+        const panned = await phone.$eval( `dialog[open]`, dialog => dialog.getBoundingClientRect().top )
+        assert.ok( panned >= 100, `sheet top ${ panned } hides above the visible area` )
+
+        await phone.evaluate( () => window.__viewport( { height: 667 - 300, offsetTop: 0 } ) )
+        await phone.waitForFunction( () => document.querySelector( `dialog[open]` ).style.getPropertyValue( `--keyboard` ) === `300px` )
+        await wait( 600 ) // the sheet's rise animation
+        assert.deepEqual( await lift(), [ `300px`, 300 ] )
+
+        await phone.evaluate( () => window.__viewport( { height: 667 / 2, scale: 2 } ) )
+        await phone.waitForFunction( () => document.querySelector( `dialog[open]` ).style.getPropertyValue( `--keyboard` ) === `0px` )
+        await phone.close()
     } )
 
     await step( `polling fallback when the stream is refused`, async () => {

@@ -62,6 +62,13 @@ const Combo = styled.div`
         top: 100%;
         z-index: 2;
     }
+
+    /* Phone: the list flows inside the sheet, so it scrolls with it instead of
+       spilling under the footer or the soft keyboard */
+    @media (max-width: 47.99rem) {
+        > label { scroll-margin-top: 4.5rem; }
+        ul { box-shadow: none; max-height: min(15rem, var(--visible, 100dvh) * 0.35); position: static; }
+    }
     li > small { color: var(--muted); display: block; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; padding: 0.375rem 0.5rem 0.125rem; text-transform: uppercase; }
     li button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: grid; gap: 0 0.5rem; grid-template-columns: auto minmax(0, 1fr) auto; min-height: 2.5rem; padding: 0.25rem 0.5rem; text-align: left; width: 100%; }
     li button:hover, li button[data-active='true'] { background: var(--hover); }
@@ -281,9 +288,21 @@ function RepoPicker( { repos, value, pick, roots } ) {
         if( value && !open ) set_editing( false )
     }, [ value?.key ] )
 
-    // Keep the keyboard choice in view in a long result list
+    // Phone: lift the field to the top of the sheet so the list has room above the keyboard
     useEffect( () => {
-        if( open ) ref.current?.querySelector( `[data-active='true']` )?.scrollIntoView( { block: `nearest` } )
+        if( !open || !matchMedia( `(max-width: 47.99rem)` ).matches ) return
+        requestAnimationFrame( () => ref.current?.querySelector( `label` )?.scrollIntoView( { block: `start`, behavior: `smooth` } ) )
+    }, [ open ] )
+
+    // Keep the keyboard choice in view in a long result list. Scrolls the list
+    // only, never the sheet, so it cannot fight the phone lift above
+    useEffect( () => {
+        const list = ref.current?.querySelector( `ul` )
+        const item = list?.querySelector( `[data-active='true']` )
+        if( !open || !item ) return
+        const top = item.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop
+        if( top < list.scrollTop ) list.scrollTop = top
+        else if( top + item.offsetHeight > list.scrollTop + list.clientHeight ) list.scrollTop = top + item.offsetHeight - list.clientHeight
     }, [ active, open ] )
 
     const choose = repo => {
@@ -541,7 +560,7 @@ export function NewThreadSheet( { prefill } ) {
             { /* Name: always visible, never tucked into Options */ }
             <Field>
                 <label htmlFor="thread-name">Name</label>
-                <input id="thread-name" maxLength={ 80 } onChange={ event => set_name( event.target.value ) } placeholder="Optional" type="text" value={ name } />
+                <input id="thread-name" maxLength={ 80 } onChange={ event => set_name( event.target.value ) } placeholder="Optional · named from your first message" type="text" value={ name } />
             </Field>
 
             { /* Agent, and presets for this repo */ }

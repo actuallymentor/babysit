@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, setDefaultTimeout } from 'bun:test'
 
 // Store writes fsync under a lock; a loaded host can push a test past Bun's 5 s default
 setDefaultTimeout( 30_000 )
-import { mkdtempSync, rmSync } from 'fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -10,7 +10,7 @@ import { append_journal, read_journal, read_thread_meta, update_thread_meta, wri
 import { apply_queue_op, mark_delivered, mark_sending, mutate_queue, read_queue, seed_queue, settle_after_restart } from '../src/threads/queue.js'
 import { add_ask, claim_deliveries, delivery_text, dismiss_ask, mark_ask_delivered, orphaned_claims, read_asks, repo_key_for, respond_ask } from '../src/asks/store.js'
 import { begin_receipt, finish_receipt, read_receipt } from '../src/web_host/receipts.js'
-import { patch_prefs, read_prefs, set_notify_level } from '../src/web_host/prefs.js'
+import { merge_notes, patch_prefs, read_prefs, set_notify_level } from '../src/web_host/prefs.js'
 
 const directories = []
 const make_directory = () => {
@@ -163,16 +163,71 @@ describe( `receipts and prefs`, () => {
         expect( read_receipt( id, { root } ) ).toMatchObject( { state: `done`, ref: { babysit_id: `b9` } } )
     } )
 
+    it( `resets a pre-round-6 comfortable density to compact once, then honours a deliberate switch`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        writeFileSync( path, JSON.stringify( { view: { sort: `state`, density: `comfortable` } } ) )
+
+        // Old store: read and the next write both see compact, other view keys survive
+        expect( read_prefs( { path } ).view ).toMatchObject( { sort: `state`, density: `compact` } )
+        patch_prefs( { pins: [ `t1` ] }, { path } )
+        expect( read_prefs( { path } ).view.density ).toBe( `compact` )
+        expect( read_prefs( { path } ) ).not.toHaveProperty( `compact_default_applied` )
+
+        // Choosing comfortable afterwards sticks
+        patch_prefs( { view: { density: `comfortable` } }, { path } )
+        expect( read_prefs( { path } ).view.density ).toBe( `comfortable` )
+    } )
+
     it( `merges view prefs and stores notify levels`, () => {
         const path = join( make_directory(), `prefs.json` )
         patch_prefs( { view: { sort: `state` } }, { path } )
         patch_prefs( { view: { group_repo: true }, pins: [ `t1` ] }, { path } )
         set_notify_level( `t1`, `mute`, { path } )
         const prefs = read_prefs( { path } )
-        expect( prefs.view ).toMatchObject( { sort: `state`, group_repo: true, density: `comfortable` } )
+        expect( prefs.view ).toMatchObject( { sort: `state`, group_repo: true, density: `compact` } )
         expect( prefs.pins ).toEqual( [ `t1` ] )
         expect( prefs.notify ).toEqual( { t1: `mute` } )
         expect( () => patch_prefs( { view: { sort: `random` } }, { path } ) ).toThrow()
+        // Round 5 toggles: defaults, then the whole normalized view the client sends
+        expect( prefs.view ).toMatchObject( { where_rail: true, include_loops: false, include_quiet: false } )
+        patch_prefs( { view: { ...prefs.view, where_rail: false, include_loops: true, include_quiet: true } }, { path } )
+        expect( read_prefs( { path } ).view ).toMatchObject( { sort: `state`, where_rail: false, include_loops: true, include_quiet: true } )
+        expect( () => patch_prefs( { view: { include_loops: `yes` } }, { path } ) ).toThrow( /include_loops/ )
+    } )
+
+    it( `merges notes to self per thread, deletes on null and validates them`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        expect( read_prefs( { path } ).notes ).toEqual( {} )
+        patch_prefs( { notes: { t1: { text: `  flip DNS  `, at: `2026-12-02T10:00:00.000Z` } } }, { path } )
+        patch_prefs( { notes: { t2: { text: `delete old worker`, at: `2026-12-02T11:00:00.000Z` } } }, { path } )
+        // Text is trimmed; the host stamps `at`, whatever the client sent
+        const notes = read_prefs( { path } ).notes
+        expect( notes.t1.text ).toBe( `flip DNS` )
+        expect( notes.t2.text ).toBe( `delete old worker` )
+        expect( Math.abs( Date.parse( notes.t1.at ) - Date.now() ) ).toBeLessThan( 60_000 )
+        expect( read_prefs( { path } ) ).not.toHaveProperty( `compact_default_applied` )
+        expect( patch_prefs( { pins: [] }, { path } ) ).not.toHaveProperty( `compact_default_applied` )
+        patch_prefs( { notes: { t1: null } }, { path } )
+        expect( Object.keys( read_prefs( { path } ).notes ) ).toEqual( [ `t2` ] )
+        expect( () => patch_prefs( { notes: { t3: { text: `x`.repeat( 501 ), at: `2026-12-02T11:00:00.000Z` } } }, { path } ) ).toThrow( /too long/ )
+        expect( () => patch_prefs( { notes: { t3: { text: `   `, at: `2026-12-02T11:00:00.000Z` } } }, { path } ) ).toThrow( /empty/ )
+        // `at` is optional (host stamps it)
+        patch_prefs( { notes: { t3: { text: `ok` } } }, { path } )
+        expect( read_prefs( { path } ).notes.t3.text ).toBe( `ok` )
+        expect( () => patch_prefs( { notes: { t3: { text: `ok`, at: `2026-12-02T11:00:00.000Z`, agent: true } } }, { path } ) ).toThrow()
+    } )
+
+    it( `keeps the newest notes past the cap, never the one just written, and ignores client clocks`, () => {
+        const stored = Object.fromEntries( Array.from( { length: 200 }, ( _, index ) => [ `t${ index }`, { text: `n`, at: new Date( 1_700_000_000_000 + index * 1_000 ).toISOString() } ] ) )
+
+        // A skewed client clock (ancient `at`) can't get its own note evicted
+        const merged = merge_notes( stored, { fresh: { text: `newest`, at: `2000-01-01T00:00:00.000Z` } }, 1_600_000_000_000 )
+        expect( Object.keys( merged ) ).toHaveLength( 200 )
+        expect( merged.fresh ).toEqual( { text: `newest`, at: new Date( 1_600_000_000_000 ).toISOString() } )
+        expect( merged.t0 ).toBeUndefined()
+
+        // Blank text deletes, like null
+        expect( merge_notes( { a: { text: `x`, at: `2026-01-01T00:00:00.000Z` } }, { a: { text: `  ` } } ) ).toEqual( {} )
     } )
 
 } )

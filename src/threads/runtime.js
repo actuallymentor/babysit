@@ -15,9 +15,12 @@ import { loop_idle_timeout } from '../modes/loop.js'
 import { container_python, host_python, ingest_source, live_roots } from './ingest.js'
 import { session_host_roots } from '../runtime/host/layout.js'
 import { append_journal, read_journal, read_thread_meta, update_thread_meta } from './journal.js'
+import { unarchive_thread } from './archive.js'
 import { edit_queue, mutate_queue, new_queue_item, settle_after_restart, settle_dropped_asks } from './queue.js'
 import { assess_readiness, needs_of, question_of } from './readiness.js'
 import { create_summarizer, session_model, summary_settings } from './summary.js'
+import { REPORT_JOURNAL_ENTRIES, REPORT_MAX_TOKENS, REPORT_TIMEOUT_MS, create_reporter } from './report.js'
+import { create_titler } from './title.js'
 
 /**
  * The monitor's thread side, one per live launch: readiness, the message
@@ -83,6 +86,11 @@ export const live_threads_in_repo = ( repo_key, { directory = WEB_BRIDGE_DIR, no
     [ ...threads_seen_in_repo( repo_key, { directory } ) ].filter( ( [ , at ] ) => now - at < LIVE_STATE_MS ).map( ( [ thread_id ] ) => thread_id )
 )
 
+// Person / Agent lines from the journal tail, the shape of an ingest digest
+const journal_digest = ( thread_id, store ) => read_journal( thread_id, { ...store, limit: 60 } )
+    .flatMap( entry => entry.kind === `user` ? [ `Person: ${ entry.text }` ] : entry.kind === `reply` ? [ `Agent: ${ entry.text }` ] : [] )
+    .join( `\n` )
+
 /**
  * @param {Object} options
  * @param {Object} options.session - Stored session
@@ -93,7 +101,7 @@ export const live_threads_in_repo = ( repo_key, { directory = WEB_BRIDGE_DIR, no
  * @param {Function} [options.publishing] - () => whether the web bridge is open
  * @param {Function} [options.identity] - () => current native session id
  * @param {Function} [options.update_session_fn] - Session record writer (loop modifier sync)
- * @param {Object} [options.deps] - Seams: run_python, model, send_text_fn, now, store, asks_store, bridge_directory, settings
+ * @param {Object} [options.deps] - Seams: run_python, model, report_model, rename, send_text_fn, now, store, asks_store, bridge_directory, settings
  * @returns {Object} Thread runtime
  */
 export const create_thread_runtime = ( {
@@ -157,13 +165,28 @@ export const create_thread_runtime = ( {
         dirty = true
     }
 
+    const model = deps.model !== undefined ? deps.model : settings.enabled ? session_model( session, { settings } ) : null
+
     const summarizer = create_summarizer( {
         thread_id,
-        model: deps.model !== undefined ? deps.model : settings.enabled ? session_model( session, { settings } ) : null,
+        model,
         enabled: settings.enabled,
         on_change: mark_dirty,
         store,
         now,
+    } )
+
+    // Unnamed threads take a title from the person's first message
+    const titler = create_titler( {
+        thread_id,
+        session,
+        model,
+        enabled: settings.enabled,
+        on_change: mark_dirty,
+        store,
+        launch_prompt: config?.initial_prompt,
+        automated: [ ...Object.values( config?.prompts || {} ), ...( rules || [] ).map( rule => rule.do ) ],
+        ...deps.rename && { rename: deps.rename },
     } )
 
     // ── Journal events ──────────────────────────────────────────────
@@ -197,6 +220,7 @@ export const create_thread_runtime = ( {
             .then( result => {
                 if( result.entries.length || result.tools.length || result.plan ) mark_dirty()
                 summarizer.add( result.digest )
+                titler.offer( result.entries )
                 // The TL;DR carries the reply's turn_id so the web pairs them exactly
                 if( flush ) summarizer.run( { turn_end: true, turn_id: result.entries.findLast( entry => entry.kind === `reply` )?.turn_id } )
                 else if( summarizer.due() ) summarizer.run()
@@ -326,6 +350,33 @@ export const create_thread_runtime = ( {
         },
     } )
 
+    // Status reports: the same workhorse with room for a longer answer. An
+    // injected `model` (tests) stands in unless `report_model` is given too
+    const report_model = deps.report_model !== undefined ? deps.report_model
+        : deps.model !== undefined ? deps.model
+            : session_model( session, { settings, max_tokens: REPORT_MAX_TOKENS, timeout_ms: REPORT_TIMEOUT_MS } )
+
+    const reporter = create_reporter( {
+        thread_id,
+        model: report_model,
+        now,
+        on_change: mark_dirty,
+        // Read when a report starts, in its background task
+        inputs: () => {
+            const meta = read_thread_meta( thread_id, store )
+            const asks = repo_key ? ( read_asks( repo_key, asks_store ).asks || [] ).filter( ask => ask.thread_id === thread_id && ask.status === `open` ) : []
+            return {
+                name: meta.name || session.name || null,
+                entries: read_journal( thread_id, { limit: REPORT_JOURNAL_ENTRIES, ...store } ),
+                plan: meta.plan || [],
+                where: meta.where || null,
+                summary: meta.summary || null,
+                queue: ( executor.read().items || [] ).filter( item => item.state === `pending` ),
+                asks,
+            }
+        },
+    } )
+
     const read_queue_cached = () => {
         queue = executor.read()
         if( queue.rev !== queue_rev ) {
@@ -397,9 +448,12 @@ export const create_thread_runtime = ( {
                 launches: meta.launches || [ session.babysit_id ],
                 name: meta.name || session.name || null,
                 summary: meta.summary || null,
+                where: meta.where || null,
                 plan: meta.plan || [],
                 stats: meta.stats || null,
                 entries,
+                // An archive closes the launch: its last publication says so too
+                archived: meta.archived?.at ? { at: meta.archived.at, wake_at: meta.archived.wake_at || null } : null,
                 tools: meta.tools || [],
             }, { directory: bridge_directory, now } )
         } catch ( error ) {
@@ -411,6 +465,10 @@ export const create_thread_runtime = ( {
 
         thread_id,
         summarizer,
+        reporter,
+
+        /** Whether a model can answer status reports (the `report` capability) */
+        can_report: reporter.available,
 
         /**
          * First tick of a launch: settle interrupted deliveries, seed once,
@@ -420,6 +478,13 @@ export const create_thread_runtime = ( {
          */
         start( { recovered = false } = {} ) {
             try {
+                // Any launch of an archived thread wakes it (`babysit resume` from the
+                // terminal, not only the web's wake): drop the mark, lift archive's pause
+                const archived_meta = read_thread_meta( thread_id, store )
+                if( archived_meta.archived ) unarchive_thread( thread_id, store )
+                // Older launches keep archived_at (web archive or `babysit archive`, which
+                // writes no meta mark), and prune would protect the clone forever
+                ;( archived_meta.launches || [] ).filter( id => id !== session.babysit_id ).forEach( id => update_session_fn( id, { archived_at: null } ) )
                 settle_after_restart( thread_id, store )
                 seed_thread_queue( { thread_id, session, config, rules, workspace, store } )
                 update_thread_meta( thread_id, meta => ( {
@@ -528,6 +593,37 @@ export const create_thread_runtime = ( {
 
         /** The question this tick's pane shows (what the web card fingerprinted), or null */
         current_question: () => frozen ? null : question,
+        /**
+         * A web status report request: starts in the background, answers at once.
+         * @param {Object} request - Validated monitor request `{ request_id, question?, context? }`
+         * @returns {string} Result message
+         */
+        report( request ) {
+            return reporter.request( request )
+        },
+
+        /** Whether a manual "where we're at" refresh can run (a model and summaries on) */
+        can_summarize: () => summarizer.available(),
+
+        /**
+         * Web Refresh on "where we're at": read the transcript, then rewrite the
+         * summary and plan now instead of waiting for the turn end.
+         * @returns {Promise<'refreshed'|'cached'|'empty'|'frozen'|'failed'>} Outcome
+         */
+        async summarize() {
+            await wake()
+            // wake() hands back a read already running; a re-read it queued lands too
+            while( ingest_task ) await ingest_task
+            // A freeze that landed while reading: stand down before the paid call
+            if( frozen ) return `frozen`
+            // A restarted monitor has read nothing new: the journal tail is the context
+            if( !summarizer.has_context() ) summarizer.seed( journal_digest( thread_id, store ) )
+            if( !summarizer.has_context() ) return `empty`
+            // Idle and ready tells the model who waits on whom
+            const verdict = await summarizer.run( { force: true, idle: readiness.ready } )
+            mark_dirty()
+            return verdict?.cached ? `cached` : verdict ? `refreshed` : `failed`
+        },
 
         /** Whether a pending repeat item (the loop) will nudge an idle agent */
         has_repeat: () => !queue.paused && ( queue.items || [] ).some( item => item.trigger === `repeat` && item.state === `pending` ),
@@ -566,8 +662,16 @@ export const create_thread_runtime = ( {
                 blocked: frozen ? null : readiness.blocked,
                 needs: needs_of( { ready, blocked: readiness.blocked, question: Boolean( question ) && !frozen, ask: open_ask, stuck, unread, dry } ),
                 question: frozen ? null : question,
+                // Looping = anything that types on idle: a repeat item (--loop, web) or an
+                // `on: idle` rule from any yaml layer. The `loop` modifier misses the latter
+                loop: rules.some( rule => rule.on?.type === `idle` ) || ( queue.items || [] ).some( item => item.trigger === `repeat` ),
                 queue: { paused: Boolean( queue.paused ), next_at: queue.paused ? null : next_due_at(), items: queue.items || [] },
                 summary: meta.summary || null,
+                // The structured catch-up; old metas only have `summary`
+                ...meta.where ? { where: meta.where } : {},
+                // When the summary last changed; the stamp's fallback for paragraph-only summaries
+                summary_at: meta.summary_at || null,
+                ...reporter.latest ? { report: reporter.latest } : {},
                 ...preview ? { preview } : {},
                 last_activity_at: [ last_entry_at, active_at && new Date( active_at ).toISOString() ].filter( Boolean ).sort().at( -1 ) || null,
                 plan: meta.plan || [],

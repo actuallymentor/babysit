@@ -6,25 +6,50 @@ Supports [Claude](https://docs.anthropic.com/en/docs/claude-code), [Codex](https
 
 ## Quick start
 
-Needs **macOS/Linux, Docker, tmux, Git** (+ **rsync** on Linux). Installs to `~/.local/bin`, no sudo.
+<p align="center"><img src="docs/screenshots/web-inbox.png" alt="Babysit web app: compact sidebar with Needs you, threads and loops; the Board on the right" width="900"></p>
+
+**1 · Install.** Needs macOS/Linux, Docker, tmux, Git (+ rsync on Linux). Goes to `~/.local/bin`, no sudo.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/actuallymentor/babysit/main/scripts/install.sh | bash
 ```
 
+**2 · Launch.** Run `babysit` in a repo and pick agent, mode and switches, or skip the menu with flags.
+
+<p align="center"><img src="docs/screenshots/launcher.png" alt="babysit launcher: agent, name, Docker, Devices, YOLO, Clone, Loop, mode" width="640"></p>
+
 ```bash
 babysit                                  # Interactive launcher
-babysit "feature 1"                      # Launcher with session name
-babysit claude --yolo
-babysit codex --clone --name "feature 1"
-babysit codex --sandbox --loop
-babysit opencode --mudbox
-babysit claude --yolo --model sonnet --effort high   # unknown flags pass through
+babysit claude --yolo                    # Straight in, no permission prompts
+babysit codex --clone --name "feature 1" # Work on a copy, original stays untouched
+babysit codex --sandbox --loop           # Throwaway container, keeps going on idle
 ```
 
-**Detach:** `Ctrl+B d` · **Reattach:** `babysit open` · **Help:** `babysit --help`, `babysit help <command>`
+**3 · Walk away.** `Ctrl+B d` detaches; the agent keeps working and babysit answers its dialogs, nudges stalls and, with `babysit recover init`, brings sessions back after a reboot (Ubuntu).
 
-Defaults: Codex `gpt-6-astra` / `medium`; Claude `default` / `medium` (`--model best` = Fable, smaller weekly cap). Explicit flags win.
+```bash
+babysit watch        # Live list of every session
+babysit open         # Reattach
+babysit --help       # Everything else; babysit help <command> per command
+```
+
+**4 · Optional: the web app.** Every session becomes a thread you can triage from desktop or phone. Loops get their own section and only reach **Needs you** when they're blocked.
+
+```bash
+babysit web init                 # Bridge + dispatcher, prints the login token
+babysit web roots add ~/dev      # Let the web launch sessions here
+BABYSIT_WEB_UID="$(id -u)" BABYSIT_WEB_GID="$(id -g)" \
+docker compose -f examples/compose.web.local.yml up --build -d   # → http://127.0.0.1:3000
+```
+
+<p align="center">
+  <img src="docs/screenshots/web-thread.png" alt="Thread view: turn cards, plan progress, queued follow-ups" width="640">
+  <img src="docs/screenshots/web-phone.png" alt="Phone: Board swipe deck and thread view" width="250">
+</p>
+
+More: [Web app](#web-app) · [Flags](#flags) · [Supervision](#supervision) · [Configuration](#configuration--storage)
+
+Defaults: Codex `gpt-6-astra` / `medium`; Claude `default` / `medium` (`--model best` = Fable, smaller weekly cap). Unknown flags pass through to the agent (`babysit claude --model sonnet --effort high`); explicit flags win.
 
 ### Launcher
 
@@ -134,7 +159,7 @@ Status: `running` (foreground work), `waiting` (background shells/subagents), `i
 | `babysit auth init [--remove] [--no-linger]` | Install/remove the 10-min checker (systemd user timer / launchd) |
 | `babysit config` | Effective paths, image, defaults, web/recovery status |
 | `babysit mode` | `container` inside a container session, `host` otherwise (`--host` sessions too) |
-| `babysit update [--auto]` | Update Babysit, agent tools, image, web container. `--auto`: background updates on new releases |
+| `babysit update [--auto]` | Update Babysit, agent tools, image, web container; restarts the web dispatcher service. `--auto`: background updates on new releases |
 
 Numbers refer to the listing of the command they're used with: `open`/`close`/`archive` → `babysit list`; `resume N` → `babysit resume` (`resume N --all` for `resume --all` rows); `recover N` → `babysit recover --dry-run`. Re-list after changes, or use IDs.
 
@@ -457,17 +482,20 @@ babysit web roots add ~/dev        # existing folders and everything under them
 babysit web roots                  # list; remove with: babysit web roots remove ~/dev
 ```
 
-Stored as `web: roots:` in `~/.babysitrc.yaml` (comments kept). `web: { summaries: false }` there turns off TL;DRs / "where we're at" (each agent's smallest model).
+Stored as `web: roots:` in `~/.babysitrc.yaml` (comments kept). `web: { summaries: false }` there turns off TL;DRs / "where we're at" / auto-titles (each agent's workhorse: Claude Opus, Codex/OpenCode `gpt-6.2-sol`; `web: { codex_summary_model: … }` overrides). Unnamed threads are titled from your first message, once.
 
 | Area | What it does |
 |---|---|
-| Sidebar | **Needs you** on top (question on screen · agent asked · stuck · logged out/limit · finished+unread · queue ran dry, each saying why), then threads grouped by repo. Rows: title · time over repo · agent · labels. View popover: sort Recent/State, grouping, select. Search, pins, labels, fork tree, quiet + history drawers. Synced across devices |
-| Home | Desktop: status board (needs you · running · waiting · idle) + host overview. Phone: swipe deck |
-| Thread | Messenger stream: TL;DR turns oldest → newest, latest reply at the bottom, lifecycle events folded. Where we're at (now · needs you · ahead) + plan in a one-line strip that opens after you've been away. Header: Archive · Close (red) · ⋯. ⋯ menu: collapsible Organise (mark read, pin, labels, …) and Session groups, Terminal…, then Archive / Close. Question card for numbered-choice dialogs (tap an option = its digit; Needs you: *Waiting on your answer*). **Terminal…** = snapshot you can type into (Esc/Tab included), paste, text field, key pad, tool calls |
-| Composer | **Send** = now; its ▾ queues: on idle, at a time, or repeat on idle (`--loop` is the repeat item; Ctrl/⌘+Shift+Enter). Queue shows as a chip that opens the list; survives restart/resume/recover. Delivery status sits on your message; an interrupted send shows Resend/Drop, never replays itself |
-| Asks | Agents run `babysit ask "…"` and keep working; answers go out on the agent's next idle (or now). Kept per repo, survive sessions |
+| Sidebar | **Needs you** on top (question on screen · agent asked · stuck · logged out/limit · finished+unread · queue ran dry; the reason replaces the time), then threads grouped by repo (folder toggle beside Threads), Loops, Archive, History. Rows move up only when 5+ min fresher, repo groups 30+ min; nothing moves while the pointer is over the list. Compact one-line rows by default (comfortable in Settings → Lists); idle threads (a day without activity, or swiped left) show muted with a hollow glyph. Search behind the magnifier next to New (`/`). Collapsed: section icons only, each opening a flyout. Section folding is remembered per device. Footer: tightest usage meter + ⚙ Settings (appearance, lists, system/usage/versions, shortcuts, account). Right-click any row or board card for its ⋯ menu. Synced across devices |
+| Board | Desktop: full-height columns needs you · working (running + waiting) · idle. Phone: swipe deck (right = done, left = archive) |
+| Thread | Messenger stream: TL;DR turns oldest → newest, latest reply at the bottom, lifecycle events folded. Where we're at (now · needs you · ahead) + plan in a one-line strip, collapsed until you open it; shows when it was updated, ⟳ refreshes it on demand. Header: Mark read (when unread) · Archive · Close (red) · ⋯. ⋯ menu: collapsible Organise (thread info, pin, labels, note, …) and Session groups, Terminal…, then Archive / Close. Question card for numbered-choice dialogs (tap an option = its digit; Needs you: *Waiting on your answer*). **Terminal…** = snapshot you can type into (Esc/Tab included), paste, text field, key pad, why-it's-here facts, tool calls |
+| Composer | **Send** = now; its ▾ queues: on idle, at a time, or repeat on idle (`--loop` is the repeat item; Ctrl/⌘+Shift+Enter). Queue shows as a chip that opens the list (reorder, edit, Send now); survives restart/resume/recover. Delivery status sits on your message; an interrupted send shows Resend/Drop, never replays itself |
+| Asks | Agents run `babysit ask "…"` and keep working; the ask shows in the thread (Respond/Dismiss) and ranks it first in Needs you. Answers go out on the agent's next idle (or now). Kept per repo, survive sessions |
+| Note to self | A post-it per thread, stored with your host prefs and never shown to the agent: add it in the Archive dialog or ⋯ → Add note…; shows in the thread header, on board cards and in Archive/History rows |
 | Lifecycle | New thread (repo preselected from the open/last thread, first message, agent, Preset ▾; Options line: mode, YOLO/clone/loop (clone on by default), Docker, account from usage meters, presets from `babysit.yaml`; Ctrl/⌘+Enter launches), close (always confirms), restart, freeze, archive, rename, resume, recover, bulk |
-| Brief | What finished, open asks, stuck threads since the last brief you saw; on demand or after 2 h away |
+| Archive | Close + keep: the session stops, clone/transcript/queue stay (prune skips them). Archive drawer shows clone size; **Wake** resumes (optionally with a first message), or schedule a wake time; **Unarchive** moves it to History |
+| Status report | On demand, never automatic: the thread's workhorse model (Claude Opus · `gpt-6.2-sol`) writes done · now · needs you · next from the journal, plan and queue; follow-up questions in the side chat. Never typed into the session |
+| Brief | What finished, open asks, stuck threads since the last brief you saw; on demand only |
 | Keys | `j`/`k` move, `e` done → next, `x` close, `r` restart, `f` freeze, `n` new, `/` search, `⌘K` palette, `?` help |
 
 Notifications are in-app only (badges, tab title). For pushes, use a YAML rule with a `command:`.
@@ -502,8 +530,8 @@ curl -H "Authorization: Bearer $BABYSIT_KEY" https://babysit.example.com/api/sta
 | `GET /api/sessions/:id` | `{ session, pending }` incl. queue + plan |
 | `GET /api/threads/:id` · `/api/fleet` · `/api/asks` · `/api/brief` · `/api/prefs` · `/api/results` | Published thread / host documents |
 | `GET /api/stream` | SSE: `snapshot`, `sessions`, `host`, `thread:<id>` |
-| `POST /api/sessions/:id/messages` · `/queue` · `/keys` · `/actions` | Write key only; `request_id` = retry-safe operation id |
-| `POST /api/host` | Lifecycle, prefs, asks: `{ request_id?, kind, … }` |
+| `POST /api/sessions/:id/messages` · `/queue` · `/keys` · `/actions` · `/report` | Write key only; `request_id` = retry-safe operation id. Report outcome → `session.report` |
+| `POST /api/host` | Lifecycle, prefs, asks, `archive` / `wake` / `unarchive`: `{ request_id?, kind, … }`; supported kinds in `/api/fleet` `host_kinds` |
 | `POST /api/uploads` | Raw image (≤5 MB) → `{ id }` for message attachments |
 
 ## Transcript archive

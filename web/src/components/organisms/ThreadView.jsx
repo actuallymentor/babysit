@@ -1,31 +1,48 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Archive, ArrowRight, BellOff, Bot, Check, ChevronDown, ListChecks, SquareTerminal, ChevronLeft, Circle, CircleCheck, CircleDot, Clock, Folder, Gauge, Hash, MessageCircleQuestion, Pencil, Power, RotateCcw, TriangleAlert, UserRound, X } from 'lucide-react'
+import { Archive, ArrowRight, BellOff, Bot, Check, ChevronDown, ChevronLeft, ClipboardList, Clock, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, SquareTerminal, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { Monogram, AGENT_ACCENTS } from '../atoms/Monogram.jsx'
 import { Notice } from '../atoms/Notice.jsx'
+import { Sheet } from '../atoms/Sheet.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
+import { ArchivedBanner } from './ArchivedBanner.jsx'
 import { Composer } from '../molecules/Composer.jsx'
+import { NoteSticky } from '../molecules/NoteSticky.jsx'
 import { Popover } from '../molecules/Popover.jsx'
 import { QueueChip, QueuePanel, waiting_items } from '../molecules/QueuePanel.jsx'
+import { StatusReport, use_report } from '../molecules/StatusReport.jsx'
 import { Timeline, sending } from '../molecules/Timeline.jsx'
+import { WhereSteps } from '../molecules/WhereSteps.jsx'
+import { Rail } from './Rail.jsx'
+import { RefreshButton, UpdatedAt, use_where_refresh } from '../molecules/WhereRefresh.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { display_name, glyph_state, use_model } from '../../modules/triage.js'
-import { forget_send, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
-import { answer_question, archive, close, rename, resume } from '../../modules/actions.js'
+import { forget_send, host, patch_prefs, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
+import { answer_question, archive, close, mark_read, rename, resume } from '../../modules/actions.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
-import { read_seen, write_seen } from '../../modules/drafts.js'
-import { ago, AGENT_NAMES, duration, compact_number } from '../../modules/format.js'
-import { use_desktop } from '../../hooks/use_media.js'
+import { ago, AGENT_NAMES, clock, duration, compact_number } from '../../modules/format.js'
+import { use_desktop, use_media } from '../../hooks/use_media.js'
 
+// The side rail needs room beside the stream; narrower windows get the strip
+const RAIL_QUERY = `(min-width: 70rem)`
+
+// The conversation column, and the side rail beside it on wide screens
 const Page = styled.div`
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    height: 100%;
+    min-height: 0;
+`
+
+const Column = styled.div`
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto minmax(0, 1fr) auto;
-    height: 100%;
     min-height: 0;
+    min-width: 0;
 `
 
 const Header = styled.header`
@@ -86,16 +103,32 @@ const Back = styled( Link )`
     svg { height: 1.5rem; width: 1.5rem; }
 `
 
+// Slim header line: agent · model, repo, state
 const Meta = styled.div`
     align-items: center;
     color: var(--muted);
     display: flex;
     flex-wrap: wrap;
     font-size: 0.8125rem;
-    gap: 0.25rem 0.875rem;
+    gap: 0.25rem 0.5rem;
 
     > span { align-items: center; display: inline-flex; gap: 0.3rem; min-width: 0; }
+    > span + span::before { background: var(--border); border-radius: 999px; content: ''; height: 0.1875rem; margin-right: 0.2rem; opacity: 0.6; width: 0.1875rem; }
     svg { flex-shrink: 0; height: 0.875rem; width: 0.875rem; }
+`
+
+// Info popover: the facts the slim header leaves out
+const Facts = styled.dl`
+    display: grid;
+    font-size: 0.8125rem;
+    gap: 0.375rem 0.625rem;
+    grid-template-columns: auto minmax(0, 1fr);
+    margin: 0;
+
+    dt { align-items: center; color: var(--muted); display: inline-flex; gap: 0.375rem; }
+    dt svg { height: 0.875rem; width: 0.875rem; }
+    dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+    dd:has(> span) { display: flex; flex-wrap: wrap; gap: 0.25rem; }
 `
 
 // The bottom fades out under the composer, so cut-off content reads as scrollable
@@ -112,30 +145,35 @@ const Strip = styled.section`
     background: var(--surface);
 
     > div { margin: 0 auto; max-width: 52rem; padding: 0 1rem; }
-    > div > button {
+    /* The toggle row: fold button, then Refresh */
+    > div > header { align-items: center; display: flex; gap: 0.25rem; margin-right: -0.25rem; }
+    > div > header > button[aria-controls] {
         align-items: center;
         background: none;
         border: 0;
         color: var(--text);
         cursor: pointer;
         display: flex;
+        flex: 1;
         font: inherit;
         font-size: 0.875rem;
         gap: 0.5rem;
-        margin: 0 -0.5rem;
+        margin-left: -0.5rem;
         min-height: 2.5rem;
+        min-width: 0;
         padding: 0 0.5rem;
         text-align: left;
-        width: calc(100% + 1rem);
     }
-    > div > button:hover { background: var(--hover); }
-    > div > button strong { color: var(--muted); flex-shrink: 0; font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
-    > div > button span { color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    > div > button small { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
-    > div > button svg { color: var(--muted); flex-shrink: 0; height: 1rem; transition: transform 160ms ease; width: 1rem; }
-    > div > button[aria-expanded='true'] svg { transform: rotate(180deg); }
-    > div > div { display: grid; gap: 0.75rem; max-height: 40vh; overflow-y: auto; padding: 0.25rem 0 0.875rem; }
+    > div > header > button[aria-controls]:hover { background: var(--hover); }
+    > div > header > button[aria-controls] strong { color: var(--muted); flex-shrink: 0; font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+    > div > header > button[aria-controls] span { color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > div > header > button[aria-controls] small { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+    > div > header > button[aria-controls] svg { color: var(--muted); flex-shrink: 0; height: 1rem; transition: transform 160ms ease; width: 1rem; }
+    > div > header > button[aria-expanded='true'] svg { transform: rotate(180deg); }
+    > div > div { display: grid; gap: 0.75rem; max-height: 50vh; overflow-y: auto; padding: 0.25rem 0 0.875rem; }
     > div > div > p { margin: 0; max-width: 65ch; }
+    > div > div > button { justify-self: start; }
+    > div > div > small { color: var(--muted); font-size: 0.75rem; }
 `
 
 const Body = styled.div`
@@ -158,20 +196,6 @@ const Card = styled.section`
 
     > h2 { color: var(--muted); font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; margin: 0; text-transform: uppercase; }
     > p { margin: 0; max-width: 65ch; }
-`
-
-const Plan = styled.ul`
-    display: grid;
-    gap: 0.375rem;
-    list-style: none;
-    margin: 0;
-    padding: 0;
-
-    li { align-items: flex-start; display: flex; gap: 0.5rem; }
-    li[data-status='done'] span { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--line); }
-    li[data-status='active'] span { font-weight: 600; }
-    svg { color: var(--muted); flex-shrink: 0; height: 1rem; margin-top: 0.2rem; width: 1rem; }
-    li[data-status='done'] svg, li[data-status='active'] svg { color: var(--primary); }
 `
 
 const Ask = styled( Card )`
@@ -272,8 +296,6 @@ const Skeleton = styled.div`
     animation: sweep 1800ms linear infinite;
     @keyframes sweep { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 `
-
-const PLAN_ICONS = { done: CircleCheck, active: CircleDot, pending: Circle }
 
 const BLOCKED = {
     auth: `Logged out on the host. Re-login there (babysit auth), then restart.`,
@@ -409,19 +431,6 @@ function Name( { thread_id, heading } ) {
 
 
 /**
- * Open "Where we're at" only when you are catching up: never seen here, away
- * for 30+ minutes, or 2+ turns finished since you last looked.
- * @param {Object[]} entries - Thread entries
- * @param {number|null} seen - When this browser last showed the thread
- * @returns {boolean} Start expanded
- */
-const catching_up = ( entries, seen ) => {
-    if( !seen || Date.now() - seen >= 30 * 60_000 ) return true
-    const since = kind => entries.filter( entry => entry.kind === kind && ( entry.at || 0 ) > seen ).length
-    return ( since( `tldr` ) || since( `reply` ) ) >= 2
-}
-
-/**
  * One thread as a conversation: header, a pinned "where we're at" strip,
  * asks, then the stream (oldest at the top, latest reply right above the
  * composer). The queue is a chip in the composer row that opens the list.
@@ -433,6 +442,7 @@ const catching_up = ( entries, seen ) => {
 export function ThreadView( { thread_id } ) {
 
     const desktop = use_desktop()
+    const wide = use_media( RAIL_QUERY )
     const navigate = useNavigate()
     const model = use_model()
     const row = model.rows.find( candidate => candidate.thread_id === thread_id )
@@ -445,17 +455,15 @@ export function ThreadView( { thread_id } ) {
     const composer_ref = useRef( null )
     // Follow new messages while you are at the bottom, as a messenger does
     const stick_ref = useRef( true )
-    // The previous visit, read once before this one is stamped below
-    const [ seen ] = useState( () => read_seen( thread_id ) )
-    const [ strip, set_strip ] = useState( null )
+    // Where we're at: open by default; folding it (rail or strip) is one synced
+    // pref, so the choice holds across threads and devices
+    const strip = model.prefs.view.where_rail
+    const set_strip = open => patch_prefs( { view: { ...model.prefs.view, where_rail: open } } )
+    const [ report_sheet, set_report_sheet ] = useState( false )
+    // Thread info (name, account, uptime, tokens, tags): ⋯ → Thread info…
+    const [ info, set_info ] = useState( false )
     const [ queue_open, set_queue_open ] = useState( false )
     const [ dropped, set_dropped ] = useState( [] )
-
-    // Stamp this visit (and its end) for the next one
-    useEffect( () => {
-        write_seen( thread_id )
-        return () => write_seen( thread_id )
-    }, [ thread_id ] )
 
     useEffect( () => watch_thread( thread_id ), [ thread_id ] )
     useEffect( () => session_id ? watch_session( session_id ) : undefined, [ session_id ] )
@@ -463,6 +471,11 @@ export function ThreadView( { thread_id } ) {
 
     // The detail has the queue items, plan and last reply; the summary is fresher for state
     const session = summary_session && merge_session( summary_session, detail?.session )
+    // Status report side chat, kept across rail folds and the phone sheet
+    const report = use_report( session )
+    // Manual "where we're at" refresh; the stamp moves when a new summary lands
+    const where_stamp = `${ ( session?.where || thread?.doc?.where )?.at || session?.summary_at || `` }|${ session?.summary || `` }`
+    const refresh = use_where_refresh( session, where_stamp, detail?.pending )
     const doc = thread?.doc
     const asks = model.asks.filter( ask => ask.thread_id === thread_id && ask.status === `open` )
     const answer = asks.find( ask => ask.id === answer_id ) || null
@@ -514,11 +527,8 @@ export function ThreadView( { thread_id } ) {
             .finally( () => resending.current.delete( send.request_id ) )
     }
 
-    // Decide the strip once the thread document is in
+
     const entries = thread?.doc?.entries
-    useEffect( () => {
-        if( strip === null && entries ) set_strip( catching_up( entries, seen ) )
-    }, [ entries, strip, seen ] )
 
     // Land at the latest reply and keep following while you are at the bottom:
     // any resize of the pane or its content re-pins. Opening an entry is
@@ -567,13 +577,15 @@ export function ThreadView( { thread_id } ) {
     const name = row?.name || closed?.name || doc?.name || thread_id
     const heading = display_name( name, session?.title )
     const agent = session?.agent || closed?.agent
-    const summary = doc?.summary || session?.summary || closed?.summary || ``
+    // The live session is the freshest (a refresh lands there first), then the thread doc
+    const summary = session?.summary || doc?.summary || closed?.summary || ``
     const plan = session?.plan?.length ? session.plan : doc?.plan || []
     const last_reply = session?.last_message || [ ...doc?.entries || [] ].reverse().find( entry => entry.kind === `reply` )?.text || ``
     const cost = model.cost[ thread_id ]
     const stand_in = row || { thread_id, name, pinned: model.prefs.pins.includes( thread_id ), labels: model.prefs.labels[ thread_id ] || [], session: null }
     const modes = session?.modifiers || []
     const muted = model.prefs.notify[ thread_id ] === `mute`
+    const unread = Boolean( session?.live && ( session.unread || row?.needs ) )
     // No live session: the dispatcher-published host queue of the dormant thread
     const queue = session ? session.queue : doc?.queue || { paused: false, items: [] }
     const queue_known = !session || session.queue.detailed || !session.capabilities.includes( `queue` )
@@ -581,108 +593,152 @@ export function ThreadView( { thread_id } ) {
     // An emptied queue closes its panel, so the next queued item doesn't pop it open again
     if( queue_open && queue_known && !queued ) set_queue_open( false )
     const plan_done = plan.filter( step => step.status === `done` ).length
+    // A live session's own `where` wins even when empty (a paragraph-only summary cleared it)
+    const where = session ? session.where || null : doc?.where || null
+    // Only a real summary time: thread activity is not a summary update
+    const where_at = where?.at || session?.summary_at || null
+    const agent_name = AGENT_NAMES[ agent ] || agent || `The agent`
+    const can_report = Boolean( session?.live ) && can( session, `report` )
+    const rail_open = strip
+    const toggle_rail = () => set_strip( !rail_open )
+    // The running turn's card: plan step and elapsed time
+    const active_index = plan.findIndex( step => step.status === `active` )
+    const live = working ? {
+        agent: agent_name,
+        step: active_index >= 0 ? { index: active_index + 1, total: plan.length, text: plan[ active_index ].text } : null,
+        started_at: session?.last_activity_at || null,
+    } : null
+    // Asks shown as cards below the stream drop their "Asked:" line from it
+    const hidden_asks = new Set( asks.map( ask => ask.id ) )
+    const strip_line = where ? [ where.needs && `Needs you: ${ where.needs }`, where.now ].filter( Boolean )[ 0 ] : summary
 
     return <Page>
+        <Column>
 
-        { /* Header: identity, state and the ⋯ menu */ }
-        <Header $accent={ AGENT_ACCENTS[ agent ] || `var(--line)` }>
-            <TitleRow>
-                { !desktop && <Back aria-label="Back to threads" to="/threads"><ChevronLeft aria-hidden="true" strokeWidth={ 1.5 } /></Back> }
-                <StatusGlyph state={ row ? glyph_state( row ) : `closed` } />
-                <Name heading={ heading } thread_id={ thread_id } />
-                { muted && <BellOff aria-label="Notifications muted" role="img" strokeWidth={ 1.5 } /> }
-                <Actions>
-                    { session?.live && <Expanding $bare onClick={ () => archive( session ) } type="button"><Archive aria-hidden="true" strokeWidth={ 1.5 } /><span>Archive</span></Expanding> }
-                    { session?.live && <Expanding $bare $danger onClick={ () => close( session ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /><span>Close</span></Expanding> }
-                    <Popover items={ thread_menu( stand_in, { navigate, in_thread: true, inline: false } ) } label="Thread actions" nested />
-                </Actions>
-            </TitleRow>
-            <Meta>
-                { agent && <span><Monogram agent={ agent } />{ [ AGENT_NAMES[ agent ] || agent, session?.model, session?.effort ].filter( Boolean ).join( ` · ` ) }</span> }
-                { ( session?.directory || closed?.directory ) && <span><Folder aria-hidden="true" strokeWidth={ 1.5 } />{ session?.directory || closed.directory }</span> }
-                { heading !== name && <span title="Thread name"><Hash aria-hidden="true" strokeWidth={ 1.5 } />{ name }</span> }
-                { session?.account && <span><UserRound aria-hidden="true" strokeWidth={ 1.5 } />{ session.account }</span> }
-                { session?.started_at && <span title="Uptime"><Clock aria-hidden="true" strokeWidth={ 1.5 } />up { duration( Date.now() - session.started_at ) }</span> }
-                { cost?.tokens > 0 && <span title="Tokens, and share of the account window this thread used"><Gauge aria-hidden="true" strokeWidth={ 1.5 } />{ compact_number( cost.tokens ) } tokens{ cost.percent !== null && cost.percent !== undefined ? ` · ${ cost.percent.toFixed( 1 ) }% of window` : `` }</span> }
-                { closed && <span><Bot aria-hidden="true" strokeWidth={ 1.5 } />closed { ago( closed.closed_at ) } ago</span> }
-            </Meta>
-            { ( modes.length > 0 || stand_in.labels.length > 0 || row?.old_helpers ) && <Meta>
-                { stand_in.labels.map( label => <Badge $color={ model.prefs.label_colors[ label ] || `var(--accent)` } key={ label }>{ label }</Badge> ) }
-                { modes.map( mode => <Badge key={ mode }>{ mode }</Badge> ) }
-                { row?.old_helpers && <Badge title="Restart to update helpers"><TriangleAlert aria-hidden="true" strokeWidth={ 1.5 } />old helpers</Badge> }
-            </Meta> }
-        </Header>
+            { /* Slim header: title, agent · model, repo, state; the rest under ⋯ → Thread info */ }
+            <Header $accent={ AGENT_ACCENTS[ agent ] || `var(--line)` }>
+                <TitleRow>
+                    { !desktop && <Back aria-label="Back to threads" to="/threads"><ChevronLeft aria-hidden="true" strokeWidth={ 1.5 } /></Back> }
+                    <Name heading={ heading } thread_id={ thread_id } />
+                    { muted && <BellOff aria-label="Notifications muted" role="img" strokeWidth={ 1.5 } /> }
+                    <Actions>
+                        { unread && <Expanding $bare onClick={ () => mark_read( session ) } type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /><span>Mark read</span></Expanding> }
+                        { session?.live && <Expanding $bare onClick={ () => archive( session ) } type="button"><Archive aria-hidden="true" strokeWidth={ 1.5 } /><span>Archive</span></Expanding> }
+                        { session?.live && <Expanding $bare $danger onClick={ () => close( session ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /><span>Close</span></Expanding> }
+                        <Popover items={ thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ) } ) } label="Thread actions" nested />
+                    </Actions>
+                </TitleRow>
+                <Meta>
+                    { agent && <span><Monogram agent={ agent } />{ [ AGENT_NAMES[ agent ] || agent, session?.model ].filter( Boolean ).join( ` · ` ) }</span> }
+                    { ( session?.directory || closed?.directory ) && <span><Folder aria-hidden="true" strokeWidth={ 1.5 } />{ session?.directory || closed.directory }</span> }
+                    <span><StatusGlyph labelled state={ row ? glyph_state( row ) : closed?.archived ? `archived` : `closed` } /></span>
+                </Meta>
+                { /* Note to self: a post-it only you see, never sent to the agent */ }
+                <NoteSticky thread_id={ thread_id } />
+            </Header>
+            { info && <Sheet close={ () => set_info( false ) } title="Thread info" width="26rem">
+                            <Facts>
+                                { heading !== name && <><dt><Hash aria-hidden="true" strokeWidth={ 1.5 } />Name</dt><dd>{ name }</dd></> }
+                                { session?.account && <><dt><UserRound aria-hidden="true" strokeWidth={ 1.5 } />Account</dt><dd>{ session.account }</dd></> }
+                                { session?.started_at && <><dt><Clock aria-hidden="true" strokeWidth={ 1.5 } />Uptime</dt><dd>{ duration( Date.now() - session.started_at ) }</dd></> }
+                                { cost?.tokens > 0 && <><dt><Gauge aria-hidden="true" strokeWidth={ 1.5 } />Tokens</dt><dd>{ compact_number( cost.tokens ) }{ cost.percent !== null && cost.percent !== undefined ? ` · ${ cost.percent.toFixed( 1 ) }% of window` : `` }</dd></> }
+                                { session?.effort && <><dt><Bot aria-hidden="true" strokeWidth={ 1.5 } />Effort</dt><dd>{ session.effort }</dd></> }
+                                { closed && <><dt><Bot aria-hidden="true" strokeWidth={ 1.5 } />Closed</dt><dd>{ ago( closed.closed_at ) } ago</dd></> }
+                                { ( modes.length > 0 || stand_in.labels.length > 0 || row?.old_helpers ) && <><dt><Tags aria-hidden="true" strokeWidth={ 1.5 } />Tags</dt><dd>
+                                    { stand_in.labels.map( label => <Badge $color={ model.prefs.label_colors[ label ] || `var(--accent)` } key={ label }>{ label }</Badge> ) }
+                                    { modes.map( mode => <Badge key={ mode }>{ mode }</Badge> ) }
+                                    { row?.old_helpers && <Badge title="Restart to update helpers"><TriangleAlert aria-hidden="true" strokeWidth={ 1.5 } />old helpers</Badge> }
+                                </dd></> }
+                            </Facts>
+            </Sheet> }
 
-        { /* Where we're at: one line, open when you are catching up */ }
-        { summary || plan.length > 0 ? <Strip aria-label="Where we're at">
-            <div>
-                <button aria-controls="where-panel" aria-expanded={ Boolean( strip ) } onClick={ () => set_strip( !strip ) } type="button">
-                    <strong>Where we're at</strong>
-                    <span>{ strip ? `` : summary }</span>
-                    { plan.length > 0 && <small>{ plan_done }/{ plan.length } steps</small> }
-                    <ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
-                </button>
-                { strip && <div id="where-panel">
-                    { summary && <p>{ summary }</p> }
-                    { plan.length > 0 && <Plan aria-label="Plan">
-                        { plan.map( ( step, index ) => {
-                            const Icon = PLAN_ICONS[ step.status ] || Circle
-                            return <li data-status={ step.status } key={ index }><Icon aria-label={ step.status } strokeWidth={ 1.5 } /><span>{ step.text }</span></li>
-                        } ) }
-                    </Plan> }
-                </div> }
-            </div>
-        </Strip> : <div /> }
+            { /* Narrow screens: where we're at as one line under the header, opened on demand */ }
+            { /* Shown with a summary, a plan, or a report to ask for */ }
+            { !wide && ( strip_line || plan.length > 0 || can_report || refresh.available ) ? <Strip aria-label="Where we're at">
+                <div>
+                    <header>
+                        <button aria-controls="where-panel" aria-expanded={ Boolean( strip ) } onClick={ () => set_strip( !strip ) } type="button">
+                            <strong>Where we're at</strong>
+                            <span>{ strip ? `` : strip_line || `No summary yet` }</span>
+                            { plan.length > 0 && <small>{ plan_done }/{ plan.length } steps</small> }
+                            { !strip && where_at && <small title={ `Updated ${ clock( where_at ) }` }>{ ago( where_at ) === `now` ? `just now` : `${ ago( where_at ) } ago` }</small> }
+                            <ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
+                        </button>
+                        <RefreshButton at={ where_at } refresh={ refresh } />
+                    </header>
+                    { strip && <div id="where-panel">
+                        <WhereSteps plan={ plan } summary={ summary } where={ where } />
+                        { ( where_at || refresh.busy ) && <small><UpdatedAt at={ where_at } busy={ refresh.busy } /></small> }
+                        { can_report && <Button $quiet onClick={ () => {
+                            set_report_sheet( true )
+                            if( !report.started ) report.ask()
+                        } } type="button"
+                        ><ClipboardList aria-hidden="true" strokeWidth={ 1.5 } />Status report</Button> }
+                    </div> }
+                </div>
+            </Strip> : <div /> }
 
-        <Scroll onClickCapture={ release_follow } onScroll={ follow } ref={ set_scroll_element }>
-            <Body>
+            <Scroll onClickCapture={ release_follow } onScroll={ follow } ref={ set_scroll_element }>
+                <Body>
 
-                { /* State notices */ }
-                { session?.status === `stuck` && <Notice $error role="alert">It called itself stuck. Read the latest reply, then answer or restart.</Notice> }
-                { session?.status === `frozen` && <Notice>Frozen: the container is paused. Unfreeze from the ⋯ menu.</Notice> }
-                { !( session?.question && session.blocked === `dialog` ) && BLOCKED[ session?.blocked ] && <Notice $warning>{ BLOCKED[ session.blocked ] }</Notice> }
-                { session && !session.capabilities.length && <Notice>This session runs an older Babysit: queue, keys and attachments are off. Restart session to enable them.</Notice> }
-                { closed && <Notice>
-                    This thread is closed. <Button onClick={ () => resume( closed ) } style={ { marginLeft: `0.5rem` } } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Resume</Button>
-                </Notice> }
+                    { /* State notices */ }
+                    { session?.status === `stuck` && <Notice $error role="alert">It called itself stuck. Read the latest reply, then answer or restart.</Notice> }
+                    { session?.status === `frozen` && <Notice>Frozen: the container is paused. Unfreeze from the ⋯ menu.</Notice> }
+                    { !( session?.question && session.blocked === `dialog` ) && BLOCKED[ session?.blocked ] && <Notice $warning>{ BLOCKED[ session.blocked ] }</Notice> }
+                    { session && !session.capabilities.length && <Notice>This session runs an older Babysit: queue, keys and attachments are off. Restart session to enable them.</Notice> }
+                    <ArchivedBanner thread={ closed } />
+                    { closed && !closed.archived && <Notice>
+                        This thread is closed. <Button onClick={ () => resume( closed ) } style={ { marginLeft: `0.5rem` } } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Resume</Button>
+                    </Notice> }
 
-                { /* The conversation: oldest first, latest reply last */ }
-                { doc || last_reply || thread?.error
-                    ? <Timeline drop={ drop } entries={ doc?.entries || [] } fallback={ last_reply } resend={ resend } sends={ sends } truncated={ Boolean( doc?.truncated ) } working={ working ? AGENT_NAMES[ agent ] || `It` : null } />
-                    : <Skeleton $height="12rem" /> }
+                    { /* The conversation: oldest first, latest reply last */ }
+                    { doc || last_reply || thread?.error
+                        ? <Timeline drop={ drop } entries={ doc?.entries || [] } fallback={ last_reply } hidden_asks={ hidden_asks } live={ live } resend={ resend } sends={ sends } truncated={ Boolean( doc?.truncated ) } />
+                        : <Skeleton $height="12rem" /> }
 
-                { /* A dialog on the pane: answer it right here */ }
-                { session?.live && session.question && <Question session={ session } /> }
+                    { /* A dialog on the pane: answer it right here */ }
+                    { session?.live && session.question && <Question session={ session } /> }
 
-                { /* Asks: the agent's notes to you, right above the composer */ }
-                { asks.map( ask => <Ask aria-label="Note from the agent" key={ ask.id }>
-                    <div>
-                        <MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } />
-                        <div><small>Asked { ago( ask.created_at ) } ago</small><p>{ ask.text }</p></div>
-                    </div>
-                    <div>
-                        <Button onClick={ () => respond( ask ) } type="button">Respond</Button>
-                        <Button $quiet onClick={ () => dismiss( ask ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } />Dismiss</Button>
-                    </div>
-                </Ask> ) }
+                    { /* Asks: the agent's notes to you, right above the composer */ }
+                    { asks.map( ask => <Ask aria-label="Note from the agent" key={ ask.id }>
+                        <div>
+                            <MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } />
+                            <div><small>{ agent_name } asks · { ago( ask.created_at ) === `now` ? `just now` : `${ ago( ask.created_at ) } ago` }</small><p>{ ask.text }</p></div>
+                        </div>
+                        <div>
+                            <Button onClick={ () => respond( ask ) } type="button">Respond</Button>
+                            <Button $quiet onClick={ () => dismiss( ask ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } />Dismiss</Button>
+                        </div>
+                    </Ask> ) }
 
-            </Body>
-        </Scroll>
+                </Body>
+            </Scroll>
 
-        { /* Composer */ }
-        <Dock>
-            { queue_open && queued && <QueuePanel close={ () => set_queue_open( false ) } queue={ queue } session={ session } thread_id={ thread_id } /> }
-            <Composer
-                answer={ answer }
-                chip={ queue_known && <QueueChip open={ queue_open && queued } queue={ queue } toggle={ () => set_queue_open( !queue_open ) } /> }
-                clear_answer={ () => set_ui( { answer: null } ) }
-                key={ thread_id }
-                session={ session }
-                textarea_ref={ composer_ref }
-                thread_id={ thread_id }
-                title={ heading }
-            />
-        </Dock>
+            { /* Composer */ }
+            <Dock>
+                { queue_open && queued && <QueuePanel close={ () => set_queue_open( false ) } queue={ queue } session={ session } thread_id={ thread_id } /> }
+                <Composer
+                    answer={ answer }
+                    chip={ queue_known && <QueueChip open={ queue_open && queued } queue={ queue } session={ session } toggle={ () => set_queue_open( !queue_open ) } /> }
+                    clear_answer={ () => set_ui( { answer: null } ) }
+                    key={ thread_id }
+                    session={ session }
+                    textarea_ref={ composer_ref }
+                    thread_id={ thread_id }
+                    title={ heading }
+                    wakes={ Boolean( closed?.archived && model.fleet?.host_kinds?.includes( `wake` ) ) }
+                />
+            </Dock>
+
+        </Column>
+
+        { /* Wide screens: where we're at as a side rail */ }
+        { wide && <Rail agent={ agent_name } at={ where_at } live={ Boolean( session?.live ) } open={ rail_open } plan={ plan } refresh={ refresh } report={ can_report ? report : null } summary={ summary } toggle={ toggle_rail } where={ where } /> }
+
+        { /* Narrow screens: the status report as a sheet */ }
+        { !wide && report_sheet && <Sheet close={ () => set_report_sheet( false ) } title="Status report" width="28rem">
+            <section style={ { height: `min(36rem, 70dvh)` } }><StatusReport agent={ agent_name } report={ report } /></section>
+        </Sheet> }
 
     </Page>
 

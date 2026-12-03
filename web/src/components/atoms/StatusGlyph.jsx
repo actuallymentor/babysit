@@ -1,19 +1,21 @@
-import { Activity, CircleAlert, ListChecks, CircleCheck, CircleCheckBig, CircleDot, CircleHelp, Gauge, Hourglass, ListX, MessageCircleQuestion, Moon, Snowflake } from 'lucide-react'
+import { Activity, Archive, CircleAlert, CircleCheck, CircleCheckBig, CircleDot, CircleHelp, Gauge, Hourglass, ListChecks, ListX, MessageCircleQuestion, Moon, Repeat, Snowflake } from 'lucide-react'
 import styled, { css, keyframes } from 'styled-components'
 
 // Icon + color + words: the icon carries meaning, color only reinforces it
 export const GLYPHS = {
     question: { icon: ListChecks, label: `Waiting on your answer`, color: `var(--warning)`, text: `var(--warning-text)` },
-    ask: { icon: MessageCircleQuestion, label: `Asks you`, color: `var(--accent)`, text: `var(--primary)` },
+    ask: { icon: MessageCircleQuestion, label: `Asks you`, color: `var(--warning)`, text: `var(--warning-text)` },
     stuck: { icon: CircleAlert, label: `Stuck`, color: `var(--danger)`, text: `var(--danger)` },
     auth: { icon: Gauge, label: `Logged out or limit hit`, color: `var(--critical)`, text: `var(--critical-text)` },
-    done: { icon: CircleCheck, label: `Finished, unread`, color: `var(--primary)`, text: `var(--primary)` },
+    done: { icon: CircleCheck, label: `Finished, unread`, color: `var(--success)`, text: `var(--success)` },
     turn: { icon: CircleCheckBig, label: `Turn ended, unread`, color: `var(--accent)`, text: `var(--primary)` },
     dry: { icon: ListX, label: `Queue ran dry`, color: `var(--warning)`, text: `var(--warning-text)` },
     running: { icon: Activity, label: `Running`, color: `var(--accent)`, text: `var(--primary)` },
     waiting: { icon: Hourglass, label: `Waiting on background work`, color: `var(--warning)`, text: `var(--warning-text)` },
     idle: { icon: Moon, label: `Idle`, color: `var(--muted)`, text: `var(--muted)` },
     frozen: { icon: Snowflake, label: `Frozen`, color: `var(--accent)`, text: `var(--muted)` },
+    loop: { icon: Repeat, label: `Loop`, color: `var(--loop)`, text: `var(--loop)` },
+    archived: { icon: Archive, label: `Archived`, color: `var(--cold)`, text: `var(--cold)` },
     closed: { icon: CircleDot, label: `Closed`, color: `var(--muted)`, text: `var(--muted)` },
     unknown: { icon: CircleHelp, label: `Activity unknown`, color: `var(--muted)`, text: `var(--muted)` },
 }
@@ -48,6 +50,14 @@ const Glyph = styled.span`
         `
         : css`height: 1.5rem; width: 1.5rem;` }
     ${ ( { $pulse } ) => $pulse && css`svg { animation: ${ pulse } 2.4s ease-in-out infinite; }` }
+
+    /* Inactive: an outline ring, no tint and no pulse, so the row reads as resting */
+    ${ ( { $hollow } ) => $hollow && css`
+        background: transparent;
+        box-shadow: inset 0 0 0 1px var(--line);
+        color: var(--muted);
+        svg { animation: none; }
+    ` }
 `
 
 /**
@@ -56,11 +66,12 @@ const Glyph = styled.span`
  * @param {Object} props
  * @param {string} props.state - Key of GLYPHS
  * @param {boolean} [props.labelled] - Show the words
+ * @param {boolean} [props.hollow] - Inactive thread: outline ring instead of the tint
  */
-export function StatusGlyph( { state, labelled = false } ) {
+export function StatusGlyph( { state, labelled = false, hollow = false } ) {
     const { icon: Icon, label, color, text } = GLYPHS[ state ] || GLYPHS.unknown
 
-    return <Glyph $color={ color } $labelled={ labelled } $pulse={ state === `running` } $text={ text } data-state={ state } title={ labelled ? undefined : label }>
+    return <Glyph $color={ color } $hollow={ hollow } $labelled={ labelled } $pulse={ state === `running` && !hollow } $text={ text } data-state={ state } title={ labelled ? undefined : label }>
         <Icon aria-hidden="true" strokeWidth={ 1.75 } />
         { labelled ? <span>{ label }</span> : <span className="visually-hidden">{ label }</span> }
     </Glyph>

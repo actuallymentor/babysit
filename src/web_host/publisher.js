@@ -1,3 +1,4 @@
+import { spawn } from 'child_process'
 import { existsSync, readdirSync, statSync } from 'fs'
 import { basename, join, sep } from 'path'
 
@@ -12,14 +13,16 @@ import { read_queue } from '../threads/queue.js'
 import { ASKS_DIR, THREADS_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
 import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
-import { IDENTIFIER } from '../web_bridge/protocol.js'
+import { HOST_KINDS, IDENTIFIER } from '../web_bridge/protocol.js'
 import { read_prefs } from './prefs.js'
 import { log } from '../utils/log.js'
 
 /**
  * Host → web publication the dispatcher owns:
  *
- *   state/host/fleet.json   roots, repos, presets, closed-thread history, recover candidates, version
+ *   state/host/fleet.json   roots, repos, presets, closed-thread history (archived ones
+ *                           flagged, with clone size), recover candidates, version,
+ *                           host_kinds (request kinds this dispatcher runs)
  *   state/host/prefs.json   web preferences
  *   state/host/asks.json    every repo's open asks + the last 50 closed
  *   state/host/brief.json   what happened since the last SEEN brief
@@ -37,6 +40,9 @@ const BRIEF_FALLBACK_MS = 24 * 60 * 60_000
 const BRIEF_TLDRS = 5
 const RECOVER_REFRESH_MS = 60_000
 const PREVIEW_CHARACTERS = 200
+// Clone sizes for the archive drawer: measured in the background, one at a time
+const DISK_TTL_MS = 10 * 60_000
+const DISK_TIMEOUT_MS = 60_000
 
 // Same label monitors publish as `directory`: the last two path levels
 const compact_directory = path => path ? path.split( sep ).filter( Boolean ).slice( -2 ).join( `/` ) || null : null
@@ -76,13 +82,45 @@ export const group_threads = sessions => {
 }
 
 /**
+ * Allocated size of a directory in bytes (`du -sk`, async so a big clone
+ * never stalls the dispatcher loop). Null when it cannot be measured.
+ * @param {string} path - Directory
+ * @returns {Promise<number|null>}
+ */
+export const measure_disk = path => new Promise( resolve => {
+    const child = spawn( `du`, [ `-sk`, `--`, path ], { stdio: [ `ignore`, `pipe`, `ignore` ] } )
+    let output = ``
+    const timer = setTimeout( () => child.kill( `SIGKILL` ), DISK_TIMEOUT_MS )
+    child.stdout.on( `data`, chunk => output += chunk )
+    child.on( `error`, () => resolve( null ) )
+    child.on( `close`, () => {
+        clearTimeout( timer )
+        const kib = Number.parseInt( output.trim().split( /\s/ )[0], 10 )
+        resolve( Number.isFinite( kib ) ? kib * 1_024 : null )
+    } )
+} )
+
+/**
+ * The archive mark of a closed thread: the thread meta's (web archive), or
+ * the latest launch's `archived_at` (`babysit archive`, then closed).
+ * @param {Object} meta - Thread meta
+ * @param {Object} latest - Latest launch record
+ * @returns {{ at: string, wake_at: string|null }|null}
+ */
+export const archived_mark = ( meta, latest ) => {
+    if( meta.archived?.at ) return { at: meta.archived.at, wake_at: meta.archived.wake_at || null }
+    return latest?.archived_at ? { at: latest.archived_at, wake_at: null } : null
+}
+
+/**
  * Closed threads: the latest launch has no live tmux session.
  * @param {Map<string, Object[]>} threads - From group_threads
  * @param {Set<string>} live - Live tmux session names
  * @param {string} threads_root - Thread store root
+ * @param {Function} [disk_bytes] - ( clone_path ) => bytes | null (cached sizes)
  * @returns {Object[]} Newest closed first, ≤ 200
  */
-export const build_history = ( threads, live, threads_root ) => [ ...threads ]
+export const build_history = ( threads, live, threads_root, disk_bytes = () => null ) => [ ...threads ]
     .filter( ( [ , launches ] ) => !live.has( launches[0].tmux_session ) )
     .map( ( [ thread_id, launches ] ) => {
         const latest = launches[0]
@@ -91,6 +129,7 @@ export const build_history = ( threads, live, threads_root ) => [ ...threads ]
         const queue = known ? read_queue( thread_id, { root: threads_root } ) : { items: [] }
         const waiting = queue.items.filter( item => item.state !== `delivered` )
         const workspace = session_original_workspace( latest )
+        const archived = archived_mark( meta, latest )
         return {
             thread_id,
             name: meta.name || latest.name || null,
@@ -102,10 +141,15 @@ export const build_history = ( threads, live, threads_root ) => [ ...threads ]
             launches: launches.map( launch => launch.babysit_id ).reverse(),
             // Counts for the outbox; the items ride on the closed thread doc
             queue: { count: waiting.length, paused: queue.paused === true, uncertain: waiting.filter( item => item.state === `uncertain` ).length, rev: queue.rev || 0 },
+            // Archived threads go to the Archive drawer, not History
+            archived,
+            // What deleting the kept clone would free; null without a clone or before it is measured
+            disk_bytes: archived && typeof latest.clone_path === `string` ? disk_bytes( latest.clone_path ) : null,
         }
     } )
     .sort( ( a, b ) => ( b.closed_at || `` ).localeCompare( a.closed_at || `` ) )
-    .slice( 0, MAX_HISTORY )
+    // The cap is for History; archived threads always publish, or their wake controls vanish
+    .filter( ( thread, index ) => thread.archived || index < MAX_HISTORY )
 
 /**
  * Every repo's asks for the web: open ones, then the newest closed.
@@ -194,6 +238,7 @@ export const create_publisher = ( {
     version = pkg.version,
     publish = publish_host_file,
     publish_thread_fn = publish_thread,
+    measure = measure_disk,
 } = {} ) => {
 
     const published = new Map()
@@ -204,6 +249,8 @@ export const create_publisher = ( {
     let recover = []
     let recover_at = -Infinity
     let recovering = null
+    const disk_cache = new Map()
+    let measuring = null
 
     // Write only when the body changed (published_at alone is no change)
     const publish_if_changed = ( name, body ) => {
@@ -219,15 +266,31 @@ export const create_publisher = ( {
         if( recovering || now() - recover_at < RECOVER_REFRESH_MS ) return
         recover_at = now()
         const names = new Map( records.map( session => [ session.babysit_id, session.name || null ] ) )
+        // Archived threads live in the Archive drawer (wake, close for good), never in Recover
+        const archived = new Set( records.filter( session => session.archived_at ).map( session => session.babysit_id ) )
         recovering = Promise.resolve()
             .then( recover_candidates )
             .then( results => {
                 recover = ( results || [] )
-                    .filter( result => result && result.status !== `active` && IDENTIFIER.test( result.id || `` ) )
+                    .filter( result => result && result.status !== `active` && IDENTIFIER.test( result.id || `` ) && !archived.has( result.id ) )
                     .map( result => ( { id: result.id, name: names.get( result.id ) ?? null, status: result.status, blockers: result.reason ? [ result.reason ] : [] } ) )
             } )
             .catch( error => log.debug( `Recover candidates unavailable: ${ error.message }` ) )
             .finally( () => recovering = null )
+    }
+
+    // Cached size, or null while unknown; a stale or missing entry starts one background measure
+    const disk_bytes = path => {
+        const cached = disk_cache.get( path )
+        if( ( !cached || now() - cached.at > DISK_TTL_MS ) && !measuring ) {
+            disk_cache.set( path, { bytes: cached?.bytes ?? null, at: now() } )
+            measuring = Promise.resolve()
+                .then( () => existsSync( path ) ? measure( path ) : null )
+                .then( bytes => disk_cache.set( path, { bytes: Number.isFinite( bytes ) ? bytes : null, at: now() } ) )
+                .catch( () => {} )
+                .finally( () => measuring = null )
+        }
+        return cached?.bytes ?? null
     }
 
     const brief_threads = ( since, names ) => {
@@ -249,17 +312,19 @@ export const create_publisher = ( {
             const meta = read_thread_meta( entry.thread_id, { root: threads_root } )
             const queue = read_queue( entry.thread_id, { root: threads_root } )
             // Queue edits on a dormant thread must republish its doc too
-            const signature = `${ file_signature( join( directory, `journal.jsonl` ) ) }|${ meta.rev || 0 }|${ queue.rev || 0 }|${ entry.name }`
+            const signature = `${ file_signature( join( directory, `journal.jsonl` ) ) }|${ meta.rev || 0 }|${ queue.rev || 0 }|${ entry.name }|${ JSON.stringify( entry.archived ) }`
             if( thread_signatures.get( entry.thread_id ) === signature ) continue
             publish_thread_fn( {
                 thread_id: entry.thread_id,
                 launches: entry.launches,
                 name: entry.name,
                 summary: meta.summary,
+                where: meta.where || null,
                 plan: meta.plan,
                 stats: meta.stats,
                 entries: read_journal( entry.thread_id, { root: threads_root } ),
                 queue,
+                archived: entry.archived,
             }, { directory: bridge_dir, now } )
             thread_signatures.set( entry.thread_id, signature )
             written += 1
@@ -295,7 +360,7 @@ export const create_publisher = ( {
             const records = sessions()
             const live = await live_tmux()
             const threads = group_threads( records )
-            const history = build_history( threads, live, threads_root )
+            const history = build_history( threads, live, threads_root, disk_bytes )
             const prefs = read_prefs( { path: prefs_path } )
             const asks = build_asks( asks_root )
             const current = catalog()
@@ -317,6 +382,8 @@ export const create_publisher = ( {
                 history,
                 recover,
                 version,
+                // Request kinds this dispatcher runs: the web gates wake/unarchive on it
+                host_kinds: [ ...HOST_KINDS ],
             } )
             // Top-level fields: the web server reads `notify`, `pins`, … directly
             offer( `prefs`, prefs )
@@ -340,7 +407,7 @@ export const create_publisher = ( {
 
         /** Background work still in flight (tests await it). */
         settled() {
-            return Promise.all( [ recovering, backfilling ] )
+            return Promise.all( [ recovering, backfilling, measuring ] )
         },
 
     }

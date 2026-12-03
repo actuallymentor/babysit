@@ -6,6 +6,7 @@ import { action_op, can_act, keys_op, launch_ref, send_op } from './data.js'
 import { get_state, host, override_session, patch_prefs, set_ui, submit, toast } from './store.js'
 import { select_model } from './triage.js'
 import { MAX_KEYS_PER_REQUEST } from './terminal_keys.js'
+import { note_of, set_note } from './notes.js'
 
 // ── Confirm dialog ──────────────────────────────────────────────────
 
@@ -38,14 +39,6 @@ export const mark_read = session => {
     if( can_act( session, `read` ) ) return monitor_action( session, `read`, `Mark read` )
 }
 
-/** Move to the quiet drawer. */
-export const shelve = session => {
-    if( !session?.live ) return
-    if( !can_act( session, `shelve` ) ) return toast( `Restart ${ session.name } to enable the quiet drawer`, { error: true } )
-    override_session( session.session_id, { parked: true, needs: null } )
-    return monitor_action( session, `shelve`, `Quiet` )
-}
-
 /** Restart; a busy session asks first and then forces. */
 export const restart = async session => {
     if( !session?.live ) return
@@ -75,12 +68,51 @@ export const close = async sessions => {
     return true
 }
 
+/**
+ * Archive one or more threads; confirms. A single thread's dialog also takes
+ * a note to self (prefilled with its current note), saved on confirm.
+ * @param {Object|Object[]} sessions - Live session(s)
+ * @returns {Promise<boolean>} True once confirmed and sent, false on cancel
+ */
 export const archive = async sessions => {
     const list = [ sessions ].flat().filter( session => session?.live )
-    if( !list.length ) return
+    if( !list.length ) return false
     const names = list.length === 1 ? list[ 0 ].name : `${ list.length } threads`
-    const ok = await confirm( { title: `Archive ${ names }?`, body: `Closes the session and archives its workspace changes on the host.`, action: `Archive` } )
-    if( ok ) list.forEach( session => host( `archive`, launch_ref( session ), `Archive ${ session.name }` ).catch( report ) )
+    // Dispatchers before 2.18 only mark the session archived; it keeps running
+    const closes = select_model( get_state() ).fleet?.host_kinds?.includes( `wake` )
+    const body = closes
+        ? `Closes the session and frees its memory. Keeps the clone, transcript, queue, pins and labels; wake it any time.`
+        : `This host's Babysit only marks it archived; the session keeps running. Run babysit update on the host to archive by closing and keeping.`
+    const single = list.length === 1 ? list[ 0 ] : null
+    const current = single && note_of( select_model( get_state() ).prefs, single.thread_id )?.text || ``
+    const ok = await confirm( { title: `Archive ${ names }?`, body, action: `Archive`, ...single && { note: current } } )
+    if( !ok ) return false
+    if( single && ok.note.trim() !== current ) set_note( single.thread_id, ok.note )
+    list.forEach( session => host( `archive`, launch_ref( session ), `Archive ${ session.name }` ).catch( report ) )
+    return true
+}
+
+// ── Archived threads (host kinds `wake` / `unarchive`) ──────────────
+
+/**
+ * Wake an archived thread: un-archive, resume, un-pause its queue. With text,
+ * the text becomes the first queue item, delivered once the agent is ready.
+ * @param {Object} thread - Fleet history entry
+ * @param {string} [text] - First message after waking
+ */
+export const wake = ( thread, text = `` ) => host( `wake`, { thread_id: thread.thread_id, ...text.trim() && { text: text.trim() } }, `Wake ${ thread.name || `thread` }` ).catch( report )
+
+/**
+ * Schedule (or clear, with null) when an archived thread wakes; nothing launches now.
+ * @param {Object} thread - Fleet history entry
+ * @param {number|null} at - Epoch ms, or null to clear
+ */
+export const set_wake_at = ( thread, at ) => host( `wake`, { thread_id: thread.thread_id, wake_at: at ? new Date( at ).toISOString() : null }, at ? `Wake date` : `Clear wake date` ).catch( report )
+
+/** Close for good: drop the archived state, so the thread moves to History. Confirms. */
+export const close_for_good = async thread => {
+    const ok = await confirm( { title: `Close ${ thread.name || `this thread` } for good?`, body: `It moves to History and is no longer kept for waking. The transcript stays and you can still resume it.`, action: `Close for good`, danger: true } )
+    if( ok ) return host( `unarchive`, { thread_id: thread.thread_id }, `Close ${ thread.name || `thread` } for good` ).catch( report )
 }
 
 export const rename = ( thread_id, name ) => host( `rename`, { thread_id, name }, `Rename` ).catch( report )

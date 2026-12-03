@@ -19,6 +19,7 @@ import { parse_question } from '../../src/agents/question.js'
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const HOST_DELAY_MS = 300
+const REPORT_DELAY_MS = 1_500
 const HEARTBEAT_MS = 25_000
 
 const CONTENT_TYPES = {
@@ -35,7 +36,7 @@ const CONTENT_TYPES = {
     '.txt': `text/plain; charset=utf-8`,
 }
 
-const ALL_ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart` ]
+const ALL_ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
 const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments` ]
 
 // A real Claude AskUserQuestion walk-through, one pane per answered step
@@ -56,6 +57,9 @@ const HOST_REQUIRED = {
     notify: [ `thread_id`, `level` ],
     ask: [ `ask_id`, `op` ],
     queue: [ `thread_id`, `op` ],
+    // Archived threads (round 5): wake now / with text / schedule, or drop the archived state
+    wake: [ `thread_id` ],
+    unarchive: [ `thread_id` ],
 }
 
 // ── Seed data ───────────────────────────────────────────────────────
@@ -202,6 +206,75 @@ const SEEDS = [
     },
 ]
 
+// ── Round 5: where we're at + status reports (thread view lane) ─────
+
+// Structured "where we're at" on a few sessions; the rest fall back to `summary`
+const WHERE = {
+    'bs-run': { now: `Building the Board swipe deck: right marks read, left archives. Nothing needed from you.`, needs: ``, next: `Long-press opens the thread menu.`, minutes: 4 },
+    'bs-ask': { now: `Header, summary card, timeline and composer are in.`, needs: `Your call: compact or comfortable as the desktop default?`, next: `Phone pass after prefs are stored on the host.`, minutes: 6 },
+    'bs-wait': { now: `Run 3 done: three minor bumps, tests green. React 20 left for you (major).`, needs: ``, next: `Next run once the background audit finishes.`, minutes: 2 },
+}
+const where_of = ( seed, now ) => {
+    const where = WHERE[ seed.id ]
+    if( !where ) return undefined
+    const { minutes, ...sentences } = where
+    return { ...sentences, at: new Date( now - minutes * MINUTE ).toISOString() }
+}
+
+// Monitors that answer status reports
+const REPORT_CAPABLE = [ `bs-run`, `bs-ask` ]
+const capabilities_of = seed => seed.legacy ? [] : REPORT_CAPABLE.includes( seed.id ) ? [ ...ALL_CAPABILITIES, `report` ] : ALL_CAPABILITIES
+
+// The workhorse model a report runs on, per agent family
+const report_model = agent => agent === `claude` ? `Opus 5.5` : `gpt-6.2-sol`
+
+/**
+ * A plausible report from the seed's plan and where: sections for the first
+ * ask, a short answer for follow-ups. A question containing "[fail]" fails.
+ */
+const report_result = ( session, { request_id, question } ) => {
+    const base = { request_id, model: report_model( session.agent ), ms: 14_200, at: new Date().toISOString() }
+    if( question?.includes( `[fail]` ) ) return { ...base, status: `failed`, error: `The model timed out` }
+    if( question ) {
+        const queued = session.queue.items.map( item => item.text )
+        const answers = {
+            'What changed today?': `Today it finished ${ session.plan.filter( step => step.status === `done` ).map( step => step.text.toLowerCase() ).join( `, ` ) || `nothing yet` }.`,
+            'Any risks?': `One: the e2e suite has not run at 390px since the last layout change.`,
+            "What's in the queue?": queued.length ? `${ queued.length } queued: ${ queued.join( `; ` ) }.` : `The queue is empty.`,
+        }
+        return { ...base, status: `done`, ms: 6_100, answer: answers[ question ] || `Short answer to "${ question.slice( 0, 80 ) }": nothing in the transcript contradicts the plan.` }
+    }
+    const done = session.plan.filter( step => step.status === `done` ).map( step => step.text )
+    const next = session.plan.find( step => step.status === `pending` )
+    return {
+        ...base, status: `done`,
+        sections: {
+            done: done.length ? `${ done.join( `, ` ) }. Tests pass.` : `Nothing finished yet.`,
+            now: session.where?.now || session.summary,
+            needs: session.where?.needs || ``,
+            next: session.where?.next || ( next ? `${ next.text }.` : `Nothing planned.` ),
+        },
+    }
+}
+
+// ── Loops (round 5) ─────────────────────────────────────────────────
+// A second loop whose finished run stays out of Needs you unless "+ Loops" is on
+SEEDS.push( {
+    id: `bs-triage`, thread: `th-triage`, name: `inbox-triage`, title: `Inbox triage`, repo: `mentie`,
+    // A babysit.yaml `on: idle` loop: no --loop modifier, no repeat item, only the monitor's verdict
+    agent: `claude`, model: `sonnet`, effort: `low`, account: `work`, modifiers: [], loop: true,
+    activity: `idle`, needs: `done`, ready: true, unread: true, opened: 900, active: 64,
+    last_message: `Run finished: nothing new in the inbox.`, preview: `Nothing new in the inbox`,
+    summary: `Loop that triages the issue inbox every hour.`, plan: [ [ `Triage new issues`, true ] ],
+} )
+
+// Minutes until each loop's next run (the summary's queue.next_at)
+const LOOP_NEXT_MINUTES = { 'bs-wait': 12, 'bs-triage': 56 }
+
+const apply_loop_timers = ( sessions, now ) => sessions.forEach( session => {
+    if( LOOP_NEXT_MINUTES[ session.session_id ] ) session.queue.next_at = new Date( now + LOOP_NEXT_MINUTES[ session.session_id ] * MINUTE ).toISOString()
+} )
+
 // Plan rows as the bridge normalizes them: the first open step is the active one
 const plan_entries = plan => plan.map( ( [ text, done ], index ) => ( {
     status: done ? `done` : index === plan.findIndex( ( [ , open_done ] ) => !open_done ) ? `active` : `pending`,
@@ -225,6 +298,8 @@ const build_session = ( seed, now ) => {
         session_id: seed.id, babysit_id: seed.id, thread_id: seed.thread, forked_from: seed.forked_from || null,
         epoch: `ep-${ seed.id }`, name: seed.name, title: seed.title,
         agent: seed.agent, model: seed.model, effort: seed.effort, account: seed.account, modifiers: seed.modifiers,
+        // The monitor's loop verdict: idle rule or repeat item
+        loop: Boolean( seed.loop || seed.modifiers.includes( `loop` ) ),
         directory: compact_directory( repo.path ), workspace: repo.key, repo_key: repo.key,
         activity: seed.activity, status: seed.status || null, blocked: seed.blocked || null, needs: seed.needs || null,
         ready: !!seed.ready, unread: !!seed.unread, parked: !!seed.parked,
@@ -233,7 +308,8 @@ const build_session = ( seed, now ) => {
         attachment: seed.id === `bs-run` ? `attached` : `detached`,
         container: { cpu_percent: seed.activity === `running` ? 38.5 : 1.2, memory_bytes: ( seed.activity === `idle` ? 420 : 1_350 ) * 1024 ** 2, host_cpus: 16, host_memory_bytes: 64 * 1024 ** 3 },
         actions: seed.legacy ? [] : ALL_ACTIONS,
-        capabilities: seed.legacy ? [] : ALL_CAPABILITIES,
+        capabilities: capabilities_of( seed ),
+        where: where_of( seed, now ),
         revision: 1,
         last_message: seed.last_message, preview: seed.preview,
         raw_screen: seed.question_step === undefined ? RAW_SCREEN : QUESTION_PANES[ seed.question_step ],
@@ -261,13 +337,27 @@ const build_thread = ( seed, now ) => {
         entry( 2, `reply`, `Plan:\n\n${ seed.plan.map( ( [ text ], index ) => `${ index + 1 }. ${ text }` ).join( `\n` ) || `1. Explore` }`, null, turn( 1 ) ),
         entry( 3, `tldr`, `Read the notes and proposed a ${ seed.plan.length || 3 }-step plan`, { turn_end: true }, turn( 1 ) ),
         entry( 4, `user`, `Looks good, go ahead.` ),
-        entry( 5, `tldr`, `Finished the first step; tests green` ),
-        entry( 6, `event`, `Queue item delivered: "Run the full suite"`, { type: `queue` } ),
-        entry( 7, `tldr`, `Full suite passed after fixing two flaky assertions` ),
+        entry( 4.5, `reply`, `First step is in. ${ seed.plan[ 0 ]?.[ 0 ] || `Exploration` } works end to end and the suite is green.`, null, turn( 3 ) ),
+        entry( 5, `tldr`, `Finished the first step; tests green`, { turn_end: true }, turn( 3 ) ),
+        entry( 6, `event`, `Run the full suite`, { type: `queue`, trigger: `idle`, source: `web` } ),
+        entry( 6.2, `user`, `Run the full suite` ),
+        entry( 6.6, `reply`, `The swipe tests assumed 300 ms animations; both now wait for transitionend instead of a timer.`, null, turn( 4 ) ),
+        entry( 7, `tldr`, `Full suite passed after fixing two flaky assertions`, { turn_end: true }, turn( 4 ) ),
         entry( 8, `event`, `Dialog auto-answered by rule "trust folder"`, { type: `rule` } ),
         entry( 9, `reply`, seed.last_message, null, turn( 2 ) ),
         entry( 10, `tldr`, seed.preview, { turn_end: true }, turn( 2 ) ),
     ]
+
+    // Loops: each run is a repeat delivery, its prompt and a turn
+    if( seed.modifiers.includes( `loop` ) ) [ 0, 1, 2 ].forEach( run => {
+        const index = 10.2 + run * 0.25
+        entries.push(
+            entry( index, `event`, `Continue with LOOP.md`, { type: `queue`, trigger: `repeat`, source: `loop` } ),
+            entry( index + 0.05, `user`, `Continue with LOOP.md` ),
+            entry( index + 0.1, `reply`, run === 1 ? `Nothing to update: every dependency is current.` : `Bumped ${ run ? `react-router, vite and lucide-react` : `vitest 3.2 → 3.3` }; tests green. React 20 is out; I left it for you because it's a major.`, null, turn( 10 + run ) ),
+            entry( index + 0.15, `tldr`, run === 1 ? `Nothing to update` : `Bumped ${ run ? `react-router, vite and lucide-react` : `vitest` }; tests green`, { turn_end: true }, turn( 10 + run ) ),
+        )
+    } )
 
     if( seed.needs === `ask` ) entries.push( entry( 11, `ask`, `Should compact density be the default on desktop, or comfortable?`, { ask_id: `ask-density` } ) )
     if( seed.needs === `auth` ) entries.push( entry( 11, `event`, `Usage limit hit on ${ seed.account }`, { type: `limit` } ) )
@@ -276,7 +366,7 @@ const build_thread = ( seed, now ) => {
 
     return {
         thread_id: seed.thread, launches: [ seed.id ], name: seed.name,
-        summary: seed.summary, plan: plan_entries( seed.plan ),
+        summary: seed.summary, plan: plan_entries( seed.plan ), where: where_of( seed, now ),
         stats: thread_stats( seed.opened ),
         entries, truncated: seed.thread === `th-ask`,
         // The ingester's tool records: `{ id, at, name, target }`
@@ -295,6 +385,41 @@ const HISTORY = [
     { thread_id: `th-closed-3`, name: `due-dates`, repo_key: `dolist`, agent: `claude`, closed: 3 * 24 * 60, summary: `Natural-language due dates.` },
     { thread_id: `th-closed-4`, name: `log-levels`, repo_key: `mentie`, agent: `opencode`, closed: 9 * 24 * 60, summary: `Tidied log level defaults.` },
 ]
+
+// ── Archived threads (round 5) ──────────────────────────────────────
+// History entries with `archived: { at, wake_at }` and the kept clone's `disk_bytes`
+const ARCHIVED = [
+    { thread_id: `th-arch-1`, name: `host-mode-spike`, repo_key: `couchcaster`, agent: `claude`, days: 9, wake_days: 7, mb: 640, summary: `Spiked the host runtime: tmux + native sandbox without Docker.`,
+        queue: [ { id: `q-arch-1`, text: `Pick up the three open questions`, trigger: `idle`, busy: `wait`, state: `pending`, source: `web` } ] },
+    { thread_id: `th-arch-2`, name: `pricing-copy`, repo_key: `notes-site`, agent: `codex`, days: 35, mb: 120, summary: `Pricing page copy, second draft.` },
+    { thread_id: `th-arch-3`, name: `cast-receiver-spike`, repo_key: `couchcaster`, agent: `claude`, days: 42, mb: 1_126, summary: `Cast receiver spike on the new SDK.` },
+    { thread_id: `th-arch-4`, name: `old-auth-refactor`, repo_key: `babysit`, agent: `opencode`, days: 56, mb: 210, summary: `Auth refactor, parked before 2.0.` },
+]
+
+const DAY_MINUTES = 24 * 60
+
+const seed_archived = ( now, threads ) => ARCHIVED.map( entry => {
+    const repo = REPOS.find( ( { key } ) => key === entry.repo_key )
+    const archived_at = iso( now, entry.days * DAY_MINUTES )
+    threads[ entry.thread_id ] = {
+        thread_id: entry.thread_id, launches: [ `bs-${ entry.name }` ], name: entry.name, summary: entry.summary, plan: [],
+        stats: thread_stats( 120 ),
+        entries: [
+            { id: `${ entry.thread_id }-e0`, at: iso( now, entry.days * DAY_MINUTES + 180 ), kind: `event`, text: `Launched`, meta: { type: `launch` } },
+            { id: `${ entry.thread_id }-e1`, at: iso( now, entry.days * DAY_MINUTES + 30 ), kind: `tldr`, text: entry.summary, meta: { turn_end: true } },
+            { id: `${ entry.thread_id }-e2`, at: archived_at, kind: `event`, text: `Archived · session closed, clone kept`, meta: { type: `close` } },
+        ],
+        truncated: false, tools: [], updated_at: archived_at,
+        queue: { rev: 1, paused: true, items: entry.queue || [] },
+    }
+    return {
+        thread_id: entry.thread_id, name: entry.name, agent: entry.agent, repo_key: entry.repo_key, directory: compact_directory( repo.path ),
+        closed_at: archived_at, summary: entry.summary, launches: [ `bs-${ entry.name }` ],
+        queue: { count: ( entry.queue || [] ).length, paused: true, uncertain: 0, rev: 1 },
+        archived: { at: archived_at, wake_at: entry.wake_days ? iso( now, -entry.wake_days * DAY_MINUTES ) : null },
+        disk_bytes: entry.mb * 1024 ** 2,
+    }
+} )
 
 const usage_limits = ( now, five, seven ) => [
     { name: `five_hour`, used_percent: five, remaining_percent: null, used: null, limit: null, unit: null, unlimited: false, resets_at: iso( now, -72 ) },
@@ -332,6 +457,8 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
             queue: { count: ( closed.queue || [] ).length, paused: false, uncertain: 0, rev: 1 },
         }
     } )
+    history.push( ...seed_archived( now, threads ) )
+    apply_loop_timers( sessions, now )
 
     const asks = [
         { id: `ask-density`, repo_key: `babysit`, repo_name: `babysit`, thread_id: `th-ask`, babysit_id: `bs-ask`, agent: `claude`, text: `Should compact density be the default on desktop, or comfortable?`, created_at: iso( now, 6 ), status: `open` },
@@ -345,6 +472,7 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
         threads,
         fleet: {
             version: `2.9.0`,
+            host_kinds: [ `launch`, `close`, `resume`, `recover`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `prefs`, `notify`, `ask`, `queue`, `account` ],
             roots: no_roots ? [] : [ `~/` ],
             repos: no_roots ? [] : REPOS.map( ( { key, path, name, recent } ) => ( { key, path, name, recent_at: recent ? iso( now, recent / MINUTE ) : null } ) ),
             presets: no_roots ? [] : [
@@ -361,7 +489,7 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
             pins: [ `th-ask` ],
             labels: { 'th-ask': [ `urgent` ], 'th-frozen': [ `infra` ] },
             label_colors: { urgent: `#e07c5a`, infra: `#7ec0d0` },
-            view: { sort: `recent`, group_repo: true, density: `comfortable`, rail: false, board: false },
+            view: { sort: `recent`, group_repo: true, density: `compact`, rail: false, board: false, include_loops: false, include_quiet: false },
             notify: { 'th-wait': `mute` },
             last_active_at: new Date( now - away_ms ).toISOString(),
             brief_seen_at: iso( now, 3 * 60 ),
@@ -383,7 +511,7 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
 // The server's state_summary shape, key for key
 const SUMMARY_KEYS = [
     `activity`, `actions`, `last_opened`, `parked`, `status`, `title`, `unread`,
-    `babysit_id`, `blocked`, `capabilities`, `needs`, `question`, `ready`, `stats`, `summary`, `thread_id`, `versions`,
+    `babysit_id`, `blocked`, `capabilities`, `needs`, `loop`, `question`, `ready`, `stats`, `summary`, `thread_id`, `versions`,
     `agent`, `attachment`, `container`, `directory`, `workspace`, `epoch`, `modifiers`, `name`, `revision`, `session_id`,
     `model`, `effort`, `account`, `repo_key`, `forked_from`, `preview`, `started_at`, `last_activity_at`,
 ]
@@ -516,7 +644,7 @@ const apply_queue_op = ( queue, body ) => {
  */
 export async function start_fixture_server( { port = 0, static_dir = null, sse = true, no_roots = false, away_ms } = {} ) {
 
-    const fixture = { state: seed_state( { no_roots, away_ms } ), requests: [], sse_enabled: sse }
+    const fixture = { state: seed_state( { no_roots, away_ms } ), requests: [], sse_enabled: sse, verdicts: new Map() }
     const streams = new Set()
     const host_receipts = new Map()
     const timers = new Set()
@@ -624,6 +752,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         if( body.kind === `close` || body.kind === `archive` ) {
             const session = by_babysit()
             retire( session, body.kind === `close` ? `Closed from the web` : `Archived` )
+            if( body.kind === `archive` ) Object.assign( state.fleet.history[ 0 ], { archived: { at: new Date().toISOString(), wake_at: null }, disk_bytes: 512 * 1024 ** 2, queue: { count: session.queue.items.length, paused: true, uncertain: 0, rev: 1 } } )
             return { message: `${ body.kind === `close` ? `Closed` : `Archived` } ${ session.name }`, sessions: true, host: [ `fleet` ], threads: [ session.thread_id ] }
         }
 
@@ -677,7 +806,13 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         }
 
         if( body.kind === `prefs` ) {
-            Object.assign( state.prefs, body.patch, { rev: state.prefs.rev + 1 } )
+            // Notes merge per thread (null deletes), as the host does
+            const { notes, ...rest } = body.patch
+            Object.assign( state.prefs, rest, { rev: state.prefs.rev + 1 } )
+            if( notes ) {
+                state.prefs.notes = { ...state.prefs.notes, ...notes }
+                Object.keys( notes ).forEach( thread_id => notes[ thread_id ] === null && delete state.prefs.notes[ thread_id ] )
+            }
             return { message: `Preferences saved`, sessions: true, host: [ `prefs`, ...`brief_seen_at` in body.patch ? [ `brief` ] : [] ] }
         }
 
@@ -715,6 +850,26 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             return { message: `Queue updated`, host: [ `fleet` ], threads: [ body.thread_id ] }
         }
 
+        // Archived threads: schedule a wake, wake now (optionally with a first message), or drop the archived state
+        if( body.kind === `wake` || body.kind === `unarchive` ) {
+            const archived = state.fleet.history.find( ( { thread_id } ) => thread_id === body.thread_id )
+            if( !archived?.archived ) throw failure( 404, `Thread is not archived` )
+            if( body.kind === `unarchive` ) {
+                delete archived.archived
+                return { message: `Closed ${ archived.name } for good`, host: [ `fleet` ] }
+            }
+            if( `wake_at` in body && !body.text ) {
+                archived.archived = { ...archived.archived, wake_at: body.wake_at }
+                return { message: body.wake_at ? `${ archived.name } wakes at ${ body.wake_at }` : `Wake date cleared`, host: [ `fleet` ] }
+            }
+            delete archived.archived
+            const outcome = apply_host( { kind: `resume`, thread_id: body.thread_id } )
+            const session = find_session( outcome.ref.babysit_id )
+            const dormant = state.threads[ body.thread_id ]?.queue?.items || []
+            session.queue.items = [ ...body.text ? [ { id: randomUUID(), text: body.text, trigger: `idle`, busy: `wait`, state: `pending`, source: `web` } ] : [], ...dormant ]
+            return { ...outcome, message: `Woke ${ archived.name }` }
+        }
+
         throw failure( 400, `Unsupported request kind` )
     }
 
@@ -734,7 +889,8 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         if( read_routes[ pathname ] ) return json( response, 200, read_routes[ pathname ]() )
 
         const session_match = pathname.match( /^\/api\/sessions\/([A-Za-z0-9-]+)$/ )
-        if( session_match ) return json( response, 200, { session: live_session( session_match[ 1 ] ), pending: [] } )
+        // Recent monitor requests with their verdicts, like the real bridge's pending_for
+        if( session_match ) return json( response, 200, { session: live_session( session_match[ 1 ] ), pending: [ ...fixture.verdicts.values() ].filter( entry => entry.session_id === session_match[ 1 ] ).map( ( { session_id, ...entry } ) => entry ) } )
 
         const thread_match = pathname.match( /^\/api\/threads\/([A-Za-z0-9-]+)$/ )
         if( thread_match ) {
@@ -809,10 +965,15 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             return json( response, 202, receipt )
         }
 
-        const session_match = pathname.match( /^\/api\/sessions\/([A-Za-z0-9-]+)\/(messages|queue|keys|actions)$/ )
+        const session_match = pathname.match( /^\/api\/sessions\/([A-Za-z0-9-]+)\/(messages|queue|keys|actions|report)$/ )
         if( !session_match ) throw failure( 404, `Not found` )
 
         const [ , session_id, verb ] = session_match
+        // The monitor accepts everything it applies; the detail lists the verdict
+        const ok = () => {
+            fixture.verdicts.set( request_id, { session_id, request_id, status: `accepted`, message: `Done` } )
+            return accepted()
+        }
         const session = live_session( session_id )
         const capable = kind => session.capabilities?.includes( kind )
 
@@ -822,7 +983,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             add_entry( session.thread_id, `user`, body.text, body.attachments?.length ? { attachments: body.attachments } : undefined )
             Object.assign( session, { activity: `running`, unread: false, needs: null, ready: false, last_activity_at: new Date().toISOString() } )
             changed( { sessions: true, threads: [ session.thread_id ] } )
-            return accepted()
+            return ok()
         }
 
         if( verb === `queue` ) {
@@ -830,6 +991,23 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             apply_queue_op( session.queue, body )
             if( session.needs === `dry` && session.queue.items.length ) session.needs = null
             changed( { sessions: true } )
+            return ok()
+        }
+
+        // Status report: a side chat the monitor answers off its tick, never typed into the pane
+        if( verb === `report` ) {
+            if( !capable( `report` ) ) throw failure( 409, `Restart session to enable` )
+            if( body.question !== undefined && ( typeof body.question !== `string` || !body.question.trim() || body.question.length > 2_000 ) ) throw failure( 400, `Invalid question` )
+            const context_ok = body.context === undefined || Array.isArray( body.context ) && body.context.length <= 8
+                && body.context.every( entry => [ `user`, `assistant` ].includes( entry?.role ) && typeof entry.text === `string` && entry.text.length <= 8_000 )
+            if( !context_ok ) throw failure( 400, `Invalid context` )
+            session.report = { request_id, status: `pending`, model: report_model( session.agent ), ms: 0, at: new Date().toISOString() }
+            changed( { sessions: true } )
+            later( () => {
+                if( session.report?.request_id !== request_id ) return
+                session.report = report_result( session, { request_id, question: body.question } )
+                changed( { sessions: true } )
+            }, REPORT_DELAY_MS )
             return accepted()
         }
 
@@ -853,7 +1031,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
                 session.revision += 1
                 changed( { sessions: true } )
             }, 900 )
-            return accepted()
+            return ok()
         }
 
         // actions
@@ -863,9 +1041,20 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         if( body.action === `freeze` ) session.status = `frozen`
         if( body.action === `unfreeze` ) session.status = null
         if( body.action.endsWith( `restart` ) ) Object.assign( session, { activity: `running`, status: null, needs: null } )
+        // A refresh answers after a model-ish pause with a rewritten "where we're at";
+        // like the monitor, it publishes only the outcome
+        if( body.action === `summarize` ) {
+            setTimeout( () => {
+                const now = `Refreshed at ${ new Date().toLocaleTimeString() }: ${ ( session.where?.now || session.summary || `` ).replace( /^Refreshed at [^:]+: /, `` ) }`
+                Object.assign( session, { summary: now, where: { ...session.where, now, at: new Date().toISOString() } } )
+                session.results = [ ...session.results, { request_id, status: `accepted`, message: `Summary refreshed`, completed_at: new Date().toISOString() } ].slice( -20 )
+                changed( { sessions: true } )
+            }, 1_500 )
+            return ok()
+        }
         session.results = [ ...session.results, { request_id, status: `accepted`, message: `Done`, completed_at: new Date().toISOString() } ].slice( -20 )
         changed( { sessions: true } )
-        return accepted()
+        return ok()
     }
 
     // ── Server ──────────────────────────────────────────────────────
@@ -882,6 +1071,14 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
                 return json( response, 200, { ok: true } )
             }
             if( pathname === `/healthz` ) return text( response, 200, `ok\n` )
+            // Test hook: fresh activity on one session (reorder checks)
+            if( pathname === `/__fixture/touch` && request.method === `POST` ) {
+                const session = find_session( new URL( request.url, `http://localhost` ).searchParams.get( `session` ) )
+                if( !session ) return json( response, 404, { error: `No such session` } )
+                session.last_activity_at = new Date().toISOString()
+                changed( { sessions: true } )
+                return json( response, 200, { ok: true } )
+            }
 
             if( pathname.startsWith( `/api/` ) ) {
                 if( pathname === `/api/login` && request.method === `POST` ) {
@@ -911,6 +1108,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         fixture.state = seed_state( { no_roots, away_ms } )
         fixture.requests.length = 0
         host_receipts.clear()
+        fixture.verdicts.clear()
         markers.sessions.clear()
         changed( { sessions: true, host: [ `fleet`, `asks`, `brief`, `prefs`, `results` ] } )
     }

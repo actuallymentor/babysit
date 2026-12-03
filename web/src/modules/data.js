@@ -3,7 +3,7 @@
  * app reads the normalized objects below, so a server shape tweak stays here.
  */
 import { api } from './api.js'
-import { normalize_question } from '../../server/protocol.js'
+import { normalize_question } from './question.js'
 
 // ── Small helpers ───────────────────────────────────────────────────
 
@@ -36,6 +36,33 @@ const normalize_plan = plan => list( plan ).map( step => {
     const status = [ `pending`, `active`, `done` ].includes( step?.status ) ? step.status : step?.done === true ? `done` : `pending`
     return { text: text( step?.text ?? step ), status, done: status === `done` }
 } )
+
+/**
+ * Structured "where we're at" (round 5): one sentence each, `needs` empty
+ * when nothing is needed. null on old monitors: the UI falls back to `summary`.
+ */
+export const normalize_where = raw => {
+    const where = object( raw )
+    const fields = { now: text( where.now ).trim(), needs: text( where.needs ).trim(), next: text( where.next ).trim() }
+    if( !fields.now && !fields.needs && !fields.next ) return null
+    return { ...fields, at: time( where.at ) }
+}
+
+/** Latest status report the monitor published: `{ request_id, status, sections?, answer?, model, ms, at, error? }`. */
+export const normalize_report = raw => {
+    if( !raw || typeof raw !== `object` || !text( raw.request_id ) ) return null
+    const sections = raw.sections && typeof raw.sections === `object` ? object( raw.sections ) : null
+    return {
+        request_id: text( raw.request_id ),
+        status: [ `pending`, `done`, `failed` ].includes( raw.status ) ? raw.status : `pending`,
+        sections: sections ? { done: text( sections.done ), now: text( sections.now ), needs: text( sections.needs ), next: text( sections.next ) } : null,
+        answer: text( raw.answer ),
+        model: text( raw.model ),
+        ms: Number.isFinite( raw.ms ) ? raw.ms : null,
+        at: time( raw.at ),
+        error: text( raw.error ),
+    }
+}
 
 const first_line = markdown => text( markdown ).split( `\n` ).map( line => line.replace( /^[#>*\-\s`]+/, `` ).trim() ).find( Boolean ) || ``
 
@@ -72,6 +99,8 @@ export const normalize_session = raw => {
         blocked: text( raw?.blocked ) || null,
         needs: text( raw?.needs ) || null,
         question: normalize_question( raw?.question ),
+        // null = a monitor before 2.18.2; is_loop falls back to the modifier
+        loop: typeof raw?.loop === `boolean` ? raw.loop : null,
         ready: raw?.ready === true,
         unread: raw?.unread === true,
         parked: raw?.parked === true,
@@ -89,6 +118,9 @@ export const normalize_session = raw => {
         raw_screen: text( raw?.raw_screen ),
         summary: text( raw?.summary ),
         plan: normalize_plan( raw?.plan ),
+        where: normalize_where( raw?.where ),
+        summary_at: time( raw?.summary_at ),
+        report: normalize_report( raw?.report ),
         stats: object( raw?.stats ),
         versions: object( raw?.versions ),
         // Summaries carry counts only; /api/sessions/:id carries the items
@@ -131,6 +163,7 @@ export const normalize_thread = raw => ( {
     name: text( raw?.name ),
     summary: text( raw?.summary ),
     plan: normalize_plan( raw?.plan ),
+    where: normalize_where( raw?.where ),
     stats: object( raw?.stats ),
     entries: list( raw?.entries )
         .map( entry => ( {
@@ -151,15 +184,24 @@ export const normalize_thread = raw => ( {
     updated_at: raw?.updated_at || null,
 } )
 
+/** Archived threads (kept clone, wake triggers): `archived` null for plain closed ones. */
+const normalize_archived = thread => ( {
+    archived: thread.archived ? { at: time( thread.archived.at ), wake_at: time( thread.archived.wake_at ) } : null,
+    disk_bytes: Number.isFinite( thread.disk_bytes ) ? thread.disk_bytes : null,
+} )
+
 /** fleet.json: allowed roots, repos, presets, closed threads, recoverables. */
 export const normalize_fleet = raw => raw ? {
     version: text( raw.version ),
+    // Host request kinds this dispatcher runs (absent on dispatchers before 2.18: no wake/unarchive)
+    host_kinds: list( raw.host_kinds ).filter( kind => typeof kind === `string` ),
     roots: list( raw.roots ),
     repos: list( raw.repos ).map( repo => ( { key: text( repo.key ), path: text( repo.path ), name: text( repo.name ) || text( repo.path ), recent_at: time( repo.recent_at ) } ) ),
     presets: list( raw.presets ),
     history: list( raw.history ).map( thread => ( {
         ...thread,
         closed_at: time( thread.closed_at ),
+        ...normalize_archived( thread ),
         queue: {
             count: Number.isFinite( thread.queue?.count ) ? thread.queue.count : 0,
             paused: thread.queue?.paused === true,
@@ -186,12 +228,21 @@ export const normalize_prefs = raw => {
         pins: list( raw?.pins ),
         labels: object( raw?.labels ),
         label_colors: object( raw?.label_colors ),
+        // Notes to self, thread_id → { text, at (ms) }; never sent to an agent
+        notes: Object.fromEntries( Object.entries( object( raw?.notes ) )
+            .filter( ( [ , note ] ) => text( note?.text ).trim() )
+            .map( ( [ thread_id, note ] ) => [ thread_id, { text: note.text, at: typeof note.at === `number` ? note.at : time( note.at ) } ] ) ),
         view: {
             sort: view.sort === `state` ? `state` : `recent`,
             group_repo: view.group_repo !== false,
-            density: view.density === `compact` ? `compact` : `comfortable`,
+            density: view.density === `comfortable` ? `comfortable` : `compact`,
             rail: view.rail === true,
             board: view.board === true,
+            // Thread view's "Where we're at" side rail, open unless folded
+            where_rail: view.where_rail !== false,
+            // Needs-you toggles: loops escalate only ask/stuck/auth, quiet threads stay out
+            include_loops: view.include_loops === true,
+            include_quiet: view.include_quiet === true,
         },
         notify: object( raw?.notify ),
         last_active_at: time( raw?.last_active_at ),
@@ -257,6 +308,28 @@ export const load_session = async session_id => {
     return { session: normalize_session( session ), pending: list( pending ) }
 }
 
+/**
+ * Wait for the monitor's verdict on one request: the session detail lists
+ * each recent request with its status, and the monitor publishes its own results. `submit` only means the request was filed.
+ * @param {string} session_id - Session
+ * @param {string} request_id - Request to watch
+ * @param {Object} [options] - `{ timeout_ms, every_ms }`
+ * @returns {Promise<{ status: string, message?: string }>} `unknown` on timeout
+ */
+export const await_request = async ( session_id, request_id, { timeout_ms = 20_000, every_ms = 700 } = {} ) => {
+    const deadline = Date.now() + timeout_ms
+    while( Date.now() < deadline ) {
+        try {
+            const { session, pending } = await load_session( session_id )
+            // The server's own list, then the monitor's (it survives a web server restart)
+            const hit = [ ...pending, ...session.results ].find( entry => entry.request_id === request_id && ![ `pending`, `claimed` ].includes( entry.status ) )
+            if( hit ) return hit
+        } catch { /* A blip: keep asking until the deadline */ }
+        await new Promise( resolve => setTimeout( resolve, every_ms ) )
+    }
+    return { status: `unknown` }
+}
+
 // ── Writes ──────────────────────────────────────────────────────────
 // Each write is a plain `{ path, body }` operation so the offline outbox can
 // persist it and replay it later with the same request_id.
@@ -276,6 +349,60 @@ export const queue_op = ( session, body ) => post( `/api/sessions/${ session.ses
 export const keys_op = ( session, keys, expect ) => post( `/api/sessions/${ session.session_id }/keys`, expect ? { keys, expect } : { keys } )
 
 export const action_op = ( session, action ) => post( `/api/sessions/${ session.session_id }/actions`, { action } )
+
+// The server caps a request body at 17 KB: keep the newest turns that fit in ~12 KB.
+// Bytes, not characters: CJK and emoji take up to four bytes each in the JSON body
+const CONTEXT_BUDGET = 12_000
+const utf8 = new TextEncoder()
+const fit_context = context => {
+    const kept = []
+    let used = 0
+    for( const { role, text: said } of [ ...context ].reverse().slice( 0, 8 ) ) {
+        const room = CONTEXT_BUDGET - used
+        if( room < 200 ) break
+        let clipped = said.slice( 0, 8_000 )
+        while( utf8.encode( clipped ).length > room ) clipped = clipped.slice( 0, Math.floor( clipped.length * 0.8 ) )
+        kept.unshift( { role, text: clipped } )
+        used += utf8.encode( clipped ).length
+    }
+    return kept
+}
+
+/**
+ * Status report request: a side chat with the session's workhorse model,
+ * never typed into the pane. The first ask has no question.
+ * @param {Object} session - Normalized session
+ * @param {Object} [fields] - `{ question?, context?: [{ role, text }] }`
+ */
+export const report_op = ( session, { question, context } = {} ) => post( `/api/sessions/${ session.session_id }/report`, {
+    ...question ? { question: question.slice( 0, 2_000 ) } : {},
+    ...context?.length ? { context: fit_context( context ) } : {},
+} )
+
+
+/**
+ * Wait for the monitor's report on one request: it publishes the latest
+ * report on the session state and bumps its revision.
+ * @param {string} session_id - Session
+ * @param {string} request_id - Report request to watch
+ * @param {Object} [options] - `{ timeout_ms, every_ms, signal }`
+ * @returns {Promise<Object>} The settled report; `{ status: 'failed' }` on timeout or abort
+ */
+export const await_report = async ( session_id, request_id, { timeout_ms = 120_000, every_ms = 1_000, signal } = {} ) => {
+    const deadline = Date.now() + timeout_ms
+    while( Date.now() < deadline && !signal?.aborted ) {
+        try {
+            const { session, pending } = await load_session( session_id )
+            const { report } = session
+            if( report?.request_id === request_id && report.status !== `pending` ) return report
+            // Refused before it started (another tab's report is running): say so now
+            const refused = [ ...pending, ...session.results ].find( entry => entry.request_id === request_id && [ `rejected`, `failed` ].includes( entry.status ) )
+            if( refused ) return { request_id, status: `failed`, error: refused.message || `The monitor refused the report` }
+        } catch { /* A blip: keep asking until the deadline */ }
+        await new Promise( resolve => setTimeout( resolve, every_ms ) )
+    }
+    return { request_id, status: `failed`, error: signal?.aborted ? `Cancelled` : `No report after ${ Math.round( timeout_ms / 1_000 ) } s` }
+}
 
 /** Run a write operation now (the outbox wraps this with retries). */
 export const send_op = ( { path, body } ) => api( path, { body: JSON.stringify( body ), method: `POST` } )

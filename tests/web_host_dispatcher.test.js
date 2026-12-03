@@ -11,7 +11,9 @@ import { launch_argv, run_web_op } from '../src/web_host/op.js'
 import { owned_argv } from '../src/web_host/spawn.js'
 import { begin_receipt, finish_receipt, read_receipt } from '../src/web_host/receipts.js'
 import { read_prefs } from '../src/web_host/prefs.js'
-import { read_queue } from '../src/threads/queue.js'
+import { apply_queue_op, mutate_queue, read_queue } from '../src/threads/queue.js'
+import { archive_thread, read_archived } from '../src/threads/archive.js'
+import { read_thread_meta, update_thread_meta } from '../src/threads/journal.js'
 import { add_ask, read_asks, repo_key_for } from '../src/asks/store.js'
 import { initialize_web_bridge } from '../src/web_bridge/init.js'
 import { web_bridge_paths } from '../src/web_bridge/paths.js'
@@ -310,10 +312,140 @@ describe( `dispatcher`, () => {
         await world.settle()
 
         expect( read_asks( repo_key_for( `/x` ), { root: world.asks_root } ).asks[0] ).toMatchObject( { status: `resolved`, response: `Yes`, delivery: { state: `pending`, deliver: `now` } } )
-        expect( world.updates ).toMatchObject( [ { id: `b1`, fields: { archived_at: expect.any( String ) } } ] )
+        // Archive = close + keep: a fenced child op, not an in-process flag
+        expect( world.ops.map( ( { result, ...op } ) => op ) ).toEqual( [ { kind: `archive`, babysit_id: `b1`, epoch: `e1`, thread_id: `t1` } ] )
+        expect( read_receipt( ID( 31 ), { root: world.host_root } ) ).toMatchObject( { state: `done`, kind: `archive` } )
         expect( read_queue( `t1`, { root: world.threads_root } ).items ).toMatchObject( [ { id: `q1`, source: `web` } ] )
         expect( read_receipt( ID( 33 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: `Unknown thread` } )
         expect( read_prefs( { path: world.prefs_path } ).notify ).toEqual( { t1: `mute` } )
+    } )
+
+    it( `wakes an archived thread: queue resumed, first message first, resume; marks stay until the runtime starts`, async () => {
+        const world = make_world()
+        world.sessions.push(
+            { babysit_id: `b2`, agent: `claude`, original_pwd: world.repo, tmux_session: `babysit-b2`, thread_id: `t1`, resumed_from: `b1`, archived_at: `2026-12-01T09:00:00.000Z` },
+            { babysit_id: `b1`, agent: `claude`, original_pwd: world.repo, tmux_session: `babysit-b1`, thread_id: `t1`, superseded_by: `b2` },
+        )
+        mutate_queue( `t1`, queue => apply_queue_op( queue, { op: `add`, item: { id: `old`, text: `queued before`, trigger: `idle` } } ), { root: world.threads_root } )
+        archive_thread( `t1`, { root: world.threads_root } )
+        expect( read_queue( `t1`, { root: world.threads_root } ).paused ).toBe( true )
+
+        world.store.host_request( { kind: `wake`, thread_id: `t1`, text: `pick up where you left off` }, { request_id: ID( 80 ) } )
+        await world.settle()
+
+        expect( world.ops.map( ( { result, ...op } ) => op ) ).toEqual( [ { kind: `resume`, babysit_id: `b2` } ] )
+        // A resume that fails must leave the thread archived and its clone protected
+        expect( read_archived( `t1`, { root: world.threads_root } ) ).not.toBe( null )
+        expect( world.updates ).toEqual( [] )
+        const queue = read_queue( `t1`, { root: world.threads_root } )
+        expect( queue.paused ).toBe( false )
+        expect( queue.items.map( item => item.text ) ).toEqual( [ `pick up where you left off`, `queued before` ] )
+        expect( read_receipt( ID( 80 ), { root: world.host_root } ) ).toMatchObject( { state: `done`, ref: { thread_id: `t1`, babysit_id: `b2` } } )
+    } )
+
+    it( `schedules a wake for a thread archived by the CLI (launch mark only)`, async () => {
+        const world = make_world()
+        world.sessions.push( { babysit_id: `b1`, agent: `claude`, original_pwd: world.repo, tmux_session: `babysit-b1`, thread_id: `t1`, archived_at: `2026-11-20T10:00:00.000Z` } )
+        world.store.host_request( { kind: `wake`, thread_id: `t1`, wake_at: `2099-12-02T08:00:00Z` }, { request_id: ID( 90 ) } )
+        await world.settle()
+        expect( world.ops ).toEqual( [] )
+        expect( read_archived( `t1`, { root: world.threads_root } ) ).toEqual( { at: `2026-11-20T10:00:00.000Z`, wake_at: `2099-12-02T08:00:00.000Z` } )
+    } )
+
+    it( `schedules, clears and refuses wakes; unarchive only clears the marks`, async () => {
+        const world = make_world()
+        world.sessions.push( { babysit_id: `b1`, agent: `claude`, original_pwd: world.repo, tmux_session: `babysit-b1`, thread_id: `t1` } )
+        archive_thread( `t1`, { root: world.threads_root } )
+
+        world.store.host_request( { kind: `wake`, thread_id: `t1`, wake_at: `2099-12-02T08:00:00Z` }, { request_id: ID( 81 ) } )
+        world.store.host_request( { kind: `wake`, thread_id: `nobody`, wake_at: null }, { request_id: ID( 82 ) } )
+        await world.settle()
+        expect( world.ops ).toEqual( [] )
+        expect( read_archived( `t1`, { root: world.threads_root } ) ).toEqual( { at: expect.any( String ), wake_at: `2099-12-02T08:00:00.000Z` } )
+        expect( read_queue( `t1`, { root: world.threads_root } ) ).toMatchObject( { paused: true } )
+        expect( read_receipt( ID( 81 ), { root: world.host_root } ).message ).toMatch( /^Wakes at 2099-12-02T08:00:00.000Z/ )
+        expect( read_receipt( ID( 82 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: `Unknown thread` } )
+
+        world.store.host_request( { kind: `wake`, thread_id: `t1`, wake_at: null }, { request_id: ID( 83 ) } )
+        await world.settle()
+        expect( read_archived( `t1`, { root: world.threads_root } ).wake_at ).toBe( null )
+
+        world.store.host_request( { kind: `unarchive`, thread_id: `t1` }, { request_id: ID( 84 ) } )
+        await world.settle()
+        expect( world.ops ).toEqual( [] )
+        expect( read_archived( `t1`, { root: world.threads_root } ) ).toBe( null )
+        // Archive paused the queue, so un-archiving lifts that pause
+        expect( read_queue( `t1`, { root: world.threads_root } ).paused ).toBe( false )
+
+        world.store.host_request( { kind: `unarchive`, thread_id: `t1` }, { request_id: ID( 85 ) } )
+        world.store.host_request( { kind: `wake`, thread_id: `t1`, wake_at: `2099-12-02T08:00:00Z` }, { request_id: ID( 86 ) } )
+        await world.settle()
+        expect( read_receipt( ID( 85 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: `That thread is not archived` } )
+        expect( read_receipt( ID( 86 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: `That thread is not archived` } )
+    } )
+
+    it( `a refused wake (outside web.roots) leaves the thread archived`, async () => {
+        const world = make_world()
+        world.sessions.push( { babysit_id: `b1`, agent: `claude`, original_pwd: world.base, tmux_session: `babysit-b1`, thread_id: `t1` } )
+        archive_thread( `t1`, { root: world.threads_root } )
+        world.store.host_request( { kind: `wake`, thread_id: `t1`, text: `go` }, { request_id: ID( 87 ) } )
+        await world.settle()
+        expect( world.ops ).toEqual( [] )
+        expect( read_receipt( ID( 87 ), { root: world.host_root } ).message ).toMatch( /outside the web roots/ )
+        expect( read_archived( `t1`, { root: world.threads_root } ) ).not.toBe( null )
+        expect( read_queue( `t1`, { root: world.threads_root } ).items ).toEqual( [] )
+    } )
+
+    it( `wakes a due thread from the tick exactly once, claiming it before the launch`, async () => {
+        let clock = Date.parse( `2026-12-02T07:59:00Z` )
+        const world = make_world()
+        world.sessions.push( { babysit_id: `b1`, agent: `claude`, original_pwd: world.repo, tmux_session: `babysit-b1`, thread_id: `t1`, archived_at: `2026-12-01T09:00:00Z` } )
+        archive_thread( `t1`, { root: world.threads_root } )
+        update_thread_meta( `t1`, meta => ( { ...meta, archived: { ...meta.archived, wake_at: `2026-12-02T08:00:00.000Z` } } ), { root: world.threads_root } )
+        // A dispatcher over the same stores with a movable clock
+        const dispatcher = create_dispatcher( {
+            bridge_dir: world.bridge, host_root: world.host_root, threads_root: world.threads_root, asks_root: world.asks_root, prefs_path: world.prefs_path,
+            now: () => clock,
+            roots: () => [ world.root ],
+            sessions: () => world.sessions,
+            load: id => world.sessions.find( session => session.babysit_id === id ) || null,
+            update: ( id, fields ) => world.updates.push( { id, fields } ),
+            live_tmux: async () => new Set(),
+            run_op: async op => {
+                world.ops.push( op )
+                writeFileSync( op.result, JSON.stringify( { status: `done`, message: `ran ${ op.kind }` } ) )
+                return 0
+            },
+            lock: () => () => {},
+            initialized: () => true,
+        } )
+        const tick = async () => {
+            await dispatcher.tick()
+            await Promise.all( dispatcher.running.values() )
+        }
+
+        await tick()
+        expect( world.ops ).toEqual( [] )
+
+        clock += 120_000
+        await tick()
+        expect( world.ops.map( op => op.kind ) ).toEqual( [ `resume` ] )
+        // Claimed (no wake date left); the marks clear when the resumed runtime starts
+        expect( read_thread_meta( `t1`, { root: world.threads_root } ).archived ).toMatchObject( { wake_at: null } )
+        expect( world.updates ).toEqual( [] )
+
+        // Later ticks never wake it again
+        clock += 120_000
+        await tick()
+        expect( world.ops ).toHaveLength( 1 )
+
+        // Crash after the claim, before the launch: the thread stays archived, never woken twice
+        archive_thread( `t1`, { root: world.threads_root } )
+        update_thread_meta( `t1`, meta => ( { ...meta, archived: { ...meta.archived, wake_at: null, woke_at: new Date( clock ).toISOString() } } ), { root: world.threads_root } )
+        clock += 120_000
+        await tick()
+        expect( world.ops ).toHaveLength( 1 )
+        expect( read_archived( `t1`, { root: world.threads_root } ) ).toMatchObject( { wake_at: null } )
     } )
 
     it( `answers malformed and expired requests with a failed receipt`, async () => {
@@ -405,6 +537,41 @@ describe( `__web-op`, () => {
 
         await expect( run_web_op( { kind: `close`, babysit_id: `b1`, epoch: `old` }, { bridge_dir: bridge, fence, close: async () => closed.push( `again` ) } ) ).rejects.toThrow( REPLACED_MESSAGE )
         expect( closed ).toHaveLength( 1 )
+    } )
+
+    it( `archives: marks the launch and thread, pauses the queue, then closes under the fence`, async () => {
+        const { bridge, locks, fence } = make_child()
+        const threads_root = make_directory()
+        const steps = []
+        const result = await run_web_op( { kind: `archive`, babysit_id: `b1`, epoch: `e1`, thread_id: `t1` }, {
+            bridge_dir: bridge, fence, threads_root,
+            update: ( id, fields ) => steps.push( [ `mark`, id, Object.keys( fields ) ] ),
+            close: async session => steps.push( [ `close`, session.babysit_id, read_queue( `t1`, { root: threads_root } ).paused, Boolean( read_archived( `t1`, { root: threads_root } ) ) ] ),
+        } )
+        expect( steps ).toEqual( [ [ `mark`, `b1`, [ `archived_at` ] ], [ `close`, `b1`, true, true ] ] )
+        expect( locks ).toEqual( [ `claude:/x`, `released` ] )
+        expect( result ).toMatchObject( { ref: { babysit_id: `b1`, thread_id: `t1` } } )
+
+        // A stale epoch touches nothing
+        await expect( run_web_op( { kind: `archive`, babysit_id: `b1`, epoch: `old`, thread_id: `t2` }, { bridge_dir: bridge, fence, threads_root, update: () => steps.push( `again` ), close: async () => steps.push( `again` ) } ) ).rejects.toThrow( REPLACED_MESSAGE )
+        expect( steps ).toHaveLength( 2 )
+        expect( read_archived( `t2`, { root: threads_root } ) ).toBe( null )
+    } )
+
+    it( `archive rolls its marks back when the close fails: a running thread is never hidden`, async () => {
+        const { bridge, fence } = make_child()
+        const threads_root = make_directory()
+        const updates = []
+        await expect( run_web_op( { kind: `archive`, babysit_id: `b1`, epoch: `e1`, thread_id: `t3` }, {
+            bridge_dir: bridge, fence, threads_root,
+            update: ( id, fields ) => updates.push( [ id, fields.archived_at === null ? `cleared` : `set` ] ),
+            close: async () => {
+                throw new Error( `docker stop timed out` )
+            },
+        } ) ).rejects.toThrow( /docker stop timed out/ )
+        expect( updates ).toEqual( [ [ `b1`, `set` ], [ `b1`, `cleared` ] ] )
+        expect( read_archived( `t3`, { root: threads_root } ) ).toBe( null )
+        expect( read_queue( `t3`, { root: threads_root } ).paused ).toBe( false )
     } )
 
     it( `restarts the exact launch, non-interactively, with a fenced close`, async () => {

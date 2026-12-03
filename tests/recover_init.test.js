@@ -293,6 +293,9 @@ describe( `recover init without Docker`, () => {
         return { calls, printed }
     }
 
+    // A docker executable or probe argument; never a substring of a temp path
+    const runs_docker = call => call.split( ` ` ).some( token => token === `docker` || token.endsWith( `/docker` ) )
+
     const docker_only = [ { expected_open: true, recovery_version: 1, agent: `claude` } ]
     const host_only = [
         { expected_open: true, recovery_version: 1, runtime: `host`, agent: `claude` },
@@ -311,7 +314,7 @@ describe( `recover init without Docker`, () => {
 
     it( `host records only: no Docker probe, service or context refusal; python3 and the agent CLIs instead`, with_records( host_only, async home => {
         const { calls, printed } = await run_init( home, { DOCKER_HOST: `tcp://remote:2375` } )
-        expect( calls.some( call => call.includes( `docker` ) ) ).toBe( false )
+        expect( calls.some( runs_docker ) ).toBe( false )
         for( const tool of [ `python3`, `claude`, `codex` ] ) {
             expect( calls ).toContain( `/bin/sh -c command -v "$1" sh ${ tool }` )
             expect( calls ).toContain( `/usr/bin/${ tool } --version` )
@@ -322,7 +325,7 @@ describe( `recover init without Docker`, () => {
 
     it( `no records at all: nothing Docker is probed, installed binary or not`, with_records( [], async home => {
         const { calls } = await run_init( home )
-        expect( calls.some( call => call.includes( `docker` ) ) ).toBe( false )
+        expect( calls.some( runs_docker ) ).toBe( false )
         expect( calls.some( call => call.includes( `python3` ) ) ).toBe( false )
     } ) )
 

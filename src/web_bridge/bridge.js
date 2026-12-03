@@ -48,7 +48,7 @@ const ACCOUNT_USAGE_CHECK_MS = 60_000
 const LISTING_REFRESH_MS = 2_000
 
 // The `babysit watch` shortcuts a web request may trigger: space, e, f, r and rr
-const ACTIONS = new Set( [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart` ] )
+const ACTIONS = new Set( [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ] )
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/
 const TOKEN_HASH = /^[a-f0-9]{64}$/
 const UNSAFE_DISPLAY_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu
@@ -201,9 +201,10 @@ const read_claimed_request = ( path, now_ms ) => {
 
 // Request kinds this monitor executes; published as `capabilities` so the web
 // can hide controls an older or partial monitor would refuse. `attachments`
-// is a capability, not a kind: text requests may carry upload ids. `typing`
-// = keys may carry literal characters and the wider key set (2.20.0).
-export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments` ]
+// is a capability, not a kind: text requests may carry upload ids. `report`
+// needs a model that can answer for the session (thread.can_report). `typing`
+// = keys may carry literal characters and the wider key set (2.22.0).
+export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `report` ]
 // Without a thread runtime (queue store, container) a bridge only types and presses keys
 const BASIC_CAPABILITIES = [ `text`, `action`, `keys`, `typing` ]
 
@@ -249,7 +250,16 @@ const RECEIPT_TTL_MS = 7 * 24 * 60 * 60_000
 // Fields whose change means the web's open detail (queue panel, plan, summary)
 // is stale. Counters that tick every second (stats, activity times) stay out,
 // or every watcher would refetch on every heartbeat.
-const DETAIL_FIELDS = [ `name`, `ready`, `blocked`, `needs`, `queue`, `summary`, `plan`, `preview` ]
+// Summary refresh outcome → published result
+const SUMMARIZE_OUTCOMES = {
+    refreshed: [ `accepted`, `Summary refreshed` ],
+    cached: [ `accepted`, `Just refreshed; try again in half a minute` ],
+    empty: [ `failed`, `Nothing to summarize yet` ],
+    frozen: [ `failed`, `Session is frozen; unfreeze it first` ],
+    failed: [ `failed`, `Could not refresh the summary` ],
+}
+
+const DETAIL_FIELDS = [ `name`, `ready`, `blocked`, `needs`, `queue`, `summary`, `where`, `plan`, `preview`, `report` ]
 
 const detail_fingerprint = fields => createHash( `sha256` )
     .update( JSON.stringify( DETAIL_FIELDS.map( key => fields?.[ key ] ?? null ) ) )
@@ -419,7 +429,7 @@ export const create_web_bridge = ( {
     let staging = null
     const staged_sends = []
     const capabilities = thread
-        ? MONITOR_CAPABILITIES.filter( kind => kind !== `attachments` || stage_fn )
+        ? MONITOR_CAPABILITIES.filter( kind => ( kind !== `attachments` || stage_fn ) && ( kind !== `report` || thread.can_report ) )
         : BASIC_CAPABILITIES
 
     // The monitor's sampler caches docker stats on the session record; reuse it.
@@ -530,7 +540,8 @@ export const create_web_bridge = ( {
         results: [ ...results ],
         // Actions this monitor runs. Monitors from before 2.8.0 omit it and reject
         // action requests as schema errors, so the web offers them nothing.
-        actions: [ ...ACTIONS ],
+        // `summarize` only where a thread runtime has a model to ask
+        actions: [ ...ACTIONS ].filter( action => action !== `summarize` || thread?.can_summarize?.() ),
         // Request kinds this monitor executes (web hides the rest)
         capabilities: [ ...capabilities ],
         // The stable conversation this launch belongs to; repo key = `workspace`
@@ -629,6 +640,22 @@ export const create_web_bridge = ( {
             listing = { ...listing, unread: false }
             listing_read_at = -Infinity
             return add_result( request_id, `accepted`, `Moved to the idle list` )
+        }
+
+        // Refresh "where we're at": the model call runs detached. Only the outcome
+        // is published, so the web reads any result for this request as final
+        if( action === `summarize` ) {
+            if( !thread?.can_summarize?.() ) throw new RejectedRequest( `Summaries are off for this session` )
+            if( frozen ) throw new RejectedRequest( `Session is frozen; unfreeze it first` )
+            thread.summarize()
+                .catch( () => `failed` )
+                .then( outcome => {
+                    const [ status, message ] = SUMMARIZE_OUTCOMES[ outcome ] || SUMMARIZE_OUTCOMES.failed
+                    add_result( request_id, status, message )
+                    write_state()
+                } )
+                .catch( error => log.debug( `Could not publish summary refresh for ${ session_id }: ${ error.message }` ) )
+            return
         }
 
         if( action === `freeze` && frozen ) throw new RejectedRequest( `Session is already frozen` )
@@ -842,6 +869,17 @@ export const create_web_bridge = ( {
                         let message
                         try {
                             message = await thread.queue( request )
+                        } catch ( error ) {
+                            throw new RejectedRequest( error.message )
+                        }
+                        add_result( request_id, `accepted`, message )
+                        continue
+                    }
+                    // A report only reads host records and asks a model: never the pane
+                    if( request.kind === `report` ) {
+                        let message
+                        try {
+                            message = thread.report( request )
                         } catch ( error ) {
                             throw new RejectedRequest( error.message )
                         }

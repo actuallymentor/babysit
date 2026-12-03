@@ -28,3 +28,4 @@
 | [HOST_MODE_SPIKE_REPORT.md](HOST_MODE_SPIKE_REPORT.md) | S0 spike results (spike/host-mode branch): pass/fail per experiment, Part B prototype, plan amendments, verdicts | Before amending HOST_MODE_PLAN.md or starting host mode P1 |
 | [spike-raw-linux-host.md](spike-raw-linux-host.md), [spike-raw-mac.md](spike-raw-mac.md) | S0 run 2 raw evidence (commands, output) per device | When a report claim needs its exact reproducer |
 | [p3-spike.md](p3-spike.md) | P3 fact-finding on bare Ubuntu host: Claude sandbox write/read matrix, socat, probe, MCP off, Codex 0.172 permission-profile TOML, projects override | Before implementing or reviewing host mode P3 (restricted modes) |
+| [ROUND5_CONTRACT.md](ROUND5_CONTRACT.md) | Wire contract + lane ownership for the round 5 web build (where fields, report request, archive/wake, loops needs) | Before touching round 5 web/backend work |

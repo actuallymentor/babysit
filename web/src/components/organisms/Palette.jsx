@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Columns3, CornerDownLeft, FolderGit2, Inbox, Info, Keyboard, ListOrdered, MessageCircleQuestion, Newspaper, PanelLeft, Plus, Rows3, Search, SortAsc } from 'lucide-react'
+import { Columns3, CornerDownLeft, FolderGit2, Gauge, Keyboard, Newspaper, PanelLeft, Plus, Rows3, Search, Settings as SettingsIcon, SortAsc } from 'lucide-react'
 import styled from 'styled-components'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
@@ -56,12 +56,10 @@ export function Palette() {
 
     const commands = useMemo( () => [
         { id: `new`, icon: Plus, label: `New thread`, hint: `n`, run: () => set_ui( { sheet: {} } ) },
-        ...current ? thread_menu( current, { navigate, in_thread: true, inline: false } ).filter( item => !item.disabled ).map( item => ( { ...item, id: `thread-${ item.id }`, label: `${ item.label.replace( /…$/, `` ) }: ${ current.name }` } ) ) : [],
-        { id: `inbox`, icon: Inbox, label: `Go to Inbox`, run: () => navigate( `/` ) },
-        { id: `board`, icon: Columns3, label: `Go to State board`, run: () => navigate( `/board` ) },
-        { id: `asks`, icon: MessageCircleQuestion, label: `Go to Asks`, run: () => navigate( `/asks` ) },
-        { id: `outbox`, icon: ListOrdered, label: `Go to Outbox`, run: () => navigate( `/outbox` ) },
-        { id: `about`, icon: Info, label: `Go to About`, run: () => navigate( `/about` ) },
+        ...current ? thread_menu( current, { navigate, in_thread: current.thread_id === pathname.match( /^\/t\/([^/]+)/ )?.[ 1 ], inline: false } ).filter( item => !item.disabled ).map( item => ( { ...item, id: `thread-${ item.id }`, label: `${ item.label.replace( /…$/, `` ) }: ${ current.name }` } ) ) : [],
+        { id: `board`, icon: Columns3, label: `Go to Board`, run: () => navigate( `/` ) },
+        { id: `settings`, icon: SettingsIcon, label: `Settings`, run: () => set_ui( { settings: `appearance` } ) },
+        { id: `usage`, icon: Gauge, label: `Usage and host`, run: () => set_ui( { settings: `system` } ) },
         { id: `brief`, icon: Newspaper, label: `Open brief`, run: () => set_ui( { brief: true } ) },
         { id: `sort`, icon: SortAsc, label: `Sort by ${ view.sort === `recent` ? `state` : `recent` }`, run: () => patch_prefs( { view: { ...view, sort: view.sort === `recent` ? `state` : `recent` } } ) },
         { id: `group`, icon: FolderGit2, label: view.group_repo ? `Stop grouping by repo` : `Group by repo`, run: () => patch_prefs( { view: { ...view, group_repo: !view.group_repo } } ) },
@@ -74,7 +72,7 @@ export function Palette() {
     const results = [
         ...commands.filter( command => !words || command.label.toLowerCase().includes( words ) ),
         ...model.rows.filter( row => matches( row, query ) ).map( row => ( { id: `jump-${ row.thread_id }`, row, label: row.name, hint: row.repo, run: () => navigate( `/t/${ row.thread_id }` ) } ) ),
-        ...words ? model.history.filter( thread => ( thread.name || `` ).toLowerCase().includes( words ) ).slice( 0, 5 ).map( thread => ( { id: `history-${ thread.thread_id }`, glyph: `closed`, label: thread.name, hint: `closed`, run: () => navigate( `/t/${ thread.thread_id }` ) } ) ) : [],
+        ...words ? model.history.filter( thread => ( thread.name || `` ).toLowerCase().includes( words ) ).slice( 0, 5 ).map( thread => ( { id: `history-${ thread.thread_id }`, glyph: thread.archived ? `archived` : `closed`, label: thread.name, hint: thread.archived ? `archived` : `closed`, run: () => navigate( `/t/${ thread.thread_id }` ) } ) ) : [],
     ].slice( 0, 60 )
     const selected = Math.min( index, results.length - 1 )
 

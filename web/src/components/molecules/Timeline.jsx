@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, CircleAlert, Clock3, MessageCircleQuestion, RotateCw, ServerCog, Trash2 } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Check, ChevronDown, CircleAlert, Clock3, ListOrdered, MessageCircleQuestion, Repeat, RotateCw, ServerCog, Trash2 } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
-import { clock } from '../../modules/format.js'
+import { duration } from '../../modules/format.js'
 
 const List = styled.ol`
     display: grid;
@@ -14,48 +14,97 @@ const List = styled.ol`
     padding: 0;
 `
 
-// The agent's turns: a TL;DR headline that opens into the full reply
-const Turn = styled.li`
+// One agent turn: TL;DR title, the prompt that started it, a one-line preview
+const Card = styled.li`
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
     display: grid;
+    gap: 0.5rem;
     grid-template-columns: minmax(0, 1fr);
-    justify-items: start;
+    padding: 0.75rem 1rem;
+    transition: border-color 160ms ease;
+
+    &[data-live='true'] {
+        border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
+        box-shadow: 0 0 0 3px var(--halo);
+    }
 `
 
-const Toggle = styled.button`
-    align-items: flex-start;
+// Card header: the whole row toggles the reply
+const Head = styled.div`
+    align-items: center;
     background: none;
     border: 0;
     border-radius: 0.5rem;
     color: var(--text);
-    cursor: pointer;
     display: flex;
     font: inherit;
-    gap: 0.5rem;
-    margin: 0 -0.5rem;
-    padding: 0.375rem 0.5rem;
+    gap: 0.625rem;
+    margin: -0.25rem -0.5rem;
+    padding: 0.25rem 0.5rem;
     text-align: left;
-    transition: background 160ms ease;
     width: calc(100% + 1rem);
 
-    &:hover { background: var(--hover); }
-    > span { flex: 1; min-width: 0; }
-    > svg { color: var(--muted); flex-shrink: 0; height: 1rem; margin-top: 0.2rem; transition: transform 160ms ease; width: 1rem; }
+    &:is(button) { cursor: pointer; transition: background 160ms ease; }
+    &:is(button):hover { background: var(--hover); }
+    h3 { flex: 1; font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.9375rem; font-weight: 600; line-height: 1.35; margin: 0; min-width: 0; }
+    time { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    > svg { color: var(--muted); flex-shrink: 0; height: 1rem; transition: transform 160ms ease; width: 1rem; }
     &[aria-expanded='true'] > svg { transform: rotate(180deg); }
+    @media (prefers-reduced-motion: reduce) { > svg { transition: none; } }
 `
 
-const Headline = styled.span`
-    time { color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; margin-right: 0.5rem; }
+// Loop runs carry their number
+const Run = styled.span`
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    border-radius: 999px;
+    color: var(--primary);
+    flex-shrink: 0;
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1.4;
+    padding: 0.05rem 0.5rem;
+    white-space: nowrap;
 `
 
-// Full reply: a white bubble from the left, as in any messenger
+// The prompt that started the turn: a quoted line
+const Quote = styled.p`
+    -webkit-box-orient: vertical;
+    border-left: 2px solid var(--accent);
+    color: var(--muted);
+    display: -webkit-box;
+    font-size: 0.8125rem;
+    -webkit-line-clamp: 2;
+    margin: 0;
+    overflow: hidden;
+    padding-left: 0.625rem;
+    white-space: pre-wrap;
+
+    b { color: var(--text); font-weight: 700; }
+`
+
+const Preview = styled.p`
+    color: var(--muted);
+    font-size: 0.875rem;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+`
+
+// Full reply inside an open card
 const Reply = styled.div`
+    border-top: 1px solid var(--line);
+    padding-top: 0.75rem;
+`
+
+// Latest reply before anything is journaled: a plain bubble
+const Fallback = styled.li`
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 0.25rem 0.875rem 0.875rem 0.875rem;
-    margin-top: 0.25rem;
-    max-width: 100%;
     padding: 0.75rem 1rem;
-    width: 100%;
 `
 
 // Your messages: tinted bubbles on the right
@@ -115,19 +164,48 @@ const Status = styled.small`
     time { font-variant-numeric: tabular-nums; }
 `
 
-// Lifecycle events and asks: one quiet line, centred like a system note
-const System = styled.li`
+// A thin line with words in the middle: day separators and Babysit's own events
+const Divider = styled.li`
+    align-items: center;
+    color: var(--muted);
+    display: flex;
+    font-size: 0.75rem;
+    gap: 0.625rem;
+    min-width: 0;
+
+    &::before, &::after { background: var(--line); content: ''; flex: 1 0 1.5rem; height: 1px; }
+    > span, > button { align-items: center; display: inline-flex; gap: 0.375rem; max-width: calc(100% - 4rem); min-width: 0; }
+    > span > span, > button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > button { background: none; border: 0; border-radius: 0.5rem; color: inherit; cursor: pointer; font: inherit; padding: 0.125rem 0.375rem; transition: background 160ms ease; }
+    > button:hover { background: var(--hover); }
+    svg { flex-shrink: 0; height: 0.8125rem; width: 0.8125rem; }
+`
+
+const Day = styled( Divider )`
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+`
+
+// Opened event line: every event with its time
+const Events = styled.li`
     color: var(--muted);
     font-size: 0.8125rem;
+    margin-top: -0.375rem;
 
-    > button, > p { align-items: center; background: none; border: 0; border-radius: 0.5rem; color: inherit; display: flex; font: inherit; gap: 0.375rem; margin: 0 -0.5rem; padding: 0.25rem 0.5rem; text-align: left; }
-    > button { cursor: pointer; transition: background 160ms ease; }
-    > button:hover { background: var(--hover); }
-    > button > svg:last-child { transition: transform 160ms ease; }
-    > button[aria-expanded='true'] > svg:last-child { transform: rotate(180deg); }
+    ul { display: grid; gap: 0.125rem; list-style: none; margin: 0 auto; max-width: 36rem; padding: 0; }
+    time { font-variant-numeric: tabular-nums; margin-right: 0.375rem; }
+`
+
+// Asks the stream shows no card for: one quiet line
+const Note = styled.li`
+    align-items: center;
+    color: var(--muted);
+    display: flex;
+    font-size: 0.8125rem;
+    gap: 0.375rem;
+
     svg { flex-shrink: 0; height: 0.875rem; width: 0.875rem; }
-    time { font-variant-numeric: tabular-nums; }
-    ul { display: grid; gap: 0.125rem; list-style: none; margin: 0.125rem 0 0; padding: 0 0 0 1.375rem; }
 `
 
 const dots = keyframes`
@@ -135,22 +213,16 @@ const dots = keyframes`
     40% { opacity: 1; transform: translateY(-2px); }
 `
 
-// Live "it is working" line at the end of the stream, typing-indicator style
-const Working = styled.li`
-    align-items: center;
-    color: var(--muted);
-    display: flex;
-    font-size: 0.8125rem;
-    gap: 0.5rem;
+// Typing indicator in the live card
+const Typing = styled.span`
+    display: inline-flex;
+    flex-shrink: 0;
+    gap: 0.1875rem;
 
-    > span:first-child { display: inline-flex; gap: 0.1875rem; }
-    > span:first-child i { animation: ${ dots } 1200ms ease-in-out infinite; background: var(--primary); border-radius: 999px; height: 0.375rem; width: 0.375rem; }
-    > span:first-child i:nth-child(2) { animation-delay: 160ms; }
-    > span:first-child i:nth-child(3) { animation-delay: 320ms; }
-    @media (prefers-reduced-motion: reduce) { > span:first-child i { animation: none; opacity: 0.6; } }
-
-    /* Idle: no box, but the live region stays in the tree (pull back the list gap) */
-    &:empty { margin-top: -0.75rem; }
+    i { animation: ${ dots } 1200ms ease-in-out infinite; background: var(--accent); border-radius: 999px; height: 0.375rem; width: 0.375rem; }
+    i:nth-child(2) { animation-delay: 160ms; }
+    i:nth-child(3) { animation-delay: 320ms; }
+    @media (prefers-reduced-motion: reduce) { i { animation: none; opacity: 0.6; } }
 `
 
 const More = styled.p`
@@ -191,19 +263,107 @@ export const timeline_items = entries => {
 
 }
 
-/**
- * Fold runs of lifecycle events into one item, so they stop splitting the story.
- * @param {Object[]} items - Timeline items, oldest first
- * @returns {Object[]} Items, with `{ kind: 'events', events }` for each run
- */
-export const fold_events = items => items.reduce( ( folded, item ) => {
-    const last = folded[ folded.length - 1 ]
-    if( item.kind !== `event` ) return [ ...folded, item ]
-    if( last?.kind === `events` ) return [ ...folded.slice( 0, -1 ), { ...last, events: [ ...last.events, item ] } ]
-    return [ ...folded, { kind: `events`, id: `events-${ item.id || item.at }`, at: item.at, events: [ item ] } ]
-}, [] )
-
 const normalise = text => text.replace( /\s+/g, ` ` ).trim()
+
+// Queue deliveries journal an event with the item's text before the agent sees it
+const is_loop_event = event => event.meta?.trigger === `repeat` || event.meta?.source === `loop`
+
+/**
+ * Who sent a prompt: the person, the queue or the loop. The runtime journals
+ * a `queue` event for each delivery; a prompt whose text matches one came
+ * from the queue. Loop texts are split into steps, so an unmatched prompt
+ * after a loop delivery counts as that loop run (best effort).
+ * @param {Object} prompt - User entry
+ * @param {Object[]} deliveries - Queue events since the last turn, unclaimed ones first
+ * @returns {string} `you`, `queue`, `loop` or `ask`
+ */
+const source_of = ( prompt, deliveries ) => {
+    if( [ `queue`, `loop`, `ask` ].includes( prompt.meta?.source ) ) return prompt.meta.source
+    const said = normalise( prompt.text )
+    const match = deliveries.find( event => !event.claimed && said && ( said.startsWith( normalise( event.text ) ) || normalise( event.text ).startsWith( said ) ) )
+        || deliveries.find( event => !event.claimed && is_loop_event( event ) )
+    if( !match ) return `you`
+    match.claimed = true
+    if( is_loop_event( match ) ) return `loop`
+    return match.meta?.source === `ask` ? `ask` : `queue`
+}
+
+const SOURCE_LABELS = { you: `You:`, queue: `Queue:`, loop: `Loop:`, ask: `Answer:` }
+
+/**
+ * The stream as cards: each agent turn absorbs the prompts that started it;
+ * Babysit's events stay where they happened, folded into one line per run.
+ * Prompts no turn has answered yet come back separately.
+ * @param {Object[]} items - From timeline_items, oldest first
+ * @param {Object} [options]
+ * @param {Set<string>} [options.hidden_asks] - Ask ids the view shows as cards already
+ * @returns {{ flow: Object[], open: Object[] }} Flow nodes (`turn`, `events`, `ask`) and unanswered prompts
+ */
+export const turn_cards = ( items, { hidden_asks = new Set() } = {} ) => {
+
+    const flow = []
+    let prompts = []
+    let deliveries = []
+    let runs = 0
+
+    items.forEach( item => {
+
+        if( item.kind === `event` ) {
+            if( item.meta?.type === `queue` ) deliveries = [ ...deliveries, { ...item } ]
+            const last = flow[ flow.length - 1 ]
+            if( last?.kind === `events` ) last.events = [ ...last.events, item ]
+            else flow.push( { kind: `events`, id: `events-${ item.id || item.at }`, at: item.at, events: [ item ] } )
+            return
+        }
+
+        if( item.kind === `user` ) return prompts.push( { ...item, source: source_of( item, deliveries ) } )
+
+        if( item.kind === `ask` ) {
+            if( !hidden_asks.has( item.meta?.ask_id ) ) flow.push( item )
+            return
+        }
+
+        // An agent turn: TL;DR (with or without its reply) or a reply no TL;DR covers
+        const run = prompts.some( prompt => prompt.source === `loop` ) ? ++runs : null
+        flow.push( { ...item, kind: `turn`, entry_kind: item.kind, prompts, run } )
+        prompts = []
+        deliveries = []
+
+    } )
+
+    return { flow, open: prompts }
+
+}
+
+// First meaningful line of a markdown reply, stripped of its markup
+const strip_line = line => line.replace( /^[#>*\-+\s`|]+/, `` ).replace( /[*_`]/g, `` ).trim()
+const headline_of = markdown => markdown.split( `\n` ).map( strip_line ).find( Boolean ) || markdown
+
+/** One-line preview: the reply as plain prose, code and tables left out. */
+export const preview_of = ( markdown, skip_first = false ) => {
+    const prose = markdown.replace( /```[\s\S]*?```/g, ` ` ).split( `\n` ).filter( line => !/^\s*\|/.test( line ) ).map( strip_line ).filter( Boolean )
+    // Headings and list items end without a full stop: give them one so the line reads as prose
+    return prose.slice( skip_first ? 1 : 0 ).map( line => /[.!?:;…]$/.test( line ) ? line : `${ line }.` ).join( ` ` ).slice( 0, 300 )
+}
+
+const hm = at => at ? new Date( at ).toLocaleTimeString( [], { hour: `2-digit`, minute: `2-digit` } ) : ``
+
+/** Day separator words: Today, Yesterday, or the date. */
+const day_of = at => {
+    const date = new Date( at )
+    const today = new Date()
+    const yesterday = new Date( today.getFullYear(), today.getMonth(), today.getDate() - 1 )
+    if( date.toDateString() === today.toDateString() ) return `Today`
+    if( date.toDateString() === yesterday.toDateString() ) return `Yesterday`
+    return date.toLocaleDateString( [], { weekday: `short`, day: `numeric`, month: `short`, ...date.getFullYear() === today.getFullYear() ? {} : { year: `numeric` } } )
+}
+
+// How an event reads in the folded line
+const event_words = event => {
+    if( event.meta?.type !== `queue` ) return event.text
+    const said = event.text.length > 60 ? `${ event.text.slice( 0, 57 ).trim() }…` : event.text
+    return is_loop_event( event ) ? `Loop run sent` : `Queue sent "${ said }"`
+}
 
 /**
  * Pair this page's sends with the messages the host already journaled: a
@@ -244,7 +404,7 @@ const PROBLEM = { rejected: `Not delivered`, failed: `Not delivered`, timed_out:
  * Only the newest send is a live region, so screen readers hear one update.
  */
 function Delivery( { at, send, resend, drop, latest } ) {
-    if( !send ) return <Status><time>{ clock( at ) }</time></Status>
+    if( !send ) return <Status><time>{ hm( at ) }</time></Status>
     const role = latest ? `status` : undefined
     const problem = PROBLEM[ send.status ]
     if( problem ) return <Status $problem role={ role }>
@@ -253,111 +413,150 @@ function Delivery( { at, send, resend, drop, latest } ) {
         <Button $bare onClick={ () => drop( send ) } type="button"><Trash2 aria-hidden="true" strokeWidth={ 1.5 } />Drop</Button>
     </Status>
     return <Status role={ role }>
-        <time>{ clock( at ) }</time>
+        <time>{ hm( at ) }</time>
         { sending( send )
             ? <span><Clock3 aria-hidden="true" strokeWidth={ 1.5 } />Sending…</span>
             : <span><Check aria-hidden="true" strokeWidth={ 1.5 } />Delivered</span> }
     </Status>
 }
 
+/** Prompt lines on a card: who sent it, then what. */
+const Prompts = ( { prompts } ) => prompts.map( prompt => <Quote key={ prompt.id || prompt.at } title={ prompt.text }><b>{ SOURCE_LABELS[ prompt.source ] }</b> { prompt.text }</Quote> )
+
+/** Elapsed time that keeps counting while the card is on screen. */
+function Elapsed( { from } ) {
+    const [ now, set_now ] = useState( Date.now() )
+    useEffect( () => {
+        const timer = setInterval( () => set_now( Date.now() ), 15_000 )
+        return () => clearInterval( timer )
+    }, [] )
+    if( !from ) return null
+    return <time title="Elapsed">{ duration( Math.max( 0, now - from ) ) }</time>
+}
+
 /**
- * The thread as a conversation, oldest at the top and the latest reply at the
- * bottom, right above the composer. TL;DRs open into their full reply (the
- * newest is open already); your messages are bubbles on the right with their
- * delivery status; runs of lifecycle events fold into one quiet line.
+ * The thread as a conversation of turn cards, oldest at the top, the running
+ * turn at the bottom right above the composer. Every card starts collapsed
+ * (the latest too) and opens into its full reply; Babysit's own events fold
+ * into one thin line between cards; days get a separator.
  * @param {Object} props
  * @param {Object[]} props.entries - Thread entries, oldest first
  * @param {boolean} props.truncated - Older entries live only on the host
  * @param {Object[]} [props.sends] - This page's sends, with server status
  * @param {string} [props.fallback] - Latest reply when nothing is journaled yet
- * @param {string|null} [props.working] - Agent name while a turn runs
+ * @param {Object|null} [props.live] - Running turn: `{ agent, step?, started_at? }`
+ * @param {Set<string>} [props.hidden_asks] - Asks shown as cards by the view
  * @param {Function} [props.resend] - Resend a failed send
  * @param {Function} [props.drop] - Forget a failed send
  */
-export function Timeline( { entries, truncated, sends = [], fallback = ``, working = null, resend, drop } ) {
+export function Timeline( { entries, truncated, sends = [], fallback = ``, live = null, hidden_asks, resend, drop } ) {
 
     const [ open, set_open ] = useState( {} )
     const [ limit, set_limit ] = useState( 30 )
-    const items = timeline_items( entries )
-    const { statuses, pending } = match_sends( items, sends )
+    // Grouping walks every entry: redo it only when entries, sends or asks change, not on a card toggle
+    const items = useMemo( () => timeline_items( entries ), [ entries ] )
+    const { statuses, pending } = useMemo( () => match_sends( items, sends ), [ items, sends ] )
     const latest_send = sends.reduce( ( newest, send ) => !newest || send.at > newest.at ? send : newest, null )?.request_id
-    const folded = fold_events( items )
-    const shown = folded.slice( -limit )
+    const { flow, open: unanswered } = useMemo( () => turn_cards( items, { hidden_asks } ), [ items, hidden_asks ] )
+    const shown = flow.slice( -limit )
 
-    // The newest agent turn starts open: it is the latest reply
-    const latest = [ ...folded ].reverse().find( item => item.reply )
     const key_of = item => item.id || `${ item.kind }-${ item.at }`
-    const is_open = item => open[ key_of( item ) ] ?? item === latest
-    const flip = item => set_open( { ...open, [ key_of( item ) ]: !is_open( item ) } )
-
-    // A new reply must not snap shut the one you were reading: the previous
-    // latest keeps its open state unless you had closed it yourself
-    const latest_key = latest && key_of( latest )
-    const previous_ref = useRef( latest_key )
-    useEffect( () => {
-        const previous = previous_ref.current
-        previous_ref.current = latest_key
-        if( previous && previous !== latest_key ) set_open( current => previous in current ? current : { ...current, [ previous ]: true } )
-    }, [ latest_key ] )
+    const flip = key => set_open( current => ( { ...current, [ key ]: !current[ key ] } ) )
 
     const empty = !items.length && !pending.length
+    const has_turn = flow.some( item => item.kind === `turn` )
     // No journaled reply yet (a fresh launch, an older monitor): show the last one we know
-    const orphan_fallback = !empty && !latest && fallback
+    const orphan_fallback = !empty && !has_turn && fallback
+    // The running turn holds the prompts it is answering; idle, they stay your bubbles
+    const live_prompts = live ? unanswered : []
+    const bubbles = live ? [] : unanswered
+    const live_from = live && ( unanswered[ 0 ]?.at || live.started_at || null )
+
+    // Day separators go in front of the first node of each day
+    let day = null
+    const day_break = at => {
+        if( !at ) return null
+        const label = day_of( at )
+        if( label === day ) return null
+        day = label
+        return <Day key={ `day-${ label }` }><span>{ label }</span></Day>
+    }
+
+    const render = item => {
+        const key = key_of( item )
+
+        if( item.kind === `events` ) {
+            const words = item.events.map( event_words ).join( ` · ` )
+            const loop = item.events.some( is_loop_event )
+            const Icon = loop ? Repeat : item.events.some( event => event.meta?.type === `queue` ) ? ListOrdered : ServerCog
+            const expanded = Boolean( open[ key ] )
+            return [
+                <Divider key={ key }>
+                    <button aria-expanded={ expanded } onClick={ () => flip( key ) } title={ words } type="button"><Icon aria-hidden="true" strokeWidth={ 1.5 } /><span>{ words }</span></button>
+                </Divider>,
+                expanded && <Events key={ `${ key }-list` }><ul>{ item.events.map( event => <li key={ key_of( event ) }><time>{ hm( event.at ) }</time>{ event.text }</li> ) }</ul></Events>,
+            ]
+        }
+
+        if( item.kind === `ask` ) return <Note key={ key }><MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } /><time>{ hm( item.at ) }</time> Asked: { item.text }</Note>
+
+        // Agent turn
+        const reply = item.reply?.text || ``
+        const title = item.entry_kind === `tldr` ? item.text : headline_of( reply )
+        const preview = reply && preview_of( reply, item.entry_kind !== `tldr` )
+        const expanded = Boolean( open[ key ] ) && Boolean( reply )
+        const head = <>
+            { item.run && <Run>Run { item.run }</Run> }
+            <h3>{ title }</h3>
+            <time>{ hm( item.at ) }</time>
+        </>
+        return <Card data-turn={ key } key={ key }>
+            { reply
+                ? <Head aria-expanded={ expanded } as="button" onClick={ () => flip( key ) } type="button">{ head }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Head>
+                : <Head>{ head }</Head> }
+            <Prompts prompts={ item.prompts } />
+            { preview && !expanded && <Preview>{ preview }</Preview> }
+            { expanded && <Reply><MarkdownMessage>{ reply }</MarkdownMessage></Reply> }
+        </Card>
+    }
 
     return <>
-        { folded.length > limit && <More><button onClick={ () => set_limit( limit + 30 ) } type="button">Show older entries</button></More> }
-        { truncated && folded.length <= limit && <More>Older history lives on the host (<code>babysit</code> transcript archive).</More> }
+        { flow.length > limit && <More><button onClick={ () => set_limit( limit + 30 ) } type="button">Show older entries</button></More> }
+        { truncated && flow.length <= limit && <More>Older history lives on the host (<code>babysit</code> transcript archive).</More> }
 
         <List aria-label="Timeline">
 
             { empty && ( fallback
-                ? <Turn><Reply><MarkdownMessage>{ fallback }</MarkdownMessage></Reply></Turn>
-                : <System><p>No messages yet: replies appear here as turns finish.</p></System> ) }
+                ? <Fallback><MarkdownMessage>{ fallback }</MarkdownMessage></Fallback>
+                : !live && <Note><ServerCog aria-hidden="true" strokeWidth={ 1.5 } />No messages yet: replies appear here as turns finish.</Note> ) }
 
-            { shown.map( item => {
-                const key = key_of( item )
+            { shown.flatMap( item => [ day_break( item.at ), render( item ) ] ) }
 
-                if( item.kind === `events` ) {
-                    const [ first ] = item.events
-                    if( item.events.length === 1 ) return <System key={ key }><p><ServerCog aria-hidden="true" strokeWidth={ 1.5 } /><time>{ clock( first.at ) }</time> { first.text }</p></System>
-                    const expanded = Boolean( open[ key ] )
-                    return <System key={ key }>
-                        <button aria-expanded={ expanded } onClick={ () => set_open( { ...open, [ key ]: !expanded } ) } type="button">
-                            <ServerCog aria-hidden="true" strokeWidth={ 1.5 } /><time>{ clock( first.at ) }</time> { item.events.length } lifecycle events
-                            <ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
-                        </button>
-                        { expanded && <ul>{ item.events.map( event => <li key={ key_of( event ) }><time>{ clock( event.at ) }</time> { event.text }</li> ) }</ul> }
-                    </System>
-                }
+            { orphan_fallback && <Fallback><MarkdownMessage>{ fallback }</MarkdownMessage></Fallback> }
 
-                if( item.kind === `user` ) return <Mine key={ key }>
-                    <BubbleText text={ item.text } />
-                    <Delivery at={ item.at } drop={ drop } latest={ statuses.get( item.id )?.request_id === latest_send } resend={ resend } send={ statuses.get( item.id ) } />
-                </Mine>
-
-                if( item.kind === `ask` ) return <System key={ key }><p><MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } /><time>{ clock( item.at ) }</time> Asked: { item.text }</p></System>
-
-                const expanded = is_open( item )
-                const headline = item.kind === `tldr` ? item.text : item.text.split( `\n` ).map( line => line.replace( /^[#>*\-\s`]+/, `` ).trim() ).find( Boolean ) || item.text
-                if( !item.reply ) return <Turn key={ key }><Headline><time>{ clock( item.at ) }</time>{ headline }</Headline></Turn>
-                return <Turn key={ key }>
-                    <Toggle aria-expanded={ expanded } onClick={ () => flip( item ) } type="button">
-                        <Headline><time>{ clock( item.at ) }</time>{ headline }</Headline>
-                        <ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
-                    </Toggle>
-                    { expanded && <Reply><MarkdownMessage>{ item.reply.text }</MarkdownMessage></Reply> }
-                </Turn>
-            } ) }
-
-            { orphan_fallback && <Turn><Reply><MarkdownMessage>{ fallback }</MarkdownMessage></Reply></Turn> }
+            { bubbles.map( item => [ day_break( item.at ), <Mine key={ key_of( item ) }>
+                <BubbleText text={ item.text } />
+                <Delivery at={ item.at } drop={ drop } latest={ statuses.get( item.id )?.request_id === latest_send } resend={ resend } send={ statuses.get( item.id ) } />
+            </Mine> ] ) }
 
             { pending.map( send => <Mine key={ send.request_id }>
                 <BubbleText text={ send.text || send.preview } />
                 <Delivery at={ send.at } drop={ drop } latest={ send.request_id === latest_send } resend={ resend } send={ send } />
             </Mine> ) }
 
-            { /* Always mounted so the live region exists before its text arrives */ }
-            <Working aria-live="polite">{ working && <><span aria-hidden="true"><i /><i /><i /></span>{ working } is working…</> }</Working>
+            { /* The running turn: highlighted, with the plan step and elapsed time */ }
+            { live && <Card aria-label="Running turn" data-live="true">
+                <Head>
+                    <Typing aria-hidden="true"><i /><i /><i /></Typing>
+                    <h3>{ live.agent } is working…</h3>
+                    <Elapsed from={ live_from } />
+                </Head>
+                <Prompts prompts={ live_prompts } />
+                { live.step && <Quote><b>Plan:</b> Step { live.step.index } of { live.step.total } · { live.step.text }</Quote> }
+            </Card> }
+
+            { /* Always mounted so screen readers hear the turn start */ }
+            <li aria-live="polite" className="visually-hidden">{ live ? `${ live.agent } is working` : `` }</li>
 
         </List>
     </>

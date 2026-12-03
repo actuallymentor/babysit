@@ -21,9 +21,16 @@ export const MAX_NAME_CHARACTERS = 80
 export const MAX_LABEL_CHARACTERS = 32
 export const MAX_LABELS = 64
 export const MAX_PINS = 64
+// Notes to self: one post-it per thread, merged per thread (null deletes)
+export const MAX_NOTE_CHARACTERS = 500
+export const MAX_NOTES = 200
+export const MAX_NOTES_PER_PATCH = 50
 export const MAX_KEYS = 32
 export const MAX_ATTACHMENTS = 4
 export const MAX_QUEUE_ITEMS = 50
+export const MAX_REPORT_QUESTION_CHARACTERS = 2_000
+export const MAX_REPORT_CONTEXT = 8
+export const MAX_REPORT_CONTEXT_CHARACTERS = 8_000
 export const ATTACHMENT_MAX_BYTES = 5 * 1_024 * 1_024
 export const UPLOAD_MAX_FILES = 20
 export const UPLOAD_MAX_TOTAL_BYTES = 50 * 1_024 * 1_024
@@ -36,13 +43,13 @@ export const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/
 export const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const UNSAFE_INPUT_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/u
 
-export const MONITOR_KINDS = [ `text`, `action`, `keys`, `queue` ]
-export const ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart` ]
+export const MONITOR_KINDS = [ `text`, `action`, `keys`, `queue`, `report` ]
+export const ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
 export const KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c`, `left`, `right`, `space`, `backspace`, `delete`, `shift_tab`, `home`, `end`, `page_up`, `page_down` ]
 
 /**
  * One key press: a named key, or one printable character typed literally.
- * Characters need the monitor's `typing` capability (2.20.0+).
+ * Characters need the monitor's `typing` capability (2.22.0+).
  * @param {string} key - Request key
  * @returns {boolean}
  */
@@ -54,15 +61,18 @@ export const QUEUE_TRIGGERS = [ `idle`, `at`, `repeat` ]
 export const QUEUE_BUSY = [ `wait`, `interrupt` ]
 export const QUEUE_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
 
-export const HOST_KINDS = [ `launch`, `close`, `resume`, `recover`, `restart`, `freeze`, `archive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue` ]
+export const HOST_KINDS = [ `launch`, `close`, `resume`, `recover`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue` ]
 export const AGENTS = [ `claude`, `codex`, `opencode` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 export const NOTIFY_LEVELS = [ `needs`, `turn`, `mute` ]
 export const ASK_OPS = [ `respond`, `dismiss` ]
 export const DELIVER = [ `idle`, `now` ]
 export const ATTACHMENT_TYPES = [ `png`, `jpg`, `webp`, `gif` ]
+export const REPORT_ROLES = [ `user`, `assistant` ]
 export const VIEW_SORTS = [ `recent`, `state` ]
 export const DENSITIES = [ `comfortable`, `compact` ]
+// Round 5 view toggles: where-we're-at rail, loops and quiet threads in Needs you / board
+export const VIEW_FLAGS = [ `where_rail`, `include_loops`, `include_quiet` ]
 
 // ── Errors ──────────────────────────────────────────────────────────
 
@@ -116,11 +126,18 @@ export const checked_text = ( text, { max_bytes = MAX_TEXT_BYTES, what = `Messag
 
 }
 
+/**
+ * Display-name characters that never belong in a name: C0/C1 controls, bidi
+ * overrides and isolates (Trojan Source look-alikes), line/paragraph
+ * separators, and lone surrogates (half an emoji).
+ */
+export const UNSAFE_NAME = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u2028\u2029]|\p{Cs}/u
+
 const checked_name = ( name, what = `Name` ) => {
 
     if( typeof name !== `string` || !name.trim() ) fail( `${ what } is empty` )
     if( name.length > MAX_NAME_CHARACTERS ) fail( `${ what } is too long` )
-    if( /[\u0000-\u001f\u007f-\u009f]/u.test( name ) ) fail( `${ what } contains control characters` )
+    if( UNSAFE_NAME.test( name ) ) fail( `${ what } contains control characters` )
 
     return name
 
@@ -132,6 +149,39 @@ const checked_time = value => {
     if( typeof value !== `string` || Number.isNaN( Date.parse( value ) ) ) fail( `Invalid time` )
 
     return value
+
+}
+
+// Character-capped free text (report questions and side-chat turns)
+const checked_chars = ( text, max, what ) => {
+
+    if( typeof text !== `string` || !text.trim() ) fail( `${ what } is empty` )
+    if( text.length > max ) fail( `${ what } is too long` )
+    if( UNSAFE_INPUT_TEXT.test( text ) ) fail( `${ what } contains unsafe control characters` )
+
+    return text
+
+}
+
+/**
+ * Validate a status report's optional question and side-chat context.
+ * @param {Object} request - `{ question?, context? }`
+ * @returns {Object} The request
+ */
+export const validate_report_fields = request => {
+
+    if( request.question !== undefined ) checked_chars( request.question, MAX_REPORT_QUESTION_CHARACTERS, `Question` )
+    if( request.context !== undefined ) {
+        const { context } = request
+        if( !Array.isArray( context ) || context.length > MAX_REPORT_CONTEXT ) fail( `Invalid report context` )
+        for( const turn of context ) {
+            exact_keys( turn, [ `role`, `text` ], [], `report context` )
+            if( !is_one_of( turn.role, REPORT_ROLES ) ) fail( `Invalid report context` )
+            checked_chars( turn.text, MAX_REPORT_CONTEXT_CHARACTERS, `Report context` )
+        }
+    }
+
+    return request
 
 }
 
@@ -194,12 +244,13 @@ const QUEUE_OP_KEYS = {
 
 /**
  * Validate a preferences patch. Every top-level key replaces that key.
- * @param {Object} patch - Subset of `{ pins, labels, label_colors, view, last_active_at, brief_seen_at }`
+ * `notes` is the exception: it merges per thread, and `null` deletes one.
+ * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, last_active_at, brief_seen_at }`
  * @returns {Object} The patch
  */
 export const validate_prefs_patch = patch => {
 
-    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `view`, `last_active_at`, `brief_seen_at` ], `preferences` )
+    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `last_active_at`, `brief_seen_at` ], `preferences` )
     if( !Object.keys( patch ).length ) fail( `Empty preferences patch` )
 
     if( patch.pins !== undefined ) {
@@ -222,11 +273,23 @@ export const validate_prefs_patch = patch => {
             if( typeof color !== `string` || !/^#[0-9a-f]{6}$/i.test( color ) ) fail( `Invalid label color` )
         }
     }
+    if( patch.notes !== undefined ) {
+        if( !is_object( patch.notes ) || Object.keys( patch.notes ).length > MAX_NOTES_PER_PATCH ) fail( `Invalid notes` )
+        for( const [ thread_id, note ] of Object.entries( patch.notes ) ) {
+            if( !is_identifier( thread_id ) ) fail( `Invalid notes` )
+            if( note === null ) continue
+            if( !is_object( note ) ) fail( `Invalid note` )
+            // `at` is accepted for older clients but ignored: the host stamps notes
+            exact_keys( note, [ `text` ], [ `at` ], `note` )
+            checked_chars( note.text, MAX_NOTE_CHARACTERS, `Note` )
+            if( note.at !== undefined ) checked_time( note.at )
+        }
+    }
     if( patch.view !== undefined ) {
-        exact_keys( patch.view, [], [ `sort`, `group_repo`, `density`, `rail`, `board` ], `view` )
+        exact_keys( patch.view, [], [ `sort`, `group_repo`, `density`, `rail`, `board`, ...VIEW_FLAGS ], `view` )
         if( patch.view.sort !== undefined && !is_one_of( patch.view.sort, VIEW_SORTS ) ) fail( `Invalid sort` )
         if( patch.view.density !== undefined && !is_one_of( patch.view.density, DENSITIES ) ) fail( `Invalid density` )
-        for( const flag of [ `group_repo`, `rail`, `board` ] ) {
+        for( const flag of [ `group_repo`, `rail`, `board`, ...VIEW_FLAGS ] ) {
             if( patch.view[ flag ] !== undefined && typeof patch.view[ flag ] !== `boolean` ) fail( `Invalid ${ flag }` )
         }
     }
@@ -256,6 +319,7 @@ export const validate_monitor_request = request => {
         action: [ [ ...base, `action` ], [ `created_at` ] ],
         keys: [ [ ...base, `keys` ], [ `created_at`, `expect` ] ],
         queue: [ [ ...base, ... QUEUE_OP_KEYS[ request.op ]?.[ 0 ] || [ `op` ]  ], [ `created_at` ] ],
+        report: [ base, [ `created_at`, `question`, `context` ] ],
     }
     exact_keys( request, ...shapes[ kind ] )
 
@@ -278,6 +342,7 @@ export const validate_monitor_request = request => {
         if( request.expect !== undefined && !/^[0-9a-f]{8}$/.test( request.expect ) ) fail( `Invalid question fingerprint` )
     }
     if( kind === `queue` ) validate_queue_op( request )
+    if( kind === `report` ) validate_report_fields( request )
 
     return request
 
@@ -293,6 +358,8 @@ const HOST_SHAPES = {
     restart: [ [ `babysit_id`, `epoch` ], [ `force` ] ],
     freeze: [ [ `babysit_id`, `epoch` ], [ `unfreeze` ] ],
     archive: [ [ `babysit_id`, `epoch` ], [] ],
+    wake: [ [ `thread_id` ], [ `text`, `wake_at` ] ],
+    unarchive: [ [ `thread_id` ], [] ],
     rename: [ [ `thread_id`, `name` ], [] ],
     account: [ [ `babysit_id`, `epoch`, `account` ], [] ],
     prefs: [ [ `patch` ], [] ],
@@ -332,6 +399,11 @@ export const validate_host_request = request => {
         if( request.name !== undefined ) checked_name( request.name )
         if( request.account !== undefined ) checked_name( request.account, `Account` )
         if( request.message !== undefined ) checked_text( request.message )
+    }
+    if( kind === `wake` ) {
+        if( request.text !== undefined ) checked_text( request.text, { what: `Message` } )
+        // null clears a scheduled wake; a time sets one
+        if( request.wake_at !== undefined && request.wake_at !== null ) checked_time( request.wake_at )
     }
     if( kind === `rename` ) checked_name( request.name )
     if( kind === `account` ) checked_name( request.account, `Account` )

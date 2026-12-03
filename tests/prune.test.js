@@ -406,6 +406,32 @@ describe( `clone prune storage`, () => {
 
     } )
 
+    it( `protects a web-archived family (closed + kept) until a wake or unarchive clears the mark`, async () => {
+
+        const clone = create_clone()
+        save_session( {
+            babysit_id: `web-old`, clone_id: clone.clone_id, clone_path: clone.workspace,
+            status: `exited`, superseded_by: `web-new`, expected_open: false,
+        }, { directory: sessions_dir } )
+        // The web archive marks the current launch, then closes it like a person would
+        save_session( {
+            babysit_id: `web-new`, thread_id: `web-old`, resumed_from: `web-old`, clone_id: clone.clone_id, clone_path: clone.workspace,
+            status: `exited`, expected_open: false, close_reason: `user`, closed_at: `2026-12-01T10:00:00.000Z`,
+            archived_at: `2026-12-01T10:00:00.000Z`,
+        }, { directory: sessions_dir } )
+        const inventory = () => inspect_clone_inventory( {
+            clones_dir, sessions_dir,
+            list_tmux: async () => [], monitor_alive: () => false, inspect_container: async () => null,
+            get_cwd: () => directory,
+        } )
+        expect( ( await inventory() ).clones[0] ).toMatchObject( { status: `protected: archived`, available: false } )
+
+        // Un-archived (wake / unarchive clear archived_at on every launch): an ordinary closed clone again
+        update_session( `web-new`, { archived_at: null }, { directory: sessions_dir } )
+        expect( ( await inventory() ).clones[0].status ).not.toBe( `protected: archived` )
+
+    } )
+
     it( `protects expected-open recovery families after all runtime state disappears`, async () => {
 
         const clone = create_clone()

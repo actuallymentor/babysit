@@ -38,16 +38,52 @@ const Dialog = styled.dialog`
     > header h2 { font-size: 1.125rem; margin: 0; }
     > section { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); padding: 1.25rem; }
 
-    /* Phone: a bottom sheet */
+    /* Phone: a bottom sheet, lifted above the soft keyboard (--keyboard, see use_keyboard) */
     @media (max-width: 47.99rem) {
         border-radius: 0.75rem 0.75rem 0 0;
-        margin: auto 0 0;
-        max-height: calc(100dvh - 2.5rem);
+        margin: auto 0 var(--keyboard, 0px);
+        max-height: calc(var(--visible, 100dvh) - 2.5rem);
         max-width: 100vw;
         padding-bottom: env(safe-area-inset-bottom);
         width: 100vw;
     }
 `
+
+/**
+ * Soft keyboard on the dialog, for browsers that overlay it without shrinking
+ * the layout viewport (iOS; `dvh` ignores it): `--keyboard` is the layout
+ * viewport below what is visible (the sheet's bottom margin), `--visible` the
+ * visible height (its max height, so a panned page never hides the header).
+ * Pinch-zoom shrinks the visual viewport too, so a zoomed page counts as no keyboard.
+ * @param {Object} ref - Dialog ref
+ */
+const use_keyboard = ref => useEffect( () => {
+
+    const viewport = window.visualViewport
+    if( !viewport ) return
+
+    let last = null
+    const measure = () => {
+        const zoomed = viewport.scale > 1.01
+        const covered = zoomed ? 0 : Math.max( 0, Math.round( window.innerHeight - viewport.height - viewport.offsetTop ) )
+        const visible = zoomed ? null : Math.round( viewport.height )
+        const key = `${ covered }/${ visible }`
+        if( key === last ) return
+        last = key
+        ref.current?.style.setProperty( `--keyboard`, `${ covered }px` )
+        if( visible ) ref.current?.style.setProperty( `--visible`, `${ visible }px` )
+        else ref.current?.style.removeProperty( `--visible` )
+    }
+
+    measure()
+    viewport.addEventListener( `resize`, measure )
+    viewport.addEventListener( `scroll`, measure )
+    return () => {
+        viewport.removeEventListener( `resize`, measure )
+        viewport.removeEventListener( `scroll`, measure )
+    }
+
+}, [] )
 
 /**
  * Modal sheet on the native <dialog>: focus trap, Escape and focus return.
@@ -61,6 +97,7 @@ export function Sheet( { title, close, width = `34rem`, children } ) {
     const ref = useRef( null )
     const close_ref = useRef( close )
     close_ref.current = close
+    use_keyboard( ref )
 
     useEffect( () => {
         const dialog = ref.current

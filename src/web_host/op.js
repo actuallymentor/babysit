@@ -7,8 +7,12 @@ import { cmd_restart } from '../cli/restart.js'
 import { cmd_resume } from '../cli/resume.js'
 import { cmd_freeze } from '../cli/freeze.js'
 import { inspect_docker_container_state, stop_docker_container } from '../docker/file_transport.js'
+import { update_session } from '../sessions/store.js'
+import { archive_thread, unarchive_thread } from '../threads/archive.js'
+import { THREADS_DIR } from '../utils/paths.js'
 import { write_atomic_json } from '../web_bridge/files.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
+import { IDENTIFIER } from '../web_bridge/protocol.js'
 import { authorize_workspace, read_web_roots } from './authorize.js'
 import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
 
@@ -22,13 +26,14 @@ import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
  *
  *   launch   { workspace, agent, mode, yolo, clone, loop, docker, name?, account?, config_path?, babysit_id }
  *   close    { babysit_id, epoch }
+ *   archive  { babysit_id, epoch, thread_id }          close + keep (clone, transcript, queue)
  *   restart  { babysit_id, epoch, force?, account? }   (`account` requests land here)
  *   freeze   { babysit_id, epoch, unfreeze? }
  *   resume   { babysit_id }                              latest launch of a dormant thread
  *   recover  { babysit_id }
  */
 
-export const OP_KINDS = [ `launch`, `close`, `restart`, `freeze`, `resume`, `recover` ]
+export const OP_KINDS = [ `launch`, `close`, `archive`, `restart`, `freeze`, `resume`, `recover` ]
 
 // The child already holds the lifecycle lock when it calls close_session
 const held = () => () => {}
@@ -89,6 +94,9 @@ export const run_web_op = async ( op, {
     fence = {},
     settled = closed_anyway,
     stop_container = stop_docker_container,
+    update = update_session,
+    threads_root = THREADS_DIR,
+    now = Date.now,
 } = {} ) => {
 
     const fenced = fn => with_fenced_launch( op, fn, { bridge_dir, ...fence } )
@@ -120,6 +128,26 @@ export const run_web_op = async ( op, {
     case `close`: {
         await fenced_close()
         return { message: `Closed; it will not be recovered`, ref: { babysit_id: op.babysit_id } }
+    }
+
+    case `archive`: {
+        if( op.thread_id !== undefined && !IDENTIFIER.test( String( op.thread_id ) ) ) throw new Error( `Invalid thread id` )
+        await fenced( async session => {
+            // Marks first: a close that dies half-way still leaves the clone
+            // protected (prune skips archived families) and the queue paused
+            const thread_id = op.thread_id || session.thread_id || session.babysit_id
+            try {
+                update( session.babysit_id, { archived_at: new Date( now() ).toISOString() } )
+                archive_thread( thread_id, { root: threads_root, now } )
+                await close( session, {}, { lock: held, stop } )
+            } catch ( error ) {
+                // Still running: an archive mark and a paused queue would hide it from every view
+                unarchive_thread( thread_id, { root: threads_root } )
+                update( session.babysit_id, { archived_at: null } )
+                throw error
+            }
+        } )
+        return { message: `Archived; wake it from the archive`, ref: { babysit_id: op.babysit_id, thread_id: op.thread_id } }
     }
 
     case `restart`: {

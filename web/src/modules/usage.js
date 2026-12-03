@@ -75,3 +75,23 @@ export const limit_name = ( name, agent ) => {
     return text.charAt( 0 ).toUpperCase() + text.slice( 1 )
 
 }
+
+const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode` }
+
+/**
+ * The limit with the least headroom across signed-in agents, for the
+ * sidebar's one-line meter.
+ * @param {Object} usage - Snapshot usage (`{ agents: [{ agent, account, status, limits }] }`)
+ * @returns {{ name: string, percent: number }|null} Agent (· account) and percent used, or null
+ */
+export const tightest_limit = usage => ( usage?.agents || [] )
+    .filter( agent => agent.status !== `unauthenticated` )
+    .flatMap( agent => ( agent.limits || [] ).map( limit => ( {
+        name: [ AGENT_NAMES[ agent.agent ] || agent.agent, agent.account ].filter( Boolean ).join( ` · ` ),
+        percent: used_percent( limit ),
+    } ) ) )
+    .filter( entry => Number.isFinite( entry.percent ) )
+    .sort( ( first, second ) => second.percent - first.percent )[ 0 ] || null
+
+/** Meter color: brand, amber above 80%, red at the limit. */
+export const usage_tone = percent => percent >= 100 ? `var(--critical)` : percent > 80 ? `var(--warning)` : `var(--primary)`

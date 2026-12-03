@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { normalize_question } from '../server/protocol.js'
+import { normalize_question as client_normalize } from '../src/modules/question.js'
 import { needs_you } from '../server/views.js'
 import { accepts_keys, key_of, text_batches } from '../src/modules/terminal_keys.js'
 
@@ -21,6 +22,12 @@ test( `normalize_question: keeps the shape, drops junk, needs two options`, () =
     assert.equal( normalize_question( { options: [ { label: `one` } ] } ), null )
     assert.equal( normalize_question( `nope` ), null )
     assert.equal( normalize_question( { ...QUESTION, options: Array.from( { length: 20 }, ( _, index ) => ( { label: `o${ index }` } ) ) } ).options.length, 9 )
+} )
+
+test( `client and server normalize questions the same way`, () => {
+    for( const raw of [ QUESTION, { ...QUESTION, fingerprint: `0a1b2c3d`, context: [ `x`.repeat( 300 ) ], truncated: true }, { options: [] }, null ] ) {
+        assert.deepEqual( client_normalize( raw ), normalize_question( raw ) )
+    }
 } )
 
 test( `normalize_question keeps a valid host fingerprint only`, () => {

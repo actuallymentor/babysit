@@ -15,6 +15,7 @@ import { can } from '../../modules/data.js'
 import { dismiss_toast, set_ui, use_store, watch_session } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
 import { accepts_keys, key_of, text_batches } from '../../modules/terminal_keys.js'
+import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
 
 // ── Toasts ──────────────────────────────────────────────────────────
 
@@ -61,14 +62,38 @@ const DangerButton = styled( Button )`
     color: var(--background);
 `
 
+const NoteField = styled.label`
+    display: grid;
+    gap: 0.375rem;
+
+    > span { color: var(--muted); font-size: 0.8125rem; font-weight: 600; }
+    textarea { background: var(--background); border: 1px solid var(--line); border-radius: 0.5rem; color: var(--text); font: inherit; min-height: 4.5rem; padding: 0.5rem 0.625rem; resize: vertical; }
+    textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); outline: none; }
+`
+
+/**
+ * Yes/no sheet. With `confirm.note` (a string, maybe empty) it also offers a
+ * "Note to self" field and resolves `{ note }` on confirm instead of `true`.
+ */
 function Confirm( { confirm } ) {
+    const with_note = typeof confirm.note === `string`
+    const [ note, set_note ] = useState( confirm.note || `` )
     const finish = answer => {
         set_ui( { confirm: null } )
-        confirm.resolve( answer )
+        confirm.resolve( answer && with_note ? { note } : answer )
     }
     const Primary = confirm.danger ? DangerButton : Button
     return <Sheet close={ () => finish( false ) } title={ confirm.title } width="26rem">
         { confirm.body && <p style={ { margin: 0 } }>{ confirm.body }</p> }
+        { with_note && <NoteField>
+            <span>Note to self (optional, only you see it)</span>
+            <textarea data-note maxLength={ 500 } onChange={ event => set_note( event.target.value ) } onKeyDown={ event => {
+                if( event.key === `Enter` && ( event.metaKey || event.ctrlKey ) ) {
+                    event.preventDefault()
+                    finish( true )
+                }
+            } } placeholder="What still needs doing?" value={ note } />
+        </NoteField> }
         <Actions>
             <Button $quiet onClick={ () => finish( false ) } type="button">Cancel</Button>
             <Primary autoFocus data-confirm onClick={ () => finish( true ) } type="button">{ confirm.action }</Primary>
@@ -268,6 +293,8 @@ function Terminal( { session, typing: start_typing } ) {
 
     useEffect( () => watch_session( session.session_id ), [ session.session_id ] )
     useEffect( () => () => drop_typing( session.session_id ), [ session.session_id ] )
+    const current = detail || session
+    const need = use_model().rows.find( row => row.session.session_id === session.session_id )?.needs || null
 
     // Follow the bottom, where the agent's prompt lives, unless you scrolled up to read
     const pinned = useRef( true )
@@ -329,6 +356,11 @@ function Terminal( { session, typing: start_typing } ) {
             <input aria-label="Text to type" autoCapitalize="off" autoComplete="off" onChange={ event => set_text( event.target.value ) } placeholder="Type text (no Enter)" spellCheck="false" value={ text } />
             <Button disabled={ !text } type="submit">Type</Button>
         </TypeRow> }
+
+        { /* Why this thread sits where it does in Needs you */ }
+        <h3 style={ { fontSize: `0.875rem`, margin: 0 } }>Why it's here</h3>
+        <Notice>{ needs_verdict( current, need ) }</Notice>
+        <Tools aria-label="Triage facts">{ needs_facts( current ).map( ( [ label, value ] ) => <li key={ label }><code>{ label }</code> <span>{ value }</span></li> ) }</Tools>
 
         <h3 style={ { fontSize: `0.875rem`, margin: 0 } }>Recent tool calls</h3>
         { tools.length === 0 ? <Notice>No tool records yet.</Notice> : <Tools>

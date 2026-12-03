@@ -1,8 +1,9 @@
 import { wait } from 'mentie'
 import { log } from '../utils/log.js'
 import { capture_pane } from '../tmux/capture.js'
+import { without_ghost_text } from '../tmux/ghost_text.js'
 import { send_keys } from '../tmux/send.js'
-import { has_session, kill_session, mark_idle, set_agent_status, set_next_turn, set_session_model } from '../tmux/session.js'
+import { has_session, kill_session, mark_idle, mark_read, set_agent_status, set_next_turn, set_session_model } from '../tmux/session.js'
 import { model_from_screen } from '../agents/model_screen.js'
 import { IdleTracker, strip_ansi, evaluate_rule, idle_timeout_for } from './matcher.js'
 import { execute_action } from './actions.js'
@@ -102,7 +103,7 @@ export const agent_exit_status = ( output = ``, sentinel = null ) => {
  * Publish an activity transition, retaining the previous state on failure so
  * the monitor retries next tick. Going idle stamps the idle stretch: a
  * finished turn (running or waiting → idle) restarts its age and marks the
- * session unread when nobody is attached; a monitor's first observation has
+ * session unread; a turn starting from idle clears it; a monitor's first observation has
  * no previous state and only fills in a missing age (see mark_idle).
  * @param {Object} options
  * @param {string} options.session_name - Babysit tmux session name
@@ -110,6 +111,7 @@ export const agent_exit_status = ( output = ``, sentinel = null ) => {
  * @param {'idle'|'running'|'waiting'|null} options.last_agent_status - Last published activity
  * @param {Function} [options.publish=set_agent_status] - Tmux publisher seam
  * @param {Function} [options.mark=mark_idle] - Idle/unread stamp seam
+ * @param {Function} [options.clear=mark_read] - Unread clear seam (a new turn started)
  * @returns {Promise<'idle'|'running'|'waiting'|null>} Last successfully published activity
  */
 export const publish_agent_status = async ( {
@@ -118,6 +120,7 @@ export const publish_agent_status = async ( {
     last_agent_status,
     publish = set_agent_status,
     mark = mark_idle,
+    clear = mark_read,
 } ) => {
 
     if( agent_status === last_agent_status ) return last_agent_status
@@ -128,6 +131,11 @@ export const publish_agent_status = async ( {
     if( agent_status === `idle` && last_agent_status !== `idle` ) {
         await mark( session_name, { finished: [ `running`, `waiting` ].includes( last_agent_status ) } )
     }
+
+    // A new turn supersedes the unread one: the person (or the queue) answered it.
+    // Spurious flips self-heal, the turn's end stamps unread again
+    if( agent_status === `running` && last_agent_status === `idle` ) await clear( session_name )
+
     return agent_status
 
 }
@@ -379,7 +387,8 @@ export const start_monitor = async ( {
             // Capture pane output
             let raw_output
             try {
-                raw_output = await capture_pane_fn( agent_target )
+                // Styled, so readiness can tell Claude's dim suggested prompt from a draft
+                raw_output = await capture_pane_fn( agent_target, 5_000, { escapes: true } )
             } catch {
                 log.debug( `Failed to capture pane, session may be closing` )
                 await wait_fn( POLL_INTERVAL_MS )
@@ -477,7 +486,10 @@ export const start_monitor = async ( {
                     if( limit_shown && !limit_seen ) thread.event( `limit`, `Usage limit reached` )
                     limit_seen = limit_shown
                     thread.observe( {
-                        screen: clean_output,
+                        // After a turn Claude pre-fills its composer with a dim suggestion;
+                        // as plain text it reads as a draft and the thread never gets ready
+                        // Claude only: Codex knows its empty composer by its dim placeholder
+                        screen: agent?.name === `claude` ? without_ghost_text( raw_output ) : clean_output,
                         activity: agent_status,
                         turn,
                         idle_seconds,

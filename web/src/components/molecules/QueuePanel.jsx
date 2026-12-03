@@ -1,11 +1,13 @@
 import { useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, Clock, GripVertical, Hourglass, ListOrdered, Pause, Pencil, Play, Repeat, RotateCw, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, Clock, GripVertical, Hourglass, ListOrdered, Pause, Pencil, Play, Repeat, RotateCw, Send, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
-import { can, host_op, queue_op } from '../../modules/data.js'
-import { submit, toast } from '../../modules/store.js'
+import { await_request, can, host_op, message_op, new_request_id, queue_op, send_op } from '../../modules/data.js'
+import { remember_send, submit, toast } from '../../modules/store.js'
+import { confirm } from '../../modules/actions.js'
+import { has_due_items, hold_reason } from '../../modules/queue_hold.js'
 import { clock } from '../../modules/format.js'
 
 // Opens above the composer; the list scrolls inside so the composer stays put
@@ -112,15 +114,17 @@ export const waiting_items = queue => queue.items.filter( item => item.state !==
  * @param {Object} props
  * @param {Object} props.queue - `{ paused, items }`
  * @param {boolean} props.open - The list is showing
+ * @param {Object} [props.session] - Live session, to say when items are on hold
  * @param {Function} props.toggle - Open or close the list
  */
-export function QueueChip( { queue, open, toggle } ) {
+export function QueueChip( { queue, session, open, toggle } ) {
     const items = waiting_items( queue )
     if( !items.length ) return null
     const uncertain = items.some( item => item.state === `uncertain` )
     const next = TRIGGER[ items[ 0 ].trigger ]
-    const when = uncertain ? `delivery uncertain` : queue.paused ? `paused` : `next ${ next.label( items[ 0 ] ) }`
-    return <Chip $uncertain={ uncertain } aria-controls="queue-panel" aria-expanded={ open } onClick={ toggle } type="button">
+    const held = !queue.paused && has_due_items( items ) && hold_reason( session )
+    const when = uncertain ? `delivery uncertain` : queue.paused ? `paused` : held ? `on hold: ${ held.short }` : `next ${ next.label( items[ 0 ] ) }`
+    return <Chip $uncertain={ uncertain } aria-controls="queue-panel" aria-expanded={ open } onClick={ toggle } title={ held?.long } type="button">
         { uncertain ? <TriangleAlert aria-hidden="true" strokeWidth={ 1.5 } /> : <ListOrdered aria-hidden="true" strokeWidth={ 1.5 } /> }
         <span>{ items.length } queued<small> · { when }</small></span>
         <ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
@@ -141,6 +145,8 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
 
     const [ editing, set_editing ] = useState( null )
     const [ drag, set_drag ] = useState( null )
+    // The item Send now is moving, so a double click can't send it twice
+    const [ skipping, set_skipping ] = useState( null )
     const [ over, set_over ] = useState( null )
 
     const done = <Button $bare $icon aria-label="Close queue" onClick={ close } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
@@ -167,6 +173,51 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
         run( { op: `move`, item_id: item.id, to: rest.indexOf( items[ to ] ) + after }, `Reorder` )
     }
 
+    /**
+     * Skip the line. A plain item leaves the queue first and is typed only once
+     * the monitor confirms the removal, so it can't go out twice; a rejected
+     * message puts it back at the end. Requests skip the offline outbox: a
+     * half-done skip must fail loudly, not replay later. A loop's repeat item
+     * stays and sends a copy. Not offered for ask answers (Asks has its own),
+     * uncertain or multi-step items, or while the agent waits on a dialog, a
+     * login or startup, or is frozen.
+     */
+    const send_now = async item => {
+        if( skipping ) return
+        if( session.blocked === `unknown` && !await confirm( { title: `Send now?`, body: `${ session.agent === `claude` ? `Claude` : `The agent` }'s input box may hold unsent text; this message is typed after it.`, action: `Send now` } ) ) return
+        set_skipping( item.id )
+        try {
+            const fail = message => toast( `Send now: ${ message }`, { error: true } )
+            if( item.trigger !== `repeat` ) {
+                const removal = queue_op( session, { op: `remove`, item_id: item.id } )
+                await send_op( removal )
+                const removed = await await_request( session.session_id, removal.body.request_id )
+                if( removed.status !== `accepted` ) return fail( removed.message || `the queue didn't confirm; nothing was sent` )
+            }
+            const message = message_op( session, item.text )
+            remember_send( message.body.request_id, item.text, session.session_id )
+            // A lost response is not a refusal: the request may have landed, so ask for its verdict either way
+            await send_op( message ).catch( () => null )
+            const typed = await await_request( session.session_id, message.body.request_id )
+            if( item.trigger === `repeat` || typed.status === `accepted` ) return
+            if( ![ `rejected`, `failed` ].includes( typed.status ) ) return fail( `delivery not confirmed yet. Check the thread before sending "${ item.text.slice( 0, 60 ) }" again.` )
+            const { text, trigger, at, busy } = item
+            const restore = queue_op( session, { op: `add`, item: { id: new_request_id(), text, trigger, busy, ...trigger === `at` && { at } } } )
+            await send_op( restore ).catch( () => null )
+            const restored = await await_request( session.session_id, restore.body.request_id )
+            fail( restored.status === `accepted`
+                ? `${ typed.message || `not delivered` }. It's back in the queue.`
+                : `${ typed.message || `not delivered` }, and it couldn't go back in the queue: "${ text }"` )
+        } catch ( error ) {
+            toast( `Send now: ${ error.message }`, { error: true } )
+        } finally {
+            set_skipping( null )
+        }
+    }
+    const can_send_now = item => session?.live && session.status !== `frozen` && [ null, `background`, `unknown` ].includes( session.blocked ) && item.source !== `ask` && item.state === `pending`
+        // A multi-step item (=== between steps) goes one step per idle; raw, it would resend done steps
+        && !/^={3,}$/m.test( item.text )
+
     const save = item => {
         if( !editing.text.trim() ) return
         run( { op: `update`, item: { id: item.id, text: editing.text } }, `Edit queue item` )
@@ -190,6 +241,8 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
                 { done }
             </div>
         </header>
+
+        { !queue.paused && has_due_items( items ) && hold_reason( session ) && <Notice>On hold. { hold_reason( session ).long }</Notice> }
 
         <ol aria-label="Queued messages">
             { items.map( ( item, index ) => {
@@ -222,6 +275,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
                         { editing?.id === item.id
                             ? <Button onClick={ () => save( item ) } type="button">Save</Button>
                             : <>
+                                { can_send_now( item ) && <Button $bare $icon aria-label="Send now" disabled={ Boolean( skipping ) } onClick={ () => send_now( item ) } title={ item.trigger === `repeat` ? `Send a copy now; the loop keeps its schedule` : `Send now` } type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
                                 <Button $bare $icon aria-label="Move up" disabled={ index === 0 } onClick={ () => move( item, index - 1 ) } type="button"><ArrowUp aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                                 <Button $bare $icon aria-label="Move down" disabled={ index === items.length - 1 } onClick={ () => move( item, index + 1 ) } type="button"><ArrowDown aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                                 <Button $bare $icon aria-label="Edit" disabled={ item.state === `sending` } onClick={ () => set_editing( { id: item.id, text: item.text } ) } type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>

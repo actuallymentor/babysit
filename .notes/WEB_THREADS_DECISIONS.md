@@ -60,3 +60,21 @@ Source of truth for the redesign. Raw picks: artifacts listed in WEB_THREADS_RED
 - Keep React + styled-components, new app shell; ambitious OK
 - Parallel lanes → one long-lived branch → main at end
 - Done = npm run test:all green + new e2e (launch/queue/asks) + real-browser click-through desktop+phone. Parallelize test suites; e2e no longer than needed
+
+## Round 5 (2026-12-01)
+- Summary/TL;DR/where-we're-at model = family WORKHORSE (Claude Opus, Codex/OpenCode gpt-6.2-sol), not the smallest. Supersedes "smallest model" above
+- Where we're at = side rail (variant C) + on-demand "Status report" button: a side chat with a good model (done / happening / next), never automatic
+- Turn cards (all collapsed by default, latest too); loops section (escalate ask/stuck/auth only); archive = close + keep clone/transcript/queue + wake triggers; repo order 30-min margin + hover freeze; rows with state edge
+
+## Round 6 (2026-12-02)
+- Picks artifact: https://claude.ai/artifact/N7z65FvQnXYtoTMZ8Cw5yx — db `picks/<id>` = `{choice, comment}` (ids: quiet archive note board system remove search inactive settings minimal)
+- Quiet dropped: parked threads stay in place, rendered inactive (muted title + hollow glyph, no opacity). Swipe left = Archive (confirm w/ note field)
+- Note to self: host prefs `notes[thread_id] = {text, at}`; never reaches the agent. Archive dialog field, thread sticky, archive/history row line 2, board chip
+- Inbox renamed Board; full-height columns; host/usage off the board → sidebar footer meter + Settings → System
+- Outbox + Asks pages removed (UI only; backend/CLI kept). Phone tabs: Board · Threads · New
+- Search = icon next to New, expands inline; `/` still works
+- Settings = bottom-left gear → centered modal (Appearance, Lists, System, Shortcuts, Account). **Overrides ~/.agents/preferences "top-right hamburger" — do NOT edit that file (user rule); this note is the record**
+- Sidebar: compact default, no line 2, need reason replaces time, no nav row, no Loops count pill
+- Collapsed rail: section icons only (flyout per section), never auto-expands; section open/closed persisted
+- Status report answers render as markdown
+- Board: Running + Waiting merged into one "Working" column (cards keep their badges) → Needs you · Working · Idle

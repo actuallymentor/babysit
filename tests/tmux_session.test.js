@@ -207,13 +207,13 @@ describe( `list_sessions format compatibility`, () => {
         } )
 
         expect( result ).toEqual( [
-            // No input since the stamp: unread. Input after it: read. Attach alone
-            // bumps activity to the attach second, which does not count.
+            // The stamp alone decides: tmux activity (keys, attach, mouse hover) never
+            // clears it; mark_read and the next turn do
             { name: `babysit_idle`, attached: false, created: `123`, agent_status: `idle`, unread: true, idle_since: 200, next_turn: 1800, last_opened: null, shelved_since: null, pane_title: null },
-            { name: `babysit_running`, attached: false, created: `124`, agent_status: `running`, unread: false, idle_since: 200, next_turn: null, last_opened: null, shelved_since: null, pane_title: null },
+            { name: `babysit_running`, attached: false, created: `124`, agent_status: `running`, unread: true, idle_since: 200, next_turn: null, last_opened: null, shelved_since: null, pane_title: null },
             { name: `babysit_waiting`, attached: false, created: `125`, agent_status: `waiting`, unread: false, idle_since: null, next_turn: null, last_opened: null, shelved_since: 400, pane_title: `✳ Fix: the bug` },
             { name: `babysit_looked`, attached: false, created: `126`, agent_status: `idle`, unread: true, idle_since: 200, next_turn: null, last_opened: 300, shelved_since: null, pane_title: null },
-            { name: `babysit_typed`, attached: false, created: `127`, agent_status: `idle`, unread: false, idle_since: 200, next_turn: null, last_opened: 300, shelved_since: null, pane_title: null },
+            { name: `babysit_typed`, attached: false, created: `127`, agent_status: `idle`, unread: true, idle_since: 200, next_turn: null, last_opened: 300, shelved_since: null, pane_title: null },
         ] )
     } )
 
@@ -256,6 +256,7 @@ describe( `mark_idle`, () => {
         expect( sets( calls ) ).toEqual( [
             [ `-t`, `=babysit_one:`, `@babysit_idle_since`, `1700000000` ],
             [ `-t`, `=babysit_one:`, `@babysit_unread_since`, `1700000000` ],
+            [ `-t`, `=babysit_one:`, `@babysit_unread_v2`, `1` ],
         ] )
     } )
 
@@ -263,7 +264,7 @@ describe( `mark_idle`, () => {
         const { calls, run_command } = runner( `attached` )
 
         expect( await mark_idle( `babysit_one`, { run_command, now } ) ).toBe( true )
-        expect( sets( calls ).map( args => args[2] ) ).toEqual( [ `@babysit_idle_since`, `@babysit_unread_since` ] )
+        expect( sets( calls ).map( args => args[2] ) ).toEqual( [ `@babysit_idle_since`, `@babysit_unread_since`, `@babysit_unread_v2` ] )
     } )
 
     it( `only fills a missing age on a first observation`, async () => {
@@ -271,6 +272,28 @@ describe( `mark_idle`, () => {
 
         expect( await mark_idle( `babysit_one`, { finished: false, run_command, now } ) ).toBe( false )
         expect( sets( calls ) ).toEqual( [ [ `-o`, `-t`, `=babysit_one:`, `@babysit_idle_since`, `1700000000` ] ] )
+    } )
+
+    it( `settles a pre-2.18 stamp once on a first observation: input after it meant read`, async () => {
+        const stamps = values => {
+            const calls = []
+            const run_command = async ( command, args ) => {
+                calls.push( args )
+                return args.includes( `display-message` ) ? `${ values }\n` : ``
+            }
+            return { calls, run_command }
+        }
+        const typed = stamps( `1700000500:1700000100:1700000200` )
+        await mark_idle( `babysit_one`, { finished: false, run_command: typed.run_command, now } )
+        expect( sets( typed.calls ).at( -1 ) ).toEqual( [ `-u`, `-t`, `=babysit_one:`, `@babysit_unread_since` ] )
+
+        // Attach alone never counted, and neither does no stamp
+        // Stamps written since 2.18 carry the marker and are never settled
+        for( const values of [ `1700000300:1700000300:1700000200`, `1700000500:1700000100:`, `1700000500:1700000100:1700000200:1` ] ) {
+            const looked = stamps( values )
+            await mark_idle( `babysit_one`, { finished: false, run_command: looked.run_command, now } )
+            expect( sets( looked.calls ).some( args => args.includes( `-u` ) ) ).toBe( false )
+        }
     } )
 
     it( `mark_read unsets the unread stamp on the exact session`, async () => {

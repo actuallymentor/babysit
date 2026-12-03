@@ -11,6 +11,8 @@ const AGENT_STATUS_OPTION = `@babysit_agent_status`
 // Epoch seconds: start of the current idle stretch, and of an unseen one
 const IDLE_OPTION = `@babysit_idle_since`
 const UNREAD_OPTION = `@babysit_unread_since`
+// Set beside every stamp written since unread became the stamp alone (2.18)
+const UNREAD_V2_OPTION = `@babysit_unread_v2`
 const SHELVED_OPTION = `@babysit_shelved_since`
 const MODEL_OPTION = `@babysit_model`
 // Idle rules: epoch seconds of the next automated turn while idle, else the activity word
@@ -372,9 +374,25 @@ export const get_session_attachment = async ( session_name, { run_command = run 
 }
 
 /**
+ * Until 2.18 any tmux input after the unread stamp meant read, so an old stamp
+ * can outlive a reply someone already answered in the terminal. Unread is the
+ * stamp alone now: a monitor's first look settles such a stamp the old way,
+ * once, instead of resurrecting it. Stamps written since carry `@babysit_unread_v2`
+ * and are never touched: keys and mouse are indistinguishable.
+ * @param {string} target - Exact tmux target
+ * @param {Function} run_command - Command runner seam
+ * @returns {Promise<void>}
+ */
+const settle_legacy_unread = async ( target, run_command ) => {
+    const output = await run_command( `tmux`, [ `-L`, TMUX_SOCKET, `display-message`, `-p`, `-t`, target, `#{session_activity}:#{session_last_attached}:#{${ UNREAD_OPTION }}:#{${ UNREAD_V2_OPTION }}` ] ).catch( () => `` )
+    const [ activity, last_attached, since, migrated ] = String( output ).trim().split( `:` ).map( value => Number( value ) || 0 )
+    if( since && !migrated && activity > Math.max( since, last_attached ) ) await run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-u`, `-t`, target, UNREAD_OPTION ] ).catch( () => {} )
+}
+
+/**
  * Stamp the start of an idle stretch. A finished turn stamps `@babysit_idle_since`
  * and `@babysit_unread_since`, attached or not: an open terminal is not proof
- * anyone read it. `list_sessions` reads unread until a human touches the session
+ * anyone read it. It stays unread until marked read or the next turn starts
  * (see `is_unread`). A monitor's first look at an idle agent (start, recovery)
  * only stamps idle-since when none is set (`-o`), so restarts neither reset
  * the age nor mark anything unread. Cosmetic: failures are only logged.
@@ -396,11 +414,13 @@ export const mark_idle = async ( session_name, { finished = true, run_command = 
         // -o refuses to overwrite: an already-set stamp keeps its age
         if( !finished ) {
             await set( `-o`, `-t`, target, IDLE_OPTION, stamp ).catch( () => {} )
+            await settle_legacy_unread( target, run_command )
             return false
         }
 
         await set( `-t`, target, IDLE_OPTION, stamp )
         await set( `-t`, target, UNREAD_OPTION, stamp )
+        await set( `-t`, target, UNREAD_V2_OPTION, `1` ).catch( () => {} )
         return true
 
     } catch ( error ) {
@@ -411,8 +431,7 @@ export const mark_idle = async ( session_name, { finished = true, run_command = 
 }
 
 /**
- * Clear the unread stamp: input that bypasses tmux's key handling (web bridge
- * messages arrive as paste buffers) and so never moves `session_activity`.
+ * Clear the unread stamp: an explicit mark read, a web reply, or a new turn.
  * Cosmetic: failures are only logged.
  * @param {string} session_name - Babysit tmux session name
  * @param {Object} [options]
@@ -489,18 +508,15 @@ export const shelve_session = async ( session_name, { run_command = run, now = D
 }
 
 /**
- * Unread: a turn ended and no human input reached tmux since. Keys and mouse
- * (scroll) bump `session_activity`; agent output and send-keys do not. Attach
- * also bumps it, to the attach second, so activity must beat `session_last_attached`
- * too: merely looking keeps it unread. Epoch seconds; same-second input stays unread.
+ * Unread: a turn ended and nobody dealt with it yet. Cleared by mark_read
+ * (web, `watch` space, shelve) and by the next turn starting (monitor).
+ * Not by `session_activity`: Claude asks for any-motion mouse reports, so with
+ * `mouse on` merely hovering over an attached terminal bumps it (measured,
+ * tmux 3.5a). Keys and motion are indistinguishable there.
  * @param {Object} stamps - Epoch-second strings from tmux
  * @returns {boolean}
  */
-const is_unread = ( { unread_since, activity, last_attached } ) => {
-    const since = Number( unread_since ) || 0
-    if( !since ) return false
-    return ( Number( activity ) || 0 ) <= Math.max( since, Number( last_attached ) || 0 )
-}
+const is_unread = ( { unread_since } ) => Number( unread_since ) > 0
 
 /**
  * List all babysit tmux sessions
@@ -524,10 +540,10 @@ export const list_sessions = async ( { strict = false, run_command = run } = {} 
         return output.split( `\n` )
             .filter( line => line.startsWith( `babysit_` ) )
             .map( line => {
-                const [ name, tmux_status, created, stored_agent_status, last_attached, activity, unread_since, idle_stamp, next_stamp, shelved_stamp, ...title_parts ] = line.split( `:` )
+                const [ name, tmux_status, created, stored_agent_status, last_attached, , unread_since, idle_stamp, next_stamp, shelved_stamp, ...title_parts ] = line.split( `:` )
                 const agent_status = [ `idle`, `waiting` ].includes( stored_agent_status ) ? stored_agent_status : `running`
                 const attached = tmux_status === `attached`
-                const unread = is_unread( { unread_since, activity, last_attached } )
+                const unread = is_unread( { unread_since } )
                 const idle_since = Number( idle_stamp ) > 0 ? Number( idle_stamp ) : null
                 // Only a number is a countdown; `running`/`waiting` mean none is ticking
                 const next_turn = Number( next_stamp ) > 0 ? Number( next_stamp ) : null

@@ -121,29 +121,29 @@ try {
     writeFileSync( state_file, initial_state )
     await page.waitForSelector( `[data-thread="mobile-session"]`, { timeout: 10_000 } )
 
-    // The hamburger opens a full-height side drawer with a focus trap
-    const open_menu = async () => {
-        await page.click( `[aria-label="App menu"]` )
+    // The gear opens Settings full screen on a phone, with a focus trap
+    const open_settings = async () => {
+        await page.click( `[aria-label="Settings"]` )
         await page.waitForFunction( () => {
-            const drawer = document.querySelector( `#app-menu` )
-            return drawer.open && drawer.getAnimations().every( animation => animation.playState === `finished` )
+            const dialog = document.querySelector( `#settings` )
+            return dialog?.open && dialog.getAnimations().every( animation => animation.playState === `finished` )
         } )
     }
-    await open_menu()
-    const bounds = await page.$eval( `#app-menu`, element => {
-        const { top, bottom, right } = element.getBoundingClientRect()
-        return { top, bottom, right, height: innerHeight, width: innerWidth }
+    await open_settings()
+    const bounds = await page.$eval( `#settings`, element => {
+        const { top, bottom, left, right } = element.getBoundingClientRect()
+        return { top, bottom, left, right, height: innerHeight, width: innerWidth }
     } )
-    assert.deepEqual( [ bounds.top, bounds.bottom, bounds.right ], [ 0, bounds.height, bounds.width ] )
-    assert.equal( await page.$eval( `#app-menu`, element => element.contains( document.activeElement ) ), true )
+    assert.deepEqual( [ bounds.top, bounds.bottom, bounds.left, bounds.right ], [ 0, bounds.height, 0, bounds.width ] )
+    assert.equal( await page.$eval( `#settings`, element => element.contains( document.activeElement ) ), true )
     await page.keyboard.press( `Escape` )
-    await page.waitForFunction( () => !document.querySelector( `#app-menu` ).open )
-    assert.equal( await page.$eval( `[aria-label="App menu"]`, element => element === document.activeElement ), true )
+    await page.waitForFunction( () => !document.querySelector( `#settings` ) )
+    assert.equal( await page.$eval( `[aria-label="Settings"]`, element => element === document.activeElement ), true )
 
     // Reading preferences follow the OS until overridden, then survive reloads
     await page.emulateMediaFeatures( [ { name: `prefers-color-scheme`, value: `dark` } ] )
     const dark_background = await page.$eval( `html`, element => getComputedStyle( element ).backgroundColor )
-    await open_menu()
+    await open_settings()
     await page.click( `[aria-label="Theme"] [role="radio"]:nth-child(2)` )
     await page.waitForFunction( background => getComputedStyle( document.documentElement ).backgroundColor !== background, {}, dark_background )
     const light_background = await page.$eval( `html`, element => getComputedStyle( element ).backgroundColor )
@@ -152,10 +152,10 @@ try {
     await page.reload( { waitUntil: `networkidle2` } )
     assert.equal( await page.$eval( `html`, element => getComputedStyle( element ).backgroundColor ), light_background )
     assert.ok( await page.$eval( `html`, element => parseFloat( getComputedStyle( element ).fontSize ) ) > original_size )
-    await open_menu()
+    await open_settings()
     await page.click( `[aria-label="Theme"] [role="radio"]:nth-child(1)` )
     await page.click( `[aria-label="Decrease text size"]` )
-    await page.click( `[aria-label="Close menu"]` )
+    await page.click( `[aria-label="Close settings"]` )
 
     // Thread page: sanitized markdown, copyable code, no page-wide horizontal scroll
     await page.goto( `${ origin }/t/mobile-session`, { waitUntil: `networkidle2` } )
@@ -202,10 +202,15 @@ try {
 
     // Update app + log out (phone threads hide the top bar: go home first)
     await page.goto( origin, { waitUntil: `networkidle2` } )
-    await open_menu()
+    const open_account = async () => {
+        await open_settings()
+        await page.click( `nav[aria-label="Settings sections"] ::-p-text(Account)` )
+        await page.waitForSelector( `[role="region"][aria-label="Account"]` )
+    }
+    await open_account()
     await Promise.all( [ page.waitForNavigation( { waitUntil: `networkidle2` } ), page.click( `button[title="Clear the app cache and reload"]` ) ] )
     await page.waitForSelector( `nav[aria-label="Main"]` )
-    await open_menu()
+    await open_account()
     await page.locator( `::-p-text(Log out)` ).click()
     await page.waitForSelector( `input[name="access-key"]` )
     assert.equal( await page.evaluate( async () => ( await fetch( `/api/sessions` ) ).status ), 401 )

@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.20.0 — 2026-12-03
+## 2.22.0 — 2026-12-03
 
 ### Added
 - Web: numbered-choice dialogs (Claude AskUserQuestion, permission/limit prompts; Codex request_user_input; OpenCode question tool) show as a question card; tap an option to answer. Permission prompts show the command they approve; an answer is refused if the dialog changed before it arrived. Multi-select toggles, "Next question" moves on, free-text rows open the terminal.
@@ -8,8 +8,158 @@
 - Web terminal drawer: "Send keys…" and the debug drawer are one sheet (⋯ → Terminal…). Type into the live snapshot (every key incl. Esc/Tab goes to the agent), paste, a text field for phones, and a wider key pad (arrows, Shift-Tab, Space, Backspace).
 
 ### Changed
-- Web thread header: Archive and a red Close replace Mark read and Pin (both now in ⋯). Thread menus nest Organise and Session in collapsible groups; Terminal…, Archive and Close stay up front. "Debug drawer" is now just "Terminal".
+- Web thread header: Archive and a red Close replace ⓘ and Pin (thread info and pin now in ⋯). Thread menus nest Organise and Session in collapsible groups; Terminal…, Archive and Close stay up front. "Debug drawer" is now just "Terminal".
 - Key requests accept single characters and more named keys (`typing` capability); running sessions need a restart for those, the old six keys still work. Keys are never queued offline.
+
+## 2.21.3 — 2026-12-03
+
+### Fixed
+- Auto-title: a short custom launch prompt no longer swallows your first message ("Fix" vs "Fix login"); a thread-store hiccup can't skip that turn's summary; a cut emoji never ends on a joiner.
+
+## 2.21.2 — 2026-12-03
+
+### Fixed
+- Auto-title never overwrites a rename that lands while the model thinks (decided and written under the thread lock; manual renames write meta, then the record).
+- Auto-title skips text Babysit types itself: a custom `initial_prompt` without the marker, loop/watchdog prompts and rule actions (whole-message match, so "Keep going with …" from you still counts).
+- Title sanitizer: stray zero-width joiners go, emoji (skin tones too) and ZWNJ scripts stay; titles fit the 80-unit name limit.
+- CLI `--name` refuses bidi overrides like the web and `babysit rename`.
+- Phone sheets size from the visible area, so a page panned by the keyboard never hides the sheet header.
+
+## 2.21.1 — 2026-12-03
+
+### Fixed
+- Auto-title: older unnamed threads are never titled from a later message; the claim is atomic across monitors; a failed attempt is recorded (`failed`), not left pending.
+- Names (every rename path, web included) refuse bidi overrides, line separators and half emoji; auto-titles also drop invisible characters, `all` and a leading `-`.
+- Phone sheets: pinch-zoom no longer lifts the sheet like a keyboard; the repo list fits above the keyboard and footer; arrow keys scroll the list only.
+- New-thread Name placeholder says blank names come from your first message.
+
+## 2.21.0 — 2026-12-03
+
+### Added
+- Unnamed threads get a title from your first message (not Babysit's launch prompt): the summary model names it once; `--name`, `babysit rename` and web renames always win. Off with `web: { summaries: false }`.
+
+### Fixed
+- Web new-thread sheet on phones: the repo list flows inside the sheet instead of spilling under the footer and the soft keyboard; the search field scrolls to the top when the list opens. Phone sheets sit above the iOS keyboard.
+
+## 2.20.4 — 2026-12-02
+
+### Changed
+- Web: the Brief no longer opens by itself after 2 h away, on any screen (2.19.3 only stopped it on phones); open it from ⌘K or the Board. The web app stops stamping presence.
+
+## 2.20.3 — 2026-12-02
+
+### Fixed
+- Web: the Refresh button never showed against the real web server (its own action list dropped `summarize`; now shared with the monitor's protocol).
+- Refresh: waits for a transcript re-read already queued; a plain refresh leaves the turn's text and TL;DR to the turn end; a failed model call gives its text back (5 s backoff); the 30 s floor applies to every refresh and only after one succeeded.
+- A restarted monitor refreshes from the journal tail instead of "Nothing to summarize yet".
+- A turn end after a mid-turn summary still rebuilds "where we're at" (no more stuck "still working").
+- A paragraph-only summary replaces the stale structured one; the stamp falls back to the summary time.
+- The button stops at once when the session never picks up the request.
+
+## 2.20.2 — 2026-12-02
+
+### Fixed
+- Web "where we're at" Refresh: a refresh during a routine summary no longer rides that call (which could skip writing and leave the button spinning); it and a turn end queue one merged follow-up, so the turn-end summary and TL;DR pairing survive a mid-turn refresh.
+- Refresh ends on the monitor's outcome (only the outcome is published now), with "Already up to date" / "Nothing to summarize yet" when nothing changed; a slow model is no longer reported as an error.
+- One paid refresh per thread per 30 s, whoever asks; a monitor with nothing read yet makes no call; a freeze during the transcript read cancels the call.
+
+### Changed
+- The "Updated" stamp uses the real summary time only (not thread activity), ticks on its own, reads "Refreshing…" while busy, and the folded phone strip shows its age.
+
+## 2.20.1 — 2026-12-02
+
+### Added
+- Web "where we're at": an "Updated 14:32 · 6m ago" stamp (rail footer on desktop, bottom of the open strip on phones); a closed thread reads "Last summary …".
+
+## 2.20.0 — 2026-12-02
+
+### Added
+- Web "where we're at": a Refresh button (rail footer on desktop, beside the strip on phones) rewrites the summary and plan now instead of at the next turn end; spins until it lands, hover shows its age. New monitor action `summarize`; running sessions need `babysit restart` to offer it.
+
+## 2.19.3 — 2026-12-02
+
+### Changed
+- Web on phones: the Brief no longer opens by itself after 2 h away; open it from the header when wanted. Desktop unchanged.
+
+## 2.19.2 — 2026-12-02
+
+### Added
+- Web sidebar: a Group by repo toggle beside the Threads heading (same synced setting as the View menu).
+
+### Changed
+- Web sidebar: threads move up only when clearly fresher (5+ minutes) than the row above, so a busy list stops jumping; pins and the State sort's columns still apply at once. Loops settle the same way.
+
+### Fixed
+- Web: archived threads no longer also show under Recover.
+
+## 2.19.1 — 2026-12-02
+
+### Fixed
+- `babysit update` restarts the web dispatcher service (systemd/launchd) when `babysit web init` installed it. Before, the dispatcher kept running the old version after an update, so new web requests (archive with a note, notes) could be refused or run old code until a reboot.
+
+## 2.19.0 — 2026-12-02
+
+### Added
+- Web note to self: a per-thread post-it kept in host prefs, never seen by the agent. Archive dialog field, ⋯ → Add note…, thread header sticky (Edit · Clear), board card chip, Archive/History rows.
+- Web Settings modal behind a gear at the sidebar's bottom left (phone: top right): Appearance, Lists, System (usage, host, versions), Shortcuts, Account. Replaces the side menu and the About page.
+- Web sidebar footer: the tightest account limit as a one-line meter; click for Settings → System.
+- Web collapsed sidebar: section icons only (Needs you, Threads, Loops, Archive, History), each opening a flyout; it never expands by itself.
+
+### Changed
+- Web Inbox renamed Board; running and waiting share one Working column; columns fill the window and scroll on their own; host and usage moved off it.
+- Web sidebar: compact one-line rows by default (the need reason replaces the time); stored layouts reset to compact once. Search sits behind a magnifier next to New (`/` still opens it). One header row; Needs you hides when empty; Loops loses its count pill; section folding is remembered per device.
+- Web: idle threads stay in their repo group, muted with a hollow glyph, instead of moving to a Quiet drawer; they reach Needs you like any thread. Swipe left now archives (with an optional note).
+- Web Status report: sections and answers render as markdown.
+- Web: with the sidebar collapsed, `/` opens the palette; collapsing clears the search filter.
+
+### Removed
+- Web Quiet drawer, + Quiet toggle and Move to quiet.
+- Web Outbox and Asks pages (asks still show in their thread; `babysit ask` unchanged).
+
+## 2.18.3 — 2026-12-02
+
+### Changed
+- Web sidebar: Needs you, Threads and Loops fold like Quiet and History (chevron on the right; the + Loops / + Quiet toggles never fold Needs you). Threads shows its count.
+
+### Fixed
+- Web sidebar: the Loops heading icon is the same size as the other section icons.
+
+## 2.18.2 — 2026-12-02
+
+### Fixed
+- Web: loops driven by a yaml `on: idle` rule (babysit.yaml, `--config`, global) now show in the Loops section and stay out of Needs you. The monitor publishes its own loop verdict (idle rule or repeat item); before, only `--loop` launches counted. Running sessions need `babysit restart` to publish it.
+
+## 2.18.1 — 2026-12-01
+
+### Fixed
+- Web: a paused loop reaches Needs you like any thread (it won't run again by itself); running loops still only surface when they ask, get stuck or are logged out.
+
+### Changed
+- README: illustrated quick start (launcher, web inbox, thread, phone).
+
+## 2.18.0 — 2026-12-01
+
+### Added
+- Web thread view: one card per turn (TL;DR title, the prompt that started it, one-line preview), every card collapsed until opened; Babysit events fold into one line; the running turn is a live card with plan step and elapsed time; slim header with details behind an info button.
+- Web "Where we're at" side rail: the plan as a vertical timeline, the current step with what's happening and what's needed from you, foldable (synced). Phones keep the strip.
+- Web Status report: on demand, a side chat with the thread's workhorse model (Done · Happening now · Needs from you · Next, follow-ups). Never typed into the session. Needs the monitor's `report` capability (restart old sessions).
+- Web sidebar: state-colored row edges, a Loops section, "+ Loops" / "+ Quiet" toggles on Needs you; loops reach Needs you only when they ask, get stuck or are logged out. Repo groups stay put (move up only when 30+ min fresher; frozen while the pointer is over the sidebar).
+- Archive closes the session and frees its memory, keeping clone, transcript, paused queue, pins and labels. Archive drawer with disk sizes; Wake, Wake and send, wake on a date, Close for good; typing in an archived thread wakes it with the message. fleet.json publishes `host_kinds`; wake needs a 2.18 dispatcher.
+- Web: collapse chevron on the sidebar's edge (out of View options; ⌘K keeps it).
+- Web queue: Send now on each pending item. It waits for the monitor to confirm each step: out of the queue, then typed, and back in the queue if the message is refused. Not offered on dialogs, logins, startup, frozen, uncertain or multi-step items; asks first if the input box may hold text. A loop's repeat item sends a copy.
+- Web inbox and board cards: the thread ⋯ menu on hover and right-click, like sidebar rows.
+- Web debug drawer says why a thread is or isn't in Needs you (activity, unread, ready, block reason, monitor version).
+- Web queue says why due items are on hold ("on hold: dialog open", input not empty, starting up, logged out, usage limit) instead of "next on idle".
+
+### Changed
+- Web "Where we're at" is open by default; folding it is remembered across threads and devices (synced view pref, rail and phone strip alike).
+- TL;DRs and "where we're at" use each family's workhorse (Claude Opus, Codex/OpenCode `gpt-6.2-sol`) instead of the smallest model; `web.codex_summary_model` overrides (`codex_small_model` still read).
+- Unread clears only on Mark read (web, watch space) or when a new turn starts from idle, no longer on any tmux input. A monitor's first look settles older stamps the old way once, so upgrading doesn't resurrect them.
+
+### Fixed
+- Queue items stuck on "waits for idle" and finished threads shown idle instead of Finished: Claude's dim suggested prompt was read as a draft, so the thread never counted as ready.
+- Unread cleared by just moving the mouse over an attached terminal (Claude asks for every mouse motion).
+- Running sessions need `babysit restart` for both fixes.
 
 ## 2.17.0 — 2026-12-01
 

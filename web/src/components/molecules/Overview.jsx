@@ -154,10 +154,10 @@ function AccountUsage( { usage } ) {
     </Section>
 }
 
-/** Host totals and account limits, below the session list. */
+/** Host totals (when containers are reported) and account limits. */
 export function Overview( { status } ) {
     return <>
-        <Host containers={ status.containers } />
+        { status.containers && <Host containers={ status.containers } /> }
         <AccountUsage usage={ status.usage } />
     </>
 }

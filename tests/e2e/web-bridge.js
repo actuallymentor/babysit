@@ -139,8 +139,8 @@ process.stdin.on('data', data => {
 
     // Watch shortcuts: the browser's … menu reaches the real tmux session through the monitor
     await drive_bridge_menu( { origin, token, name: session.name } )
-    await until( `shelve stamps tmux`, async () =>
-        /^\d+$/.test( ( await tmux( [ `show-options`, `-v`, `-t`, session.tmux_session, `@babysit_shelved_since` ] ).catch( () => ( { stdout: `` } ) ) ).stdout.trim() )
+    await until( `mark read clears the tmux unread stamp`, async () =>
+        !( await tmux( [ `show-options`, `-v`, `-t`, session.tmux_session, `@babysit_unread_since` ] ).catch( () => ( { stdout: `` } ) ) ).stdout.trim()
     )
     const [ listed ] = ( await ( await request( `status` ) ).json() ).sessions
     assert.deepEqual( Object.keys( listed ).filter( key => [ `last_opened`, `unread`, `parked`, `status`, `title` ].includes( key ) ).sort(), [ `last_opened`, `parked`, `status`, `title`, `unread` ] )
@@ -157,7 +157,7 @@ process.stdin.on('data', data => {
     await monitor
     monitor = null
     assert.deepEqual( ( await ( await request( `sessions` ) ).json() ).sessions, [] )
-    console.log( `PASS: CLI web init/list, late discovery, HTTP/browser→tmux single/multiline delivery, acknowledgements, browser menu→tmux shelve, delivery while rules are held, heartbeat, exit cleanup` )
+    console.log( `PASS: CLI web init/list, late discovery, HTTP/browser→tmux single/multiline delivery, acknowledgements, browser menu→tmux mark read, delivery while rules are held, heartbeat, exit cleanup` )
 } finally {
     await tmux( [ `kill-server` ] ).catch( () => null )
     if( monitor ) await monitor

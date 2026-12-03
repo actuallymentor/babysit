@@ -58,7 +58,7 @@ export const trim_entries = entries => {
 
 /**
  * Publish one thread document.
- * @param {Object} thread - `{ thread_id, launches, name?, summary?, plan?, stats?, entries, tools? }`
+ * @param {Object} thread - `{ thread_id, launches, name?, summary?, where?, plan?, stats?, entries, tools?, queue?, archived? }`
  * @param {Object} [options]
  * @param {string} [options.directory=WEB_BRIDGE_DIR] - Bridge root
  * @param {Function} [options.now=Date.now] - Clock seam
@@ -81,6 +81,8 @@ export const publish_thread = ( thread, { directory = WEB_BRIDGE_DIR, now = Date
         launches: thread.launches || [],
         name: thread.name ?? null,
         summary: thread.summary ?? null,
+        // `{ now, needs, next, at }`; null until the first structured summary
+        where: thread.where ?? null,
         plan: thread.plan || [],
         stats: thread.stats || null,
         entries,
@@ -89,6 +91,8 @@ export const publish_thread = ( thread, { directory = WEB_BRIDGE_DIR, now = Date
         tools: ( thread.tools || [] ).slice( -MAX_TOOLS ),
         // Closed threads only: a live thread's queue rides on its session state
         queue: thread.queue ? queue_snapshot( thread.queue ) : null,
+        // Closed threads only: `{ at, wake_at }` while put away
+        archived: thread.archived ?? null,
         updated_at: new Date( now() ).toISOString(),
     } )
 

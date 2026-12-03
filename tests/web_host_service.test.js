@@ -11,6 +11,7 @@ import { detect_scope } from '../src/web_host/spawn.js'
 import { build_asks, create_publisher } from '../src/web_host/publisher.js'
 import { append_journal, update_thread_meta } from '../src/threads/journal.js'
 import { apply_queue_op, mutate_queue } from '../src/threads/queue.js'
+import { archive_thread } from '../src/threads/archive.js'
 import { publish_thread } from '../src/web_bridge/publish.js'
 import { add_ask, dismiss_ask, repo_key_for } from '../src/asks/store.js'
 import { patch_prefs } from '../src/web_host/prefs.js'
@@ -179,7 +180,9 @@ describe( `publisher`, () => {
             thread_id: `done-1`, name: `Finished`, agent: `codex`, repo_key: repo_key_for( `/code/lib` ), directory: `code/lib`,
             closed_at: `2026-11-29T12:00:00.000Z`, summary: `Shipped the parser`, launches: [ `done-1` ],
             queue: { count: 0, paused: false, uncertain: 0, rev: 0 },
+            archived: null, disk_bytes: null,
         } ] )
+        expect( fleet.host_kinds ).toEqual( expect.arrayContaining( [ `archive`, `wake`, `unarchive` ] ) )
         expect( prefs.brief_seen_at ).toBe( `2026-11-30T00:00:00.000Z` )
         expect( asks.asks ).toMatchObject( [ { text: `Merge it?`, repo_name: `app`, status: `open` } ] )
 
@@ -197,6 +200,56 @@ describe( `publisher`, () => {
         await world.publisher.publish_all()
         expect( await world.publisher.publish_all() ).toEqual( [] )
         expect( world.files.fleet.recover ).toEqual( [ { id: `done-1`, name: `Finished`, status: `blocked`, blockers: [ `Intentionally closed` ] } ] )
+    } )
+
+    it( `keeps archived threads out of Recover`, async () => {
+        const world = make_publisher( {
+            sessions: () => [
+                { babysit_id: `kept-1`, agent: `claude`, name: `Put away`, original_pwd: `/code/app`, tmux_session: `babysit-kept`, started_at: `2026-11-29T08:00:00.000Z`, archived_at: `2026-11-29T09:00:00.000Z` },
+                { babysit_id: `lost-1`, agent: `claude`, name: `Crashed`, original_pwd: `/code/app`, tmux_session: `babysit-lost`, started_at: `2026-11-29T08:00:00.000Z` },
+            ],
+            recover_candidates: async () => [ { id: `kept-1`, status: `recoverable` }, { id: `lost-1`, status: `recoverable` } ],
+        } )
+        await world.publisher.publish_all()
+        await world.publisher.settled()
+        await world.publisher.publish_all()
+        expect( world.files.fleet.recover.map( candidate => candidate.id ) ).toEqual( [ `lost-1` ] )
+    } )
+
+    it( `flags archived history entries with their mark and a cached clone size`, async () => {
+        const measured = []
+        const world = make_publisher( {
+            sessions: () => [
+                { babysit_id: `done-1`, agent: `codex`, name: `Finished`, original_pwd: `/code/lib`, tmux_session: `babysit-done`, closed_at: `2026-11-29T12:00:00.000Z`, clone_path: `/clones/lib-1` },
+                // `babysit archive`, then closed: the record's mark counts too
+                { babysit_id: `cli-1`, agent: `claude`, original_pwd: `/code/app`, tmux_session: `babysit-cli`, closed_at: `2026-11-28T12:00:00.000Z`, archived_at: `2026-11-28T11:00:00.000Z` },
+            ],
+            measure: async path => ( measured.push( path ), 4_096 ),
+        } )
+        archive_thread( `done-1`, { root: world.threads_root, now: () => Date.parse( `2026-11-29T12:00:00.000Z` ) } )
+        update_thread_meta( `done-1`, meta => ( { ...meta, where: { now: `Parked`, needs: ``, next: `Release notes`, at: `2026-11-29T11:00:00.000Z` }, archived: { ...meta.archived, wake_at: `2026-12-02T08:00:00.000Z` } } ), { root: world.threads_root } )
+
+        await world.publisher.publish_all()
+        // Unknown until the background measure lands (clone path missing here: null, not a guess)
+        expect( world.files.fleet.history.map( entry => [ entry.thread_id, entry.archived, entry.disk_bytes ] ) ).toEqual( [
+            [ `done-1`, { at: `2026-11-29T12:00:00.000Z`, wake_at: `2026-12-02T08:00:00.000Z` }, null ],
+            [ `cli-1`, { at: `2026-11-28T11:00:00.000Z`, wake_at: null }, null ],
+        ] )
+        expect( world.threads[ `done-1` ] ).toMatchObject( { archived: { wake_at: `2026-12-02T08:00:00.000Z` }, where: { now: `Parked`, next: `Release notes` } } )
+
+        // An existing clone gets measured once, then served from the cache
+        const clone = join( world.base, `clone` )
+        mkdirSync( clone )
+        const with_clone = make_publisher( {
+            sessions: () => [ { babysit_id: `done-1`, agent: `codex`, original_pwd: `/code/lib`, tmux_session: `babysit-done`, closed_at: `2026-11-29T12:00:00.000Z`, clone_path: clone, archived_at: `2026-11-29T12:00:00.000Z` } ],
+            measure: async path => ( measured.push( path ), 4_096 ),
+        } )
+        await with_clone.publisher.publish_all()
+        await with_clone.publisher.settled()
+        await with_clone.publisher.publish_all()
+        await with_clone.publisher.publish_all()
+        expect( with_clone.files.fleet.history[0].disk_bytes ).toBe( 4_096 )
+        expect( measured ).toEqual( [ clone ] )
     } )
 
     it( `backfills a closed thread without a journal through the ingester seam`, async () => {

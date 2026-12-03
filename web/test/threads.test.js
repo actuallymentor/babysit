@@ -155,9 +155,10 @@ test( `thread-era state fields are normalized and old monitors get safe defaults
         assert.deepEqual( detail.body.session.plan, [ { status: `pending`, text: `one` }, { status: `done`, text: `two` } ] )
 
         // Old monitor: none of the fields exist, and hostile types are ignored
-        write_json( join( env.state_dir, `session-1.json` ), session_document( { thread_id: undefined, capabilities: undefined, queue: `x`, needs: { a: 1 }, ready: `yes`, stats: [ 1 ], plan: `x`, summary: 5, blocked: `nope` } ) )
+        write_json( join( env.state_dir, `session-1.json` ), session_document( { thread_id: undefined, capabilities: undefined, queue: `x`, loop: `yes`, needs: { a: 1 }, ready: `yes`, stats: [ 1 ], plan: `x`, summary: 5, blocked: `nope` } ) )
         const old = ( await env.call( `/api/sessions`, { cookie } ) ).body.sessions[ 0 ]
         assert.deepEqual( [ old.thread_id, old.needs, old.ready, old.blocked, old.summary, old.capabilities ], [ null, null, null, null, null, [] ] )
+        assert.equal( old.loop, null, `monitors before 2.18.2 publish no loop verdict` )
         assert.deepEqual( old.queue, { count: 0, paused: false, next_at: null, uncertain: 0 } )
         assert.deepEqual( [ old.model, old.preview, old.repo_key ], [ null, null, null ] )
         assert.deepEqual( old.stats, {} )
@@ -319,6 +320,68 @@ test( `queue, keys and messages: shapes, client request ids and capability 409s`
         assert.equal( ( await post( `messages`, { text: `hi` } ) ).status, 202 )
 
         assert.equal( ( await env.call( `/api/sessions/nope/queue`, { body: { op: `clear` }, cookie, method: `POST` } ) ).status, 404 )
+    } finally {
+        env.stop()
+    }
+} )
+
+test( `status report: write-only POST, shapes, capability 409, where + report normalized`, async () => {
+    const env = await start_server()
+    try {
+        const cookie = await env.login()
+        const post = body => env.call( `/api/sessions/session-1/report`, { body, cookie, method: `POST` } )
+
+        // Old monitor: no `report` capability, nothing queued
+        const refused = await post( {} )
+        assert.equal( refused.status, 409 )
+        assert.match( refused.body.error, /status reports/ )
+        assert.equal( readdirSync( env.request_dir ).filter( name => name.endsWith( `.json` ) ).length, 0 )
+
+        const report_id = randomUUID()
+        const at = new Date().toISOString()
+        write_json( join( env.state_dir, `session-1.json` ), session_document( {
+            capabilities: [ `text`, `action`, `keys`, `queue`, `report` ],
+            where: { now: `Testing`, needs: ``, next: `Ship`, at, junk: 1 },
+            report: { request_id: report_id, status: `done`, model: `claude-opus-5-5`, ms: 4200, at, sections: { done: `Built it\u0007`, now: `Testing`, needs: ``, next: `Ship`, extra: `x` }, secret: `no` },
+        } ) )
+
+        const first = await post( { request_id: report_id } )
+        assert.equal( first.status, 202 )
+        assert.deepEqual( read_request( env.request_dir, `session-1--epoch-1--${ report_id }.json` ), { epoch: `epoch-1`, kind: `report`, protocol: 1, request_id: report_id, session_id: `session-1` } )
+
+        const context = [ { role: `user`, text: `Status?` }, { role: `assistant`, text: `Testing` } ]
+        const follow = await post( { question: `What is left?`, context } )
+        assert.equal( follow.status, 202 )
+        assert.deepEqual( read_request( env.request_dir, `session-1--epoch-1--${ follow.body.request_id }.json` ), {
+            context, epoch: `epoch-1`, kind: `report`, protocol: 1, question: `What is left?`, request_id: follow.body.request_id, session_id: `session-1`,
+        } )
+
+        assert.equal( ( await post( { question: `x`.repeat( 2_001 ) } ) ).status, 400 )
+        assert.equal( ( await post( { context: [ { role: `system`, text: `x` } ] } ) ).status, 400 )
+        assert.equal( ( await post( { context: `x` } ) ).status, 400 )
+        // Same body cap as messages
+        assert.equal( ( await post( { context: [ { role: `user`, text: `x`.repeat( 8_000 ) }, { role: `assistant`, text: `y`.repeat( 8_000 ) }, { role: `user`, text: `z`.repeat( 8_000 ) } ] } ) ).status, 413 )
+
+        const { body } = await env.call( `/api/sessions/session-1`, { cookie } )
+        assert.deepEqual( body.session.where, { at, needs: ``, next: `Ship`, now: `Testing` } )
+        assert.deepEqual( body.session.report, { at, model: `claude-opus-5-5`, ms: 4200, request_id: report_id, sections: { done: `Built it`, needs: ``, next: `Ship`, now: `Testing` }, status: `done` } )
+        const summary = ( await env.call( `/api/sessions`, { cookie } ) ).body.sessions[ 0 ]
+        assert.deepEqual( summary.where, body.session.where )
+
+        // Old monitors: no where, no report
+        write_json( join( env.state_dir, `session-1.json` ), session_document( { where: `x`, report: { request_id: `nope` } } ) )
+        const old = ( await env.call( `/api/sessions/session-1`, { cookie } ) ).body.session
+        assert.deepEqual( [ old.where, old.report ], [ null, null ] )
+    } finally {
+        env.stop()
+    }
+} )
+
+test( `read-only keys cannot ask for a status report`, async () => {
+    const env = await start_server( { role: `read` } )
+    try {
+        const cookie = await env.login()
+        assert.equal( ( await env.call( `/api/sessions/session-1/report`, { body: {}, cookie, method: `POST` } ) ).status, 403 )
     } finally {
         env.stop()
     }
@@ -555,6 +618,42 @@ test( `notify levels: mute hides, turn adds finished unread turns, default is ne
 
     // Sessions from old monitors have no thread_id: the session id stands in
     assert.equal( need_for( summary( { needs: `ask`, session_id: `legacy`, thread_id: null } ), { notify: { legacy: `mute` } } ), null )
+} )
+
+test( `loops reach needs-you only for ask, stuck and auth unless view.include_loops`, () => {
+    const loop = need => summary( { modifiers: [ `yolo`, `loop` ], needs: need, session_id: need, thread_id: need } )
+
+    for( const need of [ `ask`, `stuck`, `auth` ] ) assert.equal( need_for( loop( need ), {} ), need, `${ need } always escalates` )
+    for( const need of [ `done`, `dry` ] ) assert.equal( need_for( loop( need ), {} ), null, `${ need } is a loop's routine` )
+    assert.equal( need_for( loop( `done` ), { view: { include_loops: true } } ), `done` )
+
+    // A finished unread turn under notify=turn is routine for a loop too
+    const turn = summary( { modifiers: [ `loop` ], thread_id: `turn`, unread: true } )
+    assert.equal( need_for( turn, { notify: { turn: `turn` } } ), null )
+    assert.equal( need_for( turn, { notify: { turn: `turn` }, view: { include_loops: true } } ), `turn` )
+
+    // The monitor's verdict wins: a yaml idle-rule loop has no modifier, a stale modifier no loop
+    assert.equal( need_for( summary( { loop: true, needs: `done` } ), {} ), null )
+    assert.equal( need_for( summary( { loop: false, modifiers: [ `loop` ], needs: `done` } ), {} ), `done` )
+
+    // A paused loop won't run again: its finished turn is the person's to act on
+    assert.equal( need_for( summary( { modifiers: [ `loop` ], needs: `done`, queue: { paused: true } } ), {} ), `done` )
+
+    // Mute still wins over the toggle; plain threads ignore it
+    assert.equal( need_for( loop( `ask` ), { notify: { ask: `mute` }, view: { include_loops: true } } ), null )
+    assert.equal( need_for( summary( { needs: `done` } ), {} ), `done` )
+
+    const ranked = needs_you( [ loop( `done` ), loop( `stuck` ), summary( { needs: `dry`, session_id: `plain`, thread_id: `plain` } ) ], {} )
+    assert.deepEqual( ranked.map( entry => entry.session_id ), [ `stuck`, `plain` ] )
+} )
+
+test( `parked (inactive) threads escalate like any thread; parked loops keep the loop rule`, () => {
+    const parked = summary( { needs: `ask`, parked: true, thread_id: `parked` } )
+    assert.equal( need_for( parked, {} ), `ask` )
+
+    const parked_loop = summary( { modifiers: [ `loop` ], needs: `done`, parked: true, thread_id: `parked-loop` } )
+    assert.equal( need_for( parked_loop, {} ), null )
+    assert.equal( need_for( parked_loop, { view: { include_loops: true } } ), `done` )
 } )
 
 test( `cost share: thread tokens over agent tokens times the window used percent`, () => {
