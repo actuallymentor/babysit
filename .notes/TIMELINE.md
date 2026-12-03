@@ -319,3 +319,4 @@
 - 2026-12-02: 2.19.3 hotfix pushed to main from a worktree off origin/main (Brief no longer auto-opens below 48rem). Feature branch still on 2.17.0; merge main before PR #19 lands.
 - 2026-12-03: 2.20.0 (branch babysit/Fix-question-asking, off feat/host-mode-p2-p4): web question card + `needs: question`, Send keys merged into one terminal drawer with live typing (`typing` capability). Verified: fixtures from real Claude 2.1.333 / Codex 0.172 / OpenCode 1.19.6, real `--host` session answered via bridge request, web e2e question step.
 - 2026-12-03: 2.20.0 review rounds (5 personalities, 6 external models incl. GPT-6.2 Astra): host-side full-dialog fingerprint + monitor refusal of stale answers, dialog context on the card, `send-keys -H`, fail-stop typing, no offline key replay, bidi neutralized. Re-verified on a real --host Claude session.
+- 2026-12-03 — UX round 7 options stage: live-verified question cards, CI audit, options artifact (see UX_ROUND_7.md)

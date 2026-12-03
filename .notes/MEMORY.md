@@ -11,6 +11,7 @@
 | [RECOVERY_RESEARCH.md](RECOVERY_RESEARCH.md) | Accepted recovery design, Ubuntu boot validation, reboot notice (logind delay lock) host facts and open assumptions | Before changing session recovery, boot services or the reboot notice |
 | [REASONING_CONTROL_PROOF.md](REASONING_CONTROL_PROOF.md) | Live Codex/OpenCode effort-switching evidence, transport requirements, and limits | Before changing agent-requested reasoning controls |
 | [TIMELINE.md](TIMELINE.md) | Major recent decisions, changes, and release outcomes | When reviewing recent history |
+| [UX_ROUND_7.md](UX_ROUND_7.md) | UX round 7 options artifact URL, picks location, question-card + CI findings | Before implementing UX round 7 picks |
 | [REFACTOR_PLAN.md](REFACTOR_PLAN.md) | 2.0 refactor plan, its review constraints and track split (shipped) | When revisiting 2.0 design decisions |
 | [HOST_MODE_PLAN.md](HOST_MODE_PLAN.md) | Host mode (no-Docker sessions) architecture plan + native sandbox mapping | When working on --host / runtime seam |
 | [HOST_MODE_P1_MAP.md](HOST_MODE_P1_MAP.md) | Host mode P1 implementation map: file:line call sites, lanes A–D, tests, merge order | Before implementing or reviewing host mode P1 |
