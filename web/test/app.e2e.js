@@ -129,7 +129,7 @@ try {
         await page.waitForSelector( `pre[aria-label="Terminal output"]` )
         assert.equal( await page.$eval( `${ live } button[aria-expanded]`, button => button.getAttribute( `aria-expanded` ) ), `true` )
         // Typing live sends Esc to the agent: close the sheet with its button
-        await page.click( `dialog[aria-label="Terminal"] [aria-label="Close"]` )
+        await page.click( `dialog[aria-label^="Terminal"] [aria-label="Close"]` )
         await page.waitForFunction( () => !document.querySelector( `pre[aria-label="Terminal output"]` ) )
 
         // Account, slug and tokens moved behind ⋯ → Organise → Thread info…
