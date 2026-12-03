@@ -179,7 +179,7 @@ describe( `archive without selectors`, () => {
         const updates = []
         const printed = []
         const asked = []
-        await cmd_archive( { session_id: null, session_ids: [], flags: { yes } }, {
+        const code = await cmd_archive( { session_id: null, session_ids: [], flags: { yes } }, {
             list_sessions_fn: async () => active,
             list_stored_sessions_fn: () => records,
             update_session_fn: ( id, patch ) => updates.push( [ id, patch ] ),
@@ -188,7 +188,7 @@ describe( `archive without selectors`, () => {
             now,
             print: message => printed.push( message ),
         } )
-        return { updates, printed, asked }
+        return { updates, printed, asked, code }
     }
 
     it( `offers only grey-dot sessions and archives them on yes`, async () => {
@@ -209,9 +209,9 @@ describe( `archive without selectors`, () => {
     it( `skips the question with --yes and refuses scripts without it`, async () => {
         expect( ( await run( { yes: true, interactive: false } ) ).updates ).toHaveLength( 2 )
 
-        const exit_code = process.exitCode
-        const { updates, printed, asked } = await run( { interactive: false } )
-        process.exitCode = exit_code
+        const { updates, printed, asked, code } = await run( { interactive: false } )
+        expect( code ).toBe( 1 )
+        expect( process.exitCode ).toBeFalsy()
         expect( updates ).toEqual( [] )
         expect( asked ).toEqual( [] )
         expect( printed.at( -1 ) ).toMatch( /pass --yes/ )

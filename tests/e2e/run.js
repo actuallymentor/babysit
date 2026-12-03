@@ -356,29 +356,12 @@ const assert_no_orphans = async () => {
     }
 }
 
+// Images come from images.js. test:all builds them once up front and sets
+// BABYSIT_E2E_SKIP_BUILD so `e2e`, `close` and `slice` can start together.
 const build_images = async () => {
-    if( process.env.BABYSIT_E2E_SKIP_BUILD === `1` ) return
-
-    if( process.env.BABYSIT_E2E_SKIP_BASE_BUILD !== `1` ) {
-        console.log( `Building ${ base_image }` )
-        await docker( [
-            `build`,
-            `-t`, base_image,
-            `-f`, join( repo_root, `src/docker/assets/Dockerfile` ),
-            join( repo_root, `src/docker/assets` ),
-        ], { timeout_ms: 900_000 } )
-    } else {
-        console.log( `Using existing base image ${ base_image }` )
-    }
-
-    console.log( `Building ${ fake_image }` )
-    await docker( [
-        `build`,
-        `-t`, fake_image,
-        `--build-arg`, `BASE_IMAGE=${ base_image }`,
-        `-f`, join( repo_root, `tests/e2e/assets/Dockerfile.fake` ),
-        join( repo_root, `tests/e2e/assets` ),
-    ], { timeout_ms: 300_000 } )
+    if( process.env.BABYSIT_E2E_SKIP_BUILD === `1` ) return console.log( `Using prebuilt ${ base_image } and ${ fake_image }` )
+    const { stdout } = await run( `node`, [ join( repo_root, `tests/e2e/images.js` ) ], { timeout_ms: 1_200_000 } )
+    console.log( stdout )
 }
 
 const run_fresh_shared_caches = async () => {

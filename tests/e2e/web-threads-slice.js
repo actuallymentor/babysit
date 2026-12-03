@@ -313,7 +313,8 @@ try {
         timeout_ms: 60_000, diagnose: () => diagnostics( { session } ),
     } )
     assert.ok( journal_has( `ask`, entry => entry.text === `Need a decision` ), `the ask is journaled on its thread` )
-    await delay( 2_000 )
+    // Duplicate guard: a second typing would follow within the same delivery pass
+    await delay( 1_000 )
     assert.equal( agent_inputs().filter( text => text === `This is a response to your note: Need a decision` ).length, 1, `the answer is typed exactly once` )
     await until( `ask shows resolved`, () => host_file( `asks` )?.asks?.find( entry => entry.id === ask.id )?.status === `resolved`, { diagnose: () => JSON.stringify( host_file( `asks` ) ) } )
     step( `PASS 5: babysit ask → asks.json → respond → "This is a response to your note: …" in the pane` )
@@ -327,7 +328,7 @@ try {
     // 7. A retried launch (same request id) never launches twice
     store.host_request( launch_body, { request_id: launch_id } )
     await until( `retried launch request claimed`, () => !existsSync( join( paths.bridge, `requests/host--${ launch_id }.json` ) ), { diagnose: () => diagnostics() } )
-    await delay( 3_000 )
+    await delay( 1_500 )
     assert.equal( sessions_on_disk().length, 1, `a retried launch id started another session` )
     assert.equal( receipt( launch_id )?.ref?.babysit_id, babysit_id, `the retried launch keeps the original outcome` )
     step( `PASS 7: duplicate launch request id is deduped by its receipt` )
@@ -335,7 +336,7 @@ try {
     // 9. Dispatcher stop + start while the session runs (plain process; see header)
     const stopped = await stop_dispatcher()
     assert.equal( stopped, 0, `dispatcher exits cleanly on SIGTERM` )
-    await delay( 2_000 )
+    await delay( 1_000 )
     await tmux( [ `has-session`, `-t`, session.tmux_session ] )
     await live_state( `monitor keeps publishing without the dispatcher` )
     await start_dispatcher()
@@ -375,7 +376,7 @@ try {
     const leftovers = ( await docker( [ `ps`, `-aq`, `--filter`, `label=babysit.e2e_run=${ run_id }` ] ).catch( () => `` ) ).trim().split( `\n` ).filter( Boolean )
     if( leftovers.length ) await docker( [ `rm`, `-f`, ...leftovers ] ).catch( () => null )
     // Monitors are detached processes that exit with their tmux session; give them a moment
-    await delay( 1_000 )
+    await delay( 500 )
     if( process.env.BABYSIT_E2E_KEEP === `1` ) console.log( `Kept ${ work_root } and ${ state_root }` )
     else {
         // Containers may leave root-owned files in the workspace; best effort

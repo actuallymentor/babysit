@@ -34,7 +34,7 @@ describe( `docker facts`, () => {
 
         const path = temp_path()
         let clock = 0
-        const base = { command_prefix: [ `docker` ], endpoint: `context:default`, path, remembers: true, now: () => clock }
+        const base = { command_prefix: [ `docker` ], endpoint: `context:default`, path, remembers: true, now: () => clock, deadline_ms: 20 }
         await cached_docker_id( { ...base, run_command: async () => `OLD:ID` } )
 
         clock += 48 * 3_600_000

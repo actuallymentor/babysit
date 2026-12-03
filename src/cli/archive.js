@@ -83,6 +83,7 @@ export const stale_sessions = ( active, stored, now ) => {
  * without a terminal must pass it.
  * @param {Object} cmd - Parsed command { session_id, session_ids, flags }
  * @param {Object} [deps]
+ * @returns {Promise<number>} Exit code; main sets process.exitCode, this never does
  */
 export const cmd_archive = async ( cmd, {
     list_sessions_fn = list_sessions,
@@ -101,7 +102,10 @@ export const cmd_archive = async ( cmd, {
     if( !selectors.length ) {
 
         const stale = stale_sessions( active, stored, now )
-        if( !stale.length ) return print( `No sessions idle over 24 hours.` )
+        if( !stale.length ) {
+            print( `No sessions idle over 24 hours.` )
+            return 0
+        }
 
         const label = session => session.name || session.babysit_id
         const width = Math.max( ...stale.map( ( { session } ) => label( session ).length ) )
@@ -112,13 +116,14 @@ export const cmd_archive = async ( cmd, {
 
         const count = `${ stale.length } session${ stale.length === 1 ? `` : `s` }`
         if( !cmd.flags?.yes && !interactive ) {
-            process.exitCode = 1
-            return print( `Not a terminal; pass --yes to archive ${ count }.` )
+            print( `Not a terminal; pass --yes to archive ${ count }.` )
+            return 1
         }
-        if( !cmd.flags?.yes && !await ask_fn( `Archive ${ count }? [Y/n] ` ) ) return
+        if( !cmd.flags?.yes && !await ask_fn( `Archive ${ count }? [Y/n] ` ) ) return 0
 
         stale.forEach( ( { session } ) => update_session_fn( session.babysit_id, { archived_at: new Date( now ).toISOString() } ) )
-        return print( `Archived ${ count }; babysit open brings one back.` )
+        print( `Archived ${ count }; babysit open brings one back.` )
+        return 0
 
     }
 
@@ -136,5 +141,7 @@ export const cmd_archive = async ( cmd, {
         print( `Archived ${ session.name || session.babysit_id }; babysit open brings it back.` )
 
     }
+
+    return 0
 
 }

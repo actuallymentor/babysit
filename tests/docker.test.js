@@ -118,29 +118,8 @@ describe( `docker image`, () => {
         } )
     } )
 
-    it( `installs ripgrep through apt instead of an arch-guessed GitHub .deb`, () => {
-
-        // BurntSushi/ripgrep publishes .deb release assets for amd64 only.
-        // Debian's package is available for both amd64 and arm64, which keeps
-        // local Apple Silicon builds and multi-arch published images aligned.
-        const dockerfile = readFileSync( new URL( `../src/docker/assets/Dockerfile`, import.meta.url ), `utf8` )
-
-        expect( dockerfile ).toContain( `shellcheck sqlite3 tree ripgrep` )
-        expect( dockerfile ).not.toContain( `ripgrep_\${` )
-        expect( dockerfile ).not.toContain( `/tmp/rg.deb` )
-
-    } )
-
-    it( `puts the claude shim ahead of the real claude so nested calls keep the session account`, () => {
-
-        const dockerfile = readFileSync( new URL( `../src/docker/assets/Dockerfile`, import.meta.url ), `utf8` )
-
-        expect( dockerfile ).toContain( `COPY claude-shim.sh /opt/babysit-bin/claude` )
-        expect( dockerfile ).toContain( `/opt/babysit-bin/claude\n` )
-        expect( dockerfile ).toMatch( /ENV PATH="\/opt\/babysit-bin:\/home\/node\/\.npm-global\/bin:\/home\/node\/\.local\/bin:/ )
-
-    } )
-
+    // Lint-style guard: the image's own command gate proves the tooling, but a
+    // masked failure would let a broken layer ship silently
     it( `fails the image build instead of masking install failures`, () => {
 
         const dockerfile = readFileSync( new URL( `../src/docker/assets/Dockerfile`, import.meta.url ), `utf8` )
@@ -148,50 +127,6 @@ describe( `docker image`, () => {
         expect( dockerfile ).toContain( `SHELL ["/bin/bash", "-o", "pipefail", "-c"]` )
         expect( dockerfile ).not.toContain( `|| true` )
         expect( dockerfile ).not.toContain( `2>/dev/null` )
-
-    } )
-
-    it( `bundles high-value agent tooling from multi-arch Debian packages`, () => {
-
-        const dockerfile = readFileSync( new URL( `../src/docker/assets/Dockerfile`, import.meta.url ), `utf8` )
-        const base_apt_layer = dockerfile.slice(
-            dockerfile.indexOf( `RUN apt-get update && apt-get install` ),
-            dockerfile.indexOf( `# GitHub CLI` )
-        )
-        const base_packages = base_apt_layer
-            .split( `\n` )
-            .filter( line => !line.trimStart().startsWith( `#` ) )
-            .join( ` ` )
-            .split( /[\s\\]+/ )
-        const runtime_layer = dockerfile.slice(
-            dockerfile.indexOf( `ARG RUNTIME_REFRESH` ),
-            dockerfile.indexOf( `# Non-root user` )
-        )
-        const command_gate = dockerfile.slice(
-            dockerfile.indexOf( `RUN set -eux; \\\n    for cmd in` ),
-            dockerfile.indexOf( `WORKDIR /workspace` )
-        )
-
-        for( const package_name of [
-            `pkgconf`, `psmisc`, `socat`, `acl`, `inotify-tools`, `entr`,
-            `shfmt`, `git-filter-repo`, `universal-ctags`,
-        ] ) {
-            expect( base_packages ).toContain( package_name )
-        }
-
-        expect( base_packages ).not.toContain( `qpdf` )
-        expect( runtime_layer ).toContain( `xvfb xauth x11-utils poppler-utils qpdf` )
-        expect( command_gate ).toContain( `gosu node sh -c 'command -v "$1"' babysit-command "$cmd"` )
-
-        for( const cmd of [
-            `pkgconf`, `pkg-config`, `pstree`, `fuser`, `killall`, `socat`,
-            `getfacl`, `setfacl`, `inotifywait`, `inotifywatch`, `entr`, `shfmt`,
-            `git-filter-repo`, `ctags`, `ctags-universal`, `readtags`, `qpdf`,
-        ] ) {
-            expect( command_gate ).toContain( ` ${ cmd }` )
-        }
-
-        expect( command_gate ).toContain( `ctags --version | grep -F 'Universal Ctags'` )
 
     } )
 

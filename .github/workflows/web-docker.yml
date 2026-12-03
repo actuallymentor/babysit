@@ -40,24 +40,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - name: Install web dependencies
-        run: npm ci --prefix web
-
-      - name: Test web app
-        run: npm test --prefix web
-
-      - name: Test web app in Chrome
-        run: npm run test:e2e --prefix web
-
+      # Web tests live in test.yml (every PR and main push), and publish.yml
+      # releases only after they pass, so this job just builds the image
       - name: Get version
         id: version
-        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(jq -r .version package.json)" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4

@@ -22,7 +22,15 @@ const final_text = items => {
 }
 
 /** Forward native app-server completions to the existing capture/notify chain. */
-export const observe_completions = async ( endpoint, { env = process.env, args = [], python = `python3`, helper = capture_path, token = null, on_spawn = null, on_warning = warning => process.stderr.write( `${ warning }\n` ) } = {} ) => {
+// The existing Python notify chain allows callbacks ten seconds. Leave room
+// for its startup/cleanup; only the read-only lookup needs less. Close waits
+// as long as one notification may take.
+export const COMPLETION_LIMITS = { lookup_ms: 5_000, notify_ms: 12_000, close_ms: 12_000 }
+
+export const observe_completions = async ( endpoint, { env = process.env, args = [], python = `python3`, helper = capture_path, token = null, on_spawn = null, on_warning = warning => process.stderr.write( `${ warning }\n` ), limits: limit_overrides } = {} ) => {
+
+    // Helper deadlines; tests shrink them, production keeps the defaults
+    const limits = { ...COMPLETION_LIMITS, ...limit_overrides }
 
     const roots = new Map()
     const joined = new Set()
@@ -77,9 +85,7 @@ export const observe_completions = async ( endpoint, { env = process.env, args =
             output += chunk
             if( output.length > 65_536 ) kill( child )
         } )
-        // The existing Python notify chain allows callbacks ten seconds. Leave
-        // room for its startup/cleanup; only the read-only lookup needs less.
-        const timeout = setTimeout( () => kill( child ), read_output ? 5_000 : 12_000 )
+        const timeout = setTimeout( () => kill( child ), read_output ? limits.lookup_ms : limits.notify_ms )
         child.once( `error`, reject )
         child.once( `close`, code => {
             children.delete( child )
@@ -205,7 +211,7 @@ export const observe_completions = async ( endpoint, { env = process.env, args =
             accepting = false
             let timeout
             await Promise.race( [ queue, new Promise( resolve => {
-                timeout = setTimeout( resolve, 12_000 )
+                timeout = setTimeout( resolve, limits.close_ms )
             } ) ] )
             clearTimeout( timeout )
             rpc.close()

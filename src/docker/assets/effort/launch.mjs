@@ -214,14 +214,17 @@ const signal_pid = ( pid, signal ) => {
     }
 }
 
-const stop_children = async children => {
+// SIGTERM grace before SIGKILL. BABYSIT_EFFORT_STOP_GRACE_MS shortens it in tests.
+const STOP_GRACE_MS = 2_000
+
+const stop_children = async ( children, grace_ms = STOP_GRACE_MS ) => {
     if( !children.length ) return
     const pids = descendants( children.map( child => child.pid ) )
     const groups = children.filter( child => child.managed_group && child.pid ).map( child => -child.pid )
     groups.forEach( pid => signal_pid( pid, `SIGTERM` ) )
     pids.forEach( pid => signal_pid( pid, `SIGTERM` ) )
     const done = Promise.all( children.map( child => child.done ) )
-    await Promise.race( [ done, delay( 2_000, undefined, { ref: false } ) ] )
+    await Promise.race( [ done, delay( grace_ms, undefined, { ref: false } ) ] )
     // Kill the saved descendants even when the parent exited before its tools.
     groups.forEach( pid => signal_pid( pid, `SIGKILL` ) )
     pids.forEach( pid => signal_pid( pid, `SIGKILL` ) )
@@ -375,7 +378,7 @@ export async function launch( argv, { env: base_env = process.env, no_daemon = f
         try {
             await completion_observer?.close()
         } finally {
-            await stop_children( children )
+            await stop_children( children, Number( base_env.BABYSIT_EFFORT_STOP_GRACE_MS ) || STOP_GRACE_MS )
             signal_handlers.forEach( ( [ signal, handler ] ) => process.off( signal, handler ) )
             process.off( `SIGWINCH`, resize )
             if( completion_warning ) process.stderr.write( `${ completion_warning }\n` )

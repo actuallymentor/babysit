@@ -118,8 +118,9 @@ describe( `asks`, () => {
         const root = make_directory()
         const repo = `/home/me/dev/api`
         const key = repo_key_for( repo )
-        const first = add_ask( { repo, thread_id: `t1`, babysit_id: `b1`, agent: `claude`, text: `Use Postgres or SQLite?` }, { root } )
-        const second = add_ask( { repo, thread_id: `t1`, babysit_id: `b1`, agent: `claude`, text: `Drop the v1 API?` }, { root } )
+        // Distinct clocks: asks sort by created_at, and a shared millisecond made the final order a coin flip
+        const first = add_ask( { repo, thread_id: `t1`, babysit_id: `b1`, agent: `claude`, text: `Use Postgres or SQLite?` }, { root, now: () => 1_000 } )
+        const second = add_ask( { repo, thread_id: `t1`, babysit_id: `b1`, agent: `claude`, text: `Drop the v1 API?` }, { root, now: () => 2_000 } )
 
         respond_ask( key, first.id, `Postgres`, { root } )
         dismiss_ask( key, second.id, { root } )

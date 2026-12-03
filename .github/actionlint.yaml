@@ -1,0 +1,7 @@
+# actionlint config (https://github.com/rhysd/actionlint/blob/main/docs/config.md)
+paths:
+  .github/workflows/publish.yml:
+    ignore:
+      # GitHub accepts `concurrency.queue` (publish.yml relies on it to queue
+      # every release); actionlint 1.7.12 does not know the key yet
+      - 'unexpected key "queue" for "concurrency" section'
