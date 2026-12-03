@@ -146,6 +146,8 @@ jobs:
 
   merge:
     needs: build
+    # Explicit: a skipped tests-passed (release build) would otherwise skip this too
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       # Both architectures by name: a missing one fails here instead of

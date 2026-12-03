@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.23.3 — 2026-12-03
+
+### Fixed
+- Release agent image publishes again: docker merge job no longer skipped by the skipped tests gate (2.23.2 shipped binaries + web image only)
+
 ## 2.23.2 — 2026-12-03
 
 ### Fixed
