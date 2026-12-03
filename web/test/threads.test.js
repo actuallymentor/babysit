@@ -88,7 +88,7 @@ const read_request = ( request_dir, name ) => JSON.parse( readFileSync( join( re
 // Minimal SSE client: collects raw frames until closed
 const open_stream = ( origin, { cookie, headers={} }={} ) => new Promise( ( resolve, reject ) => {
     const url = new URL( `${ origin }/api/stream` )
-    const request = http_request( { headers: { ...( cookie ? { Cookie: cookie } : {} ), ...headers }, host: url.hostname, path: url.pathname, port: url.port }, response => {
+    const request = http_request( { headers: { ... cookie ? { Cookie: cookie } : {} , ...headers }, host: url.hostname, path: url.pathname, port: url.port }, response => {
         const frames = []
         let buffer = ``
         response.setEncoding( `utf8` )
@@ -406,7 +406,7 @@ test( `uploads: types, magic bytes, limits, atomic spool, expiry sweep`, async (
     const env = await start_server()
     try {
         const cookie = await env.login()
-        const upload = ( body, type ) => fetch( `${ env.origin }/api/uploads`, { body, headers: { ...( type ? { 'Content-Type': type } : {} ), Cookie: cookie, Origin: env.origin }, method: `POST` } )
+        const upload = ( body, type ) => fetch( `${ env.origin }/api/uploads`, { body, headers: { ... type ? { 'Content-Type': type } : {} , Cookie: cookie, Origin: env.origin }, method: `POST` } )
         const uploads_dir = join( env.request_dir, `uploads` )
 
         assert.equal( existsSync( uploads_dir ), false, `spool is created lazily` )
@@ -687,7 +687,7 @@ test( `cost share: thread tokens over agent tokens times the window used percent
     // a counts once at its biggest launch: 600 of 700 claude tokens, window 40 %
     assert.equal( cost.a.tokens, 600 )
     assert.ok( Math.abs( cost.a.share - 600 / 700 ) < 1e-9 )
-    assert.ok( Math.abs( cost.a.percent - ( 600 / 700 ) * 40 ) < 1e-9 )
+    assert.ok( Math.abs( cost.a.percent -  600 / 700  * 40 ) < 1e-9 )
     assert.equal( cost.b.tokens, 100 )
     assert.equal( cost.d.tokens, 0 )
 
