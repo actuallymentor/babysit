@@ -15,7 +15,6 @@ import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { compute_views } from '../server/views.js'
 import { parse_question } from '../../src/agents/question.js'
-import { question_fingerprint } from '../server/protocol.js'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -842,7 +841,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
 
             // Walk the AskUserQuestion panes like Claude would, a monitor tick later
             // Like the monitor: an answer meant for another dialog is refused
-            const stale = body.expect && session.question && question_fingerprint( session.question ) !== body.expect
+            const stale = body.expect && session.question && session.question.fingerprint !== body.expect
             if( session.question_step !== undefined && session.question && !stale ) setTimeout( () => {
                 // 0 single → 1 multi → 2 toggled (digits) → 3 review (`right`) → answered
                 const step = session.question_step

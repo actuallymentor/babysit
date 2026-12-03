@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { parse_question } from '../src/agents/question.js'
 import { needs_of, question_of, shows_dialog } from '../src/threads/readiness.js'
 import { get_agent } from '../src/agents/index.js'
-import { is_key, normalize_question, question_fingerprint } from '../src/web_bridge/protocol.js'
+import { is_key, normalize_question } from '../src/web_bridge/protocol.js'
 import { press_keys } from '../src/web_bridge/bridge.js'
 
 const fixture = path => readFileSync( new URL( `./fixtures/${ path }`, import.meta.url ), `utf8` )
@@ -42,22 +42,61 @@ describe( `parse_question: real panes`, () => {
         const question = parse_question( fixture( `claude/dangerous-rm-glob-2.1.322.txt` ) )
         expect( question.context.join( `\n` ) ).toContain( `rm -rf ./*` )
         expect( question.context[ 0 ].trim() ).toBe( `Bash command` )
-        expect( question.truncated ).toBe( false )
+        // That fixture starts at the dialog's first line: no top border seen, so it may be cut
+        expect( question.truncated ).toBe( true )
+        expect( parse_question( fixture( `claude/dangerous-rm-substitution.txt` ) ).truncated ).toBe( false )
         // AskUserQuestion: the tab bar closes the block; OpenCode: the blank gap does
         expect( parse_question( fixture( `claude/ask-user-question-2.1.333.txt` ) ).context ).toEqual( [] )
         expect( parse_question( fixture( `opencode/question-1.19.6.txt` ) ).context ).toEqual( [] )
     } )
 
-    test( `fingerprint: survives normalization and toggles, changes with the command`, () => {
+    test( `fingerprint: full dialog text, blind to toggles and the countdown`, () => {
         const multi = parse_question( fixture( `claude/ask-user-question-multi-2.1.333.txt` ) )
         const checked = parse_question( fixture( `claude/ask-user-question-multi-checked-2.1.333.txt` ) )
-        expect( question_fingerprint( multi ) ).toMatch( /^[0-9a-f]{8}$/ )
-        expect( question_fingerprint( normalize_question( JSON.parse( JSON.stringify( multi ) ) ) ) ).toBe( question_fingerprint( multi ) )
-        expect( question_fingerprint( checked ) ).toBe( question_fingerprint( multi ) )
-        const glob = parse_question( fixture( `claude/dangerous-rm-glob-2.1.322.txt` ) )
-        const substitution = parse_question( fixture( `claude/dangerous-rm-substitution.txt` ) )
-        expect( glob.text ).toBe( substitution.text )
-        expect( question_fingerprint( glob ) ).not.toBe( question_fingerprint( substitution ) )
+        expect( multi.fingerprint ).toMatch( /^[0-9a-f]{8}$/ )
+        expect( normalize_question( JSON.parse( JSON.stringify( multi ) ) ).fingerprint ).toBe( multi.fingerprint )
+        expect( checked.fingerprint ).toBe( multi.fingerprint )
+
+        const pane = fixture( `claude/dangerous-rm-glob-2.1.322.txt` )
+        const glob = parse_question( pane )
+        expect( parse_question( pane.replace( `1:59`, `1:58` ) ).fingerprint ).toBe( glob.fingerprint )
+        // Only the countdown is masked: a time inside the command still counts
+        expect( parse_question( pane.replace( `./*`, `./12:30` ) ).fingerprint ).not.toBe( parse_question( pane.replace( `./*`, `./12:31` ) ).fingerprint )
+        // A description-only change (same labels) is a different dialog
+        const ask = fixture( `claude/ask-user-question-2.1.333.txt` )
+        expect( parse_question( ask.replace( `Analytics.`, `Analytics!` ) ).fingerprint ).not.toBe( parse_question( ask ).fingerprint )
+        expect( parse_question( fixture( `claude/dangerous-rm-substitution.txt` ) ).fingerprint ).not.toBe( glob.fingerprint )
+
+        // A command differing only past the display cut still changes the fingerprint, and says it is cut
+        const long = command => pane.replace( `cd victim && rm -rf ./*`, `echo ${ `x`.repeat( 250 ) } && ${ command }` )
+        const [ safe, unsafe ] = [ long( `ls` ), long( `rm -rf ~` ) ].map( parse_question )
+        expect( safe.context ).toEqual( unsafe.context )
+        expect( safe.truncated ).toBe( true )
+        expect( safe.fingerprint ).not.toBe( unsafe.fingerprint )
+    } )
+
+    test( `a numbered list inside a description stays a description`, () => {
+        const question = parse_question( [
+            `When should I run it?`,
+            `❯ 1. Morning`,
+            `     Before standup:`,
+            `       1. Check calendar`,
+            `       2. Pull main`,
+            `  2. Evening`,
+            `Enter to select · Esc to cancel`,
+        ].join( `\n` ) )
+        expect( question.options.map( option => option.label ) ).toEqual( [ `Morning`, `Evening` ] )
+        expect( question.options[ 0 ].description ).toContain( `1. Check calendar` )
+    } )
+
+    test( `bidi controls are made visible, never applied`, () => {
+        const question = parse_question( `Run it?\n echo safe\u202e;fr- mr\n❯ 1. Yes\n  2. No\nEnter to confirm · Esc to cancel` )
+        expect( question.context.join( `` ) ).toContain( `safe�;fr- mr` )
+    } )
+
+    test( `free-text rows are exact: "Other databases" is a real option`, () => {
+        const question = parse_question( `Which?\n❯ 1. Other databases\n  2. Other\nEnter to select · Esc to cancel` )
+        expect( question.options.map( option => option.free_text ) ).toEqual( [ false, true ] )
     } )
 
     test( `Claude permission and limit prompts read as questions`, () => {
@@ -117,8 +156,11 @@ describe( `keys`, () => {
 
     test( `press_keys: names as tmux keys, character runs literally, in order`, async () => {
         const calls = []
-        await press_keys( async ( ...args ) => calls.push( args ), `%1`, [ `h`, `i`, `enter`, `;`, `2`, `up` ] )
-        expect( calls ).toEqual( [ [ `%1`, `-l`, `--`, `hi` ], [ `%1`, `Enter` ], [ `%1`, `-l`, `--`, `;2` ], [ `%1`, `Up` ] ] )
+        await press_keys( async ( ...args ) => calls.push( args ), `%1`, [ `h`, `i`, `enter`, `;`, `2`, `up` ], { settle_ms: 1 } )
+        expect( calls ).toEqual( [ [ `%1`, `-H`, `68`, `69` ], [ `%1`, `Enter` ], [ `%1`, `-H`, `3b`, `32` ], [ `%1`, `Up` ] ] )
+        calls.length = 0
+        await press_keys( async ( ...args ) => calls.push( args ), `%1`, [ `é` ] )
+        expect( calls ).toEqual( [ [ `%1`, `-H`, `c3`, `a9` ] ] )
         calls.length = 0
         await press_keys( async ( ...args ) => calls.push( args ), `%1`, [ `down`, `down`, `enter` ] )
         expect( calls ).toEqual( [ [ `%1`, `Down`, `Down`, `Enter` ] ] )

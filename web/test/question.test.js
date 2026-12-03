@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { normalize_question, question_fingerprint } from '../server/protocol.js'
+import { normalize_question } from '../server/protocol.js'
 import { needs_you } from '../server/views.js'
 import { accepts_keys, key_of, text_batches } from '../src/modules/terminal_keys.js'
 
@@ -23,12 +23,9 @@ test( `normalize_question: keeps the shape, drops junk, needs two options`, () =
     assert.equal( normalize_question( { ...QUESTION, options: Array.from( { length: 20 }, ( _, index ) => ( { label: `o${ index }` } ) ) } ).options.length, 9 )
 } )
 
-test( `fingerprint: same on raw and normalized questions, blind to checkmarks`, () => {
-    const raw = { ...QUESTION, context: [ ` rm -rf ./*` ] }
-    assert.equal( question_fingerprint( normalize_question( raw ) ), question_fingerprint( raw ) )
-    const toggled = { ...raw, options: raw.options.map( option => ( { ...option, checked: true, cursor: false } ) ) }
-    assert.equal( question_fingerprint( toggled ), question_fingerprint( raw ) )
-    assert.notEqual( question_fingerprint( { ...raw, context: [ ` ls` ] } ), question_fingerprint( raw ) )
+test( `normalize_question keeps a valid host fingerprint only`, () => {
+    assert.equal( normalize_question( { ...QUESTION, fingerprint: `0a1b2c3d` } ).fingerprint, `0a1b2c3d` )
+    assert.equal( normalize_question( { ...QUESTION, fingerprint: `nope` } ).fingerprint, null )
 } )
 
 test( `a question outranks an ask in Needs you`, () => {
@@ -53,8 +50,9 @@ test( `key_of: named keys, characters, browser shortcuts left alone`, () => {
     assert.equal( key_of( { key: `F5` } ), null )
 } )
 
-test( `text_batches: newlines become Enter, capped per request`, () => {
-    assert.deepEqual( text_batches( `hi\r\nyo` ), [ [ `h`, `i`, `enter`, `y`, `o` ] ] )
+test( `text_batches: never Enter or Tab, unsafe chars dropped, capped per request`, () => {
+    assert.deepEqual( text_batches( `hi\r\ny\to` ), [ [ `h`, `i`, ` `, `y`, ` `, `o` ] ] )
+    assert.deepEqual( text_batches( `a\u202eb\u0007` ), [ [ `a`, `b` ] ] )
     assert.deepEqual( text_batches( `x`.repeat( 70 ) ).map( batch => batch.length ), [ 32, 32, 6 ] )
     assert.deepEqual( text_batches( `` ), [] )
 } )

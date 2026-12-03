@@ -360,7 +360,8 @@ const clip = ( value, max ) => typeof value === `string` ? value.slice( 0, max )
 
 /**
  * A numbered-choice dialog the monitor read off the pane, or null. Both the
- * web server and the client normalize through this, so their fingerprints agree.
+ * web server and the client normalize through this. `fingerprint` is the
+ * host's hash of the full dialog; answers send it back as `expect`.
  * @param {*} raw - Published `question`
  * @returns {Object|null}
  */
@@ -377,30 +378,14 @@ export const normalize_question = raw => {
     if( options.length < 2 ) return null
     return {
         text: clip( raw.text, 300 ),
-        context: Array.isArray( raw.context ) ? raw.context.slice( 0, 6 ).map( line => clip( line, 200 ) ) : [],
+        context: Array.isArray( raw.context ) ? raw.context.slice( 0, 8 ).map( line => clip( line, 200 ) ) : [],
         truncated: raw.truncated === true,
         options,
         multi: raw.multi === true,
         review: raw.review === true,
+        fingerprint: typeof raw.fingerprint === `string` && /^[0-9a-f]{8}$/.test( raw.fingerprint ) ? raw.fingerprint : null,
         tabs: Array.isArray( raw.tabs ) ? raw.tabs.slice( 0, 8 ).filter( tab => tab && typeof tab === `object` ).map( tab => ( { label: clip( tab.label, 40 ), done: tab.done === true, submit: tab.submit === true } ) ) : [],
     }
-}
-
-/**
- * Which dialog an answer was meant for: FNV-1a over question, context and
- * labels (never cursor or checkmarks, which move as you answer). The monitor
- * refuses a keys request whose `expect` no longer matches the pane.
- * @param {{ text: string, context?: string[], options: { label: string }[] }} question
- * @returns {string} 8 hex characters
- */
-export const question_fingerprint = question => {
-    const source = JSON.stringify( [ question.text, question.context || [], question.options.map( option => option.label ) ] )
-    let hash = 0x811c9dc5
-    for( let index = 0; index < source.length; index++ ) {
-        hash ^= source.charCodeAt( index )
-        hash = Math.imul( hash, 0x01000193 ) >>> 0
-    }
-    return hash.toString( 16 ).padStart( 8, `0` )
 }
 
 // ── File names ──────────────────────────────────────────────────────

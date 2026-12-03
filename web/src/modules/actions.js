@@ -102,16 +102,20 @@ const TYPE_GAP_MS = 1_100
 const typing = new Map()
 
 // Keys never wait in the offline outbox: replayed later they would press into
-// whatever is on screen by then. A failed batch is dropped, said once.
+// whatever is on screen by then. Resolves false when the request failed.
 const press_now = ( session, keys, expect ) => send_op( keys_op( session, keys, expect ) )
-    .catch( error => toast( `Keys not sent: ${ error.message }`, { error: true } ) )
+    .then( () => true )
+    .catch( error => {
+        toast( `Keys not sent: ${ error.message }`, { error: true } )
+        return false
+    } )
 
 /**
  * Answer the question card: one request, refused by the monitor if the
  * dialog changed since the person read it.
  * @param {Object} session - Normalized session
  * @param {string[]} keys - Usually one digit
- * @param {string} fingerprint - question_fingerprint of the card's question
+ * @param {string} [fingerprint] - The question's host fingerprint
  */
 export const answer_question = ( session, keys, fingerprint ) => press_now( session, keys, fingerprint )
 
@@ -131,13 +135,23 @@ export const type_keys = ( session, keys ) => {
     const drain = async () => {
         while( line.buffer.length ) {
             const batch = line.buffer.splice( 0, MAX_KEYS_PER_REQUEST )
-            await press_now( session, batch )
+            // A lost prefix must not leave its suffix (or Enter) to land alone
+            if( !await press_now( session, batch ) ) line.buffer.length = 0
             // Hold the line a tick even when empty: a key pressed now must not overtake
             await new Promise( resolve => setTimeout( resolve, TYPE_GAP_MS ) )
         }
         line.busy = false
     }
     drain()
+}
+
+/**
+ * Forget keys not yet sent (the terminal closed): they were meant for that screen.
+ * @param {string} session_id
+ */
+export const drop_typing = session_id => {
+    const line = typing.get( session_id )
+    if( line ) line.buffer.length = 0
 }
 
 // ── Prefs-backed organisation ───────────────────────────────────────

@@ -12,6 +12,9 @@ export const LEGACY_KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c` ]
 // The protocol's request cap; longer pastes go out in several requests
 export const MAX_KEYS_PER_REQUEST = 32
 
+// What the protocol refuses in a key: controls and bidi overrides (UNSAFE_INPUT_TEXT)
+const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
+
 const NAMED = {
     Enter: `enter`, Escape: `esc`, Tab: `tab`, Backspace: `backspace`, Delete: `delete`,
     ArrowUp: `up`, ArrowDown: `down`, ArrowLeft: `left`, ArrowRight: `right`,
@@ -34,19 +37,19 @@ export const key_of = ( { key, ctrlKey = false, metaKey = false, altKey = false,
     if( key === ` ` ) return `space`
 
     // One printable character (`Shift`, `F5`, `Dead` and friends are names)
-    return [ ...key || `` ].length === 1 && !/[\u0000-\u001f\u007f-\u009f]/u.test( key ) ? key : null
+    return [ ...key || `` ].length === 1 && !UNSAFE.test( key ) ? key : null
 
 }
 
 /**
- * Pasted or typed text as literal key batches. Newlines become Enter.
+ * Pasted or typed text as literal key batches. Line breaks and tabs become
+ * spaces: a paste never presses Enter or Tab by itself.
  * @param {string} text
  * @returns {string[][]} Batches of at most MAX_KEYS_PER_REQUEST keys
  */
 export const text_batches = text => {
-    const keys = [ ...String( text ).replace( /\r\n?/g, `\n` ) ]
-        .map( char => char === `\n` ? `enter` : char === `\t` ? `tab` : char )
-        .filter( char => !/[\u0000-\u001f\u007f-\u009f]/u.test( char ) )
+    const keys = [ ...String( text ).replace( /\r\n?|[\n\t]/g, ` ` ) ]
+        .filter( char => !UNSAFE.test( char ) )
     const batches = []
     for( let index = 0; index < keys.length; index += MAX_KEYS_PER_REQUEST ) batches.push( keys.slice( index, index + MAX_KEYS_PER_REQUEST ) )
     return batches

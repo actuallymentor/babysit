@@ -10,7 +10,7 @@ import { thread_menu } from '../molecules/thread_menu.js'
 import { BriefPanel } from './BriefPanel.jsx'
 import { NewThreadSheet } from './NewThreadSheet.jsx'
 import { Palette } from './Palette.jsx'
-import { LABEL_PALETTE, move_account, set_notify, toggle_label, type_keys } from '../../modules/actions.js'
+import { LABEL_PALETTE, drop_typing, move_account, set_notify, toggle_label, type_keys } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { dismiss_toast, set_ui, use_store, watch_session } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
@@ -267,6 +267,7 @@ function Debug( { session, typing: start_typing } ) {
     const allowed = keys => accepts_keys( session.capabilities, keys )
 
     useEffect( () => watch_session( session.session_id ), [ session.session_id ] )
+    useEffect( () => () => drop_typing( session.session_id ), [ session.session_id ] )
 
     // Follow the bottom, where the agent's prompt lives, unless you scrolled up to read
     const pinned = useRef( true )

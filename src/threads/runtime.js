@@ -564,7 +564,7 @@ export const create_thread_runtime = ( {
                 ...meta.name ? { name: String( meta.name ).replace( /[\u0000-\u001f\u007f-\u009f]/gu, `` ).slice( 0, 80 ) } : {},
                 ready,
                 blocked: frozen ? null : readiness.blocked,
-                needs: needs_of( { ready, blocked: readiness.blocked, question: Boolean( question ), ask: open_ask, stuck, unread, dry } ),
+                needs: needs_of( { ready, blocked: readiness.blocked, question: Boolean( question ) && !frozen, ask: open_ask, stuck, unread, dry } ),
                 question: frozen ? null : question,
                 queue: { paused: Boolean( queue.paused ), next_at: queue.paused ? null : next_due_at(), items: queue.items || [] },
                 summary: meta.summary || null,

@@ -25,7 +25,7 @@ import { run_babysit } from '../utils/run_babysit.js'
 import { WEB_BRIDGE_DIR, WEB_BRIDGE_PROTOCOL, web_bridge_paths } from './paths.js'
 import { create_launch_channel } from '../sessions/launch_channel.js'
 import { write_atomic_json } from './files.js'
-import { ProtocolError, question_fingerprint, validate_monitor_request } from './protocol.js'
+import { ProtocolError, validate_monitor_request } from './protocol.js'
 import { refresh_account_usage } from './account_usage.js'
 import { load_session, session_original_workspace } from '../sessions/store.js'
 import { AuthorizationError, authorize_workspace, read_web_roots } from '../web_host/authorize.js'
@@ -215,13 +215,13 @@ export const TMUX_KEYS = {
 }
 
 /**
- * Press a key batch in order: named keys as tmux keys, character runs
- * literally (`-l --`, so `;`, `-la` or `Enter` typed as text stay text).
+ * Press a key batch in order: named keys as tmux keys, character runs as
+ * UTF-8 bytes (`-H`), so `;`, `-la` or `Enter` typed as text stay text.
  * @param {Function} send - send_keys( target, ...args )
  * @param {string} target - Exact tmux pane
  * @param {string[]} keys - Validated request keys
  */
-export const press_keys = async ( send, target, keys ) => {
+export const press_keys = async ( send, target, keys, { settle_ms = 150 } = {} ) => {
 
     // Runs of the same kind share one tmux call: [ names… ] or `-l text`
     const runs = []
@@ -232,10 +232,12 @@ export const press_keys = async ( send, target, keys ) => {
         else runs.push( { named, keys: [ key ] } )
     }
 
-    for( const { named, keys: run } of runs ) {
+    for( const [ index, { named, keys: run } ] of runs.entries() ) {
+        // Codex reads Enter right after a burst of characters as a pasted newline (gotcha 62)
+        if( named && run[ 0 ] === `enter` && index > 0 && settle_ms ) await new Promise( resolve => setTimeout( resolve, settle_ms ) )
         if( named ) await send( target, ...run.map( key => TMUX_KEYS[ key ] ) )
-        // `--`: a run like `-la` is text, not tmux flags
-        else await send( target, `-l`, `--`, run.join( `` ) )
+        // Hex bytes skip tmux's argument parser: `-l` still eats a trailing `;`
+        else await send( target, `-H`, ...[ ...Buffer.from( run.join( `` ), `utf8` ) ].map( byte => byte.toString( 16 ).padStart( 2, `0` ) ) )
     }
 
 }
@@ -856,7 +858,7 @@ export const create_web_bridge = ( {
                         if( request.expect !== undefined ) {
                             // The runtime's own parse is what the card showed; threadless bridges read the pane
                             const question = thread?.current_question ? thread.current_question() : parse_question( raw_screen )
-                            if( !question || question_fingerprint( question ) !== request.expect ) throw new RejectedRequest( `The question changed before your answer arrived; check it and answer again` )
+                            if( question?.fingerprint !== request.expect ) throw new RejectedRequest( `The question changed before your answer arrived; check it and answer again` )
                         }
                         await press_keys( send_keys_fn, tmux_target, request.keys )
                         add_result( request_id, `accepted`, `Keys sent` )

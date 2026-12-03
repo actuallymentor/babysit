@@ -16,7 +16,6 @@ import { display_name, glyph_state, use_model } from '../../modules/triage.js'
 import { forget_send, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
 import { answer_question, mark_read, rename, resume, toggle_pin } from '../../modules/actions.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
-import { question_fingerprint } from '../../../server/protocol.js'
 import { read_seen, write_seen } from '../../modules/drafts.js'
 import { ago, AGENT_NAMES, duration, compact_number } from '../../modules/format.js'
 import { use_desktop } from '../../hooks/use_media.js'
@@ -293,10 +292,11 @@ const ANSWER_LOCK_MS = 5_000
  */
 function Question( { session } ) {
     const { question } = session
-    const fingerprint = question_fingerprint( question )
+    const { fingerprint } = question
     // { key, fingerprint, stale }: what was tapped, for which dialog
     const [ sent, set_sent ] = useState( null )
-    const answerable = can( session, `typing` )
+    // Only a host fingerprint lets the monitor refuse a stale answer
+    const answerable = can( session, `typing` ) && Boolean( fingerprint )
     const waiting = sent && sent.fingerprint === fingerprint && !sent.stale
     // A multi-select toggle keeps the fingerprint; checkmarks moving is the answer landing
     const marks = question.options.map( option => option.checked ).join()
@@ -335,7 +335,8 @@ function Question( { session } ) {
                 data-sent={ waiting && sent.key === option.key }
                 disabled={ !answerable || waiting }
                 key={ option.key }
-                onClick={ () => press( option.key, option.free_text ? () => terminal( true ) : null ) }
+                // Free text: open the terminal to read, not live, so no typed key outruns the selection
+                onClick={ () => press( option.key, option.free_text ? () => terminal( false ) : null ) }
                 type="button"
             >
                 <kbd>{ option.checked ? <Check aria-hidden="true" size={ 14 } strokeWidth={ 2 } /> : option.key }</kbd>
