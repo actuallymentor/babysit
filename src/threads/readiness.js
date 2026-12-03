@@ -20,13 +20,23 @@ export const BLOCKED = [ `dialog`, `auth`, `limit`, `continuation`, `background`
 const INTERRUPTIBLE = new Set( [ null, `background` ] )
 
 /**
+ * The pane as the agent's rules read it: OpenCode cuts its wide-pane sidebar.
+ * Idempotent, so entry points may each apply it.
+ * @param {Object} agent - Adapter (screen.view)
+ * @param {string} screen - ANSI-free pane
+ * @returns {string}
+ */
+export const screen_view = ( agent, screen = `` ) => agent?.screen?.view ? agent.screen.view( screen ) : screen
+
+/**
  * Whether the pane bottom shows a dialog waiting on a person.
  * @param {Object} agent - Adapter (screen.approval, yolo_dialog, screen.owned_dialog)
  * @param {string} screen - ANSI-free pane
  * @returns {boolean}
  */
-export const shows_dialog = ( agent, screen = `` ) => {
+export const shows_dialog = ( agent, raw = `` ) => {
 
+    const screen = screen_view( agent, raw )
     const rules = agent?.screen || {}
     const lines = screen.trimEnd().split( `\n` ).slice( -8 )
 
@@ -48,7 +58,7 @@ export const shows_dialog = ( agent, screen = `` ) => {
  * @param {string} screen - ANSI-free pane
  * @returns {boolean} An empty composer is on screen
  */
-export const shows_composer = ( agent, screen = `` ) => Boolean( agent?.screen?.composer?.( screen ) )
+export const shows_composer = ( agent, screen = `` ) => Boolean( agent?.screen?.composer?.( screen_view( agent, screen ) ) )
 
 /**
  * Assess one tick.
@@ -122,7 +132,8 @@ export const interruptible = ( { ready, blocked }, frozen = false ) => !frozen &
  * @param {boolean} [frozen=false] - `babysit freeze` mark
  * @returns {Object|null} parse_question result
  */
-export const question_of = ( agent, screen = ``, frozen = false ) => {
+export const question_of = ( agent, raw = ``, frozen = false ) => {
+    const screen = screen_view( agent, raw )
     if( frozen || agent?.screen?.owned_dialog?.( screen ) ) return null
     return parse_question( screen )
 }

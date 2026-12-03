@@ -430,6 +430,12 @@ export const validate_host_request = request => {
 
 const clip = ( value, max ) => typeof value === `string` ? value.slice( 0, max ) : ``
 
+// The keys a card button may press: a digit, or a few named keys (Enter after a
+// preview pick, Escape to dismiss, Tab/→ to the next question). Anything else
+// falls back: an option to its digit, `next` to none.
+const ANSWER_KEY = /^(?:[1-9]|enter|esc|tab|left|right)$/
+const answer_keys = ( value, fallback ) => Array.isArray( value ) && value.length > 0 && value.length <= 4 && value.every( key => typeof key === `string` && ANSWER_KEY.test( key ) ) ? [ ...value ] : fallback
+
 /**
  * A numbered-choice dialog the monitor read off the pane, or null. Both the
  * web server and the client normalize through this. `fingerprint` is the
@@ -446,6 +452,9 @@ export const normalize_question = raw => {
         cursor: option.cursor === true,
         checked: typeof option.checked === `boolean` ? option.checked : null,
         free_text: option.free_text === true,
+        recommended: option.recommended === true,
+        // Older monitors publish no keys: every option was its digit
+        keys: answer_keys( option.keys, [ String( index + 1 ) ] ),
     } ) )
     if( options.length < 2 ) return null
     return {
@@ -455,6 +464,11 @@ export const normalize_question = raw => {
         options,
         multi: raw.multi === true,
         review: raw.review === true,
+        // A focused text field takes digits as text: answer in the terminal
+        editing: raw.editing === true,
+        preview: raw.preview === true,
+        // How a multi-select moves on (Claude →, OpenCode Tab)
+        next: answer_keys( raw.next, null ),
         fingerprint: typeof raw.fingerprint === `string` && /^[0-9a-f]{8}$/.test( raw.fingerprint ) ? raw.fingerprint : null,
         tabs: Array.isArray( raw.tabs ) ? raw.tabs.slice( 0, 8 ).filter( tab => tab && typeof tab === `object` ).map( tab => ( { label: clip( tab.label, 40 ), done: tab.done === true, submit: tab.submit === true } ) ) : [],
     }

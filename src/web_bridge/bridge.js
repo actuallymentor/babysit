@@ -1,4 +1,5 @@
-import { parse_question } from '../agents/question.js'
+import { get_agent } from '../agents/index.js'
+import { question_of } from '../threads/readiness.js'
 import { createHash, randomBytes } from 'crypto'
 import {
     closeSync,
@@ -906,8 +907,10 @@ export const create_web_bridge = ( {
                         // An answer from the question card: refuse it if the dialog changed meanwhile
                         if( request.expect !== undefined ) {
                             // The runtime's own parse is what the card showed; threadless bridges read the pane
-                            const question = thread?.current_question ? thread.current_question() : parse_question( raw_screen )
+                            const question = thread?.current_question ? thread.current_question() : question_of( get_agent( session.agent ), raw_screen )
                             if( question?.fingerprint !== request.expect ) throw new RejectedRequest( `The question changed before your answer arrived; check it and answer again` )
+                            // A focused text field would take a digit as typed text, not as a choice
+                            if( question.editing && request.keys.some( key => /^[1-9]$/.test( key ) ) ) throw new RejectedRequest( `The agent is waiting for typed text; finish it in the terminal` )
                         }
                         await press_keys( send_keys_fn, tmux_target, request.keys )
                         add_result( request_id, `accepted`, `Keys sent` )

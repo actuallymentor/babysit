@@ -25,6 +25,7 @@ import { forget_send, host, patch_prefs, recent_sends, refresh_detail, remember_
 import { answer_question, archive, close, mark_read, rename, resume } from '../../modules/actions.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
 import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
+import { key_label, next_keys, next_label, option_hint } from '../../modules/question.js'
 import { ago, AGENT_NAMES, clock, duration, compact_number, model_label } from '../../modules/format.js'
 import { use_desktop, use_media } from '../../hooks/use_media.js'
 
@@ -336,9 +337,12 @@ const ANSWER_LOCK_MS = 5_000
 
 /**
  * The numbered-choice dialog on the agent's pane, answerable with a click.
- * Every supported agent takes a digit as the answer: single choice submits,
- * multi choice toggles; free-text rows open the terminal. Each answer carries
- * the question's fingerprint, so a pane that moved on refuses it.
+ * Each option presses the keys the host parsed for it (a digit; digit + Enter
+ * on Claude's preview questions; Enter / Escape on OpenCode's Confirm tab):
+ * single choice submits, multi choice toggles and always offers the way on;
+ * free-text rows open the terminal, and a focused text field locks the
+ * buttons. Each answer carries the question's fingerprint, so a pane that
+ * moved on refuses it.
  */
 function Question( { session } ) {
     const { question } = session
@@ -360,17 +364,23 @@ function Question( { session } ) {
     }, [ sent, fingerprint, marks ] )
 
     const terminal = typing => set_ui( { terminal: session.session_id, typing } )
-    const press = ( key, then ) => {
+    // `key` names what was tapped (an option's digit, or `next`); `keys` is what the pane gets
+    const press = ( key, keys, then ) => {
         set_sent( { key, fingerprint, marks } )
-        answer_question( session, [ key ], fingerprint )
+        answer_question( session, keys, fingerprint )
         then?.()
     }
+
+    // A focused text field takes digits as text: the buttons wait, the terminal answers
+    const { editing } = question
+    const advance = next_keys( question )
+    const locked = !answerable || waiting || editing
 
     return <QuestionCard aria-label="Question from the agent" role="group">
         <header>
             <ListChecks aria-hidden="true" strokeWidth={ 1.5 } />
             <div>
-                <small>{ question.review ? `Review before submitting` : question.multi ? `Pick any, then continue` : `Waiting on your answer` }</small>
+                <small>{ editing ? `Typing an answer` : question.review ? `Review before submitting` : question.multi ? `Pick any, then continue` : `Waiting on your answer` }</small>
                 <p>{ question.text || `The agent is asking you to choose` }</p>
             </div>
         </header>
@@ -379,23 +389,25 @@ function Question( { session } ) {
             { question.tabs.map( ( tab, index ) => <li data-done={ tab.done && !tab.submit } key={ index }>{ tab.done && !tab.submit && <Check aria-hidden="true" size={ 12 } strokeWidth={ 2 } /> } { tab.label }</li> ) }
         </Tabs> }
         { !answerable && <Notice>This session runs an older monitor. Answer in the terminal, or restart the session to answer here.</Notice> }
+        { answerable && editing && <Notice>The agent is waiting for your typed answer. Finish it in the terminal; a pressed number would land in the text.</Notice> }
         <Choices>
             { question.options.map( option => <button
                 aria-pressed={ question.multi && option.checked !== null ? option.checked : undefined }
                 data-sent={ waiting && sent.key === option.key }
-                disabled={ !answerable || waiting }
+                disabled={ locked }
                 key={ option.key }
                 // Free text: open the terminal to read, not live, so no typed key outruns the selection
-                onClick={ () => press( option.key, option.free_text ? () => terminal( false ) : null ) }
+                onClick={ () => press( option.key, option.keys, option.free_text ? () => terminal( false ) : null ) }
                 type="button"
             >
-                <kbd>{ option.checked ? <Check aria-hidden="true" size={ 14 } strokeWidth={ 2 } /> : option.key }</kbd>
-                <span>{ option.label }{ option.description && <small>{ option.description }</small> }</span>
+                <kbd>{ option.checked ? <Check aria-hidden="true" size={ 14 } strokeWidth={ 2 } /> : key_label( option ) }</kbd>
+                <span>{ option.label }{ ( option.recommended || option.description ) && <small>{ option_hint( option ) }</small> }</span>
             </button> ) }
         </Choices>
         <footer>
-            { question.multi && question.tabs.length > 1 && <Button disabled={ !answerable || waiting } onClick={ () => press( `right` ) } type="button"><ArrowRight aria-hidden="true" strokeWidth={ 1.5 } />Next question</Button> }
-            <Button $quiet onClick={ () => terminal( answerable ) } type="button"><SquareTerminal aria-hidden="true" strokeWidth={ 1.5 } />{ question.truncated ? `Open terminal for the full text` : `Open terminal` }</Button>
+            { /* Toggles never submit: a multi-select always offers the way on */ }
+            { advance && <Button disabled={ locked } onClick={ () => press( `next`, advance ) } type="button"><ArrowRight aria-hidden="true" strokeWidth={ 1.5 } />{ next_label( question ) }</Button> }
+            <Button $quiet onClick={ () => terminal( answerable ) } type="button"><SquareTerminal aria-hidden="true" strokeWidth={ 1.5 } />{ question.truncated ? `Open terminal for the full text` : editing ? `Type in the terminal` : `Open terminal` }</Button>
             { waiting && <Status role="status">Sent, waiting for the agent…</Status> }
             { sent?.stale && <Status $warn role="status">No change yet. It may have refused a changed question; check the terminal.</Status> }
         </footer>

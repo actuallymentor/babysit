@@ -1,0 +1,50 @@
+
+ ▐▛███▛█   Claude Code v2.1.333
+▝▜██████▀  Haiku 5.5 · Claude API
+ ▝▝   ▝▝   ~/q
+
+  Fable 5.2 is here for your longest and toughest coding tasks. It draws down usage faster than Opus 5.5. Switch with /model.
+
+❯ Call the AskUserQuestion tool exactly once with two questions. Q1 header "Color", question "Which color do you want?", options Red (warm), Green (natural), Blue (cool). Q2 header "Toppings", multiSelect true, question
+  "Which toppings?", options Cheese, Olives, Basil. After you get the answers, reply with exactly the answers you received and nothing else.
+
+● Answered Claude's questions:
+  ⎿  · Which color do you want? → Green
+     · Which toppings? → Cheese, Basil
+
+● Which color do you want?: Green
+  Which toppings?: Cheese, Basil
+
+✻ Sautéed for 2s · done 11:20 AM
+
+❯ Call AskUserQuestion exactly once with ONE question: header "Toppings", multiSelect true, question "Which toppings?", options Cheese, Olives, Basil. Then reply with exactly the answer you received.
+
+● Answered Claude's questions:
+  ⎿  · Which toppings? → Olives
+
+● Which toppings?: Olives
+
+✻ Sautéed for 1s · done 11:21 AM
+
+❯ Call AskUserQuestion exactly once with ONE single-select question, header "Region", question exactly: "Considering the deployment constraints we discussed, including the fact that the staging cluster is shared with
+  three other teams and the budget is capped for this quarter, which region should we deploy to first so that latency stays low for our European customers?" with options: eu-west-1 (description: Ireland. Lowest latency
+  to most of Western Europe, mature service availability, but the most expensive region we have considered, and capacity for GPU instances is often constrained during peak months which could delay the rollout by several
+  weeks), eu-central-1 (description: Frankfurt), us-east-1 (description: Virginia). Then reply with exactly the answer you received.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Region
+
+│ Considering the deployment constraints we discussed, including the fact that the staging cluster is shared with three other teams and the budget is capped for this quarter, which region should we deploy to first so
+│ that latency stays low for our European customers?
+
+  1. eu-west-1
+     Ireland. Lowest latency to most of Western Europe, mature service availability, but the most expensive region we have considered, and capacity for GPU instances is often constrained during peak months which could
+     delay the rollout by several weeks
+  2. eu-central-1
+     Frankfurt
+  3. us-east-1
+     Virginia
+❯ 4. 2
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · ctrl+g to edit in Vim · Esc to cancel

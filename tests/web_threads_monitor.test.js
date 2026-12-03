@@ -628,6 +628,24 @@ describe( `keys and attachments`, () => {
         expect( calls.keys ).toEqual( [ [ `-H`, `31` ] ] )
     } )
 
+    it( `a digit for a question whose text field is focused is refused; Enter passes`, async () => {
+        const question = { text: `Which size?`, options: [ { label: `Small` }, { label: `Type your own answer` } ], editing: true, fingerprint: `0a1b2c3d` }
+        const { bridge, directory, calls, results } = setup( {
+            stage_fn: null,
+            thread: { state: () => ( { ready: false } ), queue: async () => `Queued`, current_question: () => question },
+        } )
+        // The digit would land in the field as text
+        write( directory, request( { kind: `keys`, keys: [ `1` ], expect: question.fingerprint } ) )
+        await bridge.process_requests()
+        expect( calls.keys ).toEqual( [] )
+        expect( results().at( -1 ) ).toMatchObject( { status: `rejected` } )
+        expect( results().at( -1 ).message ).toMatch( /typed text/ )
+
+        write( directory, request( { kind: `keys`, keys: [ `enter` ], expect: question.fingerprint } ) )
+        expect( ( await bridge.process_requests() ).sent ).toBe( true )
+        expect( calls.keys ).toEqual( [ [ `Enter` ] ] )
+    } )
+
     it( `claims uploads, checks magic bytes, appends container paths in order`, async () => {
         const staged_dirs = []
         const { bridge, directory, calls, results } = setup( {

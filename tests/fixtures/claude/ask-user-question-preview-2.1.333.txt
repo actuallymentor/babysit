@@ -1,0 +1,50 @@
+
+❯ Call AskUserQuestion exactly once with ONE question: header "Toppings", multiSelect true, question "Which toppings?", options Cheese, Olives, Basil. Then reply with exactly the answer you received.
+
+● Answered Claude's questions:
+  ⎿  · Which toppings? → Olives
+
+● Which toppings?: Olives
+
+✻ Sautéed for 1s · done 11:21 AM
+
+❯ Call AskUserQuestion exactly once with ONE single-select question, header "Region", question exactly: "Considering the deployment constraints we discussed, including the fact that the staging cluster is shared with
+  three other teams and the budget is capped for this quarter, which region should we deploy to first so that latency stays low for our European customers?" with options: eu-west-1 (description: Ireland. Lowest latency
+  to most of Western Europe, mature service availability, but the most expensive region we have considered, and capacity for GPU instances is often constrained during peak months which could delay the rollout by several
+  weeks), eu-central-1 (description: Frankfurt), us-east-1 (description: Virginia). Then reply with exactly the answer you received.
+
+● Declined to answer Claude's questions:
+  ⎿  · Considering the deployment constraints we discussed, including the fact that the staging cluster is shared with three other teams and the budget is capped for this quarter, which region should we deploy to first
+     so that latency stays low for our European customers? (eu-west-1 / eu-central-1 / us-east-1)
+
+❯ Call AskUserQuestion exactly once with ONE single-select question: header "Color", question "Which color?", options Red, Green, Blue (give each a one-word description). Then reply with exactly the answer you received.
+
+● Answered Claude's questions:
+  ⎿  · Which color? → Blue
+
+● Which color?: Blue
+
+✻ Crunched for 2s · done 11:22 AM
+
+❯ Call AskUserQuestion exactly once with ONE single-select question: header "Layout", question "Which layout?", options "Grid" and "List" and "Cards", and give EACH option a preview field containing a small ASCII mockup
+  (3-4 lines) of the layout. Then reply with exactly the answer you received.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Layout
+
+Which layout?
+
+❯ 1. Grid                         ┌──────────────────────────────────────────┐
+  2. List                         │ +------+------+------+                   │
+  3. Cards                        │ | item | item | item |                   │
+                                  │ +------+------+------+                   │
+                                  │ | item | item | item |                   │
+                                  │ +------+------+------+                   │
+                                  └──────────────────────────────────────────┘
+
+                                  Notes: press n to add notes
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Chat about this
+
+Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel

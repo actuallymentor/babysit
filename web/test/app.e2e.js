@@ -5,10 +5,11 @@
  * Run: `npm run build --prefix web && node web/test/app.e2e.js`
  */
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import { start_fixture_server } from '../dev/fixture-server.js'
+import { opencode_screen } from '../../src/agents/screens/opencode.js'
 
 const chrome_path = process.env.CHROME_PATH || [ `/usr/bin/google-chrome`, `/usr/bin/chromium` ].find( existsSync )
 if( !chrome_path ) throw new Error( `Set CHROME_PATH to run the browser test` )
@@ -782,6 +783,46 @@ try {
         await posted( request => request.path === `/api/sessions/bs-question/keys` && request.body.keys.includes( `esc` ) )
         assert.ok( await tab.$( `pre[aria-label="Terminal output"]` ), `Esc stayed in the terminal` )
         assert.deepEqual( keys_sent().slice( 4 ).flat(), [ `o`, `k`, `esc` ] )
+        await tab.close()
+    } )
+
+    await step( `question: preview picks press Enter, every multi-select moves on, Confirm submits, editing locks`, async () => {
+        const tab = await open_page()
+        const card = `[aria-label="Question from the agent"]`
+        const pane = path => readFileSync( new URL( `../../tests/fixtures/${ path }`, import.meta.url ), `utf8` )
+        const keys_sent = () => fixture.requests.filter( request => request.path === `/api/sessions/bs-question/keys` ).map( request => request.body.keys )
+        const sent = async count => {
+            const deadline = Date.now() + 5_000
+            while( keys_sent().length < count && Date.now() < deadline ) await wait( 50 )
+            assert.equal( keys_sent().length, count )
+        }
+        const option = key => tab.waitForFunction( ( css, wanted ) => [ ...document.querySelectorAll( `${ css } button` ) ].find( button => button.querySelector( `kbd` )?.textContent.trim() === wanted && !button.disabled ), {}, card, key )
+        const shows = text => tab.waitForFunction( ( css, wanted ) => document.querySelector( css )?.textContent.includes( wanted ), { timeout: 8_000 }, card, text )
+
+        // Claude preview: the digit only moves the cursor there, so Enter follows
+        fixture.show_question( `bs-question`, pane( `claude/ask-user-question-preview-2.1.333.txt` ) )
+        await go( tab, `/t/th-question` )
+        await shows( `Which layout?` )
+        await ( await option( `2` ) ).click()
+        await sent( 1 )
+
+        // OpenCode, one multi-select question: a single tab, still a way on (Tab)
+        fixture.show_question( `bs-question`, opencode_screen.view( pane( `opencode/question-single-multi-sidebar-1.19.6.txt` ) ) )
+        await shows( `Which toppings?` )
+        await click_text( tab, `${ card } button`, `Review and submit` )
+        await sent( 2 )
+
+        // OpenCode's Confirm tab: no numbered rows; Enter submits
+        fixture.show_question( `bs-question`, opencode_screen.view( pane( `opencode/question-confirm-sidebar-1.19.6.txt` ) ) )
+        await shows( `Toppings: Cheese, Basil` )
+        await ( await option( `⏎` ) ).click()
+        await sent( 3 )
+        assert.deepEqual( keys_sent(), [ [ `2`, `enter` ], [ `tab` ], [ `enter` ] ] )
+
+        // Claude's text field focused: option buttons locked, the terminal answers
+        fixture.show_question( `bs-question`, pane( `claude/ask-user-question-editing-2.1.333.txt` ) )
+        await shows( `waiting for your typed answer` )
+        assert.equal( await tab.$$eval( `${ card } button:has(kbd)`, buttons => buttons.length > 0 && buttons.every( button => button.disabled ) ), true )
         await tab.close()
     } )
 
