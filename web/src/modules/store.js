@@ -45,7 +45,7 @@ let state = {
     outbox: read_storage( OUTBOX_KEY, [] ),
     toasts: [],
     follows: {},
-    ui: { palette: false, help: false, sheet: null, brief: false, confirm: null, debug: null, typing: false, selection: [] },
+    ui: { palette: false, help: false, sheet: null, brief: false, confirm: null, terminal: null, typing: false, selection: [] },
 }
 
 const listeners = new Set()
@@ -279,7 +279,7 @@ export const recent_sends = ( session_id, window_ms = 30_000 ) => [ ...sent_prev
 // Summaries carry counts only; a watched session's full detail (queue items,
 // plan, last reply, terminal) is refetched whenever its revision moves.
 
-// Several views may watch one session (thread page + debug drawer)
+// Several views may watch one session (thread page + terminal)
 const detail_watchers = new Map()
 
 const set_detail = ( session_id, patch ) => set_state( { details: { ...state.details, [ session_id ]: { ...state.details[ session_id ], ...patch } } } )

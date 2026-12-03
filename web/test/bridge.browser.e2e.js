@@ -62,6 +62,8 @@ export async function drive_bridge_menu( { origin, token, name } ) {
         const deadline = Date.now() + 20_000
         while( true ) {
             await page.click( trigger )
+            // Session actions sit in a collapsible group
+            await page.waitForSelector( `[role="menu"] [data-group="Session"]`, { timeout: 2_000 } ).then( group => group.click() ).catch( () => null )
             const item = await page.waitForSelector( `[role="menu"] [data-item="quiet"]`, { timeout: 2_000 } ).catch( () => null )
             if( item && !await item.evaluate( element => element.disabled ) ) {
                 await item.click()

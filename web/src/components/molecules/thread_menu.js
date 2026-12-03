@@ -42,7 +42,7 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
 
         // Advanced: for when something is off
         // One sheet: terminal snapshot, live typing, key pad, tool calls
-        live && { id: `keys`, group: `Advanced`, label: `Terminal…`, icon: SquareTerminal, run: () => set_ui( { debug: session.session_id, typing: can( session, `typing` ) } ) },
+        live && { id: `keys`, group: `Advanced`, label: `Terminal…`, icon: SquareTerminal, run: () => set_ui( { terminal: session.session_id, typing: can( session, `typing` ) } ) },
 
         // Ends the thread's life: always last, unlabelled
         live && { id: `archive`, group: `end`, label: `Archive`, icon: Archive, run: () => archive( session ) },

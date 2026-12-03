@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Ellipsis } from 'lucide-react'
+import { ChevronRight, Ellipsis, FolderCog, Server, Wrench } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 
@@ -84,27 +84,72 @@ const Rule = styled.hr`
     margin: 0.25rem 0.5rem;
 `
 
+// Collapsible group row: its items open underneath, one group at a time
+const GroupToggle = styled( MenuItem )`
+    > span { flex: 1; }
+    > svg:last-child { transition: transform 160ms ease; }
+    &[aria-expanded='true'] > svg:last-child { transform: rotate(90deg); }
+    @media (prefers-reduced-motion: reduce) { > svg:last-child { transition: none; } }
+`
+
+const Nested = styled.div`
+    border-left: 1px solid var(--line);
+    display: grid;
+    margin: 0 0 0.25rem 1.25rem;
+    padding-left: 0.25rem;
+`
+
+const GROUP_ICONS = { Organise: FolderCog, Session: Server, Advanced: Wrench }
+
+const Item = ( { item, done } ) => {
+    const Icon = item.icon
+    return <MenuItem $danger={ item.danger } data-item={ item.id } disabled={ item.disabled } onClick={ () => {
+        done()
+        item.run()
+    } } role="menuitem" type="button"
+    >
+        <Icon aria-hidden="true" strokeWidth={ 1.5 } />
+        <span>{ item.label }{ item.hint && <small>{ item.hint }</small> }</span>
+    </MenuItem>
+}
+
 /**
  * Render menu items (from thread_menu) as buttons; shared by popovers and sheets.
- * A heading opens each `group`; the `end` group is set apart by a rule.
+ * Flat: a heading opens each `group`. Nested: each group of two or more is a
+ * collapsible row, so only the `end` group (archive, close) shows up front.
+ * The `end` group is always set apart by a rule.
  * @param {Object} props
  * @param {Object[]} props.items - `{ id, label, icon, run, group?, danger?, disabled?, hint? }`
  * @param {Function} props.done - Called after an item runs (closes the container)
+ * @param {boolean} [props.nested=false] - Groups collapse behind their name
  */
-export function MenuItems( { items, done } ) {
-    return items.map( ( item, index ) => {
-        const Icon = item.icon
+export function MenuItems( { items, done, nested = false } ) {
+    const [ open_group, set_open_group ] = useState( null )
+
+    if( !nested ) return items.map( ( item, index ) => {
         const starts = item.group && item.group !== items[ index - 1 ]?.group
         return <Fragment key={ item.id }>
             { starts && ( item.group === `end` ? <Rule /> : <Group aria-hidden="true">{ item.group }</Group> ) }
-            <MenuItem $danger={ item.danger } data-item={ item.id } disabled={ item.disabled } onClick={ () => {
-                done()
-                item.run()
-            } } role="menuitem" type="button"
-            >
+            <Item done={ done } item={ item } />
+        </Fragment>
+    } )
+
+    const groups = [ ...new Set( items.map( item => item.group || `` ) ) ]
+    return groups.map( group => {
+        const members = items.filter( item => ( item.group || `` ) === group )
+        if( group === `end` ) return <Fragment key="end"><Rule />{ members.map( item => <Item done={ done } item={ item } key={ item.id } /> ) }</Fragment>
+        // A lone item needs no group to hide in
+        if( members.length < 2 ) return members.map( item => <Item done={ done } item={ item } key={ item.id } /> )
+
+        const open = open_group === group
+        const Icon = GROUP_ICONS[ group ] || FolderCog
+        return <Fragment key={ group }>
+            <GroupToggle aria-expanded={ open } data-group={ group } onClick={ () => set_open_group( open ? null : group ) } role="menuitem" type="button">
                 <Icon aria-hidden="true" strokeWidth={ 1.5 } />
-                <span>{ item.label }{ item.hint && <small>{ item.hint }</small> }</span>
-            </MenuItem>
+                <span>{ group }</span>
+                <ChevronRight aria-hidden="true" strokeWidth={ 1.5 } />
+            </GroupToggle>
+            { open && <Nested role="group" aria-label={ group }>{ members.map( item => <Item done={ done } item={ item } key={ item.id } /> ) }</Nested> }
         </Fragment>
     } )
 }
@@ -116,8 +161,9 @@ export function MenuItems( { items, done } ) {
  * @param {Object[]} props.items - Menu items
  * @param {Object} [props.button] - Extra props for the trigger (e.g. `$bare: false`, `disabled`)
  * @param {Object} [props.children] - Trigger icon, ⋯ by default
+ * @param {boolean} [props.nested=false] - Groups collapse (thread menus)
  */
-export function Popover( { label, items, children, button = {} } ) {
+export function Popover( { label, items, children, button = {}, nested = false } ) {
     const [ open, set_open ] = useState( false )
     const anchor_ref = useRef( null )
     const trigger_ref = useRef( null )
@@ -138,7 +184,11 @@ export function Popover( { label, items, children, button = {} } ) {
         }
         window.addEventListener( `resize`, update )
         window.addEventListener( `scroll`, close, true )
+        // Opening a group grows the menu: place it again so it stays on screen
+        const observer = new ResizeObserver( update )
+        if( menu_ref.current ) observer.observe( menu_ref.current )
         return () => {
+            observer.disconnect()
             window.removeEventListener( `resize`, update )
             window.removeEventListener( `scroll`, close, true )
         }
@@ -186,7 +236,7 @@ export function Popover( { label, items, children, button = {} } ) {
             { children || <Ellipsis aria-hidden="true" strokeWidth={ 1.5 } /> }
         </Button>
         { open && createPortal( <Menu aria-label={ label } onClick={ event => event.stopPropagation() } ref={ menu_ref } role="menu" style={ position || { visibility: `hidden` } }>
-            <MenuItems done={ () => set_open( false ) } items={ items } />
+            <MenuItems done={ () => set_open( false ) } items={ items } nested={ nested } />
         </Menu>, document.body ) }
     </Anchor>
 }

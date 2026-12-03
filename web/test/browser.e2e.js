@@ -185,6 +185,8 @@ try {
 
     // Actions menu: monitor actions go out as action requests
     await page.click( `[aria-label="Thread actions"]` )
+    // Session actions sit in a collapsible group
+    await page.click( `[role="menu"] [data-group="Session"]` )
     await page.waitForSelector( `[role="menu"] [data-item="freeze"]` )
     await page.click( `[role="menu"] [data-item="freeze"]` )
     const action = JSON.parse( readFileSync( join( request_dir, await next_request() ), `utf8` ) )

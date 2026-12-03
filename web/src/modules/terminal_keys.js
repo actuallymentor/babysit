@@ -1,6 +1,6 @@
 /**
  * Browser keyboard → monitor key names. Pure, so the mapping is testable
- * without a DOM; the debug drawer batches the result into `keys` requests.
+ * without a DOM; the terminal batches the result into `keys` requests.
  *
  *   named  → `enter`, `esc`, `up`, …  (protocol KEYS)
  *   chars  → one printable character, typed literally (needs `typing`)

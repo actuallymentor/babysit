@@ -219,7 +219,7 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
                     </Meta> }
                 </Body>
             </Row>
-            <div><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } /></div>
+            <div><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } nested /></div>
         </Line>
     </Wrap>
 

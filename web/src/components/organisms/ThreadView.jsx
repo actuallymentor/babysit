@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowRight, BellOff, Bot, Check, ChevronDown, ListChecks, SquareTerminal, ChevronLeft, Circle, CircleCheck, CircleDot, Clock, Folder, Gauge, Hash, MailOpen, MessageCircleQuestion, Pencil, Pin, PinOff, RotateCcw, TriangleAlert, UserRound, X } from 'lucide-react'
+import { Archive, ArrowRight, BellOff, Bot, Check, ChevronDown, ListChecks, SquareTerminal, ChevronLeft, Circle, CircleCheck, CircleDot, Clock, Folder, Gauge, Hash, MessageCircleQuestion, Pencil, Power, RotateCcw, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
@@ -14,7 +14,7 @@ import { Timeline, sending } from '../molecules/Timeline.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { display_name, glyph_state, use_model } from '../../modules/triage.js'
 import { forget_send, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
-import { answer_question, mark_read, rename, resume, toggle_pin } from '../../modules/actions.js'
+import { answer_question, archive, close, rename, resume } from '../../modules/actions.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
 import { read_seen, write_seen } from '../../modules/drafts.js'
 import { ago, AGENT_NAMES, duration, compact_number } from '../../modules/format.js'
@@ -62,6 +62,7 @@ const Actions = styled.div`
 
 // Icon button whose label slides out on hover or keyboard focus
 const Expanding = styled( Button )`
+    ${ ( { $danger } ) => $danger && `color: var(--danger); svg { color: var(--danger); }` }
     gap: 0;
     min-width: 2rem;
     padding: 0 0.5rem;
@@ -309,7 +310,7 @@ function Question( { session } ) {
         return () => clearTimeout( timer )
     }, [ sent, fingerprint, marks ] )
 
-    const terminal = typing => set_ui( { debug: session.session_id, typing } )
+    const terminal = typing => set_ui( { terminal: session.session_id, typing } )
     const press = ( key, then ) => {
         set_sent( { key, fingerprint, marks } )
         answer_question( session, [ key ], fingerprint )
@@ -573,7 +574,6 @@ export function ThreadView( { thread_id } ) {
     const stand_in = row || { thread_id, name, pinned: model.prefs.pins.includes( thread_id ), labels: model.prefs.labels[ thread_id ] || [], session: null }
     const modes = session?.modifiers || []
     const muted = model.prefs.notify[ thread_id ] === `mute`
-    const unread = Boolean( session?.live && ( session.unread || row?.needs ) )
     // No live session: the dispatcher-published host queue of the dormant thread
     const queue = session ? session.queue : doc?.queue || { paused: false, items: [] }
     const queue_known = !session || session.queue.detailed || !session.capabilities.includes( `queue` )
@@ -592,11 +592,9 @@ export function ThreadView( { thread_id } ) {
                 <Name heading={ heading } thread_id={ thread_id } />
                 { muted && <BellOff aria-label="Notifications muted" role="img" strokeWidth={ 1.5 } /> }
                 <Actions>
-                    { unread && <Expanding $bare onClick={ () => mark_read( session ) } type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /><span>Mark read</span></Expanding> }
-                    <Expanding $bare onClick={ () => toggle_pin( thread_id ) } type="button">
-                        { stand_in.pinned ? <PinOff aria-hidden="true" strokeWidth={ 1.5 } /> : <Pin aria-hidden="true" strokeWidth={ 1.5 } /> }<span>{ stand_in.pinned ? `Unpin` : `Pin` }</span>
-                    </Expanding>
-                    <Popover items={ thread_menu( stand_in, { navigate, in_thread: true } ) } label="Thread actions" />
+                    { session?.live && <Expanding $bare onClick={ () => archive( session ) } type="button"><Archive aria-hidden="true" strokeWidth={ 1.5 } /><span>Archive</span></Expanding> }
+                    { session?.live && <Expanding $bare $danger onClick={ () => close( session ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /><span>Close</span></Expanding> }
+                    <Popover items={ thread_menu( stand_in, { navigate, in_thread: true, inline: false } ) } label="Thread actions" nested />
                 </Actions>
             </TitleRow>
             <Meta>

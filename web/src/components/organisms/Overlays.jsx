@@ -172,7 +172,7 @@ function Account( { session } ) {
     </Sheet>
 }
 
-// ── Debug drawer: terminal, keys, tool calls ────────────────────────
+// ── Terminal: snapshot, keys, tool calls ───────────────────────────
 
 const Screen = styled.pre`
     background: var(--code-bg);
@@ -254,7 +254,7 @@ const KEYS = [
  * The agent's terminal, as close to a real one as a 1 s snapshot allows:
  * a live snapshot you can type into, a key pad for phones and a text field.
  */
-function Debug( { session, typing: start_typing } ) {
+function Terminal( { session, typing: start_typing } ) {
     const detail = use_store( state => state.details[ session.session_id ]?.session )
     const thread = use_store( state => state.threads[ session.thread_id ]?.doc )
     const screen = detail?.raw_screen || session.raw_screen
@@ -308,7 +308,7 @@ function Debug( { session, typing: start_typing } ) {
         set_text( `` )
     }
 
-    return <Sheet close={ () => set_ui( { debug: null, typing: false } ) } title="Terminal" width="52rem">
+    return <Sheet close={ () => set_ui( { terminal: null, typing: false } ) } title="Terminal" width="52rem">
         <Head>
             <h3>Terminal snapshot</h3>
             { typing_on && <Button $quiet={ !live } aria-pressed={ live } onClick={ () => live ? set_live( false ) : start() } type="button">
@@ -400,7 +400,7 @@ export function Overlays() {
         { ui.labels && <Labels thread_id={ ui.labels } /> }
         { ui.notify && <Notify thread_id={ ui.notify } /> }
         { ui.account && session_of( ui.account ) && <Account session={ session_of( ui.account ) } /> }
-        { ui.debug && session_of( ui.debug ) && <Debug session={ session_of( ui.debug ) } typing={ ui.typing } /> }
+        { ui.terminal && session_of( ui.terminal ) && <Terminal session={ session_of( ui.terminal ) } typing={ ui.typing } /> }
         { ui.menu && row_of( ui.menu ) && <RowMenu row={ row_of( ui.menu ) } /> }
         { ui.confirm && <Confirm confirm={ ui.confirm } /> }
         <Toasts />

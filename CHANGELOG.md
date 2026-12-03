@@ -8,6 +8,7 @@
 - Web terminal drawer: "Send keys…" and the debug drawer are one sheet (⋯ → Terminal…). Type into the live snapshot (every key incl. Esc/Tab goes to the agent), paste, a text field for phones, and a wider key pad (arrows, Shift-Tab, Space, Backspace).
 
 ### Changed
+- Web thread header: Archive and a red Close replace Mark read and Pin (both now in ⋯). Thread menus nest Organise and Session in collapsible groups; Terminal…, Archive and Close stay up front. "Debug drawer" is now just "Terminal".
 - Key requests accept single characters and more named keys (`typing` capability); running sessions need a restart for those, the old six keys still work. Keys are never queued offline.
 
 ## 2.17.0 — 2026-12-01

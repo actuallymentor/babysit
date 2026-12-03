@@ -239,6 +239,33 @@ try {
         await page.waitForFunction( () => !document.querySelector( `[aria-label="New thread in babysit"]` ) )
     } )
 
+    await step( `thread header: archive + red close; menu nests groups, archive/close up front`, async () => {
+        await go( page, `/t/th-ask` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        const header = await page.$$eval( `header button`, buttons => buttons.map( button => button.textContent.trim() ) )
+        assert.ok( header.includes( `Archive` ) && header.includes( `Close` ) )
+        assert.ok( !header.includes( `Pin` ) && !header.includes( `Mark read` ) )
+        // Close is destructive: it wears the danger color, Archive does not
+        const colors = await page.evaluate( () => {
+            const button = label => [ ...document.querySelectorAll( `header button` ) ].find( element => element.textContent.trim() === label )
+            const probe = document.createElement( `span` )
+            probe.style.color = `var(--danger)`
+            document.body.append( probe )
+            const danger = getComputedStyle( probe ).color
+            probe.remove()
+            return { danger, close: getComputedStyle( button( `Close` ) ).color, archive: getComputedStyle( button( `Archive` ) ).color }
+        } )
+        assert.equal( colors.close, colors.danger )
+        assert.notEqual( colors.archive, colors.danger )
+        await page.click( `[aria-label="Thread actions"]` )
+        const top = await page.$$eval( `[role="menu"] > [role="menuitem"]`, items => items.map( item => item.dataset.item || item.dataset.group ) )
+        assert.deepEqual( top, [ `Organise`, `Session`, `keys`, `archive`, `close` ] )
+        await page.click( `[role="menu"] [data-group="Organise"]` )
+        await page.waitForSelector( `[role="menu"] [data-item="pin"]` )
+        assert.ok( await page.$( `[role="menu"] [data-item="read"]` ) )
+        await page.keyboard.press( `Escape` )
+    } )
+
     await step( `capability gating: old monitor shows restart notices`, async () => {
         await go( page, `/t/th-parked` )
         await page.waitForSelector( `[aria-label="Timeline"]` )
