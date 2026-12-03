@@ -1,7 +1,7 @@
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync, fsyncSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { ATTACHMENT_MAX_BYTES, HOST_REQUEST_FILE, IDENTIFIER, MAX_TEXT_BYTES, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_MAX_TOTAL_BYTES, UPLOAD_TTL_MS, host_request_name, is_key, monitor_request_name, validate_host_request, validate_monitor_request } from './protocol.js'
+import { ATTACHMENT_MAX_BYTES, HOST_REQUEST_FILE, IDENTIFIER, MAX_TEXT_BYTES, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_MAX_TOTAL_BYTES, UPLOAD_TTL_MS, host_request_name, is_key, monitor_request_name, normalize_question, validate_host_request, validate_monitor_request } from './protocol.js'
 import { log } from 'mentie'
 import { compute_views } from './views.js'
 
@@ -200,33 +200,6 @@ const state_summary = state => ( {
     session_id: state.session_id,
     updated_at: state.updated_at,
 } )
-
-const clip = ( value, max ) => typeof value === `string` ? value.slice( 0, max ) : ``
-
-/**
- * A numbered-choice question the monitor read off the pane, or null.
- * @param {*} raw - Published `question`
- * @returns {Object|null}
- */
-export const normalize_question = raw => {
-    if( !raw || typeof raw !== `object` || !Array.isArray( raw.options ) ) return null
-    const options = raw.options.slice( 0, 9 ).flatMap( ( option, index ) => option && typeof option === `object` ? [ {
-        key: String( index + 1 ),
-        label: clip( option.label, 160 ),
-        description: clip( option.description, 300 ),
-        cursor: option.cursor === true,
-        checked: typeof option.checked === `boolean` ? option.checked : null,
-        free_text: option.free_text === true,
-    } ] : [] )
-    if( options.length < 2 ) return null
-    return {
-        text: clip( raw.text, 300 ),
-        options,
-        multi: raw.multi === true,
-        review: raw.review === true,
-        tabs: Array.isArray( raw.tabs ) ? raw.tabs.slice( 0, 8 ).filter( tab => tab && typeof tab === `object` ).map( tab => ( { label: clip( tab.label, 40 ), done: tab.done === true, submit: tab.submit === true } ) ) : [],
-    }
-}
 
 const normalize_state = parsed => {
     if( parsed.protocol !== 1 || !BRIDGE_TOKEN_PATTERN.test( parsed.session_id ) || !BRIDGE_TOKEN_PATTERN.test( parsed.epoch ) ) return null
@@ -430,13 +403,15 @@ export class BridgeStore {
      * @param {Object} options
      * @param {Object} options.session - Normalized session state
      * @param {string[]} options.keys - Key names per protocol KEYS
+     * @param {string} [options.expect] - Question fingerprint; the monitor refuses a changed pane
      * @param {string} [options.request_id] - Client operation id
      */
-    send_keys( { session, keys, request_id } ) {
+    send_keys( { session, keys, expect, request_id } ) {
         this.require_capability( session, `keys` )
         // Malformed keys get their 400 from the protocol check, not a 409
         if( Array.isArray( keys ) && keys.every( is_key ) && keys.some( key => !LEGACY_KEYS.includes( key ) ) ) this.require_capability( session, `typing` )
-        return this.queue( session, { kind: `keys`, keys }, { request_id } )
+        // `expect`: the question fingerprint an answer was meant for
+        return this.queue( session, { kind: `keys`, keys, ...expect !== undefined && { expect } }, { request_id } )
     }
 
     /**

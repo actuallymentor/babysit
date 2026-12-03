@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { parse_question } from '../src/agents/question.js'
 import { needs_of, question_of, shows_dialog } from '../src/threads/readiness.js'
 import { get_agent } from '../src/agents/index.js'
-import { is_key } from '../src/web_bridge/protocol.js'
+import { is_key, normalize_question, question_fingerprint } from '../src/web_bridge/protocol.js'
 import { press_keys } from '../src/web_bridge/bridge.js'
 
 const fixture = path => readFileSync( new URL( `./fixtures/${ path }`, import.meta.url ), `utf8` )
@@ -36,6 +36,28 @@ describe( `parse_question: real panes`, () => {
         const question = parse_question( fixture( `claude/ask-user-question-review-2.1.333.txt` ) )
         expect( question ).toMatchObject( { text: `Review your answers`, review: true } )
         expect( labels( question ) ).toEqual( [ `Submit answers`, `Cancel` ] )
+    } )
+
+    test( `permission prompts carry what they approve`, () => {
+        const question = parse_question( fixture( `claude/dangerous-rm-glob-2.1.322.txt` ) )
+        expect( question.context.join( `\n` ) ).toContain( `rm -rf ./*` )
+        expect( question.context[ 0 ].trim() ).toBe( `Bash command` )
+        expect( question.truncated ).toBe( false )
+        // AskUserQuestion: the tab bar closes the block; OpenCode: the blank gap does
+        expect( parse_question( fixture( `claude/ask-user-question-2.1.333.txt` ) ).context ).toEqual( [] )
+        expect( parse_question( fixture( `opencode/question-1.19.6.txt` ) ).context ).toEqual( [] )
+    } )
+
+    test( `fingerprint: survives normalization and toggles, changes with the command`, () => {
+        const multi = parse_question( fixture( `claude/ask-user-question-multi-2.1.333.txt` ) )
+        const checked = parse_question( fixture( `claude/ask-user-question-multi-checked-2.1.333.txt` ) )
+        expect( question_fingerprint( multi ) ).toMatch( /^[0-9a-f]{8}$/ )
+        expect( question_fingerprint( normalize_question( JSON.parse( JSON.stringify( multi ) ) ) ) ).toBe( question_fingerprint( multi ) )
+        expect( question_fingerprint( checked ) ).toBe( question_fingerprint( multi ) )
+        const glob = parse_question( fixture( `claude/dangerous-rm-glob-2.1.322.txt` ) )
+        const substitution = parse_question( fixture( `claude/dangerous-rm-substitution.txt` ) )
+        expect( glob.text ).toBe( substitution.text )
+        expect( question_fingerprint( glob ) ).not.toBe( question_fingerprint( substitution ) )
     } )
 
     test( `Claude permission and limit prompts read as questions`, () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { normalize_question } from '../server/bridge.js'
+import { normalize_question, question_fingerprint } from '../server/protocol.js'
 import { needs_you } from '../server/views.js'
 import { accepts_keys, key_of, text_batches } from '../src/modules/terminal_keys.js'
 
@@ -21,6 +21,14 @@ test( `normalize_question: keeps the shape, drops junk, needs two options`, () =
     assert.equal( normalize_question( { options: [ { label: `one` } ] } ), null )
     assert.equal( normalize_question( `nope` ), null )
     assert.equal( normalize_question( { ...QUESTION, options: Array.from( { length: 20 }, ( _, index ) => ( { label: `o${ index }` } ) ) } ).options.length, 9 )
+} )
+
+test( `fingerprint: same on raw and normalized questions, blind to checkmarks`, () => {
+    const raw = { ...QUESTION, context: [ ` rm -rf ./*` ] }
+    assert.equal( question_fingerprint( normalize_question( raw ) ), question_fingerprint( raw ) )
+    const toggled = { ...raw, options: raw.options.map( option => ( { ...option, checked: true, cursor: false } ) ) }
+    assert.equal( question_fingerprint( toggled ), question_fingerprint( raw ) )
+    assert.notEqual( question_fingerprint( { ...raw, context: [ ` ls` ] } ), question_fingerprint( raw ) )
 } )
 
 test( `a question outranks an ask in Needs you`, () => {

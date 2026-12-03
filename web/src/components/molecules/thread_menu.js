@@ -1,4 +1,4 @@
-import { Archive, Bell, Bug, ExternalLink, Keyboard, MailOpen, Moon, Pencil, Pin, PinOff, Power, RotateCcw, Snowflake, Sun, Tag, UserRound } from 'lucide-react'
+import { Archive, Bell, ExternalLink, MailOpen, Moon, Pencil, Pin, PinOff, Power, RotateCcw, Snowflake, SquareTerminal, Sun, Tag, UserRound } from 'lucide-react'
 import { archive, close, mark_read, restart, shelve, toggle_freeze, toggle_pin } from '../../modules/actions.js'
 import { can, can_act } from '../../modules/data.js'
 import { set_ui } from '../../modules/store.js'
@@ -41,9 +41,8 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
         live && { id: `account`, group: `Session`, label: `Move account…`, icon: UserRound, run: () => set_ui( { account: session.session_id } ) },
 
         // Advanced: for when something is off
-        // One drawer: snapshot, key pad and live typing
-        live && { id: `keys`, group: `Advanced`, label: `Send keys…`, icon: Keyboard, run: () => set_ui( { debug: session.session_id, typing: can( session, `typing` ) } ), disabled: !can( session, `keys` ), hint: !can( session, `keys` ) && restart_hint },
-        live && { id: `debug`, group: `Advanced`, label: `Terminal & debug`, icon: Bug, run: () => set_ui( { debug: session.session_id, typing: false } ) },
+        // One sheet: terminal snapshot, live typing, key pad, tool calls
+        live && { id: `keys`, group: `Advanced`, label: `Terminal…`, icon: SquareTerminal, run: () => set_ui( { debug: session.session_id, typing: can( session, `typing` ) } ) },
 
         // Ends the thread's life: always last, unlabelled
         live && { id: `archive`, group: `end`, label: `Archive`, icon: Archive, run: () => archive( session ) },

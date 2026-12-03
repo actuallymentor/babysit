@@ -225,7 +225,7 @@ const write_route = async ( request, response, pathname, bridge ) => {
     const request_id = client_request_id( body )
 
     if( match[ 2 ] === `messages` ) return json( response, 202, bridge.send( { attachments: body.attachments, request_id, session: state, text: body.text } ) )
-    if( match[ 2 ] === `keys` ) return json( response, 202, bridge.send_keys( { keys: body.keys, request_id, session: state } ) )
+    if( match[ 2 ] === `keys` ) return json( response, 202, bridge.send_keys( { keys: body.keys, expect: body.expect, request_id, session: state } ) )
     if( match[ 2 ] === `queue` ) return json( response, 202, bridge.queue_op( { operation: body, request_id, session: state } ) )
 
     return json( response, 202, bridge.act( { action: body.action, request_id, session: state } ) )

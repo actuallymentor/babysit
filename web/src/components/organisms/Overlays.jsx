@@ -268,11 +268,16 @@ function Debug( { session, typing: start_typing } ) {
 
     useEffect( () => watch_session( session.session_id ), [ session.session_id ] )
 
-    // Follow the bottom, where the agent's prompt lives
+    // Follow the bottom, where the agent's prompt lives, unless you scrolled up to read
+    const pinned = useRef( true )
     useEffect( () => {
         const element = screen_ref.current
-        if( element ) element.scrollTop = element.scrollHeight
+        if( element && pinned.current ) element.scrollTop = element.scrollHeight
     }, [ screen ] )
+    const scrolled = event => {
+        const { scrollTop, scrollHeight, clientHeight } = event.currentTarget
+        pinned.current = scrollHeight - scrollTop - clientHeight < 24
+    }
 
     const start = () => {
         set_live( true )
@@ -311,7 +316,7 @@ function Debug( { session, typing: start_typing } ) {
             { live && <small>Keys go straight to the agent, Esc and Tab included. The snapshot refreshes about once a second.</small> }
         </Head>
         { screen
-            ? <Screen aria-label="Terminal output" data-live={ live } onBlur={ () => set_live( false ) } onKeyDown={ keydown } onPaste={ paste } ref={ screen_ref } tabIndex="0">{ screen }</Screen>
+            ? <Screen aria-label="Terminal output" data-live={ live } onBlur={ () => set_live( false ) } onKeyDown={ keydown } onPaste={ paste } onScroll={ scrolled } ref={ screen_ref } tabIndex="0">{ screen }</Screen>
             : <Notice>No terminal snapshot published.</Notice> }
 
         { !keys_on && <Notice>Restart session to enable keys.</Notice> }

@@ -14,8 +14,9 @@ import { Timeline, sending } from '../molecules/Timeline.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { display_name, glyph_state, use_model } from '../../modules/triage.js'
 import { forget_send, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
-import { mark_read, rename, resume, toggle_pin, type_keys } from '../../modules/actions.js'
+import { answer_question, mark_read, rename, resume, toggle_pin } from '../../modules/actions.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
+import { question_fingerprint } from '../../../server/protocol.js'
 import { read_seen, write_seen } from '../../modules/drafts.js'
 import { ago, AGENT_NAMES, duration, compact_number } from '../../modules/format.js'
 import { use_desktop } from '../../hooks/use_media.js'
@@ -229,11 +230,31 @@ const Choices = styled.div`
     }
     button:hover:not(:disabled) { background: var(--hover); border-color: var(--accent); }
     button:disabled { cursor: progress; opacity: 0.6; }
-    button[aria-pressed='true'] { border-color: var(--accent); }
+    button[aria-pressed='true'], button[data-sent='true'] { border-color: var(--accent); }
+    button[data-sent='true'] { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); opacity: 1; }
     kbd { align-items: center; background: var(--soft); border-radius: 0.25rem; display: inline-flex; font-family: ui-monospace, monospace; font-size: 0.75rem; height: 1.5rem; justify-content: center; width: 1.5rem; }
     button[aria-pressed='true'] kbd { background: var(--primary); color: var(--on-primary); }
     span { display: grid; }
     small { color: var(--muted); font-size: 0.8125rem; }
+`
+
+const Context = styled.pre`
+    background: var(--code-bg);
+    border-radius: 0.5rem;
+    color: var(--code-text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.75rem;
+    line-height: 1.45;
+    margin: 0;
+    overflow-x: auto;
+    padding: 0.5rem 0.75rem;
+    white-space: pre;
+`
+
+const Status = styled.span`
+    align-self: center;
+    color: ${ ( { $warn } ) => $warn ? `var(--warning-text)` : `var(--muted)` };
+    font-size: 0.8125rem;
 `
 
 const Dock = styled.div`
@@ -262,31 +283,36 @@ const BLOCKED = {
 }
 
 // A sent answer locks the buttons until the pane moves on (or a few ticks pass)
-const ANSWER_LOCK_MS = 4_000
+const ANSWER_LOCK_MS = 5_000
 
 /**
  * The numbered-choice dialog on the agent's pane, answerable with a click.
  * Every supported agent takes a digit as the answer: single choice submits,
- * multi choice toggles; free-text rows open the terminal to type.
+ * multi choice toggles; free-text rows open the terminal. Each answer carries
+ * the question's fingerprint, so a pane that moved on refuses it.
  */
 function Question( { session } ) {
     const { question } = session
-    const [ locked, set_locked ] = useState( null )
-    const shape = JSON.stringify( question )
+    const fingerprint = question_fingerprint( question )
+    // { key, fingerprint, stale }: what was tapped, for which dialog
+    const [ sent, set_sent ] = useState( null )
     const answerable = can( session, `typing` )
+    const waiting = sent && sent.fingerprint === fingerprint && !sent.stale
+    // A multi-select toggle keeps the fingerprint; checkmarks moving is the answer landing
+    const marks = question.options.map( option => option.checked ).join()
 
-    // Unlock when the dialog changes or after a few monitor ticks
     useEffect( () => {
-        if( !locked ) return
-        if( locked !== shape ) return set_locked( null )
-        const timer = setTimeout( () => set_locked( null ), ANSWER_LOCK_MS )
+        if( !sent ) return
+        if( sent.fingerprint !== fingerprint || sent.marks !== marks ) return set_sent( null )
+        if( sent.stale ) return
+        const timer = setTimeout( () => set_sent( { ...sent, stale: true } ), ANSWER_LOCK_MS )
         return () => clearTimeout( timer )
-    }, [ locked, shape ] )
+    }, [ sent, fingerprint, marks ] )
 
     const terminal = typing => set_ui( { debug: session.session_id, typing } )
-    const press = ( keys, then ) => {
-        set_locked( shape )
-        type_keys( session, keys )
+    const press = ( key, then ) => {
+        set_sent( { key, fingerprint, marks } )
+        answer_question( session, [ key ], fingerprint )
         then?.()
     }
 
@@ -298,6 +324,7 @@ function Question( { session } ) {
                 <p>{ question.text || `The agent is asking you to choose` }</p>
             </div>
         </header>
+        { question.context.length > 0 && <Context aria-label="What it is asking about">{ question.truncated ? `…\n` : `` }{ question.context.join( `\n` ) }</Context> }
         { question.tabs.length > 1 && <Tabs aria-label="Questions">
             { question.tabs.map( ( tab, index ) => <li data-done={ tab.done && !tab.submit } key={ index }>{ tab.done && !tab.submit && <Check aria-hidden="true" size={ 12 } strokeWidth={ 2 } /> } { tab.label }</li> ) }
         </Tabs> }
@@ -305,9 +332,10 @@ function Question( { session } ) {
         <Choices>
             { question.options.map( option => <button
                 aria-pressed={ question.multi && option.checked !== null ? option.checked : undefined }
-                disabled={ !answerable || Boolean( locked ) }
+                data-sent={ waiting && sent.key === option.key }
+                disabled={ !answerable || waiting }
                 key={ option.key }
-                onClick={ () => press( [ option.key ], option.free_text ? () => terminal( true ) : null ) }
+                onClick={ () => press( option.key, option.free_text ? () => terminal( true ) : null ) }
                 type="button"
             >
                 <kbd>{ option.checked ? <Check aria-hidden="true" size={ 14 } strokeWidth={ 2 } /> : option.key }</kbd>
@@ -315,8 +343,10 @@ function Question( { session } ) {
             </button> ) }
         </Choices>
         <footer>
-            { question.multi && question.tabs.length > 1 && <Button disabled={ !answerable || Boolean( locked ) } onClick={ () => press( [ `right` ] ) } type="button"><ArrowRight aria-hidden="true" strokeWidth={ 1.5 } />Next question</Button> }
-            <Button $quiet onClick={ () => terminal( answerable ) } type="button"><SquareTerminal aria-hidden="true" strokeWidth={ 1.5 } />Open terminal</Button>
+            { question.multi && question.tabs.length > 1 && <Button disabled={ !answerable || waiting } onClick={ () => press( `right` ) } type="button"><ArrowRight aria-hidden="true" strokeWidth={ 1.5 } />Next question</Button> }
+            <Button $quiet onClick={ () => terminal( answerable ) } type="button"><SquareTerminal aria-hidden="true" strokeWidth={ 1.5 } />{ question.truncated ? `Open terminal for the full text` : `Open terminal` }</Button>
+            { waiting && <Status role="status">Sent, waiting for the agent…</Status> }
+            { sent?.stale && <Status $warn role="status">No change yet. It may have refused a changed question; check the terminal.</Status> }
         </footer>
     </QuestionCard>
 }
@@ -611,7 +641,7 @@ export function ThreadView( { thread_id } ) {
                 { /* State notices */ }
                 { session?.status === `stuck` && <Notice $error role="alert">It called itself stuck. Read the latest reply, then answer or restart.</Notice> }
                 { session?.status === `frozen` && <Notice>Frozen: the container is paused. Unfreeze from the ⋯ menu.</Notice> }
-                { !session?.question && BLOCKED[ session?.blocked ] && <Notice $warning>{ BLOCKED[ session.blocked ] }</Notice> }
+                { !( session?.question && session.blocked === `dialog` ) && BLOCKED[ session?.blocked ] && <Notice $warning>{ BLOCKED[ session.blocked ] }</Notice> }
                 { session && !session.capabilities.length && <Notice>This session runs an older Babysit: queue, keys and attachments are off. Restart session to enable them.</Notice> }
                 { closed && <Notice>
                     This thread is closed. <Button onClick={ () => resume( closed ) } style={ { marginLeft: `0.5rem` } } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Resume</Button>

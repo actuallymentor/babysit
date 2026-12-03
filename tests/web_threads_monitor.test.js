@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
+import { question_fingerprint } from '../src/web_bridge/protocol.js'
 
 import { control_store } from '../src/docker/assets/effort/control-store.mjs'
 import { run_ask, ASK_ACKNOWLEDGEMENT } from '../src/docker/assets/effort/command.mjs'
@@ -287,6 +288,23 @@ describe( `keys and attachments`, () => {
         write( directory, request( { kind: `keys`, keys: [ `esc`, `down`, `enter`, `ctrl_c` ] } ) )
         expect( ( await bridge.process_requests() ).sent ).toBe( true )
         expect( calls.keys ).toEqual( [ [ `Escape`, `Down`, `Enter`, `C-c` ] ] )
+    } )
+
+    it( `a card answer for a changed question is refused, the current one pressed`, async () => {
+        const question = { text: `Proceed?`, context: [ `rm -rf ./*` ], options: [ { label: `Yes` }, { label: `No` } ] }
+        const { bridge, directory, calls, results } = setup( {
+            stage_fn: null,
+            thread: { state: () => ( { ready: false } ), queue: async () => `Queued`, current_question: () => question },
+        } )
+        write( directory, request( { kind: `keys`, keys: [ `1` ], expect: question_fingerprint( { ...question, context: [ `ls` ] } ) } ) )
+        await bridge.process_requests()
+        expect( calls.keys ).toEqual( [] )
+        expect( results().at( -1 ) ).toMatchObject( { status: `rejected` } )
+        expect( results().at( -1 ).message ).toMatch( /question changed/ )
+
+        write( directory, request( { kind: `keys`, keys: [ `1` ], expect: question_fingerprint( question ) } ) )
+        expect( ( await bridge.process_requests() ).sent ).toBe( true )
+        expect( calls.keys ).toEqual( [ [ `-l`, `--`, `1` ] ] )
     } )
 
     it( `claims uploads, checks magic bytes, appends container paths in order`, async () => {

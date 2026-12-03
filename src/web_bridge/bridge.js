@@ -1,3 +1,4 @@
+import { parse_question } from '../agents/question.js'
 import { createHash, randomBytes } from 'crypto'
 import {
     closeSync,
@@ -24,7 +25,7 @@ import { run_babysit } from '../utils/run_babysit.js'
 import { WEB_BRIDGE_DIR, WEB_BRIDGE_PROTOCOL, web_bridge_paths } from './paths.js'
 import { create_launch_channel } from '../sessions/launch_channel.js'
 import { write_atomic_json } from './files.js'
-import { ProtocolError, validate_monitor_request } from './protocol.js'
+import { ProtocolError, question_fingerprint, validate_monitor_request } from './protocol.js'
 import { refresh_account_usage } from './account_usage.js'
 import { load_session, session_original_workspace } from '../sessions/store.js'
 import { AuthorizationError, authorize_workspace, read_web_roots } from '../web_host/authorize.js'
@@ -846,10 +847,17 @@ export const create_web_bridge = ( {
                         continue
                     }
                     if( frozen ) throw new RejectedRequest( `Session is frozen; unfreeze it first` )
-                    // Its Enter would answer the dialog (trust defaults to "No, exit")
+                    // Its Enter would answer the dialog (trust defaults to "No, exit").
+                    // Keys pass on purpose: they are how a person answers it from the web.
                     if( submit_blocked && request.kind !== `keys` ) throw new RejectedRequest( `The agent is showing a startup dialog or taking its launch prompt; answer it with keys, then send again` )
 
                     if( request.kind === `keys` ) {
+                        // An answer from the question card: refuse it if the dialog changed meanwhile
+                        if( request.expect !== undefined ) {
+                            // The runtime's own parse is what the card showed; threadless bridges read the pane
+                            const question = thread?.current_question ? thread.current_question() : parse_question( raw_screen )
+                            if( !question || question_fingerprint( question ) !== request.expect ) throw new RejectedRequest( `The question changed before your answer arrived; check it and answer again` )
+                        }
                         await press_keys( send_keys_fn, tmux_target, request.keys )
                         add_result( request_id, `accepted`, `Keys sent` )
                         sent = true

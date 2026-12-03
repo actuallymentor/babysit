@@ -526,6 +526,9 @@ export const create_thread_runtime = ( {
             return { add: `Queued`, update: `Updated`, remove: `Removed`, move: `Moved`, pause: `Queue paused`, resume: `Queue resumed`, clear: `Queue cleared`, ack_uncertain: resolution === `drop` ? `Dropped` : `Will resend` }[ op ]
         },
 
+        /** The question this tick's pane shows (what the web card fingerprinted), or null */
+        current_question: () => frozen ? null : question,
+
         /** Whether a pending repeat item (the loop) will nudge an idle agent */
         has_repeat: () => !queue.paused && ( queue.items || [] ).some( item => item.trigger === `repeat` && item.state === `pending` ),
 

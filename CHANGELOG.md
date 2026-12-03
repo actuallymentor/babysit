@@ -3,12 +3,12 @@
 ## 2.20.0 — 2026-12-03
 
 ### Added
-- Web: numbered-choice dialogs (Claude AskUserQuestion, permission/limit prompts; Codex request_user_input; OpenCode question tool) show as a question card; tap an option to answer. Multi-select toggles, "Next question" moves on, free-text rows open the terminal.
+- Web: numbered-choice dialogs (Claude AskUserQuestion, permission/limit prompts; Codex request_user_input; OpenCode question tool) show as a question card; tap an option to answer. Permission prompts show the command they approve; an answer is refused if the dialog changed before it arrived. Multi-select toggles, "Next question" moves on, free-text rows open the terminal.
 - Needs you: new top reason "Waiting on your answer" while a question blocks the agent.
-- Web terminal drawer: "Send keys…" and the debug drawer are one sheet. Type into the live snapshot (every key incl. Esc/Tab goes to the agent), paste, a text field for phones, and a wider key pad (arrows, Shift-Tab, Space, Backspace).
+- Web terminal drawer: "Send keys…" and the debug drawer are one sheet (⋯ → Terminal…). Type into the live snapshot (every key incl. Esc/Tab goes to the agent), paste, a text field for phones, and a wider key pad (arrows, Shift-Tab, Space, Backspace).
 
 ### Changed
-- Key requests accept single characters and more named keys (`typing` capability); running sessions need a restart for those, the old six keys still work.
+- Key requests accept single characters and more named keys (`typing` capability); running sessions need a restart for those, the old six keys still work. Keys are never queued offline.
 
 ## 2.17.0 — 2026-12-01
 

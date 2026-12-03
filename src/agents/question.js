@@ -20,19 +20,22 @@ const CHECKBOX = /^\[([ ✔✓x×])\]\s*/i
 const FOOTER = /(?:\b(?:enter|esc)\b.*\b(?:select|submit|confirm|continue|cancel|dismiss|navigate|back)\b|↑↓\s+select)/i
 const TABS = /^\s*←\s+(.+?)\s+→\s*$/
 const RULE = /^[\s─━╌▔▁-]+$/
+// A dialog's solid top edge (Claude `────`, its tmux hint bar `▔▔▔ … ▔`); dashed `╌` rules sit inside
+const BORDER = /^\s*[─━▔▁]{3}/
 const GUTTER = /^\s*[┃│]\s?/
 
 // Rows that open a text field instead of answering
 const FREE_TEXT = /^(?:type something|type your own answer|none of the above|chat about this|other)\b/i
 
 const MAX_OPTIONS = 9
+const MAX_CONTEXT = 6
 const TAIL_ROWS = 45
 
 const short = ( value, max ) => value.length > max ? `${ value.slice( 0, max - 1 ) }…` : value
 
 /**
  * @param {string} screen - ANSI-free pane
- * @returns {{ text: string, options: Object[], multi: boolean, tabs: Object[], review: boolean }|null}
+ * @returns {{ text: string, context: string[], truncated: boolean, options: Object[], multi: boolean, tabs: Object[], review: boolean }|null}
  */
 export const parse_question = ( screen = `` ) => {
 
@@ -93,12 +96,30 @@ export const parse_question = ( screen = `` ) => {
     const heading = review ? above[ 0 ] : asking ? asking.slice( 0, asking.lastIndexOf( `?` ) + 1 ) : above.at( -1 )
     const text = ( heading || `` ).trim()
 
+    // Context: what is being approved (a command, a diff head): the dialog
+    // block above the question, up to its solid top border or a blank gap
+    const asked_at = asking && !review ? body.lastIndexOf( asking, first ) : first
+    const block = []
+    let blanks = 0
+    for( let index = asked_at - 1; index > Math.max( tab_row, asked_at - 20 ); index-- ) {
+        const line = body[ index ]
+        if( BORDER.test( line ) ) break
+        blanks = line.trim() ? 0 : blanks + 1
+        if( blanks >= 3 ) break
+        if( !RULE.test( line ) && line.trim() !== text ) block.unshift( line )
+    }
+    const context_lines = block.filter( line => line.trim() )
+    const context = context_lines.slice( -MAX_CONTEXT ).map( line => short( line.trimEnd(), 200 ) )
+
     // Claude's tab bar: `←  ☐ Database  ☒ Features  ✔ Submit  →`
     const tabs = tab_row < 0 ? [] : [ ...TABS.exec( lines[ tab_row ] )[ 1 ].matchAll( /([☐☒✔])\s+(.+?)(?=\s{2,}[☐☒✔]|$)/g ) ]
         .map( ( [ , mark, label ] ) => ( { label: short( label.trim(), 40 ), done: mark !== `☐`, submit: mark === `✔` } ) )
 
     return {
         text: short( text, 300 ),
+        context,
+        // More context than shown: the card points at the terminal
+        truncated: context_lines.length > MAX_CONTEXT,
         options,
         multi: options.some( option => option.checked !== null ),
         tabs,
