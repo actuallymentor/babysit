@@ -5,3 +5,7 @@
 - Sections: working-line terminal btn, terminal size, card length, card kinds, sidebar rows + default density, header model@effort, +Loops removal, extras, question-card fixes, CI speedups
 - Question-card live verification (Claude 2.1.333 / Codex 0.172 / OpenCode 1.19.6 @ 220x50): OpenCode sidebar breaks detection; multi-select no submit on card; Claude preview Qs unanswerable; free-text focus eats digits; wrapped question text cut
 - CI: e2e base image rebuilt 2× per PR (~3 min each), QEMU arm64 release build 10–17 min, tests duplicated across publish/web-docker workflows; unit shards 55s→27s measured
+
+## Picks (read 2026-12-03, db version 26)
+- working B (merge into latest card + terminal btn), terminal A (near-fullscreen, keys toggle), length A (line chip), kinds B (slim update rows), sidebar B (one line, density concept removed — user likes no compact/comfortable split), header B (mono effort tag), loops board-only, extras all, questions all, CI all
+- Built in 4 worktree lanes: L1 timeline, L2 chrome, L3 question cards, L4 CI
