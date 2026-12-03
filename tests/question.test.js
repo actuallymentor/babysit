@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 
 import { parse_question } from '../src/agents/question.js'
-import { needs_of, question_of, shows_dialog } from '../src/threads/readiness.js'
+import { assess_readiness, interruptible, needs_of, question_of, shows_dialog } from '../src/threads/readiness.js'
+import { agent_activity } from '../src/babysit/activity.js'
 import { get_agent } from '../src/agents/index.js'
 import { is_key, normalize_question } from '../src/web_bridge/protocol.js'
 import { press_keys } from '../src/web_bridge/bridge.js'
@@ -107,8 +108,9 @@ describe( `parse_question: real panes`, () => {
     test( `Codex request_user_input: description split off the option row`, () => {
         const question = parse_question( fixture( `codex/request-user-input-0.172.txt` ) )
         expect( question.text ).toBe( `Which database should we use?` )
-        expect( question.options[ 0 ] ).toMatchObject( { label: `Postgres (relational) (Recommended)`, description: `Use a server-based relational database.`, cursor: true } )
-        expect( question.options[ 3 ].free_text ).toBe( true )
+        expect( question.options[ 0 ] ).toMatchObject( { label: `Postgres (relational)`, recommended: true, description: `Use a server-based relational database.`, cursor: true } )
+        // `None of the above`: its digit submits it (notes are optional), no text field opens
+        expect( question.options[ 3 ] ).toMatchObject( { label: `None of the above`, free_text: false, recommended: false } )
     } )
 
     test( `OpenCode question tool behind its ┃ gutter`, () => {
@@ -128,6 +130,132 @@ describe( `parse_question: real panes`, () => {
 
 } )
 
+describe( `parse_question: live 220x50 panes (Claude 2.1.333, Codex 0.172, OpenCode 1.19.6)`, () => {
+
+    const claude = get_agent( `claude` )
+    const codex = get_agent( `codex` )
+    const opencode = get_agent( `opencode` )
+    const keys = question => question.options.map( option => option.keys )
+
+    test( `OpenCode wide-pane sidebar is cut before parsing`, () => {
+        const wide = fixture( `opencode/question-sidebar-1.19.6.txt` )
+        // Raw, the sidebar badge ends the pane: no footer on the last line
+        expect( parse_question( wide ) ).toBeNull()
+        const question = question_of( opencode, wide )
+        expect( question.text ).toBe( `Which size?` )
+        expect( labels( question ) ).toEqual( [ `Small`, `Medium`, `Large`, `Type your own answer` ] )
+        // Same dialog as the 176-column capture without a sidebar
+        expect( question.fingerprint ).toBe( question_of( opencode, fixture( `opencode/question-narrow-1.19.6.txt` ) ).fingerprint )
+        // Narrow panes pass through untouched
+        const narrow = fixture( `opencode/question-1.19.6.txt` )
+        expect( opencode.screen.view( narrow ) ).toBe( narrow )
+    } )
+
+    test( `OpenCode tab row: plain labels ending in Confirm; multi-select moves on with Tab`, () => {
+        const single = question_of( opencode, fixture( `opencode/question-tabs-sidebar-1.19.6.txt` ) )
+        expect( single.tabs.map( tab => tab.label ) ).toEqual( [ `Color`, `Toppings`, `Confirm` ] )
+        expect( single.tabs.map( tab => tab.submit ) ).toEqual( [ false, false, true ] )
+        expect( single ).toMatchObject( { multi: false, next: null } )
+
+        const multi = question_of( opencode, fixture( `opencode/question-multi-sidebar-1.19.6.txt` ) )
+        expect( multi ).toMatchObject( { text: `Which toppings?`, multi: true, next: [ `tab` ] } )
+        const checked = question_of( opencode, fixture( `opencode/question-multi-checked-sidebar-1.19.6.txt` ) )
+        expect( checked.options.map( option => option.checked ) ).toEqual( [ true, false, true, false ] )
+        // A toggle is the answer landing, not a new dialog
+        expect( checked.fingerprint ).toBe( multi.fingerprint )
+        // One multi-select question still has a tab row (`Toppings   Confirm`)
+        expect( question_of( opencode, fixture( `opencode/question-single-multi-sidebar-1.19.6.txt` ) ) ).toMatchObject( { multi: true, next: [ `tab` ] } )
+    } )
+
+    test( `OpenCode Confirm tab: no numbered rows, Enter submits, Escape dismisses`, () => {
+        const question = question_of( opencode, fixture( `opencode/question-confirm-sidebar-1.19.6.txt` ) )
+        expect( question ).toMatchObject( { text: `Review`, review: true, context: [ `Color: Green`, `Toppings: Cheese, Basil` ] } )
+        expect( labels( question ) ).toEqual( [ `Submit answers`, `Dismiss` ] )
+        expect( keys( question ) ).toEqual( [ [ `enter` ], [ `esc` ] ] )
+        expect( normalize_question( JSON.parse( JSON.stringify( question ) ) ).options.map( option => option.keys ) ).toEqual( [ [ `enter` ], [ `esc` ] ] )
+    } )
+
+    test( `OpenCode panel bounds the dialog: the transcript above is never context`, () => {
+        const question = question_of( opencode, fixture( `opencode/question-after-transcript-sidebar-1.19.6.txt` ) )
+        expect( question ).toMatchObject( { text: `Which size?`, context: [], truncated: false } )
+        // Same dialog as the bare single question
+        expect( question.fingerprint ).toBe( question_of( opencode, fixture( `opencode/question-sidebar-1.19.6.txt` ) ).fingerprint )
+    } )
+
+    test( `OpenCode free-text field open: editing, digits would type into it`, () => {
+        const closed = question_of( opencode, fixture( `opencode/question-sidebar-1.19.6.txt` ) )
+        const open = question_of( opencode, fixture( `opencode/question-field-open-sidebar-1.19.6.txt` ) )
+        const typed = question_of( opencode, fixture( `opencode/question-field-typed-sidebar-1.19.6.txt` ) )
+        expect( closed.editing ).toBe( false )
+        expect( open.editing ).toBe( true )
+        expect( typed ).toMatchObject( { editing: true } )
+        expect( typed.options[ 3 ] ).toMatchObject( { label: `Type your own answer`, description: `2`, free_text: true } )
+        expect( new Set( [ closed, open, typed ].map( question => question.fingerprint ) ).size ).toBe( 3 )
+    } )
+
+    test( `Claude preview: box cut off, digit then Enter, fingerprint blind to the cursor`, () => {
+        const question = question_of( claude, fixture( `claude/ask-user-question-preview-2.1.333.txt` ) )
+        expect( question ).toMatchObject( { text: `Which layout?`, preview: true, context: [] } )
+        expect( labels( question ) ).toEqual( [ `Grid`, `List`, `Cards` ] )
+        // No box slices, no `Notes:` row, no unnumbered `Chat about this` in a description
+        expect( question.options.every( option => option.description === `` ) ).toBe( true )
+        expect( keys( question ) ).toEqual( [ [ `1`, `enter` ], [ `2`, `enter` ], [ `3`, `enter` ] ] )
+        // Moving the cursor redraws the box: same dialog
+        const moved = question_of( claude, fixture( `claude/ask-user-question-preview-cursor-2.1.333.txt` ) )
+        expect( moved.options[ 1 ].cursor ).toBe( true )
+        expect( moved.fingerprint ).toBe( question.fingerprint )
+    } )
+
+    test( `Claude single question: its header is a tab, not context`, () => {
+        const question = question_of( claude, fixture( `claude/ask-user-question-single-2.1.333.txt` ) )
+        expect( question ).toMatchObject( { text: `Which color?`, context: [], truncated: false, preview: false } )
+        expect( question.tabs ).toEqual( [ { label: `Color`, done: false, submit: false } ] )
+        expect( keys( question )[ 0 ] ).toEqual( [ `1` ] )
+    } )
+
+    test( `Claude free-text field focused: editing, fingerprinted, the draft row is free text`, () => {
+        const idle = question_of( claude, fixture( `claude/ask-user-question-long-2.1.333.txt` ) )
+        const editing = question_of( claude, fixture( `claude/ask-user-question-editing-2.1.333.txt` ) )
+        expect( idle.editing ).toBe( false )
+        expect( editing.editing ).toBe( true )
+        expect( editing.fingerprint ).not.toBe( idle.fingerprint )
+        // The person typed `2` into the field: a draft, not option 2
+        const typed = question_of( claude, fixture( `claude/ask-user-question-editing-typed-2.1.333.txt` ) )
+        expect( typed.options[ 3 ] ).toMatchObject( { label: `2`, cursor: true, free_text: true } )
+    } )
+
+    test( `wrapped questions are read whole; Codex context stops at its Question N/M row`, () => {
+        const start = `Considering the deployment constraints we discussed`
+        const end = `which region should we deploy to first so that latency stays low for our European customers?`
+        for( const [ agent, path ] of [ [ claude, `claude/ask-user-question-long-2.1.333.txt` ], [ codex, `codex/request-user-input-long-0.172.txt` ], [ opencode, `opencode/question-long-sidebar-1.19.6.txt` ] ] ) {
+            const question = question_of( agent, fixture( path ) )
+            expect( question.text ).toStartWith( start )
+            expect( question.text ).toEndWith( end )
+            expect( question.context ).toEqual( [] )
+            expect( question.truncated ).toBe( false )
+        }
+        // The wrapped description stays one description
+        expect( question_of( codex, fixture( `codex/request-user-input-long-0.172.txt` ) ).options[ 0 ].description ).toEndWith( `delay the rollout by several weeks` )
+    } )
+
+    test( `Codex multi-question: the transcript above stays out, Question N/M is fingerprinted`, () => {
+        const pane = fixture( `codex/request-user-input-multi-0.172.txt` )
+        const first = question_of( codex, pane )
+        expect( first ).toMatchObject( { text: `Which color do you want?`, context: [], truncated: false } )
+        expect( first.options[ 0 ] ).toMatchObject( { label: `Red`, recommended: true, description: `Warm.` } )
+        expect( question_of( codex, pane.replace( `Question 1/2`, `Question 2/2` ) ).fingerprint ).not.toBe( first.fingerprint )
+        expect( question_of( codex, fixture( `codex/request-user-input-multi-last-0.172.txt` ) ).text ).toBe( `Which size?` )
+    } )
+
+    test( `Claude tab labels are part of the fingerprint`, () => {
+        const pane = fixture( `claude/ask-user-question-single-multi-2.1.333.txt` )
+        const question = question_of( claude, pane )
+        expect( question ).toMatchObject( { multi: true, next: [ `right` ] } )
+        expect( question_of( claude, pane.replace( `☐ Toppings`, `☐ Cheeses` ) ).fingerprint ).not.toBe( question.fingerprint )
+    } )
+
+} )
+
 describe( `readiness`, () => {
 
     test( `a question is a dialog and the top Needs-you reason`, () => {
@@ -135,6 +263,25 @@ describe( `readiness`, () => {
         expect( shows_dialog( claude, fixture( `claude/ask-user-question-2.1.333.txt` ) ) ).toBe( true )
         expect( needs_of( { ready: false, blocked: `dialog`, question: true, ask: true } ) ).toBe( `question` )
         expect( needs_of( { ready: false, blocked: `dialog` } ) ).toBeNull()
+    } )
+
+    test( `OpenCode question behind its sidebar blocks as a dialog, never interruptible`, () => {
+        const opencode = get_agent( `opencode` )
+        for( const path of [ `opencode/question-sidebar-1.19.6.txt`, `opencode/question-multi-sidebar-1.19.6.txt`, `opencode/question-confirm-sidebar-1.19.6.txt` ] ) {
+            const screen = fixture( path )
+            expect( shows_dialog( opencode, screen ) ).toBe( true )
+            for( const activity of [ `idle`, `running` ] ) {
+                const readiness = assess_readiness( { agent: opencode, screen, activity, idle_seconds: 30 } )
+                expect( readiness ).toEqual( { ready: false, blocked: `dialog` } )
+                expect( interruptible( readiness ) ).toBe( false )
+            }
+        }
+        expect( shows_dialog( opencode, fixture( `opencode/answered-sidebar-1.19.6.txt` ) ) ).toBe( false )
+    } )
+
+    test( `activity reads OpenCode's footer through the sidebar cut`, () => {
+        // The sidebar must not change what the footer scan sees
+        expect( agent_activity( fixture( `opencode/question-sidebar-1.19.6.txt` ), `opencode` ) ).toBe( agent_activity( fixture( `opencode/question-narrow-1.19.6.txt` ), `opencode` ) )
     } )
 
     test( `frozen panes and Babysit's own pickers are not questions`, () => {

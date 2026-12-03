@@ -1,0 +1,50 @@
+
+  ┃                                                                                                                                                                                 New session - 2026-12-03T10:28:12.
+  ┃  Use the question tool exactly once with two questions: (1) header Color, question "Which color do you want?", options Red (warm), Green (natural), Blue (cool); (2) header     174Z
+  ┃  Toppings, question "Which toppings?", multiple selection allowed, options Cheese, Olives, Basil. After you get answers, reply with exactly the answers you received and
+  ┃  nothing else.                                                                                                                                                                  Context
+  ┃                                                                                                                                                                                 0 tokens
+                                                                                                                                                                                    0% used
+     → Asked 2 questions                                                                                                                                                            $0.00 spent
+
+     ▣  Build · GPT-5.6 Terra                                                                                                                                                       LSP
+                                                                                                                                                                                    LSPs are disabled
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃   Color   Toppings   Confirm
+  ┃
+  ┃  Which color do you want?
+  ┃
+  ┃  1. Red
+  ┃     warm
+  ┃  2. Green
+  ┃     natural
+  ┃  3. Blue
+  ┃     cool
+  ┃  4. Type your own answer
+  ┃                                                                                                                                                                                 ~/q:master
+  ┃  ⇆ tab  ↑↓ select  enter confirm  esc dismiss
+  ┃                                                                                                                                                                                 • OpenCode 1.19.6
+

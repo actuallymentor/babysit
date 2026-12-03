@@ -1,0 +1,50 @@
+  ┃  Green
+  ┃                                                                                                                                                                                 New session - 2026-12-03T10:28:12.
+  ┃  Which toppings?                                                                                                                                                                174Z
+  ┃  Cheese, Basil
+  ┃                                                                                                                                                                                 Context
+                                                                                                                                                                                    6,510 tokens
+     Green, Cheese, Basil                                                                                                                                                           2% used
+                                                                                                                                                                                    $0.00 spent
+     ▣  Build · GPT-5.6 Terra · 1m 14s
+                                                                                                                                                                                    LSP
+  ┃                                                                                                                                                                                 LSPs are disabled
+  ┃  Use the question tool exactly once with one question: header Size, question "Which size?", options Small, Medium, Large. Then reply with exactly the answer you received.
+  ┃
+
+  ┃
+  ┃  # Questions
+  ┃
+  ┃  Which size?
+  ┃  Large
+  ┃
+
+     Large
+
+     ▣  Build · GPT-5.6 Terra · 30.2s
+
+  ┃
+  ┃  Use the question tool exactly once with ONE question: header Toppings, question "Which toppings?", multiple selection allowed, options Cheese, Olives, Basil. Then reply
+  ┃  with exactly the answer you received.
+  ┃
+
+     → Asked 1 question
+
+     ▣  Build · GPT-5.6 Terra
+
+  ┃
+  ┃   Toppings   Confirm
+  ┃
+  ┃  Which toppings? (select all that apply)
+  ┃
+  ┃  1. [ ] Cheese
+  ┃     Cheese
+  ┃  2. [ ] Olives
+  ┃     Olives
+  ┃  3. [ ] Basil
+  ┃     Basil
+  ┃  4. [ ] Type your own answer
+  ┃                                                                                                                                                                                 ~/q:master
+  ┃  ⇆ tab  ↑↓ select  enter toggle  esc dismiss
+  ┃                                                                                                                                                                                 • OpenCode 1.19.6
+

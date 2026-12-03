@@ -1,0 +1,50 @@
+╭─────────────────────────────────────────────────╮
+│ ✨ Update available! 0.172.0 -> 0.173.0         │
+│ Run npm install -g @openai/codex to update.     │
+│                                                 │
+│ See full release notes:                         │
+│ https://github.com/openai/codex/releases/latest │
+╰─────────────────────────────────────────────────╯
+
+
+  >_ OpenAI Codex (v0.172.0)
+     ~/q
+  permissions: YOLO mode
+
+• Model changed to gpt-6.2-sol medium for Plan mode.
+
+
+› Use the request_user_input tool exactly once with two questions: (1) id color, header Color, question "Which color do you want?", options Red (warm), Green (natural), Blue (cool); (2) id size, header Size, question
+  "Which size?", options Small, Large. After you get answers, reply with exactly the answers you received and nothing else.
+
+
+• I’ll collect both choices in one prompt.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Question 2/2 (1 unanswered)
+  Which size?
+
+  › 1. Small (Recommended)  Choose the smaller size.
+    2. Large                Choose the larger size.
+    3. None of the above    Optionally, add details in notes (tab)
+
+  tab to add notes | enter to submit all | ←/→ to navigate questions | esc to interrupt
+

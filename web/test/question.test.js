@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { normalize_question } from '../server/protocol.js'
-import { normalize_question as client_normalize } from '../src/modules/question.js'
+import { normalize_question as client_normalize, key_label, next_keys, next_label, option_hint } from '../src/modules/question.js'
 import { needs_you } from '../server/views.js'
 import { accepts_keys, key_of, text_batches } from '../src/modules/terminal_keys.js'
 
@@ -28,6 +28,56 @@ test( `client and server normalize questions the same way`, () => {
     for( const raw of [ QUESTION, { ...QUESTION, fingerprint: `0a1b2c3d`, context: [ `x`.repeat( 300 ) ], truncated: true }, { options: [] }, null ] ) {
         assert.deepEqual( client_normalize( raw ), normalize_question( raw ) )
     }
+} )
+
+test( `normalize_question: answer keys, editing, next; junk keys fall back to the digit`, () => {
+    const raw = {
+        ...QUESTION,
+        editing: true,
+        preview: true,
+        next: [ `tab` ],
+        options: [
+            { label: `Grid`, keys: [ `1`, `enter` ], recommended: true },
+            { label: `List`, keys: [ `rm -rf`, `enter` ] },
+            { label: `Cards`, keys: [ `ctrl_c` ] },
+        ],
+    }
+    for( const normalize of [ normalize_question, client_normalize ] ) {
+        const question = normalize( raw )
+        assert.deepEqual( question.options.map( option => option.keys ), [ [ `1`, `enter` ], [ `2` ], [ `3` ] ] )
+        assert.equal( question.options[ 0 ].recommended, true )
+        assert.equal( question.options[ 1 ].recommended, false )
+        assert.equal( question.editing, true )
+        assert.equal( question.preview, true )
+        assert.deepEqual( question.next, [ `tab` ] )
+        assert.equal( normalize( { ...raw, next: [ `space` ] } ).next, null )
+        assert.equal( normalize( { ...raw, next: [] } ).next, null )
+    }
+    // Older monitors: no keys published, every option was its digit
+    assert.deepEqual( normalize_question( QUESTION ).options.map( option => option.keys ), [ [ `1` ], [ `2` ] ] )
+    assert.equal( normalize_question( QUESTION ).editing, false )
+    assert.deepEqual( client_normalize( raw ), normalize_question( raw ) )
+} )
+
+test( `card helpers: key badges, the way on for every multi-select, the hint line`, () => {
+    const single = normalize_question( QUESTION )
+    assert.equal( key_label( single.options[ 0 ] ), `1` )
+    assert.equal( key_label( { key: `1`, keys: [ `enter` ] } ), `⏎` )
+    assert.equal( key_label( { key: `2`, keys: [ `esc` ] } ), `esc` )
+    // Preview picks still show their digit
+    assert.equal( key_label( { key: `2`, keys: [ `2`, `enter` ] } ), `2` )
+
+    assert.equal( next_keys( single ), null )
+    // One tab (OpenCode's `Toppings   Confirm`, Claude's `Toppings  Submit`): still offered
+    const multi = normalize_question( { ...QUESTION, multi: true, next: [ `tab` ], tabs: [ { label: `Toppings` }, { label: `Confirm`, submit: true } ] } )
+    assert.deepEqual( next_keys( multi ), [ `tab` ] )
+    assert.equal( next_label( multi ), `Review and submit` )
+    // No tabs and no `next` from an older monitor: Claude's →
+    assert.deepEqual( next_keys( { ...multi, tabs: [], next: null } ), [ `right` ] )
+    assert.equal( next_label( { ...multi, tabs: [ { label: `A` }, { label: `B` }, { label: `Submit`, submit: true } ] } ), `Next question` )
+
+    assert.equal( option_hint( { recommended: true, description: `Warm.` } ), `Recommended · Warm.` )
+    assert.equal( option_hint( { recommended: false, description: `Warm.` } ), `Warm.` )
 } )
 
 test( `normalize_question keeps a valid host fingerprint only`, () => {

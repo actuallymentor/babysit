@@ -4,35 +4,70 @@
  * One shape covers Claude (AskUserQuestion, permission and limit prompts),
  * Codex (request_user_input, trust) and OpenCode (question tool):
  *
- *     Which database should we use?        ← question (nearest `?` line)
+ *     ←  ☐ Database  ✔ Submit  →             ← tab bar (Claude), `Question 1/2` (Codex), `A   B   Confirm` (OpenCode)
+ *     Which database should we use?        ← question (the `?` paragraph, wrapped lines joined)
  *     ❯ 1. Postgres                         ← option, cursor optional
  *          Relational, mature               ← description
  *       2. SQLite
  *     Enter to select · Esc to cancel       ← footer naming enter/esc
  *
  * Every agent answers a pressed digit directly (single choice submits, multi
- * choice toggles), so the web can offer options as buttons that send `1`–`9`.
- * Claude's multi-question review tab has no footer; its tab bar stands in.
+ * choice toggles), so the web offers options as buttons. Each option carries
+ * the exact `keys` that answer it: Claude's preview questions (a box drawn
+ * beside the options) only move the cursor on a digit, so those add Enter.
+ * Review screens have their own shapes: Claude's review tab has no footer
+ * (its tab bar stands in); OpenCode's Confirm tab has no numbered rows.
+ *
+ * Panes arrive through the agent's `screen.view` first (readiness.js), so
+ * OpenCode's wide-pane sidebar is already gone here.
  */
 
 const OPTION = /^\s*(?:([❯›>●])\s*)?([1-9])\.\s+(.+?)\s*$/
 const CHECKBOX = /^\[([ ✔✓x×])\]\s*/i
 const FOOTER = /(?:\b(?:enter|esc)\b.*\b(?:select|submit|confirm|continue|cancel|dismiss|navigate|back)\b|↑↓\s+select)/i
-const TABS = /^\s*←\s+(.+?)\s+→\s*$/
 const RULE = /^[\s─━╌▔▁-]+$/
 // A dialog's solid top edge (Claude `────`, its tmux hint bar `▔▔▔ … ▔`); dashed `╌` rules sit inside
 const BORDER = /^\s*[─━▔▁]{3}/
-const GUTTER = /^\s*[┃│]\s?/
-const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+// OpenCode's panel gutter `┃`, Claude's quote bar `│` on a long question; never a box further right
+const GUTTER = /^\s{0,3}[┃│]\s?/
+const PANEL = /^\s{0,3}┃/
+const BIDI = /[؜‎‏‪-‮⁦-⁩]/g
 
-// Rows that open a text field instead of answering
-const FREE_TEXT = /^(?:type something|type your own answer|none of the above|chat about this|other(?:\s*\(.*\))?)$/i
+// Where a dialog says which question it is on
+const TABS = /^\s*←\s+(.+?)\s+→\s*$/
+const MARKS = /[☐☒✔]/
+// Claude's lone header above a single question: ` ☐ Color`
+const HEADER = /^\s{0,2}([☐☒✔])\s+(\S.*)$/
+// OpenCode's plain tab row: `Color   Toppings   Confirm`
+const OPENCODE_TABS = /^\s*(\S.*?)\s{2,}Confirm$/
+// Codex: `Question 1/2 (2 unanswered)`
+const PROGRESS = /^\s*(Question \d+\/\d+)\b/
+
+// Claude focused its text field (the footer offers the editor): digits now type into it
+const EDITING = /\bctrl\+g to edit\b/i
+const OPENCODE_FIELD = /^type your own answer$/i
+// Claude's preview box opens on the first option row, right of the labels
+const BOX = /\s{3}┌─/
+// OpenCode's Confirm tab submits on Enter
+const SUBMIT = /\benter submit\b/i
+
+// Unnumbered rows inside the options: Claude's multi-choice `Submit`/`Next`,
+// and around a preview its `Chat about this` and `Notes: press n …`
+const AUX = /^\s*(?:Submit|Next|Chat about this|Notes: .*)$/
+
+// Rows that open a text field instead of answering (Codex's `None of the
+// above` is not one: its digit submits it, notes are optional)
+const FREE_TEXT = /^(?:type something|type your own answer|chat about this|other(?:\s*\(.*\))?)$/i
+const RECOMMENDED = /\s*\(Recommended\)$/i
 
 const MAX_OPTIONS = 9
 const MAX_CONTEXT = 8
 const CONTEXT_WIDTH = 200
 const CONTEXT_SCAN = 20
 const TAIL_ROWS = 45
+// A wrapped question line runs near the pane width; short lines above are context
+const WRAPPED_MIN = 40
+const QUESTION_LINES = 4
 
 /**
  * FNV-1a over the dialog's full text. Countdowns (`… in 1:59, …`) are masked:
@@ -52,25 +87,122 @@ const fingerprint = parts => {
 }
 
 const short = ( value, max ) => value.length > max ? `${ value.slice( 0, max - 1 ) }…` : value
+const indent = line => line.length - line.trimStart().length
 
 /**
- * @param {string} screen - ANSI-free pane
- * @returns {{ text: string, context: string[], truncated: boolean, options: Object[], multi: boolean, tabs: Object[], review: boolean, fingerprint: string }|null}
+ * The nearest "which question" row above `before`: its index, kind and tabs.
+ * @param {string[]} body
+ * @param {number} before - Row index to look above
+ * @returns {{ at: number, kind: string|null, tabs: Object[], progress: string }}
+ */
+const bar_above = ( body, before ) => {
+
+    for( let at = before - 1; at >= Math.max( 0, before - CONTEXT_SCAN ); at-- ) {
+        const line = body[ at ]
+        if( BORDER.test( line ) ) break
+
+        // Claude: `←  ☐ Database  ☒ Features  ✔ Submit  →`
+        const arrows = TABS.exec( line )
+        if( arrows && MARKS.test( line ) ) {
+            const tabs = [ ...arrows[ 1 ].matchAll( /([☐☒✔])\s+(.+?)(?=\s{2,}[☐☒✔]|$)/g ) ]
+                .map( ( [ , mark, label ] ) => ( { label: label.trim(), done: mark !== `☐`, submit: mark === `✔` } ) )
+            return { at, kind: `claude`, tabs, progress: `` }
+        }
+
+        // Claude, one question: ` ☐ Color` is its header, not context
+        const header = HEADER.exec( line )
+        if( header ) return { at, kind: `header`, tabs: [ { label: header[ 2 ].trim(), done: header[ 1 ] !== `☐`, submit: false } ], progress: `` }
+
+        // OpenCode: plain labels ending in `Confirm`; which one is active is only color
+        if( OPENCODE_TABS.test( line ) ) {
+            const tabs = line.trim().split( /\s{2,}/ ).map( label => ( { label, done: false, submit: label === `Confirm` } ) )
+            return { at, kind: `opencode`, tabs, progress: `` }
+        }
+
+        // Codex: `Question 1/2 (2 unanswered)`
+        const progress = PROGRESS.exec( line )
+        if( progress ) return { at, kind: `codex`, tabs: [], progress: progress[ 1 ] }
+    }
+
+    return { at: -1, kind: null, tabs: [], progress: `` }
+
+}
+
+// The keys that move a multi-select on: Claude walks its tabs with →, OpenCode with Tab
+const NEXT_KEYS = { claude: [ `right` ], opencode: [ `tab` ] }
+
+/**
+ * OpenCode's Confirm tab: `Review`, one `Header: answer` line per question,
+ * `enter submit` in the footer and no numbered rows. Enter submits, Escape dismisses.
+ * @returns {Object|null} parse_question result
+ */
+const opencode_review = ( body, footer_line ) => {
+
+    if( !SUBMIT.test( footer_line ) ) return null
+    const bar = bar_above( body, body.length )
+    if( bar.kind !== `opencode` ) return null
+
+    const rows = body.slice( bar.at + 1 ).map( line => line.trimEnd() ).filter( line => line.trim() )
+    if( rows[ 0 ]?.trim() !== `Review` ) return null
+    const context = rows.slice( 1 ).map( line => line.trim() )
+
+    const options = [
+        { key: `1`, label: `Submit answers`, description: ``, cursor: false, checked: null, free_text: false, recommended: false, keys: [ `enter` ] },
+        { key: `2`, label: `Dismiss`, description: `Cancels every answer`, cursor: false, checked: null, free_text: false, recommended: false, keys: [ `esc` ] },
+    ]
+    const tabs = bar.tabs.map( tab => ( { ...tab, label: short( tab.label, 40 ) } ) )
+
+    return {
+        text: `Review`,
+        context: context.slice( 0, MAX_CONTEXT ).map( line => short( line, CONTEXT_WIDTH ) ),
+        truncated: context.length > MAX_CONTEXT || context.some( line => line.length > CONTEXT_WIDTH ),
+        options,
+        multi: false,
+        tabs,
+        review: true,
+        editing: false,
+        preview: false,
+        next: null,
+        fingerprint: fingerprint( [ `opencode-review`, ...context, ...bar.tabs.map( tab => tab.label ) ] ),
+    }
+
+}
+
+/**
+ * @param {string} screen - ANSI-free pane (through the agent's screen.view)
+ * @returns {{ text: string, context: string[], truncated: boolean, options: Object[], multi: boolean, tabs: Object[], review: boolean, editing: boolean, preview: boolean, next: string[]|null, fingerprint: string }|null}
  */
 export const parse_question = ( screen = `` ) => {
 
-    // OpenCode draws its panel behind a `┃` gutter
-    // Bidi controls become visible: a command must read in its real order
-    const lines = String( screen ).split( `\n` ).slice( -TAIL_ROWS ).map( line => line.replace( GUTTER, `` ).replace( BIDI, `�` ).trimEnd() )
+    // Gutters go; bidi controls become visible: a command must read in its real order
+    const raw = String( screen ).split( `\n` ).slice( -TAIL_ROWS )
+    const lines = raw.map( line => line.replace( GUTTER, `` ).replace( BIDI, `�` ).trimEnd() )
     while( lines.length && !lines.at( -1 ).trim() ) lines.pop()
+
+    // OpenCode's dialog is the unbroken `┃` panel that holds its footer: the
+    // transcript above it (earlier answers, the prompt) is never context
+    let panel_top = -1
+    if( PANEL.test( raw[ lines.length - 1 ] || `` ) ) {
+        panel_top = lines.length - 1
+        while( panel_top > 0 && PANEL.test( raw[ panel_top - 1 ] ) ) panel_top--
+    }
     if( !lines.length ) return null
 
     // Bottom anchor: a footer, or Claude's review tab (tab bar, options last)
-    const tab_row = lines.findLastIndex( line => TABS.test( line ) && /[☐☒✔]/.test( line ) )
-    const footer = FOOTER.test( lines.at( -1 ) )
-    const review = !footer && tab_row >= 0 && OPTION.test( lines.at( -1 ) )
+    const footer_line = lines.at( -1 )
+    const footer = FOOTER.test( footer_line )
+    const claude_bar = lines.findLastIndex( line => TABS.test( line ) && MARKS.test( line ) )
+    const review = !footer && claude_bar >= 0 && OPTION.test( footer_line )
     if( !footer && !review ) return null
-    const body = footer ? lines.slice( 0, -1 ) : lines
+    let editing = footer && EDITING.test( footer_line )
+    let body = footer ? lines.slice( 0, -1 ) : lines
+
+    // A preview box beside the options: everything right of it is the box
+    // (and its `Notes:` line), never option text, and never fingerprinted
+    const box_row = body.findLastIndex( line => OPTION.test( line ) && BOX.test( line ) )
+    const box_column = box_row < 0 ? -1 : body[ box_row ].search( BOX ) + 3
+    if( box_row >= 0 ) body = body.map( ( line, index ) => index >= box_row ? line.slice( 0, box_column ).trimEnd() : line )
+    const preview = box_row >= 0
 
     // The options: the run 1, 2, … that reaches the bottom, in one column. A
     // description may hold its own indented list; the outermost column wins.
@@ -95,8 +227,7 @@ export const parse_question = ( screen = `` ) => {
                 continue
             }
             if( match ) return null
-            // Claude's unnumbered multi-choice `Submit` / `Next` row
-            if( !line.trim() || RULE.test( line ) || /^\s*(?:Submit|Next)\s*$/.test( line ) ) continue
+            if( !line.trim() || RULE.test( line ) || AUX.test( line ) ) continue
 
             const option = options.at( -1 )
             option.description = [ option.description, line.trim() ].filter( Boolean ).join( ` ` )
@@ -104,9 +235,13 @@ export const parse_question = ( screen = `` ) => {
         return options.length >= 2 ? { first, options } : null
     }
     const run = columns.map( read_run ).find( Boolean )
-    if( !run ) return null
+    if( !run ) return footer ? opencode_review( body, footer_line ) : null
     const { first, options } = run
     if( options.length < 2 || options.length > MAX_OPTIONS ) return null
+
+    // OpenCode opens its text field as a row under `Type your own answer`
+    // (placeholder, then the draft): from then on digits type into it
+    editing ||= options.some( option => OPENCODE_FIELD.test( option.label ) && option.description !== `` )
 
     for( const option of options ) {
         // Codex prints the description on the option row after a wide gap
@@ -114,23 +249,41 @@ export const parse_question = ( screen = `` ) => {
         if( rest.length ) Object.assign( option, { label, description: [ rest.join( ` ` ), option.description ].filter( Boolean ).join( ` ` ) } )
         // Claude ends its free-text row with a period: `Type something.`
         option.label = option.label.replace( /\.$/, `` )
-        option.free_text = FREE_TEXT.test( option.label )
+        option.recommended = RECOMMENDED.test( option.label )
+        option.label = option.label.replace( RECOMMENDED, `` )
+        // While editing, the focused row holds the person's draft, whatever it reads
+        option.free_text = FREE_TEXT.test( option.label ) || editing && option.cursor
+        option.keys = preview ? [ option.key, `enter` ] : [ option.key ]
     }
 
+    // Which question this is: a tab bar, a lone header, Codex's progress row
+    const bar = bar_above( body, first )
+
     // Question: the nearest line above asking something, else the nearest line
-    const above = body.slice( Math.max( tab_row + 1, first - 8 ), first ).filter( line => line.trim() && !RULE.test( line ) )
+    const above = body.slice( Math.max( bar.at + 1, first - 8 ), first ).filter( line => line.trim() && !RULE.test( line ) )
     const asking = above.findLast( line => line.includes( `?` ) )
-    const heading = review ? above[ 0 ] : asking ? asking.slice( 0, asking.lastIndexOf( `?` ) + 1 ) : above.at( -1 )
+    const asked_at = asking && !review ? body.lastIndexOf( asking, first ) : first
+
+    // A question wrapped over several rows: join the paragraph that ends at the `?`
+    let start = asked_at
+    if( asking && !review ) {
+        const fits = line => line?.trim() && !RULE.test( line ) && !BORDER.test( line ) && !line.includes( `?` )
+            && indent( line ) === indent( asking ) && line.trim().length >= WRAPPED_MIN
+        while( start - 1 > bar.at && asked_at - start < QUESTION_LINES - 1 && fits( body[ start - 1 ] ) ) start--
+    }
+    const heading = review ? above[ 0 ]
+        : asking ? [ ...body.slice( start, asked_at ).map( line => line.trim() ), asking.slice( 0, asking.lastIndexOf( `?` ) + 1 ).trim() ].join( ` ` )
+            : above.at( -1 )
     const text = ( heading || `` ).trim()
 
     // Context: what is being approved (a command, a diff head): the dialog
-    // block above the question, up to its solid top border or a blank gap
-    const asked_at = asking && !review ? body.lastIndexOf( asking, first ) : first
-    const floor = Math.max( tab_row, asked_at - CONTEXT_SCAN, -1 )
+    // block above the question, up to its solid top border, a blank gap, or the bar
+    const top = Math.max( bar.at, panel_top - 1 )
+    const floor = Math.max( top, start - CONTEXT_SCAN, -1 )
     const block = []
     let blanks = 0
     let closed = false
-    for( let index = asked_at - 1; index > floor; index-- ) {
+    for( let index = start - 1; index > floor; index-- ) {
         const line = body[ index ]
         if( BORDER.test( line ) ) {
             closed = true
@@ -143,8 +296,8 @@ export const parse_question = ( screen = `` ) => {
         }
         if( !RULE.test( line ) && line.trim() !== text ) block.unshift( line.trimEnd() )
     }
-    // Reaching the tab bar closes it too; running out of scan or pane does not
-    closed ||= floor === tab_row && tab_row >= 0
+    // Reaching the bar closes it too; running out of scan or pane does not
+    closed ||= floor === top && top >= 0
     // And whatever the dialog says between the question and its options
     // (Claude's trust prompt explains itself after the `?`)
     if( asking && !review ) {
@@ -155,9 +308,7 @@ export const parse_question = ( screen = `` ) => {
     const context_lines = block.filter( line => line.trim() )
     const context = context_lines.slice( 0, MAX_CONTEXT ).map( line => short( line, CONTEXT_WIDTH ) )
 
-    // Claude's tab bar: `←  ☐ Database  ☒ Features  ✔ Submit  →`
-    const tabs = tab_row < 0 ? [] : [ ...TABS.exec( lines[ tab_row ] )[ 1 ].matchAll( /([☐☒✔])\s+(.+?)(?=\s{2,}[☐☒✔]|$)/g ) ]
-        .map( ( [ , mark, label ] ) => ( { label: short( label.trim(), 40 ), done: mark !== `☐`, submit: mark === `✔` } ) )
+    const multi = options.some( option => option.checked !== null )
 
     return {
         text: short( text, 300 ),
@@ -165,11 +316,24 @@ export const parse_question = ( screen = `` ) => {
         // Anything not shown in full: the card points at the terminal
         truncated: context_lines.length > MAX_CONTEXT || context_lines.some( line => line.length > CONTEXT_WIDTH ) || !closed && context_lines.length > 0,
         options: options.map( option => ( { ...option, label: short( option.label, 160 ), description: short( option.description, 300 ) } ) ),
-        multi: options.some( option => option.checked !== null ),
-        tabs,
+        multi,
+        tabs: bar.tabs.map( tab => ( { ...tab, label: short( tab.label, 40 ) } ) ),
         review,
-        // Which dialog this is, over the full text: an answer carries it, the monitor checks it
-        fingerprint: fingerprint( [ text, ...context_lines, ...options.flatMap( option => [ option.label, option.description ] ) ] ),
+        // Digits would type into the focused text field: answer in the terminal
+        editing,
+        preview,
+        // How a multi-select moves on to the next tab (Submit included)
+        next: multi ? NEXT_KEYS[ bar.kind ] || null : null,
+        // Which dialog this is, over its full text: an answer carries it, the monitor checks it.
+        // Checkmarks and the cursor stay out (a toggle is an answer landing, not a new dialog).
+        fingerprint: fingerprint( [
+            text,
+            ...context_lines,
+            ...options.flatMap( option => [ option.label, option.description ] ),
+            ...bar.tabs.map( tab => tab.label ),
+            bar.progress,
+            editing ? `editing` : ``,
+        ] ),
     }
 
 }

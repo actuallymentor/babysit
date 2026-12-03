@@ -18,7 +18,9 @@ export const agent_activity = ( output, agent_name ) => {
     if( !rules?.activity ) return null
 
     // Ignore trailing blank rows and old transcript text above the controls
-    const screen = strip_ansi( output ).trimEnd().split( `\n` )
+    // (and OpenCode's wide-pane sidebar, which would push its footer off the line ends)
+    const plain = strip_ansi( output )
+    const screen = ( rules.view ? rules.view( plain ) : plain ).trimEnd().split( `\n` )
     const lines = screen.slice( -8 )
 
     // The newest explicit control wins if an older dialog or working line is

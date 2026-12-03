@@ -1131,8 +1131,20 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
     await new Promise( resolve_listen => server.listen( port, `127.0.0.1`, resolve_listen ) )
     const origin = `http://127.0.0.1:${ server.address().port }`
 
+    /**
+     * Put a captured pane on a session as its question (tests: preview, OpenCode, editing).
+     * The step walk stops: the card stays until the next pane is shown.
+     * @param {string} session_id
+     * @param {string} screen - ANSI-free pane, already through the agent's screen.view
+     */
+    const show_question = ( session_id, screen ) => {
+        const session = fixture.state.sessions.find( item => item.session_id === session_id )
+        Object.assign( session, { question_step: undefined, question: parse_question( screen ), raw_screen: screen, needs: `question`, blocked: `dialog` } )
+        changed( { sessions: true } )
+    }
+
     return {
-        server, origin, reset, set_sse, close,
+        server, origin, reset, set_sse, close, show_question,
         get state() {
             return fixture.state
         },

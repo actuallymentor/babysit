@@ -1,0 +1,50 @@
+
+  ┃                                                                                                                                                                                 New session - 2026-12-03T10:28:12.
+  ┃  Use the question tool exactly once with two questions: (1) header Color, question "Which color do you want?", options Red (warm), Green (natural), Blue (cool); (2) header     174Z
+  ┃  Toppings, question "Which toppings?", multiple selection allowed, options Cheese, Olives, Basil. After you get answers, reply with exactly the answers you received and
+  ┃  nothing else.                                                                                                                                                                  Context
+  ┃                                                                                                                                                                                 6,376 tokens
+                                                                                                                                                                                    2% used
+  ┃                                                                                                                                                                                 $0.00 spent
+  ┃  # Questions
+  ┃                                                                                                                                                                                 LSP
+  ┃  Which color do you want?                                                                                                                                                       LSPs are disabled
+  ┃  Green
+  ┃
+  ┃  Which toppings?
+  ┃  Cheese, Basil
+  ┃
+
+     Green, Cheese, Basil
+
+     ▣  Build · GPT-5.6 Terra · 1m 14s
+
+  ┃
+  ┃  Use the question tool exactly once with one question: header Size, question "Which size?", options Small, Medium, Large. Then reply with exactly the answer you received.
+  ┃
+
+     → Asked 1 question
+
+     ▣  Build · GPT-5.6 Terra
+
+
+
+
+
+
+
+
+  ┃
+  ┃  Which size?
+  ┃
+  ┃  1. Small
+  ┃     Small
+  ┃  2. Medium
+  ┃     Medium
+  ┃  3. Large
+  ┃     Large
+  ┃  4. Type your own answer
+  ┃                                                                                                                                                                                 ~/q:master
+  ┃  ↑↓ select  enter submit  esc dismiss
+  ┃                                                                                                                                                                                 • OpenCode 1.19.6
+

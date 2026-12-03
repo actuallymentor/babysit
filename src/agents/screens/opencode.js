@@ -5,6 +5,38 @@
  */
 import { clean, pane_tail, unsupported, wait_for } from '../../control/terminal_kit.js'
 
+/**
+ * OpenCode on a wide pane (≈ 200+ columns) draws a sidebar on the right:
+ * session title, context, LSP, `~/repo:branch` and `• OpenCode 1.19.6` on
+ * the last row. Its rows interleave with the main view, so the footer and
+ * dialogs no longer end their lines. The sidebar column is the start column
+ * most rows share after a wide gap, confirmed by the `• OpenCode` badge (or
+ * shared by many rows). Everything from there right is cut.
+ * @param {string} screen - ANSI-free pane
+ * @returns {string} The main view
+ */
+const SIDEBAR_GAP = /\s{3,}(?=\S)/g
+const SIDEBAR_MIN_COLUMN = 100
+const view = ( screen = `` ) => {
+
+    const lines = String( screen ).split( `\n` )
+
+    // Where text resumes after a wide gap, far right
+    const starts = new Map()
+    for( const line of lines ) for( const gap of line.matchAll( SIDEBAR_GAP ) ) {
+        const at = gap.index + gap[ 0 ].length
+        if( at >= SIDEBAR_MIN_COLUMN ) starts.set( at, ( starts.get( at ) || 0 ) + 1 )
+    }
+    const [ column, rows ] = [ ...starts ].sort( ( a, b ) => b[ 1 ] - a[ 1 ] )[ 0 ] || []
+    if( !column ) return screen
+
+    const badge = lines.some( line => /^•\s*OpenCode\s+\d/.test( line.slice( column ) ) && /\s{2}$/.test( line.slice( 0, column ) ) )
+    if( rows < 3 || !badge && rows < 6 ) return screen
+
+    return lines.map( line => line.length > column ? line.slice( 0, column ).trimEnd() : line ).join( `\n` )
+
+}
+
 // Its idle footer, once the shared interrupt scan found nothing
 const activity = ( { footer } ) => /^\s*tab\s+agents\s+ctrl\+p\s+commands\s*$/m.test( footer ) ? `idle` : null
 
@@ -91,6 +123,7 @@ const control = async ( { operation, value, target, capture, send_text, send_key
 }
 
 export const opencode_screen = {
+    view,
     activity,
     owned_dialog,
     composer_draft,

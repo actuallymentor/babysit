@@ -4,6 +4,12 @@
 
 const clip = ( value, max ) => typeof value === `string` ? value.slice( 0, max ) : ``
 
+// The keys a card button may press: a digit, or a few named keys (Enter after a
+// preview pick, Escape to dismiss, Tab/→ to the next question). Anything else
+// falls back: an option to its digit, `next` to none.
+const ANSWER_KEY = /^(?:[1-9]|enter|esc|tab|left|right)$/
+const answer_keys = ( value, fallback ) => Array.isArray( value ) && value.length > 0 && value.length <= 4 && value.every( key => typeof key === `string` && ANSWER_KEY.test( key ) ) ? [ ...value ] : fallback
+
 /**
  * A numbered-choice dialog the monitor read off the pane, or null. Mirror of
  * normalize_question in protocol.js (web/src cannot import web/server; the web
@@ -21,6 +27,9 @@ export const normalize_question = raw => {
         cursor: option.cursor === true,
         checked: typeof option.checked === `boolean` ? option.checked : null,
         free_text: option.free_text === true,
+        recommended: option.recommended === true,
+        // Older monitors publish no keys: every option was its digit
+        keys: answer_keys( option.keys, [ String( index + 1 ) ] ),
     } ) )
     if( options.length < 2 ) return null
     return {
@@ -30,7 +39,47 @@ export const normalize_question = raw => {
         options,
         multi: raw.multi === true,
         review: raw.review === true,
+        // A focused text field takes digits as text: answer in the terminal
+        editing: raw.editing === true,
+        preview: raw.preview === true,
+        // How a multi-select moves on (Claude →, OpenCode Tab)
+        next: answer_keys( raw.next, null ),
         fingerprint: typeof raw.fingerprint === `string` && /^[0-9a-f]{8}$/.test( raw.fingerprint ) ? raw.fingerprint : null,
         tabs: Array.isArray( raw.tabs ) ? raw.tabs.slice( 0, 8 ).filter( tab => tab && typeof tab === `object` ).map( tab => ( { label: clip( tab.label, 40 ), done: tab.done === true, submit: tab.submit === true } ) ) : [],
     }
 }
+
+// ── Card helpers ────────────────────────────────────────────────────
+
+const KEY_GLYPHS = { enter: `⏎`, esc: `esc`, tab: `⇥`, left: `←`, right: `→` }
+
+/**
+ * What an option's key badge shows: its digit, or the named key it presses
+ * (OpenCode's Confirm tab answers with Enter / Escape).
+ * @param {{ key: string, keys: string[] }} option - Normalized option
+ * @returns {string}
+ */
+export const key_label = option => KEY_GLYPHS[ option.keys[ 0 ] ] || option.key
+
+/**
+ * The keys that move a multi-select on, or null when it is not one. Always
+ * offered for a multi-select, whatever its tab count: toggles alone never
+ * submit. Older monitors publish no `next`: Claude's → was the only one then.
+ * @param {Object} question - Normalized question
+ * @returns {string[]|null}
+ */
+export const next_keys = question => question.multi ? question.next || [ `right` ] : null
+
+/**
+ * The move-on button's label: more questions ahead, or only the submit step.
+ * @param {Object} question - Normalized question
+ * @returns {string}
+ */
+export const next_label = question => question.tabs.filter( tab => !tab.submit ).length > 1 ? `Next question` : `Review and submit`
+
+/**
+ * An option's second line: the agent's recommendation, then its description.
+ * @param {{ recommended: boolean, description: string }} option - Normalized option
+ * @returns {string}
+ */
+export const option_hint = option => [ option.recommended && `Recommended`, option.description ].filter( Boolean ).join( ` · ` )
