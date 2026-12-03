@@ -155,7 +155,7 @@ const SEEDS = [
     {
         id: `bs-done`, thread: `th-done`, name: `pwa-cache`, title: `PWA cache busting`, repo: `babysit`,
         agent: `codex`, model: `gpt-6.1`, effort: `high`, account: `main`, modifiers: [ `clone` ],
-        activity: `idle`, needs: `done`, ready: true, unread: true, opened: 90, active: 12,
+        activity: `idle`, needs: `done`, ready: true, unread: true, opened: 90, active: 12, mixed: true,
         last_message: REPLY_SHORT, preview: `Service worker now skips immutable caching for sw.js and the manifest`,
         summary: `Finished: sw.js, manifest and icons are no longer cached immutably; fingerprinted assets still are. Build and e2e green.`,
         plan: [ [ `Audit cache headers`, true ], [ `Fix static server`, true ], [ `e2e for update flow`, true ] ],
@@ -171,7 +171,7 @@ const SEEDS = [
     {
         id: `bs-run`, thread: `th-run`, name: `thread-view-phone`, title: `Phone layout for thread view`, repo: `babysit`,
         agent: `claude`, model: `opus`, effort: `medium`, account: `work`, modifiers: [ `yolo` ], forked_from: `th-ask`,
-        activity: `running`, opened: 8, active: 3,
+        activity: `running`, opened: 8, active: 3, mixed: true,
         last_message: `Started on the bottom tab bar; swipe deck next.`, preview: `Bottom tabs in; working on the Inbox swipe deck`,
         summary: `Forked from thread-view to build the phone layout: bottom tabs done, swipe deck in progress.`,
         plan: [ [ `Bottom tabs`, true ], [ `Swipe deck`, false ], [ `Long-press menu`, false ] ],
@@ -359,10 +359,21 @@ const build_thread = ( seed, now ) => {
         )
     } )
 
+    // Mixed weights: short untitled updates (slim rows) between turns, and one long report
+    if( seed.mixed ) entries.push(
+        entry( 5.3, `reply`, `Pushed ${ seed.plan[ 0 ]?.[ 0 ].toLowerCase() || `the first step` } to the branch; CI is running.` ),
+        entry( 5.6, `reply`, `CI is green on all three platforms.` ),
+        entry( 8.3, `reply`, REPLY_TABLE, null, turn( 5 ) ),
+        entry( 8.6, `tldr`, `Queue executor landed with tests`, { turn_end: true }, turn( 5 ) ),
+    )
+
     if( seed.needs === `ask` ) entries.push( entry( 11, `ask`, `Should compact density be the default on desktop, or comfortable?`, { ask_id: `ask-density` } ) )
     if( seed.needs === `auth` ) entries.push( entry( 11, `event`, `Usage limit hit on ${ seed.account }`, { type: `limit` } ) )
     if( seed.status === `frozen` ) entries.push( entry( 11, `event`, `Frozen`, { type: `freeze` } ) )
     if( seed.status === `stuck` ) entries.push( entry( 11, `event`, `Restarted after a hang`, { type: `restart` } ) )
+
+    // The host journals in time order
+    entries.sort( ( first, second ) => Date.parse( first.at ) - Date.parse( second.at ) )
 
     return {
         thread_id: seed.thread, launches: [ seed.id ], name: seed.name,

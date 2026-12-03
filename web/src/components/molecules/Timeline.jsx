@@ -1,9 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, CircleAlert, Clock3, ListOrdered, MessageCircleQuestion, Repeat, RotateCw, ServerCog, Trash2 } from 'lucide-react'
+import { ArrowDown, Check, ChevronDown, CircleAlert, Clock3, Dot, FileText, ListOrdered, MessageCircleQuestion, Repeat, RotateCw, ServerCog, SquareTerminal, Trash2 } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
+import { card_weight, line_count, lines_label, unseen_since } from '../../modules/cards.js'
 import { duration } from '../../modules/format.js'
+import { read_last_read, write_last_read } from '../../modules/last_read.js'
+import { set_ui } from '../../modules/store.js'
 
 const List = styled.ol`
     display: grid;
@@ -31,6 +34,14 @@ const Card = styled.li`
     }
 `
 
+// Card header row: the toggle, and on the running card the terminal button beside it
+const Row = styled.div`
+    align-items: center;
+    display: flex;
+    gap: 0.75rem;
+    min-width: 0;
+`
+
 // Card header: the whole row toggles the reply
 const Head = styled.div`
     align-items: center;
@@ -39,12 +50,13 @@ const Head = styled.div`
     border-radius: 0.5rem;
     color: var(--text);
     display: flex;
+    flex: 1;
     font: inherit;
     gap: 0.625rem;
     margin: -0.25rem -0.5rem;
+    min-width: 0;
     padding: 0.25rem 0.5rem;
     text-align: left;
-    width: calc(100% + 1rem);
 
     &:is(button) { cursor: pointer; transition: background 160ms ease; }
     &:is(button):hover { background: var(--hover); }
@@ -53,6 +65,121 @@ const Head = styled.div`
     > svg { color: var(--muted); flex-shrink: 0; height: 1rem; transition: transform 160ms ease; width: 1rem; }
     &[aria-expanded='true'] > svg { transform: rotate(180deg); }
     @media (prefers-reduced-motion: reduce) { > svg { transition: none; } }
+
+    /* Phones: the title keeps the width, length and time drop under it */
+    @media (max-width: 40rem) {
+        align-items: flex-start;
+        flex-wrap: wrap;
+        row-gap: 0.25rem;
+        h3 { flex: 1 1 0; }
+        > span:first-child, > svg { margin-top: 0.0625rem; }
+        > svg { order: 1; }
+    }
+`
+
+// Length chip and time: inline on wide screens, a line under the title on phones
+const Meta = styled.span`
+    display: contents;
+
+    @media (max-width: 40rem) {
+        align-items: center;
+        display: flex;
+        flex-basis: 100%;
+        gap: 0.5rem;
+        order: 2;
+        padding-left: 1.875rem;
+    }
+`
+
+// What kind of card: a small tinted square in front of the title
+const KIND_TINTS = {
+    report: `background: var(--soft); color: var(--primary);`,
+    ask: `background: var(--note); color: var(--note-text);`,
+    loop: `background: color-mix(in srgb, var(--loop) 16%, transparent); color: var(--loop);`,
+}
+const Kind = styled.span`
+    border-radius: 0.375rem;
+    display: grid;
+    flex-shrink: 0;
+    height: 1.25rem;
+    place-items: center;
+    width: 1.25rem;
+    ${ ( { $kind } ) => KIND_TINTS[ $kind ] }
+
+    svg { height: 0.8125rem; width: 0.8125rem; }
+`
+
+// How long the reply is: a quiet mono chip next to the time
+const Lines = styled.span`
+    background: color-mix(in srgb, var(--muted) 12%, transparent);
+    border-radius: 0.3125rem;
+    color: var(--muted);
+    flex-shrink: 0;
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    font-size: 0.6875rem;
+    line-height: 1;
+    padding: 0.25rem 0.375rem;
+    white-space: nowrap;
+`
+
+// A passing update: one quiet line, no card chrome, still opens on click
+const Slim = styled.li`
+    display: grid;
+    gap: 0.375rem;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0 0.5rem;
+
+    > button { margin: 0 -0.5rem; padding-block: 0.125rem; }
+    @media (max-width: 40rem) { > button > span[title] { display: none; } }
+    > button h3 { color: var(--muted); font-size: 0.875rem; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > button[aria-expanded='true'] h3 { color: var(--text); white-space: normal; }
+    > button > svg:first-child { height: 1.5rem; margin: -0.25rem; order: 0; width: 1.5rem; }
+`
+
+// An opened update: the reply indented under its dot
+const SlimBody = styled.div`
+    border-left: 1px solid var(--line);
+    display: grid;
+    gap: 0.5rem;
+    margin-left: 0.5rem;
+    padding: 0.25rem 0 0.25rem 1rem;
+`
+
+// Running turn: dots, what it is doing, how long it has been at it
+const Working = styled.div`
+    align-items: center;
+    color: var(--muted);
+    display: flex;
+    flex: 1;
+    font-size: 0.8125rem;
+    gap: 0.5rem;
+    min-width: 0;
+
+    > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > span:nth-child(2) b { color: var(--text); font-weight: 600; }
+    time { flex-shrink: 0; font-size: 0.75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+`
+
+// The running card's way into the terminal: a tinted icon pill
+const TerminalButton = styled( Button )`
+    background: var(--soft);
+    color: var(--primary);
+
+    &:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 24%, var(--surface)); }
+`
+
+// Floats over the stream's bottom edge until you reach the newest card
+const Jump = styled.div`
+    align-items: flex-end;
+    bottom: 0.75rem;
+    display: flex;
+    height: 0;
+    justify-content: center;
+    pointer-events: none;
+    position: sticky;
+    z-index: 1;
+
+    > button { box-shadow: 0 4px 16px rgb(0 0 0 / 18%); pointer-events: auto; }
 `
 
 // Loop runs carry their number
@@ -185,6 +312,15 @@ const Day = styled( Divider )`
     font-weight: 800;
     letter-spacing: 0.06em;
     text-transform: uppercase;
+`
+
+// Where your last visit ended: accent words, accent rule, clear of the sticky header
+const Unseen = styled( Divider )`
+    color: var(--primary);
+    font-weight: 700;
+    scroll-margin-top: 5rem;
+
+    &::before, &::after { background: color-mix(in srgb, var(--accent) 70%, transparent); }
 `
 
 // Opened event line: every event with its time
@@ -434,22 +570,60 @@ function Elapsed( { from } ) {
     return <time title="Elapsed">{ duration( Math.max( 0, now - from ) ) }</time>
 }
 
+// Card kind icons: what the card is, at a glance
+const KIND_ICONS = { report: FileText, ask: MessageCircleQuestion, loop: Repeat }
+
+/** A turn's kind: an answer to an ask, a loop run, or a reply worth reading. */
+const kind_of = item => {
+    if( item.prompts.some( prompt => prompt.source === `ask` ) ) return `ask`
+    if( item.run ) return `loop`
+    return `report`
+}
+
+/**
+ * The running turn's status line: dots, plan step, elapsed. The terminal
+ * button sits beside it or in the card header, never inside a toggle.
+ */
+const WorkingLine = ( { live, from } ) => <Working>
+    <Typing aria-hidden="true"><i /><i /><i /></Typing>
+    <span>
+        <b>Working</b>
+        { live.step && ` · Step ${ live.step.index } of ${ live.step.total } · ${ live.step.text }` }
+    </span>
+    <Elapsed from={ from } />
+</Working>
+
+/** Opens the agent's terminal sheet, typing live where the monitor allows it. */
+const Terminal = ( { live } ) => {
+    if( !live.session_id ) return null
+    const open_terminal = event => {
+        // Never let the click reach a card toggle
+        event.stopPropagation()
+        set_ui( { terminal: live.session_id, typing: Boolean( live.typing ) } )
+    }
+    return <TerminalButton $bare $icon aria-label="Open terminal" onClick={ open_terminal } title="Open terminal" type="button">
+        <SquareTerminal aria-hidden="true" strokeWidth={ 1.5 } />
+    </TerminalButton>
+}
+
 /**
  * The thread as a conversation of turn cards, oldest at the top, the running
- * turn at the bottom right above the composer. Every card starts collapsed
- * (the latest too) and opens into its full reply; Babysit's own events fold
- * into one thin line between cards; days get a separator.
+ * turn at the bottom right above the composer. The latest card opens by
+ * default, the rest start collapsed; short updates shrink to slim rows;
+ * Babysit's own events fold into one thin line between cards; days get a
+ * separator. A divider marks what is new since your last visit here.
  * @param {Object} props
+ * @param {string} [props.thread_id] - Thread whose reading position is remembered
  * @param {Object[]} props.entries - Thread entries, oldest first
  * @param {boolean} props.truncated - Older entries live only on the host
  * @param {Object[]} [props.sends] - This page's sends, with server status
  * @param {string} [props.fallback] - Latest reply when nothing is journaled yet
- * @param {Object|null} [props.live] - Running turn: `{ agent, step?, started_at? }`
+ * @param {Object|null} [props.live] - Running turn: `{ agent, step?, started_at?, session_id?, typing? }`
  * @param {Set<string>} [props.hidden_asks] - Asks shown as cards by the view
  * @param {Function} [props.resend] - Resend a failed send
  * @param {Function} [props.drop] - Forget a failed send
  */
-export function Timeline( { entries, truncated, sends = [], fallback = ``, live = null, hidden_asks, resend, drop } ) {
+export function Timeline( { thread_id, entries, truncated, sends = [], fallback = ``, live = null, hidden_asks, resend, drop } ) {
 
     const [ open, set_open ] = useState( {} )
     const [ limit, set_limit ] = useState( 30 )
@@ -461,16 +635,84 @@ export function Timeline( { entries, truncated, sends = [], fallback = ``, live 
     const shown = flow.slice( -limit )
 
     const key_of = item => item.id || `${ item.kind }-${ item.at }`
-    const flip = key => set_open( current => ( { ...current, [ key ]: !current[ key ] } ) )
+
+    // Length and weight per turn: one pass per flow change, not per render
+    const facts = useMemo( () => new Map( flow.filter( item => item.kind === `turn` ).map( item => {
+        const reply = item.reply?.text || ``
+        return [ key_of( item ), { lines: line_count( reply ), weight: card_weight( { tldr: item.entry_kind === `tldr`, reply } ) } ]
+    } ) ), [ flow ] )
+
+    // The latest card opens by default; a toggle of yours wins over that
+    const latest = [ ...flow ].reverse().find( item => item.kind === `turn` )
+    const latest_key = latest ? key_of( latest ) : null
+    const is_open = ( state, key ) => key in state ? state[ key ] : key === latest_key
+    const flip = key => set_open( current => ( { ...current, [ key ]: !is_open( current, key ) } ) )
 
     const empty = !items.length && !pending.length
-    const has_turn = flow.some( item => item.kind === `turn` )
     // No journaled reply yet (a fresh launch, an older monitor): show the last one we know
-    const orphan_fallback = !empty && !has_turn && fallback
+    const orphan_fallback = !empty && !latest && fallback
     // The running turn holds the prompts it is answering; idle, they stay your bubbles
     const live_prompts = live ? unanswered : []
     const bubbles = live ? [] : unanswered
-    const live_from = live && ( unanswered[ 0 ]?.at || live.started_at || null )
+    const live_from = live && ( live.started_at || unanswered[ 0 ]?.at || null )
+    // Running with nothing new asked: the latest card is the turn still going, so it
+    // carries the live state. New prompts (or no card yet) get a small card of their own
+    const live_key = live && !live_prompts.length ? latest_key : null
+
+
+    // ── New since you left ──────────────────────────────────────────
+
+    // Snapshot the last visit's position once per thread, so the marker holds still while you read
+    const [ mark, set_mark ] = useState( () => ( { thread_id, at: read_last_read( thread_id ) } ) )
+    const [ pill, set_pill ] = useState( false )
+    if( mark.thread_id !== thread_id ) {
+        set_mark( { thread_id, at: read_last_read( thread_id ) } )
+        set_pill( false )
+    }
+    const unseen = useMemo( () => unseen_since( flow, mark.at ), [ flow, mark.at ] )
+
+    // Remember the newest entry as read whenever it is on a visible page
+    const newest = items.at( -1 )?.at || null
+    useEffect( () => {
+        if( !thread_id || !newest ) return
+        const remember = () => document.visibilityState !== `hidden` && write_last_read( thread_id, newest )
+        remember()
+        document.addEventListener( `visibilitychange`, remember )
+        return () => document.removeEventListener( `visibilitychange`, remember )
+    }, [ thread_id, newest ] )
+
+    // Several unseen cards: land on the divider and offer a jump to the newest.
+    // A beat later than the view's own pin to the bottom, so the move up lets go of it
+    const unseen_ref = useRef( null )
+    const end_ref = useRef( null )
+    const landed = useRef( null )
+    useEffect( () => {
+        if( unseen.count < 2 || landed.current === thread_id ) return
+        const timer = setTimeout( () => {
+            if( !unseen_ref.current ) return
+            landed.current = thread_id
+            unseen_ref.current.scrollIntoView( { block: `start` } )
+            set_pill( true )
+        }, 150 )
+        return () => clearTimeout( timer )
+    }, [ thread_id, unseen.key, unseen.count ] )
+
+    // Reaching the end of the stream retires the pill
+    useEffect( () => {
+        if( !pill || !end_ref.current ) return
+        const observer = new IntersectionObserver( ( [ entry ] ) => entry.isIntersecting && set_pill( false ) )
+        observer.observe( end_ref.current )
+        return () => observer.disconnect()
+    }, [ pill ] )
+
+    const jump = () => {
+        const smooth = !window.matchMedia( `(prefers-reduced-motion: reduce)` ).matches
+        end_ref.current?.scrollIntoView( { block: `end`, behavior: smooth ? `smooth` : `auto` } )
+        set_pill( false )
+    }
+
+
+    // ── Rendering ───────────────────────────────────────────────────
 
     // Day separators go in front of the first node of each day
     let day = null
@@ -481,6 +723,11 @@ export function Timeline( { entries, truncated, sends = [], fallback = ``, live 
         day = label
         return <Day key={ `day-${ label }` }><span>{ label }</span></Day>
     }
+
+    // The divider goes in front of the first unseen node
+    const unseen_break = item => item.id && item.id === unseen.key
+        ? <Unseen key="unseen" ref={ unseen_ref }><span>New since you left</span></Unseen>
+        : null
 
     const render = item => {
         const key = key_of( item )
@@ -503,17 +750,43 @@ export function Timeline( { entries, truncated, sends = [], fallback = ``, live 
         // Agent turn
         const reply = item.reply?.text || ``
         const title = item.entry_kind === `tldr` ? item.text : headline_of( reply )
+        const { lines, weight } = facts.get( key ) || { lines: 0, weight: `report` }
+        const expanded = is_open( open, key ) && Boolean( reply )
+        const running = key === live_key
+        const length = lines > 0 && <Lines title="Rendered lines in the reply">{ lines_label( lines ) }</Lines>
+
+        // A passing update: a slim row, unless it is the turn still running
+        if( weight === `update` && !running ) return <Slim data-turn={ key } data-weight="update" key={ key }>
+            <Head aria-expanded={ expanded } as="button" onClick={ () => flip( key ) } type="button">
+                <Dot aria-hidden="true" strokeWidth={ 1.5 } />
+                <h3>{ title }</h3>
+                { length }
+                <time>{ hm( item.at ) }</time>
+            </Head>
+            { expanded && <SlimBody>
+                <Prompts prompts={ item.prompts } />
+                <MarkdownMessage>{ reply }</MarkdownMessage>
+            </SlimBody> }
+        </Slim>
+
+        // A reply worth reading: the full card with its kind in front
+        const kind = kind_of( item )
+        const KindIcon = KIND_ICONS[ kind ]
         const preview = reply && preview_of( reply, item.entry_kind !== `tldr` )
-        const expanded = Boolean( open[ key ] ) && Boolean( reply )
         const head = <>
+            <Kind $kind={ kind } aria-hidden="true"><KindIcon strokeWidth={ 1.5 } /></Kind>
             { item.run && <Run>Run { item.run }</Run> }
             <h3>{ title }</h3>
-            <time>{ hm( item.at ) }</time>
+            <Meta>{ length }<time>{ hm( item.at ) }</time></Meta>
         </>
-        return <Card data-turn={ key } key={ key }>
-            { reply
-                ? <Head aria-expanded={ expanded } as="button" onClick={ () => flip( key ) } type="button">{ head }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Head>
-                : <Head>{ head }</Head> }
+        return <Card aria-label={ running ? `Running turn` : undefined } data-live={ running || undefined } data-turn={ key } data-weight="report" key={ key }>
+            <Row>
+                { reply
+                    ? <Head aria-expanded={ expanded } as="button" onClick={ () => flip( key ) } type="button">{ head }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Head>
+                    : <Head>{ head }</Head> }
+                { running && <Terminal live={ live } /> }
+            </Row>
+            { running && <WorkingLine from={ live_from } live={ live } /> }
             <Prompts prompts={ item.prompts } />
             { preview && !expanded && <Preview>{ preview }</Preview> }
             { expanded && <Reply><MarkdownMessage>{ reply }</MarkdownMessage></Reply> }
@@ -530,7 +803,7 @@ export function Timeline( { entries, truncated, sends = [], fallback = ``, live 
                 ? <Fallback><MarkdownMessage>{ fallback }</MarkdownMessage></Fallback>
                 : !live && <Note><ServerCog aria-hidden="true" strokeWidth={ 1.5 } />No messages yet: replies appear here as turns finish.</Note> ) }
 
-            { shown.flatMap( item => [ day_break( item.at ), render( item ) ] ) }
+            { shown.flatMap( item => [ day_break( item.at ), unseen_break( item ), render( item ) ] ) }
 
             { orphan_fallback && <Fallback><MarkdownMessage>{ fallback }</MarkdownMessage></Fallback> }
 
@@ -544,21 +817,26 @@ export function Timeline( { entries, truncated, sends = [], fallback = ``, live 
                 <Delivery at={ send.at } drop={ drop } latest={ send.request_id === latest_send } resend={ resend } send={ send } />
             </Mine> ) }
 
-            { /* The running turn: highlighted, with the plan step and elapsed time */ }
-            { live && <Card aria-label="Running turn" data-live="true">
-                <Head>
-                    <Typing aria-hidden="true"><i /><i /><i /></Typing>
-                    <h3>{ live.agent } is working…</h3>
-                    <Elapsed from={ live_from } />
-                </Head>
+            { /* A turn with no card yet (fresh thread, or new prompts): a small live card */ }
+            { live && !live_key && <Card aria-label="Running turn" data-live="true">
+                <Row>
+                    <WorkingLine from={ live_from } live={ live } />
+                    <Terminal live={ live } />
+                </Row>
                 <Prompts prompts={ live_prompts } />
-                { live.step && <Quote><b>Plan:</b> Step { live.step.index } of { live.step.total } · { live.step.text }</Quote> }
             </Card> }
 
             { /* Always mounted so screen readers hear the turn start */ }
             <li aria-live="polite" className="visually-hidden">{ live ? `${ live.agent } is working` : `` }</li>
 
         </List>
+
+        { /* The stream's end: the jump pill retires once this scrolls into view */ }
+        <div aria-hidden="true" ref={ end_ref } />
+
+        { pill && <Jump>
+            <Button onClick={ jump } type="button">{ unseen.count } new<ArrowDown aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+        </Jump> }
     </>
 
 }

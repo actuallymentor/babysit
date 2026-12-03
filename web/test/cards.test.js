@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { card_weight, line_count, lines_label, turn_start, unseen_since } from '../src/modules/cards.js'
+
+
+// ── line_count ──────────────────────────────────────────────────────
+
+test( `line_count: non-empty lines, code lines in, fences and table rules out`, () => {
+
+    assert.equal( line_count( `` ), 0 )
+    assert.equal( line_count( undefined ), 0 )
+    assert.equal( line_count( `Done.` ), 1 )
+    assert.equal( line_count( `One.\n\n\nTwo.\n   \n` ), 2 )
+
+    // Three code lines, two fence markers
+    assert.equal( line_count( `Look:\n\n\`\`\`js\nconst a = 1\n\nconst b = 2\n\`\`\`` ), 3 )
+
+    // Header, rule, two rows: the rule renders as no line
+    assert.equal( line_count( `| a | b |\n|---|:--:|\n| 1 | 2 |\n| 3 | 4 |` ), 3 )
+
+} )
+
+test( `lines_label: singular and plural`, () => {
+    assert.equal( lines_label( 1 ), `1 line` )
+    assert.equal( lines_label( 84 ), `84 lines` )
+} )
+
+
+// ── card_weight ─────────────────────────────────────────────────────
+
+test( `card_weight: a TL;DR always makes a report`, () => {
+    assert.equal( card_weight( { tldr: true, reply: `Ok.` } ), `report` )
+    assert.equal( card_weight( { tldr: true } ), `report` )
+} )
+
+test( `card_weight: short plain replies are updates`, () => {
+    assert.equal( card_weight( { reply: `Pushed the fix; CI is running.` } ), `update` )
+    assert.equal( card_weight( { reply: `Line one.\nLine two.\nLine three.` } ), `update` )
+    assert.equal( card_weight( {} ), `update` )
+} )
+
+test( `card_weight: long or structured replies are reports`, () => {
+    assert.equal( card_weight( { reply: `1\n2\n3\n4` } ), `report` )
+    assert.equal( card_weight( { reply: `Done:\n- one` } ), `report` )
+    assert.equal( card_weight( { reply: `Steps:\n1. one` } ), `report` )
+    assert.equal( card_weight( { reply: `## Result` } ), `report` )
+    assert.equal( card_weight( { reply: `| a | b |` } ), `report` )
+    assert.equal( card_weight( { reply: `\`\`\`\nx\n\`\`\`` } ), `report` )
+    assert.equal( card_weight( { reply: `> quoted` } ), `report` )
+} )
+
+test( `card_weight: inline markup alone stays an update`, () => {
+    assert.equal( card_weight( { reply: `Renamed \`foo\` to **bar**.` } ), `update` )
+} )
+
+
+// ── turn_start ──────────────────────────────────────────────────────
+
+test( `turn_start: earliest prompt or delivery since the last reply`, () => {
+
+    const entries = [
+        { kind: `user`, at: 100 },
+        { kind: `reply`, at: 200 },
+        { kind: `tldr`, at: 210 },
+        { kind: `event`, at: 300, meta: { type: `queue` } },
+        { kind: `user`, at: 305 },
+        { kind: `event`, at: 310, meta: { type: `rule` } },
+        { kind: `user`, at: 400 },
+    ]
+    assert.equal( turn_start( entries ), 300 )
+
+} )
+
+test( `turn_start: null when nothing started a turn after the last reply`, () => {
+    assert.equal( turn_start( [] ), null )
+    assert.equal( turn_start( [ { kind: `user`, at: 1 }, { kind: `reply`, at: 2 } ] ), null )
+    assert.equal( turn_start( [ { kind: `reply`, at: 2 }, { kind: `event`, at: 3, meta: { type: `restart` } } ] ), null )
+} )
+
+test( `turn_start: a fresh thread starts at its first prompt`, () => {
+    assert.equal( turn_start( [ { kind: `event`, at: 5, meta: { type: `launch` } }, { kind: `user`, at: 9 } ] ), 9 )
+} )
+
+
+// ── unseen_since ────────────────────────────────────────────────────
+
+test( `unseen_since: counts turns and asks after the last read, skips events`, () => {
+
+    const flow = [
+        { kind: `turn`, id: `a`, at: 100 },
+        { kind: `events`, id: `e`, at: 150 },
+        { kind: `turn`, id: `b`, at: 200 },
+        { kind: `ask`, id: `c`, at: 300 },
+    ]
+
+    assert.deepEqual( unseen_since( flow, 120 ), { key: `b`, count: 2 } )
+    assert.deepEqual( unseen_since( flow, 300 ), { key: null, count: 0 } )
+    assert.deepEqual( unseen_since( flow, 140 ), { key: `b`, count: 2 } )
+
+} )
+
+test( `unseen_since: a first visit marks nothing`, () => {
+    assert.deepEqual( unseen_since( [ { kind: `turn`, id: `a`, at: 1 } ], null ), { key: null, count: 0 } )
+} )

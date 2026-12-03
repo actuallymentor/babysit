@@ -1,0 +1,114 @@
+/**
+ * Pure facts about timeline cards: how long a reply is, how much weight its
+ * card deserves, when the running turn started, and what is new since the
+ * last visit. No React, no DOM: the timeline memoizes these per entry.
+ */
+
+
+// ── Length ──────────────────────────────────────────────────────────
+
+// Fence lines and table rules render as nothing a person reads as a line
+const FENCE = /^\s*(```|~~~)/
+const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
+
+/**
+ * Lines a reply renders as: non-empty lines of its markdown, code-block
+ * lines included, fence markers and table separator rows left out.
+ * @param {string} markdown - Reply text
+ * @returns {number} Line count, 0 for an empty reply
+ */
+export const line_count = markdown => {
+
+    if( !markdown ) return 0
+
+    return markdown
+        .split( `\n` )
+        .filter( line => line.trim() && !FENCE.test( line ) && !TABLE_RULE.test( line ) )
+        .length
+
+}
+
+/** Chip words: `1 line`, `84 lines`. */
+export const lines_label = count => `${ count } ${ count === 1 ? `line` : `lines` }`
+
+
+// ── Weight ──────────────────────────────────────────────────────────
+
+/** Longest reply that still reads as a passing update. */
+export const UPDATE_MAX_LINES = 3
+
+// Markup that makes a reply worth opening: code, tables, headings, lists, quotes
+const STRUCTURE = /^\s*(```|~~~|\||#{1,6}\s|[-*+]\s|\d+[.)]\s|>)/m
+
+/**
+ * How much a card weighs. A TL;DR means the agent closed a turn with a
+ * summary: always worth a full card. Without one, a short plain reply
+ * (≤ 3 rendered lines, no code, table, heading, list or quote) is a passing
+ * `update` and shrinks to a slim row; anything longer or structured is a
+ * `report`.
+ * @param {Object} facts
+ * @param {boolean} [facts.tldr] - The turn carries a TL;DR
+ * @param {string} [facts.reply] - Reply markdown
+ * @returns {'update'|'report'}
+ */
+export const card_weight = ( { tldr = false, reply = `` } = {} ) => {
+
+    if( tldr ) return `report`
+    if( line_count( reply ) > UPDATE_MAX_LINES ) return `report`
+    if( STRUCTURE.test( reply ) ) return `report`
+
+    return `update`
+
+}
+
+
+// ── Turn start ──────────────────────────────────────────────────────
+
+// What starts a turn: a prompt reaching the agent, or a queue/loop delivery
+const starts_turn = entry => entry.kind === `user` || entry.kind === `event` && entry.meta?.type === `queue`
+const ends_turn = entry => entry.kind === `reply` || entry.kind === `tldr`
+
+/**
+ * When the running turn started: the earliest prompt or queue delivery
+ * journaled since the last reply. `last_activity_at` moves on every bit of
+ * activity, so it only stands in when nothing marks the start.
+ * @param {Object[]} entries - Thread entries, oldest first
+ * @returns {number|null} Epoch ms, or null when the journal has no start
+ */
+export const turn_start = entries => {
+
+    let start = null
+
+    // Walk back from the newest entry until the previous turn's reply
+    for( let index = entries.length - 1; index >= 0; index-- ) {
+        const entry = entries[ index ]
+        if( ends_turn( entry ) ) break
+        if( starts_turn( entry ) && entry.at ) start = entry.at
+    }
+
+    return start
+
+}
+
+
+// ── New since you left ──────────────────────────────────────────────
+
+// Nodes a person reads: agent turns and its asks, not Babysit's events
+const readable = node => node.kind === `turn` || node.kind === `ask`
+
+/**
+ * Where the unseen part of the stream starts.
+ * @param {Object[]} flow - Flow nodes from turn_cards, oldest first
+ * @param {number|null} last_read - Newest entry time seen on the last visit
+ * @returns {{ key: string|null, count: number }} First unseen node's id and how many readable nodes are unseen
+ */
+export const unseen_since = ( flow, last_read ) => {
+
+    // First visit on this device: nothing to compare against, mark nothing
+    if( !last_read ) return { key: null, count: 0 }
+
+    const unseen = flow.filter( node => readable( node ) && ( node.at || 0 ) > last_read )
+
+    return { key: unseen[ 0 ]?.id || null, count: unseen.length }
+
+}
