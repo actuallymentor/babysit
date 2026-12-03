@@ -54,7 +54,9 @@ const mutate_asks = ( repo_key, mutate, root ) => mutate_json_store( asks_path( 
     // Keep every open ask and undelivered answer; trim old closed ones
     const keep = next.asks.filter( ask => ask.status === `open` || [ `pending`, `queued` ].includes( ask.delivery?.state ) )
     const closed = next.asks.filter( ask => !keep.includes( ask ) ).slice( -MAX_CLOSED )
-    next.asks = [ ...closed, ...keep ].sort( ( a, b ) => a.created_at.localeCompare( b.created_at ) )
+    // Same-millisecond asks keep the order they were added in (closed ones would jump ahead)
+    const order = new Map( next.asks.map( ( ask, index ) => [ ask, index ] ) )
+    next.asks = [ ...closed, ...keep ].sort( ( a, b ) => a.created_at.localeCompare( b.created_at ) || order.get( a ) - order.get( b ) )
     return next
 }, { fallback: empty } )
 
