@@ -337,6 +337,14 @@ function Terminal( { session, typing: start_typing } ) {
     // blur the screen first, or the blur ends typing before the click lands
     const keep_focus = event => event.preventDefault()
 
+    // Live typing ends when focus leaves the sheet, not when it moves into the
+    // tray: its keypad and text field are part of typing into the terminal
+    const blurred = event => {
+        const sheet = event.currentTarget.closest( `dialog` )
+        if( event.relatedTarget && sheet?.contains( event.relatedTarget ) ) return
+        set_live( false )
+    }
+
     // One clear mode: the tray is open while typing live, so Keys then means
     // "put it away" and ends live typing with it; otherwise it just folds
     const toggle_keys = () => {
@@ -358,15 +366,16 @@ function Terminal( { session, typing: start_typing } ) {
 
     return <Sheet actions={ actions } close={ () => set_ui( { terminal: null, typing: false } ) } full title={ `Terminal · ${ row?.title || row?.name || session.name }` }>
         { screen
-            ? <Screen aria-label="Terminal output" data-live={ live } onBlur={ () => set_live( false ) } onKeyDown={ keydown } onPaste={ paste } onScroll={ scrolled } ref={ screen_ref } tabIndex="0">{ screen }</Screen>
+            ? <Screen aria-label="Terminal output" data-live={ live } onBlur={ blurred } onKeyDown={ keydown } onPaste={ paste } onScroll={ scrolled } ref={ screen_ref } tabIndex="0">{ screen }</Screen>
             : <Notice>No terminal snapshot published.</Notice> }
 
         { tray && <KeyTray id="terminal-keys">
             { live && <small>Keys go straight to the agent, Esc and Tab included. The snapshot refreshes about once a second.</small> }
             { !keys_on && <Notice>Restart session to enable keys.</Notice> }
             { keys_on && !typing_on && <Notice>This session runs an older monitor: only the first six keys work. Restart session to type into it.</Notice> }
+            { /* While typing live, a key press leaves focus on the screen so typing carries on */ }
             <Pad>
-                { KEYS.map( ( [ key, label ] ) => <Button $quiet aria-label={ `Send ${ key.replace( `_`, ` ` ) }` } disabled={ !allowed( [ key ] ) } key={ key } onClick={ () => type_keys( session, [ key ] ) } type="button">{ label }</Button> ) }
+                { KEYS.map( ( [ key, label ] ) => <Button $quiet aria-label={ `Send ${ key.replace( `_`, ` ` ) }` } disabled={ !allowed( [ key ] ) } key={ key } onClick={ () => type_keys( session, [ key ] ) } onMouseDown={ live ? keep_focus : undefined } type="button">{ label }</Button> ) }
             </Pad>
             { typing_on && <TypeRow onSubmit={ type_text }>
                 <input aria-label="Text to type" autoCapitalize="off" autoComplete="off" onChange={ event => set_text( event.target.value ) } placeholder="Type text (no Enter)" spellCheck="false" value={ text } />

@@ -15,8 +15,9 @@ export const read_last_read = thread_id => {
     }
 }
 
+// Only ever forward: another tab, or a visit that read less, never rewinds it
 export const write_last_read = ( thread_id, at ) => {
     try {
-        if( thread_id && at ) localStorage.setItem( key( thread_id ), String( at ) )
+        if( thread_id && at && at > ( read_last_read( thread_id ) || 0 ) ) localStorage.setItem( key( thread_id ), String( at ) )
     } catch { /* Private mode: every visit is a first visit */ }
 }

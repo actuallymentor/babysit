@@ -107,15 +107,32 @@ const readable = node => node.kind === `turn` || node.kind === `ask`
  * Where the unseen part of the stream starts.
  * @param {Object[]} flow - Flow nodes from turn_cards, oldest first
  * @param {number|null} last_read - Newest entry time seen on the last visit
+ * @param {number} [horizon=Infinity] - Newest entry time when this visit began: later arrivals are live, not unseen
  * @returns {{ key: string|null, count: number }} First unseen node's id and how many readable nodes are unseen
  */
-export const unseen_since = ( flow, last_read ) => {
+export const unseen_since = ( flow, last_read, horizon = Infinity ) => {
 
     // First visit on this device: nothing to compare against, mark nothing
     if( !last_read ) return { key: null, count: 0 }
 
-    const unseen = flow.filter( node => readable( node ) && ( node.at || 0 ) > last_read )
+    const unseen = flow.filter( node => readable( node ) && ( node.at || 0 ) > last_read && ( node.at || 0 ) <= horizon )
 
     return { key: unseen[ 0 ]?.id || null, count: unseen.length }
 
+}
+
+/**
+ * How many of the newest flow nodes to render: the page size, stretched back
+ * far enough to reach the first unseen node, so its divider can mount. The
+ * stretch stops at `cap`: a first unseen node further back stays behind
+ * "Show older entries" and the view lands at the window's top instead.
+ * @param {Object[]} flow - Flow nodes, oldest first
+ * @param {string|null} key - First unseen node's id
+ * @param {number} limit - Page size the reader asked for
+ * @param {number} [cap=200] - Most nodes the stretch may render
+ * @returns {number} Nodes to render from the end
+ */
+export const window_size = ( flow, key, limit, cap = 200 ) => {
+    const index = key ? flow.findIndex( node => node.id === key ) : -1
+    return index < 0 ? limit : Math.max( limit, Math.min( cap, flow.length - index ) )
 }

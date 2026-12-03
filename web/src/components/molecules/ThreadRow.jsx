@@ -172,7 +172,7 @@ const state_word = session => session?.status === `frozen` ? `Frozen` : session?
 
 /**
  * Everything the one-line row leaves out, for the tooltip and the screen
- * reader: state, slug, repo, agent, labels, pin, note, loop timer, helpers.
+ * reader: state, unread, slug, repo, agent, labels, pin, note, loop timer, helpers.
  * @param {Object} row - Thread row from triage
  * @param {Object} parts
  * @param {string} parts.title - The visible title
@@ -185,6 +185,8 @@ const row_facts = ( row, { title, word } ) => {
     return [
         title,
         word || GLYPHS[ glyph_state( row ) ]?.label,
+        // Bold title is the only visual cue, and the label replaces the link text
+        session?.unread && `Unread`,
         row.name !== title && row.name,
         row.repo,
         AGENT_NAMES[ session?.agent ] || session?.agent,

@@ -4,7 +4,7 @@ import { ArrowDown, Check, ChevronDown, CircleAlert, Clock3, Dot, FileText, List
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
-import { card_weight, line_count, lines_label, shows_length } from '../../modules/cards.js'
+import { card_weight, line_count, lines_label, shows_length, window_size } from '../../modules/cards.js'
 import { duration } from '../../modules/format.js'
 import { set_ui } from '../../modules/store.js'
 import { use_unseen } from '../../hooks/use_unseen.js'
@@ -633,9 +633,10 @@ const Terminal = ( { live } ) => {
  * @param {Function} [props.resend] - Resend a failed send
  * @param {Function} [props.drop] - Forget a failed send
  * @param {Function} [props.hold] - Makes the view's pin-to-bottom let go (landing on the unseen divider)
+ * @param {boolean} [props.settled=true] - Entries are fresh, not a copy cached from an earlier visit (unseen waits for it)
  * @param {HTMLElement|null} [props.jump_slot] - Where the "N new" pill renders, right above the composer
  */
-export function Timeline( { thread_id, entries, truncated, sends = [], fallback = ``, live = null, hidden_asks, resend, drop, hold, jump_slot = null } ) {
+export function Timeline( { thread_id, entries, truncated, sends = [], fallback = ``, live = null, hidden_asks, resend, drop, hold, settled = true, jump_slot = null } ) {
 
     const [ open, set_open ] = useState( {} )
     const [ limit, set_limit ] = useState( 30 )
@@ -644,7 +645,14 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
     const { statuses, pending } = useMemo( () => match_sends( items, sends ), [ items, sends ] )
     const latest_send = sends.reduce( ( newest, send ) => !newest || send.at > newest.at ? send : newest, null )?.request_id
     const { flow, open: unanswered } = useMemo( () => turn_cards( items, { hidden_asks } ), [ items, hidden_asks ] )
-    const shown = useMemo( () => flow.slice( -limit ), [ flow, limit ] )
+
+    // New since you left: decided before the window, which must reach its divider
+    const newest = items.at( -1 )?.at || null
+    const { unseen, pill, top_ref, divider_ref, end_ref, jump } = use_unseen( { thread_id, flow, newest, settled, hold } )
+
+    // The page you asked for, stretched back (up to a cap) to the first unseen card so landing works
+    const size = window_size( flow, unseen.key, limit )
+    const shown = useMemo( () => flow.slice( -size ), [ flow, size ] )
 
     const key_of = item => item.id || `${ item.kind }-${ item.at }`
 
@@ -671,12 +679,6 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
     // Running with nothing new asked: the latest card is the turn still going, so it
     // carries the live state. New prompts (or no card yet) get a small card of their own
     const live_key = live && !live_prompts.length ? latest_key : null
-
-
-    // ── New since you left ──────────────────────────────────────────
-
-    const newest = items.at( -1 )?.at || null
-    const { unseen, pill, divider_ref, end_ref, jump } = use_unseen( { thread_id, flow, newest, hold } )
 
 
     // ── Rendering ───────────────────────────────────────────────────
@@ -763,10 +765,10 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
     }
 
     return <>
-        { flow.length > limit && <More><button onClick={ () => set_limit( limit + 30 ) } type="button">Show older entries</button></More> }
-        { truncated && flow.length <= limit && <More>Older history lives on the host (<code>babysit</code> transcript archive).</More> }
+        { flow.length > size && <More><button onClick={ () => set_limit( size + 30 ) } type="button">Show older entries</button></More> }
+        { truncated && flow.length <= size && <More>Older history lives on the host (<code>babysit</code> transcript archive).</More> }
 
-        <List aria-label="Timeline">
+        <List aria-label="Timeline" ref={ top_ref }>
 
             { empty && ( fallback
                 ? <Fallback><MarkdownMessage>{ fallback }</MarkdownMessage></Fallback>

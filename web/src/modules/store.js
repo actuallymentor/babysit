@@ -235,9 +235,9 @@ const set_thread = ( thread_id, patch ) => set_state( { threads: { ...state.thre
 /** Fetch one thread document; keeps the old copy on failure. */
 export const refresh_thread = async thread_id => {
     try {
-        set_thread( thread_id, { doc: await load_thread( thread_id ), error: null } )
+        set_thread( thread_id, { doc: await load_thread( thread_id ), error: null, stale: false } )
     } catch ( error ) {
-        set_thread( thread_id, { error } )
+        set_thread( thread_id, { error, stale: false } )
     }
 }
 
@@ -247,13 +247,17 @@ export const refresh_thread = async thread_id => {
  * @returns {Function} Stop watching
  */
 export const watch_thread = thread_id => {
-    if( !state.threads[ thread_id ] ) set_thread( thread_id, { doc: null, error: null } )
+    // A copy cached from an earlier visit shows at once, but stays stale until
+    // the refetch lands: what arrived meanwhile is "new since you left"
+    set_thread( thread_id, { doc: state.threads[ thread_id ]?.doc || null, error: null, stale: true } )
     refresh_thread( thread_id )
     listen_thread( thread_id )
     return () => {
         const handler = thread_listeners.get( thread_id )
         if( handler ) source?.removeEventListener( `thread:${ thread_id }`, handler )
         thread_listeners.delete( thread_id )
+        // Unwatched, the copy goes stale: the next visit waits for its refetch
+        set_thread( thread_id, { stale: true } )
     }
 }
 

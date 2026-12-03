@@ -651,7 +651,7 @@ const apply_queue_op = ( queue, body ) => {
  * @param {boolean} [options.sse=true] - Whether /api/stream answers
  * @param {boolean} [options.no_roots=false] - Publish no launch roots
  * @param {number} [options.away_ms] - Age of prefs.last_active_at
- * @returns {Promise<Object>} `{ server, origin, state, requests, reset, set_sse, close }`
+ * @returns {Promise<Object>} `{ server, origin, state, requests, reset, set_sse, close, show_question, touch_thread }`
  */
 export async function start_fixture_server( { port = 0, static_dir = null, sse = true, no_roots = false, away_ms } = {} ) {
 
@@ -1154,8 +1154,11 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         changed( { sessions: true } )
     }
 
+    // Test hook: a thread's entries moved (pushed by a test), as the host would announce it
+    const touch_thread = thread_id => changed( { threads: [ thread_id ] } )
+
     return {
-        server, origin, reset, set_sse, close, show_question,
+        server, origin, reset, set_sse, close, show_question, touch_thread,
         get state() {
             return fixture.state
         },
