@@ -4,7 +4,7 @@
  */
 
 // Highest priority first
-export const NEEDS_ORDER = [ `ask`, `stuck`, `auth`, `done`, `dry` ]
+export const NEEDS_ORDER = [ `question`, `ask`, `stuck`, `auth`, `done`, `dry` ]
 export const NOTIFY_DEFAULT = `needs`
 
 const finite = value => typeof value === `number` && Number.isFinite( value ) ? value : null
@@ -42,7 +42,7 @@ export const need_for = ( session, prefs ) => {
 const rank = need => need === `turn` ? NEEDS_ORDER.length : NEEDS_ORDER.indexOf( need )
 
 /**
- * Needs-you list: ask > stuck > auth > done > dry > turn, newest first within a rank.
+ * Needs-you list: question > ask > stuck > auth > done > dry > turn, newest first within a rank.
  * @param {Object[]} sessions - Session summaries
  * @param {Object} [prefs] - Published prefs
  * @returns {{ session_id: string, thread_id: string, need: string }[]} Ranked entries

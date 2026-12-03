@@ -303,3 +303,8 @@ Fake Anthropic server + real CLIs in a private tmux socket (scratch: SSE text/to
 - Docker-coupled seams: entrypoint.sh (env, babysitrc, exit sentinel, effort supervisor), launch_channel + control/bridge + account_switch (docker exec), credentials file_transport (docker cp), freeze (pause), stats, recovery (container reconcile).
 - Host blockers: hot swap rewrites $CLAUDE_CONFIG_DIR/.credentials.json (would clobber host login; macOS uses Keychain); hooks must go via overlays (claude --settings, codex -c notify, OPENCODE_CONFIG) not staged config; capture.py needs python3 (absent on stock macOS); effort .mjs need node (or BUN_BE_BUN=1 on the babysit binary).
 - Native sandbox facts (2026-11-29, docs-verified): see HOST_MODE_PLAN.md §6. Key: Claude sandbox = Bash only (file tools need permission rules), `failIfUnavailable`; Codex `-c notify` replaces user notify (arrays replace in merge.rs); OpenCode V2 has no OS sandbox; Codex/Claude Linux both need bwrap.
+
+## Agent question dialogs (2026-12-03)
+- Claude AskUserQuestion: tab bar `←  ☐ A  ☒ B  ✔ Submit  →`, `❯ N.` cursor, indented descriptions, `N. Type something.` + rule + `N. Chat about this`, footer `Enter to select · Tab/Arrow keys to navigate · Esc to cancel`. Multi: `[ ]`/`[✔]`, unnumbered `Submit`/`Next` row, digit toggles, `Right` = next tab. Review tab: `Review your answers`, `1. Submit answers / 2. Cancel`, no footer.
+- Codex request_user_input (Plan mode only): `Question 1/1`, `› N. label  description` on one row, footer `tab to add notes | enter to submit answer | esc to interrupt`.
+- OpenCode `question` tool: `┃` gutter, no cursor glyph, footer `↑↓ select  enter submit  esc dismiss`; digit submits.

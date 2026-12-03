@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.333
+▝▜██████▀  Haiku 5.5 · Claude API
+ ▝▝   ▝▝   /tmp/claude-1000/-workspace/1cb86efb-e962-478b-b42d-ebc30dd6a195/scratchpad/q
+
+
+❯ Call AskUserQuestion once with two questions. Q1 header "Features", multiSelect true, "Which features?",
+  options Auth, Search, Export. Q2 header "Color", "Which color?", options Red, Blue. Nothing else.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Features  ☐ Color  ✔ Submit  →
+
+Which features?
+
+❯ 1. [✔] Auth
+         Add authentication
+  2. [ ] Search
+         Add search
+  3. [✔] Export
+         Add export
+  4. [ ] Type something
+     Next
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel

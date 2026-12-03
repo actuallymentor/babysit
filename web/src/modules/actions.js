@@ -5,6 +5,7 @@
 import { action_op, can_act, keys_op, launch_ref } from './data.js'
 import { get_state, host, override_session, patch_prefs, set_ui, submit, toast } from './store.js'
 import { select_model } from './triage.js'
+import { MAX_KEYS_PER_REQUEST } from './terminal_keys.js'
 
 // ── Confirm dialog ──────────────────────────────────────────────────
 
@@ -93,6 +94,38 @@ export const resume = thread => host( `resume`, { thread_id: thread.thread_id },
 export const set_notify = ( thread_id, level ) => host( `notify`, { thread_id, level }, `Notify level` ).catch( report )
 
 export const send_keys = ( session, keys ) => submit( keys_op( session, keys ), { label: `Keys to ${ session.name }` } ).catch( report )
+
+// ── Typing into a pane ──────────────────────────────────────────────
+
+// The monitor presses one key request per one-second tick and claims files in
+// directory order, so batches go out one at a time, a tick apart, to stay in order
+const TYPE_GAP_MS = 1_100
+const typing = new Map()
+
+/**
+ * Type keys into a session's pane in order. Keys pressed while a batch is in
+ * flight join the next batch, so fast typing costs few requests.
+ * @param {Object} session - Normalized session
+ * @param {string[]} keys - Key names or single characters
+ */
+export const type_keys = ( session, keys ) => {
+    const line = typing.get( session.session_id ) || { buffer: [], busy: false }
+    typing.set( session.session_id, line )
+    line.buffer.push( ...keys )
+    if( line.busy ) return
+    line.busy = true
+
+    const drain = async () => {
+        while( line.buffer.length ) {
+            const batch = line.buffer.splice( 0, MAX_KEYS_PER_REQUEST )
+            await send_keys( session, batch )
+            // Hold the line a tick even when empty: a key pressed now must not overtake
+            await new Promise( resolve => setTimeout( resolve, TYPE_GAP_MS ) )
+        }
+        line.busy = false
+    }
+    drain()
+}
 
 // ── Prefs-backed organisation ───────────────────────────────────────
 

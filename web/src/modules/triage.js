@@ -6,10 +6,10 @@ import { apply_overrides, select_prefs, use_store } from './store.js'
 
 // ── Vocabulary ──────────────────────────────────────────────────────
 
-/** Needs-you reasons in rank order: ask > stuck > auth/limit > finished > queue dry. */
-export const NEEDS = [ `ask`, `stuck`, `auth`, `done`, `dry`, `turn` ]
+/** Needs-you reasons in rank order: question > ask > stuck > auth/limit > finished > queue dry. */
+export const NEEDS = [ `question`, `ask`, `stuck`, `auth`, `done`, `dry`, `turn` ]
 
-export const NEEDS_LABELS = { ask: `Asks you`, stuck: `Stuck`, auth: `Logged out or limit`, done: `Finished`, dry: `Queue ran dry`, turn: `Turn ended` }
+export const NEEDS_LABELS = { question: `Waiting on your answer`, ask: `Asks you`, stuck: `Stuck`, auth: `Logged out or limit`, done: `Finished`, dry: `Queue ran dry`, turn: `Turn ended` }
 
 /** Board columns, left to right. */
 export const BOARD_COLUMNS = [ `needs`, `running`, `waiting`, `idle` ]
@@ -24,6 +24,7 @@ export const BOARD_COLUMNS = [ `needs`, `running`, `waiting`, `idle` ]
  */
 export const needs_of = ( session, asks = [] ) => {
     if( session.needs ) return session.needs === `limit` ? `auth` : session.needs
+    if( session.question ) return `question`
     if( asks.some( ask => ask.status === `open` && ask.thread_id === session.thread_id ) ) return `ask`
     if( session.status === `stuck` ) return `stuck`
     if( [ `auth`, `limit` ].includes( session.blocked ) ) return `auth`

@@ -21,7 +21,7 @@ export const MAX_NAME_CHARACTERS = 80
 export const MAX_LABEL_CHARACTERS = 32
 export const MAX_LABELS = 64
 export const MAX_PINS = 64
-export const MAX_KEYS = 8
+export const MAX_KEYS = 32
 export const MAX_ATTACHMENTS = 4
 export const MAX_QUEUE_ITEMS = 50
 export const ATTACHMENT_MAX_BYTES = 5 * 1_024 * 1_024
@@ -38,7 +38,16 @@ export const UNSAFE_INPUT_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009fâ€ª-â€
 
 export const MONITOR_KINDS = [ `text`, `action`, `keys`, `queue` ]
 export const ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart` ]
-export const KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c` ]
+export const KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c`, `left`, `right`, `space`, `backspace`, `delete`, `shift_tab`, `home`, `end`, `page_up`, `page_down` ]
+
+/**
+ * One key press: a named key, or one printable character typed literally.
+ * Characters need the monitor's `typing` capability (2.20.0+).
+ * @param {string} key - Request key
+ * @returns {boolean}
+ */
+export const is_key = key => is_one_of( key, KEYS ) || is_char_key( key )
+export const is_char_key = key => typeof key === `string` && [ ...key ].length === 1 && !UNSAFE_INPUT_TEXT.test( key ) && !/[\t\n]/.test( key )
 
 export const QUEUE_OPS = [ `add`, `update`, `remove`, `move`, `pause`, `resume`, `clear`, `ack_uncertain` ]
 export const QUEUE_TRIGGERS = [ `idle`, `at`, `repeat` ]
@@ -265,7 +274,7 @@ export const validate_monitor_request = request => {
     if( kind === `action` && !is_one_of( request.action, ACTIONS ) ) fail( `Unsupported action` )
     if( kind === `keys` ) {
         const { keys } = request
-        if( !Array.isArray( keys ) || !keys.length || keys.length > MAX_KEYS || !keys.every( key => is_one_of( key, KEYS ) ) ) fail( `Invalid keys` )
+        if( !Array.isArray( keys ) || !keys.length || keys.length > MAX_KEYS || !keys.every( is_key ) ) fail( `Invalid keys` )
     }
     if( kind === `queue` ) validate_queue_op( request )
 

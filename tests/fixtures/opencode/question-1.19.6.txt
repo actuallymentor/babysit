@@ -1,0 +1,40 @@
+
+  ┃
+  ┃  Use the question tool exactly once to ask me: "Which database should we use?" with options Postgres (
+  ┃  relational), SQLite (embedded), DuckDB (analytics). Do nothing else.
+  ┃
+
+     → Asked 1 question
+
+     ▣  Build · DeepSeek V4.1 Flash Free
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃  Which database should we use?
+  ┃
+  ┃  1. Postgres (relational)
+  ┃     Relational database
+  ┃  2. SQLite (embedded)
+  ┃     Embedded database
+  ┃  3. DuckDB (analytics)
+  ┃     Analytics database
+  ┃  4. Type your own answer
+  ┃
+  ┃  ↑↓ select  enter submit  esc dismiss
+  ┃
+

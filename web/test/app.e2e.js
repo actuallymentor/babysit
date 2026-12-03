@@ -74,15 +74,15 @@ try {
 
     await step( `triage: needs-you ranking, open, e marks read and moves on`, async () => {
         await go( page, `/` )
-        await page.waitForFunction( () => document.title === `(5) Babysit` )
+        await page.waitForFunction( () => document.title === `(6) Babysit` )
         const needs = await page.$$eval( `#needs-heading + ul [data-thread]`, items => items.map( item => item.dataset.thread ) )
-        assert.deepEqual( needs, [ `th-ask`, `th-stuck`, `th-limit`, `th-done`, `th-dry` ] )
+        assert.deepEqual( needs, [ `th-question`, `th-ask`, `th-stuck`, `th-limit`, `th-done`, `th-dry` ] )
 
         await page.click( `[data-thread="th-done"] a` )
         await page.waitForSelector( `[aria-label="Timeline"]` )
         await page.keyboard.press( `e` )
         await posted( request => request.path === `/api/sessions/bs-done/actions` && request.body.action === `read` )
-        await page.waitForFunction( () => location.pathname === `/t/th-ask` )
+        await page.waitForFunction( () => location.pathname === `/t/th-question` )
         await page.waitForFunction( () => !document.querySelector( `#needs-heading + ul [data-thread="th-done"]` ) )
     } )
 
@@ -256,7 +256,7 @@ try {
         assert.equal( await phone.evaluate( () => document.documentElement.scrollWidth <= innerWidth ), true )
         await phone.waitForSelector( `[aria-roledescription="card deck"]` )
         await click_text( phone, `button`, `Done` )
-        await posted( request => request.path === `/api/sessions/bs-ask/actions` && request.body.action === `read` )
+        await posted( request => request.path === `/api/sessions/bs-question/actions` && request.body.action === `read` )
 
         await phone.click( `nav[aria-label="Main"] a[aria-label="Threads"]` )
         await phone.waitForSelector( `[data-thread="th-run"]` )
@@ -287,6 +287,39 @@ try {
         await phone.click( `[aria-label="Back to threads"]` )
         await phone.waitForSelector( `nav[aria-label="Main"]` )
         await phone.close()
+    } )
+
+    await step( `question: options answer with digits, multi toggles, terminal types live`, async () => {
+        const card = `[aria-label="Question from the agent"]`
+        const option = key => page.waitForFunction( ( css, wanted ) => [ ...document.querySelectorAll( `${ css } button` ) ].find( button => button.querySelector( `kbd` )?.textContent.trim() === wanted && !button.disabled ), {}, card, key )
+        const keys_sent = () => fixture.requests.filter( request => request.path === `/api/sessions/bs-question/keys` ).map( request => request.body.keys )
+        const page = await open_page()
+
+        await go( page, `/t/th-question` )
+        await page.waitForSelector( card )
+        assert.match( await text_of( page, card ), /Which database should we use\?[\s\S]*Postgres[\s\S]*Relational, mature/ )
+
+        // Single choice: one digit answers, the pane moves to the multi-select tab
+        await ( await option( `2` ) ).click()
+        await page.waitForFunction( css => document.querySelector( css )?.textContent.includes( `Which features do you want?` ), { timeout: 8_000 }, card )
+        await ( await option( `1` ) ).click()
+        await page.waitForSelector( `${ card } button[aria-pressed="true"]`, { timeout: 8_000 } )
+        await click_text( page, `${ card } button`, `Next question` )
+        await page.waitForFunction( css => document.querySelector( css )?.textContent.includes( `Review your answers` ), { timeout: 8_000 }, card )
+        await ( await option( `1` ) ).click()
+        await page.waitForFunction( css => !document.querySelector( css ), { timeout: 8_000 }, card )
+        assert.deepEqual( keys_sent(), [ [ `2` ], [ `1` ], [ `right` ], [ `1` ] ] )
+
+        // Send keys… opens the terminal typing live; Esc goes to the agent, not the dialog
+        await page.click( `[aria-label="Thread actions"]` )
+        await page.click( `[data-item="keys"]` )
+        await page.waitForSelector( `pre[aria-label="Terminal output"][data-live="true"]` )
+        await page.keyboard.type( `ok` )
+        await page.keyboard.press( `Escape` )
+        await posted( request => request.path === `/api/sessions/bs-question/keys` && request.body.keys.includes( `esc` ) )
+        assert.ok( await page.$( `pre[aria-label="Terminal output"]` ), `Esc stayed in the terminal` )
+        assert.deepEqual( keys_sent().slice( 4 ).flat(), [ `o`, `k`, `esc` ] )
+        await page.close()
     } )
 
     await step( `polling fallback when the stream is refused`, async () => {

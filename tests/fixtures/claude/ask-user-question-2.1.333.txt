@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.333
+▝▜██████▀  Haiku 5.5 · Claude API
+ ▝▝   ▝▝   /tmp/claude-1000/-workspace/1cb86efb-e962-478b-b42d-ebc30dd6a195/scratchpad/q
+
+
+❯ Call the AskUserQuestion tool exactly once with two questions. Q1 header "Database", question "Which
+  database should we use?", options Postgres (relational, mature), SQLite (embedded, zero setup), DuckDB
+  (analytics). Q2 header "Features", multiSelect true, question "Which features do you want?", options Auth,
+  Search, Export. Do nothing else.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☐ Database  ☐ Features  ✔ Submit  →
+
+Which database should we use?
+
+❯ 1. Postgres
+     Relational, mature. Recommended for most app backends: robust, scales well, rich ecosystem.
+  2. SQLite
+     Embedded, zero setup. Good for single-node apps and prototypes; limited write concurrency.
+  3. DuckDB
+     Analytics. Columnar, fast for OLAP queries; not designed for high-concurrency transactional writes.
+  4. Type something.
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel

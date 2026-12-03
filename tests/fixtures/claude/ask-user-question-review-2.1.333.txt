@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.333
+▝▜██████▀  Haiku 5.5 · Claude API
+ ▝▝   ▝▝   /tmp/claude-1000/-workspace/1cb86efb-e962-478b-b42d-ebc30dd6a195/scratchpad/q
+
+
+❯ Call the AskUserQuestion tool exactly once with two questions. Q1 header "Database", question "Which
+  database should we use?", options Postgres (relational, mature), SQLite (embedded, zero setup), DuckDB
+  (analytics). Q2 header "Features", multiSelect true, question "Which features do you want?", options Auth,
+  Search, Export. Do nothing else.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Database  ☒ Features  ✔ Submit  →
+
+Review your answers
+
+ ● Which database should we use?
+   → SQLite
+ ● Which features do you want?
+   → Auth, Export
+
+❯ 1. Submit answers
+  2. Cancel
+
+
+
+

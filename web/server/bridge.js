@@ -1,7 +1,7 @@
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync, fsyncSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { ATTACHMENT_MAX_BYTES, HOST_REQUEST_FILE, IDENTIFIER, MAX_TEXT_BYTES, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_MAX_TOTAL_BYTES, UPLOAD_TTL_MS, host_request_name, monitor_request_name, validate_host_request, validate_monitor_request } from './protocol.js'
+import { ATTACHMENT_MAX_BYTES, HOST_REQUEST_FILE, IDENTIFIER, MAX_TEXT_BYTES, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_MAX_TOTAL_BYTES, UPLOAD_TTL_MS, host_request_name, is_key, monitor_request_name, validate_host_request, validate_monitor_request } from './protocol.js'
 import { log } from 'mentie'
 import { compute_views } from './views.js'
 
@@ -26,7 +26,9 @@ const OUTDATED_MONITOR = `This session runs an older babysit that cannot take we
 
 const HOST_FILES = [ `fleet`, `prefs`, `asks`, `brief`, `results` ]
 const BLOCKED_REASONS = [ `dialog`, `auth`, `limit`, `continuation`, `background`, `unknown` ]
-const NEEDS = [ `ask`, `stuck`, `auth`, `done`, `dry` ]
+const NEEDS = [ `question`, `ask`, `stuck`, `auth`, `done`, `dry` ]
+// Keys every monitor since the key pad accepts; anything else needs `typing`
+const LEGACY_KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c` ]
 const QUEUE_ITEM_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
 const PLAN_STATUSES = [ `pending`, `active`, `done` ]
 const UPLOADS_DIR = `uploads`
@@ -171,6 +173,7 @@ const state_summary = state => ( {
     blocked: state.blocked,
     capabilities: state.capabilities,
     needs: state.needs,
+    question: state.question,
     queue: { count: state.queue.items.length, paused: state.queue.paused, next_at: state.queue.next_at, uncertain: state.queue.items.filter( item => item.state === `uncertain` ).length },
     ready: state.ready,
     repo_key: state.repo_key,
@@ -198,6 +201,33 @@ const state_summary = state => ( {
     updated_at: state.updated_at,
 } )
 
+const clip = ( value, max ) => typeof value === `string` ? value.slice( 0, max ) : ``
+
+/**
+ * A numbered-choice question the monitor read off the pane, or null.
+ * @param {*} raw - Published `question`
+ * @returns {Object|null}
+ */
+export const normalize_question = raw => {
+    if( !raw || typeof raw !== `object` || !Array.isArray( raw.options ) ) return null
+    const options = raw.options.slice( 0, 9 ).flatMap( ( option, index ) => option && typeof option === `object` ? [ {
+        key: String( index + 1 ),
+        label: clip( option.label, 160 ),
+        description: clip( option.description, 300 ),
+        cursor: option.cursor === true,
+        checked: typeof option.checked === `boolean` ? option.checked : null,
+        free_text: option.free_text === true,
+    } ] : [] )
+    if( options.length < 2 ) return null
+    return {
+        text: clip( raw.text, 300 ),
+        options,
+        multi: raw.multi === true,
+        review: raw.review === true,
+        tabs: Array.isArray( raw.tabs ) ? raw.tabs.slice( 0, 8 ).filter( tab => tab && typeof tab === `object` ).map( tab => ( { label: clip( tab.label, 40 ), done: tab.done === true, submit: tab.submit === true } ) ) : [],
+    }
+}
+
 const normalize_state = parsed => {
     if( parsed.protocol !== 1 || !BRIDGE_TOKEN_PATTERN.test( parsed.session_id ) || !BRIDGE_TOKEN_PATTERN.test( parsed.epoch ) ) return null
 
@@ -210,6 +240,8 @@ const normalize_state = parsed => {
         blocked: enum_or_null( parsed.blocked, BLOCKED_REASONS ),
         capabilities: Array.isArray( parsed.capabilities ) ? [ ...new Set( parsed.capabilities.filter( value => typeof value === `string` && /^[a-z_]{1,32}$/.test( value ) ) ) ].slice( 0, 16 ) : [],
         needs: enum_or_null( parsed.needs, NEEDS ),
+        // A numbered-choice dialog on screen (2.20.0 monitors)
+        question: normalize_question( parsed.question ),
         plan: normalize_plan( parsed.plan ),
         queue: normalize_queue( parsed.queue ),
         ready: typeof parsed.ready === `boolean` ? parsed.ready : null,
@@ -389,11 +421,12 @@ export class BridgeStore {
      * @param {string} capability - Capability name, e.g. `keys`
      */
     require_capability( session, capability ) {
-        if( !session.capabilities.includes( capability ) ) throw http_error( restart_notice( capability === `queue` ? `the message queue` : capability === `keys` ? `key presses` : `attachments` ), 409 )
+        if( !session.capabilities.includes( capability ) ) throw http_error( restart_notice( { queue: `the message queue`, keys: `key presses`, typing: `typing into the terminal` }[ capability ] || `attachments` ), 409 )
     }
 
     /**
-     * Send up to 8 allowlisted keys to the launch pane.
+     * Send up to 32 keys to the launch pane: named keys, or single characters
+     * typed literally (those need the monitor's `typing` capability).
      * @param {Object} options
      * @param {Object} options.session - Normalized session state
      * @param {string[]} options.keys - Key names per protocol KEYS
@@ -401,6 +434,8 @@ export class BridgeStore {
      */
     send_keys( { session, keys, request_id } ) {
         this.require_capability( session, `keys` )
+        // Malformed keys get their 400 from the protocol check, not a 409
+        if( Array.isArray( keys ) && keys.every( is_key ) && keys.some( key => !LEGACY_KEYS.includes( key ) ) ) this.require_capability( session, `typing` )
         return this.queue( session, { kind: `keys`, keys }, { request_id } )
     }
 

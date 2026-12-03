@@ -200,13 +200,44 @@ const read_claimed_request = ( path, now_ms ) => {
 
 // Request kinds this monitor executes; published as `capabilities` so the web
 // can hide controls an older or partial monitor would refuse. `attachments`
-// is a capability, not a kind: text requests may carry upload ids.
-export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `queue`, `attachments` ]
+// is a capability, not a kind: text requests may carry upload ids. `typing`
+// = keys may carry literal characters and the wider key set (2.20.0).
+export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments` ]
 // Without a thread runtime (queue store, container) a bridge only types and presses keys
-const BASIC_CAPABILITIES = [ `text`, `action`, `keys` ]
+const BASIC_CAPABILITIES = [ `text`, `action`, `keys`, `typing` ]
 
 // Key pad names → tmux key names
-export const TMUX_KEYS = { esc: `Escape`, enter: `Enter`, up: `Up`, down: `Down`, tab: `Tab`, ctrl_c: `C-c` }
+export const TMUX_KEYS = {
+    esc: `Escape`, enter: `Enter`, up: `Up`, down: `Down`, tab: `Tab`, ctrl_c: `C-c`,
+    left: `Left`, right: `Right`, space: `Space`, backspace: `BSpace`, delete: `DC`, shift_tab: `BTab`,
+    home: `Home`, end: `End`, page_up: `PPage`, page_down: `NPage`,
+}
+
+/**
+ * Press a key batch in order: named keys as tmux keys, character runs
+ * literally (`-l --`, so `;`, `-la` or `Enter` typed as text stay text).
+ * @param {Function} send - send_keys( target, ...args )
+ * @param {string} target - Exact tmux pane
+ * @param {string[]} keys - Validated request keys
+ */
+export const press_keys = async ( send, target, keys ) => {
+
+    // Runs of the same kind share one tmux call: [ names… ] or `-l text`
+    const runs = []
+    for( const key of keys ) {
+        const named = Boolean( TMUX_KEYS[ key ] )
+        const last = runs.at( -1 )
+        if( last?.named === named ) last.keys.push( key )
+        else runs.push( { named, keys: [ key ] } )
+    }
+
+    for( const { named, keys: run } of runs ) {
+        if( named ) await send( target, ...run.map( key => TMUX_KEYS[ key ] ) )
+        // `--`: a run like `-la` is text, not tmux flags
+        else await send( target, `-l`, `--`, run.join( `` ) )
+    }
+
+}
 
 const UPLOAD_SWEEP_MS = 60_000
 const UNCERTAIN_MESSAGE = `This request may or may not have reached the agent; check the thread`
@@ -819,7 +850,7 @@ export const create_web_bridge = ( {
                     if( submit_blocked && request.kind !== `keys` ) throw new RejectedRequest( `The agent is showing a startup dialog or taking its launch prompt; answer it with keys, then send again` )
 
                     if( request.kind === `keys` ) {
-                        await send_keys_fn( tmux_target, ...request.keys.map( key => TMUX_KEYS[ key ] ) )
+                        await press_keys( send_keys_fn, tmux_target, request.keys )
                         add_result( request_id, `accepted`, `Keys sent` )
                         sent = true
                     } else if( request.attachments?.length ) {

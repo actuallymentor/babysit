@@ -1,4 +1,5 @@
 import { OPEN_TURN_STALE_S } from '../babysit/activity.js'
+import { parse_question } from '../agents/question.js'
 
 /**
  * Readiness: may Babysit type a queued message into the pane right now?
@@ -32,6 +33,7 @@ export const shows_dialog = ( agent, screen = `` ) => {
     if( rules.approval && lines.some( line => rules.approval.test( line ) ) ) return true
     if( agent?.yolo_dialog?.( screen ) ) return true
     if( rules.owned_dialog?.( screen ) ) return true
+    if( parse_question( screen ) ) return true
 
     // Any numbered menu with a cursor above an Escape footer (Claude's
     // generic dialog shape) is a dialog, approving or not
@@ -113,17 +115,33 @@ export const assess_readiness = ( {
 export const interruptible = ( { ready, blocked }, frozen = false ) => !frozen && ( ready || INTERRUPTIBLE.has( blocked ) )
 
 /**
+ * The question on screen a person should answer, or null. Babysit's own
+ * pickers (model/effort switches) are not questions; frozen panes show none.
+ * @param {Object} agent - Adapter (screen.owned_dialog)
+ * @param {string} screen - ANSI-free pane
+ * @param {boolean} [frozen=false] - `babysit freeze` mark
+ * @returns {Object|null} parse_question result
+ */
+export const question_of = ( agent, screen = ``, frozen = false ) => {
+    if( frozen || agent?.screen?.owned_dialog?.( screen ) ) return null
+    return parse_question( screen )
+}
+
+/**
  * The Needs-you reason for a thread, most urgent first.
  * @param {Object} input
  * @param {boolean} input.ready - Readiness
  * @param {string|null} input.blocked - Readiness block
+ * @param {boolean} [input.question=false] - A numbered-choice dialog waits on the person
  * @param {boolean} [input.ask=false] - The thread has an open ask
  * @param {boolean} [input.stuck=false] - `babysit stuck`
  * @param {boolean} [input.unread=false] - A turn finished since the person last looked
  * @param {boolean} [input.dry=false] - The queue delivered its last item
- * @returns {'ask'|'stuck'|'auth'|'done'|'dry'|null}
+ * @returns {'question'|'ask'|'stuck'|'auth'|'done'|'dry'|null}
  */
-export const needs_of = ( { ready, blocked, ask = false, stuck = false, unread = false, dry = false } ) => {
+export const needs_of = ( { ready, blocked, question = false, ask = false, stuck = false, unread = false, dry = false } ) => {
+    // The agent is blocked until someone picks an option
+    if( question ) return `question`
     if( ask ) return `ask`
     if( stuck ) return `stuck`
     if( blocked === `auth` || blocked === `limit` ) return `auth`

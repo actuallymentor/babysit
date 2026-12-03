@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowDown, ArrowUp, Check, CornerDownLeft, Plus, X } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, CornerDownLeft, Delete, Keyboard, Plus, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
@@ -10,10 +10,11 @@ import { thread_menu } from '../molecules/thread_menu.js'
 import { BriefPanel } from './BriefPanel.jsx'
 import { NewThreadSheet } from './NewThreadSheet.jsx'
 import { Palette } from './Palette.jsx'
-import { LABEL_PALETTE, move_account, send_keys, set_notify, toggle_label } from '../../modules/actions.js'
+import { LABEL_PALETTE, move_account, set_notify, toggle_label, type_keys } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { dismiss_toast, set_ui, use_store, watch_session } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
+import { accepts_keys, key_of, text_batches } from '../../modules/terminal_keys.js'
 
 // ── Toasts ──────────────────────────────────────────────────────────
 
@@ -171,32 +172,7 @@ function Account( { session } ) {
     </Sheet>
 }
 
-// ── Send keys ───────────────────────────────────────────────────────
-
-const Pad = styled.div`
-    display: grid;
-    gap: 0.5rem;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-
-    button { justify-content: center; min-height: 2.75rem; }
-`
-
-const KEYS = [ [ `esc`, `Esc` ], [ `up`, `↑` ], [ `tab`, `Tab` ], [ `ctrl_c`, `Ctrl-C` ], [ `down`, `↓` ], [ `enter`, `Enter` ] ]
-
-function Keys( { session } ) {
-    const enabled = can( session, `keys` )
-    return <Sheet close={ () => set_ui( { keys: null } ) } title="Send keys" width="22rem">
-        <p style={ { color: `var(--muted)`, margin: 0 } }>Escape hatch for a dialog the agent cannot clear. Each tap sends one key to { session.name }.</p>
-        { !enabled && <Notice>Restart session to enable keys.</Notice> }
-        <Pad>
-            { KEYS.map( ( [ key, label ] ) => <Button $quiet aria-label={ `Send ${ key }` } disabled={ !enabled } key={ key } onClick={ () => send_keys( session, [ key ] ) } type="button">
-                { key === `up` ? <ArrowUp aria-hidden="true" strokeWidth={ 1.5 } /> : key === `down` ? <ArrowDown aria-hidden="true" strokeWidth={ 1.5 } /> : key === `enter` ? <><CornerDownLeft aria-hidden="true" strokeWidth={ 1.5 } />Enter</> : label }
-            </Button> ) }
-        </Pad>
-    </Sheet>
-}
-
-// ── Debug drawer ────────────────────────────────────────────────────
+// ── Debug drawer: terminal, keys, tool calls ────────────────────────
 
 const Screen = styled.pre`
     background: var(--code-bg);
@@ -208,10 +184,50 @@ const Screen = styled.pre`
     line-height: 1.45;
     margin: 0;
     max-height: 50vh;
+    outline: none;
     overflow: auto;
     padding: 0.75rem;
     white-space: pre;
     word-spacing: normal;
+
+    &:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); }
+    &[data-live='true'] { box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px color-mix(in srgb, var(--accent) 25%, transparent); cursor: text; }
+`
+
+const Head = styled.div`
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    justify-content: space-between;
+
+    h3 { font-size: 0.875rem; margin: 0; }
+    small { color: var(--muted); flex-basis: 100%; font-size: 0.8125rem; }
+`
+
+const Pad = styled.div`
+    display: grid;
+    gap: 0.375rem;
+    grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+
+    button { justify-content: center; min-height: 2.5rem; white-space: nowrap; }
+`
+
+const TypeRow = styled.form`
+    display: flex;
+    gap: 0.5rem;
+
+    input {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        color: var(--text);
+        flex: 1;
+        font: inherit;
+        min-width: 0;
+        padding: 0.375rem 0.875rem;
+    }
+    input:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); outline: none; }
 `
 
 const Tools = styled.ol`
@@ -226,15 +242,88 @@ const Tools = styled.ol`
     span { color: var(--muted); }
 `
 
-function Debug( { session } ) {
+// Pad: names the protocol knows; the first six work on every monitor
+const KEYS = [
+    [ `esc`, `Esc` ], [ `up`, <ArrowUp aria-hidden="true" key="up" strokeWidth={ 1.5 } /> ], [ `down`, <ArrowDown aria-hidden="true" key="down" strokeWidth={ 1.5 } /> ],
+    [ `left`, <ArrowLeft aria-hidden="true" key="left" strokeWidth={ 1.5 } /> ], [ `right`, <ArrowRight aria-hidden="true" key="right" strokeWidth={ 1.5 } /> ],
+    [ `enter`, <><CornerDownLeft aria-hidden="true" strokeWidth={ 1.5 } />Enter</> ], [ `tab`, `Tab` ], [ `shift_tab`, `Shift-Tab` ],
+    [ `space`, `Space` ], [ `backspace`, <Delete aria-hidden="true" key="bs" strokeWidth={ 1.5 } /> ], [ `ctrl_c`, `Ctrl-C` ],
+]
+
+/**
+ * The agent's terminal, as close to a real one as a 1 s snapshot allows:
+ * a live snapshot you can type into, a key pad for phones and a text field.
+ */
+function Debug( { session, typing: start_typing } ) {
     const detail = use_store( state => state.details[ session.session_id ]?.session )
     const thread = use_store( state => state.threads[ session.thread_id ]?.doc )
     const screen = detail?.raw_screen || session.raw_screen
     const tools = thread?.tools || []
+    const screen_ref = useRef( null )
+    const [ live, set_live ] = useState( false )
+    const [ text, set_text ] = useState( `` )
+    const keys_on = can( session, `keys` )
+    const typing_on = can( session, `typing` )
+    const allowed = keys => accepts_keys( session.capabilities, keys )
+
     useEffect( () => watch_session( session.session_id ), [ session.session_id ] )
-    return <Sheet close={ () => set_ui( { debug: null } ) } title="Debug drawer" width="52rem">
-        <h3 style={ { fontSize: `0.875rem`, margin: 0 } }>Terminal snapshot</h3>
-        { screen ? <Screen aria-label="Terminal output" tabIndex="0">{ screen }</Screen> : <Notice>No terminal snapshot published.</Notice> }
+
+    // Follow the bottom, where the agent's prompt lives
+    useEffect( () => {
+        const element = screen_ref.current
+        if( element ) element.scrollTop = element.scrollHeight
+    }, [ screen ] )
+
+    const start = () => {
+        set_live( true )
+        screen_ref.current?.focus()
+    }
+    useEffect( () => {
+        if( start_typing && typing_on ) start()
+    }, [] )
+
+    // Live typing: every key, Esc included, goes to the agent instead of the page
+    const keydown = event => {
+        if( !live ) return
+        const key = key_of( event )
+        if( !key ) return
+        event.preventDefault()
+        event.stopPropagation()
+        type_keys( session, [ key ] )
+    }
+    const paste = event => {
+        if( !live ) return
+        event.preventDefault()
+        for( const batch of text_batches( event.clipboardData.getData( `text` ) ) ) type_keys( session, batch )
+    }
+    const type_text = event => {
+        event.preventDefault()
+        for( const batch of text_batches( text ) ) type_keys( session, batch )
+        set_text( `` )
+    }
+
+    return <Sheet close={ () => set_ui( { debug: null, typing: false } ) } title="Terminal" width="52rem">
+        <Head>
+            <h3>Terminal snapshot</h3>
+            { typing_on && <Button $quiet={ !live } aria-pressed={ live } onClick={ () => live ? set_live( false ) : start() } type="button">
+                <Keyboard aria-hidden="true" strokeWidth={ 1.5 } />{ live ? `Stop typing` : `Type into terminal` }
+            </Button> }
+            { live && <small>Keys go straight to the agent, Esc and Tab included. The snapshot refreshes about once a second.</small> }
+        </Head>
+        { screen
+            ? <Screen aria-label="Terminal output" data-live={ live } onBlur={ () => set_live( false ) } onKeyDown={ keydown } onPaste={ paste } ref={ screen_ref } tabIndex="0">{ screen }</Screen>
+            : <Notice>No terminal snapshot published.</Notice> }
+
+        { !keys_on && <Notice>Restart session to enable keys.</Notice> }
+        { keys_on && !typing_on && <Notice>This session runs an older monitor: only the first six keys work. Restart session to type into it.</Notice> }
+        <Pad>
+            { KEYS.map( ( [ key, label ] ) => <Button $quiet aria-label={ `Send ${ key.replace( `_`, ` ` ) }` } disabled={ !allowed( [ key ] ) } key={ key } onClick={ () => type_keys( session, [ key ] ) } type="button">{ label }</Button> ) }
+        </Pad>
+        { typing_on && <TypeRow onSubmit={ type_text }>
+            <input aria-label="Text to type" autoCapitalize="off" autoComplete="off" onChange={ event => set_text( event.target.value ) } placeholder="Type text (no Enter)" spellCheck="false" value={ text } />
+            <Button disabled={ !text } type="submit">Type</Button>
+        </TypeRow> }
+
         <h3 style={ { fontSize: `0.875rem`, margin: 0 } }>Recent tool calls</h3>
         { tools.length === 0 ? <Notice>No tool records yet.</Notice> : <Tools>
             { [ ...tools ].reverse().map( ( tool, index ) => <li key={ index }><code>{ tool.name || tool.tool }</code> <span>{ tool.summary || tool.text || `` }</span></li> ) }
@@ -305,8 +394,7 @@ export function Overlays() {
         { ui.labels && <Labels thread_id={ ui.labels } /> }
         { ui.notify && <Notify thread_id={ ui.notify } /> }
         { ui.account && session_of( ui.account ) && <Account session={ session_of( ui.account ) } /> }
-        { ui.keys && session_of( ui.keys ) && <Keys session={ session_of( ui.keys ) } /> }
-        { ui.debug && session_of( ui.debug ) && <Debug session={ session_of( ui.debug ) } /> }
+        { ui.debug && session_of( ui.debug ) && <Debug session={ session_of( ui.debug ) } typing={ ui.typing } /> }
         { ui.menu && row_of( ui.menu ) && <RowMenu row={ row_of( ui.menu ) } /> }
         { ui.confirm && <Confirm confirm={ ui.confirm } /> }
         <Toasts />

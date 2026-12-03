@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { BellOff, Bot, ChevronDown, ChevronLeft, Circle, CircleCheck, CircleDot, Clock, Folder, Gauge, Hash, MailOpen, MessageCircleQuestion, Pencil, Pin, PinOff, RotateCcw, TriangleAlert, UserRound, X } from 'lucide-react'
+import { ArrowRight, BellOff, Bot, Check, ChevronDown, ListChecks, SquareTerminal, ChevronLeft, Circle, CircleCheck, CircleDot, Clock, Folder, Gauge, Hash, MailOpen, MessageCircleQuestion, Pencil, Pin, PinOff, RotateCcw, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
@@ -14,8 +14,8 @@ import { Timeline, sending } from '../molecules/Timeline.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { display_name, glyph_state, use_model } from '../../modules/triage.js'
 import { forget_send, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
-import { mark_read, rename, resume, toggle_pin } from '../../modules/actions.js'
-import { message_op, new_request_id } from '../../modules/data.js'
+import { mark_read, rename, resume, toggle_pin, type_keys } from '../../modules/actions.js'
+import { can, message_op, new_request_id } from '../../modules/data.js'
 import { read_seen, write_seen } from '../../modules/drafts.js'
 import { ago, AGENT_NAMES, duration, compact_number } from '../../modules/format.js'
 import { use_desktop } from '../../hooks/use_media.js'
@@ -184,6 +184,58 @@ const Ask = styled( Card )`
     > div:last-child { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 `
 
+const QuestionCard = styled( Card )`
+    background: color-mix(in srgb, var(--warning) 8%, var(--surface));
+    border-color: color-mix(in srgb, var(--warning) 45%, var(--line));
+    gap: 0.75rem;
+
+    > header { align-items: flex-start; display: flex; gap: 0.5rem; }
+    > header svg { color: var(--warning-text); flex-shrink: 0; height: 1.25rem; margin-top: 0.125rem; width: 1.25rem; }
+    > header small { color: var(--muted); display: block; font-size: 0.75rem; }
+    > header p { font-weight: 600; margin: 0; white-space: pre-wrap; }
+    > footer { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+`
+
+const Tabs = styled.ol`
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+
+    li { border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 0.75rem; padding: 0.05rem 0.5rem; }
+    li[data-done='true'] { color: var(--text); }
+`
+
+const Choices = styled.div`
+    display: grid;
+    gap: 0.375rem;
+
+    button {
+        align-items: flex-start;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 0.5rem;
+        color: var(--text);
+        cursor: pointer;
+        display: grid;
+        font: inherit;
+        gap: 0 0.625rem;
+        grid-template-columns: 1.5rem minmax(0, 1fr);
+        padding: 0.5rem 0.75rem;
+        text-align: left;
+        transition: background 160ms ease, border-color 160ms ease;
+    }
+    button:hover:not(:disabled) { background: var(--hover); border-color: var(--accent); }
+    button:disabled { cursor: progress; opacity: 0.6; }
+    button[aria-pressed='true'] { border-color: var(--accent); }
+    kbd { align-items: center; background: var(--soft); border-radius: 0.25rem; display: inline-flex; font-family: ui-monospace, monospace; font-size: 0.75rem; height: 1.5rem; justify-content: center; width: 1.5rem; }
+    button[aria-pressed='true'] kbd { background: var(--primary); color: var(--on-primary); }
+    span { display: grid; }
+    small { color: var(--muted); font-size: 0.8125rem; }
+`
+
 const Dock = styled.div`
     background: linear-gradient(transparent, var(--background) 0.75rem);
     margin: 0 auto;
@@ -205,8 +257,68 @@ const PLAN_ICONS = { done: CircleCheck, active: CircleDot, pending: Circle }
 const BLOCKED = {
     auth: `Logged out on the host. Re-login there (babysit auth), then restart.`,
     limit: `Usage limit hit. Move it to another account from the ⋯ menu, or wait for the reset.`,
-    dialog: `A dialog is waiting on screen. Check the debug drawer or send keys.`,
+    dialog: `A dialog is waiting on screen. Open the terminal from the ⋯ menu to answer it.`,
     continuation: `A continuation is pending; recover it on the host.`,
+}
+
+// A sent answer locks the buttons until the pane moves on (or a few ticks pass)
+const ANSWER_LOCK_MS = 4_000
+
+/**
+ * The numbered-choice dialog on the agent's pane, answerable with a click.
+ * Every supported agent takes a digit as the answer: single choice submits,
+ * multi choice toggles; free-text rows open the terminal to type.
+ */
+function Question( { session } ) {
+    const { question } = session
+    const [ locked, set_locked ] = useState( null )
+    const shape = JSON.stringify( question )
+    const answerable = can( session, `typing` )
+
+    // Unlock when the dialog changes or after a few monitor ticks
+    useEffect( () => {
+        if( !locked ) return
+        if( locked !== shape ) return set_locked( null )
+        const timer = setTimeout( () => set_locked( null ), ANSWER_LOCK_MS )
+        return () => clearTimeout( timer )
+    }, [ locked, shape ] )
+
+    const terminal = typing => set_ui( { debug: session.session_id, typing } )
+    const press = ( keys, then ) => {
+        set_locked( shape )
+        type_keys( session, keys )
+        then?.()
+    }
+
+    return <QuestionCard aria-label="Question from the agent" role="group">
+        <header>
+            <ListChecks aria-hidden="true" strokeWidth={ 1.5 } />
+            <div>
+                <small>{ question.review ? `Review before submitting` : question.multi ? `Pick any, then continue` : `Waiting on your answer` }</small>
+                <p>{ question.text || `The agent is asking you to choose` }</p>
+            </div>
+        </header>
+        { question.tabs.length > 1 && <Tabs aria-label="Questions">
+            { question.tabs.map( ( tab, index ) => <li data-done={ tab.done && !tab.submit } key={ index }>{ tab.done && !tab.submit && <Check aria-hidden="true" size={ 12 } strokeWidth={ 2 } /> } { tab.label }</li> ) }
+        </Tabs> }
+        { !answerable && <Notice>This session runs an older monitor. Answer in the terminal, or restart the session to answer here.</Notice> }
+        <Choices>
+            { question.options.map( option => <button
+                aria-pressed={ question.multi && option.checked !== null ? option.checked : undefined }
+                disabled={ !answerable || Boolean( locked ) }
+                key={ option.key }
+                onClick={ () => press( [ option.key ], option.free_text ? () => terminal( true ) : null ) }
+                type="button"
+            >
+                <kbd>{ option.checked ? <Check aria-hidden="true" size={ 14 } strokeWidth={ 2 } /> : option.key }</kbd>
+                <span>{ option.label }{ option.description && <small>{ option.description }</small> }</span>
+            </button> ) }
+        </Choices>
+        <footer>
+            { question.multi && question.tabs.length > 1 && <Button disabled={ !answerable || Boolean( locked ) } onClick={ () => press( [ `right` ] ) } type="button"><ArrowRight aria-hidden="true" strokeWidth={ 1.5 } />Next question</Button> }
+            <Button $quiet onClick={ () => terminal( answerable ) } type="button"><SquareTerminal aria-hidden="true" strokeWidth={ 1.5 } />Open terminal</Button>
+        </footer>
+    </QuestionCard>
 }
 
 const empty = value => value === null || value === `` || Array.isArray( value ) && !value.length
@@ -499,7 +611,7 @@ export function ThreadView( { thread_id } ) {
                 { /* State notices */ }
                 { session?.status === `stuck` && <Notice $error role="alert">It called itself stuck. Read the latest reply, then answer or restart.</Notice> }
                 { session?.status === `frozen` && <Notice>Frozen: the container is paused. Unfreeze from the ⋯ menu.</Notice> }
-                { BLOCKED[ session?.blocked ] && <Notice $warning>{ BLOCKED[ session.blocked ] }</Notice> }
+                { !session?.question && BLOCKED[ session?.blocked ] && <Notice $warning>{ BLOCKED[ session.blocked ] }</Notice> }
                 { session && !session.capabilities.length && <Notice>This session runs an older Babysit: queue, keys and attachments are off. Restart session to enable them.</Notice> }
                 { closed && <Notice>
                     This thread is closed. <Button onClick={ () => resume( closed ) } style={ { marginLeft: `0.5rem` } } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Resume</Button>
@@ -509,6 +621,9 @@ export function ThreadView( { thread_id } ) {
                 { doc || last_reply || thread?.error
                     ? <Timeline drop={ drop } entries={ doc?.entries || [] } fallback={ last_reply } resend={ resend } sends={ sends } truncated={ Boolean( doc?.truncated ) } working={ working ? AGENT_NAMES[ agent ] || `It` : null } />
                     : <Skeleton $height="12rem" /> }
+
+                { /* A dialog on the pane: answer it right here */ }
+                { session?.live && session.question && <Question session={ session } /> }
 
                 { /* Asks: the agent's notes to you, right above the composer */ }
                 { asks.map( ask => <Ask aria-label="Note from the agent" key={ ask.id }>

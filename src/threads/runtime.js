@@ -16,7 +16,7 @@ import { container_python, host_python, ingest_source, live_roots } from './inge
 import { session_host_roots } from '../runtime/host/layout.js'
 import { append_journal, read_journal, read_thread_meta, update_thread_meta } from './journal.js'
 import { edit_queue, mutate_queue, new_queue_item, settle_after_restart, settle_dropped_asks } from './queue.js'
-import { assess_readiness, needs_of } from './readiness.js'
+import { assess_readiness, needs_of, question_of } from './readiness.js'
 import { create_summarizer, session_model, summary_settings } from './summary.js'
 
 /**
@@ -126,6 +126,8 @@ export const create_thread_runtime = ( {
     const repo_key = repo ? repo_key_for( repo ) : null
 
     let readiness = { ready: false, blocked: `unknown` }
+    // The numbered-choice dialog on screen, published so the web can answer it
+    let question = null
     let ready_since = null
     let frozen = false
     let queue = { paused: false, items: [] }
@@ -465,6 +467,10 @@ export const create_thread_runtime = ( {
             if( next.ready !== readiness.ready || next.blocked !== readiness.blocked ) mark_dirty()
             readiness = next
 
+            const asked = question_of( agent, screen, frozen )
+            if( JSON.stringify( asked ) !== JSON.stringify( question ) ) mark_dirty()
+            question = asked
+
             if( turn_ended( activity, turn ) ) wake( { flush: true } )
             else if( activity !== `idle` && tick_at - ingested_at >= INGEST_RUNNING_MS ) wake()
             last_activity = activity
@@ -555,7 +561,8 @@ export const create_thread_runtime = ( {
                 ...meta.name ? { name: String( meta.name ).replace( /[\u0000-\u001f\u007f-\u009f]/gu, `` ).slice( 0, 80 ) } : {},
                 ready,
                 blocked: frozen ? null : readiness.blocked,
-                needs: needs_of( { ready, blocked: readiness.blocked, ask: open_ask, stuck, unread, dry } ),
+                needs: needs_of( { ready, blocked: readiness.blocked, question: Boolean( question ), ask: open_ask, stuck, unread, dry } ),
+                question: frozen ? null : question,
                 queue: { paused: Boolean( queue.paused ), next_at: queue.paused ? null : next_due_at(), items: queue.items || [] },
                 summary: meta.summary || null,
                 ...preview ? { preview } : {},

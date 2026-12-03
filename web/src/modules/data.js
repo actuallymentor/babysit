@@ -70,6 +70,7 @@ export const normalize_session = raw => {
         status: [ `frozen`, `stuck` ].includes( raw?.status ) ? raw.status : null,
         blocked: text( raw?.blocked ) || null,
         needs: text( raw?.needs ) || null,
+        question: normalize_question( raw?.question ),
         ready: raw?.ready === true,
         unread: raw?.unread === true,
         parked: raw?.parked === true,
@@ -298,6 +299,29 @@ export const upload_image = async file => {
  * @param {Object} session - Normalized session
  * @param {string} kind - `queue`, `keys`, `attachments`, …
  */
+/**
+ * A numbered-choice dialog on the session's pane, or null.
+ * @param {*} raw - Published question
+ */
+export function normalize_question( raw ) {
+    const options = list( raw?.options ).filter( option => option && typeof option === `object` ).slice( 0, 9 ).map( ( option, index ) => ( {
+        key: String( index + 1 ),
+        label: text( option.label ),
+        description: text( option.description ),
+        cursor: option.cursor === true,
+        checked: typeof option.checked === `boolean` ? option.checked : null,
+        free_text: option.free_text === true,
+    } ) )
+    if( options.length < 2 ) return null
+    return {
+        text: text( raw.text ),
+        options,
+        multi: raw.multi === true,
+        review: raw.review === true,
+        tabs: list( raw.tabs ).filter( tab => tab && typeof tab === `object` ).map( tab => ( { label: text( tab.label ), done: tab.done === true, submit: tab.submit === true } ) ),
+    }
+}
+
 export const can = ( session, kind ) => {
     if( !session?.live ) return kind === `queue`
     if( kind === `text` ) return true

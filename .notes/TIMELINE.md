@@ -303,3 +303,4 @@
 - 2026-12-01: Host review round 2 fixes: ancestor-checked teardown roots, scratch lock shared by prepare/sweep, git-repo state dir refused + Codex apps forced off, isolated cleanup steps with chmod-restore retry.
 - 2026-12-01: Host P2–P4 pushed as branch feat/host-mode-p2-p4, PR #19 (2.17.0), CI green; not merged/released.
 - 2026-12-02: 2.19.3 hotfix pushed to main from a worktree off origin/main (Brief no longer auto-opens below 48rem). Feature branch still on 2.17.0; merge main before PR #19 lands.
+- 2026-12-03: 2.20.0 (branch babysit/Fix-question-asking, off feat/host-mode-p2-p4): web question card + `needs: question`, Send keys merged into one terminal drawer with live typing (`typing` capability). Verified: fixtures from real Claude 2.1.333 / Codex 0.172 / OpenCode 1.19.6, real `--host` session answered via bridge request, web e2e question step.

@@ -1,8 +1,9 @@
-import { Activity, CircleAlert, CircleCheck, CircleCheckBig, CircleDot, CircleHelp, Gauge, Hourglass, ListX, MessageCircleQuestion, Moon, Snowflake } from 'lucide-react'
+import { Activity, CircleAlert, ListChecks, CircleCheck, CircleCheckBig, CircleDot, CircleHelp, Gauge, Hourglass, ListX, MessageCircleQuestion, Moon, Snowflake } from 'lucide-react'
 import styled, { css, keyframes } from 'styled-components'
 
 // Icon + color + words: the icon carries meaning, color only reinforces it
 export const GLYPHS = {
+    question: { icon: ListChecks, label: `Waiting on your answer`, color: `var(--warning)`, text: `var(--warning-text)` },
     ask: { icon: MessageCircleQuestion, label: `Asks you`, color: `var(--accent)`, text: `var(--primary)` },
     stuck: { icon: CircleAlert, label: `Stuck`, color: `var(--danger)`, text: `var(--danger)` },
     auth: { icon: Gauge, label: `Logged out or limit hit`, color: `var(--critical)`, text: `var(--critical-text)` },

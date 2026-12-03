@@ -280,6 +280,16 @@ test( `queue, keys and messages: shapes, client request ids and capability 409s`
         assert.deepEqual( read_request( env.request_dir, `session-1--epoch-1--${ keys.body.request_id }.json` ).keys, [ `esc`, `enter` ] )
 
         assert.equal( ( await post( `keys`, { keys: [ `rm -rf` ] } ) ).status, 400 )
+        // Characters and the wider pad need `typing`, which this monitor lacks
+        const typed = await post( `keys`, { keys: [ `1` ] } )
+        assert.equal( typed.status, 409 )
+        assert.match( typed.body.error, /typing into the terminal/ )
+        write_json( join( env.state_dir, `session-1.json` ), session_document( { capabilities: [ `text`, `action`, `keys`, `typing`, `queue`, `attachments` ] } ) )
+        const answered = await post( `keys`, { keys: [ `2`, `left`, `h`, `i` ] } )
+        assert.equal( answered.status, 202 )
+        assert.deepEqual( read_request( env.request_dir, `session-1--epoch-1--${ answered.body.request_id }.json` ).keys, [ `2`, `left`, `h`, `i` ] )
+        assert.equal( ( await post( `keys`, { keys: [ `\n` ] } ) ).status, 400 )
+        write_json( join( env.state_dir, `session-1.json` ), session_document() )
         assert.equal( ( await post( `queue`, { op: `explode` } ) ).status, 400 )
         assert.equal( ( await post( `queue`, { op: `clear`, request_id: `bad` } ) ).status, 400 )
 

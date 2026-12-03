@@ -14,6 +14,7 @@ import { createServer } from 'node:http'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { compute_views } from '../server/views.js'
+import { parse_question } from '../../src/agents/question.js'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -35,7 +36,11 @@ const CONTENT_TYPES = {
 }
 
 const ALL_ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart` ]
-const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `queue`, `attachments` ]
+const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments` ]
+
+// A real Claude AskUserQuestion walk-through, one pane per answered step
+const QUESTION_PANES = [ `ask-user-question-2.1.333`, `ask-user-question-multi-2.1.333`, `ask-user-question-multi-checked-2.1.333`, `ask-user-question-review-2.1.333` ]
+    .map( name => readFileSync( new URL( `../../tests/fixtures/claude/${ name }.txt`, import.meta.url ), `utf8` ) )
 
 const HOST_REQUIRED = {
     launch: [ `repo_key`, `agent` ],
@@ -111,6 +116,14 @@ const REPLY_SHORT = `Done. The **reconnect banner** now waits 2 s before showing
  * Offsets are minutes before now.
  */
 const SEEDS = [
+    {
+        id: `bs-question`, thread: `th-question`, name: `alibterize-deepseek`, title: `Pick a database`, repo: `babysit`,
+        agent: `claude`, model: `opus`, effort: `high`, account: `work`, modifiers: [ `yolo` ],
+        activity: `idle`, blocked: `dialog`, needs: `question`, opened: 20, active: 2, question_step: 0,
+        last_message: `Before I wire storage, two quick choices.`, preview: `Asked which database and which features to build`,
+        summary: `Scaffolding storage; blocked on a database choice and a feature list.`,
+        plan: [ [ `Scaffold`, true ], [ `Storage`, false ] ],
+    },
     {
         id: `bs-ask`, thread: `th-ask`, name: `thread-view`, title: `Thread view redesign`, repo: `babysit`,
         agent: `claude`, model: `opus`, effort: `high`, account: `work`, modifiers: [ `yolo` ],
@@ -222,7 +235,10 @@ const build_session = ( seed, now ) => {
         actions: seed.legacy ? [] : ALL_ACTIONS,
         capabilities: seed.legacy ? [] : ALL_CAPABILITIES,
         revision: 1,
-        last_message: seed.last_message, preview: seed.preview, raw_screen: RAW_SCREEN,
+        last_message: seed.last_message, preview: seed.preview,
+        raw_screen: seed.question_step === undefined ? RAW_SCREEN : QUESTION_PANES[ seed.question_step ],
+        question: seed.question_step === undefined ? null : parse_question( QUESTION_PANES[ seed.question_step ] ),
+        question_step: seed.question_step,
         summary: seed.summary, plan: plan_entries( seed.plan ),
         stats: thread_stats( seed.opened ),
         versions: seed.legacy ? { babysit: `2.7.3` } : { babysit: `2.9.0`, protocol: `1` },
@@ -367,7 +383,7 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
 // The server's state_summary shape, key for key
 const SUMMARY_KEYS = [
     `activity`, `actions`, `last_opened`, `parked`, `status`, `title`, `unread`,
-    `babysit_id`, `blocked`, `capabilities`, `needs`, `ready`, `stats`, `summary`, `thread_id`, `versions`,
+    `babysit_id`, `blocked`, `capabilities`, `needs`, `question`, `ready`, `stats`, `summary`, `thread_id`, `versions`,
     `agent`, `attachment`, `container`, `directory`, `workspace`, `epoch`, `modifiers`, `name`, `revision`, `session_id`,
     `model`, `effort`, `account`, `repo_key`, `forked_from`, `preview`, `started_at`, `last_activity_at`,
 ]
@@ -820,6 +836,21 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         if( verb === `keys` ) {
             if( !capable( `keys` ) ) throw failure( 409, `Restart session to enable` )
             if( !Array.isArray( body.keys ) || !body.keys.length ) throw failure( 400, `Invalid keys` )
+            if( body.keys.some( key => key.length === 1 || ![ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c` ].includes( key ) ) && !capable( `typing` ) ) throw failure( 409, `Restart session to enable typing` )
+            console.log( `keys → ${ session.session_id }: ${ JSON.stringify( body.keys ) }` )
+
+            // Walk the AskUserQuestion panes like Claude would, a monitor tick later
+            if( session.question_step !== undefined && session.question ) setTimeout( () => {
+                // 0 single → 1 multi → 2 toggled (digits) → 3 review (`right`) → answered
+                const step = session.question_step
+                const next = body.keys.includes( `esc` ) || step === 3 ? null
+                    : step === 0 ? 1
+                    : body.keys.includes( `right` ) ? 3 : 2
+                if( next === null ) Object.assign( session, { question: null, needs: null, blocked: null, activity: `running`, raw_screen: RAW_SCREEN } )
+                else Object.assign( session, { question_step: next, question: parse_question( QUESTION_PANES[ next ] ), raw_screen: QUESTION_PANES[ next ] } )
+                session.revision += 1
+                changed( { sessions: true } )
+            }, 900 )
             return accepted()
         }
 
