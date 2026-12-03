@@ -4,7 +4,7 @@
  * Run every test suite, independent ones concurrently.
  *
  *   node scripts/test-all.js                 all suites
- *   node scripts/test-all.js cli web         just these (dependencies only apply within the selection)
+ *   node scripts/test-all.js cli web         just these, plus the builds they need (web → web-build)
  *
  *   BABYSIT_TEST_CONCURRENCY=N               suites running at once (default min( 4, cpus ))
  *
@@ -15,8 +15,8 @@
  *   images     → e2e, close, slice     Docker images (base may be prebuilt: BABYSIT_E2E_SKIP_BASE_BUILD)
  *   web-build  → web, bridge           web/dist
  *
- * A suite's `env` applies only when its providers are selected too, so a lone
- * `test-all.js e2e` still builds its own images.
+ * Selecting a suite selects its providers too, so `test-all.js web` never
+ * tests a stale web/dist and `test-all.js e2e` reuses the images it waits on.
  */
 
 import { spawn } from 'node:child_process'
@@ -51,15 +51,18 @@ if( unknown.length ) {
     console.error( `Unknown suite(s): ${ unknown.join( `, ` ) }. Known: ${ SUITES.map( suite => suite.name ).join( `, ` ) }` )
     process.exit( 2 )
 }
-const chosen = name => !requested.length || requested.includes( name )
+
+// Requested suites plus every provider they wait on (providers have none)
+const wanted = new Set( requested.length ? requested : SUITES.map( suite => suite.name ) )
+for( const suite of SUITES ) {
+    if( wanted.has( suite.name ) ) ( suite.after || [] ).forEach( name => wanted.add( name ) )
+}
+
+// Providers always run alongside their consumers, so each suite's `env`
+// (e.g. skip the build the provider already did) always holds
 const selected = SUITES
-    .filter( suite => chosen( suite.name ) )
-    .map( suite => {
-        const after = ( suite.after || [] ).filter( chosen )
-        // Provider missing: the suite falls back to building for itself
-        const env = after.length === ( suite.after || [] ).length ? suite.env : undefined
-        return { ...suite, after, env, lines: [], partial: `` }
-    } )
+    .filter( suite => wanted.has( suite.name ) )
+    .map( suite => ( { ...suite, after: suite.after || [], lines: [], partial: `` } ) )
 
 const tail_lines = 40
 const width = Math.max( ...selected.map( suite => suite.name.length ) )

@@ -3,7 +3,7 @@
 /**
  * Run the bun unit suite as parallel shards.
  *
- *   node scripts/test-cli.js                 every tests/*.test.js, sharded
+ *   node scripts/test-cli.js                 every test file under tests/, sharded
  *   BABYSIT_TEST_SHARDS=N                    shard count (default min( 4, cpus ); 1 = serial)
  *
  * Most files finish in milliseconds; a handful carry real processes, PTYs and
@@ -59,9 +59,38 @@ const LIGHT_FILE_SECONDS = 0.15
 const cpus = availableParallelism()
 const shard_count = Math.max( 1, Number.parseInt( process.env.BABYSIT_TEST_SHARDS, 10 ) || Math.min( 4, cpus ) )
 
-const files = readdirSync( resolve( repo_root, `tests` ) )
-    .filter( name => name.endsWith( `.test.js` ) )
-    .sort()
+// Same names `bun test` picks up: `.test`, `_test`, `.spec` or `_spec`
+// before any JS/TS extension (verified against bun 1.3 discovery)
+const TEST_FILE = /(\.test|_test|\.spec|_spec)\.([cm]?[jt]s|[jt]sx)$/
+
+/**
+ * Walk tests/ like bun does: recursive, skipping node_modules and dot dirs.
+ * Paths stay relative to tests/, so `./tests/<path>` addresses each one.
+ * @param {string} dir - Directory relative to tests/ (`` = tests/ itself)
+ * @returns {string[]}
+ */
+const discover = ( dir = `` ) => readdirSync( resolve( repo_root, `tests`, dir ), { withFileTypes: true } )
+    .flatMap( entry => {
+
+        const path = dir ? `${ dir }/${ entry.name }` : entry.name
+
+        if( entry.isDirectory() ) {
+            const skipped = entry.name === `node_modules` || entry.name.startsWith( `.` )
+            return skipped ? [] : discover( path )
+        }
+
+        return TEST_FILE.test( entry.name ) ? [ path ] : []
+
+    } )
+
+const files = discover().sort()
+
+// An empty run would "pass" while testing nothing: a moved folder or renamed
+// suffix must fail loudly instead
+if( !files.length ) {
+    console.error( `No test files found under tests/` )
+    process.exit( 1 )
+}
 
 /**
  * Longest-processing-time first: each file joins the shard with the least work.
