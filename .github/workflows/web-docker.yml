@@ -42,6 +42,7 @@ jobs:
     timeout-minutes: 75
     permissions:
       actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v7
         with:

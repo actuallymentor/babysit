@@ -23,10 +23,11 @@ env:
   LC_ALL: C.UTF-8
 
 jobs:
-  # The only job that may write to GHCR. Trusted refs only: main pushes,
-  # manual dispatches and same-repo PRs. Fork PRs skip it and build locally.
+  # The only job that may write to GHCR, and only from main: pushes and manual
+  # dispatches. No pull_request (same-repo or fork) ever publishes; PRs pull
+  # main's tag when their assets match it, else build locally.
   e2e-base:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -41,9 +42,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # A registry hiccup only costs the e2e job a local build, never the run
       - name: Publish E2E base image
+        continue-on-error: true
         env:
-          ASSETS_HASH: ${{ hashFiles('src/docker/assets/**') }}
           OWNER: ${{ github.repository_owner }}
         run: .github/scripts/e2e-base.sh publish
 
@@ -76,10 +78,11 @@ jobs:
 
   # images once, then every E2E case, close and slice at the same time.
   # Waits for e2e-base so it pulls the published tag instead of racing the
-  # push; still runs when e2e-base was skipped (fork PR) and builds locally.
+  # push; runs whatever e2e-base did (skipped on PRs, failed on a registry
+  # outage) and builds locally when no tag can be pulled.
   e2e:
     needs: e2e-base
-    if: ${{ !cancelled() && needs.e2e-base.result != 'failure' }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -90,7 +93,8 @@ jobs:
 
       - uses: ./.github/actions/test-setup
 
-      # Fork PRs may lack registry access entirely; restore then falls back
+      # Fork PRs may lack registry access entirely; restore then falls back.
+      # Read-only: this job can pull but never push.
       - name: Log in to GHCR
         continue-on-error: true
         uses: docker/login-action@v4
@@ -101,7 +105,6 @@ jobs:
 
       - name: Restore E2E base image
         env:
-          ASSETS_HASH: ${{ hashFiles('src/docker/assets/**') }}
           OWNER: ${{ github.repository_owner }}
         run: .github/scripts/e2e-base.sh restore
 

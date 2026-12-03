@@ -2,24 +2,28 @@
 
 # E2E base image on GHCR: the full production Dockerfile (~3 min to build).
 #
-#   .github/scripts/e2e-base.sh publish   e2e-base job: build + push a missing tag
+#   .github/scripts/e2e-base.sh publish   e2e-base job (main only): build + push a missing tag
 #   .github/scripts/e2e-base.sh restore   e2e job: pull the tag, else build locally
 #
-# Env: ASSETS_HASH (hashFiles of src/docker/assets), OWNER (repository owner).
+# Env: OWNER (repository owner). Run from the repo root of a git checkout.
 #
-# The tag is content-addressed: assets hash + ISO week. The same week feeds
-# RUNTIME_REFRESH, so volatile layers (Chrome, agent CLIs) refresh weekly.
-# Only the trusted `publish` mode ever pushes, and only that exact tag: no
-# `:latest`, no registry layer cache a PR could poison for main.
+# The tag is content-addressed: assets tree hash + ISO week. The same week
+# feeds RUNTIME_REFRESH, so volatile layers (Chrome, agent CLIs) refresh weekly.
+# Only main (push or dispatch) runs `publish`, and only that exact tag: no
+# `:latest`, no registry layer cache. PRs never push, so a PR cannot plant an
+# image main would later pull; a PR with main's assets reuses main's tag.
 
 set -euo pipefail
 
-: "${ASSETS_HASH:?ASSETS_HASH is required}"
 : "${OWNER:?OWNER is required}"
 
 mode="${1:?usage: e2e-base.sh publish|restore}"
 week="$(date -u +%G-w%V)"
-ref="ghcr.io/${OWNER,,}/babysit-e2e-base:${ASSETS_HASH:0:24}-${week}"
+
+# `ls-tree` lists mode, blob hash and path per file, so renames and chmods
+# change the tag too (hashFiles only sees contents)
+assets_hash="$(git ls-tree -r HEAD src/docker/assets | sha256sum | cut -c1-24)"
+ref="ghcr.io/${OWNER,,}/babysit-e2e-base:${assets_hash}-${week}"
 
 build() {
   docker build --build-arg "RUNTIME_REFRESH=${week}" -t "$ref" src/docker/assets
@@ -45,8 +49,8 @@ case "$mode" in
       # images.js trusts the tag instead of rebuilding it
       echo "BABYSIT_E2E_SKIP_BASE_BUILD=1" >> "$GITHUB_ENV"
     else
-      # Fork PRs (e2e-base skipped) or a brand-new tag: images.js builds it
-      # locally. Nothing in this job can push.
+      # PR with changed assets, fork without registry access, or a publish
+      # that failed: images.js builds it locally. Nothing in this job pushes.
       echo "::notice::No published base image $ref; building locally"
     fi
     ;;
