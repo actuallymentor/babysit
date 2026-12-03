@@ -11,7 +11,10 @@ concurrency:
   queue: max
 
 jobs:
+  # Releases come from main only; a manual dispatch from another branch stops
+  # here, and every later job (needs: check-version) is skipped with it
   check-version:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -53,37 +56,15 @@ jobs:
     permissions:
       actions: read
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+
       - name: Wait for Behavior regression tests on ${{ github.sha }}
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.sha }}
-        run: |
-          # Newest non-PR run of test.yml for this commit (push, or a manual dispatch)
-          latest_run() {
-            gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/test.yml/runs?head_sha=${SHA}&per_page=20" \
-              --jq '[ .workflow_runs[] | select( .event != "pull_request" ) ][0] // empty | "\(.status) \(.conclusion) \(.html_url)"'
-          }
-
-          waited=0
-          while true; do
-            read -r status conclusion url <<< "$(latest_run)" || true
-
-            if [ -z "$status" ]; then
-              # The push event may not have registered its run yet
-              if [ "$waited" -ge 600 ]; then
-                echo "::error::No Behavior regression tests run found for ${SHA}"
-                exit 1
-              fi
-            elif [ "$status" = "completed" ]; then
-              echo "Behavior regression tests: ${conclusion} (${url})"
-              [ "$conclusion" = "success" ] && exit 0
-              echo "::error::Behavior regression tests did not pass on ${SHA}; not releasing"
-              exit 1
-            fi
-
-            sleep 20
-            waited=$(( waited + 20 ))
-          done
+        run: .github/scripts/wait-for-tests.sh
 
   build:
     needs: check-version
@@ -163,13 +144,20 @@ jobs:
 
   deploy-docker:
     needs: release
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/docker.yml
     with:
       publish-version-tag: true
     secrets: inherit
 
+  # web-docker.yml re-checks the tests gate before pushing (cheap: already passed)
   deploy-web:
     needs: release
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/web-docker.yml
     with:
       push-image: true

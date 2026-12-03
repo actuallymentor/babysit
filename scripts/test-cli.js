@@ -10,6 +10,8 @@
  * timers. Shards are balanced by measured seconds (longest first onto the
  * lightest shard), so one slow file never drags a shard of other slow files.
  * Every file keeps its own temp roots and ports, so shards share nothing.
+ * Output streams live, one `[shard n]` prefix per line; a planned-vs-actual
+ * table closes the run.
  */
 
 import { spawn } from 'node:child_process'
@@ -83,34 +85,64 @@ const balance = ( names, count ) => {
 }
 
 /**
- * One bun process per shard. Output is held and printed whole when the shard
- * ends, so failures read like a serial run instead of interleaved lines.
+ * Forward a stream line by line with a prefix, so concurrent shards stay
+ * readable while still printing live. A trailing partial line waits for its
+ * newline, or for `flush` when the stream ends.
+ * @param {import('node:stream').Readable} stream - Child stdout or stderr
+ * @param {string} prefix - e.g. `[shard 2] `
+ * @returns {() => void} flush
+ */
+const pipe_prefixed = ( stream, prefix ) => {
+
+    let pending = ``
+    const write = text => text && process.stdout.write( `${ prefix }${ text }\n` )
+
+    stream.setEncoding( `utf8` )
+    stream.on( `data`, chunk => {
+        const lines = ( pending + chunk ).split( `\n` )
+        pending = lines.pop()
+        lines.forEach( line => process.stdout.write( `${ prefix }${ line }\n` ) )
+    } )
+
+    return () => {
+        write( pending )
+        pending = ``
+    }
+
+}
+
+/**
+ * One bun process per shard, output streamed live as `[shard n] …` lines.
  * `./tests/…` makes bun treat each argument as a path, not a name filter.
  */
 const run_shard = ( shard, index ) => new Promise( done => {
 
     const started_at = Date.now()
-    const output = []
-    const child = spawn( `bun`, [ `test`, ...shard.files.map( name => `./tests/${ name }` ) ], {
+    const name = `shard ${ index + 1 }`
+    const prefix = `[${ name }] `
+
+    console.log( `${ prefix }${ shard.files.length } files, ~${ shard.seconds.toFixed( 1 ) }s planned` )
+
+    const child = spawn( `bun`, [ `test`, ...shard.files.map( file => `./tests/${ file }` ) ], {
         cwd: repo_root,
         stdio: [ `ignore`, `pipe`, `pipe` ],
     } )
 
-    child.stdout.on( `data`, chunk => output.push( chunk ) )
-    child.stderr.on( `data`, chunk => output.push( chunk ) )
+    // No ::group:: here: bun already groups per file on CI, and groups do not nest
+    const flushes = [ pipe_prefixed( child.stdout, prefix ), pipe_prefixed( child.stderr, prefix ) ]
 
+    let finished = false
     const finish = code => {
+        if( finished ) return
+        finished = true
+        flushes.forEach( flush => flush() )
         const seconds = ( Date.now() - started_at ) / 1000
-        const label = `shard ${ index + 1 }/${ shard_count }`
-        // No ::group:: here: bun already groups per file on CI, and groups do not nest
-        console.log( `\n── ${ label }: ${ shard.files.length } files, ~${ shard.seconds.toFixed( 1 ) }s planned ──` )
-        process.stdout.write( Buffer.concat( output ) )
-        console.log( `${ label }: ${ code === 0 ? `PASS` : `FAIL` } in ${ seconds.toFixed( 1 ) }s` )
-        done( { code, seconds } )
+        console.log( `${ prefix }${ code === 0 ? `PASS` : `FAIL` } in ${ seconds.toFixed( 1 ) }s` )
+        done( { name, code, seconds, planned: shard.seconds, files: shard.files.length } )
     }
 
     child.on( `error`, error => {
-        output.push( Buffer.from( `${ error.message }\n` ) )
+        console.log( `${ prefix }${ error.message }` )
         finish( 1 )
     } )
     child.on( `close`, code => finish( code ?? 1 ) )
@@ -124,5 +156,11 @@ console.log( `Running ${ files.length } test files in ${ shards.length } shard(s
 const results = await Promise.all( shards.map( run_shard ) )
 const failed = results.filter( result => result.code !== 0 ).length
 
-console.log( `\nUnit shards: ${ failed ? `${ failed } FAILED` : `all passed` } in ${ ( ( Date.now() - started_at ) / 1000 ).toFixed( 1 ) }s wall` )
+// Planned vs actual per shard: a drifting row means MEASURED_SECONDS is stale
+console.log( `\nUnit shards (planned → actual):` )
+for( const { name, code, seconds, planned, files: count } of results ) {
+    console.log( `  ${ name }: ${ code === 0 ? `PASS` : `FAIL` }  ${ count } files  ~${ planned.toFixed( 1 ) }s → ${ seconds.toFixed( 1 ) }s` )
+}
+
+console.log( `Unit shards: ${ failed ? `${ failed } FAILED` : `all passed` } in ${ ( ( Date.now() - started_at ) / 1000 ).toFixed( 1 ) }s wall` )
 process.exit( failed ? 1 : 0 )
