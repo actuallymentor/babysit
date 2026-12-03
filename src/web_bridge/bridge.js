@@ -1,5 +1,5 @@
 import { get_agent } from '../agents/index.js'
-import { screen_view } from '../agents/screen_view.js'
+import { observe_pane, screen_view } from '../agents/screen_view.js'
 import { question_of } from '../threads/readiness.js'
 import { createHash, randomBytes } from 'crypto'
 import {
@@ -21,13 +21,14 @@ import { stripVTControlCharacters } from 'util'
 
 import { log } from '../utils/log.js'
 import { send_keys, send_text } from '../tmux/send.js'
+import { capture_pane } from '../tmux/capture.js'
 import { get_session_attachment, get_session_pane, list_sessions, mark_read, shelve_session } from '../tmux/session.js'
 import { is_idle_session, session_status, session_title } from '../cli/list.js'
 import { run_babysit } from '../utils/run_babysit.js'
 import { WEB_BRIDGE_DIR, WEB_BRIDGE_PROTOCOL, web_bridge_paths } from './paths.js'
 import { create_launch_channel } from '../sessions/launch_channel.js'
 import { write_atomic_json } from './files.js'
-import { ProtocolError, validate_monitor_request } from './protocol.js'
+import { ProtocolError, setting_label, validate_monitor_request } from './protocol.js'
 import { refresh_account_usage } from './account_usage.js'
 import { load_session, session_original_workspace } from '../sessions/store.js'
 import { AuthorizationError, authorize_workspace, read_web_roots } from '../web_host/authorize.js'
@@ -221,19 +222,22 @@ export const TMUX_KEYS = {
 
 /**
  * An older web image answers every card with the option's lone digit. Where
- * the host knows the digit alone does not answer (Claude's preview question
- * only moves its cursor; OpenCode's Confirm tab has no numbered rows), the
- * option's own `keys` stand in: preview `2` → `2 enter`, review `1` → `enter`,
- * `2` → `esc`. Every other request passes untouched.
+ * the host knows the digit alone does not answer, the CURRENT option N's own
+ * `keys` stand in: Claude's preview question (a digit only moves its cursor:
+ * `2` → `2 enter`) and OpenCode's Confirm tab (no numbered rows: `1` → `enter`,
+ * `2` → `esc`). Claude's review tab is not one: its digits are real choices.
+ * Every other request passes untouched.
  * @param {Object|null} question - The host's current parse
  * @param {string[]} keys - Request keys
+ * @param {string} [agent] - Session agent name
  * @returns {string[]}
  */
-export const legacy_answer_keys = ( question, keys ) => {
+export const legacy_answer_keys = ( question, keys, agent ) => {
 
     const [ key ] = keys
     if( keys.length !== 1 || !/^[1-9]$/.test( key ) ) return keys
-    if( !question?.preview && !question?.review ) return keys
+    const confirm = agent === `opencode` && question?.review
+    if( !question?.preview && !confirm ) return keys
 
     // The option that digit names, when its real answer is something else
     const answer = question.options?.find( option => option.key === key )?.keys
@@ -425,12 +429,22 @@ export const create_web_bridge = ( {
     receipts_root = null,
     roots_fn = () => read_web_roots().roots,
     settings_fn = () => ( {} ),
+    capture_fn = capture_pane,
+    live_question_fn = null,
 } ) => {
 
     const session_id = session?.babysit_id
     if( !is_safe_identifier( session_id ) ) throw new Error( `Web bridge requires a safe session id` )
     if( !/^%\d+$/.test( tmux_target ) ) throw new Error( `Web bridge requires an exact tmux pane id` )
     if( !is_safe_identifier( epoch ) ) throw new Error( `Web bridge requires a safe launch epoch` )
+
+    // The question on the pane right now, read as the monitor reads it: a card
+    // answer is checked against this just before its keys go out (an attached
+    // person or an earlier answer may have moved the dialog since the last tick)
+    const live_question = live_question_fn || ( async () => {
+        const agent = get_agent( session.agent )
+        return question_of( agent, observe_pane( agent, await capture_fn( tmux_target ) ) )
+    } )
 
     const paths = web_bridge_paths( directory )
     const receipt_options = { root: receipts_root || default_receipts_root( directory, session_id ), now: now_fn }
@@ -533,11 +547,11 @@ export const create_web_bridge = ( {
     }
 
     // Only the two switchable facts, as ids or the agent's own short labels
-    // (Claude's picker reads `Opus 4.6`, `Opus (1M context)`)
+    // (Claude's picker reads `Opus 4.6`, `Opus (1M context)`): protocol's shared validator
     const live_settings = () => {
         const applied = settings_fn() || {}
         return Object.fromEntries( [ `model`, `effort` ]
-            .filter( name => typeof applied[ name ] === `string` && /^[\w./:[\]-][\w ./:[\]()-]{0,63}$/.test( applied[ name ] ) )
+            .filter( name => setting_label( applied[ name ] ) )
             .map( name => [ name, applied[ name ] ] ) )
     }
 
@@ -938,7 +952,10 @@ export const create_web_bridge = ( {
                             if( question?.fingerprint !== request.expect ) throw new RejectedRequest( `The question changed before your answer arrived; check it and answer again` )
                             // A focused text field would take a digit as typed text, not as a choice
                             if( question.editing && request.keys.some( key => /^[1-9]$/.test( key ) ) ) throw new RejectedRequest( `The agent is waiting for typed text; finish it in the terminal` )
-                            keys = legacy_answer_keys( question, request.keys )
+                            // Last look before pressing: the live pane must still show that dialog
+                            const live = await live_question().catch( () => null )
+                            if( live?.fingerprint !== request.expect ) throw new RejectedRequest( `The question changed before your answer arrived; check it and answer again` )
+                            keys = legacy_answer_keys( live, request.keys, session.agent )
                         }
                         await press_keys( send_keys_fn, tmux_target, keys )
                         add_result( request_id, `accepted`, `Keys sent` )

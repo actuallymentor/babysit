@@ -230,8 +230,8 @@ describe( `parse_question: live 220x50 panes (Claude 2.1.333, Codex 0.172, OpenC
         const open = fixture( `opencode/question-field-open-sidebar-1.19.6.txt` )
         const field = /\n  ┃     Type your own answer\n/
         expect( open ).toMatch( field )
-        // A stray hint at the option column, or a second row below the field: no field
-        for( const stray of [ `\n  ┃  press tab to type your own answer\n`, `\n  ┃     Type your own answer\n  ┃     (optional)\n` ] ) {
+        // A stray hint at the option column; the field row with no gap row before the footer
+        for( const stray of [ `\n  ┃  press tab to type your own answer\n`, `\n  ┃     Type your own answer\n  ┃     Type your own answer\n  ┃  ↑↓ select  enter submit  esc dismiss\n` ] ) {
             const question = question_of( opencode, screen_view( opencode, open.replace( field, stray ) ) )
             expect( question.editing ).toBe( false )
         }
@@ -341,6 +341,64 @@ describe( `parse_question: live 220x50 panes (Claude 2.1.333, Codex 0.172, OpenC
         const indented = question_of( opencode, screen_view( opencode, typed.replace( `\n  ┃     2\n`, `\n  ┃        2\n` ) ) )
         expect( indented.editing ).toBe( true )
         expect( indented.options[ 3 ] ).toMatchObject( { label: `Type your own answer`, free_text: true } )
+    } )
+
+    test( `OpenCode editing: wrapped and whitespace-only drafts open the field; a saved answer under a closed field does not`, () => {
+        const typed = fixture( `opencode/question-field-typed-sidebar-1.19.6.txt` )
+        const closed = fixture( `opencode/question-sidebar-1.19.6.txt` )
+        const draft = `\n  ┃     2\n`
+        const editing = screen => question_of( opencode, screen_view( opencode, screen ) ).editing
+        // A draft wrapped over three rows (the textarea grows to 4–6)
+        expect( editing( typed.replace( draft, `\n  ┃     a long answer that OpenCode\n  ┃     wraps inside its textarea\n  ┃     over three rows\n` ) ) ).toBe( true )
+        // Only spaces typed: the field row is blank, yet still there above the gap
+        expect( editing( typed.replace( draft, `\n  ┃        \n` ) ) ).toBe( true )
+        // Closed, nothing saved: the gap row follows the label directly
+        expect( editing( closed ) ).toBe( false )
+        // Closed with the saved answer picked: OpenCode marks it ✓ (single) or [✓] (multi)
+        expect( editing( typed.replace( `4. Type your own answer\n`, `4. Type your own answer ✓\n` ) ) ).toBe( false )
+        const multi = typed.replace( /  ([1-4])\. (\S)/g, `  $1. [ ] $2` ).replace( `4. [ ] Type your own answer`, `4. [✓] Type your own answer` )
+        expect( question_of( opencode, screen_view( opencode, multi ) ) ).toMatchObject( { multi: true, editing: false } )
+    } )
+
+    test( `OpenCode long Confirm tab: the tab row may sit far above the footer; readiness blocks even unparsed`, () => {
+        const long = viewed( opencode, `opencode/question-confirm-long-sidebar-1.19.6.txt` )
+        const review = question_of( opencode, long )
+        expect( review ).toMatchObject( { text: `Review`, review: true, truncated: true } )
+        expect( keys( review ) ).toEqual( [ [ `enter` ], [ `esc` ] ] )
+
+        // Without its tab row nothing parses, but the live panel and its footer still block typing
+        const unknown = long.replace( `Color   Toppings   Confirm`, `` )
+        expect( question_of( opencode, unknown ) ).toBeNull()
+        for( const activity of [ `idle`, `running` ] ) {
+            const readiness = assess_readiness( { agent: opencode, screen: unknown, activity, idle_seconds: 30 } )
+            expect( readiness ).toEqual( { ready: false, blocked: `dialog` } )
+            expect( interruptible( readiness ) ).toBe( false )
+        }
+        // An answered dialog is no panel
+        expect( shows_dialog( opencode, viewed( opencode, `opencode/answered-sidebar-1.19.6.txt` ) ) ).toBe( false )
+    } )
+
+    test( `Claude approval under an earlier numbered box drawing: the live dialog decides preview`, () => {
+        // Crafted from the real 2.1.322 dialog: a transcript list with a box above it
+        const question = question_of( claude, viewed( claude, `claude/permission-after-box-2.1.322.txt` ) )
+        expect( question ).toMatchObject( { text: `Do you want to proceed?`, preview: false } )
+        expect( question.context ).toContain( ` cd victim && rm -rf ./*` )
+        expect( keys( question ) ).toEqual( [ [ `1` ], [ `2` ] ] )
+        expect( question.fingerprint ).toBe( question_of( claude, viewed( claude, `claude/dangerous-rm-glob-2.1.322.txt` ) ).fingerprint )
+    } )
+
+    test( `OpenCode sidebar cut counts terminal cells: wide CJK text keeps its row clean`, () => {
+        // The real wide pane with a CJK description sharing its row with a sidebar line:
+        // 小さいサイズ is 6 characters but 12 cells, so the sidebar starts 6 characters early
+        const rows = fixture( `opencode/question-sidebar-1.19.6.txt` ).split( `\n` )
+        const at = rows.indexOf( `  ┃     Small` )
+        const badge = rows.findLast( line => line.trim() )
+        const column = badge.indexOf( `•` )
+        const text = `  ┃     小さいサイズ`
+        rows[ at ] = text + ` `.repeat( column - ( text.length + 6 ) ) + `Context`
+        const question = question_of( opencode, screen_view( opencode, rows.join( `\n` ) ) )
+        expect( question.options[ 0 ].description ).toBe( `小さいサイズ` )
+        expect( question.truncated ).toBe( false )
     } )
 
     test( `OpenCode sidebar badge counts only on the pane's last non-blank row`, () => {

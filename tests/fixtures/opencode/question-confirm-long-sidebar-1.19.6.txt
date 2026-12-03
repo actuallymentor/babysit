@@ -1,0 +1,50 @@
+
+  ┃                                                                                                                                                                                 New session - 2026-12-03T10:28:12.
+  ┃  Use the question tool exactly once with two questions: (1) header Color, question "Which color do you want?", options Red (warm), Green (natural), Blue (cool); (2) header     174Z
+  ┃  Toppings, question "Which toppings?", multiple selection allowed, options Cheese, Olives, Basil. After you get answers, reply with exactly the answers you received and
+  ┃  nothing else.                                                                                                                                                                  Context
+  ┃                                                                                                                                                                                 0 tokens
+                                                                                                                                                                                    0% used
+     → Asked 2 questions                                                                                                                                                            $0.00 spent
+
+     ▣  Build · GPT-5.6 Terra                                                                                                                                                       LSP
+                                                                                                                                                                                    LSPs are disabled
+
+
+
+  ┃
+  ┃   Color   Toppings   Confirm
+  ┃
+  ┃  Review
+  ┃
+  ┃  Color: Green
+  ┃
+  ┃  Toppings: Cheese, Basil
+  ┃
+  ┃  Detail 1: Option 1
+  ┃
+  ┃  Detail 2: Option 2
+  ┃
+  ┃  Detail 3: Option 3
+  ┃
+  ┃  Detail 4: Option 4
+  ┃
+  ┃  Detail 5: Option 5
+  ┃
+  ┃  Detail 6: Option 6
+  ┃
+  ┃  Detail 7: Option 7
+  ┃
+  ┃  Detail 8: Option 8
+  ┃
+  ┃  Detail 9: Option 9
+  ┃
+  ┃  Detail 10: Option 10
+  ┃
+  ┃  Detail 11: Option 11
+  ┃
+  ┃  Detail 12: Option 12
+  ┃                                                                                                                                                                                 ~/q:master
+  ┃  ⇆ tab  enter submit  esc dismiss
+  ┃                                                                                                                                                                                 • OpenCode 1.19.6
+

@@ -120,6 +120,19 @@ const is_event = name => frame => frame.includes( `event: ${ name }\n` )
 
 // ── State normalization ─────────────────────────────────────────────
 
+test( `live model labels with parentheses reach the session summary; junk does not`, async () => {
+    const env = await start_server()
+    try {
+        const cookie = await env.login()
+        write_json( join( env.state_dir, `session-1.json` ), session_document( { babysit_id: `bs-1`, model: `Opus (1M context)`, effort: `x<script>` } ) )
+        const { body } = await env.call( `/api/sessions`, { cookie } )
+        const [ summary ] = body.sessions
+        assert.deepEqual( [ summary.model, summary.effort ], [ `Opus (1M context)`, null ] )
+    } finally {
+        await env.stop()
+    }
+} )
+
 test( `thread-era state fields are normalized and old monitors get safe defaults`, async () => {
     const env = await start_server()
     try {

@@ -101,11 +101,12 @@ const indent = line => line.length - line.trimStart().length
  * @param {string[]} body
  * @param {number} before - Row index to look above
  * @param {boolean} [opencode=false] - OpenCode's plain tab row counts (only OpenCode draws one)
+ * @param {number} [scan=CONTEXT_SCAN] - Rows to look up
  * @returns {{ at: number, kind: string|null, tabs: Object[], progress: string }}
  */
-const bar_above = ( body, before, opencode = false ) => {
+const bar_above = ( body, before, opencode = false, scan = CONTEXT_SCAN ) => {
 
-    for( let at = before - 1; at >= Math.max( 0, before - CONTEXT_SCAN ); at-- ) {
+    for( let at = before - 1; at >= Math.max( 0, before - scan ); at-- ) {
         const line = body[ at ]
         if( BORDER.test( line ) ) break
 
@@ -137,18 +138,28 @@ const bar_above = ( body, before, opencode = false ) => {
 }
 
 /**
- * OpenCode's open free-text field: under the last option, `Type your own
- * answer`, exactly one row from its label column on (the placeholder or the
- * draft; a draft may start with spaces), then nothing but blank rows down to
- * the footer.
+ * OpenCode's open free-text field. Under the last option, `Type your own
+ * answer`, the textarea (1 to OPENCODE_FIELD_ROWS rows from the label column
+ * on: placeholder, a draft, a wrapped draft, a draft that starts with or is
+ * only spaces), then the panel's one blank gap row above the footer:
+ *
+ *     4. Type your own answer        ← closed: the gap row follows directly
+ *        my draft, wrapped over      ← open: field rows …
+ *        two rows
+ *                                    ← … then the gap
+ *
+ * A saved answer under a CLOSED field reads the same, but OpenCode marks the
+ * picked custom answer (` ✓` after the label, `[✓]` in a multi-select): not a field.
  * @param {Object} option - The last option, with its raw `rows`
  * @returns {boolean}
  */
+const OPENCODE_FIELD_ROWS = 6
 const opencode_field = option => {
-    if( !option || !OPENCODE_FIELD.test( option.label ) ) return false
-    const [ field, ...after ] = option.rows
-    return Boolean( field?.trim() ) && indent( field ) >= option.label_column
-        && after.every( line => !line.trim() )
+    if( !option || !OPENCODE_FIELD.test( option.label ) || option.checked === true ) return false
+    const field = option.rows.slice( 0, -1 )
+    const gap = option.rows.at( -1 )
+    return field.length >= 1 && field.length <= OPENCODE_FIELD_ROWS && gap !== undefined && !gap.trim()
+        && field.every( line => !line.trim() || indent( line ) >= option.label_column )
 }
 
 /**
@@ -178,7 +189,8 @@ const NEXT_KEYS = { claude: [ `right` ], opencode: [ `tab` ] }
 const opencode_review = ( body, footer_line ) => {
 
     if( !SUBMIT.test( footer_line ) ) return null
-    const bar = bar_above( body, body.length, true )
+    // `body` is OpenCode's panel already: its tab row may sit any distance up (a long review)
+    const bar = bar_above( body, body.length, true, body.length )
     if( bar.kind !== `opencode` ) return null
 
     const rows = body.slice( bar.at + 1 ).map( line => line.trimEnd() ).filter( line => line.trim() )
@@ -242,13 +254,6 @@ export const parse_question = ( screen = ``, agent = null ) => {
     let editing = footer && EDITING.test( footer_line )
     let body = footer ? lines.slice( 0, -1 ) : lines
 
-    // A preview box beside the options: everything right of it is the box
-    // (and its `Notes:` line), never option text, and never fingerprinted
-    const box_row = body.findLastIndex( line => OPTION.test( line ) && BOX.test( line ) )
-    const box_column = box_row < 0 ? -1 : body[ box_row ].search( BOX ) + 3
-    if( box_row >= 0 ) body = body.map( ( line, index ) => index >= box_row ? line.slice( 0, box_column ).trimEnd() : line )
-    const preview = box_row >= 0
-
     // The options: the run 1, 2, … that reaches the bottom, in one column. A
     // description may hold its own indented list; the outermost column wins.
     const column = line => OPTION.test( line ) ? line.length - line.replace( /^\s*(?:[❯›>●]\s*)?/, `` ).length : -1
@@ -257,9 +262,11 @@ export const parse_question = ( screen = ``, agent = null ) => {
         const first = body.findLastIndex( line => column( line ) === at && OPTION.exec( line )[ 2 ] === `1` )
         if( first < 0 ) return null
         const options = []
-        for( const line of body.slice( first ) ) {
+        const option_rows = []
+        for( const [ offset, line ] of body.slice( first ).entries() ) {
             const match = column( line ) === at && OPTION.exec( line )
             if( match && Number( match[ 2 ] ) === options.length + 1 ) {
+                option_rows.push( first + offset )
                 const raw = match[ 3 ]
                 const box = CHECKBOX.exec( raw )
                 options.push( {
@@ -281,16 +288,27 @@ export const parse_question = ( screen = ``, agent = null ) => {
             const option = options.at( -1 )
             option.description = [ option.description, line.trim() ].filter( Boolean ).join( ` ` )
         }
-        return options.length >= 2 ? { first, options } : null
+        return options.length >= 2 ? { at, first, options, option_rows } : null
     }
-    const run = columns.map( read_run ).find( Boolean )
+    let run = columns.map( read_run ).find( Boolean )
     if( !run ) return footer && opencode ? opencode_review( body, footer_line ) : null
+
+    // A preview box beside the live options (only their rows: a box drawn
+    // earlier in the transcript is not this dialog's): everything right of it
+    // is the box (and its `Notes:` line), never option text, never fingerprinted
+    const box_row = run.option_rows.find( index => BOX.test( body[ index ] ) ) ?? -1
+    const preview = box_row >= 0
+    if( preview ) {
+        const box_column = body[ box_row ].search( BOX ) + 3
+        body = body.map( ( line, index ) => index >= box_row ? line.slice( 0, box_column ).trimEnd() : line )
+        run = read_run( run.at )
+        if( !run ) return null
+    }
     const { first, options } = run
     if( options.length < 2 || options.length > MAX_OPTIONS ) return null
 
-    // OpenCode opens its text field as ONE row right under `Type your own
-    // answer`, at its label column (placeholder, then the draft), last before
-    // the footer: from then on digits type into it. Any other row there is not the field.
+    // OpenCode opens its text field right under `Type your own answer`, from
+    // its label column, last before the footer: from then on digits type into it
     editing ||= opencode && opencode_field( options.at( -1 ) )
 
     for( const option of options ) {

@@ -22,27 +22,64 @@ import { CUT_MARK } from '../question.js'
  */
 const SIDEBAR_BADGE = /\s{3,}(?=•\s*OpenCode\s+\d)/
 const SIDEBAR_MIN_COLUMN = 100
+
+// Terminal cells per character: wide CJK, Hangul, fullwidth forms and emoji
+// take 2, combining marks and zero-width joiners 0. The sidebar sits at a
+// CELL column, so a row with wide text holds fewer characters before it.
+const WIDE = /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1f64f}\u{1f900}-\u{1f9ff}\u{20000}-\u{3fffd}]/u
+const ZERO = /^(?:\p{M}|[\u200b-\u200f\u2060])$/u
+const cell_width = char => ZERO.test( char ) ? 0 : WIDE.test( char ) ? 2 : 1
+const cells = text => [ ...text ].reduce( ( sum, char ) => sum + cell_width( char ), 0 )
+
+/**
+ * Split a row at a cell column: what fits left of it, and the rest. A wide
+ * character straddling the column goes right (it is not fully left).
+ * @returns {[ string, string ]}
+ */
+const split_cells = ( line, column ) => {
+    let used = 0
+    let index = 0
+    for( const char of line ) {
+        const width = cell_width( char )
+        if( used + width > column ) break
+        used += width
+        index += char.length
+    }
+    return [ line.slice( 0, index ), line.slice( index ) ]
+}
+
 const view = ( screen = `` ) => {
 
     const lines = String( screen ).split( `\n` )
 
     // The badge sits on the pane's last non-blank row, far right; a
     // badge-shaped line anywhere above it is transcript text, not the sidebar
-    const gap = SIDEBAR_BADGE.exec( lines.findLast( line => line.trim() ) || `` )
-    const column = gap && gap.index + gap[ 0 ].length
+    const badge_row = lines.findLast( line => line.trim() ) || ``
+    const gap = SIDEBAR_BADGE.exec( badge_row )
+    const column = gap && cells( badge_row.slice( 0, gap.index + gap[ 0 ].length ) )
     if( !column || column < SIDEBAR_MIN_COLUMN ) return screen
 
     return lines.map( line => {
 
-        if( line.length <= column ) return line
-        const main = line.slice( 0, column )
+        const [ main, rest ] = split_cells( line, column )
+        if( !rest ) return line
 
         // A sidebar row sits after a gap; text crossing the column was cut
-        const overrun = !/\s{2}$/.test( main ) && line.slice( column ).trim()
+        const overrun = !/\s{2}$/.test( main ) && rest.trim()
         return overrun ? `${ main.trimEnd() }${ CUT_MARK }` : main.trimEnd()
 
     } ).join( `\n` )
 
+}
+
+// A question or Confirm tab waiting on the person: the `┃` panel's footer
+// (`↑↓ select  enter submit  esc dismiss`, `⇆ tab  enter submit  esc dismiss`)
+// ends the pane. Blocks typing even where the full parse fails (a review too
+// long to read, a dialog the parser does not know yet).
+const QUESTION_FOOTER = /^\s{0,3}┃\s.*\benter submit\s+esc dismiss\s*$/
+const question_panel = ( screen = `` ) => {
+    const rows = screen.split( `\n` ).filter( line => line.replace( /┃/g, `` ).trim() )
+    return QUESTION_FOOTER.test( rows.at( -1 ) || `` )
 }
 
 // Its idle footer, once the shared interrupt scan found nothing
@@ -142,6 +179,7 @@ export const opencode_screen = {
     view,
     activity,
     owned_dialog,
+    question_panel,
     composer_draft,
     // Only the empty placeholder counts as a composer ready for input
     composer: screen => composer_draft( screen ) === null,

@@ -868,13 +868,13 @@ try {
         await sent( 1 )
 
         // OpenCode, one multi-select question: a single tab, still a way on (Tab)
-        fixture.show_question( `bs-question`, opencode_screen.view( pane( `opencode/question-single-multi-sidebar-1.19.6.txt` ) ) )
+        fixture.show_question( `bs-question`, opencode_screen.view( pane( `opencode/question-single-multi-sidebar-1.19.6.txt` ) ), `opencode` )
         await shows( `Which toppings?` )
         await click_text( tab, `${ card } button`, `Review and submit` )
         await sent( 2 )
 
         // OpenCode's Confirm tab: no numbered rows; Enter submits
-        fixture.show_question( `bs-question`, opencode_screen.view( pane( `opencode/question-confirm-sidebar-1.19.6.txt` ) ) )
+        fixture.show_question( `bs-question`, opencode_screen.view( pane( `opencode/question-confirm-sidebar-1.19.6.txt` ) ), `opencode` )
         await shows( `Toppings: Cheese, Basil` )
         await ( await option( `⏎` ) ).click()
         await sent( 3 )
