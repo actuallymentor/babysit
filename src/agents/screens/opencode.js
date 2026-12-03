@@ -9,7 +9,7 @@ import { CUT_MARK } from '../question.js'
 /**
  * OpenCode on a wide pane (≈ 200+ columns) draws a sidebar on the right:
  * session title, context, LSP, `~/repo:branch` and `• OpenCode 1.19.6` on
- * the last row. Its rows interleave with the main view, so the footer and
+ * the last non-blank row. Its rows interleave with the main view, so the footer and
  * dialogs no longer end their lines. The `• OpenCode x.y` badge after a wide
  * gap names the sidebar column; without the badge nothing is cut (an aligned
  * wide table is not a sidebar). Everything from that column right goes.
@@ -26,12 +26,11 @@ const view = ( screen = `` ) => {
 
     const lines = String( screen ).split( `\n` )
 
-    // The badge row, bottom-most, far right
-    const column = lines.map( line => SIDEBAR_BADGE.exec( line ) )
-        .filter( gap => gap && gap.index + gap[ 0 ].length >= SIDEBAR_MIN_COLUMN )
-        .map( gap => gap.index + gap[ 0 ].length )
-        .at( -1 )
-    if( !column ) return screen
+    // The badge sits on the pane's last non-blank row, far right; a
+    // badge-shaped line anywhere above it is transcript text, not the sidebar
+    const gap = SIDEBAR_BADGE.exec( lines.findLast( line => line.trim() ) || `` )
+    const column = gap && gap.index + gap[ 0 ].length
+    if( !column || column < SIDEBAR_MIN_COLUMN ) return screen
 
     return lines.map( line => {
 
@@ -130,7 +129,13 @@ const control = async ( { operation, value, target, capture, send_text, send_key
     if( !opencode_footer_matches( result, target, effort ) ) {
         throw unsupported( `OpenCode kept ${ target.name } but did not select its ${ effort } variant. Choose another model first, then retry.` )
     }
-    return { message: `Model selected: ${ target.id }${ effort && effort !== `default` ? ` (${ effort })` : `` }. It applies to the next OpenCode request.${ target.notice ? ` ${ target.notice }` : `` }`, applied: target.id }
+    // The variant is the effort now: the one picked, else the model's default
+    const variant = effort && effort !== `default` && target.efforts?.includes( effort ) ? effort : `default`
+    return {
+        message: `Model selected: ${ target.id }${ variant !== `default` ? ` (${ effort })` : `` }. It applies to the next OpenCode request.${ target.notice ? ` ${ target.notice }` : `` }`,
+        applied: target.id,
+        changed: { effort: variant },
+    }
 }
 
 export const opencode_screen = {

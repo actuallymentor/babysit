@@ -15,7 +15,9 @@ import { create_thread_runtime } from '../src/threads/runtime.js'
 import { FORCE_FLOOR_MS, build_summary_prompt, create_summarizer, parse_summary } from '../src/threads/summary.js'
 import { build_report_prompt, create_reporter, parse_report } from '../src/threads/report.js'
 import { archive_thread } from '../src/threads/archive.js'
-import { create_web_bridge } from '../src/web_bridge/bridge.js'
+import { create_web_bridge, legacy_answer_keys } from '../src/web_bridge/bridge.js'
+import { question_of } from '../src/threads/readiness.js'
+import { screen_view } from '../src/agents/screen_view.js'
 import { initialize_web_bridge } from '../src/web_bridge/init.js'
 import { claim_attachment, magic_matches, with_attachments } from '../src/threads/attachments.js'
 import { parse_queue_args } from '../src/cli/queue_args.js'
@@ -644,6 +646,35 @@ describe( `keys and attachments`, () => {
         write( directory, request( { kind: `keys`, keys: [ `enter` ], expect: question.fingerprint } ) )
         expect( ( await bridge.process_requests() ).sent ).toBe( true )
         expect( calls.keys ).toEqual( [ [ `Enter` ] ] )
+    } )
+
+    it( `an old web's lone digit gets the option's real keys: preview + Enter, OpenCode Confirm → Enter/Esc`, async () => {
+        const fixture = path => readFileSync( new URL( `./fixtures/${ path }`, import.meta.url ), `utf8` )
+        const claude = get_agent( `claude` )
+        const opencode = get_agent( `opencode` )
+        const cases = [
+            [ question_of( claude, screen_view( claude, fixture( `claude/ask-user-question-preview-2.1.333.txt` ) ) ), `2`, [ [ `-H`, `32` ], [ `Enter` ] ] ],
+            [ question_of( opencode, screen_view( opencode, fixture( `opencode/question-confirm-sidebar-1.19.6.txt` ) ) ), `1`, [ [ `Enter` ] ] ],
+            [ question_of( opencode, screen_view( opencode, fixture( `opencode/question-confirm-sidebar-1.19.6.txt` ) ) ), `2`, [ [ `Escape` ] ] ],
+            // A plain question's digit is its answer already
+            [ question_of( claude, screen_view( claude, fixture( `claude/ask-user-question-single-2.1.333.txt` ) ) ), `1`, [ [ `-H`, `31` ] ] ],
+        ]
+        let current = null
+        const { bridge, directory, calls } = setup( {
+            stage_fn: null,
+            thread: { state: () => ( { ready: false } ), queue: async () => `Queued`, current_question: () => current },
+        } )
+        for( const [ question, digit, pressed ] of cases ) {
+            current = question
+            calls.keys.length = 0
+            write( directory, request( { kind: `keys`, keys: [ digit ], expect: question.fingerprint } ) )
+            expect( ( await bridge.process_requests() ).sent ).toBe( true )
+            expect( calls.keys ).toEqual( pressed )
+        }
+        // A new web's full key run passes untouched
+        const preview = cases[ 0 ][ 0 ]
+        expect( legacy_answer_keys( preview, [ `2`, `enter` ] ) ).toEqual( [ `2`, `enter` ] )
+        expect( legacy_answer_keys( preview, [ `down` ] ) ).toEqual( [ `down` ] )
     } )
 
     it( `claims uploads, checks magic bytes, appends container paths in order`, async () => {

@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { createServer } from 'node:http'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { effort } from '../src/docker/assets/effort/opencode.mjs'
 import { babysit_effort_plugin } from '../src/docker/assets/effort/opencode-plugin.mjs'
 
@@ -96,6 +99,22 @@ describe( `OpenCode effort server adapter and inference hook`, () => {
         expect( await effort() ).toContain( `low (Babysit override)` )
         await effort( `default` )
         expect( ( await next_request() ).reasoningEffort ).toBe( `medium` )
+    } )
+
+    it( `reports each applied override to the host monitor, default included`, async () => {
+        const control_id = `33333333-3333-3333-3333-333333333333`
+        const root = mkdtempSync( join( tmpdir(), `babysit-opencode-report-` ) )
+        try {
+            Object.assign( process.env, { BABYSIT_CONTROL_ID: control_id, BABYSIT_CONTROL_TEST_ROOT: root } )
+            await effort( `high` )
+            await effort( `default` )
+            const directory = join( root, `.babysit-control-${ control_id }` )
+            const records = readdirSync( directory ).map( entry => JSON.parse( readFileSync( join( directory, entry ), `utf8` ) ) ).sort( ( a, b ) => a.created_at - b.created_at )
+            expect( records.map( record => record.settings.effort ).sort() ).toEqual( [ `default`, `high` ] )
+            expect( records.every( record => record.operation === `settings` ) ).toBe( true )
+        } finally {
+            rmSync( root, { recursive: true, force: true } )
+        }
     } )
 
     it( `rejects unsupported levels and missing identity without modifying a session`, async () => {

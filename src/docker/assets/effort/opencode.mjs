@@ -1,4 +1,5 @@
 import { opencode_selection } from './catalog.mjs'
+import { report_settings } from './terminal-client.mjs'
 
 const metadata_key = `babysit_effort`
 
@@ -69,6 +70,8 @@ export const effort = async level => {
         throw new Error( `OpenCode did not retain the effort override; this server version may not support session metadata.` )
     }
 
+    // `default`: back to the TUI's own selection
+    report_settings( { effort: level } )
     return level === `default`
         ? `OpenCode effort override cleared. Subsequent requests use the TUI selection.`
         : `OpenCode effort override set to ${ level } for subsequent requests, including this turn. Requests already running are unchanged. The stock TUI footer still shows its own selection; use 'babysit effort default' to restore it.`

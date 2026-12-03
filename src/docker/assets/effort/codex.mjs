@@ -1,4 +1,5 @@
 import { connect_rpc } from './rpc.mjs'
+import { report_settings } from './terminal-client.mjs'
 
 /** Collect a paginated Codex catalog without guessing from page one. */
 export const list_all = async ( rpc, method ) => {
@@ -42,6 +43,8 @@ export const effort = async level => {
         } )
         const active = turns.data.find( turn => turn.status === `inProgress` )
         await rpc.request( `thread/settings/update`, { threadId: thread_id, effort: level } )
+        // Future turns use it from here on, whatever happens to the active turn
+        report_settings( { effort: level } )
         if( !active ) return `Codex effort: ${ level }. Applies to future turns.`
 
         try {

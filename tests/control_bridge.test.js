@@ -86,6 +86,39 @@ test( `settings: a model switch that moved effort records the new effort too`, a
     expect( settings ).toEqual( { model: `Haiku`, effort: `high` } )
 } )
 
+test( `settings: switches the agent made itself (Codex RPC, OpenCode metadata) land in the same map`, async () => {
+    const reported = { id: `rpc`, operation: `settings`, settings: { effort: `xhigh` } }
+    // Codex: the only control is the report; a terminal switch after it still wins in queue order
+    expect( await settings_after( [ { id: `set`, operation: `model`, value: `opus` }, reported ], {} ) ).toEqual( { model: `opus`, effort: `xhigh` } )
+    expect( await settings_after( [ reported, { id: `set`, operation: `effort`, value: `low` } ], {} ) ).toEqual( { effort: `low` } )
+    // Malformed reports record nothing
+    for( const settings of [ { account: `x` }, { effort: `` }, { effort: 3 }, [] ] ) {
+        expect( await settings_after( [ { id: `bad`, operation: `settings`, settings } ], {} ) ).toEqual( {} )
+    }
+} )
+
+test( `settings reports never type, never bump the revision, and are answered applied`, async () => {
+    const results = []
+    let executed = 0
+    const bridge = create_control_bridge( { ...session, agent: `codex` }, {
+        handlers: { exit: async () => `bye` },
+        runner: async ( command, args ) => {
+            const input = JSON.parse( Buffer.from( args.at( -1 ), `base64` ) )
+            if( input.action === `result` ) results.push( input )
+            const output = input.action === `take` ? { id: `rpc`, operation: `settings`, settings: { model: `gpt-6`, effort: `high` }, remaining_ms: 60_000 } : input
+            return Buffer.from( JSON.stringify( output ) ).toString( `base64` )
+        },
+        execute: async () => { executed++; return { message: `typed` } },
+    } )
+    bridge.tick()
+    await settle( bridge )
+    expect( bridge.settings ).toEqual( { model: `gpt-6`, effort: `high` } )
+    expect( bridge.revision ).toBe( 0 )
+    expect( executed ).toBe( 0 )
+    expect( results.map( result => result.status ) ).toEqual( [ `applied` ] )
+    await bridge.close()
+} )
+
 test( `drafts stay pending while a closed worker cannot type`, async () => {
     const results = []
     let calls = 0

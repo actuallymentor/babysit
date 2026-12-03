@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'bun:test'
+import { readFileSync } from 'node:fs'
 
 import { execute_action, execute_segments, wait_for_idle } from '../src/babysit/actions.js'
 
@@ -113,6 +114,19 @@ describe( `segment pacing`, () => {
             }
             expect( await wait_for_idle( `s`, { ...options, launch_channel, mark: 0 } ) ).toBe( `pane` )
         }
+    } )
+
+    it( `reads the agent's viewed pane: OpenCode's sidebar ticking never resets the wait`, async () => {
+        // The real wide pane; only the sidebar's token count changes between polls
+        const wide = readFileSync( new URL( `./fixtures/opencode/question-sidebar-1.19.6.txt`, import.meta.url ), `utf8` )
+        expect( wide ).toContain( `6,376 tokens` )
+        const waits = {}
+        for( const agent of [ `opencode`, null ] ) {
+            const { state, options } = pane()
+            options.capture_pane_fn = async () => wide.replace( `6,376 tokens`, `6,${ 376 + state.polls } tokens` )
+            waits[ agent ] = await wait_for_idle( `s`, { ...options, agent, max_wait_s: 60 } )
+        }
+        expect( waits ).toEqual( { opencode: `pane`, null: `timeout` } )
     } )
 
     it( `marks the channel before each segment is typed`, async () => {

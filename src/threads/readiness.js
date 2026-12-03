@@ -33,7 +33,7 @@ export const shows_dialog = ( agent, screen = `` ) => {
     if( rules.approval && lines.some( line => rules.approval.test( line ) ) ) return true
     if( agent?.yolo_dialog?.( screen ) ) return true
     if( rules.owned_dialog?.( screen ) ) return true
-    if( parse_question( screen ) ) return true
+    if( parse_question( screen, agent ) ) return true
 
     // Any numbered menu with a cursor above an Escape footer (Claude's
     // generic dialog shape) is a dialog, approving or not
@@ -124,7 +124,7 @@ export const interruptible = ( { ready, blocked }, frozen = false ) => !frozen &
  */
 export const question_of = ( agent, screen = ``, frozen = false ) => {
     if( frozen || agent?.screen?.owned_dialog?.( screen ) ) return null
-    return parse_question( screen )
+    return parse_question( screen, agent )
 }
 
 /**

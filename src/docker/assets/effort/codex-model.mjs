@@ -1,5 +1,6 @@
 import { connect_rpc } from './rpc.mjs'
 import { list_all } from './codex.mjs'
+import { report_settings } from './terminal-client.mjs'
 
 /** List the caller's catalog or change only its model and compatible reasoning setting. */
 export const model = async name => {
@@ -30,6 +31,8 @@ export const model = async name => {
         const turns = await rpc.request( `thread/turns/list`, { threadId: thread_id, limit: 1, sortDirection: `desc`, itemsView: `notLoaded` } )
         const active = turns.data.find( turn => turn.status === `inProgress` )
         await rpc.request( `thread/settings/update`, { threadId: thread_id, ...settings } )
+        // Future turns use it from here on: model, and the effort it may have moved
+        report_settings( settings )
         if( !active ) return `Codex model: ${ target.model }. Applies to future turns.${ adjusted }`
         try {
             const result = await rpc.request( `turn/settings/update`, { threadId: thread_id, turnId: active.id, ...settings } )

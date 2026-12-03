@@ -70,7 +70,9 @@ const compact_directory = directory => {
 
 /**
  * A launch flag's value from the replayable launch args (`--model x`, `--effort=x`,
- * Codex `-c model_reasoning_effort="x"`). Runtime switches (`babysit model`) are not seen.
+ * Codex `-c model_reasoning_effort="x"`). The launch-time fallback only: runtime
+ * switches (`babysit model` / `babysit effort`, terminal or RPC) reach the web
+ * through the control bridge's `settings` (`settings_fn`), which win over these.
  * @param {string[]} args - `launch_spec.args`
  * @param {string} name - `model` or `effort`
  * @returns {string|null}
@@ -215,6 +217,28 @@ export const TMUX_KEYS = {
     esc: `Escape`, enter: `Enter`, up: `Up`, down: `Down`, tab: `Tab`, ctrl_c: `C-c`,
     left: `Left`, right: `Right`, space: `Space`, backspace: `BSpace`, delete: `DC`, shift_tab: `BTab`,
     home: `Home`, end: `End`, page_up: `PPage`, page_down: `NPage`,
+}
+
+/**
+ * An older web image answers every card with the option's lone digit. Where
+ * the host knows the digit alone does not answer (Claude's preview question
+ * only moves its cursor; OpenCode's Confirm tab has no numbered rows), the
+ * option's own `keys` stand in: preview `2` → `2 enter`, review `1` → `enter`,
+ * `2` → `esc`. Every other request passes untouched.
+ * @param {Object|null} question - The host's current parse
+ * @param {string[]} keys - Request keys
+ * @returns {string[]}
+ */
+export const legacy_answer_keys = ( question, keys ) => {
+
+    const [ key ] = keys
+    if( keys.length !== 1 || !/^[1-9]$/.test( key ) ) return keys
+    if( !question?.preview && !question?.review ) return keys
+
+    // The option that digit names, when its real answer is something else
+    const answer = question.options?.find( option => option.key === key )?.keys
+    return Array.isArray( answer ) && answer.length && answer.join( ` ` ) !== key ? answer : keys
+
 }
 
 /**
@@ -906,6 +930,7 @@ export const create_web_bridge = ( {
                     if( submit_blocked && request.kind !== `keys` ) throw new RejectedRequest( `The agent is showing a startup dialog or taking its launch prompt; answer it with keys, then send again` )
 
                     if( request.kind === `keys` ) {
+                        let { keys } = request
                         // An answer from the question card: refuse it if the dialog changed meanwhile
                         if( request.expect !== undefined ) {
                             // The runtime's own parse is what the card showed; threadless bridges read the pane
@@ -913,8 +938,9 @@ export const create_web_bridge = ( {
                             if( question?.fingerprint !== request.expect ) throw new RejectedRequest( `The question changed before your answer arrived; check it and answer again` )
                             // A focused text field would take a digit as typed text, not as a choice
                             if( question.editing && request.keys.some( key => /^[1-9]$/.test( key ) ) ) throw new RejectedRequest( `The agent is waiting for typed text; finish it in the terminal` )
+                            keys = legacy_answer_keys( question, request.keys )
                         }
-                        await press_keys( send_keys_fn, tmux_target, request.keys )
+                        await press_keys( send_keys_fn, tmux_target, keys )
                         add_result( request_id, `accepted`, `Keys sent` )
                         sent = true
                     } else if( request.attachments?.length ) {
