@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.23.1 — 2026-12-03
+
+### Fixed
+- CI: main test runs grouped per commit, so a queued run is never cancelled and the release gate holds; only a dedicated `e2e-base` job can write to GHCR (hash tag only, no `:latest`); weekly base image really refreshes; `:latest` image pushes wait for the commit's tests; releases only from main
+- Header model/effort: listing models no longer wipes it; records the name the agent applied and Claude's silent effort reset
+- OpenCode: sidebar cut needs its version badge and runs once at capture, so controls and rules see the same pane; overrun text marks a question truncated; the web terminal still shows the real pane
+- Question cards: wrapped lines never joined on approval dialogs; OpenCode "editing" needs the real input row; no guessed Next key for Codex; source has no raw bidi characters
+- Web: line chip from 3 lines; timeline stops recounting every card each poll; "New since you left" lands without a timer race; Keys while typing live ends typing; jump pill sits above the composer; card body no longer repeats its title; finished plan step aligned
+
+### Changed
+- Upgrade the host and the web image together: an older web image drops the new question-card keys
+- Unit test shards stream their output with a `[shard n]` prefix
+
 ## 2.23.0 — 2026-12-03
 
 ### Added

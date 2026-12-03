@@ -6,7 +6,7 @@ import { send_keys } from '../tmux/send.js'
 import { has_session, kill_session, mark_idle, mark_read, set_agent_status, set_next_turn, set_session_model } from '../tmux/session.js'
 import { model_from_screen } from '../agents/model_screen.js'
 import { observe_pane, screen_view } from '../agents/screen_view.js'
-import { IdleTracker, evaluate_rule, idle_timeout_for } from './matcher.js'
+import { IdleTracker, evaluate_rule, idle_timeout_for, strip_ansi } from './matcher.js'
 import { execute_action } from './actions.js'
 import { extract_session_id } from '../sessions/extract.js'
 import { write_loop_deadline } from '../statusline/render.js'
@@ -567,7 +567,9 @@ export const start_monitor = async ( {
             if( web_bridge ) {
                 try {
                     await web_bridge.publish( {
-                        output: clean_output,
+                        // The web peek shows the pane as it is (OpenCode's sidebar included);
+                        // the bridge views it itself where it parses questions
+                        output: strip_ansi( raw_output ),
                         activity: agent_status,
                     } )
                     // Polls reserve input briefly; leave web requests queued rather
