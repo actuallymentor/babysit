@@ -35,7 +35,8 @@ const Dialog = styled.dialog`
         top: 0;
         z-index: 1;
     }
-    > header h2 { font-size: 1.125rem; margin: 0; }
+    > header h2 { font-size: 1.125rem; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > header > div { align-items: center; display: flex; flex-shrink: 0; gap: 0.25rem; }
     > section { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); padding: 1.25rem; }
 
     /* Phone: a bottom sheet, lifted above the soft keyboard (--keyboard, see use_keyboard) */
@@ -47,6 +48,27 @@ const Dialog = styled.dialog`
         padding-bottom: env(safe-area-inset-bottom);
         width: 100vw;
     }
+
+    /* Full: a near-fullscreen peek whose body fills the height (the terminal) */
+    ${ ( { $full } ) => $full && `
+        height: 92dvh;
+        max-height: 92dvh;
+        overflow: hidden;
+        width: 94vw;
+
+        &[open] { display: flex; flex-direction: column; }
+        > section { display: flex; flex: 1; flex-direction: column; gap: 0.75rem; min-height: 0; overflow-y: auto; padding: 0.75rem 1rem 1rem; }
+
+        /* Phones: the whole visible screen, clear of the notch, home bar and soft keyboard */
+        @media (max-width: 47.99rem) {
+            border: 0;
+            border-radius: 0;
+            height: var(--visible, 100dvh);
+            margin: auto 0 var(--keyboard, 0px);
+            max-height: var(--visible, 100dvh);
+            padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+        }
+    ` }
 `
 
 /**
@@ -92,8 +114,10 @@ const use_keyboard = ref => useEffect( () => {
  * @param {string} props.title - Heading and accessible name
  * @param {Function} props.close - Called on Escape, backdrop or ×
  * @param {string} [props.width='34rem']
+ * @param {boolean} [props.full=false] - Near-fullscreen (whole screen on phones); the body fills it
+ * @param {Object} [props.actions] - Extra header controls, left of ×
  */
-export function Sheet( { title, close, width = `34rem`, children } ) {
+export function Sheet( { title, close, width = `34rem`, full = false, actions = null, children } ) {
     const ref = useRef( null )
     const close_ref = useRef( close )
     close_ref.current = close
@@ -121,10 +145,13 @@ export function Sheet( { title, close, width = `34rem`, children } ) {
         close_ref.current()
     }
 
-    return <Dialog $width={ width } aria-label={ title } onCancel={ cancel } onClick={ dismiss } ref={ ref }>
+    return <Dialog $full={ full } $width={ width } aria-label={ title } onCancel={ cancel } onClick={ dismiss } ref={ ref }>
         <header>
-            <h2>{ title }</h2>
-            <Button $bare $icon aria-label="Close" onClick={ close } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+            <h2 title={ title }>{ title }</h2>
+            <div>
+                { actions }
+                <Button $bare $icon aria-label="Close" onClick={ close } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+            </div>
         </header>
         <section>{ children }</section>
     </Dialog>

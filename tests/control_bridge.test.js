@@ -34,6 +34,8 @@ test( `each queued request gets its own deadline and exact launch pane`, async (
     await settle( bridge )
     expect( results.map( result => result.status ) ).toEqual( [ `applied`, `applied` ] )
     expect( panes ).toEqual( [ `%7`, `%7` ] )
+    // The latest applied effort is what the web header shows
+    expect( bridge.settings ).toEqual( { effort: `high` } )
     await bridge.close()
 } )
 

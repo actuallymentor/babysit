@@ -624,6 +624,20 @@ describe( `per-session web bridge`, () => {
         bridge.close()
     } )
 
+    it( `publishes a mid-session effort switch over the launch flag, dropping unsafe values`, async () => {
+        const session = { ...make_session(), launch_spec: { args: [ `--model`, `opus`, `--effort`, `high` ] } }
+        let applied = {}
+        const { bridge, directory } = setup( { session, settings_fn: () => applied } )
+        await bridge.publish( { output: `ready`, activity: `idle` } )
+        expect( read_state( directory, bridge ) ).toMatchObject( { model: `opus`, effort: `high` } )
+
+        // `babysit effort xhigh` applied by the control bridge: the next publish carries it
+        applied = { effort: `xhigh`, model: `bad value!` }
+        await bridge.publish( { output: `ready`, activity: `idle` } )
+        expect( read_state( directory, bridge ) ).toMatchObject( { model: `opus`, effort: `xhigh` } )
+        bridge.close()
+    } )
+
     it( `reads model and effort from replayable launch args`, () => {
         expect( launch_flag( [ `--model`, `opus`, `--effort`, `medium` ], `model` ) ).toBe( `opus` )
         expect( launch_flag( [ `--model=opus`, `--effort=max` ], `effort` ) ).toBe( `max` )

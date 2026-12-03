@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Columns3, CornerDownLeft, FolderGit2, Gauge, Keyboard, Newspaper, PanelLeft, Plus, Rows3, Search, Settings as SettingsIcon, SortAsc } from 'lucide-react'
+import { Columns3, CornerDownLeft, FolderGit2, Gauge, Keyboard, Newspaper, PanelLeft, Plus, Search, Settings as SettingsIcon, SortAsc } from 'lucide-react'
 import styled from 'styled-components'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
@@ -63,7 +63,6 @@ export function Palette() {
         { id: `brief`, icon: Newspaper, label: `Open brief`, run: () => set_ui( { brief: true } ) },
         { id: `sort`, icon: SortAsc, label: `Sort by ${ view.sort === `recent` ? `state` : `recent` }`, run: () => patch_prefs( { view: { ...view, sort: view.sort === `recent` ? `state` : `recent` } } ) },
         { id: `group`, icon: FolderGit2, label: view.group_repo ? `Stop grouping by repo` : `Group by repo`, run: () => patch_prefs( { view: { ...view, group_repo: !view.group_repo } } ) },
-        { id: `density`, icon: Rows3, label: `Density: ${ view.density === `compact` ? `comfortable` : `compact` }`, run: () => patch_prefs( { view: { ...view, density: view.density === `compact` ? `comfortable` : `compact` } } ) },
         { id: `rail`, icon: PanelLeft, label: view.rail ? `Expand sidebar` : `Collapse sidebar to rail`, run: () => patch_prefs( { view: { ...view, rail: !view.rail } } ) },
         { id: `help`, icon: Keyboard, label: `Keyboard shortcuts`, hint: `?`, run: () => set_ui( { help: true } ) },
     ], [ current, view ] )

@@ -200,7 +200,6 @@ function ListsPane() {
     const set_view = patch => patch_prefs( { view: { ...view, ...patch } } )
 
     return <>
-        <Switch change={ compact => set_view( { density: compact ? `compact` : `comfortable` } ) } checked={ view.density === `compact` } hint="One line per thread" label="Compact lists" />
         <Row>
             <span>Sort threads</span>
             <Segmented change={ sort => set_view( { sort } ) } label="Sort" options={ [ [ `recent`, `Recent` ], [ `state`, `State` ] ] } value={ view.sort } />

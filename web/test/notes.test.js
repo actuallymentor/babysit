@@ -3,7 +3,7 @@ import test from 'node:test'
 import { normalize_prefs } from '../src/modules/data.js'
 import { validate_prefs_patch } from '../server/protocol.js'
 
-test( `prefs normalize: notes keep text + time, blank ones drop, compact is the default density`, () => {
+test( `prefs normalize: notes keep text + time, blank ones drop, a stale density never surfaces`, () => {
     const prefs = normalize_prefs( { notes: {
         t1: { text: `flip DNS`, at: `2026-12-02T10:00:00.000Z` },
         t2: { text: `   `, at: `2026-12-02T10:00:00.000Z` },
@@ -14,8 +14,9 @@ test( `prefs normalize: notes keep text + time, blank ones drop, compact is the 
         t1: { text: `flip DNS`, at: Date.parse( `2026-12-02T10:00:00.000Z` ) },
         t4: { text: `already normalized`, at: 1_700_000_000_000 },
     } )
-    assert.equal( normalize_prefs( null ).view.density, `compact` )
-    assert.equal( normalize_prefs( { view: { density: `comfortable` } } ).view.density, `comfortable` )
+    // Rows are always one line: a stored density from older clients is dropped, and still accepted on the wire
+    assert.equal( `density` in normalize_prefs( { view: { density: `comfortable` } } ).view, false )
+    assert.doesNotThrow( () => validate_prefs_patch( { view: { sort: `recent`, density: `comfortable` } } ) )
     assert.deepEqual( normalize_prefs( null ).notes, {} )
 } )
 

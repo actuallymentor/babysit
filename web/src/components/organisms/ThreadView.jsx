@@ -4,7 +4,7 @@ import { Archive, ArrowRight, BellOff, Bot, Check, ChevronDown, ChevronLeft, Cli
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
-import { Monogram, AGENT_ACCENTS } from '../atoms/Monogram.jsx'
+import { AGENT_ACCENTS } from '../atoms/Monogram.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
@@ -24,7 +24,8 @@ import { display_name, glyph_state, use_model } from '../../modules/triage.js'
 import { forget_send, host, patch_prefs, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
 import { answer_question, archive, close, mark_read, rename, resume } from '../../modules/actions.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
-import { ago, AGENT_NAMES, clock, duration, compact_number } from '../../modules/format.js'
+import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
+import { ago, AGENT_NAMES, clock, duration, compact_number, model_label } from '../../modules/format.js'
 import { use_desktop, use_media } from '../../hooks/use_media.js'
 
 // The side rail needs room beside the stream; narrower windows get the strip
@@ -118,6 +119,18 @@ const Meta = styled.div`
     svg { flex-shrink: 0; height: 0.875rem; width: 0.875rem; }
 `
 
+// Reasoning effort beside the model: a quiet mono chip, e.g. `xhigh`
+const Effort = styled.code`
+    background: var(--soft);
+    border: 1px solid var(--line);
+    border-radius: 0.25rem;
+    color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.6875rem;
+    line-height: 1.4;
+    padding: 0 0.3125rem;
+`
+
 // Info popover: the facts the slim header leaves out
 const Facts = styled.dl`
     display: grid;
@@ -130,6 +143,19 @@ const Facts = styled.dl`
     dt svg { height: 0.875rem; width: 0.875rem; }
     dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
     dd:has(> span) { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+`
+
+// Thread info's diagnostics: why it sits where it does, recent tool calls
+const Diagnose = styled.div`
+    border-top: 1px solid var(--line);
+    display: grid;
+    gap: 0.5rem;
+    padding-top: 0.75rem;
+
+    h3 { color: var(--muted); font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; margin: 0; text-transform: uppercase; }
+    ol { display: grid; font-size: 0.8125rem; gap: 0.375rem; list-style: none; margin: 0; padding: 0; }
+    code { background: var(--soft); border-radius: 0.25rem; padding: 0 0.25rem; }
+    li span { color: var(--muted); }
 `
 
 // The bottom fades out under the composer, so cut-off content reads as scrollable
@@ -458,8 +484,13 @@ export function ThreadView( { thread_id } ) {
     const stick_ref = useRef( true )
     // Where we're at: open by default; folding it (rail or strip) is one synced
     // pref, so the choice holds across threads and devices
-    const strip = model.prefs.view.where_rail
-    const set_strip = open => patch_prefs( { view: { ...model.prefs.view, where_rail: open } } )
+    const where_open = model.prefs.view.where_rail
+    const set_where_open = open => patch_prefs( { view: { ...model.prefs.view, where_rail: open } } )
+    // Phones start with the strip folded to one line (the stream needs the room);
+    // opening it there is this visit's choice and leaves the synced pref alone
+    const [ phone_strip, set_phone_strip ] = useState( false )
+    const strip = desktop ? where_open : phone_strip
+    const set_strip = desktop ? set_where_open : set_phone_strip
     const [ report_sheet, set_report_sheet ] = useState( false )
     // Thread info (name, account, uptime, tokens, tags): ⋯ → Thread info…
     const [ info, set_info ] = useState( false )
@@ -594,14 +625,15 @@ export function ThreadView( { thread_id } ) {
     // An emptied queue closes its panel, so the next queued item doesn't pop it open again
     if( queue_open && queue_known && !queued ) set_queue_open( false )
     const plan_done = plan.filter( step => step.status === `done` ).length
+    const tools = doc?.tools || []
     // A live session's own `where` wins even when empty (a paragraph-only summary cleared it)
     const where = session ? session.where || null : doc?.where || null
     // Only a real summary time: thread activity is not a summary update
     const where_at = where?.at || session?.summary_at || null
     const agent_name = AGENT_NAMES[ agent ] || agent || `The agent`
     const can_report = Boolean( session?.live ) && can( session, `report` )
-    const rail_open = strip
-    const toggle_rail = () => set_strip( !rail_open )
+    const rail_open = where_open
+    const toggle_rail = () => set_where_open( !rail_open )
     // The running turn's card: plan step and elapsed time
     const active_index = plan.findIndex( step => step.status === `active` )
     const live = working ? {
@@ -634,27 +666,40 @@ export function ThreadView( { thread_id } ) {
                     </Actions>
                 </TitleRow>
                 <Meta>
-                    { agent && <span><Monogram agent={ agent } />{ [ AGENT_NAMES[ agent ] || agent, session?.model ].filter( Boolean ).join( ` · ` ) }</span> }
+                    { /* "Claude Opus" + effort chip; both follow mid-session switches (summary refreshes every second) */ }
+                    { agent && <span data-agent>{ [ AGENT_NAMES[ agent ] || agent, model_label( session?.model ) ].filter( Boolean ).join( ` ` ) }{ session?.effort && <Effort title="Reasoning effort">{ session.effort }</Effort> }</span> }
                     { ( session?.directory || closed?.directory ) && <span><Folder aria-hidden="true" strokeWidth={ 1.5 } />{ session?.directory || closed.directory }</span> }
                     <span><StatusGlyph labelled state={ row ? glyph_state( row ) : closed?.archived ? `archived` : `closed` } /></span>
                 </Meta>
                 { /* Note to self: a post-it only you see, never sent to the agent */ }
                 <NoteSticky thread_id={ thread_id } />
             </Header>
-            { info && <Sheet close={ () => set_info( false ) } title="Thread info" width="26rem">
-                            <Facts>
-                                { heading !== name && <><dt><Hash aria-hidden="true" strokeWidth={ 1.5 } />Name</dt><dd>{ name }</dd></> }
-                                { session?.account && <><dt><UserRound aria-hidden="true" strokeWidth={ 1.5 } />Account</dt><dd>{ session.account }</dd></> }
-                                { session?.started_at && <><dt><Clock aria-hidden="true" strokeWidth={ 1.5 } />Uptime</dt><dd>{ duration( Date.now() - session.started_at ) }</dd></> }
-                                { cost?.tokens > 0 && <><dt><Gauge aria-hidden="true" strokeWidth={ 1.5 } />Tokens</dt><dd>{ compact_number( cost.tokens ) }{ cost.percent !== null && cost.percent !== undefined ? ` · ${ cost.percent.toFixed( 1 ) }% of window` : `` }</dd></> }
-                                { session?.effort && <><dt><Bot aria-hidden="true" strokeWidth={ 1.5 } />Effort</dt><dd>{ session.effort }</dd></> }
-                                { closed && <><dt><Bot aria-hidden="true" strokeWidth={ 1.5 } />Closed</dt><dd>{ ago( closed.closed_at ) } ago</dd></> }
-                                { ( modes.length > 0 || stand_in.labels.length > 0 || row?.old_helpers ) && <><dt><Tags aria-hidden="true" strokeWidth={ 1.5 } />Tags</dt><dd>
-                                    { stand_in.labels.map( label => <Badge $color={ model.prefs.label_colors[ label ] || `var(--accent)` } key={ label }>{ label }</Badge> ) }
-                                    { modes.map( mode => <Badge key={ mode }>{ mode }</Badge> ) }
-                                    { row?.old_helpers && <Badge title="Restart to update helpers"><TriangleAlert aria-hidden="true" strokeWidth={ 1.5 } />old helpers</Badge> }
-                                </dd></> }
-                            </Facts>
+            { info && <Sheet close={ () => set_info( false ) } title="Thread info" width="30rem">
+                <Facts>
+                    { heading !== name && <><dt><Hash aria-hidden="true" strokeWidth={ 1.5 } />Name</dt><dd>{ name }</dd></> }
+                    { session?.account && <><dt><UserRound aria-hidden="true" strokeWidth={ 1.5 } />Account</dt><dd>{ session.account }</dd></> }
+                    { session?.started_at && <><dt><Clock aria-hidden="true" strokeWidth={ 1.5 } />Uptime</dt><dd>{ duration( Date.now() - session.started_at ) }</dd></> }
+                    { cost?.tokens > 0 && <><dt><Gauge aria-hidden="true" strokeWidth={ 1.5 } />Tokens</dt><dd>{ compact_number( cost.tokens ) }{ cost.percent !== null && cost.percent !== undefined ? ` · ${ cost.percent.toFixed( 1 ) }% of window` : `` }</dd></> }
+                    { session?.effort && <><dt><Bot aria-hidden="true" strokeWidth={ 1.5 } />Effort</dt><dd>{ session.effort }</dd></> }
+                    { closed && <><dt><Bot aria-hidden="true" strokeWidth={ 1.5 } />Closed</dt><dd>{ ago( closed.closed_at ) } ago</dd></> }
+                    { ( modes.length > 0 || stand_in.labels.length > 0 || row?.old_helpers ) && <><dt><Tags aria-hidden="true" strokeWidth={ 1.5 } />Tags</dt><dd>
+                        { stand_in.labels.map( label => <Badge $color={ model.prefs.label_colors[ label ] || `var(--accent)` } key={ label }>{ label }</Badge> ) }
+                        { modes.map( mode => <Badge key={ mode }>{ mode }</Badge> ) }
+                        { row?.old_helpers && <Badge title="Restart to update helpers"><TriangleAlert aria-hidden="true" strokeWidth={ 1.5 } />old helpers</Badge> }
+                    </dd></> }
+                </Facts>
+                { /* Diagnostics, moved here from the terminal: Needs-you verdict, then tool calls */ }
+                { session && <Diagnose>
+                    <h3>Why it's here</h3>
+                    <Notice>{ needs_verdict( session, row?.needs || null ) }</Notice>
+                    <ol aria-label="Triage facts">{ needs_facts( session ).map( ( [ label, value ] ) => <li key={ label }><code>{ label }</code> <span>{ value }</span></li> ) }</ol>
+                </Diagnose> }
+                { session && <Diagnose>
+                    <h3>Recent tool calls</h3>
+                    { tools.length === 0 ? <Notice>No tool records yet.</Notice> : <ol aria-label="Recent tool calls">
+                        { [ ...tools ].reverse().map( ( tool, index ) => <li key={ index }><code>{ tool.name || tool.tool }</code> <span>{ tool.summary || tool.text || `` }</span></li> ) }
+                    </ol> }
+                </Diagnose> }
             </Sheet> }
 
             { /* Narrow screens: where we're at as one line under the header, opened on demand */ }

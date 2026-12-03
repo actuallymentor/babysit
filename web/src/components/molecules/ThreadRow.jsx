@@ -1,13 +1,12 @@
 import { memo } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Archive, CornerDownRight, MailOpen, Pin, Repeat, StickyNote, TriangleAlert } from 'lucide-react'
+import { Archive, CornerDownRight, MailOpen, StickyNote } from 'lucide-react'
 import styled from 'styled-components'
-import { AgentLetter } from '../atoms/Monogram.jsx'
 import { GLYPHS, StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
 import { thread_menu } from './thread_menu.js'
 import { NEEDS_LABELS, glyph_state, is_loop } from '../../modules/triage.js'
-import { ago, countdown } from '../../modules/format.js'
+import { AGENT_NAMES, ago, countdown } from '../../modules/format.js'
 import { archive, mark_read } from '../../modules/actions.js'
 import { set_ui } from '../../modules/store.js'
 import { use_swipe } from '../../hooks/use_swipe.js'
@@ -80,7 +79,7 @@ const Line = styled.div`
 `
 
 const Row = styled( Link )`
-    align-items: flex-start;
+    align-items: center;
     color: inherit;
     display: grid;
     flex: 1;
@@ -88,10 +87,16 @@ const Row = styled( Link )`
     grid-template-columns: auto minmax(0, 1fr);
     min-height: 2.5rem;
     min-width: 0;
-    padding: ${ ( { $compact } ) => $compact ? `0.3125rem 0.5rem` : `0.375rem 0.5rem` };
+    padding: 0.3125rem 0.5rem;
     text-decoration: none;
 
     &:focus-visible { border-radius: 0 0.5rem 0.5rem 0; box-shadow: inset 0 0 0 3px var(--halo); outline: none; }
+`
+
+// Closed rows keep two lines: the glyph sits with the title
+const TwoLineRow = styled( Row )`
+    align-items: flex-start;
+
     > span:first-child { margin-top: 0.125rem; }
 `
 
@@ -110,25 +115,19 @@ const Top = styled.span`
     strong { font-weight: ${ ( { $unread } ) => $unread ? 700 : 600 }; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     time { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; margin-left: auto; font-variant-numeric: tabular-nums; }
     > svg { color: var(--muted); flex-shrink: 0; height: 0.75rem; width: 0.75rem; }
-    > svg[data-note] { color: var(--note-text, var(--warning-text)); }
 `
 
-// Compact right side: what line 2 used to say, in one slot (reason, loop timer or age)
-const Tail = styled.span`
-    align-items: center;
+// The repo, muted at the row's end; the title truncates first, a long repo past 40%
+const Repo = styled.span`
     color: var(--muted);
-    display: inline-flex;
     flex-shrink: 0;
     font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-    gap: 0.3rem;
     margin-left: auto;
+    max-width: 40%;
+    overflow: hidden;
+    padding-left: 0.5rem;
+    text-overflow: ellipsis;
     white-space: nowrap;
-
-    > b { color: ${ ( { $tone } ) => $tone || `var(--muted)` }; font-weight: 700; }
-    > i { border-radius: 999px; display: inline-block; height: 0.4rem; width: 0.4rem; }
-    svg { flex-shrink: 0; height: 0.75rem; width: 0.75rem; }
-    > svg[data-warn] { color: var(--warning-text); }
 `
 
 // A note to self as line 2 of a closed row: warm, quiet, one line
@@ -144,7 +143,7 @@ const NoteLine = styled.span`
     span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 `
 
-// Line 2: the colored state word, then what it is doing, then the repo; one line
+// Closed rows' line 2: a colored lead word, then the details; one line
 const Meta = styled.span`
     align-items: center;
     color: var(--muted);
@@ -154,31 +153,9 @@ const Meta = styled.span`
     min-width: 0;
     white-space: nowrap;
 
-    > span:not([class]) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-    > span:not([class]) + span:not([class]) { flex-shrink: 0; max-width: 50%; }
-    > b + span:not([class])::before, > span:not([class]) + span:not([class])::before { content: '· '; }
+    > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    > b + span::before { content: '· '; }
     > b { color: ${ ( { $tone } ) => $tone || `var(--muted)` }; flex-shrink: 0; font-weight: 700; }
-    svg { flex-shrink: 0; height: 0.75rem; width: 0.75rem; }
-`
-
-// A user label: coloured dot plus its text, chosen on purpose so it stays visible
-const Tag = styled.span`
-    align-items: center;
-    color: var(--text);
-    display: inline-flex;
-    flex-shrink: 0;
-    font-size: 0.75rem;
-    gap: 0.25rem;
-
-    &::before { background: ${ ( { $color } ) => $color }; border-radius: 999px; content: ''; height: 0.4rem; width: 0.4rem; }
-`
-
-const Marker = styled.span`
-    align-items: center;
-    display: inline-flex;
-    flex-shrink: 0;
-    font-size: 0.75rem;
-    gap: 0.2rem;
 `
 
 const Check = styled.input`
@@ -190,30 +167,52 @@ const Check = styled.input`
 `
 
 // The state word for rows that do not need you: only states worth a word.
-// A loop's glyph already says loop; its line 2 is the latest run's preview
+// A loop's glyph already says loop
 const state_word = session => session?.status === `frozen` ? `Frozen` : session?.status === `stuck` ? `Stuck` : session?.activity === `waiting` && !is_loop( session ) ? `Background work` : null
 
 /**
- * One thread in a list. Compact (the default): one line, glyph · title, and
- * one right-hand slot for why it needs you, the loop countdown, or the age;
- * labels shrink to dots and repo/agent move to the tooltip. Comfortable adds
- * line 2: the colored state word, the latest preview, then the repo (grouped
- * rows drop it). Parked threads render inactive: muted title, hollow glyph.
- * A 3px left edge repeats the state in color. Touch rows swipe right to mark
- * read and left to archive; a
- * long-press opens the menu. Desktop rows show a ⋯ menu on hover, focus and
- * when open; right-click opens it too.
+ * Everything the one-line row leaves out, for the tooltip and the screen
+ * reader: state, slug, repo, agent, labels, pin, note, loop timer, helpers.
+ * @param {Object} row - Thread row from triage
+ * @param {Object} parts
+ * @param {string} parts.title - The visible title
+ * @param {string} [parts.word] - Why it needs you, or the state word
+ * @returns {string[]} Facts, most useful first
+ */
+const row_facts = ( row, { title, word } ) => {
+    const { session } = row
+    const next = ( session?.queue.items.find( item => item.trigger === `repeat` ) || is_loop( session ) ) && session.queue.next_at
+    return [
+        title,
+        word || GLYPHS[ glyph_state( row ) ]?.label,
+        row.name !== title && row.name,
+        row.repo,
+        AGENT_NAMES[ session?.agent ] || session?.agent,
+        ...row.labels,
+        row.pinned && `Pinned`,
+        row.note && `Note: ${ row.note }`,
+        next && `Next loop ${ countdown( next ) }`,
+        row.old_helpers && `Runs older Babysit helpers; restart to update`,
+    ].filter( Boolean )
+}
+
+/**
+ * One thread in a list, always one line: state glyph, title, and the repo
+ * muted at the end (grouped lists drop it, the group heading says it).
+ * State word, slug, agent, labels, pin, note and loop timer live in the
+ * tooltip and the accessible name. Parked threads render inactive: muted
+ * title, hollow glyph. A 3px left edge repeats the state in color. Touch rows
+ * swipe right to mark read and left to archive; a long-press opens the menu.
+ * Desktop rows show a ⋯ menu on hover, focus and when open; right-click too.
  * @param {Object} props
  * @param {Object} props.row - Thread row from triage
  * @param {boolean} [props.active] - This thread is open
  * @param {boolean} [props.cursor] - Keyboard cursor sits here
  * @param {boolean} [props.selecting] - Bulk selection mode
  * @param {boolean} [props.selected] - Part of the bulk selection
- * @param {boolean} [props.compact] - Compact density: always one line
- * @param {string} [props.context=`list`] - `needs` (word · repo), `list` or `grouped` (no repo)
- * @param {Object} [props.label_colors] - Label → color
+ * @param {string} [props.context=`list`] - `needs`, `list` or `grouped` (no repo)
  */
-export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor = false, selecting = false, selected = false, compact = false, context = `list`, label_colors = {} } ) {
+export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor = false, selecting = false, selected = false, context = `list` } ) {
 
     const navigate = useNavigate()
     const { session } = row
@@ -234,22 +233,12 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
     }
 
     const state = glyph_state( row )
-    const repeat = session?.queue.items.find( item => item.trigger === `repeat` ) || is_loop( session )
     const title = row.title || row.name
+    const show_repo = context !== `grouped` && Boolean( row.repo )
 
-    // Line 2: why it needs you (word · repo), else state word · preview · repo
+    // What the row no longer prints: the hover tooltip and the link's accessible name
     const word = row.needs ? NEEDS_LABELS[ row.needs ] : state_word( session )
-    const show_repo = context !== `grouped`
-    const fresh_preview = !row.needs && session?.preview !== title ? session?.preview : ``
-    // Never an empty line 2: fall back to the state's own words (Idle, Running…)
-    const preview = fresh_preview || ( !word && !show_repo ? GLYPHS[ state ]?.label : `` )
-    const markers = row.labels.length > 0 || repeat && session.queue.next_at || row.old_helpers
-    const meta = !compact
-
-    // Compact keeps what line 2 said in the tooltip
-    const tooltip = compact
-        ? [ row.name, word, row.repo, session?.agent, ...row.labels ].filter( Boolean ).join( ` · ` )
-        : title === row.name ? undefined : row.name
+    const facts = row_facts( row, { title, word } )
 
     // Right-click opens the row's own ⋯ menu where it is shown, else the touch
     // sheet; a touch long-press is the swipe hook's (it prevents the default).
@@ -272,52 +261,19 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
         </Behind> }
         <Line $active={ active } $cursor={ cursor && !active } $depth={ row.depth || 0 } $inactive={ row.inactive } $state={ state } style={ offset ? { transform: `translateX(${ offset }px)` } : undefined } { ...bind } onContextMenu={ context_menu }>
             { selecting && <Check aria-label={ `Select ${ row.name }` } checked={ selected } onChange={ toggle_selected } type="checkbox" /> }
-            <Row $compact={ compact } aria-current={ active ? `page` : undefined } onClick={ open } to={ `/t/${ row.thread_id }` }>
+            <Row aria-current={ active ? `page` : undefined } aria-label={ facts.join( `, ` ) } onClick={ open } title={ facts.join( ` · ` ) } to={ `/t/${ row.thread_id }` }>
                 <StatusGlyph hollow={ row.inactive && !row.needs } state={ state } />
-                <Body>
-                    <Top $unread={ session?.unread }>
-                        { row.depth > 0 && <CornerDownRight aria-label="Fork" strokeWidth={ 1.5 } /> }
-                        <strong title={ tooltip }>{ title }</strong>
-                        { row.pinned && <Pin aria-label="Pinned" strokeWidth={ 1.5 } /> }
-                        { row.note && <StickyNote aria-label="Has a note to self" data-note strokeWidth={ 1.5 } /> }
-                        { compact
-                            ? <CompactTail label_colors={ label_colors } markers={ markers } repeat={ repeat } row={ row } word={ row.needs ? word : null } />
-                            : <time>{ ago( row.recent_at ) }</time> }
-                    </Top>
-                    { meta && <Meta $tone={ GLYPHS[ row.needs || state ]?.text }>
-                        { word && <b>{ word }</b> }
-                        { !compact && preview && <span>{ preview }</span> }
-                        { show_repo && <span>{ row.repo }</span> }
-                        { show_repo && session && <AgentLetter agent={ session.agent } /> }
-                        { row.labels.map( label => <Tag $color={ label_colors[ label ] || `var(--accent)` } key={ label }>{ label }</Tag> ) }
-                        { repeat && session.queue.next_at && <Marker title="Next loop"><Repeat aria-hidden="true" strokeWidth={ 1.5 } />{ countdown( session.queue.next_at ) }</Marker> }
-                        { row.old_helpers && <Marker title="Runs older Babysit helpers; restart to update"><TriangleAlert aria-hidden="true" strokeWidth={ 1.5 } />old</Marker> }
-                    </Meta> }
-                </Body>
+                <Top $unread={ session?.unread }>
+                    { row.depth > 0 && <CornerDownRight aria-hidden="true" strokeWidth={ 1.5 } /> }
+                    <strong>{ title }</strong>
+                    { show_repo && <Repo>{ row.repo }</Repo> }
+                </Top>
             </Row>
             <div><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } nested /></div>
         </Line>
     </Wrap>
 
 } )
-
-/**
- * The compact row's right side: label dots, then one of why it needs you,
- * the loop countdown or the age, plus an old-helpers warning.
- */
-function CompactTail( { row, word, repeat, markers, label_colors } ) {
-    const { session } = row
-    const next = repeat && session.queue.next_at
-    return <Tail $tone={ GLYPHS[ row.needs ]?.text }>
-        { markers && row.labels.map( label => <i key={ label } style={ { background: label_colors[ label ] || `var(--accent)` } } title={ label } /> ) }
-        { row.old_helpers && <TriangleAlert aria-label="Runs older Babysit helpers; restart to update" data-warn strokeWidth={ 1.5 } /> }
-        { word
-            ? <b>{ word }</b>
-            : next
-                ? <><Repeat aria-label="Next loop" strokeWidth={ 1.5 } /><time>{ countdown( next ) }</time></>
-                : <time>{ ago( row.recent_at ) }</time> }
-    </Tail>
-}
 
 /**
  * A closed thread in the same row shape (archive drawer): state edge, glyph,
@@ -335,7 +291,7 @@ function CompactTail( { row, word, repeat, markers, label_colors } ) {
 export function ClosedRow( { thread_id, state, title, at, word, details = [], active = false, note = `` } ) {
     return <Wrap data-state={ state } data-thread={ thread_id }>
         <Line $active={ active } $state={ state }>
-            <Row aria-current={ active ? `page` : undefined } to={ `/t/${ thread_id }` }>
+            <TwoLineRow aria-current={ active ? `page` : undefined } to={ `/t/${ thread_id }` }>
                 <StatusGlyph state={ state } />
                 <Body>
                     <Top><strong>{ title }</strong><time>{ ago( at ) }</time></Top>
@@ -346,7 +302,7 @@ export function ClosedRow( { thread_id, state, title, at, word, details = [], ac
                             { details.some( Boolean ) && <span>{ details.filter( Boolean ).join( ` · ` ) }</span> }
                         </Meta> }
                 </Body>
-            </Row>
+            </TwoLineRow>
         </Line>
     </Wrap>
 }

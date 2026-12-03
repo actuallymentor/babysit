@@ -70,7 +70,6 @@ export const DELIVER = [ `idle`, `now` ]
 export const ATTACHMENT_TYPES = [ `png`, `jpg`, `webp`, `gif` ]
 export const REPORT_ROLES = [ `user`, `assistant` ]
 export const VIEW_SORTS = [ `recent`, `state` ]
-export const DENSITIES = [ `comfortable`, `compact` ]
 // Round 5 view toggles: where-we're-at rail, loops and quiet threads in Needs you / board
 export const VIEW_FLAGS = [ `where_rail`, `include_loops`, `include_quiet` ]
 
@@ -286,9 +285,10 @@ export const validate_prefs_patch = patch => {
         }
     }
     if( patch.view !== undefined ) {
+        // `density` is gone (round 7, one-line rows only); older clients still
+        // spread it into every view patch, so it is accepted and ignored
         exact_keys( patch.view, [], [ `sort`, `group_repo`, `density`, `rail`, `board`, ...VIEW_FLAGS ], `view` )
         if( patch.view.sort !== undefined && !is_one_of( patch.view.sort, VIEW_SORTS ) ) fail( `Invalid sort` )
-        if( patch.view.density !== undefined && !is_one_of( patch.view.density, DENSITIES ) ) fail( `Invalid density` )
         for( const flag of [ `group_repo`, `rail`, `board`, ...VIEW_FLAGS ] ) {
             if( patch.view[ flag ] !== undefined && typeof patch.view[ flag ] !== `boolean` ) fail( `Invalid ${ flag }` )
         }

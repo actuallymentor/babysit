@@ -3,7 +3,6 @@ import { Archive, Check, CircleCheck, Newspaper, Plus } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { ThreadCard } from '../molecules/ThreadCard.jsx'
-import { NeedsToggles } from '../molecules/NeedsToggles.jsx'
 import { archive, mark_read } from '../../modules/actions.js'
 import { set_ui } from '../../modules/store.js'
 import { column_of, use_model } from '../../modules/triage.js'
@@ -197,7 +196,6 @@ export function BoardPage() {
                 <p>{ count ? `${ count } ${ count === 1 ? `thread needs` : `threads need` } you · ${ live }` : `${ live }, nothing waiting` }</p>
             </div>
             <div>
-                <NeedsToggles />
                 <Button $quiet onClick={ () => set_ui( { brief: true } ) } type="button"><Newspaper aria-hidden="true" strokeWidth={ 1.5 } />Brief</Button>
                 { desktop && <Button onClick={ () => set_ui( { sheet: {} } ) } type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } />New thread</Button> }
             </div>

@@ -398,6 +398,7 @@ export const create_web_bridge = ( {
     staging_dir = STAGING_DIR,
     receipts_root = null,
     roots_fn = () => read_web_roots().roots,
+    settings_fn = () => ( {} ),
 } ) => {
 
     const session_id = session?.babysit_id
@@ -505,6 +506,14 @@ export const create_web_bridge = ( {
         } )(),
     }
 
+    // Only the two switchable facts, and only values a launch flag could hold
+    const live_settings = () => {
+        const applied = settings_fn() || {}
+        return Object.fromEntries( [ `model`, `effort` ]
+            .filter( name => typeof applied[ name ] === `string` && /^[\w./:[\]-]{1,64}$/.test( applied[ name ] ) )
+            .map( name => [ name, applied[ name ] ] ) )
+    }
+
     const state_document = thread_fields => ( {
         protocol: WEB_BRIDGE_PROTOCOL,
         session_id,
@@ -522,6 +531,8 @@ export const create_web_bridge = ( {
         // Same hash under the name fleet.json and asks use
         repo_key: workspace_key,
         ...launch_facts,
+        // A mid-session `babysit model` / `babysit effort` switch beats the launch flag
+        ...live_settings(),
         account: listing.account,
         container,
         // Watch parity: newest-opened first, unread dots, the idle list below

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, CornerDownLeft, Delete, Keyboard, Plus, X } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, CornerDownLeft, Delete, Keyboard, Plus, TextCursorInput, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
@@ -15,7 +15,7 @@ import { can } from '../../modules/data.js'
 import { dismiss_toast, set_ui, use_store, watch_session } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
 import { accepts_keys, key_of, text_batches } from '../../modules/terminal_keys.js'
-import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
+import { use_remembered_open } from '../../hooks/use_section_open.js'
 
 // ── Toasts ──────────────────────────────────────────────────────────
 
@@ -197,18 +197,19 @@ function Account( { session } ) {
     </Sheet>
 }
 
-// ── Terminal: snapshot, keys, tool calls ───────────────────────────
+// ── Terminal: a near-fullscreen peek with live typing ──────────────
 
 const Screen = styled.pre`
     background: var(--code-bg);
     border-radius: 0.5rem;
     color: var(--code-text);
+    flex: 1;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 0.75rem;
     letter-spacing: normal;
     line-height: 1.45;
     margin: 0;
-    max-height: 50vh;
+    min-height: 8rem;
     outline: none;
     overflow: auto;
     padding: 0.75rem;
@@ -219,15 +220,22 @@ const Screen = styled.pre`
     &[data-live='true'] { box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px color-mix(in srgb, var(--accent) 25%, transparent); cursor: text; }
 `
 
-const Head = styled.div`
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
+// Under the screen, folded by default: notices, the key pad and the text field
+const KeyTray = styled.div`
+    display: grid;
+    flex-shrink: 0;
     gap: 0.5rem;
-    justify-content: space-between;
 
-    h3 { font-size: 0.875rem; margin: 0; }
-    small { color: var(--muted); flex-basis: 100%; font-size: 0.8125rem; }
+    > small { color: var(--muted); font-size: 0.8125rem; }
+`
+
+// Header toggles: the label hides on phones, the icon and accessible name stay
+const HeadButton = styled( Button )`
+    @media (max-width: 47.99rem) {
+        min-width: 2rem;
+        padding: 0 0.5rem;
+        > span { display: none; }
+    }
 `
 
 const Pad = styled.div`
@@ -255,18 +263,6 @@ const TypeRow = styled.form`
     input:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); outline: none; }
 `
 
-const Tools = styled.ol`
-    display: grid;
-    font-size: 0.8125rem;
-    gap: 0.375rem;
-    list-style: none;
-    margin: 0;
-    padding: 0;
-
-    code { background: var(--soft); border-radius: 0.25rem; padding: 0 0.25rem; }
-    span { color: var(--muted); }
-`
-
 // Pad: names the protocol knows; the first six work on every monitor
 const KEYS = [
     [ `esc`, `Esc` ], [ `up`, <ArrowUp aria-hidden="true" key="up" strokeWidth={ 1.5 } /> ], [ `down`, <ArrowDown aria-hidden="true" key="down" strokeWidth={ 1.5 } /> ],
@@ -276,32 +272,34 @@ const KEYS = [
 ]
 
 /**
- * The agent's terminal, as close to a real one as a 1 s snapshot allows:
- * a live snapshot you can type into, a key pad for phones and a text field.
+ * The agent's terminal, as close to a real one as a 1 s snapshot allows: a
+ * near-fullscreen snapshot you can type into live, with the key pad and text
+ * field folded behind "Keys" (remembered per device; live typing opens it).
+ * Why the thread sits in Needs you and its tool calls live in Thread info.
  */
 function Terminal( { session, typing: start_typing } ) {
     const detail = use_store( state => state.details[ session.session_id ]?.session )
-    const thread = use_store( state => state.threads[ session.thread_id ]?.doc )
+    const row = use_model().rows.find( candidate => candidate.session?.session_id === session.session_id )
     const screen = detail?.raw_screen || session.raw_screen
-    const tools = thread?.tools || []
     const screen_ref = useRef( null )
     const [ live, set_live ] = useState( false )
     const [ text, set_text ] = useState( `` )
+    const [ keys_open, set_keys_open ] = use_remembered_open( `terminal_keys`, false )
     const keys_on = can( session, `keys` )
     const typing_on = can( session, `typing` )
     const allowed = keys => accepts_keys( session.capabilities, keys )
+    // Typing live shows the tray: its hint says where keys go
+    const tray = keys_open || live
 
     useEffect( () => watch_session( session.session_id ), [ session.session_id ] )
     useEffect( () => () => drop_typing( session.session_id ), [ session.session_id ] )
-    const current = detail || session
-    const need = use_model().rows.find( row => row.session.session_id === session.session_id )?.needs || null
 
     // Follow the bottom, where the agent's prompt lives, unless you scrolled up to read
     const pinned = useRef( true )
     useEffect( () => {
         const element = screen_ref.current
         if( element && pinned.current ) element.scrollTop = element.scrollHeight
-    }, [ screen ] )
+    }, [ screen, tray ] )
     const scrolled = event => {
         const { scrollTop, scrollHeight, clientHeight } = event.currentTarget
         pinned.current = scrollHeight - scrollTop - clientHeight < 24
@@ -335,37 +333,35 @@ function Terminal( { session, typing: start_typing } ) {
         set_text( `` )
     }
 
-    return <Sheet close={ () => set_ui( { terminal: null, typing: false } ) } title="Terminal" width="52rem">
-        <Head>
-            <h3>Terminal snapshot</h3>
-            { typing_on && <Button $quiet={ !live } aria-pressed={ live } onClick={ () => live ? set_live( false ) : start() } type="button">
-                <Keyboard aria-hidden="true" strokeWidth={ 1.5 } />{ live ? `Stop typing` : `Type into terminal` }
-            </Button> }
-            { live && <small>Keys go straight to the agent, Esc and Tab included. The snapshot refreshes about once a second.</small> }
-        </Head>
+    // Header: live typing on/off, then the Keys fold. Pressing them must not
+    // blur the screen first, or the blur ends typing before the click lands
+    const keep_focus = event => event.preventDefault()
+    const actions = <>
+        { typing_on && <HeadButton $quiet={ !live } aria-label={ live ? `Stop typing` : `Type into terminal` } aria-pressed={ live } onClick={ () => live ? set_live( false ) : start() } onMouseDown={ keep_focus } type="button">
+            <TextCursorInput aria-hidden="true" strokeWidth={ 1.5 } /><span>{ live ? `Stop typing` : `Type into terminal` }</span>
+        </HeadButton> }
+        <HeadButton $bare aria-controls="terminal-keys" aria-expanded={ tray } aria-label="Keys" onClick={ () => set_keys_open( !tray ) } onMouseDown={ keep_focus } type="button">
+            <Keyboard aria-hidden="true" strokeWidth={ 1.5 } /><span>Keys</span>
+        </HeadButton>
+    </>
+
+    return <Sheet actions={ actions } close={ () => set_ui( { terminal: null, typing: false } ) } full title={ `Terminal · ${ row?.title || row?.name || session.name }` }>
         { screen
             ? <Screen aria-label="Terminal output" data-live={ live } onBlur={ () => set_live( false ) } onKeyDown={ keydown } onPaste={ paste } onScroll={ scrolled } ref={ screen_ref } tabIndex="0">{ screen }</Screen>
             : <Notice>No terminal snapshot published.</Notice> }
 
-        { !keys_on && <Notice>Restart session to enable keys.</Notice> }
-        { keys_on && !typing_on && <Notice>This session runs an older monitor: only the first six keys work. Restart session to type into it.</Notice> }
-        <Pad>
-            { KEYS.map( ( [ key, label ] ) => <Button $quiet aria-label={ `Send ${ key.replace( `_`, ` ` ) }` } disabled={ !allowed( [ key ] ) } key={ key } onClick={ () => type_keys( session, [ key ] ) } type="button">{ label }</Button> ) }
-        </Pad>
-        { typing_on && <TypeRow onSubmit={ type_text }>
-            <input aria-label="Text to type" autoCapitalize="off" autoComplete="off" onChange={ event => set_text( event.target.value ) } placeholder="Type text (no Enter)" spellCheck="false" value={ text } />
-            <Button disabled={ !text } type="submit">Type</Button>
-        </TypeRow> }
-
-        { /* Why this thread sits where it does in Needs you */ }
-        <h3 style={ { fontSize: `0.875rem`, margin: 0 } }>Why it's here</h3>
-        <Notice>{ needs_verdict( current, need ) }</Notice>
-        <Tools aria-label="Triage facts">{ needs_facts( current ).map( ( [ label, value ] ) => <li key={ label }><code>{ label }</code> <span>{ value }</span></li> ) }</Tools>
-
-        <h3 style={ { fontSize: `0.875rem`, margin: 0 } }>Recent tool calls</h3>
-        { tools.length === 0 ? <Notice>No tool records yet.</Notice> : <Tools>
-            { [ ...tools ].reverse().map( ( tool, index ) => <li key={ index }><code>{ tool.name || tool.tool }</code> <span>{ tool.summary || tool.text || `` }</span></li> ) }
-        </Tools> }
+        { tray && <KeyTray id="terminal-keys">
+            { live && <small>Keys go straight to the agent, Esc and Tab included. The snapshot refreshes about once a second.</small> }
+            { !keys_on && <Notice>Restart session to enable keys.</Notice> }
+            { keys_on && !typing_on && <Notice>This session runs an older monitor: only the first six keys work. Restart session to type into it.</Notice> }
+            <Pad>
+                { KEYS.map( ( [ key, label ] ) => <Button $quiet aria-label={ `Send ${ key.replace( `_`, ` ` ) }` } disabled={ !allowed( [ key ] ) } key={ key } onClick={ () => type_keys( session, [ key ] ) } type="button">{ label }</Button> ) }
+            </Pad>
+            { typing_on && <TypeRow onSubmit={ type_text }>
+                <input aria-label="Text to type" autoCapitalize="off" autoComplete="off" onChange={ event => set_text( event.target.value ) } placeholder="Type text (no Enter)" spellCheck="false" value={ text } />
+                <Button disabled={ !text } type="submit">Type</Button>
+            </TypeRow> }
+        </KeyTray> }
     </Sheet>
 }
 

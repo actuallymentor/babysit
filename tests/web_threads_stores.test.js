@@ -163,19 +163,21 @@ describe( `receipts and prefs`, () => {
         expect( read_receipt( id, { root } ) ).toMatchObject( { state: `done`, ref: { babysit_id: `b9` } } )
     } )
 
-    it( `resets a pre-round-6 comfortable density to compact once, then honours a deliberate switch`, () => {
+    it( `sheds a stale density and the round 6 marker, and ignores density from older clients`, () => {
         const path = join( make_directory(), `prefs.json` )
-        writeFileSync( path, JSON.stringify( { view: { sort: `state`, density: `comfortable` } } ) )
+        writeFileSync( path, JSON.stringify( { compact_default_applied: true, view: { sort: `state`, density: `comfortable` } } ) )
 
-        // Old store: read and the next write both see compact, other view keys survive
-        expect( read_prefs( { path } ).view ).toMatchObject( { sort: `state`, density: `compact` } )
-        patch_prefs( { pins: [ `t1` ] }, { path } )
-        expect( read_prefs( { path } ).view.density ).toBe( `compact` )
+        // Old store: other view keys survive, the dead ones never surface
+        expect( read_prefs( { path } ).view ).toMatchObject( { sort: `state` } )
+        expect( read_prefs( { path } ).view ).not.toHaveProperty( `density` )
         expect( read_prefs( { path } ) ).not.toHaveProperty( `compact_default_applied` )
 
-        // Choosing comfortable afterwards sticks
-        patch_prefs( { view: { density: `comfortable` } }, { path } )
-        expect( read_prefs( { path } ).view.density ).toBe( `comfortable` )
+        // An older client spreading density into its view patch is accepted, not stored
+        const written = patch_prefs( { view: { sort: `recent`, density: `compact` } }, { path } )
+        expect( written.view ).toMatchObject( { sort: `recent` } )
+        expect( written.view ).not.toHaveProperty( `density` )
+        expect( written ).not.toHaveProperty( `compact_default_applied` )
+        expect( () => patch_prefs( { view: { density: `bogus` } }, { path } ) ).not.toThrow()
     } )
 
     it( `merges view prefs and stores notify levels`, () => {
@@ -184,7 +186,7 @@ describe( `receipts and prefs`, () => {
         patch_prefs( { view: { group_repo: true }, pins: [ `t1` ] }, { path } )
         set_notify_level( `t1`, `mute`, { path } )
         const prefs = read_prefs( { path } )
-        expect( prefs.view ).toMatchObject( { sort: `state`, group_repo: true, density: `compact` } )
+        expect( prefs.view ).toMatchObject( { sort: `state`, group_repo: true } )
         expect( prefs.pins ).toEqual( [ `t1` ] )
         expect( prefs.notify ).toEqual( { t1: `mute` } )
         expect( () => patch_prefs( { view: { sort: `random` } }, { path } ) ).toThrow()
