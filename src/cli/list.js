@@ -2,7 +2,7 @@ import { list_sessions } from '../tmux/session.js'
 import { list_stored_sessions } from '../sessions/store.js'
 import { capture_pane } from '../tmux/capture.js'
 import { agent_status } from '../babysit/activity.js'
-import { strip_ansi } from '../babysit/matcher.js'
+import { observe_pane } from '../agents/screen_view.js'
 import { cached_usage, format_cpu, format_memory, host_cpu_percent } from '../docker/stats.js'
 import { paint } from '../utils/color.js'
 import { newer_version_available } from './version_check.js'
@@ -146,12 +146,13 @@ export const stored_by_tmux = stored_sessions => {
  * @param {Object} [options] - Pane capture and wait seams
  * @returns {Promise<Object[]>} Sessions with freshly observed activity
  */
-// One visible-pane sample; null when tmux could not capture it
-const sample_pane = async ( session, capture ) => {
+// One visible-pane sample, read as the agent's rules do (OpenCode's sidebar
+// cut); null when tmux could not capture it
+const sample_pane = async ( session, capture, agent ) => {
     // Exited fork parents have no pane left to observe
     if( session.exited ) return ``
     try {
-        return strip_ansi( await capture( `=${ session.name }:` ) )
+        return observe_pane( agent, await capture( `=${ session.name }:` ) )
     } catch {
         return null
     }
@@ -162,13 +163,13 @@ export const observe_session_activity = async ( sessions, stored_sessions, {
     wait = delay,
 } = {} ) => {
 
-    const sample = session => sample_pane( session, capture )
+    const by_tmux = stored_by_tmux( stored_sessions )
+    const sample = session => sample_pane( session, capture, by_tmux.get( session.name )?.agent )
 
     const before = await Promise.all( sessions.map( sample ) )
     await wait( 1_000 )
     const after = await Promise.all( sessions.map( sample ) )
 
-    const by_tmux = stored_by_tmux( stored_sessions )
     return sessions.map( ( session, index ) => {
         if( session.exited ) return { ...session, agent_status: `exited` }
         const agent = by_tmux.get( session.name )?.agent
@@ -197,8 +198,8 @@ export const track_session_activity = ( { capture = capture_pane, now = Date.now
 
     return async ( sessions, stored_sessions ) => {
 
-        const screens = await Promise.all( sessions.map( session => sample_pane( session, capture ) ) )
         const by_tmux = stored_by_tmux( stored_sessions )
+        const screens = await Promise.all( sessions.map( session => sample_pane( session, capture, by_tmux.get( session.name )?.agent ) ) )
         const sampled_at = now()
         const before = previous
 

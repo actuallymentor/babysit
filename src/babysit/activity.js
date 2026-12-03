@@ -17,10 +17,9 @@ export const agent_activity = ( output, agent_name ) => {
     const rules = get_agent( agent_name )?.screen
     if( !rules?.activity ) return null
 
-    // Ignore trailing blank rows and old transcript text above the controls
-    // (and OpenCode's wide-pane sidebar, which would push its footer off the line ends)
-    const plain = strip_ansi( output )
-    const screen = ( rules.view ? rules.view( plain ) : plain ).trimEnd().split( `\n` )
+    // Ignore trailing blank rows and old transcript text above the controls.
+    // The pane arrives viewed (agents/screen_view.js): OpenCode's sidebar is gone.
+    const screen = strip_ansi( output ).trimEnd().split( `\n` )
     const lines = screen.slice( -8 )
 
     // The newest explicit control wins if an older dialog or working line is

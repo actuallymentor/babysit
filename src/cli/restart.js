@@ -6,7 +6,7 @@ import { cmd_resume } from './resume.js'
 import { restart_from_menu } from './launcher.js'
 import { assert_account_support, get_agent, has_accounts } from '../agents/index.js'
 import { agent_activity } from '../babysit/activity.js'
-import { strip_ansi } from '../babysit/matcher.js'
+import { observe_pane } from '../agents/screen_view.js'
 import { capture_pane } from '../tmux/capture.js'
 import { list_sessions } from '../tmux/session.js'
 import { inspect_stored_sessions, load_session, session_runtime } from '../sessions/store.js'
@@ -74,16 +74,18 @@ const SETTLE_MS = 1_500
  */
 const settled_activity = async ( target, agent, { capture, activity, sleep } ) => {
 
-    const first = await capture( target )
+    // Read as the agent's rules do (OpenCode's sidebar cut), once per capture
+    const look = async () => observe_pane( agent, await capture( target ) )
+    const first = await look()
     const status = activity( first, agent )
     const settle = get_agent( agent )?.screen?.settle_footer
     if( status || !settle ) return status
 
-    const footer = strip_ansi( first ).trimEnd().split( `\n` ).slice( -8 ).join( `\n` )
+    const footer = first.trimEnd().split( `\n` ).slice( -8 ).join( `\n` )
     if( !settle.test( footer ) ) return null
 
     await sleep( SETTLE_MS )
-    return await capture( target ) === first ? `idle` : `running`
+    return await look() === first ? `idle` : `running`
 
 }
 

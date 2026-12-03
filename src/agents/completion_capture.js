@@ -252,7 +252,7 @@ def save_message(agent, payload, path, session, turn):
     if not isinstance(text, str) or not text.strip():
         return
     text = re.sub(r'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-_]', '', text)
-    text = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f‪-‮⁦-⁩]', '', text)
+    text = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]', '', text)
     maximum = 256 * 1024
     if len(text.encode()) > maximum:
         notice = '\n\n[Message truncated at 256 KiB]'

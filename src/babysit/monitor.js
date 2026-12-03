@@ -5,7 +5,8 @@ import { without_ghost_text } from '../tmux/ghost_text.js'
 import { send_keys } from '../tmux/send.js'
 import { has_session, kill_session, mark_idle, mark_read, set_agent_status, set_next_turn, set_session_model } from '../tmux/session.js'
 import { model_from_screen } from '../agents/model_screen.js'
-import { IdleTracker, strip_ansi, evaluate_rule, idle_timeout_for } from './matcher.js'
+import { observe_pane, screen_view } from '../agents/screen_view.js'
+import { IdleTracker, evaluate_rule, idle_timeout_for } from './matcher.js'
 import { execute_action } from './actions.js'
 import { extract_session_id } from '../sessions/extract.js'
 import { write_loop_deadline } from '../statusline/render.js'
@@ -395,8 +396,9 @@ export const start_monitor = async ( {
                 continue
             }
 
-            // Clean ANSI sequences
-            const clean_output = strip_ansi( raw_output )
+            // Clean ANSI sequences and read the pane the way the agent's rules do
+            // (OpenCode cuts its wide-pane sidebar): once, here, for every consumer
+            const clean_output = observe_pane( agent, raw_output )
 
             // A startup dialog (trust defaults to "No, exit") or a launch prompt
             // still owed keeps every Babysit submission off the pane: rules, loop,
@@ -489,7 +491,7 @@ export const start_monitor = async ( {
                         // After a turn Claude pre-fills its composer with a dim suggestion;
                         // as plain text it reads as a draft and the thread never gets ready
                         // Claude only: Codex knows its empty composer by its dim placeholder
-                        screen: agent?.name === `claude` ? without_ghost_text( raw_output ) : clean_output,
+                        screen: agent?.name === `claude` ? screen_view( agent, without_ghost_text( raw_output ) ) : clean_output,
                         activity: agent_status,
                         turn,
                         idle_seconds,

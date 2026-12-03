@@ -4,36 +4,45 @@
  * and src/control/terminal.js.
  */
 import { clean, pane_tail, unsupported, wait_for } from '../../control/terminal_kit.js'
+import { CUT_MARK } from '../question.js'
 
 /**
  * OpenCode on a wide pane (≈ 200+ columns) draws a sidebar on the right:
  * session title, context, LSP, `~/repo:branch` and `• OpenCode 1.19.6` on
  * the last row. Its rows interleave with the main view, so the footer and
- * dialogs no longer end their lines. The sidebar column is the start column
- * most rows share after a wide gap, confirmed by the `• OpenCode` badge (or
- * shared by many rows). Everything from there right is cut.
+ * dialogs no longer end their lines. The `• OpenCode x.y` badge after a wide
+ * gap names the sidebar column; without the badge nothing is cut (an aligned
+ * wide table is not a sidebar). Everything from that column right goes.
+ *
+ * Main-view text that runs into the column (no gap before it) is cut too, but
+ * never silently: the row ends in CUT_MARK, which parse_question reports as
+ * `truncated` when it lands inside a dialog.
  * @param {string} screen - ANSI-free pane
  * @returns {string} The main view
  */
-const SIDEBAR_GAP = /\s{3,}(?=\S)/g
+const SIDEBAR_BADGE = /\s{3,}(?=•\s*OpenCode\s+\d)/
 const SIDEBAR_MIN_COLUMN = 100
 const view = ( screen = `` ) => {
 
     const lines = String( screen ).split( `\n` )
 
-    // Where text resumes after a wide gap, far right
-    const starts = new Map()
-    for( const line of lines ) for( const gap of line.matchAll( SIDEBAR_GAP ) ) {
-        const at = gap.index + gap[ 0 ].length
-        if( at >= SIDEBAR_MIN_COLUMN ) starts.set( at, ( starts.get( at ) || 0 ) + 1 )
-    }
-    const [ column, rows ] = [ ...starts ].sort( ( a, b ) => b[ 1 ] - a[ 1 ] )[ 0 ] || []
+    // The badge row, bottom-most, far right
+    const column = lines.map( line => SIDEBAR_BADGE.exec( line ) )
+        .filter( gap => gap && gap.index + gap[ 0 ].length >= SIDEBAR_MIN_COLUMN )
+        .map( gap => gap.index + gap[ 0 ].length )
+        .at( -1 )
     if( !column ) return screen
 
-    const badge = lines.some( line => /^•\s*OpenCode\s+\d/.test( line.slice( column ) ) && /\s{2}$/.test( line.slice( 0, column ) ) )
-    if( rows < 3 || !badge && rows < 6 ) return screen
+    return lines.map( line => {
 
-    return lines.map( line => line.length > column ? line.slice( 0, column ).trimEnd() : line ).join( `\n` )
+        if( line.length <= column ) return line
+        const main = line.slice( 0, column )
+
+        // A sidebar row sits after a gap; text crossing the column was cut
+        const overrun = !/\s{2}$/.test( main ) && line.slice( column ).trim()
+        return overrun ? `${ main.trimEnd() }${ CUT_MARK }` : main.trimEnd()
+
+    } ).join( `\n` )
 
 }
 
@@ -50,8 +59,10 @@ const owned_dialog = screen => {
 // Only the empty `Ask anything… "<suggestion>"` placeholder may take a slash
 // command or a queued message; a draft that merely starts with "Ask anything" is a draft
 const PLACEHOLDER = /^Ask anything(?:\.\.\.|…)(?:\s+"[^"\n]*")?$/
+// Row by row (`[ \t]`, never `\s`): a blank row above must not stand in for the gutter
+const COMPOSER = /^[ \t]*┃[ \t]*\n[ \t]*┃[ \t]{2}([^\n]+)\n[ \t]*┃[ \t]*\n[ \t]*┃[ \t]{2}(?:Build|Plan) · /m
 const composer_draft = screen => {
-    const composer = screen.match( /^\s*┃\n\s*┃\s{2}([^\n]+)\n\s*┃\n\s*┃\s{2}(?:Build|Plan) · /m )?.[ 1 ]?.trim()
+    const composer = screen.match( COMPOSER )?.[ 1 ]?.trim()
     if( composer === undefined ) return `OpenCode's composer is not visible.`
     if( !PLACEHOLDER.test( composer ) ) return `OpenCode has a draft in its composer.`
     return null

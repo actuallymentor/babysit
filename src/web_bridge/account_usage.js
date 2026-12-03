@@ -15,7 +15,7 @@ export const ACCOUNT_USAGE_REFRESH_MS = 5 * 60_000
 const LOCK_STALE_MS = 2 * 60_000
 
 const MAX_TEXT = 200
-const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f‪-‮⁦-⁩]/gu
+const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu
 
 const text = value => typeof value === `string` ? value.replace( UNSAFE_TEXT, `` ).slice( 0, MAX_TEXT ) : null
 const number = value => typeof value === `number` && Number.isFinite( value ) ? value : null

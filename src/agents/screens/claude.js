@@ -370,12 +370,24 @@ const control = async ( { operation, value, target, capture, send_text, send_key
         // returning to a reasoning model does not resurrect an incompatible
         // max/xhigh choice. /effort still accepts session-only changes here.
         await control( { operation: `effort`, value: `high`, capture, send_text, send_keys, timeout_ms, screen_before: result, reacquire, timing } )
-        return { message: `Model set to ${ selected } for the main Claude thread (subagents keep theirs). This model does not use effort; saved effort reset to high (default).`, applied: selected }
+        return {
+            message: `Model set to ${ selected } for the main Claude thread (subagents keep theirs). This model does not use effort; saved effort reset to high (default).`,
+            applied: selected,
+            // The reset is a second setting moving: the bridge records it too
+            changed: { effort: `high` },
+        }
     }
-    const effort_notice = operation === `model` && old_effort && new_effort && old_effort !== new_effort
-        ? ` Effort changed from ${ old_effort } to ${ new_effort } for this model.` : ``
+
+    // A model switch can move effort under it (the new model's default)
+    const effort_moved = operation === `model` && old_effort && new_effort && old_effort !== new_effort
+    const effort_notice = effort_moved ? ` Effort changed from ${ old_effort } to ${ new_effort } for this model.` : ``
+
     // Subagent helper calls drive the root pane too; say whose setting moved
-    return { message: `${ operation } set to ${ selected } for the main Claude thread (subagents keep theirs).${ effort_notice }`, applied: selected }
+    return {
+        message: `${ operation } set to ${ selected } for the main Claude thread (subagents keep theirs).${ effort_notice }`,
+        applied: selected,
+        ...effort_moved ? { changed: { effort: new_effort.toLowerCase() } } : {},
+    }
 }
 
 export const claude_screen = {

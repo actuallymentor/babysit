@@ -6,7 +6,7 @@ const clip = ( value, max ) => typeof value === `string` ? value.slice( 0, max )
 
 // The keys a card button may press: a digit, or a few named keys (Enter after a
 // preview pick, Escape to dismiss, Tab/→ to the next question). Anything else
-// falls back: an option to its digit, `next` to none.
+// falls back: an option to its digit, a present but unusable `next` to none.
 const ANSWER_KEY = /^(?:[1-9]|enter|esc|tab|left|right)$/
 const answer_keys = ( value, fallback ) => Array.isArray( value ) && value.length > 0 && value.length <= 4 && value.every( key => typeof key === `string` && ANSWER_KEY.test( key ) ) ? [ ...value ] : fallback
 
@@ -42,8 +42,9 @@ export const normalize_question = raw => {
         // A focused text field takes digits as text: answer in the terminal
         editing: raw.editing === true,
         preview: raw.preview === true,
-        // How a multi-select moves on (Claude →, OpenCode Tab)
-        next: answer_keys( raw.next, null ),
+        // How a multi-select moves on (Claude →, OpenCode Tab). `[]`: the monitor
+        // knows no key (Codex). null only when absent: an older monitor
+        next: raw.next == null ? null : answer_keys( raw.next, [] ),
         fingerprint: typeof raw.fingerprint === `string` && /^[0-9a-f]{8}$/.test( raw.fingerprint ) ? raw.fingerprint : null,
         tabs: Array.isArray( raw.tabs ) ? raw.tabs.slice( 0, 8 ).filter( tab => tab && typeof tab === `object` ).map( tab => ( { label: clip( tab.label, 40 ), done: tab.done === true, submit: tab.submit === true } ) ) : [],
     }
@@ -62,13 +63,18 @@ const KEY_GLYPHS = { enter: `⏎`, esc: `esc`, tab: `⇥`, left: `←`, right: `
 export const key_label = option => KEY_GLYPHS[ option.keys[ 0 ] ] || option.key
 
 /**
- * The keys that move a multi-select on, or null when it is not one. Always
- * offered for a multi-select, whatever its tab count: toggles alone never
- * submit. Older monitors publish no `next`: Claude's → was the only one then.
+ * The keys that move a multi-select on, or null when there are none to press.
+ * Offered for a multi-select whatever its tab count: toggles alone never
+ * submit. `next: []` means the monitor knows no key (Codex): no button. Only
+ * an absent `next` (older monitors) falls back to Claude's →, the only one then.
  * @param {Object} question - Normalized question
  * @returns {string[]|null}
  */
-export const next_keys = question => question.multi ? question.next || [ `right` ] : null
+export const next_keys = question => {
+    if( !question.multi ) return null
+    const keys = question.next ?? [ `right` ]
+    return keys.length ? keys : null
+}
 
 /**
  * The move-on button's label: more questions ahead, or only the submit step.

@@ -41,7 +41,7 @@ export const REQUEST_TTL_MS = 20_000
 
 export const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/
 export const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-export const UNSAFE_INPUT_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/u
+export const UNSAFE_INPUT_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 
 export const MONITOR_KINDS = [ `text`, `action`, `keys`, `queue`, `report` ]
 export const ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
@@ -432,7 +432,7 @@ const clip = ( value, max ) => typeof value === `string` ? value.slice( 0, max )
 
 // The keys a card button may press: a digit, or a few named keys (Enter after a
 // preview pick, Escape to dismiss, Tab/→ to the next question). Anything else
-// falls back: an option to its digit, `next` to none.
+// falls back: an option to its digit, a present but unusable `next` to none.
 const ANSWER_KEY = /^(?:[1-9]|enter|esc|tab|left|right)$/
 const answer_keys = ( value, fallback ) => Array.isArray( value ) && value.length > 0 && value.length <= 4 && value.every( key => typeof key === `string` && ANSWER_KEY.test( key ) ) ? [ ...value ] : fallback
 
@@ -467,8 +467,9 @@ export const normalize_question = raw => {
         // A focused text field takes digits as text: answer in the terminal
         editing: raw.editing === true,
         preview: raw.preview === true,
-        // How a multi-select moves on (Claude →, OpenCode Tab)
-        next: answer_keys( raw.next, null ),
+        // How a multi-select moves on (Claude →, OpenCode Tab). `[]`: the monitor
+        // knows no key (Codex). null only when absent: an older monitor
+        next: raw.next == null ? null : answer_keys( raw.next, [] ),
         fingerprint: typeof raw.fingerprint === `string` && /^[0-9a-f]{8}$/.test( raw.fingerprint ) ? raw.fingerprint : null,
         tabs: Array.isArray( raw.tabs ) ? raw.tabs.slice( 0, 8 ).filter( tab => tab && typeof tab === `object` ).map( tab => ( { label: clip( tab.label, 40 ), done: tab.done === true, submit: tab.submit === true } ) ) : [],
     }
