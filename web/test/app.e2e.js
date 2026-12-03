@@ -86,6 +86,11 @@ try {
         const needs = await page.$$eval( `#needs-heading + ul [data-thread]`, items => items.map( item => item.dataset.thread ) )
         assert.deepEqual( needs, [ `th-question`, `th-ask`, `th-stuck`, `th-limit`, `th-done`, `th-dry` ] )
 
+        // Unread is only bold on screen: the row's accessible name says it out loud
+        const label_of = thread => page.$eval( `#needs-heading + ul [data-thread="${ thread }"] a`, link => link.getAttribute( `aria-label` ) )
+        assert.match( await label_of( `th-done` ), /^PWA cache busting, [^,]+, Unread, / )
+        assert.doesNotMatch( await label_of( `th-dry` ), /Unread/ )
+
         await page.click( `[data-thread="th-done"] a` )
         await page.waitForSelector( `[aria-label="Timeline"]` )
         await page.keyboard.press( `e` )
@@ -402,6 +407,152 @@ try {
         await ( await pill_of() ).click()
         await pill_gone()
         await reader.close()
+    } )
+
+    // ── New since you left: when a read counts, what the visit settles ──
+
+    const shots = process.env.SHOTS_DIR
+    const shot = ( tab, name ) => shots ? tab.screenshot( { path: `${ shots }/${ name }.png` } ) : null
+
+    // A tab on th-done with a remembered reading position, and probes into its stream
+    const reader_at = async mark => {
+        const tab = await open_page()
+        await tab.evaluate( at => localStorage.setItem( `babysit-read:th-done`, String( at ) ), mark )
+        const scroll_of = () => tab.$eval( `main [aria-label="Timeline"]`, list => list.parentElement.parentElement )
+        return {
+            tab,
+            stored: () => tab.evaluate( () => Number( localStorage.getItem( `babysit-read:th-done` ) ) ),
+            divider: () => tab.evaluate( () => [ ...document.querySelectorAll( `[aria-label="Timeline"] li` ) ].find( item => item.textContent === `New since you left` )?.nextElementSibling?.textContent ?? null ),
+            pill: () => tab.evaluate( () => [ ...document.querySelectorAll( `button` ) ].find( button => /^\d+ new$/.test( button.textContent.trim() ) )?.textContent.trim() ?? null ),
+            // How far the divider sits below the top of the thread's scroller
+            landing: () => tab.evaluate( () => {
+                const list = document.querySelector( `main [aria-label="Timeline"]` )
+                const divider = [ ...list.querySelectorAll( `li` ) ].find( item => item.textContent === `New since you left` )
+                return divider.getBoundingClientRect().top - list.parentElement.parentElement.getBoundingClientRect().top
+            } ),
+            scroll_top: () => tab.$eval( `main [aria-label="Timeline"]`, list => list.parentElement.parentElement.scrollTop ),
+            scroll_to: where => tab.$eval( `main [aria-label="Timeline"]`, ( list, to ) => {
+                const scroll = list.parentElement.parentElement
+                scroll.scrollTop = to === `end` ? scroll.scrollHeight : to
+            }, where ),
+            scroll_of,
+        }
+    }
+    const landed_on_divider = reader => reader.tab.waitForFunction( () => [ ...document.querySelectorAll( `[aria-label="Timeline"] li` ) ].some( item => item.textContent === `New since you left` ) )
+
+    await step( `new since you left: leaving right after landing keeps the rest unseen`, async () => {
+        const mark = Date.now() - 77 * 60_000
+        const reader = await reader_at( mark )
+
+        await go( reader.tab, `/t/th-done` )
+        await landed_on_divider( reader )
+        const offset = await reader.landing()
+        assert.ok( offset >= -1 && offset < 160, `landed on the divider: ${ offset }` )
+        await shot( reader.tab, `unseen-landed` )
+
+        // Leave without scrolling to the end: the landing itself read nothing
+        await wait( 400 )
+        await go( reader.tab, `/` )
+        await reader.tab.waitForSelector( `#needs-heading + ul [data-thread]` )
+        assert.equal( await reader.stored(), mark )
+
+        // The next visit (from the cached copy, refetched) marks the same cards again
+        await go( reader.tab, `/t/th-done` )
+        await landed_on_divider( reader )
+        assert.match( await reader.divider(), /Finished the first step/ )
+        await reader.tab.waitForFunction( () => [ ...document.querySelectorAll( `button` ) ].some( button => button.textContent.trim() === `6 new` ) )
+
+        // Reaching the end is what reads them
+        await reader.scroll_to( `end` )
+        await reader.tab.waitForFunction( at => Number( localStorage.getItem( `babysit-read:th-done` ) ) > at, {}, mark )
+        await reader.tab.close()
+    } )
+
+    await step( `new since you left: live arrivals mid-visit never land or scroll`, async () => {
+        // Everything was read last visit
+        const mark = Date.now()
+        const reader = await reader_at( mark )
+        await go( reader.tab, `/t/th-done` )
+        await reader.tab.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
+        await wait( 300 )
+
+        // Scroll up to read something older
+        await reader.scroll_to( 0 )
+        await wait( 200 )
+        const top = await reader.scroll_top()
+
+        // Two turns land while you read: once enough to draw a divider and land on it
+        const thread = fixture.state.threads[ `th-done` ]
+        const later = Date.now() + 1_000
+        thread.entries.push(
+            { id: `live-1`, at: new Date( later ).toISOString(), kind: `reply`, text: `Live turn one`, turn_id: `reply:live-1` },
+            { id: `live-2`, at: new Date( later + 1_000 ).toISOString(), kind: `reply`, text: `Live turn two`, turn_id: `reply:live-2` },
+        )
+        fixture.touch_thread( `th-done` )
+        await reader.tab.waitForFunction( () => document.querySelector( `main [aria-label="Timeline"]` ).textContent.includes( `Live turn two` ), { timeout: 8_000 } )
+        await wait( 300 )
+
+        assert.equal( await reader.divider(), null, `no divider for live arrivals` )
+        assert.equal( await reader.pill(), null, `no jump pill for live arrivals` )
+        assert.ok( Math.abs( await reader.scroll_top() - top ) < 2, `scroll held still` )
+        // Not read yet: they arrived out of view
+        assert.equal( await reader.stored(), mark )
+        await shot( reader.tab, `unseen-live-arrival` )
+
+        // Reading down to them is what records them
+        await reader.scroll_to( `end` )
+        await reader.tab.waitForFunction( at => Number( localStorage.getItem( `babysit-read:th-done` ) ) >= at, {}, later + 1_000 )
+
+        // Sitting at the end, a new turn is read as it renders (no scroll, so no observer change)
+        thread.entries.push( { id: `live-3`, at: new Date( later + 2_000 ).toISOString(), kind: `reply`, text: `Live turn three`, turn_id: `reply:live-3` } )
+        fixture.touch_thread( `th-done` )
+        await reader.tab.waitForFunction( at => Number( localStorage.getItem( `babysit-read:th-done` ) ) >= at, { timeout: 8_000 }, later + 2_000 )
+        await reader.tab.close()
+    } )
+
+    await step( `new since you left: more unseen than one page still lands on the divider`, async () => {
+        // Forty turns since the last visit: the first one sits beyond the 30-card window
+        const thread = fixture.state.threads[ `th-done` ]
+        const mark = Date.now()
+        thread.entries.push( ...Array.from( { length: 40 }, ( _, index ) => ( {
+            id: `bulk-${ index }`, at: new Date( mark + ( index + 1 ) * 1_000 ).toISOString(), kind: `reply`, text: `Bulk turn ${ index + 1 }.`, turn_id: `reply:bulk-${ index }`,
+        } ) ) )
+
+        const reader = await reader_at( mark )
+        await go( reader.tab, `/t/th-done` )
+        await landed_on_divider( reader )
+        assert.match( await reader.divider(), /Bulk turn 1\./ )
+        const offset = await reader.landing()
+        assert.ok( offset >= -1 && offset < 160, `landed on the divider: ${ offset }` )
+        assert.equal( await reader.pill(), `40 new` )
+        // Older cards still wait behind the button
+        assert.ok( await reader.tab.$$eval( `main button`, buttons => buttons.some( button => button.textContent === `Show older entries` ) ) )
+        await shot( reader.tab, `unseen-beyond-window` )
+        await reader.tab.close()
+    } )
+
+    await step( `new since you left: a first unseen card past the window's cap lands at its top`, async () => {
+        // 250 turns since the last visit: the window stretches to 200 cards, not all the way back
+        const thread = fixture.state.threads[ `th-done` ]
+        const mark = Date.now()
+        thread.entries.push( ...Array.from( { length: 250 }, ( _, index ) => ( {
+            id: `flood-${ index }`, at: new Date( mark + ( index + 1 ) * 1_000 ).toISOString(), kind: `reply`, text: `Flood turn ${ index + 1 }.`, turn_id: `reply:flood-${ index }`,
+        } ) ) )
+
+        const reader = await reader_at( mark )
+        await go( reader.tab, `/t/th-done` )
+        await reader.tab.waitForFunction( () => [ ...document.querySelectorAll( `button` ) ].some( button => button.textContent.trim() === `250 new` ) )
+        assert.equal( await reader.divider(), null, `the divider stays behind Show older entries` )
+        assert.equal( await reader.tab.$$eval( `main [data-turn]`, cards => cards.length ), 200 )
+
+        // Landed at the window's top, the oldest card it shows
+        const offset = await reader.tab.evaluate( () => {
+            const list = document.querySelector( `main [aria-label="Timeline"]` )
+            return list.getBoundingClientRect().top - list.parentElement.parentElement.getBoundingClientRect().top
+        } )
+        assert.ok( offset >= -1 && offset < 160, `landed at the window's top: ${ offset }` )
+        assert.match( await reader.tab.$eval( `main [data-turn]`, card => card.textContent ), /Flood turn 51\./ )
+        await reader.tab.close()
     } )
 
     await step( `close always confirms (x key)`, async () => {
@@ -837,6 +988,22 @@ try {
         await posted( request => request.path === `/api/sessions/bs-question/keys` && request.body.keys.includes( `esc` ) )
         assert.ok( await tab.$( `pre[aria-label="Terminal output"]` ), `Esc stayed in the terminal` )
         assert.deepEqual( keys_sent().slice( 4 ).flat(), [ `o`, `k`, `esc` ] )
+
+        // The tray is part of typing live: a keypad press sends its key, typing stays on, the tray stays
+        await tab.click( `#terminal-keys button[aria-label="Send down"]` )
+        await posted( request => request.path === `/api/sessions/bs-question/keys` && request.body.keys.includes( `down` ) )
+        assert.ok( await tab.$( `#terminal-keys` ), `the tray stayed` )
+        assert.ok( await tab.$( `pre[aria-label="Terminal output"][data-live="true"]` ), `still typing live` )
+        await shot( tab, `terminal-live-keypad` )
+        // Focus never left the screen, so the next keystroke still goes to the agent
+        await tab.keyboard.type( `y` )
+        await posted( request => request.path === `/api/sessions/bs-question/keys` && request.body.keys.includes( `y` ) )
+
+        // Moving into the text field keeps live typing too; only leaving the sheet ends it
+        await tab.click( `#terminal-keys input[aria-label="Text to type"]` )
+        await wait( 100 )
+        assert.ok( await tab.$( `pre[aria-label="Terminal output"][data-live="true"]` ), `text field kept live typing` )
+        await tab.click( `pre[aria-label="Terminal output"]` )
 
         // Keys while typing live is one clear move: live typing ends and the tray folds away
         await tab.click( `dialog[open] button[aria-label="Keys"]` )

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { card_weight, line_count, lines_label, shows_length, turn_start, unseen_since } from '../src/modules/cards.js'
+import { card_weight, line_count, lines_label, shows_length, turn_start, unseen_since, window_size } from '../src/modules/cards.js'
 
 
 // ── line_count ──────────────────────────────────────────────────────
@@ -108,4 +108,38 @@ test( `unseen_since: counts turns and asks after the last read, skips events`, (
 
 test( `unseen_since: a first visit marks nothing`, () => {
     assert.deepEqual( unseen_since( [ { kind: `turn`, id: `a`, at: 1 } ], null ), { key: null, count: 0 } )
+} )
+
+test( `unseen_since: arrivals after the horizon are live, not unseen`, () => {
+    const flow = [
+        { kind: `turn`, id: `a`, at: 100 },
+        { kind: `turn`, id: `b`, at: 200 },
+        { kind: `ask`, id: `c`, at: 300 },
+        { kind: `turn`, id: `d`, at: 400 },
+    ]
+    assert.deepEqual( unseen_since( flow, 150, 300 ), { key: `b`, count: 2 } )
+    // Nothing unseen when the visit began: a live arrival never draws a divider
+    assert.deepEqual( unseen_since( flow, 300, 300 ), { key: null, count: 0 } )
+} )
+
+// ── window_size ─────────────────────────────────────────────────────
+
+test( `window_size: the page size when the first unseen node is already in it`, () => {
+    const flow = Array.from( { length: 50 }, ( _, index ) => ( { id: `n${ index }` } ) )
+    assert.equal( window_size( flow, `n45`, 30 ), 30 )
+    assert.equal( window_size( flow, null, 30 ), 30 )
+    assert.equal( window_size( flow, `gone`, 30 ), 30 )
+} )
+
+test( `window_size: stretches back to reach an older first unseen node`, () => {
+    const flow = Array.from( { length: 50 }, ( _, index ) => ( { id: `n${ index }` } ) )
+    assert.equal( window_size( flow, `n5`, 30 ), 45 )
+    assert.equal( window_size( flow, `n0`, 30 ), 50 )
+} )
+
+test( `window_size: the stretch stops at the cap; asking for more still works`, () => {
+    const flow = Array.from( { length: 500 }, ( _, index ) => ( { id: `n${ index }` } ) )
+    assert.equal( window_size( flow, `n10`, 30 ), 200 )
+    assert.equal( window_size( flow, `n10`, 30, 100 ), 100 )
+    assert.equal( window_size( flow, `n10`, 260 ), 260 )
 } )
