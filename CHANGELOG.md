@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.22.1 — 2026-12-03
+
+### Fixed
+- Asks created in the same millisecond keep their order when one is answered or dismissed. Ships the 2.22.0 web and agent images (that release run was cut short).
+
 ## 2.22.0 — 2026-12-03
 
 ### Added
