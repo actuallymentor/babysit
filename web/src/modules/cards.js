@@ -1,7 +1,8 @@
 /**
  * Pure facts about timeline cards: how long a reply is, how much weight its
  * card deserves, when the running turn started, and what is new since the
- * last visit. No React, no DOM: the timeline memoizes these per entry.
+ * last visit. No React, no DOM: the timeline memoizes the results per
+ * flow change, and measures length and weight only for the cards it shows.
  */
 
 
@@ -30,6 +31,12 @@ export const line_count = markdown => {
 
 /** Chip words: `1 line`, `84 lines`. */
 export const lines_label = count => `${ count } ${ count === 1 ? `line` : `lines` }`
+
+/** Shortest reply worth a length chip: below it the card's own size says "short". */
+export const CHIP_MIN_LINES = 3
+
+/** Whether a reply of this many lines carries the length chip. */
+export const shows_length = count => count >= CHIP_MIN_LINES
 
 
 // ── Weight ──────────────────────────────────────────────────────────
