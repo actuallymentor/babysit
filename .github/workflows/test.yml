@@ -36,13 +36,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: docker/login-action@v4
+      # A registry hiccup (login or push) only costs the e2e job a local
+      # build, never the run: both steps are continue-on-error
+      - name: Log in to GHCR
+        continue-on-error: true
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # A registry hiccup only costs the e2e job a local build, never the run
       - name: Publish E2E base image
         continue-on-error: true
         env:

@@ -43,9 +43,10 @@ case "$mode" in
     ;;
 
   restore)
-    if docker pull --quiet "$ref"; then
+    # Never fails the job: any pull/tag error (no login, no tag, outage)
+    # leaves BABYSIT_E2E_SKIP_BASE_BUILD unset, so images.js builds locally
+    if docker pull --quiet "$ref" && docker tag "$ref" babysit:e2e-base; then
       echo "Base image cache hit: $ref"
-      docker tag "$ref" babysit:e2e-base
       # images.js trusts the tag instead of rebuilding it
       echo "BABYSIT_E2E_SKIP_BASE_BUILD=1" >> "$GITHUB_ENV"
     else
