@@ -134,10 +134,15 @@ describe( `docker image`, () => {
     it( `keeps Dockerfile guardrails a green build cannot prove`, () => {
 
         const dockerfile = readFileSync( new URL( `../src/docker/assets/Dockerfile`, import.meta.url ), `utf8` )
-        const [ apt_install_block ] = dockerfile.match( /RUN apt-get update && apt-get install[\s\S]*?&& rm -rf \/var\/lib\/apt\/lists\/\*/ )
+        // The final image's main apt layer (the one with the build chain)
+        const [ apt_install_block ] = dockerfile.match( /RUN apt-get update && apt-get install[^\n]*\n\s*# Build tools[\s\S]*?&& rm -rf \/var\/lib\/apt\/lists\/\*/ )
 
-        // Install failures must fail the build, never pass quietly
-        expect( dockerfile ).toContain( `SHELL ["/bin/bash", "-o", "pipefail", "-c"]` )
+        // Install failures must fail the build, never pass quietly: every
+        // stage that pipes (curl | bash) runs under pipefail
+        const stages = dockerfile.split( /^FROM /m ).slice( 1 )
+        for( const stage of stages.filter( stage => /\|\s*(bash|sh|tar|gpg)\b/.test( stage ) ) ) {
+            expect( stage ).toContain( `SHELL ["/bin/bash", "-o", "pipefail", "-c"]` )
+        }
         expect( dockerfile ).not.toContain( `|| true` )
         expect( dockerfile ).not.toContain( `2>/dev/null` )
 
@@ -153,6 +158,34 @@ describe( `docker image`, () => {
 
         // Headful browsers are on demand, never a default display
         expect( dockerfile ).not.toContain( `ENV DISPLAY=` )
+
+    } )
+
+    // Puppeteer must reuse the image Chrome: a dropped ENV means every
+    // project silently downloads its own ~200 MB browser
+    it( `points Puppeteer at the image Chrome`, () => {
+
+        const dockerfile = readFileSync( new URL( `../src/docker/assets/Dockerfile`, import.meta.url ), `utf8` )
+        expect( dockerfile ).toContain( `ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome-stable` )
+        expect( dockerfile ).toContain( `ENV PUPPETEER_SKIP_DOWNLOAD=true` )
+
+    } )
+
+    // Each tool stage is keyed on a build arg the publish workflow resolves.
+    // A misspelt or missing arg falls back to a constant default, which
+    // BuildKit caches forever: the tool would freeze with a green build.
+    it( `passes every Dockerfile build arg from the publish workflow`, () => {
+
+        const dockerfile = readFileSync( new URL( `../src/docker/assets/Dockerfile`, import.meta.url ), `utf8` )
+        const workflow = readFileSync( new URL( `../.github/workflows/docker.yml`, import.meta.url ), `utf8` )
+
+        const declared = new Set( [ ...dockerfile.matchAll( /^ARG (\w+)/gm ) ].map( ( [ , name ] ) => name ) )
+        declared.delete( `NODE_VERSION` )
+
+        const [ args_block ] = workflow.match( /build-args: \|\n((?: {12}\w+=.*\n)+)/ )
+        const passed = new Set( [ ...args_block.matchAll( /^ {12}(\w+)=\$\{\{ *[^}]*\S *\}\}/gm ) ].map( ( [ , name ] ) => name ) )
+
+        expect( [ ...passed ].sort() ).toEqual( [ ...declared ].sort() )
 
     } )
 

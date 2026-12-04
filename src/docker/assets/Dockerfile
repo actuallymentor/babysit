@@ -22,7 +22,8 @@ RUN npm install -g "opencode-ai@${OPENCODE_VERSION}" && npm cache clean --force 
     && cd /usr/local/lib/node_modules/opencode-ai \
     && for pkg in node_modules/opencode-*; do \
         [ "$pkg/bin/opencode" -ef bin/opencode.exe ] || rm -rf "$pkg"; \
-    done
+    done \
+    && ./bin/opencode.exe --version
 
 # Playwright drives the image Chrome (`channel: 'chrome'`) and Puppeteer gets
 # PUPPETEER_EXECUTABLE_PATH: neither downloads a browser here. Projects that
@@ -36,6 +37,7 @@ RUN PUPPETEER_SKIP_DOWNLOAD=true PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
 
 # Claude Code's native installer, pinned to a version when CI passes one
 FROM node:${NODE_VERSION}-trixie-slim AS claude
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ARG CLAUDE_VERSION=latest
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -105,9 +107,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     # drivers (RADV covers AMD incl. Strix Halo) + vulkaninfo to check them.
     # ROCm itself is GBs; ROCm wheels (torch) bundle their own runtime.
     mesa-vulkan-drivers libvulkan1 vulkan-tools \
-    # Remote Windows: FreeRDP on a private Xvfb display, xdotool for input
-    # (rdp.py); Pillow (python-tools stage) grabs the display.
-    freerdp3-x11 xdotool \
     && rm -rf /var/lib/apt/lists/*
 
 # GitHub CLI — agents working in repos need `gh` for PR/issue/auth flows.
@@ -216,7 +215,10 @@ RUN set -eux; \
         -o Acquire::CompressionTypes::Order=uncompressed update; \
     apt-get install -y --no-install-recommends \
         google-chrome-stable \
-        xvfb xauth x11-utils poppler-utils qpdf; \
+        xvfb xauth x11-utils poppler-utils qpdf \
+        # Remote Windows: FreeRDP on a private Xvfb display, xdotool for
+        # input (rdp.py). Network-facing, so it refreshes with this layer.
+        freerdp3-x11 xdotool; \
     rm -rf /var/lib/apt/lists/*; \
     google-chrome-stable --version
 
