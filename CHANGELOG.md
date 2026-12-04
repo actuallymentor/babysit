@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.24.0 — 2026-12-04
+
+### Added
+- Web Recover rows: ✕ Dismiss, so an interrupted session can be given up on instead of sitting there forever (closes it like `babysit close`; a still-running session is refused). The row clears at once.
+
+### Fixed
+- Recover: sessions no longer stuck as "Docker daemon differs" (Recover button greyed out in web) when the saved daemon ID is wrong but the launch's container is on this daemon; the record is repaired on recovery. Cause: a `~/.babysit` copied from another machine served that machine's cached daemon ID for 24 h. The cache is now per host.
+
 ## 2.23.3 — 2026-12-03
 
 ### Fixed

@@ -104,6 +104,25 @@ export const use_launch_environment = session => {
 
 }
 
+/**
+ * Fail unless this is the daemon that ran the launch. One that still holds the
+ * launch's container is that daemon whatever ID was saved: container IDs are
+ * unique, saved IDs can be wrong (a ~/.babysit copied between machines once
+ * lent every launch the old machine's cached ID). The record is then repaired.
+ */
+const confirm_daemon = async ( session, owner, message, { inspect, update } ) => {
+
+    if( owner.docker_id === session.docker_id ) return
+    if( !owner.docker_id || !session.container_id || !await inspect( session.container_id ) ) throw new Error( message )
+
+    // Dry-runs pass no update and leave the record as it was
+    if( !update ) return
+    log.info( `Session ${ session.babysit_id }: daemon ID ${ session.docker_id } → ${ owner.docker_id }, its container is here` )
+    update( session.babysit_id, { docker_id: owner.docker_id } )
+    session.docker_id = owner.docker_id
+
+}
+
 /** Recover one launch while holding the same workspace lock as manual start/resume. */
 export const recover_session = async ( record, flags = {}, {
     load = load_session,
@@ -145,7 +164,7 @@ export const recover_session = async ( record, flags = {}, {
         // Host launches own no container: the entry process stands in for it
         const host = is_host_session( session )
         const owner = host ? host_identity() : await identity()
-        if( owner.docker_id !== session.docker_id ) throw new Error( `Docker daemon differs from the original launch` )
+        await confirm_daemon( session, owner, `Docker daemon differs from the original launch`, { inspect, update: flags.dry_run ? null : update } )
         const agent_running = async () => host ? entry_alive( session ) : [ `running`, `paused` ].includes( await inspect( session.container_id ) )
         const container_left = async () => !host && await inspect( session.container_id || session.container_name )
         const active = ( await sessions( { strict: true } ) ).some( live => live.name === session.tmux_session )
@@ -322,6 +341,7 @@ async function recover_batch( cmd, { inspect = inspect_stored_sessions, recover 
 export const close_session = async ( session, { shutdown = false } = {}, {
     load = load_session, update = update_session, lock = acquire_session_lock,
     identity = docker_identity, sessions = list_sessions, pane = get_session_pane,
+    inspect = inspect_docker_container_state,
     stop = stop_docker_container, kill = kill_session, monitor_alive = is_monitor_alive,
     reconcile = recover_clone_container,
     unpause = container => set_container_paused( container, false ),
@@ -349,7 +369,7 @@ export const close_session = async ( session, { shutdown = false } = {}, {
             : { expected_open: false, close_reason: `user`, closed_at: new Date().toISOString() } )
         const host = is_host_session( latest )
         const owner = host ? host_identity() : await identity()
-        if( latest.docker_id && owner.docker_id !== latest.docker_id ) throw new Error( `Docker daemon differs from saved launch` )
+        if( latest.docker_id ) await confirm_daemon( latest, owner, `Docker daemon differs from saved launch`, { inspect, update } )
         const active = ( await sessions( { strict: true } ) ).some( live => live.name === latest.tmux_session )
         if( active ) {
             const target = await pane( latest.tmux_session )

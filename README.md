@@ -531,7 +531,7 @@ curl -H "Authorization: Bearer $BABYSIT_KEY" https://babysit.example.com/api/sta
 | `GET /api/threads/:id` · `/api/fleet` · `/api/asks` · `/api/brief` · `/api/prefs` · `/api/results` | Published thread / host documents |
 | `GET /api/stream` | SSE: `snapshot`, `sessions`, `host`, `thread:<id>` |
 | `POST /api/sessions/:id/messages` · `/queue` · `/keys` · `/actions` · `/report` | Write key only; `request_id` = retry-safe operation id. Report outcome → `session.report` |
-| `POST /api/host` | Lifecycle, prefs, asks, `archive` / `wake` / `unarchive`: `{ request_id?, kind, … }`; supported kinds in `/api/fleet` `host_kinds` |
+| `POST /api/host` | Lifecycle, prefs, asks, `archive` / `wake` / `unarchive` / `dismiss`: `{ request_id?, kind, … }`; supported kinds in `/api/fleet` `host_kinds` |
 | `POST /api/uploads` | Raw image (≤5 MB) → `{ id }` for message attachments |
 
 ## Transcript archive
