@@ -14,15 +14,13 @@ FROM node:${NODE_VERSION}-trixie-slim AS codex
 ARG CODEX_VERSION=latest
 RUN npm install -g "@openai/codex@${CODEX_VERSION}" && npm cache clean --force
 
-# OpenCode ships an AVX2 and a "baseline" binary; postinstall hardlinks the one
-# this CPU runs to bin/opencode.exe. Drop the other (~200 MB, never executed).
+# Babysit targets modern CPUs (AVX2): drop OpenCode's non-AVX2 "baseline"
+# binary (~200 MB). bin/opencode.exe is its own hardlink, so it survives.
 FROM node:${NODE_VERSION}-trixie-slim AS opencode
 ARG OPENCODE_VERSION=latest
 RUN npm install -g "opencode-ai@${OPENCODE_VERSION}" && npm cache clean --force \
     && cd /usr/local/lib/node_modules/opencode-ai \
-    && for pkg in node_modules/opencode-*; do \
-        [ "$pkg/bin/opencode" -ef bin/opencode.exe ] || rm -rf "$pkg"; \
-    done \
+    && rm -rf node_modules/opencode-linux-x64-baseline \
     && ./bin/opencode.exe --version
 
 # Playwright drives the image Chrome (`channel: 'chrome'`) and Puppeteer gets
