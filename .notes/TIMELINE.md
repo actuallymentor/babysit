@@ -304,3 +304,4 @@
 - 2026-12-01: Host P2–P4 pushed as branch feat/host-mode-p2-p4, PR #19 (2.17.0), CI green; not merged/released.
 - 2026-12-02: 2.19.3 hotfix pushed to main from a worktree off origin/main (Brief no longer auto-opens below 48rem). Feature branch still on 2.17.0; merge main before PR #19 lands.
 - 2026-12-04: Transcript error audit (3 weeks); findings in RESEARCH.md § Transcript error audit. No code changes yet.
+- 2026-12-04: Branch fix/github-https-git (2d498a7, 2.23.4, off main ab11fa2): GitHub host keys + HTTPS-via-gh rewrite. Verified in real image; not pushed.
