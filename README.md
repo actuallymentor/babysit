@@ -118,7 +118,7 @@ config:
 
 - Claude credentials: babysit's setup-token (or a babysit-configured API/Bedrock/Vertex route), never Claude's own `/login`. A competing route in Claude `settings.json` (user or project) refuses the launch (Codex sessions: warns, it only reaches nested claude). Nested `claude` in any shell keeps the session's account
 - Codex credentials: your own `${CODEX_HOME:-~/.codex}/auth.json`, used in place (or `CODEX_API_KEY`/`OPENAI_API_KEY`); none → launch asks, recovery skips
-- GitHub: host `gh` login (or `GH_TOKEN`) staged into the container. No SSH key in the session (`SSH_AUTH_SOCK`, `/workspace/.ssh_key`, `~/.ssh/id_*`) → `git@github.com:` remotes go over HTTPS via `gh`
+- GitHub: host `gh` login (or `GH_TOKEN`) staged into the container. `git@github.com:` remotes go over HTTPS via `gh` unless the workspace has a `.ssh_key`
 - Needs `tmux`, `git`, `python3` (≥3.9 Claude, ≥3.11 Codex) and the agent CLI on PATH (Codex: ≥0.171, `--no-daemon` + `--ws-token-sha256`; `claude` optional, for nested claude and the watchdog judge). No Docker needed: on a Docker-less box `list`/`watch`/`open` and resuming host sessions (numbered, YAML `host: true`) work; a Docker session there fails with "Docker not found … or run with --host"
 - Resume needs a native id (`babysit codex resume <uuid>`): `--continue`, `resume --last`, bare `resume`/`fork` (picker) are refused, since `~/.claude`/`~/.codex` are shared
 - Per-session files: `~/.babysit/sessions/<id>/` (0700; token and env snapshot removed at session end), `${XDG_STATE_HOME:-~/.local/state}/babysit/run/<id>/` (shims, hooks)

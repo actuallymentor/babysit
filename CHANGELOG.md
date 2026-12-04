@@ -3,11 +3,11 @@
 ## 2.24.0 — 2026-12-04
 
 ### Added
-- Image: Playwright (uses Chrome), `chromium` → Chrome, ffmpeg, ImageMagick, psql, CMake, PyYAML, `column`, `bc` (from a 3-week transcript audit)
-- Base prompt: brief worktree subagents to stay in their worktree (Claude Code refuses `cd /workspace`)
+- Image: Playwright (uses Chrome), `chromium` → Chrome, ffmpeg, ImageMagick, psql, CMake, PyYAML, `column`, `bc` (from a 3-week transcript audit; image ~+340 MB)
+- Base prompt (Docker + host): brief worktree subagents to stay in their worktree
 
 ### Fixed
-- GitHub SSH remotes: image trusts GitHub host keys; with no SSH key in the session, `git@github.com:` goes over HTTPS via `gh` (was "Host key verification failed")
+- GitHub SSH remotes: image trusts GitHub host keys; unless the workspace has a `.ssh_key`, `git@github.com:` goes over HTTPS via `gh` (was "Host key verification failed")
 
 ## 2.23.3 — 2026-12-03
 

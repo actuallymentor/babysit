@@ -140,6 +140,12 @@ describe( `host system prompt`, () => {
         expect( prompt.replace( `No container:`, `` ).replace( `never use sudo`, `` ) ).not.toMatch( container_only )
     } )
 
+    it( `briefs worktree subagents about the real workspace, not /workspace`, () => {
+        const prompt = build_system_prompt( { host: true }, { workspace } )
+        expect( prompt ).toContain( `paths into ${ workspace } itself` )
+        expect( base ).toContain( `paths into /workspace itself` )
+    } )
+
     it( `uses real paths in host clone and yolo prompts`, () => {
         const prompt = build_system_prompt( { host: true, clone: true, yolo: true }, { workspace, original } )
         expect( prompt ).toContain( `Clone: ${ workspace } is a copy of ${ original }. Work in ${ workspace }. Modify ${ original } only when explicitly instructed.` )
