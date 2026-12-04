@@ -80,6 +80,7 @@ describe( `web threads protocol`, () => {
             { kind: `close`, babysit_id: `b1`, epoch: `e1` },
             { kind: `resume`, thread_id: `t1` },
             { kind: `recover`, babysit_id: `b1` },
+            { kind: `dismiss`, babysit_id: `b1` },
             { kind: `restart`, babysit_id: `b1`, epoch: `e1`, force: true },
             { kind: `freeze`, babysit_id: `b1`, epoch: `e1`, unfreeze: true },
             { kind: `archive`, babysit_id: `b1`, epoch: `e1` },

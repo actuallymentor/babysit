@@ -31,9 +31,10 @@ import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
  *   freeze   { babysit_id, epoch, unfreeze? }
  *   resume   { babysit_id }                              latest launch of a dormant thread
  *   recover  { babysit_id }
+ *   dismiss  { babysit_id }                              closes an interrupted launch so it is never recovered
  */
 
-export const OP_KINDS = [ `launch`, `close`, `archive`, `restart`, `freeze`, `resume`, `recover` ]
+export const OP_KINDS = [ `launch`, `close`, `archive`, `restart`, `freeze`, `resume`, `recover`, `dismiss` ]
 
 // The child already holds the lifecycle lock when it calls close_session
 const held = () => () => {}
@@ -88,6 +89,7 @@ export const run_web_op = async ( op, {
     resume = cmd_resume,
     freeze = cmd_freeze,
     recover = cmd_recover,
+    load = load_exact,
     roots = () => read_web_roots().roots,
     chdir = directory => process.chdir( directory ),
     bridge_dir = WEB_BRIDGE_DIR,
@@ -194,6 +196,14 @@ export const run_web_op = async ( op, {
         if( !result ) throw new Error( `Nothing to recover` )
         if( result.status === `blocked` ) throw new Error( result.reason || `Recovery is blocked` )
         return { message: `Recovery: ${ result.status }`, ref: { babysit_id: result.recovered_id || op.babysit_id } }
+    }
+
+    case `dismiss`: {
+        // Same as a person's close: marked closed first, leftover container stopped
+        const session = load( op.babysit_id )
+        if( !session ) throw new Error( `Session not found` )
+        await close( session, {}, { stop } )
+        return { message: `Dismissed; it will not be recovered`, ref: { babysit_id: op.babysit_id } }
     }
 
     default:

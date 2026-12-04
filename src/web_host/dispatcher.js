@@ -46,7 +46,7 @@ const OP_FILE_TTL_MS = 7 * 24 * 60 * 60_000
 const WAKE_SCAN_MS = 30_000
 
 const FENCED = [ `close`, `restart`, `account`, `freeze`, `archive` ]
-const LIFECYCLE = [ `launch`, `close`, `restart`, `account`, `freeze`, `resume`, `recover`, `archive`, `wake` ]
+const LIFECYCLE = [ `launch`, `close`, `restart`, `account`, `freeze`, `resume`, `recover`, `dismiss`, `archive`, `wake` ]
 
 const INTERRUPTED_MESSAGE = `Interrupted by a dispatcher restart; check the result before retrying`
 const NOT_STARTED_MESSAGE = `Interrupted by a dispatcher restart before it started; try again`
@@ -285,6 +285,13 @@ export const create_dispatcher = ( {
             const session = load_exact( request.babysit_id, load ) || refuse( `Session not found` )
             authorized( session_original_workspace( session ) )
             return { op: { kind: `recover`, babysit_id: session.babysit_id }, message: `Recovering…`, ref: { babysit_id: session.babysit_id } }
+        }
+
+        case `dismiss`: {
+            // A Recover row given up on; a running session is closed, not dismissed
+            const session = load_exact( request.babysit_id, load ) || refuse( `Session not found` )
+            if( session.tmux_session && ( await live_tmux() ).has( session.tmux_session ) ) refuse( `That session is still running; close it instead` )
+            return { op: { kind: `dismiss`, babysit_id: session.babysit_id }, message: `Dismissing…`, ref: { babysit_id: session.babysit_id } }
         }
 
         case `prefs`:

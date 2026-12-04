@@ -2,6 +2,9 @@
 
 ## 2.23.3 — 2026-12-03
 
+### Added
+- Web Recover rows: ✕ Dismiss, so an interrupted session can be given up on instead of sitting there forever (closes it like `babysit close`; a still-running session is refused). The row clears at once.
+
 ### Fixed
 - Release agent image publishes again: docker merge job no longer skipped by the skipped tests gate (2.23.2 shipped binaries + web image only)
 

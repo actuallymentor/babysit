@@ -202,6 +202,26 @@ describe( `publisher`, () => {
         expect( world.files.fleet.recover ).toEqual( [ { id: `done-1`, name: `Finished`, status: `blocked`, blockers: [ `Intentionally closed` ] } ] )
     } )
 
+    it( `drops a dismissed (closed) launch from Recover at the next publish`, async () => {
+        const records = [
+            { babysit_id: `gone-1`, agent: `claude`, name: `Given up`, original_pwd: `/code/app`, tmux_session: `babysit-gone`, started_at: `2026-11-29T08:00:00.000Z` },
+            { babysit_id: `lost-1`, agent: `claude`, name: `Crashed`, original_pwd: `/code/app`, tmux_session: `babysit-lost`, started_at: `2026-11-29T08:00:00.000Z` },
+        ]
+        const world = make_publisher( {
+            sessions: () => records,
+            recover_candidates: async () => [ { id: `gone-1`, status: `recoverable` }, { id: `lost-1`, status: `recoverable` } ],
+        } )
+        await world.publisher.publish_all()
+        await world.publisher.settled()
+        await world.publisher.publish_all()
+        expect( world.files.fleet.recover.map( candidate => candidate.id ) ).toEqual( [ `gone-1`, `lost-1` ] )
+
+        // No wait for the slow candidate refresh
+        Object.assign( records[0], { expected_open: false, close_reason: `user` } )
+        await world.publisher.publish_all()
+        expect( world.files.fleet.recover.map( candidate => candidate.id ) ).toEqual( [ `lost-1` ] )
+    } )
+
     it( `keeps archived threads out of Recover`, async () => {
         const world = make_publisher( {
             sessions: () => [
