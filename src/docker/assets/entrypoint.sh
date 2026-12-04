@@ -74,6 +74,22 @@ find /home/node/.npm /home/node/.npm-global /home/node/.cache -maxdepth 0 -uid 0
 # Mark /workspace as safe for git — write to node's ~/.gitconfig, not root's.
 gosu node git config --global --add safe.directory /workspace 2>/dev/null || true
 
+# GitHub over HTTPS when the container holds no SSH identity. Host keys are
+# not mounted, so `git@github.com:` remotes fail with "Host key verification
+# failed" (or, past that, no key). Rewrite them to HTTPS and let gh answer for
+# credentials: it reads GH_TOKEN or the staged hosts.yml at call time, so a
+# token set later by ~/.babysitrc still counts. A workspace `.ssh_key` or an
+# agent socket means SSH is intended: leave remotes alone.
+if [ -z "${SSH_AUTH_SOCK:-}" ] && [ ! -f /workspace/.ssh_key ] \
+    && ! ls /home/node/.ssh/id_* >/dev/null 2>&1; then
+    gosu node sh -c '
+        git config --global url."https://github.com/".insteadOf "git@github.com:"
+        git config --global --add url."https://github.com/".insteadOf "ssh://git@github.com/"
+        git config --global --replace-all credential."https://github.com".helper ""
+        git config --global --add credential."https://github.com".helper "!gh auth git-credential"
+    ' 2>/dev/null || true
+fi
+
 # Fix ownership on isolated node_modules if present
 if [ "${BABYSIT_NM_ISOLATED:-0}" = "1" ] && [ -d /workspace/node_modules ]; then
     chown -R "$HOST_UID:$HOST_GID" /workspace/node_modules 2>/dev/null || true

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.23.4 — 2026-12-04
+
+### Fixed
+- GitHub SSH remotes: image trusts GitHub host keys; with no SSH key in the session, `git@github.com:` goes over HTTPS via `gh` (was "Host key verification failed")
+
 ## 2.23.3 — 2026-12-03
 
 ### Fixed
