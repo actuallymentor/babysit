@@ -3,7 +3,7 @@
  * the native /model and /effort pickers. The shared loops live in
  * src/babysit/activity.js and src/control/terminal.js.
  */
-import { clean, pane_tail, unsupported, wait_for } from '../../control/terminal_kit.js'
+import { POLL_MS, clean, pane_tail, unsupported, wait_for } from '../../control/terminal_kit.js'
 
 /**
  * Activity from Claude's footer, once the shared interrupt scan found nothing.
@@ -83,7 +83,8 @@ const selected_row = rows => rows.find( row => row.selected )?.number
 //   move_ms   a step toward the target row must redraw the cursor
 //   expand_ms "More models" must open after Enter
 //   edge_ms   no redraw this long means the cursor sits at a non-wrapping edge
-export const CLAUDE_TIMING = { move_ms: 2_000, expand_ms: 2_000, edge_ms: 500 }
+//   poll_ms   gap between pane captures while waiting
+export const CLAUDE_TIMING = { move_ms: 2_000, expand_ms: 2_000, edge_ms: 500, poll_ms: POLL_MS }
 
 // Cursor order across numbered rows and Claude's "More models" expander,
 // which carries no number. It ranks half a step after the row above it.
@@ -100,7 +101,7 @@ const move_to = async ( rows, number, send_keys, capture, parse, timing = CLAUDE
     const moved = rank_of => rank_of !== undefined && rank_of !== rank
     for( let step = 0; rank !== number && step < 40; step++ ) {
         await send_keys( key )
-        const next = cursor_rank( parse( await wait_for( capture, screen => moved( cursor_rank( parse( screen ) ) ), timing.move_ms ) ) )
+        const next = cursor_rank( parse( await wait_for( capture, screen => moved( cursor_rank( parse( screen ) ) ), timing.move_ms, timing.poll_ms ) ) )
         if( next === undefined || !toward( next ) ) break
         rank = next
     }
@@ -161,7 +162,7 @@ const scan_claude_models = async ( picker, capture, send_keys, timing = CLAUDE_T
             if( before.expander && !before.expanded ) {
                 if( !/Enter to expand/i.test( screen ) ) throw new Error( `Claude's '${ before.label }' row did not offer to expand.` )
                 await send_keys( `Enter` )
-                screen = await wait_for( capture, next => claude_rows( next ).some( row => row.selected && row.expanded ), timing.expand_ms )
+                screen = await wait_for( capture, next => claude_rows( next ).some( row => row.selected && row.expanded ), timing.expand_ms, timing.poll_ms )
                 remember()
                 visited.clear()
                 visited.add( before.rank )
@@ -172,7 +173,7 @@ const scan_claude_models = async ( picker, capture, send_keys, timing = CLAUDE_T
                 screen = await wait_for( capture, next => {
                     const rank = cursor_rank( claude_rows( next ) )
                     return rank !== undefined && rank !== before.rank
-                }, timing.edge_ms )
+                }, timing.edge_ms, timing.poll_ms )
             } catch {
                 screen = await capture()
                 if( cursor_rank( claude_rows( screen ) ) === before.rank ) break
@@ -295,14 +296,14 @@ const claude_confirmations = ( screen, operation, selected ) => {
 // cannot distinguish that from a cancelled switch restoring an old notice.
 // In that ambiguous case, reopen the native picker and read its initial value;
 // never move it, and Escape restores the composer without changing settings.
-const claude_readback = async ( { operation, selected, capture, send_text, send_keys, timeout_ms, reacquire } ) => {
+const claude_readback = async ( { operation, selected, capture, send_text, send_keys, timeout_ms, reacquire, timing = CLAUDE_TIMING } ) => {
     // The first picker has closed. A person may have started a draft or opened
     // a dialog meanwhile; reacquire permission to use the composer now.
     await reacquire()
     await send_text( `/${ operation }` )
     const picker = await wait_for( capture, screen => operation === `model`
         ? selected_row( claude_rows( screen ) ) !== undefined
-        : /(?:^|\n)\s*Effort\s*(?:\n|$)/i.test( screen ) && effort_labels( screen ).length > 0, timeout_ms )
+        : /(?:^|\n)\s*Effort\s*(?:\n|$)/i.test( screen ) && effort_labels( screen ).length > 0, timeout_ms, timing.poll_ms )
     let matches = false
     if( operation === `model` ) {
         const row = claude_rows( picker ).find( row => row.selected )
@@ -319,7 +320,7 @@ const claude_readback = async ( { operation, selected, capture, send_text, send_
         matches = slider >= 0 && cursor >= 0 && current === selected
     }
     await send_keys( `Escape` )
-    await wait_for( capture, screen => !/(?:^|\n)\s*(?:Select model|Effort)\s*(?:\n|$)/i.test( screen ), timeout_ms )
+    await wait_for( capture, screen => !/(?:^|\n)\s*(?:Select model|Effort)\s*(?:\n|$)/i.test( screen ), timeout_ms, timing.poll_ms )
     return matches
 }
 
@@ -330,7 +331,7 @@ const control = async ( { operation, value, target, capture, send_text, send_key
         ? screen => selected_row( claude_rows( screen ) ) !== undefined
             || owned_dialog( screen ) && claude_rows( screen ).length > 0
         : screen => /(?:^|\n)\s*Effort\s*(?:\n|$)/i.test( screen )
-    const picker = await wait_for( capture, ready, timeout_ms )
+    const picker = await wait_for( capture, ready, timeout_ms, timing.poll_ms )
 
     const rows = operation === `model` ? await scan_claude_models( picker, capture, send_keys, timing ) : []
     if( !value ) {
@@ -350,16 +351,16 @@ const control = async ( { operation, value, target, capture, send_text, send_key
         selected = value
     }
 
-    let result = await wait_for( capture, screen => claude_cache_warning( screen ) || claude_confirmations( screen, operation, selected ).length, timeout_ms )
+    let result = await wait_for( capture, screen => claude_cache_warning( screen ) || claude_confirmations( screen, operation, selected ).length, timeout_ms, timing.poll_ms )
     if( claude_cache_warning( result ) ) {
         if( !/Yes, switch to/i.test( result ) ) throw new Error( `Claude opened an unexpected confirmation dialog.` )
         await send_keys( `Enter` )
-        result = await wait_for( capture, screen => claude_confirmations( screen, operation, selected ).length, timeout_ms )
+        result = await wait_for( capture, screen => claude_confirmations( screen, operation, selected ).length, timeout_ms, timing.poll_ms )
     }
     const before = claude_confirmations( screen_before, operation, selected )
     const after = claude_confirmations( result, operation, selected )
     const fresh = after.some( notice => !before.includes( notice ) )
-    if( !fresh && !await claude_readback( { operation, selected, capture, send_text, send_keys, timeout_ms, reacquire } ) ) {
+    if( !fresh && !await claude_readback( { operation, selected, capture, send_text, send_keys, timeout_ms, reacquire, timing } ) ) {
         throw new Error( `Claude did not confirm its new ${ operation }.` )
     }
     const old_effort = screen_before.match( /\b(low|medium|high|xhigh|max) · \/effort/i )?.[ 1 ]

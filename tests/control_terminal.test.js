@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs'
 import { terminal_control as live_terminal_control } from '../src/control/terminal.js'
 
 // The doubles below redraw synchronously, so Claude's generous production
-// picker waits (2s per step, 500ms per edge) only cost wall time here.
-// Steps stay above the 100ms capture poll so one missed redraw is tolerated.
-const FAST_PICKER = { move_ms: 300, expand_ms: 300, edge_ms: 20 }
+// picker waits (2s per step, 500ms per edge, 100ms capture poll) only cost
+// wall time here. Steps stay far above the poll, so a missed redraw is tolerated.
+const FAST_PICKER = { move_ms: 300, expand_ms: 300, edge_ms: 20, poll_ms: 2 }
 const terminal_control = options => live_terminal_control( { timing: FAST_PICKER, ...options } )
 
 const callbacks = ( first, transition ) => {
@@ -339,7 +339,7 @@ describe( `native terminal controls`, () => {
             await io.send_keys( key )
             pressed ||= key === `s`
         }
-        await expect( terminal_control( { agent: `claude`, operation: `model`, value: `opus-5`, busy: true, timeout_ms: 300, send_text: io.send_text, capture, send_keys } ) ).rejects.toThrow( `timed out` )
+        await expect( terminal_control( { agent: `claude`, operation: `model`, value: `opus-5`, busy: true, timeout_ms: 50, send_text: io.send_text, capture, send_keys } ) ).rejects.toThrow( `timed out` )
         expect( io.sent.at( -1 ) ).toEqual( [ `keys`, `s` ] )
     } )
 

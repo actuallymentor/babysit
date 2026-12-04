@@ -436,14 +436,14 @@ main()
         } )
 
         it( `bounds the file by keeping the newest whole lines with monotonic seq`, () => {
-            // A 4 KiB bound stands in for 256 KiB: same code path, fewer processes
-            writeFileSync( helper, COMPLETION_HELPER_SOURCE.replace( `EVENTS_MAX_BYTES = 256 * 1024`, `EVENTS_MAX_BYTES = 4096` ) )
-            const payloads = Array.from( { length: 40 }, ( _, index ) => ( { hook_event_name: `UserPromptSubmit`, session_id: `root`, prompt_id: `p${ index }-${ `x`.repeat( 100 ) }` } ) )
+            // A 2 KiB bound stands in for 256 KiB: same code path, fewer processes
+            writeFileSync( helper, COMPLETION_HELPER_SOURCE.replace( `EVENTS_MAX_BYTES = 256 * 1024`, `EVENTS_MAX_BYTES = 2048` ) )
+            const payloads = Array.from( { length: 20 }, ( _, index ) => ( { hook_event_name: `UserPromptSubmit`, session_id: `root`, prompt_id: `p${ index }-${ `x`.repeat( 100 ) }` } ) )
             execute( `claude`, payloads )
-            expect( readFileSync( join( directory, `output`, `events.jsonl` ) ).length ).toBeLessThanOrEqual( 4096 )
+            expect( readFileSync( join( directory, `output`, `events.jsonl` ) ).length ).toBeLessThanOrEqual( 2048 )
             const kept = events()
-            expect( kept.length ).toBeLessThan( 41 )
-            expect( kept.at( -1 ) ).toMatchObject( { seq: 41, turn_id: `p39-${ `x`.repeat( 100 ) }` } )
+            expect( kept.length ).toBeLessThan( 21 )
+            expect( kept.at( -1 ) ).toMatchObject( { seq: 21, turn_id: `p19-${ `x`.repeat( 100 ) }` } )
             kept.forEach( ( event, index ) => index && expect( event.seq ).toBe( kept[ index - 1 ].seq + 1 ) )
         }, 30_000 )
 

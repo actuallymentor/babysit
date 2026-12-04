@@ -135,15 +135,19 @@ const opencode_model_footer_matches = ( screen, target ) => {
     return line.includes( target.name ) && line.toLowerCase().includes( target.provider_id.toLowerCase() )
 }
 
-const control = async ( { operation, value, target, capture, send_text, send_keys, timeout_ms } ) => {
+const control = async ( { operation, value, target, capture, send_text, send_keys, timeout_ms, timing } ) => {
+
+    // Every wait shares one deadline and the (test-overridable) capture cadence
+    const until = predicate => wait_for( capture, predicate, timeout_ms, timing?.poll_ms )
+
     if( operation !== `model` ) throw unsupported( `OpenCode effort uses its managed inference hook.` )
     if( !value ) throw unsupported( `OpenCode model listing comes from the active provider catalog.` )
     if( !target?.name ) throw new Error( `OpenCode model selection needs a resolved catalog target.` )
 
     await send_text( `/models` )
-    await wait_for( capture, screen => /Select model\s+esc/i.test( screen ), timeout_ms )
+    await until( screen => /Select model\s+esc/i.test( screen ) )
     await send_keys( `-l`, target.name )
-    const picker = await wait_for( capture, screen => opencode_picker_search( screen, `Select model`, target.name ), timeout_ms )
+    const picker = await until( screen => opencode_picker_search( screen, `Select model`, target.name ) )
     const rows = opencode_rows( picker )
     const [ first ] = rows
     if( !first || first.name !== target.name || clean( first.provider ) !== clean( target.provider_id ) ) {
@@ -151,18 +155,18 @@ const control = async ( { operation, value, target, capture, send_text, send_key
     }
     await send_keys( `Enter` )
     const { effort } = target
-    const next = await wait_for( capture, screen => /Select variant\s+esc/i.test( screen ) || opencode_model_footer_matches( screen, target ), timeout_ms )
+    const next = await until( screen => /Select variant\s+esc/i.test( screen ) || opencode_model_footer_matches( screen, target ) )
     if( /Select variant\s+esc/i.test( next ) ) {
         if( effort && effort !== `default` && target.efforts?.includes( effort ) ) {
             await send_keys( `-l`, effort )
-            const filtered = await wait_for( capture, screen => opencode_picker_search( screen, `Select variant`, effort ), timeout_ms )
+            const filtered = await until( screen => opencode_picker_search( screen, `Select variant`, effort ) )
             const lines = filtered.split( `\n` ).map( line => line.trim() )
             const options = lines.filter( line => [ `Default`, ...target.efforts ].includes( line ) )
             if( options[ 0 ] !== effort ) throw new Error( `OpenCode variant '${ effort }' was not the first exact picker result.` )
             await send_keys( `Enter` )
         } else await send_keys( `Escape` )
     }
-    const result = await wait_for( capture, screen => opencode_model_footer_matches( screen, target ), timeout_ms )
+    const result = await until( screen => opencode_model_footer_matches( screen, target ) )
     if( !opencode_footer_matches( result, target, effort ) ) {
         throw unsupported( `OpenCode kept ${ target.name } but did not select its ${ effort } variant. Choose another model first, then retry.` )
     }
