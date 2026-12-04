@@ -78,9 +78,10 @@ gosu node git config --global --add safe.directory /workspace 2>/dev/null || tru
 # `git@github.com:` remotes fail ("Host key verification failed", then no key).
 # Rewrite them to HTTPS and let gh answer credentials: it reads GH_TOKEN or the
 # staged hosts.yml at call time, so a token set later by ~/.babysitrc counts.
-# System scope is Babysit's own: the user's ~/.gitconfig is never touched, and
-# `GIT_CONFIG_NOSYSTEM=1` opts a deliberate SSH push out. Reset each boot so a
-# restarted container never stacks entries.
+# System scope is Babysit's own: the user's ~/.gitconfig is never touched. An
+# explicit `ssh://git@github.com:22/…` remote matches neither rule and stays SSH
+# (GIT_CONFIG_NOSYSTEM would also drop Debian's LFS filters). Reset each boot
+# so a restarted container never stacks entries.
 git config --system --unset-all url."https://github.com/".insteadOf 2>/dev/null || true
 git config --system --unset-all credential."https://github.com".helper 2>/dev/null || true
 git config --system --add url."https://github.com/".insteadOf "git@github.com:"

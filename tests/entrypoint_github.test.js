@@ -35,6 +35,7 @@ describe( `entrypoint GitHub transport`, () => {
         expect( git( `config`, `--system`, `--get-all`, `url.https://github.com/.insteadOf` ) ).toEqual( [ `git@github.com:`, `ssh://git@github.com/` ] )
         expect( git( `config`, `--system`, `--get-all`, `credential.https://github.com.helper` ) ).toEqual( [ `!gh auth git-credential` ] )
         expect( git( `ls-remote`, `--get-url`, `git@github.com:a/b.git` ) ).toEqual( [ `https://github.com/a/b.git` ] )
+        expect( git( `ls-remote`, `--get-url`, `ssh://git@github.com:22/a/b.git` ) ).toEqual( [ `ssh://git@github.com:22/a/b.git` ] )
     } )
 
     it( `never stacks entries across restarts`, () => {

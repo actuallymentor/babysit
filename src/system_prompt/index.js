@@ -15,7 +15,7 @@ const babysit_commands = `Use \`babysit model\` and \`babysit effort\` to inspec
  * @param {string} workspace - The main checkout the subagents must not touch
  * @returns {string} Briefing fragment
  */
-export const worktree_subagents = workspace => `Subagents in their own git worktree: brief each with its worktree path and to run everything there: never \`cd\` to or \`git -C\` the main checkout (${ workspace }), which some harnesses refuse.`
+export const worktree_subagents = workspace => `Subagents in their own git worktree: brief each to run everything from its starting directory (its worktree; \`git rev-parse --show-toplevel\` gives the path), never \`cd\` to or \`git -C\` the main checkout (${ workspace }), which some harnesses refuse.`
 
 export const base = `${ DOCKER_PROMPT_MARKER } Workspace: /workspace. Passwordless sudo available. First, before anything else, read ~/.agents/AGENTS.md if it exists. Never add Co-Authored-By commit lines.
 
