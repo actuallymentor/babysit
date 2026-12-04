@@ -305,3 +305,4 @@
 - 2026-12-02: 2.19.3 hotfix pushed to main from a worktree off origin/main (Brief no longer auto-opens below 48rem). Feature branch still on 2.17.0; merge main before PR #19 lands.
 - 2026-12-04: Transcript error audit (3 weeks); findings in RESEARCH.md § Transcript error audit. No code changes yet.
 - 2026-12-04: Branch fix/github-https-git (off main ab11fa2), now 2.24.0: GitHub host keys + HTTPS-via-gh rewrite (verified in real image), audit deps (playwright, chromium→chrome links, ffmpeg, imagemagick, psql, cmake, pyyaml, column, bc; ~200 MB), worktree-subagent prompt line. User chose to include ffmpeg/psql/cmake. Not pushed.
+- 2026-12-04: Councils (5 personas, 6 models, Astra elite) on fix/github-https-git: final 861bca7 (system-scope git transport, ssh://:22 opt-out, sandboxed Playwright, build-only download skip, entrypoint regression test). Final ratings 8–9. Not pushed.
