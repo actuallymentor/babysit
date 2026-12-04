@@ -41,6 +41,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     # demand for native builds, repository work, and runtime diagnostics.
     pkgconf psmisc socat acl inotify-tools entr \
     shfmt git-filter-repo universal-ctags \
+    # Seen missing in session transcripts (2026-12 audit): `column`, `bc`,
+    # PyYAML, image and video conversion, Postgres client, CMake builds.
+    bsdextrautils bc python3-yaml imagemagick ffmpeg postgresql-client cmake \
     # GPU userland for host passthrough (/dev/dri, /dev/kfd): Mesa's Vulkan
     # drivers (RADV covers AMD incl. Strix Halo) + vulkaninfo to check them.
     # ROCm itself is GBs; ROCm wheels (torch) bundle their own runtime.
@@ -204,6 +207,7 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/statusline.sh /opt/baby
 # Shell downloads while keeping one current, multi-arch browser in the image.
 ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome-stable
 ENV PUPPETEER_SKIP_DOWNLOAD=true
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 
 # Codex (OpenAI) and Puppeteer — refresh together via npm as root.
 # Corepack gives agents pnpm/yarn when project package-manager metadata expects
@@ -212,9 +216,13 @@ ENV PUPPETEER_SKIP_DOWNLOAD=true
 # Keep bundled CLIs outside the persistent user npm volume. OpenCode uses npm
 # to avoid the shell installer's unauthenticated GitHub release lookup.
 RUN corepack enable \
-    && npm install -g @openai/codex@latest opencode-ai@latest puppeteer \
+    && npm install -g @openai/codex@latest opencode-ai@latest puppeteer playwright \
     && mkdir -p /node_modules \
-    && ln -s "$(npm root -g)/puppeteer" /node_modules/puppeteer
+    && ln -s "$(npm root -g)/puppeteer" /node_modules/puppeteer \
+    && ln -s "$(npm root -g)/playwright" /node_modules/playwright \
+    # Agents look for Chromium by name; Chrome answers for it
+    && ln -s /usr/bin/google-chrome-stable /usr/local/bin/chromium \
+    && ln -s /usr/bin/google-chrome-stable /usr/local/bin/chromium-browser
 
 # uiautomator2 (+ adbutils): the standard Python driver for Android UI
 # control over adb — taps, swipes, text, element queries, screenshots.
@@ -280,6 +288,7 @@ RUN set -eux; \
         pkgconf pkg-config pstree fuser killall socat getfacl setfacl \
         inotifywait inotifywatch entr shfmt git-filter-repo \
         ctags ctags-universal readtags qpdf \
+        column bc convert identify ffmpeg psql cmake chromium chromium-browser \
         codex claude opencode babysit babysit-claude-token \
     ; do \
         gosu node sh -c 'command -v "$1"' babysit-command "$cmd"; \
@@ -296,6 +305,8 @@ RUN set -eux; \
     google-chrome-stable --version; \
     gosu node node -e 'const p = require("puppeteer"); if (typeof p.launch !== "function") process.exit(1)'; \
     gosu node node --input-type=module -e 'import p from "puppeteer"; if (typeof p.launch !== "function") process.exit(1)'; \
+    gosu node node --input-type=module -e 'import { chromium } from "playwright"; if (typeof chromium.launch !== "function") process.exit(1)'; \
+    gosu node python3 -c 'import yaml'; \
     gosu node bash -lc 'source "$NVM_DIR/nvm.sh" && command -v nvm'
 
 ARG BABYSIT_VERSION=unknown

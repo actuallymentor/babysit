@@ -1,6 +1,10 @@
 # Changelog
 
-## 2.23.4 — 2026-12-04
+## 2.24.0 — 2026-12-04
+
+### Added
+- Image: Playwright (uses Chrome), `chromium` → Chrome, ffmpeg, ImageMagick, psql, CMake, PyYAML, `column`, `bc` (from a 3-week transcript audit)
+- Base prompt: brief worktree subagents to stay in their worktree (Claude Code refuses `cd /workspace`)
 
 ### Fixed
 - GitHub SSH remotes: image trusts GitHub host keys; with no SSH key in the session, `git@github.com:` goes over HTTPS via `gh` (was "Host key verification failed")

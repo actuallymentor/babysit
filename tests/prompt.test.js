@@ -43,7 +43,7 @@ describe( `build_system_prompt`, () => {
     it( `returns the spec base prompt when no mode flags are set`, () => {
         const prompt = build_system_prompt( {} )
         expect( prompt ).toContain( `Running inside a Babysit container` )
-        expect( prompt ).toContain( `Puppeteer is installed` )
+        expect( prompt ).toContain( `Puppeteer and Playwright are installed` )
         expect( prompt ).toContain( `xvfb-run -a` )
         expect( prompt ).toContain( `never \`--no-sandbox\`` )
         expect( prompt ).toContain( `Never add Co-Authored-By commit lines` )

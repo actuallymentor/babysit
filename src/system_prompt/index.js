@@ -11,7 +11,9 @@ const babysit_commands = `Use \`babysit model\` and \`babysit effort\` to inspec
 
 export const base = `${ DOCKER_PROMPT_MARKER } Workspace: /workspace. Passwordless sudo available. First, before anything else, read ~/.agents/AGENTS.md if it exists. Never add Co-Authored-By commit lines.
 
-Browser automation: Puppeteer is installed. Use \`xvfb-run -a\` for headful Chrome; never \`--no-sandbox\`.
+Browser automation: Puppeteer and Playwright are installed (Playwright: \`channel: 'chrome'\`, no browser download). Use \`xvfb-run -a\` for headful Chrome; never \`--no-sandbox\`.
+
+Worktree subagents: tell each one its worktree path and to run every command there with relative paths, never \`cd /workspace\`, \`git -C /workspace\` or absolute \`/workspace/…\` paths; Claude Code refuses those.
 
 ${ babysit_commands }`
 
