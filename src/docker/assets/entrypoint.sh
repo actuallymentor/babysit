@@ -74,20 +74,18 @@ find /home/node/.npm /home/node/.npm-global /home/node/.cache -maxdepth 0 -uid 0
 # Mark /workspace as safe for git — write to node's ~/.gitconfig, not root's.
 gosu node git config --global --add safe.directory /workspace 2>/dev/null || true
 
-# GitHub over HTTPS unless the workspace brings an SSH key. No SSH identity
-# reaches a Docker session, so `git@github.com:` remotes fail ("Host key
-# verification failed", then no key). gh answers HTTPS credentials on every
-# boot: it reads GH_TOKEN or the staged hosts.yml at call time, so a token set
-# later by ~/.babysitrc still counts. The rewrite is reset each boot, so a
-# restarted container never stacks entries and a `.ssh_key` added later wins.
-gosu node sh -c '
-    git config --global --unset-all url."https://github.com/".insteadOf || true
-    git config --global --replace-all credential."https://github.com".helper "" || true
-    git config --global --add credential."https://github.com".helper "!gh auth git-credential" || true
-    [ -f /workspace/.ssh_key ] && exit 0
-    git config --global --add url."https://github.com/".insteadOf "git@github.com:"
-    git config --global --add url."https://github.com/".insteadOf "ssh://git@github.com/"
-' 2>/dev/null || true
+# GitHub over HTTPS. No SSH identity reaches a Docker session, so
+# `git@github.com:` remotes fail ("Host key verification failed", then no key).
+# Rewrite them to HTTPS and let gh answer credentials: it reads GH_TOKEN or the
+# staged hosts.yml at call time, so a token set later by ~/.babysitrc counts.
+# System scope is Babysit's own: the user's ~/.gitconfig is never touched, and
+# `GIT_CONFIG_NOSYSTEM=1` opts a deliberate SSH push out. Reset each boot so a
+# restarted container never stacks entries.
+git config --system --unset-all url."https://github.com/".insteadOf 2>/dev/null || true
+git config --system --unset-all credential."https://github.com".helper 2>/dev/null || true
+git config --system --add url."https://github.com/".insteadOf "git@github.com:"
+git config --system --add url."https://github.com/".insteadOf "ssh://git@github.com/"
+git config --system --add credential."https://github.com".helper "!gh auth git-credential"
 
 # Fix ownership on isolated node_modules if present
 if [ "${BABYSIT_NM_ISOLATED:-0}" = "1" ] && [ -d /workspace/node_modules ]; then

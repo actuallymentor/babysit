@@ -207,7 +207,6 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/statusline.sh /opt/baby
 # Shell downloads while keeping one current, multi-arch browser in the image.
 ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome-stable
 ENV PUPPETEER_SKIP_DOWNLOAD=true
-ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 
 # Codex (OpenAI) and Puppeteer — refresh together via npm as root.
 # Corepack gives agents pnpm/yarn when project package-manager metadata expects
@@ -216,7 +215,9 @@ ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 # Keep bundled CLIs outside the persistent user npm volume. OpenCode uses npm
 # to avoid the shell installer's unauthenticated GitHub release lookup.
 RUN corepack enable \
-    && npm install -g @openai/codex@latest opencode-ai@latest puppeteer playwright \
+    # Playwright drives the image Chrome (`channel: 'chrome'`); skip its browser
+    # download here only, so projects pinning Playwright still fetch their own
+    && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install -g @openai/codex@latest opencode-ai@latest puppeteer playwright \
     && mkdir -p /node_modules \
     && ln -s "$(npm root -g)/puppeteer" /node_modules/puppeteer \
     && ln -s "$(npm root -g)/playwright" /node_modules/playwright \

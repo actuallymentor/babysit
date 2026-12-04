@@ -4,10 +4,10 @@
 
 ### Added
 - Image: Playwright (uses Chrome), `chromium` → Chrome, ffmpeg, ImageMagick, psql, CMake, PyYAML, `column`, `bc` (from a 3-week transcript audit; image ~+340 MB)
-- Base prompt (Docker + host): brief worktree subagents to stay in their worktree
+- Base prompt (Docker + host): brief worktree subagents to stay in their worktree; Playwright launches sandboxed (`chromiumSandbox: true`)
 
 ### Fixed
-- GitHub SSH remotes: image trusts GitHub host keys; unless the workspace has a `.ssh_key`, `git@github.com:` goes over HTTPS via `gh` (was "Host key verification failed")
+- GitHub SSH remotes: image trusts GitHub host keys; `git@github.com:` goes over HTTPS via `gh` (system git config, user config untouched) (was "Host key verification failed")
 
 ## 2.23.3 — 2026-12-03
 

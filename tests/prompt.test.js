@@ -108,7 +108,7 @@ describe( `build_system_prompt`, () => {
 
     it( `does not embed sandbox text when sandbox is false`, () => {
         const prompt = build_system_prompt( { yolo: true } )
-        expect( prompt ).not.toContain( `Sandbox:` )
+        expect( prompt ).not.toMatch( /^Sandbox:/m )
     } )
 
 } )
@@ -142,8 +142,8 @@ describe( `host system prompt`, () => {
 
     it( `briefs worktree subagents about the real workspace, not /workspace`, () => {
         const prompt = build_system_prompt( { host: true }, { workspace } )
-        expect( prompt ).toContain( `paths into ${ workspace } itself` )
-        expect( base ).toContain( `paths into /workspace itself` )
+        expect( prompt ).toContain( `the main checkout (${ workspace })` )
+        expect( base ).toContain( `the main checkout (/workspace)` )
     } )
 
     it( `uses real paths in host clone and yolo prompts`, () => {
