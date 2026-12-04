@@ -114,8 +114,26 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      # Layers above `ARG RUNTIME_REFRESH` (apt, CLIs, binaries) come from the
-      # per-arch GHA cache; everything below it reinstalls on every run by design
+      # Each fast-moving tool builds in its own stage keyed on its upstream
+      # version, so unchanged tools keep their layer digests and users only
+      # pull what moved. Chrome + document tools refresh on a new Chrome or a
+      # new ISO week (Debian security updates); Python device tools weekly.
+      - name: Resolve tool versions
+        id: tools
+        run: |
+          week="$(date -u +%G-w%V)"
+          chrome="$(curl -fsS 'https://versionhistory.googleapis.com/v1/chrome/platforms/linux/channels/stable/versions?pageSize=1' | jq -r '.versions[0].version')"
+          {
+            echo "codex=$(npm view @openai/codex version)"
+            echo "opencode=$(npm view opencode-ai version)"
+            echo "claude=$(npm view @anthropic-ai/claude-code version)"
+            echo "puppeteer=$(npm view puppeteer version)"
+            echo "playwright=$(npm view playwright version)"
+            echo "chrome=${chrome}-${week}"
+            echo "week=${week}"
+          } | tee -a "$GITHUB_OUTPUT"
+
+      # Stable layers (apt, CLIs, binaries) come from the per-arch GHA cache
       - name: Build and push by digest
         id: build
         uses: docker/build-push-action@v7
@@ -125,7 +143,13 @@ jobs:
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           build-args: |
             BABYSIT_VERSION=${{ steps.version.outputs.version }}
-            RUNTIME_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
+            RUNTIME_REFRESH=${{ steps.tools.outputs.chrome }}
+            CODEX_VERSION=${{ steps.tools.outputs.codex }}
+            OPENCODE_VERSION=${{ steps.tools.outputs.opencode }}
+            CLAUDE_VERSION=${{ steps.tools.outputs.claude }}
+            PUPPETEER_VERSION=${{ steps.tools.outputs.puppeteer }}
+            PLAYWRIGHT_VERSION=${{ steps.tools.outputs.playwright }}
+            PYTHON_TOOLS_REFRESH=${{ steps.tools.outputs.week }}
           cache-from: type=gha,scope=babysit-${{ matrix.slug }}
           cache-to: type=gha,mode=max,scope=babysit-${{ matrix.slug }},ignore-error=true
 
