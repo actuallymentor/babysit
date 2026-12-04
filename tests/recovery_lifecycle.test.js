@@ -89,6 +89,25 @@ describe( `recovery command contract`, () => {
         } finally { f.dispose() }
     } )
 
+    it( `trusts a mismatched daemon ID when the launch's container is on this daemon`, async () => {
+        const f = fixture()
+        try {
+            f.dependencies.identity = async () => ( { docker_id: `fresh` } )
+            // The container survives until reconcile clears it for the relaunch
+            let removed = false
+            f.dependencies.inspect = async container => container === `container` && !removed ? `exited` : null
+            f.dependencies.reconcile = async () => { removed = true }
+
+            // Dry-run sees it as recoverable but leaves the record alone
+            expect( ( await recover_session( f.session, { dry_run: true }, f.dependencies ) ).status ).toBe( `recoverable` )
+            expect( f.calls.some( call => call[0] === `update` && call[1].docker_id ) ).toBe( false )
+
+            // A real run repairs the saved ID
+            expect( ( await recover_session( f.session, {}, f.dependencies ) ).status ).toBe( `recovered` )
+            expect( f.calls ).toContainEqual( [ `update`, { docker_id: `fresh` } ] )
+        } finally { f.dispose() }
+    } )
+
     it( `preserves uncertainty after a crash while sending`, async () => {
         const f = fixture()
         try {
