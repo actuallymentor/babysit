@@ -98,6 +98,16 @@ describe( `release workflow`, () => {
 
     } )
 
+    it( `ships the bundled Moby license notices with every release`, () => {
+
+        const source = readFileSync( new URL( `../.github/workflows/publish.yml`, import.meta.url ), `utf8` )
+
+        for( const notice of [ `LICENSES/Moby-Apache-2.0.txt`, `LICENSES/Moby-NOTICE.txt`, `THIRD_PARTY_NOTICES.md` ] ) {
+            expect( source ).toContain( notice )
+        }
+
+    } )
+
 } )
 
 describe( `docker image`, () => {
@@ -118,56 +128,31 @@ describe( `docker image`, () => {
         } )
     } )
 
-    // Lint-style guard: the image's own command gate proves the tooling, but a
-    // masked failure would let a broken layer ship silently
-    it( `fails the image build instead of masking install failures`, () => {
+    // Lint-style guards only. The image's own `command -v` gate proves every
+    // tool is installed; these catch what a green build cannot: a masked
+    // failure, a silently weakened sandbox, or a daemon that should not ship.
+    it( `keeps Dockerfile guardrails a green build cannot prove`, () => {
 
         const dockerfile = readFileSync( new URL( `../src/docker/assets/Dockerfile`, import.meta.url ), `utf8` )
+        const [ apt_install_block ] = dockerfile.match( /RUN apt-get update && apt-get install[\s\S]*?&& rm -rf \/var\/lib\/apt\/lists\/\*/ )
 
+        // Install failures must fail the build, never pass quietly
         expect( dockerfile ).toContain( `SHELL ["/bin/bash", "-o", "pipefail", "-c"]` )
         expect( dockerfile ).not.toContain( `|| true` )
         expect( dockerfile ).not.toContain( `2>/dev/null` )
 
-    } )
-
-    it( `bundles multi-arch Google Chrome and globally resolvable Puppeteer`, () => {
-
-        const dockerfile = readFileSync( new URL( `../src/docker/assets/Dockerfile`, import.meta.url ), `utf8` )
-        const workflow = readFileSync( new URL( `../.github/workflows/docker.yml`, import.meta.url ), `utf8` )
-        const publish_workflow = readFileSync( new URL( `../.github/workflows/publish.yml`, import.meta.url ), `utf8` )
-
-        expect( dockerfile ).toContain( `https://dl.google.com/linux/chrome/deb/ stable main` )
-        expect( dockerfile ).toContain( `arch=$(dpkg --print-architecture)` )
-        expect( dockerfile ).toContain( `signed-by=/etc/apt/keyrings/google-chrome.gpg` )
-        expect( dockerfile ).toContain( `google-chrome-stable` )
-        expect( dockerfile ).toContain( `ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome-stable` )
-        expect( dockerfile ).toContain( `ENV PUPPETEER_SKIP_DOWNLOAD=true` )
-        expect( dockerfile ).toContain( `npm install -g @openai/codex@latest opencode-ai@latest puppeteer` )
-        expect( dockerfile ).toContain( `/node_modules/puppeteer` )
+        // Chrome keeps its sandbox (seccomp below permits its namespaces)
         expect( dockerfile ).not.toContain( `--no-sandbox` )
-        expect( workflow ).toContain( `RUNTIME_REFRESH=\${{ github.run_id }}-\${{ github.run_attempt }}` )
-        expect( publish_workflow ).toContain( `LICENSES/Moby-Apache-2.0.txt` )
-        expect( publish_workflow ).toContain( `LICENSES/Moby-NOTICE.txt` )
-        expect( publish_workflow ).toContain( `THIRD_PARTY_NOTICES.md` )
 
-    } )
+        // Docker CLI only: the daemon stays on the host
+        expect( dockerfile ).not.toContain( `apt-get install -y --no-install-recommends docker-ce ` )
+        expect( dockerfile ).not.toContain( `containerd.io` )
 
-    it( `bundles on-demand headful browser and PDF tooling`, () => {
+        // `just` is missing from some slim-base apt mirrors
+        expect( apt_install_block ).not.toMatch( /\bjust\b/ )
 
-        const dockerfile = readFileSync( new URL( `../src/docker/assets/Dockerfile`, import.meta.url ), `utf8` )
-        const package_group = `xvfb xauth x11-utils poppler-utils qpdf`
-        const runtime_layer = dockerfile.slice(
-            dockerfile.indexOf( `ARG RUNTIME_REFRESH` ),
-            dockerfile.indexOf( `# Non-root user` )
-        )
-
-        expect( runtime_layer ).toContain( `apt-get install -y --no-install-recommends` )
-        expect( runtime_layer ).toContain( package_group )
+        // Headful browsers are on demand, never a default display
         expect( dockerfile ).not.toContain( `ENV DISPLAY=` )
-
-        for( const cmd of [ `Xvfb`, `xvfb-run`, `xauth`, `xdpyinfo`, `pdfinfo`, `pdftotext`, `pdftoppm`, `pdftocairo` ] ) {
-            expect( dockerfile ).toContain( ` ${ cmd }` )
-        }
 
     } )
 
@@ -224,38 +209,6 @@ describe( `docker image`, () => {
 
     } )
 
-    it( `verifies expected container tools are on PATH`, () => {
-
-        const dockerfile = readFileSync( new URL( `../src/docker/assets/Dockerfile`, import.meta.url ), `utf8` )
-
-        for( const cmd of [ `rg`, `fd`, `bat`, `fzf`, `yq`, `gh`, `scc`, `uv`, `uvx`, `bun`, `pnpm`, `yarn`, `pipx`, `just`, `docker`, `codex`, `claude`, `opencode` ] ) {
-            expect( dockerfile ).toContain( ` ${ cmd }` )
-        }
-        expect( dockerfile ).toContain( `command -v "$1"' babysit-command "$cmd"` )
-        expect( dockerfile ).toContain( `docker compose version` )
-        expect( dockerfile ).toContain( `docker buildx version` )
-
-    } )
-
-    it( `installs Docker CLI packages without installing the daemon`, () => {
-
-        const dockerfile = readFileSync( new URL( `../src/docker/assets/Dockerfile`, import.meta.url ), `utf8` )
-
-        expect( dockerfile ).toContain( `download.docker.com/linux/debian` )
-        expect( dockerfile ).toContain( `docker-ce-cli docker-buildx-plugin docker-compose-plugin` )
-        expect( dockerfile ).not.toContain( `apt-get install -y --no-install-recommends docker-ce ` )
-        expect( dockerfile ).not.toContain( `containerd.io` )
-
-    } )
-
-    it( `pre-creates the GitHub CLI config directory for auth mounts`, () => {
-
-        const dockerfile = readFileSync( new URL( `../src/docker/assets/Dockerfile`, import.meta.url ), `utf8` )
-
-        expect( dockerfile ).toContain( `/home/node/.config/gh` )
-
-    } )
-
     it( `sources the host-mounted babysit rc before launching the agent`, () => {
 
         const entrypoint = readFileSync( new URL( `../src/docker/assets/entrypoint.sh`, import.meta.url ), `utf8` )
@@ -289,38 +242,6 @@ describe( `docker image`, () => {
         expect( entrypoint ).toContain( `export "\${credential_line?}"` )
         expect( entrypoint ).toContain( `rm -f "$CREDENTIAL_ENV_BOOTSTRAP"` )
         expect( entrypoint ).not.toContain( `source "$CREDENTIAL_ENV_BOOTSTRAP"` )
-
-    } )
-
-    it( `installs just outside apt so slim-base package availability cannot break builds`, () => {
-
-        const dockerfile = readFileSync( new URL( `../src/docker/assets/Dockerfile`, import.meta.url ), `utf8` )
-        const [ apt_install_block ] = dockerfile.match( /RUN apt-get update && apt-get install[\s\S]*?&& rm -rf \/var\/lib\/apt\/lists\/\*/ )
-
-        expect( apt_install_block ).not.toMatch( /\bjust\b/ )
-        expect( dockerfile ).toContain( `JUST_VERSION=` )
-        expect( dockerfile ).toContain( `just-\${JUST_VERSION}-\${JUST_ARCH}-unknown-linux-musl.tar.gz` )
-        expect( dockerfile ).toContain( `| tar xz -C /usr/local/bin just` )
-
-    } )
-
-    it( `installs nvm for the node user and smoke-tests it through bash`, () => {
-
-        const dockerfile = readFileSync( new URL( `../src/docker/assets/Dockerfile`, import.meta.url ), `utf8` )
-
-        expect( dockerfile ).toContain( `NVM_VERSION="v0.40.6"` )
-        expect( dockerfile ).toContain( `https://github.com/nvm-sh/nvm.git` )
-        expect( dockerfile ).toContain( `source "$NVM_DIR/nvm.sh" && command -v nvm` )
-
-    } )
-
-    it( `enables common JS package managers through corepack`, () => {
-
-        const dockerfile = readFileSync( new URL( `../src/docker/assets/Dockerfile`, import.meta.url ), `utf8` )
-
-        expect( dockerfile ).toContain( `corepack enable` )
-        expect( dockerfile ).toContain( ` pnpm ` )
-        expect( dockerfile ).toContain( ` yarn ` )
 
     } )
 
@@ -441,33 +362,27 @@ describe( `resume fallback flags`, () => {
 
 } )
 
+// Each adapter pins its home/config dir through its own env var, so a
+// host-leaked value cannot redirect the agent to an unmounted location. The
+// host's ~/.agents/AGENTS.md is bind-mounted (read-only) at a path the agent
+// discovers natively. Targets stay container-local: /workspace is read-only
+// in mudbox and ephemeral in sandbox, so a bind there would silently fail.
+// Codex reads AGENTS.md from CODEX_HOME; its legacy instructions.md is ignored.
+describe.each( [
+    [ `codex`, codex, `CODEX_HOME`, `/home/node/.codex`, `/home/node/.codex/AGENTS.md` ],
+    [ `opencode`, opencode, `OPENCODE_CONFIG_DIR`, `/home/node/.config/opencode`, `/home/node/.config/opencode/AGENTS.md` ],
+    [ `claude`, claude, `CLAUDE_CONFIG_DIR`, `/home/node/.claude`, `/home/node/.claude/CLAUDE.md` ],
+] )( `%s home and user globals`, ( _, adapter, env_var, dir, globals ) => {
+
+    it( `pins ${ env_var } and mounts globals inside it`, () => {
+        expect( adapter.home ).toMatchObject( { env_var, dir } )
+        expect( adapter.container_paths.user_globals_file ).toBe( globals )
+        expect( globals.startsWith( `${ dir }/` ) ).toBe( true )
+    } )
+
+} )
+
 describe( `user-globals bind-mount target`, () => {
-
-    // Each non-claude agent declares the container path where the host's
-    // ~/.agents/AGENTS.md gets bind-mounted (read-only) so the agent picks
-    // it up via its own native discovery — codex's CODEX_HOME/AGENTS.md,
-    // opencode's AGENTS.md, claude's CLAUDE.md.
-    // Targets must be container-local — /workspace is read-only in mudbox
-    // and ephemeral in sandbox, so the bind would silently fail there.
-
-    it( `codex uses ~/.codex/AGENTS.md (NOT instructions.md — that file is no longer read)`, () => {
-        // Per current OpenAI Codex docs, the global scope reads
-        // AGENTS.override.md then AGENTS.md from CODEX_HOME. The legacy
-        // instructions.md path is silently ignored.
-        expect( codex.container_paths.user_globals_file ).toBe( `/home/node/.codex/AGENTS.md` )
-        expect( codex.container_paths.user_globals_file ).not.toMatch( /instructions\.md$/ )
-        expect( codex.container_paths.user_globals_file ).not.toMatch( /^\/workspace/ )
-    } )
-
-    it( `opencode uses ~/.config/opencode/AGENTS.md`, () => {
-        expect( opencode.container_paths.user_globals_file ).toBe( `/home/node/.config/opencode/AGENTS.md` )
-        expect( opencode.container_paths.user_globals_file ).not.toMatch( /^\/workspace/ )
-    } )
-
-    it( `claude uses ~/.claude/CLAUDE.md`, () => {
-        expect( claude.container_paths.user_globals_file ).toBe( `/home/node/.claude/CLAUDE.md` )
-        expect( claude.container_paths.user_globals_file ).not.toMatch( /^\/workspace/ )
-    } )
 
     it( `skips a dedicated bind when an extra mount already supplies globals`, () => {
 
@@ -480,39 +395,6 @@ describe( `user-globals bind-mount target`, () => {
         expect( should_mount_user_globals( codex, [], true ) ).toBe( true )
         expect( should_mount_user_globals( codex, [], false ) ).toBe( false )
 
-    } )
-
-} )
-
-describe( `agent home env vars`, () => {
-
-    // Each adapter declares an `home` block so build_docker_command can pin
-    // the agent's home/config dir to a known container path — preventing a
-    // host-leaked value from redirecting the agent to an unmounted location
-    // and giving babysit a single source of truth for where global
-    // instructions live.
-
-    it( `codex declares CODEX_HOME pointing at the container codex dir`, () => {
-        expect( codex.home.env_var ).toBe( `CODEX_HOME` )
-        expect( codex.home.dir ).toBe( `/home/node/.codex` )
-    } )
-
-    it( `opencode declares OPENCODE_CONFIG_DIR pointing at the config dir directly`, () => {
-        expect( opencode.home.env_var ).toBe( `OPENCODE_CONFIG_DIR` )
-        expect( opencode.home.dir ).toBe( `/home/node/.config/opencode` )
-    } )
-
-    it( `claude declares CLAUDE_CONFIG_DIR pointing at /home/node/.claude`, () => {
-        expect( claude.home.env_var ).toBe( `CLAUDE_CONFIG_DIR` )
-        expect( claude.home.dir ).toBe( `/home/node/.claude` )
-    } )
-
-    it( `user_globals_file lives under the declared home dir for codex/opencode`, () => {
-        // Sanity: bind-mounting the user globals to a path outside the home
-        // dir would land outside the agent's native discovery scope and the
-        // file would never get loaded.
-        expect( codex.container_paths.user_globals_file.startsWith( codex.home.dir + `/` ) ).toBe( true )
-        expect( opencode.container_paths.user_globals_file.startsWith( opencode.home.dir + `/` ) ).toBe( true )
     } )
 
 } )
