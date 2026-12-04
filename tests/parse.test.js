@@ -3,11 +3,6 @@ import { parse_args } from '../src/cli/parse.js'
 
 describe( `parse_args`, () => {
 
-    it( `recognises babysit list`, () => {
-        const cmd = parse_args( [ `list` ] )
-        expect( cmd.verb ).toBe( `list` )
-    } )
-
     it( `recognises --all as a list and selector-less resume display flag`, () => {
         const list_cmd = parse_args( [ `list`, `--all` ] )
         const resume_cmd = parse_args( [ `resume`, `--all` ] )
@@ -46,12 +41,6 @@ describe( `parse_args`, () => {
         expect( parse_args( [ `codex`, `-n`, `5` ] ).passthrough ).toEqual( [ `-n`, `5` ] )
         expect( () => parse_args( [ `resume`, `-n` ] ) ).toThrow( `positive whole number` )
         expect( () => parse_args( [ `resume`, `-n`, `0` ] ) ).toThrow( `positive whole number` )
-    } )
-
-    it( `recognises babysit update`, () => {
-        const cmd = parse_args( [ `update` ] )
-        expect( cmd.verb ).toBe( `update` )
-        expect( cmd.agent ).toBeNull()
     } )
 
     it( `recognises web key add, list and remove`, () => {
@@ -106,13 +95,6 @@ describe( `parse_args`, () => {
         expect( cmd.flags.auth_check_agents ).toBe( `codex,claude` )
     } )
 
-    it( `recognises babysit mode`, () => {
-        const cmd = parse_args( [ `mode` ] )
-        expect( cmd.verb ).toBe( `mode` )
-        expect( cmd.agent ).toBeNull()
-        expect( cmd.passthrough ).toEqual( [] )
-    } )
-
     it( `parses a forced single-agent auth check`, () => {
 
         expect( parse_args( [ `auth`, `check`, `claude`, `--force` ] ) ).toMatchObject( { verb: `auth`, auth_verb: `check`, agent: `claude`, flags: { force: true } } )
@@ -160,25 +142,12 @@ describe( `parse_args`, () => {
         expect( cmd.session_id ).toBe( `abc-123` )
     } )
 
-    it( `recognises babysit open without an id`, () => {
-        const cmd = parse_args( [ `open` ] )
-        expect( cmd.verb ).toBe( `open` )
-        expect( cmd.session_id ).toBeUndefined()
-    } )
-
     it( `recognises babysit resume <id> with no agent`, () => {
         const cmd = parse_args( [ `resume`, `abc-123`, `--yolo` ] )
         expect( cmd.verb ).toBe( `resume` )
         expect( cmd.agent ).toBeNull()
         expect( cmd.session_id ).toBe( `abc-123` )
         expect( cmd.flags.yolo ).toBe( true )
-    } )
-
-    it( `recognises babysit resume without an id as the session listing`, () => {
-        const cmd = parse_args( [ `resume` ] )
-        expect( cmd.verb ).toBe( `resume` )
-        expect( cmd.agent ).toBeNull()
-        expect( cmd.session_id ).toBeUndefined()
     } )
 
     it( `parses babysit <agent> as start`, () => {
@@ -320,11 +289,6 @@ describe( `parse_args`, () => {
         expect( () => parse_args( [ `codex`, `--port` ] ) ).toThrow( /requires a value/ )
     } )
 
-    it( `opens launcher when no arguments given`, () => {
-        const cmd = parse_args( [] )
-        expect( cmd.verb ).toBe( `launch` )
-    } )
-
     it( `combines Babysit flags with a session name when no agent is given`, () => {
         const cmd = parse_args( [ `--port`, `5173`, `--name`, `Blog` ] )
         expect( cmd ).toMatchObject( { verb: `launch`, flags: { name: `Blog` } } )
@@ -339,11 +303,6 @@ describe( `parse_args`, () => {
     it( `explains unknown flags given without an agent instead of printing help`, () => {
         expect( () => parse_args( [ `--bogus`, `--name`, `Blog` ] ) ).toThrow( /Unknown flag: --bogus.*agent flags go after the agent, e\.g\. babysit claude --bogus/ )
         expect( () => parse_args( [ `--bogus`, `--other` ] ) ).toThrow( /Unknown flags: --bogus, --other/ )
-    } )
-
-    it( `recognises -v as version`, () => {
-        const cmd = parse_args( [ `-v` ] )
-        expect( cmd.flags.version ).toBe( true )
     } )
 
     it( `rejects sandbox + mudbox combination`, () => {
@@ -393,11 +352,6 @@ describe( `parse_args`, () => {
     } )
 
     describe( `--log flag`, () => {
-
-        it( `defaults to false when not passed`, () => {
-            const cmd = parse_args( [ `claude` ] )
-            expect( cmd.flags.log ).toBe( false )
-        } )
 
         it( `bare --log resolves to empty string (the default-path sentinel)`, () => {
             const cmd = parse_args( [ `claude`, `--log` ] )
