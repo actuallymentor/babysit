@@ -14,7 +14,7 @@ import { use_model } from '../../modules/triage.js'
 import { use_calm_order, use_freeze } from '../../hooks/use_calm_order.js'
 import { use_section_open } from '../../hooks/use_section_open.js'
 import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
-import { bulk, recover, resume } from '../../modules/actions.js'
+import { bulk, dismiss, recover, resume } from '../../modules/actions.js'
 import { ago, clock, day_time, disk_size } from '../../modules/format.js'
 
 const Panel = styled.div`
@@ -140,6 +140,24 @@ const HistoryRow = styled.li`
     small[data-note] { align-items: center; color: var(--note-text, var(--warning-text)); display: flex; gap: 0.3rem; }
     small[data-note] svg { flex-shrink: 0; height: 0.75rem; width: 0.75rem; }
     button { grid-row: 1 / 3; grid-column: 3; }
+`
+
+// One line, like the History row links
+const RecoverName = styled.span`
+    font-weight: 600;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+`
+
+// Recover + Dismiss share the row's action column (0.5rem keeps hit areas apart)
+const RowActions = styled.span`
+    align-items: center;
+    display: flex;
+    gap: 0.5rem;
+    grid-column: 3;
+    grid-row: 1 / 3;
 `
 
 const BulkBar = styled.div`
@@ -276,12 +294,24 @@ export function HistoryRows( { threads, prefs } ) {
 
 /** Recover rows: interrupted sessions (reboot, crash). */
 export function RecoverRows( { candidates } ) {
+
+    // Older hosts don't know `dismiss`; ids clicked stay disabled until the row clears
+    const can_dismiss = use_model().fleet?.host_kinds?.includes( `dismiss` )
+    const [ dismissing, set_dismissing ] = useState( () => new Set() )
+    const on_dismiss = candidate => {
+        set_dismissing( ids => new Set( ids ).add( candidate.id ) )
+        dismiss( candidate )
+    }
+
     return <ul>
         { candidates.map( candidate => <HistoryRow key={ candidate.id }>
             <StatusGlyph state="closed" />
-            <span>{ candidate.name || candidate.id }</span>
+            <RecoverName>{ candidate.name || candidate.id }</RecoverName>
             <small>{ candidate.blockers?.length ? candidate.blockers.join( ` · ` ) : `Interrupted; can continue where it stopped` }</small>
-            <Button $quiet disabled={ [ `blocked`, `skipped` ].includes( candidate.status ) } onClick={ () => recover( candidate ) } type="button"><LifeBuoy aria-hidden="true" strokeWidth={ 1.5 } />Recover</Button>
+            <RowActions>
+                <Button $quiet disabled={ [ `blocked`, `skipped` ].includes( candidate.status ) } onClick={ () => recover( candidate ) } type="button"><LifeBuoy aria-hidden="true" strokeWidth={ 1.5 } />Recover</Button>
+                { can_dismiss && <Button $bare $icon aria-label={ `Dismiss ${ candidate.name || `session` }` } disabled={ dismissing.has( candidate.id ) } onClick={ () => on_dismiss( candidate ) } title="Dismiss: never recover" type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
+            </RowActions>
         </HistoryRow> ) }
     </ul>
 }

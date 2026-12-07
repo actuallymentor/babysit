@@ -245,12 +245,13 @@ describe( `dispatcher`, () => {
             { kind: `freeze`, babysit_id: `b1`, epoch: `e1`, unfreeze: true },
             { kind: `resume`, thread_id: `t-dormant` },
             { kind: `recover`, babysit_id: `d1` },
+            { kind: `dismiss`, babysit_id: `d1` },
         ]
         bodies.forEach( ( body, index ) => world.store.host_request( body, { request_id: ID( 10 + index ) } ) )
         await world.settle()
 
         const strip = ( { result, ...op } ) => op
-        const order = op => [ `launch`, `close`, `restart`, `freeze`, `resume`, `recover` ].indexOf( op.kind ) * 10 + ( op.account ? 1 : 0 )
+        const order = op => [ `launch`, `close`, `restart`, `freeze`, `resume`, `recover`, `dismiss` ].indexOf( op.kind ) * 10 + ( op.account ? 1 : 0 )
         expect( world.ops.map( strip ).sort( ( a, b ) => order( a ) - order( b ) ) ).toEqual( [
             { kind: `launch`, workspace: world.repo, babysit_id: `20261130-120000-aaaaaaaaaaaa`, agent: `claude`, mode: `regular`, yolo: true, name: `api`, config_path: join( world.repo, `babysit`, `review.yaml` ) },
             { kind: `close`, babysit_id: `b1`, epoch: `e1` },
@@ -259,6 +260,7 @@ describe( `dispatcher`, () => {
             { kind: `freeze`, babysit_id: `b1`, epoch: `e1`, unfreeze: true },
             { kind: `resume`, babysit_id: `d1` },
             { kind: `recover`, babysit_id: `d1` },
+            { kind: `dismiss`, babysit_id: `d1` },
         ] )
         expect( world.ops.every( op => op.result.startsWith( join( world.host_root, `ops` ) ) ) ).toBe( true )
 
@@ -289,6 +291,13 @@ describe( `dispatcher`, () => {
         expect( read_receipt( ID( 20 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: NO_ROOTS_MESSAGE } )
         expect( read_receipt( ID( 21 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: NO_ROOTS_MESSAGE } )
         expect( read_receipt( ID( 22 ), { root: world.host_root } ) ).toMatchObject( { state: `done`, message: `Renamed to Still works` } )
+
+        // Dismiss is for interrupted launches only; a running one is closed instead
+        world.sessions.push( { babysit_id: `l1`, agent: `claude`, original_pwd: world.repo, tmux_session: `babysit-l1` } )
+        world.live.add( `babysit-l1` )
+        world.store.host_request( { kind: `dismiss`, babysit_id: `l1` }, { request_id: ID( 25 ) } )
+        await world.settle()
+        expect( read_receipt( ID( 25 ), { root: world.host_root } ).message ).toMatch( /still running/ )
 
         const outside = make_world()
         outside.sessions.push( { babysit_id: `d2`, agent: `codex`, original_pwd: outside.base } )

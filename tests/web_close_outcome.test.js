@@ -112,3 +112,19 @@ describe( `close receipt follows the outcome`, () => {
     } )
 
 } )
+
+describe( `dismiss`, () => {
+
+    it( `closes the launch like a person's close, taking its own lock`, async () => {
+        const session = { babysit_id: `d1`, agent: `claude` }
+        const calls = []
+        const result = await run_web_op( { kind: `dismiss`, babysit_id: `d1` }, {
+            load: id => id === `d1` ? session : null,
+            close: async ( target, flags, seams ) => calls.push( { target, flags, lock: seams.lock } ),
+        } )
+        expect( result.message ).toMatch( /Dismissed/ )
+        expect( calls ).toEqual( [ { target: session, flags: {}, lock: undefined } ] )
+        await expect( run_web_op( { kind: `dismiss`, babysit_id: `nope` }, { load: () => null, close: async () => {} } ) ).rejects.toThrow( `Session not found` )
+    } )
+
+} )
