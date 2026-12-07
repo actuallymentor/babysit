@@ -340,6 +340,26 @@ try {
         assert.match( await text_of( page, `[aria-label="Running turn"]` ), /Working[\s\S]*You: Add retry logging/ )
     } )
 
+    await step( `launch does not steal focus after navigating away`, async () => {
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading` )
+        await page.keyboard.press( `c` )
+        // Keep the preselected repo; just launch
+        await page.waitForSelector( `dialog[open] [aria-label="Clear repo"]` )
+        await page.type( `#first-message`, `Background work` )
+        await click_text( page, `dialog button`, `Launch` )
+        await posted( request => request.body?.kind === `launch` )
+
+        // Move on before the host answers, then let the launch land
+        await go( page, `/t/th-done` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        const deadline = Date.now() + 5_000
+        while( !fixture.state.results.some( result => result.kind === `launch` && result.state === `done` ) && Date.now() < deadline ) await wait( 50 )
+        // Give the client time to receive the result and (wrongly) follow it
+        await wait( 800 )
+        assert.equal( await page.evaluate( () => location.pathname ), `/t/th-done` )
+    } )
+
     await step( `new since you left: divider at the last-read point, jump pill to the newest`, async () => {
         // Last visit ended between the 1st and 2nd turn of th-done (fixture entries are 10 min apart).
         // Seeded once per tab: a reload must find what the visit itself remembered

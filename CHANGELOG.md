@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.26.1 — 2026-12-07
+
+### Fixed
+- Web: a launch no longer yanks you to the new thread if you moved to another page while it started
+
 ## 2.26.0 — 2026-12-07
 
 ### Changed

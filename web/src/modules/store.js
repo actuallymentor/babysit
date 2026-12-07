@@ -347,7 +347,7 @@ const retry_outbox = async () => {
             try {
                 const result = await send_op( entry )
                 save_outbox( state.outbox.filter( other => other.body.request_id !== entry.body.request_id ) )
-                if( entry.follow ) follow( result.request_id || entry.body.request_id, entry.label )
+                if( entry.follow ) follow( result.request_id || entry.body.request_id, entry.label, entry.from )
             } catch ( error ) {
                 if( retryable( error ) ) break
                 save_outbox( state.outbox.filter( other => other.body.request_id !== entry.body.request_id ) )
@@ -359,6 +359,9 @@ const retry_outbox = async () => {
     }
 }
 
+/** The page the user is on, as the router sees it. */
+const current_page = () => typeof location === `undefined` ? null : `${ location.pathname }${ location.search }`
+
 /**
  * Send a write now; when the network fails, park it in the outbox and retry
  * with the same request_id until the server answers.
@@ -369,13 +372,17 @@ const retry_outbox = async () => {
  * @returns {Promise<Object>} Server reply, or `{ queued: true }` when parked
  */
 export const submit = async ( operation, { label = `Request`, follow: should_follow = false } = {} ) => {
+
+    // Where the user was when they asked: a launch only follows if they are still there
+    const from = current_page()
+
     try {
         const result = await send_op( operation )
-        if( should_follow ) follow( result.request_id || operation.body.request_id, label )
+        if( should_follow ) follow( result.request_id || operation.body.request_id, label, from )
         return result
     } catch ( error ) {
         if( !retryable( error ) ) throw error
-        save_outbox( [ ...state.outbox, { ...operation, label, follow: should_follow } ] )
+        save_outbox( [ ...state.outbox, { ...operation, label, follow: should_follow, from } ] )
         toast( `${ label } queued; sends when the connection is back` )
         return { queued: true }
     }
@@ -398,8 +405,8 @@ export const on_launch_result = handler => {
     follow_handlers.launch = handler
 }
 
-const follow = ( request_id, label ) => {
-    set_state( { follows: { ...state.follows, [ request_id ]: { label, at: Date.now() } } } )
+const follow = ( request_id, label, from = null ) => {
+    set_state( { follows: { ...state.follows, [ request_id ]: { label, from, at: Date.now() } } } )
     settle_follows( state.snapshot?.results || [] )
 }
 
@@ -408,12 +415,14 @@ const settle_follows = results => {
     const pending = Object.entries( state.follows )
     if( !pending.length ) return
 
-    const remaining = Object.fromEntries( pending.filter( ( [ request_id, { label, at } ] ) => {
+    const remaining = Object.fromEntries( pending.filter( ( [ request_id, { label, from, at } ] ) => {
         const result = results.find( entry => entry.request_id === request_id )
         if( result && [ `done`, `failed` ].includes( result.state ) ) {
             toast( result.message || `${ label }: ${ result.state }`, { error: result.state === `failed` } )
-            // The receipt's ref names the new launch: `{ babysit_id, thread_id }`
-            if( result.kind === `launch` && result.state === `done` && result.ref?.thread_id ) follow_handlers.launch?.( result.ref.thread_id )
+            // The receipt's ref names the new launch: `{ babysit_id, thread_id }`.
+            // Only foreground it if the user stayed put; navigating away means they moved on.
+            const stayed = !from || from === current_page()
+            if( result.kind === `launch` && result.state === `done` && result.ref?.thread_id && stayed ) follow_handlers.launch?.( result.ref.thread_id )
             return false
         }
         if( Date.now() - at > FOLLOW_MS ) {
