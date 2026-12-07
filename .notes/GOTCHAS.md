@@ -360,3 +360,5 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 - `docker run --security-opt seccomp=FILE` reads FILE client-side, so a path inside this container works (test Chrome sandbox with src/docker/chrome-seccomp.json).
 - OpenCode postinstall hardlinks the CPU-matching binary to bin/opencode.exe; the other platform pkg (baseline) is dead weight. Codex/Claude/OpenCode are Bun/musl single binaries: never strip.
 - Bash `nvm` loads only in interactive shells (`bash -ic`), same as always; not a regression.
+- **`bun test --parallel` hangs on CI** (bun 1.3.14, 4-core ubuntu-latest): last file finishes, one worker spins at ~95% CPU, job hits its 25 min timeout. Locally on 2 cores it also flakes timing tests (effort_completion slow-notification, Opus 5.5 notice). Keep `scripts/test-cli.js` shards; only retry `--parallel` on a newer bun with a CI soak.
+- **Nested e2e from a session**: run from a checkout under `/workspace` (host-visible via `BABYSIT_HOST_WORKSPACE`) with `TMPDIR` there and real `node_modules`; a scratchpad worktree fails with missing packages / EACCES.
