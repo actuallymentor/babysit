@@ -10,8 +10,8 @@
   "scripts": {
     "start": "node src/index.js",
     "build": "bash scripts/build.sh",
-    "test": "bun test --parallel=8",
-    "test:cli": "bun test --parallel=8 tests",
+    "test": "bun test",
+    "test:cli": "node scripts/test-cli.js",
     "test:web": "npm run test:web:build && npm run test:web:run",
     "test:web:build": "npm run build --prefix web",
     "test:web:run": "npm test --prefix web && npm run test:browser --prefix web",
