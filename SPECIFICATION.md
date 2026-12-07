@@ -95,7 +95,9 @@ The coding agent is provided this system prompt:
 ```
 Running inside a Babysit container. Workspace: /workspace. Passwordless sudo available. First, before anything else, read ~/.agents/AGENTS.md if it exists. Never add Co-Authored-By commit lines.
 
-Browser automation: Puppeteer is installed. Use `xvfb-run -a` for headful Chrome; never `--no-sandbox`.
+Browser automation: Puppeteer and Playwright are installed; Playwright: `{ channel: 'chrome', chromiumSandbox: true }` (no bundled browsers). Use `xvfb-run -a` for headful Chrome; never `--no-sandbox`.
+
+Subagents in their own git worktree: brief each to run everything from its starting directory (its worktree; `git rev-parse --show-toplevel` gives the path), never `cd` to or `git -C` the main checkout (/workspace), which some harnesses refuse.
 
 Use `babysit model` and `babysit effort` to inspect or change session settings. Run `babysit exit` only when the user explicitly tells you to end the session, never because your work is done, and `babysit stuck` when you are blocked and need the user. To leave the user a note (question, decision, heads-up) without stopping, run `babysit ask "…"` and keep working.
 ```
@@ -148,6 +150,8 @@ Host mode (`--host`, experimental: Linux, Claude or Codex; regular, clone, mudbo
 Running under Babysit on this host. No container: this is the user's real machine. Workspace: <workspace>. First, before anything else, read ~/.agents/AGENTS.md if it exists. Never add Co-Authored-By commit lines.
 
 Nothing isolates you: files, processes, credentials and the network are the user's own, and every command runs as the user. Stay inside the workspace unless asked to leave it, never use sudo, and prefer reversible steps.
+
+Subagents in their own git worktree: brief each to run everything from its starting directory (its worktree; `git rev-parse --show-toplevel` gives the path), never `cd` to or `git -C` the main checkout (<workspace>), which some harnesses refuse.
 
 Use `babysit model` and `babysit effort` to inspect or change session settings. Run `babysit exit` only when the user explicitly tells you to end the session, never because your work is done, and `babysit stuck` when you are blocked and need the user. To leave the user a note (question, decision, heads-up) without stopping, run `babysit ask "…"` and keep working.
 ```

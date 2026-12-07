@@ -2,6 +2,63 @@
 # Base: Node.js 24 LTS on Debian 13 (trixie) slim — pin the codename so the
 # base never silently tracks an older or newer Debian release.
 ARG NODE_VERSION=24
+
+# ---------------------------------------------------------------------------
+# Fast-moving tools, one stage each. The final image takes them with
+# `COPY --link`, so a stage's layer is byte-identical until its own version
+# arg changes: a Codex bump no longer re-ships Claude, OpenCode or Python.
+# CI resolves the version args (docker.yml); local builds default to latest.
+# ---------------------------------------------------------------------------
+
+FROM node:${NODE_VERSION}-trixie-slim AS codex
+ARG CODEX_VERSION=latest
+RUN npm install -g "@openai/codex@${CODEX_VERSION}" && npm cache clean --force
+
+# Babysit targets modern CPUs (AVX2): drop OpenCode's non-AVX2 "baseline"
+# binary (~200 MB). bin/opencode.exe is its own hardlink, so it survives.
+FROM node:${NODE_VERSION}-trixie-slim AS opencode
+ARG OPENCODE_VERSION=latest
+RUN npm install -g "opencode-ai@${OPENCODE_VERSION}" && npm cache clean --force \
+    && cd /usr/local/lib/node_modules/opencode-ai \
+    && rm -rf node_modules/opencode-linux-x64-baseline \
+    && ./bin/opencode.exe --version
+
+# Playwright drives the image Chrome (`channel: 'chrome'`) and Puppeteer gets
+# PUPPETEER_EXECUTABLE_PATH: neither downloads a browser here. Projects that
+# pin their own Playwright still fetch theirs (no image-wide skip env).
+FROM node:${NODE_VERSION}-trixie-slim AS browser-libs
+ARG PUPPETEER_VERSION=latest
+ARG PLAYWRIGHT_VERSION=latest
+RUN PUPPETEER_SKIP_DOWNLOAD=true PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
+    npm install -g "puppeteer@${PUPPETEER_VERSION}" "playwright@${PLAYWRIGHT_VERSION}" \
+    && npm cache clean --force
+
+# Claude Code's native installer, pinned to a version when CI passes one
+FROM node:${NODE_VERSION}-trixie-slim AS claude
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+ARG CLAUDE_VERSION=latest
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+USER node
+RUN curl -fsSL https://claude.ai/install.sh | bash -s -- "${CLAUDE_VERSION}"
+
+# Device-control Python: Android (uiautomator2), iOS without a Mac
+# (pymobiledevice3 + facebook-wda for WebDriverAgent), remote Mac over VNC
+# (asyncvnc, Pillow for PNGs). Same Debian as the final image, so the ABI
+# matches; the build chain is only for any sdist without a wheel.
+# `--prefix` lands in /opt/py/local/{bin,lib}, copied onto /usr/local.
+FROM node:${NODE_VERSION}-trixie-slim AS python-tools
+ARG PYTHON_TOOLS_REFRESH=manual
+RUN apt-get update && apt-get install -y --no-install-recommends python3-pip python3-dev build-essential \
+    && rm -rf /var/lib/apt/lists/* \
+    && echo "Python tools refresh: ${PYTHON_TOOLS_REFRESH}" \
+    && pip3 install --break-system-packages --no-cache-dir --root-user-action=ignore --prefix=/opt/py \
+        uiautomator2 pymobiledevice3 facebook-wda asyncvnc pillow
+
+# ---------------------------------------------------------------------------
+# Final image
+# ---------------------------------------------------------------------------
+
 FROM node:${NODE_VERSION}-trixie-slim
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -41,6 +98,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     # demand for native builds, repository work, and runtime diagnostics.
     pkgconf psmisc socat acl inotify-tools entr \
     shfmt git-filter-repo universal-ctags \
+    # Seen missing in session transcripts (2026-12 audit): `column`, `bc`,
+    # PyYAML, image and video conversion, Postgres client, CMake builds.
+    bsdextrautils bc python3-yaml imagemagick ffmpeg postgresql-client cmake \
     # GPU userland for host passthrough (/dev/dri, /dev/kfd): Mesa's Vulkan
     # drivers (RADV covers AMD incl. Strix Halo) + vulkaninfo to check them.
     # ROCm itself is GBs; ROCm wheels (torch) bundle their own runtime.
@@ -56,6 +116,15 @@ RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
     && apt-get update \
     && apt-get install -y --no-install-recommends gh \
     && rm -rf /var/lib/apt/lists/*
+
+# GitHub's published SSH host keys (api.github.com/meta), system-wide so every
+# session uid trusts them. Without these, SSH remotes die on "Host key
+# verification failed" before auth is even tried.
+RUN printf '%s\n' \
+    'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' \
+    'github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=' \
+    'github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=' \
+    >> /etc/ssh/ssh_known_hosts
 
 # Docker CLI only — --docker sessions mount the host daemon socket, so the
 # image needs client tooling but must not start its own Docker daemon.
@@ -123,9 +192,9 @@ RUN set -eux; \
     install -m 0755 /root/.local/bin/uvx /usr/local/bin/uvx; \
     rm /tmp/install-uv.sh
 
-# The published image rebuilds daily. The workflow changes this value on every
-# run so BuildKit cannot serve stale network-install layers for browser, PDF,
-# or coding-agent tooling merely because the instructions are unchanged.
+# Chrome + document tools refresh when this changes: CI passes the Chrome
+# version plus ISO week, so a new Chrome or a week of Debian security updates
+# rebuilds this layer; otherwise its cached digest (and users' pull) stays.
 ARG RUNTIME_REFRESH=manual
 
 # Browser and document runtime — Google's signed apt repository publishes
@@ -144,7 +213,10 @@ RUN set -eux; \
         -o Acquire::CompressionTypes::Order=uncompressed update; \
     apt-get install -y --no-install-recommends \
         google-chrome-stable \
-        xvfb xauth x11-utils poppler-utils qpdf; \
+        xvfb xauth x11-utils poppler-utils qpdf \
+        # Remote Windows: FreeRDP on a private Xvfb display, xdotool for
+        # input (rdp.py). Network-facing, so it refreshes with this layer.
+        freerdp3-x11 xdotool; \
     rm -rf /var/lib/apt/lists/*; \
     google-chrome-stable --version
 
@@ -196,37 +268,35 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/statusline.sh /opt/baby
 ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome-stable
 ENV PUPPETEER_SKIP_DOWNLOAD=true
 
-# Codex (OpenAI) and Puppeteer — refresh together via npm as root.
-# Corepack gives agents pnpm/yarn when project package-manager metadata expects
-# them. The root-level symlink makes the global Puppeteer package resolvable by
-# both CommonJS and ESM scripts anywhere below /workspace.
-# Keep bundled CLIs outside the persistent user npm volume. OpenCode uses npm
-# to avoid the shell installer's unauthenticated GitHub release lookup.
-RUN corepack enable \
-    && npm install -g @openai/codex@latest opencode-ai@latest puppeteer \
+# Fast-moving tools from their stages (top of file). `--link` layers don't
+# depend on what's below them, so each keeps its digest until its version
+# changes and a pull only fetches the tools that moved.
+COPY --link --from=python-tools /opt/py/local /usr/local
+COPY --link --from=browser-libs /usr/local/lib/node_modules/puppeteer /usr/local/lib/node_modules/puppeteer
+COPY --link --from=browser-libs /usr/local/lib/node_modules/playwright /usr/local/lib/node_modules/playwright
+COPY --link --from=opencode /usr/local/lib/node_modules/opencode-ai /usr/local/lib/node_modules/opencode-ai
+COPY --link --from=codex /usr/local/lib/node_modules/@openai /usr/local/lib/node_modules/@openai
+COPY --link --chown=1000:1000 --from=claude /home/node/.local /home/node/.local
+COPY --link --chown=1000:1000 --from=claude /home/node/.claude.json /home/node/.claude.json
+
+# Entry points for the copied packages. Corepack gives agents pnpm/yarn when
+# project package-manager metadata expects them. The root-level symlinks make
+# the global Puppeteer/Playwright resolvable by CommonJS and ESM scripts
+# anywhere below /workspace. Agents look for Chromium by name; Chrome answers.
+# `--link --chown` also stamps the parents it creates (/home, /home/node):
+# restore the base image's root-owned /home and private home dir.
+RUN chown root:root /home && chmod 0755 /home && chmod 0700 /home/node \
+    && corepack enable \
+    && ln -s ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
+    && ln -s ../lib/node_modules/opencode-ai/bin/opencode.exe /usr/local/bin/opencode \
+    && ln -s ../lib/node_modules/puppeteer/lib/puppeteer/node/cli.js /usr/local/bin/puppeteer \
+    && ln -s ../lib/node_modules/playwright/cli.js /usr/local/bin/playwright \
     && mkdir -p /node_modules \
-    && ln -s "$(npm root -g)/puppeteer" /node_modules/puppeteer
-
-# uiautomator2 (+ adbutils): the standard Python driver for Android UI
-# control over adb — taps, swipes, text, element queries, screenshots.
-# System-wide so any `python3` script can import it; refreshed with the layer.
-RUN pip3 install --break-system-packages --no-cache-dir --root-user-action=ignore uiautomator2 \
-    && python3 -c "import uiautomator2, adbutils"
-
-# iOS device control without a Mac: pymobiledevice3 talks lockdown over Wi-Fi
-# (iOS 16 and older, no tunnel) and launches an installed WebDriverAgent;
-# facebook-wda drives it over HTTP (:8100) — taps, swipes, text, screenshots.
-RUN pip3 install --break-system-packages --no-cache-dir --root-user-action=ignore pymobiledevice3 facebook-wda \
-    && python3 -c "import pymobiledevice3, wda"
-
-# Remote Mac control: asyncvnc speaks Apple's Screen Sharing login (username +
-# password) for screenshots, mouse and keyboard; Pillow writes the PNGs.
-# Remote Windows: FreeRDP on a private Xvfb display, xdotool for input
-# (rdp.py); Pillow grabs the display.
-RUN apt-get update && apt-get install -y --no-install-recommends freerdp3-x11 xdotool \
-    && rm -rf /var/lib/apt/lists/*
-RUN pip3 install --break-system-packages --no-cache-dir --root-user-action=ignore asyncvnc pillow \
-    && python3 -c "import asyncvnc, PIL"
+    && ln -s /usr/local/lib/node_modules/puppeteer /node_modules/puppeteer \
+    && ln -s /usr/local/lib/node_modules/playwright /node_modules/playwright \
+    && ln -s /usr/bin/google-chrome-stable /usr/local/bin/chromium \
+    && ln -s /usr/bin/google-chrome-stable /usr/local/bin/chromium-browser \
+    && python3 -c "import uiautomator2, adbutils, pymobiledevice3, wda, asyncvnc, PIL"
 
 # Switch to non-root user for user-scoped agent installs
 USER node
@@ -246,8 +316,6 @@ RUN set -eux; \
         '[ -s "$NVM_DIR/bash_completion" ] && . "$NVM_DIR/bash_completion"' \
         >> /home/node/.bashrc
 
-# Claude Code — installs into /home/node
-RUN curl -fsSL https://claude.ai/install.sh | bash -s -- latest
 ENV DISABLE_AUTOUPDATER=1
 
 # Git identity defaults (overridden by env passthrough from host)
@@ -271,6 +339,7 @@ RUN set -eux; \
         pkgconf pkg-config pstree fuser killall socat getfacl setfacl \
         inotifywait inotifywatch entr shfmt git-filter-repo \
         ctags ctags-universal readtags qpdf \
+        column bc convert identify ffmpeg psql cmake chromium chromium-browser \
         codex claude opencode babysit babysit-claude-token \
     ; do \
         gosu node sh -c 'command -v "$1"' babysit-command "$cmd"; \
@@ -287,6 +356,8 @@ RUN set -eux; \
     google-chrome-stable --version; \
     gosu node node -e 'const p = require("puppeteer"); if (typeof p.launch !== "function") process.exit(1)'; \
     gosu node node --input-type=module -e 'import p from "puppeteer"; if (typeof p.launch !== "function") process.exit(1)'; \
+    gosu node node --input-type=module -e 'import { chromium } from "playwright"; if (typeof chromium.launch !== "function") process.exit(1)'; \
+    gosu node python3 -c 'import yaml'; \
     gosu node bash -lc 'source "$NVM_DIR/nvm.sh" && command -v nvm'
 
 ARG BABYSIT_VERSION=unknown

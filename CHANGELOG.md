@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.25.0 — 2026-12-07
+
+### Added
+- Image: Playwright (uses Chrome), `chromium` → Chrome, ffmpeg, ImageMagick, psql, CMake, PyYAML, `column`, `bc` (from a 3-week transcript audit; image ~+340 MB)
+- Base prompt (Docker + host): brief worktree subagents to stay in their worktree; Playwright launches sandboxed (`chromiumSandbox: true`)
+
+### Changed
+- Image slimmer: 6.88 → 5.57 GB on disk, 1.96 → 1.50 GB pull (no npm cache, no unused OpenCode baseline binary) (9d63dc5)
+- Image updates pull only what moved: Codex/OpenCode/Claude/Puppeteer+Playwright/Python tools each build in a `--link` stage keyed on a version CI resolves once for both arches (fails on a bad lookup); a Codex bump changes 4 layers, was 21 (9d63dc5)
+- Tests: injectable control poll interval (terminal controls 4.4s → 1s), ~350 redundant lines dropped, build-arg and Puppeteer guards added (82b567c, 6a3d60f)
+
+### Fixed
+- GitHub SSH remotes: image trusts GitHub host keys; `git@github.com:` goes over HTTPS via `gh` (system git config, user config untouched) (was "Host key verification failed")
+
 ## 2.24.0 — 2026-12-04
 
 ### Added

@@ -9,9 +9,19 @@ export const BABYSIT_PROMPT_MARKERS = [ DOCKER_PROMPT_MARKER, HOST_PROMPT_MARKER
 
 const babysit_commands = `Use \`babysit model\` and \`babysit effort\` to inspect or change session settings. Run \`babysit exit\` only when the user explicitly tells you to end the session, never because your work is done, and \`babysit stuck\` when you are blocked and need the user. To leave the user a note (question, decision, heads-up) without stopping, run \`babysit ask "…"\` and keep working.`
 
+/**
+ * Subagents in their own git worktree must be briefed to stay there: the
+ * base prompt is typed to the main agent only, subagents never see it.
+ * @param {string} workspace - The main checkout the subagents must not touch
+ * @returns {string} Briefing fragment
+ */
+export const worktree_subagents = workspace => `Subagents in their own git worktree: brief each to run everything from its starting directory (its worktree; \`git rev-parse --show-toplevel\` gives the path), never \`cd\` to or \`git -C\` the main checkout (${ workspace }), which some harnesses refuse.`
+
 export const base = `${ DOCKER_PROMPT_MARKER } Workspace: /workspace. Passwordless sudo available. First, before anything else, read ~/.agents/AGENTS.md if it exists. Never add Co-Authored-By commit lines.
 
-Browser automation: Puppeteer is installed. Use \`xvfb-run -a\` for headful Chrome; never \`--no-sandbox\`.
+Browser automation: Puppeteer and Playwright are installed; Playwright: \`{ channel: 'chrome', chromiumSandbox: true }\` (no bundled browsers). Use \`xvfb-run -a\` for headful Chrome; never \`--no-sandbox\`.
+
+${ worktree_subagents( `/workspace` ) }
 
 ${ babysit_commands }`
 
@@ -36,6 +46,8 @@ export const host_guard_rails = scratch => `A sandbox guards your shell commands
 export const base_host = ( workspace, { guarded = false } = {} ) => `${ HOST_PROMPT_MARKER } No container: this is the user's real machine. Workspace: ${ workspace }. First, before anything else, read ~/.agents/AGENTS.md if it exists. Never add Co-Authored-By commit lines.
 
 ${ guarded ? host_guard_rails( workspace ) : host_unguarded }
+
+${ worktree_subagents( workspace ) }
 
 ${ babysit_commands }`
 

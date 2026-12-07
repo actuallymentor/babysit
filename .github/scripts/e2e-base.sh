@@ -8,7 +8,8 @@
 # Env: OWNER (repository owner). Run from the repo root of a git checkout.
 #
 # The tag is content-addressed: assets tree hash + ISO week. The same week
-# feeds RUNTIME_REFRESH, so volatile layers (Chrome, agent CLIs) refresh weekly.
+# feeds RUNTIME_REFRESH (Chrome layer); agent CLI stages default to latest and
+# the runner has no layer cache, so they are fresh on every build.
 # Only main (push or dispatch) runs `publish`, and only that exact tag: no
 # `:latest`, no registry layer cache. PRs never push, so a PR cannot plant an
 # image main would later pull; a PR with main's assets reuses main's tag.

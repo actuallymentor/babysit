@@ -43,7 +43,7 @@ describe( `build_system_prompt`, () => {
     it( `returns the spec base prompt when no mode flags are set`, () => {
         const prompt = build_system_prompt( {} )
         expect( prompt ).toContain( `Running inside a Babysit container` )
-        expect( prompt ).toContain( `Puppeteer is installed` )
+        expect( prompt ).toContain( `Puppeteer and Playwright are installed` )
         expect( prompt ).toContain( `xvfb-run -a` )
         expect( prompt ).toContain( `never \`--no-sandbox\`` )
         expect( prompt ).toContain( `Never add Co-Authored-By commit lines` )
@@ -108,7 +108,7 @@ describe( `build_system_prompt`, () => {
 
     it( `does not embed sandbox text when sandbox is false`, () => {
         const prompt = build_system_prompt( { yolo: true } )
-        expect( prompt ).not.toContain( `Sandbox:` )
+        expect( prompt ).not.toMatch( /^Sandbox:/m )
     } )
 
 } )
@@ -138,6 +138,12 @@ describe( `host system prompt`, () => {
         expect( prompt ).toContain( `babysit exit` )
         // Its only mentions: saying there is no container and no sudo
         expect( prompt.replace( `No container:`, `` ).replace( `never use sudo`, `` ) ).not.toMatch( container_only )
+    } )
+
+    it( `briefs worktree subagents about the real workspace, not /workspace`, () => {
+        const prompt = build_system_prompt( { host: true }, { workspace } )
+        expect( prompt ).toContain( `the main checkout (${ workspace })` )
+        expect( base ).toContain( `the main checkout (/workspace)` )
     } )
 
     it( `uses real paths in host clone and yolo prompts`, () => {
