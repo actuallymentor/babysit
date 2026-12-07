@@ -61,6 +61,18 @@ describe( `docker facts`, () => {
 
     } )
 
+    it( `ignores a daemon ID cached on another machine`, async () => {
+
+        // ~/.babysit copied from chonk to chonki carried chonk's daemon ID
+        const path = temp_path()
+        const base = { command_prefix: [ `docker` ], endpoint: `context:default`, path, remembers: true }
+        await cached_docker_id( { ...base, host: `old-box`, run_command: async () => `OLD:ID` } )
+
+        expect( await cached_docker_id( { ...base, host: `new-box`, run_command: async () => `NEW:ID` } ) ).toBe( `NEW:ID` )
+        expect( await cached_docker_id( { ...base, host: `new-box`, run_command: never } ) ).toBe( `NEW:ID` )
+
+    } )
+
     it( `reads image ID and gate from one inspect and remembers them`, async () => {
 
         const path = temp_path()

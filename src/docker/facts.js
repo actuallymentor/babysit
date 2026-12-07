@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync } from 'fs'
-import { homedir } from 'os'
+import { homedir, hostname } from 'os'
 import { join } from 'path'
 import { BABYSIT_DIR } from '../utils/paths.js'
 import { write_atomic_json } from '../web_bridge/files.js'
@@ -80,19 +80,22 @@ export const cached_docker_id = async ( {
     endpoint = docker_endpoint_key(),
     now = Date.now,
     path = DOCKER_FACTS_PATH,
+    host = hostname(),
     // Only answers from the real daemon are remembered; test runners stay hermetic
     remembers = run_command === run,
     // How long a stale cached ID waits on a fresh answer (tests shrink it)
     deadline_ms = DAEMON_ID_DEADLINE_MS,
 } = {} ) => {
 
-    const cached = remembers ? read_facts( path ).daemons?.[ endpoint ] : null
+    // A ~/.babysit copied from another machine must not lend it that machine's daemon
+    const remembered = remembers ? read_facts( path ).daemons?.[ endpoint ] : null
+    const cached = remembered?.host === host ? remembered : null
     if( cached?.id && now() - cached.at < DAEMON_ID_TTL_MS ) return cached.id
 
     const [ command, ...prefix_args ] = command_prefix
     const asking = run_command( command, [ ...prefix_args, `info`, `--format`, `{{.ID}}` ], {}, 15_000 ).then( output => {
         const id = String( output ).trim()
-        if( id && remembers ) write_fact( `daemons`, endpoint, { id, at: now() }, path )
+        if( id && remembers ) write_fact( `daemons`, endpoint, { id, host, at: now() }, path )
         return id
     } )
 

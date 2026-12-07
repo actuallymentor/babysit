@@ -52,6 +52,7 @@ const HOST_REQUIRED = {
     account: [ `babysit_id`, `epoch`, `account` ],
     resume: [ `thread_id` ],
     recover: [ `babysit_id` ],
+    dismiss: [ `babysit_id` ],
     rename: [ `thread_id`, `name` ],
     prefs: [ `patch` ],
     notify: [ `thread_id`, `level` ],
@@ -483,7 +484,7 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
         threads,
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `close`, `resume`, `recover`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `prefs`, `notify`, `ask`, `queue`, `account` ],
+            host_kinds: [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `prefs`, `notify`, `ask`, `queue`, `account` ],
             roots: no_roots ? [] : [ `~/` ],
             repos: no_roots ? [] : REPOS.map( ( { key, path, name, recent } ) => ( { key, path, name, recent_at: recent ? iso( now, recent / MINUTE ) : null } ) ),
             presets: no_roots ? [] : [
@@ -492,7 +493,7 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
                 { id: `dolist-nightly`, repo_key: `dolist`, label: `Nightly loop` },
             ],
             history,
-            recover: [ { id: `bs-crashed`, name: `crashed-session`, blockers: [] } ],
+            recover: [ { id: `bs-crashed`, name: `crashed-session`, blockers: [] }, { id: `bs-stale`, name: `stale-session`, status: `blocked`, blockers: [ `Docker daemon differs from the original launch` ] } ],
         },
         asks,
         prefs: {
@@ -782,6 +783,11 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             state.threads[ closed.thread_id ]?.launches.push( id )
             add_entry( closed.thread_id, `event`, `Resumed`, { type: `launch` } )
             return { message: `Resumed ${ closed.name }`, ref: { thread_id: closed.thread_id, babysit_id: id }, sessions: true, host: [ `fleet` ], threads: [ closed.thread_id ] }
+        }
+
+        if( body.kind === `dismiss` ) {
+            state.fleet.recover = state.fleet.recover.filter( ( { id } ) => id !== body.babysit_id )
+            return { message: `Dismissed ${ body.babysit_id }`, host: [ `fleet` ] }
         }
 
         if( body.kind === `recover` ) {

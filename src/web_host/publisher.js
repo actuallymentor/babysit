@@ -266,13 +266,11 @@ export const create_publisher = ( {
         if( recovering || now() - recover_at < RECOVER_REFRESH_MS ) return
         recover_at = now()
         const names = new Map( records.map( session => [ session.babysit_id, session.name || null ] ) )
-        // Archived threads live in the Archive drawer (wake, close for good), never in Recover
-        const archived = new Set( records.filter( session => session.archived_at ).map( session => session.babysit_id ) )
         recovering = Promise.resolve()
             .then( recover_candidates )
             .then( results => {
                 recover = ( results || [] )
-                    .filter( result => result && result.status !== `active` && IDENTIFIER.test( result.id || `` ) && !archived.has( result.id ) )
+                    .filter( result => result && result.status !== `active` && IDENTIFIER.test( result.id || `` ) )
                     .map( result => ( { id: result.id, name: names.get( result.id ) ?? null, status: result.status, blockers: result.reason ? [ result.reason ] : [] } ) )
             } )
             .catch( error => log.debug( `Recover candidates unavailable: ${ error.message }` ) )
@@ -365,6 +363,9 @@ export const create_publisher = ( {
             const asks = build_asks( asks_root )
             const current = catalog()
             refresh_recover( records )
+            // Checked every publish, so a dismiss or archive clears its row at once:
+            // archived threads live in the Archive drawer, closed ones are done
+            const settled = new Set( records.filter( session => session.archived_at || session.expected_open === false ).map( session => session.babysit_id ) )
 
             const names = new Map( [ ...threads ].map( ( [ thread_id, launches ] ) => [ thread_id, launches[0].name || null ] ) )
             const since = prefs.brief_seen_at || new Date( now() - BRIEF_FALLBACK_MS ).toISOString()
@@ -380,7 +381,7 @@ export const create_publisher = ( {
                 repos: current.repos.map( ( { key, path, name, recent_at } ) => ( { key, path, name, recent_at: recent_at || null } ) ),
                 presets: current.presets.map( ( { id, repo_key, label } ) => ( { id, repo_key, label } ) ),
                 history,
-                recover,
+                recover: recover.filter( candidate => !settled.has( candidate.id ) ),
                 version,
                 // Request kinds this dispatcher runs: the web gates wake/unarchive on it
                 host_kinds: [ ...HOST_KINDS ],

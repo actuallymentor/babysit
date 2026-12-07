@@ -65,7 +65,7 @@ export const QUEUE_TRIGGERS = [ `idle`, `at`, `repeat` ]
 export const QUEUE_BUSY = [ `wait`, `interrupt` ]
 export const QUEUE_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
 
-export const HOST_KINDS = [ `launch`, `close`, `resume`, `recover`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue` ]
+export const HOST_KINDS = [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue` ]
 export const AGENTS = [ `claude`, `codex`, `opencode` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 export const NOTIFY_LEVELS = [ `needs`, `turn`, `mute` ]
@@ -359,6 +359,7 @@ const HOST_SHAPES = {
     close: [ [ `babysit_id`, `epoch` ], [] ],
     resume: [ [ `thread_id` ], [] ],
     recover: [ [ `babysit_id` ], [] ],
+    dismiss: [ [ `babysit_id` ], [] ],
     restart: [ [ `babysit_id`, `epoch` ], [ `force` ] ],
     freeze: [ [ `babysit_id`, `epoch` ], [ `unfreeze` ] ],
     archive: [ [ `babysit_id`, `epoch` ], [] ],

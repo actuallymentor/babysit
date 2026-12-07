@@ -766,6 +766,28 @@ try {
         await page.waitForSelector( `section[aria-labelledby="threads-heading"] [data-thread="th-arch-2"]` )
     } )
 
+    await step( `recover: blocked rows can't recover, any row can be dismissed`, async () => {
+        await go( page, `/` )
+        const summary = await page.waitForSelector( `summary::-p-text(Recover)` )
+        assert.match( await text_of( page, `summary::-p-text(Recover)` ), /Recover · 2/ )
+        if( !await summary.evaluate( element => element.parentElement.open ) ) await summary.click()
+
+        // Blocked: Recover disabled with the reason shown, Dismiss still works
+        const row_of = async name => ( await page.waitForSelector( `li span::-p-text(${ name })` ) ).evaluateHandle( element => element.closest( `li` ) )
+        const row = await row_of( `stale-session` )
+        assert.match( await row.evaluate( element => element.textContent ), /Docker daemon differs/ )
+        assert.equal( await row.$eval( `button::-p-text(Recover)`, button => button.disabled ), true )
+        await ( await row.$( `button[aria-label="Dismiss stale-session"]` ) ).click()
+        assert.equal( ( await posted( request => request.body?.kind === `dismiss` ) ).body.babysit_id, `bs-stale` )
+        await page.waitForFunction( () => !document.body.textContent.includes( `stale-session` ) )
+        assert.match( await text_of( page, `summary::-p-text(Recover)` ), /Recover · 1/ )
+
+        // Recoverable row keeps an enabled Recover beside its Dismiss
+        const other = await row_of( `crashed-session` )
+        assert.equal( await other.$eval( `button::-p-text(Recover)`, button => button.disabled ), false )
+        assert.ok( await other.$( `button[aria-label="Dismiss crashed-session"]` ) )
+    } )
+
     await step( `archive confirm says what is kept`, async () => {
         await go( page, `/t/th-run` )
         await page.waitForSelector( `[aria-label="Thread actions"]` )
