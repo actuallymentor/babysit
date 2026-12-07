@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.26.0 — 2026-12-07
+
+### Changed
+- Web: `c` opens a new thread (was `n`); ⌘/Ctrl+S launches from the new-thread sheet, like ⌘/Ctrl+Enter
+
+### Removed
+- Web: `x` close, `r` restart, `f` freeze shortcuts (still in the thread menu and ⌘K palette)
+
 ## 2.25.0 — 2026-12-07
 
 ### Added

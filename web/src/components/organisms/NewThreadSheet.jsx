@@ -321,7 +321,7 @@ function RepoPicker( { repos, value, pick, roots } ) {
 
     const keys = event => {
 
-        // ⌘/Ctrl+Enter belongs to the form (launch with the repo already picked), not to the list
+        // ⌘/Ctrl+Enter and ⌘/Ctrl+S belong to the form (launch with the repo already picked), not to the list
         if( event.metaKey || event.ctrlKey ) return
 
         if( event.key === `Escape` && ( open || value ) ) {
@@ -434,7 +434,7 @@ function Presets( { presets, value, change } ) {
  * New thread: repo (preselected from the open thread or the most recent one),
  * first message, agent, then everything rarer behind one Options line: mode,
  * YOLO/Clone/Loop/Docker, name and the account with most headroom. Launch sits
- * in a sticky footer; ⌘/Ctrl+Enter launches from anywhere. One `launch` request.
+ * in a sticky footer; ⌘/Ctrl+Enter or ⌘/Ctrl+S launches from anywhere. One `launch` request.
  * @param {Object} props
  * @param {Object} props.prefill - `{ repo_key? }` from a repo header "+"
  */
@@ -520,9 +520,10 @@ export function NewThreadSheet( { prefill } ) {
         }
     }
 
-    // ⌘/Ctrl+Enter launches from any field
+    // ⌘/Ctrl+Enter or ⌘/Ctrl+S launches from any field
     const shortcut = event => {
-        if( event.key !== `Enter` || !( event.metaKey || event.ctrlKey ) ) return
+        const launch_key = event.key === `Enter` || event.key.toLowerCase() === `s`
+        if( !launch_key || !( event.metaKey || event.ctrlKey ) ) return
         event.preventDefault()
         event.currentTarget.requestSubmit()
     }

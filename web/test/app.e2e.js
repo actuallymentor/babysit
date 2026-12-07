@@ -307,7 +307,7 @@ try {
     await step( `new thread sheet submits a launch and opens the thread`, async () => {
         await go( page, `/` )
         await page.waitForSelector( `#needs-heading` )
-        await page.keyboard.press( `n` )
+        await page.keyboard.press( `c` )
         // Most recent repo is preselected as a chip; clear it to search
         await page.waitForSelector( `dialog[open] [aria-label="Clear repo"]` )
         await page.click( `dialog [aria-label="Clear repo"]` )
@@ -320,7 +320,10 @@ try {
         await click_text( page, `dialog [role="radio"]`, `Codex` )
         await page.type( `#first-message`, `Add retry logging` )
         await page.type( `#thread-name`, `retry-logs` )
-        await click_text( page, `dialog button`, `Launch` )
+        // ⌘S launches like the button
+        await page.keyboard.down( `Meta` )
+        await page.keyboard.press( `KeyS` )
+        await page.keyboard.up( `Meta` )
         const launch = await posted( request => request.body?.kind === `launch` )
         assert.equal( launch.body.repo_key, `couchcaster` )
         assert.equal( launch.body.agent, `codex` )
@@ -555,16 +558,20 @@ try {
         await reader.tab.close()
     } )
 
-    await step( `close always confirms (x key)`, async () => {
+    await step( `close always confirms (thread menu)`, async () => {
+        const open_close = async () => {
+            await page.click( `[aria-label="Thread actions"]` )
+            await click_text( page, `[role="menuitem"]`, `Close` )
+        }
         await go( page, `/t/th-done` )
         await page.waitForSelector( `[aria-label="Timeline"]` )
-        await page.keyboard.press( `x` )
+        await open_close()
         await page.waitForSelector( `dialog[open] [data-confirm]` )
         await click_text( page, `dialog[open] button`, `Cancel` )
         await wait( 200 )
         assert.equal( host_posts( `close` ).length, 0 )
 
-        await page.keyboard.press( `x` )
+        await open_close()
         await page.waitForSelector( `dialog[open] [data-confirm]` )
         await page.click( `dialog[open] [data-confirm]` )
         const close = await posted( request => request.body?.kind === `close` )
@@ -1079,7 +1086,7 @@ try {
     await step( `phone: new thread repo list stays inside the sheet (keyboard up)`, async () => {
         // 360 px tall ≈ a phone with the soft keyboard open
         const phone = await open_page( { width: 375, height: 360, mobile: true } )
-        await phone.keyboard.press( `n` )
+        await phone.keyboard.press( `c` )
         await phone.waitForSelector( `dialog[open] [aria-label="Clear repo"]` )
         await phone.click( `dialog [aria-label="Clear repo"]` )
         await phone.type( `[aria-label="Search repos"]`, `e` )
@@ -1119,7 +1126,7 @@ try {
             }
         }
         const phone = await open_page( { width: 375, height: 667, mobile: true, init: fake_viewport } )
-        await phone.keyboard.press( `n` )
+        await phone.keyboard.press( `c` )
         await phone.waitForSelector( `dialog[open]` )
         const lift = () => phone.$eval( `dialog[open]`, dialog => [ dialog.style.getPropertyValue( `--keyboard` ), Math.round( innerHeight - dialog.getBoundingClientRect().bottom ) ] )
 

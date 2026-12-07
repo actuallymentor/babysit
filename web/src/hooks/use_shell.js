@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { open_search } from '../components/molecules/SidebarSearch.jsx'
-import { close, mark_read, restart, toggle_freeze } from '../modules/actions.js'
+import { mark_read } from '../modules/actions.js'
 import { get_state, on_launch_result, set_ui, start_live, use_store } from '../modules/store.js'
 import { select_model } from '../modules/triage.js'
 
@@ -16,8 +16,8 @@ const target_row = pathname => {
 const typing = element => element?.closest?.( `input, textarea, select, [contenteditable='true']` )
 
 /**
- * Global keyboard: j/k move, Enter open, e done → next, x close (confirms),
- * r restart, f freeze, n new, / search, ⌘K palette, ? help.
+ * Global keyboard: j/k move, Enter open, e done → next, c new,
+ * / search, ⌘K palette, ? help.
  */
 export const use_shortcuts = () => {
 
@@ -68,10 +68,7 @@ export const use_shortcuts = () => {
                     if( next ) navigate( `/t/${ next.thread_id }` )
                     else navigate( `/` )
                 },
-                x: () => row && close( row.session ),
-                r: () => row && restart( row.session ),
-                f: () => row && toggle_freeze( row.session ),
-                n: () => set_ui( { sheet: {} } ),
+                c: () => set_ui( { sheet: {} } ),
                 // Search hides behind a magnifier: open the field (phone: on the Threads tab)
                 '/': () => {
                     // Collapsed sidebar never expands by itself: search through the palette
