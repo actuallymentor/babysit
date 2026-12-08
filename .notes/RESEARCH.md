@@ -308,3 +308,10 @@ Fake Anthropic server + real CLIs in a private tmux socket (scratch: SSE text/to
 - Claude AskUserQuestion: tab bar `←  ☐ A  ☒ B  ✔ Submit  →`, `❯ N.` cursor, indented descriptions, `N. Type something.` + rule + `N. Chat about this`, footer `Enter to select · Tab/Arrow keys to navigate · Esc to cancel`. Multi: `[ ]`/`[✔]`, unnumbered `Submit`/`Next` row, digit toggles, `Right` = next tab. Review tab: `Review your answers`, `1. Submit answers / 2. Cancel`, no footer.
 - Codex request_user_input (Plan mode only): `Question 1/1`, `› N. label  description` on one row, footer `tab to add notes | enter to submit answer | esc to interrupt`.
 - OpenCode `question` tool: `┃` gutter, no cursor glyph, footer `↑↓ select  enter submit  esc dismiss`; digit submits.
+
+## Transcript error audit (2026-12-04, window 2026-11-13→12-04)
+- Reach: host archive `/home/mentor/.babysit/transcripts/volumes/babysit-claude-projects/-workspace/*.jsonl` via `docker run -i -v …:/t:ro --entrypoint python3 actuallymentor/babysit:latest - < script.py` (pipe script; scratchpad paths are not host paths). Codex rollouts live in `babysit-codex-sessions-*` volumes (archive mirrors only 2). Analysis takes ~30s for 4.6G.
+- Volume: 11.9k Claude main sessions; ~8.5k are tiny `tasks --once` loop ticks (2–10 calls, ~0 errors). Codex: 3 non-trivial rollouts, negligible.
+- Errors: Bash 4171/148k (2.8%). 72% = gratis-yolo-factory ticks: host `gh auth token` (classic `ghp_`) injected as GH_TOKEN; taofu-labs org rejects classic PATs; repo `.env.local` has fine-grained `github_pat_`. Every `/clear` tick rediscovers it (3–6 calls), ~180 ticks/day.
+- Others: SSH remotes fail (`Host key verification failed`; image has no known_hosts, no gh git credential helper) ~60; CC worktree-isolation refusals ~170 (subagents `cd /workspace && git`); `sleep` blocked → Monitor ~45; taofu-labs/benchmark commits a `.claude` symlink → worktree agents fail (15).
+- Image gaps seen: ImageMagick, ffmpeg (apt-installed at runtime), PyYAML, `chromium` name (41 sessions probe it; only google-chrome), Playwright package (browsers cached, package not importable), bc/column.
