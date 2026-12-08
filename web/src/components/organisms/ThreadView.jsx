@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Archive, ArrowRight, BellOff, Bot, Check, ChevronLeft, ClipboardList, Clock, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Route, SquareTerminal, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
+import { Archive, ArrowRight, BellOff, Bot, Check, ChevronLeft, ClipboardList, Clock, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, SquareTerminal, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
@@ -28,7 +28,7 @@ import { key_label, next_keys, next_label, option_hint } from '../../modules/que
 import { ago, AGENT_NAMES, duration, compact_number, model_label } from '../../modules/format.js'
 import { use_desktop } from '../../hooks/use_media.js'
 
-// The conversation column; where we're at and the status report open as modals from the header
+// The conversation column; where we're at (⋯ menu) and the status report (header icon) open as modals
 const Page = styled.div`
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -67,7 +67,7 @@ const TitleRow = styled.div`
     > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
 `
 
-// Mark read, Pin and ⋯ at the row's end
+// Terminal, Status report, Mark read, Archive, Close and ⋯ at the row's end
 const Actions = styled.div`
     align-items: center;
     display: flex;
@@ -493,7 +493,7 @@ export function ThreadView( { thread_id } ) {
     const composer_ref = useRef( null )
     // Follow new messages while you are at the bottom, as a messenger does
     const stick_ref = useRef( true )
-    // Where we're at / Status report: header icons open them as modals (one at a time)
+    // Where we're at (⋯ menu) / Status report (header icon) open as modals, one at a time
     const [ modal, set_modal ] = useState( null )
     // Thread info (name, account, uptime, tokens, tags): ⋯ → Thread info…
     const [ info, set_info ] = useState( false )
@@ -660,12 +660,10 @@ export function ThreadView( { thread_id } ) {
         step: active_index >= 0 ? { index: active_index + 1, total: plan.length, text: plan[ active_index ].text } : null,
         // Elapsed counts from the prompt that started this turn; last activity moves on every tick of work
         started_at: turn_start( doc?.entries || [] ) || session?.last_activity_at || null,
-        // The running card's terminal button opens the same sheet as ⋯ → Terminal…
+        // The running card's terminal button opens the same sheet as the header's Terminal pill
         session_id: session?.live ? session.session_id : null,
         typing: Boolean( session?.live ) && can( session, `typing` ),
     } : null
-    // The Where icon's tooltip: the one-line "now", no glance UI in the header itself
-    const now_line = where ? [ where.needs && `Needs you: ${ where.needs }`, where.now ].filter( Boolean )[ 0 ] : summary.split( `\n` )[ 0 ]
 
     return <Page>
         <Column>
@@ -677,7 +675,7 @@ export function ThreadView( { thread_id } ) {
                     <Name heading={ heading } thread_id={ thread_id } />
                     { muted && <BellOff aria-label="Notifications muted" role="img" strokeWidth={ 1.5 } /> }
                     <Actions>
-                        { where_shown && <Pill $bare aria-label="Where we're at" onClick={ () => set_modal( `where` ) } title={ now_line ? `Where we're at: ${ now_line }` : `Where we're at` } type="button"><Route aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
+                        { session?.live && <Pill $bare aria-label="Terminal" onClick={ () => set_ui( { terminal: session.session_id, typing: can( session, `typing` ) } ) } title="Terminal" type="button"><SquareTerminal aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { can_report && <Pill $bare aria-label={ report_label } onClick={ open_report } title={ report_label } type="button">
                             <ReportIcon><ClipboardList aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true">Outdated</OutdatedPill> }</ReportIcon>
                         </Pill> }
@@ -685,7 +683,7 @@ export function ThreadView( { thread_id } ) {
                         { /* Phones keep the title readable: Archive and Close stay in ⋯ there */ }
                         { session?.live && desktop && <Pill $bare aria-label="Archive" onClick={ () => archive( session ) } title="Archive" type="button"><Archive aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { session?.live && desktop && <Pill $bare $danger aria-label="Close" onClick={ () => close( session ) } title="Close" type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
-                        <Popover button={ { title: `Thread actions` } } items={ thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ) } ) } label="Thread actions" nested />
+                        <Popover button={ { title: `Thread actions` } } items={ thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), where: where_shown ? () => set_modal( `where` ) : null, terminal: false } ) } label="Thread actions" nested />
                     </Actions>
                 </TitleRow>
                 <Meta>

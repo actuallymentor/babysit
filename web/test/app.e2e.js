@@ -67,6 +67,12 @@ const click_text = async ( page, selector, text ) => {
     await handle.click()
 }
 
+// Where we're at lives in the thread page's ⋯ menu, ungrouped at the top
+const open_where = async page => {
+    await page.click( `[aria-label="Thread actions"]` )
+    await page.click( `[role="menu"] [data-item="where"]` )
+}
+
 const step = async ( name, run ) => {
     fixture.reset()
     const started = Date.now()
@@ -107,15 +113,23 @@ try {
 
         // Header actions are fixed icon pills: no visible label, a native tooltip as the hint
         const pills = await page.$$eval( `header button[aria-label]`, buttons => buttons.map( button => ( { label: button.getAttribute( `aria-label` ), title: button.title, text: button.textContent.trim(), width: button.getBoundingClientRect().width } ) ) )
-        const where = pills.find( pill => pill.label === `Where we're at` )
-        assert.ok( where, `Where we're at pill missing` )
+        assert.ok( !pills.some( pill => pill.label === `Where we're at` ), `Where we're at belongs in ⋯` )
+        const terminal = pills.find( pill => pill.label === `Terminal` )
+        assert.ok( terminal, `Terminal pill missing` )
         // Rename is an inline pencil; an outdated report pill keeps its "Outdated" badge
         for( const pill of pills.filter( pill => ![ `Rename thread`, `Status report (outdated)` ].includes( pill.label ) ) ) {
             assert.ok( pill.title, `${ pill.label } has no tooltip` )
             assert.equal( pill.text, ``, `${ pill.label } shows a label` )
         }
-        await page.hover( `header button[aria-label="Where we're at"]` )
-        assert.equal( await page.$eval( `header button[aria-label="Where we're at"]`, button => button.getBoundingClientRect().width ), where.width, `pill grew on hover` )
+        await page.hover( `header button[aria-label="Terminal"]` )
+        assert.equal( await page.$eval( `header button[aria-label="Terminal"]`, button => button.getBoundingClientRect().width ), terminal.width, `pill grew on hover` )
+
+        // ⋯ leads with Where we're at and no longer offers Terminal
+        await page.click( `[aria-label="Thread actions"]` )
+        assert.equal( await page.$eval( `[role="menu"] [role="menuitem"]`, item => item.dataset.item ), `where` )
+        assert.equal( await page.$( `[role="menu"] [data-item="keys"]` ), null )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `[role="menu"]` ) )
 
         // The latest card opens by default, every older one starts collapsed
         const toggles = await page.$$eval( `[data-turn] button[aria-expanded]`, buttons => buttons.map( button => button.getAttribute( `aria-expanded` ) ) )
@@ -167,10 +181,9 @@ try {
         await page.waitForFunction( () => document.querySelector( `dialog[open]` )?.textContent.includes( `thread-view-phone` ) )
         await page.keyboard.press( `Escape` )
 
-        // No side rail: a header icon (its tooltip says what's happening now) opens where we're at as a modal
+        // No side rail: ⋯ → Where we're at… opens it as a modal
         assert.equal( await page.$( `aside[aria-label="Where we're at"]` ), null )
-        assert.match( await page.$eval( `button[aria-label="Where we're at"]`, button => button.title ), /^Where we're at: / )
-        await page.click( `button[aria-label="Where we're at"]` )
+        await open_where( page )
         await page.waitForSelector( `dialog[open][aria-label="Where we're at"] [aria-label="Plan"] li` )
         assert.match( await text_of( page, `dialog[open][aria-label="Where we're at"]` ), /Building the Board swipe deck[\s\S]*Updated (?:\w{3} \d{1,2},? )?\d{1,2}:\d{2}.* · 4m ago/ )
         await page.keyboard.press( `Escape` )
@@ -240,7 +253,7 @@ try {
         const report_button = `button[aria-label^="Status report"]`
         await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
         // Where we're at: the current step holds the person's move in amber
-        await page.click( `button[aria-label="Where we're at"]` )
+        await open_where( page )
         await page.waitForSelector( `dialog[open] [role="note"]` )
         assert.match( await text_of( page, `dialog[open] [role="note"]` ), /compact or comfortable/ )
 
@@ -297,7 +310,7 @@ try {
         await go( page, `/t/th-done` )
         await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
         assert.equal( await page.$( report_button ), null )
-        await page.click( `button[aria-label="Where we're at"]` )
+        await open_where( page )
         await page.waitForSelector( `dialog[open][aria-label="Where we're at"]` )
         assert.doesNotMatch( await text_of( page, `dialog[open][aria-label="Where we're at"]` ), /Status report/ )
         await page.keyboard.press( `Escape` )
@@ -308,7 +321,7 @@ try {
         await go( page, `/t/th-run` )
         const sheet = `dialog[open][aria-label="Where we're at"]`
         await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
-        await page.click( `button[aria-label="Where we're at"]` )
+        await open_where( page )
         await page.waitForSelector( `${ sheet } [aria-label="Refresh summary"]` )
         assert.match( await page.$eval( `${ sheet } [aria-label="Refresh summary"]`, element => element.title ), /^Refresh now · updated 4m ago$/ )
         await page.click( `${ sheet } [aria-label="Refresh summary"]` )
@@ -321,12 +334,12 @@ try {
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
 
-        // Phone: the same header icon opens a bottom sheet, no strip under the header
+        // Phone: the same menu item opens a bottom sheet, no strip under the header
         const phone = await open_page( { width: 390, height: 844, mobile: true } )
         await go( phone, `/t/th-ask` )
         await phone.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
         assert.equal( await phone.$( `section[aria-label="Where we're at"]` ), null )
-        await phone.click( `button[aria-label="Where we're at"]` )
+        await open_where( phone )
         await phone.waitForSelector( `${ sheet } [aria-label="Refresh summary"]` )
         assert.match( await text_of( phone, `${ sheet } footer p` ), /6m ago/ )
         assert.equal( await phone.evaluate( () => document.documentElement.scrollWidth <= innerWidth ), true )
@@ -988,7 +1001,7 @@ try {
         await page.waitForFunction( () => document.querySelector( `section[aria-label="Note to self"] p` )?.textContent === `check the deploy` )
     } )
 
-    await step( `thread header: archive + red close instead of ⓘ and pin; menu nests groups, archive/close up front`, async () => {
+    await step( `thread header: archive + red close instead of ⓘ and pin; menu leads with where we're at, nests groups, archive/close up front`, async () => {
         await go( page, `/t/th-ask` )
         await page.waitForSelector( `[aria-label="Timeline"]` )
         const header = await page.$$eval( `header button`, buttons => buttons.map( button => button.getAttribute( `aria-label` ) ) )
@@ -1013,7 +1026,7 @@ try {
         assert.notEqual( colors.archive, colors.danger )
         await page.click( `[aria-label="Thread actions"]` )
         const top = await page.$$eval( `[role="menu"] > [role="menuitem"]`, items => items.map( item => item.dataset.item || item.dataset.group ) )
-        assert.deepEqual( top, [ `Organise`, `Session`, `keys`, `archive`, `close` ] )
+        assert.deepEqual( top, [ `where`, `Organise`, `Session`, `archive`, `close` ] )
         await page.click( `[role="menu"] [data-group="Organise"]` )
         await page.waitForSelector( `[role="menu"] [data-item="pin"]` )
         assert.ok( await page.$( `[role="menu"] [data-item="read"]` ) )
@@ -1030,9 +1043,8 @@ try {
         await page.waitForSelector( `[aria-label="Timeline"]` )
         assert.match( await text_of( page, `main` ), /Restart session to enable/ )
         assert.equal( await page.$( `[aria-label="Attach image"]` ), null )
-        await page.click( `[aria-label="Thread actions"]` )
         // The terminal still opens to read: near-fullscreen, the screen fills it, keys folded
-        await page.click( `[data-item="keys"]` )
+        await page.click( `header button[aria-label="Terminal"]` )
         await page.waitForSelector( `dialog[open] pre[aria-label="Terminal output"]` )
         const layout = await page.$eval( `dialog[open]`, dialog => ( {
             title: dialog.querySelector( `h2` ).textContent,
@@ -1053,8 +1065,7 @@ try {
         await page.keyboard.press( `Escape` )
 
         // The tray choice is remembered on this device; fold it again
-        await page.click( `[aria-label="Thread actions"]` )
-        await page.click( `[data-item="keys"]` )
+        await page.click( `header button[aria-label="Terminal"]` )
         await page.waitForSelector( `#terminal-keys` )
         await page.click( `dialog[open] button[aria-label="Keys"]` )
         await page.waitForFunction( () => !document.querySelector( `#terminal-keys` ) )
@@ -1115,9 +1126,9 @@ try {
         await phone.click( `[data-thread="th-run"] a` )
         await phone.waitForSelector( `[aria-label="Back to threads"]` )
         assert.equal( await phone.$( `nav[aria-label="Main"]` ), null )
-        // Where we're at and the report are header icons opening bottom sheets
+        // Where we're at (⋯) and the report (header icon) open bottom sheets
         assert.equal( await phone.$( `aside[aria-label="Where we're at"]` ), null )
-        await phone.click( `button[aria-label="Where we're at"]` )
+        await open_where( phone )
         await phone.waitForSelector( `dialog[open] [aria-label="Plan"] li` )
         await click_text( phone, `dialog[open] footer button`, `Status report` )
         await phone.waitForSelector( `dialog[open] [aria-label="Suggested follow-ups"]`, { timeout: 8_000 } )
@@ -1152,9 +1163,8 @@ try {
         // Card answers name the dialog they were meant for
         assert.ok( fixture.requests.filter( request => request.path === `/api/sessions/bs-question/keys` ).every( request => /^[0-9a-f]{8}$/.test( request.body.expect ) ) )
 
-        // ⋯ → Terminal… opens it typing live; Esc goes to the agent, not the dialog
-        await tab.click( `[aria-label="Thread actions"]` )
-        await tab.click( `[data-item="keys"]` )
+        // The header's Terminal pill opens it typing live; Esc goes to the agent, not the dialog
+        await tab.click( `header button[aria-label="Terminal"]` )
         await tab.waitForSelector( `pre[aria-label="Terminal output"][data-live="true"]` )
         assert.ok( await tab.$( `#terminal-keys input[aria-label="Text to type"]` ), `typing live shows the keys` )
         await tab.keyboard.type( `ok` )

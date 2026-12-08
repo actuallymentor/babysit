@@ -337,4 +337,4 @@
 - 2026-12-08: 2.29.0 — web launches stay in place; optimistic Starting… rows in sidebar + board.
 - 2026-12-08: 2.30.0 — rail/strip → header icons + modals (user picks: separate modals, expanding icons, no glance UI, first-open asks, 40rem, no shortcuts, bottom sheet) + Outdated pill.
 - 2026-12-08: 2.30.2 — auto-title from web sheet first message (meta.first_message), not transcript.
-- 2026-12-08: 2.31.0 web header actions → fixed icon pills + native title tooltips (user overrode prefs' expand-on-hover). Branch ux/thread-action-pills off origin/main; old babysit/* branch was ~13 releases behind.
+- 2026-12-08: 2.31.0 web header actions → fixed icon pills + native title tooltips (user overrode prefs' expand-on-hover). Branch ux/thread-action-pills off origin/main; old babysit/* branch was ~13 releases behind. Then: Terminal → header pill, Where we're at → ⋯ (top, ungrouped).

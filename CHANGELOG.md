@@ -3,7 +3,8 @@
 ## 2.31.0 — 2026-12-08
 
 ### Changed
-- Web thread header: action buttons (Where we're at, Status report, Mark read, Archive, Close, ⋯) are fixed icon pills that no longer widen on hover; their names show as native tooltips after the browser's hover delay
+- Web thread header: action buttons (Terminal, Status report, Mark read, Archive, Close, ⋯) are fixed icon pills that no longer widen on hover; their names show as native tooltips after the browser's hover delay
+- Web thread header: Terminal is a header icon instead of a ⋯ item; Where we're at moves into ⋯, first and ungrouped (list and board menus keep Terminal…)
 
 ## 2.30.2 — 2026-12-08
 
