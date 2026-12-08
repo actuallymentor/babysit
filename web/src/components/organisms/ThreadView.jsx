@@ -72,21 +72,18 @@ const Actions = styled.div`
     align-items: center;
     display: flex;
     flex-shrink: 0;
-    gap: 0.25rem;
+    gap: 0.5rem;
     margin-left: auto;
 `
 
-// Icon button whose label slides out on hover or keyboard focus
-const Expanding = styled( Button )`
+// Fixed-size icon pill: the name lives in aria-label, the hint in a native title
+// tooltip (the browser's hover delay keeps it out of the way of regulars).
+// Not $icon: the report pill grows to fit its "Outdated" badge.
+const Pill = styled( Button )`
     ${ ( { $danger } ) => $danger && `color: var(--danger); svg { color: var(--danger); }` }
     gap: 0;
     min-width: 2rem;
-    padding: 0 0.5rem;
-
-    /* The label is the last child; anything before it (an icon with a pill) stays shown */
-    > span:last-child { max-width: 0; overflow: hidden; transition: max-width 200ms ease, margin 200ms ease; white-space: nowrap; }
-    &:hover > span:last-child, &:focus-visible > span:last-child { margin-left: 0.375rem; max-width: 9rem; }
-    @media (prefers-reduced-motion: reduce) { > span:last-child { transition: none; } }
+    padding: 0 calc(0.5rem - 1px);
 `
 
 const Back = styled( Link )`
@@ -449,7 +446,7 @@ function Name( { thread_id, heading } ) {
 
     return <>
         <h1 title={ heading }>{ heading }</h1>
-        <Button $bare $icon aria-label="Rename thread" onClick={ () => set_ui( { rename: thread_id } ) } type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+        <Button $bare $icon aria-label="Rename thread" onClick={ () => set_ui( { rename: thread_id } ) } title="Rename thread" type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>
     </>
 }
 
@@ -650,6 +647,7 @@ export function ThreadView( { thread_id } ) {
     const where_at = where?.at || session?.summary_at || null
     const agent_name = AGENT_NAMES[ agent ] || agent || `The agent`
     const can_report = Boolean( session?.live ) && can( session, `report` )
+    const report_label = report.outdated ? `Status report (outdated)` : `Status report`
     const where_shown = Boolean( where || summary || plan.length || refresh.available )
     const open_report = () => {
         set_modal( `report` )
@@ -679,16 +677,15 @@ export function ThreadView( { thread_id } ) {
                     <Name heading={ heading } thread_id={ thread_id } />
                     { muted && <BellOff aria-label="Notifications muted" role="img" strokeWidth={ 1.5 } /> }
                     <Actions>
-                        { where_shown && <Expanding $bare aria-label="Where we're at" onClick={ () => set_modal( `where` ) } title={ now_line ? `Where we're at: ${ now_line }` : `Where we're at` } type="button"><Route aria-hidden="true" strokeWidth={ 1.5 } /><span>Where we're at</span></Expanding> }
-                        { can_report && <Expanding $bare aria-label={ report.outdated ? `Status report (outdated)` : `Status report` } onClick={ open_report } type="button">
+                        { where_shown && <Pill $bare aria-label="Where we're at" onClick={ () => set_modal( `where` ) } title={ now_line ? `Where we're at: ${ now_line }` : `Where we're at` } type="button"><Route aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
+                        { can_report && <Pill $bare aria-label={ report_label } onClick={ open_report } title={ report_label } type="button">
                             <ReportIcon><ClipboardList aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true">Outdated</OutdatedPill> }</ReportIcon>
-                            <span>Status report</span>
-                        </Expanding> }
-                        { unread && <Expanding $bare onClick={ () => mark_read( session ) } type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /><span>Mark read</span></Expanding> }
+                        </Pill> }
+                        { unread && <Pill $bare aria-label="Mark read" onClick={ () => mark_read( session ) } title="Mark read" type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { /* Phones keep the title readable: Archive and Close stay in ⋯ there */ }
-                        { session?.live && desktop && <Expanding $bare onClick={ () => archive( session ) } type="button"><Archive aria-hidden="true" strokeWidth={ 1.5 } /><span>Archive</span></Expanding> }
-                        { session?.live && desktop && <Expanding $bare $danger onClick={ () => close( session ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /><span>Close</span></Expanding> }
-                        <Popover items={ thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ) } ) } label="Thread actions" nested />
+                        { session?.live && desktop && <Pill $bare aria-label="Archive" onClick={ () => archive( session ) } title="Archive" type="button"><Archive aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
+                        { session?.live && desktop && <Pill $bare $danger aria-label="Close" onClick={ () => close( session ) } title="Close" type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
+                        <Popover button={ { title: `Thread actions` } } items={ thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ) } ) } label="Thread actions" nested />
                     </Actions>
                 </TitleRow>
                 <Meta>

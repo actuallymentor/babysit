@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.31.0 — 2026-12-08
+
+### Changed
+- Web thread header: action buttons (Where we're at, Status report, Mark read, Archive, Close, ⋯) are fixed icon pills that no longer widen on hover; their names show as native tooltips after the browser's hover delay
+
 ## 2.30.2 — 2026-12-08
 
 ### Fixed

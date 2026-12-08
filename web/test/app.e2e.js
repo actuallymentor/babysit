@@ -103,7 +103,19 @@ try {
         await go( page, `/t/th-run` )
         await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
         const body = await text_of( page, `main` )
-        for( const expected of [ `Where we're at`, `Phone layout for thread view`, `Claude is working. Your message goes into this turn.` ] ) assert.match( body, new RegExp( expected ) )
+        for( const expected of [ `Phone layout for thread view`, `Claude is working. Your message goes into this turn.` ] ) assert.match( body, new RegExp( expected ) )
+
+        // Header actions are fixed icon pills: no visible label, a native tooltip as the hint
+        const pills = await page.$$eval( `header button[aria-label]`, buttons => buttons.map( button => ( { label: button.getAttribute( `aria-label` ), title: button.title, text: button.textContent.trim(), width: button.getBoundingClientRect().width } ) ) )
+        const where = pills.find( pill => pill.label === `Where we're at` )
+        assert.ok( where, `Where we're at pill missing` )
+        // Rename is an inline pencil; an outdated report pill keeps its "Outdated" badge
+        for( const pill of pills.filter( pill => ![ `Rename thread`, `Status report (outdated)` ].includes( pill.label ) ) ) {
+            assert.ok( pill.title, `${ pill.label } has no tooltip` )
+            assert.equal( pill.text, ``, `${ pill.label } shows a label` )
+        }
+        await page.hover( `header button[aria-label="Where we're at"]` )
+        assert.equal( await page.$eval( `header button[aria-label="Where we're at"]`, button => button.getBoundingClientRect().width ), where.width, `pill grew on hover` )
 
         // The latest card opens by default, every older one starts collapsed
         const toggles = await page.$$eval( `[data-turn] button[aria-expanded]`, buttons => buttons.map( button => button.getAttribute( `aria-expanded` ) ) )
@@ -707,7 +719,7 @@ try {
         // Same focus from the header's red Close (Escape cancels; later steps need th-run live)
         await go( page, `/t/th-run` )
         await page.waitForSelector( `[aria-label="Timeline"]` )
-        await click_text( page, `header button`, `Close` )
+        await page.click( `header button[aria-label="Close"]` )
         await page.waitForSelector( `dialog[open] [data-confirm]` )
         await page.waitForFunction( () => document.activeElement?.hasAttribute( `data-confirm` ) )
         await page.keyboard.press( `Escape` )
@@ -979,7 +991,7 @@ try {
     await step( `thread header: archive + red close instead of ⓘ and pin; menu nests groups, archive/close up front`, async () => {
         await go( page, `/t/th-ask` )
         await page.waitForSelector( `[aria-label="Timeline"]` )
-        const header = await page.$$eval( `header button`, buttons => buttons.map( button => button.textContent.trim() ) )
+        const header = await page.$$eval( `header button`, buttons => buttons.map( button => button.getAttribute( `aria-label` ) ) )
         assert.ok( header.includes( `Archive` ) && header.includes( `Close` ) )
         assert.ok( !header.includes( `Pin` ) && !header.includes( `Unpin` ) )
         assert.equal( await page.$( `main header [aria-label="Thread info"]` ), null )
@@ -989,7 +1001,7 @@ try {
         assert.equal( await page.$( `main header [role="img"][aria-label="Claude"]` ), null )
         // Close is destructive: it wears the danger color, Archive does not
         const colors = await page.evaluate( () => {
-            const button = label => [ ...document.querySelectorAll( `header button` ) ].find( element => element.textContent.trim() === label )
+            const button = label => [ ...document.querySelectorAll( `header button` ) ].find( element => element.getAttribute( `aria-label` ) === label )
             const probe = document.createElement( `span` )
             probe.style.color = `var(--danger)`
             document.body.append( probe )
