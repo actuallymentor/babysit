@@ -177,6 +177,7 @@ export const setup_agent_credentials = ( agent, {
             }
 
             sync = start_file_sync( agent, path, tmpfile, baseline, state_path )
+            baseline = sync.baseline()
             log.info( `Credentials loaded from file: ${ path }` )
             break
 

@@ -69,7 +69,7 @@ def antigravity_conversation(session):
     return database.is_file() and not database.is_symlink()
 
 
-def antigravity_reply(session, payload, published=None):
+def antigravity_reply(session, payload, floor=None):
     # Stop carries no reply text: read the final visible model response of
     # this turn from the native transcript, never tool output or thinking
     expected = ANTIGRAVITY_STATE / 'brain' / session / '.system_generated/logs/transcript_full.jsonl'
@@ -84,8 +84,9 @@ def antigravity_reply(session, payload, published=None):
                 latest = None
             elif record.get('source') == 'MODEL' and record.get('type') == 'PLANNER_RESPONSE':
                 latest = record
-        # Stop can also beat the new turn's records: the last published step is not a reply
-        fresh = latest and latest.get('step_index') != published
+        # Stop can also beat the new turn's records: nothing at or below the floor is this turn's
+        step = latest.get('step_index') if latest else None
+        fresh = latest and (floor is None or not isinstance(step, int) or step > floor)
         if fresh and latest.get('status') == 'DONE' and not latest.get('tool_calls'):
             return latest.get('content'), str(payload.get('executionNum', '')) + ':' + str(latest.get('step_index', ''))
         time.sleep(0.1)
@@ -285,6 +286,8 @@ def save(agent, payload):
     if agent == 'antigravity' and payload.get('executionNum') is not None:
         turn = 'execution:' + str(payload.get('executionNum'))
     if kind == 'turn_started':
+        if agent == 'antigravity':
+            antigravity_checkpoint(path, session)
         append_event('turn_started', agent, session_id=session, turn_id=turn)
     elif kind == 'permission_prompt':
         append_event('permission_prompt', agent, session_id=session, message=str(payload.get('message') or '')[:200])
@@ -301,6 +304,20 @@ def save(agent, payload):
                      error=str(payload.get('error') or '')[:100] or None)
 
 
+def antigravity_steps(session):
+    # Highest step index already in the native transcript
+    transcript = ANTIGRAVITY_STATE / 'brain' / session / '.system_generated/logs/transcript_full.jsonl'
+    steps = [record.get('step_index') for record in json_records(transcript, maximum=8 * 1048576)]
+    return max((step for step in steps if isinstance(step, int)), default=None)
+
+
+def antigravity_checkpoint(path, session):
+    # At turn start: this turn's reply must come after every step already written
+    # (a resumed conversation's earlier replies included)
+    step = antigravity_steps(session)
+    durable_write(path.parent / 'antigravity-turn', json.dumps(dict(session_id=session, step=step)))
+
+
 def published_step(path, session):
     # Step index of the reply already in the completion file for this conversation
     try:
@@ -313,11 +330,23 @@ def published_step(path, session):
     return int(step) if step.isdigit() else None
 
 
+def reply_floor(path, session):
+    # Steps at or below this are history: the turn-start checkpoint, else the last published reply
+    try:
+        checkpoint = json.loads((path.parent / 'antigravity-turn').read_text())
+    except (OSError, ValueError):
+        checkpoint = None
+    floors = [published_step(path, session)]
+    if isinstance(checkpoint, dict) and checkpoint.get('session_id') == session:
+        floors.append(checkpoint.get('step'))
+    return max((floor for floor in floors if isinstance(floor, int)), default=None)
+
+
 def save_message(agent, payload, path, session, turn):
     key = {'codex': 'last-assistant-message', 'claude': 'last_assistant_message'}.get(agent, 'text')
     text = payload.get(key)
     if agent == 'antigravity':
-        text, step = antigravity_reply(session, payload, published_step(path, session))
+        text, step = antigravity_reply(session, payload, reply_floor(path, session))
         turn = step or turn
     if not isinstance(text, str) or not text.strip():
         return

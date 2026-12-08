@@ -172,7 +172,7 @@ Numbers refer to the listing of the command they're used with: `open`/`close`/`a
 - Launch makes no model call: it checks the agent's staged login locally and asks only when there's nothing to log in with. Every installed agent still gets credentials, so nested `claude`/`codex` work
 - `babysit auth init` once → 10-min checker (`babysit config` shows state). `doctor --auth` does a real probe
 - GitHub (containers): host `gh` login or `GH_TOKEN` staged in; `git@github.com:` remotes go over HTTPS via `gh` (system git config). Keep SSH with a remote like `ssh://git@github.com:22/OWNER/REPO.git`
-- Antigravity (Docker only, no `--host`): run `agy` once on the host to sign in. Host Google login (Keychain/Secret Service `gemini`/`antigravity`, else `~/.gemini/antigravity-cli/antigravity-oauth-token`) is staged as its file-backed token; `GEMINI_API_KEY` alone switches it to the Gemini API route. The token is never archived
+- Antigravity (Docker only, no `--host`): run `agy` once on the host to sign in. Host Google login (Keychain/Secret Service `gemini`/`antigravity`, else `~/.gemini/antigravity-cli/antigravity-oauth-token`) is staged as its file-backed token; `GEMINI_API_KEY` without a Google login switches it to the Gemini API route (a token the session volume still holds counts as a login). The token is never archived
 - OpenCode borrows the Codex ChatGPT login (access token only, never written to host OpenCode `auth.json`) and then prefers it over OpenRouter; its own `openai` login wins
 
 **Claude** in containers runs only on a one-year setup-token (host `/login` is never copied, so sessions can't log each other out). No token or other route → launch stops and says how to import:
