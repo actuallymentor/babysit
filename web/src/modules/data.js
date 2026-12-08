@@ -237,8 +237,6 @@ export const normalize_prefs = raw => {
             group_repo: view.group_repo !== false,
             rail: view.rail === true,
             board: view.board === true,
-            // Thread view's "Where we're at" side rail, open unless folded
-            where_rail: view.where_rail !== false,
             // Needs-you toggles: loops escalate only ask/stuck/auth, quiet threads stay out
             include_loops: view.include_loops === true,
             include_quiet: view.include_quiet === true,

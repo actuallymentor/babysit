@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.30.0 — 2026-12-08
+
+### Changed
+- Web: "Where we're at" leaves the right-hand rail (and the phone strip) and opens as a modal from a header icon; the stream gets the full width
+- Web: Status report is its own header icon and modal; the first open asks, reopening keeps the chat
+- Web: phones keep Archive and Close in the ⋯ menu so the title has room
+
+### Added
+- Web: an "Outdated" pill on the Status report icon and in its modal once the thread moves on (plan step, finished turn, needs-you or stuck change); one click gets a new report
+
 ## 2.29.0 — 2026-12-08
 
 ### Changed

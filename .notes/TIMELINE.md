@@ -335,3 +335,4 @@
 - 2026-12-08: 2.27.0 — Send now for ask answers in the web queue (busy=now); ported from a branch 128 commits behind origin/main.
 - 2026-12-08: 2.28.0 — container DNS presets (default Cloudflare 1.1.1.2 malware-blocking); CLI Advanced row + web Options; stored per session.
 - 2026-12-08: 2.29.0 — web launches stay in place; optimistic Starting… rows in sidebar + board.
+- 2026-12-08: 2.30.0 — rail/strip → header icons + modals (user picks: separate modals, expanding icons, no glance UI, first-open asks, 40rem, no shortcuts, bottom sheet) + Outdated pill.

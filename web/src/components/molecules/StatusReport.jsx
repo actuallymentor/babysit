@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, RotateCw, Send } from 'lucide-react'
+import { RotateCw, Send } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
@@ -20,13 +20,20 @@ const report_text = report => report.sections
  * One status report side chat per thread view: the first ask has no
  * question, follow-ups carry the question plus the chat so far. Requests go
  * straight to the server (no offline outbox): a stale report helps no one.
+ * A fresh report remembers the thread's `progress` it described; once that
+ * moves (a step, a finished turn, a needs/stuck change) the report is `outdated`.
  * @param {Object|null} session - Normalized live session
- * @returns {Object} `{ messages, status, error, ask, retry, started }`
+ * @param {string} [progress=``] - Fingerprint of what counts as real progress (see ThreadView)
+ * @returns {Object} `{ messages, status, error, ask, retry, started, outdated }`
  */
-export function use_report( session ) {
+export function use_report( session, progress = `` ) {
 
     const [ messages, set_messages ] = useState( [] )
     const [ { status, error }, set_status ] = useState( { status: `idle`, error: null } )
+    // The progress the latest fresh report described (null until one lands)
+    const [ stamp, set_stamp ] = useState( null )
+    const progress_ref = useRef( progress )
+    progress_ref.current = progress
     const controller_ref = useRef( null )
     const pending_ref = useRef( false )
     const last_ref = useRef( null )
@@ -55,6 +62,8 @@ export function use_report( session ) {
             if( report.status === `failed` ) return set_status( { status: `failed`, error: report.error || `The report failed` } )
             set_messages( current => [ ...current, { role: `assistant`, report } ] )
             set_status( { status: `idle`, error: null } )
+            // Follow-ups answer questions; only a fresh report says where things stand
+            if( !question ) set_stamp( progress_ref.current )
         } catch ( failure ) {
             if( !controller.signal.aborted ) set_status( { status: `failed`, error: failure.message } )
         } finally {
@@ -67,7 +76,9 @@ export function use_report( session ) {
     // Retry drops the unanswered bubble and asks the same thing again
     const retry = () => run( last_ref.current, last_ref.current ? messages.slice( 0, -1 ) : [] )
 
-    return { messages, status, error, ask, retry, started: messages.length > 0 }
+    const outdated = stamp !== null && stamp !== progress && status !== `pending`
+
+    return { messages, status, error, ask, retry, started: messages.length > 0, outdated }
 
 }
 
@@ -93,6 +104,26 @@ const Model = styled.span`
     margin-left: auto;
     padding: 0.125rem 0.5rem;
     white-space: nowrap;
+`
+
+// "Outdated": the report predates real progress; a pill that asks for a new one
+export const OutdatedPill = styled.span`
+    background: color-mix(in srgb, var(--warning) 18%, transparent);
+    border: 0;
+    border-radius: 999px;
+    color: var(--warning-text, var(--warning));
+    font: inherit;
+    font-size: 0.71875rem;
+    font-weight: 700;
+    line-height: 1.4;
+    padding: 0.125rem 0.5rem;
+    white-space: nowrap;
+`
+
+const Outdated = styled( OutdatedPill ).attrs( { as: `button` } )`
+    cursor: pointer;
+    &:hover { background: color-mix(in srgb, var(--warning) 28%, transparent); }
+    &:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 `
 
 const Chat = styled.div`
@@ -183,9 +214,8 @@ const seconds = ms => ms === null ? `` : ` · ${ Math.max( 1, Math.round( ms / 1
  * @param {Object} props
  * @param {Object} props.report - From use_report
  * @param {string} props.agent - Agent's display name, e.g. `Claude`
- * @param {Function} [props.back] - Back to the plan (the rail); omitted in a sheet
  */
-export function StatusReport( { report, agent, back } ) {
+export function StatusReport( { report, agent } ) {
 
     const [ question, set_question ] = useState( `` )
     const chat_ref = useRef( null )
@@ -210,9 +240,8 @@ export function StatusReport( { report, agent, back } ) {
     return <Wrap>
 
         <header>
-            { back && <Button $bare $icon aria-label="Back to plan" onClick={ back } type="button"><ChevronLeft aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
-            { /* A sheet has its own title */ }
-            { back && <h3>Status report</h3> }
+            { /* The thread moved on since the last fresh report: one click gets a new one */ }
+            { report.outdated && <Outdated onClick={ () => report.ask() } title="The thread moved on since this report. Get a new one" type="button">Outdated · New report</Outdated> }
             { model && <Model>{ model }{ seconds( latest.ms ) }</Model> }
             <Button $bare $icon aria-label="New report" disabled={ status === `pending` } onClick={ () => report.ask() } style={ model ? undefined : { marginLeft: `auto` } } title="New report" type="button"><RotateCw aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         </header>

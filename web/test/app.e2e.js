@@ -99,7 +99,7 @@ try {
         await page.waitForFunction( () => !document.querySelector( `#needs-heading + ul [data-thread="th-done"]` ) )
     } )
 
-    await step( `thread page: slim header, latest card open and live, slim updates, side rail, queue chip`, async () => {
+    await step( `thread page: slim header, latest card open and live, slim updates, where-we're-at modal, queue chip`, async () => {
         await go( page, `/t/th-run` )
         await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
         const body = await text_of( page, `main` )
@@ -155,9 +155,14 @@ try {
         await page.waitForFunction( () => document.querySelector( `dialog[open]` )?.textContent.includes( `thread-view-phone` ) )
         await page.keyboard.press( `Escape` )
 
-        // Side rail: plan as a timeline, the current step says what is happening now
-        await page.waitForSelector( `aside[aria-label="Where we're at"] [aria-label="Plan"] li` )
-        assert.match( await text_of( page, `aside[aria-label="Where we're at"]` ), /Building the Board swipe deck[\s\S]*Updated (?:\w{3} \d{1,2},? )?\d{1,2}:\d{2}.* · 4m ago/ )
+        // No side rail: a header icon (its tooltip says what's happening now) opens where we're at as a modal
+        assert.equal( await page.$( `aside[aria-label="Where we're at"]` ), null )
+        assert.match( await page.$eval( `button[aria-label="Where we're at"]`, button => button.title ), /^Where we're at: / )
+        await page.click( `button[aria-label="Where we're at"]` )
+        await page.waitForSelector( `dialog[open][aria-label="Where we're at"] [aria-label="Plan"] li` )
+        assert.match( await text_of( page, `dialog[open][aria-label="Where we're at"]` ), /Building the Board swipe deck[\s\S]*Updated (?:\w{3} \d{1,2},? )?\d{1,2}:\d{2}.* · 4m ago/ )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
         // Queue is a chip that opens the list
         await page.waitForFunction( () => document.querySelector( `[aria-controls="queue-panel"]` )?.textContent.includes( `3 queued` ) )
         await page.click( `[aria-controls="queue-panel"]` )
@@ -218,21 +223,25 @@ try {
         await page.waitForFunction( () => !document.querySelector( `[aria-label="Queued messages"] li` ) )
     } )
 
-    await step( `rail: status report side chat, follow-up with context, fold remembered in prefs`, async () => {
+    await step( `status report modal: side chat, follow-up with context, kept when closed, Outdated after progress`, async () => {
         await go( page, `/t/th-ask` )
-        await page.waitForSelector( `aside[aria-label="Where we're at"] [role="note"]` )
-        // The current step holds the person's move in amber
-        assert.match( await text_of( page, `aside [role="note"]` ), /compact or comfortable/ )
+        const report_button = `button[aria-label^="Status report"]`
+        await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
+        // Where we're at: the current step holds the person's move in amber
+        await page.click( `button[aria-label="Where we're at"]` )
+        await page.waitForSelector( `dialog[open] [role="note"]` )
+        assert.match( await text_of( page, `dialog[open] [role="note"]` ), /compact or comfortable/ )
 
-        await click_text( page, `aside button`, `Status report` )
+        // Its footer leads to the report, which opens as its own modal and asks once
+        await click_text( page, `dialog[open] footer button`, `Status report` )
         const first = await posted( request => request.path === `/api/sessions/bs-ask/report` )
         assert.equal( first.body.question, undefined )
         assert.match( first.body.request_id, /^[0-9a-f-]{36}$/ )
-        await page.waitForFunction( () => document.querySelector( `[aria-label="Status report chat"]` )?.textContent.includes( `Writing the report` ) )
+        await page.waitForSelector( `dialog[open][aria-label="Status report"]` )
         await page.waitForSelector( `[aria-label="Suggested follow-ups"]`, { timeout: 8_000 } )
         const chat = await text_of( page, `[aria-label="Status report chat"]` )
         for( const section of [ `Done`, `Happening now`, `Needs from you`, `Next`, `compact or comfortable` ] ) assert.match( chat, new RegExp( section ) )
-        assert.match( await text_of( page, `aside[aria-label="Status report"]` ), /Opus 5\.5 · 14 s[\s\S]*Never sent to Claude in the session/ )
+        assert.match( await text_of( page, `dialog[open][aria-label="Status report"]` ), /Opus 5\.5 · 14 s[\s\S]*Never sent to Claude in the session/ )
 
         // A suggested follow-up carries the question and the chat so far
         await click_text( page, `[aria-label="Suggested follow-ups"] button`, `Any risks?` )
@@ -246,52 +255,73 @@ try {
         await page.waitForSelector( `[aria-label="Status report chat"] [role="alert"]`, { timeout: 8_000 } )
         assert.match( await text_of( page, `[aria-label="Status report chat"] [role="alert"]` ), /timed out/ )
 
-        // Back returns to the plan; the chevron folds the rail through host prefs
-        await page.click( `[aria-label="Back to plan"]` )
-        await page.waitForSelector( `aside[aria-label="Where we're at"] [aria-label="Plan"]` )
-        await page.click( `[aria-label="Fold where we're at"]` )
-        const fold = await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.where_rail === false )
-        assert.equal( fold.body.patch.view.where_rail, false )
-        await page.waitForSelector( `[aria-label="Show where we're at"]` )
-        await page.click( `[aria-label="Show where we're at"]` )
-        await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.where_rail === true )
-        await page.waitForSelector( `aside[aria-label="Where we're at"] [aria-label="Plan"]` )
+        // Closing keeps the chat: reopening asks nothing new
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        const asked = fixture.requests.filter( request => request.path === `/api/sessions/bs-ask/report` ).length
+        await page.click( report_button )
+        await page.waitForSelector( `dialog[open] [aria-label="Status report chat"]` )
+        assert.match( await text_of( page, `[aria-label="Status report chat"]` ), /390px/ )
+        await wait( 300 )
+        assert.equal( fixture.requests.filter( request => request.path === `/api/sessions/bs-ask/report` ).length, asked )
+        assert.equal( await page.$( `dialog[open] button[title^="The thread moved on"]` ), null )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
 
-        // No report capability, no button
+        // A finished turn is real progress: the header icon and the modal say Outdated
+        fixture.state.threads[ `th-ask` ].entries.push( { id: `outdated-1`, at: new Date().toISOString(), kind: `reply`, text: `Went with comfortable`, turn_id: `reply:outdated-1` } )
+        fixture.touch_thread( `th-ask` )
+        await page.waitForSelector( `button[aria-label="Status report (outdated)"]`, { timeout: 8_000 } )
+        assert.match( await text_of( page, `button[aria-label="Status report (outdated)"]` ), /Outdated/ )
+        await page.click( report_button )
+        await click_text( page, `dialog[open] button`, `Outdated · New report` )
+        await posted( request => request.path === `/api/sessions/bs-ask/report` && request.body.question === undefined && request.body.request_id !== first.body.request_id )
+        await page.waitForSelector( `[aria-label="Suggested follow-ups"]`, { timeout: 8_000 } )
+        await page.waitForFunction( () => ![ ...document.querySelectorAll( `dialog[open] button` ) ].some( button => button.textContent.includes( `Outdated` ) ) )
+        await page.keyboard.press( `Escape` )
+        await page.waitForSelector( `button[aria-label="Status report"]` )
+
+        // No report capability, no button (header or modal)
         await go( page, `/t/th-done` )
-        await page.waitForSelector( `aside[aria-label="Where we're at"]` )
-        assert.doesNotMatch( await text_of( page, `aside[aria-label="Where we're at"]` ), /Status report/ )
+        await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
+        assert.equal( await page.$( report_button ), null )
+        await page.click( `button[aria-label="Where we're at"]` )
+        await page.waitForSelector( `dialog[open][aria-label="Where we're at"]` )
+        assert.doesNotMatch( await text_of( page, `dialog[open][aria-label="Where we're at"]` ), /Status report/ )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
     } )
 
-    await step( `where we're at: Refresh spins until the new summary lands (rail and phone strip)`, async () => {
+    await step( `where we're at: Refresh spins until the new summary lands (desktop modal and phone sheet)`, async () => {
         await go( page, `/t/th-run` )
-        const rail = `aside[aria-label="Where we're at"]`
-        await page.waitForSelector( `${ rail } [aria-label="Refresh summary"]` )
-        assert.match( await page.$eval( `${ rail } [aria-label="Refresh summary"]`, element => element.title ), /^Refresh now · updated 4m ago$/ )
-        await page.click( `${ rail } [aria-label="Refresh summary"]` )
+        const sheet = `dialog[open][aria-label="Where we're at"]`
+        await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
+        await page.click( `button[aria-label="Where we're at"]` )
+        await page.waitForSelector( `${ sheet } [aria-label="Refresh summary"]` )
+        assert.match( await page.$eval( `${ sheet } [aria-label="Refresh summary"]`, element => element.title ), /^Refresh now · updated 4m ago$/ )
+        await page.click( `${ sheet } [aria-label="Refresh summary"]` )
         await posted( request => request.path === `/api/sessions/bs-run/actions` && request.body.action === `summarize` )
-        await page.waitForSelector( `${ rail } [aria-label="Refreshing summary"][disabled]` )
-        // Waits, not instant reads: a late prefs echo from the fold step can briefly fold the rail
-        await page.waitForFunction( css => document.querySelector( `${ css } footer` )?.textContent === `Refreshing…` || document.querySelector( css )?.textContent.includes( `Refreshed at` ), {}, rail )
-        await page.waitForFunction( css => document.querySelector( css ).textContent.includes( `Refreshed at` ), { timeout: 8_000 }, rail )
-        await page.waitForSelector( `${ rail } [aria-label="Refresh summary"]:not([disabled])` )
-        await page.waitForFunction( css => /^Updated \d{1,2}:\d{2}.* · just now$/.test( document.querySelector( `${ css } footer` )?.textContent || `` ), {}, rail )
+        await page.waitForSelector( `${ sheet } [aria-label="Refreshing summary"][disabled]` )
+        await page.waitForFunction( css => document.querySelector( `${ css } footer p` )?.textContent === `Refreshing…` || document.querySelector( css )?.textContent.includes( `Refreshed at` ), {}, sheet )
+        await page.waitForFunction( css => document.querySelector( css ).textContent.includes( `Refreshed at` ), { timeout: 8_000 }, sheet )
+        await page.waitForSelector( `${ sheet } [aria-label="Refresh summary"]:not([disabled])` )
+        await page.waitForFunction( css => /^Updated \d{1,2}:\d{2}.* · just now$/.test( document.querySelector( `${ css } footer p` )?.textContent || `` ), {}, sheet )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
 
-        // Phone: the button sits beside the one-line strip
+        // Phone: the same header icon opens a bottom sheet, no strip under the header
         const phone = await open_page( { width: 390, height: 844, mobile: true } )
         await go( phone, `/t/th-ask` )
-        await phone.waitForSelector( `section[aria-label="Where we're at"] [aria-label="Refresh summary"]` )
-        // Folded strip: the age sits beside the steps
-        if( await phone.$( `#where-panel` ) ) await phone.click( `[aria-controls="where-panel"]` )
-        await phone.waitForFunction( () => /6m ago/.test( document.querySelector( `[aria-controls="where-panel"]` )?.textContent || `` ) )
-        await phone.click( `[aria-controls="where-panel"]` )
-        await phone.waitForSelector( `#where-panel` )
+        await phone.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
+        assert.equal( await phone.$( `section[aria-label="Where we're at"]` ), null )
+        await phone.click( `button[aria-label="Where we're at"]` )
+        await phone.waitForSelector( `${ sheet } [aria-label="Refresh summary"]` )
+        assert.match( await text_of( phone, `${ sheet } footer p` ), /6m ago/ )
         assert.equal( await phone.evaluate( () => document.documentElement.scrollWidth <= innerWidth ), true )
-        await phone.click( `section[aria-label="Where we're at"] [aria-label="Refresh summary"]` )
+        await phone.click( `${ sheet } [aria-label="Refresh summary"]` )
         await posted( request => request.path === `/api/sessions/bs-ask/actions` && request.body.action === `summarize` )
-        await phone.waitForFunction( () => document.querySelector( `section[aria-label="Where we're at"]` ).textContent.includes( `Refreshed at` ), { timeout: 8_000 } )
-        // The open strip says when it was updated
-        await phone.waitForFunction( () => /Updated \d{1,2}:\d{2}.* · just now/.test( document.querySelector( `#where-panel time` )?.textContent || `` ) )
+        await phone.waitForFunction( css => document.querySelector( css ).textContent.includes( `Refreshed at` ), { timeout: 8_000 }, sheet )
+        await phone.waitForFunction( css => /Updated \d{1,2}:\d{2}.* · just now/.test( document.querySelector( `${ css } footer p` )?.textContent || `` ), {}, sheet )
         await phone.close()
     } )
 
@@ -1053,14 +1083,11 @@ try {
         await phone.click( `[data-thread="th-run"] a` )
         await phone.waitForSelector( `[aria-label="Back to threads"]` )
         assert.equal( await phone.$( `nav[aria-label="Main"]` ), null )
-        // No side rail on a phone: where we're at is the strip, the report a sheet
+        // Where we're at and the report are header icons opening bottom sheets
         assert.equal( await phone.$( `aside[aria-label="Where we're at"]` ), null )
-        // Phones start with the strip folded to its one-line summary; a tap opens it
-        assert.equal( await phone.$( `#where-panel` ), null )
-        assert.equal( await phone.$eval( `button[aria-controls="where-panel"]`, button => button.getAttribute( `aria-expanded` ) ), `false` )
-        await phone.click( `section[aria-label="Where we're at"] button[aria-controls="where-panel"]` )
-        await phone.waitForSelector( `#where-panel [aria-label="Plan"] li` )
-        await click_text( phone, `#where-panel button`, `Status report` )
+        await phone.click( `button[aria-label="Where we're at"]` )
+        await phone.waitForSelector( `dialog[open] [aria-label="Plan"] li` )
+        await click_text( phone, `dialog[open] footer button`, `Status report` )
         await phone.waitForSelector( `dialog[open] [aria-label="Suggested follow-ups"]`, { timeout: 8_000 } )
         assert.equal( await phone.evaluate( () => document.documentElement.scrollWidth <= innerWidth ), true )
         await phone.keyboard.press( `Escape` )
