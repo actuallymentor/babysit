@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -217,12 +217,18 @@ describe( `antigravity launch seeds`, () => {
             expect( run( { GEMINI_API_KEY: `k` } ).status ).toBe( 0 )
             expect( settings().modelProvider ).toBe( `gemini` )
 
-            // A Google login wins over a stray API key
-            writeFileSync( join( state, `settings.json` ), `{}` )
+            // A later Google login wins over a stray API key, and unpins the API route
+            writeFileSync( join( state, `settings.json` ), JSON.stringify( { modelProvider: `gemini`, colorScheme: `dark` } ) )
             writeFileSync( join( state, `antigravity-oauth-token` ), `{}` )
             writeFileSync( join( home, `.babysit-antigravity-settings.json` ), `{}` )
             expect( run( { GEMINI_API_KEY: `k` } ).status ).toBe( 0 )
             expect( settings().modelProvider ).toBeUndefined()
+            expect( settings().colorScheme ).toBe( `dark` )
+
+            // Other agents' sessions never touch Antigravity settings
+            rmSync( join( state, `settings.json` ) )
+            expect( spawnSync( `python3`, [ `-I`, `src/docker/assets/antigravity-settings.py`, `claude` ], { env: { PATH: process.env.PATH, HOME: home }, encoding: `utf8` } ).status ).toBe( 0 )
+            expect( existsSync( join( state, `settings.json` ) ) ).toBe( false )
         } finally { rmSync( home, { recursive: true, force: true } ) }
     } )
 

@@ -3,10 +3,10 @@
 
 Babysit stages the host settings beside the volume (a seed straight into it
 would reset choices made in earlier containers). Merge rules:
-  - host snapshot wins for preferences (model, theme, permissions, ...)
+  - volume keeps its own keys; host snapshot wins where both set one
   - trustedWorkspaces: union, plus /workspace (the container is the sandbox)
   - GEMINI_API_KEY without a Google login selects the Gemini API provider
-Runs on every agent start, before agy; a no-op when nothing is staged.
+Runs before agy (entrypoint); other agents' sessions exit at once.
 """
 
 import json
@@ -28,21 +28,33 @@ def read(path):
     return value
 
 
+# Only an agy frontend reads these settings: other agents' sessions skip the work
+command = sys.argv[1:]
+primary = command[:1] == ["agy"] or command[1:4] == ["/home/node/.babysit-capture/capture.py", "launch", "antigravity"]
+if not primary:
+    sys.exit(0)
+
 try:
-    api_key = bool(os.environ.get("GEMINI_API_KEY")) and not token.exists()
-    if seed.exists() or api_key or not settings_path.exists():
-        existing = read(settings_path)
-        settings = read(seed) if seed.exists() else dict(existing)
-        trust = [*existing.get("trustedWorkspaces", []), *settings.get("trustedWorkspaces", []), "/workspace"]
-        settings["trustedWorkspaces"] = list(dict.fromkeys(path for path in trust if isinstance(path, str)))
-        if api_key:
-            settings["modelProvider"] = "gemini"
+    logged_in = token.exists()
+    api_key = bool(os.environ.get("GEMINI_API_KEY")) and not logged_in
+    staged = read(seed)
+    # Volume keeps its own keys; the host snapshot wins where both set one
+    existing = read(settings_path)
+    settings = {**existing, **staged}
+    listed = lambda source: source.get("trustedWorkspaces") if isinstance(source.get("trustedWorkspaces"), list) else []
+    trust = [*listed(existing), *listed(staged), "/workspace"]
+    settings["trustedWorkspaces"] = list(dict.fromkeys(path for path in trust if isinstance(path, str)))
+    if api_key:
+        settings["modelProvider"] = "gemini"
+    elif logged_in and "modelProvider" not in staged:
+        # An earlier API-key launch must not pin a later Google login to the API route
+        settings.pop("modelProvider", None)
+    if settings != existing:
         state.mkdir(parents=True, exist_ok=True)
-        settings_path.write_text(json.dumps(settings, indent=2) + "\n")
-        seed.unlink(missing_ok=True)
-except (OSError, ValueError, TypeError) as error:
+        partial = settings_path.with_name(".settings.json.babysit")
+        partial.write_text(json.dumps(settings, indent=2) + "\n")
+        os.replace(partial, settings_path)
+    seed.unlink(missing_ok=True)
+except (OSError, ValueError, TypeError, AttributeError) as error:
     print(f"Antigravity settings setup failed: {error}", file=sys.stderr)
-    # Only an agy frontend depends on these settings
-    command = sys.argv[1:]
-    primary = command[:1] == ["agy"] or command[1:4] == ["/home/node/.babysit-capture/capture.py", "launch", "antigravity"]
-    sys.exit(1 if primary else 0)
+    sys.exit(1)

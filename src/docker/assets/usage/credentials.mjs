@@ -56,8 +56,16 @@ export const discover_credentials = async ( {
         ? run( `security`, [ `find-generic-password`, `-s`, `gemini`, `-a`, `antigravity`, `-w` ], { timeout: 5000 } )
         : run( `secret-tool`, [ `lookup`, `service`, `gemini`, `username`, `antigravity` ], { timeout: 5000 } )
     ).then( ( { stdout } ) => stdout.trim(), () => `` )
+    // go-keyring envelopes; Buffer.from is lenient, so only a round-trip counts as decoded
     const envelope = [ [ `go-keyring-base64:`, `base64` ], [ `go-keyring-encoded:`, `hex` ] ].find( ( [ prefix ] ) => keyring.startsWith( prefix ) )
-    const antigravity_keyring = keyring && parse( envelope ? Buffer.from( keyring.slice( envelope[0].length ), envelope[1] ).toString( `utf8` ) : keyring )
+    const decode = ( [ prefix, encoding ] ) => {
+        const payload = keyring.slice( prefix.length )
+        const bytes = Buffer.from( payload, encoding )
+        const canonical = text => encoding === `hex` ? text.toLowerCase() : text.replace( /=+$/, `` )
+        return canonical( bytes.toString( encoding ) ) === canonical( payload ) ? bytes.toString( `utf8` ) : null
+    }
+    const keyring_text = envelope ? decode( envelope ) : keyring
+    const antigravity_keyring = keyring_text && parse( keyring_text )
 
     return {
         claude: claude_keychain || claude_file,

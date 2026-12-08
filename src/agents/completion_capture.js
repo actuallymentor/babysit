@@ -12,7 +12,7 @@ export const COMPLETION_HOOK_EVENTS = [ `SessionStart`, `UserPromptSubmit`, `Sto
 // existing Codex notify arrays without guessing at TOML syntax. The shared
 // state readers ride along (codex_root_rollout).
 export const COMPLETION_HELPER_SOURCE = STATE_READERS + String.raw`
-import json, os, pathlib, subprocess, sys, tempfile, datetime, re, fcntl, uuid
+import json, os, pathlib, subprocess, sys, tempfile, datetime, re, fcntl, time, uuid
 
 
 def root_hook(agent):
@@ -76,15 +76,18 @@ def antigravity_reply(session, payload):
     supplied = payload.get('transcriptPath')
     if not isinstance(supplied, str) or pathlib.Path(supplied) != expected:
         return None, None
-    latest = None
-    for record in json_records(expected, maximum=8 * 1048576):
-        if record.get('type') == 'USER_INPUT':
-            latest = None
-        elif record.get('source') == 'MODEL' and record.get('type') == 'PLANNER_RESPONSE':
-            latest = record
-    if not latest or latest.get('status') != 'DONE' or latest.get('tool_calls'):
-        return None, None
-    return latest.get('content'), str(payload.get('executionNum', '')) + ':' + str(latest.get('step_index', ''))
+    # Stop can beat the transcript flush: re-read briefly before giving up
+    for attempt in range(10):
+        latest = None
+        for record in json_records(expected, maximum=8 * 1048576):
+            if record.get('type') == 'USER_INPUT':
+                latest = None
+            elif record.get('source') == 'MODEL' and record.get('type') == 'PLANNER_RESPONSE':
+                latest = record
+        if latest and latest.get('status') == 'DONE' and not latest.get('tool_calls'):
+            return latest.get('content'), str(payload.get('executionNum', '')) + ':' + str(latest.get('step_index', ''))
+        time.sleep(0.1)
+    return None, None
 
 
 def durable_write(path, content):

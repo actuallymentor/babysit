@@ -12,7 +12,7 @@ Run inside a managed agent session. Omit level to list supported values.
 Changes are session-only. Native terminal controls queue for up to 60s when unsafe.
 Use --status <request-id> to inspect a queued result.
 OpenCode: 'default' restores the TUI's variant; overrides do not update its footer.
-Antigravity: levels depend on the model (/effort refuses others).
+Antigravity: levels depend on the model; 'babysit effort' lists this model's.
 
 Examples:
   babysit effort

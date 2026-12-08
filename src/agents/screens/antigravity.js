@@ -35,8 +35,12 @@ const composer_draft = screen => {
     return null
 }
 
-// Lines the agent added since `before`: readback must be new, not history
-const fresh = ( before, screen, needle ) => screen.split( needle ).length > before.split( needle ).length
+// Readback must be new, not history: the reply lands just above the composer,
+// and either the bottom changed since `before` or the line count grew (a repeat
+// of the same command scrolls the old one up, so the bottom alone can match)
+const bottom = screen => pane_tail( screen.trimEnd(), 8 )
+const fresh = ( before, screen, needle ) => bottom( screen ).includes( needle )
+    && ( !bottom( before ).includes( needle ) || screen.split( needle ).length > before.split( needle ).length )
 
 // `<Family> · <effort>` at the footer's right edge (absent under a custom statusLine)
 const footer_reads = ( screen, family, effort ) => {
@@ -78,12 +82,15 @@ const control = async ( { operation, value, target, capture, send_text, send_key
         const closed = screen => !owned_dialog( screen )
         await send_keys( `Escape` )
         await wait_for( capture, closed, 1_500 ).catch( async () => {
+            // Press again only if the picker is still there: a bare Escape cancels a turn
+            if( closed( await capture() ) ) return
             await send_keys( `Escape` )
             await wait_for( capture, closed, timeout_ms )
         } )
         return { message: supported.join( `\n` ), supported }
     }
 
+    if( !/^(?:low|medium|high|xhigh|max)$/.test( value ) ) throw unsupported( `Antigravity effort is one of low, medium, high, xhigh, max.` )
     const done = `Effort set to ${ value }`
     const refused = new RegExp( `has no "${ value }" effort \\(available: ([^)]+)\\)` )
     await send_text( `/effort ${ value }` )
