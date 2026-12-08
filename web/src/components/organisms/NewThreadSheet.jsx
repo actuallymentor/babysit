@@ -196,6 +196,35 @@ const Accounts = styled.div`
     button small { color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 `
 
+// DNS presets: label, servers; a 2×2 grid
+const DnsChoices = styled.div`
+    display: grid;
+    gap: 0.375rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+
+    button {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 0.5rem;
+        color: var(--text);
+        cursor: pointer;
+        display: grid;
+        gap: 0.125rem;
+        padding: 0.5rem 0.75rem;
+        text-align: left;
+    }
+    button[aria-checked='true'] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--halo); }
+    button small { color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+`
+
+// Container resolvers (src/docker/dns.js); the first is the default
+const DNS = [
+    [ `cf-malware`, `CF Malware Blocked`, `1.1.1.2, 1.0.0.2` ],
+    [ `cf-general`, `CF General`, `1.1.1.1, 1.0.0.1` ],
+    [ `host`, `Host default`, `Host network's DNS` ],
+    [ `google`, `Google DNS`, `8.8.8.8, 8.8.4.4` ],
+]
+
 // Launch stays in view however long the sheet gets
 const Footer = styled.div`
     align-items: center;
@@ -433,7 +462,7 @@ function Presets( { presets, value, change } ) {
 /**
  * New thread: repo (preselected from the open thread or the most recent one),
  * first message, agent, then everything rarer behind one Options line: mode,
- * YOLO/Clone/Loop/Docker, name and the account with most headroom. Launch sits
+ * YOLO/Clone/Loop/Docker, the account with most headroom and DNS. Launch sits
  * in a sticky footer; ⌘/Ctrl+Enter or ⌘/Ctrl+S launches from anywhere. One `launch` request.
  * @param {Object} props
  * @param {Object} props.prefill - `{ repo_key? }` from a repo header "+"
@@ -457,6 +486,7 @@ export function NewThreadSheet( { prefill } ) {
     const [ name, set_name ] = useState( `` )
     const [ preset_id, set_preset_id ] = useState( null )
     const [ account, set_account ] = useState( null )
+    const [ dns, set_dns ] = useState( DNS[ 0 ][ 0 ] )
     const [ expanded, set_expanded ] = useState( false )
     const [ busy, set_busy ] = useState( false )
 
@@ -490,6 +520,8 @@ export function NewThreadSheet( { prefill } ) {
         flags.loop && `Loop`,
         flags.docker && `Docker`,
         chosen?.account && `${ chosen.account }${ account ? `` : ` (auto)` }`,
+        // Only a non-default resolver is worth a word
+        dns !== DNS[ 0 ][ 0 ] && DNS.find( ( [ value ] ) => value === dns )[ 1 ],
     ].filter( Boolean ).join( ` · ` )
 
     const submit = async event => {
@@ -508,6 +540,8 @@ export function NewThreadSheet( { prefill } ) {
             ...message.trim() && { message },
             ...preset_id && { preset_id },
             ...account && chosen?.account && { account: chosen.account },
+            // The default is the host's own; an older dispatcher would refuse the key
+            ...dns !== DNS[ 0 ][ 0 ] && { dns },
         }
         try {
             await host( `launch`, fields, `Launch ${ name.trim() || known_repo.name }` )
@@ -607,6 +641,17 @@ export function NewThreadSheet( { prefill } ) {
                             } ) }
                         </Accounts>
                     </Field> }
+
+                    { /* DNS: malware-blocking Cloudflare unless picked otherwise */ }
+                    <Field>
+                        <span id="dns-label">DNS</span>
+                        <DnsChoices aria-labelledby="dns-label" role="radiogroup">
+                            { DNS.map( ( [ value, label, servers ] ) => <button aria-checked={ dns === value } key={ value } onClick={ () => set_dns( value ) } role="radio" type="button">
+                                <span>{ label }</span>
+                                <small>{ servers }</small>
+                            </button> ) }
+                        </DnsChoices>
+                    </Field>
                 </div> }
             </Options>
 

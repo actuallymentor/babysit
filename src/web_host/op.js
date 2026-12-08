@@ -24,7 +24,7 @@ import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
  * normal CLI code paths non-interactively, and writes its outcome to
  * `op.result` (a host-only file) so a dispatcher restart loses nothing.
  *
- *   launch   { workspace, agent, mode, yolo, clone, loop, docker, name?, account?, config_path?, babysit_id }
+ *   launch   { workspace, agent, mode, yolo, clone, loop, docker, name?, account?, dns?, config_path?, babysit_id }
  *   close    { babysit_id, epoch }
  *   archive  { babysit_id, epoch, thread_id }          close + keep (clone, transcript, queue)
  *   restart  { babysit_id, epoch, force?, account? }   (`account` requests land here)
@@ -73,6 +73,7 @@ export const launch_argv = op => [
     ...[ `yolo`, `clone`, `loop`, `docker` ].filter( flag => op[ flag ] ).map( flag => `--${ flag }` ),
     ...op.name ? [ `--name=${ op.name }` ] : [],
     ...op.account ? [ `--account=${ op.account }` ] : [],
+    ...op.dns ? [ `--dns=${ op.dns }` ] : [],
     ...op.config_path ? [ `--config=${ op.config_path }` ] : [],
 ]
 

@@ -2,6 +2,7 @@ import { resolve } from 'path'
 import mri from 'mri'
 import { assert_account_support, is_agent, retired_agent_message } from '../agents/index.js'
 import { normalise_port_mappings } from '../docker/ports.js'
+import { normalise_dns } from '../docker/dns.js'
 import { SHELLS } from './shell_init.js'
 import { normalise_env_exclude } from '../utils/babysitrc.js'
 import { parse_queue_args } from './queue_args.js'
@@ -104,6 +105,8 @@ export const parse_args = ( argv ) => {
         transcripts_remote: typeof args[ `transcripts-remote` ] === `string` ? args[ `transcripts-remote` ] : false,
         // Claude subscription for this launch (babysit auth accounts); false picks by headroom
         account: normalise_account( args.account ),
+        // Container DNS preset; false leaves it to the stored session or the default
+        dns: normalise_dns( args.dns ),
         // ~/.babysitrc variables kept out of the session; null leaves the choice to the rc and resume
         env_exclude: normalise_env_exclude( args[ `env-exclude` ] ),
         // Lingering is on by default; --no-linger opts out.

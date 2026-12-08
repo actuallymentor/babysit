@@ -11,6 +11,7 @@ import { LOOP_DEADLINE_CONTAINER_PATH, LOOP_DEADLINE_PATH } from '../statusline/
 import { get_extra_mounts } from '../agents/setup.js'
 import { COMPLETION_HELPER_PATH } from '../agents/completion_capture.js'
 import { normalise_port_mappings } from './ports.js'
+import { dns_flags } from './dns.js'
 import { DEVICE_KINDS } from '../devices/kinds.js'
 import { REMOTE_KINDS } from '../remote/store.js'
 import { docker_endpoint_key } from './facts.js'
@@ -628,6 +629,9 @@ export const build_docker_command_args = ( options ) => {
     if( process.env.BABYSIT_E2E_RUN_ID ) {
         flags.push( `--label`, `babysit.e2e_run=${ process.env.BABYSIT_E2E_RUN_ID }` )
     }
+
+    // Resolver preset (cf-malware unless the launch picked another; host adds nothing)
+    flags.push( ...dns_flags( mode.dns ) )
 
     for( const port of normalise_port_mappings( ports ) ) {
         flags.push( `-p`, port )

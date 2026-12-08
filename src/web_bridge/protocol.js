@@ -69,6 +69,8 @@ export const QUEUE_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
 export const HOST_KINDS = [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue` ]
 export const AGENTS = [ `claude`, `codex`, `opencode` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
+// Container DNS presets (src/docker/dns.js)
+export const DNS = [ `cf-malware`, `cf-general`, `host`, `google` ]
 export const NOTIFY_LEVELS = [ `needs`, `turn`, `mute` ]
 export const ASK_OPS = [ `respond`, `dismiss` ]
 export const DELIVER = [ `idle`, `now` ]
@@ -356,7 +358,7 @@ export const validate_monitor_request = request => {
 // ── Host requests ───────────────────────────────────────────────────
 
 const HOST_SHAPES = {
-    launch: [ [ `repo_key`, `agent` ], [ `mode`, `yolo`, `clone`, `loop`, `docker`, `name`, `account`, `message`, `preset_id` ] ],
+    launch: [ [ `repo_key`, `agent` ], [ `mode`, `yolo`, `clone`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `preset_id` ] ],
     close: [ [ `babysit_id`, `epoch` ], [] ],
     resume: [ [ `thread_id` ], [] ],
     recover: [ [ `babysit_id` ], [] ],
@@ -404,6 +406,7 @@ export const validate_host_request = request => {
         if( request.clone && request.mode && request.mode !== `regular` ) fail( `Clone needs regular mode` )
         if( request.name !== undefined ) checked_name( request.name )
         if( request.account !== undefined ) checked_name( request.account, `Account` )
+        if( request.dns !== undefined && !is_one_of( request.dns, DNS ) ) fail( `Unsupported DNS preset` )
         if( request.message !== undefined ) checked_text( request.message )
     }
     if( kind === `wake` ) {

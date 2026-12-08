@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.28.0 — 2026-12-08
+
+### Added
+- Container DNS presets: sessions resolve through Cloudflare's malware-blocking 1.1.1.2/1.0.0.2 by default. `--dns cf-general|google|host` (host = Docker's default) picks another
+- Launch menu: DNS row under Advanced; web new-thread sheet: DNS under Options
+- The preset is stored on the session: resume, restart (menu prefilled), recovery and forks keep it. `--host` refuses `--dns`
+
+### Changed
+- Existing sessions switch to the malware-blocking resolvers on their next restart, resume or recovery unless launched with `--dns host`
+
 ## 2.27.0 — 2026-12-08
 
 ### Added

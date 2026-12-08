@@ -56,7 +56,7 @@ Defaults: Codex `gpt-6-astra` / `medium`; Claude `default` / `medium` (`--model 
 | Input | Action |
 |---|---|
 | ↑/↓ | Navigate rows |
-| ←/→ | Agent, Mode, Claude account |
+| ←/→ | Agent, Mode, DNS, Claude account |
 | Type | Name, ports (`5173, 3000:80`), log, agent args |
 | Space | Toggle Docker, Devices, YOLO, Clone, Loop; open Advanced |
 | Enter / Esc | Launch / cancel |
@@ -88,7 +88,10 @@ Mode: Regular → Sandbox → Mudbox (Clone forces Regular). Agent, mode and swi
 | `--port H:C` | Publish host port H to container port C |
 | `--log[=PATH]` | Append raw tmux output to PATH (default `.YYYY_MM_DD_HH_MM.babysit.log`) |
 | `--account NAME` | Claude: run on this subscription (babysit auth accounts); default picks most headroom |
+| `--dns PRESET` | Container DNS: cf-malware (default; Cloudflare 1.1.1.2, malware blocked), cf-general, google, or host |
 | `--env-exclude KEYS` | Keep these `~/.babysitrc` variables out of the session (comma list, empty passes all); default: groups marked `default: false` |
+
+DNS presets: `cf-malware` 1.1.1.2/1.0.0.2 (default), `cf-general` 1.1.1.1/1.0.0.1, `google` 8.8.8.8/8.8.4.4, `host` = Docker's default (the host's resolvers). Kept on resume/restart/recover and in forks; also under Options in the web's new-thread sheet. Not for `--host`.
 
 Flags combine. `--clone` excludes `--sandbox`/`--mudbox`. `--docker` weakens isolation (host daemon control, even in sandbox).
 

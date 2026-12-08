@@ -346,11 +346,32 @@ try {
         // Web launches work in a clone unless switched off
         assert.equal( launch.body.clone, true )
         assert.equal( launch.body.protocol, 1 )
+        // The default DNS (Cloudflare malware-blocked) is the host's own: no key
+        assert.equal( launch.body.dns, undefined )
         await page.waitForFunction( () => location.pathname.startsWith( `/t/` ) && !location.pathname.includes( `th-ask` ), { timeout: 5_000 } )
 
         // No card yet: a small live card holds the first prompt and the terminal button
         await page.waitForSelector( `[aria-label="Running turn"]:not([data-turn]) [aria-label="Open terminal"]` )
         assert.match( await text_of( page, `[aria-label="Running turn"]` ), /Working[\s\S]*You: Add retry logging/ )
+    } )
+
+    await step( `new thread sheet: DNS under Options, malware-blocked by default`, async () => {
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading` )
+        await page.keyboard.press( `c` )
+        await page.waitForSelector( `dialog[open] [aria-label="Clear repo"]` )
+        await page.click( `dialog [aria-controls="launch-options"]` )
+        await page.waitForSelector( `dialog [aria-labelledby="dns-label"] [role="radio"]` )
+        const checked = await page.$eval( `dialog [aria-labelledby="dns-label"] [aria-checked="true"]`, element => element.innerText )
+        assert.match( checked, /CF Malware Blocked\s+1\.1\.1\.2, 1\.0\.0\.2/ )
+        const labels = await page.$$eval( `dialog [aria-labelledby="dns-label"] [role="radio"] span`, elements => elements.map( element => element.textContent ) )
+        assert.deepEqual( labels, [ `CF Malware Blocked`, `CF General`, `Host default`, `Google DNS` ] )
+        await click_text( page, `dialog [aria-labelledby="dns-label"] [role="radio"]`, `Google DNS` )
+        // A non-default pick shows in the Options summary
+        await page.waitForFunction( () => document.querySelector( `dialog [aria-controls="launch-options"]` ).textContent.includes( `Google DNS` ) )
+        await click_text( page, `dialog button`, `Launch` )
+        const launch = await posted( request => request.body?.kind === `launch` && request.body.dns )
+        assert.equal( launch.body.dns, `google` )
     } )
 
     await step( `launch does not steal focus after navigating away`, async () => {
