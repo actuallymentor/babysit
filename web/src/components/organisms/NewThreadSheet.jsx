@@ -15,6 +15,8 @@ import { AGENT_NAMES, ago, shortcut_hint } from '../../modules/format.js'
 const Field = styled.div`
     display: grid;
     gap: 0.375rem;
+    /* One column that never grows past the sheet: long repo names truncate inside it */
+    grid-template-columns: minmax(0, 1fr);
 
     > label, > span { font-size: 0.875rem; font-weight: 600; }
     input[type='text'], textarea {
@@ -105,8 +107,9 @@ const Chip = styled.div`
         text-align: left;
     }
     > button:first-child svg { color: var(--primary); flex-shrink: 0; height: 1rem; width: 1rem; }
-    > button:first-child span { font-weight: 600; white-space: nowrap; }
-    > button:first-child small { color: var(--muted); font-size: 0.8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* A long name truncates instead of widening the sheet; the path only takes leftover room */
+    > button:first-child span { flex: 0 1 auto; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > button:first-child small { color: var(--muted); flex: 1 1 0; font-size: 0.8125rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 `
 
 const Row = styled.div`
@@ -371,7 +374,7 @@ function RepoPicker( { repos, value, pick, roots } ) {
     }
 
     if( value && !editing ) return <Chip>
-        <button aria-label={ `Repo: ${ value.name }, change` } onClick={ edit } type="button">
+        <button aria-label={ `Repo: ${ value.name }, change` } onClick={ edit } title={ value.path } type="button">
             <FolderGit2 aria-hidden="true" strokeWidth={ 1.5 } />
             <span>{ value.name }</span>
             <small>{ value.path }</small>
@@ -576,7 +579,7 @@ export function NewThreadSheet( { prefill } ) {
     </Sheet>
 
     return <Sheet close={ close } title="New thread" width="38rem">
-        <form onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.25rem` } }>
+        <form onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.25rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
 
             { /* Repo */ }
             <Field>

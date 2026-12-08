@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.30.1 — 2026-12-08
+
+### Fixed
+- Web: long repo names in the new-thread sheet truncate with an ellipsis instead of widening the sheet past its edge (sideways scroll, clipped × and Launch)
+
 ## 2.30.0 — 2026-12-08
 
 ### Changed

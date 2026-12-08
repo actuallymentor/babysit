@@ -74,6 +74,8 @@ const REPOS = [
     { key: `mentie`, path: `/home/me/mentie`, name: `mentie` },
     { key: `airier`, path: `/home/me/airier`, name: `airier` },
     { key: `notes-site`, path: `/home/me/sites/notes-site`, name: `notes-site` },
+    // A long name and path: the repo picker, chip and footer must truncate it, never overflow
+    { key: `observability-pipeline`, path: `/home/me/work/clients/northwind-logistics/platform-observability-pipeline-multi-tenant-experiments`, name: `platform-observability-pipeline-multi-tenant-experiments` },
 ]
 
 // The monitor's `directory` label: last two path levels

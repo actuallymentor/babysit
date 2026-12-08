@@ -428,6 +428,26 @@ try {
         assert.equal( launch.body.dns, `google` )
     } )
 
+    await step( `new thread sheet: a long repo name truncates, never widens the sheet (desktop and phone)`, async () => {
+        for( const viewport of [ { width: 1280, height: 860 }, { width: 375, height: 760, mobile: true } ] ) {
+            const tab = await open_page( viewport )
+            await tab.waitForSelector( `[data-thread]` )
+            await tab.keyboard.press( `c` )
+            await tab.waitForSelector( `dialog[open] [aria-label="Clear repo"]` )
+            await tab.click( `dialog [aria-label="Clear repo"]` )
+            await tab.type( `[aria-label="Search repos"]`, `observability` )
+            await tab.waitForSelector( `#repo-list [role="option"]` )
+            const fits = () => tab.$eval( `dialog[open]`, dialog => dialog.scrollWidth <= dialog.clientWidth )
+            assert.equal( await fits(), true, `repo list overflows at ${ viewport.width }px` )
+            await tab.keyboard.press( `Enter` )
+            await tab.waitForSelector( `dialog[open] [aria-label^="Repo: platform-observability"]` )
+            assert.equal( await fits(), true, `picked repo overflows at ${ viewport.width }px` )
+            // On a phone the name itself is cut with an ellipsis, inside the chip
+            if( viewport.mobile ) assert.equal( await tab.$eval( `dialog[open] [aria-label^="Repo: platform-observability"] span`, name => name.scrollWidth > name.clientWidth ), true )
+            await tab.close()
+        }
+    } )
+
     await step( `launching from a thread stays on that thread`, async () => {
         await go( page, `/t/th-done` )
         await page.waitForSelector( `[aria-label="Timeline"]` )
