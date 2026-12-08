@@ -69,7 +69,7 @@ def antigravity_conversation(session):
     return database.is_file() and not database.is_symlink()
 
 
-def antigravity_reply(session, payload):
+def antigravity_reply(session, payload, published=None):
     # Stop carries no reply text: read the final visible model response of
     # this turn from the native transcript, never tool output or thinking
     expected = ANTIGRAVITY_STATE / 'brain' / session / '.system_generated/logs/transcript_full.jsonl'
@@ -84,7 +84,9 @@ def antigravity_reply(session, payload):
                 latest = None
             elif record.get('source') == 'MODEL' and record.get('type') == 'PLANNER_RESPONSE':
                 latest = record
-        if latest and latest.get('status') == 'DONE' and not latest.get('tool_calls'):
+        # Stop can also beat the new turn's records: the last published step is not a reply
+        fresh = latest and latest.get('step_index') != published
+        if fresh and latest.get('status') == 'DONE' and not latest.get('tool_calls'):
             return latest.get('content'), str(payload.get('executionNum', '')) + ':' + str(latest.get('step_index', ''))
         time.sleep(0.1)
     return None, None
@@ -299,11 +301,23 @@ def save(agent, payload):
                      error=str(payload.get('error') or '')[:100] or None)
 
 
+def published_step(path, session):
+    # Step index of the reply already in the completion file for this conversation
+    try:
+        record = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or record.get('session_id') != session:
+        return None
+    step = str(record.get('turn_id') or '').rpartition(':')[2]
+    return int(step) if step.isdigit() else None
+
+
 def save_message(agent, payload, path, session, turn):
     key = {'codex': 'last-assistant-message', 'claude': 'last_assistant_message'}.get(agent, 'text')
     text = payload.get(key)
     if agent == 'antigravity':
-        text, step = antigravity_reply(session, payload)
+        text, step = antigravity_reply(session, payload, published_step(path, session))
         turn = step or turn
     if not isinstance(text, str) or not text.strip():
         return

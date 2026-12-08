@@ -39,8 +39,11 @@ const composer_draft = screen => {
 // and either the bottom changed since `before` or the line count grew (a repeat
 // of the same command scrolls the old one up, so the bottom alone can match)
 const bottom = screen => pane_tail( screen.trimEnd(), 8 )
-const fresh = ( before, screen, needle ) => bottom( screen ).includes( needle )
-    && ( !bottom( before ).includes( needle ) || screen.split( needle ).length > before.split( needle ).length )
+const count = ( screen, pattern ) => screen.match( new RegExp( pattern.source, `g` ) )?.length || 0
+const fresh = ( before, screen, needle ) => {
+    const pattern = typeof needle === `string` ? new RegExp( needle.replace( /[.*+?^${}()|[\]\\]/g, `\\$&` ) ) : needle
+    return pattern.test( bottom( screen ) ) && ( !pattern.test( bottom( before ) ) || count( screen, pattern ) > count( before, pattern ) )
+}
 
 // `<Family> · <effort>` at the footer's right edge (absent under a custom statusLine)
 const footer_reads = ( screen, family, effort ) => {
@@ -94,8 +97,9 @@ const control = async ( { operation, value, target, capture, send_text, send_key
     const done = `Effort set to ${ value }`
     const refused = new RegExp( `has no "${ value }" effort \\(available: ([^)]+)\\)` )
     await send_text( `/effort ${ value }` )
-    const result = await wait_for( capture, screen => fresh( screen_before, screen, done ) || refused.test( pane_tail( screen.trimEnd(), 12 ) ), timeout_ms )
-    const available = pane_tail( result.trimEnd(), 12 ).match( refused )?.[ 1 ]
+    // A refusal left over from an earlier attempt must not answer this one
+    const result = await wait_for( capture, screen => fresh( screen_before, screen, done ) || fresh( screen_before, screen, refused ), timeout_ms )
+    const available = bottom( result ).match( refused )?.[ 1 ]
     if( available && !fresh( screen_before, result, done ) ) {
         throw unsupported( `${ value } is unavailable for this Antigravity model. Supported: ${ available }.` )
     }

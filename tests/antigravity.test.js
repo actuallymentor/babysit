@@ -113,6 +113,16 @@ describe( `antigravity native controls`, () => {
             .rejects.toMatchObject( { code: `CONTROL_UNSUPPORTED`, message: expect.stringContaining( `low, medium, high` ) } )
     } )
 
+    it( `ignores a refusal left on screen by an earlier attempt`, async () => {
+        const old = IDLE.replace( `> say hi`, `> /effort\n  ⎿  gemini-3.8-flash has no "max" effort (available: low, medium, high)` )
+        const done = `${ old.split( RULE )[ 0 ] }> /effort\n  ⎿  Effort set to max\n${ RULE }\n>\n${ RULE }\nfooter`
+        // agy redraws a beat after the command: the first captures still show the old refusal
+        let captures = 0
+        const io = fake( () => old )
+        io.capture = async () => io.sent.length && ++captures > 2 ? done : old
+        expect( ( await terminal_control( { agent: `antigravity`, operation: `effort`, value: `max`, ...io, timeout_ms: 500 } ) ).applied ).toBe( `max` )
+    } )
+
     it( `never types over a draft`, async () => {
         const io = fake( () => IDLE )
         io.capture = async () => pane( `my words` )
@@ -217,11 +227,15 @@ describe( `antigravity launch seeds`, () => {
             expect( run( { GEMINI_API_KEY: `k` } ).status ).toBe( 0 )
             expect( settings().modelProvider ).toBe( `gemini` )
 
-            // A later Google login wins over a stray API key, and unpins the API route
-            writeFileSync( join( state, `settings.json` ), JSON.stringify( { modelProvider: `gemini`, colorScheme: `dark` } ) )
+            // A token left in the volume (not staged this launch) never beats an explicit API key
             writeFileSync( join( state, `antigravity-oauth-token` ), `{}` )
             writeFileSync( join( home, `.babysit-antigravity-settings.json` ), `{}` )
             expect( run( { GEMINI_API_KEY: `k` } ).status ).toBe( 0 )
+            expect( settings().modelProvider ).toBe( `gemini` )
+
+            // A login without an API key unpins an earlier API-key launch's route
+            writeFileSync( join( state, `settings.json` ), JSON.stringify( { modelProvider: `gemini`, colorScheme: `dark` } ) )
+            expect( run( {} ).status ).toBe( 0 )
             expect( settings().modelProvider ).toBeUndefined()
             expect( settings().colorScheme ).toBe( `dark` )
 

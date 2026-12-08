@@ -90,8 +90,10 @@ export const read_host_credential = ( agent, {
         const item = read_keychain( first )
         if( item.state === `present` ) return { state: `present`, text: item.text }
 
-        // Launches use the next file only when the item does not exist
-        const fallback = item.state === `missing` && second?.file
+        // Launches use the next file only when the item does not exist; Linux
+        // hosts often lack secret-tool (unknown), and staging then takes the file too
+        const usable_fallback = item.state === `missing` ||  first.secret_service && item.state === `unknown` 
+        const fallback = usable_fallback && second?.file
             ? read_file_state( resolve_credential_file( second.file ), read_file )
             : null
         return fallback?.state === `present` ? fallback : { state: `unknown` }

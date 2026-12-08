@@ -12,6 +12,7 @@ Runs before agy (entrypoint); other agents' sessions exit at once.
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 home = Path.home()
@@ -19,6 +20,16 @@ seed = home / ".babysit-antigravity-settings.json"
 state = home / ".gemini/antigravity-cli"
 settings_path = state / "settings.json"
 token = state / "antigravity-oauth-token"
+
+
+def staged_login():
+    # Babysit bind-mounts this launch's login onto the token path. A plain file
+    # is left over in the volume (or an in-container login), never this launch's host login.
+    try:
+        with open("/proc/self/mountinfo") as mounts:
+            return any(line.split()[4] == str(token) for line in mounts if len(line.split()) > 4)
+    except OSError:
+        return False
 
 
 def read(path):
@@ -30,13 +41,15 @@ def read(path):
 
 # Only an agy frontend reads these settings: other agents' sessions skip the work
 command = sys.argv[1:]
-primary = command[:1] == ["agy"] or command[1:4] == ["/home/node/.babysit-capture/capture.py", "launch", "antigravity"]
+primary = Path(command[0]).name == "agy" if command else False
+primary = primary or command[1:4] == ["/home/node/.babysit-capture/capture.py", "launch", "antigravity"]
 if not primary:
     sys.exit(0)
 
 try:
-    logged_in = token.exists()
-    api_key = bool(os.environ.get("GEMINI_API_KEY")) and not logged_in
+    # An explicit API key beats a leftover token; a staged host login beats both
+    api_key = bool(os.environ.get("GEMINI_API_KEY")) and not staged_login()
+    logged_in = token.exists() and not api_key
     staged = read(seed)
     # Volume keeps its own keys; the host snapshot wins where both set one
     existing = read(settings_path)
@@ -51,8 +64,10 @@ try:
         settings.pop("modelProvider", None)
     if settings != existing:
         state.mkdir(parents=True, exist_ok=True)
-        partial = settings_path.with_name(".settings.json.babysit")
-        partial.write_text(json.dumps(settings, indent=2) + "\n")
+        # Unique temp per writer: concurrent launches share this volume
+        descriptor, partial = tempfile.mkstemp(dir=state, prefix=".settings.", suffix=".json")
+        with os.fdopen(descriptor, "w") as file:
+            file.write(json.dumps(settings, indent=2) + "\n")
         os.replace(partial, settings_path)
     seed.unlink(missing_ok=True)
 except (OSError, ValueError, TypeError, AttributeError) as error:
