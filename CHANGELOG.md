@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.32.0 — 2026-12-08
+
+### Added
+- Antigravity (`babysit agy` / `antigravity`, agy 1.5.26), Docker sessions (4e0ef70):
+  - Login staged from host Keychain/Secret Service (go-keyring) or the token file; `GEMINI_API_KEY` uses the Gemini API route.
+  - Host settings, MCP, hooks and finished onboarding are seeded; `/workspace` is trusted.
+  - `babysit model` / `effort` drive native `/model` and `/effort` with readback; the status bar shows the model; `reset` = `/clear`.
+  - Completion hooks (turn events, final reply), resume via `--conversation` (unknown ids refused), fork via handoff.
+  - Web threads ingest per-step token usage; transcripts + conversation DBs are archived, the login is never archived.
+  - `babysit usage` reads `agy usage --json`; Google benchmarks enabled when agy is logged in.
+- Image: agy in its own `--link` stage keyed on the manifest version CI resolves (~+320 MB)
+- `tests/e2e/antigravity.js`: real agy against a local Gemini fixture (no login)
+
+### Changed
+- Secret Service (`secret-tool`) is a credential source on Linux hosts
 ## 2.31.0 — 2026-12-08
 
 ### Changed

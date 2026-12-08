@@ -1,6 +1,6 @@
 /** Why queued messages wait: plain words for the monitor's readiness block. */
 
-const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode` }
+const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode`, antigravity: `Antigravity` }
 
 // Why an idle thread is not taking queued messages, from the monitor's readiness `blocked`.
 // `short` fits the composer chip; `long` explains it in the queue panel
