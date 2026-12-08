@@ -66,6 +66,8 @@ const start_file_sync = ( agent, path, tmpfile, baseline, state_path ) => {
         ...baseline,
         state_path,
         source_path: required ? path : null,
+        // Pin the kind: a reattach whose keyring now reads unknown stays on this file
+        credential_source: `file`,
     } )
 
 }

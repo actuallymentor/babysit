@@ -82,6 +82,9 @@ export const antigravity = {
         },
         // API-key route: the entrypoint also sets settings `modelProvider: gemini`
         env_key: `GEMINI_API_KEY`,
+        // The token file is the login: deleting it logs out, so a container
+        // refresh never resurrects it; a host re-login is watched for (as Codex)
+        file_required: true,
     },
 
     // No home override: agy resolves every path from HOME (/home/node)

@@ -22,16 +22,6 @@ settings_path = state / "settings.json"
 token = state / "antigravity-oauth-token"
 
 
-def staged_login():
-    # Babysit bind-mounts this launch's login onto the token path. A plain file
-    # is left over in the volume (or an in-container login), never this launch's host login.
-    try:
-        with open("/proc/self/mountinfo") as mounts:
-            return any(line.split()[4] == str(token) for line in mounts if len(line.split()) > 4)
-    except OSError:
-        return False
-
-
 def read(path):
     value = json.loads(path.read_text()) if path.exists() else {}
     if not isinstance(value, dict):
@@ -47,9 +37,9 @@ if not primary:
     sys.exit(0)
 
 try:
-    # An explicit API key beats a leftover token; a staged host login beats both
-    api_key = bool(os.environ.get("GEMINI_API_KEY")) and not staged_login()
-    logged_in = token.exists() and not api_key
+    # A Google login (staged by docker cp before start) beats an API key
+    logged_in = token.exists()
+    api_key = bool(os.environ.get("GEMINI_API_KEY")) and not logged_in
     staged = read(seed)
     # Volume keeps its own keys; the host snapshot wins where both set one
     existing = read(settings_path)

@@ -227,15 +227,11 @@ describe( `antigravity launch seeds`, () => {
             expect( run( { GEMINI_API_KEY: `k` } ).status ).toBe( 0 )
             expect( settings().modelProvider ).toBe( `gemini` )
 
-            // A token left in the volume (not staged this launch) never beats an explicit API key
+            // A later Google login wins over a stray API key, and unpins the API route
+            writeFileSync( join( state, `settings.json` ), JSON.stringify( { modelProvider: `gemini`, colorScheme: `dark` } ) )
             writeFileSync( join( state, `antigravity-oauth-token` ), `{}` )
             writeFileSync( join( home, `.babysit-antigravity-settings.json` ), `{}` )
             expect( run( { GEMINI_API_KEY: `k` } ).status ).toBe( 0 )
-            expect( settings().modelProvider ).toBe( `gemini` )
-
-            // A login without an API key unpins an earlier API-key launch's route
-            writeFileSync( join( state, `settings.json` ), JSON.stringify( { modelProvider: `gemini`, colorScheme: `dark` } ) )
-            expect( run( {} ).status ).toBe( 0 )
             expect( settings().modelProvider ).toBeUndefined()
             expect( settings().colorScheme ).toBe( `dark` )
 
