@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.28.1 — 2026-12-08
+
+### Fixed
+- Web: confirm dialogs (Close, Archive, Restart anyway…) open with the confirm button focused, so Enter confirms (the dialog's × used to take focus)
+
 ## 2.28.0 — 2026-12-08
 
 ### Added

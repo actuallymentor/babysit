@@ -625,12 +625,24 @@ try {
         await wait( 200 )
         assert.equal( host_posts( `close` ).length, 0 )
 
+        // The confirm button opens focused: Enter closes
         await open_close()
         await page.waitForSelector( `dialog[open] [data-confirm]` )
-        await page.click( `dialog[open] [data-confirm]` )
+        await page.waitForFunction( () => document.activeElement?.hasAttribute( `data-confirm` ) )
+        await page.keyboard.press( `Enter` )
         const close = await posted( request => request.body?.kind === `close` )
         assert.equal( close.body.babysit_id, `bs-done` )
         assert.ok( close.body.epoch )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        // Same from the header's red Close
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        await click_text( page, `header button`, `Close` )
+        await page.waitForSelector( `dialog[open] [data-confirm]` )
+        await page.waitForFunction( () => document.activeElement?.hasAttribute( `data-confirm` ) )
+        await page.keyboard.press( `Enter` )
+        await posted( request => request.body?.kind === `close` && request.body.babysit_id === `bs-run` )
     } )
 
     await step( `keyboard: j/k cursor, Enter opens, ? help, ⌘K palette`, async () => {
