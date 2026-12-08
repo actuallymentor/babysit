@@ -91,3 +91,4 @@
 - 2026-12-08: Published [v2.28.1](https://github.com/actuallymentor/babysit/releases/tag/v2.28.1) (code `330d94c`, test fix `fd11c4b`; release run 48035047764 green after a regression rerun on an archive-step e2e flake). Confirm dialogs focus their confirm button. Web image rebuilt; live `babysit-web` needs host `babysit update`.
 - v2.29.0 released 2026-12-08 (web launches in place + optimistic Starting… rows); CI needed 3 reruns for unrelated e2e flakes (above_footer, prefs toggle). Live host: `babysit update`.
 - v2.30.0 released 2026-12-08 (header modals for where/report + Outdated pill); one above_footer rerun. Live host: `babysit update`.
+- v2.30.1 released 2026-12-08 (long repo names truncate in new-thread sheet); CI green first try. Live host: `babysit update`.
