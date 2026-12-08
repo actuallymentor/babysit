@@ -4,8 +4,13 @@ import { extract_session_id } from '../src/sessions/extract.js'
 
 describe( `agent registry`, () => {
 
-    it( `supports three agents`, () => {
-        expect( SUPPORTED_AGENTS ).toEqual( [ `claude`, `codex`, `opencode` ] )
+    it( `supports four agents`, () => {
+        expect( SUPPORTED_AGENTS ).toEqual( [ `claude`, `codex`, `opencode`, `antigravity` ] )
+    } )
+
+    it( `resolves the agy alias to Antigravity`, () => {
+        expect( get_agent( `agy` ) ).toBe( get_agent( `antigravity` ) )
+        expect( is_agent( `agy` ) ).toBe( true )
     } )
 
     it( `returns null for unknown agent`, () => {
@@ -195,7 +200,7 @@ describe( `model defaults`, () => {
 describe( `retired agents`, () => {
 
     it( `are no longer registered`, () => {
-        for( const name of [ `gemini`, `antigravity`, `agy` ] ) {
+        for( const name of [ `gemini` ] ) {
             expect( get_agent( name ) ).toBeNull()
             expect( is_agent( name ) ).toBe( false )
             expect( retired_agent_message( name ) ).toContain( `support was removed` )

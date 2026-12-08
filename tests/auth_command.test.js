@@ -239,7 +239,7 @@ describe( `auth check`, () => {
 
         expect( names( select_auth_check_agents( { cache: empty, has_credentials: agent => agent.name === `codex` } ) ) ).toEqual( [ `codex` ] )
         // OpenCode stays launch-only even with credentials
-        expect( names( select_auth_check_agents( { cache: empty, has_credentials: () => true } ) ) ).toEqual( [ `claude`, `codex` ] )
+        expect( names( select_auth_check_agents( { cache: empty, has_credentials: () => true } ) ) ).toEqual( [ `claude`, `codex`, `antigravity` ] )
 
     } )
 

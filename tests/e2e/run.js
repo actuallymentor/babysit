@@ -31,7 +31,7 @@ const host_bin = join( state_root, `bin` )
 mkdirSync( host_bin, { recursive: true } )
 
 for( const agent of SUPPORTED_AGENTS ) {
-    symlinkSync( join( repo_root, `tests/e2e/assets/fake-agent.mjs` ), join( host_bin, agent ) )
+    symlinkSync( join( repo_root, `tests/e2e/assets/fake-agent.mjs` ), join( host_bin, agent === `antigravity` ? `agy` : agent ) )
 }
 
 /*
@@ -60,9 +60,11 @@ const make_lane = name => {
     mkdirSync( lane.workspace_tmp, { recursive: true } )
     mkdirSync( join( lane.home, `.claude` ), { recursive: true } )
     mkdirSync( join( lane.home, `.codex` ), { recursive: true } )
+    mkdirSync( join( lane.home, `.gemini/antigravity-cli` ), { recursive: true } )
     mkdirSync( join( lane.home, `.local/share/opencode` ), { recursive: true } )
     writeFileSync( join( lane.home, `.claude/.credentials.json` ), JSON.stringify( { refresh_token: `e2e-claude-token` } ) )
     writeFileSync( join( lane.home, `.codex/auth.json` ), JSON.stringify( { refresh_token: `e2e-original-token` } ) )
+    writeFileSync( join( lane.home, `.gemini/antigravity-cli/antigravity-oauth-token` ), JSON.stringify( { refresh_token: `e2e-antigravity-token` } ) )
     writeFileSync( join( lane.home, `.local/share/opencode/auth.json` ), JSON.stringify( { refresh_token: `e2e-opencode-token` } ) )
 
     lanes.push( lane )

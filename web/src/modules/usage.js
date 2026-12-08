@@ -76,7 +76,7 @@ export const limit_name = ( name, agent ) => {
 
 }
 
-const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode` }
+const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode`, antigravity: `Antigravity` }
 
 /**
  * The limit with the least headroom across signed-in agents, for the

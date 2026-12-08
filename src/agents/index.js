@@ -1,3 +1,4 @@
+import { antigravity } from './antigravity.js'
 import { claude } from './claude.js'
 import { codex } from './codex.js'
 import { opencode } from './opencode.js'
@@ -9,7 +10,19 @@ const agents = {
     claude,
     codex,
     opencode,
+    antigravity,
 }
+
+// Command-line spellings of an agent (`babysit agy` = antigravity)
+const ALIASES = Object.fromEntries( Object.values( agents ).flatMap( agent => ( agent.aliases || [] ).map( alias => [ alias, agent.name ] ) ) )
+
+/**
+ * An agent's canonical name: aliases resolve, anything else passes through.
+ * Records and launches always store the canonical name.
+ * @param {string} name - Agent name or alias
+ * @returns {string} Canonical name (or the input unchanged)
+ */
+export const canonical_agent = name => Object.hasOwn( ALIASES, name || `` ) ? ALIASES[ name ] : name
 
 /**
  * List of supported agent names
@@ -18,17 +31,17 @@ export const SUPPORTED_AGENTS = Object.keys( agents )
 
 /**
  * Get an agent adapter by name
- * @param {string} name - Agent name (claude, codex, opencode)
+ * @param {string} name - Agent name or alias (claude, codex, opencode, antigravity/agy)
  * @returns {Object|null} Agent adapter or null if unknown
  */
-export const get_agent = ( name ) => agents[ name ] || null
+export const get_agent = ( name ) => agents[ canonical_agent( name ) ] || null
 
 /**
  * Check if a name is a known agent
  * @param {string} name - Name to check
  * @returns {boolean}
  */
-export const is_agent = ( name ) => Object.hasOwn( agents, name )
+export const is_agent = ( name ) => Object.hasOwn( agents, canonical_agent( name ) || `` )
 
 /**
  * Whether an agent runs on named subscription accounts (`babysit auth accounts`).
@@ -49,7 +62,7 @@ export const assert_account_support = ( agent_name, detail = `${ agent_name } ha
 }
 
 // Agents babysit no longer runs. Old session records may still name them.
-const RETIRED_AGENTS = { gemini: `Gemini CLI`, antigravity: `Antigravity`, agy: `Antigravity` }
+const RETIRED_AGENTS = { gemini: `Gemini CLI` }
 
 /**
  * Explain why a retired agent (or its stored session) cannot launch

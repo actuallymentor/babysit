@@ -609,7 +609,7 @@ export function NewThreadSheet( { prefill } ) {
                 <Field><span>Agent</span><Segmented change={ value => {
                     set_agent( value )
                     set_account( null )
-                } } label="Agent" options={ [ [ `claude`, `Claude` ], [ `codex`, `Codex` ], [ `opencode`, `OpenCode` ] ] } value={ agent }
+                } } label="Agent" options={ [ [ `claude`, `Claude` ], [ `codex`, `Codex` ], [ `opencode`, `OpenCode` ], [ `antigravity`, `Antigravity` ] ] } value={ agent }
                 /></Field>
                 { presets.length > 0 && <Presets change={ preset => {
                     set_preset_id( preset?.id || null )

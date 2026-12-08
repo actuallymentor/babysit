@@ -249,6 +249,11 @@ run_agent() {
             babysit-claude-token < /home/node/.babysit-claude-account.env || exit $?
             unset CLAUDE_CODE_OAUTH_TOKEN
         fi
+        # Antigravity settings: host snapshot merged into the state volume,
+        # after the rc so an rc GEMINI_API_KEY can pick the API provider
+        if [ -f /usr/local/bin/antigravity-settings.py ]; then
+            python3 /usr/local/bin/antigravity-settings.py "$@" || exit $?
+        fi
         exec "$@"
     ' babysit-agent "$@"
 }
@@ -268,6 +273,7 @@ fi
 capture_agent=""
 case "${1:-}" in
     claude|codex|opencode) capture_agent="$1" ;;
+    agy) capture_agent="antigravity" ;;
     python3)
         if [ "${2:-}" = "/home/node/.babysit-capture/capture.py" ] && [ "${3:-}" = "launch" ]; then
             capture_agent="${4:-}"

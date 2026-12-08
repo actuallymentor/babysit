@@ -6,7 +6,8 @@
 const CLAUDE_MODEL = /(?:Opus|Sonnet|Haiku|Fable)\s+\d[\d.]*/
 const TAIL_LINES = 8
 
-const lines = screen => String( screen ).split( `\n` )
+// Panes pad unused rows with blanks; the footer is the last line with text
+const lines = screen => String( screen ).trimEnd().split( `\n` )
 const tail = screen => lines( screen ).slice( -TAIL_LINES )
 
 const FROM_SCREEN = {
@@ -21,6 +22,11 @@ const FROM_SCREEN = {
     // Footer: `GPT-6.1-Sol default · /path · last prompt`
     codex: screen => tail( screen )
         .map( line => line.match( /^\s*(\S.*?)\s+(?:default|minimal|low|medium|high|xhigh)\s+·\s/ ) )
+        .find( Boolean )?.[1] || null,
+
+    // Footer right edge: `? for shortcuts      Gemini 3.8 Flash · high`
+    antigravity: screen => tail( screen )
+        .map( line => line.trim().split( /\s{2,}/ ).at( -1 ).match( /^(\S.*?)\s+·\s+(?:low|medium|high|xhigh|max)$/ ) )
         .find( Boolean )?.[1] || null,
 
 }

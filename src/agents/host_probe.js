@@ -68,8 +68,9 @@ const read_file_state = ( path, read_file ) => {
 }
 
 /**
- * Read the agent's stored login: its credential file, or on macOS the
- * Keychain item launches stage (else the fallback file they would stage).
+ * Read the agent's stored login: its credential file, or the keyring item
+ * (macOS Keychain, Linux Secret Service) launches stage, else the fallback
+ * file they would stage.
  * A Keychain login is never `absent`: a scheduler that cannot reach the
  * item has learned nothing, so only content counts as evidence.
  * @param {Object} agent - Agent adapter
@@ -84,13 +85,15 @@ export const read_host_credential = ( agent, {
 
     const [ first, second ] = credential_sources( agent, platform )
 
-    if( first?.keychain ) {
+    if( first?.keychain || first?.secret_service ) {
 
         const item = read_keychain( first )
         if( item.state === `present` ) return { state: `present`, text: item.text }
 
-        // Launches use the next file only when the item does not exist
-        const fallback = item.state === `missing` && second?.file
+        // Launches use the next file only when the item does not exist; Linux
+        // hosts often lack secret-tool (unknown), and staging then takes the file too
+        const usable_fallback = item.state === `missing` ||  first.secret_service && item.state === `unknown` 
+        const fallback = usable_fallback && second?.file
             ? read_file_state( resolve_credential_file( second.file ), read_file )
             : null
         return fallback?.state === `present` ? fallback : { state: `unknown` }

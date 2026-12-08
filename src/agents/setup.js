@@ -12,7 +12,7 @@ import { expand_home_path } from '../credentials/paths.js'
 import { get_host_codex_home } from './codex.js'
 import { OPENCODE_AUTH_AGENT } from './opencode.js'
 import { resolve_opencode_route_config } from './opencode_config.js'
-import { add_completion_hooks, completion_capture_mounts } from './completion_capture.js'
+import { add_completion_hooks, COMPLETION_HELPER_PATH, completion_capture_mounts } from './completion_capture.js'
 
 const home = homedir()
 
@@ -441,12 +441,100 @@ export const opencode_extra_mounts = ( {
 
 }
 
+// Babysit's completion hooks in Antigravity's hooks.json shape: one named
+// group with handlers per event (agy 1.5.26 runs them through a shell)
+export const ANTIGRAVITY_HOOK_GROUP = `babysit-completion`
+export const ANTIGRAVITY_HOOK_EVENTS = [ `SessionStart`, `PreInvocation`, `Stop` ]
+
+/**
+ * Add the completion group to an Antigravity hooks.json object, keeping the user's groups.
+ * @param {Object} hooks - Parsed hooks.json
+ * @param {Object} [options] - Interpreter/helper overrides (tests)
+ * @returns {Object} Updated hooks
+ */
+export const add_antigravity_completion_hooks = ( hooks, { python = `python3`, helper = COMPLETION_HELPER_PATH } = {} ) => ( {
+    ...hooks,
+    [ ANTIGRAVITY_HOOK_GROUP ]: {
+        enabled: true,
+        ...Object.fromEntries( ANTIGRAVITY_HOOK_EVENTS.map( event => [ event, [
+            { type: `command`, command: `${ python } ${ helper } antigravity ${ event }`, timeout: 5 },
+        ] ] ) ),
+    },
+} )
+
+const read_json_object = path => {
+    try {
+        const value = JSON.parse( readFileSync( path, `utf8` ) )
+        return value && typeof value === `object` && !Array.isArray( value ) ? value : null
+    } catch {
+        return null
+    }
+}
+
+/**
+ * Antigravity extra mounts, all writable seed copies (agy writes atomically;
+ * host files are never bound):
+ *   ~/.babysit-antigravity-settings.json  host settings.json, merged into the
+ *                                         state volume by antigravity-settings.py
+ *   <state>/cache/onboarding.json         only a completed host onboarding:
+ *                                         consent is the user's, never invented
+ *   ~/.gemini/config/{config,mcp_config}.json  host plugin / MCP setup
+ *   ~/.gemini/config/hooks.json           host hooks + Babysit's completion group
+ * Isolation (`include_host_preferences: false`) keeps only the account route
+ * (`modelProvider`) and model. A host statusLine command never runs here: it
+ * names host paths and replaces the footer Babysit reads.
+ * @param {Object} [options]
+ * @returns {Object[]} Seed descriptors
+ */
+export const antigravity_extra_mounts = ( {
+    include_host_preferences = true,
+    auth_probe = false,
+    completion_capture = null,
+    state_dir = join( home, `.gemini`, `antigravity-cli` ),
+    config_dir = join( home, `.gemini`, `config` ),
+} = {} ) => {
+
+    const seeds = []
+    const seed = ( name, content, target ) => {
+        const transport = build_private_tmpfile( `antigravity`, name, content, { file_mode: 0o644 } )
+        if( transport ) seeds.push( { host: transport.file, container: target, type: `seed_file`, source: transport.file, target, cleanup: transport.directory } )
+    }
+
+    const host_settings = read_json_object( join( state_dir, `settings.json` ) ) || {}
+    const { statusLine: _status_line, ...settings } = include_host_preferences
+        ? host_settings
+        : Object.fromEntries( [ `modelProvider`, `model` ].filter( key => key in host_settings ).map( key => [ key, host_settings[ key ] ] ) )
+    seed( `settings.json`, `${ JSON.stringify( settings, null, 2 ) }\n`, `/home/node/.babysit-antigravity-settings.json` )
+
+    if( auth_probe ) return seeds
+
+    const onboarding = read_json_object( join( state_dir, `cache`, `onboarding.json` ) )
+    if( onboarding?.onboardingComplete === true ) {
+        seed( `onboarding.json`, `${ JSON.stringify( onboarding, null, 2 ) }\n`, `/home/node/.gemini/antigravity-cli/cache/onboarding.json` )
+    }
+
+    if( include_host_preferences ) {
+        for( const file of [ `config.json`, `mcp_config.json` ] ) {
+            const value = read_json_object( join( config_dir, file ) )
+            if( value ) seed( file, `${ JSON.stringify( value, null, 2 ) }\n`, `/home/node/.gemini/config/${ file }` )
+        }
+    }
+
+    const host_hooks = include_host_preferences ? read_json_object( join( config_dir, `hooks.json` ) ) || {} : {}
+    const hooks = completion_capture ? add_antigravity_completion_hooks( host_hooks ) : host_hooks
+    if( Object.keys( hooks ).length ) seed( `hooks.json`, `${ JSON.stringify( hooks, null, 2 ) }\n`, `/home/node/.gemini/config/hooks.json` )
+
+    return seeds
+
+}
+
 const NO_EXTRA_MOUNTS = () => []
 
 const EXTRA_MOUNTS_BY_AGENT = {
     claude: claude_extra_mounts,
     codex: codex_extra_mounts,
     opencode: opencode_extra_mounts,
+    antigravity: antigravity_extra_mounts,
 }
 
 /**

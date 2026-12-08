@@ -2,7 +2,7 @@
 
 Durable Docker + tmux sessions for coding agents. Detach, resume, recover; automate terminal responses with YAML rules.
 
-Supports [Claude](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [OpenCode](https://github.com/anomalyco/opencode).
+Supports [Claude](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [OpenCode](https://github.com/anomalyco/opencode), [Antigravity](https://antigravity.google) (`agy`).
 
 ## Quick start
 
@@ -23,6 +23,7 @@ babysit                                  # Interactive launcher
 babysit claude --yolo                    # Straight in, no permission prompts
 babysit codex --clone --name "feature 1" # Work on a copy, original stays untouched
 babysit codex --sandbox --loop           # Throwaway container, keeps going on idle
+babysit agy --yolo                       # Antigravity (`antigravity` works too)
 ```
 
 **3 · Walk away.** `Ctrl+B d` detaches; the agent keeps working and babysit answers its dialogs, nudges stalls and, with `babysit recover init`, brings sessions back after a reboot (Ubuntu).
@@ -171,6 +172,7 @@ Numbers refer to the listing of the command they're used with: `open`/`close`/`a
 - Launch makes no model call: it checks the agent's staged login locally and asks only when there's nothing to log in with. Every installed agent still gets credentials, so nested `claude`/`codex` work
 - `babysit auth init` once → 10-min checker (`babysit config` shows state). `doctor --auth` does a real probe
 - GitHub (containers): host `gh` login or `GH_TOKEN` staged in; `git@github.com:` remotes go over HTTPS via `gh` (system git config). Keep SSH with a remote like `ssh://git@github.com:22/OWNER/REPO.git`
+- Antigravity (Docker only, no `--host`): run `agy` once on the host to sign in. Host Google login (Keychain/Secret Service `gemini`/`antigravity`, else `~/.gemini/antigravity-cli/antigravity-oauth-token`) is staged as its file-backed token; `GEMINI_API_KEY` without a Google login switches it to the Gemini API route (a token the session volume still holds counts as a login). The token is never archived
 - OpenCode borrows the Codex ChatGPT login (access token only, never written to host OpenCode `auth.json`) and then prefers it over OpenRouter; its own `openai` login wins
 
 **Claude** in containers runs only on a one-year setup-token (host `/login` is never copied, so sessions can't log each other out). No token or other route → launch stops and says how to import:
@@ -277,6 +279,7 @@ babysit loop                  # Toggle --loop
 babysit reset                 # Clear context, retype the initial prompt
 ```
 
+- Antigravity: `model` lists/takes `agy models` slugs, families (→ medium variant) or names; `effort` lists the model's levels; both drive native `/model` and `/effort` with on-screen readback; `reset` = `/clear`; fork = handoff (no native fork)
 - Changes affect this session only; incompatible model → default effort. Requests queue up to 60s and return an ID
 - Needs an updated image and a new container with its host monitor; not available in remote/headless sessions, Codex `--profile`, OpenCode `--pure`
 - `exit` is for when the user explicitly asked; it marks the session closed (no recovery)
@@ -424,7 +427,7 @@ prompts:                    # texts babysit types on its own; defaults: src/baby
 
 ```yaml
 launch:
-    agent: claude            # claude | codex | opencode
+    agent: claude            # claude | codex | opencode | antigravity
     name: api reviewer       # default: file name
     mode: regular            # regular | sandbox | mudbox
     yolo: true

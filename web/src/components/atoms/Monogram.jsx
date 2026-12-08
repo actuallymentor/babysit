@@ -2,10 +2,10 @@ import styled from 'styled-components'
 import { AGENT_NAMES } from '../../modules/format.js'
 
 /** Per-agent accent, shared by monograms and thread headers. */
-export const AGENT_ACCENTS = { claude: `#e07c5a`, codex: `#88a0d0`, opencode: `#8fbf7a` }
+export const AGENT_ACCENTS = { claude: `#e07c5a`, codex: `#88a0d0`, opencode: `#8fbf7a`, antigravity: `#c7a3e8` }
 
 // Distinct letters: Claude and Codex would both be "C"
-const LETTERS = { claude: `C`, codex: `X`, opencode: `O` }
+const LETTERS = { claude: `C`, codex: `X`, opencode: `O`, antigravity: `A` }
 
 const Circle = styled.span`
     align-items: center;

@@ -11,7 +11,7 @@ const diagnostic = `support was removed from babysit`
 describe( `retired agent sessions`, () => {
 
     it( `rejects old launches and attempts to resume their IDs with another agent`, async () => {
-        for( const retired of [ `gemini`, `antigravity` ] ) {
+        for( const retired of [ `gemini` ] ) {
             for( const agent of [ retired, `claude` ] ) {
                 await expect( cmd_start( {
                     agent, stored_session: { agent: retired, babysit_id: `old-session` },
@@ -22,7 +22,7 @@ describe( `retired agent sessions`, () => {
     } )
 
     it( `explains incompatibility before legacy recovery or monitor repair`, async () => {
-        expect( recovery_blocker( { agent: `antigravity`, babysit_id: `old-session` } ) ).toContain( `Antigravity support was removed` )
+        expect( recovery_blocker( { agent: `gemini`, babysit_id: `old-session` } ) ).toContain( `Gemini CLI support was removed` )
         const session = { agent: `gemini`, babysit_id: `old-session` }
         expect( recovery_blocker( session ) ).toContain( diagnostic )
         const result = await recover_session( session, {}, {
@@ -40,7 +40,7 @@ describe( `retired agent sessions`, () => {
         const directory = mkdtempSync( join( tmpdir(), `babysit-retired-monitor-` ) )
         const sessions = join( directory, `sessions` )
         mkdirSync( sessions )
-        const session = { agent: `antigravity`, babysit_id: `old-session`, status: `interrupted` }
+        const session = { agent: `gemini`, babysit_id: `old-session`, status: `interrupted` }
         writeFileSync( join( sessions, `old-session.json` ), JSON.stringify( session ) )
         try {
             const module = new URL( `../src/cli/monitor.js`, import.meta.url ).href

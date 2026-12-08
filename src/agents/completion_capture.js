@@ -12,7 +12,7 @@ export const COMPLETION_HOOK_EVENTS = [ `SessionStart`, `UserPromptSubmit`, `Sto
 // existing Codex notify arrays without guessing at TOML syntax. The shared
 // state readers ride along (codex_root_rollout).
 export const COMPLETION_HELPER_SOURCE = STATE_READERS + String.raw`
-import json, os, pathlib, subprocess, sys, tempfile, datetime, re, fcntl, uuid
+import json, os, pathlib, subprocess, sys, tempfile, datetime, re, fcntl, time, uuid
 
 
 def root_hook(agent):
@@ -57,6 +57,42 @@ def codex_root_session(session):
     return codex_root_rollout(home / 'sessions', session)
 
 
+ANTIGRAVITY_STATE = pathlib.Path.home() / '.gemini/antigravity-cli'
+UUID = re.compile(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')
+
+
+def antigravity_conversation(session):
+    # A saved native conversation: one SQLite file per conversation id
+    if not isinstance(session, str) or not UUID.fullmatch(session):
+        return False
+    database = ANTIGRAVITY_STATE / 'conversations' / (session + '.db')
+    return database.is_file() and not database.is_symlink()
+
+
+def antigravity_reply(session, payload, floor=None):
+    # Stop carries no reply text: read the final visible model response of
+    # this turn from the native transcript, never tool output or thinking
+    expected = ANTIGRAVITY_STATE / 'brain' / session / '.system_generated/logs/transcript_full.jsonl'
+    supplied = payload.get('transcriptPath')
+    if not isinstance(supplied, str) or pathlib.Path(supplied) != expected:
+        return None, None
+    # Stop can beat the transcript flush: re-read briefly before giving up
+    for attempt in range(10):
+        latest = None
+        for record in json_records(expected, maximum=8 * 1048576):
+            if record.get('type') == 'USER_INPUT':
+                latest = None
+            elif record.get('source') == 'MODEL' and record.get('type') == 'PLANNER_RESPONSE':
+                latest = record
+        # Stop can also beat the new turn's records: nothing at or below the floor is this turn's
+        step = latest.get('step_index') if latest else None
+        fresh = latest and (floor is None or not isinstance(step, int) or step > floor)
+        if fresh and latest.get('status') == 'DONE' and not latest.get('tool_calls'):
+            return latest.get('content'), str(payload.get('executionNum', '')) + ':' + str(latest.get('step_index', ''))
+        time.sleep(0.1)
+    return None, None
+
+
 def durable_write(path, content):
     descriptor, temporary = tempfile.mkstemp(dir=path.parent)
     try:
@@ -81,7 +117,8 @@ def persist_receipt(agent, name, content):
     # Host sessions keep receipts in their own session dir; the container keeps
     # them in the mounted native state, which outlives the container
     receipts = os.environ.get('BABYSIT_RECEIPT_DIR')
-    state = receipts or {'claude': '/home/node/.claude/projects', 'codex': '/home/node/.codex/sessions', 'opencode': '/home/node/.local/share/opencode'}[agent]
+    state = receipts or {'claude': '/home/node/.claude/projects', 'codex': '/home/node/.codex/sessions', 'opencode': '/home/node/.local/share/opencode',
+                         'antigravity': '/home/node/.gemini/antigravity-cli'}[agent]
     persisted = pathlib.Path(state) if receipts else pathlib.Path(state, '.babysit-identities')
     persisted.mkdir(mode=0o700, parents=True, exist_ok=True)
     parent = os.open(persisted.parent, os.O_RDONLY | os.O_DIRECTORY)
@@ -182,6 +219,9 @@ CODEX_EVENTS = {
     'agent-turn-complete': ('turn_completed', 'completed'), 'babysit-turn-ended': ('turn_completed', None),
 }
 STATUSES = ('completed', 'interrupted', 'error')
+# Antigravity hooks (1.5.26): the first invocation of an execution starts the
+# turn; Stop with fullyIdle ends it (a continuation keeps it open)
+ANTIGRAVITY_DONE = ('NO_TOOL_CALL', 'model_stop')
 
 
 def classify(agent, payload):
@@ -192,6 +232,17 @@ def classify(agent, payload):
         return CLAUDE_EVENTS.get(payload.get('hook_event_name'), (None, None))
     if agent == 'codex':
         return CODEX_EVENTS.get(payload.get('type'), (None, None))
+    if agent == 'antigravity':
+        hook = payload.get('hookEventName')
+        if hook == 'SessionStart':
+            return 'session_id', None
+        if hook == 'PreInvocation':
+            return ('turn_started', None) if payload.get('invocationNum') == 0 else ('session_id', None)
+        if hook == 'Stop' and payload.get('fullyIdle') is True and not payload.get('continuationActive'):
+            if payload.get('error'):
+                return 'turn_completed', 'error'
+            return 'turn_completed', 'completed' if payload.get('terminationReason') in ANTIGRAVITY_DONE else 'interrupted'
+        return None, None
     event = payload.get('event')
     if event in ('session_id', 'turn_started', 'turn_completed'):
         return event, None
@@ -203,10 +254,13 @@ def save(agent, payload):
     kind, status = classify(agent, payload)
     if not kind or not root_hook(agent):
         return
-    session = payload.get('thread-id') if agent == 'codex' else payload.get('session_id')
+    session = payload.get('thread-id') if agent == 'codex' else payload.get('conversationId') if agent == 'antigravity' else payload.get('session_id')
     if not isinstance(session, str) or not session or len(session) > 256:
         return
     if payload.get('agent_id') or payload.get('parent_session_id'):
+        return
+    # Antigravity subagents run in-process (same PID): only the root conversation counts
+    if agent == 'antigravity' and (payload.get('rootConversationId') not in (None, session) or not antigravity_conversation(session)):
         return
     if agent == 'codex' and not codex_root_session(session):
         return
@@ -215,7 +269,7 @@ def save(agent, payload):
     binding = path.parent / 'session'
     bound = binding.read_text() if binding.exists() else None
     if bound is not None and bound != session:
-        if payload.get('hook_event_name') != 'SessionStart' and agent not in ('codex', 'opencode'):
+        if (payload.get('hook_event_name') or payload.get('hookEventName')) != 'SessionStart' and agent not in ('codex', 'opencode'):
             return
     # Claude blocks prompt submission on UserPromptSubmit: skip the fsyncs
     # when a turn or prompt event only repeats the bound session.
@@ -229,7 +283,11 @@ def save(agent, payload):
     if bound != session:
         append_event('session_id', agent, session_id=session)
     turn = str(payload.get('turn-id') or payload.get('turn_id') or payload.get('prompt_id') or '')[:256] or None
+    if agent == 'antigravity' and payload.get('executionNum') is not None:
+        turn = 'execution:' + str(payload.get('executionNum'))
     if kind == 'turn_started':
+        if agent == 'antigravity':
+            antigravity_checkpoint(path, session)
         append_event('turn_started', agent, session_id=session, turn_id=turn)
     elif kind == 'permission_prompt':
         append_event('permission_prompt', agent, session_id=session, message=str(payload.get('message') or '')[:200])
@@ -246,9 +304,50 @@ def save(agent, payload):
                      error=str(payload.get('error') or '')[:100] or None)
 
 
+def antigravity_steps(session):
+    # Highest step index already in the native transcript
+    transcript = ANTIGRAVITY_STATE / 'brain' / session / '.system_generated/logs/transcript_full.jsonl'
+    steps = [record.get('step_index') for record in json_records(transcript, maximum=8 * 1048576)]
+    return max((step for step in steps if isinstance(step, int)), default=None)
+
+
+def antigravity_checkpoint(path, session):
+    # At turn start: this turn's reply must come after every step already written
+    # (a resumed conversation's earlier replies included)
+    step = antigravity_steps(session)
+    durable_write(path.parent / 'antigravity-turn', json.dumps(dict(session_id=session, step=step)))
+
+
+def published_step(path, session):
+    # Step index of the reply already in the completion file for this conversation
+    try:
+        record = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or record.get('session_id') != session:
+        return None
+    step = str(record.get('turn_id') or '').rpartition(':')[2]
+    return int(step) if step.isdigit() else None
+
+
+def reply_floor(path, session):
+    # Steps at or below this are history: the turn-start checkpoint, else the last published reply
+    try:
+        checkpoint = json.loads((path.parent / 'antigravity-turn').read_text())
+    except (OSError, ValueError):
+        checkpoint = None
+    floors = [published_step(path, session)]
+    if isinstance(checkpoint, dict) and checkpoint.get('session_id') == session:
+        floors.append(checkpoint.get('step'))
+    return max((floor for floor in floors if isinstance(floor, int)), default=None)
+
+
 def save_message(agent, payload, path, session, turn):
     key = {'codex': 'last-assistant-message', 'claude': 'last_assistant_message'}.get(agent, 'text')
     text = payload.get(key)
+    if agent == 'antigravity':
+        text, step = antigravity_reply(session, payload, reply_floor(path, session))
+        turn = step or turn
     if not isinstance(text, str) or not text.strip():
         return
     text = re.sub(r'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-_]', '', text)
@@ -295,6 +394,20 @@ def launch(agent, command):
             session = options[index + 1] if argument in ('-s', '--session') and index + 1 < len(options) else argument.removeprefix('--session=') if argument.startswith('--session=') else ''
             if re.fullmatch(r'ses[a-zA-Z0-9_]+', session):
                 os.environ['BABYSIT_COMPLETION_RESUME_ID'] = session
+    if agent == 'antigravity':
+        # agy silently starts a new conversation for an unknown --conversation
+        # id: refuse that before any prompt can land in the wrong place
+        options = command[:command.index('--')] if '--' in command else command
+        for index, argument in enumerate(options):
+            if argument in ('--conversation', '--resume', '-r') and index + 1 < len(options):
+                session = options[index + 1]
+            elif argument.startswith(('--conversation=', '--resume=')):
+                session = argument.split('=', 1)[1]
+            else:
+                continue
+            if not antigravity_conversation(session):
+                print('Cannot resume Antigravity: conversation ' + session + ' is not saved in this workspace.', file=sys.stderr)
+                sys.exit(1)
     try:
         if agent == 'codex':
             existing = codex_notify(command)

@@ -42,6 +42,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
 USER node
 RUN curl -fsSL https://claude.ai/install.sh | bash -s -- "${CLAUDE_VERSION}"
 
+# Antigravity: native amd64/arm64 binary from the published manifest,
+# sha512-checked. The version arg only keys the layer; the manifest decides.
+FROM node:${NODE_VERSION}-trixie-slim AS antigravity
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+ARG ANTIGRAVITY_VERSION=latest
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates jq \
+    && rm -rf /var/lib/apt/lists/*
+COPY install-antigravity.sh /tmp/install-antigravity.sh
+USER node
+RUN bash /tmp/install-antigravity.sh "${ANTIGRAVITY_VERSION}"
+
 # Device-control Python: Android (uiautomator2), iOS without a Mac
 # (pymobiledevice3 + facebook-wda for WebDriverAgent), remote Mac over VNC
 # (asyncvnc, Pillow for PNGs). Same Debian as the final image, so the ABI
@@ -235,6 +246,8 @@ RUN mkdir -p \
         /home/node/.config/gh \
         /home/node/.config/opencode/plugins \
         /home/node/.local/share/opencode \
+        /home/node/.gemini/antigravity-cli/cache \
+        /home/node/.gemini/config \
         /home/node/.agents \
         /workspace \
     && chown -R node:node /home/node /workspace \
@@ -248,6 +261,7 @@ RUN mkdir -p \
 # image needs to point to a baked file anymore.
 COPY statusline.sh /usr/local/bin/statusline.sh
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY antigravity-settings.py /usr/local/bin/antigravity-settings.py
 # Ahead of the real claude on PATH: see claude-shim.sh
 COPY claude-shim.sh /opt/babysit-bin/claude
 # Rewrites a hot-swappable session's Claude token: see claude-token.sh
@@ -278,6 +292,7 @@ COPY --link --from=opencode /usr/local/lib/node_modules/opencode-ai /usr/local/l
 COPY --link --from=codex /usr/local/lib/node_modules/@openai /usr/local/lib/node_modules/@openai
 COPY --link --chown=1000:1000 --from=claude /home/node/.local /home/node/.local
 COPY --link --chown=1000:1000 --from=claude /home/node/.claude.json /home/node/.claude.json
+COPY --link --chown=1000:1000 --from=antigravity /home/node/.local/bin/agy /home/node/.local/bin/agy
 
 # Entry points for the copied packages. Corepack gives agents pnpm/yarn when
 # project package-manager metadata expects them. The root-level symlinks make
@@ -302,7 +317,7 @@ RUN chown root:root /home && chmod 0755 /home && chmod 0700 /home/node \
 USER node
 ENV NPM_CONFIG_PREFIX=/home/node/.npm-global
 ENV NVM_DIR=/home/node/.nvm
-# Claude uses ~/.local/bin; user npm packages use the prefix.
+# Claude and Antigravity use ~/.local/bin; user npm packages use the prefix.
 # /opt/babysit-bin holds the claude shim that restores the session's account token.
 ENV PATH="/opt/babysit-bin:/home/node/.npm-global/bin:/home/node/.local/bin:$PATH"
 
@@ -317,6 +332,7 @@ RUN set -eux; \
         >> /home/node/.bashrc
 
 ENV DISABLE_AUTOUPDATER=1
+
 
 # Git identity defaults (overridden by env passthrough from host)
 ENV GIT_AUTHOR_NAME="Babysitter"
@@ -340,7 +356,7 @@ RUN set -eux; \
         inotifywait inotifywatch entr shfmt git-filter-repo \
         ctags ctags-universal readtags qpdf \
         column bc convert identify ffmpeg psql cmake chromium chromium-browser \
-        codex claude opencode babysit babysit-claude-token \
+        codex claude opencode agy babysit babysit-claude-token \
     ; do \
         gosu node sh -c 'command -v "$1"' babysit-command "$cmd"; \
     done; \
@@ -349,6 +365,7 @@ RUN set -eux; \
     gosu node codex --version; \
     gosu node claude --version; \
     gosu node opencode --version; \
+    gosu node agy --version; \
     gosu node pkgconf --version; \
     gosu node pkg-config --version; \
     gosu node git filter-repo --version; \

@@ -1,6 +1,6 @@
 import { resolve } from 'path'
 import mri from 'mri'
-import { assert_account_support, is_agent, retired_agent_message } from '../agents/index.js'
+import { assert_account_support, canonical_agent, is_agent, retired_agent_message } from '../agents/index.js'
 import { normalise_port_mappings } from '../docker/ports.js'
 import { normalise_dns } from '../docker/dns.js'
 import { SHELLS } from './shell_init.js'
@@ -284,7 +284,7 @@ export const parse_args = ( argv ) => {
         const auth_agent = auth_verb === `check` ? positionals[2] || null : null
         if( positionals.length > ( auth_agent ? 3 : 2 ) ) throw new Error( `Unknown auth argument: ${ positionals.at( -1 ) }` )
         if( auth_agent && !is_agent( auth_agent ) ) throw new Error( `Unknown agent: ${ auth_agent }` )
-        return { verb: `auth`, auth_verb, agent: auth_agent, flags: { ...flags, force: Boolean( args.force ) }, passthrough: [] }
+        return { verb: `auth`, auth_verb, agent: auth_agent && canonical_agent( auth_agent ), flags: { ...flags, force: Boolean( args.force ) }, passthrough: [] }
     }
 
     // babysit doctor --auth [agent|all] [--refresh]
@@ -338,7 +338,8 @@ export const parse_args = ( argv ) => {
     // babysit fork <number|session_id> [agent] [start flags] [-- agent args]
     if( verb === `fork` ) {
         const selector = command_positionals[1] === undefined ? null : String( command_positionals[1] )
-        const agent = command_positionals[2] || null
+        const agent_word = command_positionals[2] || null
+        const agent = agent_word && canonical_agent( agent_word )
         if( agent && !is_agent( agent ) ) throw new Error( retired_agent_message( agent ) || `Unknown agent: ${ agent }` )
         if( command_positionals.length > 3 ) throw new Error( `Unknown fork argument: ${ command_positionals[3] }` )
         if( !selector && !flags.help ) throw new Error( `Usage: babysit fork <number|session_id> [agent] [flags]` )
@@ -360,7 +361,7 @@ export const parse_args = ( argv ) => {
                 // --no-yolo etc.: drop that switch even though the parent had it
                 unset: FORK_NEGATABLE_FLAGS.filter( flag => args[ flag ] === false ),
             },
-            passthrough: collect_passthrough( prepared.slice( 1 ), agent, selector, [ ...fork_flags, ...negations ] ),
+            passthrough: collect_passthrough( prepared.slice( 1 ), agent_word, selector, [ ...fork_flags, ...negations ] ),
         }
     }
 
@@ -384,7 +385,7 @@ export const parse_args = ( argv ) => {
     // babysit <agent> [resume <id>] [--flags]
     if( verb && is_agent( verb ) ) {
 
-        const agent = verb
+        const agent = canonical_agent( verb )
         let sub_verb = `start`
         let session_id = null
 
@@ -397,7 +398,7 @@ export const parse_args = ( argv ) => {
         // Collect passthrough args (unknown flags for the agent CLI).
         // Drop the session id when present so the agent adapter is the only place
         // that injects the resume flag — otherwise the id appears twice.
-        const passthrough = collect_passthrough( prepared, agent, session_id, numbered_resume ? [ `all`, `n` ] : [] )
+        const passthrough = collect_passthrough( prepared, verb, session_id, numbered_resume ? [ `all`, `n` ] : [] )
         if( flags.account ) assert_account_support( agent )
 
         return { verb: sub_verb, agent, session_id, flags, passthrough }

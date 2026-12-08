@@ -54,6 +54,7 @@ Examples:
   babysit codex --ignore-host-agents-md
   babysit opencode --mudbox --yolo
   babysit opencode resume abc-123 --yolo
+  babysit agy --yolo --model gemini-3.1-pro-high
   babysit doctor --auth
   babysit doctor --auth opencode --refresh
   babysit auth init

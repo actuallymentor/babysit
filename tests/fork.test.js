@@ -57,7 +57,8 @@ describe( `fork parsing`, () => {
     it( `keeps booleans from eating the selector, and rejects contradictions`, () => {
 
         expect( parse_args( [ `fork`, `--share`, `3`, `codex` ] ) ).toMatchObject( { session_id: `3`, agent: `codex`, flags: { share: true } } )
-        expect( () => parse_args( [ `fork`, `3`, `agy` ] ) ).toThrow( /support was removed/ )
+        expect( () => parse_args( [ `fork`, `3`, `gemini` ] ) ).toThrow( /support was removed/ )
+        expect( parse_args( [ `fork`, `3`, `agy` ] ) ).toMatchObject( { session_id: `3`, agent: `antigravity` } )
         expect( () => parse_args( [ `fork`, `1`, `--share`, `--clone` ] ) ).toThrow( /mutually exclusive/ )
         expect( () => parse_args( [ `fork`, `1`, `--regular`, `--sandbox` ] ) ).toThrow( /--regular/ )
         expect( () => parse_args( [ `fork`, `1`, `nope` ] ) ).toThrow( /Unknown agent/ )

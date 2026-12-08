@@ -45,7 +45,7 @@ export const format_last_opened = ( opened_at, now = Date.now() ) => {
 
 // Titles agents set before they have named the thread: tmux's default (a container
 // id), the product name, or just the working directory
-const PLACEHOLDER_TITLE = /^(?:[0-9a-f]{12}|workspace|claude code|codex|opencode)$/i
+const PLACEHOLDER_TITLE = /^(?:[0-9a-f]{12}|workspace|claude code|codex|opencode|antigravity(?: cli)?)$/i
 
 /**
  * The task title an agent puts in its terminal title, minus decoration.

@@ -1,3 +1,4 @@
+import { get_agent } from '../agents/index.js'
 import { docker_command_prefix } from '../docker/run.js'
 import { control_store, valid_settings } from '../docker/assets/effort/control-store.mjs'
 import { run } from '../utils/exec.js'
@@ -24,9 +25,10 @@ export const create_control_bridge = ( session, {
 } = {} ) => {
     const launch_id = session.control_id
     const pane = session.pane_id
-    // Codex changes model/effort over its own RPC; its bridge serves only the
-    // session-level handlers (exit, stuck) the monitor registers.
-    const terminal_agent = [ `claude`, `opencode` ].includes( session.agent )
+    // Agents whose adapter screen drives native controls. Codex changes
+    // model/effort over its own RPC; its bridge serves only the session-level
+    // handlers (exit, stuck) the monitor registers.
+    const terminal_agent = Boolean( get_agent( session.agent )?.screen?.control )
     if( !terminal_agent && !Object.keys( handlers ).length ) return null
     const host = is_host_session( session )
     if( !/^[a-f0-9-]{36}$/.test( launch_id || `` ) || !/^%\d+$/.test( pane || `` ) ) return null

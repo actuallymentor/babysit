@@ -228,7 +228,7 @@ describe( `setup_agent_credentials source order and flags`, () => {
         for( const state of [ `missing`, `unknown` ] ) {
             const result = setup_agent_credentials( fake, { platform: `darwin`, read_keychain: () => ( { state } ) } )
             expect( readFileSync( result.mounts[0].source, `utf-8` ) ).toBe( `{"from":"file"}` )
-            expect( result.sync_baseline.credential_source ).toBeUndefined()
+            expect( result.sync_baseline.credential_source ).toBe( `file` )
             await result.sync.stop()
             rmSync( result.cleanup_path, { recursive: true, force: true } )
         }
