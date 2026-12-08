@@ -936,4 +936,31 @@ describe( `where-we're-at refresh action`, () => {
         expect( read_journal( `t7`, { root: join( dir, `threads` ) } ).filter( entry => entry.kind === `tldr` ) ).toHaveLength( 1 )
     } )
 
+    it( `a web first message titles the thread at runtime boot`, async () => {
+        const store = { root: join( dir, `threads` ) }
+        update_thread_meta( `t-web`, { first_message: `the login page loops forever` }, store )
+        const prompts = []
+        let renamed
+        const done = new Promise( resolve => renamed = resolve )
+        create_thread_runtime( {
+            session: { babysit_id: `b-web`, thread_id: `t-web`, agent: `claude`, original_pwd: join( dir, `repo` ) },
+            agent: get_agent( `claude` ), config: { initial_prompt: `Babysit launch prompt` }, rules: [], workspace: join( dir, `repo` ),
+            deps: {
+                now: () => Date.parse( `2026-11-30T12:00:00Z` ), store, asks_store: { root: join( dir, `asks` ) }, bridge_directory: join( dir, `bridge` ),
+                run_python: null, settings: { enabled: true },
+                model: async prompt => {
+                    prompts.push( prompt )
+                    return `Fix login redirect loop`
+                },
+                rename: async ( thread_id, name ) => {
+                    renamed( name )
+                    return { name }
+                },
+            },
+        } )
+        expect( await done ).toBe( `Fix login redirect loop` )
+        expect( prompts[0] ).toContain( `the login page loops forever` )
+        expect( prompts[0] ).not.toContain( `Babysit launch prompt` )
+    } )
+
 } )

@@ -189,6 +189,9 @@ export const create_thread_runtime = ( {
         ...deps.rename && { rename: deps.rename },
     } )
 
+    // A web first message titles the thread now, not after the first transcript read
+    titler.offer()
+
     // ── Journal events ──────────────────────────────────────────────
 
     const event = ( type, text, meta = {} ) => {

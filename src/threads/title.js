@@ -1,11 +1,19 @@
 import { log } from '../utils/log.js'
 import { MAX_NAME_CHARACTERS } from '../web_bridge/protocol.js'
 import { checked_display_name, rename_thread } from '../web_host/rename.js'
-import { read_journal, update_thread_meta } from './journal.js'
+import { read_journal, read_thread_meta, update_thread_meta } from './journal.js'
 
 /**
  * Auto-title: a thread launched without a name gets one from the person's
- * first message. Babysit's own launch prompt never reaches the journal as a
+ * first message.
+ *
+ * Web launches store the sheet's first message as `meta.first_message`: that
+ * text, and only that text, names the thread, right at boot. The transcript is
+ * never consulted for them (a launch prompt that slips past the marker filter
+ * would otherwise become the title).
+ *
+ * Everything else (CLI launches, web launches without a message) falls back
+ * to the journal. Babysit's own launch prompt never reaches the journal as a
  * `user` entry (ingest drops it by marker), so the first `user` entry is the
  * person's. Text Babysit types itself (a custom `initial_prompt` without the
  * marker, loop/watchdog prompts, rule actions) is skipped too. Older threads
@@ -120,6 +128,17 @@ export const create_titler = ( {
         return claimed
     }
 
+    // The web sheet's first message; undefined when there is none (or the store is unreadable)
+    const seeded = () => {
+        try {
+            const text = read_thread_meta( thread_id, store ).first_message
+            return typeof text === `string` && text.trim() ? text : undefined
+        } catch ( error ) {
+            log.debug( `Could not read the first message for ${ thread_id }: ${ error.message }` )
+            return undefined
+        }
+    }
+
     const title = async message => {
 
         const name = parse_title( await model( build_title_prompt( message ) ) )
@@ -141,21 +160,27 @@ export const create_titler = ( {
 
         /**
          * Newly ingested journal entries; the first person message titles an unnamed thread.
+         * A web first message (`meta.first_message`) wins and needs no entries: call with none at boot.
          * @param {Object[]} entries
          * @returns {Promise<string|null>} The new name, or null when nothing happened
          */
         offer( entries = [] ) {
 
             if( done || !enabled || !model ) return Promise.resolve( null )
-            const first = entries.find( is_person )
-            if( !first ) return Promise.resolve( null )
+
+            // Web launch with a first message: that text names it, with or without entries
+            const seed = seeded()
+            const first = seed ? null : entries.find( is_person )
+            if( !seed && !first ) return Promise.resolve( null )
             done = true
 
             // Only the thread's very first person message, not one after a restart or upgrade.
             // A store error (lock timeout) must not throw into the ingest that called us
             try {
-                const earliest = read_journal( thread_id, store ).find( is_person )
-                if( earliest && earliest.id !== first.id ) return Promise.resolve( null )
+                if( first ) {
+                    const earliest = read_journal( thread_id, store ).find( is_person )
+                    if( earliest && earliest.id !== first.id ) return Promise.resolve( null )
+                }
                 if( !claim() ) return Promise.resolve( null )
             } catch ( error ) {
                 log.info( `Thread title skipped for ${ thread_id }: ${ error.message }` )
@@ -163,7 +188,7 @@ export const create_titler = ( {
             }
 
             // Never rejects: the runtime fires this and forgets it
-            return title( first.text ).catch( error => {
+            return title( seed ?? first.text ).catch( error => {
                 log.info( `Thread title skipped for ${ thread_id }: ${ error.message }` )
                 try {
                     settle( `failed` )

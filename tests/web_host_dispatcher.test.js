@@ -268,6 +268,8 @@ describe( `dispatcher`, () => {
         const queue = read_queue( `20261130-120000-aaaaaaaaaaaa`, { root: world.threads_root } )
         expect( queue.items ).toMatchObject( [ { text: `start with the tests`, trigger: `idle`, source: `web`, state: `pending` } ] )
         expect( queue.seeded ).toBe( false )
+        // Named launch: nothing to title from
+        expect( read_thread_meta( `20261130-120000-aaaaaaaaaaaa`, { root: world.threads_root } ).first_message ).toBeUndefined()
 
         const launch = read_receipt( ID( 10 ), { root: world.host_root } )
         expect( launch ).toMatchObject( { state: `done`, message: `ran launch` } )
@@ -277,6 +279,14 @@ describe( `dispatcher`, () => {
         expect( launch_argv( { agent: `codex`, mode: `mudbox`, loop: true, docker: true, account: `work` } ) ).toEqual( [ `codex`, `--mudbox`, `--loop`, `--docker`, `--account=work` ] )
         expect( owned_argv( [ `/bin/babysit`, `__web-op`, `{}` ], true ) ).toEqual( [ `systemd-run`, `--user`, `--scope`, `--collect`, `--quiet`, `--`, `/bin/babysit`, `__web-op`, `{}` ] )
         expect( owned_argv( [ `/bin/babysit` ], false ) ).toEqual( [ `/bin/babysit` ] )
+    }, 20_000 )
+
+    it( `an unnamed web launch keeps its first message as the title source`, async () => {
+        const world = make_world()
+        world.store.host_request( { kind: `launch`, repo_key: repo_key_for( world.repo ), agent: `claude`, message: `the login page loops forever` }, { request_id: ID( 30 ) } )
+        await world.settle()
+        const { babysit_id } = world.ops.find( op => op.kind === `launch` )
+        expect( read_thread_meta( babysit_id, { root: world.threads_root } ).first_message ).toBe( `the login page loops forever` )
     }, 20_000 )
 
     it( `refuses web launches and resumes without roots, and outside them`, async () => {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.30.2 — 2026-12-08
+
+### Fixed
+- Web: an unnamed thread is titled from the first message typed in the new-thread sheet, right at launch, never from the transcript (which could surface Babysit's own launch prompt as the title)
+
 ## 2.30.1 — 2026-12-08
 
 ### Fixed
