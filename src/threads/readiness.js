@@ -19,6 +19,9 @@ export const BLOCKED = [ `dialog`, `auth`, `limit`, `continuation`, `background`
 // Blocks that a busy=interrupt item may still type over: work in progress
 const INTERRUPTIBLE = new Set( [ null, `background` ] )
 
+// A person's Send now also types over screens Babysit cannot read: their call
+const FORCEABLE = new Set( [ ...INTERRUPTIBLE, `unknown` ] )
+
 /**
  * Whether the pane bottom shows a dialog waiting on a person.
  * @param {Object} agent - Adapter (screen.approval, yolo_dialog, screen.owned_dialog, screen.question_panel)
@@ -128,6 +131,15 @@ export const question_of = ( agent, screen = ``, frozen = false ) => {
     if( frozen || agent?.screen?.owned_dialog?.( screen ) ) return null
     return parse_question( screen, agent )
 }
+
+/**
+ * Whether a person's Send now (busy=now) may type now: anything but a
+ * dialog, a lost login or a usage limit.
+ * @param {{ ready: boolean, blocked: string|null }} readiness - assess_readiness result
+ * @param {boolean} [frozen=false] - Frozen panes never take input
+ * @returns {boolean}
+ */
+export const forceable = ( { ready, blocked }, frozen = false ) => !frozen && ( ready || FORCEABLE.has( blocked ) )
 
 /**
  * The Needs-you reason for a thread, most urgent first.

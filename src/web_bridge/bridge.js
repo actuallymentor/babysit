@@ -206,10 +206,11 @@ const read_claimed_request = ( path, now_ms ) => {
 
 // Request kinds this monitor executes; published as `capabilities` so the web
 // can hide controls an older or partial monitor would refuse. `attachments`
-// is a capability, not a kind: text requests may carry upload ids. `report`
+// is a capability, not a kind: text requests may carry upload ids. `queue_now`
+// = queue items may carry busy=now (an answer's Send now). `report`
 // needs a model that can answer for the session (thread.can_report). `typing`
 // = keys may carry literal characters and the wider key set (2.22.0).
-export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `report` ]
+export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `report`, `queue_now` ]
 // Without a thread runtime (queue store, container) a bridge only types and presses keys
 const BASIC_CAPABILITIES = [ `text`, `action`, `keys`, `typing` ]
 

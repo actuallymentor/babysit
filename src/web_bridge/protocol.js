@@ -62,7 +62,8 @@ export const is_char_key = key => typeof key === `string` && [ ...key ].length =
 
 export const QUEUE_OPS = [ `add`, `update`, `remove`, `move`, `pause`, `resume`, `clear`, `ack_uncertain` ]
 export const QUEUE_TRIGGERS = [ `idle`, `at`, `repeat` ]
-export const QUEUE_BUSY = [ `wait`, `interrupt` ]
+// now = a person's Send now: skips the idle settle and unreadable screens, never a dialog
+export const QUEUE_BUSY = [ `wait`, `interrupt`, `now` ]
 export const QUEUE_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
 
 export const HOST_KINDS = [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue` ]

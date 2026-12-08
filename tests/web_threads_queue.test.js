@@ -132,6 +132,36 @@ describe( `queue selection (fake clock)`, () => {
         expect( pick( [ { ...items[ 0 ], busy: `wait` } ], { readiness: busy } ) ).toBe( null )
     } )
 
+    it( `a busy=now item (Send now) skips the settle and unreadable screens, never a dialog, login or limit`, () => {
+
+        const items = [ item( `x`, { trigger: `at`, at: `2026-11-30T12:00:00Z`, busy: `now`, source: `ask` } ) ]
+
+        // Ready but unsettled: goes at once, no interrupt needed
+        expect( pick( items, { ready_for_s: 0 } ) ).toEqual( { item: items[ 0 ], interrupt: false } )
+
+        // Mid-turn, background work, or a screen Babysit cannot read: the person's call
+        for( const blocked of [ null, `background`, `unknown` ] ) {
+            expect( pick( items, { readiness: { ready: false, blocked }, ready_for_s: 0 } ) ).toEqual( { item: items[ 0 ], interrupt: true } )
+        }
+
+        for( const blocked of [ `dialog`, `auth`, `limit`, `continuation` ] ) {
+            expect( pick( items, { readiness: { ready: false, blocked } } ) ).toBe( null )
+        }
+
+        // Frozen and paused still win
+        expect( pick( items, { frozen: true } ) ).toBe( null )
+
+        // A Send now item jumps an idle item that is waiting to settle ahead of it
+        expect( pick( [ item( `a`, { trigger: `idle` } ), ...items ], { readiness: { ready: false, blocked: `unknown` } } ).item.id ).toBe( `x` )
+
+    } )
+
+    it( `Send now is a valid update: an idle ask item becomes due now`, () => {
+        const queue = { items: [ item( `ask`, { trigger: `idle`, source: `ask`, ask_gen: 3 } ) ] }
+        apply_queue_op( queue, { op: `update`, item: { id: `ask`, trigger: `at`, at: `2026-11-30T12:00:00Z`, busy: `now` } } )
+        expect( queue.items[ 0 ] ).toMatchObject( { trigger: `at`, busy: `now`, source: `ask`, ask_gen: 3, state: `pending` } )
+    } )
+
     it( `the repeat item goes only when no one-off is eligible, after the loop timeout, even behind a future item`, () => {
         const items = [ item( `loop`, { trigger: `repeat`, source: `loop` } ), item( `future`, { trigger: `at`, at: `2026-11-30T18:00:00Z` } ) ]
         expect( pick( items, { ready_for_s: 299 } ) ).toBe( null )

@@ -26,7 +26,7 @@ export const normalize_queue_item = item => ( {
     text: text( item?.text ),
     trigger: [ `idle`, `at`, `repeat` ].includes( item?.trigger ) ? item.trigger : `idle`,
     at: item?.at || null,
-    busy: item?.busy === `interrupt` ? `interrupt` : `wait`,
+    busy: [ `interrupt`, `now` ].includes( item?.busy ) ? item.busy : `wait`,
     state: [ `pending`, `sending`, `delivered`, `uncertain` ].includes( item?.state ) ? item.state : `pending`,
     source: text( item?.source ) || `web`,
 } )

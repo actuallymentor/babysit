@@ -193,6 +193,19 @@ try {
         assert.equal( ack.body.resolution, `drop` )
     } )
 
+    await step( `queue: Send now turns an on-idle ask item into an immediate delivery`, async () => {
+        await go( page, `/t/th-run` )
+        await page.waitForFunction( () => [ ...document.querySelectorAll( `[aria-label="Queued messages"] li` ) ].some( li => li.textContent.includes( `from ask` ) ) )
+        await page.evaluate( () => [ ...document.querySelectorAll( `[aria-label="Queued messages"] li` ) ].find( li => li.textContent.includes( `from ask` ) ).querySelector( `[aria-label="Send now"]` ).click() )
+        const update = await posted( request => request.body?.op === `update` && request.body.item?.busy === `now` )
+        assert.equal( update.body.item.trigger, `at` )
+        assert.ok( Math.abs( Date.parse( update.body.item.at ) - Date.now() ) < 60_000 )
+        // Now sending: badge shows it and the button is gone
+        await page.waitForFunction( () => document.querySelector( `[aria-label="Queued messages"]` ).textContent.includes( `sending now` ) )
+        const still = await page.evaluate( () => [ ...document.querySelectorAll( `[aria-label="Queued messages"] li` ) ].find( li => li.textContent.includes( `from ask` ) ).querySelector( `[aria-label="Send now"]` ) )
+        assert.equal( still, null )
+    } )
+
     await step( `dormant queue: visible on the closed thread, edited through the dispatcher`, async () => {
         await go( page, `/t/th-closed-1` )
         await page.waitForSelector( `[aria-controls="queue-panel"]` )

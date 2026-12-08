@@ -259,7 +259,8 @@ export const create_thread_runtime = ( {
                         id: ask.id,
                         text: delivery_text( ask ),
                         trigger: urgent ? `at` : `idle`,
-                        ...urgent ? { at: new Date( now_ms ).toISOString(), busy: `interrupt` } : {},
+                        // A person's "Send now" answer: like the queue's Send now
+                        ...urgent ? { at: new Date( now_ms ).toISOString(), busy: `now` } : {},
                     }, `ask`, () => now_ms ),
                     // The claim this copy belongs to; a later claim supersedes it
                     ask_gen: ask.delivery?.gen,

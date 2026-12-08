@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.27.0 — 2026-12-08
+
+### Added
+- Web queue: Send now on answers ("from ask"), so an answer waiting for idle can't get stuck. It goes out at once over work in progress or a screen Babysit can't read, never into a dialog, login or limit, and the ask is still marked delivered
+- Queue items take `busy: now`; an answer sent with "Send now" from the composer or Asks uses it too (was `interrupt`, which still waited on unreadable screens)
+
 ## 2.26.1 — 2026-12-07
 
 ### Fixed

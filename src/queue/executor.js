@@ -1,6 +1,6 @@
 import { log } from '../utils/log.js'
 import { mark_delivered, mark_sending, mutate_queue, read_queue } from '../threads/queue.js'
-import { interruptible } from '../threads/readiness.js'
+import { forceable, interruptible } from '../threads/readiness.js'
 
 /**
  * Queue executor: picks the item a ready (or interruptible) thread should get
@@ -9,7 +9,9 @@ import { interruptible } from '../threads/readiness.js'
  *   1. first eligible one-off, in the person's order:
  *        idle  once ready for IDLE_SETTLE_S
  *        at    once due; busy=wait waits for ready, busy=interrupt types into
- *              work in progress but never into a dialog
+ *              work in progress but never into a dialog; busy=now (a
+ *              person's Send now) also skips the settle and unreadable
+ *              screens, still never a dialog, login or limit
  *   2. else the repeat item, once ready for the loop idle timeout
  *   3. else nothing: the monitor's idle rules get their turn
  */
@@ -48,6 +50,7 @@ export const select_queue_item = ( queue, { readiness, ready_for_s, loop_idle_s,
         // A timed item that is not due yet blocks nothing behind it
         const due = Date.parse( item.at ) <= now
         if( !due ) continue
+        if( item.busy === `now` && forceable( readiness ) ) return { item, interrupt: !readiness.ready }
         if( item.busy === `interrupt` && !readiness.ready && interruptible( readiness ) ) return { item, interrupt: true }
         if( settled ) return { item, interrupt: false }
 

@@ -37,7 +37,7 @@ const CONTENT_TYPES = {
 }
 
 const ALL_ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
-const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments` ]
+const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `queue_now` ]
 
 // A real Claude AskUserQuestion walk-through, one pane per answered step
 const QUESTION_PANES = [ `ask-user-question-2.1.333`, `ask-user-question-multi-2.1.333`, `ask-user-question-multi-checked-2.1.333`, `ask-user-question-review-2.1.333` ]
@@ -178,7 +178,7 @@ const SEEDS = [
         plan: [ [ `Bottom tabs`, true ], [ `Swipe deck`, false ], [ `Long-press menu`, false ] ],
         queue: [
             { id: `q-run-1`, text: `Run the e2e suite at 390px and fix anything that overflows`, trigger: `idle`, busy: `wait`, state: `pending`, source: `web` },
-            { id: `q-run-2`, text: `Write the changelog entry`, trigger: `at`, at: 90, busy: `wait`, state: `pending`, source: `cli` },
+            { id: `q-run-2`, text: `Write the changelog entry`, trigger: `idle`, busy: `wait`, state: `pending`, source: `ask` },
             { id: `q-run-3`, text: `Check the swipe deck on light theme`, trigger: `idle`, busy: `wait`, state: `uncertain`, source: `web` },
         ],
     },
