@@ -635,14 +635,15 @@ try {
         assert.ok( close.body.epoch )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
 
-        // Same from the header's red Close
+        // Same focus from the header's red Close (Escape cancels; later steps need th-run live)
         await go( page, `/t/th-run` )
         await page.waitForSelector( `[aria-label="Timeline"]` )
         await click_text( page, `header button`, `Close` )
         await page.waitForSelector( `dialog[open] [data-confirm]` )
         await page.waitForFunction( () => document.activeElement?.hasAttribute( `data-confirm` ) )
-        await page.keyboard.press( `Enter` )
-        await posted( request => request.body?.kind === `close` && request.body.babysit_id === `bs-run` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        assert.equal( host_posts( `close` ).filter( request => request.body.babysit_id === `bs-run` ).length, 0 )
     } )
 
     await step( `keyboard: j/k cursor, Enter opens, ? help, ⌘K palette`, async () => {
