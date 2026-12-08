@@ -252,7 +252,10 @@ describe( `account usage`, () => {
         expect( paths ).toContain( `/host/alice/custom-codex/auth.json` )
         expect( paths ).toContain( `/data/opencode/auth.json` )
         expect( auth.claude.claudeAiOauth.accessToken ).toBe( `secret` )
-        expect( commands ).toEqual( [ [ `security`, `find-generic-password`, `-s`, `Claude Code-credentials`, `-w` ] ] )
+        expect( commands ).toEqual( [
+            [ `security`, `find-generic-password`, `-s`, `Claude Code-credentials`, `-w` ],
+            [ `security`, `find-generic-password`, `-s`, `gemini`, `-a`, `antigravity`, `-w` ],
+        ] )
     } )
 
     it( `returns JSON and an explicit partial-failure status`, async () => {
@@ -307,7 +310,7 @@ describe( `account usage`, () => {
             } )
             expect( result.status ).toBe( 0 )
             const report = JSON.parse( result.stdout )
-            expect( report.agents ).toHaveLength( 3 )
+            expect( report.agents ).toHaveLength( 4 )
             expect( report.agents.every( agent => agent.status === `unauthenticated` ) ).toBe( true )
         } finally { rmSync( home, { recursive: true, force: true } ) }
     } )

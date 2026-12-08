@@ -7227,6 +7227,6 @@
     "error": "--account requires an account name (babysit auth accounts)"
   },
   "[\"gemini\"]": {
-    "error": "Gemini CLI support was removed from babysit; its sessions cannot be resumed. Start a new session with claude, codex, opencode."
+    "error": "Gemini CLI support was removed from babysit; its sessions cannot be resumed. Start a new session with claude, codex, opencode, antigravity."
   }
 }

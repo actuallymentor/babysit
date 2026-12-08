@@ -339,3 +339,10 @@
 - 2026-12-08: 2.30.2 — auto-title from web sheet first message (meta.first_message), not transcript.
 - 2026-12-08: 2.31.0 web header actions → fixed icon pills + native title tooltips (user overrode prefs' expand-on-hover). Branch ux/thread-action-pills off origin/main; old babysit/* branch was ~13 releases behind. Then: Terminal → header pill, Where we're at → ⋯ (top, ungrouped).
 - 2026-12-08: v2.31.0 released (fast-forward push to main).
+- 2026-12-08: Antigravity re-added (agy 1.5.26, alias `babysit agy`) on branch babysit/20261208-164144-d9720d2cfce3, at full parity:
+  - Linux Secret Service and Keychain go-keyring credentials, with a file token fallback.
+  - Seeds plus a settings merge.
+  - Completion hooks.
+  - Native `/model` and `/effort` controls with readback.
+  - Usage, transcript check, handoff, ingest (tokens) and archive (the token is excluded).
+  - Verified by `tests/e2e/antigravity.js` against the real binary. Docker image build and a live Google login remain unverified: no Docker in the session and no host access. The image grows by about 320 MB.

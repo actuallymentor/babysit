@@ -47,7 +47,7 @@ describe( `babysit config`, () => {
 
     it( `parses direct auth-check agent input`, () => {
         expect( parse_auth_check_agent_selection( `codex, opencode` ) ).toEqual( [ `codex`, `opencode` ] )
-        expect( parse_auth_check_agent_selection( `all` ) ).toEqual( [ `claude`, `codex`, `opencode` ] )
+        expect( parse_auth_check_agent_selection( `all` ) ).toEqual( [ `claude`, `codex`, `opencode`, `antigravity` ] )
         expect( parse_auth_check_agent_selection( `none` ) ).toEqual( [] )
         expect( parse_auth_check_agent_selection( ``, { current: [ `opencode` ] } ) ).toEqual( [ `opencode` ] )
         expect( () => parse_auth_check_agent_selection( `codex,missing` ) ).toThrow( /Unsupported agent/ )

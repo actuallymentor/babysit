@@ -1,4 +1,4 @@
-This cli is called `babysit`. It is designed as a supervisor for LLM coding agent clis like `claude`, `codex`, and `opencode`. It is the spiritual successor of [sir-claudius](https://github.com/actuallymentor/sir-claudius). You should clone and read the claudius source code to learn from the lessons of that project timeline. You do NOT have to implement all sir-claudius features.
+This cli is called `babysit`. It is designed as a supervisor for LLM coding agent clis like `claude`, `codex`, `opencode`, and `agy` (Antigravity). It is the spiritual successor of [sir-claudius](https://github.com/actuallymentor/sir-claudius). You should clone and read the claudius source code to learn from the lessons of that project timeline. You do NOT have to implement all sir-claudius features.
 
 In order to implement the coding agents properly, you will need to browse the web for their documentation.
 

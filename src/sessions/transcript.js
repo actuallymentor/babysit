@@ -50,6 +50,15 @@ elif agent == 'opencode':
             with isolated_sqlite(file) as db:
                 found = db.execute('SELECT 1 FROM session WHERE id = ? AND parent_id IS NULL LIMIT 1', (ident,)).fetchone() is not None
         except (sqlite3.Error, OSError): pass
+elif agent == 'antigravity':
+    # One SQLite file per conversation; source 17 = CORTEX_TRAJECTORY_SOURCE_CLI
+    file = state / 'conversations' / (ident + '.db')
+    if file.is_file() and not file.is_symlink():
+        try:
+            with isolated_sqlite(file) as db:
+                found = db.execute('SELECT 1 FROM trajectory_meta WHERE cascade_id = ? AND source = 17 LIMIT 1', (ident,)).fetchone() is not None \
+                    and db.execute('SELECT 1 FROM steps LIMIT 1').fetchone() is not None
+        except (sqlite3.Error, OSError): pass
 sys.exit(0 if found else 1)
 `
 
