@@ -3,7 +3,7 @@
 ## 2.32.0 — 2026-12-08
 
 ### Added
-- Antigravity (`babysit agy` / `antigravity`, agy 1.5.26), Docker sessions (4e0ef70):
+- Antigravity (`babysit agy` / `antigravity`, agy 1.5.26), Docker sessions (d907a36):
   - Login staged from host Keychain/Secret Service (go-keyring) or the token file; `GEMINI_API_KEY` uses the Gemini API route.
   - Host settings, MCP, hooks and finished onboarding are seeded; `/workspace` is trusted.
   - `babysit model` / `effort` drive native `/model` and `/effort` with readback; the status bar shows the model; `reset` = `/clear`.
