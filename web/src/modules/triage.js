@@ -3,6 +3,7 @@
  * grouping and fork nesting. Pure functions plus one memoized selector.
  */
 import { apply_overrides, select_prefs, use_store } from './store.js'
+import { normalize_session } from './data.js'
 
 // ── Vocabulary ──────────────────────────────────────────────────────
 
@@ -70,7 +71,7 @@ export const needs_of = ( session, asks = [], view = {} ) => {
  * The one state a glyph shows: a needs reason outranks host status, then a
  * loop, then observed activity.
  */
-export const glyph_state = row => row.needs || row.session?.status || ( is_loop( row.session ) ? `loop` : row.session?.activity ) || `closed`
+export const glyph_state = row => row.pending ? `starting` : row.needs || row.session?.status || ( is_loop( row.session ) ? `loop` : row.session?.activity ) || `closed`
 
 /** Board column for a row. */
 export const column_of = row => row.needs ? `needs` : row.session?.activity === `running` ? `running` : row.session?.activity === `waiting` ? `waiting` : `idle`
@@ -197,13 +198,44 @@ export const matches = ( row, query ) => {
     return query.toLowerCase().split( /\s+/ ).every( word => haystack.includes( word ) )
 }
 
+// ── Optimistic launches ─────────────────────────────────────────────
+
+/**
+ * Rows for launches still on their way (store.launch): a stand-in session
+ * that renders like any live thread, marked `pending` so it never opens and
+ * offers no actions. It sorts as just now and sits in the Running column.
+ * @param {Object[]} launches - Store entries `{ request_id, at, thread_id, fields, directory, title }`
+ * @param {Object} prefs - Effective prefs
+ * @returns {Object[]} Thread rows
+ */
+const pending_rows = ( launches, prefs ) => launches.map( entry => {
+    const { fields } = entry
+    const session = {
+        ...normalize_session( {
+            session_id: `pending-${ entry.request_id }`,
+            thread_id: entry.thread_id || `pending-${ entry.request_id }`,
+            name: fields.name || entry.title,
+            agent: fields.agent,
+            directory: entry.directory,
+            repo_key: fields.repo_key,
+            activity: `running`,
+            loop: Boolean( fields.loop ),
+            modifiers: [ `yolo`, `clone`, `loop`, `docker` ].filter( flag => fields[ flag ] ),
+            preview: fields.message || ``,
+            last_activity_at: new Date( entry.at ).toISOString(),
+        } ),
+        pending: true,
+    }
+    return { ...build_rows( [ session ], prefs, [] )[ 0 ], title: fields.name || entry.title, pending: true, needs: null }
+} )
+
 // ── Memoized model ──────────────────────────────────────────────────
 
 let memo = { inputs: [], model: null }
 
 const select_model = state => {
 
-    const inputs = [ state.snapshot, state.prefs_patch, state.overrides ]
+    const inputs = [ state.snapshot, state.prefs_patch, state.overrides, state.launches ]
     if( memo.model && inputs.every( ( input, index ) => input === memo.inputs[ index ] ) ) return memo.model
 
     const snapshot = state.snapshot || {}
@@ -216,10 +248,14 @@ const select_model = state => {
     const needs_map = server_needs && new Map( server_needs
         .filter( entry => !( state.overrides[ entry.session_id ]?.until > Date.now() && state.overrides[ entry.session_id ].needs === null ) )
         .map( entry => [ entry.session_id, entry.need ] ) )
-    const rows = build_rows( sessions, prefs, asks, needs_map ).map( row => ( {
-        ...row,
-        old_helpers: Boolean( fleet?.version && row.session.versions.babysit && row.session.versions.babysit !== fleet.version ),
-    } ) )
+    const rows = [
+        ...build_rows( sessions, prefs, asks, needs_map ).map( row => ( {
+            ...row,
+            old_helpers: Boolean( fleet?.version && row.session.versions.babysit && row.session.versions.babysit !== fleet.version ),
+        } ) ),
+        // Launches on their way show in place right away (the sheet never navigates)
+        ...pending_rows( state.launches || [], prefs ),
+    ]
 
     const model = {
         prefs,

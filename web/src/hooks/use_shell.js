@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { open_search } from '../components/molecules/SidebarSearch.jsx'
 import { mark_read } from '../modules/actions.js'
-import { get_state, on_launch_result, set_ui, start_live, use_store } from '../modules/store.js'
+import { get_state, set_ui, start_live, use_store } from '../modules/store.js'
 import { select_model } from '../modules/triage.js'
 
 /** Thread the keyboard acts on: the open one, else the list cursor. */
@@ -96,18 +96,16 @@ export const use_shortcuts = () => {
 }
 
 /**
- * App lifecycle signals: open the live connection, follow launches to their
- * thread, mirror the needs-you count in the tab title and PWA badge.
+ * App lifecycle signals: open the live connection, mirror the needs-you
+ * count in the tab title and PWA badge. Launches never navigate.
  * The brief never opens by itself: returning lands on the list.
  */
 export const use_app_signals = () => {
 
-    const navigate = useNavigate()
     const count = use_store( state => select_model( state ).needs.length )
 
     useEffect( () => {
         start_live()
-        on_launch_result( thread_id => navigate( `/t/${ thread_id }` ) )
     }, [] )
 
     // Tab title + app badge = needs-you count; no push of any kind

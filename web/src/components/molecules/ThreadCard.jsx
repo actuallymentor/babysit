@@ -75,7 +75,10 @@ const NoteChip = styled.span`
  * @param {number} [props.lines=2] - Preview lines
  * @param {boolean} [props.menu=true] - Offer the thread menu (decorative deck cards don't)
  */
-export function ThreadCard( { row, lines = 2, menu = true, ...props } ) {
+export function ThreadCard( { row, lines = 2, menu: with_menu = true, ...props } ) {
+
+    // A launch on its way is shown, never opened or acted on
+    const menu = with_menu && !row.pending
 
     const navigate = useNavigate()
     const { prefs } = use_model()
@@ -93,7 +96,7 @@ export function ThreadCard( { row, lines = 2, menu = true, ...props } ) {
     }
 
     return <Wrap data-thread={ row.thread_id } onContextMenu={ context_menu }>
-        <Card $lines={ lines } to={ `/t/${ row.thread_id }` } { ...props }>
+        <Card $lines={ lines } aria-disabled={ row.pending || undefined } to={ `/t/${ row.thread_id }` } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
             <div>
                 <StatusGlyph labelled state={ glyph_state( row ) } />
                 <time>{ ago( row.recent_at ) }</time>

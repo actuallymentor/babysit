@@ -8,7 +8,7 @@ import { Notice } from '../atoms/Notice.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { Switch } from '../atoms/Switch.jsx'
-import { host, set_ui, toast } from '../../modules/store.js'
+import { launch, set_ui, toast } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
 import { AGENT_NAMES, ago, shortcut_hint } from '../../modules/format.js'
 
@@ -463,7 +463,8 @@ function Presets( { presets, value, change } ) {
  * New thread: repo (preselected from the open thread or the most recent one),
  * first message, agent, then everything rarer behind one Options line: mode,
  * YOLO/Clone/Loop/Docker, the account with most headroom and DNS. Launch sits
- * in a sticky footer; ⌘/Ctrl+Enter or ⌘/Ctrl+S launches from anywhere. One `launch` request.
+ * in a sticky footer; ⌘/Ctrl+Enter or ⌘/Ctrl+S launches from anywhere. One `launch` request;
+ * the page stays put and the thread appears in the sidebar and board right away.
  * @param {Object} props
  * @param {Object} props.prefill - `{ repo_key? }` from a repo header "+"
  */
@@ -544,7 +545,9 @@ export function NewThreadSheet( { prefill } ) {
             ...dns !== DNS[ 0 ][ 0 ] && { dns },
         }
         try {
-            await host( `launch`, fields, `Launch ${ name.trim() || known_repo.name }` )
+            // Stays on this page: the thread shows up in the sidebar and board as Starting…
+            const title = name.trim() || message.trim().split( `\n` )[ 0 ].slice( 0, 80 ) || `New ${ AGENT_NAMES[ agent ] } thread`
+            await launch( fields, { directory: known_repo.path, title }, `Launch ${ name.trim() || known_repo.name }` )
             toast( `Launching in ${ known_repo.name }…` )
             close()
         } catch ( error ) {

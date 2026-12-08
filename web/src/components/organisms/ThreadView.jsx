@@ -488,7 +488,8 @@ export function ThreadView( { thread_id } ) {
     const wide = use_media( RAIL_QUERY )
     const navigate = useNavigate()
     const model = use_model()
-    const row = model.rows.find( candidate => candidate.thread_id === thread_id )
+    // A launch still on its way has no session to show yet
+    const row = model.rows.find( candidate => candidate.thread_id === thread_id && !candidate.pending )
     const closed = !row && model.history.find( thread => thread.thread_id === thread_id )
     const summary_session = row?.session || null
     const session_id = summary_session?.session_id

@@ -652,11 +652,12 @@ const apply_queue_op = ( queue, body ) => {
  * @param {boolean} [options.sse=true] - Whether /api/stream answers
  * @param {boolean} [options.no_roots=false] - Publish no launch roots
  * @param {number} [options.away_ms] - Age of prefs.last_active_at
- * @returns {Promise<Object>} `{ server, origin, state, requests, reset, set_sse, close, show_question, touch_thread }`
+ * @returns {Promise<Object>} `{ server, origin, state, requests, reset, set_sse, close, show_question, touch_thread, set_host_delay }`
  */
 export async function start_fixture_server( { port = 0, static_dir = null, sse = true, no_roots = false, away_ms } = {} ) {
 
-    const fixture = { state: seed_state( { no_roots, away_ms } ), requests: [], sse_enabled: sse, verdicts: new Map() }
+    // host_delay_ms: how long the fake dispatcher takes to answer (set_host_delay slows it for tests)
+    const fixture = { state: seed_state( { no_roots, away_ms } ), requests: [], sse_enabled: sse, verdicts: new Map(), host_delay_ms: HOST_DELAY_MS }
     const streams = new Set()
     const host_receipts = new Map()
     const timers = new Set()
@@ -977,7 +978,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
                     changed( { host: [ `results` ] } )
                 }
                 state.results = state.results.slice( 0, 50 )
-            }, HOST_DELAY_MS )
+            }, fixture.host_delay_ms )
 
             return json( response, 202, receipt )
         }
@@ -1126,6 +1127,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         fixture.requests.length = 0
         host_receipts.clear()
         fixture.verdicts.clear()
+        fixture.host_delay_ms = HOST_DELAY_MS
         markers.sessions.clear()
         changed( { sessions: true, host: [ `fleet`, `asks`, `brief`, `prefs`, `results` ] } )
     }
@@ -1164,8 +1166,13 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
     // Test hook: a thread's entries moved (pushed by a test), as the host would announce it
     const touch_thread = thread_id => changed( { threads: [ thread_id ] } )
 
+    // Test hook: slow the fake dispatcher down (reset restores the default)
+    const set_host_delay = ms => {
+        fixture.host_delay_ms = ms
+    }
+
     return {
-        server, origin, reset, set_sse, close, show_question, touch_thread,
+        server, origin, reset, set_sse, close, show_question, touch_thread, set_host_delay,
         get state() {
             return fixture.state
         },

@@ -334,3 +334,4 @@
 - 2026-12-07: merged PR #20 (2.24.0, re-ran 2 flaky web tests on main) and PR #21 (2.25.0: slim image, per-tool layers, GitHub over HTTPS). `--parallel` test runner reverted after a CI hang. Published 2.25.0: amd64 pull 1.43 GiB, arm64 1.40 GiB; first `tools` job + arm64 build green.
 - 2026-12-08: 2.27.0 — Send now for ask answers in the web queue (busy=now); ported from a branch 128 commits behind origin/main.
 - 2026-12-08: 2.28.0 — container DNS presets (default Cloudflare 1.1.1.2 malware-blocking); CLI Advanced row + web Options; stored per session.
+- 2026-12-08: 2.29.0 — web launches stay in place; optimistic Starting… rows in sidebar + board.

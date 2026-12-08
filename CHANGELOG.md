@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.29.0 — 2026-12-08
+
+### Changed
+- Web: launching a thread never navigates; you stay on the page you were on
+
+### Added
+- Web: a new thread shows right away in the sidebar and on the board as "Starting…" (not clickable yet) and turns into the real thread once its session is live; a refused launch removes it
+
 ## 2.28.1 — 2026-12-08
 
 ### Fixed

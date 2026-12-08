@@ -317,9 +317,11 @@ try {
         await page.waitForFunction( () => !document.querySelector( `[aria-label="Note from the agent"]` ) )
     } )
 
-    await step( `new thread sheet submits a launch and opens the thread`, async () => {
+    await step( `new thread sheet launches in place: Starting… row in sidebar and board, never navigates`, async () => {
         await go( page, `/` )
         await page.waitForSelector( `#needs-heading` )
+        // The dispatcher takes a while: the thread must show before it answers
+        fixture.set_host_delay( 2_000 )
         await page.keyboard.press( `c` )
         // Most recent repo is preselected as a chip; clear it to search
         await page.waitForSelector( `dialog[open] [aria-label="Clear repo"]` )
@@ -348,9 +350,31 @@ try {
         assert.equal( launch.body.protocol, 1 )
         // The default DNS (Cloudflare malware-blocked) is the host's own: no key
         assert.equal( launch.body.dns, undefined )
-        await page.waitForFunction( () => location.pathname.startsWith( `/t/` ) && !location.pathname.includes( `th-ask` ), { timeout: 5_000 } )
 
-        // No card yet: a small live card holds the first prompt and the terminal button
+        // Before the host answers: a Starting… row in the sidebar and a card on the board, no menu
+        const starting = ( root, text ) => [ ...document.querySelectorAll( `${ root } [data-thread]` ) ].find( node => node.textContent.includes( text ) && node.querySelector( `[data-state="starting"]` ) )
+        await page.waitForFunction( starting, {}, `aside`, `retry-logs` )
+        await page.waitForFunction( starting, {}, `main`, `retry-logs` )
+        assert.equal( fixture.state.results.find( result => result.request_id === launch.body.request_id )?.state, `claimed` )
+        assert.equal( await page.evaluate( ( root, text ) => [ ...document.querySelectorAll( `${ root } [data-thread]` ) ].find( node => node.textContent.includes( text ) ).querySelector( `[aria-haspopup="menu"]` ), `aside`, `retry-logs` ), null )
+        // A placeholder doesn't open
+        await page.evaluate( () => [ ...document.querySelectorAll( `aside [data-thread]` ) ].find( node => node.textContent.includes( `retry-logs` ) ).querySelector( `a` ).click() )
+        await wait( 200 )
+        assert.equal( await page.evaluate( () => location.pathname ), `/` )
+
+        // Once it lands the real thread takes the placeholder's place, and we stay put
+        const deadline = Date.now() + 10_000
+        let landed = null
+        while( !( landed = fixture.state.results.find( result => result.request_id === launch.body.request_id && result.state === `done` ) ) && Date.now() < deadline ) await wait( 50 )
+        const { thread_id } = landed.ref
+        await page.waitForSelector( `aside [data-thread="${ thread_id }"]` )
+        await page.waitForFunction( () => ![ ...document.querySelectorAll( `[data-state="starting"]` ) ].length )
+        await wait( 800 )
+        assert.equal( await page.evaluate( () => location.pathname ), `/` )
+        assert.equal( await page.$$eval( `aside [data-thread="${ thread_id }"]`, nodes => nodes.length ), 1 )
+
+        // Opening it: no card yet, a small live card holds the first prompt and the terminal button
+        await page.click( `aside [data-thread="${ thread_id }"] a` )
         await page.waitForSelector( `[aria-label="Running turn"]:not([data-turn]) [aria-label="Open terminal"]` )
         assert.match( await text_of( page, `[aria-label="Running turn"]` ), /Working[\s\S]*You: Add retry logging/ )
     } )
@@ -374,21 +398,16 @@ try {
         assert.equal( launch.body.dns, `google` )
     } )
 
-    await step( `launch does not steal focus after navigating away`, async () => {
-        await go( page, `/` )
-        await page.waitForSelector( `#needs-heading` )
+    await step( `launching from a thread stays on that thread`, async () => {
+        await go( page, `/t/th-done` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
         await page.keyboard.press( `c` )
-        // Keep the preselected repo; just launch
         await page.waitForSelector( `dialog[open] [aria-label="Clear repo"]` )
         await page.type( `#first-message`, `Background work` )
         await click_text( page, `dialog button`, `Launch` )
-        await posted( request => request.body?.kind === `launch` )
-
-        // Move on before the host answers, then let the launch land
-        await go( page, `/t/th-done` )
-        await page.waitForSelector( `[aria-label="Timeline"]` )
+        const sent = await posted( request => request.body?.kind === `launch` && request.body.message === `Background work` )
         const deadline = Date.now() + 5_000
-        while( !fixture.state.results.some( result => result.kind === `launch` && result.state === `done` ) && Date.now() < deadline ) await wait( 50 )
+        while( !fixture.state.results.some( result => result.request_id === sent.body.request_id && result.state === `done` ) && Date.now() < deadline ) await wait( 50 )
         // Give the client time to receive the result and (wrongly) follow it
         await wait( 800 )
         assert.equal( await page.evaluate( () => location.pathname ), `/t/th-done` )
