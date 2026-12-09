@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Working timeline options</title>
+<meta name="claude:search" content="Decision page with visual options for showing a running agent's multi-step plan as an expanded timeline inside the latest chat card. Each decision shows a before and after mockup, options with pros and cons, a recommendation, and a comment field. Picks are saved live and can be copied as text.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600&family=Nunito:wght@400;500;600;800&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: product design review, terse, calm
+IDEA: the app's own thread card, shown as real mockups side by side
+PICTURE: each option is a live-looking turn card with the timeline in it
+COLOUR and TYPE: the app's tokens (brand blue #7ec0d0 / #376675, Solarized dark), Nunito + Montserrat
+LAYOUT: before strip, then one band per decision, options in a responsive grid
+*/
+:root{
+  color-scheme:light;
+  --background:#fafbfc;--surface:#fff;--text:#1a1a2e;--muted:#5f6672;--line:#e6e9ed;--border:#8a949e;
+  --accent:#7ec0d0;--primary:#376675;--on-primary:#fff;--soft:#eaf4f7;--halo:rgb(126 192 208/27%);
+  --warning:#c7951a;--warning-text:#7a5600;--success:#2f7a55;--danger:#922e24;--hover:#f2f7f9;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){
+  color-scheme:dark;--background:#002b36;--surface:#073642;--text:#e6ecf0;--muted:#aab6c1;--line:#134b58;--border:#5b8591;
+  --accent:#7ec0d0;--primary:#7ec0d0;--on-primary:#002b36;--soft:#0e4553;--halo:rgb(126 192 208/25%);
+  --warning:#f0c040;--warning-text:#f0c040;--success:#8fcf9f;--danger:#ffb8ac;--hover:#0b3f4c}}
+:root[data-theme=dark]{
+  color-scheme:dark;--background:#002b36;--surface:#073642;--text:#e6ecf0;--muted:#aab6c1;--line:#134b58;--border:#5b8591;
+  --accent:#7ec0d0;--primary:#7ec0d0;--on-primary:#002b36;--soft:#0e4553;--halo:rgb(126 192 208/25%);
+  --warning:#f0c040;--warning-text:#f0c040;--success:#8fcf9f;--danger:#ffb8ac;--hover:#0b3f4c}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--background);color:var(--text);font:16px/1.55 Nunito,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Montserrat,system-ui,sans-serif;font-weight:400;margin:0;text-wrap:balance}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.1}
+h2{font-size:22px;line-height:1.2}
+.band{padding:clamp(24px,4vw,48px) max(4vw,16px);max-width:1240px;margin:0 auto}
+.lede{color:var(--muted);max-width:68ch;margin:.5rem 0 0}
+.sticky{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--background) 92%,transparent);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
+.sticky .band{padding-block:10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.sticky span{color:var(--muted);font-size:14px;flex:1}
+.btn{font:600 14px Nunito,sans-serif;border-radius:999px;padding:8px 16px;min-height:36px;border:1px solid var(--line);background:var(--surface);color:var(--text);cursor:pointer}
+.btn.primary{background:var(--primary);color:var(--on-primary);border-color:transparent}
+.btn:focus-visible,.opt:focus-visible,.info:focus-visible,textarea:focus-visible{outline:none;box-shadow:0 0 0 4px var(--halo)}
+
+/* Decision blocks */
+.dec{border-top:1px solid var(--line)}
+.dec header{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+.dec header small{color:var(--muted);font-size:14px}
+details.more{margin:.75rem 0 1.25rem;color:var(--muted);font-size:15px;max-width:75ch}
+details.more summary{cursor:pointer;color:var(--primary);font-weight:600}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr))}
+.opt{position:relative;display:flex;flex-direction:column;gap:10px;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;cursor:pointer;color:inherit;font:inherit}
+.opt:hover{background:var(--hover)}
+.opt[aria-pressed=true]{border-color:var(--primary);box-shadow:0 0 0 3px var(--halo)}
+.opt h3{margin:0;font-size:16px;font-weight:800;display:flex;gap:8px;align-items:center;padding-right:36px}
+.rec{font-size:12px;font-weight:800;color:var(--success);background:color-mix(in srgb,var(--success) 14%,var(--surface));border-radius:999px;padding:1px 8px}
+.pick{font-size:12px;font-weight:800;color:var(--on-primary);background:var(--primary);border-radius:999px;padding:1px 8px;display:none}
+.opt[aria-pressed=true] .pick{display:inline}
+.info{position:absolute;top:10px;right:10px;width:28px;height:28px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--muted);font:italic 700 14px Georgia,serif;cursor:pointer}
+.pm{display:grid;gap:2px;font-size:13.5px;margin:0;padding:0;list-style:none}
+.pm li::before{display:inline-block;width:1.1em;font-weight:800}
+.pm .p::before{content:'+';color:var(--success)}.pm .m::before{content:'−';color:var(--danger)}
+.why{font-size:14px;margin:.75rem 0 0;padding:10px 12px;border-radius:10px;background:var(--soft)}
+.why b{color:var(--primary)}
+textarea{width:100%;margin-top:12px;font:16px Nunito,sans-serif;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--surface);color:var(--text);min-height:64px;resize:vertical}
+
+/* Mock card (mirrors the app's turn card) */
+.stage{background:var(--background);border:1px dashed var(--line);border-radius:12px;padding:10px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;gap:10px;font-size:14px}
+.card .hd{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:13px}
+.card .hd b{color:var(--text)}
+.card .q{color:var(--muted);font-size:13px;border-left:2px solid var(--line);padding-left:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .body{margin:0}
+.work{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:13px}
+.work>span:nth-child(2){flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.work b{color:var(--text)}
+.dots{display:inline-flex;gap:3px}.dots i{width:6px;height:6px;border-radius:999px;background:var(--accent);animation:d 1.2s ease-in-out infinite}
+.dots i:nth-child(2){animation-delay:.16s}.dots i:nth-child(3){animation-delay:.32s}
+@keyframes d{0%,100%{opacity:.35;transform:translateY(0)}40%{opacity:1;transform:translateY(-2px)}}
+@media (prefers-reduced-motion:reduce){.dots i,.pulse{animation:none!important}}
+.term{width:26px;height:26px;border-radius:8px;background:var(--soft);display:grid;place-items:center;color:var(--primary);font:700 11px monospace}
+.dock{margin-top:8px;border:1px solid var(--line);border-radius:12px;padding:8px 12px;color:var(--muted);font-size:13px;background:var(--surface)}
+
+/* Timeline variants */
+.rail{list-style:none;margin:0;padding:0;display:grid}
+.rail li{display:grid;grid-template-columns:18px minmax(0,1fr);gap:8px;padding-bottom:8px;position:relative;font-size:13px}
+.rail li::before{content:'';position:absolute;left:8px;top:19px;bottom:0;width:2px;background:var(--line)}
+.rail li:last-child{padding-bottom:0}.rail li:last-child::before{display:none}
+.rail li.done::before{background:color-mix(in srgb,var(--primary) 45%,var(--line))}
+.rail .dot{width:18px;height:18px;border-radius:999px;border:2px solid var(--line);background:var(--surface);display:grid;place-items:center;color:var(--surface);font-size:10px;font-weight:800;z-index:1}
+.rail .done .dot{background:color-mix(in srgb,var(--primary) 55%,var(--surface));border-color:transparent}
+.rail .active .dot{border-color:var(--primary);box-shadow:0 0 0 4px var(--halo)}
+.rail .active .dot::after{content:'';width:7px;height:7px;border-radius:999px;background:var(--primary)}
+.pulse{animation:p 1.6s ease-in-out infinite}@keyframes p{50%{box-shadow:0 0 0 6px transparent}}
+.rail .done b,.rail .pending b{color:var(--muted);font-weight:500}
+.rail .active b{font-weight:800}
+.rail p{margin:2px 0 0;color:var(--muted);font-size:12.5px}
+.rail .t{float:right;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.rail .fold b{color:var(--muted);font-weight:600}
+.rail .fold .dot{border-style:dashed}
+.amber{margin-top:6px;padding:6px 8px;border-radius:8px;font-size:12.5px;background:color-mix(in srgb,var(--warning) 16%,var(--surface));color:var(--warning-text)}
+.bar{display:flex;gap:3px}.bar i{flex:1;height:6px;border-radius:999px;background:var(--line)}
+.bar i.done{background:color-mix(in srgb,var(--primary) 55%,var(--surface))}.bar i.active{background:var(--primary)}
+.small{font-size:12.5px;color:var(--muted);margin:0}
+.link{color:var(--primary);font-weight:600;font-size:12.5px}
+.stepper{display:flex;align-items:center}.stepper i{width:12px;height:12px;border-radius:999px;border:2px solid var(--line);background:var(--surface);flex:none}
+.stepper i.done{background:color-mix(in srgb,var(--primary) 55%,var(--surface));border-color:transparent}.stepper i.active{border-color:var(--primary);box-shadow:0 0 0 3px var(--halo)}
+.stepper s{flex:1;height:2px;background:var(--line)}.stepper s.done{background:color-mix(in srgb,var(--primary) 45%,var(--line))}
+.chip{display:inline-flex;gap:6px;align-items:center;border-radius:999px;padding:2px 10px;font-size:12.5px;font-weight:600;color:var(--success);background:color-mix(in srgb,var(--success) 12%,var(--surface));justify-self:start}
+
+/* Modal */
+dialog{border:0;border-radius:14px;max-width:min(560px,calc(100vw - 32px));padding:20px 22px;background:var(--surface);color:var(--text)}
+dialog::backdrop{background:rgb(0 0 0/40%)}
+dialog h3{margin:0 0 8px;font-family:Montserrat,sans-serif;font-weight:600}
+dialog p{margin:0 0 14px;color:var(--muted)}
+.toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--background);padding:8px 14px;border-radius:999px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.on{opacity:1}
+</style>
+</head>
+<body>
+
+<div class="sticky"><div class="band">
+  <span id="status">Picks save to this page for the agent. Not saved yet.</span>
+  <button class="btn primary" id="copy" type="button">Copy all decisions</button>
+</div></div>
+
+<section class="band">
+  <h1>Running turn: from one line to a live timeline</h1>
+  <p class="lede">When the running turn has a plan (2+ steps), the latest card shows the plan as a timeline with the current step open. Data on hand today: <code>plan[]</code> of <code>{ text, status }</code> plus <code>where.now / needs / next</code>. Sample plan below; mockups use the app's tokens and follow your theme.</p>
+  <div class="grid" style="margin-top:20px">
+    <div><p class="small" style="margin-bottom:6px"><b>Before</b> — today</p><div class="stage" id="before"></div></div>
+  </div>
+</section>
+
+<div id="decisions"></div>
+
+<dialog id="modal"><h3 id="m-title"></h3><p id="m-body"></p><button class="btn primary" type="button" id="m-close">Got it</button></dialog>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+{
+// ---- Sample data ---------------------------------------------------------
+
+const PLAN = [
+  { text: `Read the export schema`, status: `done`, t: `2m` },
+  { text: `Add CSV route`, status: `done`, t: `6m` },
+  { text: `Write route tests`, status: `done`, t: `4m` },
+  { text: `Wire export button`, status: `active`, t: `3m` },
+  { text: `Handle empty tables`, status: `pending` },
+  { text: `Update docs`, status: `pending` },
+  { text: `Run full test suite`, status: `pending` },
+]
+const NOW = `Adding the button to the table toolbar; hooking it to the new route.`
+const NEEDS = `Should the export include archived rows?`
+const active = PLAN.findIndex( s => s.status === `active` )
+
+// ---- Mock pieces ---------------------------------------------------------
+
+const work = text => `<div class="work"><span class="dots"><i></i><i></i><i></i></span><span><b>Working</b>${ text }</span><time>14m</time><span class="term">&gt;_</span></div>`
+const card = ( middle, { top = ``, foot = work( `` ) } = {} ) => `<div class="card">
+  <div class="hd"><b>Claude</b> · 14:02</div>
+  <div class="q"><b>You</b> add CSV export to the reports table</div>
+  ${ top }
+  <p class="body">Schema and route are in, tests green. Moving on to the UI.</p>
+  ${ middle }${ foot }</div>`
+
+const dot = s => `<span class="dot ${ s.status === `active` ? `pulse` : `` }">${ s.status === `done` ? `✓` : `` }</span>`
+const step = ( s, { now = true, next = false, time = false, needs = false } = {} ) => `<li class="${ s.status }">${ dot( s ) }<div>
+  ${ time && s.t ? `<span class="t">${ s.t }</span>` : `` }<b>${ s.text }</b>
+  ${ s.status === `active` && now ? `<p>${ NOW }</p>` : `` }
+  ${ s.status === `active` && needs ? `<div class="amber">? ${ NEEDS }</div>` : `` }
+  ${ next ? `<p>Next</p>` : `` }</div></li>`
+
+const full = o => `<ol class="rail">${ PLAN.map( s => step( s, o ) ).join( `` ) }</ol>`
+const windowed = ( o = {} ) => {
+  const done = PLAN.filter( s => s.status === `done` )
+  const rest = PLAN.slice( active + 2 ).length
+  return `<ol class="rail">
+    <li class="done fold"><span class="dot">✓</span><div><b>${ done.length } done</b> <span class="small">· ${ done.map( s => s.text ).join( ` · ` ) }</span></div></li>
+    ${ step( PLAN[ active ], o ) }${ step( PLAN[ active + 1 ] ) }
+    ${ rest ? `<li class="pending fold"><span class="dot"></span><div><b>+${ rest } more</b></div></li>` : `` }</ol>`
+}
+const bar = () => `<div style="display:grid;gap:6px">
+  <div class="bar">${ PLAN.map( s => `<i class="${ s.status }"></i>` ).join( `` ) }</div>
+  <div style="font-size:13px"><b>Step ${ active + 1 } of ${ PLAN.length }</b> · ${ PLAN[ active ].text }</div>
+  <p class="small">${ NOW }</p><span class="link">Show all steps ▾</span></div>`
+const stepper = () => `<div style="display:grid;gap:6px">
+  <div class="stepper">${ PLAN.map( ( s, i ) => `${ i ? `<s class="${ s.status === `pending` ? `` : `done` }"></s>` : `` }<i class="${ s.status }"></i>` ).join( `` ) }</div>
+  <div style="font-size:13px"><b>${ PLAN[ active ].text }</b> <span class="small">· step ${ active + 1 } of ${ PLAN.length }</span></div>
+  <p class="small">${ NOW }</p></div>`
+const workTime = work( `` )
+
+// ---- Decisions -----------------------------------------------------------
+
+const DECISIONS = [
+  {
+    id: `shape`, title: `Timeline shape`, sub: `How the plan draws inside the card`,
+    more: `Same plan, four densities. Full rail reuses WhereSteps one-to-one. Windowed keeps the card short on long plans (10+ steps happen). Bar and stepper are horizontal: tight, but step names hide.`,
+    rec: `windowed`, why: `Cards stay short on 10+ step plans, yet you still see what's done, what's on, what's next. Reuses WhereSteps styling so "Where we're at" and the card look like one system.`,
+    options: [
+      { id: `full`, title: `Full rail`, mock: () => card( full() ), info: `Every step on a vertical rail: done ✓ greyed, active haloed with the now-sentence, pending muted. Same component as the Where we're at sheet, smaller type.`, plus: [ `Whole plan at a glance`, `Reuses WhereSteps as-is` ], minus: [ `Tall: 7 steps ≈ 180px, 15 steps dominates the thread` ] },
+      { id: `windowed`, title: `Windowed rail`, mock: () => card( windowed() ), info: `Done steps fold into one "N done" row (tap to unfold), then the active step with its now-sentence, the next step, and "+N more". Height stays ~4 rows whatever the plan length.`, plus: [ `Fixed height, any plan length`, `Done/now/next always visible`, `Tap folds to expand all` ], minus: [ `Later steps hidden until tapped` ] },
+      { id: `bar`, title: `Segmented bar`, mock: () => card( bar() ), info: `One segment per step, filled for done, solid for active. Label underneath, "Show all steps" expands into the full rail.`, plus: [ `Smallest change from today`, `Progress readable instantly` ], minus: [ `Step names hidden`, `Barely a "timeline"` ] },
+      { id: `stepper`, title: `Dot stepper`, mock: () => card( stepper() ), info: `Horizontal dots joined by a line, active dot haloed, only the active step named below.`, plus: [ `Compact, reads as a sequence` ], minus: [ `Dots get cramped past ~12 steps on phones`, `No names for other steps` ] },
+    ],
+  },
+  {
+    id: `detail`, title: `Active step detail`, sub: `What the current step says`,
+    more: `"now" comes from the Where-we're-at summary, rebuilt each turn, so it can lag the step by up to a turn. Per-step timings don't exist yet: the monitor would need to stamp when each step goes active/done.`,
+    rec: `now`, why: `Answers "what is it doing" without opening anything, with data already on the wire. Timings are nice but need monitor work; add later if wanted.`,
+    options: [
+      { id: `label`, title: `Label only`, mock: () => card( windowed( { now: false } ) ), info: `Just the step text, bold. Nothing else under it.`, plus: [ `Tightest`, `Never stale` ], minus: [ `Step names are often vague ("Implement")` ] },
+      { id: `now`, title: `Label + now`, mock: () => card( windowed() ), info: `Step text plus the one-line where.now sentence under it.`, plus: [ `Says what is happening`, `Data exists today` ], minus: [ `"now" may lag a step` ] },
+      { id: `rich`, title: `Now + needs + timings`, mock: () => card( windowed( { needs: true, time: true } ) ), info: `Adds the amber needs-you note under the active step and per-step durations on the right. Timings require the monitor to stamp step transitions.`, plus: [ `Most informative`, `Shows stalls (long step time)` ], minus: [ `New monitor data needed`, `Needs note duplicates the ask card` ] },
+    ],
+  },
+  {
+    id: `place`, title: `Placement`, sub: `Where the timeline sits`,
+    more: `Round 7 merged the working line into the latest card (pick "working B"). These keep that, or move the plan out of the card.`,
+    rec: `bottom`, why: `Sits next to the working line and composer, reads top-down (reply → progress → you), keeps round 7's merge.`,
+    options: [
+      { id: `bottom`, title: `Card bottom`, mock: () => card( windowed() ), info: `Between the reply text and the working line, inside the latest card.`, plus: [ `Next to Working + elapsed`, `Chronological` ], minus: [ `Long replies push it down` ] },
+      { id: `top`, title: `Card top`, mock: () => card( ``, { top: windowed() } ), info: `Right under the prompt, above the reply text.`, plus: [ `Visible even on long replies` ], minus: [ `Splits prompt from reply`, `Far from the working line` ] },
+      { id: `dock`, title: `Dock above composer`, mock: () => card( `` ) + `<div class="dock">${ windowed() }</div>`, info: `Out of the card into a pinned strip right above the composer, always in view while scrolling.`, plus: [ `Always visible` ], minus: [ `Steals viewport on phones`, `Undoes round 7 merge` ] },
+    ],
+  },
+  {
+    id: `finish`, title: `When the plan finishes`, sub: `What the card keeps`,
+    more: `Scope is "unfinished list on the latest message". Once every step is done (or a newer card arrives) this decides what remains.`,
+    rec: `chip`, why: `History stays light, the done plan is one tap away, and the expanded timeline only ever means "still running".`,
+    options: [
+      { id: `chip`, title: `Collapse to chip`, mock: () => card( `<span class="chip">✓ Plan done · 7 steps ▾</span>`, { foot: `` } ), info: `The timeline folds into a small success chip; tapping it unfolds the rail.`, plus: [ `Light history`, `Expanded = running, clear signal` ], minus: [ `One tap to review steps` ] },
+      { id: `keep`, title: `Keep full rail`, mock: () => card( full( { now: false } ).replace( /active|pending/g, `done` ), { foot: `` } ), info: `The finished rail stays on the card, all steps checked.`, plus: [ `Record of the work in place` ], minus: [ `Old cards stay tall`, `Running vs done less distinct` ] },
+      { id: `drop`, title: `Drop it`, mock: () => card( ``, { foot: `` } ), info: `The card goes back to a normal reply; the plan lives only in Where we're at.`, plus: [ `Cleanest` ], minus: [ `Plan lost from the thread` ] },
+    ],
+  },
+]
+
+// ---- Render --------------------------------------------------------------
+
+document.getElementById( `before` ).innerHTML = card( ``, { foot: work( ` · Step 4 of 7 · Wire export button` ) } )
+
+const picks = {}
+const comments = {}
+const root = document.getElementById( `decisions` )
+root.innerHTML = DECISIONS.map( d => `<section class="band dec" id="${ d.id }">
+  <header><h2>${ d.title }</h2><small>${ d.sub }</small></header>
+  <details class="more"><summary>Details</summary><p>${ d.more }</p></details>
+  <div class="grid">${ d.options.map( o => `<div class="opt" role="button" tabindex="0" aria-pressed="false" data-d="${ d.id }" data-o="${ o.id }">
+    <h3>${ o.title }${ o.id === d.rec ? `<span class="rec">Recommended</span>` : `` }<span class="pick">Picked</span></h3>
+    <button class="info" type="button" aria-label="About ${ o.title }" data-d="${ d.id }" data-i="${ o.id }">i</button>
+    <div class="stage">${ o.mock() }</div>
+    <ul class="pm">${ o.plus.map( t => `<li class="p">${ t }</li>` ).join( `` ) }${ o.minus.map( t => `<li class="m">${ t }</li>` ).join( `` ) }</ul>
+  </div>` ).join( `` ) }</div>
+  <p class="why"><b>Recommend ${ d.options.find( o => o.id === d.rec ).title }.</b> ${ d.why }</p>
+  <textarea data-c="${ d.id }" placeholder="Comment (optional)" aria-label="Comment on ${ d.title }"></textarea>
+</section>` ).join( `` )
+
+const paint = () => {
+  for( const el of root.querySelectorAll( `.opt` ) ) el.setAttribute( `aria-pressed`, String( picks[ el.dataset.d ] === el.dataset.o ) )
+  for( const el of root.querySelectorAll( `textarea` ) ) if( document.activeElement !== el ) el.value = comments[ el.dataset.c ] || ``
+}
+
+// ---- Modal ---------------------------------------------------------------
+
+const modal = document.getElementById( `modal` )
+document.getElementById( `m-close` ).onclick = () => modal.close()
+const show_info = ( d_id, o_id ) => {
+  const o = DECISIONS.find( d => d.id === d_id ).options.find( o => o.id === o_id )
+  document.getElementById( `m-title` ).textContent = o.title
+  document.getElementById( `m-body` ).textContent = o.info
+  modal.showModal()
+}
+
+// ---- Saving --------------------------------------------------------------
+
+const status = document.getElementById( `status` )
+const toast = msg => {
+  const t = document.getElementById( `toast` )
+  t.textContent = msg; t.classList.add( `on` )
+  setTimeout( () => t.classList.remove( `on` ), 1600 )
+}
+let db = null
+let timer = null
+const save = () => {
+  clearTimeout( timer )
+  timer = setTimeout( async () => {
+    if( !db ) return
+    try {
+      await db.doc( `picks/main` ).set( { picks: { ...picks }, comments: { ...comments }, at: new Date().toString() } )
+      status.textContent = `Saved for the agent.`
+    } catch { status.textContent = `Couldn't save: use Copy all decisions.` }
+  }, 500 )
+}
+
+root.addEventListener( `click`, e => {
+  const info = e.target.closest( `.info` )
+  if( info ) { e.stopPropagation(); return show_info( info.dataset.d, info.dataset.i ) }
+  const opt = e.target.closest( `.opt` )
+  if( !opt ) return
+  picks[ opt.dataset.d ] = opt.dataset.o
+  paint(); save()
+} )
+root.addEventListener( `keydown`, e => {
+  if( ( e.key === `Enter` || e.key === ` ` ) && e.target.classList.contains( `opt` ) ) { e.preventDefault(); e.target.click() }
+} )
+root.addEventListener( `input`, e => {
+  if( !e.target.dataset.c ) return
+  comments[ e.target.dataset.c ] = e.target.value
+  save()
+} )
+
+document.getElementById( `copy` ).onclick = async () => {
+  const text = DECISIONS.map( d => {
+    const o = d.options.find( o => o.id === picks[ d.id ] )
+    const c = comments[ d.id ] ? ` — "${ comments[ d.id ] }"` : ``
+    return `${ d.title }: ${ o ? o.title : `(no pick)` }${ c }`
+  } ).join( `\n` )
+  try { await navigator.clipboard.writeText( text ); toast( `Copied` ) } catch { toast( `Copy blocked by browser` ) }
+}
+
+// Live picks via db, if this view supports it
+const boot = async () => {
+  try {
+    db = await window.claude?.use?.( `db` )
+  } catch { db = null }
+  if( !db ) { status.textContent = `Live save unavailable here: use Copy all decisions.`; return }
+  status.textContent = `Loading saved picks…`
+  db.doc( `picks/main` ).onSnapshot( snap => {
+    if( snap.exists ) {
+      const data = snap.data()
+      Object.assign( picks, data.picks || {} )
+      Object.assign( comments, data.comments || {} )
+      status.textContent = `Saved for the agent.`
+    } else status.textContent = `Pick an option per decision; saves automatically.`
+    paint()
+  }, () => { status.textContent = `Couldn't load saved picks.` } )
+}
+boot()
+}
+</script>
+</body>
+</html>

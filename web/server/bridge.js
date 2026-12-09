@@ -262,6 +262,8 @@ const normalize_state = parsed => {
         // The monitor's own verdict (idle rule or repeat item); null from monitors before 2.18.2
         loop: typeof parsed.loop === `boolean` ? parsed.loop : null,
         plan: normalize_plan( parsed.plan ),
+        // When the plan last changed (2.36.0 monitors): a finished plan shows only on its own turn
+        plan_at: typeof parsed.plan_at === `string` ? parsed.plan_at.slice( 0, 40 ) : null,
         queue: normalize_queue( parsed.queue ),
         ready: typeof parsed.ready === `boolean` ? parsed.ready : null,
         stats: normalize_stats( parsed.stats ),

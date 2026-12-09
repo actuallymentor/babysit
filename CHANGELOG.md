@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.36.0 — 2026-12-09
+
+### Added
+- Web running card: a multi-step plan (2+ steps) draws as a timeline at the card's bottom, above the working line: done ✓, the current step haloed with what's happening now, pending muted. Replaces `Step 4 of 7 · …` in the working line
+- Web: a plan that finished during the latest turn folds into a `✓ Plan done · N steps` chip on that card (slim rows too) that reopens the timeline; older finished plans show nowhere
+- Monitor publishes `plan_at` (when the plan's steps or statuses last changed, from the transcript's own time) on sessions and thread documents, closed threads included
+- Web: a running turn that finishes its last step keeps the rail until it ends; the chip then takes over
+
+### Fixed
+- Web: OpenCode journal times (epoch ms) were read as missing
+
+### Changed
+- Where we're at and the card share one plan rail; step status is read out to screen readers (`Done:` / `Current:` / `To do:`), long step text wraps
+
 ## 2.35.0 — 2026-12-09
 
 ### Added

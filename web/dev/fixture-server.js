@@ -326,7 +326,7 @@ const build_session = ( seed, now ) => {
         raw_screen: seed.question_step === undefined ? RAW_SCREEN : QUESTION_PANES[ seed.question_step ],
         question: seed.question_step === undefined ? null : parse_question( QUESTION_PANES[ seed.question_step ] ),
         question_step: seed.question_step,
-        summary: seed.summary, plan: plan_entries( seed.plan ),
+        summary: seed.summary, plan: plan_entries( seed.plan ), plan_at: iso( now, seed.active ),
         stats: thread_stats( seed.opened ),
         versions: seed.legacy ? { babysit: `2.7.3` } : { babysit: `2.9.0`, protocol: `1` },
         queue: { paused: false, next_at, items: queue_items },
@@ -388,7 +388,7 @@ const build_thread = ( seed, now ) => {
 
     return {
         thread_id: seed.thread, launches: [ seed.id ], name: seed.name,
-        summary: seed.summary, plan: plan_entries( seed.plan ), where: where_of( seed, now ),
+        summary: seed.summary, plan: plan_entries( seed.plan ), plan_at: iso( now, seed.active ), where: where_of( seed, now ),
         stats: thread_stats( seed.opened ),
         entries, truncated: seed.thread === `th-ask`,
         // The ingester's tool records: `{ id, at, name, target }`

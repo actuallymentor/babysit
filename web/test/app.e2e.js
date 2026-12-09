@@ -167,7 +167,11 @@ try {
         const live = `[aria-label="Running turn"]`
         assert.equal( ( await page.$$( live ) ).length, 1 )
         assert.ok( await page.$( `${ live }[data-turn][data-live="true"]` ), `Live state merged into the latest card` )
-        assert.match( await text_of( page, live ), /Working · Step 2 of 3 · Swipe deck/ )
+        // A multi-step plan draws as a rail at the card's bottom: done, the current step with what's happening, pending
+        assert.deepEqual( await page.$$eval( `${ live } [aria-label="Plan"] li`, items => items.map( item => item.dataset.status ) ), [ `done`, `active`, `pending` ] )
+        assert.match( await text_of( page, `${ live } [aria-label="Plan"] li[data-status="active"]` ), /Current: Swipe deck\s*Building the Board swipe deck/ )
+        assert.ok( await page.$eval( live, card => card.lastElementChild.textContent.startsWith( `Working` ) ), `Working line closes the card` )
+        assert.doesNotMatch( await text_of( page, live ), /Step 2 of 3/ )
         assert.doesNotMatch( await text_of( page, `[aria-label="Timeline"]` ), /is working…/ )
 
         // Its toggle still collapses and reopens it
@@ -393,6 +397,20 @@ try {
         await page.waitForFunction( () => [ ...document.querySelectorAll( `[aria-label="Composer"] button` ) ].some( button => button.textContent === `Review` ) )
         // The composer's own text is untouched
         assert.equal( await page.$eval( `textarea[aria-label="Message"]`, element => element.value ), `` )
+    } )
+
+    await step( `finished plan: the latest card folds it into a chip that opens the rail`, async () => {
+        await go( page, `/t/th-dry` )
+        const done = await page.waitForFunction( () => [ ...document.querySelectorAll( `[data-turn] button` ) ].find( button => /^Plan done · 3 steps$/.test( button.textContent.trim() ) ) )
+        assert.equal( await page.$( `[aria-label="Plan"]` ), null, `Rail stays folded` )
+        await done.click()
+        assert.deepEqual( await page.$$eval( `[aria-label="Plan"] li`, items => items.map( item => item.dataset.status ) ), [ `done`, `done`, `done` ] )
+        assert.equal( await done.evaluate( button => button.getAttribute( `aria-expanded` ) ), `true` )
+        // Status is spoken, not just drawn; the chip points at the rail it opens
+        assert.match( await text_of( page, `[aria-label="Plan"] li` ), /^Done: README section/ )
+        assert.equal( await done.evaluate( button => document.getElementById( button.getAttribute( `aria-controls` ) )?.getAttribute( `aria-label` ) ), `Plan` )
+        await done.click()
+        await page.waitForFunction( () => !document.querySelector( `[aria-label="Plan"]` ) )
     } )
 
     await step( `dormant queue: visible on the closed thread, edited through the dispatcher`, async () => {
