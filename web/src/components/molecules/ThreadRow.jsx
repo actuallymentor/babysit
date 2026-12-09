@@ -248,7 +248,8 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
     const show_repo = context !== `grouped` && Boolean( row.repo )
 
     // What the row no longer prints: the hover tooltip and the link's accessible name
-    const word = row.needs ? NEEDS_LABELS[ row.needs ] : state_word( session )
+    // A loop's unread need is dropped from its glyph: the words follow the glyph
+    const word = row.needs && row.needs === state ? NEEDS_LABELS[ row.needs ] : state_word( session )
     const facts = row_facts( row, { title, word } )
 
     // Right-click opens the row's own ⋯ menu where it is shown, else the touch

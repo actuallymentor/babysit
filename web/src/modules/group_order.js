@@ -82,35 +82,43 @@ export const ROW_MARGIN_MS = 5 * 60_000
  * @param {Function} [score] - Row → number (higher first) or null; defaults to recency
  * @returns {Object[]} Rows, top first
  */
-export const settle_rows = ( remembered, rows, tier_of, margin_ms = ROW_MARGIN_MS, score = row => row.recent_at || 0 ) => {
+export const settle_rows = ( remembered, rows, tier_of, margin_ms = ROW_MARGIN_MS, score_of = row => row.recent_at || 0 ) => {
 
     const by_id = new Map( rows.map( row => [ row.thread_id, row ] ) )
-    const known = row => score( row ) !== null && score( row ) !== undefined
+    const scores = new Map( rows.map( row => [ row, score_of( row ) ?? null ] ) )
+    const score = row => scores.get( row )
+    const known = row => score( row ) !== null
 
-    // Must `second` sit above `first`? Tier first, then a clear lead; unknown never moves
-    const outranks = ( second, first ) => tier_of( second ) !== tier_of( first )
-        ? tier_of( second ) < tier_of( first )
-        : known( second ) && known( first ) && score( second ) - score( first ) > margin_ms
     const ahead = ( row, other ) => tier_of( row ) < tier_of( other )
         || tier_of( row ) === tier_of( other ) && known( row ) && ( !known( other ) || score( row ) > score( other ) )
 
     const kept = [ ...new Set( remembered ) ].filter( id => by_id.has( id ) ).map( id => by_id.get( id ) )
     const fresh = rows.filter( row => !kept.includes( row ) )
-    const order = fresh.reduce( ( list, row ) => {
+    const placed = fresh.reduce( ( list, row ) => {
         const at = list.findIndex( other => ahead( row, other ) )
         return at < 0 ? [ ...list, row ] : [ ...list.slice( 0, at ), row, ...list.slice( at ) ]
     }, kept )
 
-    // Each swap fixes one inversion of (tier, recency), so the passes end
+    // Tiers win at once (stable, so order inside a tier is kept)
+    const tiered = placed.map( ( row, index ) => ( { row, index } ) )
+        .sort( ( first, second ) => tier_of( first.row ) - tier_of( second.row ) || first.index - second.index )
+        .map( ( { row } ) => row )
+
+    // Unknown scores hold their slot; the known rows settle around them, passing
+    // the known row above only with a clear lead. Each swap fixes one inversion, so the passes end
+    const movable = tiered.filter( known )
+    const outranks = ( second, first ) => tier_of( second ) === tier_of( first ) && score( second ) - score( first ) > margin_ms
     let moved = true
     while( moved ) {
         moved = false
-        for( let index = 1; index < order.length; index++ ) {
-            if( !outranks( order[ index ], order[ index - 1 ] ) ) continue
-            order.splice( index - 1, 2, order[ index ], order[ index - 1 ] )
+        for( let index = 1; index < movable.length; index++ ) {
+            if( !outranks( movable[ index ], movable[ index - 1 ] ) ) continue
+            movable.splice( index - 1, 2, movable[ index ], movable[ index - 1 ] )
             moved = true
         }
     }
-    return order
+
+    let next = 0
+    return tiered.map( row => known( row ) ? movable[ next++ ] : row )
 
 }

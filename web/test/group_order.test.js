@@ -85,3 +85,13 @@ test( `a custom score settles too; unknown scores hold their place`, () => {
     // New rows: known times before unknown ones
     assert.deepEqual( ids( settle_rows( [], [ loop( `x`, null ), loop( `y`, 9 ), loop( `z`, 1 ) ], flat, ROW_MARGIN_MS, next ) ), [ `z`, `y`, `x` ] )
 } )
+
+test( `an unknown score is no wall: known rows settle around it`, () => {
+    const next = entry => entry.next ?? null
+    const loop = ( thread_id, next_min, extra = {} ) => ( { thread_id, next: next_min === null ? null : -next_min * MIN, ...extra } )
+    // b runs (unknown) between a and c; c is now an hour sooner than a: they swap, b keeps slot 2
+    assert.deepEqual( ids( settle_rows( [ `a`, `b`, `c` ], [ loop( `a`, 60 ), loop( `b`, null ), loop( `c`, 1 ) ], flat, ROW_MARGIN_MS, next ) ), [ `c`, `b`, `a` ] )
+    // A freshly pinned unknown row still jumps its tier at once
+    const tier = entry => entry.pinned ? 0 : 10
+    assert.deepEqual( ids( settle_rows( [ `a`, `b` ], [ loop( `a`, 1 ), loop( `b`, null, { pinned: true } ) ], tier, ROW_MARGIN_MS, next ) ), [ `b`, `a` ] )
+} )

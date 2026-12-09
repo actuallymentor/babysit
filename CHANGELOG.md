@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.36.3 — 2026-12-09
+
+### Fixed
+- Web Loops (Next run): a running loop no longer walls off the loops around it; they settle past it while it keeps its slot. Repo groups settle by their soonest loop instead of freezing in place
+- Web: a loop row's tooltip no longer says "Finished" while its glyph shows the loop
+
 ## 2.36.2 — 2026-12-09
 
 ### Fixed

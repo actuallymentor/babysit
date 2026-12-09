@@ -480,7 +480,7 @@ export function ThreadList( { new_thread } ) {
     const calm_threads = use_calm_order( { groups: section_groups( prefs, `threads`, lists.threads ), tier_of: row_tier( views.threads.sort ), view: view_key( `threads` ) }, frozen )
     // Loops run on a clock: Next run settles by schedule (a run only nudges it), the others by recency
     const by_next = views.loops.sort === `next`
-    const calm_loops = use_calm_order( { groups: section_groups( prefs, `loops`, lists.loops ), tier_of: row_tier( views.loops.sort ), score: by_next ? next_score : undefined, settle_groups: by_next ? `hold` : recency( views.loops.sort ), view: view_key( `loops` ) }, frozen )
+    const calm_loops = use_calm_order( { groups: section_groups( prefs, `loops`, lists.loops ), tier_of: row_tier( views.loops.sort ), score: by_next ? next_score : undefined, settle_groups: by_next || recency( views.loops.sort ), view: view_key( `loops` ) }, frozen )
     const nested = calm => calm.groups.map( group => ( { ...group, rows: nest_forks( group.rows ) } ) )
     const needs_groups = calm_needs.groups
     const thread_groups = nested( calm_threads )
