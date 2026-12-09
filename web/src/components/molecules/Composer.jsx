@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDown, Clock, Hourglass, ImagePlus, ListPlus, MessageCircleQuestion, Pencil, Repeat, Send, Sun, X, Zap } from 'lucide-react'
+import { Check, ChevronDown, Clock, Hourglass, ImagePlus, ListPlus, MessageCircleQuestion, Pencil, Repeat, Send, Sun, X, Zap } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Popover } from './Popover.jsx'
@@ -7,7 +7,7 @@ import { can, host_op, message_op, new_request_id, queue_op, upload_image } from
 import { patch_prefs, refresh_detail, remember_send, set_ui, submit, toast } from '../../modules/store.js'
 import { read_draft, write_draft } from '../../modules/drafts.js'
 import { AGENT_NAMES, local_input_time, shortcut_hint } from '../../modules/format.js'
-import { fresh_history, history_step, message_history } from '../../modules/history.js'
+import { fresh_history, history_draft, history_step, message_history } from '../../modules/history.js'
 import { use_model } from '../../modules/triage.js'
 import { use_coarse } from '../../hooks/use_media.js'
 
@@ -75,7 +75,7 @@ const Quick = styled.div`
     min-width: 0;
 
     /* The name gives way first when the row is tight (phones) */
-    > button { border-radius: 999px 0 0 999px; flex-shrink: 1; max-width: 10rem; min-width: 0; padding-right: 0.625rem; }
+    > button { border-radius: 999px 0 0 999px; flex-shrink: 1; max-width: 16rem; min-width: 0; padding-right: 0.625rem; }
     > button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     > div > button { border-left: 0; border-radius: 0 999px 999px 0; width: 2rem; }
 `
@@ -153,13 +153,15 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
     const request_ref = useRef( null )
     // ↑/↓ browsing state, and where to put the caret after a recall
     const browse_ref = useRef( fresh_history() )
-    // Sent from this composer: recallable at once, before the server echoes them back
+    // Sent from this composer: recallable at once, until the server echoes them back
     const [ own_sends, set_own_sends ] = useState( [] )
-    const recallable = message_history( [ ...history, ...own_sends ] )
+    const recallable = message_history( [ ...history, ...own_sends.filter( sent => !history.includes( sent ) ) ] )
     const caret_ref = useRef( null )
-    const { prefs } = use_model()
+    const remember_own = sent => set_own_sends( current => [ ...current, sent ] )
+    const { prefs, fleet } = use_model()
 
-    useEffect( () => write_draft( thread_id, text ), [ thread_id, text ] )
+    // While browsing, the stored draft is the stashed one, never a recalled message
+    useEffect( () => write_draft( thread_id, history_draft( browse_ref.current, text ) ), [ thread_id, text ] )
 
     // Grow with the text up to the CSS cap
     useEffect( () => {
@@ -188,12 +190,16 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
     // Clear only what was sent: anything typed or attached while the request
     // was in flight stays in the composer
     const reset = ( sent_text, sent_attachments ) => {
-        set_text( current => current === sent_text ? `` : current )
+        // Browsing restarts only when the box really cleared, not mid-recall
+        set_text( current => {
+            if( current !== sent_text ) return current
+            browse_ref.current = fresh_history()
+            return ``
+        } )
         set_attachments( current => current.filter( attachment => !sent_attachments.includes( attachment ) ) )
         set_queueing( false )
         request_ref.current = null
-        browse_ref.current = fresh_history()
-        set_own_sends( current => [ ...current, sent_text ] )
+        remember_own( sent_text )
     }
 
     const attempt = async ( operation, label ) => {
@@ -242,7 +248,9 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         if( !step ) return
         event.preventDefault()
         browse_ref.current = step.state
-        caret_ref.current = step.text.length
+        // Same text means no re-render: place the caret now instead of on the next one
+        if( step.text === text ) event.target.setSelectionRange( text.length, text.length )
+        else caret_ref.current = step.text.length
         request_ref.current = null
         set_text( step.text )
     }
@@ -284,24 +292,40 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
     // for idle) and make it the default. The composer's own text is left alone
     const { prompts } = prefs
     const current_prompt = prompts.find( prompt => prompt.id === prefs.last_prompt ) || prompts[0]
-    const can_quick = !answer && ( live || wakes || can_queue )
+    // Older dispatchers reject the prompts prefs keys: hide the feature there
+    const can_quick = !answer && fleet?.host_features?.includes( `prompts` ) && ( live || wakes || can_queue )
+    // One prompt in flight at a time: a double tap must not send it twice
+    const [ quick_busy, set_quick_busy ] = useState( false )
+    const quick_ref = useRef( false )
 
     const quick_send = async prompt => {
+        if( quick_ref.current ) return
+        quick_ref.current = true
+        set_quick_busy( true )
         if( prompt.id !== prefs.last_prompt ) patch_prefs( { last_prompt: prompt.id } )
-        const operation = live ? message_op( session, prompt.body, [] )
-            : wakes ? host_op( `wake`, { thread_id, text: prompt.body.trim() } )
-                : host_op( `queue`, { thread_id, op: `add`, item: { id: new_request_id(), text: prompt.body, trigger: `idle` } } )
-        if( live ) remember_send( operation.body.request_id, prompt.body, session.session_id )
+        const body = prompt.body.trim()
+        const operation = live ? message_op( session, body, [] )
+            : wakes ? host_op( `wake`, { thread_id, text: body } )
+                : host_op( `queue`, { thread_id, op: `add`, item: { id: new_request_id(), text: body, trigger: `idle` } } )
+        if( live ) remember_send( operation.body.request_id, body, session.session_id )
         try {
             await submit( operation, { label: prompt.name } )
+            remember_own( body )
             if( live ) refresh_detail( session.session_id )
         } catch ( error ) {
             toast( `${ prompt.name }: ${ error.message }`, { error: true } )
+        } finally {
+            quick_ref.current = false
+            set_quick_busy( false )
         }
     }
 
+    // The default carries a ✓; the body's first line shows only when the name doesn't say it
     const prompt_options = [
-        ...prompts.map( prompt => ( { id: `prompt-${ prompt.id }`, label: prompt.name, hint: prompt.body.split( `\n` )[0].slice( 0, 60 ), icon: Zap, run: () => quick_send( prompt ), group: `Send` } ) ),
+        ...prompts.map( prompt => {
+            const first = prompt.body.trim().split( `\n` )[0].slice( 0, 60 )
+            return { id: `prompt-${ prompt.id }`, label: prompt.name, hint: first !== prompt.name ? first : undefined, icon: prompt === current_prompt ? Check : Zap, run: () => quick_send( prompt ), group: `Send` }
+        } ),
         { id: `prompts-edit`, label: `Edit prompts…`, icon: Pencil, run: () => set_ui( { prompts: true } ), group: `end` },
     ]
 
@@ -370,10 +394,10 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
             <div>
                 { can_quick && ( current_prompt
                     ? <Quick>
-                        <Button $quiet onClick={ () => quick_send( current_prompt ) } title={ `Send “${ current_prompt.name }”` } type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>{ current_prompt.name }</span></Button>
-                        <Popover button={ { $bare: false, $quiet: true } } items={ prompt_options } label="Saved prompts"><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Popover>
+                        <Button $quiet disabled={ quick_busy } onClick={ () => quick_send( current_prompt ) } title={ `Send “${ current_prompt.name }”` } type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>{ quick_busy ? `Sending…` : current_prompt.name }</span></Button>
+                        <Popover button={ { $bare: false, $quiet: true, disabled: quick_busy } } items={ prompt_options } label="Saved prompts"><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Popover>
                     </Quick>
-                    : <Button $bare $icon aria-label="Saved prompts" onClick={ () => set_ui( { prompts: true } ) } title="Saved prompts" type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /></Button> ) }
+                    : <Button $quiet onClick={ () => set_ui( { prompts: true } ) } title="Saved prompts" type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } />Prompts</Button> ) }
                 { can_attach && <>
                     <input accept="image/png,image/jpeg,image/webp,image/gif" hidden multiple onChange={ pick } ref={ file_ref } type="file" />
                     <Button $bare $icon aria-label="Attach image" disabled={ attachments.length >= 4 } onClick={ () => file_ref.current.click() } title="Attach image" type="button"><ImagePlus aria-hidden="true" strokeWidth={ 1.5 } /></Button>

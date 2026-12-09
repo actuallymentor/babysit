@@ -7,11 +7,16 @@ import { new_request_id } from '../../modules/data.js'
 import { patch_prefs, set_ui } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
 
-// Host limits (protocol.js): 32 prompts, 80-char names, and the whole list
-// travels in one 24 KiB request, so keep the total comfortably under it
+// Host limits (protocol.js): 32 prompts, 80-char names, 16 KiB bodies without
+// control or bidi characters, and the whole list travels in one 24 KiB
+// request, so keep the total comfortably under it
 const MAX_PROMPTS = 32
 const MAX_NAME = 80
+const MAX_BODY_BYTES = 16 * 1_024
 const MAX_TOTAL_BYTES = 22 * 1_024
+const UNSAFE_BODY = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
+const UNSAFE_NAME = /[\u0000-\u001f\u007f-\u009f]/u
+const bytes = text => new TextEncoder().encode( text ).length
 
 const List = styled.div`
     display: grid;
@@ -45,37 +50,52 @@ const Footer = styled.div`
     > div { display: flex; gap: 0.75rem; margin-left: auto; }
 `
 
-/** What is wrong with the edited list, or `` when it can be saved. */
+/** Cards worth saving: an untouched blank one is just dropped. */
+const filled = prompts => prompts.filter( prompt => prompt.name.trim() || prompt.body.trim() )
+
+/** What the host would refuse in the edited list, or `` when it can be saved. */
 const problem = prompts => {
     if( prompts.length > MAX_PROMPTS ) return `At most ${ MAX_PROMPTS } prompts`
     if( prompts.some( prompt => !prompt.name.trim() ) ) return `Every prompt needs a name`
     if( prompts.some( prompt => !prompt.body.trim() ) ) return `Every prompt needs a body`
-    if( new TextEncoder().encode( JSON.stringify( prompts ) ).length > MAX_TOTAL_BYTES ) return `Prompts are too long in total (22 KB max)`
+    if( prompts.some( prompt => UNSAFE_NAME.test( prompt.name ) || UNSAFE_BODY.test( prompt.body ) ) ) return `Remove control or text-direction characters`
+    if( prompts.some( prompt => bytes( prompt.body ) > MAX_BODY_BYTES ) ) return `A prompt is too long (16 KB max)`
+    if( bytes( JSON.stringify( prompts ) ) > MAX_TOTAL_BYTES ) return `Prompts are too long in total (22 KB max)`
     return ``
 }
 
 /**
  * Edit the saved prompts the composer quicksends. Edits stay local until Save,
- * which replaces the synced list on the host (every device sees it).
+ * which replaces the synced list on the host (every device sees it); the sheet
+ * closes only once the host accepts. Last save wins across devices.
  */
 export function PromptsSheet() {
 
     const { prefs } = use_model()
     const [ prompts, set_prompts ] = useState( () => prefs.prompts.map( prompt => ( { ...prompt } ) ) )
-    const error = problem( prompts )
+    const [ saving, set_saving ] = useState( false )
+    const [ added, set_added ] = useState( null )
+    const error = problem( filled( prompts ) )
 
     const close = () => set_ui( { prompts: false } )
     const change = ( id, field, value ) => set_prompts( current => current.map( prompt => prompt.id === id ? { ...prompt, [ field ]: value } : prompt ) )
-    const add = () => set_prompts( current => [ ...current, { id: new_request_id(), name: ``, body: `` } ] )
+    const add = () => {
+        const id = new_request_id()
+        set_added( id )
+        set_prompts( current => [ ...current, { id, name: ``, body: `` } ] )
+    }
     const remove = id => set_prompts( current => current.filter( prompt => prompt.id !== id ) )
 
-    const save = () => {
-        if( error ) return
-        const clean = prompts.map( ( { id, name, body } ) => ( { id, name: name.trim(), body } ) )
+    const save = async () => {
+        if( error || saving ) return
+        const clean = filled( prompts ).map( ( { id, name, body } ) => ( { id, name: name.trim(), body } ) )
         // A deleted default falls back to the first prompt
         const last = clean.some( prompt => prompt.id === prefs.last_prompt ) ? prefs.last_prompt : clean[0]?.id || null
-        patch_prefs( { prompts: clean, ...last !== prefs.last_prompt && { last_prompt: last } } )
-        close()
+        set_saving( true )
+        const accepted = await patch_prefs( { prompts: clean, ...last !== prefs.last_prompt && { last_prompt: last } } )
+        set_saving( false )
+        // Refused: stay open with the edits; the toast says why
+        if( accepted ) close()
     }
 
     return <Sheet close={ close } title="Saved prompts" width="34rem">
@@ -83,7 +103,7 @@ export function PromptsSheet() {
             { prompts.length === 0 && <small>No saved prompts yet. Add one; the composer's prompt button sends the last one you used.</small> }
             { prompts.map( ( prompt, index ) => <Card aria-label={ prompt.name || `Prompt ${ index + 1 }` } key={ prompt.id }>
                 <div>
-                    <input aria-label="Prompt name" maxLength={ MAX_NAME } onChange={ event => change( prompt.id, `name`, event.target.value ) } placeholder="Name" value={ prompt.name } />
+                    <input aria-label="Prompt name" autoFocus={ prompt.id === added } maxLength={ MAX_NAME } onChange={ event => change( prompt.id, `name`, event.target.value ) } placeholder="Name" value={ prompt.name } />
                     <Button $bare $icon aria-label={ `Delete ${ prompt.name || `prompt` }` } onClick={ () => remove( prompt.id ) } title="Delete" type="button"><Trash2 aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                 </div>
                 <textarea aria-label="Prompt body" onChange={ event => change( prompt.id, `body`, event.target.value ) } placeholder="What it sends" value={ prompt.body } />
@@ -94,7 +114,7 @@ export function PromptsSheet() {
             <small role="status">{ error }</small>
             <div>
                 <Button $quiet onClick={ close } type="button">Cancel</Button>
-                <Button disabled={ Boolean( error ) } onClick={ save } type="button">Save</Button>
+                <Button disabled={ Boolean( error ) || saving } onClick={ save } type="button">{ saving ? `Saving…` : `Save` }</Button>
             </div>
         </Footer>
     </Sheet>

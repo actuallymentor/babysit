@@ -197,6 +197,8 @@ export const normalize_fleet = raw => raw ? {
     version: text( raw.version ),
     // Host request kinds this dispatcher runs (absent on dispatchers before 2.18: no wake/unarchive)
     host_kinds: list( raw.host_kinds ).filter( kind => typeof kind === `string` ),
+    // Prefs features (2.34+: `prompts`); older dispatchers reject unknown prefs keys
+    host_features: list( raw.host_features ).filter( feature => typeof feature === `string` ),
     roots: list( raw.roots ),
     repos: list( raw.repos ).map( repo => ( { key: text( repo.key ), path: text( repo.path ), name: text( repo.name ) || text( repo.path ), recent_at: time( repo.recent_at ) } ) ),
     presets: list( raw.presets ),

@@ -478,7 +478,11 @@ export const patch_prefs = patch => {
     // Carry only note edits the host has not confirmed yet, so an old one never revives
     const notes = patch.notes && { ...pending_notes( state.snapshot?.prefs?.notes, state.prefs_patch.notes ), ...patch.notes }
     set_state( { prefs_patch: { ...state.prefs_patch, ...patch, ...notes && { notes }, at: Date.now(), rev: state.snapshot?.prefs?.rev || 0 } } )
-    return submit( host_op( `prefs`, { patch } ), { label: `Preferences` } ).catch( error => toast( `Preferences: ${ error.message }`, { error: true } ) )
+    // Resolves true once accepted (or queued offline), false after a refusal (toasted)
+    return submit( host_op( `prefs`, { patch } ), { label: `Preferences` } ).then( () => true, error => {
+        toast( `Preferences: ${ error.message }`, { error: true } )
+        return false
+    } )
 }
 
 /** Effective preferences: host copy plus local patches the host has not echoed yet. */

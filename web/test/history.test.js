@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fresh_history, history_step, message_history } from '../src/modules/history.js'
+import { fresh_history, history_draft, history_step, message_history } from '../src/modules/history.js'
 
 const HISTORY = [ `first`, `second\nline two`, `third` ]
 
@@ -65,4 +65,17 @@ test( `edits to a recalled entry survive walking away and back`, () => {
 test( `a selection or empty history never hijacks the keys`, () => {
     assert.equal( history_step( fresh_history(), HISTORY, { key: `ArrowUp`, text: `abc`, start: 0, end: 2 } ), null )
     assert.equal( history_step( fresh_history(), [], { key: `ArrowUp`, text: ``, start: 0, end: 0 } ), null )
+} )
+
+test( `history landing mid-browse never shifts entries or eats the draft`, () => {
+    let step = history_step( fresh_history(), HISTORY, { key: `ArrowUp`, text: `draft`, start: 0, end: 0 } )
+    assert.equal( step.text, `third` )
+    assert.equal( history_draft( step.state, step.text ), `draft` )
+    // A new message arrives: the walk keeps its snapshot
+    const grown = [ ...HISTORY, `fourth` ]
+    step = history_step( step.state, grown, { key: `ArrowDown`, text: `third`, start: 5, end: 5 } )
+    assert.equal( step.text, `draft` )
+    // Back at the draft, the next ↑ sees the new message
+    step = history_step( step.state, grown, { key: `ArrowUp`, text: `draft`, start: 0, end: 0 } )
+    assert.equal( step.text, `fourth` )
 } )

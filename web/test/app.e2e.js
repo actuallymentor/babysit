@@ -258,6 +258,8 @@ try {
         await page.keyboard.press( `ArrowUp` )
         await page.keyboard.press( `ArrowUp` )
         assert.equal( await value(), `Run the full suite` )
+        // The stored draft stays the typed one while a recalled message shows
+        assert.equal( await page.evaluate( () => localStorage.getItem( `babysit-draft:th-run` ) ), `half typed` )
         await page.keyboard.press( `ArrowDown` )
         assert.equal( await value(), `half typed` )
         // A sent message becomes the newest entry
@@ -274,8 +276,9 @@ try {
 
     await step( `saved prompts: create, quicksend, last used is the default`, async () => {
         await go( page, `/t/th-run` )
-        await page.waitForSelector( `[aria-label="Saved prompts"]` )
-        await page.click( `[aria-label="Saved prompts"]` )
+        // No prompts yet: a labelled button opens the editor
+        await page.waitForSelector( `[aria-label="Composer"] button[title="Saved prompts"]` )
+        await page.click( `[aria-label="Composer"] button[title="Saved prompts"]` )
         await page.waitForSelector( `dialog[aria-label="Saved prompts"]` )
         for( const [ name, body ] of [ [ `Continue`, `Keep going` ], [ `Review`, `Review the diff` ] ] ) {
             await click_text( page, `dialog button`, `Add prompt` )
@@ -289,8 +292,15 @@ try {
 
         // The pill sends the default; the ▾ sends another and makes it the default
         await page.waitForFunction( () => document.querySelector( `[aria-label="Composer"]` )?.textContent.includes( `Continue` ) )
-        await click_text( page, `[aria-label="Composer"] button`, `Continue` )
+        // A double click (both in one tick, before any re-render) sends once
+        await page.evaluate( () => {
+            const pill = [ ...document.querySelectorAll( `[aria-label="Composer"] button` ) ].find( button => button.textContent === `Continue` )
+            pill.click()
+            pill.click()
+        } )
         await posted( request => request.path === `/api/sessions/bs-run/messages` && request.body.text === `Keep going` )
+        await wait( 500 )
+        assert.equal( fixture.requests.filter( request => request.path === `/api/sessions/bs-run/messages` && request.body?.text === `Keep going` ).length, 1 )
         await page.click( `button[aria-label="Saved prompts"]` )
         await click_text( page, `[role="menuitem"]`, `Review` )
         await posted( request => request.path === `/api/sessions/bs-run/messages` && request.body.text === `Review the diff` )
