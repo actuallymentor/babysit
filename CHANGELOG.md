@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.35.0 — 2026-12-09
+
+### Added
+- Web (0.61.0): global muted replies (⚙ Settings → Lists, host prefs `muted`, synced). A turn whose reply matches is hidden from the timeline, with the prompts and loop delivery that started it. Plain text matches the whole reply (case and outer punctuation ignored); `/regex/flags` tests it. Default: `idle`. The dispatcher advertises `host_features: muted`; on an older host the list shows read-only
+
 ## 2.34.2 — 2026-12-09
 
 ### Fixed

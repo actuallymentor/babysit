@@ -562,6 +562,8 @@ try {
         await page.waitForSelector( `[data-turn]` )
         const timeline = await text_of( page, `[aria-label="Timeline"]` )
         for( const run of [ `Run 1`, `Run 2`, `Run 3`, `Loop: Continue with LOOP.md`, `Loop run sent` ] ) assert.match( timeline, new RegExp( run ) )
+        // The fourth run replied `Idle.`: muted by default, so no card and no Run 4
+        assert.doesNotMatch( timeline, /Run 4|Idle\./ )
     } )
 
     await step( `ask: respond from the thread, delivered on idle`, async () => {

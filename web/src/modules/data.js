@@ -4,6 +4,7 @@
  */
 import { api } from './api.js'
 import { normalize_question } from './question.js'
+import { DEFAULT_MUTED } from './muted.js'
 import { SECTION_IDS, normalize_section } from './sections.js'
 
 // ── Small helpers ───────────────────────────────────────────────────
@@ -256,6 +257,8 @@ export const normalize_prefs = raw => {
         // Saved prompts for the composer's quicksend; last_prompt is the default
         prompts: list( raw?.prompts ).filter( prompt => prompt?.id && prompt?.body ).map( ( { id, name, body } ) => ( { id: text( id ), name: text( name ) || `Untitled`, body: text( body ) } ) ),
         last_prompt: text( raw?.last_prompt ) || null,
+        // Muted reply patterns; hosts that never stored any get the default
+        muted: Array.isArray( raw?.muted ) ? raw.muted.filter( pattern => typeof pattern === `string` && pattern.trim() ) : [ ...DEFAULT_MUTED ],
     }
 }
 

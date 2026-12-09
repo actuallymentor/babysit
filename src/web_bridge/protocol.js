@@ -34,6 +34,9 @@ export const MAX_REPORT_CONTEXT_CHARACTERS = 8_000
 // Custom status report instructions (web prefs `report_prompt`)
 export const MAX_REPORT_PROMPT_CHARACTERS = 4_000
 export const MAX_PROMPTS = 32
+// Muted reply patterns (web prefs `muted`): plain text or /regex/flags
+export const MAX_MUTED = 32
+export const MAX_MUTED_CHARACTERS = 200
 export const ATTACHMENT_MAX_BYTES = 5 * 1_024 * 1_024
 export const UPLOAD_MAX_FILES = 20
 export const UPLOAD_MAX_TOTAL_BYTES = 50 * 1_024 * 1_024
@@ -263,12 +266,23 @@ const QUEUE_OP_KEYS = {
  * Validate a preferences patch. Every top-level key replaces that key.
  * `notes` is the exception: it merges per thread, and `null` deletes one.
  * `report_prompt`: custom status report instructions, `null` restores the default.
- * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, last_active_at, brief_seen_at, report_prompt, prompts, last_prompt }`
+ * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, last_active_at, brief_seen_at, report_prompt, prompts, last_prompt, muted }`
  * @returns {Object} The patch
  */
+// A `/regex/flags` muted pattern must compile; plain text always passes
+const compiles = pattern => {
+    const regex = pattern.match( /^\/(.+)\/([a-z]*)$/s )
+    if( !regex ) return true
+    try {
+        return !!new RegExp( regex[ 1 ], regex[ 2 ] )
+    } catch {
+        return false
+    }
+}
+
 export const validate_prefs_patch = patch => {
 
-    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `last_active_at`, `brief_seen_at`, `report_prompt`, `prompts`, `last_prompt` ], `preferences` )
+    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `last_active_at`, `brief_seen_at`, `report_prompt`, `prompts`, `last_prompt`, `muted` ], `preferences` )
     if( !Object.keys( patch ).length ) fail( `Empty preferences patch` )
 
     if( patch.pins !== undefined ) {
@@ -331,6 +345,14 @@ export const validate_prefs_patch = patch => {
             checked_text( prompt.body, { what: `Prompt` } )
         }
         if( new Set( patch.prompts.map( prompt => prompt.id ) ).size !== patch.prompts.length ) fail( `Duplicate prompt id` )
+    }
+    // Muted replies: the whole list replaces; a /regex/ must compile
+    if( patch.muted !== undefined ) {
+        if( !Array.isArray( patch.muted ) || patch.muted.length > MAX_MUTED ) fail( `Invalid muted replies` )
+        for( const pattern of patch.muted ) {
+            if( typeof pattern !== `string` || !pattern.trim() || pattern.length > MAX_MUTED_CHARACTERS ) fail( `Invalid muted reply` )
+            if( !compiles( pattern ) ) fail( `Invalid muted regex` )
+        }
     }
     if( patch.last_prompt !== undefined && patch.last_prompt !== null && !is_identifier( patch.last_prompt ) ) fail( `Invalid last prompt` )
     if( patch.last_active_at !== undefined ) checked_time( patch.last_active_at )

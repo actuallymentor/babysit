@@ -10,6 +10,9 @@ import { mutate_json_store, read_json_store } from './json_store.js'
  * session's model, so it is visible inside session containers.
  */
 
+/** Muted by default: loops that report nothing to do. */
+export const DEFAULT_MUTED = `idle`
+
 export const default_prefs = () => ( {
     pins: [],
     labels: {},
@@ -24,6 +27,8 @@ export const default_prefs = () => ( {
     report_prompt: null,
     prompts: [],
     last_prompt: null,
+    // Agent replies hidden from the web timeline: plain text (whole reply) or /regex/flags
+    muted: [ DEFAULT_MUTED ],
 } )
 
 // Round 7 dropped the density switch (rows are always one line). Stores written

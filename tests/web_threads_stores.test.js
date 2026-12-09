@@ -210,6 +210,18 @@ describe( `receipts and prefs`, () => {
         expect( () => patch_prefs( { view: { include_loops: `yes` } }, { path } ) ).toThrow( /include_loops/ )
     } )
 
+    it( `mutes "idle" by default; the muted list replaces whole and rejects bad regexes`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        expect( read_prefs( { path } ).muted ).toEqual( [ `idle` ] )
+        patch_prefs( { muted: [ `idle`, `/^no changes/i` ] }, { path } )
+        expect( read_prefs( { path } ).muted ).toEqual( [ `idle`, `/^no changes/i` ] )
+        patch_prefs( { muted: [] }, { path } )
+        expect( read_prefs( { path } ).muted ).toEqual( [] )
+        expect( () => patch_prefs( { muted: [ `/(/` ] }, { path } ) ).toThrow( /regex/ )
+        expect( () => patch_prefs( { muted: [ `  ` ] }, { path } ) ).toThrow( /muted/ )
+        expect( () => patch_prefs( { muted: `idle` }, { path } ) ).toThrow( /muted/ )
+    } )
+
     it( `stores per-section views whole, apart from the Threads view`, () => {
         const path = join( make_directory(), `prefs.json` )
         expect( read_prefs( { path } ).sections ).toEqual( {} )

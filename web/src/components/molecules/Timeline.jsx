@@ -4,6 +4,7 @@ import { ArrowDown, Check, ChevronDown, CircleAlert, Clock3, Dot, FileText, List
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
+import { muted_by } from '../../modules/muted.js'
 import { card_weight, line_count, lines_label, shows_length, window_size } from '../../modules/cards.js'
 import { duration } from '../../modules/format.js'
 import { set_ui } from '../../modules/store.js'
@@ -429,9 +430,10 @@ const SOURCE_LABELS = { you: `You:`, queue: `Queue:`, loop: `Loop:`, ask: `Answe
  * @param {Object[]} items - From timeline_items, oldest first
  * @param {Object} [options]
  * @param {Set<string>} [options.hidden_asks] - Ask ids the view shows as cards already
+ * @param {Function} [options.muted] - Reply text → true when the turn is hidden (prefs `muted`)
  * @returns {{ flow: Object[], open: Object[] }} Flow nodes (`turn`, `events`, `ask`) and unanswered prompts
  */
-export const turn_cards = ( items, { hidden_asks = new Set() } = {} ) => {
+export const turn_cards = ( items, { hidden_asks = new Set(), muted = () => false } = {} ) => {
 
     const flow = []
     let prompts = []
@@ -453,6 +455,19 @@ export const turn_cards = ( items, { hidden_asks = new Set() } = {} ) => {
 
         if( item.kind === `ask` ) {
             if( !hidden_asks.has( item.meta?.ask_id ) ) flow.push( item )
+            return
+        }
+
+        // A muted turn vanishes whole: its prompts and the deliveries that sent them too
+        if( muted( item.reply?.text || item.text ) ) {
+            const sent = new Set( deliveries.map( event => event.id ).filter( Boolean ) )
+            const last = flow[ flow.length - 1 ]
+            if( last?.kind === `events` && sent.size ) {
+                last.events = last.events.filter( event => !sent.has( event.id ) )
+                if( !last.events.length ) flow.pop()
+            }
+            prompts = []
+            deliveries = []
             return
         }
 
@@ -635,8 +650,9 @@ const Terminal = ( { live } ) => {
  * @param {Function} [props.hold] - Makes the view's pin-to-bottom let go (landing on the unseen divider)
  * @param {boolean} [props.settled=true] - Entries are fresh, not a copy cached from an earlier visit (unseen waits for it)
  * @param {HTMLElement|null} [props.jump_slot] - Where the "N new" pill renders, right above the composer
+ * @param {string[]} [props.muted] - Muted reply patterns (prefs `muted`): matching turns are hidden
  */
-export function Timeline( { thread_id, entries, truncated, sends = [], fallback = ``, live = null, hidden_asks, resend, drop, hold, settled = true, jump_slot = null } ) {
+export function Timeline( { thread_id, entries, truncated, sends = [], fallback = ``, live = null, hidden_asks, resend, drop, hold, settled = true, jump_slot = null, muted = [] } ) {
 
     const [ open, set_open ] = useState( {} )
     const [ limit, set_limit ] = useState( 30 )
@@ -644,7 +660,10 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
     const items = useMemo( () => timeline_items( entries ), [ entries ] )
     const { statuses, pending } = useMemo( () => match_sends( items, sends ), [ items, sends ] )
     const latest_send = sends.reduce( ( newest, send ) => !newest || send.at > newest.at ? send : newest, null )?.request_id
-    const { flow, open: unanswered } = useMemo( () => turn_cards( items, { hidden_asks } ), [ items, hidden_asks ] )
+    // Patterns arrive as a fresh array per prefs frame: key the matcher on their text
+    const muted_key = muted.join( `\n` )
+    const is_muted = useMemo( () => muted_by( muted_key ? muted_key.split( `\n` ) : [] ), [ muted_key ] )
+    const { flow, open: unanswered } = useMemo( () => turn_cards( items, { hidden_asks, muted: is_muted } ), [ items, hidden_asks, is_muted ] )
 
     // New since you left: decided before the window, which must reach its divider
     const newest = items.at( -1 )?.at || null
@@ -671,7 +690,7 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
     const empty = !items.length && !pending.length
     // No journaled reply yet (a fresh launch, an older monitor): show the last one we know
-    const orphan_fallback = !empty && !latest && fallback
+    const orphan_fallback = !empty && !latest && !is_muted( fallback ) && fallback
     // The running turn holds the prompts it is answering; idle, they stay your bubbles
     const live_prompts = live ? unanswered : []
     const bubbles = live ? [] : unanswered
@@ -770,7 +789,7 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
         <List aria-label="Timeline" ref={ top_ref }>
 
-            { empty && ( fallback
+            { empty && ( fallback && !is_muted( fallback )
                 ? <Fallback><MarkdownMessage>{ fallback }</MarkdownMessage></Fallback>
                 : !live && <Note><ServerCog aria-hidden="true" strokeWidth={ 1.5 } />No messages yet: replies appear here as turns finish.</Note> ) }
 

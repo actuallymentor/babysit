@@ -367,6 +367,13 @@ const build_thread = ( seed, now ) => {
         )
     } )
 
+    // A run with nothing to do: its `Idle.` reply is muted by default (prefs `muted`)
+    if( seed.modifiers.includes( `loop` ) ) entries.push(
+        entry( 10.95, `event`, `Continue with LOOP.md`, { type: `queue`, trigger: `repeat`, source: `loop` } ),
+        entry( 10.96, `user`, `Continue with LOOP.md` ),
+        entry( 10.97, `reply`, `Idle.`, null, turn( 13 ) ),
+    )
+
     // Mixed weights: short untitled updates (slim rows) between turns, and one long report
     if( seed.mixed ) entries.push(
         entry( 5.3, `reply`, `Pushed ${ seed.plan[ 0 ]?.[ 0 ].toLowerCase() || `the first step` } to the branch; CI is running.` ),
@@ -492,7 +499,7 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
         fleet: {
             version: `2.9.0`,
             host_kinds: [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `prefs`, `notify`, `ask`, `queue`, `account` ],
-            host_features: [ `prompts`, `sections` ],
+            host_features: [ `prompts`, `sections`, `muted` ],
             roots: no_roots ? [] : [ `~/` ],
             repos: no_roots ? [] : REPOS.map( ( { key, path, name, recent } ) => ( { key, path, name, recent_at: recent ? iso( now, recent / MINUTE ) : null } ) ),
             presets: no_roots ? [] : [

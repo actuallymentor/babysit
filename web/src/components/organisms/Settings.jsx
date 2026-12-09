@@ -10,6 +10,7 @@ import { Switch } from '../atoms/Switch.jsx'
 import { Overview } from '../molecules/Overview.jsx'
 import { SHORTCUTS } from './Overlays.jsx'
 import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
+import { valid_pattern } from '../../modules/muted.js'
 import { use_model } from '../../modules/triage.js'
 import { use_desktop } from '../../hooks/use_media.js'
 
@@ -193,6 +194,70 @@ function AppearancePane( { reading } ) {
     </>
 }
 
+// Removable pattern chips, then the add field
+const Chips = styled.ul`
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+
+    li { align-items: center; border: 1px solid var(--line); border-radius: 999px; display: inline-flex; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 0.8125rem; gap: 0.125rem; padding: 0 0.125rem 0 0.625rem; }
+    button { height: 1.75rem; min-height: 0; width: 1.75rem; }
+    button svg { height: 0.875rem; width: 0.875rem; }
+`
+
+const AddPattern = styled.form`
+    display: flex;
+    gap: 0.5rem;
+
+    input { background: var(--surface); border: 1px solid var(--line); border-radius: 0.5rem; color: var(--text); flex: 1; font: inherit; min-height: 2.5rem; min-width: 0; padding: 0 0.75rem; }
+    input:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--halo); outline: none; }
+    input[aria-invalid='true'] { border-color: var(--danger); }
+`
+
+/**
+ * Muted replies: agent responses matching any pattern are hidden from
+ * every thread's timeline. Plain text = the whole reply; `/regex/flags`.
+ */
+function MutedReplies() {
+    const { prefs, fleet } = use_model()
+    const [ draft, set_draft ] = useState( `` )
+    const muted = prefs.muted
+    const pattern = draft.trim()
+    const invalid = !!pattern && !valid_pattern( pattern )
+
+    // Older dispatchers refuse the `muted` key: show the default, editing off
+    const editable = !!fleet?.host_features?.includes( `muted` )
+    const save = list => patch_prefs( { muted: list } )
+
+    const add = event => {
+        event.preventDefault()
+        if( !pattern || invalid ) return
+        if( !muted.includes( pattern ) ) save( [ ...muted, pattern ] )
+        set_draft( `` )
+    }
+
+    return <>
+        <h3 style={ { fontSize: `1rem`, margin: `0.5rem 0 0` } }>Muted replies</h3>
+        <Hint>Agent replies matching any of these are hidden from timelines. Text matches the whole reply (case and punctuation ignored); <code>/regex/i</code> tests it.</Hint>
+        { muted.length > 0
+            ? <Chips aria-label="Muted replies">{ muted.map( item => <li key={ item }>
+                { item }
+                { editable && <Button $bare $icon aria-label={ `Unmute ${ item }` } onClick={ () => save( muted.filter( other => other !== item ) ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
+            </li> ) }</Chips>
+            : <Hint>Nothing muted.</Hint> }
+        { editable
+            ? <AddPattern onSubmit={ add }>
+                <input aria-invalid={ invalid } aria-label="Mute replies matching" onChange={ event => set_draft( event.target.value ) } placeholder="idle or /^no changes/i" value={ draft } />
+                <Button disabled={ !pattern || invalid } type="submit">Mute</Button>
+            </AddPattern>
+            : <Hint>Update the host to edit this list.</Hint> }
+        { invalid && <Hint role="alert">Not a valid regex.</Hint> }
+    </>
+}
+
 /** Thread list options, synced to every device through host prefs. */
 function ListsPane() {
     const { prefs } = use_model()
@@ -206,6 +271,7 @@ function ListsPane() {
         </Row>
         <Switch change={ group_repo => set_view( { group_repo } ) } checked={ view.group_repo } label="Group threads by repo" />
         <Hint>Synced to every device.</Hint>
+        <MutedReplies />
     </>
 }
 
