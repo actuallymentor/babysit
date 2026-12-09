@@ -478,6 +478,19 @@ const settle_follows = results => {
  * thread (null deletes), `sections` per section and field.
  * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, sections, last_active_at, brief_seen_at, report_prompt, prompts, last_prompt
  */
+/**
+ * A dispatcher before 2.35 refuses view keys it doesn't know, and every view
+ * toggle sends the whole view: leave `loop_countdown` out until the host
+ * advertises it, so Sort and Group keep working there.
+ * @param {Object} patch - Prefs patch
+ * @returns {Object} The patch this host accepts
+ */
+const for_host = patch => {
+    if( !patch.view || state.snapshot?.fleet?.host_features?.includes( `loop_countdown` ) ) return patch
+    const { loop_countdown, ...view } = patch.view
+    return { ...patch, view }
+}
+
 export const patch_prefs = patch => {
     // Carry earlier local patches only while the host has not published them yet;
     // a confirmed one would otherwise revive over a newer change from another device.
@@ -496,7 +509,7 @@ export const patch_prefs = patch => {
     const rev = Math.max( host_rev, in_flight ? previous.rev : 0 ) + 1
     set_state( { prefs_patch: { ...carried, ...patch, ...notes && { notes }, ...sections && { sections }, at: Date.now(), rev } } )
     // Resolves true once accepted (or queued offline), false after a refusal (toasted)
-    return submit( host_op( `prefs`, { patch } ), { label: `Preferences` } ).then( () => true, error => {
+    return submit( host_op( `prefs`, { patch: for_host( patch ) } ), { label: `Preferences` } ).then( () => true, error => {
         // Refused by the web server (a bad value): undo just this patch, unless a newer one already stacked on it.
         // A dispatcher refusal arrives later as a result; the patch then retires by rev/age instead
         if( state.prefs_patch.rev === rev ) set_state( { prefs_patch: carried } )

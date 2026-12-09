@@ -1126,6 +1126,12 @@ try {
         assert.doesNotMatch( panel, /Sort|Group by repo/ )
         assert.match( panel, /Select threads/ )
         await page.keyboard.press( `Escape` )
+        // Its view validator predates loop_countdown: view patches leave the key out
+        await page.$eval( `button[aria-label="Group Threads by repo"]`, button => button.click() )
+        const view = ( await posted( request => request.body?.kind === `prefs` && request.body.patch.view ) ).body.patch.view
+        assert.equal( `loop_countdown` in view, false )
+        await page.$eval( `button[aria-label="Group Threads by repo"]`, button => button.click() )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.group_repo === true )
     } )
 
     await step( `sections: Loops and Archive sort and group on their own`, async () => {
