@@ -355,3 +355,4 @@
   - Fixed: settings merge (atomic, unique temp, gated, unpins provider), stale reply and refusal, Escape gating, CI version race, file-source pin, `file_required`.
   - Declined: same-origin sha512, shared volume token, onboarding prompt deferral.
   - Not pushed.
+- 2026-12-09: 2.33.3 (local, not released): agy 1.5.27 mode hint in empty composer blocked idle/initial prompt (live session 20261209-120328 stuck). Fixed in composer_text; verified against live pane capture.

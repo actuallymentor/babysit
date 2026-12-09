@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.33.3 — 2026-12-09
+
+### Fixed
+- Antigravity (agy 1.5.27): the grey mode hint in an empty composer (`Auto mode: … (shift+tab to cycle)`, also Plan, Accept-edits, Best-of-N) read as a draft, so the session never went idle and the initial/queued prompt never arrived
+
 ## 2.33.2 — 2026-12-09
 
 ### Fixed
