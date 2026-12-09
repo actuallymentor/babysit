@@ -821,9 +821,9 @@ export function ThreadView( { thread_id } ) {
             actions={ <Button $bare $icon aria-label="Edit report prompt" aria-pressed={ prompt_open } onClick={ () => set_prompt_open( open => !open ) } title="Edit report prompt" type="button"><Settings aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
             close={ () => set_modal( null ) }
             title={ prompt_open ? `Status report prompt` : `Status report` }
-            width="40rem"
+            width="56rem"
         >
-            <section style={ { height: `min(36rem, 70dvh)` } }>
+            <section style={ { height: `min(44rem, calc(100dvh - 10rem))` } }>
                 { prompt_open && <ReportPrompt custom={ model.prefs.report_prompt } done={ () => set_prompt_open( false ) } supported={ can( session, `report_prompt` ) } /> }
                 { /* Hidden, not unmounted: a half-typed follow-up survives the gear */ }
                 <div hidden={ prompt_open } style={ { height: `100%` } }><StatusReport agent={ agent_name } report={ report } /></div>

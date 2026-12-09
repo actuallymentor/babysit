@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.36.1 — 2026-12-09
+
+### Changed
+- Web status report: a bigger sheet (56rem wide, up to 44rem tall) and the normal body font size for the report, chat, chips and follow-up field instead of the small side-chat text
+
 ## 2.36.0 — 2026-12-09
 
 ### Added
