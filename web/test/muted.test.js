@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { MAX_REGEX_TEXT, clean_patterns, muted_by, muted_for, pattern_error } from '../src/modules/muted.js'
+import { MAX_REGEX_TEXT, clean_patterns, effective_muted, muted_by, muted_for, pattern_error } from '../src/modules/muted.js'
 import { timeline_items, turn_cards } from '../src/modules/flow.js'
 import { normalize_prefs } from '../src/modules/data.js'
 import { validate_prefs_patch } from '../server/protocol.js'
@@ -138,6 +138,17 @@ test( `a prompt only guessed to be the loop's stays visible; a "Queue sent" line
 
 } )
 
+test( `a partial text match is a person, not proof of the loop: it stays`, () => {
+
+    const flow = flow_of( [
+        entry( `event`, `Check CI`, { type: `queue`, trigger: `repeat`, source: `loop` } ),
+        entry( `user`, `Check CI and explain the timeout` ),
+        entry( `reply`, `Idle.` ),
+    ] )
+    assert.deepEqual( flow[ 0 ].prompts.map( said => said.text ), [ `Check CI and explain the timeout` ] )
+
+} )
+
 test( `a delivery split from its muted turn by an ask is still removed`, () => {
 
     const [ event, prompt, reply ] = loop_run( `idle` )
@@ -164,6 +175,15 @@ test( `prefs: the host owns the default; a host that sends none mutes nothing`, 
     assert.deepEqual( normalize_prefs( { rev: 3 } ).muted, [] )
     assert.deepEqual( normalize_prefs( { muted: [ `idle` ] } ).muted, [ `idle` ] )
     assert.deepEqual( normalize_prefs( { muted: [ `done`, 4, `  ` ] } ).muted, [ `done` ] )
+
+} )
+
+test( `effective list: only on a host that advertises muting (a downgraded host may republish one)`, () => {
+
+    const prefs = { muted: [ `idle` ] }
+    assert.deepEqual( effective_muted( prefs, { host_features: [ `prompts`, `muted` ] } ), [ `idle` ] )
+    assert.deepEqual( effective_muted( prefs, { host_features: [ `prompts` ] } ), [] )
+    assert.deepEqual( effective_muted( prefs, null ), [] )
 
 } )
 

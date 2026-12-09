@@ -238,17 +238,20 @@ function MutedPane() {
     // Hosts before 2.35 refuse the `muted` key (and mute nothing)
     const editable = !!fleet?.host_features?.includes( `muted` )
     // Cleaned first: a junk entry left in the store never blocks the next save
-    const save = list => patch_prefs( { muted: clean_patterns( list ) } )
+    // One save at a time (add or unmute): each sends the whole list
+    const save = async list => {
+        set_saving( true )
+        const saved = await patch_prefs( { muted: clean_patterns( list ) } )
+        set_saving( false )
+        return saved
+    }
 
     // The draft stays until the host takes it: a refusal (toasted) keeps what you typed,
     // and a draft edited meanwhile is yours, not cleared
     const add = async event => {
         event.preventDefault()
         if( !pattern || error || saving ) return
-        set_saving( true )
-        const saved = await save( [ ...muted, pattern ] )
-        set_saving( false )
-        if( saved ) set_draft( current => current.trim() === pattern ? `` : current )
+        if( await save( [ ...muted, pattern ] ) ) set_draft( current => current.trim() === pattern ? `` : current )
     }
 
     if( !fleet ) return <Hint>Waiting for the host…</Hint>
@@ -259,7 +262,7 @@ function MutedPane() {
         { muted.length > 0
             ? <Chips aria-label="Muted replies">{ muted.map( item => <li key={ item }>
                 { item }
-                <Button $bare $icon aria-label={ `Unmute ${ item }` } onClick={ () => save( muted.filter( other => other !== item ) ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+                <Button $bare $icon aria-label={ `Unmute ${ item }` } disabled={ saving } onClick={ () => save( muted.filter( other => other !== item ) ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
             </li> ) }</Chips>
             : <Hint>Nothing muted.</Hint> }
         <AddPattern onSubmit={ add }>

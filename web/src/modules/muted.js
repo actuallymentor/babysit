@@ -133,3 +133,13 @@ export const muted_for = patterns => {
     if( shared.key !== key ) shared = { key, test: muted_by( patterns ) }
     return shared.test
 }
+
+/**
+ * The patterns in force: the host's list, but only on a host that still
+ * advertises the feature (a downgraded host may republish a stored list the
+ * web could no longer edit).
+ * @param {Object} prefs - Normalized prefs
+ * @param {Object|null} fleet - Normalized fleet
+ * @returns {string[]}
+ */
+export const effective_muted = ( prefs, fleet ) => fleet?.host_features?.includes( `muted` ) ? prefs.muted : []

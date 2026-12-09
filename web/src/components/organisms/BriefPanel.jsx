@@ -5,6 +5,7 @@ import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { patch_prefs, set_ui } from '../../modules/store.js'
+import { effective_muted, muted_for } from '../../modules/muted.js'
 import { use_model } from '../../modules/triage.js'
 import { ago } from '../../modules/format.js'
 
@@ -26,7 +27,9 @@ const Group = styled.section`
  */
 export function BriefPanel() {
 
-    const { brief } = use_model()
+    const { brief, prefs, fleet } = use_model()
+    // A muted reply (Settings → Muted replies) is no preview: the finished entry stays, its text goes
+    const muted = muted_for( effective_muted( prefs, fleet ) )
     const navigate = useNavigate()
     const close = () => set_ui( { brief: false } )
     const open = thread_id => {
@@ -39,7 +42,7 @@ export function BriefPanel() {
     }
 
     const groups = brief ? [
-        { key: `finished`, icon: CircleCheck, title: `Finished`, items: brief.finished.map( item => ( { thread_id: item.thread_id, title: item.name, text: item.tldr, at: item.at } ) ) },
+        { key: `finished`, icon: CircleCheck, title: `Finished`, items: brief.finished.map( item => ( { thread_id: item.thread_id, title: item.name, text: muted( item.tldr ) ? `` : item.tldr, at: item.at } ) ) },
         { key: `asks`, icon: MessageCircleQuestion, title: `Open asks`, items: brief.asks.map( item => ( { thread_id: item.thread_id, title: item.repo_name || item.agent || `Note`, text: item.text, at: item.created_at } ) ) },
         { key: `stuck`, icon: CircleAlert, title: `Stuck`, items: brief.stuck.map( item => ( { thread_id: item.thread_id, title: item.name, text: item.reason, at: item.at } ) ) },
     ] : []

@@ -579,7 +579,9 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
     const empty = !items.length && !pending.length
     // No journaled reply yet (a fresh launch, an older monitor): show the last one we know
-    const orphan_fallback = !empty && !flow.some( item => item.kind === `turn` || item.kind === `muted` ) && !is_muted( fallback ) && fallback
+    const orphan_fallback = !empty && !flow.some( item => item.kind === `turn` || item.kind === `muted` ) && fallback
+    // A muted last reply with nothing journaled still gets its quiet line, never silence
+    const fallback_node = fallback && { kind: `muted`, id: `muted-fallback`, prompts: [], turns: [ { kind: `turn`, text: fallback } ] }
     // The running turn holds the prompts it is answering; idle, they stay your bubbles
     const live_prompts = live ? unanswered : []
     const bubbles = live ? [] : unanswered
@@ -699,11 +701,12 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
             { empty && ( fallback && !is_muted( fallback )
                 ? <Fallback><MarkdownMessage>{ fallback }</MarkdownMessage></Fallback>
-                : !live && <Note><ServerCog aria-hidden="true" strokeWidth={ 1.5 } />No messages yet: replies appear here as turns finish.</Note> ) }
+                : fallback ? render( fallback_node )
+                    : !live && <Note><ServerCog aria-hidden="true" strokeWidth={ 1.5 } />No messages yet: replies appear here as turns finish.</Note> ) }
 
             { shown.flatMap( item => [ day_break( item.at ), unseen_break( item ), render( item ) ] ) }
 
-            { orphan_fallback && <Fallback><MarkdownMessage>{ fallback }</MarkdownMessage></Fallback> }
+            { orphan_fallback && ( is_muted( fallback ) ? render( fallback_node ) : <Fallback><MarkdownMessage>{ fallback }</MarkdownMessage></Fallback> ) }
 
             { bubbles.map( item => [ day_break( item.at ), <Mine key={ key_of( item ) }>
                 <BubbleText text={ item.text } />

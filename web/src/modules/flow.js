@@ -42,7 +42,8 @@ export const is_loop_event = event => event.meta?.trigger === `repeat` || event.
  * Who sent a prompt: the person, the queue or the loop. The runtime journals
  * a `queue` event for each delivery; a prompt whose text matches one came
  * from the queue. Loop texts are split into steps, so an unmatched prompt
- * after a loop delivery counts as that loop run (best effort, `guessed`).
+ * after a loop delivery counts as that loop run (best effort). Anything short
+ * of an exact text match or explicit meta is `guessed`: muting never hides it.
  * @param {Object} prompt - User entry
  * @param {Object[]} deliveries - Queue events since the last turn, unclaimed ones first
  * @returns {{ source: string, guessed: boolean }} `you`, `queue`, `loop` or `ask`; guessed = no text or meta proves it
@@ -54,7 +55,8 @@ const source_of = ( prompt, deliveries ) => {
     const match = matched || deliveries.find( event => !event.claimed && is_loop_event( event ) )
     if( !match ) return { source: `you`, guessed: false }
     match.claimed = true
-    const guessed = !matched
+    // Only the exact text proves it: `Check CI and explain the timeout` after a `Check CI` delivery is a person
+    const guessed = !matched || normalise( match.text ) !== said
     if( is_loop_event( match ) ) return { source: `loop`, guessed }
     return { source: match.meta?.source === `ask` ? `ask` : `queue`, guessed }
 }
