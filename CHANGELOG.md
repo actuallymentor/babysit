@@ -3,13 +3,13 @@
 ## 2.35.0 — 2026-12-09
 
 ### Added
-- Web loop countdown: a lavender ring drains around a loop's icon in the sidebar, with the time to its next run at the row's end (`4m`, seconds in the last minute). The time drops on narrow rows, the ring stays. Only while the loop can actually fire: none while running, paused, frozen or waiting on you. Covers `--loop` repeat items and yaml `on: idle` loops
+- Web loop countdown: a lavender ring drains around a loop's icon in the sidebar, with the time to its next run at the row's end (`4m`, seconds in the last minute). The time drops on narrow rows, the ring stays. Only while the loop can actually fire: none while running, paused, frozen, waiting on you or with a message queued ahead of it; `now` once due. A later `===` step counts its 5s settle. Covers `--loop` repeat items and yaml `on: idle` loops
 - Settings › Lists › Loop countdown switch (default on, synced as `view.loop_countdown`)
-- Queue panel, loop item: "After idle __ min" sets this thread's own wait (30s–24h, empty = launch default; queue store only, never yaml) and a live "next in …" badge. Clicking a row's countdown opens the thread on its queue
-- Run loop now (▷ on the loop item): previews exactly what will be typed (queued one-offs first, then the loop's next `===` step), then sends at the next settled idle. The loop keeps its steps and goes back to its usual wait. Replaces the repeat item's "send a copy" on monitors with the new `loop_timer` capability
+- Queue panel, loop item: "After idle __ min" sets this thread's own wait on live threads (30s–24h, empty = launch default; queue store only, never yaml) and a live "next in …" badge. Clicking a row's countdown opens the thread on its queue
+- Run loop now (▷ on the loop item): previews exactly what will be typed (queued one-offs first, then the loop's next `===` step), then sends at the next settled idle. The loop keeps its steps and goes back to its usual wait. Refused while the queue is paused; a pause or new loop text cancels a pending Run now. Replaces the repeat item's "send a copy" on monitors with the new `loop_timer` capability
 
 ### Fixed
-- Web loop timing never showed for real loops: the row tooltip, the Loops "Next run" sort and the Loops header's "next" time read `queue.next_at`, which only covers timed items. The host now publishes `queue.loop_at` + `queue.loop_idle_s` (protocol: queue op `trigger`, repeat item `idle_s`). Running sessions need a restart to publish them
+- Web loop timing never showed for real loops: the row tooltip, the Loops "Next run" sort and the Loops header's "next" time read `queue.next_at`, which only covers timed items. The host now publishes `queue.loop_at` + `queue.loop_idle_s` (protocol: queue op `run_loop`, repeat item `idle_s`). Running sessions need a restart to publish them
 
 ## 2.34.1 — 2026-12-09
 

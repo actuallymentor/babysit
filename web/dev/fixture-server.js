@@ -651,7 +651,7 @@ const apply_queue_op = ( queue, body ) => {
         const index = index_of( body.item_id )
         if( body.resolution === `drop` ) queue.items.splice( index, 1 )
         else queue.items[ index ] = { ...queue.items[ index ], state: `pending` }
-    } else if( body.op === `trigger` ) {
+    } else if( body.op === `run_loop` ) {
         const index = index_of( body.item_id )
         if( queue.items[ index ].trigger !== `repeat` ) throw failure( 400, `Only the loop can run now` )
         queue.items[ index ] = { ...queue.items[ index ], run_now: true }

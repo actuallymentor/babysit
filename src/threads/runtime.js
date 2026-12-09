@@ -447,7 +447,8 @@ export const create_thread_runtime = ( {
     /**
      * When the loop types next, for the web's countdown: ready since + its wait.
      * Only while it can happen: a pending repeat item, queue running, agent
-     * ready and not frozen. A turn in progress, a dialog or a pause has none.
+     * ready and not frozen, nothing queued ahead of it. A turn in progress, a
+     * dialog, a pause or a queued message has none.
      * Without a repeat item, a yaml idle rule's deadline (monitor's rule_timer).
      * The executor's own repeat_wait_s, so the two never disagree.
      * @returns {{ loop_at: string|null, loop_idle_s: number|null }}
@@ -456,10 +457,13 @@ export const create_thread_runtime = ( {
         const repeat = ( queue.items || [] ).find( item => item.trigger === `repeat` && item.state === `pending` )
         // No repeat item: a yaml idle rule's own deadline, as `babysit watch` shows it
         if( !repeat ) return rule_timer && !frozen
-            ? { loop_at: new Date( rule_timer.at_s * 1_000 ).toISOString(), loop_idle_s: rule_timer.wait_s }
+            ? { loop_at: new Date( rule_timer.at_s * 1_000 ).toISOString(), loop_idle_s: Math.round( rule_timer.wait_s ) }
             : { loop_at: null, loop_idle_s: null }
-        const loop_idle_s = repeat_wait_s( repeat, loop_idle_timeout( rules, config ) )
-        const counting = !queue.paused && !frozen && readiness.ready && ready_since !== null
+        const loop_idle_s = Math.round( repeat_wait_s( repeat, loop_idle_timeout( rules, config ) ) )
+        // Something queued goes first: the loop's turn comes after it, at no known time.
+        // Asked as if ready forever, so only queue order (not readiness) decides
+        const next_up = select_queue_item( queue, { readiness: { ready: true, blocked: null }, ready_for_s: Infinity, loop_idle_s, now: now(), frozen: false } )
+        const counting = !queue.paused && !frozen && readiness.ready && ready_since !== null && next_up?.item.id === repeat.id
         return { loop_at: counting ? new Date( ready_since + loop_idle_s * 1_000 ).toISOString() : null, loop_idle_s }
     }
 

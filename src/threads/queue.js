@@ -14,7 +14,8 @@ import { read_thread_meta, thread_dir } from './journal.js'
  *   { rev, seeded, paused, dropped?, items: [{ id, text, trigger, at?, busy, state, source, created_at, sent_at?, segment?, idle_s?, run_now? }] }
  *
  * A repeat item may carry its own `idle_s` (else the launch's loop timeout);
- * `run_now` (the web's Run now) lets it go at the next settled idle, once.
+ * `run_now` (the web's Run now, op `run_loop`) lets it go at the next settled
+ * idle, once; a pause, new text or a new trigger cancels it.
  *
  * States: pending → sending (persisted before typing) → removed on delivery
  * (repeat items return to pending). A LOOP.md / yaml text with `===` steps
@@ -101,6 +102,7 @@ export const apply_queue_op = ( queue, body, { source = `web`, now = Date.now } 
     switch ( body.op ) {
 
     case `add`: {
+        if( body.item.idle_s && body.item.trigger !== `repeat` ) throw new Error( `Only the loop has its own wait` )
         if( queue.items.length >= MAX_QUEUE_ITEMS ) throw new Error( `Queue is full` )
         if( queue.items.some( item => item.id === body.item.id ) ) throw new Error( `Queue item already exists` )
         if( body.item.trigger === `repeat` && queue.items.some( item => item.trigger === `repeat` ) ) throw new Error( `A thread has one repeating item; edit it instead` )
@@ -115,9 +117,11 @@ export const apply_queue_op = ( queue, body, { source = `web`, now = Date.now } 
         const { id, ...fields } = body.item
         const next = { ...current, ...fields }
         if( next.trigger !== `at` ) delete next.at
-        // Only the loop waits its own time; null resets it to the launch default
-        if( next.trigger !== `repeat` || !next.idle_s ) delete next.idle_s
-        if( next.trigger !== `repeat` ) delete next.run_now
+        if( next.idle_s && next.trigger !== `repeat` ) throw new Error( `Only the loop has its own wait` )
+        // null resets the loop's wait to the launch default
+        if( !next.idle_s ) delete next.idle_s
+        // New words or a new trigger is a new plan: a pending Run now is off (a new wait keeps it)
+        if( fields.text !== undefined || fields.trigger !== undefined ) delete next.run_now
         // New text, new steps: start again from the first (a new wait keeps the step)
         if( fields.text !== undefined || fields.trigger !== undefined ) delete next.segment
         validate_queue_item( { id, text: next.text, trigger: next.trigger, ...next.at ? { at: next.at } : {}, busy: next.busy, ...next.idle_s ? { idle_s: next.idle_s } : {} } )
@@ -141,15 +145,20 @@ export const apply_queue_op = ( queue, body, { source = `web`, now = Date.now } 
     }
 
     // Run the loop at the next settled idle instead of after its wait
-    case `trigger`: {
+    case `run_loop`: {
         const item = queue.items[ find_index( queue, body.item_id ) ]
         if( item.trigger !== `repeat` ) throw new Error( `Only the loop can run now` )
         if( item.state !== `pending` ) throw new Error( `The loop is already being sent` )
+        if( queue.paused ) throw new Error( `The queue is paused; resume it first` )
         item.run_now = true
         break
     }
 
-    case `pause`: queue.paused = true; break
+    // A pause cancels a pending Run now: resuming must not type at once
+    case `pause`:
+        queue.paused = true
+        queue.items.forEach( item => delete item.run_now )
+        break
     case `resume`: queue.paused = false; break
     case `clear`:
         remember_dropped( queue, queue.items.filter( item => item.state !== `sending` ) )

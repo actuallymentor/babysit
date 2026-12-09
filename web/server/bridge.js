@@ -91,7 +91,7 @@ const normalize_queue = queue => {
         next_at: iso_time( queue?.next_at ),
         // The loop's countdown: when it types next (null while it can't) and its wait
         loop_at: iso_time( queue?.loop_at ),
-        loop_idle_s: Number.isInteger( queue?.loop_idle_s ) && queue.loop_idle_s > 0 ? queue.loop_idle_s : null,
+        loop_idle_s: Number.isInteger( queue?.loop_idle_s ) && queue.loop_idle_s > 0 && queue.loop_idle_s <= 86_400 ? queue.loop_idle_s : null,
         items: items.filter( item => identifier( item?.id ) && typeof item.text === `string` ).slice( 0, 50 ).map( item => ( {
             at: short_text( item.at ),
             busy: [ `wait`, `interrupt` ].includes( item.busy ) ? item.busy : `wait`,
@@ -102,7 +102,7 @@ const normalize_queue = queue => {
             // Same cap the protocol accepts for queue text; previews shorten on their own.
             text: bounded_text( item.text, MAX_TEXT_BYTES ),
             trigger: [ `idle`, `at`, `repeat` ].includes( item.trigger ) ? item.trigger : `idle`,
-            ...item.trigger === `repeat` && Number.isInteger( item.idle_s ) && item.idle_s > 0 ? { idle_s: item.idle_s } : {},
+            ...item.trigger === `repeat` && Number.isInteger( item.idle_s ) && item.idle_s > 0 && item.idle_s <= 86_400 ? { idle_s: item.idle_s } : {},
             ...item.trigger === `repeat` && item.run_now === true ? { run_now: true } : {},
             // The next === step, so Run now can preview the right one
             ...Number.isInteger( item.segment ) && item.segment > 0 ? { segment: Math.min( item.segment, 99 ) } : {},

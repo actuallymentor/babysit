@@ -236,12 +236,32 @@ describe( `thread runtime row facts`, () => {
         now += 10_000
         runtime.queue( { op: `update`, item: { id: `loop`, idle_s: 60 } } )
         expect( runtime.state().queue.loop_at ).toBe( `2026-11-30T12:01:00.000Z` )
-        runtime.queue( { op: `trigger`, item_id: `loop` } )
+        runtime.queue( { op: `run_loop`, item_id: `loop` } )
         expect( runtime.state().queue ).toMatchObject( { loop_at: `2026-11-30T12:00:05.000Z`, loop_idle_s: 5 } )
+
+        // A message queued ahead goes first: no countdown until it's out
+        runtime.queue( { op: `add`, item: { id: `one`, text: `Rebase first`, trigger: `idle` } } )
+        expect( runtime.state().queue.loop_at ).toBe( null )
+        runtime.queue( { op: `remove`, item_id: `one` } )
+        expect( runtime.state().queue.loop_at ).toBe( `2026-11-30T12:00:05.000Z` )
 
         // Paused: none
         runtime.queue( { op: `pause` } )
         expect( runtime.state().queue.loop_at ).toBe( null )
+    } )
+
+    it( `a multi-step loop's later step counts down only the settle`, () => {
+        const store = { root: join( dir, `threads` ) }
+        mutate_queue( `t-steps`, queue => ( { ...queue, items: [
+            { id: `loop`, text: `Check\n===\nFix`, trigger: `repeat`, busy: `wait`, state: `pending`, source: `loop`, segment: 1 },
+        ] } ), store )
+        const runtime = create_thread_runtime( {
+            session: { babysit_id: `b-steps`, thread_id: `t-steps`, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers: [ `loop` ] },
+            agent: get_agent( `claude` ), config: { idle_timeout_s: 300 }, rules: [], workspace: join( dir, `repo` ),
+            deps: { now: () => Date.parse( `2026-11-30T12:00:00Z` ), store, asks_store: { root: join( dir, `asks` ) }, bridge_directory: join( dir, `bridge` ), run_python: null, model: null, settings: { enabled: false } },
+        } )
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        expect( runtime.state().queue ).toMatchObject( { loop_at: `2026-11-30T12:00:05.000Z`, loop_idle_s: 5 } )
     } )
 
     it( `a yaml idle-rule loop counts down to the monitor's deadline`, () => {

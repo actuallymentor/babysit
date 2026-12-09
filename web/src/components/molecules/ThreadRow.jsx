@@ -9,7 +9,7 @@ import { thread_menu } from './thread_menu.js'
 import { NEEDS_LABELS, glyph_state, is_loop } from '../../modules/triage.js'
 import { AGENT_NAMES, ago, countdown } from '../../modules/format.js'
 import { archive, mark_read } from '../../modules/actions.js'
-import { set_ui } from '../../modules/store.js'
+import { select_prefs, set_ui, use_store } from '../../modules/store.js'
 import { use_swipe } from '../../hooks/use_swipe.js'
 
 // State edge: 3px in the row's state color, dashed while waiting. The glyph
@@ -241,8 +241,9 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
     }
 
     const state = glyph_state( row )
-    // Only a counting loop mounts the ticking glyph and chip
-    const counting = Boolean( session?.queue?.loop_at )
+    // Only a counting loop mounts the ticking glyph and chip (Settings › Lists can turn them off)
+    const countdown_on = use_store( current => select_prefs( current ).view.loop_countdown )
+    const counting = countdown_on && Boolean( session?.queue?.loop_at )
     const title = row.title || row.name
     const show_repo = context !== `grouped` && Boolean( row.repo )
 

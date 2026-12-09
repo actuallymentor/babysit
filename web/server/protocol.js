@@ -63,7 +63,7 @@ export const KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c`, `left`, `ri
 export const is_key = key => is_one_of( key, KEYS ) || is_char_key( key )
 export const is_char_key = key => typeof key === `string` && [ ...key ].length === 1 && !UNSAFE_INPUT_TEXT.test( key ) && !/[\t\n]/.test( key )
 
-export const QUEUE_OPS = [ `add`, `update`, `remove`, `move`, `pause`, `resume`, `clear`, `ack_uncertain`, `trigger` ]
+export const QUEUE_OPS = [ `add`, `update`, `remove`, `move`, `pause`, `resume`, `clear`, `ack_uncertain`, `run_loop` ]
 export const QUEUE_TRIGGERS = [ `idle`, `at`, `repeat` ]
 // now = a person's Send now: skips the idle settle and unreadable screens, never a dialog
 export const QUEUE_BUSY = [ `wait`, `interrupt`, `now` ]
@@ -243,7 +243,7 @@ export const validate_queue_op = body => {
 
     if( body.op === `add` ) validate_queue_item( body.item )
     if( body.op === `update` ) validate_queue_item( body.item, { partial: true } )
-    if( [ `remove`, `move`, `ack_uncertain`, `trigger` ].includes( body.op ) && !is_identifier( body.item_id ) ) fail( `Invalid queue item id` )
+    if( [ `remove`, `move`, `ack_uncertain`, `run_loop` ].includes( body.op ) && !is_identifier( body.item_id ) ) fail( `Invalid queue item id` )
     if( body.op === `move` && ( !Number.isInteger( body.to ) || body.to < 0 || body.to >= MAX_QUEUE_ITEMS ) ) fail( `Invalid queue position` )
     if( body.op === `ack_uncertain` && !is_one_of( body.resolution, [ `resend`, `drop` ] ) ) fail( `Choose resend or drop` )
 
@@ -260,7 +260,7 @@ const QUEUE_OP_KEYS = {
     resume: [ [ `op` ], [] ],
     clear: [ [ `op` ], [] ],
     ack_uncertain: [ [ `op`, `item_id`, `resolution` ], [] ],
-    trigger: [ [ `op`, `item_id` ], [] ],
+    run_loop: [ [ `op`, `item_id` ], [] ],
 }
 
 // ── Prefs ───────────────────────────────────────────────────────────

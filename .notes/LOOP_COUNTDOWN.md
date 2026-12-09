@@ -7,4 +7,4 @@
 ## Decided + built (2026-12-09, PR on branch babysit/20261209-125558-5394975049ba)
 - User picked all recs; comment added "Run now" with a preview of the prompt(s) to be sent.
 - Host publishes `queue.loop_at`/`loop_idle_s`: repeat item = ready_since + `repeat_wait_s` (executor's own fn, so they can't drift); yaml idle-rule loops = monitor's `rule_timer` deadline.
-- Capability `loop_timer` gates the wait field + Run now (`trigger` op sets `run_now`, spent on first delivered step).
+- Capability `loop_timer` gates the wait field + Run now (`run_loop` op sets `run_now`, spent on first delivered step).

@@ -473,12 +473,6 @@ const settle_follows = results => {
 // ── Preferences (host-synced) ───────────────────────────────────────
 
 /**
- * Patch synced preferences: applied locally at once, then stored on the host.
- * Every top-level key replaces that key, as the host does; `notes` merges per
- * thread (null deletes), `sections` per section and field.
- * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, sections, last_active_at, brief_seen_at, report_prompt, prompts, last_prompt
- */
-/**
  * A dispatcher before 2.35 refuses view keys it doesn't know, and every view
  * toggle sends the whole view: leave `loop_countdown` out until the host
  * advertises it, so Sort and Group keep working there.
@@ -487,10 +481,17 @@ const settle_follows = results => {
  */
 const for_host = patch => {
     if( !patch.view || state.snapshot?.fleet?.host_features?.includes( `loop_countdown` ) ) return patch
-    const { loop_countdown, ...view } = patch.view
+    const view = { ...patch.view }
+    delete view.loop_countdown
     return { ...patch, view }
 }
 
+/**
+ * Patch synced preferences: applied locally at once, then stored on the host.
+ * Every top-level key replaces that key, as the host does; `notes` merges per
+ * thread (null deletes), `sections` per section and field.
+ * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, sections, last_active_at, brief_seen_at, report_prompt, prompts, last_prompt
+ */
 export const patch_prefs = patch => {
     // Carry earlier local patches only while the host has not published them yet;
     // a confirmed one would otherwise revive over a newer change from another device.

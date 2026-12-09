@@ -26,7 +26,9 @@ const subscribe = listener => {
 }
 
 /**
- * Epoch ms, updated once a second while anything reads it.
- * @returns {number}
+ * Epoch ms, or a value derived from it, read once a second. A reader whose
+ * derived value didn't change (a `4m` that stays `4m`) skips the re-render.
+ * @param {Function} [select] - `now => value`; return a primitive
+ * @returns {*}
  */
-export const use_clock = () => useSyncExternalStore( subscribe, () => now )
+export const use_clock = ( select = at => at ) => useSyncExternalStore( subscribe, () => select( now ) )

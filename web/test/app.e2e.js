@@ -305,7 +305,7 @@ try {
         await page.waitForSelector( `dialog[open] [aria-label="Prompts to send"]` )
         assert.match( await text_of( page, `dialog[open] [aria-label="Prompts to send"]` ), /LoopContinue with LOOP\.md/ )
         await page.click( `dialog[open] [data-confirm]` )
-        await posted( request => request.body?.op === `trigger` )
+        await posted( request => request.body?.op === `run_loop` )
         await page.waitForFunction( () => document.querySelector( `#queue-panel` )?.textContent.includes( `runs at next idle` ) )
         assert.equal( await page.$( `#queue-panel button[aria-label="Run loop now"]` ), null )
     } )
