@@ -366,3 +366,5 @@
 - 2026-12-09: 2.34.1: council fixes on the merge (5 personas): repo '+' starts on chip, sections gated by host_features, Mac-only ⌘K/⌘B, Threads-labelled palette/settings, ↑/↓ in help, bounded e2e wait.
 - 2026-12-09: 2.34.2: council-of-models (gpt-6.2-sol/6.1-sol/6.1-terra, sonnet, haiku, gemini; elite gpt-6.2-astra x2) fixes: zero-match repo search no longer launches in old repo (Tab, ⌘Enter), prefs refusal resets overlay to host truth, ⌘K shift/alt guard, fixture reset cancels timers. Skipped: history ↓-to-draft drops edits (by design), offline replay refusal, Shift+Tab-click path.
 - 2026-12-09: monstermerge done: prod monitored 13:16–15:05 UTC (26 ticks across 3 deploys), zero alerts, zero failed host ops.
+- 2026-12-09: 2.35.0 (web 0.61.0) loop countdown on branch feat/loop-countdown (rebased on main 2.34.1): ring + time chip, Settings switch (gated by host_features `loop_countdown`), per-loop idle_s, Run now (`run_loop` op) with prompt preview; fixes loop_at never published. Decisions: .notes/LOOP_COUNTDOWN.md. PR opened, not merged/deployed.
+- 2026-12-09: PR #29 councils done (perspectives + models incl. astra 7.5); fixes pushed. Not merged/deployed.

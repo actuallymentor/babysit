@@ -473,6 +473,20 @@ const settle_follows = results => {
 // ── Preferences (host-synced) ───────────────────────────────────────
 
 /**
+ * A dispatcher before 2.35 refuses view keys it doesn't know, and every view
+ * toggle sends the whole view: leave `loop_countdown` out until the host
+ * advertises it, so Sort and Group keep working there.
+ * @param {Object} patch - Prefs patch
+ * @returns {Object} The patch this host accepts
+ */
+const for_host = patch => {
+    if( !patch.view || state.snapshot?.fleet?.host_features?.includes( `loop_countdown` ) ) return patch
+    const view = { ...patch.view }
+    delete view.loop_countdown
+    return { ...patch, view }
+}
+
+/**
  * Patch synced preferences: applied locally at once, then stored on the host.
  * Every top-level key replaces that key, as the host does; `notes` merges per
  * thread (null deletes), `sections` per section and field.
@@ -496,7 +510,7 @@ export const patch_prefs = patch => {
     const rev = Math.max( host_rev, in_flight ? previous.rev : 0 ) + 1
     set_state( { prefs_patch: { ...carried, ...patch, ...notes && { notes }, ...sections && { sections }, at: Date.now(), rev } } )
     // Resolves true once accepted (or queued offline), false after a refusal (toasted)
-    return submit( host_op( `prefs`, { patch } ), { label: `Preferences` } ).then( () => true, error => {
+    return submit( host_op( `prefs`, { patch: for_host( patch ) } ), { label: `Preferences` } ).then( () => true, error => {
         // Refused by the web server (a bad value): drop the whole optimistic overlay and show the
         // host's copy. Patches stacked on this one carry its keys and its predicted rev, so they
         // can't be kept apart; still-unconfirmed notes stay. A dispatcher refusal arrives later as

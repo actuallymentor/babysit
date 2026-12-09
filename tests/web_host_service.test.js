@@ -185,6 +185,7 @@ describe( `publisher`, () => {
         expect( fleet.host_kinds ).toEqual( expect.arrayContaining( [ `archive`, `wake`, `unarchive` ] ) )
         expect( fleet.host_features ).toContain( `prompts` )
         expect( fleet.host_features ).toContain( `sections` )
+        expect( fleet.host_features ).toContain( `loop_countdown` )
         expect( prefs.brief_seen_at ).toBe( `2026-11-30T00:00:00.000Z` )
         expect( asks.asks ).toMatchObject( [ { text: `Merge it?`, repo_name: `app`, status: `open` } ] )
 

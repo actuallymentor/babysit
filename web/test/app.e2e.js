@@ -263,6 +263,57 @@ try {
         assert.equal( still, null )
     } )
 
+    await step( `loop countdown: ring + time on the row, Settings switch, wait field and Run now with its prompts`, async () => {
+        await go( page, `/` )
+        const row = `[data-thread="th-triage"]`
+        await page.waitForSelector( `${ row } [data-ring]` )
+        // 56 min left of an hour: minutes, rounded up
+        assert.match( await text_of( page, `${ row } [data-loop-chip]` ), /^5[67]m$/ )
+        assert.match( await page.$eval( `${ row } a`, link => link.title ), /Next loop in 5[56]m/ )
+        // Waiting on background work: no countdown, as the monitor publishes none
+        assert.equal( await page.$( `[data-thread="th-wait"] [data-ring]` ), null )
+
+        // Settings › Lists: off hides ring and chip, synced as a view pref
+        await page.click( `[aria-label="Settings"]` )
+        await page.waitForFunction( () => document.querySelector( `#settings` )?.open )
+        await page.click( `nav[aria-label="Settings sections"] ::-p-text(Lists)` )
+        const toggle = async () => page.evaluate( () => [ ...document.querySelectorAll( `#settings label, #settings div` ) ].find( box => box.querySelector( `:scope > input[role="switch"]` ) && box.textContent.startsWith( `Loop countdown` ) ).querySelector( `input` ).click() )
+        await toggle()
+        await posted( request => request.body?.kind === `prefs` && request.body.patch?.view?.loop_countdown === false )
+        await page.waitForFunction( css => !document.querySelector( css ), {}, `${ row } [data-ring]` )
+        await toggle()
+        await page.waitForSelector( `${ row } [data-loop-chip]` )
+        await page.keyboard.press( `Escape` )
+
+        // The chip opens its thread (a yaml rule loop has no queue item to show)
+        await page.click( `${ row } [data-loop-chip]` )
+        await page.waitForFunction( () => location.pathname === `/t/th-triage` )
+
+        // A --loop thread: the chip asks for the queue; here we open it ourselves
+        await go( page, `/t/th-wait` )
+        await page.waitForSelector( `button[aria-controls="queue-panel"]` )
+        await page.click( `button[aria-controls="queue-panel"]` )
+        await page.waitForSelector( `#queue-panel [aria-label="Queued messages"]` )
+        // Launch default as the placeholder (the monitor's loop_idle_s)
+        assert.equal( await page.$eval( `#queue-panel input[type="number"]`, input => input.placeholder ), `5` )
+
+        // After idle: minutes in, idle_s out
+        await page.$eval( `#queue-panel input[type="number"]`, input => input.focus() )
+        await page.keyboard.type( `2` )
+        await page.keyboard.press( `Enter` )
+        const wait = await posted( request => request.body?.op === `update` && request.body.item?.idle_s === 120 )
+        assert.deepEqual( Object.keys( wait.body.item ).sort(), [ `id`, `idle_s` ] )
+
+        // Run now: confirm shows exactly what will be typed, then the trigger op
+        await page.click( `#queue-panel button[aria-label="Run loop now"]` )
+        await page.waitForSelector( `dialog[open] [aria-label="Prompts to send"]` )
+        assert.match( await text_of( page, `dialog[open] [aria-label="Prompts to send"]` ), /LoopContinue with LOOP\.md/ )
+        await page.click( `dialog[open] [data-confirm]` )
+        await posted( request => request.body?.op === `run_loop` )
+        await page.waitForFunction( () => document.querySelector( `#queue-panel` )?.textContent.includes( `runs at next idle` ) )
+        assert.equal( await page.$( `#queue-panel button[aria-label="Run loop now"]` ), null )
+    } )
+
     await step( `composer history: ↑/↓ walk sent messages and restore the draft`, async () => {
         // Fresh composer: earlier steps' sends from this page would be recallable too
         await go( page, `/` )
@@ -1094,6 +1145,12 @@ try {
         assert.doesNotMatch( panel, /Sort|Group by repo/ )
         assert.match( panel, /Select threads/ )
         await page.keyboard.press( `Escape` )
+        // Its view validator predates loop_countdown: view patches leave the key out
+        await page.$eval( `button[aria-label="Group Threads by repo"]`, button => button.click() )
+        const view = ( await posted( request => request.body?.kind === `prefs` && request.body.patch.view ) ).body.patch.view
+        assert.equal( `loop_countdown` in view, false )
+        await page.$eval( `button[aria-label="Group Threads by repo"]`, button => button.click() )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.group_repo === true )
     } )
 
     await step( `sections: Loops and Archive sort and group on their own`, async () => {

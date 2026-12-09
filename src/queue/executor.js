@@ -12,7 +12,9 @@ import { forceable, interruptible } from '../threads/readiness.js'
  *              work in progress but never into a dialog; busy=now (a
  *              person's Send now) also skips the settle and unreadable
  *              screens, still never a dialog, login or limit
- *   2. else the repeat item, once ready for the loop idle timeout
+ *   2. else the repeat item, once ready for repeat_wait_s: the settle for a
+ *        later === step or after a Run now, else its own idle_s or the loop
+ *        idle timeout
  *   3. else nothing: the monitor's idle rules get their turn
  */
 
@@ -20,11 +22,23 @@ import { forceable, interruptible } from '../threads/readiness.js'
 export const IDLE_SETTLE_S = 5
 
 /**
+ * Seconds of readiness before the repeat item goes: the settle for a later
+ * === step or after a Run now, else its own idle_s, else the launch's loop
+ * timeout. The one rule both delivery and the web countdown follow.
+ * @param {Object} repeat - The repeat item
+ * @param {number} loop_idle_s - Launch default
+ * @returns {number}
+ */
+export const repeat_wait_s = ( repeat, loop_idle_s ) => repeat.run_now || repeat.segment ? IDLE_SETTLE_S
+    // A hand-edited store may hold junk: only a whole number of seconds counts
+    : Number.isInteger( repeat.idle_s ) && repeat.idle_s > 0 ? repeat.idle_s : loop_idle_s
+
+/**
  * @param {Object} queue - Queue document
  * @param {Object} context
  * @param {Object} context.readiness - `{ ready, blocked }`
  * @param {number} context.ready_for_s - Seconds the thread has been ready
- * @param {number} context.loop_idle_s - Repeat item's idle timeout
+ * @param {number} context.loop_idle_s - Repeat item's idle timeout (its own idle_s wins)
  * @param {number} [context.now=Date.now()] - Epoch ms
  * @param {boolean} [context.frozen=false] - Frozen panes never take input
  * @returns {{ item: Object, interrupt: boolean }|null}
@@ -57,8 +71,7 @@ export const select_queue_item = ( queue, { readiness, ready_for_s, loop_idle_s,
     }
 
     const repeat = pending.find( item => item.trigger === `repeat` )
-    if( repeat?.segment && settled ) return { item: repeat, interrupt: false }
-    if( repeat && readiness.ready && ready_for_s >= loop_idle_s ) return { item: repeat, interrupt: false }
+    if( repeat && readiness.ready && ready_for_s >= repeat_wait_s( repeat, loop_idle_s ) ) return { item: repeat, interrupt: false }
 
     return null
 

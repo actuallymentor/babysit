@@ -319,8 +319,8 @@ export function RepoGroups( { section, groups, grouped, folded, toggle_fold, ren
     } )
 }
 
-// Soonest known next run across loops (repeat timers publish no time yet)
-const soonest = rows => rows.map( row => row.session.queue.next_at ).filter( Boolean ).sort()[ 0 ] || null
+// Soonest known next run across loops: the loop countdown, else a timed item
+const soonest = rows => rows.map( row => row.session.queue.loop_at || row.session.queue.next_at ).filter( Boolean ).sort()[ 0 ] || null
 
 // Line 2 of an archived thread (after when it wakes): repo (unless its group says it), queue and disk
 const archive_details = ( thread, with_repo ) => [
