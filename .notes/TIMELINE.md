@@ -356,3 +356,4 @@
   - Declined: same-origin sha512, shared volume token, onboarding prompt deferral.
   - Not pushed.
 - 2026-12-09: 2.34.0 (web 0.60.0; drafted as 2.26.0) on branch feat/new-thread-keyboard off origin/main: new-thread sheet keyboard-first (opens on repo search, likely repo highlighted, Enter/Tab confirm → first message). User: build, don't deploy. Committed locally, not pushed. (The babysit/20261209-* session branch sat on feat/host-mode-p2-p4 at 2.17.0, so work moved to main.)
+- 2026-12-09: Merged main (2.33.2) into feat/new-thread-keyboard → 2.34.0 (web 0.60.0); PR #24 opened, mergeable, not merged/deployed. gh GraphQL (pr edit/view) needs read:org, token lacks it: use `gh api` REST.
