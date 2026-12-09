@@ -9,15 +9,23 @@
  * snapshots the history, so messages landing mid-browse never shift entries.
  */
 
+// Entry times are ms; pending sends may carry ISO strings
+const stamp = at => typeof at === `number` ? at : Date.parse( at ) || 0
+
 /**
- * Sent texts, oldest first, each kept once at its latest position.
- * @param {string[]} texts - Sent messages, oldest first
- * @returns {string[]} History
+ * Sent texts in time order, each kept once at its latest send. Sources mix
+ * (journal, pending sends, this composer), so order comes from `at`, not position.
+ * @param {{ text: string, at?: number|string }[]} items - Sent messages, any order
+ * @returns {string[]} History, oldest first
  */
-export const message_history = texts => {
+export const message_history = items => {
     const seen = new Set()
-    return texts
-        .filter( text => text?.trim() )
+    return items
+        .filter( item => item?.text?.trim() )
+        .map( ( item, index ) => ( { text: item.text, at: stamp( item.at ), index } ) )
+        // Stable: equal times keep their given order
+        .sort( ( first, second ) => first.at - second.at || first.index - second.index )
+        .map( item => item.text )
         .reverse()
         .filter( text => !seen.has( text ) && seen.add( text ) )
         .reverse()

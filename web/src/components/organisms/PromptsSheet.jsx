@@ -7,15 +7,14 @@ import { new_request_id } from '../../modules/data.js'
 import { patch_prefs, set_ui } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
 
-// Host limits (protocol.js): 32 prompts, 80-char names, 16 KiB bodies without
-// control or bidi characters, and the whole list travels in one 24 KiB
-// request, so keep the total comfortably under it
+// Host limits (protocol.js): 32 prompts, 80-char names, bodies without control
+// or bidi characters. The whole list travels in one /api/host request, which
+// the web server caps at 17 KiB, so the list gets 16 KiB and the envelope the rest
 const MAX_PROMPTS = 32
 const MAX_NAME = 80
-const MAX_BODY_BYTES = 16 * 1_024
-const MAX_TOTAL_BYTES = 22 * 1_024
+const MAX_TOTAL_BYTES = 16 * 1_024
 const UNSAFE_BODY = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
-const UNSAFE_NAME = /[\u0000-\u001f\u007f-\u009f]/u
+const UNSAFE_NAME = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u2028\u2029]|\p{Cs}/u
 const bytes = text => new TextEncoder().encode( text ).length
 
 const List = styled.div`
@@ -59,8 +58,7 @@ const problem = prompts => {
     if( prompts.some( prompt => !prompt.name.trim() ) ) return `Every prompt needs a name`
     if( prompts.some( prompt => !prompt.body.trim() ) ) return `Every prompt needs a body`
     if( prompts.some( prompt => UNSAFE_NAME.test( prompt.name ) || UNSAFE_BODY.test( prompt.body ) ) ) return `Remove control or text-direction characters`
-    if( prompts.some( prompt => bytes( prompt.body ) > MAX_BODY_BYTES ) ) return `A prompt is too long (16 KB max)`
-    if( bytes( JSON.stringify( prompts ) ) > MAX_TOTAL_BYTES ) return `Prompts are too long in total (22 KB max)`
+    if( bytes( JSON.stringify( prompts ) ) > MAX_TOTAL_BYTES ) return `Prompts are too long in total (16 KB max)`
     return ``
 }
 

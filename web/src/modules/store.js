@@ -30,7 +30,10 @@ const write_storage = ( key, value ) => {
     } catch { /* Private mode or quota: the app works without the cache */ }
 }
 
-const cached = read_storage( SNAPSHOT_KEY, null )
+// A copy saved by an older version may lack newer prefs fields: fill defaults under it
+// (not normalize_prefs again: its time parsing would null the stored ms stamps)
+const stored = read_storage( SNAPSHOT_KEY, null )
+const cached = stored && { ...stored, prefs: { ...normalize_prefs( null ), ...stored.prefs } }
 
 let state = {
     snapshot: cached,

@@ -262,6 +262,13 @@ try {
         assert.equal( await page.evaluate( () => localStorage.getItem( `babysit-draft:th-run` ) ), `half typed` )
         await page.keyboard.press( `ArrowDown` )
         assert.equal( await value(), `half typed` )
+        // Sending a recalled message brings the stashed draft back
+        await page.keyboard.press( `ArrowUp` )
+        await page.keyboard.press( `ArrowUp` )
+        assert.equal( await value(), `Run the full suite` )
+        await page.keyboard.press( `Enter` )
+        await posted( request => request.path === `/api/sessions/bs-run/messages` && request.body.text === `Run the full suite` )
+        await page.waitForFunction( selector => document.querySelector( selector ).value === `half typed`, {}, box )
         // A sent message becomes the newest entry
         await page.$eval( box, element => element.select() )
         await page.keyboard.press( `Backspace` )

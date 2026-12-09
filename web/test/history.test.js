@@ -16,8 +16,19 @@ const press = ( keys, { text = ``, caret = text.length, history = HISTORY } = {}
     return { text, moved: true, state }
 }
 
-test( `message_history keeps each text once at its latest position`, () => {
-    assert.deepEqual( message_history( [ `a`, `b`, `a`, ``, `  `, `c` ] ), [ `b`, `a`, `c` ] )
+const at = ( ...texts ) => texts.map( ( text, index ) => ( { text, at: index } ) )
+
+test( `message_history keeps each text once at its latest send`, () => {
+    assert.deepEqual( message_history( at( `a`, `b`, `a`, ``, `  `, `c` ) ), [ `b`, `a`, `c` ] )
+} )
+
+test( `message_history orders mixed sources by time, not position`, () => {
+    // Journal A, B, C (C from another device) and local echoes of A, B sent earlier
+    const journal = [ { text: `A`, at: 1 }, { text: `B`, at: 2 }, { text: `C`, at: 3 } ]
+    const sends = [ { text: `A`, at: `1970-01-01T00:00:00.001Z` }, { text: `B`, at: 2 } ]
+    assert.deepEqual( message_history( [ ...journal, ...sends ] ), [ `A`, `B`, `C` ] )
+    // A resend of an old text moves it to the end at once
+    assert.deepEqual( message_history( [ ...journal, { text: `A`, at: 4 } ] ), [ `B`, `C`, `A` ] )
 } )
 
 test( `↑ in an empty box recalls newest, then older`, () => {

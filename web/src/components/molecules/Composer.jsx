@@ -135,7 +135,7 @@ const QueueMenu = styled.fieldset`
  * @param {Object} [props.chip] - Queue chip for the action row
  * @param {string} [props.title] - The thread's display name, for the placeholder
  * @param {boolean} [props.wakes=false] - Archived thread on a dispatcher that wakes: sending wakes it with the message
- * @param {string[]} [props.history] - Sent messages, oldest first, for ↑/↓ recall
+ * @param {Object[]} [props.history] - Sent messages `{ text, at }`, any order, for ↑/↓ recall
  */
 export function Composer( { session, thread_id, answer, clear_answer, textarea_ref, chip = null, title, wakes = false, history = [] } ) {
 
@@ -155,9 +155,9 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
     const browse_ref = useRef( fresh_history() )
     // Sent from this composer: recallable at once, until the server echoes them back
     const [ own_sends, set_own_sends ] = useState( [] )
-    const recallable = message_history( [ ...history, ...own_sends.filter( sent => !history.includes( sent ) ) ] )
+    const recallable = message_history( [ ...history, ...own_sends ] )
     const caret_ref = useRef( null )
-    const remember_own = sent => set_own_sends( current => [ ...current, sent ] )
+    const remember_own = sent => set_own_sends( current => [ ...current, { text: sent, at: Date.now() } ] )
     const { prefs, fleet } = use_model()
 
     // While browsing, the stored draft is the stashed one, never a recalled message
@@ -190,12 +190,13 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
     // Clear only what was sent: anything typed or attached while the request
     // was in flight stays in the composer
     const reset = ( sent_text, sent_attachments ) => {
-        // Browsing restarts only when the box really cleared, not mid-recall
-        set_text( current => {
-            if( current !== sent_text ) return current
+        // Only when the box still holds what was sent: browsing restarts, and a
+        // draft stashed by ↑ comes back instead of being lost with the recall
+        if( editor.current?.value === sent_text ) {
+            const draft = history_draft( browse_ref.current, `` )
             browse_ref.current = fresh_history()
-            return ``
-        } )
+            set_text( draft )
+        }
         set_attachments( current => current.filter( attachment => !sent_attachments.includes( attachment ) ) )
         set_queueing( false )
         request_ref.current = null
