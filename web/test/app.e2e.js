@@ -594,7 +594,7 @@ try {
         assert.ok( close.body.epoch )
     } )
 
-    await step( `keyboard: j/k cursor, Enter opens, ? help, ⌘K palette`, async () => {
+    await step( `keyboard: j/k cursor, Enter opens, ? help, ⌘K palette, ⌘H board`, async () => {
         await go( page, `/` )
         await page.waitForSelector( `#needs-heading + ul [data-thread]` )
         await page.focus( `body` )
@@ -629,6 +629,21 @@ try {
         await page.type( `dialog[open] input`, `density` )
         assert.doesNotMatch( await text_of( page, `dialog[open]` ), /Density/ )
         await page.keyboard.press( `Escape` )
+
+        // ⌘H / Ctrl+H goes home to the board, even from the composer
+        await go( page, `/t/th-done` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        for( const modifier of [ `Control`, `Meta` ] ) {
+            await go( page, `/t/th-done` )
+            await page.waitForFunction( () => location.pathname === `/t/th-done` )
+            // Works mid-typing too
+            await page.waitForSelector( `main textarea` )
+            await page.focus( `main textarea` )
+            await page.keyboard.down( modifier )
+            await page.keyboard.press( `KeyH` )
+            await page.keyboard.up( modifier )
+            await page.waitForFunction( () => location.pathname === `/` )
+        }
     } )
 
     await step( `prefs: view toggles are host requests`, async () => {
