@@ -440,7 +440,11 @@ export const ingest_source = async ( { thread_id, agent, ident = ``, roots, run_
         const output = await run_python( READ_INCREMENT, [ agent, safe_ident, known ? JSON.stringify( known ) : ``, ...roots ] )
         if( output.length > MAX_OUTPUT_BYTES ) throw new Error( `Transcript increment too large` )
         const read = JSON.parse( output )
-        if( read.error ) log.debug( `Ingest for ${ thread_id }: ${ read.error }` )
+        if( read.error ) {
+            log.debug( `Ingest for ${ thread_id }: ${ read.error }` )
+            // The reader hit a file or database error: callers can't trust "nothing new"
+            result.error = read.error
+        }
         if( !read.source ) break
 
         // A different session than the remembered one keeps only its own carry-over

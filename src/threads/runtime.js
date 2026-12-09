@@ -216,6 +216,8 @@ export const create_thread_runtime = ( {
     // the thread when it can read transcripts: `turn_finished` (its old stamp
     // point) asks for a flush that settles it. Counters tie a verdict to its turn
     let turns_finished = 0
+    // The newest launch-event turn the monitor observed (open = an approval dialog's idle)
+    let last_turn = null
     let turns_started = 0
     let turn_replies = []
 
@@ -261,6 +263,7 @@ export const create_thread_runtime = ( {
         let failed = false
         ingest_task = ingest_source( { thread_id, agent: session.agent, ident: identity() || ``, roots, run_python, flush, store } )
             .then( result => {
+                if( result.error ) failed = true
                 // A read that straddled a turn start can't tell whose replies these are:
                 // none count (a turn with none to judge goes unread)
                 if( started === turns_started ) turn_replies.push( ...result.entries.filter( entry => entry.kind === `reply` ) )
@@ -571,6 +574,7 @@ export const create_thread_runtime = ( {
 
             const tick_at = now()
             const elapsed = Math.min( tick_at - last_tick_at, MAX_TICK_S * 1_000 )
+            last_turn = turn
             last_tick_at = tick_at
             if( activity === `idle` ) idle_ms += elapsed
             else {
@@ -685,7 +689,11 @@ export const create_thread_runtime = ( {
         /** The monitor saw a turn finish (its unread stamp point): read the replies, then decide */
         turn_finished() {
             turns_finished++
-            wake( { flush: true, settle: { finished: turns_finished, started: turns_started } } )
+            // An approval dialog reads idle while its launch turn is still open:
+            // no flush (it would promote commentary to the final reply); nothing
+            // read means unread, right for a dialog waiting on you
+            const open = Boolean( last_turn?.reports_turns ) && [ `open`, `blocked` ].includes( last_turn.state )
+            wake( { flush: !open, settle: { finished: turns_finished, started: turns_started } } )
         },
 
         /** The monitor saw a new turn start: an unsettled verdict is moot, replies start over */

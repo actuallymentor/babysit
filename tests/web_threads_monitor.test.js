@@ -1024,6 +1024,7 @@ describe( `where-we're-at refresh action`, () => {
             const python = host_python( { run_command: async ( command, args ) => execFileSync( command, args, { encoding: `utf8` } ) } )
             let inflight = 0
             let broken = false
+            let erroring = false
             const stamped = []
             const runtime = create_thread_runtime( {
                 session: { babysit_id: `b-q`, thread_id: `t-q`, agent: `claude`, tmux_session: `babysit_q`, original_pwd: join( dir, `repo` ) },
@@ -1038,6 +1039,7 @@ describe( `where-we're-at refresh action`, () => {
                             throw new Error( `docker exec failed` )
                         }
                         try {
+                            if( erroring ) return JSON.stringify( { error: `database is locked` } )
                             return await python( ...args )
                         } finally {
                             inflight--
@@ -1051,7 +1053,7 @@ describe( `where-we're-at refresh action`, () => {
                 while( inflight )
                 await new Promise( resolve => setTimeout( resolve, 30 ) )
             }
-            return { runtime, write, stamped, drain, fail: () => broken = true }
+            return { runtime, write, stamped, drain, fail: () => broken = true, error: () => erroring = true }
         }
 
         it( `a turn whose replies are all muted stays read; a real reply stamps unread`, async () => {
@@ -1129,6 +1131,29 @@ describe( `where-we're-at refresh action`, () => {
             runtime.summarize()
             await drain()
             fail()
+            runtime.turn_finished()
+            await drain()
+            expect( stamped ).toEqual( [ `babysit_q` ] )
+        } )
+
+        it( `an approval dialog (idle, launch turn still open) stamps unread without flushing commentary`, async () => {
+            const { runtime, write, stamped, drain } = setup()
+            write( [ user( `u1`, `deploy` ), reply( `a1`, `m1`, `idle` ) ] )
+            runtime.observe( { screen: ``, activity: `idle`, turn: { state: `blocked`, seq: 1, reports_turns: true } } )
+            await drain()
+            runtime.turn_finished()
+            await drain()
+            expect( stamped ).toEqual( [ `babysit_q` ] )
+            // The pending text stayed pending: not journaled as the turn's reply
+            expect( read_journal( `t-q`, { root: join( dir, `threads` ) } ).filter( entry => entry.kind === `reply` ) ).toEqual( [] )
+        } )
+
+        it( `a reader error counts as a failed read`, async () => {
+            const { runtime, write, stamped, drain, error } = setup()
+            write( [ user( `u1`, `go` ), reply( `a1`, `m1`, `idle` ), user( `u2`, `go on` ) ] )
+            runtime.summarize()
+            await drain()
+            error()
             runtime.turn_finished()
             await drain()
             expect( stamped ).toEqual( [ `babysit_q` ] )

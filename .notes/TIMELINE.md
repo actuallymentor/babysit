@@ -373,3 +373,4 @@
 - 2026-12-09T18:36Z Muted replies no longer mark unread: runtime clears tmux unread stamp after turn-end ingest when newest reply is muted (protocol muted_reply).
 - 2026-12-09T18:48Z Council on c6b132b (personas 4-7, models 4-6): clear-after-stamp raced (stale tail wiped later turns' unread, flash). Replaced with deferred stamp: monitor hands the unread decision to the thread runtime (turn_finished/turn_started counters, settle flush).
 - 2026-12-09T18:55Z Council round 2 on d2e925a (personas 6-8, models 5-7): snapshot at finish, replies reset per turn + straddling reads dropped, failed read = unread, monitor seams extracted (unread_seams) + tested.
+- 2026-12-09T19:00Z Elite round 2 (Astra 6): reader read.error = failed; approval-dialog idle (open/blocked launch turn) settles without flush. Accepted unread-leaning gaps.
