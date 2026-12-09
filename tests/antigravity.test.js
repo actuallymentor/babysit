@@ -48,6 +48,22 @@ describe( `antigravity screen`, () => {
         expect( composer_text( TRUST ) ).toBeNull()
     } )
 
+    it( `reads agy 1.5.27's mode hint as an empty composer`, () => {
+        const hints = [
+            `Auto mode: edits & safe commands auto-approved (shift+tab to cycle)`,
+            `Plan mode: research & plan only (shift+tab to cycle)`,
+            `Accept-edits mode: file edits auto-approved (shift+tab to cycle)`,
+            `Best-of-N mode: parallel arms, /model to pick models (shift+tab to cycle)`,
+        ]
+        for( const hint of hints ) {
+            expect( composer_text( pane( hint ) ) ).toBe( `` )
+            expect( agent_activity( pane( hint ), `antigravity` ) ).toBe( `idle` )
+            expect( antigravity.initial_prompt_ready( pane( hint ) ) ).toBe( true )
+        }
+        // Text around a hint is a draft
+        expect( composer_text( pane( `fix this\nAuto mode: x (shift+tab to cycle)` ) ) ).not.toBe( `` )
+    } )
+
     it( `knows idle, running and startup screens`, () => {
         expect( agent_activity( IDLE, `antigravity` ) ).toBe( `idle` )
         expect( agent_activity( WORKING, `antigravity` ) ).toBe( `running` )

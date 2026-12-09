@@ -5,8 +5,9 @@
  * Run: `npm run build --prefix web && node web/test/app.e2e.js`
  */
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import { start_fixture_server } from '../dev/fixture-server.js'
 import { opencode_screen } from '../../src/agents/screens/opencode.js'
@@ -21,6 +22,13 @@ const errors = []
 // ── Helpers ─────────────────────────────────────────────────────────
 
 const wait = ms => new Promise( done => setTimeout( done, ms ) )
+
+// A file on disk for <input type=file>
+const write_temp = ( name, bytes ) => {
+    const path = join( mkdtempSync( join( tmpdir(), `babysit-e2e-` ) ), name )
+    writeFileSync( path, bytes )
+    return path
+}
 
 // Layout checks after a sheet opens or lifts: wait for the open dialog's own
 // finite animations to end, not a fixed guess. Status pulses loop forever.
@@ -221,6 +229,21 @@ try {
         await click_text( page, `button`, `Drop` )
         const ack = await posted( request => request.body?.op === `ack_uncertain` )
         assert.equal( ack.body.resolution, `drop` )
+    } )
+
+    await step( `attach image: the chip previews the picked file under the real CSP`, async () => {
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `[aria-label="Attach image"]` )
+        // 1×1 red PNG; the chip's preview is a blob: URL the CSP must allow
+        const png = Buffer.from( `iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==`, `base64` )
+        const input = await page.$( `input[type="file"][accept^="image/"]` )
+        await input.uploadFile( write_temp( `preview.png`, png ) )
+        await posted( request => request.path === `/api/uploads` )
+        await page.waitForFunction( () => {
+            const image = document.querySelector( `form[aria-label="Composer"] img[src^="blob:"]` )
+            return image?.complete && image.naturalWidth > 0
+        }, { timeout: 5_000 } )
+        await page.click( `[aria-label="Remove preview.png"]` )
     } )
 
     await step( `queue: Send now turns an on-idle ask item into an immediate delivery`, async () => {

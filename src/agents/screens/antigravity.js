@@ -8,6 +8,11 @@ import { pane_tail, unsupported, wait_for } from '../../control/terminal_kit.js'
 
 const RULE = /^\s*─{20,}\s*$/
 
+// agy 1.5.27 fills the empty composer with a grey hint for the current
+// permission mode (`Auto mode: … (shift+tab to cycle)`, also Plan, Accept-edits,
+// Best-of-N). The pane arrives ANSI-free, so a lone hint row counts as empty
+const MODE_HINT = /^[\w-]+ mode: .+\(shift\+tab to cycle\)$/
+
 // The composer's text ('' when empty) or null: `> …` rows between the last two rules
 const composer_text = screen => {
     const rows = screen.trimEnd().split( `\n` ).slice( -12 )
@@ -18,7 +23,8 @@ const composer_text = screen => {
     const body = rows.slice( top + 1, bottom )
     const first = body[ 0 ]?.match( /^>\s?(.*)$/ )
     if( !first ) return null
-    return [ first[ 1 ], ...body.slice( 1 ) ].join( `\n` ).trim()
+    const text = [ first[ 1 ], ...body.slice( 1 ) ].join( `\n` ).trim()
+    return MODE_HINT.test( text ) ? `` : text
 }
 
 // Footer below the composer: `? for shortcuts` when idle (or a custom
