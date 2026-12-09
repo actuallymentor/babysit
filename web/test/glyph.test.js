@@ -3,8 +3,8 @@ import test from 'node:test'
 import { glyph_state } from '../src/modules/triage.js'
 
 // A row as build_rows makes it; `loop` sets the monitor's loop verdict
-const row = ( { needs = null, activity = `idle`, status = null, loop = false, pending = false } = {} ) => ( {
-    needs, pending,
+const row = ( { needs = null, raw_need = null, activity = `idle`, status = null, loop = false, pending = false } = {} ) => ( {
+    needs, raw_need, pending,
     session: { activity, status, loop, modifiers: [] },
 } )
 
@@ -25,4 +25,10 @@ test( `loops show live states like threads, rest as the loop glyph, never unread
     // Unread is a loop's routine
     assert.equal( glyph_state( row( { loop: true, needs: `turn`, activity: `idle` } ) ), `loop` )
     assert.equal( glyph_state( row( { loop: true, needs: `done`, activity: `running` } ) ), `running` )
+
+    // A question the Needs-you toggles keep out still shows on the loop; a dry queue is routine
+    assert.equal( glyph_state( row( { loop: true, raw_need: `question` } ) ), `question` )
+    assert.equal( glyph_state( row( { loop: true, raw_need: `dry` } ) ), `loop` )
+    // Threads only show escalated needs
+    assert.equal( glyph_state( row( { raw_need: `done`, activity: `idle` } ) ), `idle` )
 } )

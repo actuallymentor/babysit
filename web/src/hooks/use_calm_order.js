@@ -35,10 +35,11 @@ export const use_freeze = ( hold_ms = 5_000 ) => {
 // Latest activity of a group = its freshest row
 const group_recent = group => Math.max( 0, ...group.rows.map( row => row.recent_at || 0 ) )
 
-// A group's score = its best known row score, null when none is known
+// A group's score = its best row score; null (holds its place) while any row is unknown,
+// so a repo does not sink when its soonest loop starts running
 const group_score = ( group, score ) => {
-    const known = group.rows.map( score ).filter( value => value !== null && value !== undefined )
-    return known.length ? Math.max( ...known ) : null
+    const scores = group.rows.map( score )
+    return scores.some( value => value === null || value === undefined ) ? null : Math.max( ...scores )
 }
 
 /**

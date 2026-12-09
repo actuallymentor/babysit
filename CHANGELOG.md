@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.36.4 — 2026-12-09
+
+### Fixed
+- Web: a loop waiting on a question shows the question glyph even with "+ Loops" off (the Needs-you toggle had hidden it); a dry queue stays routine on a loop
+- Web Loops (Next run): order settles on the countdown only, so a timed message no longer moves a loop mid-run; a repo holds its place while one of its loops runs; a new loop slots in without displacing a running one
+
 ## 2.36.3 — 2026-12-09
 
 ### Fixed

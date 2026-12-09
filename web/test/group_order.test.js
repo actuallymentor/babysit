@@ -95,3 +95,10 @@ test( `an unknown score is no wall: known rows settle around it`, () => {
     const tier = entry => entry.pinned ? 0 : 10
     assert.deepEqual( ids( settle_rows( [ `a`, `b` ], [ loop( `a`, 1 ), loop( `b`, null, { pinned: true } ) ], tier, ROW_MARGIN_MS, next ) ), [ `b`, `a` ] )
 } )
+
+test( `a new loop slots in among the known ones; a running loop keeps its slot`, () => {
+    const next = entry => entry.next ?? null
+    const loop = ( thread_id, next_min ) => ( { thread_id, next: next_min === null ? null : -next_min * MIN } )
+    // [running, 1m] on screen, a loop due in an hour appears: it goes last, running stays first
+    assert.deepEqual( ids( settle_rows( [ `r`, `a` ], [ loop( `r`, null ), loop( `a`, 1 ), loop( `n`, 60 ) ], flat, ROW_MARGIN_MS, next ) ), [ `r`, `a`, `n` ] )
+} )

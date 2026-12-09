@@ -94,20 +94,21 @@ export const settle_rows = ( remembered, rows, tier_of, margin_ms = ROW_MARGIN_M
 
     const kept = [ ...new Set( remembered ) ].filter( id => by_id.has( id ) ).map( id => by_id.get( id ) )
     const fresh = rows.filter( row => !kept.includes( row ) )
-    const placed = fresh.reduce( ( list, row ) => {
-        const at = list.findIndex( other => ahead( row, other ) )
-        return at < 0 ? [ ...list, row ] : [ ...list.slice( 0, at ), row, ...list.slice( at ) ]
-    }, kept )
-
-    // Tiers win at once (stable, so order inside a tier is kept)
-    const tiered = placed.map( ( row, index ) => ( { row, index } ) )
+    // Tiers win at once (stable, so the order inside a tier is kept)
+    const by_tier = list => list.map( ( row, index ) => ( { row, index } ) )
         .sort( ( first, second ) => tier_of( first.row ) - tier_of( second.row ) || first.index - second.index )
         .map( ( { row } ) => row )
+    const insert = ( list, row ) => {
+        const at = list.findIndex( other => ahead( row, other ) )
+        return at < 0 ? [ ...list, row ] : [ ...list.slice( 0, at ), row, ...list.slice( at ) ]
+    }
 
-    // Unknown scores hold their slot; the known rows settle around them, passing
-    // the known row above only with a clear lead. Each swap fixes one inversion, so the passes end
-    const movable = tiered.filter( known )
+    // Unknown scores hold their slot; the known rows (new ones slotted in among
+    // them) settle around them, passing the known row above only with a clear lead
+    const movable = fresh.filter( known ).reduce( insert, by_tier( kept.filter( known ) ) )
     const outranks = ( second, first ) => tier_of( second ) === tier_of( first ) && score( second ) - score( first ) > margin_ms
+
+    // Each swap fixes one inversion, so the passes end
     let moved = true
     while( moved ) {
         moved = false
@@ -118,7 +119,11 @@ export const settle_rows = ( remembered, rows, tier_of, margin_ms = ROW_MARGIN_M
         }
     }
 
+    // Refill: unknown rows at their old index, extra known rows after, new unknown rows last
     let next = 0
-    return tiered.map( row => known( row ) ? movable[ next++ ] : row )
+    const refilled = kept.map( row => known( row ) ? movable[ next++ ] : row )
+    const order = [ ...refilled, ...movable.slice( next ), ...fresh.filter( row => !known( row ) ) ]
+
+    return by_tier( order )
 
 }

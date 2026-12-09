@@ -68,13 +68,13 @@ export const needs_of = ( session, asks = [], view = {} ) => {
     return escalates( session, need, view ) ? need : null
 }
 
-// Unread needs: a loop's turns are its routine, never news
-const UNREAD_NEEDS = [ `done`, `turn` ]
+// A loop's routine (unread turns, a dry queue): never shown on its glyph
+const LOOP_ROUTINE = [ `done`, `turn`, `dry` ]
 
 /**
  * The one state a glyph shows: a needs reason outranks host status, then
- * observed activity. Loops show the same states, minus unread; a loop at
- * rest between runs shows the loop glyph.
+ * observed activity. Loops show the same states (a question the Needs-you
+ * toggles hide included) minus their routine; a loop at rest shows the loop glyph.
  */
 export const glyph_state = row => {
 
@@ -82,7 +82,9 @@ export const glyph_state = row => {
     if( row.pending ) return `starting`
 
     const loop = is_loop( session )
-    const need = loop && UNREAD_NEEDS.includes( row.needs ) ? null : row.needs
+    // Loops show any need, escalated or not, except their routine
+    const loop_need = row.needs || row.raw_need
+    const need = loop ? LOOP_ROUTINE.includes( loop_need ) ? null : loop_need : row.needs
     if( need || session?.status ) return need || session.status
 
     if( !loop ) return session?.activity || `closed`
@@ -121,6 +123,9 @@ export const build_rows = ( sessions, prefs, asks, server_needs = null ) => sess
     const server_need = server_needs && server_needs.get( session.session_id )
     const needs = server_needs ? escalates( session, server_need, prefs.view ) ? server_need : null : needs_of( session, asks, prefs.view )
     return {
+        // Unfiltered by the Needs-you toggles: a loop's glyph still shows its question.
+        // With a ranking server, asks are its call; the monitor's own facts still count
+        raw_need: server_needs ? server_need || raw_need( session, [] ) : raw_need( session, asks ),
         key: session.thread_id,
         thread_id: session.thread_id,
         session,

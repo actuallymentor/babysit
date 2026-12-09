@@ -101,12 +101,13 @@ export const sort_loops = ( rows, sort_rows, sort ) => sort !== `next`
 
 /**
  * Calm-order score for the Next run sort: sooner runs score higher; a loop
- * with no published time (running now: loop_at is gone mid-run) is unknown, so it
- * holds its place instead of dropping to the bottom mid-run.
+ * without a countdown (running, a dialog, something queued first) is unknown,
+ * so it holds its place mid-run. Only `loop_at`: a timed item's `next_at`
+ * standing in once the countdown clears would move it.
  * @param {Object} row - Loop row
  * @returns {number|null}
  */
-export const next_score = row => next_run( row ) ? -next_run( row ) : null
+export const next_score = row => time( row.session?.queue?.loop_at ) ? -time( row.session.queue.loop_at ) : null
 
 /**
  * Sort archived threads: last archived first, soonest wake first, or
