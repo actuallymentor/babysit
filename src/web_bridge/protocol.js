@@ -294,7 +294,7 @@ export const muted_error = pattern => {
 
 /**
  * Whether a reply matches a muted pattern list: plain text when the reply IS
- * that text (case, outer spaces and punctuation ignored), a /regex/ on replies
+ * exactly that text (literal; surrounding whitespace ignored), a /regex/ on replies
  * up to 500 characters. Mirrors web/src/modules/muted.js `muted_by`; the host
  * uses it to keep muted turns from marking a session unread.
  * @param {string[]} patterns - Prefs `muted`
@@ -303,10 +303,9 @@ export const muted_error = pattern => {
  */
 export const muted_reply = ( patterns, text ) => {
     if( typeof text !== `string` || !text || !Array.isArray( patterns ) ) return false
-    const bare = value => value.trim().toLowerCase().replace( /^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, `` )
     return patterns.filter( pattern => !muted_error( pattern ) ).some( pattern => {
         const regex = pattern.match( MUTED_REGEX )
-        if( !regex ) return text.length <= bare( pattern ).length + 64 && bare( text ) === bare( pattern )
+        if( !regex ) return text.length <= pattern.length + 64 && text.trim() === pattern.trim()
         return text.length <= 500 && new RegExp( regex[1], regex[2] ).test( text )
     } )
 }

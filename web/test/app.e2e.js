@@ -562,8 +562,8 @@ try {
         await page.waitForSelector( `[data-turn]` )
         const timeline = await text_of( page, `[aria-label="Timeline"]` )
         for( const run of [ `Run 1`, `Run 2`, `Run 3`, `Loop: Continue with LOOP.md`, `Loop run sent` ] ) assert.match( timeline, new RegExp( run ) )
-        // The fourth run replied `Idle.`: muted by default (host prefs), folded into one quiet line
-        assert.doesNotMatch( timeline, /Run 4|Idle\./ )
+        // The fourth run replied `idle`: muted by default (host prefs), folded into one quiet line
+        assert.doesNotMatch( timeline, /Run 4/ )
         assert.match( timeline, /1 muted reply/ )
     } )
 

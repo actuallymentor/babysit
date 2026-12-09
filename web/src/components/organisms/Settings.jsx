@@ -258,7 +258,7 @@ function MutedPane() {
     if( !editable ) return <Hint>Update the host (babysit update) to mute replies.</Hint>
 
     return <>
-        <Hint>Agent replies that say exactly this are folded into one quiet line you can open, and don't mark the thread unread. Case and punctuation don't matter. Your own messages always show. Advanced: <code>/regex/i</code> with one repeat (<code>*</code> <code>+</code> <code>?</code> <code>{ `{}` }</code>), tested on replies up to 500 characters.</Hint>
+        <Hint>Agent replies that say exactly this are folded into one quiet line you can open, and don't mark the thread unread. Exact match: case and punctuation count. Your own messages always show. Advanced: <code>/regex/i</code> with one repeat (<code>*</code> <code>+</code> <code>?</code> <code>{ `{}` }</code>), tested on replies up to 500 characters.</Hint>
         { muted.length > 0
             ? <Chips aria-label="Muted replies">{ muted.map( item => <li key={ item }>
                 { item }

@@ -1,23 +1,19 @@
 /**
  * Muted replies: loop turns the timeline folds away, synced through host
  * prefs `muted` (the host owns the default, `idle`). A pattern is either
- *   - plain text: matches a reply that IS that text (case, outer spaces and
- *     outer punctuation ignored: `idle` hides "Idle.", "**idle**", not
- *     "the idle timer fired")
+ *   - plain text: a literal match, the reply IS exactly that text (only
+ *     surrounding whitespace ignored): `idle` hides "idle", not "Idle.",
+ *     "**idle**" or "the idle timer fired"; regexes cover the rest
  *   - `/regex/flags`: tested against the whole reply text
  * `pattern_error` mirrors the host validator (web/server/protocol.js `muted_error`).
  */
 
 const REGEX = /^\/(.+)\/([a-z]*)$/s
 
-// Plain patterns need something to compare once punctuation is stripped
+// Plain patterns need a letter or digit: whitespace or punctuation alone mutes by accident
 const WORDY = /[\p{L}\p{N}]/u
 
-// Strip outer punctuation, markdown marks and spaces; lowercase
-const bare = text => text.trim().toLowerCase().replace( /^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, `` )
-
-// Heuristic: a reply this much longer than the longest plain word can't be
-// that word plus punctuation. Keeps bare() off long replies entirely
+// Whitespace a literal reply may carry around it; longer replies skip the compare entirely
 const SLACK = 64
 
 // Regexes test status-sized replies only: no loop's "nothing to do" runs past this
@@ -95,12 +91,12 @@ export const muted_by = patterns => {
     const usable = clean_patterns( patterns )
     // Flags are i/m/s/u only (pattern_error): no stateful g/y lastIndex
     const regexes = usable.map( pattern => pattern.match( REGEX ) ).filter( Boolean ).map( ( [ , source, flags ] ) => new RegExp( source, flags ) )
-    const words = new Set( usable.filter( pattern => !REGEX.test( pattern ) ).map( bare ) )
+    const words = new Set( usable.filter( pattern => !REGEX.test( pattern ) ).map( pattern => pattern.trim() ) )
     const longest = Math.max( 0, ...[ ...words ].map( word => word.length ) )
     const seen = new Map()
 
     const test = text => {
-        if( words.size && text.length <= longest + SLACK && words.has( bare( text ) ) ) return true
+        if( words.size && text.length <= longest + SLACK && words.has( text.trim() ) ) return true
         return text.length <= MAX_REGEX_TEXT && regexes.some( regex => regex.test( text ) )
     }
 

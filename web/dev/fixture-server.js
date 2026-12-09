@@ -367,11 +367,11 @@ const build_thread = ( seed, now ) => {
         )
     } )
 
-    // A run with nothing to do: its `Idle.` reply is muted by default (prefs `muted`)
+    // A run with nothing to do: its `idle` reply is muted by default (prefs `muted`)
     if( seed.modifiers.includes( `loop` ) ) entries.push(
         entry( 10.95, `event`, `Continue with LOOP.md`, { type: `queue`, trigger: `repeat`, source: `loop` } ),
         entry( 10.96, `user`, `Continue with LOOP.md` ),
-        entry( 10.97, `reply`, `Idle.`, null, turn( 13 ) ),
+        entry( 10.97, `reply`, `idle`, null, turn( 13 ) ),
     )
 
     // Mixed weights: short untitled updates (slim rows) between turns, and one long report

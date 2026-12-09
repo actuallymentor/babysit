@@ -998,9 +998,11 @@ describe( `where-we're-at refresh action`, () => {
         expect( prompts[0] ).not.toContain( `Babysit launch prompt` )
     } )
 
-    it( `host muted_reply matches like the web: whole text, regex on short replies`, () => {
-        expect( muted_reply( [ `idle` ], `Idle.` ) ).toBe( true )
-        expect( muted_reply( [ `idle` ], `**idle**` ) ).toBe( true )
+    it( `host muted_reply matches like the web: literal whole text, regex on short replies`, () => {
+        expect( muted_reply( [ `idle` ], `idle` ) ).toBe( true )
+        expect( muted_reply( [ `idle` ], ` idle\n` ) ).toBe( true )
+        expect( muted_reply( [ `idle` ], `Idle.` ) ).toBe( false )
+        expect( muted_reply( [ `idle` ], `**idle**` ) ).toBe( false )
         expect( muted_reply( [ `idle` ], `the idle timer fired` ) ).toBe( false )
         expect( muted_reply( [ `/^nothing new/i` ], `Nothing new since last run` ) ).toBe( true )
         expect( muted_reply( [ `/^nothing/i` ], `Nothing ${ `x`.repeat( 600 ) }` ) ).toBe( false )
@@ -1059,7 +1061,7 @@ describe( `where-we're-at refresh action`, () => {
         it( `a turn whose replies are all muted stays read; a real reply stamps unread`, async () => {
             const { runtime, write, stamped, drain } = setup()
             expect( runtime.judges_unread() ).toBe( true )
-            write( [ user( `u1`, `check the queue` ), reply( `a1`, `m1`, `Idle.` ) ] )
+            write( [ user( `u1`, `check the queue` ), reply( `a1`, `m1`, `idle` ) ] )
             runtime.turn_finished()
             await drain()
             expect( stamped ).toEqual( [] )
@@ -1085,7 +1087,7 @@ describe( `where-we're-at refresh action`, () => {
 
         it( `a newer finish settles both turns once; a started turn drops the verdict`, async () => {
             const { runtime, write, stamped, drain } = setup()
-            write( [ user( `u1`, `go` ), reply( `a1`, `m1`, `Idle.` ) ] )
+            write( [ user( `u1`, `go` ), reply( `a1`, `m1`, `idle` ) ] )
             runtime.turn_finished()
             // Finishes while the first read runs: one verdict over both turns' replies
             write( [ user( `u2`, `go` ), reply( `a2`, `m2`, `Shipped it.` ) ] )

@@ -8,12 +8,12 @@ import { validate_prefs_patch } from '../server/protocol.js'
 
 // ── Matching ────────────────────────────────────────────────────────
 
-test( `plain text matches the whole reply, case and outer punctuation ignored`, () => {
+test( `plain text is a literal match of the whole reply, surrounding whitespace aside`, () => {
 
     const idle = muted_by( [ `idle` ] )
 
-    for( const reply of [ `idle`, `Idle.`, `  IDLE  `, `**idle**`, `_Idle_ …` ] ) assert.equal( idle( reply ), true, reply )
-    for( const reply of [ `The idle timer fired`, `idler`, ``, undefined ] ) assert.equal( idle( reply ), false, String( reply ) )
+    for( const reply of [ `idle`, `  idle\n` ] ) assert.equal( idle( reply ), true, reply )
+    for( const reply of [ `Idle`, `Idle.`, `IDLE`, `**idle**`, `idle.`, `The idle timer fired`, `idler`, ``, undefined ] ) assert.equal( idle( reply ), false, String( reply ) )
 
 } )
 
@@ -31,7 +31,7 @@ test( `/regex/flags tests the whole reply`, () => {
 
 test( `perf guards: long replies skip plain compares and (past the cap) regexes`, () => {
 
-    // A huge punctuation run once made bare() quadratic; now it never sees long text
+    // Long replies never reach the compare
     const long = `a${ `| --- `.repeat( 20_000 ) }b`
     const started = performance.now()
     assert.equal( muted_by( [ `idle` ] )( long ), false )
@@ -90,7 +90,7 @@ const kinds = flow => flow.map( node => node.kind === `turn` ? `turn:${ node.run
 
 test( `loop turns that reply "idle" fold into one muted line, deliveries included`, () => {
 
-    const flow = flow_of( [ ...loop_run( `Bumped vite` ), ...loop_run( `Idle.` ), ...loop_run( `idle` ), ...loop_run( `Bumped react` ) ] )
+    const flow = flow_of( [ ...loop_run( `Bumped vite` ), ...loop_run( `idle` ), ...loop_run( `idle` ), ...loop_run( `Bumped react` ) ] )
 
     // Run numbers count the muted runs: Run 4 stays Run 4
     assert.deepEqual( kinds( flow ), [ `events`, `turn:1`, `muted:2`, `events`, `turn:4` ] )
@@ -105,7 +105,7 @@ test( `a muted reply to you (or the queue, or an answer) folds; your prompt stay
 
     for( const source of [ `you`, `queue`, `ask` ] ) {
         const prompt = source === `you` ? entry( `user`, `anything left?` ) : entry( `user`, `anything left?`, { source } )
-        const flow = flow_of( [ prompt, entry( `reply`, `Idle.` ) ] )
+        const flow = flow_of( [ prompt, entry( `reply`, `idle` ) ] )
         assert.deepEqual( kinds( flow ), [ `muted:1` ], source )
         assert.deepEqual( flow[ 0 ].prompts.map( said => said.text ), [ `anything left?` ], source )
     }
@@ -114,7 +114,7 @@ test( `a muted reply to you (or the queue, or an answer) folds; your prompt stay
 
 test( `a human prompt starts its own muted line; loop runs after it join that line`, () => {
 
-    const flow = flow_of( [ ...loop_run( `idle` ), entry( `user`, `status?` ), entry( `reply`, `Idle.` ), ...loop_run( `idle` ) ] )
+    const flow = flow_of( [ ...loop_run( `idle` ), entry( `user`, `status?` ), entry( `reply`, `idle` ), ...loop_run( `idle` ) ] )
 
     assert.deepEqual( kinds( flow ), [ `muted:1`, `muted:2` ] )
     assert.deepEqual( flow[ 1 ].prompts.map( said => said.text ), [ `status?` ] )
@@ -127,7 +127,7 @@ test( `a prompt only guessed to be the loop's stays visible; a "Queue sent" line
     const flow = flow_of( [
         entry( `event`, `Continue with LOOP.md`, { type: `queue`, trigger: `repeat`, source: `loop` } ),
         entry( `user`, `wait, check the lockfile first` ),
-        entry( `reply`, `Idle.` ),
+        entry( `reply`, `idle` ),
     ] )
     assert.deepEqual( kinds( flow ), [ `muted:1` ] )
     assert.deepEqual( flow[ 0 ].prompts.map( said => said.text ), [ `wait, check the lockfile first` ] )
@@ -143,7 +143,7 @@ test( `a partial text match is a person, not proof of the loop: it stays`, () =>
     const flow = flow_of( [
         entry( `event`, `Check CI`, { type: `queue`, trigger: `repeat`, source: `loop` } ),
         entry( `user`, `Check CI and explain the timeout` ),
-        entry( `reply`, `Idle.` ),
+        entry( `reply`, `idle` ),
     ] )
     assert.deepEqual( flow[ 0 ].prompts.map( said => said.text ), [ `Check CI and explain the timeout` ] )
 
@@ -161,7 +161,7 @@ test( `a delivery split from its muted turn by an ask is still removed`, () => {
 
 test( `nothing muted: the flow is unchanged`, () => {
 
-    const entries = [ ...loop_run( `Idle.` ) ]
+    const entries = [ ...loop_run( `idle` ) ]
     assert.deepEqual( kinds( flow_of( entries, [] ) ), [ `events`, `turn:1` ] )
 
 } )
