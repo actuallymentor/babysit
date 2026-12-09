@@ -393,4 +393,5 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 - **Web sheets: smooth `scrollIntoView` right after `focus()`/typing is cancelled** by the browser's own focus/caret scroll (dialog `scrollTop` stays 0). The phone repo-field lift uses `behavior: instant`.
 - **RepoPicker starts with the list open on purpose.** The fleet can land after the sheet opens; a late preselect seen while `open` is false collapses the picker to the chip and focus falls back to the dialog's Close button.
 - **web `app.e2e.js` flakes under host load** (load avg ~50 on the shared 32-core host, 2026-12-09): different steps fail run to run on clean main too (prefs POSTs, Where we're at). Rerun before blaming a change; isolate a step in a throwaway script if needed.
-- **macOS ⌘H = OS "Hide app"** in Chrome/Safari (and installed PWAs): the page usually never sees it. The web ⌘H → board shortcut (2.26.0) works via Ctrl+H everywhere and ⌘H only where the browser passes it. Not verifiable from this Linux container.
+
+- **Web board shortcut is ⌘B, not ⌘H** (user, 2026-12-09): macOS ⌘H is the OS "Hide app" and never reaches the page. ⌘B also bolds in contenteditable fields; the composer is a plain textarea, so no clash today.

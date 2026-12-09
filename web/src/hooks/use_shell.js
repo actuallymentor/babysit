@@ -17,7 +17,7 @@ const typing = element => element?.closest?.( `input, textarea, select, [content
 
 /**
  * Global keyboard: j/k move, Enter open, e done → next, x close (confirms),
- * r restart, f freeze, n new, / search, ⌘K palette, ⌘H board, ? help.
+ * r restart, f freeze, n new, / search, ⌘K palette, ⌘B board, ? help.
  */
 export const use_shortcuts = () => {
 
@@ -36,9 +36,8 @@ export const use_shortcuts = () => {
                 return set_ui( ui => ( { palette: !ui.palette } ) )
             }
 
-            // ⌘H / Ctrl-H: home = the board, also mid-typing. An open dialog keeps
-            // its draft, so it wins. macOS may hide the app before the page sees ⌘H
-            if( ( event.metaKey || event.ctrlKey ) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === `h` ) {
+            // ⌘B / Ctrl-B: the board, also mid-typing. An open dialog keeps its draft, so it wins
+            if( ( event.metaKey || event.ctrlKey ) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === `b` ) {
                 if( document.querySelector( `dialog[open]` ) ) return
                 event.preventDefault()
                 return navigate( `/` )

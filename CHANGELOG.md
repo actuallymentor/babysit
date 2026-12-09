@@ -3,7 +3,7 @@
 ## 2.26.0 — 2026-12-09
 
 ### Added
-- Web ⌘H / Ctrl+H: go to the board (home) from anywhere, also mid-typing; an open dialog keeps it. Listed in help, Settings → Shortcuts and the palette. macOS browsers may keep ⌘H for "Hide".
+- Web ⌘B / Ctrl+B: go to the board from anywhere, also mid-typing; an open dialog keeps it. Listed in help, Settings → Shortcuts and the palette.
 
 ### Changed
 - Web new-thread sheet is keyboard-first: opens on the repo search with the likely repo (open thread's, else most recent) highlighted; Enter or Tab keeps it and moves to the first message, typing + Tab takes the top match. No mouse needed.

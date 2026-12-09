@@ -497,7 +497,7 @@ Stored as `web: roots:` in `~/.babysitrc.yaml` (comments kept). `web: { summarie
 | Archive | Close + keep: the session stops, clone/transcript/queue stay (prune skips them). Archive drawer shows clone size; **Wake** resumes (optionally with a first message), or schedule a wake time; **Unarchive** moves it to History |
 | Status report | On demand, never automatic: the thread's workhorse model (Claude Opus · `gpt-6.2-sol`) writes done · now · needs you · next from the journal, plan and queue; follow-up questions in the side chat. Never typed into the session |
 | Brief | What finished, open asks, stuck threads since the last brief you saw; on demand only |
-| Keys | `j`/`k` move, `e` done → next, `x` close, `r` restart, `f` freeze, `n` new, `/` search, `⌘K` palette, `⌘H` board, `?` help |
+| Keys | `j`/`k` move, `e` done → next, `x` close, `r` restart, `f` freeze, `n` new, `/` search, `⌘K` palette, `⌘B` board, `?` help |
 
 Notifications are in-app only (badges, tab title). For pushes, use a YAML rule with a `command:`.
 
