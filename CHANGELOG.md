@@ -1,11 +1,8 @@
 # Changelog
 
-## 2.33.3 — 2026-12-09
-
-### Fixed
-- Antigravity (agy 1.5.27): the grey mode hint in an empty composer (`Auto mode: … (shift+tab to cycle)`, also Plan, Accept-edits, Best-of-N) read as a draft, so the session never went idle and the initial/queued prompt never arrived
-- Web: image attachment previews were blank: the CSP's `img-src` blocked the composer's `blob:` URLs. The browser e2e fixture now serves the real CSP so this is covered
 ## 2.34.0 — 2026-12-09
+
+Rolls up PRs #23–#26 (2.33.3 was never released separately).
 
 ### Added
 - Web sidebar: Needs you, Loops and Archive each sort and group by repo on their own (folder toggle + View menu per section); defaults group all but Needs you
@@ -13,29 +10,21 @@
 - Repo groups fold (chevron, remembered per device; folded rows leave j/k)
 - Search tokens in every section: `repo:` `agent:` `label:` `is:pinned|loop|needs|running|waiting|idle|archived` (labels and pins match closed threads too)
 - Collapsed-rail flyouts group like their section
+- Web composer history: ↑ in an empty box or at the first character walks back through your sent messages, ↓ at the end walks forward; an unsent draft is kept and comes back past the newest. Edits to recalled messages stick until you send
+- Web saved prompts: ⚡ pill in the composer quicksends the last used prompt (synced across devices, ✓ in its ▾); the ▾ sends another or opens the editor (name + body, up to 32). Shown once the host dispatcher advertises `host_features: [prompts]` (after `babysit update`). Last save wins across devices
+- Web ⌘B / Ctrl+B: go to the board from anywhere, also mid-typing; an open dialog keeps it. Listed in help, Settings → Shortcuts and the palette
 
 ### Changed
-- Synced prefs gain a top-level `sections` key; patches carry only the changed field and the host merges per section and field, so devices never revert each other
+- Web new-thread sheet is keyboard-first: opens on the repo search with the likely repo (open thread's, else most recent) highlighted; Enter or Tab keeps it and moves to the first message, typing + Tab takes the top match. No mouse needed
+- Synced prefs gain top-level `sections`, `prompts` and `last_prompt` keys; section patches carry only the changed field and the host merges per section and field, so devices never revert each other
 - Search placeholder hints the tokens; folded repo groups open while searching
 
 ### Fixed
+- Antigravity (agy 1.5.27): the grey mode hint in an empty composer (`Auto mode: … (shift+tab to cycle)`, also Plan, Accept-edits, Best-of-N) read as a draft, so the session never went idle and the initial/queued prompt never arrived
+- Web: image attachment previews were blank: the CSP's `img-src` blocked the composer's `blob:` URLs. The browser e2e fixture now serves the real CSP so this is covered
 - Web: quick successive preference toggles no longer blink back until the host catches up; a refused change rolls back at once
 - Web: a sort or grouping change shows at once, even while the pointer holds the list still
-## 2.34.0 — 2026-12-09
-
-### Added
-- Web composer history: ↑ in an empty box or at the first character walks back through your sent messages, ↓ at the end walks forward; an unsent draft is kept and comes back past the newest. Edits to recalled messages stick until you send
-- Web saved prompts: ⚡ pill in the composer quicksends the last used prompt (synced across devices, ✓ in its ▾); the ▾ sends another or opens the editor (name + body, up to 32). Shown once the host dispatcher advertises `host_features: [prompts]` (after `babysit update`). Last save wins across devices
-## 2.34.0 — 2026-12-09
-
-### Added
-- Web ⌘B / Ctrl+B: go to the board from anywhere, also mid-typing; an open dialog keeps it. Listed in help, Settings → Shortcuts and the palette.
-
-### Changed
-- Web new-thread sheet is keyboard-first: opens on the repo search with the likely repo (open thread's, else most recent) highlighted; Enter or Tab keeps it and moves to the first message, typing + Tab takes the top match. No mouse needed.
-
-### Fixed
-- Phone new-thread sheet: the repo field lifts above the keyboard reliably (the smooth scroll was cancelled by the focus scroll).
+- Phone new-thread sheet: the repo field lifts above the keyboard reliably (the smooth scroll was cancelled by the focus scroll)
 
 ## 2.33.2 — 2026-12-09
 
