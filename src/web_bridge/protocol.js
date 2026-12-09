@@ -33,6 +33,7 @@ export const MAX_REPORT_CONTEXT = 8
 export const MAX_REPORT_CONTEXT_CHARACTERS = 8_000
 // Custom status report instructions (web prefs `report_prompt`)
 export const MAX_REPORT_PROMPT_CHARACTERS = 4_000
+export const MAX_PROMPTS = 32
 export const ATTACHMENT_MAX_BYTES = 5 * 1_024 * 1_024
 export const UPLOAD_MAX_FILES = 20
 export const UPLOAD_MAX_TOTAL_BYTES = 50 * 1_024 * 1_024
@@ -262,12 +263,12 @@ const QUEUE_OP_KEYS = {
  * Validate a preferences patch. Every top-level key replaces that key.
  * `notes` is the exception: it merges per thread, and `null` deletes one.
  * `report_prompt`: custom status report instructions, `null` restores the default.
- * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, last_active_at, brief_seen_at, report_prompt }`
+ * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, last_active_at, brief_seen_at, report_prompt, prompts, last_prompt }`
  * @returns {Object} The patch
  */
 export const validate_prefs_patch = patch => {
 
-    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `last_active_at`, `brief_seen_at`, `report_prompt` ], `preferences` )
+    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `last_active_at`, `brief_seen_at`, `report_prompt`, `prompts`, `last_prompt` ], `preferences` )
     if( !Object.keys( patch ).length ) fail( `Empty preferences patch` )
 
     if( patch.pins !== undefined ) {
@@ -320,6 +321,18 @@ export const validate_prefs_patch = patch => {
             if( section.group_repo !== undefined && typeof section.group_repo !== `boolean` ) fail( `Invalid group_repo` )
         }
     }
+    // Saved prompts: the whole list replaces; the request byte cap bounds the total
+    if( patch.prompts !== undefined ) {
+        if( !Array.isArray( patch.prompts ) || patch.prompts.length > MAX_PROMPTS ) fail( `Invalid prompts` )
+        for( const prompt of patch.prompts ) {
+            exact_keys( prompt, [ `id`, `name`, `body` ], [], `prompt` )
+            if( !is_identifier( prompt.id ) ) fail( `Invalid prompt id` )
+            checked_name( prompt.name, `Prompt name` )
+            checked_text( prompt.body, { what: `Prompt` } )
+        }
+        if( new Set( patch.prompts.map( prompt => prompt.id ) ).size !== patch.prompts.length ) fail( `Duplicate prompt id` )
+    }
+    if( patch.last_prompt !== undefined && patch.last_prompt !== null && !is_identifier( patch.last_prompt ) ) fail( `Invalid last prompt` )
     if( patch.last_active_at !== undefined ) checked_time( patch.last_active_at )
     if( patch.brief_seen_at !== undefined ) checked_time( patch.brief_seen_at )
     if( patch.report_prompt !== undefined && patch.report_prompt !== null ) checked_chars( patch.report_prompt, MAX_REPORT_PROMPT_CHARACTERS, `Report prompt` )

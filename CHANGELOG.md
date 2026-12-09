@@ -21,6 +21,11 @@
 ### Fixed
 - Web: quick successive preference toggles no longer blink back until the host catches up; a refused change rolls back at once
 - Web: a sort or grouping change shows at once, even while the pointer holds the list still
+## 2.34.0 — 2026-12-09
+
+### Added
+- Web composer history: ↑ in an empty box or at the first character walks back through your sent messages, ↓ at the end walks forward; an unsent draft is kept and comes back past the newest. Edits to recalled messages stick until you send
+- Web saved prompts: ⚡ pill in the composer quicksends the last used prompt (synced across devices, ✓ in its ▾); the ▾ sends another or opens the editor (name + body, up to 32). Shown once the host dispatcher advertises `host_features: [prompts]` (after `babysit update`). Last save wins across devices
 
 ## 2.33.2 — 2026-12-09
 

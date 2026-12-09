@@ -259,6 +259,87 @@ try {
         assert.equal( still, null )
     } )
 
+    await step( `composer history: ↑/↓ walk sent messages and restore the draft`, async () => {
+        // Fresh composer: earlier steps' sends from this page would be recallable too
+        await go( page, `/` )
+        await page.waitForFunction( () => !document.querySelector( `textarea[aria-label="Message"]` ) )
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `[aria-label="Timeline"] li` )
+        const box = `textarea[aria-label="Message"]`
+        const value = () => page.$eval( box, element => element.value )
+        await page.click( box )
+        // Empty box: ↑ recalls the newest, again the older one
+        await page.keyboard.press( `ArrowUp` )
+        assert.equal( await value(), `Run the full suite` )
+        await page.keyboard.press( `ArrowUp` )
+        assert.equal( await value(), `Looks good, go ahead.` )
+        await page.keyboard.press( `ArrowDown` )
+        await page.keyboard.press( `ArrowDown` )
+        assert.equal( await value(), `` )
+        // A typed draft: ↑ only at the very start, ↓ at the end brings it back
+        await page.type( box, `half typed` )
+        await page.keyboard.press( `ArrowUp` )
+        await page.keyboard.press( `ArrowUp` )
+        assert.equal( await value(), `Run the full suite` )
+        // The stored draft stays the typed one while a recalled message shows
+        assert.equal( await page.evaluate( () => localStorage.getItem( `babysit-draft:th-run` ) ), `half typed` )
+        await page.keyboard.press( `ArrowDown` )
+        assert.equal( await value(), `half typed` )
+        // Sending a recalled message brings the stashed draft back
+        await page.keyboard.press( `ArrowUp` )
+        await page.keyboard.press( `ArrowUp` )
+        assert.equal( await value(), `Run the full suite` )
+        await page.keyboard.press( `Enter` )
+        await posted( request => request.path === `/api/sessions/bs-run/messages` && request.body.text === `Run the full suite` )
+        await page.waitForFunction( selector => document.querySelector( selector ).value === `half typed`, {}, box )
+        // A sent message becomes the newest entry
+        await page.$eval( box, element => element.select() )
+        await page.keyboard.press( `Backspace` )
+        await page.type( box, `Ship it` )
+        await page.keyboard.press( `Enter` )
+        await posted( request => request.path === `/api/sessions/bs-run/messages` && request.body.text === `Ship it` )
+        await page.waitForFunction( selector => document.querySelector( selector ).value === ``, {}, box )
+        await page.keyboard.press( `ArrowUp` )
+        assert.equal( await value(), `Ship it` )
+        await page.keyboard.press( `ArrowDown` )
+    } )
+
+    await step( `saved prompts: create, quicksend, last used is the default`, async () => {
+        await go( page, `/t/th-run` )
+        // No prompts yet: a labelled button opens the editor
+        await page.waitForSelector( `[aria-label="Composer"] button[title="Saved prompts"]` )
+        await page.click( `[aria-label="Composer"] button[title="Saved prompts"]` )
+        await page.waitForSelector( `dialog[aria-label="Saved prompts"]` )
+        for( const [ name, body ] of [ [ `Continue`, `Keep going` ], [ `Review`, `Review the diff` ] ] ) {
+            await click_text( page, `dialog button`, `Add prompt` )
+            await page.type( `dialog fieldset:last-of-type input`, name )
+            await page.type( `dialog fieldset:last-of-type textarea`, body )
+        }
+        await click_text( page, `dialog button`, `Save` )
+        const saved = await posted( request => request.body?.kind === `prefs` && request.body.patch.prompts )
+        assert.deepEqual( saved.body.patch.prompts.map( prompt => prompt.name ), [ `Continue`, `Review` ] )
+        assert.equal( saved.body.patch.last_prompt, saved.body.patch.prompts[0].id )
+
+        // The pill sends the default; the ▾ sends another and makes it the default
+        await page.waitForFunction( () => document.querySelector( `[aria-label="Composer"]` )?.textContent.includes( `Continue` ) )
+        // A double click (both in one tick, before any re-render) sends once
+        await page.evaluate( () => {
+            const pill = [ ...document.querySelectorAll( `[aria-label="Composer"] button` ) ].find( button => button.textContent === `Continue` )
+            pill.click()
+            pill.click()
+        } )
+        await posted( request => request.path === `/api/sessions/bs-run/messages` && request.body.text === `Keep going` )
+        await wait( 500 )
+        assert.equal( fixture.requests.filter( request => request.path === `/api/sessions/bs-run/messages` && request.body?.text === `Keep going` ).length, 1 )
+        await page.click( `button[aria-label="Saved prompts"]` )
+        await click_text( page, `[role="menuitem"]`, `Review` )
+        await posted( request => request.path === `/api/sessions/bs-run/messages` && request.body.text === `Review the diff` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.last_prompt === saved.body.patch.prompts[1].id )
+        await page.waitForFunction( () => [ ...document.querySelectorAll( `[aria-label="Composer"] button` ) ].some( button => button.textContent === `Review` ) )
+        // The composer's own text is untouched
+        assert.equal( await page.$eval( `textarea[aria-label="Message"]`, element => element.value ), `` )
+    } )
+
     await step( `dormant queue: visible on the closed thread, edited through the dispatcher`, async () => {
         await go( page, `/t/th-closed-1` )
         await page.waitForSelector( `[aria-controls="queue-panel"]` )

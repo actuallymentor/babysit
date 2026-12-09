@@ -269,4 +269,23 @@ describe( `receipts and prefs`, () => {
         expect( merge_notes( { a: { text: `x`, at: `2026-01-01T00:00:00.000Z` } }, { a: { text: `  ` } } ) ).toEqual( {} )
     } )
 
+    it( `stores saved prompts and the last used one`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        expect( read_prefs( { path } ) ).toMatchObject( { prompts: [], last_prompt: null } )
+        const prompts = [ { id: `p1`, name: `Keep going`, body: `Keep going` }, { id: `p2`, name: `Review`, body: `Review\nthe diff` } ]
+        patch_prefs( { prompts, last_prompt: `p2` }, { path } )
+        expect( read_prefs( { path } ) ).toMatchObject( { prompts, last_prompt: `p2` } )
+        patch_prefs( { last_prompt: null }, { path } )
+        expect( read_prefs( { path } ).last_prompt ).toBe( null )
+        // Missing fields, bad ids, duplicates, extra keys and empty bodies are refused
+        for( const bad of [
+            [ { id: `p1`, name: `x` } ],
+            [ { id: `a/b`, name: `x`, body: `y` } ],
+            [ { id: `p1`, name: `x`, body: `y` }, { id: `p1`, name: `z`, body: `w` } ],
+            [ { id: `p1`, name: `x`, body: `y`, extra: 1 } ],
+            [ { id: `p1`, name: `x`, body: `  ` } ],
+        ] ) expect( () => patch_prefs( { prompts: bad }, { path } ) ).toThrow()
+        expect( () => patch_prefs( { last_prompt: `a/b` }, { path } ) ).toThrow()
+    } )
+
 } )

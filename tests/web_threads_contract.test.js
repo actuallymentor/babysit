@@ -92,6 +92,7 @@ describe( `web threads protocol`, () => {
             { kind: `rename`, thread_id: `t1`, name: `New name` },
             { kind: `account`, babysit_id: `b1`, epoch: `e1`, account: `work` },
             { kind: `prefs`, patch: { pins: [ `t1` ], view: { sort: `state`, group_repo: true } } },
+            { kind: `prefs`, patch: { prompts: [ { id: `p1`, name: `Keep going`, body: `Keep going` } ], last_prompt: `p1` } },
             { kind: `notify`, thread_id: `t1`, level: `mute` },
             { kind: `ask`, ask_id: `a1`, op: `respond`, text: `yes, ship it`, deliver: `now` },
             { kind: `ask`, ask_id: `a2`, op: `dismiss` },

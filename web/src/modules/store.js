@@ -31,7 +31,10 @@ const write_storage = ( key, value ) => {
     } catch { /* Private mode or quota: the app works without the cache */ }
 }
 
-const cached = read_storage( SNAPSHOT_KEY, null )
+// A copy saved by an older version may lack newer prefs fields: fill defaults under it
+// (not normalize_prefs again: its time parsing would null the stored ms stamps)
+const stored = read_storage( SNAPSHOT_KEY, null )
+const cached = stored && { ...stored, prefs: { ...normalize_prefs( null ), ...stored.prefs } }
 
 let state = {
     snapshot: cached,
@@ -48,7 +51,7 @@ let state = {
     follows: {},
     // Launches sent but not yet live: optimistic sidebar/board rows (see launch())
     launches: [],
-    ui: { palette: false, help: false, sheet: null, brief: false, confirm: null, terminal: null, typing: false, selection: [] },
+    ui: { palette: false, help: false, prompts: false, sheet: null, brief: false, confirm: null, terminal: null, typing: false, selection: [] },
 }
 
 const listeners = new Set()
@@ -473,7 +476,7 @@ const settle_follows = results => {
  * Patch synced preferences: applied locally at once, then stored on the host.
  * Every top-level key replaces that key, as the host does; `notes` merges per
  * thread (null deletes), `sections` per section and field.
- * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, sections, last_active_at, brief_seen_at, report_prompt
+ * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, sections, last_active_at, brief_seen_at, report_prompt, prompts, last_prompt
  */
 export const patch_prefs = patch => {
     // Carry earlier local patches only while the host has not published them yet;
@@ -492,10 +495,12 @@ export const patch_prefs = patch => {
     // of the first no longer passes for the second
     const rev = Math.max( host_rev, in_flight ? previous.rev : 0 ) + 1
     set_state( { prefs_patch: { ...carried, ...patch, ...notes && { notes }, ...sections && { sections }, at: Date.now(), rev } } )
-    return submit( host_op( `prefs`, { patch } ), { label: `Preferences` } ).catch( error => {
+    // Resolves true once accepted (or queued offline), false after a refusal (toasted)
+    return submit( host_op( `prefs`, { patch } ), { label: `Preferences` } ).then( () => true, error => {
         // Refused (an older host, a bad value): undo just this patch, unless a newer one already stacked on it
         if( state.prefs_patch.rev === rev ) set_state( { prefs_patch: carried } )
         toast( `Preferences: ${ error.message }`, { error: true } )
+        return false
     } )
 }
 

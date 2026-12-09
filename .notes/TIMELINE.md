@@ -357,3 +357,6 @@
   - Not pushed.
 - 2026-12-09: 2.33.3 (local, not released): agy 1.5.27 mode hint in empty composer blocked idle/initial prompt (live session 20261209-120328 stuck). Fixed in composer_text; verified against live pane capture.
 - 2026-12-09: web 0.59.3 (in 2.33.3): attach previews blank, CSP img-src lacked blob:. Fixture server now sends real security_headers on static so browser e2e sees CSP.
+- 2026-12-09: built (not deployed) 2.34.0: web composer ↑/↓ message history + saved prompts quicksend (host prefs `prompts`/`last_prompt`). Rebased session branch onto remote main 2.33.2 first.
+- 2026-12-09: 2.34.0 councils: perspectives (5) + models (opus/sonnet/haiku/gpt-6.2-sol/6.1-sol/6.1-terra, elite gpt-6.2-astra) → 3 fix commits. Accepted/skipped: prefs_patch 30s replay of stale keys (store-wide, pre-existing), image caption echo dupes in history, prefix search, cross-device rev merge. Not pushed/deployed.
+- 2026-12-09: opened PR #23 (2.34.0 composer history + saved prompts), not merged.

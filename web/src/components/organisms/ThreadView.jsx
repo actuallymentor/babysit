@@ -534,6 +534,8 @@ export function ThreadView( { thread_id } ) {
     const sends = ( detail?.pending || [] )
         .filter( entry => sent_send( entry.request_id ) && !dropped.includes( entry.request_id ) )
         .map( entry => ( { ...sent_send( entry.request_id ), ...entry } ) )
+    // ↑/↓ recall in the composer: what you said here (journal + sends not echoed yet); the composer orders them
+    const history = [ ...( doc?.entries || [] ).filter( entry => entry.kind === `user` ), ...sends ]
     // Poll while a recent send has no final status yet (status changes move no revision)
     const settled = new Set( sends.filter( entry => !sending( entry ) ).map( entry => entry.request_id ) )
     const unsettled = Boolean( session_id ) && recent_sends( session_id ).some( request_id => !settled.has( request_id ) )
@@ -777,6 +779,7 @@ export function ThreadView( { thread_id } ) {
                     answer={ answer }
                     chip={ queue_known && <QueueChip open={ queue_open && queued } queue={ queue } session={ session } toggle={ () => set_queue_open( !queue_open ) } /> }
                     clear_answer={ () => set_ui( { answer: null } ) }
+                    history={ history }
                     key={ thread_id }
                     session={ session }
                     textarea_ref={ composer_ref }

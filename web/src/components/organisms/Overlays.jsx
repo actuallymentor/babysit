@@ -10,6 +10,7 @@ import { thread_menu } from '../molecules/thread_menu.js'
 import { BriefPanel } from './BriefPanel.jsx'
 import { NewThreadSheet } from './NewThreadSheet.jsx'
 import { Palette } from './Palette.jsx'
+import { PromptsSheet } from './PromptsSheet.jsx'
 import { LABEL_PALETTE, drop_typing, move_account, set_notify, toggle_label, type_keys } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { dismiss_toast, set_ui, use_store, watch_session } from '../../modules/store.js'
@@ -442,6 +443,7 @@ export function Overlays() {
         { ui.brief && <BriefPanel /> }
         { ui.palette && <Palette /> }
         { ui.help && <Help /> }
+        { ui.prompts && <PromptsSheet /> }
         { ui.labels && <Labels thread_id={ ui.labels } /> }
         { ui.notify && <Notify thread_id={ ui.notify } /> }
         { ui.account && session_of( ui.account ) && <Account session={ session_of( ui.account ) } /> }
