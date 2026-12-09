@@ -356,3 +356,4 @@
   - Declined: same-origin sha512, shared volume token, onboarding prompt deferral.
   - Not pushed.
 - 2026-12-09: built (not deployed) 2.34.0: web composer ↑/↓ message history + saved prompts quicksend (host prefs `prompts`/`last_prompt`). Rebased session branch onto remote main 2.33.2 first.
+- 2026-12-09: 2.34.0 councils: perspectives (5) + models (opus/sonnet/haiku/gpt-6.2-sol/6.1-sol/6.1-terra, elite gpt-6.2-astra) → 3 fix commits. Accepted/skipped: prefs_patch 30s replay of stale keys (store-wide, pre-existing), image caption echo dupes in history, prefix search, cross-device rev merge. Not pushed/deployed.
