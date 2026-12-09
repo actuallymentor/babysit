@@ -518,6 +518,8 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
             label_colors: { urgent: `#e07c5a`, infra: `#7ec0d0` },
             view: { sort: `recent`, group_repo: true, rail: false, board: false, include_loops: false, include_quiet: false },
             notify: { 'th-wait': `mute` },
+            // The host's default (src/web_host/prefs.js DEFAULT_MUTED)
+            muted: [ `idle` ],
             last_active_at: new Date( now - away_ms ).toISOString(),
             brief_seen_at: iso( now, 3 * 60 ),
         },

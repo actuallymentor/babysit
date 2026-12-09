@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { DEFAULT_MUTED, matcher, muted_by, valid_pattern } from '../src/modules/muted.js'
+import { MAX_REGEX_TEXT, clean_patterns, muted_by, muted_for, pattern_error } from '../src/modules/muted.js'
+import { timeline_items, turn_cards } from '../src/modules/flow.js'
 import { normalize_prefs } from '../src/modules/data.js'
 import { validate_prefs_patch } from '../server/protocol.js'
 
@@ -28,34 +29,109 @@ test( `/regex/flags tests the whole reply; g and y never flip-flop`, () => {
 
 } )
 
-test( `bad patterns are skipped, not thrown`, () => {
+test( `perf guards: long replies skip plain compares and (past the cap) regexes`, () => {
 
-    assert.equal( matcher( `/(/` ), null )
-    assert.equal( matcher( `   ` ), null )
-    assert.equal( valid_pattern( `/(/` ), false )
-    assert.equal( valid_pattern( `idle` ), true )
-    assert.equal( muted_by( [ `/(/`, `idle` ] )( `Idle` ), true )
-    assert.equal( muted_by( null )( `idle` ), false )
+    // A huge punctuation run once made bare() quadratic; now it never sees long text
+    const long = `a${ `| --- `.repeat( 20_000 ) }b`
+    const started = performance.now()
+    assert.equal( muted_by( [ `idle` ] )( long ), false )
+    assert.ok( performance.now() - started < 50 )
+
+    assert.equal( muted_by( [ `/^a/` ] )( `a`.repeat( MAX_REGEX_TEXT ) ), true )
+    assert.equal( muted_by( [ `/^a/` ] )( `a`.repeat( MAX_REGEX_TEXT + 1 ) ), false )
+
+} )
+
+test( `pattern_error: one reason per kind of bad pattern; clean_patterns keeps usable ones once`, () => {
+
+    assert.equal( pattern_error( `idle` ), null )
+    assert.equal( pattern_error( `/^no changes/i` ), null )
+    assert.match( pattern_error( `/(/` ), /regex/ )
+    assert.match( pattern_error( `...` ), /letter or digit/ )
+    assert.match( pattern_error( `/(a+)+$/` ), /Nested/ )
+    assert.match( pattern_error( `a\nb` ), /One line/ )
+    assert.match( pattern_error( `   ` ), /Empty/ )
+
+    assert.deepEqual( clean_patterns( [ `idle`, `idle`, `...`, `/(/`, `done` ] ), [ `idle`, `done` ] )
+    assert.equal( muted_for( [ `idle` ] ), muted_for( [ `idle` ] ) )
+
+} )
+
+
+// ── Flow ────────────────────────────────────────────────────────────
+
+let clock = 0
+const entry = ( kind, text, meta ) => ( { id: `e${ ++clock }`, at: clock * 1000, kind, text, meta: meta || {} } )
+const loop_run = reply => [
+    entry( `event`, `Continue with LOOP.md`, { type: `queue`, trigger: `repeat`, source: `loop` } ),
+    entry( `user`, `Continue with LOOP.md` ),
+    entry( `reply`, reply ),
+]
+const flow_of = ( entries, patterns = [ `idle` ] ) => turn_cards( timeline_items( entries ), { muted: muted_by( patterns ) } ).flow
+const kinds = flow => flow.map( node => node.kind === `turn` ? `turn:${ node.run ?? `-` }` : node.kind === `muted` ? `muted:${ node.turns.length }` : node.kind )
+
+test( `loop turns that reply "idle" fold into one muted line, deliveries included`, () => {
+
+    const flow = flow_of( [ ...loop_run( `Bumped vite` ), ...loop_run( `Idle.` ), ...loop_run( `idle` ), ...loop_run( `Bumped react` ) ] )
+
+    // Run numbers count the muted runs: Run 4 stays Run 4
+    assert.deepEqual( kinds( flow ), [ `events`, `turn:1`, `muted:2`, `events`, `turn:4` ] )
+    const muted = flow.find( node => node.kind === `muted` )
+    // Keyed on its first turn: the open/closed state survives new arrivals
+    assert.equal( muted.id, `muted-${ muted.turns[ 0 ].id }` )
+    assert.deepEqual( muted.turns.map( turn => turn.run ), [ 2, 3 ] )
+
+} )
+
+test( `a turn you (or the queue, or an answer) started is never muted`, () => {
+
+    for( const source of [ `you`, `queue`, `ask` ] ) {
+        const prompt = source === `you` ? entry( `user`, `anything left?` ) : entry( `user`, `anything left?`, { source } )
+        const flow = flow_of( [ prompt, entry( `reply`, `Idle.` ) ] )
+        assert.deepEqual( kinds( flow ), [ `turn:-` ], source )
+        assert.equal( flow[ 0 ].prompts[ 0 ].text, `anything left?` )
+    }
+
+} )
+
+test( `a delivery split from its muted turn by an ask is still removed`, () => {
+
+    const [ event, prompt, reply ] = loop_run( `idle` )
+    const ask = { ...entry( `ask`, `Majors too?`, { ask_id: `a1` } ), at: event.at + 1 }
+    const flow = flow_of( [ event, ask, prompt, reply ] )
+
+    assert.deepEqual( kinds( flow ), [ `ask`, `muted:1` ] )
+
+} )
+
+test( `nothing muted: the flow is unchanged`, () => {
+
+    const entries = [ ...loop_run( `Idle.` ) ]
+    assert.deepEqual( kinds( flow_of( entries, [] ) ), [ `events`, `turn:1` ] )
 
 } )
 
 
 // ── Prefs ───────────────────────────────────────────────────────────
 
-test( `prefs: "idle" until the host stores a list, then the host's list (empty included)`, () => {
+test( `prefs: the host owns the default; a host that sends none mutes nothing`, () => {
 
-    assert.deepEqual( normalize_prefs( null ).muted, DEFAULT_MUTED )
-    assert.deepEqual( normalize_prefs( { rev: 3 } ).muted, [ `idle` ] )
-    assert.deepEqual( normalize_prefs( { muted: [] } ).muted, [] )
+    assert.deepEqual( normalize_prefs( null ).muted, [] )
+    assert.deepEqual( normalize_prefs( { rev: 3 } ).muted, [] )
+    assert.deepEqual( normalize_prefs( { muted: [ `idle` ] } ).muted, [ `idle` ] )
     assert.deepEqual( normalize_prefs( { muted: [ `done`, 4, `  ` ] } ).muted, [ `done` ] )
 
 } )
 
-test( `validator: list of non-blank strings, regexes must compile`, () => {
+test( `validator: same rules as pattern_error, plus no duplicates`, () => {
 
     assert.doesNotThrow( () => validate_prefs_patch( { muted: [ `idle`, `/^no changes/i` ] } ) )
     assert.doesNotThrow( () => validate_prefs_patch( { muted: [] } ) )
     assert.throws( () => validate_prefs_patch( { muted: [ `/(/` ] } ), /regex/ )
+    assert.throws( () => validate_prefs_patch( { muted: [ `/(a+)+$/` ] } ), /nested/ )
+    assert.throws( () => validate_prefs_patch( { muted: [ `...` ] } ), /letter or digit/ )
+    assert.throws( () => validate_prefs_patch( { muted: [ `a\nb` ] } ), /muted/ )
+    assert.throws( () => validate_prefs_patch( { muted: [ `idle`, `idle` ] } ), /Duplicate/ )
     assert.throws( () => validate_prefs_patch( { muted: [ `` ] } ), /muted/ )
     assert.throws( () => validate_prefs_patch( { muted: `idle` } ), /muted/ )
     assert.throws( () => validate_prefs_patch( { muted: [ `x`.repeat( 201 ) ] } ), /muted/ )

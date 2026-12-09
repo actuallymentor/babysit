@@ -269,14 +269,21 @@ const QUEUE_OP_KEYS = {
  * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, last_active_at, brief_seen_at, report_prompt, prompts, last_prompt, muted }`
  * @returns {Object} The patch
  */
-// A `/regex/flags` muted pattern must compile; plain text always passes
-const compiles = pattern => {
-    const regex = pattern.match( /^\/(.+)\/([a-z]*)$/s )
-    if( !regex ) return true
+// Muted reply pattern problems, or null (mirrors web/src/modules/muted.js `pattern_error`).
+// Plain text needs a letter or digit; a /regex/ must compile and carry no nested
+// quantifier like (a+)+, the catastrophic-backtracking shape no browser can interrupt
+const MUTED_REGEX = /^\/(.+)\/([a-z]*)$/s
+const NESTED_QUANTIFIER = /\([^()]*[+*][^()]*\)[+*{]/
+export const muted_error = pattern => {
+    if( typeof pattern !== `string` || !pattern.trim() || pattern.length > MAX_MUTED_CHARACTERS || pattern.includes( `\n` ) ) return `Invalid muted reply`
+    const regex = pattern.match( MUTED_REGEX )
+    if( !regex ) return /[\p{L}\p{N}]/u.test( pattern ) ? null : `Muted reply needs a letter or digit`
+    if( NESTED_QUANTIFIER.test( regex[ 1 ] ) ) return `Muted regex has nested repeats`
     try {
-        return !!new RegExp( regex[ 1 ], regex[ 2 ] )
+        new RegExp( regex[ 1 ], regex[ 2 ] )
+        return null
     } catch {
-        return false
+        return `Invalid muted regex`
     }
 }
 
@@ -346,13 +353,14 @@ export const validate_prefs_patch = patch => {
         }
         if( new Set( patch.prompts.map( prompt => prompt.id ) ).size !== patch.prompts.length ) fail( `Duplicate prompt id` )
     }
-    // Muted replies: the whole list replaces; a /regex/ must compile
+    // Muted replies: the whole list replaces; each pattern once
     if( patch.muted !== undefined ) {
         if( !Array.isArray( patch.muted ) || patch.muted.length > MAX_MUTED ) fail( `Invalid muted replies` )
         for( const pattern of patch.muted ) {
-            if( typeof pattern !== `string` || !pattern.trim() || pattern.length > MAX_MUTED_CHARACTERS ) fail( `Invalid muted reply` )
-            if( !compiles( pattern ) ) fail( `Invalid muted regex` )
+            const error = muted_error( pattern )
+            if( error ) fail( error )
         }
+        if( new Set( patch.muted ).size !== patch.muted.length ) fail( `Duplicate muted reply` )
     }
     if( patch.last_prompt !== undefined && patch.last_prompt !== null && !is_identifier( patch.last_prompt ) ) fail( `Invalid last prompt` )
     if( patch.last_active_at !== undefined ) checked_time( patch.last_active_at )

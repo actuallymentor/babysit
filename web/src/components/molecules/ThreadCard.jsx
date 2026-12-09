@@ -6,6 +6,7 @@ import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
 import { thread_menu } from './thread_menu.js'
 import { glyph_state, use_model } from '../../modules/triage.js'
+import { muted_for } from '../../modules/muted.js'
 import { note_of } from '../../modules/notes.js'
 import { set_ui } from '../../modules/store.js'
 import { ago } from '../../modules/format.js'
@@ -83,7 +84,9 @@ export function ThreadCard( { row, lines = 2, menu: with_menu = true, ...props }
     const navigate = useNavigate()
     const { prefs } = use_model()
     const note = row.note ?? note_of( prefs, row.thread_id )?.text
-    const text = row.open_asks?.[ 0 ]?.text || row.session?.summary || row.session?.preview || row.session?.title
+    // A muted reply (Settings → Muted replies) never stands in as the card's text
+    const muted = muted_for( prefs.muted )
+    const text = row.open_asks?.[ 0 ]?.text || [ row.session?.summary, row.session?.preview ].find( said => said && !muted( said ) ) || row.session?.title
 
     // Same rules as the sidebar: the ⋯ menu where it shows, else the touch sheet.
     // Shift/⌘ keep the browser's menu (open in new tab); the menu's portal is not the card's

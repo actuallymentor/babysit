@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { BookOpen, Download, Gauge, Keyboard, LayoutList, LogOut, Minus, Palette as PaletteIcon, Plus, RefreshCw, TriangleAlert, UserRound, X } from 'lucide-react'
+import { BookOpen, Download, EyeOff, Gauge, Keyboard, LayoutList, LogOut, Minus, Palette as PaletteIcon, Plus, RefreshCw, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
@@ -10,7 +10,7 @@ import { Switch } from '../atoms/Switch.jsx'
 import { Overview } from '../molecules/Overview.jsx'
 import { SHORTCUTS } from './Overlays.jsx'
 import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
-import { valid_pattern } from '../../modules/muted.js'
+import { clean_patterns, pattern_error } from '../../modules/muted.js'
 import { use_model } from '../../modules/triage.js'
 import { use_desktop } from '../../hooks/use_media.js'
 
@@ -18,6 +18,7 @@ import { use_desktop } from '../../hooks/use_media.js'
 export const SETTINGS_SECTIONS = [
     [ `appearance`, `Appearance`, PaletteIcon ],
     [ `lists`, `Lists`, LayoutList ],
+    [ `muted`, `Muted replies`, EyeOff ],
     [ `system`, `System`, Gauge ],
     [ `shortcuts`, `Shortcuts`, Keyboard ],
     [ `account`, `Account`, UserRound ],
@@ -218,43 +219,44 @@ const AddPattern = styled.form`
 `
 
 /**
- * Muted replies: agent responses matching any pattern are hidden from
- * every thread's timeline. Plain text = the whole reply; `/regex/flags`.
+ * Muted replies: loop replies matching any pattern fold into one quiet
+ * "N muted replies" line. Plain text = the whole reply; `/regex/flags`.
  */
-function MutedReplies() {
+function MutedPane() {
     const { prefs, fleet } = use_model()
     const [ draft, set_draft ] = useState( `` )
-    const muted = prefs.muted
+    const { muted } = prefs
     const pattern = draft.trim()
-    const invalid = !!pattern && !valid_pattern( pattern )
+    const error = pattern ? pattern_error( pattern ) : null
 
-    // Older dispatchers refuse the `muted` key: show the default, editing off
+    // Hosts before 2.35 refuse the `muted` key (and mute nothing)
     const editable = !!fleet?.host_features?.includes( `muted` )
-    const save = list => patch_prefs( { muted: list } )
+    // Cleaned first: a junk entry left in the store never blocks the next save
+    const save = list => patch_prefs( { muted: clean_patterns( list ) } )
 
     const add = event => {
         event.preventDefault()
-        if( !pattern || invalid ) return
-        if( !muted.includes( pattern ) ) save( [ ...muted, pattern ] )
+        if( !pattern || error ) return
+        save( [ ...muted, pattern ] )
         set_draft( `` )
     }
 
+    if( !editable ) return <Hint>Update the host (babysit update) to mute replies.</Hint>
+
     return <>
-        <h3 style={ { fontSize: `1rem`, margin: `0.5rem 0 0` } }>Muted replies</h3>
-        <Hint>Agent replies matching any of these are hidden from timelines. Text matches the whole reply (case and punctuation ignored); <code>/regex/i</code> tests it.</Hint>
+        <Hint>Loop replies that say exactly this are folded into one quiet line you can open. Case and punctuation don't matter. Replies to your own messages always show. Advanced: <code>/regex/i</code>.</Hint>
         { muted.length > 0
             ? <Chips aria-label="Muted replies">{ muted.map( item => <li key={ item }>
                 { item }
-                { editable && <Button $bare $icon aria-label={ `Unmute ${ item }` } onClick={ () => save( muted.filter( other => other !== item ) ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
+                <Button $bare $icon aria-label={ `Unmute ${ item }` } onClick={ () => save( muted.filter( other => other !== item ) ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
             </li> ) }</Chips>
             : <Hint>Nothing muted.</Hint> }
-        { editable
-            ? <AddPattern onSubmit={ add }>
-                <input aria-invalid={ invalid } aria-label="Mute replies matching" onChange={ event => set_draft( event.target.value ) } placeholder="idle or /^no changes/i" value={ draft } />
-                <Button disabled={ !pattern || invalid } type="submit">Mute</Button>
-            </AddPattern>
-            : <Hint>Update the host to edit this list.</Hint> }
-        { invalid && <Hint role="alert">Not a valid regex.</Hint> }
+        <AddPattern onSubmit={ add }>
+            <input aria-invalid={ !!error } aria-label="Mute replies that say" onChange={ event => set_draft( event.target.value ) } placeholder="idle" value={ draft } />
+            <Button disabled={ !pattern || !!error } type="submit">Mute</Button>
+        </AddPattern>
+        { error && <Hint role="alert">{ error }.</Hint> }
+        <Hint>Synced to every device.</Hint>
     </>
 }
 
@@ -271,7 +273,6 @@ function ListsPane() {
         </Row>
         <Switch change={ group_repo => set_view( { group_repo } ) } checked={ view.group_repo } label="Group threads by repo" />
         <Hint>Synced to every device.</Hint>
-        <MutedReplies />
     </>
 }
 
@@ -393,6 +394,7 @@ export function Settings( props ) {
             <header><h3>{ label }</h3>{ desktop && close_button }</header>
             { id === `appearance` && <AppearancePane reading={ props.reading } /> }
             { id === `lists` && <ListsPane /> }
+            { id === `muted` && <MutedPane /> }
             { id === `system` && <SystemPane /> }
             { id === `shortcuts` && <ShortcutsPane /> }
             { id === `account` && <AccountPane { ...props } /> }

@@ -220,6 +220,16 @@ describe( `receipts and prefs`, () => {
         expect( () => patch_prefs( { muted: [ `/(/` ] }, { path } ) ).toThrow( /regex/ )
         expect( () => patch_prefs( { muted: [ `  ` ] }, { path } ) ).toThrow( /muted/ )
         expect( () => patch_prefs( { muted: `idle` }, { path } ) ).toThrow( /muted/ )
+        expect( () => patch_prefs( { muted: [ `/(a+)+$/` ] }, { path } ) ).toThrow( /nested/ )
+        expect( () => patch_prefs( { muted: [ `idle`, `idle` ] }, { path } ) ).toThrow( /Duplicate/ )
+    } )
+
+    it( `sheds junk muted patterns on read, so a bad store never blocks a save`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        writeFileSync( path, JSON.stringify( { muted: [ `idle`, `idle`, `...`, `/(/`, 4, `done` ] } ) )
+        expect( read_prefs( { path } ).muted ).toEqual( [ `idle`, `done` ] )
+        writeFileSync( path, JSON.stringify( { muted: `idle` } ) )
+        expect( read_prefs( { path } ).muted ).toEqual( [ `idle` ] )
     } )
 
     it( `stores per-section views whole, apart from the Threads view`, () => {

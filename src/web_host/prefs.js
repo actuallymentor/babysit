@@ -1,5 +1,5 @@
 import { WEB_PREFS_PATH } from '../utils/paths.js'
-import { MAX_NOTES, NOTIFY_LEVELS, SECTION_SORTS, validate_prefs_patch } from '../web_bridge/protocol.js'
+import { MAX_MUTED, MAX_NOTES, NOTIFY_LEVELS, SECTION_SORTS, muted_error, validate_prefs_patch } from '../web_bridge/protocol.js'
 import { mutate_json_store, read_json_store } from './json_store.js'
 
 /**
@@ -10,7 +10,7 @@ import { mutate_json_store, read_json_store } from './json_store.js'
  * session's model, so it is visible inside session containers.
  */
 
-/** Muted by default: loops that report nothing to do. */
+/** Muted by default: loops that report nothing to do. The web has no default of its own. */
 export const DEFAULT_MUTED = `idle`
 
 export const default_prefs = () => ( {
@@ -49,6 +49,12 @@ const known_sections = sections => is_plain( sections )
     ? Object.fromEntries( Object.entries( sections ).filter( ( [ id, section ] ) => Object.hasOwn( SECTION_SORTS, id ) && is_plain( section ) ) )
     : {}
 
+// Stored muted patterns: usable ones, each once; a non-list (hand edits, junk) is the default.
+// The host owns this field's shape, so a bad store never reaches a browser or blocks a save
+const known_muted = muted => Array.isArray( muted )
+    ? [ ...new Set( muted.filter( pattern => !muted_error( pattern ) ) ) ].slice( 0, MAX_MUTED )
+    : [ DEFAULT_MUTED ]
+
 /**
  * @param {Object} [options]
  * @param {string} [options.path=WEB_PREFS_PATH] - Store file
@@ -57,7 +63,7 @@ const known_sections = sections => is_plain( sections )
 export const read_prefs = ( { path = WEB_PREFS_PATH } = {} ) => {
     const stored = shed_legacy( read_json_store( path, default_prefs ) )
     const defaults = default_prefs()
-    return { ...defaults, ...stored, view: { ...defaults.view, ...stored.view }, sections: known_sections( stored.sections ) }
+    return { ...defaults, ...stored, view: { ...defaults.view, ...stored.view }, sections: known_sections( stored.sections ), muted: known_muted( stored.muted ) }
 }
 
 

@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, Check, ChevronDown, CircleAlert, Clock3, Dot, FileText, ListOrdered, MessageCircleQuestion, Repeat, RotateCw, ServerCog, SquareTerminal, Trash2 } from 'lucide-react'
+import { ArrowDown, Check, ChevronDown, CircleAlert, Clock3, Dot, EyeOff, FileText, ListOrdered, MessageCircleQuestion, Repeat, RotateCw, ServerCog, SquareTerminal, Trash2 } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
-import { muted_by } from '../../modules/muted.js'
+import { muted_for } from '../../modules/muted.js'
 import { is_loop_event, normalise, timeline_items, turn_cards } from '../../modules/flow.js'
 
 export { timeline_items, turn_cards }
@@ -549,9 +549,8 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
     const items = useMemo( () => timeline_items( entries ), [ entries ] )
     const { statuses, pending } = useMemo( () => match_sends( items, sends ), [ items, sends ] )
     const latest_send = sends.reduce( ( newest, send ) => !newest || send.at > newest.at ? send : newest, null )?.request_id
-    // Patterns arrive as a fresh array per prefs frame: key the matcher on their text
-    const muted_key = muted.join( `\n` )
-    const is_muted = useMemo( () => muted_by( muted_key ? muted_key.split( `\n` ) : [] ), [ muted_key ] )
+    // Patterns arrive as a fresh array per prefs frame: the shared predicate stays the same object while they don't change
+    const is_muted = muted_for( muted )
     const { flow, open: unanswered } = useMemo( () => turn_cards( items, { hidden_asks, muted: is_muted } ), [ items, hidden_asks, is_muted ] )
 
     // New since you left: decided before the window, which must reach its divider
@@ -619,6 +618,18 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
                     <button aria-expanded={ expanded } onClick={ () => flip( key ) } title={ words } type="button"><Icon aria-hidden="true" strokeWidth={ 1.5 } /><span>{ words }</span></button>
                 </Divider>,
                 expanded && <Events key={ `${ key }-list` }><ul>{ item.events.map( event => <li key={ key_of( event ) }><time>{ hm( event.at ) }</time>{ event.text }</li> ) }</ul></Events>,
+            ]
+        }
+
+        // Muted loop turns: one quiet line, the replies behind it (prefs `muted`)
+        if( item.kind === `muted` ) {
+            const count = item.turns.length
+            const expanded = Boolean( open[ key ] )
+            return [
+                <Divider key={ key }>
+                    <button aria-expanded={ expanded } onClick={ () => flip( key ) } title="Hidden by Settings → Muted replies" type="button"><EyeOff aria-hidden="true" strokeWidth={ 1.5 } /><span>{ count } muted { count === 1 ? `reply` : `replies` }</span></button>
+                </Divider>,
+                expanded && <Events key={ `${ key }-list` }><ul>{ item.turns.map( turn => <li key={ key_of( turn ) }><time>{ hm( turn.at ) }</time>{ turn.run ? `Run ${ turn.run }: ` : `` }{ turn.reply?.text || turn.text }</li> ) }</ul></Events>,
             ]
         }
 

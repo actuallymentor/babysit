@@ -66,9 +66,30 @@ const source_of = ( prompt, deliveries ) => {
  * @param {Object[]} items - From timeline_items, oldest first
  * @param {Object} [options]
  * @param {Set<string>} [options.hidden_asks] - Ask ids the view shows as cards already
- * @param {Function} [options.muted] - Reply text → true when the turn is hidden (prefs `muted`)
- * @returns {{ flow: Object[], open: Object[] }} Flow nodes (`turn`, `events`, `ask`) and unanswered prompts
+ * @param {Function} [options.muted] - Reply text → true when a loop turn folds away (prefs `muted`)
+ * @returns {{ flow: Object[], open: Object[] }} Flow nodes (`turn`, `events`, `ask`, `muted`) and unanswered prompts
  */
+/**
+ * Take a muted turn's queue deliveries out of the events lines since the
+ * previous turn (an ask may sit between them); emptied lines go too.
+ * @param {Object[]} flow - Flow so far, edited in place
+ * @param {Object[]} deliveries - This turn's queue events
+ */
+const drop_deliveries = ( flow, deliveries ) => {
+
+    const sent = new Set( deliveries.map( event => event.id ).filter( Boolean ) )
+    if( !sent.size ) return
+
+    for( let index = flow.length - 1; index >= 0; index-- ) {
+        const node = flow[ index ]
+        if( node.kind === `turn` || node.kind === `muted` ) break
+        if( node.kind !== `events` ) continue
+        node.events = node.events.filter( event => !sent.has( event.id ) )
+        if( !node.events.length ) flow.splice( index, 1 )
+    }
+
+}
+
 export const turn_cards = ( items, { hidden_asks = new Set(), muted = () => false } = {} ) => {
 
     const flow = []
@@ -94,22 +115,21 @@ export const turn_cards = ( items, { hidden_asks = new Set(), muted = () => fals
             return
         }
 
-        // A muted turn vanishes whole: its prompts and the deliveries that sent them too
-        if( muted( item.reply?.text || item.text ) ) {
-            const sent = new Set( deliveries.map( event => event.id ).filter( Boolean ) )
-            const last = flow[ flow.length - 1 ]
-            if( last?.kind === `events` && sent.size ) {
-                last.events = last.events.filter( event => !sent.has( event.id ) )
-                if( !last.events.length ) flow.pop()
-            }
-            prompts = []
-            deliveries = []
-            return
-        }
-
-        // An agent turn: TL;DR (with or without its reply) or a reply no TL;DR covers
+        // An agent turn: TL;DR (with or without its reply) or a reply no TL;DR covers.
+        // Every loop run counts, muted or not: Run N is a fact, not a view of it
         const run = prompts.some( prompt => prompt.source === `loop` ) ? ++runs : null
-        flow.push( { ...item, kind: `turn`, entry_kind: item.kind, prompts, run } )
+        const turn = { ...item, kind: `turn`, entry_kind: item.kind, prompts, run }
+
+        // Muted: only turns nobody typed for (loop runs, or no prompt at all). The
+        // turn and its deliveries fold into one quiet `muted` line; you/queue/ask stay
+        const automated = prompts.every( prompt => prompt.source === `loop` )
+        if( automated && muted( item.reply?.text || item.text ) ) {
+            drop_deliveries( flow, deliveries )
+            const last = flow[ flow.length - 1 ]
+            if( last?.kind === `muted` ) last.turns.push( turn )
+            else flow.push( { kind: `muted`, id: `muted-${ item.id || item.at }`, at: item.at, turns: [ turn ] } )
+        } else flow.push( turn )
+
         prompts = []
         deliveries = []
 

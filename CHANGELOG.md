@@ -3,7 +3,12 @@
 ## 2.35.0 — 2026-12-09
 
 ### Added
-- Web (0.61.0): global muted replies (⚙ Settings → Lists, host prefs `muted`, synced). A turn whose reply matches is hidden from the timeline, with the prompts and loop delivery that started it. Plain text matches the whole reply (case and outer punctuation ignored); `/regex/flags` tests it. Default: `idle`. The dispatcher advertises `host_features: muted`; on an older host the list shows read-only
+- Web (0.61.0): muted replies (⚙ Settings → Muted replies, host prefs `muted`, synced; default `idle`). Loop turns whose reply matches fold into one quiet "N muted replies" line you can open; their delivery lines go too. Turns you, the queue or an answer started always show. Run numbers count muted runs. Board cards never show a muted reply as their text
+- Patterns: plain text = the whole reply (case and outer punctuation ignored); `/regex/flags` tests replies up to 20k characters. Rejected: no letter or digit, multi-line, duplicates, nested repeats like `(a+)+`. The host drops junk entries from a hand-edited store on read
+- The dispatcher advertises `host_features: muted`; against an older host the web mutes nothing and asks you to update
+
+### Changed
+- Web: `timeline_items` / `turn_cards` live in `web/src/modules/flow.js` (pure, unit-tested); Timeline.jsx re-exports them
 
 ## 2.34.2 — 2026-12-09
 
