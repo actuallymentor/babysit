@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, Check, ChevronDown, CircleAlert, Clock3, Dot, FileText, ListOrdered, MessageCircleQuestion, Repeat, RotateCw, ServerCog, SquareTerminal, Trash2 } from 'lucide-react'
+import { ArrowDown, Check, CheckCheck, ChevronDown, CircleAlert, Clock3, Dot, FileText, ListOrdered, MessageCircleQuestion, Repeat, RotateCw, ServerCog, SquareTerminal, Trash2 } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
+import { PlanRail } from './WhereSteps.jsx'
 import { card_weight, line_count, lines_label, shows_length, window_size } from '../../modules/cards.js'
 import { duration } from '../../modules/format.js'
 import { set_ui } from '../../modules/store.js'
@@ -159,6 +160,27 @@ const Working = styled.div`
     > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     > span:nth-child(2) b { color: var(--text); font-weight: 600; }
     time { flex-shrink: 0; font-size: 0.75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+`
+
+// A finished plan folds into this chip; it opens the rail again
+const PlanDone = styled.button`
+    align-items: center;
+    background: color-mix(in srgb, var(--success) 12%, var(--surface));
+    border: 0;
+    border-radius: 999px;
+    color: var(--success);
+    cursor: pointer;
+    display: inline-flex;
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 700;
+    gap: 0.375rem;
+    justify-self: start;
+    padding: 0.125rem 0.625rem;
+
+    svg { height: 0.875rem; width: 0.875rem; }
+    &[aria-expanded='true'] > svg:last-child { transform: rotate(180deg); }
+    &:focus-visible { box-shadow: 0 0 0 4px var(--halo); outline: none; }
 `
 
 // The running card's way into the terminal: a tinted icon pill
@@ -593,12 +615,13 @@ const kind_of = item => {
 /**
  * The running turn's status line: dots, plan step, elapsed. The terminal
  * button sits beside it or in the card header, never inside a toggle.
+ * With the plan drawn as a rail the step lives there, not here.
  */
-const WorkingLine = ( { live, from } ) => <Working>
+const WorkingLine = ( { live, from, railed = false } ) => <Working>
     <Typing aria-hidden="true"><i /><i /><i /></Typing>
     <span>
         <b>Working</b>
-        { live.step && ` · Step ${ live.step.index } of ${ live.step.total } · ${ live.step.text }` }
+        { live.step && !railed && ` · Step ${ live.step.index } of ${ live.step.total } · ${ live.step.text }` }
     </span>
     <Elapsed from={ from } />
 </Working>
@@ -629,6 +652,8 @@ const Terminal = ( { live } ) => {
  * @param {Object[]} [props.sends] - This page's sends, with server status
  * @param {string} [props.fallback] - Latest reply when nothing is journaled yet
  * @param {Object|null} [props.live] - Running turn: `{ agent, step?, started_at?, session_id?, typing? }`
+ * @param {Object[]} [props.plan] - The thread's plan, `{ text, status }` steps: a rail on the running card
+ * @param {string} [props.now] - What the agent is doing now, under the plan's active step
  * @param {Set<string>} [props.hidden_asks] - Asks shown as cards by the view (keep it stable: it keys the grouping memo)
  * @param {Function} [props.resend] - Resend a failed send
  * @param {Function} [props.drop] - Forget a failed send
@@ -636,7 +661,7 @@ const Terminal = ( { live } ) => {
  * @param {boolean} [props.settled=true] - Entries are fresh, not a copy cached from an earlier visit (unseen waits for it)
  * @param {HTMLElement|null} [props.jump_slot] - Where the "N new" pill renders, right above the composer
  */
-export function Timeline( { thread_id, entries, truncated, sends = [], fallback = ``, live = null, hidden_asks, resend, drop, hold, settled = true, jump_slot = null } ) {
+export function Timeline( { thread_id, entries, truncated, sends = [], fallback = ``, live = null, plan = [], now = ``, hidden_asks, resend, drop, hold, settled = true, jump_slot = null } ) {
 
     const [ open, set_open ] = useState( {} )
     const [ limit, set_limit ] = useState( 30 )
@@ -679,6 +704,13 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
     // Running with nothing new asked: the latest card is the turn still going, so it
     // carries the live state. New prompts (or no card yet) get a small card of their own
     const live_key = live && !live_prompts.length ? latest_key : null
+
+    // A real multi-step plan: drawn as a rail while running, a chip once every step is done
+    const planned = plan.length >= 2
+    const railed = Boolean( live ) && planned
+    const finished = !live && planned && plan.every( step => step.status === `done` )
+    const plan_key = `plan-${ latest_key }`
+    const rail = <PlanRail now={ now } plan={ plan } />
 
 
     // ── Rendering ───────────────────────────────────────────────────
@@ -757,10 +789,18 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
                     : <Head>{ head }</Head> }
                 { running && <Terminal live={ live } /> }
             </Row>
-            { running && <WorkingLine from={ live_from } live={ live } /> }
+            { running && !railed && <WorkingLine from={ live_from } live={ live } /> }
             <Prompts prompts={ item.prompts } />
             { preview && !expanded && <Preview>{ preview }</Preview> }
             { expanded && <Reply><MarkdownMessage>{ reply }</MarkdownMessage></Reply> }
+            { /* A planned turn ends with its rail, then the working line, right above the composer */ }
+            { running && railed && <>{ rail }<WorkingLine from={ live_from } live={ live } railed /></> }
+            { key === latest_key && finished && <>
+                <PlanDone aria-expanded={ Boolean( open[ plan_key ] ) } onClick={ () => flip( plan_key ) } type="button">
+                    <CheckCheck aria-hidden="true" strokeWidth={ 2 } />Plan done · { plan.length } steps<ChevronDown aria-hidden="true" strokeWidth={ 2 } />
+                </PlanDone>
+                { open[ plan_key ] && rail }
+            </> }
         </Card>
     }
 
@@ -791,10 +831,11 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             { /* A turn with no card yet (fresh thread, or new prompts): a small live card */ }
             { live && !live_key && <Card aria-label="Running turn" data-live="true">
                 <Row>
-                    <WorkingLine from={ live_from } live={ live } />
+                    <WorkingLine from={ live_from } live={ live } railed={ railed } />
                     <Terminal live={ live } />
                 </Row>
                 <Prompts prompts={ live_prompts } />
+                { railed && rail }
             </Card> }
 
             { /* Always mounted so screen readers hear the turn start */ }

@@ -750,7 +750,7 @@ export function ThreadView( { thread_id } ) {
                     { /* The conversation: oldest first, latest reply last. Keyed by thread so a switch
                         starts a fresh visit (unseen marker, landing); open cards and paging reset with it */ }
                     { doc || last_reply || thread?.error
-                        ? <Timeline drop={ drop } entries={ doc?.entries || [] } fallback={ last_reply } hidden_asks={ hidden_asks } hold={ hold_follow } jump_slot={ jump_slot } key={ thread_id } live={ live } resend={ resend } sends={ sends } settled={ !thread?.stale } thread_id={ thread_id } truncated={ Boolean( doc?.truncated ) } />
+                        ? <Timeline drop={ drop } entries={ doc?.entries || [] } fallback={ last_reply } hidden_asks={ hidden_asks } hold={ hold_follow } jump_slot={ jump_slot } key={ thread_id } live={ live } now={ where?.now || `` } plan={ plan } resend={ resend } sends={ sends } settled={ !thread?.stale } thread_id={ thread_id } truncated={ Boolean( doc?.truncated ) } />
                         : <Skeleton $height="12rem" /> }
 
                     { /* A dialog on the pane: answer it right here */ }

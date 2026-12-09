@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.35.0 — 2026-12-09
+
+### Added
+- Web running card: a multi-step plan (2+ steps) draws as a timeline at the card's bottom, above the working line: done ✓, the current step haloed with what's happening now, pending muted. Replaces `Step 4 of 7 · …` in the working line
+- Web: once every step is done, the latest card folds the plan into a `✓ Plan done · N steps` chip that reopens the timeline
+
 ## 2.34.0 — 2026-12-09
 
 Rolls up PRs #23–#26 (2.33.3 was never released separately).

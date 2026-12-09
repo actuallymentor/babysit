@@ -1,31 +1,53 @@
 import { Check, MessageCircleQuestion } from 'lucide-react'
 import styled from 'styled-components'
 
-// The plan top to bottom: a dot per step on one vertical line
-const Steps = styled.ol`
+// The plan top to bottom: a dot per step on one vertical line.
+// `$compact` shrinks it for a turn card; the sheet keeps the roomy size
+export const Steps = styled.ol`
+    --dot: ${ ( { $compact } ) => $compact ? `1.125rem` : `1.375rem` };
+    --gap: ${ ( { $compact } ) => $compact ? `0.5rem` : `0.875rem` };
+    --label: ${ ( { $compact } ) => $compact ? `0.8125rem` : `0.875rem` };
+
     display: grid;
     list-style: none;
     margin: 0;
     padding: 0;
 
-    li { display: grid; gap: 0.625rem; grid-template-columns: 1.375rem minmax(0, 1fr); padding-bottom: 0.875rem; position: relative; }
-    li::before { background: var(--line); bottom: 0; content: ''; left: 0.625rem; position: absolute; top: 1.5rem; width: 2px; }
+    li { display: grid; gap: 0.625rem; grid-template-columns: var(--dot) minmax(0, 1fr); padding-bottom: var(--gap); position: relative; }
+    li::before { background: var(--line); bottom: 0; content: ''; left: calc(var(--dot) / 2 - 1px); position: absolute; top: calc(var(--dot) + 0.125rem); width: 2px; }
     li:last-child { padding-bottom: 0; }
     li:last-child::before { display: none; }
     li[data-status='done']::before { background: color-mix(in srgb, var(--primary) 45%, var(--line)); }
 
-    li > span { align-items: center; background: var(--surface); border: 2px solid var(--line); border-radius: 999px; color: var(--surface); display: grid; height: 1.375rem; justify-items: center; width: 1.375rem; z-index: 1; }
-    li > span svg { height: 0.8125rem; width: 0.8125rem; }
+    li > span { align-items: center; background: var(--surface); border: 2px solid var(--line); border-radius: 999px; color: var(--surface); display: grid; height: var(--dot); justify-items: center; width: var(--dot); z-index: 1; }
+    li > span svg { height: calc(var(--dot) * 0.6); width: calc(var(--dot) * 0.6); }
     li[data-status='done'] > span { background: color-mix(in srgb, var(--primary) 55%, var(--surface)); border-color: transparent; }
     li[data-status='active'] > span { border-color: var(--primary); box-shadow: 0 0 0 4px var(--halo); }
-    li[data-status='active'] > span::after { background: var(--primary); border-radius: 999px; content: ''; height: 0.5rem; width: 0.5rem; }
+    li[data-status='active'] > span::after { background: var(--primary); border-radius: 999px; content: ''; height: calc(var(--dot) * 0.36); width: calc(var(--dot) * 0.36); }
 
-    b { display: block; font-size: 0.875rem; font-weight: 600; padding-top: 0.0625rem; }
+    b { display: block; font-size: var(--label); font-weight: 600; padding-top: 0.0625rem; }
     li[data-status='done'] b { color: var(--muted); font-weight: 500; }
     li[data-status='active'] b { font-weight: 800; }
     li[data-status='pending'] b { color: var(--muted); }
     p { color: var(--muted); font-size: 0.8125rem; margin: 0.1875rem 0 0; }
 `
+
+/**
+ * The plan on a turn card: every step on a compact rail, the current one
+ * haloed with what is happening now under it.
+ * @param {Object} props
+ * @param {Object[]} props.plan - `{ text, status }` steps
+ * @param {string} [props.now] - What the agent is doing, under the active step
+ */
+export const PlanRail = ( { plan, now = `` } ) => <Steps $compact aria-label="Plan">
+    { plan.map( ( step, index ) => <li data-status={ step.status } key={ index }>
+        <span aria-label={ step.status === `active` ? `current` : step.status }>{ step.status === `done` && <Check aria-hidden="true" strokeWidth={ 2.5 } /> }</span>
+        <div>
+            <b>{ step.text }</b>
+            { step.status === `active` && now && <p>{ now }</p> }
+        </div>
+    </li> ) }
+</Steps>
 
 // Amber: it is your move
 const Needs = styled.div`

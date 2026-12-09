@@ -7,3 +7,8 @@
 - Recs: windowed, label+now, card bottom, chip
 - Data today: `plan[] {text,status}` + `where.now/needs/next`; per-step timings NOT available (monitor would need step-transition stamps)
 - Code: WorkingLine in web/src/components/molecules/Timeline.jsx; `live` built in organisms/ThreadView.jsx (~l.666); rail styles to reuse in molecules/WhereSteps.jsx
+
+## Picks (db v4) → built 2.35.0 (branch feat/working-timeline)
+- shape full rail, detail label+now, placement card bottom, finish chip
+- `PlanRail` + `$compact` Steps live in WhereSteps.jsx; Timeline gets `plan` + `now` props from ThreadView
+- Chip shows on the latest full card only (slim update rows don't get it); shows whenever plan is all-done and nothing runs
