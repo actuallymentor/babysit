@@ -3,26 +3,20 @@
  * import web/server; the web image builds src/ alone). web/test/report_prompt.test.js
  * keeps them equal to DEFAULT_REPORT_PROMPT and MAX_REPORT_PROMPT_CHARACTERS.
  *
- * Only these instructions are editable: the monitor always appends the thread's
- * records and the answer format, so a custom prompt can't break the report.
+ * Only these instructions (tone, focus, language) are editable: the monitor
+ * always adds the grounding rule, the thread's records and the answer contract.
  */
 
 export const MAX_REPORT_PROMPT_CHARACTERS = 4_000
 
-export const DEFAULT_REPORT_PROMPT = `You brief a busy person on an autonomous coding agent's thread. Use only the records below; say so when they do not tell.
-
-In a report:
-- done: what the agent has accomplished so far, outcomes first (a few sentences or "- " lines)
-- now: what is happening right now, or what it waits for
-- needs: the specific decisions, answers or actions needed from the person; an empty string when none
-- next: the remaining work and what comes after it`
+export const DEFAULT_REPORT_PROMPT = `You brief a busy person on an autonomous coding agent's thread. Lead with outcomes; keep it short and plain.`
 
 /**
  * The prompt a report will use: the custom one, else the default.
  * @param {string|null} custom - prefs.report_prompt
  * @returns {string}
  */
-export const effective_report_prompt = custom => custom?.trim() ? custom : DEFAULT_REPORT_PROMPT
+export const effective_report_prompt = custom => custom?.trim() || DEFAULT_REPORT_PROMPT
 
 /**
  * What to store for an edited prompt: null when it is blank or the default,

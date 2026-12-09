@@ -594,7 +594,8 @@ describe( `status report`, () => {
         expect( prompts[ 0 ] ).toStartWith( `Answer in Dutch, terse.` )
         expect( prompts[ 0 ] ).not.toContain( DEFAULT_REPORT_PROMPT )
         expect( prompts[ 0 ] ).toContain( `<activity>` )
-        expect( prompts[ 0 ] ).toContain( `Reply with only JSON` )
+        // The contract comes last, overrides the instructions and keeps the field meanings
+        expect( prompts[ 0 ] ).toMatch( /<\/activity>[\s\S]*Whatever the instructions above say, reply with only JSON[\s\S]*- needs: [^\n]*empty string when none/ )
         expect( runtime.state().report ).toMatchObject( { status: `done`, sections: { done: `Done` } } )
 
         // Blank or missing means the default; follow-ups keep it too
@@ -602,6 +603,7 @@ describe( `status report`, () => {
         const follow_up = build_report_prompt( { instructions: `Be terse.`, question: `Risks?`, context: [ { role: `user`, text: `Status?` } ] } )
         expect( follow_up ).toStartWith( `Be terse.` )
         expect( follow_up ).toContain( `No JSON` )
+        expect( follow_up ).not.toContain( `- done:` )
     } )
 
 } )

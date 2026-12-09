@@ -5,8 +5,9 @@ import { mutate_json_store, read_json_store } from './json_store.js'
 /**
  * Web preferences, stored on the host so every device sees the same pins,
  * labels, notes to self, view toggles, notification levels and the status
- * report prompt (monitors read it when a report starts). Notes never
- * leave the host's web store: no session or container can read them.
+ * report prompt. Notes never leave the host's web store. The report prompt
+ * does: host monitors read it (read_report_prompt) and pass it to each
+ * session's model, so it is visible inside session containers.
  */
 
 export const default_prefs = () => ( {
@@ -43,6 +44,18 @@ export const read_prefs = ( { path = WEB_PREFS_PATH } = {} ) => {
     const stored = shed_legacy( read_json_store( path, default_prefs ) )
     const defaults = default_prefs()
     return { ...defaults, ...stored, view: { ...defaults.view, ...stored.view } }
+}
+
+/**
+ * Custom status report instructions, or null for the default. A hand-edited
+ * or corrupt store yields null, never `[object Object]` in a prompt.
+ * @param {Object} [options]
+ * @param {string} [options.path=WEB_PREFS_PATH] - Store file
+ * @returns {string|null}
+ */
+export const read_report_prompt = ( { path = WEB_PREFS_PATH } = {} ) => {
+    const { report_prompt } = read_json_store( path, default_prefs )
+    return typeof report_prompt === `string` && report_prompt.trim() ? report_prompt : null
 }
 
 /**

@@ -6,6 +6,14 @@ import { Notice } from '../atoms/Notice.jsx'
 import { patch_prefs } from '../../modules/store.js'
 import { DEFAULT_REPORT_PROMPT, MAX_REPORT_PROMPT_CHARACTERS, effective_report_prompt, stored_report_prompt } from '../../modules/report_prompt.js'
 
+// The counter only shows once the cap is in sight
+const COUNTER_FROM = MAX_REPORT_PROMPT_CHARACTERS * 0.8
+
+// One unsaved draft for the whole app (the prompt is global, not per thread):
+// it survives the gear, ✕ and thread switches, and is dropped once the saved
+// prompt it started from changes elsewhere (another device), so it never overwrites that
+let kept = null
+
 const Form = styled.form`
     display: grid;
     gap: 0.625rem;
@@ -21,10 +29,9 @@ const Form = styled.form`
         border: 1px solid var(--line);
         border-radius: 0.75rem;
         color: var(--text);
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        font-size: 0.78125rem;
+        font-size: 0.875rem;
         line-height: 1.55;
-        min-height: 10rem;
+        min-height: 8rem;
         padding: 0.625rem 0.75rem;
         resize: none;
     }
@@ -35,7 +42,7 @@ const Form = styled.form`
     > footer > :first-child { margin-right: auto; }
 `
 
-// "Custom" / "Default": which prompt reports use right now
+// "Custom" / "Default": which prompt reports use right now (the saved one, not the draft)
 const State = styled.span`
     background: ${ ( { $custom } ) => $custom ? `var(--soft)` : `transparent` };
     border: 1px solid ${ ( { $custom } ) => $custom ? `transparent` : `var(--line)` };
@@ -47,9 +54,10 @@ const State = styled.span`
 `
 
 /**
- * Edit the instructions every status report starts with. Stored in host
- * prefs (`report_prompt`), so every device and every thread shares it; the
- * monitor adds the thread's records and the answer format itself.
+ * Edit the instructions every status report starts with: tone, focus,
+ * language. Stored in host prefs (`report_prompt`), so every device and
+ * every thread shares it; the monitor adds the records and the
+ * Done · Now · Needs · Next contract itself.
  * @param {Object} props
  * @param {string|null} props.custom - Current prefs.report_prompt (null = default)
  * @param {boolean} props.supported - Whether this session's monitor reads it (`report_prompt` capability)
@@ -57,34 +65,45 @@ const State = styled.span`
  */
 export function ReportPrompt( { custom, supported, done } ) {
 
-    const [ draft, set_draft ] = useState( () => effective_report_prompt( custom ) )
+    const saved = custom?.trim() || null
+    const [ draft, set_draft ] = useState( () => kept?.base === saved ? kept.text : effective_report_prompt( saved ) )
     const next = stored_report_prompt( draft )
-    const changed = next !== ( custom?.trim() || null )
-    const is_default = !stored_report_prompt( draft )
+    const changed = next !== saved
+
+    const edit = text => {
+        kept = { base: saved, text }
+        set_draft( text )
+    }
+
+    // Saving or cancelling ends the draft; ✕ and the gear keep it
+    const finish = () => {
+        kept = null
+        done()
+    }
 
     const save = event => {
         event.preventDefault()
         if( changed ) patch_prefs( { report_prompt: next } )
-        done()
+        finish()
     }
 
     return <Form aria-label="Status report prompt" onSubmit={ save }>
 
         <label htmlFor="report-prompt">
-            Instructions
-            <State $custom={ !is_default }>{ is_default ? `Default` : `Custom` }</State>
-            <small>{ draft.length.toLocaleString() } / { MAX_REPORT_PROMPT_CHARACTERS.toLocaleString() }</small>
+            Instructions · all threads
+            <State $custom={ Boolean( saved ) }>{ saved ? `Custom` : `Default` }</State>
+            { draft.length >= COUNTER_FROM && <small>{ draft.length.toLocaleString() } / { MAX_REPORT_PROMPT_CHARACTERS.toLocaleString() }</small> }
         </label>
 
-        <textarea data-autofocus id="report-prompt" maxLength={ MAX_REPORT_PROMPT_CHARACTERS } onChange={ event => set_draft( event.target.value ) } spellCheck={ false } value={ draft } />
+        <textarea data-autofocus id="report-prompt" maxLength={ MAX_REPORT_PROMPT_CHARACTERS } onChange={ event => edit( event.target.value ) } value={ draft } />
 
-        <p>Used by every thread's status report and follow-ups, on all your devices. The thread's records (plan, queue, open asks, recent activity) and the Done · Now · Needs · Next answer format are added automatically.</p>
+        <p>Tone, focus and language for every thread's status report and follow-ups, on all your devices. Sent with each report to the session's model (visible inside its container). The records and the Done · Now · Needs · Next sections are always added.</p>
 
         { !supported && <Notice>This session's monitor predates custom prompts: its reports keep the default until you restart it.</Notice> }
 
         <footer>
-            <Button $quiet disabled={ draft === DEFAULT_REPORT_PROMPT } onClick={ () => set_draft( DEFAULT_REPORT_PROMPT ) } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Reset to default</Button>
-            <Button $quiet onClick={ done } type="button">Cancel</Button>
+            <Button $quiet disabled={ draft.trim() === DEFAULT_REPORT_PROMPT } onClick={ () => edit( DEFAULT_REPORT_PROMPT ) } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Reset to default</Button>
+            <Button $quiet onClick={ finish } type="button">Cancel</Button>
             <Button disabled={ !changed } type="submit">Save</Button>
         </footer>
 

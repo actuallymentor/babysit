@@ -82,16 +82,11 @@ export const VIEW_SORTS = [ `recent`, `state` ]
 // Round 5 view toggles: where-we're-at rail, loops and quiet threads in Needs you / board
 export const VIEW_FLAGS = [ `where_rail`, `include_loops`, `include_quiet` ]
 
-// The editable half of the status report prompt. The monitor always adds the
-// thread's records and the answer format (JSON first, plain text on follow-ups).
+// The editable half of the status report prompt: tone, focus, language. The
+// monitor always adds the grounding rule, the thread's records and the answer
+// contract (field meanings + JSON, or plain text on follow-ups), last, so they win.
 // web/src/modules/report_prompt.js mirrors it; web/test keeps the two equal.
-export const DEFAULT_REPORT_PROMPT = `You brief a busy person on an autonomous coding agent's thread. Use only the records below; say so when they do not tell.
-
-In a report:
-- done: what the agent has accomplished so far, outcomes first (a few sentences or "- " lines)
-- now: what is happening right now, or what it waits for
-- needs: the specific decisions, answers or actions needed from the person; an empty string when none
-- next: the remaining work and what comes after it`
+export const DEFAULT_REPORT_PROMPT = `You brief a busy person on an autonomous coding agent's thread. Lead with outcomes; keep it short and plain.`
 
 // ── Errors ──────────────────────────────────────────────────────────
 

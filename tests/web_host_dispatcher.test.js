@@ -10,7 +10,7 @@ import { REPLACED_MESSAGE } from '../src/web_host/fence.js'
 import { launch_argv, run_web_op } from '../src/web_host/op.js'
 import { owned_argv } from '../src/web_host/spawn.js'
 import { begin_receipt, finish_receipt, read_receipt } from '../src/web_host/receipts.js'
-import { read_prefs } from '../src/web_host/prefs.js'
+import { read_prefs, read_report_prompt } from '../src/web_host/prefs.js'
 import { apply_queue_op, mutate_queue, read_queue } from '../src/threads/queue.js'
 import { archive_thread, read_archived } from '../src/threads/archive.js'
 import { read_thread_meta, update_thread_meta } from '../src/threads/journal.js'
@@ -192,6 +192,21 @@ describe( `dispatcher`, () => {
         await world.settle()
         expect( read_prefs( { path: world.prefs_path } ) ).toMatchObject( { rev, pins: [ `t1` ] } )
         expect( existsSync( join( world.paths.requests, `host--${ ID( 1 ) }.json` ) ) ).toBe( false )
+    } )
+
+    it( `stores the report prompt from a web prefs request; null restores the default`, async () => {
+        const world = make_world()
+        world.store.host_request( { kind: `prefs`, patch: { report_prompt: `Answer in Dutch.` } }, { request_id: ID( 140 ) } )
+        await world.settle()
+        expect( read_report_prompt( { path: world.prefs_path } ) ).toBe( `Answer in Dutch.` )
+
+        world.store.host_request( { kind: `prefs`, patch: { report_prompt: null } }, { request_id: ID( 141 ) } )
+        await world.settle()
+        expect( read_report_prompt( { path: world.prefs_path } ) ).toBe( null )
+
+        // A hand-edited store never puts a non-string into a prompt
+        writeFileSync( world.prefs_path, JSON.stringify( { report_prompt: { evil: true } } ) )
+        expect( read_report_prompt( { path: world.prefs_path } ) ).toBe( null )
     } )
 
     it( `never re-runs a claimed receipt whose outcome is unknown`, async () => {

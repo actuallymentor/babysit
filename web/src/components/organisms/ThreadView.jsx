@@ -15,6 +15,7 @@ import { Popover } from '../molecules/Popover.jsx'
 import { QueueChip, QueuePanel, waiting_items } from '../molecules/QueuePanel.jsx'
 import { OutdatedPill, StatusReport, use_report } from '../molecules/StatusReport.jsx'
 import { ReportPrompt } from '../molecules/ReportPrompt.jsx'
+import { effective_report_prompt } from '../../modules/report_prompt.js'
 import { Timeline, sending } from '../molecules/Timeline.jsx'
 import { turn_start } from '../../modules/cards.js'
 import { WhereSteps } from '../molecules/WhereSteps.jsx'
@@ -508,14 +509,15 @@ export function ThreadView( { thread_id } ) {
     useEffect( () => set_ui( { cursor: thread_id } ), [ thread_id ] )
     // Another thread, another context: its modals start closed
     useEffect( () => set_modal( null ), [ thread_id ] )
-    // Every report modal opens on the report, never on a half-edited prompt
+    // Every report modal opens on the report; an unsaved prompt draft waits behind the gear
     useEffect( () => set_prompt_open( false ), [ modal ] )
 
     // The detail has the queue items, plan and last reply; the summary is fresher for state
     const session = summary_session && merge_session( summary_session, detail?.session )
     // Status report side chat: kept while the modal is closed, outdated once the thread
     // makes real progress (a plan step, a finished turn, needing you or getting stuck)
-    const report = use_report( session, progress_of( session, thread?.doc, row ) )
+    // A saved prompt change counts too: the report's Outdated pill offers one with the new prompt
+    const report = use_report( session, `${ progress_of( session, thread?.doc, row ) }|${ effective_report_prompt( model.prefs.report_prompt ) }` )
     // Manual "where we're at" refresh; the stamp moves when a new summary lands
     const where_stamp = `${ ( session?.where || thread?.doc?.where )?.at || session?.summary_at || `` }|${ session?.summary || `` }`
     const refresh = use_where_refresh( session, where_stamp, detail?.pending )

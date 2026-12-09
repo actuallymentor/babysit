@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.33.1 — 2026-12-09
+
+### Changed
+- Report prompt editor (council review of 2.33.0):
+  - Only tone/focus/language is editable; the Done · Now · Needs · Next field meanings and the JSON ask are code-owned again and come last, overriding the instructions (follow-ups no longer carry them)
+  - Unsaved drafts survive ⚙, ✕ and thread switches (dropped if the prompt changed on another device)
+  - Saving marks the open report Outdated: one click for a report with the new prompt
+  - Badge shows the saved prompt; body font; counter only near the 4,000 cap; label says "all threads"; hint says the prompt is visible inside session containers
+- Monitors read the prompt through a type-checked `read_report_prompt()` (corrupt store → default)
+
 ## 2.33.0 — 2026-12-09
 
 ### Added

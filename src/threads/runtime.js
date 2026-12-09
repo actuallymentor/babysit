@@ -21,7 +21,7 @@ import { assess_readiness, needs_of, question_of } from './readiness.js'
 import { create_summarizer, session_model, summary_settings } from './summary.js'
 import { REPORT_JOURNAL_ENTRIES, REPORT_MAX_TOKENS, REPORT_TIMEOUT_MS, create_reporter } from './report.js'
 import { create_titler } from './title.js'
-import { read_prefs } from '../web_host/prefs.js'
+import { read_report_prompt } from '../web_host/prefs.js'
 
 /**
  * The monitor's thread side, one per live launch: readiness, the message
@@ -125,7 +125,7 @@ export const create_thread_runtime = ( {
         send_text_fn = send_text,
         settings = summary_settings(),
         // Custom status report instructions, edited in the web (host prefs)
-        report_prompt = () => read_prefs().report_prompt,
+        report_prompt = () => read_report_prompt(),
         // Host launches read the user's own store with the launch's python
         run_python = is_host_session( session ) ? host_python( { python: session.host_launch?.python } )
             : session.container_id ? container_python( session.container_id ) : null,

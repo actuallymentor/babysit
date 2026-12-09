@@ -322,29 +322,41 @@ try {
         await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
         await page.click( `button[aria-label^="Status report"]` )
         await page.waitForSelector( `dialog[open][aria-label="Status report"]` )
+        await page.waitForSelector( `[aria-label="Suggested follow-ups"]`, { timeout: 8_000 } )
 
         // The gear swaps the chat for the prompt editor, prefilled with the default
         await page.click( `dialog[open] button[aria-label="Edit report prompt"]` )
         await page.waitForSelector( `dialog[open][aria-label="Status report prompt"] textarea` )
         const prompt = `dialog[open] textarea#report-prompt`
         assert.match( await page.$eval( prompt, element => element.value ), /^You brief a busy person/ )
-        assert.match( await text_of( page, `dialog[open] form` ), /Default/ )
+        assert.match( await text_of( page, `dialog[open] form label` ), /Instructions · all threads\s*Default$/ )
         assert.equal( await page.$eval( `dialog[open] form button[type="submit"]`, element => element.disabled ), true )
         // bs-run's monitor reads custom prompts: no restart notice
         assert.doesNotMatch( await text_of( page, `dialog[open] form` ), /predates custom prompts/ )
 
-        // Save a custom prompt: one host prefs patch, back on the chat
+        // A draft survives the gear and ✕; the badge keeps saying what reports use (Default)
         await page.$eval( prompt, element => element.select() )
         await page.keyboard.type( `Answer like a pirate.` )
-        assert.match( await text_of( page, `dialog[open] form` ), /Custom/ )
+        assert.match( await text_of( page, `dialog[open] form label` ), /Default/ )
+        await page.click( `dialog[open] button[aria-label="Edit report prompt"]` )
+        await page.waitForSelector( `dialog[open] [aria-label="Status report chat"]` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        await page.click( `button[aria-label^="Status report"]` )
+        await page.click( `dialog[open] button[aria-label="Edit report prompt"]` )
+        await page.waitForFunction( css => document.querySelector( css )?.value === `Answer like a pirate.`, { timeout: 5_000 }, prompt )
+
+        // Save: one host prefs patch, back on the chat, and the report is Outdated (new prompt)
         await page.click( `dialog[open] form button[type="submit"]` )
         await page.waitForSelector( `dialog[open][aria-label="Status report"] [aria-label="Status report chat"]` )
         const saved = await posted( request => request.path === `/api/host` && request.body?.kind === `prefs` && request.body.patch?.report_prompt === `Answer like a pirate.` )
         assert.deepEqual( Object.keys( saved.body.patch ), [ `report_prompt` ] )
+        await page.waitForSelector( `dialog[open] button[title^="The thread moved on"]`, { timeout: 8_000 } )
 
         // Reopening shows the saved prompt; Reset + Save stores null (the default)
         await page.click( `dialog[open] button[aria-label="Edit report prompt"]` )
         await page.waitForFunction( css => document.querySelector( css )?.value === `Answer like a pirate.`, { timeout: 5_000 }, prompt )
+        assert.match( await text_of( page, `dialog[open] form label` ), /Custom/ )
         await click_text( page, `dialog[open] form button`, `Reset to default` )
         assert.match( await page.$eval( prompt, element => element.value ), /^You brief a busy person/ )
         await page.click( `dialog[open] form button[type="submit"]` )
