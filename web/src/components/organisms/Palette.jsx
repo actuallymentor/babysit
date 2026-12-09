@@ -55,7 +55,7 @@ export function Palette() {
     const view = model.prefs.view
 
     const commands = useMemo( () => [
-        { id: `new`, icon: Plus, label: `New thread`, hint: `n`, run: () => set_ui( { sheet: {} } ) },
+        { id: `new`, icon: Plus, label: `New thread`, hint: `c`, run: () => set_ui( { sheet: {} } ) },
         ...current ? thread_menu( current, { navigate, in_thread: current.thread_id === pathname.match( /^\/t\/([^/]+)/ )?.[ 1 ], inline: false } ).filter( item => !item.disabled ).map( item => ( { ...item, id: `thread-${ item.id }`, label: `${ item.label.replace( /…$/, `` ) }: ${ current.name }` } ) ) : [],
         { id: `board`, icon: Columns3, label: `Go to Board`, hint: `⌘B`, run: () => navigate( `/` ) },
         { id: `settings`, icon: SettingsIcon, label: `Settings`, run: () => set_ui( { settings: `appearance` } ) },

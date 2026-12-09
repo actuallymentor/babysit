@@ -16,6 +16,7 @@ import { fork_tree_prefixes, order_active_sessions, stored_by_tmux } from './lis
 import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { default_fork_filesystem, merge_fork_flags } from './fork.js'
 import { HOST_AGENTS, HOST_OPENCODE_RESTRICTED, host_conflicts } from '../modes/host.js'
+import { DEFAULT_DNS, DNS_NAMES, DNS_PRESETS } from '../docker/dns.js'
 
 const MODES = [ `regular`, `sandbox`, `mudbox` ]
 
@@ -83,7 +84,7 @@ export const launch_menu = async ( {
     const text = { name, ports: as_text.ports( initial.ports ), log: as_text.log( initial.log ), args: as_text.args( initial.args ) }
     const cursors = Object.fromEntries( Object.entries( text ).map( ( [ key, value ] ) => [ key, Array.from( value ).length ] ) )
     // Collapsible sections, keyed like their expand rows
-    const open = { advanced: [ ...ADVANCED_TOGGLES, ...ADVANCED_TEXT, `account` ].some( key => initial[ key ] ), env: false }
+    const open = { advanced: [ ...ADVANCED_TOGGLES, ...ADVANCED_TEXT, `account`, `dns` ].some( key => initial[ key ] ), env: false }
 
     // ~/.babysitrc variables: picked per session, prefilled from flags, then
     // this workspace's last picks, then each group's `# default:`. A saved
@@ -113,6 +114,10 @@ export const launch_menu = async ( {
     state.account = state.account || false
 
     // An unknown --account stays selectable, so the launch reports the typo instead of picking another
+    // DNS preset; a fork can also inherit its parent's (false)
+    const dns_choices = submit === `fork` ? [ false, ...DNS_NAMES ] : DNS_NAMES
+    state.dns = initial.dns || ( submit === `fork` ? false : DEFAULT_DNS )
+
     const accounts = [ false, ...account_names, ...state.account && !account_names.includes( state.account ) ? [ state.account ] : [] ]
     const usage = cached_usage()
     let readings = `cached`
@@ -153,6 +158,9 @@ export const launch_menu = async ( {
         ...open.advanced ? [
             ...ADVANCED_TOGGLES.map( key => ( { type: `toggle`, key } ) ),
             ...advanced_text.map( key => ( { type: `text`, key } ) ),
+            // Host sessions use this machine's resolvers
+            // (a saved config has no dns key, so `init` gets no row)
+            ...state.host || submit === `save` ? [] : [ { type: `cycle`, key: `dns` } ],
             ...has_accounts( state.agent ) && account_names.length ? [ { type: `cycle`, key: `account` } ] : [],
         ] : [],
         ...env_shown() ? [ { type: `expand`, key: `env` } ] : [],
@@ -169,6 +177,7 @@ export const launch_menu = async ( {
         // Collapsing a section can leave the cursor past the last row
         row = Math.min( row, visible_rows().length - 1 )
         const rows = visible_rows().map( ( { type, key, group, name, depth }, index ) => {
+            if( key === `dns` ) return `  DNS     ‹ ${ state.dns ? DNS_PRESETS[ state.dns ].label : `inherit` } ›  ${ state.dns ? DNS_PRESETS[ state.dns ].servers.join( `, ` ) || `this machine's resolvers` : `parent's DNS` }`
             if( key === `account` ) {
                 if( readings === `cached` ) refresh_usage()
                 return `  Account ${ account_label() }`
@@ -210,6 +219,8 @@ export const launch_menu = async ( {
         for( const port of text.ports.split( /[,\s]+/ ).filter( Boolean ) ) argv.push( `--port=${ port }` )
         if( text.log.trim() ) argv.push( text.log.trim() === `on` ? `--log=` : `--log=${ text.log.trim() }` )
         if( has_accounts( state.agent ) && state.account ) argv.push( `--account=${ state.account }` )
+        // The default stays implicit, so a resume keeps whatever the session had
+        if( !state.host && state.dns && ( state.dns !== DEFAULT_DNS || initial.dns ) ) argv.push( `--dns=${ state.dns }` )
         // Always explicit when shown: an empty list means every variable was picked
         if( env_shown() ) argv.push( `--env-exclude=${ [ ...env_keys.filter( key => !passed[ key ] ), ...unseen ].join( `,` ) }` )
 
@@ -276,7 +287,7 @@ export const launch_menu = async ( {
                     text[ current.key ] = letters.join( `` )
                     cursors[ current.key ] = cursor
                 } else if( current.type === `cycle` && [ `left`, `right` ].includes( key.name ) ) {
-                    const choices = { agent: SUPPORTED_AGENTS, mode: MODES, account: accounts }[ current.key ]
+                    const choices = { agent: SUPPORTED_AGENTS, mode: MODES, account: accounts, dns: dns_choices }[ current.key ]
                     state[ current.key ] = cycle( choices, state[ current.key ], key.name === `right` ? 1 : -1 )
                     if( state.mode !== `regular` && !fixed.includes( `clone` ) ) state.clone = false
                 } else if( current.type === `expand` && [ `space`, `left`, `right` ].includes( key.name ) ) {
@@ -462,6 +473,7 @@ export const fork_from_menu = async ( {
             // Shown as the parent's subscription rather than auto, which a fork would not do
             account: has_accounts( parent.agent ) && parent.claude_account || false,
             ...Array.isArray( parent.env_exclude ) && { env_exclude: parent.env_exclude },
+            ...parent.dns && { dns: parent.dns },
         },
         submit: `fork`,
     } )
@@ -471,9 +483,9 @@ export const fork_from_menu = async ( {
 
 }
 
-// Flags a restart takes from the menu: switches, name, ports, log, rc picks. The rest
+// Flags a restart takes from the menu: switches, name, ports, log, rc picks, DNS. The rest
 // (account, continue prompt, detach) stay the restart's own.
-const RESTART_KEYS = [ ...Object.keys( flags_from_modifiers() ), `devices`, `name`, `ports`, `log`, `env_exclude` ]
+const RESTART_KEYS = [ ...Object.keys( flags_from_modifiers() ), `devices`, `name`, `ports`, `log`, `env_exclude`, `dns` ]
 
 /**
  * Launch menu for `babysit restart`, prefilled with the session as it runs.
@@ -502,6 +514,7 @@ export const restart_from_menu = async ( session, { account = false, menu = laun
             log: session.launch_spec?.log === `` ? true : session.launch_spec?.log,
             account,
             ...Array.isArray( session.env_exclude ) && { env_exclude: session.env_exclude },
+            ...session.dns && { dns: session.dns },
         },
         submit: `restart`,
         // Runtime is fixed per conversation
@@ -558,6 +571,7 @@ export const launch_from_menu = async ( { name = ``, config = false, flags = {},
         ...typeof flags.log === `string` ? { log: flags.log || true } : {},
         ...flags.account ? { account: flags.account } : {},
         ...flags.env_exclude ? { env_exclude: flags.env_exclude } : {},
+        ...flags.dns ? { dns: flags.dns } : {},
     }
 
     const keys = [ `agent`, `mode`, ...TOGGLES, ...ADVANCED_TOGGLES, ...ADVANCED_TEXT ]
@@ -567,6 +581,6 @@ export const launch_from_menu = async ( { name = ``, config = false, flags = {},
 
     // The menu's choice is the whole launch; the account is per launch, not a config key
     const cmd = launch_to_command( command_to_launch( chosen ), { config_path: config || null } )
-    return { ...cmd, flags: { ...cmd.flags, account: chosen.flags.account, env_exclude: chosen.flags.env_exclude }, env_picks: chosen.env_picks }
+    return { ...cmd, flags: { ...cmd.flags, account: chosen.flags.account, env_exclude: chosen.flags.env_exclude, dns: chosen.flags.dns }, env_picks: chosen.env_picks }
 
 }

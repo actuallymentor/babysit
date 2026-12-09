@@ -103,6 +103,8 @@ const TRIGGER = {
     repeat: { icon: Repeat, label: () => `repeat on idle` },
 }
 
+const BUSY_LABELS = { interrupt: <><Zap aria-hidden="true" strokeWidth={ 1.5 } />interrupts</>, now: <><Send aria-hidden="true" strokeWidth={ 1.5 } />sending now</>, wait: `waits for idle` }
+
 const STATE_LABELS = { sending: `sending…`, delivered: `delivered`, uncertain: `delivery uncertain` }
 
 /** Items still waiting to go (delivered ones linger briefly on the host). */
@@ -214,6 +216,10 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
             set_skipping( null )
         }
     }
+    // An answer can't leave the queue (that drops the ask): it turns due now
+    // with busy=now instead, so its ask is still marked delivered on typing
+    const send_answer_now = item => run( { op: `update`, item: { id: item.id, trigger: `at`, at: new Date().toISOString(), busy: `now` } }, `Send now` )
+    const can_send_answer_now = item => session?.live && can( session, `queue_now` ) && item.source === `ask` && item.state === `pending` && item.busy !== `now`
     const can_send_now = item => session?.live && session.status !== `frozen` && [ null, `background`, `unknown` ].includes( session.blocked ) && item.source !== `ask` && item.state === `pending`
         // A multi-step item (=== between steps) goes one step per idle; raw, it would resend done steps
         && !/^={3,}$/m.test( item.text )
@@ -275,6 +281,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
                         { editing?.id === item.id
                             ? <Button onClick={ () => save( item ) } type="button">Save</Button>
                             : <>
+                                { can_send_answer_now( item ) && <Button $bare $icon aria-label="Send now" onClick={ () => send_answer_now( item ) } title="Send now" type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
                                 { can_send_now( item ) && <Button $bare $icon aria-label="Send now" disabled={ Boolean( skipping ) } onClick={ () => send_now( item ) } title={ item.trigger === `repeat` ? `Send a copy now; the loop keeps its schedule` : `Send now` } type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
                                 <Button $bare $icon aria-label="Move up" disabled={ index === 0 } onClick={ () => move( item, index - 1 ) } type="button"><ArrowUp aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                                 <Button $bare $icon aria-label="Move down" disabled={ index === items.length - 1 } onClick={ () => move( item, index + 1 ) } type="button"><ArrowDown aria-hidden="true" strokeWidth={ 1.5 } /></Button>
@@ -284,7 +291,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
                     </Tools>
                     <Meta>
                         <Badge><TriggerIcon aria-hidden="true" strokeWidth={ 1.5 } />{ trigger.label( item ) }</Badge>
-                        { item.trigger === `at` && <Badge>{ item.busy === `interrupt` ? <><Zap aria-hidden="true" strokeWidth={ 1.5 } />interrupts</> : `waits for idle` }</Badge> }
+                        { item.trigger === `at` && <Badge>{ BUSY_LABELS[ item.busy ] || BUSY_LABELS.wait }</Badge> }
                         { STATE_LABELS[ item.state ] && <Badge $color={ uncertain ? `var(--warning)` : undefined }>{ STATE_LABELS[ item.state ] }</Badge> }
                         { item.source && item.source !== `web` && <Badge>from { item.source }</Badge> }
                     </Meta>

@@ -308,3 +308,26 @@ Fake Anthropic server + real CLIs in a private tmux socket (scratch: SSE text/to
 - Claude AskUserQuestion: tab bar `←  ☐ A  ☒ B  ✔ Submit  →`, `❯ N.` cursor, indented descriptions, `N. Type something.` + rule + `N. Chat about this`, footer `Enter to select · Tab/Arrow keys to navigate · Esc to cancel`. Multi: `[ ]`/`[✔]`, unnumbered `Submit`/`Next` row, digit toggles, `Right` = next tab. Review tab: `Review your answers`, `1. Submit answers / 2. Cancel`, no footer.
 - Codex request_user_input (Plan mode only): `Question 1/1`, `› N. label  description` on one row, footer `tab to add notes | enter to submit answer | esc to interrupt`.
 - OpenCode `question` tool: `┃` gutter, no cursor glyph, footer `↑↓ select  enter submit  esc dismiss`; digit submits.
+
+## Transcript error audit (2026-12-04, window 2026-11-13→12-04)
+- Reach: host archive `/home/mentor/.babysit/transcripts/volumes/babysit-claude-projects/-workspace/*.jsonl` via `docker run -i -v …:/t:ro --entrypoint python3 actuallymentor/babysit:latest - < script.py` (pipe script; scratchpad paths are not host paths). Codex rollouts live in `babysit-codex-sessions-*` volumes (archive mirrors only 2). Analysis takes ~30s for 4.6G.
+- Volume: 11.9k Claude main sessions; ~8.5k are tiny `tasks --once` loop ticks (2–10 calls, ~0 errors). Codex: 3 non-trivial rollouts, negligible.
+- Errors: Bash 4171/148k (2.8%). 72% = gratis-yolo-factory ticks: host `gh auth token` (classic `ghp_`) injected as GH_TOKEN; taofu-labs org rejects classic PATs; repo `.env.local` has fine-grained `github_pat_`. Every `/clear` tick rediscovers it (3–6 calls), ~180 ticks/day.
+- Others: SSH remotes fail (`Host key verification failed`; image has no known_hosts, no gh git credential helper) ~60; CC worktree-isolation refusals ~170 (subagents `cd /workspace && git`); `sleep` blocked → Monitor ~45; taofu-labs/benchmark commits a `.claude` symlink → worktree agents fail (15).
+- Image gaps seen: ImageMagick, ffmpeg (apt-installed at runtime), PyYAML, `chromium` name (41 sessions probe it; only google-chrome), Playwright package (browsers cached, package not importable), bc/column.
+
+## Antigravity 1.5.26 (2026-12-08, verified live against a local Gemini SSE fixture)
+- Install: manifest `antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_<arch>.json` → tarball with one `antigravity` binary (~320 MB). `AGY_CLI_DISABLE_AUTO_UPDATE=1`.
+- Login: go-keyring (service `gemini`, account `antigravity`). Without a keyring it uses the file `~/.gemini/antigravity-cli/antigravity-oauth-token` (OAuth JSON; confirmed with strace). Not verified: real login contents, and whether `jetski-standalone-oauth-token` (a string in the binary) is ever used.
+- API route: `GEMINI_API_KEY` + settings `modelProvider: "gemini"`. `GOOGLE_GEMINI_BASE_URL` overrides the endpoint, which is the fixture trick.
+- State: `settings.json` (model, modelProvider, trustedWorkspaces, statusLine), `cache/onboarding.json`, `conversations/<uuid>.db` (`trajectory_meta.source = 17` means CLI, plus `steps`), `brain/<uuid>/.system_generated/logs/transcript_full.jsonl` (per-step `input_tokens` / `cache_read_tokens` / `output_tokens`; user text wrapped in `<USER_REQUEST>`). Config: `~/.gemini/config/{hooks,config,mcp_config}.json`; instructions in `~/.gemini/GEMINI.md`.
+- Hooks: `{group: {enabled, Event: [{type: command, command, timeout}]}}`.
+  - Events: SessionStart, PreInvocation (`invocationNum`), PostInvocation, Stop (`fullyIdle`, `terminationReason`, `executionNum`, `continuationActive`).
+  - Each payload carries `conversationId`, `rootConversationId`, `transcriptPath` and `hookEventName`.
+  - `/clear` creates a new conversation and fires SessionStart.
+- TUI:
+  - The composer is `>` between two `─` rules. The footer reads `? for shortcuts` when idle and `esc to cancel` while a turn runs; its right edge shows `<Family> · <effort>`.
+  - `/model <slug>` answers "Model set to <Name>". `/effort <lvl>` answers "Effort set to x" or `<slug> has no "x" effort (available: …)`.
+  - Pickers: "Switch Model" / "Set Effort", each followed by `Keyboard:`.
+  - Exit prints `agy --conversation=<uuid>`.
+- CLI: `agy models` prints `slug\tName`; `--model` takes a slug, family or name; `--effort` takes low…max. `agy usage --json` needs a Google login, and its schema is unverified, so the parser goes by shape. There is no CLI fork (only the in-app `/fork`).

@@ -1,4 +1,5 @@
 import { log } from '../utils/log.js'
+import { DEFAULT_REPORT_PROMPT, MAX_REPORT_PROMPT_CHARACTERS } from '../web_bridge/protocol.js'
 
 /**
  * On-demand status report: the person presses "Status report" (or asks a
@@ -9,6 +10,11 @@ import { log } from '../utils/log.js'
  *
  *   first question → JSON { done, now, needs, next }   published as `sections`
  *   follow-up      → free text                          published as `answer`
+ *
+ * Prompt = instructions (editable in the web, prefs `report_prompt`) + the
+ * thread's records + the answer contract, last so it overrides the instructions.
+ * Only the instructions change; a custom prompt can't redefine the sections
+ * (best effort: it is still a model reading it).
  */
 
 export const REPORT_TIMEOUT_MS = 100_000
@@ -21,14 +27,24 @@ const MAX_ANSWER = 8_000
 const MAX_ERROR = 200
 const MAX_LIST_ITEMS = 30
 const MAX_PROMPT_BYTES = 100_000
+const SECTION_KEYS = [ `done`, `now`, `needs`, `next` ]
 
 // Model text is shown, never executed: drop controls except newline and tab
 const clean_text = ( text, max ) => String( text ?? `` ).replace( /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu, `` ).trim().slice( 0, max )
 const one_line = ( text, max ) => String( text ?? `` ).replace( /\s+/g, ` ` ).trim().slice( 0, max )
 
 /**
+ * The instructions a report uses: the custom ones, else the default. Published
+ * with the report (`prompt`), so the web knows which prompt it was written with.
+ * @param {string|null} instructions - prefs `report_prompt`
+ * @returns {string}
+ */
+export const report_guidance = instructions => clean_text( instructions, MAX_REPORT_PROMPT_CHARACTERS ) || DEFAULT_REPORT_PROMPT
+
+/**
  * The report prompt.
  * @param {Object} input
+ * @param {string|null} [input.instructions] - Custom instructions; blank means DEFAULT_REPORT_PROMPT
  * @param {string|null} [input.name] - Thread name
  * @param {Object[]} [input.entries] - Recent journal entries, oldest first
  * @param {Object[]} [input.plan] - Plan steps
@@ -40,7 +56,7 @@ const one_line = ( text, max ) => String( text ?? `` ).replace( /\s+/g, ` ` ).tr
  * @param {Object[]} [input.context] - Earlier `{ role, text }` turns of this side chat
  * @returns {string} Prompt
  */
-const compose_report_prompt = ( { name = null, entries = [], plan = [], where = null, summary = null, queue = [], asks = [], question, context = [] }, activity_room ) => {
+const compose_report_prompt = ( { instructions = null, name = null, entries = [], plan = [], where = null, summary = null, queue = [], asks = [], question, context = [] }, activity_room ) => {
 
     const follow_up = context.length > 0
     const activity = entries
@@ -52,20 +68,26 @@ const compose_report_prompt = ( { name = null, entries = [], plan = [], where = 
     queue = queue.slice( 0, MAX_LIST_ITEMS )
     asks = asks.slice( 0, MAX_LIST_ITEMS )
     const section = ( title, lines ) => lines.length ? `${ title }:\n${ lines.join( `\n` ) }\n\n` : ``
+    const guidance = report_guidance( instructions )
 
-    return `You brief a busy person on an autonomous coding agent's thread${ name ? ` "${ one_line( name, 80 ) }"` : `` }. Use only the records below; say so when they do not tell.
+    // A fixed first line: the prompt travels as one argv string, and custom
+    // text starting with `-` (a markdown bullet) would read as a CLI option
+    return `Instructions:
+${ guidance }
 
-${ section( `Current catch-up`, where ? [ `- Now: ${ where.now || `-` }`, `- Needs from the person: ${ where.needs || `nothing` }`, `- Next: ${ where.next || `-` }` ] : summary ? [ summary ] : [] ) }${ section( `Agent's plan`, plan.map( step => `- [${ step.status }] ${ one_line( step.text, 200 ) }` ) ) }${ section( `Queued messages (not sent yet)`, queue.map( item => `- (${ item.trigger }) ${ one_line( item.text, 300 ) }` ) ) }${ section( `Open questions the agent asked`, asks.map( ask => `- ${ one_line( ask.text, 500 ) }` ) ) }Recent activity (journal, oldest first; tldr = turn summaries):
+Use only the records below; say so when they do not tell.
+
+${ name ? `Thread: "${ one_line( name, 80 ) }"\n\n` : `` }${ section( `Current catch-up`, where ? [ `- Now: ${ where.now || `-` }`, `- Needs from the person: ${ where.needs || `nothing` }`, `- Next: ${ where.next || `-` }` ] : summary ? [ summary ] : [] ) }${ section( `Agent's plan`, plan.map( step => `- [${ step.status }] ${ one_line( step.text, 200 ) }` ) ) }${ section( `Queued messages (not sent yet)`, queue.map( item => `- (${ item.trigger }) ${ one_line( item.text, 300 ) }` ) ) }${ section( `Open questions the agent asked`, asks.map( ask => `- ${ one_line( ask.text, 500 ) }` ) ) }Recent activity (journal, oldest first; tldr = turn summaries):
 <activity>
 ${ activity || `(nothing recorded yet)` }
 </activity>
 
 ${ follow_up
         ? `Conversation so far:\n${ context.map( turn => `${ turn.role === `user` ? `Person` : `You` }: ${ turn.text }` ).join( `\n\n` ) }\n\nPerson: ${ question || `Go on.` }\n\nAnswer the person directly in plain text (short paragraphs or a short list). No JSON.`
-        : `${ question ? `The person asks: ${ question }\n\n` : `` }Reply with only JSON:
+        : `${ question ? `The person asks: ${ question }\n\n` : `` }Whatever the instructions above say, reply with only JSON, each field a markdown string:
 {"done": "...", "now": "...", "needs": "...", "next": "..."}
 
-- done: what the agent has accomplished so far, outcomes first (a few sentences or "- " lines)
+- done: what the agent has accomplished so far, outcomes first
 - now: what is happening right now, or what it waits for
 - needs: the specific decisions, answers or actions needed from the person; an empty string when none
 - next: the remaining work and what comes after it${ question ? `\n- Fold the answer to the person's question into the most fitting field` : `` }` }`
@@ -107,7 +129,9 @@ export const parse_report = ( output, { follow_up = false } = {} ) => {
     if( start < 0 || end <= start ) return null
     try {
         const value = JSON.parse( text.slice( start, end + 1 ) )
-        const sections = Object.fromEntries( [ `done`, `now`, `needs`, `next` ].map( key => [ key, clean_text( value?.[ key ], MAX_SECTION ) ] ) )
+        // Each section is text or absent: an object would show as `[object Object]`
+        if( SECTION_KEYS.some( key => value?.[ key ] != null && typeof value[ key ] !== `string` ) ) return null
+        const sections = Object.fromEntries( SECTION_KEYS.map( key => [ key, clean_text( value?.[ key ], MAX_SECTION ) ] ) )
         if( !sections.done && !sections.now && !sections.next ) return null
         if( /^nothing (is )?needed/i.test( sections.needs ) ) sections.needs = ``
         return { sections }
@@ -148,7 +172,10 @@ export const create_reporter = ( { thread_id, model, inputs, on_change = () => {
         let timer = null
         let call = null
         try {
-            const prompt = build_report_prompt( { ...inputs(), question, context } )
+            const input = inputs()
+            const prompt = build_report_prompt( { ...input, question, context } )
+            // Which instructions this report follows, for the web's Outdated check
+            if( latest?.request_id === request_id ) latest = { ...latest, prompt: report_guidance( input.instructions ) }
             const timeout = new Promise( ( _, reject ) => {
                 timer = setTimeout( () => reject( new Error( `The model took too long` ) ), timeout_ms )
             } )

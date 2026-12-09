@@ -229,9 +229,39 @@ def opencode():
             if len(records) >= MAX_RECORDS: break
 
 
+def antigravity():
+    # brain/<id>/.system_generated/logs/transcript_full.jsonl, one step per line:
+    # USER_INPUT (typed text inside <USER_REQUEST>), PLANNER_RESPONSE (reply,
+    # per-call tokens, tool_calls [{name, args}]), tool result steps
+    if not ident: return
+    file = state / 'brain' / ident / '.system_generated' / 'logs' / 'transcript_full.jsonl'
+    if not file.is_file() or file.is_symlink(): return
+    out['source'] = 'antigravity:' + ident
+    position.setdefault('offset', 0)
+    for offset, record in lines(file):
+        at = record.get('created_at')
+        rid = '%s:%s' % (ident, record.get('step_index', offset))
+        content = record.get('content') if isinstance(record.get('content'), str) else ''
+        if record.get('type') == 'USER_INPUT':
+            found = re.search(r'<USER_REQUEST>\\n?(.*?)\\n?</USER_REQUEST>', content, re.S)
+            text = human(found.group(1) if found else content)
+            if text: records.append({'type': 'user', 'id': rid, 'at': at, 'text': text})
+            continue
+        if record.get('source') != 'MODEL' or record.get('type') != 'PLANNER_RESPONSE': continue
+        records.append({'type': 'usage', 'input': record.get('input_tokens', 0) or 0, 'output': record.get('output_tokens', 0) or 0,
+                        'cache_read': record.get('cache_read_tokens', 0) or 0, 'cache_write': 0})
+        calls = record.get('tool_calls') if isinstance(record.get('tool_calls'), list) else []
+        if content.strip(): records.append({'type': 'assistant', 'id': rid, 'at': at, 'text': content.strip()[:TEXT], 'final': not calls and record.get('status') == 'DONE'})
+        for index, call in enumerate(calls):
+            if not isinstance(call, dict): continue
+            arguments = call.get('args') if isinstance(call.get('args'), dict) else {}
+            records.append({'type': 'tool', 'id': '%s:%d' % (rid, index), 'at': at, 'name': str(call.get('name') or '')[:80],
+                            'target': target({**arguments, 'path': arguments.get('Path') or arguments.get('path'), 'command': arguments.get('CommandLine') or arguments.get('command')})})
+
+
 import re
 try:
-    {'claude': claude, 'codex': codex, 'opencode': opencode}.get(agent, lambda: None)()
+    {'claude': claude, 'codex': codex, 'opencode': opencode, 'antigravity': antigravity}.get(agent, lambda: None)()
 except (OSError, sqlite3.Error, ValueError) as error:
     out['error'] = str(error)[:300]
 print(json.dumps(out))
@@ -383,7 +413,7 @@ export const cursor_tokens = cursor => {
  * launch) and journal it.
  * @param {Object} options
  * @param {string} options.thread_id - Thread
- * @param {string} options.agent - claude | codex | opencode
+ * @param {string} options.agent - claude | codex | opencode | antigravity
  * @param {string} [options.ident] - Native conversation id (required for claude/codex)
  * @param {string[]} options.roots - State roots, adapter order
  * @param {Function} options.run_python - async ( script, args ) => stdout (container_python / host_python)

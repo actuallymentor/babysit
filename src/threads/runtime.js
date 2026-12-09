@@ -21,6 +21,7 @@ import { assess_readiness, needs_of, question_of } from './readiness.js'
 import { create_summarizer, session_model, summary_settings } from './summary.js'
 import { REPORT_JOURNAL_ENTRIES, REPORT_MAX_TOKENS, REPORT_TIMEOUT_MS, create_reporter } from './report.js'
 import { create_titler } from './title.js'
+import { read_report_prompt } from '../web_host/prefs.js'
 
 /**
  * The monitor's thread side, one per live launch: readiness, the message
@@ -101,7 +102,7 @@ const journal_digest = ( thread_id, store ) => read_journal( thread_id, { ...sto
  * @param {Function} [options.publishing] - () => whether the web bridge is open
  * @param {Function} [options.identity] - () => current native session id
  * @param {Function} [options.update_session_fn] - Session record writer (loop modifier sync)
- * @param {Object} [options.deps] - Seams: run_python, model, report_model, rename, send_text_fn, now, store, asks_store, bridge_directory, settings
+ * @param {Object} [options.deps] - Seams: run_python, model, report_model, report_prompt, rename, send_text_fn, now, store, asks_store, bridge_directory, settings
  * @returns {Object} Thread runtime
  */
 export const create_thread_runtime = ( {
@@ -123,6 +124,8 @@ export const create_thread_runtime = ( {
         bridge_directory = WEB_BRIDGE_DIR,
         send_text_fn = send_text,
         settings = summary_settings(),
+        // Custom status report instructions, edited in the web (host prefs)
+        report_prompt = () => read_report_prompt(),
         // Host launches read the user's own store with the launch's python
         run_python = is_host_session( session ) ? host_python( { python: session.host_launch?.python } )
             : session.container_id ? container_python( session.container_id ) : null,
@@ -188,6 +191,9 @@ export const create_thread_runtime = ( {
         automated: [ ...Object.values( config?.prompts || {} ), ...( rules || [] ).map( rule => rule.do ) ],
         ...deps.rename && { rename: deps.rename },
     } )
+
+    // A web first message titles the thread now, not after the first transcript read
+    titler.offer()
 
     // ── Journal events ──────────────────────────────────────────────
 
@@ -259,7 +265,8 @@ export const create_thread_runtime = ( {
                         id: ask.id,
                         text: delivery_text( ask ),
                         trigger: urgent ? `at` : `idle`,
-                        ...urgent ? { at: new Date( now_ms ).toISOString(), busy: `interrupt` } : {},
+                        // A person's "Send now" answer: like the queue's Send now
+                        ...urgent ? { at: new Date( now_ms ).toISOString(), busy: `now` } : {},
                     }, `ask`, () => now_ms ),
                     // The claim this copy belongs to; a later claim supersedes it
                     ask_gen: ask.delivery?.gen,
@@ -366,6 +373,7 @@ export const create_thread_runtime = ( {
             const meta = read_thread_meta( thread_id, store )
             const asks = repo_key ? ( read_asks( repo_key, asks_store ).asks || [] ).filter( ask => ask.thread_id === thread_id && ask.status === `open` ) : []
             return {
+                instructions: report_prompt(),
                 name: meta.name || session.name || null,
                 entries: read_journal( thread_id, { limit: REPORT_JOURNAL_ENTRIES, ...store } ),
                 plan: meta.plan || [],

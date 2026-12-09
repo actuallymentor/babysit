@@ -218,7 +218,8 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
 
     const navigate = useNavigate()
     const { session } = row
-    const live = Boolean( session?.live )
+    // A launch on its way (row.pending) is shown, never acted on
+    const live = Boolean( session?.live ) && !row.pending
     const { offset, bind } = use_swipe( live ? {
         right: () => mark_read( session ),
         left: () => archive( session ),
@@ -229,6 +230,7 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
 
     // Cmd/Ctrl/Shift-click or selection mode toggles membership instead of opening
     const open = event => {
+        if( row.pending ) return event.preventDefault()
         if( !selecting && !event.metaKey && !event.ctrlKey && !event.shiftKey ) return set_ui( { cursor: row.thread_id } )
         event.preventDefault()
         toggle_selected()
@@ -247,7 +249,7 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
     // Shift/⌘ keep the browser's menu (open in new tab); Ctrl is a Mac right-click.
     // Events bubbling from the open menu's portal are not the row's.
     const context_menu = event => {
-        if( !event.currentTarget.contains( event.target ) || event.shiftKey || event.metaKey ) return
+        if( row.pending || !event.currentTarget.contains( event.target ) || event.shiftKey || event.metaKey ) return
         bind.onContextMenu?.( event )
         if( selecting || event.defaultPrevented ) return
         event.preventDefault()
@@ -271,7 +273,7 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
                     { show_repo && <Repo>{ row.repo }</Repo> }
                 </Top>
             </Row>
-            <div><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } nested /></div>
+            { !row.pending && <div><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } nested /></div> }
         </Line>
     </Wrap>
 

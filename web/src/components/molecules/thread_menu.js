@@ -1,4 +1,4 @@
-import { Archive, Bell, ExternalLink, Info, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
+import { Archive, Bell, ExternalLink, Info, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Route, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
 import { archive, close, mark_read, restart, toggle_freeze, toggle_pin } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { note_of } from '../../modules/notes.js'
@@ -17,9 +17,11 @@ import { select_model } from '../../modules/triage.js'
  * @param {boolean} [options.in_thread=false] - Thread page: no Open, but Rename
  * @param {boolean} [options.inline=in_thread] - Mark read and Pin live outside the menu
  * @param {Function} [options.info] - Thread page: opens the thread info sheet
+ * @param {Function} [options.where] - Thread page: opens the where-we're-at sheet (top, ungrouped)
+ * @param {boolean} [options.terminal=true] - Offer Terminal…; the thread page has it as a header icon
  * @returns {Object[]} `{ id, label, icon, run, group, danger?, disabled?, hint? }`
  */
-export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thread, info = null } ) => {
+export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thread, info = null, where = null, terminal = true } ) => {
 
     const { session } = row
     const live = Boolean( session?.live )
@@ -33,6 +35,9 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
     }
 
     return [
+
+        // Catch-up first and ungrouped, so nested menus never bury it
+        where && { id: `where`, label: `Where we're at…`, icon: Route, run: where },
 
         // Organise: the everyday actions
         !in_thread && { id: `open`, group: `Organise`, label: `Open`, icon: ExternalLink, run: () => navigate( `/t/${ row.thread_id }` ) },
@@ -51,7 +56,7 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
 
         // Advanced: for when something is off
         // One sheet: terminal snapshot, live typing, key pad, tool calls
-        live && { id: `keys`, group: `Advanced`, label: `Terminal…`, icon: SquareTerminal, run: () => set_ui( { terminal: session.session_id, typing: can( session, `typing` ) } ) },
+        terminal && live && { id: `keys`, group: `Advanced`, label: `Terminal…`, icon: SquareTerminal, run: () => set_ui( { terminal: session.session_id, typing: can( session, `typing` ) } ) },
 
         // Ends the thread's life: always last, unlabelled
         live && { id: `archive`, group: `end`, label: `Archive`, icon: Archive, run: () => archive( session ) },

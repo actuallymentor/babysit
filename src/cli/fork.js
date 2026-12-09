@@ -582,6 +582,8 @@ export const cmd_fork = async ( cmd, {
         // --env-exclude wins in start; otherwise the fork keeps the parent's ~/.babysitrc picks
         env_exclude: Array.isArray( parent.env_exclude ) ? parent.env_exclude : null,
         env_known: parent.env_known || null,
+        // --dns wins in start; otherwise the fork resolves like its parent
+        dns: parent.dns || null,
         // A writable share of a clone joins its family so prune keeps it
         join_clone_id: joins_clone ? parent_clone_id : null,
         clone_options: filesystem === `clone` ? { snapshot: true, tree: parent_clone } : null,

@@ -2,6 +2,7 @@ import { discover_credentials } from './credentials.mjs'
 import { read_codex_limits } from './codex.mjs'
 import { claude_header_request, claude_usage, codex_usage, openrouter_usage, provider_request } from './providers.mjs'
 import { format_usage } from './format.mjs'
+import { antigravity_usage } from './antigravity.mjs'
 
 export { format_usage }
 
@@ -15,6 +16,7 @@ export const collect_usage = async ( {
     discover = discover_credentials,
     fetch_fn = fetch,
     codex_read = read_codex_limits,
+    agy_read = antigravity_usage,
     allow_native_refresh = false,
     claude_accounts = async () => null,
     now = () => new Date().toISOString(),
@@ -100,6 +102,9 @@ export const collect_usage = async ( {
         }
     } )
 
+    // Antigravity answers for its own login through its CLI (no inference)
+    query( `antigravity`, `google`, () => agy_read() )
+
     const provider_auth = { ...auth.opencode }
     // OpenCode also resolves standard provider environment keys. Their budgets
     // remain separate from subscription OAuth even on the same provider.
@@ -125,8 +130,8 @@ export const collect_usage = async ( {
 }
 
 export const usage_help = `Usage: babysit usage [--json]
-Show account limits for authenticated agents: Claude/Codex quota windows with resets,
-OpenRouter budgets. Exit 1 means some usage is unavailable. Starts no inference, except
+Show account limits for authenticated agents: Claude/Codex/Antigravity quota windows
+with resets, OpenRouter budgets. Exit 1 means some usage is unavailable. Starts no inference, except
 one 1-token Claude request when only a setup-token can read Claude's limits. On the host
 with two or more Claude accounts (babysit auth accounts), one row set and request per account.
 

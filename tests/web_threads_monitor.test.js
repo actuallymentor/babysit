@@ -14,6 +14,7 @@ import { mutate_queue, read_queue } from '../src/threads/queue.js'
 import { create_thread_runtime } from '../src/threads/runtime.js'
 import { FORCE_FLOOR_MS, build_summary_prompt, create_summarizer, parse_summary } from '../src/threads/summary.js'
 import { build_report_prompt, create_reporter, parse_report } from '../src/threads/report.js'
+import { DEFAULT_REPORT_PROMPT } from '../src/web_bridge/protocol.js'
 import { archive_thread } from '../src/threads/archive.js'
 import { create_web_bridge, legacy_answer_keys } from '../src/web_bridge/bridge.js'
 import { question_of } from '../src/threads/readiness.js'
@@ -52,6 +53,8 @@ const runtime_for = ( session, extra = {} ) => {
             run_python: null,
             model: null,
             settings: { enabled: false },
+            // Never the developer's own ~/.babysit web prefs
+            report_prompt: () => null,
             ...extra,
         },
     } )
@@ -579,6 +582,36 @@ describe( `status report`, () => {
         expect( build_report_prompt( { question: `Why?`, context: [] } ) ).toMatch( /The person asks: Why\?/ )
     } )
 
+    it( `custom instructions replace the default; records and the answer format stay`, async () => {
+        const prompts = []
+        const model = Object.assign( async prompt => {
+            prompts.push( prompt )
+            return JSON.stringify( { done: `Done`, now: `Now`, needs: ``, next: `Next` } )
+        }, { model_name: `m` } )
+        const { runtime } = runtime_for( ask_session(), { report_model: model, report_prompt: () => `Answer in Dutch, terse.` } )
+        runtime.report( { request_id: ID( 9 ) } )
+        await runtime.reporter.settled()
+        expect( prompts[ 0 ] ).toStartWith( `Instructions:\nAnswer in Dutch, terse.` )
+        expect( prompts[ 0 ] ).not.toContain( DEFAULT_REPORT_PROMPT )
+        expect( prompts[ 0 ] ).toContain( `<activity>` )
+        // The contract comes last, overrides the instructions and keeps the field meanings
+        expect( prompts[ 0 ] ).toMatch( /<\/activity>[\s\S]*Whatever the instructions above say, reply with only JSON[\s\S]*- needs: [^\n]*empty string when none/ )
+        // The report says which instructions it followed (the web's Outdated check)
+        expect( runtime.state().report ).toMatchObject( { status: `done`, sections: { done: `Done` }, prompt: `Answer in Dutch, terse.` } )
+        // A section that is not text never reaches the screen as [object Object]
+        expect( parse_report( `{"done":{"summary":"Shipped"},"now":"x","needs":"","next":"y"}` ) ).toBe( null )
+        expect( parse_report( `{"done":"Shipped","now":"x","next":"y"}` ).sections.needs ).toBe( `` )
+
+        // Blank or missing means the default; follow-ups keep it too
+        expect( build_report_prompt( { instructions: `  `, context: [] } ) ).toStartWith( `Instructions:\n${ DEFAULT_REPORT_PROMPT }` )
+        // A markdown bullet never becomes the argv string's first character (a CLI option)
+        expect( build_report_prompt( { instructions: `- be terse`, context: [] } ) ).not.toStartWith( `-` )
+        const follow_up = build_report_prompt( { instructions: `Be terse.`, question: `Risks?`, context: [ { role: `user`, text: `Status?` } ] } )
+        expect( follow_up ).toStartWith( `Instructions:\nBe terse.` )
+        expect( follow_up ).toContain( `No JSON` )
+        expect( follow_up ).not.toContain( `- done:` )
+    } )
+
 } )
 
 describe( `keys and attachments`, () => {
@@ -934,6 +967,33 @@ describe( `where-we're-at refresh action`, () => {
         expect( prompts[ 0 ] ).toMatch( /Person: Rename the CLI\nAgent: Renamed it to sit/ )
         // Context only: the old stretch journals no TL;DR
         expect( read_journal( `t7`, { root: join( dir, `threads` ) } ).filter( entry => entry.kind === `tldr` ) ).toHaveLength( 1 )
+    } )
+
+    it( `a web first message titles the thread at runtime boot`, async () => {
+        const store = { root: join( dir, `threads` ) }
+        update_thread_meta( `t-web`, { first_message: `the login page loops forever` }, store )
+        const prompts = []
+        let renamed
+        const done = new Promise( resolve => renamed = resolve )
+        create_thread_runtime( {
+            session: { babysit_id: `b-web`, thread_id: `t-web`, agent: `claude`, original_pwd: join( dir, `repo` ) },
+            agent: get_agent( `claude` ), config: { initial_prompt: `Babysit launch prompt` }, rules: [], workspace: join( dir, `repo` ),
+            deps: {
+                now: () => Date.parse( `2026-11-30T12:00:00Z` ), store, asks_store: { root: join( dir, `asks` ) }, bridge_directory: join( dir, `bridge` ),
+                run_python: null, settings: { enabled: true },
+                model: async prompt => {
+                    prompts.push( prompt )
+                    return `Fix login redirect loop`
+                },
+                rename: async ( thread_id, name ) => {
+                    renamed( name )
+                    return { name }
+                },
+            },
+        } )
+        expect( await done ).toBe( `Fix login redirect loop` )
+        expect( prompts[0] ).toContain( `the login page loops forever` )
+        expect( prompts[0] ).not.toContain( `Babysit launch prompt` )
     } )
 
 } )

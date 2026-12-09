@@ -51,7 +51,7 @@ export const resolve_queue_thread = async ( selector, {
 }
 
 const describe_item = ( item, index ) => {
-    const when = item.trigger === `at` ? `at ${ new Date( item.at ).toLocaleString() }${ item.busy === `interrupt` ? `, interrupts` : `` }` : item.trigger === `repeat` ? `repeat on idle` : `on idle`
+    const when = item.trigger === `at` ? `at ${ new Date( item.at ).toLocaleString() }${ item.busy === `interrupt` ? `, interrupts` : item.busy === `now` ? `, sending now` : `` }` : item.trigger === `repeat` ? `repeat on idle` : `on idle`
     const state = item.state === `pending` ? `` : ` — ${ item.state }`
     const text = item.text.replace( /\s+/g, ` ` )
     return `  ${ index + 1 }. [${ when }] ${ text.length > 100 ? `${ text.slice( 0, 99 ) }…` : text }${ state }`

@@ -85,6 +85,7 @@ import { is_monitor_alive } from './monitor_process.js'
 import { format_session_status_label } from './list.js'
 import { modifiers_from_flags } from './registry.js'
 import { default_env_exclude, filter_babysitrc, read_babysitrc_groups } from '../utils/babysitrc.js'
+import { resolve_dns } from '../docker/dns.js'
 import { acquire_session_lock, get_boot_id, get_process_identity } from '../sessions/lock.js'
 import { session_lock_key, recovery_arguments, workspace_config_hash, docker_identity, container_image } from '../sessions/recovery.js'
 import { create_launch_channel } from '../sessions/launch_channel.js'
@@ -1325,6 +1326,8 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     // Only names are read here; the rc's values stay out of every decision
     const rc_groups = read_babysitrc_groups()
     mode.env_exclude = resolve_env_exclude( flags, { stored: stored_resume_session, fork: cmd.fork, groups: rc_groups } )
+    // Resume, restart, recovery and forks keep the session's resolvers unless --dns says otherwise
+    mode.dns = resolve_dns( flags, { stored: stored_resume_session, fork: cmd.fork } )
     const exclude_warning = env_exclude_warning( flags, { env_picks: cmd.env_picks, groups: rc_groups, host: mode.host } )
     if( exclude_warning ) log.warn( exclude_warning )
     // Host-side discovery (credentials, Claude login) never sees excluded variables
@@ -1603,6 +1606,7 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         // env_known tells a later launch which variables were on offer this time
         env_exclude: mode.env_exclude,
         env_known: rc_groups.flatMap( ( { keys } ) => keys ),
+        dns: mode.dns,
         // forked_from, fork_base, fork_filesystem, fork_history, fork_handoff
         ...cmd.fork?.record,
     }

@@ -419,10 +419,17 @@ describe( `parse_args`, () => {
 
 describe( `retired agents`, () => {
 
-    it( `explains removed Gemini and Antigravity commands instead of opening a named launcher`, () => {
-        for( const argv of [ [ `gemini` ], [ `antigravity`, `--yolo` ], [ `agy`, `resume`, `native-id` ] ] ) {
+    it( `explains removed Gemini commands instead of opening a named launcher`, () => {
+        for( const argv of [ [ `gemini` ], [ `gemini`, `resume`, `native-id` ] ] ) {
             expect( () => parse_args( argv ) ).toThrow( `support was removed from babysit` )
         }
+    } )
+
+    it( `reads agy as Antigravity everywhere an agent is named`, () => {
+        expect( parse_args( [ `agy`, `--yolo`, `--`, `--effort`, `high` ] ) ).toMatchObject( { verb: `start`, agent: `antigravity`, passthrough: [ `--`, `--effort`, `high` ] } )
+        expect( parse_args( [ `agy`, `resume`, `native-id` ] ) ).toMatchObject( { verb: `resume`, agent: `antigravity`, session_id: `native-id` } )
+        expect( parse_args( [ `antigravity`, `--model`, `gemini-3.8-flash-high` ] ) ).toMatchObject( { agent: `antigravity`, passthrough: [ `--model`, `gemini-3.8-flash-high` ] } )
+        expect( parse_args( [ `fork`, `3`, `agy`, `--model`, `x` ] ) ).toMatchObject( { verb: `fork`, agent: `antigravity`, passthrough: [ `--model`, `x` ] } )
     } )
 
 } )

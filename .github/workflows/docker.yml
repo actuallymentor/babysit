@@ -85,6 +85,7 @@ jobs:
       codex: ${{ steps.resolve.outputs.codex }}
       opencode: ${{ steps.resolve.outputs.opencode }}
       claude: ${{ steps.resolve.outputs.claude }}
+      antigravity: ${{ steps.resolve.outputs.antigravity }}
       puppeteer: ${{ steps.resolve.outputs.puppeteer }}
       playwright: ${{ steps.resolve.outputs.playwright }}
       chrome: ${{ steps.resolve.outputs.chrome }}
@@ -103,6 +104,7 @@ jobs:
           emit opencode "$(npm view opencode-ai version)"
           # The native installer's own channel, not npm (which can lead it)
           emit claude "$(curl -fsS https://downloads.claude.ai/claude-code-releases/latest)"
+          emit antigravity "$(curl -fsS https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json | jq -er '.version')"
           emit puppeteer "$(npm view puppeteer version)"
           emit playwright "$(npm view playwright version)"
           emit chrome "$(curl -fsS 'https://versionhistory.googleapis.com/v1/chrome/platforms/linux/channels/stable/versions?pageSize=1' | jq -er '.versions[0].version')-${week}"
@@ -164,6 +166,7 @@ jobs:
             CODEX_VERSION=${{ needs.tools.outputs.codex }}
             OPENCODE_VERSION=${{ needs.tools.outputs.opencode }}
             CLAUDE_VERSION=${{ needs.tools.outputs.claude }}
+            ANTIGRAVITY_VERSION=${{ needs.tools.outputs.antigravity }}
             PUPPETEER_VERSION=${{ needs.tools.outputs.puppeteer }}
             PLAYWRIGHT_VERSION=${{ needs.tools.outputs.playwright }}
             PYTHON_TOOLS_REFRESH=${{ needs.tools.outputs.week }}

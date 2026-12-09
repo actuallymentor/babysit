@@ -31,6 +31,8 @@ export const MAX_QUEUE_ITEMS = 50
 export const MAX_REPORT_QUESTION_CHARACTERS = 2_000
 export const MAX_REPORT_CONTEXT = 8
 export const MAX_REPORT_CONTEXT_CHARACTERS = 8_000
+// Custom status report instructions (web prefs `report_prompt`)
+export const MAX_REPORT_PROMPT_CHARACTERS = 4_000
 export const ATTACHMENT_MAX_BYTES = 5 * 1_024 * 1_024
 export const UPLOAD_MAX_FILES = 20
 export const UPLOAD_MAX_TOTAL_BYTES = 50 * 1_024 * 1_024
@@ -62,12 +64,15 @@ export const is_char_key = key => typeof key === `string` && [ ...key ].length =
 
 export const QUEUE_OPS = [ `add`, `update`, `remove`, `move`, `pause`, `resume`, `clear`, `ack_uncertain` ]
 export const QUEUE_TRIGGERS = [ `idle`, `at`, `repeat` ]
-export const QUEUE_BUSY = [ `wait`, `interrupt` ]
+// now = a person's Send now: skips the idle settle and unreadable screens, never a dialog
+export const QUEUE_BUSY = [ `wait`, `interrupt`, `now` ]
 export const QUEUE_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
 
 export const HOST_KINDS = [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue` ]
-export const AGENTS = [ `claude`, `codex`, `opencode` ]
+export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
+// Container DNS presets (src/docker/dns.js)
+export const DNS = [ `cf-malware`, `cf-general`, `host`, `google` ]
 export const NOTIFY_LEVELS = [ `needs`, `turn`, `mute` ]
 export const ASK_OPS = [ `respond`, `dismiss` ]
 export const DELIVER = [ `idle`, `now` ]
@@ -76,6 +81,12 @@ export const REPORT_ROLES = [ `user`, `assistant` ]
 export const VIEW_SORTS = [ `recent`, `state` ]
 // Round 5 view toggles: where-we're-at rail, loops and quiet threads in Needs you / board
 export const VIEW_FLAGS = [ `where_rail`, `include_loops`, `include_quiet` ]
+
+// The editable half of the status report prompt: tone, focus, language. The
+// monitor always adds the grounding rule, the thread's records and the answer
+// contract (field meanings + JSON, or plain text on follow-ups), last, so they win.
+// web/src/modules/report_prompt.js mirrors it; web/test keeps the two equal.
+export const DEFAULT_REPORT_PROMPT = `You brief a busy person on an autonomous coding agent's thread. Lead with outcomes; keep it short and plain.`
 
 // ── Errors ──────────────────────────────────────────────────────────
 
@@ -248,12 +259,13 @@ const QUEUE_OP_KEYS = {
 /**
  * Validate a preferences patch. Every top-level key replaces that key.
  * `notes` is the exception: it merges per thread, and `null` deletes one.
- * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, last_active_at, brief_seen_at }`
+ * `report_prompt`: custom status report instructions, `null` restores the default.
+ * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, last_active_at, brief_seen_at, report_prompt }`
  * @returns {Object} The patch
  */
 export const validate_prefs_patch = patch => {
 
-    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `last_active_at`, `brief_seen_at` ], `preferences` )
+    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `last_active_at`, `brief_seen_at`, `report_prompt` ], `preferences` )
     if( !Object.keys( patch ).length ) fail( `Empty preferences patch` )
 
     if( patch.pins !== undefined ) {
@@ -299,6 +311,7 @@ export const validate_prefs_patch = patch => {
     }
     if( patch.last_active_at !== undefined ) checked_time( patch.last_active_at )
     if( patch.brief_seen_at !== undefined ) checked_time( patch.brief_seen_at )
+    if( patch.report_prompt !== undefined && patch.report_prompt !== null ) checked_chars( patch.report_prompt, MAX_REPORT_PROMPT_CHARACTERS, `Report prompt` )
 
     return patch
 
@@ -355,7 +368,7 @@ export const validate_monitor_request = request => {
 // ── Host requests ───────────────────────────────────────────────────
 
 const HOST_SHAPES = {
-    launch: [ [ `repo_key`, `agent` ], [ `mode`, `yolo`, `clone`, `loop`, `docker`, `name`, `account`, `message`, `preset_id` ] ],
+    launch: [ [ `repo_key`, `agent` ], [ `mode`, `yolo`, `clone`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `preset_id` ] ],
     close: [ [ `babysit_id`, `epoch` ], [] ],
     resume: [ [ `thread_id` ], [] ],
     recover: [ [ `babysit_id` ], [] ],
@@ -403,6 +416,7 @@ export const validate_host_request = request => {
         if( request.clone && request.mode && request.mode !== `regular` ) fail( `Clone needs regular mode` )
         if( request.name !== undefined ) checked_name( request.name )
         if( request.account !== undefined ) checked_name( request.account, `Account` )
+        if( request.dns !== undefined && !is_one_of( request.dns, DNS ) ) fail( `Unsupported DNS preset` )
         if( request.message !== undefined ) checked_text( request.message )
     }
     if( kind === `wake` ) {

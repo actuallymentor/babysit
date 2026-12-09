@@ -12,9 +12,9 @@ const io = screen => ( {
 
 describe( `adapter screen knowledge`, () => {
 
-    test( `every agent reads its own activity; only Claude and OpenCode drive a picker`, () => {
+    test( `every agent reads its own activity; Codex alone has no terminal controller`, () => {
         for( const name of SUPPORTED_AGENTS ) expect( typeof get_agent( name ).screen.activity ).toBe( `function` )
-        expect( SUPPORTED_AGENTS.filter( name => get_agent( name ).screen.control ) ).toEqual( [ `claude`, `opencode` ] )
+        expect( SUPPORTED_AGENTS.filter( name => get_agent( name ).screen.control ) ).toEqual( [ `claude`, `opencode`, `antigravity` ] )
         expect( SUPPORTED_AGENTS.filter( name => get_agent( name ).screen.control_while_busy ) ).toEqual( [ `claude` ] )
     } )
 

@@ -37,8 +37,9 @@ const SHIP_TIMEOUT_MS = 10 * 60_000
 // Sandbox copies untouched this long (session gone) leave the hot archive once shipped
 export const PRUNE_AFTER_MS = 7 * 24 * 60 * 60_000
 
-// Credential-looking state never leaves the host, even mid-extraction before cleanup
-export const SECRET_FILE = /(auth|cred|token|secret|key)[^/]*\.json$/i
+// Credential-looking state never leaves the host, even mid-extraction before
+// cleanup. Antigravity's file-backed login has no extension.
+export const SECRET_FILE = /(?:auth|cred|token|secret|key)[^/]*\.json$|-oauth-token$/i
 
 // In-flight temp files from the mirror and from shipping
 const PARTIAL = /\.babysit-(partial|shipping)$/

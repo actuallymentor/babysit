@@ -96,7 +96,7 @@ function Confirm( { confirm } ) {
         </NoteField> }
         <Actions>
             <Button $quiet onClick={ () => finish( false ) } type="button">Cancel</Button>
-            <Primary autoFocus data-confirm onClick={ () => finish( true ) } type="button">{ confirm.action }</Primary>
+            <Primary data-autofocus data-confirm onClick={ () => finish( true ) } type="button">{ confirm.action }</Primary>
         </Actions>
     </Sheet>
 }
@@ -413,10 +413,7 @@ export const SHORTCUTS = [
     [ `j / k`, `Move down / up the list` ],
     [ `Enter`, `Open the highlighted thread` ],
     [ `e`, `Done: mark read, then the next one that needs you` ],
-    [ `x`, `Close (asks first)` ],
-    [ `r`, `Restart` ],
-    [ `f`, `Freeze / unfreeze` ],
-    [ `n`, `New thread` ],
+    [ `c`, `New thread` ],
     [ `/`, `Search threads` ],
     [ `⌘K`, `Command palette` ],
     [ `⌘B`, `Board` ],

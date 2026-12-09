@@ -218,7 +218,11 @@ export const create_dispatcher = ( {
                 op: `add`, item: { id: randomUUID(), text: request.message, trigger: `idle` },
             }, { source: `web`, now } ), { root: threads_root } )
 
-            const flags = Object.fromEntries( [ `agent`, `mode`, `yolo`, `clone`, `loop`, `docker`, `name`, `account` ].filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
+            // An unnamed thread is titled from exactly this text, never from the transcript
+            // (which can surface Babysit's own launch prompt as the "first" user turn)
+            if( request.message && !request.name ) update_thread_meta( babysit_id, { first_message: request.message }, { root: threads_root } )
+
+            const flags = Object.fromEntries( [ `agent`, `mode`, `yolo`, `clone`, `loop`, `docker`, `name`, `account`, `dns` ].filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
             return {
                 op: { kind: `launch`, workspace, babysit_id, ...flags, ...config_path ? { config_path } : {} },
                 message: `Starting ${ request.name || request.agent }…`,

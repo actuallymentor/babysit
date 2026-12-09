@@ -14,6 +14,7 @@ import { createServer } from 'node:http'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { compute_views } from '../server/views.js'
+import { DEFAULT_REPORT_PROMPT } from '../server/protocol.js'
 import { parse_question } from '../../src/agents/question.js'
 
 const MINUTE = 60_000
@@ -37,7 +38,7 @@ const CONTENT_TYPES = {
 }
 
 const ALL_ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
-const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments` ]
+const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `queue_now` ]
 
 // A real Claude AskUserQuestion walk-through, one pane per answered step
 const QUESTION_PANES = [ `ask-user-question-2.1.333`, `ask-user-question-multi-2.1.333`, `ask-user-question-multi-checked-2.1.333`, `ask-user-question-review-2.1.333` ]
@@ -74,6 +75,8 @@ const REPOS = [
     { key: `mentie`, path: `/home/me/mentie`, name: `mentie` },
     { key: `airier`, path: `/home/me/airier`, name: `airier` },
     { key: `notes-site`, path: `/home/me/sites/notes-site`, name: `notes-site` },
+    // A long name and path: the repo picker, chip and footer must truncate it, never overflow
+    { key: `observability-pipeline`, path: `/home/me/work/clients/northwind-logistics/platform-observability-pipeline-multi-tenant-experiments`, name: `platform-observability-pipeline-multi-tenant-experiments` },
 ]
 
 // The monitor's `directory` label: last two path levels
@@ -178,7 +181,7 @@ const SEEDS = [
         plan: [ [ `Bottom tabs`, true ], [ `Swipe deck`, false ], [ `Long-press menu`, false ] ],
         queue: [
             { id: `q-run-1`, text: `Run the e2e suite at 390px and fix anything that overflows`, trigger: `idle`, busy: `wait`, state: `pending`, source: `web` },
-            { id: `q-run-2`, text: `Write the changelog entry`, trigger: `at`, at: 90, busy: `wait`, state: `pending`, source: `cli` },
+            { id: `q-run-2`, text: `Write the changelog entry`, trigger: `idle`, busy: `wait`, state: `pending`, source: `ask` },
             { id: `q-run-3`, text: `Check the swipe deck on light theme`, trigger: `idle`, busy: `wait`, state: `uncertain`, source: `web` },
         ],
     },
@@ -222,9 +225,12 @@ const where_of = ( seed, now ) => {
     return { ...sentences, at: new Date( now - minutes * MINUTE ).toISOString() }
 }
 
-// Monitors that answer status reports
+// Monitors that answer status reports; bs-ask's predates custom report prompts
 const REPORT_CAPABLE = [ `bs-run`, `bs-ask` ]
-const capabilities_of = seed => seed.legacy ? [] : REPORT_CAPABLE.includes( seed.id ) ? [ ...ALL_CAPABILITIES, `report` ] : ALL_CAPABILITIES
+const PROMPT_CAPABLE = [ `bs-run` ]
+const capabilities_of = seed => seed.legacy ? [] : REPORT_CAPABLE.includes( seed.id )
+    ? [ ...ALL_CAPABILITIES, `report`, ...PROMPT_CAPABLE.includes( seed.id ) ? [ `report_prompt` ] : [] ]
+    : ALL_CAPABILITIES
 
 // The workhorse model a report runs on, per agent family
 const report_model = agent => agent === `claude` ? `Opus 5.5` : `gpt-6.2-sol`
@@ -652,11 +658,12 @@ const apply_queue_op = ( queue, body ) => {
  * @param {boolean} [options.sse=true] - Whether /api/stream answers
  * @param {boolean} [options.no_roots=false] - Publish no launch roots
  * @param {number} [options.away_ms] - Age of prefs.last_active_at
- * @returns {Promise<Object>} `{ server, origin, state, requests, reset, set_sse, close, show_question, touch_thread }`
+ * @returns {Promise<Object>} `{ server, origin, state, requests, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay }`
  */
 export async function start_fixture_server( { port = 0, static_dir = null, sse = true, no_roots = false, away_ms } = {} ) {
 
-    const fixture = { state: seed_state( { no_roots, away_ms } ), requests: [], sse_enabled: sse, verdicts: new Map() }
+    // host_delay_ms: how long the fake dispatcher takes to answer (set_host_delay slows it for tests)
+    const fixture = { state: seed_state( { no_roots, away_ms } ), requests: [], sse_enabled: sse, verdicts: new Map(), host_delay_ms: HOST_DELAY_MS }
     const streams = new Set()
     const host_receipts = new Map()
     const timers = new Set()
@@ -977,7 +984,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
                     changed( { host: [ `results` ] } )
                 }
                 state.results = state.results.slice( 0, 50 )
-            }, HOST_DELAY_MS )
+            }, fixture.host_delay_ms )
 
             return json( response, 202, receipt )
         }
@@ -1019,10 +1026,12 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
                 && body.context.every( entry => [ `user`, `assistant` ].includes( entry?.role ) && typeof entry.text === `string` && entry.text.length <= 8_000 )
             if( !context_ok ) throw failure( 400, `Invalid context` )
             session.report = { request_id, status: `pending`, model: report_model( session.agent ), ms: 0, at: new Date().toISOString() }
+            // Prompt-aware monitors publish the instructions they read when the report started
+            const prompt = capable( `report_prompt` ) ? { prompt: fixture.state.prefs.report_prompt?.trim() || DEFAULT_REPORT_PROMPT } : {}
             changed( { sessions: true } )
             later( () => {
                 if( session.report?.request_id !== request_id ) return
-                session.report = report_result( session, { request_id, question: body.question } )
+                session.report = { ...report_result( session, { request_id, question: body.question } ), ...prompt }
                 changed( { sessions: true } )
             }, REPORT_DELAY_MS )
             return accepted()
@@ -1126,6 +1135,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         fixture.requests.length = 0
         host_receipts.clear()
         fixture.verdicts.clear()
+        fixture.host_delay_ms = HOST_DELAY_MS
         markers.sessions.clear()
         changed( { sessions: true, host: [ `fleet`, `asks`, `brief`, `prefs`, `results` ] } )
     }
@@ -1163,9 +1173,19 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
 
     // Test hook: a thread's entries moved (pushed by a test), as the host would announce it
     const touch_thread = thread_id => changed( { threads: [ thread_id ] } )
+    // Test hook: another device edited prefs (patch merges, rev bumps, SSE tells the page)
+    const remote_prefs = patch => {
+        Object.assign( fixture.state.prefs, patch, { rev: fixture.state.prefs.rev + 1 } )
+        changed( { sessions: true, host: [ `prefs` ] } )
+    }
+
+    // Test hook: slow the fake dispatcher down (reset restores the default)
+    const set_host_delay = ms => {
+        fixture.host_delay_ms = ms
+    }
 
     return {
-        server, origin, reset, set_sse, close, show_question, touch_thread,
+        server, origin, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay,
         get state() {
             return fixture.state
         },

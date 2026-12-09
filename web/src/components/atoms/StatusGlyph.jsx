@@ -1,4 +1,4 @@
-import { Activity, Archive, CircleAlert, CircleCheck, CircleCheckBig, CircleDot, CircleHelp, Gauge, Hourglass, ListChecks, ListX, MessageCircleQuestion, Moon, Repeat, Snowflake } from 'lucide-react'
+import { Activity, Archive, Rocket, CircleAlert, CircleCheck, CircleCheckBig, CircleDot, CircleHelp, Gauge, Hourglass, ListChecks, ListX, MessageCircleQuestion, Moon, Repeat, Snowflake } from 'lucide-react'
 import styled, { css, keyframes } from 'styled-components'
 
 // Icon + color + words: the icon carries meaning, color only reinforces it
@@ -10,6 +10,8 @@ export const GLYPHS = {
     done: { icon: CircleCheck, label: `Finished, unread`, color: `var(--success)`, text: `var(--success)` },
     turn: { icon: CircleCheckBig, label: `Turn ended, unread`, color: `var(--accent)`, text: `var(--primary)` },
     dry: { icon: ListX, label: `Queue ran dry`, color: `var(--warning)`, text: `var(--warning-text)` },
+    // A web launch on its way: shown in place until its session goes live
+    starting: { icon: Rocket, label: `Starting…`, color: `var(--accent)`, text: `var(--primary)` },
     running: { icon: Activity, label: `Running`, color: `var(--accent)`, text: `var(--primary)` },
     waiting: { icon: Hourglass, label: `Waiting on background work`, color: `var(--warning)`, text: `var(--warning-text)` },
     idle: { icon: Moon, label: `Idle`, color: `var(--muted)`, text: `var(--muted)` },
@@ -71,7 +73,7 @@ const Glyph = styled.span`
 export function StatusGlyph( { state, labelled = false, hollow = false } ) {
     const { icon: Icon, label, color, text } = GLYPHS[ state ] || GLYPHS.unknown
 
-    return <Glyph $color={ color } $hollow={ hollow } $labelled={ labelled } $pulse={ state === `running` && !hollow } $text={ text } data-state={ state } title={ labelled ? undefined : label }>
+    return <Glyph $color={ color } $hollow={ hollow } $labelled={ labelled } $pulse={ [ `running`, `starting` ].includes( state ) && !hollow } $text={ text } data-state={ state } title={ labelled ? undefined : label }>
         <Icon aria-hidden="true" strokeWidth={ 1.75 } />
         { labelled ? <span>{ label }</span> : <span className="visually-hidden">{ label }</span> }
     </Glyph>

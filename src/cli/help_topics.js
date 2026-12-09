@@ -79,7 +79,8 @@ Filesystem (asked when interactive; the default is in capitals):
   A --mudbox fork shares read-only and a --sandbox fork has no files; neither asks.
 
 History:
-  Same agent: the agent's own fork (claude --fork-session, codex fork, opencode --fork).
+  Same agent: the agent's own fork (claude --fork-session, codex fork, opencode --fork);
+  Antigravity has none, so it gets the handoff.
   Other agent or a sandbox parent: babysit writes a handoff summary of
   the parent transcript to /tmp/babysit-fork-handoff.md and asks the fork to read it.
 
@@ -429,7 +430,7 @@ and when it ends. That is every message, tool call, tool result and per-turn
 token usage, subagents included (Claude subagents/*.jsonl, Codex subagent
 rollouts). Files stay in each agent's own format (JSONL, SQLite); credential
 files are skipped. Tool output can still contain secrets: the archive is 0700.
-  volumes/<volume>/         Claude, Codex, OpenCode state volumes
+  volumes/<volume>/         Claude, Codex, OpenCode, Antigravity state volumes
   sandbox/<babysit_id>/     sandbox sessions, copied before the container goes
   sessions/<babysit_id>.json  agent, workspace, Claude account, native session id
 PATH is a host directory (~ expands, relative resolves here); off disables;

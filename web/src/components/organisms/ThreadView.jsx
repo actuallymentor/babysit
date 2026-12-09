@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Archive, ArrowRight, BellOff, Bot, Check, ChevronDown, ChevronLeft, ClipboardList, Clock, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, SquareTerminal, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
+import { Archive, ArrowRight, BellOff, Bot, Check, ChevronLeft, ClipboardList, Clock, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Settings, SquareTerminal, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
@@ -13,29 +13,27 @@ import { Composer } from '../molecules/Composer.jsx'
 import { NoteSticky } from '../molecules/NoteSticky.jsx'
 import { Popover } from '../molecules/Popover.jsx'
 import { QueueChip, QueuePanel, waiting_items } from '../molecules/QueuePanel.jsx'
-import { StatusReport, use_report } from '../molecules/StatusReport.jsx'
+import { OutdatedPill, StatusReport, use_report } from '../molecules/StatusReport.jsx'
+import { ReportPrompt } from '../molecules/ReportPrompt.jsx'
+import { effective_report_prompt } from '../../modules/report_prompt.js'
 import { Timeline, sending } from '../molecules/Timeline.jsx'
 import { turn_start } from '../../modules/cards.js'
 import { WhereSteps } from '../molecules/WhereSteps.jsx'
-import { Rail } from './Rail.jsx'
 import { RefreshButton, UpdatedAt, use_where_refresh } from '../molecules/WhereRefresh.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { display_name, glyph_state, use_model } from '../../modules/triage.js'
-import { forget_send, host, patch_prefs, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
+import { forget_send, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
 import { answer_question, archive, close, mark_read, rename, resume } from '../../modules/actions.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
 import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
 import { key_label, next_keys, next_label, option_hint } from '../../modules/question.js'
-import { ago, AGENT_NAMES, clock, duration, compact_number, model_label } from '../../modules/format.js'
-import { use_desktop, use_media } from '../../hooks/use_media.js'
+import { ago, AGENT_NAMES, duration, compact_number, model_label } from '../../modules/format.js'
+import { use_desktop } from '../../hooks/use_media.js'
 
-// The side rail needs room beside the stream; narrower windows get the strip
-const RAIL_QUERY = `(min-width: 70rem)`
-
-// The conversation column, and the side rail beside it on wide screens
+// The conversation column; where we're at (⋯ menu) and the status report (header icon) open as modals
 const Page = styled.div`
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     height: 100%;
     min-height: 0;
 `
@@ -43,7 +41,7 @@ const Page = styled.div`
 const Column = styled.div`
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto;
     min-height: 0;
     min-width: 0;
 `
@@ -71,25 +69,23 @@ const TitleRow = styled.div`
     > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
 `
 
-// Mark read, Pin and ⋯ at the row's end
+// Terminal, Status report, Mark read, Archive, Close and ⋯ at the row's end
 const Actions = styled.div`
     align-items: center;
     display: flex;
     flex-shrink: 0;
-    gap: 0.25rem;
+    gap: 0.5rem;
     margin-left: auto;
 `
 
-// Icon button whose label slides out on hover or keyboard focus
-const Expanding = styled( Button )`
+// Fixed-size icon pill: the name lives in aria-label, the hint in a native title
+// tooltip (the browser's hover delay keeps it out of the way of regulars).
+// Not $icon: the report pill grows to fit its "Outdated" badge.
+const Pill = styled( Button )`
     ${ ( { $danger } ) => $danger && `color: var(--danger); svg { color: var(--danger); }` }
     gap: 0;
     min-width: 2rem;
-    padding: 0 0.5rem;
-
-    > span { max-width: 0; overflow: hidden; transition: max-width 200ms ease, margin 200ms ease; white-space: nowrap; }
-    &:hover > span, &:focus-visible > span { margin-left: 0.375rem; max-width: 8rem; }
-    @media (prefers-reduced-motion: reduce) { > span { transition: none; } }
+    padding: 0 calc(0.5rem - 1px);
 `
 
 const Back = styled( Link )`
@@ -171,41 +167,25 @@ const Scroll = styled.div`
     > div { padding-bottom: calc(${ FADE } + 1.25rem); }
 `
 
-// Where we're at, pinned under the header: one line until opened
-const Strip = styled.section`
-    border-bottom: 1px solid var(--line);
-    background: var(--surface);
+// The where-we're-at modal's footer: when it was rebuilt, Refresh, and the way to the report
+const WhereFoot = styled.footer`
+    align-items: center;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    display: flex;
+    font-size: 0.75rem;
+    gap: 0.5rem;
+    margin: 0 -1.25rem -1.25rem;
+    padding: 0.5rem 0.75rem 0.5rem 1.25rem;
 
-    > div { margin: 0 auto; max-width: 52rem; padding: 0 1rem; }
-    /* The toggle row: fold button, then Refresh */
-    > div > header { align-items: center; display: flex; gap: 0.25rem; margin-right: -0.25rem; }
-    > div > header > button[aria-controls] {
-        align-items: center;
-        background: none;
-        border: 0;
-        color: var(--text);
-        cursor: pointer;
-        display: flex;
-        flex: 1;
-        font: inherit;
-        font-size: 0.875rem;
-        gap: 0.5rem;
-        margin-left: -0.5rem;
-        min-height: 2.5rem;
-        min-width: 0;
-        padding: 0 0.5rem;
-        text-align: left;
-    }
-    > div > header > button[aria-controls]:hover { background: var(--hover); }
-    > div > header > button[aria-controls] strong { color: var(--muted); flex-shrink: 0; font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
-    > div > header > button[aria-controls] span { color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    > div > header > button[aria-controls] small { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
-    > div > header > button[aria-controls] svg { color: var(--muted); flex-shrink: 0; height: 1rem; transition: transform 160ms ease; width: 1rem; }
-    > div > header > button[aria-expanded='true'] svg { transform: rotate(180deg); }
-    > div > div { display: grid; gap: 0.75rem; max-height: 50vh; overflow-y: auto; padding: 0.25rem 0 0.875rem; }
-    > div > div > p { margin: 0; max-width: 65ch; }
-    > div > div > button { justify-self: start; }
-    > div > div > small { color: var(--muted); font-size: 0.75rem; }
+    > p { flex: 1; margin: 0; }
+`
+
+// The report's pill rides on its header icon, so "Outdated" shows without opening it
+const ReportIcon = styled.span`
+    display: inline-flex;
+    position: relative;
+    > span { margin-left: 0.375rem; }
 `
 
 const Body = styled.div`
@@ -468,13 +448,30 @@ function Name( { thread_id, heading } ) {
 
     return <>
         <h1 title={ heading }>{ heading }</h1>
-        <Button $bare $icon aria-label="Rename thread" onClick={ () => set_ui( { rename: thread_id } ) } type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+        <Button $bare $icon aria-label="Rename thread" onClick={ () => set_ui( { rename: thread_id } ) } title="Rename thread" type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>
     </>
 }
 
 
 /**
- * One thread as a conversation: header, a pinned "where we're at" strip,
+ * What counts as real progress, as one comparable string: the plan's done
+ * count and active step, the last finished turn, and needing you or being
+ * stuck. Heartbeats, tool calls and your own messages leave it alone.
+ * @param {Object|null} session - Merged live session
+ * @param {Object|null} doc - Thread document
+ * @param {Object|null} row - Triage row
+ * @returns {string} Fingerprint
+ */
+const progress_of = ( session, doc, row ) => {
+    const plan = session?.plan?.length ? session.plan : doc?.plan || []
+    const done = plan.filter( step => step.status === `done` ).length
+    const active = plan.findIndex( step => step.status === `active` )
+    const turn = [ ...doc?.entries || [] ].reverse().find( entry => entry.kind === `reply` || entry.kind === `tldr` )
+    return [ done, active, turn?.id || session?.last_message || ``, row?.needs || ``, session?.status || `` ].join( `|` )
+}
+
+/**
+ * One thread as a conversation: header (Where we're at and Status report open as modals),
  * asks, then the stream (oldest at the top, latest reply right above the
  * composer). The queue is a chip in the composer row that opens the list.
  * Works for live threads and, read-mostly, for closed ones from history
@@ -485,10 +482,10 @@ function Name( { thread_id, heading } ) {
 export function ThreadView( { thread_id } ) {
 
     const desktop = use_desktop()
-    const wide = use_media( RAIL_QUERY )
     const navigate = useNavigate()
     const model = use_model()
-    const row = model.rows.find( candidate => candidate.thread_id === thread_id )
+    // A launch still on its way has no session to show yet
+    const row = model.rows.find( candidate => candidate.thread_id === thread_id && !candidate.pending )
     const closed = !row && model.history.find( thread => thread.thread_id === thread_id )
     const summary_session = row?.session || null
     const session_id = summary_session?.session_id
@@ -498,16 +495,10 @@ export function ThreadView( { thread_id } ) {
     const composer_ref = useRef( null )
     // Follow new messages while you are at the bottom, as a messenger does
     const stick_ref = useRef( true )
-    // Where we're at: open by default; folding it (rail or strip) is one synced
-    // pref, so the choice holds across threads and devices
-    const where_open = model.prefs.view.where_rail
-    const set_where_open = open => patch_prefs( { view: { ...model.prefs.view, where_rail: open } } )
-    // Phones start with the strip folded to one line (the stream needs the room);
-    // opening it there is this visit's choice and leaves the synced pref alone
-    const [ phone_strip, set_phone_strip ] = useState( false )
-    const strip = desktop ? where_open : phone_strip
-    const set_strip = desktop ? set_where_open : set_phone_strip
-    const [ report_sheet, set_report_sheet ] = useState( false )
+    // Where we're at (⋯ menu) / Status report (header icon) open as modals, one at a time
+    const [ modal, set_modal ] = useState( null )
+    // The status report modal's gear: edit the prompt instead of reading the report
+    const [ prompt_open, set_prompt_open ] = useState( false )
     // Thread info (name, account, uptime, tokens, tags): ⋯ → Thread info…
     const [ info, set_info ] = useState( false )
     const [ queue_open, set_queue_open ] = useState( false )
@@ -516,11 +507,18 @@ export function ThreadView( { thread_id } ) {
     useEffect( () => watch_thread( thread_id ), [ thread_id ] )
     useEffect( () => session_id ? watch_session( session_id ) : undefined, [ session_id ] )
     useEffect( () => set_ui( { cursor: thread_id } ), [ thread_id ] )
+    // Another thread, another context: its modals start closed
+    useEffect( () => set_modal( null ), [ thread_id ] )
+    // Every report modal opens on the report; an unsaved prompt draft waits behind the gear
+    useEffect( () => set_prompt_open( false ), [ modal ] )
 
     // The detail has the queue items, plan and last reply; the summary is fresher for state
     const session = summary_session && merge_session( summary_session, detail?.session )
-    // Status report side chat, kept across rail folds and the phone sheet
-    const report = use_report( session )
+    // Status report side chat: kept while the modal is closed, outdated once the thread
+    // makes real progress (a plan step, a finished turn, needing you or getting stuck)
+    // A saved prompt change counts too (on monitors that read it): Outdated offers a report with the new prompt
+    const prompt_mark = can( session, `report_prompt` ) ? effective_report_prompt( model.prefs.report_prompt ) : ``
+    const report = use_report( session, progress_of( session, thread?.doc, row ), prompt_mark )
     // Manual "where we're at" refresh; the stamp moves when a new summary lands
     const where_stamp = `${ ( session?.where || thread?.doc?.where )?.at || session?.summary_at || `` }|${ session?.summary || `` }`
     const refresh = use_where_refresh( session, where_stamp, detail?.pending )
@@ -650,7 +648,6 @@ export function ThreadView( { thread_id } ) {
     const queued = queue_known && waiting_items( queue ).length > 0
     // An emptied queue closes its panel, so the next queued item doesn't pop it open again
     if( queue_open && queue_known && !queued ) set_queue_open( false )
-    const plan_done = plan.filter( step => step.status === `done` ).length
     const tools = doc?.tools || []
     // A live session's own `where` wins even when empty (a paragraph-only summary cleared it)
     const where = session ? session.where || null : doc?.where || null
@@ -658,8 +655,12 @@ export function ThreadView( { thread_id } ) {
     const where_at = where?.at || session?.summary_at || null
     const agent_name = AGENT_NAMES[ agent ] || agent || `The agent`
     const can_report = Boolean( session?.live ) && can( session, `report` )
-    const rail_open = where_open
-    const toggle_rail = () => set_where_open( !rail_open )
+    const report_label = report.outdated ? `Status report (outdated)` : `Status report`
+    const where_shown = Boolean( where || summary || plan.length || refresh.available )
+    const open_report = () => {
+        set_modal( `report` )
+        if( !report.started ) report.ask()
+    }
     // The running turn's card: plan step and elapsed time
     const active_index = plan.findIndex( step => step.status === `active` )
     const live = working ? {
@@ -667,11 +668,10 @@ export function ThreadView( { thread_id } ) {
         step: active_index >= 0 ? { index: active_index + 1, total: plan.length, text: plan[ active_index ].text } : null,
         // Elapsed counts from the prompt that started this turn; last activity moves on every tick of work
         started_at: turn_start( doc?.entries || [] ) || session?.last_activity_at || null,
-        // The running card's terminal button opens the same sheet as ⋯ → Terminal…
+        // The running card's terminal button opens the same sheet as the header's Terminal pill
         session_id: session?.live ? session.session_id : null,
         typing: Boolean( session?.live ) && can( session, `typing` ),
     } : null
-    const strip_line = where ? [ where.needs && `Needs you: ${ where.needs }`, where.now ].filter( Boolean )[ 0 ] : summary
 
     return <Page>
         <Column>
@@ -683,10 +683,15 @@ export function ThreadView( { thread_id } ) {
                     <Name heading={ heading } thread_id={ thread_id } />
                     { muted && <BellOff aria-label="Notifications muted" role="img" strokeWidth={ 1.5 } /> }
                     <Actions>
-                        { unread && <Expanding $bare onClick={ () => mark_read( session ) } type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /><span>Mark read</span></Expanding> }
-                        { session?.live && <Expanding $bare onClick={ () => archive( session ) } type="button"><Archive aria-hidden="true" strokeWidth={ 1.5 } /><span>Archive</span></Expanding> }
-                        { session?.live && <Expanding $bare $danger onClick={ () => close( session ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /><span>Close</span></Expanding> }
-                        <Popover items={ thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ) } ) } label="Thread actions" nested />
+                        { session?.live && <Pill $bare aria-label="Terminal" onClick={ () => set_ui( { terminal: session.session_id, typing: can( session, `typing` ) } ) } title="Terminal" type="button"><SquareTerminal aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
+                        { can_report && <Pill $bare aria-label={ report_label } onClick={ open_report } title={ report_label } type="button">
+                            <ReportIcon><ClipboardList aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true">Outdated</OutdatedPill> }</ReportIcon>
+                        </Pill> }
+                        { unread && <Pill $bare aria-label="Mark read" onClick={ () => mark_read( session ) } title="Mark read" type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
+                        { /* Phones keep the title readable: Archive and Close stay in ⋯ there */ }
+                        { session?.live && desktop && <Pill $bare aria-label="Archive" onClick={ () => archive( session ) } title="Archive" type="button"><Archive aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
+                        { session?.live && desktop && <Pill $bare $danger aria-label="Close" onClick={ () => close( session ) } title="Close" type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
+                        <Popover button={ { title: `Thread actions` } } items={ thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), where: where_shown ? () => set_modal( `where` ) : null, terminal: false } ) } label="Thread actions" nested />
                     </Actions>
                 </TitleRow>
                 <Meta>
@@ -726,31 +731,6 @@ export function ThreadView( { thread_id } ) {
                 </Diagnose> }
             </Sheet> }
 
-            { /* Narrow screens: where we're at as one line under the header, opened on demand */ }
-            { /* Shown with a summary, a plan, or a report to ask for */ }
-            { !wide && ( strip_line || plan.length > 0 || can_report || refresh.available ) ? <Strip aria-label="Where we're at">
-                <div>
-                    <header>
-                        <button aria-controls="where-panel" aria-expanded={ Boolean( strip ) } onClick={ () => set_strip( !strip ) } type="button">
-                            <strong>Where we're at</strong>
-                            <span>{ strip ? `` : strip_line || `No summary yet` }</span>
-                            { plan.length > 0 && <small>{ plan_done }/{ plan.length } steps</small> }
-                            { !strip && where_at && <small title={ `Updated ${ clock( where_at ) }` }>{ ago( where_at ) === `now` ? `just now` : `${ ago( where_at ) } ago` }</small> }
-                            <ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
-                        </button>
-                        <RefreshButton at={ where_at } refresh={ refresh } />
-                    </header>
-                    { strip && <div id="where-panel">
-                        <WhereSteps plan={ plan } summary={ summary } where={ where } />
-                        { ( where_at || refresh.busy ) && <small><UpdatedAt at={ where_at } busy={ refresh.busy } /></small> }
-                        { can_report && <Button $quiet onClick={ () => {
-                            set_report_sheet( true )
-                            if( !report.started ) report.ask()
-                        } } type="button"
-                        ><ClipboardList aria-hidden="true" strokeWidth={ 1.5 } />Status report</Button> }
-                    </div> }
-                </div>
-            </Strip> : <div /> }
 
             <Scroll onClickCapture={ release_follow } onScroll={ follow } ref={ set_scroll_element }>
                 <Body>
@@ -808,12 +788,34 @@ export function ThreadView( { thread_id } ) {
 
         </Column>
 
-        { /* Wide screens: where we're at as a side rail */ }
-        { wide && <Rail agent={ agent_name } at={ where_at } live={ Boolean( session?.live ) } open={ rail_open } plan={ plan } refresh={ refresh } report={ can_report ? report : null } summary={ summary } toggle={ toggle_rail } where={ where } /> }
+        { /* Where we're at: the plan as steps, when it was rebuilt, Refresh, and the way to the report */ }
+        { modal === `where` && <Sheet close={ () => set_modal( null ) } title="Where we're at" width="40rem">
+            { plan.length || where || summary
+                ? <WhereSteps plan={ plan } summary={ summary } where={ where } />
+                : <p style={ { color: `var(--muted)`, margin: 0 } }>No plan yet: it appears after the first turn.</p> }
+            <WhereFoot>
+                { /* A closed or archived thread's summary is history, not a live view */ }
+                <p>{ session?.live
+                    ? where_at || refresh.busy ? <UpdatedAt at={ where_at } busy={ refresh.busy } /> : `Rebuilt each turn`
+                    : <>{ where_at ? <UpdatedAt at={ where_at } label="Last summary" /> : `Last summary` }. Nothing is running.</> }</p>
+                { can_report && <Button $quiet onClick={ open_report } type="button"><ClipboardList aria-hidden="true" strokeWidth={ 1.5 } />Status report{ report.outdated && <OutdatedPill>Outdated</OutdatedPill> }</Button> }
+                <RefreshButton at={ where_at } refresh={ refresh } />
+            </WhereFoot>
+        </Sheet> }
 
-        { /* Narrow screens: the status report as a sheet */ }
-        { !wide && report_sheet && <Sheet close={ () => set_report_sheet( false ) } title="Status report" width="28rem">
-            <section style={ { height: `min(36rem, 70dvh)` } }><StatusReport agent={ agent_name } report={ report } /></section>
+        { /* Status report: a side chat with a workhorse model, kept while closed */ }
+        { /* The gear swaps in the prompt editor; saving or cancelling comes back to the chat */ }
+        { modal === `report` && can_report && <Sheet
+            actions={ <Button $bare $icon aria-label="Edit report prompt" aria-pressed={ prompt_open } onClick={ () => set_prompt_open( open => !open ) } title="Edit report prompt" type="button"><Settings aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
+            close={ () => set_modal( null ) }
+            title={ prompt_open ? `Status report prompt` : `Status report` }
+            width="40rem"
+        >
+            <section style={ { height: `min(36rem, 70dvh)` } }>
+                { prompt_open && <ReportPrompt custom={ model.prefs.report_prompt } done={ () => set_prompt_open( false ) } supported={ can( session, `report_prompt` ) } /> }
+                { /* Hidden, not unmounted: a half-typed follow-up survives the gear */ }
+                <div hidden={ prompt_open } style={ { height: `100%` } }><StatusReport agent={ agent_name } report={ report } /></div>
+            </section>
         </Sheet> }
 
     </Page>

@@ -1,5 +1,9 @@
 # Timeline
 
+- **2026-12-09 (2.33.1/2.33.2 council fixes)**: Persona council → field meanings back in code, global kept draft, Outdated on save. Model council (Sol/Terra/Sonnet/Haiku + Astra elite, 2 rounds, Astra 8/10) → argv `-` bug, monitor publishes `report.prompt` used so Outdated is exact. Skipped: transitional 2.33.0–1 monitors, optimistic-prefs multi-device edges, `needs: null`.
+
+- **2026-12-09 (2.33.0 report prompt)**: Status report ⚙ edits only the *instructions* half of the prompt; stored in host prefs (`report_prompt`, null = default) and read by the monitor at report time — chosen over sending it per request so no monitor request shape changed. Records + JSON contract stay code-owned so parsing can't break. Default lives in protocol.js, mirrored in web/src/modules/report_prompt.js.
+
 - **2026-12-01 (web round 5 build)**: Implemented user picks (turn cards collapsed, side rail + on-demand status report on workhorse models, loops section/escalation, archive = close+keep with wake triggers, calm repo order, state-edge rows) via 3 parallel worktree lanes merged on the UX branch; debug drawer explains Needs-you membership.
 
 - **2026-12-01 (web UX round 5)**: Root-caused unread→idle and stuck queue (Claude ghost suggestion broke readiness) and hover-cleared unread (mouse motion bumps session_activity); fixed both. Shipped sidebar edge chevron, strip collapsed by default, queue Send now, card context menu. Design options artifact for chat view, Where we're at, loops/archive, repo order, row separation awaits picks.
@@ -325,4 +329,30 @@
 - 2026-12-03: 2.23.1 council fixes (5 personalities, 2 rounds): CI gate/GHCR isolation, live effort, OpenCode view at capture, question join safety, web polish. Not pushed.
 - 2026-12-03: 2.23.2 model council fixes (GPT-6.2 Sol/6.1 Sol/6.1 Terra/5.6 Terra, Sonnet 5.5, Haiku 5.5; elite GPT-6.2 Astra): answer revalidation + semantics fingerprint, OpenCode panel bounds, live settings all agents, unseen semantics, CI main-only publish + exact-SHA gates. Not pushed.
 - 2026-12-03: User: rename debug drawer → Terminal; ⋯ menu nests Organise/Session (collapsible), Archive/Close top level; header ⓘ + Pin → Archive + red Close. Main had moved to 2.21.3 (host mode merged, slim header with ⓘ); merged main, thread info moved to ⋯ → Organise → Thread info…; released as 2.22.0 (web 0.51.0) from 305e651.
-- 2026-12-09: 2.26.0 (web 0.53.0) on branch feat/new-thread-keyboard off origin/main: new-thread sheet keyboard-first (opens on repo search, likely repo highlighted, Enter/Tab confirm → first message). User: build, don't deploy. Committed locally, not pushed. (The babysit/20261209-* session branch sat on feat/host-mode-p2-p4 at 2.17.0, so work moved to main.)
+- 2026-12-07: 2.26.0 web keys: `c` new thread (was `n`), ⌘S launches from the sheet, `x`/`r`/`f` removed (menu/palette keep them). Work branch was 123 commits behind main; rebuilt on origin/main.
+- 2026-12-07: 2.26.1 — web launches follow to the new thread only if you're still on the page you launched from (branch rebased onto origin/main; local main was stale at 2.14.0).
+- 2026-12-04: Transcript error audit (3 weeks); findings in RESEARCH.md § Transcript error audit. No code changes yet.
+- 2026-12-04: Branch fix/github-https-git (off main ab11fa2), now 2.24.0: GitHub host keys + HTTPS-via-gh rewrite (verified in real image), audit deps (playwright, chromium→chrome links, ffmpeg, imagemagick, psql, cmake, pyyaml, column, bc; ~200 MB), worktree-subagent prompt line. User chose to include ffmpeg/psql/cmake. Not pushed.
+- 2026-12-04: Councils (5 personas, 6 models, Astra elite) on fix/github-https-git: final 861bca7 (system-scope git transport, ssh://:22 opt-out, sandboxed Playwright, build-only download skip, entrypoint regression test). Final ratings 8–9. Not pushed.
+- 2026-12-04: branch perf/image-slim (off fix/github-https-git): per-tool `--link` stages keyed on resolved versions (docker.yml), npm cache + OpenCode baseline dropped: 6.88→5.57 GB, pull 1.96→1.50 GB, Codex bump 4 changed layers (was 21). Tests: `bun test --parallel=8`, 2608 pass in ~6s. Council fixes: versions resolved once in a `tools` job (fail on bad lookup), Claude from installer channel, FreeRDP under Chrome refresh, build-arg contract test. Rejected: OpenCode AVX2 worry (old image never reached baseline either), lazy-install of iOS/remote Python stack (~175 MB pull; 13 sessions/11.9k used it).
+- 2026-12-07: merged PR #20 (2.24.0, re-ran 2 flaky web tests on main) and PR #21 (2.25.0: slim image, per-tool layers, GitHub over HTTPS). `--parallel` test runner reverted after a CI hang. Published 2.25.0: amd64 pull 1.43 GiB, arm64 1.40 GiB; first `tools` job + arm64 build green.
+- 2026-12-08: 2.27.0 — Send now for ask answers in the web queue (busy=now); ported from a branch 128 commits behind origin/main.
+- 2026-12-08: 2.28.0 — container DNS presets (default Cloudflare 1.1.1.2 malware-blocking); CLI Advanced row + web Options; stored per session.
+- 2026-12-08: 2.29.0 — web launches stay in place; optimistic Starting… rows in sidebar + board.
+- 2026-12-08: 2.30.0 — rail/strip → header icons + modals (user picks: separate modals, expanding icons, no glance UI, first-open asks, 40rem, no shortcuts, bottom sheet) + Outdated pill.
+- 2026-12-08: 2.30.2 — auto-title from web sheet first message (meta.first_message), not transcript.
+- 2026-12-08: 2.31.0 web header actions → fixed icon pills + native title tooltips (user overrode prefs' expand-on-hover). Branch ux/thread-action-pills off origin/main; old babysit/* branch was ~13 releases behind. Then: Terminal → header pill, Where we're at → ⋯ (top, ungrouped).
+- 2026-12-08: v2.31.0 released (fast-forward push to main).
+- 2026-12-08: Antigravity re-added (agy 1.5.26, alias `babysit agy`) on branch babysit/20261208-164144-d9720d2cfce3, at full parity:
+  - Linux Secret Service and Keychain go-keyring credentials, with a file token fallback.
+  - Seeds plus a settings merge.
+  - Completion hooks.
+  - Native `/model` and `/effort` controls with readback.
+  - Usage, transcript check, handoff, ingest (tokens) and archive (the token is excluded).
+  - Verified by `tests/e2e/antigravity.js` against the real binary. Docker image build and a live Google login remain unverified: no Docker in the session and no host access. The image grows by about 320 MB.
+- 2026-12-08: Antigravity rebased onto origin/main 2.25.0 as branch **feat/antigravity** (2.26.0; the stale babysit/20261208-… branch kept as backup). Councils:
+  - 5 personas, then Sonnet 5.5, Haiku 5.5, GPT-6.2 Sol, GPT-6.1 Sol, GPT-6.1 Terra, then elite GPT-6.2 Astra (7 → 8/10).
+  - Fixed: settings merge (atomic, unique temp, gated, unpins provider), stale reply and refusal, Escape gating, CI version race, file-source pin, `file_required`.
+  - Declined: same-origin sha512, shared volume token, onboarding prompt deferral.
+  - Not pushed.
+- 2026-12-09: 2.34.0 (web 0.60.0; drafted as 2.26.0) on branch feat/new-thread-keyboard off origin/main: new-thread sheet keyboard-first (opens on repo search, likely repo highlighted, Enter/Tab confirm → first message). User: build, don't deploy. Committed locally, not pushed. (The babysit/20261209-* session branch sat on feat/host-mode-p2-p4 at 2.17.0, so work moved to main.)

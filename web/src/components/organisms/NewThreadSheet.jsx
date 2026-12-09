@@ -8,13 +8,15 @@ import { Notice } from '../atoms/Notice.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { Switch } from '../atoms/Switch.jsx'
-import { host, set_ui, toast } from '../../modules/store.js'
+import { launch, set_ui, toast } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
 import { AGENT_NAMES, ago, shortcut_hint } from '../../modules/format.js'
 
 const Field = styled.div`
     display: grid;
     gap: 0.375rem;
+    /* One column that never grows past the sheet: long repo names truncate inside it */
+    grid-template-columns: minmax(0, 1fr);
 
     > label, > span { font-size: 0.875rem; font-weight: 600; }
     input[type='text'], textarea {
@@ -105,8 +107,9 @@ const Chip = styled.div`
         text-align: left;
     }
     > button:first-child svg { color: var(--primary); flex-shrink: 0; height: 1rem; width: 1rem; }
-    > button:first-child span { font-weight: 600; white-space: nowrap; }
-    > button:first-child small { color: var(--muted); font-size: 0.8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* A long name truncates instead of widening the sheet; the path only takes leftover room */
+    > button:first-child span { flex: 0 1 auto; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > button:first-child small { color: var(--muted); flex: 1 1 0; font-size: 0.8125rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 `
 
 const Row = styled.div`
@@ -195,6 +198,35 @@ const Accounts = styled.div`
     button[aria-checked='true'] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--halo); }
     button small { color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 `
+
+// DNS presets: label, servers; a 2×2 grid
+const DnsChoices = styled.div`
+    display: grid;
+    gap: 0.375rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+
+    button {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 0.5rem;
+        color: var(--text);
+        cursor: pointer;
+        display: grid;
+        gap: 0.125rem;
+        padding: 0.5rem 0.75rem;
+        text-align: left;
+    }
+    button[aria-checked='true'] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--halo); }
+    button small { color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+`
+
+// Container resolvers (src/docker/dns.js); the first is the default
+const DNS = [
+    [ `cf-malware`, `CF Malware Blocked`, `1.1.1.2, 1.0.0.2` ],
+    [ `cf-general`, `CF General`, `1.1.1.1, 1.0.0.1` ],
+    [ `host`, `Host default`, `Host network's DNS` ],
+    [ `google`, `Google DNS`, `8.8.8.8, 8.8.4.4` ],
+]
 
 // Launch stays in view however long the sheet gets
 const Footer = styled.div`
@@ -347,7 +379,7 @@ function RepoPicker( { repos, value, pick, roots } ) {
 
     const keys = event => {
 
-        // ⌘/Ctrl+Enter belongs to the form (launch with the repo already picked), not to the list
+        // ⌘/Ctrl+Enter and ⌘/Ctrl+S belong to the form (launch with the repo already picked), not to the list
         if( event.metaKey || event.ctrlKey ) return
 
         if( event.key === `Escape` && ( open || value ) ) {
@@ -380,7 +412,7 @@ function RepoPicker( { repos, value, pick, roots } ) {
     }
 
     if( value && !editing ) return <Chip>
-        <button aria-label={ `Repo: ${ value.name }, change` } onClick={ edit } type="button">
+        <button aria-label={ `Repo: ${ value.name }, change` } onClick={ edit } title={ value.path } type="button">
             <FolderGit2 aria-hidden="true" strokeWidth={ 1.5 } />
             <span>{ value.name }</span>
             <small>{ value.path }</small>
@@ -476,8 +508,9 @@ function Presets( { presets, value, change } ) {
 /**
  * New thread: repo (preselected from the open thread or the most recent one),
  * first message, agent, then everything rarer behind one Options line: mode,
- * YOLO/Clone/Loop/Docker, name and the account with most headroom. Launch sits
- * in a sticky footer; ⌘/Ctrl+Enter launches from anywhere. One `launch` request.
+ * YOLO/Clone/Loop/Docker, the account with most headroom and DNS. Launch sits
+ * in a sticky footer; ⌘/Ctrl+Enter or ⌘/Ctrl+S launches from anywhere. One `launch` request;
+ * the page stays put and the thread appears in the sidebar and board right away.
  * @param {Object} props
  * @param {Object} props.prefill - `{ repo_key? }` from a repo header "+"
  */
@@ -500,6 +533,7 @@ export function NewThreadSheet( { prefill } ) {
     const [ name, set_name ] = useState( `` )
     const [ preset_id, set_preset_id ] = useState( null )
     const [ account, set_account ] = useState( null )
+    const [ dns, set_dns ] = useState( DNS[ 0 ][ 0 ] )
     const [ expanded, set_expanded ] = useState( false )
     const [ busy, set_busy ] = useState( false )
 
@@ -532,6 +566,8 @@ export function NewThreadSheet( { prefill } ) {
         flags.loop && `Loop`,
         flags.docker && `Docker`,
         chosen?.account && `${ chosen.account }${ account ? `` : ` (auto)` }`,
+        // Only a non-default resolver is worth a word
+        dns !== DNS[ 0 ][ 0 ] && DNS.find( ( [ value ] ) => value === dns )[ 1 ],
     ].filter( Boolean ).join( ` · ` )
 
     const submit = async event => {
@@ -550,9 +586,13 @@ export function NewThreadSheet( { prefill } ) {
             ...message.trim() && { message },
             ...preset_id && { preset_id },
             ...account && chosen?.account && { account: chosen.account },
+            // The default is the host's own; an older dispatcher would refuse the key
+            ...dns !== DNS[ 0 ][ 0 ] && { dns },
         }
         try {
-            await host( `launch`, fields, `Launch ${ name.trim() || known_repo.name }` )
+            // Stays on this page: the thread shows up in the sidebar and board as Starting…
+            const title = name.trim() || message.trim().split( `\n` )[ 0 ].slice( 0, 80 ) || `New ${ AGENT_NAMES[ agent ] } thread`
+            await launch( fields, { directory: known_repo.path, title }, `Launch ${ name.trim() || known_repo.name }` )
             toast( `Launching in ${ known_repo.name }…` )
             close()
         } catch ( error ) {
@@ -562,9 +602,10 @@ export function NewThreadSheet( { prefill } ) {
         }
     }
 
-    // ⌘/Ctrl+Enter launches from any field
+    // ⌘/Ctrl+Enter or ⌘/Ctrl+S launches from any field
     const shortcut = event => {
-        if( event.key !== `Enter` || !( event.metaKey || event.ctrlKey ) ) return
+        const launch_key = event.key === `Enter` || event.key.toLowerCase() === `s`
+        if( !launch_key || !( event.metaKey || event.ctrlKey ) ) return
         event.preventDefault()
         event.currentTarget.requestSubmit()
     }
@@ -580,7 +621,7 @@ export function NewThreadSheet( { prefill } ) {
     </Sheet>
 
     return <Sheet close={ close } title="New thread" width="38rem">
-        <form onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.25rem` } }>
+        <form onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.25rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
 
             { /* Repo */ }
             <Field>
@@ -610,7 +651,7 @@ export function NewThreadSheet( { prefill } ) {
                 <Field><span>Agent</span><Segmented change={ value => {
                     set_agent( value )
                     set_account( null )
-                } } label="Agent" options={ [ [ `claude`, `Claude` ], [ `codex`, `Codex` ], [ `opencode`, `OpenCode` ] ] } value={ agent }
+                } } label="Agent" options={ [ [ `claude`, `Claude` ], [ `codex`, `Codex` ], [ `opencode`, `OpenCode` ], [ `antigravity`, `Antigravity` ] ] } value={ agent }
                 /></Field>
                 { presets.length > 0 && <Presets change={ preset => {
                     set_preset_id( preset?.id || null )
@@ -648,6 +689,17 @@ export function NewThreadSheet( { prefill } ) {
                             } ) }
                         </Accounts>
                     </Field> }
+
+                    { /* DNS: malware-blocking Cloudflare unless picked otherwise */ }
+                    <Field>
+                        <span id="dns-label">DNS</span>
+                        <DnsChoices aria-labelledby="dns-label" role="radiogroup">
+                            { DNS.map( ( [ value, label, servers ] ) => <button aria-checked={ dns === value } key={ value } onClick={ () => set_dns( value ) } role="radio" type="button">
+                                <span>{ label }</span>
+                                <small>{ servers }</small>
+                            </button> ) }
+                        </DnsChoices>
+                    </Field>
                 </div> }
             </Options>
 

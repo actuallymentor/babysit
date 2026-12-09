@@ -268,7 +268,12 @@ try {
     await until( `first message journaled as a queue delivery`, () => journal_has( `event`, entry => entry.meta?.type === `queue` && entry.text === `first message` ), {
         diagnose: async () => `thread: ${ JSON.stringify( store.thread( thread_id ) )?.slice( 0, 3_000 ) }\n${ await diagnostics( { session } ) }`,
     } )
-    assert.ok( !( await live_state() ).queue.items.some( item => item.text === `first message` && item.state === `pending` ), `first message is no longer pending` )
+    // The journal can land before the next published snapshot drops the item: wait, don't sample
+    const settled = () => {
+        const value = store.session( babysit_id )
+        return value && !value.queue.items.some( item => item.text === `first message` && item.state === `pending` )
+    }
+    await until( `first message is no longer pending`, settled, { timeout_ms: 15_000, diagnose: () => diagnostics( { session } ) } )
     assert.equal( agent_inputs().filter( text => text === `first message` ).length, 1, `first message typed exactly once` )
     step( `PASS 3b: state has thread_id + queue/keys capabilities; first message delivered once ready` )
 

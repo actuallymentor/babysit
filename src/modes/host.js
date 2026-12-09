@@ -23,6 +23,7 @@ export const host_conflicts = ( flags = {} ) => [
     flags.docker && `--docker`,
     ...DEVICE_NAMES.filter( name => flags[ name ] ).map( name => `--${ name }` ),
     flags.ports?.length && `--port`,
+    flags.dns && `--dns`,
 ].filter( Boolean )
 
 // OpenCode ships no OS sandbox to lean on

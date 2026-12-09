@@ -24,7 +24,7 @@ import { read_keychain_item } from './keychain.js'
  *                     adds the lent Codex login); strip() runs before every
  *                     write back, so derived entries never reach the host
  *
- * A keychain source is one-way (host → container): a locked desktop keyring
+ * A keyring source (macOS Keychain, Linux Secret Service) is one-way (host → container): a locked desktop keyring
  * must never turn a staged secret into a host file write.
  */
 
@@ -66,6 +66,8 @@ const start_file_sync = ( agent, path, tmpfile, baseline, state_path ) => {
         ...baseline,
         state_path,
         source_path: required ? path : null,
+        // Pin the kind: a reattach whose keyring now reads unknown stays on this file
+        credential_source: `file`,
     } )
 
 }
@@ -107,7 +109,7 @@ export const setup_agent_credentials = ( agent, {
 
     for( const source of sources ) {
 
-        if( source.keychain ) {
+        if( source.keychain || source.secret_service ) {
 
             if( pinned && pinned !== `keyring` ) continue
 
@@ -136,7 +138,9 @@ export const setup_agent_credentials = ( agent, {
                 credential_source: `keyring`,
             } )
             baseline = sync.baseline()
-            log.info( `Credentials loaded from macOS Keychain (${ source.keychain })` )
+            log.info( source.keychain
+                ? `Credentials loaded from macOS Keychain (${ source.keychain })`
+                : `Credentials loaded from Linux Secret Service (${ source.secret_service.service })` )
             break
 
         }
@@ -173,6 +177,7 @@ export const setup_agent_credentials = ( agent, {
             }
 
             sync = start_file_sync( agent, path, tmpfile, baseline, state_path )
+            baseline = sync.baseline()
             log.info( `Credentials loaded from file: ${ path }` )
             break
 

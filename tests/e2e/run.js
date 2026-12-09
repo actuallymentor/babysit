@@ -31,7 +31,7 @@ const host_bin = join( state_root, `bin` )
 mkdirSync( host_bin, { recursive: true } )
 
 for( const agent of SUPPORTED_AGENTS ) {
-    symlinkSync( join( repo_root, `tests/e2e/assets/fake-agent.mjs` ), join( host_bin, agent ) )
+    symlinkSync( join( repo_root, `tests/e2e/assets/fake-agent.mjs` ), join( host_bin, agent === `antigravity` ? `agy` : agent ) )
 }
 
 /*
@@ -60,9 +60,11 @@ const make_lane = name => {
     mkdirSync( lane.workspace_tmp, { recursive: true } )
     mkdirSync( join( lane.home, `.claude` ), { recursive: true } )
     mkdirSync( join( lane.home, `.codex` ), { recursive: true } )
+    mkdirSync( join( lane.home, `.gemini/antigravity-cli` ), { recursive: true } )
     mkdirSync( join( lane.home, `.local/share/opencode` ), { recursive: true } )
     writeFileSync( join( lane.home, `.claude/.credentials.json` ), JSON.stringify( { refresh_token: `e2e-claude-token` } ) )
     writeFileSync( join( lane.home, `.codex/auth.json` ), JSON.stringify( { refresh_token: `e2e-original-token` } ) )
+    writeFileSync( join( lane.home, `.gemini/antigravity-cli/antigravity-oauth-token` ), JSON.stringify( { refresh_token: `e2e-antigravity-token` } ) )
     writeFileSync( join( lane.home, `.local/share/opencode/auth.json` ), JSON.stringify( { refresh_token: `e2e-opencode-token` } ) )
 
     lanes.push( lane )
@@ -887,6 +889,11 @@ babysit: []
 
     await wait_until( `mudbox write failure`, async () => ( await capture( session ) ).includes( `WRITE_FAILED /workspace/e2e-write-attempt.txt` ) )
     ensure( !existsSync( join( workspace, `e2e-write-attempt.txt` ) ), `mudbox wrote to the host workspace` )
+
+    // Default DNS: Cloudflare's malware-blocking resolvers, recorded on the session
+    const { stdout: resolv } = await docker( [ `exec`, container_of( session_record( session.babysit_id ) ), `cat`, `/etc/resolv.conf` ] )
+    ensure( /nameserver 1\.1\.1\.2/.test( resolv ) && /nameserver 1\.0\.0\.2/.test( resolv ), `default DNS not applied: ${ resolv }` )
+    ensure( session_record( session.babysit_id ).dns === `cf-malware`, `session record lacks the default DNS preset` )
     await stop_session( session )
 }
 
@@ -897,12 +904,18 @@ babysit: []
 `, {
         'e2e-host-sentinel.txt': `host-only`,
     } )
-    const session = await launch_babysit( workspace, [ `--sandbox`, `--yolo` ] )
+    const session = await launch_babysit( workspace, [ `--sandbox`, `--yolo`, `--dns`, `google` ] )
 
     await wait_until( `sandbox sentinel absence`, async () => ( await capture( session ) ).includes( `SANDBOX_SENTINEL_ABSENT` ) )
     ensure( !existsSync( join( workspace, `e2e-sandbox-result.txt` ) ), `sandbox wrote a result to the host workspace` )
+
+    // --dns picks another preset
+    const { stdout: resolv } = await docker( [ `exec`, container_of( session_record( session.babysit_id ) ), `cat`, `/etc/resolv.conf` ] )
+    ensure( /nameserver 8\.8\.8\.8/.test( resolv ) && !/nameserver 1\.1\.1\.2/.test( resolv ), `--dns google not applied: ${ resolv }` )
     await stop_session( session )
 }
+
+const container_of = record => record.container_id || record.container_name
 
 const session_record = id => JSON.parse( readFileSync( join( lane().babysit_home, `sessions`, `${ id }.json` ), `utf8` ) )
 

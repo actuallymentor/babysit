@@ -206,10 +206,12 @@ const read_claimed_request = ( path, now_ms ) => {
 
 // Request kinds this monitor executes; published as `capabilities` so the web
 // can hide controls an older or partial monitor would refuse. `attachments`
-// is a capability, not a kind: text requests may carry upload ids. `report`
+// is a capability, not a kind: text requests may carry upload ids. `queue_now`
+// = queue items may carry busy=now (an answer's Send now). `report`
 // needs a model that can answer for the session (thread.can_report). `typing`
 // = keys may carry literal characters and the wider key set (2.22.0).
-export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `report` ]
+// `report_prompt` = reports follow the custom prompt in web prefs (2.33.0).
+export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `report`, `report_prompt`, `queue_now` ]
 // Without a thread runtime (queue store, container) a bridge only types and presses keys
 const BASIC_CAPABILITIES = [ `text`, `action`, `keys`, `typing` ]
 
@@ -470,7 +472,7 @@ export const create_web_bridge = ( {
     let staging = null
     const staged_sends = []
     const capabilities = thread
-        ? MONITOR_CAPABILITIES.filter( kind => ( kind !== `attachments` || stage_fn ) && ( kind !== `report` || thread.can_report ) )
+        ? MONITOR_CAPABILITIES.filter( kind => ( kind !== `attachments` || stage_fn ) && ( ![ `report`, `report_prompt` ].includes( kind ) || thread.can_report ) )
         : BASIC_CAPABILITIES
 
     // The monitor's sampler caches docker stats on the session record; reuse it.

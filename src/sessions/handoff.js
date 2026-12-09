@@ -117,6 +117,23 @@ elif agent == 'opencode':
                     if part.get('type') == 'text': keep(user, part.get('text')) if roles.get(message_id) == 'user' else assistant.append(str(part.get('text') or '')[:LIMIT])
                     if part.get('type') == 'tool' and part.get('tool') in ('edit', 'write', 'patch', 'multiedit'): touch(((part.get('state') or {}).get('input') or {}).get('filePath'))
     except (sqlite3.Error, OSError, ValueError): pass
+elif agent == 'antigravity':
+    # brain/<id>/.system_generated/logs/transcript_full.jsonl: USER_INPUT wraps the
+    # typed text in <USER_REQUEST>; PLANNER_RESPONSE is the visible reply
+    file = newest(state.glob('brain/' + (ident or '*') + '/.system_generated/logs/transcript_full.jsonl'))
+    if file:
+        transcript = str(file)
+        for record in json_records(file, maximum=8388608):
+            content = record.get('content')
+            if not isinstance(content, str): continue
+            if record.get('type') == 'USER_INPUT':
+                request = re.search(r'<USER_REQUEST>\\n?(.*?)\\n?</USER_REQUEST>', content, re.S)
+                keep(user, request.group(1) if request else content)
+            elif record.get('source') == 'MODEL' and record.get('type') == 'PLANNER_RESPONSE':
+                if content.strip(): assistant.append(content[:LIMIT])
+                for call in record.get('tool_calls') or []:
+                    if isinstance(call, dict) and call.get('name') in ('write_file', 'edit_file') and isinstance(call.get('args'), dict):
+                        touch(call['args'].get('Path') or call['args'].get('path'))
 
 print(json.dumps({'transcript': transcript, 'user': user, 'assistant': list(assistant), 'files': files[:${ MAX_FILES * 2 }]}))
 `

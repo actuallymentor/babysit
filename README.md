@@ -2,7 +2,7 @@
 
 Durable Docker + tmux sessions for coding agents. Detach, resume, recover; automate terminal responses with YAML rules.
 
-Supports [Claude](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [OpenCode](https://github.com/anomalyco/opencode).
+Supports [Claude](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [OpenCode](https://github.com/anomalyco/opencode), [Antigravity](https://antigravity.google) (`agy`).
 
 ## Quick start
 
@@ -23,6 +23,7 @@ babysit                                  # Interactive launcher
 babysit claude --yolo                    # Straight in, no permission prompts
 babysit codex --clone --name "feature 1" # Work on a copy, original stays untouched
 babysit codex --sandbox --loop           # Throwaway container, keeps going on idle
+babysit agy --yolo                       # Antigravity (`antigravity` works too)
 ```
 
 **3 · Walk away.** `Ctrl+B d` detaches; the agent keeps working and babysit answers its dialogs, nudges stalls and, with `babysit recover init`, brings sessions back after a reboot (Ubuntu).
@@ -56,7 +57,7 @@ Defaults: Codex `gpt-6-astra` / `medium`; Claude `default` / `medium` (`--model 
 | Input | Action |
 |---|---|
 | ↑/↓ | Navigate rows |
-| ←/→ | Agent, Mode, Claude account |
+| ←/→ | Agent, Mode, DNS, Claude account |
 | Type | Name, ports (`5173, 3000:80`), log, agent args |
 | Space | Toggle Docker, Devices, YOLO, Clone, Loop; open Advanced |
 | Enter / Esc | Launch / cancel |
@@ -88,7 +89,10 @@ Mode: Regular → Sandbox → Mudbox (Clone forces Regular). Agent, mode and swi
 | `--port H:C` | Publish host port H to container port C |
 | `--log[=PATH]` | Append raw tmux output to PATH (default `.YYYY_MM_DD_HH_MM.babysit.log`) |
 | `--account NAME` | Claude: run on this subscription (babysit auth accounts); default picks most headroom |
+| `--dns PRESET` | Container DNS: cf-malware (default; Cloudflare 1.1.1.2, malware blocked), cf-general, google, or host |
 | `--env-exclude KEYS` | Keep these `~/.babysitrc` variables out of the session (comma list, empty passes all); default: groups marked `default: false` |
+
+DNS presets: `cf-malware` 1.1.1.2/1.0.0.2 (default), `cf-general` 1.1.1.1/1.0.0.1, `google` 8.8.8.8/8.8.4.4, `host` = Docker's default (the host's resolvers). Kept on resume/restart/recover and in forks; also under Options in the web's new-thread sheet. Not for `--host`.
 
 Flags combine. `--clone` excludes `--sandbox`/`--mudbox`. `--docker` weakens isolation (host daemon control, even in sandbox).
 
@@ -168,6 +172,7 @@ Numbers refer to the listing of the command they're used with: `open`/`close`/`a
 - Launch makes no model call: it checks the agent's staged login locally and asks only when there's nothing to log in with. Every installed agent still gets credentials, so nested `claude`/`codex` work
 - `babysit auth init` once → 10-min checker (`babysit config` shows state). `doctor --auth` does a real probe
 - GitHub (containers): host `gh` login or `GH_TOKEN` staged in; `git@github.com:` remotes go over HTTPS via `gh` (system git config). Keep SSH with a remote like `ssh://git@github.com:22/OWNER/REPO.git`
+- Antigravity (Docker only, no `--host`): run `agy` once on the host to sign in. Host Google login (Keychain/Secret Service `gemini`/`antigravity`, else `~/.gemini/antigravity-cli/antigravity-oauth-token`) is staged as its file-backed token; `GEMINI_API_KEY` without a Google login switches it to the Gemini API route (a token the session volume still holds counts as a login). The token is never archived
 - OpenCode borrows the Codex ChatGPT login (access token only, never written to host OpenCode `auth.json`) and then prefers it over OpenRouter; its own `openai` login wins
 
 **Claude** in containers runs only on a one-year setup-token (host `/login` is never copied, so sessions can't log each other out). No token or other route → launch stops and says how to import:
@@ -274,6 +279,7 @@ babysit loop                  # Toggle --loop
 babysit reset                 # Clear context, retype the initial prompt
 ```
 
+- Antigravity: `model` lists/takes `agy models` slugs, families (→ medium variant) or names; `effort` lists the model's levels; both drive native `/model` and `/effort` with on-screen readback; `reset` = `/clear`; fork = handoff (no native fork)
 - Changes affect this session only; incompatible model → default effort. Requests queue up to 60s and return an ID
 - Needs an updated image and a new container with its host monitor; not available in remote/headless sessions, Codex `--profile`, OpenCode `--pure`
 - `exit` is for when the user explicitly asked; it marks the session closed (no recovery)
@@ -421,7 +427,7 @@ prompts:                    # texts babysit types on its own; defaults: src/baby
 
 ```yaml
 launch:
-    agent: claude            # claude | codex | opencode
+    agent: claude            # claude | codex | opencode | antigravity
     name: api reviewer       # default: file name
     mode: regular            # regular | sandbox | mudbox
     yolo: true
@@ -489,15 +495,15 @@ Stored as `web: roots:` in `~/.babysitrc.yaml` (comments kept). `web: { summarie
 |---|---|
 | Sidebar | **Needs you** on top (question on screen · agent asked · stuck · logged out/limit · finished+unread · queue ran dry; the reason replaces the time), then threads grouped by repo (folder toggle beside Threads), Loops, Archive, History. Rows move up only when 5+ min fresher, repo groups 30+ min; nothing moves while the pointer is over the list. One-line rows: state glyph, title, repo (hidden when grouped by repo); state word and details in the tooltip; idle threads (a day without activity, or swiped left) show muted with a hollow glyph. Search behind the magnifier next to New (`/`). Collapsed: section icons only, each opening a flyout. Section folding is remembered per device. Footer: tightest usage meter + ⚙ Settings (appearance, lists, system/usage/versions, shortcuts, account). Right-click any row or board card for its ⋯ menu. Synced across devices |
 | Board | Desktop: full-height columns needs you · working (running + waiting) · idle. Phone: swipe deck (right = done, left = archive). Card ⋯ always visible on touch |
-| Thread | Messenger stream: TL;DR turns oldest → newest, latest reply at the bottom and open, lifecycle events folded. Cards show a line count; short updates are slim rows. While running, the latest card carries the working line + a terminal button. "New since you left" divider + jump pill. Where we're at (now · needs you · ahead) + plan in a one-line strip, collapsed until you open it; shows when it was updated, ⟳ refreshes it on demand. Header: agent + model + effort chip ("Claude Opus `xhigh`"), Mark read (when unread) · Archive · Close (red) · ⋯. ⋯ menu: collapsible Organise (thread info, pin, labels, note, …) and Session groups, Terminal…, then Archive / Close. Question card for numbered-choice dialogs (tap an option = its digit; Needs you: *Waiting on your answer*). **Terminal…** (also from row/board ⋯) = near-fullscreen snapshot you can type into (Esc/Tab included), paste; key pad + text field behind **Keys**. Why-it's-here facts and tool calls live in Thread info |
-| Composer | **Send** = now; its ▾ queues: on idle, at a time, or repeat on idle (`--loop` is the repeat item; Ctrl/⌘+Shift+Enter). Queue shows as a chip that opens the list (reorder, edit, Send now); survives restart/resume/recover. Delivery status sits on your message; an interrupted send shows Resend/Drop, never replays itself |
+| Thread | Messenger stream: TL;DR turns oldest → newest, latest reply at the bottom and open, lifecycle events folded. Cards show a line count; short updates are slim rows. While running, the latest card carries the working line + a terminal button. "New since you left" divider + jump pill. Header: agent + model + effort chip ("Claude Opus `xhigh`"), Where we're at · Status report · Mark read (when unread) · Archive · Close (red) · ⋯ (phones: Archive / Close live in ⋯). Where we're at opens a modal (bottom sheet on phones): now · needs you · ahead + plan, when it was updated, ⟳ refreshes it on demand; its tooltip shows the current step. ⋯ menu: collapsible Organise (thread info, pin, labels, note, …) and Session groups, Terminal…, then Archive / Close. Question card for numbered-choice dialogs (tap an option = its digit; Needs you: *Waiting on your answer*). **Terminal…** (also from row/board ⋯) = near-fullscreen snapshot you can type into (Esc/Tab included), paste; key pad + text field behind **Keys**. Why-it's-here facts and tool calls live in Thread info |
+| Composer | **Send** = now; its ▾ queues: on idle, at a time, or repeat on idle (`--loop` is the repeat item; Ctrl/⌘+Shift+Enter). Queue shows as a chip that opens the list (reorder, edit, Send now, answers included); survives restart/resume/recover. Delivery status sits on your message; an interrupted send shows Resend/Drop, never replays itself |
 | Asks | Agents run `babysit ask "…"` and keep working; the ask shows in the thread (Respond/Dismiss) and ranks it first in Needs you. Answers go out on the agent's next idle (or now). Kept per repo, survive sessions |
 | Note to self | A post-it per thread, stored with your host prefs and never shown to the agent: add it in the Archive dialog or ⋯ → Add note…; shows in the thread header, on board cards and in Archive/History rows |
 | Lifecycle | New thread (keyboard-first: opens on the repo search with the open/last thread's repo highlighted, Enter/Tab keeps it and jumps to the first message; first message, agent, Preset ▾; Options line: mode, YOLO/clone/loop (clone on by default), Docker, account from usage meters, presets from `babysit.yaml`; Ctrl/⌘+Enter launches), close (always confirms), restart, freeze, archive, rename, resume, recover, bulk |
 | Archive | Close + keep: the session stops, clone/transcript/queue stay (prune skips them). Archive drawer shows clone size; **Wake** resumes (optionally with a first message), or schedule a wake time; **Unarchive** moves it to History |
-| Status report | On demand, never automatic: the thread's workhorse model (Claude Opus · `gpt-6.2-sol`) writes done · now · needs you · next from the journal, plan and queue; follow-up questions in the side chat. Never typed into the session |
+| Status report | On demand, never automatic: the thread's workhorse model (Claude Opus · `gpt-6.2-sol`) writes done · now · needs you · next from the journal, plan and queue; follow-up questions in the side chat. Opens as a modal from the header; the first open asks, reopening keeps the chat. **Outdated** pill (header icon + modal, one click for a new one) once the thread moves on: a plan step, a finished turn, or needs-you/stuck changes. ⚙ in the modal edits the prompt's tone/focus instructions (host prefs, all threads + devices; records + sections stay code-owned; Reset to default). Never typed into the session |
 | Brief | What finished, open asks, stuck threads since the last brief you saw; on demand only |
-| Keys | `j`/`k` move, `e` done → next, `x` close, `r` restart, `f` freeze, `n` new, `/` search, `⌘K` palette, `⌘B` board, `?` help |
+| Keys | `j`/`k` move, `e` done → next, `c` new, `/` search, `⌘K` palette, `⌘B` board, `?` help; `⌘S`/`⌘Enter` launches from the new-thread sheet |
 
 Notifications are in-app only (badges, tab title). For pushes, use a YAML rule with a `command:`.
 

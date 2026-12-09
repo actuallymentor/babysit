@@ -57,6 +57,36 @@ describe( `auto title`, () => {
         expect( read_thread_meta( `t1`, store ).auto_title ).toBe( `done` )
     } )
 
+    it( `a web first message titles the thread at boot, transcript ignored`, async () => {
+        update_thread_meta( `t1`, { first_message: `the login page loops forever, fix it` }, store )
+        const { titler, prompts, renames } = titler_for()
+        expect( await titler.offer() ).toBe( `Fix login redirect loop` )
+        expect( prompts[0] ).toContain( `the login page loops forever` )
+        // A launch prompt that slipped past the marker filter never names it
+        expect( await titler.offer( [ USER( `You are running inside Babysit…` ) ] ) ).toBe( null )
+        expect( renames ).toEqual( [ `Fix login redirect loop` ] )
+        expect( prompts ).toHaveLength( 1 )
+    } )
+
+    it( `a web first message wins over the transcript even on the first ingest`, async () => {
+        update_thread_meta( `t1`, { first_message: `add dark mode` }, store )
+        const { titler, prompts } = titler_for()
+        await titler.offer( [ USER( `You are running inside Babysit…` ) ] )
+        expect( prompts[0] ).toContain( `add dark mode` )
+        expect( prompts[0] ).not.toContain( `running inside Babysit` )
+    } )
+
+    it( `a web first message never titles a named or already-titled thread`, async () => {
+        update_thread_meta( `t1`, { first_message: `x`, auto_title: `done` }, store )
+        const restarted = titler_for()
+        expect( await restarted.titler.offer() ).toBe( null )
+        expect( restarted.prompts ).toEqual( [] )
+
+        const named = titler_for( { session: { name: `given` } } )
+        expect( await named.titler.offer() ).toBe( null )
+        expect( named.prompts ).toEqual( [] )
+    } )
+
     it( `leaves named threads alone`, async () => {
         const launched = titler_for( { session: { name: `given` } } )
         expect( await launched.titler.offer( [ USER( `x` ) ] ) ).toBe( null )

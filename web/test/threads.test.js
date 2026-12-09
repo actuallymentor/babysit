@@ -21,7 +21,7 @@ const session_document = ( overrides={} ) => ( {
     activity: `idle`,
     agent: `claude`,
     attachment: `detached`,
-    capabilities: [ `text`, `action`, `keys`, `queue`, `attachments` ],
+    capabilities: [ `text`, `action`, `keys`, `queue`, `attachments`, `queue_now` ],
     directory: `~/project`,
     epoch: `epoch-1`,
     name: `ship-feature`,

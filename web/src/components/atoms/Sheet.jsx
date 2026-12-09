@@ -109,6 +109,7 @@ const use_keyboard = ref => useEffect( () => {
 
 /**
  * Modal sheet on the native <dialog>: focus trap, Escape and focus return.
+ * A child marked `data-autofocus` gets focus on open (else the first control).
  * Centered on desktop, a bottom sheet on phones.
  * @param {Object} props
  * @param {string} props.title - Heading and accessible name
@@ -127,6 +128,9 @@ export function Sheet( { title, close, width = `34rem`, full = false, actions = 
         const dialog = ref.current
         const previous = document.activeElement
         dialog.showModal()
+        // showModal focuses the first control (×), undoing React's autoFocus:
+        // a sheet's preferred control (a confirm's action) takes focus back
+        dialog.querySelector( `[data-autofocus]` )?.focus()
         return () => {
             dialog.close()
             previous?.focus?.()

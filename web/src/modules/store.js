@@ -45,6 +45,8 @@ let state = {
     outbox: read_storage( OUTBOX_KEY, [] ),
     toasts: [],
     follows: {},
+    // Launches sent but not yet live: optimistic sidebar/board rows (see launch())
+    launches: [],
     ui: { palette: false, help: false, sheet: null, brief: false, confirm: null, terminal: null, typing: false, selection: [] },
 }
 
@@ -109,6 +111,7 @@ const accept = partial => {
     const prefs_patch = notes ? { ...state.prefs_patch, notes } : state.prefs_patch
     set_state( { snapshot, prefs_patch, loaded: true, stale: false, received_at: Date.now() } )
     settle_follows( snapshot.results )
+    settle_launches( snapshot )
 
     // Offline cache: the last snapshot, written at most every few seconds
     clearTimeout( save_timer )
@@ -351,6 +354,7 @@ const retry_outbox = async () => {
             } catch ( error ) {
                 if( retryable( error ) ) break
                 save_outbox( state.outbox.filter( other => other.body.request_id !== entry.body.request_id ) )
+                forget_launch( entry.body.request_id )
                 toast( `${ entry.label }: ${ error.message }`, { error: true } )
             }
         }
@@ -369,6 +373,7 @@ const retry_outbox = async () => {
  * @returns {Promise<Object>} Server reply, or `{ queued: true }` when parked
  */
 export const submit = async ( operation, { label = `Request`, follow: should_follow = false } = {} ) => {
+
     try {
         const result = await send_op( operation )
         if( should_follow ) follow( result.request_id || operation.body.request_id, label )
@@ -389,15 +394,51 @@ export const submit = async ( operation, { label = `Request`, follow: should_fol
  */
 export const host = ( kind, fields, label ) => submit( host_op( kind, fields ), { label, follow: true } )
 
-// ── Host result follow-up ───────────────────────────────────────────
+// A launch nobody hears back about stops looking like it is starting
+const LAUNCH_PENDING_MS = 5 * 60_000
 
-const follow_handlers = { launch: null }
-
-/** Register what to do when a launch lands (navigate to its thread). */
-export const on_launch_result = handler => {
-    follow_handlers.launch = handler
+/**
+ * Launch a thread without leaving the page: the new thread shows at once in
+ * the sidebar and on the board as a "Starting…" row, until its session goes
+ * live, the host refuses it, or LAUNCH_PENDING_MS pass.
+ * @param {Object} fields - `launch` request fields (repo_key, agent, name?, message?, …)
+ * @param {Object} placeholder - What the row shows: `{ directory, title }`
+ * @param {string} label - Human name for toasts
+ * @returns {Promise<Object>} Server reply
+ */
+export const launch = async ( fields, placeholder, label ) => {
+    const operation = host_op( `launch`, fields )
+    const { request_id } = operation.body
+    set_state( { launches: [ ...state.launches, { request_id, at: Date.now(), thread_id: null, fields, ...placeholder } ] } )
+    try {
+        return await submit( operation, { label, follow: true } )
+    } catch ( error ) {
+        forget_launch( request_id )
+        throw error
+    }
 }
 
+const forget_launch = request_id => {
+    if( state.launches.some( entry => entry.request_id === request_id ) ) set_state( { launches: state.launches.filter( entry => entry.request_id !== request_id ) } )
+}
+
+// Learn each launch's thread id from its receipt; drop refused, landed and stale ones
+const settle_launches = snapshot => {
+    if( !state.launches.length ) return
+    const live = new Set( ( snapshot.status?.sessions || [] ).map( session => session.thread_id || session.session_id ) )
+    const next = state.launches.flatMap( entry => {
+        const result = ( snapshot.results || [] ).find( candidate => candidate.request_id === entry.request_id )
+        if( result?.state === `failed` || Date.now() - entry.at > LAUNCH_PENDING_MS ) return []
+        const thread_id = result?.ref?.thread_id || entry.thread_id
+        if( thread_id && live.has( thread_id ) ) return []
+        return [ thread_id === entry.thread_id ? entry : { ...entry, thread_id } ]
+    } )
+    if( next.length !== state.launches.length || next.some( ( entry, index ) => entry !== state.launches[ index ] ) ) set_state( { launches: next } )
+}
+
+// ── Host result follow-up ───────────────────────────────────────────
+
+// A launch never navigates: the thread appears in place (launch()) and the toast says it started
 const follow = ( request_id, label ) => {
     set_state( { follows: { ...state.follows, [ request_id ]: { label, at: Date.now() } } } )
     settle_follows( state.snapshot?.results || [] )
@@ -412,8 +453,6 @@ const settle_follows = results => {
         const result = results.find( entry => entry.request_id === request_id )
         if( result && [ `done`, `failed` ].includes( result.state ) ) {
             toast( result.message || `${ label }: ${ result.state }`, { error: result.state === `failed` } )
-            // The receipt's ref names the new launch: `{ babysit_id, thread_id }`
-            if( result.kind === `launch` && result.state === `done` && result.ref?.thread_id ) follow_handlers.launch?.( result.ref.thread_id )
             return false
         }
         if( Date.now() - at > FOLLOW_MS ) {
@@ -433,7 +472,7 @@ const settle_follows = results => {
  * Patch synced preferences: applied locally at once, then stored on the host.
  * Every top-level key replaces that key, as the host does; `notes` merges per
  * thread (null deletes).
- * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, last_active_at, brief_seen_at
+ * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, last_active_at, brief_seen_at, report_prompt
  */
 export const patch_prefs = patch => {
     // Carry only note edits the host has not confirmed yet, so an old one never revives

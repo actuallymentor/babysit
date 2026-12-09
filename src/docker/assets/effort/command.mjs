@@ -4,6 +4,7 @@ import { effort as opencode_effort } from './opencode.mjs'
 import { model as codex_model } from './codex-model.mjs'
 import { opencode_catalog, resolve_opencode_model } from './catalog.mjs'
 import { terminal_request } from './terminal-client.mjs'
+import { agy_catalog, format_agy_catalog, resolve_agy_model } from './agy-catalog.mjs'
 import { run_benchmarks, benchmarks_help } from './benchmarks.mjs'
 
 export const effort_help = `Usage: babysit effort [level]
@@ -11,6 +12,7 @@ Run inside a managed agent session. Omit level to list supported values.
 Changes are session-only. Native terminal controls queue for up to 60s when unsafe.
 Use --status <request-id> to inspect a queued result.
 OpenCode: 'default' restores the TUI's variant; overrides do not update its footer.
+Antigravity: levels depend on the model; 'babysit effort' lists this model's.
 
 Examples:
   babysit effort
@@ -101,7 +103,7 @@ export const run_stuck = args => session_request( `stuck`, stuck_help, args )
 
 export const reset_help = `Usage: babysit reset [--status <request-id>]
 Clears this session's context and types the configured initial prompt again.
-Runs once the current turn ends. Claude, Codex and OpenCode only.
+Runs once the current turn ends.
 
 Example:
   babysit reset`
@@ -144,7 +146,7 @@ export const run_effort = async args => {
     const parsed = parse_control( args, effort_help )
     if( parsed.help ) return parsed.help
     const agent = process.env.BABYSIT_EFFORT_AGENT || process.env.BABYSIT_CONTROL_AGENT
-    if( parsed.status_id || agent === `claude` ) return terminal_request( `effort`, parsed )
+    if( parsed.status_id || [ `claude`, `antigravity` ].includes( agent ) ) return terminal_request( `effort`, parsed )
     if( !process.env.BABYSIT_EFFORT_ENDPOINT ) {
         throw new Error( `Effort control is unavailable. Run this command inside a newly started managed agent session with a supported CLI and model.` )
     }
@@ -173,6 +175,11 @@ const model_control = async args => {
         return terminal_request( `model`, { value: target.id, target } )
     }
     if( agent === `claude` ) return terminal_request( `model`, parsed )
+    if( agent === `antigravity` ) {
+        if( parsed.value === undefined ) return format_agy_catalog( ( await agy_catalog() ).models )
+        const target = await resolve_agy_model( parsed.value )
+        return terminal_request( `model`, { value: target.id, target } )
+    }
     throw new Error( `Model control is unavailable. Run inside a newly started managed agent session.` )
 }
 

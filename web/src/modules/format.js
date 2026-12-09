@@ -77,7 +77,7 @@ export const day_time = at => {
     return `${ day } ${ date.toLocaleTimeString( [], { hour: `2-digit`, minute: `2-digit` } ) }`
 }
 
-export const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode` }
+export const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode`, antigravity: `Antigravity` }
 
 const capitalise = word => `${ word.charAt( 0 ).toUpperCase() }${ word.slice( 1 ) }`
 

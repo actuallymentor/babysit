@@ -46,7 +46,7 @@ curl -H "Authorization: Bearer $BABYSIT_KEY" ${ origin }/api/status
 | \`GET /api/fleet\` | Launch roots, repos, presets, closed-thread \`history\`, recoverables |
 | \`GET /api/asks\` | \`{ asks[] }\`: agent notes per repo, open and recently closed |
 | \`GET /api/brief\` | Finished, open asks and stuck since the last seen brief |
-| \`GET /api/prefs\` | Synced view prefs: pins, labels, view, notify levels |
+| \`GET /api/prefs\` | Synced view prefs: pins, labels, view, notify levels, status report prompt |
 | \`GET /api/results\` | Recent host request receipts |
 | \`GET /api/stream\` | Server-sent events, see below |
 | \`GET /api/me\` | \`{ role }\`, always \`read\` for API keys |

@@ -434,6 +434,16 @@ describe( `user-globals bind-mount target`, () => {
 
 describe( `build_docker_command`, () => {
 
+    it( `resolves through the session's DNS preset, Cloudflare malware-blocked by default`, () => {
+        const servers = mode => {
+            const args = build_docker_command_args( make_options( { mode: { yolo: true, ...mode } } ) )
+            return args.flatMap( ( arg, index ) => arg === `--dns` ? [ args[ index + 1 ] ] : [] )
+        }
+        expect( servers( {} ) ).toEqual( [ `1.1.1.2`, `1.0.0.2` ] )
+        expect( servers( { dns: `google` } ) ).toEqual( [ `8.8.8.8`, `8.8.4.4` ] )
+        expect( servers( { dns: `host` } ) ).toEqual( [] )
+    } )
+
     it( `passes the host GPU through with its device groups`, () => {
         const args = build_docker_command_args( make_options( { gpu_probe: amd_host } ) )
         const pairs = flag => args.flatMap( ( arg, index ) => arg === flag ? [ args[ index + 1 ] ] : [] )

@@ -10,7 +10,7 @@ import { REPLACED_MESSAGE } from '../src/web_host/fence.js'
 import { launch_argv, run_web_op } from '../src/web_host/op.js'
 import { owned_argv } from '../src/web_host/spawn.js'
 import { begin_receipt, finish_receipt, read_receipt } from '../src/web_host/receipts.js'
-import { read_prefs } from '../src/web_host/prefs.js'
+import { read_prefs, read_report_prompt } from '../src/web_host/prefs.js'
 import { apply_queue_op, mutate_queue, read_queue } from '../src/threads/queue.js'
 import { archive_thread, read_archived } from '../src/threads/archive.js'
 import { read_thread_meta, update_thread_meta } from '../src/threads/journal.js'
@@ -194,6 +194,21 @@ describe( `dispatcher`, () => {
         expect( existsSync( join( world.paths.requests, `host--${ ID( 1 ) }.json` ) ) ).toBe( false )
     } )
 
+    it( `stores the report prompt from a web prefs request; null restores the default`, async () => {
+        const world = make_world()
+        world.store.host_request( { kind: `prefs`, patch: { report_prompt: `Answer in Dutch.` } }, { request_id: ID( 140 ) } )
+        await world.settle()
+        expect( read_report_prompt( { path: world.prefs_path } ) ).toBe( `Answer in Dutch.` )
+
+        world.store.host_request( { kind: `prefs`, patch: { report_prompt: null } }, { request_id: ID( 141 ) } )
+        await world.settle()
+        expect( read_report_prompt( { path: world.prefs_path } ) ).toBe( null )
+
+        // A hand-edited store never puts a non-string into a prompt
+        writeFileSync( world.prefs_path, JSON.stringify( { report_prompt: { evil: true } } ) )
+        expect( read_report_prompt( { path: world.prefs_path } ) ).toBe( null )
+    } )
+
     it( `never re-runs a claimed receipt whose outcome is unknown`, async () => {
         const world = make_world( { records: [ { babysit_id: `b1`, agent: `claude`, original_pwd: `/x` } ] } )
         world.live_state( `b1`, `e1` )
@@ -268,6 +283,8 @@ describe( `dispatcher`, () => {
         const queue = read_queue( `20261130-120000-aaaaaaaaaaaa`, { root: world.threads_root } )
         expect( queue.items ).toMatchObject( [ { text: `start with the tests`, trigger: `idle`, source: `web`, state: `pending` } ] )
         expect( queue.seeded ).toBe( false )
+        // Named launch: nothing to title from
+        expect( read_thread_meta( `20261130-120000-aaaaaaaaaaaa`, { root: world.threads_root } ).first_message ).toBeUndefined()
 
         const launch = read_receipt( ID( 10 ), { root: world.host_root } )
         expect( launch ).toMatchObject( { state: `done`, message: `ran launch` } )
@@ -277,6 +294,14 @@ describe( `dispatcher`, () => {
         expect( launch_argv( { agent: `codex`, mode: `mudbox`, loop: true, docker: true, account: `work` } ) ).toEqual( [ `codex`, `--mudbox`, `--loop`, `--docker`, `--account=work` ] )
         expect( owned_argv( [ `/bin/babysit`, `__web-op`, `{}` ], true ) ).toEqual( [ `systemd-run`, `--user`, `--scope`, `--collect`, `--quiet`, `--`, `/bin/babysit`, `__web-op`, `{}` ] )
         expect( owned_argv( [ `/bin/babysit` ], false ) ).toEqual( [ `/bin/babysit` ] )
+    }, 20_000 )
+
+    it( `an unnamed web launch keeps its first message as the title source`, async () => {
+        const world = make_world()
+        world.store.host_request( { kind: `launch`, repo_key: repo_key_for( world.repo ), agent: `claude`, message: `the login page loops forever` }, { request_id: ID( 30 ) } )
+        await world.settle()
+        const { babysit_id } = world.ops.find( op => op.kind === `launch` )
+        expect( read_thread_meta( babysit_id, { root: world.threads_root } ).first_message ).toBe( `the login page loops forever` )
     }, 20_000 )
 
     it( `refuses web launches and resumes without roots, and outside them`, async () => {

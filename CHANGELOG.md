@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.26.0 — 2026-12-09
+## 2.34.0 — 2026-12-09
 
 ### Added
 - Web ⌘B / Ctrl+B: go to the board from anywhere, also mid-typing; an open dialog keeps it. Listed in help, Settings → Shortcuts and the palette.
@@ -10,6 +10,117 @@
 
 ### Fixed
 - Phone new-thread sheet: the repo field lifts above the keyboard reliably (the smooth scroll was cancelled by the focus scroll).
+
+## 2.33.2 — 2026-12-09
+
+### Fixed
+- Status report: a custom prompt starting with `-` (markdown bullet) no longer breaks Codex/Claude CLI reports (prompt opens with a fixed `Instructions:` line)
+- Outdated after a prompt change is exact: monitors publish the instructions a report used (`report.prompt`); saving during or just before a report no longer hides Outdated; old monitors get no false Outdated
+- Report sections that are not text go to Retry instead of showing `[object Object]`
+
+### Changed
+- Report prompt editor: an untouched draft follows saves from other devices; an edited one warns ("Changed on another device … use theirs"); control characters block Save inline; a half-typed follow-up survives the ⚙
+
+## 2.33.1 — 2026-12-09
+
+### Changed
+- Report prompt editor (council review of 2.33.0):
+  - Only tone/focus/language is editable; the Done · Now · Needs · Next field meanings and the JSON ask are code-owned again and come last, overriding the instructions (follow-ups no longer carry them)
+  - Unsaved drafts survive ⚙, ✕ and thread switches (dropped if the prompt changed on another device)
+  - Saving marks the open report Outdated: one click for a report with the new prompt
+  - Badge shows the saved prompt; body font; counter only near the 4,000 cap; label says "all threads"; hint says the prompt is visible inside session containers
+- Monitors read the prompt through a type-checked `read_report_prompt()` (corrupt store → default)
+
+## 2.33.0 — 2026-12-09
+
+### Added
+- Web Status report: ⚙ in the modal edits the report prompt's instructions (Default / Custom, Reset to default)
+  - Stored in host prefs `report_prompt` (every device, every thread); `null` = default
+  - Monitors read it when a report starts; thread records and the Done · Now · Needs · Next JSON contract stay fixed, so a custom prompt can't break parsing
+  - New monitor capability `report_prompt`; sessions started before 2.33.0 keep the default until `babysit restart` (the editor says so)
+
+## 2.32.0 — 2026-12-08
+
+### Added
+- Antigravity (`babysit agy` / `antigravity`, agy 1.5.26), Docker sessions (d907a36):
+  - Login staged from host Keychain/Secret Service (go-keyring) or the token file; `GEMINI_API_KEY` uses the Gemini API route.
+  - Host settings, MCP, hooks and finished onboarding are seeded; `/workspace` is trusted.
+  - `babysit model` / `effort` drive native `/model` and `/effort` with readback; the status bar shows the model; `reset` = `/clear`.
+  - Completion hooks (turn events, final reply), resume via `--conversation` (unknown ids refused), fork via handoff.
+  - Web threads ingest per-step token usage; transcripts + conversation DBs are archived, the login is never archived.
+  - `babysit usage` reads `agy usage --json`; Google benchmarks enabled when agy is logged in.
+- Image: agy in its own `--link` stage keyed on the manifest version CI resolves (~+320 MB)
+- `tests/e2e/antigravity.js`: real agy against a local Gemini fixture (no login)
+
+### Changed
+- Secret Service (`secret-tool`) is a credential source on Linux hosts
+## 2.31.0 — 2026-12-08
+
+### Changed
+- Web thread header: action buttons (Terminal, Status report, Mark read, Archive, Close, ⋯) are fixed icon pills that no longer widen on hover; their names show as native tooltips after the browser's hover delay
+- Web thread header: Terminal is a header icon instead of a ⋯ item; Where we're at moves into ⋯, first and ungrouped (list and board menus keep Terminal…)
+
+## 2.30.2 — 2026-12-08
+
+### Fixed
+- Web: an unnamed thread is titled from the first message typed in the new-thread sheet, right at launch, never from the transcript (which could surface Babysit's own launch prompt as the title)
+
+## 2.30.1 — 2026-12-08
+
+### Fixed
+- Web: long repo names in the new-thread sheet truncate with an ellipsis instead of widening the sheet past its edge (sideways scroll, clipped × and Launch)
+
+## 2.30.0 — 2026-12-08
+
+### Changed
+- Web: "Where we're at" leaves the right-hand rail (and the phone strip) and opens as a modal from a header icon; the stream gets the full width
+- Web: Status report is its own header icon and modal; the first open asks, reopening keeps the chat
+- Web: phones keep Archive and Close in the ⋯ menu so the title has room
+
+### Added
+- Web: an "Outdated" pill on the Status report icon and in its modal once the thread moves on (plan step, finished turn, needs-you or stuck change); one click gets a new report
+
+## 2.29.0 — 2026-12-08
+
+### Changed
+- Web: launching a thread never navigates; you stay on the page you were on
+
+### Added
+- Web: a new thread shows right away in the sidebar and on the board as "Starting…" (not clickable yet) and turns into the real thread once its session is live; a refused launch removes it
+
+## 2.28.1 — 2026-12-08
+
+### Fixed
+- Web: confirm dialogs (Close, Archive, Restart anyway…) open with the confirm button focused, so Enter confirms (the dialog's × used to take focus)
+
+## 2.28.0 — 2026-12-08
+
+### Added
+- Container DNS presets: sessions resolve through Cloudflare's malware-blocking 1.1.1.2/1.0.0.2 by default. `--dns cf-general|google|host` (host = Docker's default) picks another
+- Launch menu: DNS row under Advanced; web new-thread sheet: DNS under Options
+- The preset is stored on the session: resume, restart (menu prefilled), recovery and forks keep it. `--host` refuses `--dns`
+
+### Changed
+- Existing sessions switch to the malware-blocking resolvers on their next restart, resume or recovery unless launched with `--dns host`
+
+## 2.27.0 — 2026-12-08
+
+### Added
+- Web queue: Send now on answers ("from ask"), so an answer waiting for idle can't get stuck. It goes out at once over work in progress or a screen Babysit can't read, never into a dialog, login or limit, and the ask is still marked delivered
+- Queue items take `busy: now`; an answer sent with "Send now" from the composer or Asks uses it too (was `interrupt`, which still waited on unreadable screens)
+
+## 2.26.1 — 2026-12-07
+
+### Fixed
+- Web: a launch no longer yanks you to the new thread if you moved to another page while it started
+
+## 2.26.0 — 2026-12-07
+
+### Changed
+- Web: `c` opens a new thread (was `n`); ⌘/Ctrl+S launches from the new-thread sheet, like ⌘/Ctrl+Enter
+
+### Removed
+- Web: `x` close, `r` restart, `f` freeze shortcuts (still in the thread menu and ⌘K palette)
 
 ## 2.25.0 — 2026-12-07
 
