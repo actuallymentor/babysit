@@ -304,23 +304,45 @@ try {
         await page.waitForFunction( () => !document.querySelector( `[aria-label="Note from the agent"]` ) )
     } )
 
-    await step( `new thread sheet submits a launch and opens the thread`, async () => {
+    await step( `new thread sheet opens on the repo search, Enter keeps the likely repo`, async () => {
         await go( page, `/` )
         await page.waitForSelector( `#needs-heading` )
         await page.keyboard.press( `n` )
-        // Most recent repo is preselected as a chip; clear it to search
-        await page.waitForSelector( `dialog[open] [aria-label="Clear repo"]` )
-        await page.click( `dialog [aria-label="Clear repo"]` )
-        await page.waitForSelector( `dialog[open] [aria-label="Search repos"]` )
+        // Focus lands on the search with the most recent repo highlighted
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
+        await page.waitForSelector( `dialog [role="option"][data-active="true"]` )
+        const active = await page.$eval( `dialog [role="option"][data-active="true"] span`, node => node.textContent )
+        assert.equal( active, `babysit` )
+        // Enter keeps it and moves on to the message
+        await page.keyboard.press( `Enter` )
+        await page.waitForSelector( `dialog [aria-label="Repo: babysit, change"]` )
+        await page.waitForFunction( () => document.activeElement?.id === `first-message` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+    } )
+
+    await step( `new thread sheet launches with the keyboard alone`, async () => {
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading` )
+        await page.keyboard.press( `n` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
         // Name stays in view without scrolling the sheet
         const name_box = await page.$eval( `#thread-name`, input => [ input.getBoundingClientRect().bottom, input.closest( `dialog` ).getBoundingClientRect().bottom ] )
         assert.ok( name_box[ 0 ] <= name_box[ 1 ], `Name field is below the fold` )
-        await page.type( `[aria-label="Search repos"]`, `couch` )
-        await click_text( page, `[role="option"]`, `couchcaster` )
+        // Type to search, Tab takes the top match and moves to the message
+        await page.keyboard.type( `couch` )
+        await page.keyboard.press( `Tab` )
+        await page.waitForSelector( `dialog [aria-label="Repo: couchcaster, change"]` )
+        await page.waitForFunction( () => document.activeElement?.id === `first-message` )
+        await page.keyboard.type( `Add retry logging` )
+        await page.keyboard.press( `Tab` )
+        assert.equal( await page.evaluate( () => document.activeElement?.id ), `thread-name` )
+        await page.keyboard.type( `retry-logs` )
         await click_text( page, `dialog [role="radio"]`, `Codex` )
-        await page.type( `#first-message`, `Add retry logging` )
-        await page.type( `#thread-name`, `retry-logs` )
-        await click_text( page, `dialog button`, `Launch` )
+        await page.focus( `#thread-name` )
+        await page.keyboard.down( `Control` )
+        await page.keyboard.press( `Enter` )
+        await page.keyboard.up( `Control` )
         const launch = await posted( request => request.body?.kind === `launch` )
         assert.equal( launch.body.repo_key, `couchcaster` )
         assert.equal( launch.body.agent, `codex` )
@@ -1080,9 +1102,9 @@ try {
         // 360 px tall ≈ a phone with the soft keyboard open
         const phone = await open_page( { width: 375, height: 360, mobile: true } )
         await phone.keyboard.press( `n` )
-        await phone.waitForSelector( `dialog[open] [aria-label="Clear repo"]` )
-        await phone.click( `dialog [aria-label="Clear repo"]` )
-        await phone.type( `[aria-label="Search repos"]`, `e` )
+        // The sheet opens on the repo search
+        await phone.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
+        await phone.keyboard.type( `e` )
         await phone.waitForSelector( `#repo-list` )
         await animations_done( phone )
         const measure = () => phone.evaluate( () => {

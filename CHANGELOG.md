@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.26.0 — 2026-12-09
+
+### Changed
+- Web new-thread sheet is keyboard-first: opens on the repo search with the likely repo (open thread's, else most recent) highlighted; Enter or Tab keeps it and moves to the first message, typing + Tab takes the top match. No mouse needed.
+
+### Fixed
+- Phone new-thread sheet: the repo field lifts above the keyboard reliably (the smooth scroll was cancelled by the focus scroll).
+
 ## 2.25.0 — 2026-12-07
 
 ### Added
