@@ -16,7 +16,7 @@ const row = ( name, fields = {} ) => ( {
     pinned: fields.pinned || false,
     needs: fields.needs || null,
     recent_at: fields.recent_at || 0,
-    session: { agent: fields.agent || `claude`, activity: fields.activity || `idle`, title: ``, preview: ``, queue: { next_at: fields.next_at || null } },
+    session: { agent: fields.agent || `claude`, activity: fields.activity || `idle`, title: ``, preview: ``, queue: { next_at: fields.next_at || null, loop_at: fields.loop_at || null } },
 } )
 
 // Shaped like data.js normalize_fleet output: times are epoch ms
@@ -95,7 +95,8 @@ test( `sort_loops: Next run soonest first, unknown times last, pins lead`, () =>
     const loops = [
         row( `later`, { next_at: `2026-12-09T18:00:00Z`, recent_at: 5 } ),
         row( `unknown`, { recent_at: 9 } ),
-        row( `soon`, { next_at: `2026-12-09T14:30:00Z`, recent_at: 1 } ),
+        // The loop countdown wins over a later timed item
+        row( `soon`, { loop_at: `2026-12-09T14:30:00Z`, next_at: `2026-12-09T20:00:00Z`, recent_at: 1 } ),
         row( `pinned`, { pinned: true, recent_at: 0 } ),
     ]
     assert.deepEqual( names( sort_loops( loops, sort_rows, `next` ) ), [ `pinned`, `soon`, `later`, `unknown` ] )

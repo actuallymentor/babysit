@@ -30,6 +30,11 @@ export const normalize_queue_item = item => ( {
     busy: [ `interrupt`, `now` ].includes( item?.busy ) ? item.busy : `wait`,
     state: [ `pending`, `sending`, `delivered`, `uncertain` ].includes( item?.state ) ? item.state : `pending`,
     source: text( item?.source ) || `web`,
+    // The loop's own wait after idle (null: the launch default) and a pending Run now
+    idle_s: item?.trigger === `repeat` && Number.isInteger( item?.idle_s ) ? item.idle_s : null,
+    run_now: item?.trigger === `repeat` && item?.run_now === true,
+    // Next === step of a multi-step item (0 = the first)
+    segment: Number.isInteger( item?.segment ) && item.segment > 0 ? item.segment : 0,
 } )
 
 /** Plan steps: `{ text, status: pending|active|done }`, `done` kept as a shortcut. */
@@ -130,6 +135,9 @@ export const normalize_session = raw => {
         queue: {
             paused: queue.paused === true,
             next_at: queue.next_at || null,
+            // The loop's next run (null while running, paused or blocked) and its wait
+            loop_at: Number.isFinite( Date.parse( queue.loop_at ) ) ? queue.loop_at : null,
+            loop_idle_s: Number.isInteger( queue.loop_idle_s ) && queue.loop_idle_s > 0 ? queue.loop_idle_s : null,
             items: list( queue.items ).map( normalize_queue_item ),
             count: Number.isFinite( queue.count ) ? queue.count : list( queue.items ).length,
             uncertain: Number.isFinite( queue.uncertain ) ? queue.uncertain : list( queue.items ).filter( item => item?.state === `uncertain` ).length,
@@ -245,6 +253,8 @@ export const normalize_prefs = raw => {
             // Needs-you toggles: loops escalate only ask/stuck/auth, quiet threads stay out
             include_loops: view.include_loops === true,
             include_quiet: view.include_quiet === true,
+            // Sidebar ring + time to a loop's next run; on unless switched off
+            loop_countdown: view.loop_countdown !== false,
         },
         // Per-section sort and grouping; Threads keeps view.sort / view.group_repo
         sections: Object.fromEntries( SECTION_IDS.map( id => [ id, normalize_section( id, object( raw?.sections )[ id ] ) ] ) ),

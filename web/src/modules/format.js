@@ -37,6 +37,19 @@ export const countdown = ( at, now = Date.now() ) => {
     return ms <= 0 ? `due` : `in ${ duration( ms ) }`
 }
 
+/**
+ * Time left on a countdown, rounded up so it never reads 0 early:
+ * `42s` in the last minute, `4m`, `1h 5m`.
+ * @param {number} ms - Milliseconds left
+ * @returns {string}
+ */
+export const time_left = ms => {
+    if( ms < MINUTE ) return `${ Math.max( 0, Math.ceil( ms / 1_000 ) ) }s`
+    if( ms < HOUR ) return `${ Math.ceil( ms / MINUTE ) }m`
+    const minutes = Math.ceil( ms % HOUR / MINUTE )
+    return `${ Math.floor( ms / HOUR ) }h${ minutes ? ` ${ minutes }m` : `` }`
+}
+
 /** Clock time for timeline entries: `14:05`, with the day when not today. */
 export const clock = at => {
     if( !at ) return ``

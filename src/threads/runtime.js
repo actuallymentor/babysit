@@ -9,7 +9,7 @@ import { is_host_session, session_original_workspace } from '../sessions/store.j
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { PROTOCOL } from '../web_bridge/protocol.js'
 import { publish_thread } from '../web_bridge/publish.js'
-import { create_queue_executor, select_queue_item } from '../queue/executor.js'
+import { create_queue_executor, repeat_wait_s, select_queue_item } from '../queue/executor.js'
 import { seed_thread_queue } from '../queue/seed.js'
 import { loop_idle_timeout } from '../modes/loop.js'
 import { container_python, host_python, ingest_source, live_roots } from './ingest.js'
@@ -140,6 +140,8 @@ export const create_thread_runtime = ( {
     // The numbered-choice dialog on screen, published so the web can answer it
     let question = null
     let ready_since = null
+    // A yaml `on: idle` loop's deadline from the monitor: `{ at_s, wait_s }` or null
+    let rule_timer = null
     let frozen = false
     let queue = { paused: false, items: [] }
     let queue_rev = null
@@ -442,6 +444,25 @@ export const create_thread_runtime = ( {
         .map( item => item.at )
         .sort()[0] || null
 
+    /**
+     * When the loop types next, for the web's countdown: ready since + its wait.
+     * Only while it can happen: a pending repeat item, queue running, agent
+     * ready and not frozen. A turn in progress, a dialog or a pause has none.
+     * Without a repeat item, a yaml idle rule's deadline (monitor's rule_timer).
+     * The executor's own repeat_wait_s, so the two never disagree.
+     * @returns {{ loop_at: string|null, loop_idle_s: number|null }}
+     */
+    const loop_timer = () => {
+        const repeat = ( queue.items || [] ).find( item => item.trigger === `repeat` && item.state === `pending` )
+        // No repeat item: a yaml idle rule's own deadline, as `babysit watch` shows it
+        if( !repeat ) return rule_timer && !frozen
+            ? { loop_at: new Date( rule_timer.at_s * 1_000 ).toISOString(), loop_idle_s: rule_timer.wait_s }
+            : { loop_at: null, loop_idle_s: null }
+        const loop_idle_s = repeat_wait_s( repeat, loop_idle_timeout( rules, config ) )
+        const counting = !queue.paused && !frozen && readiness.ready && ready_since !== null
+        return { loop_at: counting ? new Date( ready_since + loop_idle_s * 1_000 ).toISOString() : null, loop_idle_s }
+    }
+
     const publish = ( force = false ) => {
         if( !publishing() || !dirty && !force ) return
         if( !force && now() - published_at < PUBLISH_DEBOUNCE_MS ) return
@@ -518,10 +539,13 @@ export const create_thread_runtime = ( {
 
         /**
          * One monitor tick: readiness, stats, wakeups, asks, publication.
-         * @param {Object} input - assess_readiness input plus `turn`, `stuck`
+         * @param {Object} input - assess_readiness input plus `turn`, `stuck` and the yaml idle loop's `rule_timer`
          * @returns {{ ready: boolean, blocked: string|null }}
          */
-        observe( { screen, activity, turn = null, idle_seconds = 0, input_allowed = true, logout = false, limit = false, stuck: is_stuck = false } ) {
+        observe( { screen, activity, turn = null, idle_seconds = 0, input_allowed = true, logout = false, limit = false, stuck: is_stuck = false, rule_timer: rule_deadline = null } ) {
+
+            if( rule_deadline?.at_s !== rule_timer?.at_s ) mark_dirty()
+            rule_timer = rule_deadline
 
             const tick_at = now()
             const elapsed = Math.min( tick_at - last_tick_at, MAX_TICK_S * 1_000 )
@@ -673,7 +697,7 @@ export const create_thread_runtime = ( {
                 // Looping = anything that types on idle: a repeat item (--loop, web) or an
                 // `on: idle` rule from any yaml layer. The `loop` modifier misses the latter
                 loop: rules.some( rule => rule.on?.type === `idle` ) || ( queue.items || [] ).some( item => item.trigger === `repeat` ),
-                queue: { paused: Boolean( queue.paused ), next_at: queue.paused ? null : next_due_at(), items: queue.items || [] },
+                queue: { paused: Boolean( queue.paused ), next_at: queue.paused ? null : next_due_at(), ...loop_timer(), items: queue.items || [] },
                 summary: meta.summary || null,
                 // The structured catch-up; old metas only have `summary`
                 ...meta.where ? { where: meta.where } : {},

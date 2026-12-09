@@ -8,7 +8,9 @@ import { await_request, can, host_op, message_op, new_request_id, queue_op, send
 import { remember_send, submit, toast } from '../../modules/store.js'
 import { confirm } from '../../modules/actions.js'
 import { has_due_items, hold_reason } from '../../modules/queue_hold.js'
-import { clock } from '../../modules/format.js'
+import { clock, countdown } from '../../modules/format.js'
+import { loop_run_prompts } from '../../modules/loop_run.js'
+import { use_clock } from '../../hooks/use_clock.js'
 
 // Opens above the composer; the list scrolls inside so the composer stays put
 const Card = styled.section`
@@ -96,6 +98,54 @@ const Row = styled.div`
     gap: 0.5rem;
     grid-column: 2 / -1;
 `
+
+// The loop's wait field: minutes in, idle_s out (protocol: 30s to 24h)
+const Wait = styled.label`
+    align-items: center;
+    color: var(--muted);
+    display: inline-flex;
+    font-size: 0.8125rem;
+    gap: 0.375rem;
+
+    input { background: var(--background); border: 1px solid var(--line); border-radius: 0.375rem; color: var(--text); font: inherit; font-size: 1rem; padding: 0.125rem 0.375rem; width: 4.5rem; }
+    input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--halo); outline: none; }
+`
+
+/**
+ * "After idle __ min" for the loop: this thread, this session (never yaml).
+ * Saves on Enter or blur; empty goes back to the launch default.
+ * @param {Object} props
+ * @param {Object} props.item - The repeat item
+ * @param {number|null} props.fallback_s - Launch default wait, for the placeholder
+ * @param {Function} props.save - ( idle_s|null ) => void
+ */
+function LoopWait( { item, fallback_s, save } ) {
+    const current = item.idle_s ? String( item.idle_s / 60 ) : ``
+    const [ value, set_value ] = useState( current )
+    const commit = () => {
+        const minutes = value.trim() === `` ? null : Number( value )
+        const idle_s = minutes === null ? null : Math.round( minutes * 60 )
+        if( idle_s === ( item.idle_s || null ) ) return
+        if( idle_s !== null && !( idle_s >= 30 && idle_s <= 86_400 ) ) {
+            set_value( current )
+            return toast( `Loop wait: 0.5 to 1440 minutes`, { error: true } )
+        }
+        save( idle_s )
+    }
+    return <Wait>
+        After idle
+        <input inputMode="decimal" max="1440" min="0.5" onBlur={ commit } onChange={ event => set_value( event.target.value ) } onKeyDown={ event => event.key === `Enter` && event.currentTarget.blur() } placeholder={ fallback_s ? String( fallback_s / 60 ) : `5` } step="0.5" type="number" value={ value } />
+        min
+    </Wait>
+}
+
+/** The loop's next run, ticking: `next in 4m`, or the pending Run now. */
+function LoopNext( { item, loop_at } ) {
+    const now = use_clock()
+    if( item.run_now ) return <Badge $color="var(--loop)"><Play aria-hidden="true" strokeWidth={ 1.5 } />runs at next idle</Badge>
+    if( !loop_at ) return null
+    return <Badge $color="var(--loop)">next { countdown( loop_at, now ) }</Badge>
+}
 
 const TRIGGER = {
     idle: { icon: Hourglass, label: () => `on idle` },
@@ -220,6 +270,23 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
     // with busy=now instead, so its ask is still marked delivered on typing
     const send_answer_now = item => run( { op: `update`, item: { id: item.id, trigger: `at`, at: new Date().toISOString(), busy: `now` } }, `Send now` )
     const can_send_answer_now = item => session?.live && can( session, `queue_now` ) && item.source === `ask` && item.state === `pending` && item.busy !== `now`
+    // Run now: the loop itself goes at the next settled idle (its === steps
+    // and schedule intact). Shows exactly what will be typed first
+    const can_run_loop = item => session?.live && can( session, `loop_timer` ) && item.trigger === `repeat` && item.state === `pending` && !item.run_now
+    const run_loop = async item => {
+        const prompts = loop_run_prompts( queue.items, item )
+        const ahead = prompts.length - 1
+        const ok = await confirm( {
+            title: `Run loop now?`,
+            body: `${ session.activity === `idle` ? `Sends within seconds` : `Sends when the current turn ends` }${ ahead ? `, after ${ ahead } queued message${ ahead > 1 ? `s` : `` }` : `` }. The loop then waits its usual time again.`,
+            prompts,
+            action: `Run now`,
+        } )
+        if( ok ) run( { op: `trigger`, item_id: item.id }, `Run loop now` )
+    }
+    // Default wait for the placeholder: what the host counts with, unless a Run now shortens it
+    const fallback_wait = item => !item.idle_s && !item.run_now ? session?.queue?.loop_idle_s : null
+
     const can_send_now = item => session?.live && session.status !== `frozen` && [ null, `background`, `unknown` ].includes( session.blocked ) && item.source !== `ask` && item.state === `pending`
         // A multi-step item (=== between steps) goes one step per idle; raw, it would resend done steps
         && !/^={3,}$/m.test( item.text )
@@ -282,7 +349,8 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
                             ? <Button onClick={ () => save( item ) } type="button">Save</Button>
                             : <>
                                 { can_send_answer_now( item ) && <Button $bare $icon aria-label="Send now" onClick={ () => send_answer_now( item ) } title="Send now" type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
-                                { can_send_now( item ) && <Button $bare $icon aria-label="Send now" disabled={ Boolean( skipping ) } onClick={ () => send_now( item ) } title={ item.trigger === `repeat` ? `Send a copy now; the loop keeps its schedule` : `Send now` } type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
+                                { can_run_loop( item ) && <Button $bare $icon aria-label="Run loop now" onClick={ () => run_loop( item ) } title="Run loop now" type="button"><Play aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
+                                { can_send_now( item ) && !( item.trigger === `repeat` && can( session, `loop_timer` ) ) && <Button $bare $icon aria-label="Send now" disabled={ Boolean( skipping ) } onClick={ () => send_now( item ) } title={ item.trigger === `repeat` ? `Send a copy now; the loop keeps its schedule` : `Send now` } type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
                                 <Button $bare $icon aria-label="Move up" disabled={ index === 0 } onClick={ () => move( item, index - 1 ) } type="button"><ArrowUp aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                                 <Button $bare $icon aria-label="Move down" disabled={ index === items.length - 1 } onClick={ () => move( item, index + 1 ) } type="button"><ArrowDown aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                                 <Button $bare $icon aria-label="Edit" disabled={ item.state === `sending` } onClick={ () => set_editing( { id: item.id, text: item.text } ) } type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>
@@ -294,7 +362,12 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
                         { item.trigger === `at` && <Badge>{ BUSY_LABELS[ item.busy ] || BUSY_LABELS.wait }</Badge> }
                         { STATE_LABELS[ item.state ] && <Badge $color={ uncertain ? `var(--warning)` : undefined }>{ STATE_LABELS[ item.state ] }</Badge> }
                         { item.source && item.source !== `web` && <Badge>from { item.source }</Badge> }
+                        { item.trigger === `repeat` && session?.live && <LoopNext item={ item } loop_at={ session.queue?.loop_at } /> }
                     </Meta>
+                    { item.trigger === `repeat` && ( !session?.live || can( session, `loop_timer` ) ) && <Row>
+                        <LoopWait fallback_s={ fallback_wait( item ) } item={ item } key={ `${ item.id }:${ item.idle_s }` } save={ idle_s => run( { op: `update`, item: { id: item.id, idle_s } }, `Loop wait` ) } />
+                        <small>this thread only, never written to yaml</small>
+                    </Row> }
                     { uncertain && <Row>
                         <small>The host restarted mid-send; it may or may not have arrived.</small>
                         <Button $quiet onClick={ () => run( { op: `ack_uncertain`, item_id: item.id, resolution: `resend` }, `Resend` ) } type="button"><RotateCw aria-hidden="true" strokeWidth={ 1.5 } />Resend</Button>

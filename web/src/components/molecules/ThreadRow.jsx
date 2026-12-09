@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Archive, CornerDownRight, MailOpen, StickyNote } from 'lucide-react'
 import styled from 'styled-components'
 import { GLYPHS, StatusGlyph } from '../atoms/StatusGlyph.jsx'
+import { LoopChip, LoopGlyph } from './LoopTimer.jsx'
 import { Popover } from './Popover.jsx'
 import { thread_menu } from './thread_menu.js'
 import { NEEDS_LABELS, glyph_state, is_loop } from '../../modules/triage.js'
@@ -89,6 +90,8 @@ const Row = styled( Link )`
     min-width: 0;
     padding: 0.3125rem 0.5rem;
     text-decoration: none;
+    /* The loop chip hides on narrow rows */
+    container: row / inline-size;
 
     &:focus-visible { border-radius: 0 0.5rem 0.5rem 0; box-shadow: inset 0 0 0 3px var(--halo); outline: none; }
 `
@@ -181,7 +184,8 @@ const state_word = session => session?.status === `frozen` ? `Frozen` : session?
  */
 const row_facts = ( row, { title, word } ) => {
     const { session } = row
-    const next = ( session?.queue.items.find( item => item.trigger === `repeat` ) || is_loop( session ) ) && session.queue.next_at
+    // The host's loop deadline; `next_at` is timed items, never the loop
+    const next = session?.queue?.loop_at
     return [
         title,
         word || GLYPHS[ glyph_state( row ) ]?.label,
@@ -237,6 +241,8 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
     }
 
     const state = glyph_state( row )
+    // Only a counting loop mounts the ticking glyph and chip
+    const counting = Boolean( session?.queue?.loop_at )
     const title = row.title || row.name
     const show_repo = context !== `grouped` && Boolean( row.repo )
 
@@ -266,11 +272,14 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
         <Line $active={ active } $cursor={ cursor && !active } $depth={ row.depth || 0 } $inactive={ row.inactive } $state={ state } style={ offset ? { transform: `translateX(${ offset }px)` } : undefined } { ...bind } onContextMenu={ context_menu }>
             { selecting && <Check aria-label={ `Select ${ row.name }` } checked={ selected } onChange={ toggle_selected } type="checkbox" /> }
             <Row aria-current={ active ? `page` : undefined } aria-label={ facts.join( `, ` ) } onClick={ open } title={ facts.join( ` · ` ) } to={ `/t/${ row.thread_id }` }>
-                <StatusGlyph hollow={ row.inactive && !row.needs } state={ state } />
+                { counting
+                    ? <LoopGlyph hollow={ row.inactive && !row.needs } session={ session } state={ state } />
+                    : <StatusGlyph hollow={ row.inactive && !row.needs } state={ state } /> }
                 <Top $unread={ session?.unread }>
                     { row.depth > 0 && <CornerDownRight aria-hidden="true" strokeWidth={ 1.5 } /> }
                     <strong>{ title }</strong>
                     { show_repo && <Repo>{ row.repo }</Repo> }
+                    { counting && <LoopChip session={ session } /> }
                 </Top>
             </Row>
             { !row.pending && <div><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } nested /></div> }

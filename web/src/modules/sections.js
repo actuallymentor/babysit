@@ -83,16 +83,20 @@ export const merge_sections = ( base = {}, patch = {} ) => ( {
 export const sort_needs = ( rows, sort ) => sort === `recent` ? [ ...rows ].sort( newest ) : rows
 
 /**
- * Sort loops by their next known run (pins first); runs with no published
+ * Sort loops by their next known run (the host's loop_at, else a timed
+ * item; pins first); runs with no published
  * time go last, newest first. Recent and State use the Threads sorter.
  * @param {Object[]} rows - Loop rows
  * @param {Function} sort_rows - triage.sort_rows, for `recent` and `state`
  * @param {string} sort - `next`, `recent` or `state`
  */
+// A loop's next run: its countdown, else its next timed item
+const next_run = row => time( row.session?.queue?.loop_at || row.session?.queue?.next_at ) || null
+
 export const sort_loops = ( rows, sort_rows, sort ) => sort !== `next`
     ? sort_rows( rows, sort )
     : [ ...rows ].sort( ( first, second ) => pins_first( first, second )
-        || ascending( time( first.session?.queue?.next_at ) || null, time( second.session?.queue?.next_at ) || null )
+        || ascending( next_run( first ), next_run( second ) )
         || newest( first, second ) )
 
 /**

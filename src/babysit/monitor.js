@@ -440,8 +440,11 @@ export const start_monitor = async ( {
             if( model && model !== last_model && await publish_model_fn( session_name, model ) ) last_model = model
 
             // Publish the idle countdown deadline for the statusline (only when it changes)
+            // The web's countdown for a yaml `on: idle` loop: only while the agent sits idle
+            let rule_timer = null
             if( idle_rule ) {
                 const deadline = agent_status === `waiting` ? `idle` : idle_tracker.get_deadline( idle_timeout_for( idle_rule, config ) )
+                if( agent_status === `idle` && Number.isFinite( deadline ) ) rule_timer = { at_s: deadline, wait_s: idle_timeout_for( idle_rule, config ) }
                 if( deadline !== null && deadline !== last_written_deadline ) {
                     write_loop_deadline_fn( deadline )
                     last_written_deadline = deadline
@@ -499,6 +502,7 @@ export const start_monitor = async ( {
                         logout: shows_logout( clean_output, agent ),
                         limit: limit_shown,
                         stuck: is_stuck(),
+                        rule_timer,
                     } )
                 } catch ( error ) {
                     log.debug( `Thread tick failed for ${ session_name }: ${ error.message }` )

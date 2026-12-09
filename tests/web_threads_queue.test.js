@@ -169,6 +169,33 @@ describe( `queue selection (fake clock)`, () => {
         expect( pick( [ ...items, item( `one`, { trigger: `idle` } ) ], { ready_for_s: 300 } ).item.id ).toBe( `one` )
     } )
 
+    it( `the loop waits its own idle_s when set, and only the settle after Run now`, () => {
+        const loop = fields => [ item( `loop`, { trigger: `repeat`, source: `loop`, ...fields } ) ]
+        expect( pick( loop( { idle_s: 60 } ), { ready_for_s: 59 } ) ).toBe( null )
+        expect( pick( loop( { idle_s: 60 } ), { ready_for_s: 60 } ).item.id ).toBe( `loop` )
+        expect( pick( loop( { run_now: true } ), { ready_for_s: IDLE_SETTLE_S - 1 } ) ).toBe( null )
+        expect( pick( loop( { run_now: true } ), { ready_for_s: IDLE_SETTLE_S } ).item.id ).toBe( `loop` )
+        // Run now still waits for the agent
+        expect( pick( loop( { run_now: true } ), { readiness: busy, ready_for_s: 0 } ) ).toBe( null )
+    } )
+
+    it( `trigger marks only the loop; a wait update keeps its step, null resets it`, () => {
+        const queue = { items: [ item( `loop`, { trigger: `repeat`, source: `loop`, segment: 1 } ), item( `one`, { trigger: `idle` } ) ] }
+        apply_queue_op( queue, { op: `trigger`, item_id: `loop` } )
+        expect( queue.items[ 0 ].run_now ).toBe( true )
+        expect( () => apply_queue_op( queue, { op: `trigger`, item_id: `one` } ) ).toThrow( `Only the loop can run now` )
+
+        apply_queue_op( queue, { op: `update`, item: { id: `loop`, idle_s: 120 } } )
+        expect( queue.items[ 0 ] ).toMatchObject( { idle_s: 120, segment: 1, run_now: true } )
+        apply_queue_op( queue, { op: `update`, item: { id: `loop`, idle_s: null } } )
+        expect( queue.items[ 0 ].idle_s ).toBeUndefined()
+
+        // Out of range, and never on a one-off
+        expect( () => apply_queue_op( queue, { op: `update`, item: { id: `loop`, idle_s: 10 } } ) ).toThrow( `Loop wait` )
+        apply_queue_op( queue, { op: `update`, item: { id: `one`, idle_s: 120 } } )
+        expect( queue.items[ 1 ].idle_s ).toBeUndefined()
+    } )
+
     it( `paused queues and uncertain items send nothing`, () => {
         expect( select_queue_item( { paused: true, items: [ item( `a`, { trigger: `idle` } ) ] }, { readiness: ready, ready_for_s: 60, loop_idle_s: 1, now: NOW } ) ).toBe( null )
         expect( pick( [ item( `a`, { trigger: `idle`, state: `uncertain` } ) ] ) ).toBe( null )
@@ -217,6 +244,19 @@ describe( `queue delivery and seeding`, () => {
         const executor = create_queue_executor( { thread_id: `t`, store, send: async () => {} } )
         await executor.deliver( read_queue( `t`, store ).items[ 0 ] )
         expect( read_queue( `t`, store ).items[ 0 ] ).toMatchObject( { trigger: `repeat`, state: `pending` } )
+    } )
+
+    it( `Run now is spent on delivery; the loop goes back to its wait`, async () => {
+        mutate_queue( `t`, queue => {
+            queue.items.push( new_queue_item( { id: `loop`, text: `Keep going`, trigger: `repeat`, idle_s: 600 }, `loop` ) )
+            apply_queue_op( queue, { op: `trigger`, item_id: `loop` } )
+        }, store )
+        expect( read_queue( `t`, store ).items[ 0 ] ).toMatchObject( { idle_s: 600, run_now: true } )
+        const executor = create_queue_executor( { thread_id: `t`, store, send: async () => {} } )
+        await executor.deliver( read_queue( `t`, store ).items[ 0 ] )
+        const [ loop ] = read_queue( `t`, store ).items
+        expect( loop ).toMatchObject( { state: `pending`, idle_s: 600 } )
+        expect( loop.run_now ).toBeUndefined()
     } )
 
     it( `seeds once: delete the loop item, restart, it stays deleted`, () => {

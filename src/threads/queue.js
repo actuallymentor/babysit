@@ -11,7 +11,10 @@ import { read_thread_meta, thread_dir } from './journal.js'
  * A thread's message queue. One document per thread, shared by the monitor
  * (delivery), the dispatcher (dormant threads), the CLI and asks.
  *
- *   { rev, seeded, paused, dropped?, items: [{ id, text, trigger, at?, busy, state, source, created_at, sent_at?, segment? }] }
+ *   { rev, seeded, paused, dropped?, items: [{ id, text, trigger, at?, busy, state, source, created_at, sent_at?, segment?, idle_s?, run_now? }] }
+ *
+ * A repeat item may carry its own `idle_s` (else the launch's loop timeout);
+ * `run_now` (the web's Run now) lets it go at the next settled idle, once.
  *
  * States: pending → sending (persisted before typing) → removed on delivery
  * (repeat items return to pending). A LOOP.md / yaml text with `===` steps
@@ -64,7 +67,7 @@ const find_index = ( queue, item_id ) => {
 
 /**
  * Build a host-side item from a submitted one.
- * @param {Object} item - Validated `{ id?, text, trigger, at?, busy? }`
+ * @param {Object} item - Validated `{ id?, text, trigger, at?, busy?, idle_s? }`
  * @param {string} source - One of QUEUE_SOURCES
  * @param {Function} [now=Date.now] - Clock seam
  * @returns {Object} Stored item
@@ -74,6 +77,7 @@ export const new_queue_item = ( item, source, now = Date.now ) => ( {
     text: item.text,
     trigger: item.trigger || `idle`,
     ...item.at ? { at: item.at } : {},
+    ...item.trigger === `repeat` && item.idle_s ? { idle_s: item.idle_s } : {},
     busy: item.busy || `wait`,
     state: `pending`,
     source,
@@ -111,9 +115,12 @@ export const apply_queue_op = ( queue, body, { source = `web`, now = Date.now } 
         const { id, ...fields } = body.item
         const next = { ...current, ...fields }
         if( next.trigger !== `at` ) delete next.at
-        // New text, new steps: start again from the first
-        delete next.segment
-        validate_queue_item( { id, text: next.text, trigger: next.trigger, ...next.at ? { at: next.at } : {}, busy: next.busy } )
+        // Only the loop waits its own time; null resets it to the launch default
+        if( next.trigger !== `repeat` || !next.idle_s ) delete next.idle_s
+        if( next.trigger !== `repeat` ) delete next.run_now
+        // New text, new steps: start again from the first (a new wait keeps the step)
+        if( fields.text !== undefined || fields.trigger !== undefined ) delete next.segment
+        validate_queue_item( { id, text: next.text, trigger: next.trigger, ...next.at ? { at: next.at } : {}, busy: next.busy, ...next.idle_s ? { idle_s: next.idle_s } : {} } )
         if( next.trigger === `repeat` && queue.items.some( ( item, i ) => i !== index && item.trigger === `repeat` ) ) throw new Error( `A thread has one repeating item; edit it instead` )
         queue.items[ index ] = next
         break
@@ -130,6 +137,15 @@ export const apply_queue_op = ( queue, body, { source = `web`, now = Date.now } 
         const index = find_index( queue, body.item_id )
         const [ item ] = queue.items.splice( index, 1 )
         queue.items.splice( Math.min( body.to, queue.items.length ), 0, item )
+        break
+    }
+
+    // Run the loop at the next settled idle instead of after its wait
+    case `trigger`: {
+        const item = queue.items[ find_index( queue, body.item_id ) ]
+        if( item.trigger !== `repeat` ) throw new Error( `Only the loop can run now` )
+        if( item.state !== `pending` ) throw new Error( `The loop is already being sent` )
+        item.run_now = true
         break
     }
 
@@ -277,6 +293,8 @@ export const mark_delivered = ( thread_id, item_id, { segments = 1, root = THREA
         const index = queue.items.findIndex( item => item.id === item_id )
         if( index === -1 ) return queue
         const item = queue.items[ index ]
+        // Run now is spent on the first step it sends
+        delete item.run_now
         const next = ( item.segment || 0 ) + 1
         finished = next >= segments
         if( !finished ) Object.assign( item, { state: `pending`, segment: next } )

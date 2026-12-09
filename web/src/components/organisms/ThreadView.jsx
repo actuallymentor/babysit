@@ -503,6 +503,13 @@ export function ThreadView( { thread_id } ) {
     const [ info, set_info ] = useState( false )
     const [ queue_open, set_queue_open ] = useState( false )
     const [ dropped, set_dropped ] = useState( [] )
+    // A row's loop countdown was clicked: open this thread on its queue
+    const queue_asked = use_store( state => state.ui.queue_for === thread_id )
+    useEffect( () => {
+        if( !queue_asked ) return
+        set_queue_open( true )
+        set_ui( { queue_for: null } )
+    }, [ queue_asked ] )
 
     useEffect( () => watch_thread( thread_id ), [ thread_id ] )
     useEffect( () => session_id ? watch_session( session_id ) : undefined, [ session_id ] )

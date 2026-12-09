@@ -205,7 +205,8 @@ function ListsPane() {
             <Segmented change={ sort => set_view( { sort } ) } label="Sort" options={ [ [ `recent`, `Recent` ], [ `state`, `State` ] ] } value={ view.sort } />
         </Row>
         <Switch change={ group_repo => set_view( { group_repo } ) } checked={ view.group_repo } label="Group threads by repo" />
-        <Hint>Synced to every device.</Hint>
+        <Switch change={ loop_countdown => set_view( { loop_countdown } ) } checked={ view.loop_countdown } label="Loop countdown" />
+        <Hint>Synced to every device. Loop countdown rings a loop's icon and shows the time to its next run.</Hint>
     </>
 }
 
