@@ -17,7 +17,7 @@ const typing = element => element?.closest?.( `input, textarea, select, [content
 
 /**
  * Global keyboard: j/k move, Enter open, e done → next, c new,
- * / search, ⌘K palette, ? help.
+ * / search, ⌘K palette, ⌘B board, ? help.
  */
 export const use_shortcuts = () => {
 
@@ -34,6 +34,13 @@ export const use_shortcuts = () => {
             if( ( event.metaKey || event.ctrlKey ) && event.key.toLowerCase() === `k` ) {
                 event.preventDefault()
                 return set_ui( ui => ( { palette: !ui.palette } ) )
+            }
+
+            // ⌘B / Ctrl-B: the board, also mid-typing. An open dialog keeps its draft, so it wins
+            if( ( event.metaKey || event.ctrlKey ) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === `b` ) {
+                if( document.querySelector( `dialog[open]` ) ) return
+                event.preventDefault()
+                return navigate( `/` )
             }
             if( event.metaKey || event.ctrlKey || event.altKey ) return
             if( typing( event.target ) ) {

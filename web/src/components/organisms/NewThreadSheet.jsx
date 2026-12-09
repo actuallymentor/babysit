@@ -284,7 +284,8 @@ const use_outside = ( open, ref, close ) => {
 }
 
 /**
- * Repo combobox: closed until focus, recents on focus, search as you type.
+ * Repo combobox: the sheet opens on its search with the likely repo highlighted,
+ * so Enter or Tab keeps it and moves on to the message. Typing searches everything.
  * A pick becomes a chip; tap it to change, × to clear.
  * @param {Object} props
  * @param {Object[]} props.repos - Fleet repos
@@ -294,20 +295,30 @@ const use_outside = ( open, ref, close ) => {
  */
 function RepoPicker( { repos, value, pick, roots } ) {
 
-    const [ editing, set_editing ] = useState( !value )
-    const [ open, set_open ] = useState( false )
+    // Opens on the search, not the chip: the keyboard starts here
+    const [ editing, set_editing ] = useState( true )
+    // Open from the start: a preselect landing before focus must highlight, not collapse to the chip
+    const [ open, set_open ] = useState( true )
     const [ query, set_query ] = useState( `` )
     const [ active, set_active ] = useState( 0 )
     const ref = useRef( null )
     const input_ref = useRef( null )
 
-    // Empty query: recent repos only (all of them when none are recent); typing searches everything
+    // Empty query: recent repos only (all of them when none are recent), plus the
+    // preselected repo if it is older; typing searches everything
     const shown = useMemo( () => {
         const sorted = [ ...repos ].sort( by_recency )
-        if( !query ) return sorted.some( repo => repo.recent_at ) ? sorted.filter( repo => repo.recent_at ).slice( 0, 6 ) : sorted.slice( 0, 6 )
-        const needle = query.toLowerCase()
-        return sorted.filter( repo => `${ repo.name } ${ repo.path }`.toLowerCase().includes( needle ) ).slice( 0, 40 )
-    }, [ repos, query ] )
+        if( query ) {
+            const needle = query.toLowerCase()
+            return sorted.filter( repo => `${ repo.name } ${ repo.path }`.toLowerCase().includes( needle ) ).slice( 0, 40 )
+        }
+        const recent = sorted.some( repo => repo.recent_at ) ? sorted.filter( repo => repo.recent_at ).slice( 0, 6 ) : sorted.slice( 0, 6 )
+        const missing = value && !recent.some( repo => repo.key === value.key )
+        return missing ? [ value, ...recent.slice( 0, 5 ) ] : recent
+    }, [ repos, query, value?.key ] )
+
+    // Highlight the picked repo when the list opens without a query
+    const preferred = () => Math.max( 0, shown.findIndex( repo => repo.key === value?.key ) )
 
     const close = () => {
         set_open( false )
@@ -315,15 +326,32 @@ function RepoPicker( { repos, value, pick, roots } ) {
     }
     use_outside( open, ref, close )
 
-    // Set from outside (a preset, a late preselect) while the list is shut: show the chip
+    // Sheet opened: focus the search after <dialog> has placed its own focus
     useEffect( () => {
-        if( value && !open ) set_editing( false )
+        const frame = requestAnimationFrame( () => input_ref.current?.focus() )
+        return () => cancelAnimationFrame( frame )
+    }, [] )
+
+    // Set from outside while the list is shut (a preset): show the chip.
+    // While it is open (a late preselect): highlight it instead
+    const seen_ref = useRef( value?.key )
+    useEffect( () => {
+        if( value?.key === seen_ref.current ) return
+        seen_ref.current = value?.key
+        if( !value ) return
+        if( !open ) return set_editing( false )
+        if( !query ) set_active( preferred() )
     }, [ value?.key ] )
 
-    // Phone: lift the field to the top of the sheet so the list has room above the keyboard
+    // Phone: lift the field to the top of the sheet so the list has room above the keyboard.
+    // On open, focus and typing (the soft keyboard resizes the sheet after focus). Instant:
+    // a smooth scroll is cancelled by the focus/caret scroll and never lands
+    const lift = () => {
+        if( !matchMedia( `(max-width: 47.99rem)` ).matches ) return
+        requestAnimationFrame( () => ref.current?.querySelector( `label` )?.scrollIntoView( { block: `start`, behavior: `instant` } ) )
+    }
     useEffect( () => {
-        if( !open || !matchMedia( `(max-width: 47.99rem)` ).matches ) return
-        requestAnimationFrame( () => ref.current?.querySelector( `label` )?.scrollIntoView( { block: `start`, behavior: `smooth` } ) )
+        if( open ) lift()
     }, [ open ] )
 
     // Keep the keyboard choice in view in a long result list. Scrolls the list
@@ -346,8 +374,6 @@ function RepoPicker( { repos, value, pick, roots } ) {
 
     const edit = () => {
         set_editing( true )
-        set_open( true )
-        set_active( 0 )
         requestAnimationFrame( () => input_ref.current?.focus() )
     }
 
@@ -364,9 +390,21 @@ function RepoPicker( { repos, value, pick, roots } ) {
         }
         if( event.key === `Enter` ) {
             event.preventDefault()
-            if( open && shown[ active ] ) choose( shown[ active ] )
+            const repo = open ? shown[ active ] : value
+            if( repo ) choose( repo )
             return
         }
+
+        // Tab accepts the highlight and moves on (the picker hands focus to the message);
+        // Shift+Tab just leaves
+        if( event.key === `Tab` ) {
+            if( event.shiftKey ) return set_open( false )
+            const repo = open && shown[ active ] || value
+            if( !repo ) return set_open( false )
+            event.preventDefault()
+            return choose( repo )
+        }
+
         if( ![ `ArrowDown`, `ArrowUp` ].includes( event.key ) ) return
         event.preventDefault()
         if( !open ) return set_open( true )
@@ -399,8 +437,13 @@ function RepoPicker( { repos, value, pick, roots } ) {
                     set_query( event.target.value )
                     set_active( 0 )
                     set_open( true )
+                    lift()
                 } }
-                onFocus={ () => set_open( true ) }
+                onFocus={ () => {
+                    set_open( true )
+                    lift()
+                    if( !query ) set_active( preferred() )
+                } }
                 onKeyDown={ keys }
                 placeholder={ value ? value.name : `Search repos` }
                 ref={ input_ref }
@@ -498,14 +541,13 @@ export function NewThreadSheet( { prefill } ) {
     const known_repo = repos.find( repo => repo.key === repo_key || repo.path === repo_key )
     const message_ref = useRef( null )
 
-    // A preselected repo means the message is the next thing to write. The
-    // fleet can land after the sheet opened: preselect then, once
+    // The fleet can land after the sheet opened: preselect then, once.
+    // Focus stays on the repo search, where Enter/Tab confirm the preselect
     const seeded_ref = useRef( false )
     useEffect( () => {
         if( seeded_ref.current || !likely || !repos.length ) return
         seeded_ref.current = true
         if( !repo_key ) set_repo_key( likely )
-        requestAnimationFrame( () => message_ref.current?.focus() )
     }, [ likely, repos.length ] )
 
     const accounts = ( usage?.agents || [] ).filter( entry => entry.agent === agent && entry.status !== `unauthenticated` )

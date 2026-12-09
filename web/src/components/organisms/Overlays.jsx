@@ -417,6 +417,7 @@ export const SHORTCUTS = [
     [ `c`, `New thread` ],
     [ `/`, `Search threads` ],
     [ `⌘K`, `Command palette` ],
+    [ `⌘B`, `Board` ],
     [ `?`, `This help` ],
     [ `Esc`, `Close a dialog, leave a field` ],
 ]

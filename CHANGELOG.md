@@ -26,6 +26,16 @@
 ### Added
 - Web composer history: ↑ in an empty box or at the first character walks back through your sent messages, ↓ at the end walks forward; an unsent draft is kept and comes back past the newest. Edits to recalled messages stick until you send
 - Web saved prompts: ⚡ pill in the composer quicksends the last used prompt (synced across devices, ✓ in its ▾); the ▾ sends another or opens the editor (name + body, up to 32). Shown once the host dispatcher advertises `host_features: [prompts]` (after `babysit update`). Last save wins across devices
+## 2.34.0 — 2026-12-09
+
+### Added
+- Web ⌘B / Ctrl+B: go to the board from anywhere, also mid-typing; an open dialog keeps it. Listed in help, Settings → Shortcuts and the palette.
+
+### Changed
+- Web new-thread sheet is keyboard-first: opens on the repo search with the likely repo (open thread's, else most recent) highlighted; Enter or Tab keeps it and moves to the first message, typing + Tab takes the top match. No mouse needed.
+
+### Fixed
+- Phone new-thread sheet: the repo field lifts above the keyboard reliably (the smooth scroll was cancelled by the focus scroll).
 
 ## 2.33.2 — 2026-12-09
 
