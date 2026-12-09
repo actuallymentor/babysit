@@ -1023,6 +1023,7 @@ describe( `where-we're-at refresh action`, () => {
             const write = records => writeFileSync( file, records.map( record => `${ JSON.stringify( record ) }\n` ).join( `` ), { flag: `a` } )
             const python = host_python( { run_command: async ( command, args ) => execFileSync( command, args, { encoding: `utf8` } ) } )
             let inflight = 0
+            let broken = false
             const stamped = []
             const runtime = create_thread_runtime( {
                 session: { babysit_id: `b-q`, thread_id: `t-q`, agent: `claude`, tmux_session: `babysit_q`, original_pwd: join( dir, `repo` ) },
@@ -1032,6 +1033,10 @@ describe( `where-we're-at refresh action`, () => {
                     roots: [ projects ], model: null, settings: { enabled: false }, muted: () => muted,
                     run_python: async ( ...args ) => {
                         inflight++
+                        if( broken ) {
+                            inflight--
+                            throw new Error( `docker exec failed` )
+                        }
                         try {
                             return await python( ...args )
                         } finally {
@@ -1046,7 +1051,7 @@ describe( `where-we're-at refresh action`, () => {
                 while( inflight )
                 await new Promise( resolve => setTimeout( resolve, 30 ) )
             }
-            return { runtime, write, stamped, drain }
+            return { runtime, write, stamped, drain, fail: () => broken = true }
         }
 
         it( `a turn whose replies are all muted stays read; a real reply stamps unread`, async () => {
@@ -1088,6 +1093,43 @@ describe( `where-we're-at refresh action`, () => {
             write( [ user( `u3`, `go` ), reply( `a3`, `m3`, `Done, look.` ) ] )
             runtime.turn_finished()
             runtime.turn_started()
+            await drain()
+            expect( stamped ).toEqual( [ `babysit_q` ] )
+        } )
+
+        it( `a finish queued behind a read, then a new turn: the stale verdict stands down`, async () => {
+            const { runtime, write, stamped, drain } = setup()
+            write( [ user( `u1`, `go` ), reply( `a1`, `m1`, `Shipped it.` ) ] )
+            // A read already running (start, periodic poll) when the turn finishes
+            runtime.summarize()
+            runtime.turn_finished()
+            runtime.turn_started()
+            await drain()
+            expect( stamped ).toEqual( [] )
+        } )
+
+        it( `replies start over with each turn: a superseded turn's real reply can't unmute the next one`, async () => {
+            const { runtime, write, stamped, drain } = setup()
+            write( [ user( `u1`, `go` ), reply( `a1`, `m1`, `Shipped it.` ) ] )
+            // Its read straddles the next turn's start: the verdict stands down, the replies don't carry
+            runtime.turn_finished()
+            runtime.turn_started()
+            await drain()
+            expect( stamped ).toEqual( [] )
+            write( [ user( `u2`, `go` ), reply( `a2`, `m2`, `idle` ) ] )
+            runtime.turn_finished()
+            await drain()
+            expect( stamped ).toEqual( [] )
+        } )
+
+        it( `a failed read stamps unread even after muted replies`, async () => {
+            const { runtime, write, stamped, drain, fail } = setup()
+            // The next prompt makes a periodic read journal `idle` as a reply
+            write( [ user( `u1`, `go` ), reply( `a1`, `m1`, `idle` ), user( `u2`, `go on` ) ] )
+            runtime.summarize()
+            await drain()
+            fail()
+            runtime.turn_finished()
             await drain()
             expect( stamped ).toEqual( [ `babysit_q` ] )
         } )

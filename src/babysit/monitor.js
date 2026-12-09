@@ -143,6 +143,30 @@ export const publish_agent_status = async ( {
 
 
 /**
+ * publish_agent_status seams for a thread that stamps unread itself once it
+ * has read the turn's replies (all muted, e.g. "idle", leaves it read): the
+ * finish stamps only the idle age and hands the verdict over; a turn start
+ * tells the thread before clearing. Empty (monitor stamps) otherwise.
+ * @param {Object|null} thread - Thread runtime
+ * @param {Object} [seams] - `{ mark_idle_fn, mark_read_fn }`
+ * @returns {Object} `{ mark, clear }` or `{}`
+ */
+export const unread_seams = ( thread, { mark_idle_fn = mark_idle, mark_read_fn = mark_read } = {} ) => {
+    if( !thread?.judges_unread?.() ) return {}
+    return {
+        mark: async ( name, options ) => {
+            const marked = await mark_idle_fn( name, { ...options, unread: false } )
+            if( options.finished ) thread.turn_finished()
+            return marked
+        },
+        clear: name => {
+            thread.turn_started()
+            return mark_read_fn( name )
+        },
+    }
+}
+
+/**
  * Decide whether a rule should fire on this tick: the rule must match and
  * must not have fired within the debounce window. Idle rules carry their own
  * timing inside evaluate_rule; literal and regex rules fire on sight.
@@ -433,19 +457,7 @@ export const start_monitor = async ( {
                 session_name,
                 agent_status,
                 last_agent_status,
-                // A thread that reads the transcript stamps unread itself once it
-                // has the turn's replies: all muted ("idle") leaves it read
-                ...thread?.judges_unread?.() ? {
-                    mark: async ( name, options ) => {
-                        const marked = await mark_idle( name, { ...options, unread: false } )
-                        if( options.finished ) thread.turn_finished()
-                        return marked
-                    },
-                    clear: name => {
-                        thread.turn_started()
-                        return mark_read( name )
-                    },
-                } : {},
+                ...unread_seams( thread ),
             } )
 
             // The status bar names the model; a changed screen reading publishes once

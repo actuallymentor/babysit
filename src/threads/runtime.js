@@ -220,21 +220,23 @@ export const create_thread_runtime = ( {
     let turn_replies = []
 
     /**
-     * Stamp unread for a finished turn unless every reply it journaled is
-     * muted. A newer finish since this flush started settles for both (its
-     * replies add to these); a new turn since then supersedes it, as a new
-     * turn clears unread at the monitor. No replies read (transcript lag, a
-     * failed read) stamps unread: never hide what wasn't seen.
-     * @param {{ finished: number, started: number }} snapshot - Counters when the flush began
+     * Stamp unread for a finished turn unless every reply read since it
+     * started is muted. Stale verdicts stand down and leave the replies to the
+     * current turn: a newer finish settles itself, a new turn supersedes this
+     * one (as a new turn clears unread at the monitor). No reply read or a
+     * failed read stamps unread: never hide what wasn't seen.
+     * @param {{ finished: number, started: number }} snapshot - Counters at the finish
+     * @param {Object} [options]
+     * @param {boolean} [options.failed=false] - The read threw
      * @returns {Promise<void>}
      */
-    const settle_unread = async snapshot => {
-        if( snapshot.finished !== turns_finished ) return
+    const settle_unread = async ( snapshot, { failed = false } = {} ) => {
+        if( snapshot.finished !== turns_finished || snapshot.started !== turns_started ) return
         const replies = turn_replies
         turn_replies = []
-        if( snapshot.started !== turns_started || !session.tmux_session ) return
+        if( !session.tmux_session ) return
         const patterns = muted()
-        if( replies.length && replies.every( reply => muted_reply( patterns, reply.text ) ) ) return
+        if( !failed && replies.length && replies.every( reply => muted_reply( patterns, reply.text ) ) ) return
         await mark_unread_fn( session.tmux_session )
     }
 
@@ -243,20 +245,25 @@ export const create_thread_runtime = ( {
      * once more after it; `flush` sticks if any caller asked for it.
      * @param {Object} [options]
      * @param {boolean} [options.flush=false] - The turn is over
-     * @param {boolean} [options.settle=false] - Then decide the finished turn's unread stamp
+     * @param {Object|null} [options.settle=null] - Then decide unread for the finish with these counters (settle_unread)
      * @returns {Promise<void>}
      */
-    const wake = ( { flush = false, settle = false } = {} ) => {
+    const wake = ( { flush = false, settle = null } = {} ) => {
         if( !run_python || closed && !flush ) return Promise.resolve()
         if( ingest_task ) {
-            ingest_again = { flush: flush || ingest_again?.flush, settle: settle || ingest_again?.settle }
+            // The newest finish's snapshot wins: older ones would stand down anyway
+            ingest_again = { flush: flush || ingest_again?.flush, settle: settle || ingest_again?.settle || null }
             return ingest_task
         }
         ingested_at = now()
-        const snapshot = settle ? { finished: turns_finished, started: turns_started } : null
+        const snapshot = settle
+        const started = turns_started
+        let failed = false
         ingest_task = ingest_source( { thread_id, agent: session.agent, ident: identity() || ``, roots, run_python, flush, store } )
             .then( result => {
-                turn_replies.push( ...result.entries.filter( entry => entry.kind === `reply` ) )
+                // A read that straddled a turn start can't tell whose replies these are:
+                // none count (a turn with none to judge goes unread)
+                if( started === turns_started ) turn_replies.push( ...result.entries.filter( entry => entry.kind === `reply` ) )
                 if( result.entries.length || result.tools.length || result.plan ) mark_dirty()
                 summarizer.add( result.digest )
                 titler.offer( result.entries )
@@ -264,9 +271,12 @@ export const create_thread_runtime = ( {
                 if( flush ) summarizer.run( { turn_end: true, turn_id: result.entries.findLast( entry => entry.kind === `reply` )?.turn_id } )
                 else if( summarizer.due() ) summarizer.run()
             } )
-            .catch( error => log.debug( `Journal ingest failed for ${ thread_id }: ${ error.message }` ) )
-            // After the read, failed or not: a failed one leaves no replies, so unread
-            .then( () => snapshot && settle_unread( snapshot ) )
+            .catch( error => {
+                failed = true
+                log.debug( `Journal ingest failed for ${ thread_id }: ${ error.message }` )
+            } )
+            // After the read, failed or not (failed = unread)
+            .then( () => snapshot && settle_unread( snapshot, { failed } ) )
             .catch( error => log.debug( `Unread verdict failed for ${ thread_id }: ${ error.message }` ) )
             .finally( () => {
                 ingest_task = null
@@ -675,12 +685,13 @@ export const create_thread_runtime = ( {
         /** The monitor saw a turn finish (its unread stamp point): read the replies, then decide */
         turn_finished() {
             turns_finished++
-            wake( { flush: true, settle: true } )
+            wake( { flush: true, settle: { finished: turns_finished, started: turns_started } } )
         },
 
-        /** The monitor saw a new turn start: an unsettled verdict is moot */
+        /** The monitor saw a new turn start: an unsettled verdict is moot, replies start over */
         turn_started() {
             turns_started++
+            turn_replies = []
         },
 
         /** Whether a pending repeat item (the loop) will nudge an idle agent */
