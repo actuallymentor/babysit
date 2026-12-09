@@ -356,3 +356,4 @@
   - Declined: same-origin sha512, shared volume token, onboarding prompt deferral.
   - Not pushed.
 - 2026-12-09: 2.33.3 (local, not released): agy 1.5.27 mode hint in empty composer blocked idle/initial prompt (live session 20261209-120328 stuck). Fixed in composer_text; verified against live pane capture.
+- 2026-12-09: web 0.59.3 (in 2.33.3): attach previews blank, CSP img-src lacked blob:. Fixture server now sends real security_headers on static so browser e2e sees CSP.

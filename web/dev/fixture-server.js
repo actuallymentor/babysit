@@ -15,6 +15,7 @@ import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { compute_views } from '../server/views.js'
 import { DEFAULT_REPORT_PROMPT } from '../server/protocol.js'
+import { security_headers } from '../server/headers.js'
 import { parse_question } from '../../src/agents/question.js'
 
 const MINUTE = 60_000
@@ -613,7 +614,8 @@ const serve_static = ( static_dir, pathname, response ) => {
     const path = is_file ? candidate : join( root, `index.html` )
     if( !existsSync( path ) ) return text( response, 404, `Build the app first: npm run build --prefix web` )
 
-    response.writeHead( 200, { 'Content-Type': CONTENT_TYPES[ extname( path ) ] || `application/octet-stream`, 'Cache-Control': `no-cache` } )
+    // The real CSP, so browser tests catch what it blocks (blob: previews)
+    response.writeHead( 200, { ...security_headers, 'Content-Type': CONTENT_TYPES[ extname( path ) ] || `application/octet-stream`, 'Cache-Control': `no-cache` } )
     response.end( readFileSync( path ) )
 }
 
