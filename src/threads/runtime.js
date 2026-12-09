@@ -7,7 +7,7 @@ import { expand_segments, split_segments } from '../babysit/segments.js'
 import { claim_current, claim_deliveries, delivery_text, mark_ask_delivered, mark_asks_dropped, orphaned_claims, read_asks, release_claim, repo_key_for } from '../asks/store.js'
 import { is_host_session, session_original_workspace } from '../sessions/store.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
-import { PROTOCOL } from '../web_bridge/protocol.js'
+import { PROTOCOL, muted_reply } from '../web_bridge/protocol.js'
 import { publish_thread } from '../web_bridge/publish.js'
 import { create_queue_executor, select_queue_item } from '../queue/executor.js'
 import { seed_thread_queue } from '../queue/seed.js'
@@ -21,7 +21,8 @@ import { assess_readiness, needs_of, question_of } from './readiness.js'
 import { create_summarizer, session_model, summary_settings } from './summary.js'
 import { REPORT_JOURNAL_ENTRIES, REPORT_MAX_TOKENS, REPORT_TIMEOUT_MS, create_reporter } from './report.js'
 import { create_titler } from './title.js'
-import { read_report_prompt } from '../web_host/prefs.js'
+import { read_prefs, read_report_prompt } from '../web_host/prefs.js'
+import { mark_read } from '../tmux/session.js'
 
 /**
  * The monitor's thread side, one per live launch: readiness, the message
@@ -102,7 +103,7 @@ const journal_digest = ( thread_id, store ) => read_journal( thread_id, { ...sto
  * @param {Function} [options.publishing] - () => whether the web bridge is open
  * @param {Function} [options.identity] - () => current native session id
  * @param {Function} [options.update_session_fn] - Session record writer (loop modifier sync)
- * @param {Object} [options.deps] - Seams: run_python, model, report_model, report_prompt, rename, send_text_fn, now, store, asks_store, bridge_directory, settings
+ * @param {Object} [options.deps] - Seams: run_python, model, report_model, report_prompt, muted, mark_read_fn, rename, send_text_fn, now, store, asks_store, bridge_directory, settings
  * @returns {Object} Thread runtime
  */
 export const create_thread_runtime = ( {
@@ -126,6 +127,9 @@ export const create_thread_runtime = ( {
         settings = summary_settings(),
         // Custom status report instructions, edited in the web (host prefs)
         report_prompt = () => read_report_prompt(),
+        // Muted replies (host prefs): a turn ending in one leaves the session read
+        muted = () => read_prefs().muted,
+        mark_read_fn = mark_read,
         // Host launches read the user's own store with the launch's python
         run_python = is_host_session( session ) ? host_python( { python: session.host_launch?.python } )
             : session.container_id ? container_python( session.container_id ) : null,
@@ -209,6 +213,19 @@ export const create_thread_runtime = ( {
     // ── Ingest ──────────────────────────────────────────────────────
 
     /**
+     * A turn that ended in a muted reply ("idle") stays read: the monitor
+     * stamped unread at running → idle, before this ingest journaled the
+     * reply, so clear it here. Only a reply answering the newest prompt counts.
+     * @returns {Promise<void>}
+     */
+    const quiet_if_muted = async () => {
+        const last = read_journal( thread_id, { ...store, limit: 40 } ).findLast( entry => [ `user`, `reply` ].includes( entry.kind ) )
+        if( last?.kind !== `reply` || !session.tmux_session || !muted_reply( muted(), last.text ) ) return
+        await mark_read_fn( session.tmux_session )
+        mark_dirty()
+    }
+
+    /**
      * Read the transcript in the background. A wakeup during a read runs
      * once more after it; `flush` sticks if any caller asked for it.
      * @param {Object} [options]
@@ -230,6 +247,7 @@ export const create_thread_runtime = ( {
                 // The TL;DR carries the reply's turn_id so the web pairs them exactly
                 if( flush ) summarizer.run( { turn_end: true, turn_id: result.entries.findLast( entry => entry.kind === `reply` )?.turn_id } )
                 else if( summarizer.due() ) summarizer.run()
+                if( flush ) return quiet_if_muted()
             } )
             .catch( error => log.debug( `Journal ingest failed for ${ thread_id }: ${ error.message }` ) )
             .finally( () => {

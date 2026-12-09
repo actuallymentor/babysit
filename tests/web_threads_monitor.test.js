@@ -14,7 +14,7 @@ import { mutate_queue, read_queue } from '../src/threads/queue.js'
 import { create_thread_runtime } from '../src/threads/runtime.js'
 import { FORCE_FLOOR_MS, build_summary_prompt, create_summarizer, parse_summary } from '../src/threads/summary.js'
 import { build_report_prompt, create_reporter, parse_report } from '../src/threads/report.js'
-import { DEFAULT_REPORT_PROMPT } from '../src/web_bridge/protocol.js'
+import { DEFAULT_REPORT_PROMPT, muted_reply } from '../src/web_bridge/protocol.js'
 import { archive_thread } from '../src/threads/archive.js'
 import { create_web_bridge, legacy_answer_keys } from '../src/web_bridge/bridge.js'
 import { question_of } from '../src/threads/readiness.js'
@@ -994,6 +994,44 @@ describe( `where-we're-at refresh action`, () => {
         expect( await done ).toBe( `Fix login redirect loop` )
         expect( prompts[0] ).toContain( `the login page loops forever` )
         expect( prompts[0] ).not.toContain( `Babysit launch prompt` )
+    } )
+
+    it( `host muted_reply matches like the web: whole text, regex on short replies`, () => {
+        expect( muted_reply( [ `idle` ], `Idle.` ) ).toBe( true )
+        expect( muted_reply( [ `idle` ], `**idle**` ) ).toBe( true )
+        expect( muted_reply( [ `idle` ], `the idle timer fired` ) ).toBe( false )
+        expect( muted_reply( [ `/^nothing new/i` ], `Nothing new since last run` ) ).toBe( true )
+        expect( muted_reply( [ `/^nothing/i` ], `Nothing ${ `x`.repeat( 600 ) }` ) ).toBe( false )
+        expect( muted_reply( [ `/(a|aa)+$/` ], `aaaa` ) ).toBe( false )
+        expect( muted_reply( [], `idle` ) ).toBe( false )
+    } )
+
+    const quiet_runtime = ( muted, cleared ) => create_thread_runtime( {
+        session: { babysit_id: `b-q`, thread_id: `t-q`, agent: `opencode`, tmux_session: `babysit-q`, original_pwd: join( dir, `repo` ) },
+        agent: get_agent( `opencode` ), config: {}, rules: [], workspace: join( dir, `repo` ),
+        deps: {
+            now: () => Date.parse( `2026-11-30T12:00:00Z` ), store: { root: join( dir, `threads` ) }, asks_store: { root: join( dir, `asks` ) }, bridge_directory: join( dir, `bridge` ),
+            run_python: async () => `{}`, model: null, settings: { enabled: false },
+            muted: () => muted, mark_read_fn: async name => cleared.push( name ),
+        },
+    } )
+
+    it( `a turn ending in a muted reply leaves the session read`, async () => {
+        const store = { root: join( dir, `threads` ) }
+        append_journal( `t-q`, [ { kind: `user`, text: `Check the queue` }, { kind: `reply`, text: `Idle.` } ], store )
+        const cleared = []
+        await quiet_runtime( [ `idle` ], cleared ).close()
+        expect( cleared ).toEqual( [ `babysit-q` ] )
+    } )
+
+    it( `an unmuted reply, or a prompt still unanswered, stays unread`, async () => {
+        const store = { root: join( dir, `threads` ) }
+        append_journal( `t-q`, [ { kind: `user`, text: `Check the queue` }, { kind: `reply`, text: `Fixed two bugs.` } ], store )
+        const cleared = []
+        await quiet_runtime( [ `idle` ], cleared ).close()
+        append_journal( `t-q`, [ { kind: `reply`, text: `Idle.` }, { kind: `user`, text: `Now deploy` } ], store )
+        await quiet_runtime( [ `idle` ], cleared ).close()
+        expect( cleared ).toEqual( [] )
     } )
 
 } )
