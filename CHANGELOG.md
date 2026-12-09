@@ -4,7 +4,11 @@
 
 ### Added
 - Web running card: a multi-step plan (2+ steps) draws as a timeline at the card's bottom, above the working line: done ✓, the current step haloed with what's happening now, pending muted. Replaces `Step 4 of 7 · …` in the working line
-- Web: once every step is done, the latest card folds the plan into a `✓ Plan done · N steps` chip that reopens the timeline
+- Web: a plan that finished during the latest turn folds into a `✓ Plan done · N steps` chip on that card (slim rows too) that reopens the timeline; older finished plans show nowhere
+- Monitor publishes `plan_at` (when the plan's steps or statuses last changed) on sessions and thread documents
+
+### Changed
+- Where we're at and the card share one plan rail; step status is read out to screen readers (`Done:` / `Current:` / `To do:`), long step text wraps
 
 ## 2.34.0 — 2026-12-09
 

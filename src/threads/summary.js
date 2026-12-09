@@ -4,6 +4,7 @@ import { read_global_config } from '../babysit/yaml.js'
 import { run } from '../utils/exec.js'
 import { log } from '../utils/log.js'
 import { append_journal, read_thread_meta, update_thread_meta } from './journal.js'
+import { stamp_plan } from './plan.js'
 
 /**
  * TL;DR + "where we're at": a workhorse model reads what happened since the last
@@ -289,7 +290,7 @@ export const create_summarizer = ( { thread_id, model, enabled = true, on_change
                 // The structured catch-up; a paragraph-only answer drops the stale one
                 where: verdict.now || verdict.next ? { now: verdict.now, needs: verdict.needs, next: verdict.next, at } : null,
                 // The agent's own todo list outranks the model's guess
-                ...current.plan_source === `agent` ? {} : { plan: verdict.plan },
+                ...current.plan_source === `agent` ? {} : stamp_plan( current, verdict.plan, at ),
                 summary_at: at,
             } ), store )
         }

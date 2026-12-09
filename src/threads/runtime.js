@@ -458,6 +458,7 @@ export const create_thread_runtime = ( {
                 summary: meta.summary || null,
                 where: meta.where || null,
                 plan: meta.plan || [],
+                plan_at: meta.plan_at || null,
                 stats: meta.stats || null,
                 entries,
                 // An archive closes the launch: its last publication says so too
@@ -683,6 +684,7 @@ export const create_thread_runtime = ( {
                 ...preview ? { preview } : {},
                 last_activity_at: [ last_entry_at, active_at && new Date( active_at ).toISOString() ].filter( Boolean ).sort().at( -1 ) || null,
                 plan: meta.plan || [],
+                plan_at: meta.plan_at || null,
                 stats: {
                     tokens: meta.stats?.tokens || 0,
                     input_tokens: meta.stats?.input_tokens || 0,

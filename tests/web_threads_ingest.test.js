@@ -65,6 +65,8 @@ describe( `journal ingester: Claude`, () => {
         const meta = read_thread_meta( `t`, store )
         expect( meta.tools.map( tool => [ tool.name, tool.target ] ) ).toEqual( [ [ `Read`, `/workspace/login.js` ], [ `TodoWrite`, `` ] ] )
         expect( meta.plan ).toEqual( [ { text: `write test`, status: `active` }, { text: `run it`, status: `pending` } ] )
+        // Stamped when the plan changed, so the web can tell a plan finished this turn from an old one
+        expect( Date.parse( meta.plan_at ) ).toBeGreaterThan( 0 )
         expect( meta.stats.input_tokens ).toBe( 440 )
 
         // Replay from scratch: nothing duplicates

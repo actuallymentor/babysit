@@ -319,6 +319,7 @@ export const create_publisher = ( {
                 summary: meta.summary,
                 where: meta.where || null,
                 plan: meta.plan,
+                plan_at: meta.plan_at || null,
                 stats: meta.stats,
                 entries: read_journal( entry.thread_id, { root: threads_root } ),
                 queue,

@@ -12,3 +12,8 @@
 - shape full rail, detail label+now, placement card bottom, finish chip
 - `PlanRail` + `$compact` Steps live in WhereSteps.jsx; Timeline gets `plan` + `now` props from ThreadView
 - Chip shows on the latest full card only (slim update rows don't get it); shows whenever plan is all-done and nothing runs
+
+## Council round (2.35.0, same PR #27)
+- Fixed: stale finished plan rail on new turns, chip stuck on later turns (→ `plan_at` stamp, src/threads/plan.js), chip missing on slim latest, duplicated rail markup, a11y
+- Chip rule: `plan_at > previous turn card's at` (or first turn); no stamp (old monitor) → no chip
+- app.e2e sidebar rail step (`aside [data-thread]` null after collapse) is flaky on main too

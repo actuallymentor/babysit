@@ -9,6 +9,7 @@ import { archive_index_entry } from '../sessions/transcript_archive.js'
 import { session_workspace } from '../sessions/store.js'
 import { BABYSIT_PROMPT_MARKERS } from '../system_prompt/index.js'
 import { append_journal, read_cursor, update_thread_meta, write_cursor } from './journal.js'
+import { stamp_plan } from './plan.js'
 
 /**
  * Journal ingester: native transcript → thread journal, incrementally.
@@ -465,7 +466,7 @@ export const ingest_source = async ( { thread_id, agent, ident = ``, roots, run_
     if( result.tools.length || result.plan || result.tokens.tokens ) {
         update_thread_meta( thread_id, meta => {
             if( result.tools.length ) meta.tools = [ ...meta.tools || [], ...result.tools ].slice( -MAX_TOOLS )
-            if( result.plan ) Object.assign( meta, { plan: result.plan, plan_source: `agent` } )
+            if( result.plan ) Object.assign( meta, stamp_plan( meta, result.plan, new Date().toISOString() ), { plan_source: `agent` } )
             meta.stats = { ...meta.stats, ...result.tokens }
             return meta
         }, store )
