@@ -381,8 +381,16 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
 
     const keys = event => {
 
-        // ⌘/Ctrl+Enter and ⌘/Ctrl+S belong to the form (launch with the repo already picked), not to the list
-        if( event.metaKey || event.ctrlKey ) return
+        // ⌘/Ctrl+Enter and ⌘/Ctrl+S belong to the form (launch with the repo already picked), not to the
+        // list. Not while a typed search matches nothing: the picked repo is no longer what the person sees
+        if( event.metaKey || event.ctrlKey ) {
+            const launch_key = event.key === `Enter` || event.key.toLowerCase() === `s`
+            if( launch_key && open && query && !shown.length ) {
+                event.preventDefault()
+                event.stopPropagation()
+            }
+            return
+        }
 
         if( event.key === `Escape` && ( open || value ) ) {
             // Close the list (or return to the chip) without closing the sheet
@@ -401,6 +409,8 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
         // Shift+Tab just leaves
         if( event.key === `Tab` ) {
             if( event.shiftKey ) return set_open( false )
+            // A typed search with no match stays put: falling back to the earlier repo would launch in the wrong place
+            if( open && query && !shown.length ) return event.preventDefault()
             const repo = open && shown[ active ] || value
             if( !repo ) return set_open( false )
             event.preventDefault()

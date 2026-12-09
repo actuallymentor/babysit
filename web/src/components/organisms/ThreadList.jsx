@@ -275,7 +275,8 @@ function SectionTools( { id, prefs, selecting, toggle_selecting } ) {
 
     // Threads lives in `view`, which every host accepts. The other sections write
     // `sections`, which a pre-2.34 dispatcher refuses: keep their defaults there
-    const can_view = id === `threads` || !!use_model().fleet?.host_features?.includes( `sections` )
+    const { fleet } = use_model()
+    const can_view = id === `threads` || !!fleet?.host_features?.includes( `sections` )
     if( !can_view && !toggle_selecting ) return null
 
     return <>

@@ -23,6 +23,10 @@ const errors = []
 
 const wait = ms => new Promise( done => setTimeout( done, ms ) )
 
+// The app's command key: ⌘ on Apple, Ctrl elsewhere (OTHER is the one it ignores)
+const COMMAND = process.platform === `darwin` ? `Meta` : `Control`
+const OTHER = COMMAND === `Meta` ? `Control` : `Meta`
+
 // A file on disk for <input type=file>
 const write_temp = ( name, bytes ) => {
     const path = join( mkdtempSync( join( tmpdir(), `babysit-e2e-` ) ), name )
@@ -584,6 +588,21 @@ try {
         await page.waitForSelector( `dialog [role="option"][data-active="true"]` )
         const active = await page.$eval( `dialog [role="option"][data-active="true"] span`, node => node.textContent )
         assert.equal( active, `babysit` )
+        // A search with no match: Tab stays put rather than falling back to the likely repo
+        await page.keyboard.type( `zz-no-such-repo` )
+        await page.waitForFunction( () => !document.querySelector( `dialog [role="option"]` ) )
+        await page.keyboard.press( `Tab` )
+        assert.equal( await page.evaluate( () => document.activeElement?.getAttribute( `aria-label` ) ), `Search repos` )
+        // ...and the launch shortcut does not launch in the hidden likely repo either
+        await page.keyboard.down( COMMAND )
+        await page.keyboard.press( `Enter` )
+        await page.keyboard.up( COMMAND )
+        await wait( 200 )
+        assert.equal( host_posts( `launch` ).length, 0 )
+        assert.ok( await page.$( `dialog[open] input[aria-label="Search repos"]` ) )
+        await page.$eval( `dialog input[aria-label="Search repos"]`, input => input.select() )
+        await page.keyboard.press( `Backspace` )
+        await page.waitForSelector( `dialog [role="option"][data-active="true"]` )
         // Enter keeps it and moves on to the message
         await page.keyboard.press( `Enter` )
         await page.waitForSelector( `dialog [aria-label="Repo: babysit, change"]` )
@@ -979,9 +998,9 @@ try {
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
 
-        await page.keyboard.down( `Control` )
+        await page.keyboard.down( COMMAND )
         await page.keyboard.press( `KeyK` )
-        await page.keyboard.up( `Control` )
+        await page.keyboard.up( COMMAND )
         await page.waitForSelector( `dialog[open][aria-label="Command palette"] input` )
         await page.type( `dialog[open] input`, `go to board` )
         await page.keyboard.press( `Enter` )
@@ -992,25 +1011,25 @@ try {
         assert.equal( await page.$( `main button::-p-text(Loops)` ), null )
         assert.ok( await page.$( `section[aria-labelledby="needs-heading"] button::-p-text(Loops)` ) )
         // Density is gone: no palette command
-        await page.keyboard.down( `Control` )
+        await page.keyboard.down( COMMAND )
         await page.keyboard.press( `KeyK` )
-        await page.keyboard.up( `Control` )
+        await page.keyboard.up( COMMAND )
         await page.waitForSelector( `dialog[open] input` )
         await page.type( `dialog[open] input`, `density` )
         assert.doesNotMatch( await text_of( page, `dialog[open]` ), /Density/ )
         await page.keyboard.press( `Escape` )
 
-        // Ctrl+B (⌘B on Apple) goes to the board, even from the composer. Chrome here is
-        // Linux: Meta+B is not the command key and must leave the page alone
+        // ⌘B on Apple, Ctrl+B elsewhere goes to the board, even from the composer. The
+        // other modifier is text editing (emacs back-char on Mac) and must leave the page alone
         await go( page, `/t/th-done` )
         await page.waitForSelector( `[aria-label="Timeline"]` )
         await page.focus( `main textarea` )
-        await page.keyboard.down( `Meta` )
+        await page.keyboard.down( OTHER )
         await page.keyboard.press( `KeyB` )
-        await page.keyboard.up( `Meta` )
+        await page.keyboard.up( OTHER )
         await wait( 200 )
         assert.equal( await page.evaluate( () => location.pathname ), `/t/th-done` )
-        for( const modifier of [ `Control` ] ) {
+        for( const modifier of [ COMMAND ] ) {
             await go( page, `/t/th-done` )
             await page.waitForFunction( () => location.pathname === `/t/th-done` )
             // Works mid-typing too

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.34.2 — 2026-12-09
+
+### Fixed
+- Web new-thread sheet: a repo search with no match no longer falls back to the earlier repo on Tab or ⌘/Ctrl+Enter (could launch in a repo you had typed away from)
+- Web: a preference change the web server refuses resets the optimistic view to the host's copy (a quick second change could keep the refused value showing for 30 s); unconfirmed notes stay, the refused one goes
+- Web: ⌘K / Ctrl+K ignores Shift/Alt chords (e.g. Firefox's Ctrl+Shift+K console)
+
 ## 2.34.1 — 2026-12-09
 
 ### Fixed

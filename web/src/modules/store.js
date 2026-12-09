@@ -497,9 +497,15 @@ export const patch_prefs = patch => {
     set_state( { prefs_patch: { ...carried, ...patch, ...notes && { notes }, ...sections && { sections }, at: Date.now(), rev } } )
     // Resolves true once accepted (or queued offline), false after a refusal (toasted)
     return submit( host_op( `prefs`, { patch } ), { label: `Preferences` } ).then( () => true, error => {
-        // Refused by the web server (a bad value): undo just this patch, unless a newer one already stacked on it.
-        // A dispatcher refusal arrives later as a result; the patch then retires by rev/age instead
-        if( state.prefs_patch.rev === rev ) set_state( { prefs_patch: carried } )
+        // Refused by the web server (a bad value): drop the whole optimistic overlay and show the
+        // host's copy. Patches stacked on this one carry its keys and its predicted rev, so they
+        // can't be kept apart; still-unconfirmed notes stay. A dispatcher refusal arrives later as
+        // a result; the patch then retires by rev/age instead
+        const unconfirmed = pending_notes( state.snapshot?.prefs?.notes, state.prefs_patch.notes )
+        // ...minus the notes this very patch carried (those were refused), unless a newer edit replaced them
+        const refused = ( thread_id, note ) => patch.notes && thread_id in patch.notes && ( note?.text ?? null ) === ( patch.notes[ thread_id ]?.text ?? null )
+        const notes = Object.fromEntries( Object.entries( unconfirmed ).filter( ( [ thread_id, note ] ) => !refused( thread_id, note ) ) )
+        set_state( { prefs_patch: Object.keys( notes ).length ? { notes, at: Date.now() } : {} } )
         toast( `Preferences: ${ error.message }`, { error: true } )
         return false
     } )

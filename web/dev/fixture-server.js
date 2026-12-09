@@ -1137,10 +1137,14 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
     function reset() {
 
         // Prefs rev never goes backwards on a real host: a client's optimistic patch
-        // predicts the rev that will carry it, so a rewound rev would keep it "fresh"
+        // predicts the rev that will carry it, so a rewound rev would keep it "fresh".
+        // The margin covers saves the last step left stacked in the fake dispatcher
         const prefs_rev = fixture.state.prefs.rev
         fixture.state = seed_state( { no_roots, away_ms } )
-        fixture.state.prefs.rev = prefs_rev + 1
+        fixture.state.prefs.rev = prefs_rev + 100
+        // The last step's fake dispatcher work (host ops, reports) belongs to the old state
+        timers.forEach( clearTimeout )
+        timers.clear()
 
         fixture.requests.length = 0
         host_receipts.clear()

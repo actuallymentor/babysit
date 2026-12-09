@@ -36,7 +36,7 @@ export const use_shortcuts = () => {
             const command = MAC ? event.metaKey : event.ctrlKey
 
             // ⌘K / Ctrl-K works everywhere, even mid-typing
-            if( command && event.key.toLowerCase() === `k` ) {
+            if( command && !event.altKey && !event.shiftKey && event.key.toLowerCase() === `k` ) {
                 event.preventDefault()
                 return set_ui( ui => ( { palette: !ui.palette } ) )
             }
