@@ -72,25 +72,32 @@ export const ROW_MARGIN_MS = 5 * 60_000
  * sort's column) that always wins: a row in a better tier moves up at once,
  * inside a tier it passes its upper neighbour only when more than `margin_ms`
  * fresher. New rows slot in where their tier and recency put them.
+ * `score` swaps recency for another "higher goes first" key (loops: the
+ * sooner next run); a null score is unknown: that row holds its place and
+ * new ones slot in below the known.
  * @param {string[]} remembered - Thread ids in the order last shown
  * @param {Object[]} rows - Current rows (`thread_id`, `recent_at`)
  * @param {Function} tier_of - Row → number, lower first
  * @param {number} [margin_ms=ROW_MARGIN_MS]
+ * @param {Function} [score] - Row → number (higher first) or null; defaults to recency
  * @returns {Object[]} Rows, top first
  */
-export const settle_rows = ( remembered, rows, tier_of, margin_ms = ROW_MARGIN_MS ) => {
+export const settle_rows = ( remembered, rows, tier_of, margin_ms = ROW_MARGIN_MS, score = row => row.recent_at || 0 ) => {
 
     const by_id = new Map( rows.map( row => [ row.thread_id, row ] ) )
-    const recent = row => row.recent_at || 0
-    // Must `second` sit above `first`? Tier first, then a clear recency lead
+    const known = row => score( row ) !== null && score( row ) !== undefined
+
+    // Must `second` sit above `first`? Tier first, then a clear lead; unknown never moves
     const outranks = ( second, first ) => tier_of( second ) !== tier_of( first )
         ? tier_of( second ) < tier_of( first )
-        : recent( second ) - recent( first ) > margin_ms
+        : known( second ) && known( first ) && score( second ) - score( first ) > margin_ms
+    const ahead = ( row, other ) => tier_of( row ) < tier_of( other )
+        || tier_of( row ) === tier_of( other ) && known( row ) && ( !known( other ) || score( row ) > score( other ) )
 
     const kept = [ ...new Set( remembered ) ].filter( id => by_id.has( id ) ).map( id => by_id.get( id ) )
     const fresh = rows.filter( row => !kept.includes( row ) )
     const order = fresh.reduce( ( list, row ) => {
-        const at = list.findIndex( other => tier_of( row ) < tier_of( other ) || tier_of( row ) === tier_of( other ) && recent( row ) > recent( other ) )
+        const at = list.findIndex( other => ahead( row, other ) )
         return at < 0 ? [ ...list, row ] : [ ...list.slice( 0, at ), row, ...list.slice( at ) ]
     }, kept )
 

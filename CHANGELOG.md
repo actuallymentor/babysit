@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.36.2 — 2026-12-09
+
+### Fixed
+- Web: loop rows glyph their live state like other threads (running, background work, question, stuck, frozen…) instead of a bare loop icon once the countdown ends; the loop icon (with its countdown ring) marks a loop at rest, and unread finished turns never show on a loop
+- Web: Loops sorted by Next run settle instead of reshuffling each run: a loop passes the one above only when its next run is 5+ min sooner, a running loop (no countdown) keeps its place, repo groups keep the order shown
+
 ## 2.36.1 — 2026-12-09
 
 ### Changed

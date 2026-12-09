@@ -71,3 +71,17 @@ test( `tiers win at once; new rows slot in by tier and recency`, () => {
     // An unseen row goes where its recency puts it
     assert.deepEqual( ids( settle_rows( [ `a`, `b` ], [ row( `a`, 10 * MIN ), row( `b`, 5 * MIN ), row( `n`, 7 * MIN ) ], flat ) ), [ `a`, `n`, `b` ] )
 } )
+
+test( `a custom score settles too; unknown scores hold their place`, () => {
+    // Loops by next run: sooner scores higher, null = running now / no time
+    const next = entry => entry.next ?? null
+    const loop = ( thread_id, next_min ) => ( { thread_id, next: next_min === null ? null : -next_min * MIN } )
+    // b runs now (no time): it stays where it was instead of sinking
+    assert.deepEqual( ids( settle_rows( [ `a`, `b`, `c` ], [ loop( `a`, 2 ), loop( `b`, null ), loop( `c`, 3 ) ], flat, ROW_MARGIN_MS, next ) ), [ `a`, `b`, `c` ] )
+    // a's run rescheduled it a minute later: within the margin, no swap
+    assert.deepEqual( ids( settle_rows( [ `a`, `c` ], [ loop( `a`, 4 ), loop( `c`, 3 ) ], flat, ROW_MARGIN_MS, next ) ), [ `a`, `c` ] )
+    // An hour later: c is clearly sooner and passes
+    assert.deepEqual( ids( settle_rows( [ `a`, `c` ], [ loop( `a`, 60 ), loop( `c`, 3 ) ], flat, ROW_MARGIN_MS, next ) ), [ `c`, `a` ] )
+    // New rows: known times before unknown ones
+    assert.deepEqual( ids( settle_rows( [], [ loop( `x`, null ), loop( `y`, 9 ), loop( `z`, 1 ) ], flat, ROW_MARGIN_MS, next ) ), [ `z`, `y`, `x` ] )
+} )

@@ -68,11 +68,27 @@ export const needs_of = ( session, asks = [], view = {} ) => {
     return escalates( session, need, view ) ? need : null
 }
 
+// Unread needs: a loop's turns are its routine, never news
+const UNREAD_NEEDS = [ `done`, `turn` ]
+
 /**
- * The one state a glyph shows: a needs reason outranks host status, then a
- * loop, then observed activity.
+ * The one state a glyph shows: a needs reason outranks host status, then
+ * observed activity. Loops show the same states, minus unread; a loop at
+ * rest between runs shows the loop glyph.
  */
-export const glyph_state = row => row.pending ? `starting` : row.needs || row.session?.status || ( is_loop( row.session ) ? `loop` : row.session?.activity ) || `closed`
+export const glyph_state = row => {
+
+    const { session } = row
+    if( row.pending ) return `starting`
+
+    const loop = is_loop( session )
+    const need = loop && UNREAD_NEEDS.includes( row.needs ) ? null : row.needs
+    if( need || session?.status ) return need || session.status
+
+    if( !loop ) return session?.activity || `closed`
+    return [ `running`, `waiting` ].includes( session.activity ) ? session.activity : `loop`
+
+}
 
 /** Board column for a row. */
 export const column_of = row => row.needs ? `needs` : row.session?.activity === `running` ? `running` : row.session?.activity === `waiting` ? `waiting` : `idle`

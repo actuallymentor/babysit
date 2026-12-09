@@ -82,6 +82,9 @@ export const merge_sections = ( base = {}, patch = {} ) => ( {
  */
 export const sort_needs = ( rows, sort ) => sort === `recent` ? [ ...rows ].sort( newest ) : rows
 
+// A loop's next run: its countdown, else its next timed item
+const next_run = row => time( row.session?.queue?.loop_at || row.session?.queue?.next_at ) || null
+
 /**
  * Sort loops by their next known run (the host's loop_at, else a timed
  * item; pins first); runs with no published
@@ -90,14 +93,20 @@ export const sort_needs = ( rows, sort ) => sort === `recent` ? [ ...rows ].sort
  * @param {Function} sort_rows - triage.sort_rows, for `recent` and `state`
  * @param {string} sort - `next`, `recent` or `state`
  */
-// A loop's next run: its countdown, else its next timed item
-const next_run = row => time( row.session?.queue?.loop_at || row.session?.queue?.next_at ) || null
-
 export const sort_loops = ( rows, sort_rows, sort ) => sort !== `next`
     ? sort_rows( rows, sort )
     : [ ...rows ].sort( ( first, second ) => pins_first( first, second )
         || ascending( next_run( first ), next_run( second ) )
         || newest( first, second ) )
+
+/**
+ * Calm-order score for the Next run sort: sooner runs score higher; a loop
+ * with no published time (running now: loop_at is gone mid-run) is unknown, so it
+ * holds its place instead of dropping to the bottom mid-run.
+ * @param {Object} row - Loop row
+ * @returns {number|null}
+ */
+export const next_score = row => next_run( row ) ? -next_run( row ) : null
 
 /**
  * Sort archived threads: last archived first, soonest wake first, or
