@@ -832,9 +832,10 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         }
 
         if( body.kind === `prefs` ) {
-            // Notes merge per thread (null deletes), as the host does
-            const { notes, ...rest } = body.patch
+            // Notes merge per thread (null deletes) and sections per id, as the host does
+            const { notes, sections, ...rest } = body.patch
             Object.assign( state.prefs, rest, { rev: state.prefs.rev + 1 } )
+            if( sections ) state.prefs.sections = { ...state.prefs.sections, ...Object.fromEntries( Object.entries( sections ).map( ( [ id, section ] ) => [ id, { ...state.prefs.sections?.[ id ], ...section } ] ) ) }
             if( notes ) {
                 state.prefs.notes = { ...state.prefs.notes, ...notes }
                 Object.keys( notes ).forEach( thread_id => notes[ thread_id ] === null && delete state.prefs.notes[ thread_id ] )

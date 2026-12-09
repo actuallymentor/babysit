@@ -5,6 +5,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import { host_op, load_host_files, load_session, load_snapshot, load_thread, normalize_prefs, normalize_status, send_op } from './data.js'
+import { merge_sections } from './sections.js'
 
 const SNAPSHOT_KEY = `babysit-snapshot`
 const OUTBOX_KEY = `babysit-outbox`
@@ -471,14 +472,31 @@ const settle_follows = results => {
 /**
  * Patch synced preferences: applied locally at once, then stored on the host.
  * Every top-level key replaces that key, as the host does; `notes` merges per
- * thread (null deletes).
- * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, last_active_at, brief_seen_at, report_prompt
+ * thread (null deletes), `sections` per section and field.
+ * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, sections, last_active_at, brief_seen_at, report_prompt
  */
 export const patch_prefs = patch => {
-    // Carry only note edits the host has not confirmed yet, so an old one never revives
-    const notes = patch.notes && { ...pending_notes( state.snapshot?.prefs?.notes, state.prefs_patch.notes ), ...patch.notes }
-    set_state( { prefs_patch: { ...state.prefs_patch, ...patch, ...notes && { notes }, at: Date.now(), rev: state.snapshot?.prefs?.rev || 0 } } )
-    return submit( host_op( `prefs`, { patch } ), { label: `Preferences` } ).catch( error => toast( `Preferences: ${ error.message }`, { error: true } ) )
+    // Carry earlier local patches only while the host has not published them yet;
+    // a confirmed one would otherwise revive over a newer change from another device.
+    // Notes retire per entry instead (other writers bump rev without echoing ours)
+    const host_rev = state.snapshot?.prefs?.rev || 0
+    const previous = state.prefs_patch
+    const in_flight = Date.now() - ( previous.at || 0 ) < 30_000 && host_rev < ( previous.rev || 0 )
+    const carried = in_flight ? previous : {}
+    const kept_notes = pending_notes( state.snapshot?.prefs?.notes, previous.notes )
+    const notes = patch.notes ? { ...kept_notes, ...patch.notes } : Object.keys( kept_notes ).length ? kept_notes : null
+    // Section patches carry one field each: pending ones stack per id and field, as on the host
+    const sections = patch.sections && merge_sections( carried.sections, patch.sections )
+    // The host rev that will carry this patch: one past the host's, or past our own
+    // patches still on their way. Quick toggles then never drop each other: the echo
+    // of the first no longer passes for the second
+    const rev = Math.max( host_rev, in_flight ? previous.rev : 0 ) + 1
+    set_state( { prefs_patch: { ...carried, ...patch, ...notes && { notes }, ...sections && { sections }, at: Date.now(), rev } } )
+    return submit( host_op( `prefs`, { patch } ), { label: `Preferences` } ).catch( error => {
+        // Refused (an older host, a bad value): undo just this patch, unless a newer one already stacked on it
+        if( state.prefs_patch.rev === rev ) set_state( { prefs_patch: carried } )
+        toast( `Preferences: ${ error.message }`, { error: true } )
+    } )
 }
 
 /** Effective preferences: host copy plus local patches the host has not echoed yet. */
@@ -486,14 +504,15 @@ export const select_prefs = current => {
     const base = current.snapshot?.prefs || normalize_prefs( null )
     const { at, rev, ...patch } = current.prefs_patch
     const recent = at && Date.now() - at < 30_000
-    const fresh = recent && ( base.rev || 0 ) <= ( rev || 0 )
+    // Ours until the host publishes the rev that carries it
+    const fresh = recent && ( base.rev || 0 ) < ( rev || 0 )
     // Notes retire per entry (other writers bump rev without echoing ours); the rest by rev
     const unconfirmed = recent ? pending_notes( base.notes, patch.notes ) : {}
     if( !fresh && !Object.keys( unconfirmed ).length ) return base
     if( !fresh ) return { ...base, notes: apply_notes( base.notes, unconfirmed ) }
     if( !Object.keys( patch ).length ) return base
     const notes = apply_notes( base.notes, unconfirmed )
-    const normalized = normalize_prefs( { ...base, ...patch, notes, view: { ...base.view, ...patch.view } } )
+    const normalized = normalize_prefs( { ...base, ...patch, notes, view: { ...base.view, ...patch.view }, sections: merge_sections( base.sections, patch.sections ) } )
     return { ...normalized, last_active_at: patch.last_active_at ? Date.parse( patch.last_active_at ) : base.last_active_at, brief_seen_at: patch.brief_seen_at ? Date.parse( patch.brief_seen_at ) : base.brief_seen_at }
 }
 

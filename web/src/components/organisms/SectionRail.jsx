@@ -4,7 +4,8 @@ import { Archive, BellRing, History, LifeBuoy, MessagesSquare, Repeat } from 'lu
 import styled from 'styled-components'
 import { Count } from '../atoms/Badge.jsx'
 import { ThreadRow } from '../molecules/ThreadRow.jsx'
-import { ArchiveRows, HistoryRows, RecoverRows, section_lists } from './ThreadList.jsx'
+import { ArchiveRows, HistoryRows, RecoverRows, RepoGroups, section_groups, section_lists } from './ThreadList.jsx'
+import { section_view } from '../../modules/sections.js'
 import { use_model } from '../../modules/triage.js'
 import { use_store } from '../../modules/store.js'
 
@@ -104,15 +105,18 @@ export function SectionRail() {
         }
     }, [ open ] )
 
-    const rows = list => <ul>{ list.map( row => <ThreadRow active={ row.thread_id === open_id } key={ row.thread_id } row={ row } /> ) }</ul>
+    // Flyouts group like their sidebar section (no folds: a flyout is a glance)
+    const grouped = id => section_view( model.prefs, id ).group_repo
+    const row_list = id => list => <ul>{ list.map( row => <ThreadRow active={ row.thread_id === open_id } context={ grouped( id ) ? `grouped` : `list` } key={ row.thread_id } row={ row } /> ) }</ul>
+    const rows = id => <RepoGroups grouped={ grouped( id ) } groups={ section_groups( model.prefs, id, lists[ id ] ) } render={ row_list( id ) } section={ id } />
 
     // Sections that exist right now; Threads and History always do
     const sections = [
-        lists.needs.length > 0 && { id: `needs`, label: `Needs you`, icon: BellRing, count: lists.needs.length, body: () => rows( lists.needs ) },
-        { id: `threads`, label: `Threads`, icon: MessagesSquare, body: () => lists.threads.length ? rows( lists.threads ) : <p>No other live threads</p> },
-        lists.loops.length > 0 && { id: `loops`, label: `Loops`, icon: Repeat, body: () => rows( lists.loops ) },
+        lists.needs.length > 0 && { id: `needs`, label: `Needs you`, icon: BellRing, count: lists.needs.length, body: () => rows( `needs` ) },
+        { id: `threads`, label: `Threads`, icon: MessagesSquare, body: () => lists.threads.length ? rows( `threads` ) : <p>No other live threads</p> },
+        lists.loops.length > 0 && { id: `loops`, label: `Loops`, icon: Repeat, body: () => rows( `loops` ) },
         lists.recover.length > 0 && { id: `recover`, label: `Recover`, icon: LifeBuoy, body: () => <RecoverRows candidates={ lists.recover } /> },
-        lists.archive.length > 0 && { id: `archive`, label: `Archive`, icon: Archive, body: () => <ArchiveRows open_id={ open_id } prefs={ model.prefs } threads={ lists.archive } /> },
+        lists.archive.length > 0 && { id: `archive`, label: `Archive`, icon: Archive, body: () => <RepoGroups grouped={ grouped( `archive` ) } groups={ section_groups( model.prefs, `archive`, lists.archive ) } render={ threads => <ArchiveRows grouped={ grouped( `archive` ) } open_id={ open_id } prefs={ model.prefs } threads={ threads } /> } section="archive" /> },
         { id: `history`, label: `History`, icon: History, body: () => lists.history.length ? <HistoryRows prefs={ model.prefs } threads={ lists.history } /> : <p>No closed threads yet</p> },
     ].filter( Boolean )
     const current = sections.find( section => section.id === open )

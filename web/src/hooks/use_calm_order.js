@@ -43,20 +43,25 @@ const group_recent = group => Math.max( 0, ...group.rows.map( row => row.recent_
  * the pending order applies once it thaws.
  * @param {Object} input
  * @param {{ key: string, rows: Object[] }[]} input.groups - Repo groups in natural order
- * @param {Object<string, Object[]>} input.lists - Other row lists by name (needs, loops)
- * @param {Function} [input.tier_of] - Group rows → tier for settle_rows (pins, State column)
+ * @param {Object<string, Object[]>} [input.lists={}] - Other row lists by name
+ * @param {Function|null} [input.tier_of] - Group rows → tier for settle_rows (pins, State column); null keeps their order (ranked or timed sorts)
+ * @param {boolean} [input.settle_groups=true] - Settle groups by freshness; false keeps their natural order (first row's place)
+ * @param {string} [input.view=``] - The section's sort and grouping: a change shows the new order at once, freeze or not
  * @param {Object<string, Function>} [input.settled={}] - Lists to settle by recency, name → their tier function (Needs you keeps its rank order)
  * @param {boolean} frozen - Hold the current order
  * @returns {{ groups: Object[], lists: Object<string, Object[]> }}
  */
-export const use_calm_order = ( { groups, lists, tier_of = () => 0, settled = {} }, frozen ) => {
+export const use_calm_order = ( { groups, lists = {}, tier_of = () => 0, settled = {}, settle_groups: settle = true, view = `` }, frozen_input ) => {
 
-    const memory = useRef( { groups: [], rows: {} } )
-    const { groups: shown_groups, rows: shown_rows } = memory.current
+    const memory = useRef( { groups: [], rows: {}, view } )
+    // The person just picked a sort or grouping: that is the change they asked to see
+    const fresh_view = memory.current.view !== view
+    const frozen = frozen_input && !fresh_view
+    const { groups: shown_groups, rows: shown_rows } = fresh_view ? { groups: [], rows: {} } : memory.current
 
     const group_keys = frozen
         ? hold_order( shown_groups, groups.map( group => group.key ) )
-        : settle_groups( shown_groups, groups.map( group => ( { key: group.key, recent_at: group_recent( group ) } ) ) )
+        : settle ? settle_groups( shown_groups, groups.map( group => ( { key: group.key, recent_at: group_recent( group ) } ) ) ) : groups.map( group => group.key )
 
     const hold = ( name, rows, tier = null ) => frozen
         ? hold_order( shown_rows[ name ] || [], rows, row => row.thread_id )
@@ -69,6 +74,7 @@ export const use_calm_order = ( { groups, lists, tier_of = () => 0, settled = {}
     useEffect( () => {
         const ids = rows => rows.map( row => row.thread_id )
         memory.current = {
+            view,
             groups: group_keys,
             rows: Object.fromEntries( [
                 ...calm_groups.map( group => [ `repo:${ group.key }`, ids( group.rows ) ] ),

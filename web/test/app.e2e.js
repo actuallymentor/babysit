@@ -895,8 +895,8 @@ try {
         await go( page, `/` )
         // Grouped by default; the toggle lives in the View options popover
         await page.waitForSelector( `[aria-label="New thread in babysit"]` )
-        await page.click( `[aria-label="View options"]` )
-        await click_text( page, `[role="dialog"][aria-label="View options"] label`, `Group by repo` )
+        await page.click( `[aria-label="Threads view options"]` )
+        await click_text( page, `[role="dialog"][aria-label="Threads view options"] label`, `Group by repo` )
         const prefs = await posted( request => request.body?.kind === `prefs` && request.body.patch.view )
         assert.equal( prefs.body.patch.view.group_repo, false )
         await page.waitForFunction( () => !document.querySelector( `[aria-label="New thread in babysit"]` ) )
@@ -914,14 +914,89 @@ try {
 
         // The quick toggle beside the Threads heading flips it back in one click
         await page.keyboard.press( `Escape` )
-        assert.equal( await page.$eval( `button[aria-label="Group by repo"]`, button => button.getAttribute( `aria-pressed` ) ), `false` )
-        await page.click( `button[aria-label="Group by repo"]` )
+        assert.equal( await page.$eval( `button[aria-label="Group Threads by repo"]`, button => button.getAttribute( `aria-pressed` ) ), `false` )
+        await page.click( `button[aria-label="Group Threads by repo"]` )
         await page.waitForFunction( () => document.querySelector( `[aria-label="New thread in babysit"]` ) )
         const grouped = await row()
         assert.ok( !grouped.text.endsWith( `babysit` ), `grouped rows drop the repo: ${ grouped.text }` )
         assert.match( grouped.tooltip, /babysit/ )
         await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.group_repo === true )
         await page.waitForSelector( `[aria-label="New thread in babysit"]` )
+    } )
+
+    await step( `sections: Loops and Archive sort and group on their own`, async () => {
+        await page.keyboard.press( `Escape` )
+        await go( page, `/` )
+        await page.waitForSelector( `#loops-heading` )
+        // DOM clicks: the low sidebar sections may sit below the scroller's fold
+        const press = async selector => {
+            await page.waitForSelector( selector )
+            await page.$eval( selector, element => element.click() )
+        }
+        const pick_sort = label => page.$$eval( `[role="dialog"][aria-label="Loops view options"] [role="radio"]`, ( radios, wanted ) => radios.find( radio => radio.textContent === wanted ).click(), label )
+        const loop_groups = () => page.$$eval( `section[aria-labelledby="loops-heading"] h3`, headers => headers.map( header => header.textContent ) )
+
+        // Loops group by repo out of the box; the one-click toggle sends only `sections`
+        assert.ok( ( await loop_groups() ).length > 0, `loops grouped by default` )
+        await press( `button[aria-label="Group Loops by repo"]` )
+        const patch = ( await posted( request => request.body?.kind === `prefs` && request.body.patch.sections ) ).body.patch
+        assert.equal( patch.view, undefined )
+        assert.deepEqual( patch.sections, { loops: { group_repo: false } } )
+        await page.waitForFunction( () => !document.querySelector( `section[aria-labelledby="loops-heading"] h3` ) )
+
+        // The Loops View menu offers its own sorts
+        await press( `button[aria-label="Loops view options"]` )
+        const sorts = await page.$$eval( `[role="dialog"][aria-label="Loops view options"] [role="radio"]`, radios => radios.map( radio => radio.textContent ) )
+        assert.deepEqual( sorts, [ `Next run`, `Recent`, `State` ] )
+        await pick_sort( `Recent` )
+        await posted( request => request.body?.patch?.sections?.loops?.sort === `recent` )
+        await page.keyboard.press( `Escape` )
+
+        // A repo group folds (per device) and takes its rows out of j/k reach. Fold
+        // the group that holds th-run: an earlier launch may still show a second babysit group
+        const run_group = `section[aria-labelledby="threads-heading"] div:has(> ul [data-thread="th-run"])`
+        const run_shown = () => page.$( `section[aria-labelledby="threads-heading"] [data-thread="th-run"]` )
+        // Read in one page tick: a re-render between lookup and read would detach a handle
+        const group_id = await ( await page.waitForFunction( css => {
+            const group = document.querySelector( css )
+            return group?.parentElement ? [ ...group.parentElement.children ].indexOf( group ) + 1 : false
+        }, {}, run_group ) ).jsonValue() - 1
+        await page.waitForFunction( css => {
+            const button = document.querySelector( `${ css } h3 button[aria-label$=" babysit"]` )
+            button?.click()
+            return Boolean( button )
+        }, {}, run_group )
+        await page.waitForFunction( () => !document.querySelector( `section[aria-labelledby="threads-heading"] [data-thread="th-run"]` ) )
+        // Searching sets folds aside, so a hit never hides; clearing brings the fold back
+        await page.keyboard.press( `/` )
+        await page.waitForFunction( () => document.activeElement?.matches( `[data-search]` ) )
+        await page.keyboard.type( `repo:babysit` )
+        await page.waitForSelector( `section[aria-labelledby="threads-heading"] [data-thread="th-run"]` )
+        // Escape in the field clears the query and closes search
+        await page.focus( `[data-search]` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `section[aria-labelledby="threads-heading"] [data-thread="th-run"]` ) )
+        const folded_header = `section[aria-labelledby="threads-heading"] details > div:nth-child(${ group_id + 1 }) h3 [aria-label="Unfold babysit"]`
+        await press( folded_header )
+        await page.waitForSelector( run_group )
+        assert.ok( await run_shown() )
+
+        // Search tokens filter every section
+        await page.keyboard.press( `/` )
+        await page.waitForFunction( () => document.activeElement?.matches( `[data-search]` ) )
+        await page.keyboard.type( `repo:zzz-nothing` )
+        await page.waitForFunction( () => !document.querySelector( `#loops-heading` ) )
+        await page.click( `[data-search]`, { clickCount: 3 } )
+        await page.keyboard.press( `Backspace` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForSelector( `#loops-heading` )
+
+        // Back to defaults for the steps after
+        await press( `button[aria-label="Group Loops by repo"]` )
+        await press( `button[aria-label="Loops view options"]` )
+        await pick_sort( `Next run` )
+        await page.keyboard.press( `Escape` )
+        await posted( request => request.body?.patch?.sections?.loops?.sort === `next` )
     } )
 
     await step( `loops: own section, routine runs stay out of Needs you until + Loops`, async () => {
@@ -1005,9 +1080,20 @@ try {
         await go( page, `/` )
         await click_text( page, `summary`, `Archive` )
         assert.match( await text_of( page, `summary::-p-text(Archive)` ), /Archive · 4 · 2 GB/ )
-        const archived = await page.$$eval( `details[open] li[data-state="archived"]`, items => items.map( item => item.dataset.thread ) )
-        assert.deepEqual( archived, [ `th-arch-1`, `th-arch-2`, `th-arch-3`, `th-arch-4` ] )
-        assert.match( await text_of( page, `[data-thread="th-arch-1"]` ), /Wakes .*couchcaster · 1 queued · 640 MB/ )
+        const archived = () => page.$$eval( `details[open] li[data-state="archived"]`, items => items.map( item => item.dataset.thread ) )
+        // Grouped by repo out of the box (newest archived first inside); rows drop the repo the header says
+        assert.deepEqual( await archived(), [ `th-arch-1`, `th-arch-3`, `th-arch-2`, `th-arch-4` ] )
+        assert.match( await text_of( page, `[data-thread="th-arch-1"]` ), /Wakes .*1 queued · 640 MB/ )
+        assert.doesNotMatch( await text_of( page, `[data-thread="th-arch-1"]` ), /couchcaster/ )
+        // Flat: one list, repo back on the row
+        const order_is = ids => page.waitForFunction( wanted => [ ...document.querySelectorAll( `details[open] li[data-state="archived"]` ) ].map( item => item.dataset.thread ).join() === wanted, {}, ids.join() )
+        await page.click( `button[aria-label="Group Archive by repo"]` )
+        await posted( request => request.body?.patch?.sections?.archive?.group_repo === false )
+        await order_is( [ `th-arch-1`, `th-arch-2`, `th-arch-3`, `th-arch-4` ] )
+        await page.waitForFunction( () => document.querySelector( `[data-thread="th-arch-1"]` )?.textContent.includes( `couchcaster` ) )
+        await page.click( `button[aria-label="Group Archive by repo"]` )
+        await posted( request => request.body?.patch?.sections?.archive?.group_repo === true )
+        await order_is( [ `th-arch-1`, `th-arch-3`, `th-arch-2`, `th-arch-4` ] )
         // History holds only plain closed threads
         assert.match( await text_of( page, `summary::-p-text(History)` ), /History · 4/ )
 
