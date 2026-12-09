@@ -3,8 +3,8 @@
 ## 2.35.0 — 2026-12-09
 
 ### Added
-- Web (0.61.0): muted replies (⚙ Settings → Muted replies, host prefs `muted`, synced; default `idle`). Loop turns whose reply matches fold into one quiet "N muted replies" line you can open; their delivery lines go too. Turns you, the queue or an answer started always show. Run numbers count muted runs. Board cards never show a muted reply as their text
-- Patterns: plain text = the whole reply (case and outer punctuation ignored); `/regex/flags` tests replies up to 20k characters. Rejected: no letter or digit, multi-line, duplicates, nested repeats like `(a+)+`. The host drops junk entries from a hand-edited store on read
+- Web (0.61.0): muted replies (⚙ Settings → Muted replies, host prefs `muted`, synced; default `idle`). A matching agent reply folds into one quiet "N muted replies" line you can open; loop prompts and loop delivery lines fold with it. Your own messages (and queued items, answers, and any prompt only guessed to be the loop's) always stay. Run numbers count muted runs. Board cards never show a muted reply as their text
+- Patterns: plain text = the whole reply (case and outer punctuation ignored); `/regex/flags` (i/m/s/u) tests replies up to 500 characters and keeps to a grammar a browser can't get stuck on: one repeat (`*` `+` `?` `{}`), never on a group, four `|` at most, no backreferences. Also rejected: no letter or digit, multi-line, over 200 characters, duplicates, more than 32. The host drops junk entries from a hand-edited store on read
 - The dispatcher advertises `host_features: muted`; against an older host the web mutes nothing and asks you to update
 
 ### Changed

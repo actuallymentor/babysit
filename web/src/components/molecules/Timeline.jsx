@@ -6,12 +6,13 @@ import { Button } from '../atoms/Button.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
 import { muted_for } from '../../modules/muted.js'
 import { is_loop_event, normalise, timeline_items, turn_cards } from '../../modules/flow.js'
-
-export { timeline_items, turn_cards }
 import { card_weight, line_count, lines_label, shows_length, window_size } from '../../modules/cards.js'
 import { duration } from '../../modules/format.js'
 import { set_ui } from '../../modules/store.js'
 import { use_unseen } from '../../hooks/use_unseen.js'
+
+// Moved to modules/flow.js; importers of the timeline keep working
+export { timeline_items, turn_cards }
 
 const List = styled.ol`
     display: grid;
@@ -578,14 +579,16 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
     const empty = !items.length && !pending.length
     // No journaled reply yet (a fresh launch, an older monitor): show the last one we know
-    const orphan_fallback = !empty && !latest && !is_muted( fallback ) && fallback
+    const orphan_fallback = !empty && !flow.some( item => item.kind === `turn` || item.kind === `muted` ) && !is_muted( fallback ) && fallback
     // The running turn holds the prompts it is answering; idle, they stay your bubbles
     const live_prompts = live ? unanswered : []
     const bubbles = live ? [] : unanswered
     const live_from = live && ( live.started_at || unanswered[ 0 ]?.at || null )
     // Running with nothing new asked: the latest card is the turn still going, so it
     // carries the live state. New prompts (or no card yet) get a small card of their own
-    const live_key = live && !live_prompts.length ? latest_key : null
+    // A muted line after it means the newest reply was muted: the small running card shows at the bottom instead
+    const newest_reply = flow.findLast( item => item.kind === `turn` || item.kind === `muted` )
+    const live_key = live && !live_prompts.length && newest_reply?.kind === `turn` ? latest_key : null
 
 
     // ── Rendering ───────────────────────────────────────────────────
@@ -626,6 +629,11 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             const count = item.turns.length
             const expanded = Boolean( open[ key ] )
             return [
+                // What you (or the queue, or an answer) said is never muted: your messages stay
+                ...item.prompts.map( prompt => <Mine key={ key_of( prompt ) }>
+                    <BubbleText text={ prompt.text } />
+                    <Delivery at={ prompt.at } drop={ drop } latest={ statuses.get( prompt.id )?.request_id === latest_send } resend={ resend } send={ statuses.get( prompt.id ) } />
+                </Mine> ),
                 <Divider key={ key }>
                     <button aria-expanded={ expanded } onClick={ () => flip( key ) } title="Hidden by Settings → Muted replies" type="button"><EyeOff aria-hidden="true" strokeWidth={ 1.5 } /><span>{ count } muted { count === 1 ? `reply` : `replies` }</span></button>
                 </Divider>,

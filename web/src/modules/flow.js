@@ -42,42 +42,34 @@ export const is_loop_event = event => event.meta?.trigger === `repeat` || event.
  * Who sent a prompt: the person, the queue or the loop. The runtime journals
  * a `queue` event for each delivery; a prompt whose text matches one came
  * from the queue. Loop texts are split into steps, so an unmatched prompt
- * after a loop delivery counts as that loop run (best effort).
+ * after a loop delivery counts as that loop run (best effort, `guessed`).
  * @param {Object} prompt - User entry
  * @param {Object[]} deliveries - Queue events since the last turn, unclaimed ones first
- * @returns {string} `you`, `queue`, `loop` or `ask`
+ * @returns {{ source: string, guessed: boolean }} `you`, `queue`, `loop` or `ask`; guessed = no text or meta proves it
  */
 const source_of = ( prompt, deliveries ) => {
-    if( [ `queue`, `loop`, `ask` ].includes( prompt.meta?.source ) ) return prompt.meta.source
+    if( [ `queue`, `loop`, `ask` ].includes( prompt.meta?.source ) ) return { source: prompt.meta.source, guessed: false }
     const said = normalise( prompt.text )
-    const match = deliveries.find( event => !event.claimed && said && ( said.startsWith( normalise( event.text ) ) || normalise( event.text ).startsWith( said ) ) )
-        || deliveries.find( event => !event.claimed && is_loop_event( event ) )
-    if( !match ) return `you`
+    const matched = deliveries.find( event => !event.claimed && said && ( said.startsWith( normalise( event.text ) ) || normalise( event.text ).startsWith( said ) ) )
+    const match = matched || deliveries.find( event => !event.claimed && is_loop_event( event ) )
+    if( !match ) return { source: `you`, guessed: false }
     match.claimed = true
-    if( is_loop_event( match ) ) return `loop`
-    return match.meta?.source === `ask` ? `ask` : `queue`
+    const guessed = !matched
+    if( is_loop_event( match ) ) return { source: `loop`, guessed }
+    return { source: match.meta?.source === `ask` ? `ask` : `queue`, guessed }
 }
 
 
 /**
- * The stream as cards: each agent turn absorbs the prompts that started it;
- * Babysit's events stay where they happened, folded into one line per run.
- * Prompts no turn has answered yet come back separately.
- * @param {Object[]} items - From timeline_items, oldest first
- * @param {Object} [options]
- * @param {Set<string>} [options.hidden_asks] - Ask ids the view shows as cards already
- * @param {Function} [options.muted] - Reply text → true when a loop turn folds away (prefs `muted`)
- * @returns {{ flow: Object[], open: Object[] }} Flow nodes (`turn`, `events`, `ask`, `muted`) and unanswered prompts
- */
-/**
- * Take a muted turn's queue deliveries out of the events lines since the
+ * Take a muted turn's loop deliveries out of the events lines since the
  * previous turn (an ask may sit between them); emptied lines go too.
  * @param {Object[]} flow - Flow so far, edited in place
  * @param {Object[]} deliveries - This turn's queue events
  */
 const drop_deliveries = ( flow, deliveries ) => {
 
-    const sent = new Set( deliveries.map( event => event.id ).filter( Boolean ) )
+    // Loop deliveries only: a "Queue sent …" line is about something you queued, it stays
+    const sent = new Set( deliveries.filter( is_loop_event ).map( event => event.id ).filter( Boolean ) )
     if( !sent.size ) return
 
     for( let index = flow.length - 1; index >= 0; index-- ) {
@@ -90,6 +82,16 @@ const drop_deliveries = ( flow, deliveries ) => {
 
 }
 
+/**
+ * The stream as cards: each agent turn absorbs the prompts that started it;
+ * Babysit's events stay where they happened, folded into one line per run.
+ * Prompts no turn has answered yet come back separately.
+ * @param {Object[]} items - From timeline_items, oldest first
+ * @param {Object} [options]
+ * @param {Set<string>} [options.hidden_asks] - Ask ids the view shows as cards already
+ * @param {Function} [options.muted] - Reply text → true when the reply folds away (prefs `muted`)
+ * @returns {{ flow: Object[], open: Object[] }} Flow nodes (`turn`, `events`, `ask`, `muted`) and unanswered prompts
+ */
 export const turn_cards = ( items, { hidden_asks = new Set(), muted = () => false } = {} ) => {
 
     const flow = []
@@ -108,7 +110,7 @@ export const turn_cards = ( items, { hidden_asks = new Set(), muted = () => fals
             return
         }
 
-        if( item.kind === `user` ) return prompts.push( { ...item, source: source_of( item, deliveries ) } )
+        if( item.kind === `user` ) return prompts.push( { ...item, ...source_of( item, deliveries ) } )
 
         if( item.kind === `ask` ) {
             if( !hidden_asks.has( item.meta?.ask_id ) ) flow.push( item )
@@ -120,14 +122,17 @@ export const turn_cards = ( items, { hidden_asks = new Set(), muted = () => fals
         const run = prompts.some( prompt => prompt.source === `loop` ) ? ++runs : null
         const turn = { ...item, kind: `turn`, entry_kind: item.kind, prompts, run }
 
-        // Muted: only turns nobody typed for (loop runs, or no prompt at all). The
-        // turn and its deliveries fold into one quiet `muted` line; you/queue/ask stay
-        const automated = prompts.every( prompt => prompt.source === `loop` )
-        if( automated && muted( item.reply?.text || item.text ) ) {
+        // Muted reply: it folds into one quiet `muted` line, along with the prompts a loop
+        // provably sent and its delivery lines. Every other prompt (you, the queue, an
+        // answer, or a loop guess) is never hidden: the node carries it and it renders
+        // as your message above the line. A turn without such prompts joins the line before it
+        if( muted( item.reply?.text || item.text ) ) {
             drop_deliveries( flow, deliveries )
+            const mine = prompts.filter( prompt => prompt.source !== `loop` || prompt.guessed )
             const last = flow[ flow.length - 1 ]
-            if( last?.kind === `muted` ) last.turns.push( turn )
-            else flow.push( { kind: `muted`, id: `muted-${ item.id || item.at }`, at: item.at, turns: [ turn ] } )
+            if( !mine.length && last?.kind === `muted` ) last.turns.push( turn )
+            // Dated by its first message, so a day break lands above what you said
+            else flow.push( { kind: `muted`, id: `muted-${ item.id || item.at }`, at: mine[ 0 ]?.at || item.at, prompts: mine, turns: [ turn ] } )
         } else flow.push( turn )
 
         prompts = []

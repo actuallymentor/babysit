@@ -5,14 +5,10 @@
  *     outer punctuation ignored: `idle` hides "Idle.", "**idle**", not
  *     "the idle timer fired")
  *   - `/regex/flags`: tested against the whole reply text
- * `pattern_error` mirrors the host validator (web/server/protocol.js `muted`).
+ * `pattern_error` mirrors the host validator (web/server/protocol.js `muted_error`).
  */
 
 const REGEX = /^\/(.+)\/([a-z]*)$/s
-
-// A quantified group that is itself quantified: `(a+)+`, `(\w*)*`, `(x+){2,}`.
-// The classic catastrophic-backtracking shape; JS can't interrupt a running regex
-const NESTED = /\([^()]*[+*][^()]*\)[+*{]/
 
 // Plain patterns need something to compare once punctuation is stripped
 const WORDY = /[\p{L}\p{N}]/u
@@ -24,8 +20,33 @@ const bare = text => text.trim().toLowerCase().replace( /^[^\p{L}\p{N}]+|[^\p{L}
 // that word plus punctuation. Keeps bare() off long replies entirely
 const SLACK = 64
 
-// Regexes skip replies longer than this: no loop's "nothing to do" is 20k characters
-export const MAX_REGEX_TEXT = 20_000
+// Regexes test status-sized replies only: no loop's "nothing to do" runs past this
+export const MAX_REGEX_TEXT = 500
+
+// Same limits as the host (web/server/protocol.js MAX_MUTED, MAX_MUTED_CHARACTERS)
+export const MAX_PATTERNS = 32
+export const MAX_PATTERN_CHARACTERS = 200
+
+/**
+ * Why a regex source could freeze a browser, or null. JS can't interrupt a
+ * running regex, so muted regexes keep to a small grammar with a real bound:
+ * at most one quantifier of any kind (`*` `+` `?` `{n,m}`) and never on a
+ * group (`(a|aa)+` is exponential on its own), at most four `|`, no backreferences. On replies of MAX_REGEX_TEXT (500) characters that caps
+ * the work near (alternatives) × n² ≈ 16 × 250k steps, whatever the pattern.
+ * Escapes and [classes] are blanked first so `\(` or `[+*]` never count.
+ * Mirrors protocol.js `regex_risk`.
+ * @param {string} source - Regex body, without slashes and flags
+ * @returns {string|null}
+ */
+const regex_risk = source => {
+    if( /\\[1-9]|\\k</.test( source ) ) return `No backreferences`
+    // `(?:` `(?=` `(?!` `(?<` open groups; their `?` is no quantifier
+    const plain = source.replace( /\\./g, `_` ).replace( /\[[^\]]*\]/g, `_` ).replace( /\(\?(<?[=!]|<[^>]*>|:)?/g, `(` )
+    if( /\)[*+{]/.test( plain ) ) return `Repeated groups like (a|b)+ can freeze the app`
+    if( ( plain.match( /[*+?]|\{\d*(,\d*)?\}/g ) || [] ).length > 1 ) return `One repeat (* + ? or {}) at most`
+    if( ( plain.match( /\|/g ) || [] ).length > 4 ) return `Four | at most`
+    return null
+}
 
 /**
  * Why a pattern can't be used, or null when it can.
@@ -35,14 +56,19 @@ export const MAX_REGEX_TEXT = 20_000
 export const pattern_error = pattern => {
 
     if( typeof pattern !== `string` || !pattern.trim() ) return `Empty pattern`
+    if( pattern.length > MAX_PATTERN_CHARACTERS ) return `${ MAX_PATTERN_CHARACTERS } characters max`
     if( pattern.includes( `\n` ) ) return `One line only`
 
     const regex = pattern.match( REGEX )
     if( !regex ) return WORDY.test( pattern ) ? null : `Needs a letter or digit`
-    if( NESTED.test( regex[ 1 ] ) ) return `Nested repeats like (a+)+ can freeze the app`
+
+    const [ , source, flags ] = regex
+    if( !/^[imsu]*$/.test( flags ) ) return `Flags: i, m, s, u only`
+    const risk = regex_risk( source )
+    if( risk ) return risk
 
     try {
-        new RegExp( regex[ 1 ], regex[ 2 ] )
+        new RegExp( source, flags )
         return null
     } catch {
         return `Not a valid regex`
@@ -56,7 +82,7 @@ export const pattern_error = pattern => {
  * @param {string[]} patterns
  * @returns {string[]}
  */
-export const clean_patterns = patterns => [ ...new Set( ( patterns || [] ).filter( pattern => !pattern_error( pattern ) ) ) ]
+export const clean_patterns = patterns => [ ...new Set( ( patterns || [] ).filter( pattern => !pattern_error( pattern ) ) ) ].slice( 0, MAX_PATTERNS )
 
 /**
  * One predicate for a pattern list, memoizing per reply text (the timeline
@@ -67,8 +93,8 @@ export const clean_patterns = patterns => [ ...new Set( ( patterns || [] ).filte
 export const muted_by = patterns => {
 
     const usable = clean_patterns( patterns )
-    // Drop `g`/`y`: stateful lastIndex would make test() flip-flop
-    const regexes = usable.map( pattern => pattern.match( REGEX ) ).filter( Boolean ).map( ( [ , source, flags ] ) => new RegExp( source, flags.replace( /[gy]/g, `` ) ) )
+    // Flags are i/m/s/u only (pattern_error): no stateful g/y lastIndex
+    const regexes = usable.map( pattern => pattern.match( REGEX ) ).filter( Boolean ).map( ( [ , source, flags ] ) => new RegExp( source, flags ) )
     const words = new Set( usable.filter( pattern => !REGEX.test( pattern ) ).map( bare ) )
     const longest = Math.max( 0, ...[ ...words ].map( word => word.length ) )
     const seen = new Map()
@@ -78,9 +104,16 @@ export const muted_by = patterns => {
         return text.length <= MAX_REGEX_TEXT && regexes.some( regex => regex.test( text ) )
     }
 
+    // Only status-sized texts are worth remembering: longer ones fail both guards instantly
+    const cacheable = Math.max( longest + SLACK, regexes.length ? MAX_REGEX_TEXT : 0 )
+
     return text => {
         if( !text || !usable.length ) return false
-        if( !seen.has( text ) ) seen.set( text, test( text ) )
+        if( text.length > cacheable ) return false
+        if( !seen.has( text ) ) {
+            if( seen.size >= 2_000 ) seen.clear()
+            seen.set( text, test( text ) )
+        }
         return seen.get( text )
     }
 

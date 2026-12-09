@@ -220,7 +220,7 @@ describe( `receipts and prefs`, () => {
         expect( () => patch_prefs( { muted: [ `/(/` ] }, { path } ) ).toThrow( /regex/ )
         expect( () => patch_prefs( { muted: [ `  ` ] }, { path } ) ).toThrow( /muted/ )
         expect( () => patch_prefs( { muted: `idle` }, { path } ) ).toThrow( /muted/ )
-        expect( () => patch_prefs( { muted: [ `/(a+)+$/` ] }, { path } ) ).toThrow( /nested/ )
+        expect( () => patch_prefs( { muted: [ `/(a+)+$/` ] }, { path } ) ).toThrow( /repeated group/ )
         expect( () => patch_prefs( { muted: [ `idle`, `idle` ] }, { path } ) ).toThrow( /Duplicate/ )
     } )
 

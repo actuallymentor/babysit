@@ -262,6 +262,36 @@ const QUEUE_OP_KEYS = {
 
 // ── Prefs ───────────────────────────────────────────────────────────
 
+// Muted reply pattern problems, or null. Mirrors web/src/modules/muted.js
+// `pattern_error`: plain text needs a letter or digit; a /regex/ takes flags
+// i/m/s/u only and keeps to the grammar a browser can run safely (it can't
+// interrupt a regex): one quantifier of any kind and never on a group, four `|`,
+// no backreferences
+const MUTED_REGEX = /^\/(.+)\/([a-z]*)$/s
+const regex_risk = source => {
+    if( /\\[1-9]|\\k</.test( source ) ) return `Muted regex has a backreference`
+    const plain = source.replace( /\\./g, `_` ).replace( /\[[^\]]*\]/g, `_` ).replace( /\(\?(<?[=!]|<[^>]*>|:)?/g, `(` )
+    if( /\)[*+{]/.test( plain ) ) return `Muted regex has a repeated group`
+    if( ( plain.match( /[*+?]|\{\d*(,\d*)?\}/g ) || [] ).length > 1 ) return `Muted regex has more than one repeat`
+    if( ( plain.match( /\|/g ) || [] ).length > 4 ) return `Muted regex has more than four |`
+    return null
+}
+export const muted_error = pattern => {
+    if( typeof pattern !== `string` || !pattern.trim() || pattern.length > MAX_MUTED_CHARACTERS || pattern.includes( `\n` ) ) return `Invalid muted reply`
+    const regex = pattern.match( MUTED_REGEX )
+    if( !regex ) return /[\p{L}\p{N}]/u.test( pattern ) ? null : `Muted reply needs a letter or digit`
+    const [ , source, flags ] = regex
+    if( !/^[imsu]*$/.test( flags ) ) return `Muted regex flags: i, m, s, u only`
+    const risk = regex_risk( source )
+    if( risk ) return risk
+    try {
+        new RegExp( source, flags )
+        return null
+    } catch {
+        return `Invalid muted regex`
+    }
+}
+
 /**
  * Validate a preferences patch. Every top-level key replaces that key.
  * `notes` is the exception: it merges per thread, and `null` deletes one.
@@ -269,24 +299,6 @@ const QUEUE_OP_KEYS = {
  * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, last_active_at, brief_seen_at, report_prompt, prompts, last_prompt, muted }`
  * @returns {Object} The patch
  */
-// Muted reply pattern problems, or null (mirrors web/src/modules/muted.js `pattern_error`).
-// Plain text needs a letter or digit; a /regex/ must compile and carry no nested
-// quantifier like (a+)+, the catastrophic-backtracking shape no browser can interrupt
-const MUTED_REGEX = /^\/(.+)\/([a-z]*)$/s
-const NESTED_QUANTIFIER = /\([^()]*[+*][^()]*\)[+*{]/
-export const muted_error = pattern => {
-    if( typeof pattern !== `string` || !pattern.trim() || pattern.length > MAX_MUTED_CHARACTERS || pattern.includes( `\n` ) ) return `Invalid muted reply`
-    const regex = pattern.match( MUTED_REGEX )
-    if( !regex ) return /[\p{L}\p{N}]/u.test( pattern ) ? null : `Muted reply needs a letter or digit`
-    if( NESTED_QUANTIFIER.test( regex[ 1 ] ) ) return `Muted regex has nested repeats`
-    try {
-        new RegExp( regex[ 1 ], regex[ 2 ] )
-        return null
-    } catch {
-        return `Invalid muted regex`
-    }
-}
-
 export const validate_prefs_patch = patch => {
 
     exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `last_active_at`, `brief_seen_at`, `report_prompt`, `prompts`, `last_prompt`, `muted` ], `preferences` )

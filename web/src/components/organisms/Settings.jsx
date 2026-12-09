@@ -10,7 +10,7 @@ import { Switch } from '../atoms/Switch.jsx'
 import { Overview } from '../molecules/Overview.jsx'
 import { SHORTCUTS } from './Overlays.jsx'
 import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
-import { clean_patterns, pattern_error } from '../../modules/muted.js'
+import { MAX_PATTERNS, clean_patterns, pattern_error } from '../../modules/muted.js'
 import { use_model } from '../../modules/triage.js'
 import { use_desktop } from '../../hooks/use_media.js'
 
@@ -225,26 +225,37 @@ const AddPattern = styled.form`
 function MutedPane() {
     const { prefs, fleet } = use_model()
     const [ draft, set_draft ] = useState( `` )
+    const [ saving, set_saving ] = useState( false )
     const { muted } = prefs
     const pattern = draft.trim()
-    const error = pattern ? pattern_error( pattern ) : null
+    const full = muted.length >= MAX_PATTERNS
+    // While saving, the optimistic list already holds the draft: no "Already muted" flash
+    const error = !pattern || saving ? null
+        : muted.includes( pattern ) ? `Already muted`
+            : full ? `${ MAX_PATTERNS } patterns max`
+                : pattern_error( pattern )
 
     // Hosts before 2.35 refuse the `muted` key (and mute nothing)
     const editable = !!fleet?.host_features?.includes( `muted` )
     // Cleaned first: a junk entry left in the store never blocks the next save
     const save = list => patch_prefs( { muted: clean_patterns( list ) } )
 
-    const add = event => {
+    // The draft stays until the host takes it: a refusal (toasted) keeps what you typed,
+    // and a draft edited meanwhile is yours, not cleared
+    const add = async event => {
         event.preventDefault()
-        if( !pattern || error ) return
-        save( [ ...muted, pattern ] )
-        set_draft( `` )
+        if( !pattern || error || saving ) return
+        set_saving( true )
+        const saved = await save( [ ...muted, pattern ] )
+        set_saving( false )
+        if( saved ) set_draft( current => current.trim() === pattern ? `` : current )
     }
 
+    if( !fleet ) return <Hint>Waiting for the host…</Hint>
     if( !editable ) return <Hint>Update the host (babysit update) to mute replies.</Hint>
 
     return <>
-        <Hint>Loop replies that say exactly this are folded into one quiet line you can open. Case and punctuation don't matter. Replies to your own messages always show. Advanced: <code>/regex/i</code>.</Hint>
+        <Hint>Agent replies that say exactly this are folded into one quiet line you can open. Case and punctuation don't matter. Your own messages always show. Advanced: <code>/regex/i</code> with one repeat (<code>*</code> <code>+</code> <code>?</code> <code>{ `{}` }</code>), tested on replies up to 500 characters.</Hint>
         { muted.length > 0
             ? <Chips aria-label="Muted replies">{ muted.map( item => <li key={ item }>
                 { item }
@@ -253,7 +264,7 @@ function MutedPane() {
             : <Hint>Nothing muted.</Hint> }
         <AddPattern onSubmit={ add }>
             <input aria-invalid={ !!error } aria-label="Mute replies that say" onChange={ event => set_draft( event.target.value ) } placeholder="idle" value={ draft } />
-            <Button disabled={ !pattern || !!error } type="submit">Mute</Button>
+            <Button disabled={ !pattern || !!error || saving } type="submit">Mute</Button>
         </AddPattern>
         { error && <Hint role="alert">{ error }.</Hint> }
         <Hint>Synced to every device.</Hint>
