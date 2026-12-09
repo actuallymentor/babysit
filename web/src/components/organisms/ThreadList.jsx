@@ -219,7 +219,7 @@ const SECTION_LABELS = { needs: `Needs you`, threads: `Threads`, loops: `Loops`,
  * group by repo and, on live sections, bulk select. Outside click and
  * Escape close it without undoing anything.
  */
-function ViewMenu( { id, prefs, selecting, toggle_selecting } ) {
+function ViewMenu( { id, prefs, can_view, selecting, toggle_selecting } ) {
     const [ open, set_open ] = useState( false )
     const [ up, set_up ] = useState( false )
     const anchor = useRef( null )
@@ -251,11 +251,13 @@ function ViewMenu( { id, prefs, selecting, toggle_selecting } ) {
             <SlidersHorizontal aria-hidden="true" strokeWidth={ 1.5 } />
         </ViewButton>
         { open && <ViewPanel aria-label={ `${ SECTION_LABELS[ id ] } view options` } data-up={ up || undefined } role="dialog">
-            <div>
-                <span>Sort</span>
-                <Segmented change={ sort => set( { sort } ) } label="Sort" options={ SECTION_VIEWS[ id ].sorts } value={ view.sort } />
-            </div>
-            <Switch change={ group_repo => set( { group_repo } ) } checked={ view.group_repo } label="Group by repo" />
+            { can_view && <>
+                <div>
+                    <span>Sort</span>
+                    <Segmented change={ sort => set( { sort } ) } label="Sort" options={ SECTION_VIEWS[ id ].sorts } value={ view.sort } />
+                </div>
+                <Switch change={ group_repo => set( { group_repo } ) } checked={ view.group_repo } label="Group by repo" />
+            </> }
             { toggle_selecting && <Button $bare aria-pressed={ selecting } onClick={ pick_selecting } type="button">
                 <ListChecks aria-hidden="true" strokeWidth={ 1.5 } />{ selecting ? `Stop selecting` : `Select threads` }
             </Button> }
@@ -270,11 +272,17 @@ function ViewMenu( { id, prefs, selecting, toggle_selecting } ) {
 function SectionTools( { id, prefs, selecting, toggle_selecting } ) {
     const { group_repo } = section_view( prefs, id )
     const label = SECTION_LABELS[ id ]
+
+    // Threads lives in `view`, which every host accepts. The other sections write
+    // `sections`, which a pre-2.34 dispatcher refuses: keep their defaults there
+    const can_view = id === `threads` || !!use_model().fleet?.host_features?.includes( `sections` )
+    if( !can_view && !toggle_selecting ) return null
+
     return <>
-        <GroupToggle $on={ group_repo } aria-label={ `Group ${ label } by repo` } aria-pressed={ group_repo } onClick={ () => patch_prefs( patch_section( prefs, id, { group_repo: !group_repo } ) ) } title={ group_repo ? `Grouped by repo: show one list` : `Group by repo` }>
+        { can_view && <GroupToggle $on={ group_repo } aria-label={ `Group ${ label } by repo` } aria-pressed={ group_repo } onClick={ () => patch_prefs( patch_section( prefs, id, { group_repo: !group_repo } ) ) } title={ group_repo ? `Grouped by repo: show one list` : `Group by repo` }>
             <FolderGit2 aria-hidden="true" strokeWidth={ 1.5 } />
-        </GroupToggle>
-        <ViewMenu id={ id } prefs={ prefs } selecting={ selecting } toggle_selecting={ toggle_selecting } />
+        </GroupToggle> }
+        <ViewMenu can_view={ can_view } id={ id } prefs={ prefs } selecting={ selecting } toggle_selecting={ toggle_selecting } />
     </>
 }
 

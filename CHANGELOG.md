@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.34.1 — 2026-12-09
+
+### Fixed
+- Web: a repo group's "+" starts the new-thread sheet on that repo with the first message focused again (the keyboard-first search had taken over)
+- Web: on a host dispatcher older than 2.34 (before `babysit update`), Needs you, Loops and Archive hide their sort/group controls and keep the default view instead of failing every toggle; Threads and Select are unchanged. The dispatcher now advertises `host_features: [prompts, sections]`
+- Web on Mac: only ⌘K / ⌘B are shortcuts; Ctrl+K / Ctrl+B keep their text-editing meaning while typing. Elsewhere Ctrl+K / Ctrl+B, and help, palette and Settings say so
+
+### Changed
+- Palette and Settings "Sort" / "Group by repo" say they apply to Threads (other sections have their own View menu)
+- Keyboard help lists ↑/↓ composer history
+
 ## 2.34.0 — 2026-12-09
 
 Rolls up PRs #23–#26 (2.33.3 was never released separately).
@@ -22,7 +33,7 @@ Rolls up PRs #23–#26 (2.33.3 was never released separately).
 ### Fixed
 - Antigravity (agy 1.5.27): the grey mode hint in an empty composer (`Auto mode: … (shift+tab to cycle)`, also Plan, Accept-edits, Best-of-N) read as a draft, so the session never went idle and the initial/queued prompt never arrived
 - Web: image attachment previews were blank: the CSP's `img-src` blocked the composer's `blob:` URLs. The browser e2e fixture now serves the real CSP so this is covered
-- Web: quick successive preference toggles no longer blink back until the host catches up; a refused change rolls back at once
+- Web: quick successive preference toggles no longer blink back until the host catches up; a change the web server refuses rolls back at once
 - Web: a sort or grouping change shows at once, even while the pointer holds the list still
 - Phone new-thread sheet: the repo field lifts above the keyboard reliably (the smooth scroll was cancelled by the focus scroll)
 

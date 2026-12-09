@@ -497,7 +497,8 @@ export const patch_prefs = patch => {
     set_state( { prefs_patch: { ...carried, ...patch, ...notes && { notes }, ...sections && { sections }, at: Date.now(), rev } } )
     // Resolves true once accepted (or queued offline), false after a refusal (toasted)
     return submit( host_op( `prefs`, { patch } ), { label: `Preferences` } ).then( () => true, error => {
-        // Refused (an older host, a bad value): undo just this patch, unless a newer one already stacked on it
+        // Refused by the web server (a bad value): undo just this patch, unless a newer one already stacked on it.
+        // A dispatcher refusal arrives later as a result; the patch then retires by rev/age instead
         if( state.prefs_patch.rev === rev ) set_state( { prefs_patch: carried } )
         toast( `Preferences: ${ error.message }`, { error: true } )
         return false

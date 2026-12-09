@@ -492,7 +492,7 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
         fleet: {
             version: `2.9.0`,
             host_kinds: [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `prefs`, `notify`, `ask`, `queue`, `account` ],
-            host_features: [ `prompts` ],
+            host_features: [ `prompts`, `sections` ],
             roots: no_roots ? [] : [ `~/` ],
             repos: no_roots ? [] : REPOS.map( ( { key, path, name, recent } ) => ( { key, path, name, recent_at: recent ? iso( now, recent / MINUTE ) : null } ) ),
             presets: no_roots ? [] : [
@@ -661,7 +661,7 @@ const apply_queue_op = ( queue, body ) => {
  * @param {boolean} [options.sse=true] - Whether /api/stream answers
  * @param {boolean} [options.no_roots=false] - Publish no launch roots
  * @param {number} [options.away_ms] - Age of prefs.last_active_at
- * @returns {Promise<Object>} `{ server, origin, state, requests, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay }`
+ * @returns {Promise<Object>} `{ server, origin, state, requests, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet }`
  */
 export async function start_fixture_server( { port = 0, static_dir = null, sse = true, no_roots = false, away_ms } = {} ) {
 
@@ -1183,6 +1183,12 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
 
     // Test hook: a thread's entries moved (pushed by a test), as the host would announce it
     const touch_thread = thread_id => changed( { threads: [ thread_id ] } )
+
+    // Test hook: an older (or newer) dispatcher's fleet facts, e.g. fewer host_features
+    const set_fleet = patch => {
+        Object.assign( fixture.state.fleet, patch )
+        changed( { host: [ `fleet` ] } )
+    }
     // Test hook: another device edited prefs (patch merges, rev bumps, SSE tells the page)
     const remote_prefs = patch => {
         Object.assign( fixture.state.prefs, patch, { rev: fixture.state.prefs.rev + 1 } )
@@ -1195,7 +1201,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
     }
 
     return {
-        server, origin, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay,
+        server, origin, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet,
         get state() {
             return fixture.state
         },

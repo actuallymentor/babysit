@@ -293,12 +293,13 @@ const use_outside = ( open, ref, close ) => {
  * @param {Function} props.pick - Receives a repo, or null to clear
  * @param {string[]} props.roots - Launch roots, for the no-match line
  */
-function RepoPicker( { repos, value, pick, roots } ) {
+function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
 
-    // Opens on the search, not the chip: the keyboard starts here
-    const [ editing, set_editing ] = useState( true )
+    // Opens on the search, not the chip: the keyboard starts here. A repo header "+"
+    // already picked the repo, so that path starts on the chip
+    const [ editing, set_editing ] = useState( !start_on_chip )
     // Open from the start: a preselect landing before focus must highlight, not collapse to the chip
-    const [ open, set_open ] = useState( true )
+    const [ open, set_open ] = useState( !start_on_chip )
     const [ query, set_query ] = useState( `` )
     const [ active, set_active ] = useState( 0 )
     const ref = useRef( null )
@@ -328,6 +329,7 @@ function RepoPicker( { repos, value, pick, roots } ) {
 
     // Sheet opened: focus the search after <dialog> has placed its own focus
     useEffect( () => {
+        if( start_on_chip ) return
         const frame = requestAnimationFrame( () => input_ref.current?.focus() )
         return () => cancelAnimationFrame( frame )
     }, [] )
@@ -541,6 +543,15 @@ export function NewThreadSheet( { prefill } ) {
     const known_repo = repos.find( repo => repo.key === repo_key || repo.path === repo_key )
     const message_ref = useRef( null )
 
+    // A repo header "+" names a known repo: start on its chip, typing the message.
+    // Decided once at open; a stale or not-yet-loaded key falls back to the search
+    const [ prefilled ] = useState( () => Boolean( prefill?.repo_key && known_repo ) )
+    useEffect( () => {
+        if( !prefilled ) return
+        const frame = requestAnimationFrame( () => message_ref.current?.focus() )
+        return () => cancelAnimationFrame( frame )
+    }, [] )
+
     // The fleet can land after the sheet opened: preselect then, once.
     // Focus stays on the repo search, where Enter/Tab confirm the preselect
     const seeded_ref = useRef( false )
@@ -630,7 +641,7 @@ export function NewThreadSheet( { prefill } ) {
                     set_repo_key( repo?.key || null )
                     set_preset_id( null )
                     if( repo ) requestAnimationFrame( () => message_ref.current?.focus() )
-                } } repos={ repos } roots={ fleet.roots } value={ known_repo }
+                } } repos={ repos } roots={ fleet.roots } start_on_chip={ prefilled } value={ known_repo }
                 />
             </Field>
 

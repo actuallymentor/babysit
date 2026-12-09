@@ -467,7 +467,12 @@ try {
         await posted( request => request.path === `/api/host` && request.body?.kind === `prefs` && request.body.patch?.report_prompt === null )
         // Let the fake dispatcher apply both saves first: a remote write landing between
         // them is (correctly) overwritten by our later null, and the test would race it
-        while( fixture.state.results.some( result => result.state === `claimed` ) ) await wait( 50 )
+        const settle_by = Date.now() + 5_000
+        const pending_prefs = () => fixture.state.results.filter( result => result.kind === `prefs` && result.state === `claimed` )
+        while( pending_prefs().length ) {
+            if( Date.now() > settle_by ) throw new Error( `prefs saves never settled: ${ pending_prefs().map( result => result.request_id ).join( `, ` ) }` )
+            await wait( 50 )
+        }
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
 
@@ -995,10 +1000,17 @@ try {
         assert.doesNotMatch( await text_of( page, `dialog[open]` ), /Density/ )
         await page.keyboard.press( `Escape` )
 
-        // ⌘B / Ctrl+B goes to the board, even from the composer
+        // Ctrl+B (⌘B on Apple) goes to the board, even from the composer. Chrome here is
+        // Linux: Meta+B is not the command key and must leave the page alone
         await go( page, `/t/th-done` )
         await page.waitForSelector( `[aria-label="Timeline"]` )
-        for( const modifier of [ `Control`, `Meta` ] ) {
+        await page.focus( `main textarea` )
+        await page.keyboard.down( `Meta` )
+        await page.keyboard.press( `KeyB` )
+        await page.keyboard.up( `Meta` )
+        await wait( 200 )
+        assert.equal( await page.evaluate( () => location.pathname ), `/t/th-done` )
+        for( const modifier of [ `Control` ] ) {
             await go( page, `/t/th-done` )
             await page.waitForFunction( () => location.pathname === `/t/th-done` )
             // Works mid-typing too
@@ -1042,6 +1054,27 @@ try {
         assert.match( grouped.tooltip, /babysit/ )
         await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.group_repo === true )
         await page.waitForSelector( `[aria-label="New thread in babysit"]` )
+
+        // The group's "+" already picked the repo: the sheet starts on its chip, typing the message
+        await page.$eval( `[aria-label="New thread in babysit"]`, button => button.click() )
+        await page.waitForSelector( `dialog [aria-label="Repo: babysit, change"]` )
+        await page.waitForFunction( () => document.activeElement?.id === `first-message` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+    } )
+
+    await step( `sections: an older dispatcher (no sections feature) keeps section defaults, Threads keeps its view`, async () => {
+        await go( page, `/` )
+        fixture.set_fleet( { host_features: [ `prompts` ] } )
+        await page.waitForFunction( () => !document.querySelector( `button[aria-label="Group Loops by repo"]` ) )
+        assert.equal( await page.$( `button[aria-label="Group Archive by repo"]` ), null )
+        // Threads writes `view`, which every host takes; Select stays in every View menu
+        await page.waitForSelector( `button[aria-label="Group Threads by repo"]` )
+        await page.$eval( `button[aria-label="Loops view options"]`, button => button.click() )
+        const panel = await text_of( page, `[role="dialog"][aria-label="Loops view options"]` )
+        assert.doesNotMatch( panel, /Sort|Group by repo/ )
+        assert.match( panel, /Select threads/ )
+        await page.keyboard.press( `Escape` )
     } )
 
     await step( `sections: Loops and Archive sort and group on their own`, async () => {

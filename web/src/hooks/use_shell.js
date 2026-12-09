@@ -4,6 +4,7 @@ import { open_search } from '../components/molecules/SidebarSearch.jsx'
 import { mark_read } from '../modules/actions.js'
 import { get_state, set_ui, start_live, use_store } from '../modules/store.js'
 import { select_model } from '../modules/triage.js'
+import { MAC } from '../modules/format.js'
 
 /** Thread the keyboard acts on: the open one, else the list cursor. */
 const target_row = pathname => {
@@ -30,14 +31,18 @@ export const use_shortcuts = () => {
 
         const keydown = event => {
 
+            // The platform's command key: ⌘ on Apple, Ctrl elsewhere. On a Mac, Ctrl+K/B
+            // stay emacs kill-line / back-char while typing
+            const command = MAC ? event.metaKey : event.ctrlKey
+
             // ⌘K / Ctrl-K works everywhere, even mid-typing
-            if( ( event.metaKey || event.ctrlKey ) && event.key.toLowerCase() === `k` ) {
+            if( command && event.key.toLowerCase() === `k` ) {
                 event.preventDefault()
                 return set_ui( ui => ( { palette: !ui.palette } ) )
             }
 
             // ⌘B / Ctrl-B: the board, also mid-typing. An open dialog keeps its draft, so it wins
-            if( ( event.metaKey || event.ctrlKey ) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === `b` ) {
+            if( command && !event.altKey && !event.shiftKey && event.key.toLowerCase() === `b` ) {
                 if( document.querySelector( `dialog[open]` ) ) return
                 event.preventDefault()
                 return navigate( `/` )

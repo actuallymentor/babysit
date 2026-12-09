@@ -204,7 +204,7 @@ function ListsPane() {
             <span>Sort threads</span>
             <Segmented change={ sort => set_view( { sort } ) } label="Sort" options={ [ [ `recent`, `Recent` ], [ `state`, `State` ] ] } value={ view.sort } />
         </Row>
-        <Switch change={ group_repo => set_view( { group_repo } ) } checked={ view.group_repo } label="Group by repo" />
+        <Switch change={ group_repo => set_view( { group_repo } ) } checked={ view.group_repo } label="Group threads by repo" />
         <Hint>Synced to every device.</Hint>
     </>
 }

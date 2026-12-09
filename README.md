@@ -503,7 +503,7 @@ Stored as `web: roots:` in `~/.babysitrc.yaml` (comments kept). `web: { summarie
 | Archive | Close + keep: the session stops, clone/transcript/queue stay (prune skips them). Archive drawer shows clone size; **Wake** resumes (optionally with a first message), or schedule a wake time; **Unarchive** moves it to History |
 | Status report | On demand, never automatic: the thread's workhorse model (Claude Opus · `gpt-6.2-sol`) writes done · now · needs you · next from the journal, plan and queue; follow-up questions in the side chat. Opens as a modal from the header; the first open asks, reopening keeps the chat. **Outdated** pill (header icon + modal, one click for a new one) once the thread moves on: a plan step, a finished turn, or needs-you/stuck changes. ⚙ in the modal edits the prompt's tone/focus instructions (host prefs, all threads + devices; records + sections stay code-owned; Reset to default). Never typed into the session |
 | Brief | What finished, open asks, stuck threads since the last brief you saw; on demand only |
-| Keys | `j`/`k` move, `e` done → next, `c` new, `/` search, `⌘K` palette, `⌘B` board, `?` help; `⌘S`/`⌘Enter` launches from the new-thread sheet |
+| Keys | `j`/`k` move, `e` done → next, `c` new, `/` search, `⌘K` palette, `⌘B` board (Ctrl off Mac), `?` help; `⌘S`/`⌘Enter` launches from the new-thread sheet |
 
 Notifications are in-app only (badges, tab title). For pushes, use a YAML rule with a `command:`.
 

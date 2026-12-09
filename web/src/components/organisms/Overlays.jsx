@@ -17,6 +17,7 @@ import { dismiss_toast, set_ui, use_store, watch_session } from '../../modules/s
 import { use_model } from '../../modules/triage.js'
 import { accepts_keys, key_of, text_batches } from '../../modules/terminal_keys.js'
 import { use_remembered_open } from '../../hooks/use_section_open.js'
+import { MAC } from '../../modules/format.js'
 
 // ── Toasts ──────────────────────────────────────────────────────────
 
@@ -416,8 +417,9 @@ export const SHORTCUTS = [
     [ `e`, `Done: mark read, then the next one that needs you` ],
     [ `c`, `New thread` ],
     [ `/`, `Search threads` ],
-    [ `⌘K`, `Command palette` ],
-    [ `⌘B`, `Board` ],
+    [ MAC ? `⌘K` : `Ctrl+K`, `Command palette` ],
+    [ MAC ? `⌘B` : `Ctrl+B`, `Board` ],
+    [ `↑ / ↓`, `Recall sent messages (empty composer)` ],
     [ `?`, `This help` ],
     [ `Esc`, `Close a dialog, leave a field` ],
 ]

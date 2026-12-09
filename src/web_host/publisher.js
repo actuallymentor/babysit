@@ -385,8 +385,8 @@ export const create_publisher = ( {
                 version,
                 // Request kinds this dispatcher runs: the web gates wake/unarchive on it
                 host_kinds: [ ...HOST_KINDS ],
-                // Prefs features this dispatcher validates: the web hides saved prompts without `prompts`
-                host_features: [ `prompts` ],
+                // Prefs features this dispatcher validates: the web hides saved prompts / section views without them
+                host_features: [ `prompts`, `sections` ],
             } )
             // Top-level fields: the web server reads `notify`, `pins`, … directly
             offer( `prefs`, prefs )

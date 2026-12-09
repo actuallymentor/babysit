@@ -97,7 +97,7 @@ export const model_label = model => {
 }
 
 // Apple keyboards say ⌘ where everyone else says Ctrl
-const MAC = typeof navigator !== `undefined` && /Mac|iP(hone|ad)/.test( navigator.platform )
+export const MAC = typeof navigator !== `undefined` && /Mac|iP(hone|ad)/.test( navigator.platform )
 
 /**
  * A shortcut hint in the viewer's keyboard words, e.g. `⌘ Enter` / `Ctrl Enter`.

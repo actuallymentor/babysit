@@ -6,6 +6,7 @@ import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { glyph_state, matches, use_model } from '../../modules/triage.js'
 import { get_state, patch_prefs, set_ui } from '../../modules/store.js'
+import { MAC } from '../../modules/format.js'
 
 const Dialog = styled.dialog`
     background: var(--surface);
@@ -57,12 +58,12 @@ export function Palette() {
     const commands = useMemo( () => [
         { id: `new`, icon: Plus, label: `New thread`, hint: `c`, run: () => set_ui( { sheet: {} } ) },
         ...current ? thread_menu( current, { navigate, in_thread: current.thread_id === pathname.match( /^\/t\/([^/]+)/ )?.[ 1 ], inline: false } ).filter( item => !item.disabled ).map( item => ( { ...item, id: `thread-${ item.id }`, label: `${ item.label.replace( /…$/, `` ) }: ${ current.name }` } ) ) : [],
-        { id: `board`, icon: Columns3, label: `Go to Board`, hint: `⌘B`, run: () => navigate( `/` ) },
+        { id: `board`, icon: Columns3, label: `Go to Board`, hint: MAC ? `⌘B` : `Ctrl+B`, run: () => navigate( `/` ) },
         { id: `settings`, icon: SettingsIcon, label: `Settings`, run: () => set_ui( { settings: `appearance` } ) },
         { id: `usage`, icon: Gauge, label: `Usage and host`, run: () => set_ui( { settings: `system` } ) },
         { id: `brief`, icon: Newspaper, label: `Open brief`, run: () => set_ui( { brief: true } ) },
-        { id: `sort`, icon: SortAsc, label: `Sort by ${ view.sort === `recent` ? `state` : `recent` }`, run: () => patch_prefs( { view: { ...view, sort: view.sort === `recent` ? `state` : `recent` } } ) },
-        { id: `group`, icon: FolderGit2, label: view.group_repo ? `Stop grouping by repo` : `Group by repo`, run: () => patch_prefs( { view: { ...view, group_repo: !view.group_repo } } ) },
+        { id: `sort`, icon: SortAsc, label: `Threads: sort by ${ view.sort === `recent` ? `state` : `recent` }`, run: () => patch_prefs( { view: { ...view, sort: view.sort === `recent` ? `state` : `recent` } } ) },
+        { id: `group`, icon: FolderGit2, label: view.group_repo ? `Threads: stop grouping by repo` : `Threads: group by repo`, run: () => patch_prefs( { view: { ...view, group_repo: !view.group_repo } } ) },
         { id: `rail`, icon: PanelLeft, label: view.rail ? `Expand sidebar` : `Collapse sidebar to rail`, run: () => patch_prefs( { view: { ...view, rail: !view.rail } } ) },
         { id: `help`, icon: Keyboard, label: `Keyboard shortcuts`, hint: `?`, run: () => set_ui( { help: true } ) },
     ], [ current, view ] )
