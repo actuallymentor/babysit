@@ -157,7 +157,8 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
     const [ own_sends, set_own_sends ] = useState( [] )
     const recallable = message_history( [ ...history, ...own_sends ] )
     const caret_ref = useRef( null )
-    const remember_own = sent => set_own_sends( current => [ ...current, { text: sent, at: Date.now() } ] )
+    // Stamped when the send started, so a slow response never outranks later messages
+    const remember_own = ( sent, at ) => set_own_sends( current => [ ...current, { text: sent, at } ] )
     const { prefs, fleet } = use_model()
 
     // While browsing, the stored draft is the stashed one, never a recalled message
@@ -189,7 +190,7 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
 
     // Clear only what was sent: anything typed or attached while the request
     // was in flight stays in the composer
-    const reset = ( sent_text, sent_attachments ) => {
+    const reset = ( sent_text, sent_attachments, sent_at ) => {
         // Only when the box still holds what was sent: browsing restarts, and a
         // draft stashed by ↑ comes back instead of being lost with the recall
         if( editor.current?.value === sent_text ) {
@@ -200,11 +201,11 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         set_attachments( current => current.filter( attachment => !sent_attachments.includes( attachment ) ) )
         set_queueing( false )
         request_ref.current = null
-        remember_own( sent_text )
+        remember_own( sent_text, sent_at )
     }
 
     const attempt = async ( operation, label ) => {
-        const sent = [ text, attachments ]
+        const sent = [ text, attachments, Date.now() ]
         set_sending( true )
         try {
             await submit( operation, { label } )
@@ -258,10 +259,11 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
 
     const keydown = event => {
         // Plain ↑/↓ walk the history; modifiers keep their selection meaning
-        const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey && !event.isComposing
+        const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey && !event.nativeEvent.isComposing
         if( plain && [ `ArrowUp`, `ArrowDown` ].includes( event.key ) ) return recall( event )
         // Shift+Enter is a newline; ⌘/Ctrl+Shift+Enter queues for idle
-        if( event.key !== `Enter` || event.isComposing ) return
+        // React's synthetic event has no isComposing: read the native one
+        if( event.key !== `Enter` || event.nativeEvent.isComposing ) return
         if( event.shiftKey && !event.metaKey && !event.ctrlKey ) return
         if( coarse && !event.metaKey && !event.ctrlKey ) return
         event.preventDefault()
@@ -303,7 +305,9 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         if( quick_ref.current ) return
         quick_ref.current = true
         set_quick_busy( true )
-        if( prompt.id !== prefs.last_prompt ) patch_prefs( { last_prompt: prompt.id } )
+        // Always written: another device may have moved the default since this one last heard
+        patch_prefs( { last_prompt: prompt.id } )
+        const sent_at = Date.now()
         const body = prompt.body.trim()
         const operation = live ? message_op( session, body, [] )
             : wakes ? host_op( `wake`, { thread_id, text: body } )
@@ -311,7 +315,7 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         if( live ) remember_send( operation.body.request_id, body, session.session_id )
         try {
             await submit( operation, { label: prompt.name } )
-            remember_own( body )
+            remember_own( body, sent_at )
             if( live ) refresh_detail( session.session_id )
         } catch ( error ) {
             toast( `${ prompt.name }: ${ error.message }`, { error: true } )
