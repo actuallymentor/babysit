@@ -444,7 +444,7 @@ export const start_monitor = async ( {
             let rule_timer = null
             if( idle_rule ) {
                 const deadline = agent_status === `waiting` ? `idle` : idle_tracker.get_deadline( idle_timeout_for( idle_rule, config ) )
-                if( agent_status === `idle` && Number.isFinite( deadline ) ) rule_timer = { at_s: deadline, wait_s: idle_timeout_for( idle_rule, config ) }
+                if( agent_status === `idle` && can_type && Number.isFinite( deadline ) ) rule_timer = { at_s: deadline, wait_s: idle_timeout_for( idle_rule, config ) }
                 if( deadline !== null && deadline !== last_written_deadline ) {
                     write_loop_deadline_fn( deadline )
                     last_written_deadline = deadline

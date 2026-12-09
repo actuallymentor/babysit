@@ -455,15 +455,18 @@ export const create_thread_runtime = ( {
      */
     const loop_timer = () => {
         const repeat = ( queue.items || [] ).find( item => item.trigger === `repeat` && item.state === `pending` )
-        // No repeat item: a yaml idle rule's own deadline, as `babysit watch` shows it
-        if( !repeat ) return rule_timer && !frozen
+        // A one-off that would go first, asked as if ready forever (the loop's own wait
+        // infinite), so only queue order decides; null or the loop itself means nothing's ahead
+        const next_up = select_queue_item( queue, { readiness: { ready: true, blocked: null }, ready_for_s: Infinity, loop_idle_s: Infinity, now: now(), frozen: false } )
+
+        // No repeat item: a yaml idle rule's own deadline, as `babysit watch` shows it,
+        // while it can fire: ready (no dialog, draft or hold) and no queued message first
+        if( !repeat ) return rule_timer && !frozen && readiness.ready && !next_up
             ? { loop_at: new Date( rule_timer.at_s * 1_000 ).toISOString(), loop_idle_s: Math.round( rule_timer.wait_s ) }
             : { loop_at: null, loop_idle_s: null }
         const loop_idle_s = Math.round( repeat_wait_s( repeat, loop_idle_timeout( rules, config ) ) )
-        // Something queued goes first: the loop's turn comes after it, at no known time.
-        // Asked as if ready forever, so only queue order (not readiness) decides
-        const next_up = select_queue_item( queue, { readiness: { ready: true, blocked: null }, ready_for_s: Infinity, loop_idle_s, now: now(), frozen: false } )
-        const counting = !queue.paused && !frozen && readiness.ready && ready_since !== null && next_up?.item.id === repeat.id
+        // Something queued goes first: the loop's turn comes after it, at no known time
+        const counting = !queue.paused && !frozen && readiness.ready && ready_since !== null && ( !next_up || next_up.item.id === repeat.id )
         return { loop_at: counting ? new Date( ready_since + loop_idle_s * 1_000 ).toISOString() : null, loop_idle_s }
     }
 
@@ -624,7 +627,7 @@ export const create_thread_runtime = ( {
                 op, ...item ? { item } : {}, ...item_id ? { item_id } : {}, ...to !== undefined ? { to } : {}, ...resolution ? { resolution } : {},
             }, { source: `web`, now, repo_key, root: store.root, asks_root: asks_store.root } )
             read_queue_cached()
-            return { add: `Queued`, update: `Updated`, remove: `Removed`, move: `Moved`, pause: `Queue paused`, resume: `Queue resumed`, clear: `Queue cleared`, ack_uncertain: resolution === `drop` ? `Dropped` : `Will resend` }[ op ]
+            return { add: `Queued`, update: `Updated`, remove: `Removed`, move: `Moved`, pause: `Queue paused`, resume: `Queue resumed`, clear: `Queue cleared`, ack_uncertain: resolution === `drop` ? `Dropped` : `Will resend`, run_loop: `Loop runs at the next idle` }[ op ]
         },
 
         /** The question this tick's pane shows (what the web card fingerprinted), or null */

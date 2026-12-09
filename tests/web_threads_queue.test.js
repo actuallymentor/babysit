@@ -9,6 +9,7 @@ import { assess_readiness, interruptible, needs_of } from '../src/threads/readin
 import { IDLE_SETTLE_S, create_queue_executor, select_queue_item } from '../src/queue/executor.js'
 import { next_clock_time, seed_thread_queue } from '../src/queue/seed.js'
 import { apply_queue_op, mutate_queue, new_queue_item, read_queue, settle_after_restart } from '../src/threads/queue.js'
+import { archive_thread } from '../src/threads/archive.js'
 
 const fixture = name => strip_ansi( readFileSync( new URL( `./fixtures/${ name }`, import.meta.url ), `utf8` ) )
 const claude = get_agent( `claude` )
@@ -282,6 +283,17 @@ describe( `queue delivery and seeding`, () => {
         const [ loop ] = read_queue( `t`, store ).items
         expect( loop ).toMatchObject( { state: `pending`, idle_s: 600 } )
         expect( loop.run_now ).toBeUndefined()
+    } )
+
+    it( `archiving cancels a pending Run now, as a pause does`, () => {
+        mutate_queue( `t`, queue => {
+            queue.items.push( new_queue_item( { id: `loop`, text: `Keep going`, trigger: `repeat` }, `loop` ) )
+            apply_queue_op( queue, { op: `run_loop`, item_id: `loop` } )
+        }, store )
+        archive_thread( `t`, store )
+        const queue = read_queue( `t`, store )
+        expect( queue.paused ).toBe( true )
+        expect( queue.items[ 0 ].run_now ).toBeUndefined()
     } )
 
     it( `seeds once: delete the loop item, restart, it stays deleted`, () => {

@@ -13,6 +13,9 @@ test( `time_left rounds up: seconds in the last minute, then minutes and hours`,
     assert.equal( time_left( 3 * 60_000 + 1 ), `4m` )
     assert.equal( time_left( 65 * 60_000 ), `1h 5m` )
     assert.equal( time_left( 2 * 3_600_000 ), `2h` )
+    // Rounded once, then split: never `1h 60m`
+    assert.equal( time_left( 3_600_000 + 59.5 * 60_000 ), `2h` )
+    assert.equal( time_left( 59.5 * 60_000 ), `1h` )
     assert.equal( time_left( -5 ), `0s` )
 } )
 
@@ -29,6 +32,12 @@ test( `Run now previews queued one-offs first, then the loop's next step`, () =>
         { label: `Queued first`, text: `Due already` },
         { label: `Loop, step 2 of 3`, text: `Fix what failed` },
     ] )
+} )
+
+test( `a multi-step one-off ahead previews only its remaining steps`, () => {
+    const loop = item( `loop`, { trigger: `repeat`, source: `loop` } )
+    const yaml = item( `yaml`, { source: `yaml`, text: `Done already\n===\nStill to do`, segment: 1 } )
+    assert.deepEqual( loop_run_prompts( [ yaml, loop ], loop, NOW ).map( prompt => prompt.text ), [ `Still to do`, `loop` ] )
 } )
 
 test( `a web-typed loop is one message, === and all`, () => {

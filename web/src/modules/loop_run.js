@@ -26,8 +26,11 @@ export const loop_run_prompts = ( items, repeat, now = Date.now() ) => {
     const step = Math.min( repeat.segment || 0, steps.length - 1 )
     const loop_label = steps.length > 1 ? `Loop, step ${ step + 1 } of ${ steps.length }` : `Loop`
 
+    // A multi-step one-off sends only its remaining steps
+    const first = ahead.flatMap( item => steps_of( item ).slice( item.segment || 0 ) )
+
     return [
-        ...ahead.map( item => ( { label: `Queued first`, text: item.text } ) ),
+        ...first.map( text => ( { label: `Queued first`, text } ) ),
         { label: loop_label, text: steps[ step ] ?? repeat.text },
     ]
 

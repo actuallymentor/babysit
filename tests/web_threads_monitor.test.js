@@ -274,6 +274,11 @@ describe( `thread runtime row facts`, () => {
         expect( runtime.state().queue ).toMatchObject( { loop_at: `2026-11-30T12:10:00.000Z`, loop_idle_s: 600 } )
         runtime.observe( { screen: CLAUDE_IDLE, activity: `running` } )
         expect( runtime.state().queue ).toMatchObject( { loop_at: null, loop_idle_s: null } )
+
+        // A queued message goes before the rule: no countdown
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle`, rule_timer: { at_s: Date.parse( `2026-11-30T12:10:00Z` ) / 1_000, wait_s: 600 } } )
+        runtime.queue( { op: `add`, item: { id: `first`, text: `Rebase first`, trigger: `idle` } } )
+        expect( runtime.state().queue.loop_at ).toBe( null )
     } )
 
     it( `publishes the newest TL;DR as preview, last activity and the next timed item`, () => {

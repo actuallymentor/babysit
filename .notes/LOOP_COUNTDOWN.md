@@ -8,3 +8,7 @@
 - User picked all recs; comment added "Run now" with a preview of the prompt(s) to be sent.
 - Host publishes `queue.loop_at`/`loop_idle_s`: repeat item = ready_since + `repeat_wait_s` (executor's own fn, so they can't drift); yaml idle-rule loops = monitor's `rule_timer` deadline.
 - Capability `loop_timer` gates the wait field + Run now (`run_loop` op sets `run_now`, spent on first delivered step).
+
+## Councils (2026-12-09)
+- Perspectives (5) + models (sol 6.2/6.1, terra, sonnet, haiku, gemini; elite astra 7.5) → fixes in PR #29.
+- Deliberate skips: Run-now stale-confirmation revision check (astra called it a mistake; needs protocol revision field), clock skew, tab-visibility clock pause, idle_s floor at operator timeout, host-rendered preview (%initial_prompt% raw), earliest-of(repeat, yaml rule) deadline.

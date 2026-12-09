@@ -45,9 +45,10 @@ export const countdown = ( at, now = Date.now() ) => {
  */
 export const time_left = ms => {
     if( ms < MINUTE ) return `${ Math.max( 0, Math.ceil( ms / 1_000 ) ) }s`
-    if( ms < HOUR ) return `${ Math.ceil( ms / MINUTE ) }m`
-    const minutes = Math.ceil( ms % HOUR / MINUTE )
-    return `${ Math.floor( ms / HOUR ) }h${ minutes ? ` ${ minutes }m` : `` }`
+    // Round the whole once, then split: 1h 59m 30s is `2h`, never `1h 60m`
+    const total = Math.ceil( ms / MINUTE )
+    if( total < 60 ) return `${ total }m`
+    return `${ Math.floor( total / 60 ) }h${ total % 60 ? ` ${ total % 60 }m` : `` }`
 }
 
 /** Clock time for timeline entries: `14:05`, with the day when not today. */

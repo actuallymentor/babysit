@@ -134,7 +134,7 @@ function LoopWait( { item, fallback_s, save } ) {
     }
     return <Wait title={ `Empty: the launch default${ fallback_s ? ` (${ fallback_s / 60 } min)` : `` }. This thread only` }>
         After idle
-        <input inputMode="decimal" max="1440" min="0.5" onBlur={ commit } onChange={ event => set_value( event.target.value ) } onKeyDown={ event => event.key === `Enter` && event.currentTarget.blur() } placeholder={ fallback_s ? String( fallback_s / 60 ) : `5` } step="0.5" type="number" value={ value } />
+        <input inputMode="decimal" max="1440" min="0.5" onBlur={ commit } onChange={ event => set_value( event.target.value ) } onKeyDown={ event => event.key === `Enter` && event.currentTarget.blur() } placeholder={ fallback_s ? String( fallback_s / 60 ) : `` } step="0.5" type="number" value={ value } />
         min
     </Wait>
 }
@@ -287,7 +287,8 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
         if( ok ) run( { op: `run_loop`, item_id: item.id }, `Run loop now` )
     }
     // Default wait for the placeholder: what the host counts with, unless a Run now shortens it
-    const fallback_wait = item => !item.idle_s && !item.run_now ? session?.queue?.loop_idle_s : null
+    // (a Run now or a later === step publishes the 5s settle instead: no placeholder then)
+    const fallback_wait = item => !item.idle_s && !item.run_now && !item.segment ? session?.queue?.loop_idle_s : null
 
     const can_send_now = item => session?.live && session.status !== `frozen` && [ null, `background`, `unknown` ].includes( session.blocked ) && item.source !== `ask` && item.state === `pending`
         // A multi-step item (=== between steps) goes one step per idle; raw, it would resend done steps
