@@ -22,7 +22,7 @@ import { create_summarizer, session_model, summary_settings } from './summary.js
 import { REPORT_JOURNAL_ENTRIES, REPORT_MAX_TOKENS, REPORT_TIMEOUT_MS, create_reporter } from './report.js'
 import { create_titler } from './title.js'
 import { read_prefs, read_report_prompt } from '../web_host/prefs.js'
-import { mark_read } from '../tmux/session.js'
+import { mark_unread } from '../tmux/session.js'
 
 /**
  * The monitor's thread side, one per live launch: readiness, the message
@@ -103,7 +103,7 @@ const journal_digest = ( thread_id, store ) => read_journal( thread_id, { ...sto
  * @param {Function} [options.publishing] - () => whether the web bridge is open
  * @param {Function} [options.identity] - () => current native session id
  * @param {Function} [options.update_session_fn] - Session record writer (loop modifier sync)
- * @param {Object} [options.deps] - Seams: run_python, model, report_model, report_prompt, muted, mark_read_fn, rename, send_text_fn, now, store, asks_store, bridge_directory, settings
+ * @param {Object} [options.deps] - Seams: run_python, model, report_model, report_prompt, muted, mark_unread_fn, rename, send_text_fn, now, store, asks_store, bridge_directory, settings
  * @returns {Object} Thread runtime
  */
 export const create_thread_runtime = ( {
@@ -127,9 +127,9 @@ export const create_thread_runtime = ( {
         settings = summary_settings(),
         // Custom status report instructions, edited in the web (host prefs)
         report_prompt = () => read_report_prompt(),
-        // Muted replies (host prefs): a turn ending in one leaves the session read
+        // Muted replies (host prefs): a turn whose replies all match stays read
         muted = () => read_prefs().muted,
-        mark_read_fn = mark_read,
+        mark_unread_fn = mark_unread,
         // Host launches read the user's own store with the launch's python
         run_python = is_host_session( session ) ? host_python( { python: session.host_launch?.python } )
             : session.container_id ? container_python( session.container_id ) : null,
@@ -212,17 +212,30 @@ export const create_thread_runtime = ( {
 
     // ── Ingest ──────────────────────────────────────────────────────
 
+    // Unread verdicts (muted replies). The monitor defers the unread stamp to
+    // the thread when it can read transcripts: `turn_finished` (its old stamp
+    // point) asks for a flush that settles it. Counters tie a verdict to its turn
+    let turns_finished = 0
+    let turns_started = 0
+    let turn_replies = []
+
     /**
-     * A turn that ended in a muted reply ("idle") stays read: the monitor
-     * stamped unread at running → idle, before this ingest journaled the
-     * reply, so clear it here. Only a reply answering the newest prompt counts.
+     * Stamp unread for a finished turn unless every reply it journaled is
+     * muted. A newer finish since this flush started settles for both (its
+     * replies add to these); a new turn since then supersedes it, as a new
+     * turn clears unread at the monitor. No replies read (transcript lag, a
+     * failed read) stamps unread: never hide what wasn't seen.
+     * @param {{ finished: number, started: number }} snapshot - Counters when the flush began
      * @returns {Promise<void>}
      */
-    const quiet_if_muted = async () => {
-        const last = read_journal( thread_id, { ...store, limit: 40 } ).findLast( entry => [ `user`, `reply` ].includes( entry.kind ) )
-        if( last?.kind !== `reply` || !session.tmux_session || !muted_reply( muted(), last.text ) ) return
-        await mark_read_fn( session.tmux_session )
-        mark_dirty()
+    const settle_unread = async snapshot => {
+        if( snapshot.finished !== turns_finished ) return
+        const replies = turn_replies
+        turn_replies = []
+        if( snapshot.started !== turns_started || !session.tmux_session ) return
+        const patterns = muted()
+        if( replies.length && replies.every( reply => muted_reply( patterns, reply.text ) ) ) return
+        await mark_unread_fn( session.tmux_session )
     }
 
     /**
@@ -230,26 +243,31 @@ export const create_thread_runtime = ( {
      * once more after it; `flush` sticks if any caller asked for it.
      * @param {Object} [options]
      * @param {boolean} [options.flush=false] - The turn is over
+     * @param {boolean} [options.settle=false] - Then decide the finished turn's unread stamp
      * @returns {Promise<void>}
      */
-    const wake = ( { flush = false } = {} ) => {
+    const wake = ( { flush = false, settle = false } = {} ) => {
         if( !run_python || closed && !flush ) return Promise.resolve()
         if( ingest_task ) {
-            ingest_again = { flush: flush || ingest_again?.flush }
+            ingest_again = { flush: flush || ingest_again?.flush, settle: settle || ingest_again?.settle }
             return ingest_task
         }
         ingested_at = now()
+        const snapshot = settle ? { finished: turns_finished, started: turns_started } : null
         ingest_task = ingest_source( { thread_id, agent: session.agent, ident: identity() || ``, roots, run_python, flush, store } )
             .then( result => {
+                turn_replies.push( ...result.entries.filter( entry => entry.kind === `reply` ) )
                 if( result.entries.length || result.tools.length || result.plan ) mark_dirty()
                 summarizer.add( result.digest )
                 titler.offer( result.entries )
                 // The TL;DR carries the reply's turn_id so the web pairs them exactly
                 if( flush ) summarizer.run( { turn_end: true, turn_id: result.entries.findLast( entry => entry.kind === `reply` )?.turn_id } )
                 else if( summarizer.due() ) summarizer.run()
-                if( flush ) return quiet_if_muted()
             } )
             .catch( error => log.debug( `Journal ingest failed for ${ thread_id }: ${ error.message }` ) )
+            // After the read, failed or not: a failed one leaves no replies, so unread
+            .then( () => snapshot && settle_unread( snapshot ) )
+            .catch( error => log.debug( `Unread verdict failed for ${ thread_id }: ${ error.message }` ) )
             .finally( () => {
                 ingest_task = null
                 const again = ingest_again
@@ -649,6 +667,20 @@ export const create_thread_runtime = ( {
             const verdict = await summarizer.run( { force: true, idle: readiness.ready } )
             mark_dirty()
             return verdict?.cached ? `cached` : verdict ? `refreshed` : `failed`
+        },
+
+        /** Whether this thread stamps unread itself (it can read the transcript) */
+        judges_unread: () => Boolean( run_python ),
+
+        /** The monitor saw a turn finish (its unread stamp point): read the replies, then decide */
+        turn_finished() {
+            turns_finished++
+            wake( { flush: true, settle: true } )
+        },
+
+        /** The monitor saw a new turn start: an unsettled verdict is moot */
+        turn_started() {
+            turns_started++
         },
 
         /** Whether a pending repeat item (the loop) will nudge an idle agent */

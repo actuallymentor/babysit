@@ -433,6 +433,19 @@ export const start_monitor = async ( {
                 session_name,
                 agent_status,
                 last_agent_status,
+                // A thread that reads the transcript stamps unread itself once it
+                // has the turn's replies: all muted ("idle") leaves it read
+                ...thread?.judges_unread?.() ? {
+                    mark: async ( name, options ) => {
+                        const marked = await mark_idle( name, { ...options, unread: false } )
+                        if( options.finished ) thread.turn_finished()
+                        return marked
+                    },
+                    clear: name => {
+                        thread.turn_started()
+                        return mark_read( name )
+                    },
+                } : {},
             } )
 
             // The status bar names the model; a changed screen reading publishes once

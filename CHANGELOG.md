@@ -5,7 +5,7 @@
 ### Added
 - Web (0.61.0): muted replies (⚙ Settings → Muted replies, host prefs `muted`, synced; default `idle`). A matching agent reply folds into one quiet "N muted replies" line you can open; loop prompts and loop delivery lines fold with it. Your own messages (and queued items, answers, and any prompt only guessed to be the loop's) always stay. Run numbers count muted runs. Board cards and the Brief never show a muted reply as their text; a muted last reply with no journal still gets its line. Only an exact text match or explicit metadata proves a prompt came from the loop: anything guessed stays visible. Muting applies only while the host advertises it (a downgraded host can't leave an uneditable list in force)
 - Patterns: plain text = the whole reply (case and outer punctuation ignored); `/regex/flags` (i/m/s/u) tests replies up to 500 characters and keeps to a grammar a browser can't get stuck on: one repeat (`*` `+` `?` `{}`), never on a group, four `|` at most, no backreferences. Also rejected: no letter or digit, multi-line, over 200 characters, duplicates, more than 32. The host drops junk entries from a hand-edited store on read
-- A turn ending in a muted reply no longer marks the session unread, so it stays out of Needs you and its notifications (host matcher `muted_reply` in protocol.js)
+- A turn whose replies are all muted no longer marks the session unread (no Needs you, no badge, no flash): the thread stamps unread itself once it has read the turn's replies; a turn with no reply read still goes unread
 - The dispatcher advertises `host_features: muted`; against an older host the web mutes nothing and asks you to update
 
 ### Changed

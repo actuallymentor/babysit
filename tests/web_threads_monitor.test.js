@@ -12,6 +12,8 @@ import { read_asks, repo_key_for, respond_ask } from '../src/asks/store.js'
 import { append_journal, read_journal, read_thread_meta, update_thread_meta } from '../src/threads/journal.js'
 import { mutate_queue, read_queue } from '../src/threads/queue.js'
 import { create_thread_runtime } from '../src/threads/runtime.js'
+import { host_python } from '../src/threads/ingest.js'
+import { execFileSync } from 'child_process'
 import { FORCE_FLOOR_MS, build_summary_prompt, create_summarizer, parse_summary } from '../src/threads/summary.js'
 import { build_report_prompt, create_reporter, parse_report } from '../src/threads/report.js'
 import { DEFAULT_REPORT_PROMPT, muted_reply } from '../src/web_bridge/protocol.js'
@@ -1006,32 +1008,99 @@ describe( `where-we're-at refresh action`, () => {
         expect( muted_reply( [], `idle` ) ).toBe( false )
     } )
 
-    const quiet_runtime = ( muted, cleared ) => create_thread_runtime( {
-        session: { babysit_id: `b-q`, thread_id: `t-q`, agent: `opencode`, tmux_session: `babysit-q`, original_pwd: join( dir, `repo` ) },
-        agent: get_agent( `opencode` ), config: {}, rules: [], workspace: join( dir, `repo` ),
-        deps: {
-            now: () => Date.parse( `2026-11-30T12:00:00Z` ), store: { root: join( dir, `threads` ) }, asks_store: { root: join( dir, `asks` ) }, bridge_directory: join( dir, `bridge` ),
-            run_python: async () => `{}`, model: null, settings: { enabled: false },
-            muted: () => muted, mark_read_fn: async name => cleared.push( name ),
-        },
-    } )
+    describe( `unread verdict (muted replies)`, () => {
 
-    it( `a turn ending in a muted reply leaves the session read`, async () => {
-        const store = { root: join( dir, `threads` ) }
-        append_journal( `t-q`, [ { kind: `user`, text: `Check the queue` }, { kind: `reply`, text: `Idle.` } ], store )
-        const cleared = []
-        await quiet_runtime( [ `idle` ], cleared ).close()
-        expect( cleared ).toEqual( [ `babysit-q` ] )
-    } )
+        const ident = `11111111-2222-3333-4444-555555555555`
+        const at = `2026-11-30T10:00:00.000Z`
+        const user = ( uuid, content ) => ( { type: `user`, uuid, timestamp: at, message: { role: `user`, content } } )
+        const reply = ( uuid, id, text ) => ( { type: `assistant`, uuid, timestamp: at, message: { id, role: `assistant`, content: [ { type: `text`, text } ], usage: { input_tokens: 1, output_tokens: 1 } } } )
 
-    it( `an unmuted reply, or a prompt still unanswered, stays unread`, async () => {
-        const store = { root: join( dir, `threads` ) }
-        append_journal( `t-q`, [ { kind: `user`, text: `Check the queue` }, { kind: `reply`, text: `Fixed two bugs.` } ], store )
-        const cleared = []
-        await quiet_runtime( [ `idle` ], cleared ).close()
-        append_journal( `t-q`, [ { kind: `reply`, text: `Idle.` }, { kind: `user`, text: `Now deploy` } ], store )
-        await quiet_runtime( [ `idle` ], cleared ).close()
-        expect( cleared ).toEqual( [] )
+        // Real transcript ingest (host python), in-flight counted so tests can drain it
+        const setup = ( muted = [ `idle` ] ) => {
+            const projects = join( dir, `projects` )
+            mkdirSync( join( projects, `-workspace` ), { recursive: true } )
+            const file = join( projects, `-workspace`, `${ ident }.jsonl` )
+            const write = records => writeFileSync( file, records.map( record => `${ JSON.stringify( record ) }\n` ).join( `` ), { flag: `a` } )
+            const python = host_python( { run_command: async ( command, args ) => execFileSync( command, args, { encoding: `utf8` } ) } )
+            let inflight = 0
+            const stamped = []
+            const runtime = create_thread_runtime( {
+                session: { babysit_id: `b-q`, thread_id: `t-q`, agent: `claude`, tmux_session: `babysit_q`, original_pwd: join( dir, `repo` ) },
+                agent: get_agent( `claude` ), config: {}, rules: [], workspace: join( dir, `repo` ), identity: () => ident,
+                deps: {
+                    store: { root: join( dir, `threads` ) }, asks_store: { root: join( dir, `asks` ) }, bridge_directory: join( dir, `bridge` ),
+                    roots: [ projects ], model: null, settings: { enabled: false }, muted: () => muted,
+                    run_python: async ( ...args ) => {
+                        inflight++
+                        try {
+                            return await python( ...args )
+                        } finally {
+                            inflight--
+                        }
+                    },
+                    mark_unread_fn: async name => stamped.push( name ),
+                },
+            } )
+            const drain = async () => {
+                do await new Promise( resolve => setTimeout( resolve, 30 ) )
+                while( inflight )
+                await new Promise( resolve => setTimeout( resolve, 30 ) )
+            }
+            return { runtime, write, stamped, drain }
+        }
+
+        it( `a turn whose replies are all muted stays read; a real reply stamps unread`, async () => {
+            const { runtime, write, stamped, drain } = setup()
+            expect( runtime.judges_unread() ).toBe( true )
+            write( [ user( `u1`, `check the queue` ), reply( `a1`, `m1`, `Idle.` ) ] )
+            runtime.turn_finished()
+            await drain()
+            expect( stamped ).toEqual( [] )
+            runtime.turn_started()
+            write( [ user( `u2`, `check again` ), reply( `a2`, `m2`, `Fixed two bugs.` ) ] )
+            runtime.turn_finished()
+            await drain()
+            expect( stamped ).toEqual( [ `babysit_q` ] )
+        } )
+
+        it( `a turn with no reply read stamps: an old muted reply proves nothing`, async () => {
+            const { runtime, write, stamped, drain } = setup()
+            write( [ user( `u1`, `go` ), reply( `a1`, `m1`, `idle` ) ] )
+            runtime.turn_finished()
+            await drain()
+            expect( stamped ).toEqual( [] )
+            runtime.turn_started()
+            // Nothing new in the transcript: an old muted reply proves nothing
+            runtime.turn_finished()
+            await drain()
+            expect( stamped ).toEqual( [ `babysit_q` ] )
+        } )
+
+        it( `a newer finish settles both turns once; a started turn drops the verdict`, async () => {
+            const { runtime, write, stamped, drain } = setup()
+            write( [ user( `u1`, `go` ), reply( `a1`, `m1`, `Idle.` ) ] )
+            runtime.turn_finished()
+            // Finishes while the first read runs: one verdict over both turns' replies
+            write( [ user( `u2`, `go` ), reply( `a2`, `m2`, `Shipped it.` ) ] )
+            runtime.turn_finished()
+            await drain()
+            expect( stamped ).toEqual( [ `babysit_q` ] )
+            write( [ user( `u3`, `go` ), reply( `a3`, `m3`, `Done, look.` ) ] )
+            runtime.turn_finished()
+            runtime.turn_started()
+            await drain()
+            expect( stamped ).toEqual( [ `babysit_q` ] )
+        } )
+
+        it( `without a transcript reader the monitor keeps stamping`, () => {
+            const runtime = create_thread_runtime( {
+                session: { babysit_id: `b-n`, thread_id: `t-n`, agent: `claude`, original_pwd: join( dir, `repo` ) },
+                agent: get_agent( `claude` ), config: {}, rules: [], workspace: join( dir, `repo` ),
+                deps: { store: { root: join( dir, `threads` ) }, asks_store: { root: join( dir, `asks` ) }, bridge_directory: join( dir, `bridge` ), run_python: null, model: null, settings: { enabled: false } },
+            } )
+            expect( runtime.judges_unread() ).toBe( false )
+        } )
+
     } )
 
 } )
