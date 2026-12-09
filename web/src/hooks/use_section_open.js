@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 const KEY = `babysit.sections`
 
@@ -57,5 +57,55 @@ export const use_section_open = ( id, fallback = true ) => {
     }
 
     return { open, onToggle }
+
+}
+
+const FOLDS_KEY = `babysit.repo_folds`
+
+// Browser storage may be blocked (private mode, previews): fall back to memory
+const read_folds = () => {
+    try {
+        return new Set( JSON.parse( localStorage.getItem( FOLDS_KEY ) || `[]` ) )
+    } catch {
+        return new Set()
+    }
+}
+
+/**
+ * Folded repo groups across the sidebar, remembered per device. Ids are
+ * `<section>:<repo_key>`, so Loops and Threads fold the same repo apart.
+ * Storage is the source of truth (memory only when it is unavailable), and
+ * other tabs' changes arrive through the `storage` event.
+ * @returns {[Set<string>, Function]} Folded ids and a toggle( id )
+ */
+export const use_folded_repos = () => {
+
+    const [ folded, set_folded ] = useState( read_folds )
+
+    useEffect( () => {
+        const sync = event => event.key === FOLDS_KEY && set_folded( read_folds() )
+        window.addEventListener( `storage`, sync )
+        return () => window.removeEventListener( `storage`, sync )
+    }, [] )
+
+    // Side effects stay out of the state updater: StrictMode runs updaters twice
+    const toggle = id => {
+        let stored = null
+        try {
+            stored = JSON.parse( localStorage.getItem( FOLDS_KEY ) || `[]` )
+        } catch {
+            // Storage unavailable: fold from memory for this page load
+        }
+        const next = new Set( stored ?? folded )
+        next.has( id ) ? next.delete( id ) : next.add( id )
+        try {
+            localStorage.setItem( FOLDS_KEY, JSON.stringify( [ ...next ] ) )
+        } catch {
+            // Storage unavailable: the fold lasts this page load only
+        }
+        set_folded( next )
+    }
+
+    return [ folded, toggle ]
 
 }

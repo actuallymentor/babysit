@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.34.0 — 2026-12-09
+
+### Added
+- Web sidebar: Needs you, Loops and Archive each sort and group by repo on their own (folder toggle + View menu per section); defaults group all but Needs you
+- Section sorts: Needs you Priority·Recent, Loops Next run·Recent·State, Archive Archived·Wakes next·Size
+- Repo groups fold (chevron, remembered per device; folded rows leave j/k)
+- Search tokens in every section: `repo:` `agent:` `label:` `is:pinned|loop|needs|running|waiting|idle|archived` (labels and pins match closed threads too)
+- Collapsed-rail flyouts group like their section
+
+### Changed
+- Synced prefs gain a top-level `sections` key; patches carry only the changed field and the host merges per section and field, so devices never revert each other
+- Search placeholder hints the tokens; folded repo groups open while searching
+
+### Fixed
+- Web: quick successive preference toggles no longer blink back until the host catches up; a refused change rolls back at once
+- Web: a sort or grouping change shows at once, even while the pointer holds the list still
+
 ## 2.33.2 — 2026-12-09
 
 ### Fixed

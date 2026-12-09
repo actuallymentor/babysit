@@ -1,5 +1,5 @@
 import { WEB_PREFS_PATH } from '../utils/paths.js'
-import { MAX_NOTES, NOTIFY_LEVELS, validate_prefs_patch } from '../web_bridge/protocol.js'
+import { MAX_NOTES, NOTIFY_LEVELS, SECTION_SORTS, validate_prefs_patch } from '../web_bridge/protocol.js'
 import { mutate_json_store, read_json_store } from './json_store.js'
 
 /**
@@ -16,6 +16,7 @@ export const default_prefs = () => ( {
     label_colors: {},
     notes: {},
     view: { sort: `recent`, group_repo: true, rail: false, board: false, where_rail: true, include_loops: false, include_quiet: false },
+    sections: {},
     notify: {},
     last_active_at: null,
     brief_seen_at: null,
@@ -35,6 +36,12 @@ const shed_legacy = prefs => {
     return shed
 }
 
+// Stored sections: plain objects under known ids only; anything else (hand edits, junk) is dropped
+const is_plain = value => !!value && typeof value === `object` && !Array.isArray( value )
+const known_sections = sections => is_plain( sections )
+    ? Object.fromEntries( Object.entries( sections ).filter( ( [ id, section ] ) => Object.hasOwn( SECTION_SORTS, id ) && is_plain( section ) ) )
+    : {}
+
 /**
  * @param {Object} [options]
  * @param {string} [options.path=WEB_PREFS_PATH] - Store file
@@ -43,8 +50,9 @@ const shed_legacy = prefs => {
 export const read_prefs = ( { path = WEB_PREFS_PATH } = {} ) => {
     const stored = shed_legacy( read_json_store( path, default_prefs ) )
     const defaults = default_prefs()
-    return { ...defaults, ...stored, view: { ...defaults.view, ...stored.view } }
+    return { ...defaults, ...stored, view: { ...defaults.view, ...stored.view }, sections: known_sections( stored.sections ) }
 }
+
 
 /**
  * Custom status report instructions, or null for the default. A hand-edited
@@ -81,7 +89,7 @@ export const merge_notes = ( notes = {}, changes = {}, now = Date.now() ) => {
 }
 
 /**
- * Apply a validated patch: each top-level key replaces, `view` and `notes` merge.
+ * Apply a validated patch: each top-level key replaces; `view`, `notes` and `sections` (per id) merge.
  * @param {Object} patch - See protocol.validate_prefs_patch
  * @param {Object} [options]
  * @param {string} [options.path=WEB_PREFS_PATH] - Store file
@@ -91,11 +99,16 @@ export const patch_prefs = ( patch, { path = WEB_PREFS_PATH } = {} ) => {
     validate_prefs_patch( patch )
     return mutate_json_store( path, stored => {
         const prefs = shed_legacy( stored )
-        const { view, notes, ...rest } = patch
+        const { view, notes, sections, ...rest } = patch
         Object.assign( prefs, rest )
 
         // Older clients still send `density`: accepted by the validator, never stored
         if( view ) prefs.view = shed_legacy( { view: { ...prefs.view, ...view } } ).view
+        // Per section, then per field: a device changing Loops never reverts another device's Archive
+        if( sections ) {
+            const stored_sections = known_sections( prefs.sections )
+            prefs.sections = { ...stored_sections, ...Object.fromEntries( Object.entries( sections ).map( ( [ id, section ] ) => [ id, { ...stored_sections[ id ], ...section } ] ) ) }
+        }
         if( notes ) prefs.notes = merge_notes( prefs.notes, notes )
         return prefs
     }, { fallback: default_prefs } )

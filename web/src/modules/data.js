@@ -4,6 +4,7 @@
  */
 import { api } from './api.js'
 import { normalize_question } from './question.js'
+import { SECTION_IDS, normalize_section } from './sections.js'
 
 // ── Small helpers ───────────────────────────────────────────────────
 
@@ -243,6 +244,8 @@ export const normalize_prefs = raw => {
             include_loops: view.include_loops === true,
             include_quiet: view.include_quiet === true,
         },
+        // Per-section sort and grouping; Threads keeps view.sort / view.group_repo
+        sections: Object.fromEntries( SECTION_IDS.map( id => [ id, normalize_section( id, object( raw?.sections )[ id ] ) ] ) ),
         notify: object( raw?.notify ),
         last_active_at: time( raw?.last_active_at ),
         brief_seen_at: time( raw?.brief_seen_at ),

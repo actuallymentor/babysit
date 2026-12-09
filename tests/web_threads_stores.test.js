@@ -210,6 +210,30 @@ describe( `receipts and prefs`, () => {
         expect( () => patch_prefs( { view: { include_loops: `yes` } }, { path } ) ).toThrow( /include_loops/ )
     } )
 
+    it( `stores per-section views whole, apart from the Threads view`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        expect( read_prefs( { path } ).sections ).toEqual( {} )
+        patch_prefs( { view: { sort: `state` } }, { path } )
+        patch_prefs( { sections: { loops: { sort: `next`, group_repo: false }, archive: { sort: `size`, group_repo: true } } }, { path } )
+        const prefs = read_prefs( { path } )
+        expect( prefs.sections ).toEqual( { loops: { sort: `next`, group_repo: false }, archive: { sort: `size`, group_repo: true } } )
+        expect( prefs.view.sort ).toBe( `state` )
+        // A section takes only its own sorts
+        expect( () => patch_prefs( { sections: { needs: { sort: `size` } } }, { path } ) ).toThrow( /Invalid sort/ )
+        // Per id and per field: a partial patch from another device keeps the rest
+        patch_prefs( { sections: { needs: { sort: `recent` } } }, { path } )
+        patch_prefs( { sections: { loops: { sort: `state` } } }, { path } )
+        expect( read_prefs( { path } ).sections ).toEqual( { loops: { sort: `state`, group_repo: false }, archive: { sort: `size`, group_repo: true }, needs: { sort: `recent` } } )
+    } )
+
+    it( `drops malformed stored sections`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        writeFileSync( path, JSON.stringify( { sections: { loops: [ 1 ], bogus: { sort: `x` }, archive: { sort: `size` } } } ) )
+        expect( read_prefs( { path } ).sections ).toEqual( { archive: { sort: `size` } } )
+        writeFileSync( path, JSON.stringify( { sections: 5 } ) )
+        expect( read_prefs( { path } ).sections ).toEqual( {} )
+    } )
+
     it( `merges notes to self per thread, deletes on null and validates them`, () => {
         const path = join( make_directory(), `prefs.json` )
         expect( read_prefs( { path } ).notes ).toEqual( {} )

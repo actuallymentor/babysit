@@ -79,6 +79,8 @@ export const DELIVER = [ `idle`, `now` ]
 export const ATTACHMENT_TYPES = [ `png`, `jpg`, `webp`, `gif` ]
 export const REPORT_ROLES = [ `user`, `assistant` ]
 export const VIEW_SORTS = [ `recent`, `state` ]
+// Per-section sorts under prefs `sections` (mirrors web/src/modules/sections.js)
+export const SECTION_SORTS = { needs: [ `rank`, `recent` ], loops: [ `next`, `recent`, `state` ], archive: [ `archived`, `wake`, `size` ] }
 // Round 5 view toggles: where-we're-at rail, loops and quiet threads in Needs you / board
 export const VIEW_FLAGS = [ `where_rail`, `include_loops`, `include_quiet` ]
 
@@ -265,7 +267,7 @@ const QUEUE_OP_KEYS = {
  */
 export const validate_prefs_patch = patch => {
 
-    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `last_active_at`, `brief_seen_at`, `report_prompt` ], `preferences` )
+    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `last_active_at`, `brief_seen_at`, `report_prompt` ], `preferences` )
     if( !Object.keys( patch ).length ) fail( `Empty preferences patch` )
 
     if( patch.pins !== undefined ) {
@@ -307,6 +309,15 @@ export const validate_prefs_patch = patch => {
         if( patch.view.sort !== undefined && !is_one_of( patch.view.sort, VIEW_SORTS ) ) fail( `Invalid sort` )
         for( const flag of [ `group_repo`, `rail`, `board`, ...VIEW_FLAGS ] ) {
             if( patch.view[ flag ] !== undefined && typeof patch.view[ flag ] !== `boolean` ) fail( `Invalid ${ flag }` )
+        }
+    }
+    // Per-section sort and grouping, merged per id and field by the host (Threads stays in `view`)
+    if( patch.sections !== undefined ) {
+        exact_keys( patch.sections, [], Object.keys( SECTION_SORTS ), `sections` )
+        for( const [ id, section ] of Object.entries( patch.sections ) ) {
+            exact_keys( section, [], [ `sort`, `group_repo` ], `section` )
+            if( section.sort !== undefined && !is_one_of( section.sort, SECTION_SORTS[ id ] ) ) fail( `Invalid sort` )
+            if( section.group_repo !== undefined && typeof section.group_repo !== `boolean` ) fail( `Invalid group_repo` )
         }
     }
     if( patch.last_active_at !== undefined ) checked_time( patch.last_active_at )

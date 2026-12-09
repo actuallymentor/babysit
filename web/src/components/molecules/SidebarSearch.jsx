@@ -69,7 +69,8 @@ export function SearchField() {
                 event.stopPropagation()
                 close()
             } }
-            placeholder="Search threads"
+            placeholder="Search · repo: agent: label: is:"
+            title="Words match name, title, repo, preview. Tokens: repo:name agent:codex label:x is:pinned|loop|needs|running|waiting|idle|archived"
             ref={ input }
             type="search"
             value={ query }

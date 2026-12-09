@@ -4,6 +4,7 @@
  */
 import { apply_overrides, select_prefs, use_store } from './store.js'
 import { normalize_session } from './data.js'
+import { compile_query, live_facts } from './query.js'
 
 // ── Vocabulary ──────────────────────────────────────────────────────
 
@@ -191,12 +192,18 @@ export const group_rows = rows => {
     return [ ...groups.values() ]
 }
 
-/** Case-insensitive match over name, title, repo, labels and preview. */
-export const matches = ( row, query ) => {
-    if( !query ) return true
-    const haystack = [ row.name, row.session?.title, row.repo, row.session?.preview, row.session?.agent, ...row.labels ].join( ` ` ).toLowerCase()
-    return query.toLowerCase().split( /\s+/ ).every( word => haystack.includes( word ) )
+/**
+ * Search over name, title, repo, labels and preview, plus `repo:` `agent:`
+ * `label:` `is:` tokens (see modules/query.js): a live-row predicate,
+ * compiled once per query.
+ */
+export const row_matcher = query => {
+    const test = compile_query( query )
+    return row => test( { ...live_facts( row ), loop: is_loop( row.session ) } )
 }
+
+/** One-off `row_matcher` (the palette, small lists). */
+export const matches = ( row, query ) => row_matcher( query )( row )
 
 // ── Optimistic launches ─────────────────────────────────────────────
 
