@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.34.0 — 2026-12-09
+
+### Added
+- Web composer history: ↑ in an empty box or at the first character walks back through your sent messages, ↓ at the end walks forward; an unsent draft is kept and comes back past the newest. Edits to recalled messages stick until you send
+- Web saved prompts: ⚡ pill in the composer quicksends the last used prompt (synced across devices); its ▾ sends another or opens the editor (name + body, up to 32). Needs `babysit update` on the host: older dispatchers reject the new prefs keys
+
 ## 2.33.2 — 2026-12-09
 
 ### Fixed

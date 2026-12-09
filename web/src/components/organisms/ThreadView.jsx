@@ -28,6 +28,7 @@ import { can, message_op, new_request_id } from '../../modules/data.js'
 import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
 import { key_label, next_keys, next_label, option_hint } from '../../modules/question.js'
 import { ago, AGENT_NAMES, duration, compact_number, model_label } from '../../modules/format.js'
+import { message_history } from '../../modules/history.js'
 import { use_desktop } from '../../hooks/use_media.js'
 
 // The conversation column; where we're at (⋯ menu) and the status report (header icon) open as modals
@@ -534,6 +535,11 @@ export function ThreadView( { thread_id } ) {
     const sends = ( detail?.pending || [] )
         .filter( entry => sent_send( entry.request_id ) && !dropped.includes( entry.request_id ) )
         .map( entry => ( { ...sent_send( entry.request_id ), ...entry } ) )
+    // ↑/↓ recall in the composer: what you said here, oldest first, sends not yet in the doc last
+    const history = message_history( [
+        ...( doc?.entries || [] ).filter( entry => entry.kind === `user` ).map( entry => entry.text ),
+        ...sends.map( entry => entry.text ),
+    ] )
     // Poll while a recent send has no final status yet (status changes move no revision)
     const settled = new Set( sends.filter( entry => !sending( entry ) ).map( entry => entry.request_id ) )
     const unsettled = Boolean( session_id ) && recent_sends( session_id ).some( request_id => !settled.has( request_id ) )
@@ -777,6 +783,7 @@ export function ThreadView( { thread_id } ) {
                     answer={ answer }
                     chip={ queue_known && <QueueChip open={ queue_open && queued } queue={ queue } session={ session } toggle={ () => set_queue_open( !queue_open ) } /> }
                     clear_answer={ () => set_ui( { answer: null } ) }
+                    history={ history }
                     key={ thread_id }
                     session={ session }
                     textarea_ref={ composer_ref }

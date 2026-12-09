@@ -248,6 +248,9 @@ export const normalize_prefs = raw => {
         brief_seen_at: time( raw?.brief_seen_at ),
         // Custom status report instructions; null = the default (report_prompt.js)
         report_prompt: typeof raw?.report_prompt === `string` && raw.report_prompt.trim() ? raw.report_prompt : null,
+        // Saved prompts for the composer's quicksend; last_prompt is the default
+        prompts: list( raw?.prompts ).filter( prompt => prompt?.id && prompt?.body ).map( ( { id, name, body } ) => ( { id: text( id ), name: text( name ) || `Untitled`, body: text( body ) } ) ),
+        last_prompt: text( raw?.last_prompt ) || null,
     }
 }
 

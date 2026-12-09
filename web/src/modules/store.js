@@ -47,7 +47,7 @@ let state = {
     follows: {},
     // Launches sent but not yet live: optimistic sidebar/board rows (see launch())
     launches: [],
-    ui: { palette: false, help: false, sheet: null, brief: false, confirm: null, terminal: null, typing: false, selection: [] },
+    ui: { palette: false, help: false, prompts: false, sheet: null, brief: false, confirm: null, terminal: null, typing: false, selection: [] },
 }
 
 const listeners = new Set()

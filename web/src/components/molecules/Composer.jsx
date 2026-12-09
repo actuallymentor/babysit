@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, Clock, Hourglass, ImagePlus, ListPlus, MessageCircleQuestion, Repeat, Send, Sun, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ChevronDown, Clock, Hourglass, ImagePlus, ListPlus, MessageCircleQuestion, Pencil, Repeat, Send, Sun, X, Zap } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Popover } from './Popover.jsx'
 import { can, host_op, message_op, new_request_id, queue_op, upload_image } from '../../modules/data.js'
-import { refresh_detail, remember_send, submit, toast } from '../../modules/store.js'
+import { patch_prefs, refresh_detail, remember_send, set_ui, submit, toast } from '../../modules/store.js'
 import { read_draft, write_draft } from '../../modules/drafts.js'
 import { AGENT_NAMES, local_input_time, shortcut_hint } from '../../modules/format.js'
+import { fresh_history, history_step, message_history } from '../../modules/history.js'
+import { use_model } from '../../modules/triage.js'
 import { use_coarse } from '../../hooks/use_media.js'
 
 const MAX_BYTES = 16_384
@@ -48,7 +50,7 @@ const Bar = styled.div`
 
     > small { color: var(--muted); flex: 1; font-size: 0.75rem; min-width: 0; }
     > small:empty { display: none; }
-    > div:last-child { display: flex; gap: 0.5rem; margin-left: auto; }
+    > div:last-child { display: flex; gap: 0.5rem; margin-left: auto; min-width: 0; }
 
     /* Phones: the status line takes its own row above the actions */
     @media (max-width: 30rem) { > small { flex-basis: 100%; order: -1; } }
@@ -65,6 +67,17 @@ const Split = styled.div`
     > div > button:not(:disabled) { background: var(--primary); border-color: var(--primary) var(--primary) var(--primary) color-mix(in srgb, var(--on-primary) 35%, var(--primary)); color: var(--on-primary); }
     > div > button:not(:disabled):hover { background: color-mix(in srgb, black 12%, var(--primary)); }
     > div > button:disabled { border-left-color: transparent; }
+`
+
+// Saved prompt quicksend: an outline pill, the ▾ lists the others
+const Quick = styled.div`
+    display: inline-flex;
+    min-width: 0;
+
+    /* The name gives way first when the row is tight (phones) */
+    > button { border-radius: 999px 0 0 999px; flex-shrink: 1; max-width: 10rem; min-width: 0; padding-right: 0.625rem; }
+    > button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > div > button { border-left: 0; border-radius: 0 999px 999px 0; width: 2rem; }
 `
 
 const Answering = styled.div`
@@ -111,6 +124,8 @@ const QueueMenu = styled.fieldset`
  * inserts a newline on touch devices; ⌘/Ctrl+Shift+Enter queues for idle. A closed thread
  * can only queue, so Queue takes Send's place. Drafts persist per thread in
  * this browser. In answer mode it responds to an ask: delivered on idle by default.
+ * ↑/↓ walk the thread's sent messages like a shell (see modules/history.js).
+ * The ⚡ pill quicksends the last used saved prompt; its ▾ picks another or edits them.
  * @param {Object} props
  * @param {Object|null} props.session - Live session, null for a closed thread
  * @param {string} props.thread_id - Thread (draft key, dormant queue target)
@@ -120,8 +135,9 @@ const QueueMenu = styled.fieldset`
  * @param {Object} [props.chip] - Queue chip for the action row
  * @param {string} [props.title] - The thread's display name, for the placeholder
  * @param {boolean} [props.wakes=false] - Archived thread on a dispatcher that wakes: sending wakes it with the message
+ * @param {string[]} [props.history] - Sent messages, oldest first, for ↑/↓ recall
  */
-export function Composer( { session, thread_id, answer, clear_answer, textarea_ref, chip = null, title, wakes = false } ) {
+export function Composer( { session, thread_id, answer, clear_answer, textarea_ref, chip = null, title, wakes = false, history = [] } ) {
 
     const coarse = use_coarse()
     const own_ref = useRef( null )
@@ -135,6 +151,13 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
     const [ sending, set_sending ] = useState( false )
     // One request id per pending send, reused if the person retries the same text
     const request_ref = useRef( null )
+    // ↑/↓ browsing state, and where to put the caret after a recall
+    const browse_ref = useRef( fresh_history() )
+    // Sent from this composer: recallable at once, before the server echoes them back
+    const [ own_sends, set_own_sends ] = useState( [] )
+    const recallable = message_history( [ ...history, ...own_sends ] )
+    const caret_ref = useRef( null )
+    const { prefs } = use_model()
 
     useEffect( () => write_draft( thread_id, text ), [ thread_id, text ] )
 
@@ -144,6 +167,14 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         if( !element ) return
         element.style.height = `auto`
         element.style.height = `${ element.scrollHeight }px`
+    }, [ text ] )
+
+    // Recalled text puts the caret at its end, like a shell
+    useLayoutEffect( () => {
+        const element = editor.current
+        if( caret_ref.current === null || !element ) return
+        element.setSelectionRange( caret_ref.current, caret_ref.current )
+        caret_ref.current = null
     }, [ text ] )
 
     const bytes = new TextEncoder().encode( text ).length
@@ -161,6 +192,8 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         set_attachments( current => current.filter( attachment => !sent_attachments.includes( attachment ) ) )
         set_queueing( false )
         request_ref.current = null
+        browse_ref.current = fresh_history()
+        set_own_sends( current => [ ...current, sent_text ] )
     }
 
     const attempt = async ( operation, label ) => {
@@ -203,7 +236,21 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         attempt( live ? queue_op( session, body ) : host_op( `queue`, { thread_id, ...body } ), `Queue` )
     }
 
+    const recall = event => {
+        const { selectionStart: start, selectionEnd: end } = event.target
+        const step = history_step( browse_ref.current, recallable, { key: event.key, text, start, end } )
+        if( !step ) return
+        event.preventDefault()
+        browse_ref.current = step.state
+        caret_ref.current = step.text.length
+        request_ref.current = null
+        set_text( step.text )
+    }
+
     const keydown = event => {
+        // Plain ↑/↓ walk the history; modifiers keep their selection meaning
+        const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey && !event.isComposing
+        if( plain && [ `ArrowUp`, `ArrowDown` ].includes( event.key ) ) return recall( event )
         // Shift+Enter is a newline; ⌘/Ctrl+Shift+Enter queues for idle
         if( event.key !== `Enter` || event.isComposing ) return
         if( event.shiftKey && !event.metaKey && !event.ctrlKey ) return
@@ -232,6 +279,31 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
             }
         }
     }
+
+    // Saved prompts: send the body as-is like Send would (archived wakes, closed queues
+    // for idle) and make it the default. The composer's own text is left alone
+    const { prompts } = prefs
+    const current_prompt = prompts.find( prompt => prompt.id === prefs.last_prompt ) || prompts[0]
+    const can_quick = !answer && ( live || wakes || can_queue )
+
+    const quick_send = async prompt => {
+        if( prompt.id !== prefs.last_prompt ) patch_prefs( { last_prompt: prompt.id } )
+        const operation = live ? message_op( session, prompt.body, [] )
+            : wakes ? host_op( `wake`, { thread_id, text: prompt.body.trim() } )
+                : host_op( `queue`, { thread_id, op: `add`, item: { id: new_request_id(), text: prompt.body, trigger: `idle` } } )
+        if( live ) remember_send( operation.body.request_id, prompt.body, session.session_id )
+        try {
+            await submit( operation, { label: prompt.name } )
+            if( live ) refresh_detail( session.session_id )
+        } catch ( error ) {
+            toast( `${ prompt.name }: ${ error.message }`, { error: true } )
+        }
+    }
+
+    const prompt_options = [
+        ...prompts.map( prompt => ( { id: `prompt-${ prompt.id }`, label: prompt.name, hint: prompt.body.split( `\n` )[0].slice( 0, 60 ), icon: Zap, run: () => quick_send( prompt ), group: `Send` } ) ),
+        { id: `prompts-edit`, label: `Edit prompts…`, icon: Pencil, run: () => set_ui( { prompts: true } ), group: `end` },
+    ]
 
     const can_attach = live && can( session, `attachments` ) && !answer
 
@@ -296,6 +368,12 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
                 { unsafe ? `Unsupported control characters` : bytes > MAX_BYTES * 0.9 ? `${ bytes.toLocaleString() } / 16,384 bytes` : running && !answer ? `${ AGENT_NAMES[ session.agent ] || `The agent` } is working. Your message goes into this turn.` : `` }
             </small>
             <div>
+                { can_quick && ( current_prompt
+                    ? <Quick>
+                        <Button $quiet onClick={ () => quick_send( current_prompt ) } title={ `Send “${ current_prompt.name }”` } type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>{ current_prompt.name }</span></Button>
+                        <Popover button={ { $bare: false, $quiet: true } } items={ prompt_options } label="Saved prompts"><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Popover>
+                    </Quick>
+                    : <Button $bare $icon aria-label="Saved prompts" onClick={ () => set_ui( { prompts: true } ) } title="Saved prompts" type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /></Button> ) }
                 { can_attach && <>
                     <input accept="image/png,image/jpeg,image/webp,image/gif" hidden multiple onChange={ pick } ref={ file_ref } type="file" />
                     <Button $bare $icon aria-label="Attach image" disabled={ attachments.length >= 4 } onClick={ () => file_ref.current.click() } title="Attach image" type="button"><ImagePlus aria-hidden="true" strokeWidth={ 1.5 } /></Button>

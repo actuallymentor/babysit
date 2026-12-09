@@ -355,3 +355,4 @@
   - Fixed: settings merge (atomic, unique temp, gated, unpins provider), stale reply and refusal, Escape gating, CI version race, file-source pin, `file_required`.
   - Declined: same-origin sha512, shared volume token, onboarding prompt deferral.
   - Not pushed.
+- 2026-12-09: built (not deployed) 2.34.0: web composer ↑/↓ message history + saved prompts quicksend (host prefs `prompts`/`last_prompt`). Rebased session branch onto remote main 2.33.2 first.
