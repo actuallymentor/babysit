@@ -4,7 +4,8 @@ import { mutate_json_store, read_json_store } from './json_store.js'
 
 /**
  * Web preferences, stored on the host so every device sees the same pins,
- * labels, notes to self, view toggles and notification levels. Notes never
+ * labels, notes to self, view toggles, notification levels and the status
+ * report prompt (monitors read it when a report starts). Notes never
  * leave the host's web store: no session or container can read them.
  */
 
@@ -17,6 +18,8 @@ export const default_prefs = () => ( {
     notify: {},
     last_active_at: null,
     brief_seen_at: null,
+    // Custom status report instructions; null = the default (protocol DEFAULT_REPORT_PROMPT)
+    report_prompt: null,
 } )
 
 // Round 7 dropped the density switch (rows are always one line). Stores written

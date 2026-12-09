@@ -31,6 +31,8 @@ export const MAX_QUEUE_ITEMS = 50
 export const MAX_REPORT_QUESTION_CHARACTERS = 2_000
 export const MAX_REPORT_CONTEXT = 8
 export const MAX_REPORT_CONTEXT_CHARACTERS = 8_000
+// Custom status report instructions (web prefs `report_prompt`)
+export const MAX_REPORT_PROMPT_CHARACTERS = 4_000
 export const ATTACHMENT_MAX_BYTES = 5 * 1_024 * 1_024
 export const UPLOAD_MAX_FILES = 20
 export const UPLOAD_MAX_TOTAL_BYTES = 50 * 1_024 * 1_024
@@ -79,6 +81,17 @@ export const REPORT_ROLES = [ `user`, `assistant` ]
 export const VIEW_SORTS = [ `recent`, `state` ]
 // Round 5 view toggles: where-we're-at rail, loops and quiet threads in Needs you / board
 export const VIEW_FLAGS = [ `where_rail`, `include_loops`, `include_quiet` ]
+
+// The editable half of the status report prompt. The monitor always adds the
+// thread's records and the answer format (JSON first, plain text on follow-ups).
+// web/src/modules/report_prompt.js mirrors it; web/test keeps the two equal.
+export const DEFAULT_REPORT_PROMPT = `You brief a busy person on an autonomous coding agent's thread. Use only the records below; say so when they do not tell.
+
+In a report:
+- done: what the agent has accomplished so far, outcomes first (a few sentences or "- " lines)
+- now: what is happening right now, or what it waits for
+- needs: the specific decisions, answers or actions needed from the person; an empty string when none
+- next: the remaining work and what comes after it`
 
 // ── Errors ──────────────────────────────────────────────────────────
 
@@ -251,12 +264,13 @@ const QUEUE_OP_KEYS = {
 /**
  * Validate a preferences patch. Every top-level key replaces that key.
  * `notes` is the exception: it merges per thread, and `null` deletes one.
- * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, last_active_at, brief_seen_at }`
+ * `report_prompt`: custom status report instructions, `null` restores the default.
+ * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, last_active_at, brief_seen_at, report_prompt }`
  * @returns {Object} The patch
  */
 export const validate_prefs_patch = patch => {
 
-    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `last_active_at`, `brief_seen_at` ], `preferences` )
+    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `last_active_at`, `brief_seen_at`, `report_prompt` ], `preferences` )
     if( !Object.keys( patch ).length ) fail( `Empty preferences patch` )
 
     if( patch.pins !== undefined ) {
@@ -302,6 +316,7 @@ export const validate_prefs_patch = patch => {
     }
     if( patch.last_active_at !== undefined ) checked_time( patch.last_active_at )
     if( patch.brief_seen_at !== undefined ) checked_time( patch.brief_seen_at )
+    if( patch.report_prompt !== undefined && patch.report_prompt !== null ) checked_chars( patch.report_prompt, MAX_REPORT_PROMPT_CHARACTERS, `Report prompt` )
 
     return patch
 

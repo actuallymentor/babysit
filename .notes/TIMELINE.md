@@ -1,5 +1,7 @@
 # Timeline
 
+- **2026-12-09 (2.33.0 report prompt)**: Status report ⚙ edits only the *instructions* half of the prompt; stored in host prefs (`report_prompt`, null = default) and read by the monitor at report time — chosen over sending it per request so no monitor request shape changed. Records + JSON contract stay code-owned so parsing can't break. Default lives in protocol.js, mirrored in web/src/modules/report_prompt.js.
+
 - **2026-12-01 (web round 5 build)**: Implemented user picks (turn cards collapsed, side rail + on-demand status report on workhorse models, loops section/escalation, archive = close+keep with wake triggers, calm repo order, state-edge rows) via 3 parallel worktree lanes merged on the UX branch; debug drawer explains Needs-you membership.
 
 - **2026-12-01 (web UX round 5)**: Root-caused unread→idle and stuck queue (Claude ghost suggestion broke readiness) and hover-cleared unread (mouse motion bumps session_activity); fixed both. Shipped sidebar edge chevron, strip collapsed by default, queue Send now, card context menu. Design options artifact for chat view, Where we're at, loops/archive, repo order, row separation awaits picks.

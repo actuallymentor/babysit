@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Archive, ArrowRight, BellOff, Bot, Check, ChevronLeft, ClipboardList, Clock, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, SquareTerminal, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
+import { Archive, ArrowRight, BellOff, Bot, Check, ChevronLeft, ClipboardList, Clock, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Settings, SquareTerminal, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
@@ -14,6 +14,7 @@ import { NoteSticky } from '../molecules/NoteSticky.jsx'
 import { Popover } from '../molecules/Popover.jsx'
 import { QueueChip, QueuePanel, waiting_items } from '../molecules/QueuePanel.jsx'
 import { OutdatedPill, StatusReport, use_report } from '../molecules/StatusReport.jsx'
+import { ReportPrompt } from '../molecules/ReportPrompt.jsx'
 import { Timeline, sending } from '../molecules/Timeline.jsx'
 import { turn_start } from '../../modules/cards.js'
 import { WhereSteps } from '../molecules/WhereSteps.jsx'
@@ -495,6 +496,8 @@ export function ThreadView( { thread_id } ) {
     const stick_ref = useRef( true )
     // Where we're at (⋯ menu) / Status report (header icon) open as modals, one at a time
     const [ modal, set_modal ] = useState( null )
+    // The status report modal's gear: edit the prompt instead of reading the report
+    const [ prompt_open, set_prompt_open ] = useState( false )
     // Thread info (name, account, uptime, tokens, tags): ⋯ → Thread info…
     const [ info, set_info ] = useState( false )
     const [ queue_open, set_queue_open ] = useState( false )
@@ -505,6 +508,8 @@ export function ThreadView( { thread_id } ) {
     useEffect( () => set_ui( { cursor: thread_id } ), [ thread_id ] )
     // Another thread, another context: its modals start closed
     useEffect( () => set_modal( null ), [ thread_id ] )
+    // Every report modal opens on the report, never on a half-edited prompt
+    useEffect( () => set_prompt_open( false ), [ modal ] )
 
     // The detail has the queue items, plan and last reply; the summary is fresher for state
     const session = summary_session && merge_session( summary_session, detail?.session )
@@ -796,8 +801,18 @@ export function ThreadView( { thread_id } ) {
         </Sheet> }
 
         { /* Status report: a side chat with a workhorse model, kept while closed */ }
-        { modal === `report` && can_report && <Sheet close={ () => set_modal( null ) } title="Status report" width="40rem">
-            <section style={ { height: `min(36rem, 70dvh)` } }><StatusReport agent={ agent_name } report={ report } /></section>
+        { /* The gear swaps in the prompt editor; saving or cancelling comes back to the chat */ }
+        { modal === `report` && can_report && <Sheet
+            actions={ <Button $bare $icon aria-label="Edit report prompt" aria-pressed={ prompt_open } onClick={ () => set_prompt_open( open => !open ) } title="Edit report prompt" type="button"><Settings aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
+            close={ () => set_modal( null ) }
+            title={ prompt_open ? `Status report prompt` : `Status report` }
+            width="40rem"
+        >
+            <section style={ { height: `min(36rem, 70dvh)` } }>
+                { prompt_open
+                    ? <ReportPrompt custom={ model.prefs.report_prompt } done={ () => set_prompt_open( false ) } supported={ can( session, `report_prompt` ) } />
+                    : <StatusReport agent={ agent_name } report={ report } /> }
+            </section>
         </Sheet> }
 
     </Page>

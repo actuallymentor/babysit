@@ -14,6 +14,7 @@ import { mutate_queue, read_queue } from '../src/threads/queue.js'
 import { create_thread_runtime } from '../src/threads/runtime.js'
 import { FORCE_FLOOR_MS, build_summary_prompt, create_summarizer, parse_summary } from '../src/threads/summary.js'
 import { build_report_prompt, create_reporter, parse_report } from '../src/threads/report.js'
+import { DEFAULT_REPORT_PROMPT } from '../src/web_bridge/protocol.js'
 import { archive_thread } from '../src/threads/archive.js'
 import { create_web_bridge, legacy_answer_keys } from '../src/web_bridge/bridge.js'
 import { question_of } from '../src/threads/readiness.js'
@@ -52,6 +53,8 @@ const runtime_for = ( session, extra = {} ) => {
             run_python: null,
             model: null,
             settings: { enabled: false },
+            // Never the developer's own ~/.babysit web prefs
+            report_prompt: () => null,
             ...extra,
         },
     } )
@@ -577,6 +580,28 @@ describe( `status report`, () => {
 
         expect( parse_report( `{"answer":"  "}`, { follow_up: true } ) ).toBe( null )
         expect( build_report_prompt( { question: `Why?`, context: [] } ) ).toMatch( /The person asks: Why\?/ )
+    } )
+
+    it( `custom instructions replace the default; records and the answer format stay`, async () => {
+        const prompts = []
+        const model = Object.assign( async prompt => {
+            prompts.push( prompt )
+            return JSON.stringify( { done: `Done`, now: `Now`, needs: ``, next: `Next` } )
+        }, { model_name: `m` } )
+        const { runtime } = runtime_for( ask_session(), { report_model: model, report_prompt: () => `Answer in Dutch, terse.` } )
+        runtime.report( { request_id: ID( 9 ) } )
+        await runtime.reporter.settled()
+        expect( prompts[ 0 ] ).toStartWith( `Answer in Dutch, terse.` )
+        expect( prompts[ 0 ] ).not.toContain( DEFAULT_REPORT_PROMPT )
+        expect( prompts[ 0 ] ).toContain( `<activity>` )
+        expect( prompts[ 0 ] ).toContain( `Reply with only JSON` )
+        expect( runtime.state().report ).toMatchObject( { status: `done`, sections: { done: `Done` } } )
+
+        // Blank or missing means the default; follow-ups keep it too
+        expect( build_report_prompt( { instructions: `  `, context: [] } ) ).toStartWith( DEFAULT_REPORT_PROMPT )
+        const follow_up = build_report_prompt( { instructions: `Be terse.`, question: `Risks?`, context: [ { role: `user`, text: `Status?` } ] } )
+        expect( follow_up ).toStartWith( `Be terse.` )
+        expect( follow_up ).toContain( `No JSON` )
     } )
 
 } )

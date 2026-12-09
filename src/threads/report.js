@@ -1,4 +1,5 @@
 import { log } from '../utils/log.js'
+import { DEFAULT_REPORT_PROMPT, MAX_REPORT_PROMPT_CHARACTERS } from '../web_bridge/protocol.js'
 
 /**
  * On-demand status report: the person presses "Status report" (or asks a
@@ -9,6 +10,10 @@ import { log } from '../utils/log.js'
  *
  *   first question → JSON { done, now, needs, next }   published as `sections`
  *   follow-up      → free text                          published as `answer`
+ *
+ * Prompt = instructions (editable in the web, prefs `report_prompt`) + the
+ * thread's records + the answer contract. Only the instructions change, so a
+ * custom prompt can never break parsing.
  */
 
 export const REPORT_TIMEOUT_MS = 100_000
@@ -29,6 +34,7 @@ const one_line = ( text, max ) => String( text ?? `` ).replace( /\s+/g, ` ` ).tr
 /**
  * The report prompt.
  * @param {Object} input
+ * @param {string|null} [input.instructions] - Custom instructions; blank means DEFAULT_REPORT_PROMPT
  * @param {string|null} [input.name] - Thread name
  * @param {Object[]} [input.entries] - Recent journal entries, oldest first
  * @param {Object[]} [input.plan] - Plan steps
@@ -40,7 +46,7 @@ const one_line = ( text, max ) => String( text ?? `` ).replace( /\s+/g, ` ` ).tr
  * @param {Object[]} [input.context] - Earlier `{ role, text }` turns of this side chat
  * @returns {string} Prompt
  */
-const compose_report_prompt = ( { name = null, entries = [], plan = [], where = null, summary = null, queue = [], asks = [], question, context = [] }, activity_room ) => {
+const compose_report_prompt = ( { instructions = null, name = null, entries = [], plan = [], where = null, summary = null, queue = [], asks = [], question, context = [] }, activity_room ) => {
 
     const follow_up = context.length > 0
     const activity = entries
@@ -52,23 +58,19 @@ const compose_report_prompt = ( { name = null, entries = [], plan = [], where = 
     queue = queue.slice( 0, MAX_LIST_ITEMS )
     asks = asks.slice( 0, MAX_LIST_ITEMS )
     const section = ( title, lines ) => lines.length ? `${ title }:\n${ lines.join( `\n` ) }\n\n` : ``
+    const guidance = clean_text( instructions, MAX_REPORT_PROMPT_CHARACTERS ) || DEFAULT_REPORT_PROMPT
 
-    return `You brief a busy person on an autonomous coding agent's thread${ name ? ` "${ one_line( name, 80 ) }"` : `` }. Use only the records below; say so when they do not tell.
+    return `${ guidance }
 
-${ section( `Current catch-up`, where ? [ `- Now: ${ where.now || `-` }`, `- Needs from the person: ${ where.needs || `nothing` }`, `- Next: ${ where.next || `-` }` ] : summary ? [ summary ] : [] ) }${ section( `Agent's plan`, plan.map( step => `- [${ step.status }] ${ one_line( step.text, 200 ) }` ) ) }${ section( `Queued messages (not sent yet)`, queue.map( item => `- (${ item.trigger }) ${ one_line( item.text, 300 ) }` ) ) }${ section( `Open questions the agent asked`, asks.map( ask => `- ${ one_line( ask.text, 500 ) }` ) ) }Recent activity (journal, oldest first; tldr = turn summaries):
+${ name ? `Thread: "${ one_line( name, 80 ) }"\n\n` : `` }${ section( `Current catch-up`, where ? [ `- Now: ${ where.now || `-` }`, `- Needs from the person: ${ where.needs || `nothing` }`, `- Next: ${ where.next || `-` }` ] : summary ? [ summary ] : [] ) }${ section( `Agent's plan`, plan.map( step => `- [${ step.status }] ${ one_line( step.text, 200 ) }` ) ) }${ section( `Queued messages (not sent yet)`, queue.map( item => `- (${ item.trigger }) ${ one_line( item.text, 300 ) }` ) ) }${ section( `Open questions the agent asked`, asks.map( ask => `- ${ one_line( ask.text, 500 ) }` ) ) }Recent activity (journal, oldest first; tldr = turn summaries):
 <activity>
 ${ activity || `(nothing recorded yet)` }
 </activity>
 
 ${ follow_up
         ? `Conversation so far:\n${ context.map( turn => `${ turn.role === `user` ? `Person` : `You` }: ${ turn.text }` ).join( `\n\n` ) }\n\nPerson: ${ question || `Go on.` }\n\nAnswer the person directly in plain text (short paragraphs or a short list). No JSON.`
-        : `${ question ? `The person asks: ${ question }\n\n` : `` }Reply with only JSON:
-{"done": "...", "now": "...", "needs": "...", "next": "..."}
-
-- done: what the agent has accomplished so far, outcomes first (a few sentences or "- " lines)
-- now: what is happening right now, or what it waits for
-- needs: the specific decisions, answers or actions needed from the person; an empty string when none
-- next: the remaining work and what comes after it${ question ? `\n- Fold the answer to the person's question into the most fitting field` : `` }` }`
+        : `${ question ? `The person asks: ${ question }\n\n` : `` }Reply with only JSON, each field a markdown string ("needs" empty when nothing is needed):
+{"done": "...", "now": "...", "needs": "...", "next": "..."}${ question ? `\n\nFold the answer to the person's question into the most fitting field.` : `` }` }`
 
 }
 

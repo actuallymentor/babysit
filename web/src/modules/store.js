@@ -472,7 +472,7 @@ const settle_follows = results => {
  * Patch synced preferences: applied locally at once, then stored on the host.
  * Every top-level key replaces that key, as the host does; `notes` merges per
  * thread (null deletes).
- * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, last_active_at, brief_seen_at
+ * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, last_active_at, brief_seen_at, report_prompt
  */
 export const patch_prefs = patch => {
     // Carry only note edits the host has not confirmed yet, so an old one never revives

@@ -317,6 +317,55 @@ try {
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
     } )
 
+    await step( `status report gear: edit the prompt, save to host prefs, reset to default`, async () => {
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
+        await page.click( `button[aria-label^="Status report"]` )
+        await page.waitForSelector( `dialog[open][aria-label="Status report"]` )
+
+        // The gear swaps the chat for the prompt editor, prefilled with the default
+        await page.click( `dialog[open] button[aria-label="Edit report prompt"]` )
+        await page.waitForSelector( `dialog[open][aria-label="Status report prompt"] textarea` )
+        const prompt = `dialog[open] textarea#report-prompt`
+        assert.match( await page.$eval( prompt, element => element.value ), /^You brief a busy person/ )
+        assert.match( await text_of( page, `dialog[open] form` ), /Default/ )
+        assert.equal( await page.$eval( `dialog[open] form button[type="submit"]`, element => element.disabled ), true )
+        // bs-run's monitor reads custom prompts: no restart notice
+        assert.doesNotMatch( await text_of( page, `dialog[open] form` ), /predates custom prompts/ )
+
+        // Save a custom prompt: one host prefs patch, back on the chat
+        await page.$eval( prompt, element => element.select() )
+        await page.keyboard.type( `Answer like a pirate.` )
+        assert.match( await text_of( page, `dialog[open] form` ), /Custom/ )
+        await page.click( `dialog[open] form button[type="submit"]` )
+        await page.waitForSelector( `dialog[open][aria-label="Status report"] [aria-label="Status report chat"]` )
+        const saved = await posted( request => request.path === `/api/host` && request.body?.kind === `prefs` && request.body.patch?.report_prompt === `Answer like a pirate.` )
+        assert.deepEqual( Object.keys( saved.body.patch ), [ `report_prompt` ] )
+
+        // Reopening shows the saved prompt; Reset + Save stores null (the default)
+        await page.click( `dialog[open] button[aria-label="Edit report prompt"]` )
+        await page.waitForFunction( css => document.querySelector( css )?.value === `Answer like a pirate.`, { timeout: 5_000 }, prompt )
+        await click_text( page, `dialog[open] form button`, `Reset to default` )
+        assert.match( await page.$eval( prompt, element => element.value ), /^You brief a busy person/ )
+        await page.click( `dialog[open] form button[type="submit"]` )
+        await posted( request => request.path === `/api/host` && request.body?.kind === `prefs` && request.body.patch?.report_prompt === null )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        // An older monitor (bs-ask) says its reports keep the default until restarted
+        await go( page, `/t/th-ask` )
+        await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
+        await page.click( `button[aria-label^="Status report"]` )
+        await page.click( `dialog[open] button[aria-label="Edit report prompt"]` )
+        await page.waitForSelector( `dialog[open] textarea#report-prompt` )
+        assert.match( await text_of( page, `dialog[open] form` ), /predates custom prompts/ )
+        // Cancel goes back to the chat; closing and reopening starts on the chat
+        await click_text( page, `dialog[open] form button`, `Cancel` )
+        await page.waitForSelector( `dialog[open] [aria-label="Status report chat"]` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+    } )
+
     await step( `where we're at: Refresh spins until the new summary lands (desktop modal and phone sheet)`, async () => {
         await go( page, `/t/th-run` )
         const sheet = `dialog[open][aria-label="Where we're at"]`

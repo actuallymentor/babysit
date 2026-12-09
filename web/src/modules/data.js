@@ -244,6 +244,8 @@ export const normalize_prefs = raw => {
         notify: object( raw?.notify ),
         last_active_at: time( raw?.last_active_at ),
         brief_seen_at: time( raw?.brief_seen_at ),
+        // Custom status report instructions; null = the default (report_prompt.js)
+        report_prompt: typeof raw?.report_prompt === `string` && raw.report_prompt.trim() ? raw.report_prompt : null,
     }
 }
 

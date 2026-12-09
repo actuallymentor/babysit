@@ -224,9 +224,12 @@ const where_of = ( seed, now ) => {
     return { ...sentences, at: new Date( now - minutes * MINUTE ).toISOString() }
 }
 
-// Monitors that answer status reports
+// Monitors that answer status reports; bs-ask's predates custom report prompts
 const REPORT_CAPABLE = [ `bs-run`, `bs-ask` ]
-const capabilities_of = seed => seed.legacy ? [] : REPORT_CAPABLE.includes( seed.id ) ? [ ...ALL_CAPABILITIES, `report` ] : ALL_CAPABILITIES
+const PROMPT_CAPABLE = [ `bs-run` ]
+const capabilities_of = seed => seed.legacy ? [] : REPORT_CAPABLE.includes( seed.id )
+    ? [ ...ALL_CAPABILITIES, `report`, ...PROMPT_CAPABLE.includes( seed.id ) ? [ `report_prompt` ] : [] ]
+    : ALL_CAPABILITIES
 
 // The workhorse model a report runs on, per agent family
 const report_model = agent => agent === `claude` ? `Opus 5.5` : `gpt-6.2-sol`

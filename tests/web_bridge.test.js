@@ -319,6 +319,7 @@ describe( `per-session web bridge`, () => {
         try {
             const state = store.session( bridge.session_id )
             expect( state.capabilities ).toContain( `report` )
+            expect( state.capabilities ).toContain( `report_prompt` )
             expect( state.where ).toEqual( { now: `Testing`, needs: ``, next: `Ship`, at: null } )
             const revision = read_state( directory, bridge ).revision
 
@@ -360,6 +361,7 @@ describe( `per-session web bridge`, () => {
         const { bridge: no_model, directory: other } = setup( { thread: { ...thread, can_report: false }, stage_fn: null } )
         await no_model.publish( { output: `ready`, activity: `idle` } )
         expect( read_state( other, no_model ).capabilities ).not.toContain( `report` )
+        expect( read_state( other, no_model ).capabilities ).not.toContain( `report_prompt` )
     } )
 
     it( `never resurrects its state when a detached action finishes after close`, async () => {

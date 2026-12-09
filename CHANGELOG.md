@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.33.0 — 2026-12-09
+
+### Added
+- Web Status report: ⚙ in the modal edits the report prompt's instructions (Default / Custom, Reset to default)
+  - Stored in host prefs `report_prompt` (every device, every thread); `null` = default
+  - Monitors read it when a report starts; thread records and the Done · Now · Needs · Next JSON contract stay fixed, so a custom prompt can't break parsing
+  - New monitor capability `report_prompt`; sessions started before 2.33.0 keep the default until `babysit restart` (the editor says so)
+
 ## 2.32.0 — 2026-12-08
 
 ### Added
