@@ -5,6 +5,9 @@ import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
 import { muted_by } from '../../modules/muted.js'
+import { is_loop_event, normalise, timeline_items, turn_cards } from '../../modules/flow.js'
+
+export { timeline_items, turn_cards }
 import { card_weight, line_count, lines_label, shows_length, window_size } from '../../modules/cards.js'
 import { duration } from '../../modules/format.js'
 import { set_ui } from '../../modules/store.js'
@@ -367,121 +370,7 @@ const More = styled.p`
     button { background: none; border: 0; color: var(--primary); cursor: pointer; font: inherit; padding: 0; text-decoration: underline; }
 `
 
-/**
- * Pair each TL;DR with the reply it summarises: same turn when the host says
- * so, else the newest reply at or before it. Replies no TL;DR covers become
- * entries of their own, so nothing the agent said is lost.
- * @param {Object[]} entries - Thread entries, oldest first
- * @returns {Object[]} Timeline items, oldest first (the stream reads down)
- */
-export const timeline_items = entries => {
-
-    const replies = entries.filter( entry => entry.kind === `reply` )
-    const claimed = new Set()
-
-    const items = entries.flatMap( entry => {
-        if( entry.kind === `tldr` ) {
-            const reply = replies.find( candidate => entry.meta.turn_id && candidate.meta.turn_id === entry.meta.turn_id )
-                || [ ...replies ].reverse().find( candidate => ( candidate.at || 0 ) <= ( entry.at || 0 ) && !claimed.has( candidate.id ) )
-            if( reply ) claimed.add( reply.id )
-            return [ { ...entry, reply } ]
-        }
-        if( [ `event`, `user`, `ask` ].includes( entry.kind ) ) return [ entry ]
-        return []
-    } )
-
-    const orphans = replies.filter( reply => !claimed.has( reply.id ) ).map( reply => ( { ...reply, reply } ) )
-
-    return [ ...items, ...orphans ].sort( ( first, second ) => ( first.at || 0 ) - ( second.at || 0 ) )
-
-}
-
-const normalise = text => text.replace( /\s+/g, ` ` ).trim()
-
-// Queue deliveries journal an event with the item's text before the agent sees it
-const is_loop_event = event => event.meta?.trigger === `repeat` || event.meta?.source === `loop`
-
-/**
- * Who sent a prompt: the person, the queue or the loop. The runtime journals
- * a `queue` event for each delivery; a prompt whose text matches one came
- * from the queue. Loop texts are split into steps, so an unmatched prompt
- * after a loop delivery counts as that loop run (best effort).
- * @param {Object} prompt - User entry
- * @param {Object[]} deliveries - Queue events since the last turn, unclaimed ones first
- * @returns {string} `you`, `queue`, `loop` or `ask`
- */
-const source_of = ( prompt, deliveries ) => {
-    if( [ `queue`, `loop`, `ask` ].includes( prompt.meta?.source ) ) return prompt.meta.source
-    const said = normalise( prompt.text )
-    const match = deliveries.find( event => !event.claimed && said && ( said.startsWith( normalise( event.text ) ) || normalise( event.text ).startsWith( said ) ) )
-        || deliveries.find( event => !event.claimed && is_loop_event( event ) )
-    if( !match ) return `you`
-    match.claimed = true
-    if( is_loop_event( match ) ) return `loop`
-    return match.meta?.source === `ask` ? `ask` : `queue`
-}
-
 const SOURCE_LABELS = { you: `You:`, queue: `Queue:`, loop: `Loop:`, ask: `Answer:` }
-
-/**
- * The stream as cards: each agent turn absorbs the prompts that started it;
- * Babysit's events stay where they happened, folded into one line per run.
- * Prompts no turn has answered yet come back separately.
- * @param {Object[]} items - From timeline_items, oldest first
- * @param {Object} [options]
- * @param {Set<string>} [options.hidden_asks] - Ask ids the view shows as cards already
- * @param {Function} [options.muted] - Reply text → true when the turn is hidden (prefs `muted`)
- * @returns {{ flow: Object[], open: Object[] }} Flow nodes (`turn`, `events`, `ask`) and unanswered prompts
- */
-export const turn_cards = ( items, { hidden_asks = new Set(), muted = () => false } = {} ) => {
-
-    const flow = []
-    let prompts = []
-    let deliveries = []
-    let runs = 0
-
-    items.forEach( item => {
-
-        if( item.kind === `event` ) {
-            // Both arrays are this call's own: growing them in place keeps the walk linear
-            if( item.meta?.type === `queue` ) deliveries.push( { ...item } )
-            const last = flow[ flow.length - 1 ]
-            if( last?.kind === `events` ) last.events.push( item )
-            else flow.push( { kind: `events`, id: `events-${ item.id || item.at }`, at: item.at, events: [ item ] } )
-            return
-        }
-
-        if( item.kind === `user` ) return prompts.push( { ...item, source: source_of( item, deliveries ) } )
-
-        if( item.kind === `ask` ) {
-            if( !hidden_asks.has( item.meta?.ask_id ) ) flow.push( item )
-            return
-        }
-
-        // A muted turn vanishes whole: its prompts and the deliveries that sent them too
-        if( muted( item.reply?.text || item.text ) ) {
-            const sent = new Set( deliveries.map( event => event.id ).filter( Boolean ) )
-            const last = flow[ flow.length - 1 ]
-            if( last?.kind === `events` && sent.size ) {
-                last.events = last.events.filter( event => !sent.has( event.id ) )
-                if( !last.events.length ) flow.pop()
-            }
-            prompts = []
-            deliveries = []
-            return
-        }
-
-        // An agent turn: TL;DR (with or without its reply) or a reply no TL;DR covers
-        const run = prompts.some( prompt => prompt.source === `loop` ) ? ++runs : null
-        flow.push( { ...item, kind: `turn`, entry_kind: item.kind, prompts, run } )
-        prompts = []
-        deliveries = []
-
-    } )
-
-    return { flow, open: prompts }
-
-}
 
 // First meaningful line of a markdown reply, stripped of its markup
 const strip_line = line => line.replace( /^[#>*\-+\s`|]+/, `` ).replace( /[*_`]/g, `` ).trim()
