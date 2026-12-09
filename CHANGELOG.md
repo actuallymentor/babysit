@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.33.2 — 2026-12-09
+
+### Fixed
+- Status report: a custom prompt starting with `-` (markdown bullet) no longer breaks Codex/Claude CLI reports (prompt opens with a fixed `Instructions:` line)
+- Outdated after a prompt change is exact: monitors publish the instructions a report used (`report.prompt`); saving during or just before a report no longer hides Outdated; old monitors get no false Outdated
+- Report sections that are not text go to Retry instead of showing `[object Object]`
+
+### Changed
+- Report prompt editor: an untouched draft follows saves from other devices; an edited one warns ("Changed on another device … use theirs"); control characters block Save inline; a half-typed follow-up survives the ⚙
+
 ## 2.33.1 — 2026-12-09
 
 ### Changed

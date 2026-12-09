@@ -1,5 +1,7 @@
 # Timeline
 
+- **2026-12-09 (2.33.1/2.33.2 council fixes)**: Persona council → field meanings back in code, global kept draft, Outdated on save. Model council (Sol/Terra/Sonnet/Haiku + Astra elite, 2 rounds, Astra 8/10) → argv `-` bug, monitor publishes `report.prompt` used so Outdated is exact. Skipped: transitional 2.33.0–1 monitors, optimistic-prefs multi-device edges, `needs: null`.
+
 - **2026-12-09 (2.33.0 report prompt)**: Status report ⚙ edits only the *instructions* half of the prompt; stored in host prefs (`report_prompt`, null = default) and read by the monitor at report time — chosen over sending it per request so no monitor request shape changed. Records + JSON contract stay code-owned so parsing can't break. Default lives in protocol.js, mirrored in web/src/modules/report_prompt.js.
 
 - **2026-12-01 (web round 5 build)**: Implemented user picks (turn cards collapsed, side rail + on-demand status report on workhorse models, loops section/escalation, archive = close+keep with wake triggers, calm repo order, state-edge rows) via 3 parallel worktree lanes merged on the UX branch; debug drawer explains Needs-you membership.

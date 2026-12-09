@@ -14,6 +14,7 @@ import { createServer } from 'node:http'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { compute_views } from '../server/views.js'
+import { DEFAULT_REPORT_PROMPT } from '../server/protocol.js'
 import { parse_question } from '../../src/agents/question.js'
 
 const MINUTE = 60_000
@@ -657,7 +658,7 @@ const apply_queue_op = ( queue, body ) => {
  * @param {boolean} [options.sse=true] - Whether /api/stream answers
  * @param {boolean} [options.no_roots=false] - Publish no launch roots
  * @param {number} [options.away_ms] - Age of prefs.last_active_at
- * @returns {Promise<Object>} `{ server, origin, state, requests, reset, set_sse, close, show_question, touch_thread, set_host_delay }`
+ * @returns {Promise<Object>} `{ server, origin, state, requests, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay }`
  */
 export async function start_fixture_server( { port = 0, static_dir = null, sse = true, no_roots = false, away_ms } = {} ) {
 
@@ -1025,10 +1026,12 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
                 && body.context.every( entry => [ `user`, `assistant` ].includes( entry?.role ) && typeof entry.text === `string` && entry.text.length <= 8_000 )
             if( !context_ok ) throw failure( 400, `Invalid context` )
             session.report = { request_id, status: `pending`, model: report_model( session.agent ), ms: 0, at: new Date().toISOString() }
+            // Prompt-aware monitors publish the instructions they read when the report started
+            const prompt = capable( `report_prompt` ) ? { prompt: fixture.state.prefs.report_prompt?.trim() || DEFAULT_REPORT_PROMPT } : {}
             changed( { sessions: true } )
             later( () => {
                 if( session.report?.request_id !== request_id ) return
-                session.report = report_result( session, { request_id, question: body.question } )
+                session.report = { ...report_result( session, { request_id, question: body.question } ), ...prompt }
                 changed( { sessions: true } )
             }, REPORT_DELAY_MS )
             return accepted()
@@ -1170,6 +1173,11 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
 
     // Test hook: a thread's entries moved (pushed by a test), as the host would announce it
     const touch_thread = thread_id => changed( { threads: [ thread_id ] } )
+    // Test hook: another device edited prefs (patch merges, rev bumps, SSE tells the page)
+    const remote_prefs = patch => {
+        Object.assign( fixture.state.prefs, patch, { rev: fixture.state.prefs.rev + 1 } )
+        changed( { sessions: true, host: [ `prefs` ] } )
+    }
 
     // Test hook: slow the fake dispatcher down (reset restores the default)
     const set_host_delay = ms => {
@@ -1177,7 +1185,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
     }
 
     return {
-        server, origin, reset, set_sse, close, show_question, touch_thread, set_host_delay,
+        server, origin, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay,
         get state() {
             return fixture.state
         },

@@ -591,17 +591,23 @@ describe( `status report`, () => {
         const { runtime } = runtime_for( ask_session(), { report_model: model, report_prompt: () => `Answer in Dutch, terse.` } )
         runtime.report( { request_id: ID( 9 ) } )
         await runtime.reporter.settled()
-        expect( prompts[ 0 ] ).toStartWith( `Answer in Dutch, terse.` )
+        expect( prompts[ 0 ] ).toStartWith( `Instructions:\nAnswer in Dutch, terse.` )
         expect( prompts[ 0 ] ).not.toContain( DEFAULT_REPORT_PROMPT )
         expect( prompts[ 0 ] ).toContain( `<activity>` )
         // The contract comes last, overrides the instructions and keeps the field meanings
         expect( prompts[ 0 ] ).toMatch( /<\/activity>[\s\S]*Whatever the instructions above say, reply with only JSON[\s\S]*- needs: [^\n]*empty string when none/ )
-        expect( runtime.state().report ).toMatchObject( { status: `done`, sections: { done: `Done` } } )
+        // The report says which instructions it followed (the web's Outdated check)
+        expect( runtime.state().report ).toMatchObject( { status: `done`, sections: { done: `Done` }, prompt: `Answer in Dutch, terse.` } )
+        // A section that is not text never reaches the screen as [object Object]
+        expect( parse_report( `{"done":{"summary":"Shipped"},"now":"x","needs":"","next":"y"}` ) ).toBe( null )
+        expect( parse_report( `{"done":"Shipped","now":"x","next":"y"}` ).sections.needs ).toBe( `` )
 
         // Blank or missing means the default; follow-ups keep it too
-        expect( build_report_prompt( { instructions: `  `, context: [] } ) ).toStartWith( DEFAULT_REPORT_PROMPT )
+        expect( build_report_prompt( { instructions: `  `, context: [] } ) ).toStartWith( `Instructions:\n${ DEFAULT_REPORT_PROMPT }` )
+        // A markdown bullet never becomes the argv string's first character (a CLI option)
+        expect( build_report_prompt( { instructions: `- be terse`, context: [] } ) ).not.toStartWith( `-` )
         const follow_up = build_report_prompt( { instructions: `Be terse.`, question: `Risks?`, context: [ { role: `user`, text: `Status?` } ] } )
-        expect( follow_up ).toStartWith( `Be terse.` )
+        expect( follow_up ).toStartWith( `Instructions:\nBe terse.` )
         expect( follow_up ).toContain( `No JSON` )
         expect( follow_up ).not.toContain( `- done:` )
     } )

@@ -516,8 +516,9 @@ export function ThreadView( { thread_id } ) {
     const session = summary_session && merge_session( summary_session, detail?.session )
     // Status report side chat: kept while the modal is closed, outdated once the thread
     // makes real progress (a plan step, a finished turn, needing you or getting stuck)
-    // A saved prompt change counts too: the report's Outdated pill offers one with the new prompt
-    const report = use_report( session, `${ progress_of( session, thread?.doc, row ) }|${ effective_report_prompt( model.prefs.report_prompt ) }` )
+    // A saved prompt change counts too (on monitors that read it): Outdated offers a report with the new prompt
+    const prompt_mark = can( session, `report_prompt` ) ? effective_report_prompt( model.prefs.report_prompt ) : ``
+    const report = use_report( session, progress_of( session, thread?.doc, row ), prompt_mark )
     // Manual "where we're at" refresh; the stamp moves when a new summary lands
     const where_stamp = `${ ( session?.where || thread?.doc?.where )?.at || session?.summary_at || `` }|${ session?.summary || `` }`
     const refresh = use_where_refresh( session, where_stamp, detail?.pending )
@@ -811,9 +812,9 @@ export function ThreadView( { thread_id } ) {
             width="40rem"
         >
             <section style={ { height: `min(36rem, 70dvh)` } }>
-                { prompt_open
-                    ? <ReportPrompt custom={ model.prefs.report_prompt } done={ () => set_prompt_open( false ) } supported={ can( session, `report_prompt` ) } />
-                    : <StatusReport agent={ agent_name } report={ report } /> }
+                { prompt_open && <ReportPrompt custom={ model.prefs.report_prompt } done={ () => set_prompt_open( false ) } supported={ can( session, `report_prompt` ) } /> }
+                { /* Hidden, not unmounted: a half-typed follow-up survives the gear */ }
+                <div hidden={ prompt_open } style={ { height: `100%` } }><StatusReport agent={ agent_name } report={ report } /></div>
             </section>
         </Sheet> }
 

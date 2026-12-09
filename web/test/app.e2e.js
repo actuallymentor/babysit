@@ -364,6 +364,36 @@ try {
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
 
+        // Another device saves while the editor is open: an untouched draft follows it
+        await page.click( `button[aria-label^="Status report"]` )
+        await page.click( `dialog[open] button[aria-label="Edit report prompt"]` )
+        await page.waitForFunction( css => /^You brief a busy person/.test( document.querySelector( css )?.value || `` ), { timeout: 5_000 }, prompt )
+        fixture.remote_prefs( { report_prompt: `From the phone.` } )
+        await page.waitForFunction( css => document.querySelector( css )?.value === `From the phone.`, { timeout: 8_000 }, prompt )
+        assert.equal( await page.$eval( `dialog[open] form button[type="submit"]`, element => element.disabled ), true )
+        await click_text( page, `dialog[open] form button`, `Cancel` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        // An edited draft is kept when another device saves; a notice offers theirs
+        await page.click( `button[aria-label^="Status report"]` )
+        await page.waitForSelector( `dialog[open] [aria-label="Status report chat"]` )
+        await page.type( `dialog[open] input[aria-label="Ask a follow-up"]`, `half typed` )
+        await page.click( `dialog[open] button[aria-label="Edit report prompt"]` )
+        await page.waitForSelector( prompt )
+        await page.$eval( prompt, element => element.select() )
+        await page.keyboard.type( `Mine.` )
+        fixture.remote_prefs( { report_prompt: `Theirs.` } )
+        await page.waitForFunction( () => document.querySelector( `dialog[open] form` ).textContent.includes( `Changed on another device` ), { timeout: 8_000 } )
+        assert.equal( await page.$eval( prompt, element => element.value ), `Mine.` )
+        await click_text( page, `dialog[open] form button`, `use theirs` )
+        await page.waitForFunction( css => document.querySelector( css )?.value === `Theirs.`, {}, prompt )
+        // Cancel: back on the chat, the half-typed follow-up still there
+        await click_text( page, `dialog[open] form button`, `Cancel` )
+        assert.equal( await page.$eval( `dialog[open] input[aria-label="Ask a follow-up"]`, element => element.value ), `half typed` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
         // An older monitor (bs-ask) says its reports keep the default until restarted
         await go( page, `/t/th-ask` )
         await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )

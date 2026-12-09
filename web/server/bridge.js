@@ -143,6 +143,8 @@ const normalize_report = report => {
         ...sections ? { sections } : {},
         ...typeof report.answer === `string` ? { answer: report_text( report.answer, 10_000 ) } : {},
         ...typeof report.error === `string` ? { error: report_text( report.error, 300 ) } : {},
+        // The instructions it was written with (2.33.2+ monitors)
+        ...typeof report.prompt === `string` ? { prompt: report_text( report.prompt, 4_000 ) } : {},
     }
 }
 

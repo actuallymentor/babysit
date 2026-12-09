@@ -20,13 +20,15 @@ const report_text = report => report.sections
  * One status report side chat per thread view: the first ask has no
  * question, follow-ups carry the question plus the chat so far. Requests go
  * straight to the server (no offline outbox): a stale report helps no one.
- * A fresh report remembers the thread's `progress` it described; once that
- * moves (a step, a finished turn, a needs/stuck change) the report is `outdated`.
+ * A fresh report remembers the thread's `progress` it described and the prompt
+ * it was written with; once either moves (a step, a finished turn, a needs/stuck
+ * change, a saved prompt) the report is `outdated`.
  * @param {Object|null} session - Normalized live session
  * @param {string} [progress=``] - Fingerprint of what counts as real progress (see ThreadView)
+ * @param {string} [prompt=``] - Instructions reports use now (`` when the monitor ignores custom ones)
  * @returns {Object} `{ messages, status, error, ask, retry, started, outdated }`
  */
-export function use_report( session, progress = `` ) {
+export function use_report( session, progress = ``, prompt = `` ) {
 
     const [ messages, set_messages ] = useState( [] )
     const [ { status, error }, set_status ] = useState( { status: `idle`, error: null } )
@@ -34,6 +36,8 @@ export function use_report( session, progress = `` ) {
     const [ stamp, set_stamp ] = useState( null )
     const progress_ref = useRef( progress )
     progress_ref.current = progress
+    const prompt_ref = useRef( prompt )
+    prompt_ref.current = prompt
     const controller_ref = useRef( null )
     const pending_ref = useRef( false )
     const last_ref = useRef( null )
@@ -52,6 +56,10 @@ export function use_report( session, progress = `` ) {
         set_messages( [ ...base, { role: `user`, text: question || FIRST_QUESTION } ] )
         set_status( { status: `pending`, error: null } )
 
+        // What the report will describe: progress as of the ask, so a change
+        // while it is being written still marks it Outdated once it lands
+        const asked_at = progress_ref.current
+        const asked_prompt = prompt_ref.current
         const controller = new AbortController()
         controller_ref.current = controller
         try {
@@ -63,7 +71,8 @@ export function use_report( session, progress = `` ) {
             set_messages( current => [ ...current, { role: `assistant`, report } ] )
             set_status( { status: `idle`, error: null } )
             // Follow-ups answer questions; only a fresh report says where things stand
-            if( !question ) set_stamp( progress_ref.current )
+            // The prompt the monitor says it used wins over ours: a save the host has not applied yet stays Outdated
+            if( !question ) set_stamp( `${ asked_at }|${ typeof report.prompt === `string` ? report.prompt : asked_prompt }` )
         } catch ( failure ) {
             if( !controller.signal.aborted ) set_status( { status: `failed`, error: failure.message } )
         } finally {
@@ -76,7 +85,7 @@ export function use_report( session, progress = `` ) {
     // Retry drops the unanswered bubble and asks the same thing again
     const retry = () => run( last_ref.current, last_ref.current ? messages.slice( 0, -1 ) : [] )
 
-    const outdated = stamp !== null && stamp !== progress && status !== `pending`
+    const outdated = stamp !== null && stamp !== `${ progress }|${ prompt }` && status !== `pending`
 
     return { messages, status, error, ask, retry, started: messages.length > 0, outdated }
 

@@ -1,10 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { RotateCcw } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { patch_prefs } from '../../modules/store.js'
 import { DEFAULT_REPORT_PROMPT, MAX_REPORT_PROMPT_CHARACTERS, effective_report_prompt, stored_report_prompt } from '../../modules/report_prompt.js'
+
+// What the host refuses (protocol UNSAFE_INPUT_TEXT): caught here, so Save never closes on a rejected prompt
+const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 
 // The counter only shows once the cap is in sight
 const COUNTER_FROM = MAX_REPORT_PROMPT_CHARACTERS * 0.8
@@ -38,6 +41,9 @@ const Form = styled.form`
     textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--halo); outline: 2px solid transparent; }
 
     > p { color: var(--muted); font-size: 0.75rem; margin: 0; }
+    /* Inline link-style action inside a notice */
+    span > button { background: none; border: 0; color: var(--primary); cursor: pointer; font: inherit; padding: 0; text-decoration: underline; }
+
     > footer { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem; }
     > footer > :first-child { margin-right: auto; }
 `
@@ -70,6 +76,18 @@ export function ReportPrompt( { custom, supported, done } ) {
     const next = stored_report_prompt( draft )
     const changed = next !== saved
 
+    // Saved elsewhere while open: an untouched draft follows it; an edited one
+    // is kept, with a notice before Save overwrites the other device's prompt
+    const base_ref = useRef( saved )
+    const [ elsewhere, set_elsewhere ] = useState( false )
+    useEffect( () => {
+        if( saved === base_ref.current ) return
+        if( draft === effective_report_prompt( base_ref.current ) ) set_draft( effective_report_prompt( saved ) )
+        else set_elsewhere( true )
+        base_ref.current = saved
+    }, [ saved ] )
+    const unsafe = UNSAFE.test( draft )
+
     const edit = text => {
         kept = { base: saved, text }
         set_draft( text )
@@ -83,6 +101,7 @@ export function ReportPrompt( { custom, supported, done } ) {
 
     const save = event => {
         event.preventDefault()
+        if( unsafe ) return
         if( changed ) patch_prefs( { report_prompt: next } )
         finish()
     }
@@ -99,12 +118,19 @@ export function ReportPrompt( { custom, supported, done } ) {
 
         <p>Tone, focus and language for every thread's status report and follow-ups, on all your devices. Sent with each report to the session's model (visible inside its container). The records and the Done · Now · Needs · Next sections are always added.</p>
 
+        { unsafe && <Notice $error role="alert">Remove the invisible control characters (often pasted along) before saving.</Notice> }
+        { elsewhere && <Notice $warning>Changed on another device while you edited. Save replaces it with yours; <button onClick={ () => {
+            kept = null
+            set_elsewhere( false )
+            set_draft( effective_report_prompt( saved ) )
+        } } type="button">use theirs</button> instead.</Notice> }
+
         { !supported && <Notice>This session's monitor predates custom prompts: its reports keep the default until you restart it.</Notice> }
 
         <footer>
             <Button $quiet disabled={ draft.trim() === DEFAULT_REPORT_PROMPT } onClick={ () => edit( DEFAULT_REPORT_PROMPT ) } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Reset to default</Button>
             <Button $quiet onClick={ finish } type="button">Cancel</Button>
-            <Button disabled={ !changed } type="submit">Save</Button>
+            <Button disabled={ !changed || unsafe } type="submit">Save</Button>
         </footer>
 
     </Form>

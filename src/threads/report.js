@@ -27,10 +27,19 @@ const MAX_ANSWER = 8_000
 const MAX_ERROR = 200
 const MAX_LIST_ITEMS = 30
 const MAX_PROMPT_BYTES = 100_000
+const SECTION_KEYS = [ `done`, `now`, `needs`, `next` ]
 
 // Model text is shown, never executed: drop controls except newline and tab
 const clean_text = ( text, max ) => String( text ?? `` ).replace( /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu, `` ).trim().slice( 0, max )
 const one_line = ( text, max ) => String( text ?? `` ).replace( /\s+/g, ` ` ).trim().slice( 0, max )
+
+/**
+ * The instructions a report uses: the custom ones, else the default. Published
+ * with the report (`prompt`), so the web knows which prompt it was written with.
+ * @param {string|null} instructions - prefs `report_prompt`
+ * @returns {string}
+ */
+export const report_guidance = instructions => clean_text( instructions, MAX_REPORT_PROMPT_CHARACTERS ) || DEFAULT_REPORT_PROMPT
 
 /**
  * The report prompt.
@@ -59,9 +68,12 @@ const compose_report_prompt = ( { instructions = null, name = null, entries = []
     queue = queue.slice( 0, MAX_LIST_ITEMS )
     asks = asks.slice( 0, MAX_LIST_ITEMS )
     const section = ( title, lines ) => lines.length ? `${ title }:\n${ lines.join( `\n` ) }\n\n` : ``
-    const guidance = clean_text( instructions, MAX_REPORT_PROMPT_CHARACTERS ) || DEFAULT_REPORT_PROMPT
+    const guidance = report_guidance( instructions )
 
-    return `${ guidance }
+    // A fixed first line: the prompt travels as one argv string, and custom
+    // text starting with `-` (a markdown bullet) would read as a CLI option
+    return `Instructions:
+${ guidance }
 
 Use only the records below; say so when they do not tell.
 
@@ -117,7 +129,9 @@ export const parse_report = ( output, { follow_up = false } = {} ) => {
     if( start < 0 || end <= start ) return null
     try {
         const value = JSON.parse( text.slice( start, end + 1 ) )
-        const sections = Object.fromEntries( [ `done`, `now`, `needs`, `next` ].map( key => [ key, clean_text( value?.[ key ], MAX_SECTION ) ] ) )
+        // Each section is text or absent: an object would show as `[object Object]`
+        if( SECTION_KEYS.some( key => value?.[ key ] != null && typeof value[ key ] !== `string` ) ) return null
+        const sections = Object.fromEntries( SECTION_KEYS.map( key => [ key, clean_text( value?.[ key ], MAX_SECTION ) ] ) )
         if( !sections.done && !sections.now && !sections.next ) return null
         if( /^nothing (is )?needed/i.test( sections.needs ) ) sections.needs = ``
         return { sections }
@@ -158,7 +172,10 @@ export const create_reporter = ( { thread_id, model, inputs, on_change = () => {
         let timer = null
         let call = null
         try {
-            const prompt = build_report_prompt( { ...inputs(), question, context } )
+            const input = inputs()
+            const prompt = build_report_prompt( { ...input, question, context } )
+            // Which instructions this report follows, for the web's Outdated check
+            if( latest?.request_id === request_id ) latest = { ...latest, prompt: report_guidance( input.instructions ) }
             const timeout = new Promise( ( _, reject ) => {
                 timer = setTimeout( () => reject( new Error( `The model took too long` ) ), timeout_ms )
             } )

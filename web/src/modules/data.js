@@ -48,7 +48,7 @@ export const normalize_where = raw => {
     return { ...fields, at: time( where.at ) }
 }
 
-/** Latest status report the monitor published: `{ request_id, status, sections?, answer?, model, ms, at, error? }`. */
+/** Latest status report the monitor published: `{ request_id, status, sections?, answer?, prompt?, model, ms, at, error? }`. */
 export const normalize_report = raw => {
     if( !raw || typeof raw !== `object` || !text( raw.request_id ) ) return null
     const sections = raw.sections && typeof raw.sections === `object` ? object( raw.sections ) : null
@@ -57,6 +57,8 @@ export const normalize_report = raw => {
         status: [ `pending`, `done`, `failed` ].includes( raw.status ) ? raw.status : `pending`,
         sections: sections ? { done: text( sections.done ), now: text( sections.now ), needs: text( sections.needs ), next: text( sections.next ) } : null,
         answer: text( raw.answer ),
+        // The instructions the monitor wrote it with; null from older monitors
+        prompt: typeof raw.prompt === `string` ? raw.prompt : null,
         model: text( raw.model ),
         ms: Number.isFinite( raw.ms ) ? raw.ms : null,
         at: time( raw.at ),
