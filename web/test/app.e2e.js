@@ -465,6 +465,9 @@ try {
         assert.match( await page.$eval( prompt, element => element.value ), /^You brief a busy person/ )
         await page.click( `dialog[open] form button[type="submit"]` )
         await posted( request => request.path === `/api/host` && request.body?.kind === `prefs` && request.body.patch?.report_prompt === null )
+        // Let the fake dispatcher apply both saves first: a remote write landing between
+        // them is (correctly) overwritten by our later null, and the test would race it
+        while( fixture.state.results.some( result => result.state === `claimed` ) ) await wait( 50 )
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
 
