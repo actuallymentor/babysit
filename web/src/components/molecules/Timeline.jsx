@@ -707,9 +707,10 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
     const live_key = live && !live_prompts.length ? latest_key : null
 
     // A multi-step plan: a rail while steps are left, a chip on the turn that finished it
-    const turns = flow.filter( item => item.kind === `turn` )
-    const previous_at = turns.at( -2 )?.at ?? null
-    const { rail: railed, chip, host } = plan_view( { plan, plan_at, live: Boolean( live ), previous_at } )
+    // The turn that counts: the running one, else the latest card's (its first prompt, else after the card before it)
+    const previous_at = flow.filter( item => item.kind === `turn` ).at( -2 )?.at ?? null
+    const since = live ? live_from : latest?.prompts?.[ 0 ]?.at ?? previous_at
+    const { rail: railed, chip, host } = plan_view( { plan, plan_at, live: Boolean( live ), since } )
     const rail_id = useId()
     const plan_key = `plan-${ latest_key }`
     const plan_open = Boolean( open[ plan_key ] )
@@ -843,13 +844,14 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             </Mine> ) }
 
             { /* A turn with no card yet (fresh thread, or new prompts): a small live card */ }
+            { /* With a rail, prompts and plan come first so the working line closes the card */ }
             { live && !live_key && <Card aria-label="Running turn" data-live="true">
+                { railed && <><Prompts prompts={ live_prompts } />{ rail }</> }
                 <Row>
                     <WorkingLine from={ live_from } live={ live } railed={ railed } />
                     <Terminal live={ live } />
                 </Row>
-                <Prompts prompts={ live_prompts } />
-                { railed && rail }
+                { !railed && <Prompts prompts={ live_prompts } /> }
             </Card> }
 
             { /* Always mounted so screen readers hear the turn start */ }

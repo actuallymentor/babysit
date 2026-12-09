@@ -12,7 +12,8 @@ const text = value => typeof value === `string` ? value : ``
 const list = value => Array.isArray( value ) ? value : []
 const object = value => value && typeof value === `object` && !Array.isArray( value ) ? value : {}
 const time = value => {
-    const parsed = Date.parse( value )
+    // OpenCode journals epoch milliseconds; the rest write ISO strings
+    const parsed = typeof value === `number` ? value : Date.parse( value )
     return Number.isFinite( parsed ) ? parsed : null
 }
 

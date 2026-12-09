@@ -19,3 +19,14 @@ export const stamp_plan = ( meta, plan, at ) => ( {
     plan,
     plan_at: shape( meta?.plan ) === shape( plan ) ? meta?.plan_at || null : at,
 } )
+
+/**
+ * A transcript time as ISO: Claude and Codex write ISO strings, OpenCode
+ * epoch milliseconds. Missing or garbled falls back to now.
+ * @param {string|number|null} at - Transcript time
+ * @returns {string} ISO time
+ */
+export const iso_time = at => {
+    const ms = typeof at === `number` ? at : Date.parse( at )
+    return new Date( Number.isFinite( ms ) ? ms : Date.now() ).toISOString()
+}

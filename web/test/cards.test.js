@@ -149,12 +149,14 @@ test( `window_size: the stretch stops at the cap; asking for more still works`, 
 
 const steps = ( ...statuses ) => statuses.map( ( status, index ) => ( { text: `Step ${ index + 1 }`, status } ) )
 
-test( `plan_view: rail while running with steps left, never for a short or finished plan`, () => {
+test( `plan_view: rail while running with steps left, never for a short or old finished plan`, () => {
 
-    assert.equal( plan_view( { plan: steps( `done`, `active`, `pending` ), plan_at: 5, live: true } ).rail, true )
+    assert.equal( plan_view( { plan: steps( `done`, `active`, `pending` ), plan_at: 5, live: true, since: 10 } ).rail, true )
     assert.equal( plan_view( { plan: steps( `active` ), plan_at: 5, live: true } ).rail, false )
     // A new turn on a thread whose old plan is all done: no rail of stale checks
-    assert.equal( plan_view( { plan: steps( `done`, `done` ), plan_at: 5, live: true } ).rail, false )
+    assert.equal( plan_view( { plan: steps( `done`, `done` ), plan_at: 5, live: true, since: 10 } ).rail, false )
+    // This turn finished the last step: the rail stays until the turn ends and the chip takes over
+    assert.equal( plan_view( { plan: steps( `done`, `done` ), plan_at: 15, live: true, since: 10 } ).rail, true )
     assert.equal( plan_view( { plan: steps( `done`, `active` ), plan_at: 5, live: false } ).rail, false )
 
 } )
@@ -162,14 +164,14 @@ test( `plan_view: rail while running with steps left, never for a short or finis
 test( `plan_view: chip only when the plan finished during the latest turn`, () => {
 
     const done = steps( `done`, `done`, `done` )
-    assert.equal( plan_view( { plan: done, plan_at: 200, live: false, previous_at: 100 } ).chip, true )
-    // Finished before the previous turn replied: an old plan, no chip on later cards
-    assert.equal( plan_view( { plan: done, plan_at: 50, live: false, previous_at: 100 } ).chip, false )
-    // First turn: nothing to compare against
+    assert.equal( plan_view( { plan: done, plan_at: 200, live: false, since: 100 } ).chip, true )
+    // Finished before this turn started (a summary stamped at the end of the turn before): no chip
+    assert.equal( plan_view( { plan: done, plan_at: 50, live: false, since: 100 } ).chip, false )
+    // Turn start unknown: trust the stamp
     assert.equal( plan_view( { plan: done, plan_at: 50, live: false } ).chip, true )
     // Older monitors send no stamp: stay quiet rather than stick forever
     assert.equal( plan_view( { plan: done, plan_at: null, live: false } ).chip, false )
-    assert.equal( plan_view( { plan: done, plan_at: 200, live: true, previous_at: 100 } ).chip, false )
+    assert.equal( plan_view( { plan: done, plan_at: 200, live: true, since: 100 } ).chip, false )
 
 } )
 

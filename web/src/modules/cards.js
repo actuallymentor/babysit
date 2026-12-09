@@ -141,18 +141,19 @@ export const window_size = ( flow, key, limit, cap = 200 ) => {
 // ── The plan on a card ──────────────────────────────────────────────
 
 /**
- * How the thread's plan shows on the stream. A running turn with steps
- * left gets the rail; a plan whose last step went done during the latest
- * turn folds into a chip on that card. An old finished plan shows nowhere,
- * and a plan of fewer than two steps stays a line of text.
+ * How the thread's plan shows on the stream. A running turn gets the rail
+ * while steps are left, and keeps it once its own work finished them; a
+ * plan whose last step went done during the latest turn folds into a chip
+ * on that card. An old finished plan shows nowhere, and a plan of fewer
+ * than two steps stays a line of text.
  * @param {Object} input
  * @param {Object[]} input.plan - `{ text, status }` steps
  * @param {number|null} input.plan_at - When the plan last changed (epoch ms); null on older monitors
  * @param {boolean} input.live - A turn is running
- * @param {number|null} [input.previous_at] - Reply time of the turn card before the latest one
+ * @param {number|null} [input.since] - When the turn in question started (its first prompt); null when unknown
  * @returns {{ rail: boolean, chip: boolean, host: number }} What to draw, and the step that carries "now"
  */
-export const plan_view = ( { plan, plan_at, live, previous_at = null } ) => {
+export const plan_view = ( { plan, plan_at, live, since = null } ) => {
 
     const planned = plan.length >= 2
     const left = plan.some( step => step.status !== `done` )
@@ -162,11 +163,11 @@ export const plan_view = ( { plan, plan_at, live, previous_at = null } ) => {
     const pending = plan.findIndex( step => step.status === `pending` )
     const host = active >= 0 ? active : pending >= 0 ? pending : plan.length - 1
 
-    // Finished during the latest turn: stamped after the turn before it replied (or no turn before it)
-    const fresh = plan_at !== null && ( previous_at === null || plan_at > previous_at )
+    // Changed during this turn: a turn's start comes after the previous turn's summary stamped its plan
+    const fresh = plan_at !== null && ( since === null || plan_at >= since )
 
     return {
-        rail: live && planned && left,
+        rail: live && planned && ( left || fresh ),
         chip: !live && planned && !left && fresh,
         host,
     }

@@ -267,6 +267,8 @@ export const create_summarizer = ( { thread_id, model, enabled = true, on_change
         const text = fresh ? pending : recent
         if( fresh ) pending = ``
         last_at = now()
+        // The plan describes the stretch as it was when asked: a slow answer mustn't land in the next turn
+        const asked_at = new Date( last_at ).toISOString()
 
         const meta = read_thread_meta( thread_id, store )
         let verdict = null
@@ -290,7 +292,7 @@ export const create_summarizer = ( { thread_id, model, enabled = true, on_change
                 // The structured catch-up; a paragraph-only answer drops the stale one
                 where: verdict.now || verdict.next ? { now: verdict.now, needs: verdict.needs, next: verdict.next, at } : null,
                 // The agent's own todo list outranks the model's guess
-                ...current.plan_source === `agent` ? {} : stamp_plan( current, verdict.plan, at ),
+                ...current.plan_source === `agent` ? {} : stamp_plan( current, verdict.plan, asked_at ),
                 summary_at: at,
             } ), store )
         }

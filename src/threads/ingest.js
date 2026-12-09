@@ -9,7 +9,7 @@ import { archive_index_entry } from '../sessions/transcript_archive.js'
 import { session_workspace } from '../sessions/store.js'
 import { BABYSIT_PROMPT_MARKERS } from '../system_prompt/index.js'
 import { append_journal, read_cursor, update_thread_meta, write_cursor } from './journal.js'
-import { stamp_plan } from './plan.js'
+import { iso_time, stamp_plan } from './plan.js'
 
 /**
  * Journal ingester: native transcript → thread journal, incrementally.
@@ -142,7 +142,7 @@ def claude():
             tool_input = block.get('input') or {}
             records.append({'type': 'tool', 'id': block.get('id') or rid, 'at': at, 'name': str(block.get('name') or '')[:80], 'target': target(tool_input)})
             if block.get('name') == 'TodoWrite' and isinstance(tool_input.get('todos'), list):
-                records.append({'type': 'plan', 'items': [{'text': str(t.get('content') or t.get('activeForm') or '')[:300], 'status': t.get('status')} for t in tool_input['todos'] if isinstance(t, dict)]})
+                records.append({'type': 'plan', 'at': at, 'items': [{'text': str(t.get('content') or t.get('activeForm') or '')[:300], 'status': t.get('status')} for t in tool_input['todos'] if isinstance(t, dict)]})
 
 
 def codex():
@@ -181,7 +181,7 @@ def codex():
                 except ValueError: arguments = {}
                 records.append({'type': 'tool', 'id': payload.get('call_id') or rid, 'at': at, 'name': str(payload.get('name') or '')[:80], 'target': target(arguments)})
                 if payload.get('name') == 'update_plan' and isinstance(arguments, dict) and isinstance(arguments.get('plan'), list):
-                    records.append({'type': 'plan', 'items': [{'text': str(s.get('step') or '')[:300], 'status': s.get('status')} for s in arguments['plan'] if isinstance(s, dict)]})
+                    records.append({'type': 'plan', 'at': at, 'items': [{'text': str(s.get('step') or '')[:300], 'status': s.get('status')} for s in arguments['plan'] if isinstance(s, dict)]})
             elif kind == 'local_shell_call':
                 records.append({'type': 'tool', 'id': payload.get('call_id') or rid, 'at': at, 'name': 'shell', 'target': target((payload.get('action') or {}))})
             elif kind == 'custom_tool_call':
@@ -215,7 +215,7 @@ def opencode():
                     tool_input = (part.get('state') or {}).get('input') or {}
                     records.append({'type': 'tool', 'id': part_id, 'at': at, 'name': str(part.get('tool') or '')[:80], 'target': target(tool_input)})
                     if part.get('tool') == 'todowrite' and isinstance(tool_input.get('todos'), list):
-                        records.append({'type': 'plan', 'items': [{'text': str(t.get('content') or '')[:300], 'status': t.get('status')} for t in tool_input['todos'] if isinstance(t, dict)]})
+                        records.append({'type': 'plan', 'at': at, 'items': [{'text': str(t.get('content') or '')[:300], 'status': t.get('status')} for t in tool_input['todos'] if isinstance(t, dict)]})
             text = '\\n'.join(said).strip()
             if role == 'user':
                 text = human(text)
@@ -324,14 +324,15 @@ const zero_usage = () => ( { input: 0, output: 0, cache_read: 0, cache_write: 0 
  * @param {Object} position - Cursor position (its `pending` and `usage` are read and replaced)
  * @param {Object} [options]
  * @param {boolean} [options.flush=false] - The turn is over: a pending text is the reply
- * @returns {{ entries: Object[], tools: Object[], plan: Object[]|null, position: Object, digest: string }}
+ * @returns {{ entries: Object[], tools: Object[], plan: Object[]|null, plans: { at: string|number|null, plan: Object[] }[], position: Object, digest: string }}
  */
 export const reduce_records = ( records, position = {}, { flush = false } = {} ) => {
 
     const entries = []
     const tools = []
     const digest = []
-    let plan = null
+    // Every todo write in order, with its transcript time: ingest stamps only real changes
+    const plans = []
     let pending = position.pending || null
     const usage = { ...zero_usage(), ...position.usage }
 
@@ -367,7 +368,7 @@ export const reduce_records = ( records, position = {}, { flush = false } = {} )
             break
 
         case `plan`:
-            plan = record.items.filter( item => item.text ).map( item => ( { text: item.text, status: PLAN_STATUS[ item.status ] || `pending` } ) )
+            plans.push( { at: record.at ?? null, plan: record.items.filter( item => item.text ).map( item => ( { text: item.text, status: PLAN_STATUS[ item.status ] || `pending` } ) ) } )
             break
 
         case `usage`:
@@ -385,7 +386,8 @@ export const reduce_records = ( records, position = {}, { flush = false } = {} )
     return {
         entries,
         tools,
-        plan,
+        plan: plans.at( -1 )?.plan || null,
+        plans,
         position: { ...position, pending, usage },
         digest: digest.join( `\n` ).slice( -MAX_DIGEST ),
     }
@@ -452,6 +454,12 @@ export const ingest_source = async ( { thread_id, agent, ident = ``, roots, run_
         result.tools.push( ...reduced.tools )
         result.plan = reduced.plan || result.plan
         result.digest = `${ result.digest }\n${ reduced.digest }`.trim()
+        // The plan lands before the cursor moves: a retry after a failed round never skips a change.
+        // Each write folds in order with its transcript time, so a backfill or a repeat keeps the real change's stamp
+        if( reduced.plans.length ) update_thread_meta( thread_id, meta => {
+            for( const { plan, at } of reduced.plans ) Object.assign( meta, stamp_plan( meta, plan, iso_time( at ) ), { plan_source: `agent` } )
+            return meta
+        }, store )
         write_cursor( thread_id, read.source, reduced.position, store )
 
         // A full window means more is waiting
@@ -462,11 +470,10 @@ export const ingest_source = async ( { thread_id, agent, ident = ``, roots, run_
     result.digest = result.digest.slice( -MAX_DIGEST )
     result.tokens = cursor_tokens( read_cursor( thread_id, store ) )
 
-    // Tools and the plan live in meta so closed-thread documents keep them
-    if( result.tools.length || result.plan || result.tokens.tokens ) {
+    // Tools live in meta (the plan already does, per round) so closed-thread documents keep them
+    if( result.tools.length || result.tokens.tokens ) {
         update_thread_meta( thread_id, meta => {
             if( result.tools.length ) meta.tools = [ ...meta.tools || [], ...result.tools ].slice( -MAX_TOOLS )
-            if( result.plan ) Object.assign( meta, stamp_plan( meta, result.plan, new Date().toISOString() ), { plan_source: `agent` } )
             meta.stats = { ...meta.stats, ...result.tokens }
             return meta
         }, store )

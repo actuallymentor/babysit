@@ -17,3 +17,7 @@
 - Fixed: stale finished plan rail on new turns, chip stuck on later turns (→ `plan_at` stamp, src/threads/plan.js), chip missing on slim latest, duplicated rail markup, a11y
 - Chip rule: `plan_at > previous turn card's at` (or first turn); no stamp (old monitor) → no chip
 - app.e2e sidebar rail step (`aside [data-thread]` null after collapse) is flaky on main too
+
+## Model council (2.35.0, same PR)
+- Fixed: publish.js dropped plan_at; small live card order; ingest stamps per todo write with transcript time, persisted per round before cursor; summary stamps at ask time; freshness boundary = turn start (live_from / latest card's first prompt); OpenCode numeric times in web
+- Deferred: stable turn start when a late TL;DR absorbs the next prompt (Timeline grouping by display time); bridge caps live plan at 50 steps → "Plan done · 50" possible on 51+ step plans
