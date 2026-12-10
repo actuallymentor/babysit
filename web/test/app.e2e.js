@@ -647,6 +647,15 @@ try {
         // The default DNS (Cloudflare malware-blocked) is the host's own: no key
         assert.equal( launch.body.dns, undefined )
 
+        // The launch toast sits top-center, clear of the composer
+        await page.waitForFunction( () => document.querySelector( `[role="status"][aria-live] > div` )?.textContent.includes( `Launching in couchcaster` ) )
+        const toast_box = await page.$eval( `[role="status"][aria-live] > div`, node => {
+            const { top, left, right } = node.getBoundingClientRect()
+            return { top, center: ( left + right ) / 2 }
+        } )
+        assert.ok( toast_box.top < 40, `Toast is not at the top (top: ${ toast_box.top })` )
+        assert.ok( Math.abs( toast_box.center - 640 ) < 2, `Toast is not centered (center: ${ toast_box.center })` )
+
         // Before the host answers: a Starting… row in the sidebar and a card on the board, no menu
         const starting = ( root, text ) => [ ...document.querySelectorAll( `${ root } [data-thread]` ) ].find( node => node.textContent.includes( text ) && node.querySelector( `[data-state="starting"]` ) )
         await page.waitForFunction( starting, {}, `aside`, `retry-logs` )

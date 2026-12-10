@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.34.3 — 2026-12-10
+
+### Changed
+- Web: toasts (Launching…, errors, etc.) show top-center instead of bottom-center, clear of the composer and phone tab bar
+
 ## 2.34.2 — 2026-12-09
 
 ### Fixed

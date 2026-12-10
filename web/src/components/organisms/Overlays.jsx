@@ -21,14 +21,15 @@ import { MAC } from '../../modules/format.js'
 
 // ── Toasts ──────────────────────────────────────────────────────────
 
+// Top-center: clear of the composer and the mobile tab bar
 const ToastStack = styled.div`
-    bottom: calc(max(1rem, env(safe-area-inset-bottom)) + var(--tab-height, 0px));
     display: grid;
     gap: 0.5rem;
     left: 50%;
     max-width: calc(100vw - 2rem);
     pointer-events: none;
     position: fixed;
+    top: max(1rem, env(safe-area-inset-top));
     transform: translateX(-50%);
     width: 26rem;
     z-index: 60;
