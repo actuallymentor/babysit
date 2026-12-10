@@ -22,7 +22,7 @@ Examples:
 export const model_help = `Usage: babysit model [model-name]
 List models or switch within the current managed agent session.
 With no arguments, append the top 35 benchmarks, sorted by intelligence; missing metrics show as —.
-On the host (no session), a bare call prints that board for the logins a new container would get.
+On the host (no session), a bare call prints that board for the providers a new container logs in to.
 Preserves compatible effort, otherwise uses the new model's default.
 Terminal controls queue for up to 60s; --status <request-id> reads the result.
 
@@ -186,7 +186,7 @@ const model_control = async args => {
 
 // The bare listing's benchmark board: the hottest models you can run
 const TOP = [ `--benchmarks`, `--limit`, `35` ]
-const HOST_HINT = `No agent session · what a new container could run · babysit <agent> --model <id> to use one`
+const HOST_HINT = `No agent session · benchmarks for providers a new container logs in to · babysit <agent> --model <id>`
 
 /** Host shell outside any session: nothing to list or switch, so the board is the whole answer. */
 const host_board = async ( args, benchmarks, options ) => {
@@ -214,7 +214,8 @@ export const run_model = async ( args, {
     // Outside a session, "available" means what a new container would get; --host sessions
     // run CLIs natively, so they keep the installed-CLI check like containers do
     const bare_host = host && !session
-    const options = { staged: bare_host ? staged_logins?.() : undefined }
+    // Passed uncalled: credentials are read only once a board is really drawn
+    const options = { staged_logins: bare_host ? staged_logins : undefined }
     if( args.includes( `--benchmarks` ) ) return benchmarks( args, options )
 
     // Help and queued-status reads stay with control (its parser wants them first)

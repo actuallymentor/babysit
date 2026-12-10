@@ -25,6 +25,9 @@ const creator_names = {
 // Each agent's executable; Antigravity's is agy
 const AGENT_CLIS = { codex: `codex`, claude: `claude`, antigravity: `agy`, opencode: `opencode` }
 
+// Agents with one login the host launcher can judge; OpenCode's per-provider logins are read below
+export const STAGED_AGENTS = [ `claude`, `codex`, `antigravity` ]
+
 /**
  * Credential discovery is local/read-only; never authenticate by making paid inference calls.
  * In a session: installed CLI + its credentials. On a bare host, `staged` holds the launcher's

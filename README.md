@@ -290,7 +290,7 @@ babysit reset                 # Clear context, retype the initial prompt
 babysit model --benchmarks                         # Intelligence descending
 babysit model --benchmarks --sort cost --limit 20
 babysit model --benchmarks --json
-babysit model                                      # On the host: what a new container could run (top 35)
+babysit model                                      # On the host: top 35 for providers a new container logs in to
 ```
 
 Sorts: `intelligence` (default), `cost`, `cost-per-point`, `name`. Needs `ARTIFICIAL_ANALYSIS_API_KEY` (free API) in `~/.babysitrc`; optional `ARTIFICIAL_ANALYSIS_TTL_MINUTES=15` (`0` = no cache). Cached in the shared Docker cache volume; failed refreshes use stale data. Every board starts with `Logged in: …` (JSON: `logged_in`). Only logged-in providers are listed: in a session, installed CLI + credentials; on the host, the logins a container launched now would get (same check as launch staging, e.g. Claude needs a setup-token account or API route). Antigravity login → Google/Gemini rows.

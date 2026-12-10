@@ -33,7 +33,7 @@ import { cmd_monitor } from './monitor.js'
 import { cmd_update, maybe_auto_update } from './update.js'
 import { cmd_config } from './config.js'
 import { cmd_doctor } from './doctor.js'
-import { cmd_auth, has_host_credentials } from './auth.js'
+import { cmd_auth, would_launch_logged_in } from './auth.js'
 import { cmd_prune } from './prune.js'
 import { cmd_web } from './web.js'
 import { cmd_rename } from './rename.js'
@@ -42,6 +42,7 @@ import { cmd_mac, cmd_windows } from './remote.js'
 import { check_dependencies, runtime_hint } from '../deps/check.js'
 import { time_phase_sync } from '../utils/timing.js'
 import { detect_mode } from '../utils/platform.js'
+import { STAGED_AGENTS } from '../docker/assets/effort/benchmark-providers.mjs'
 import { run_effort, run_model, run_exit, run_stuck, run_loop, run_reset, run_ask } from '../docker/assets/effort/command.mjs'
 import { run_usage } from './usage.js'
 import { get_agent } from '../agents/index.js'
@@ -73,8 +74,7 @@ const IN_SESSION = {
     // Host shells answer "what would a container get?" with the launcher's own staging check
     model: args => run_model( args, {
         host: detect_mode() === `host`,
-        staged_logins: () => Object.fromEntries( [ `claude`, `codex`, `antigravity` ]
-            .map( name => [ name, has_host_credentials( get_agent( name ) ) ] ) ),
+        staged_logins: () => Object.fromEntries( STAGED_AGENTS.map( name => [ name, would_launch_logged_in( get_agent( name ) ) ] ) ),
     } ),
     exit: run_exit, stuck: run_stuck, reset: run_reset, loop: run_loop, ask: run_ask,
 }

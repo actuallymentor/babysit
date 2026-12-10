@@ -116,6 +116,21 @@ it( `in a session, counts refresh-only Codex and ANTHROPIC_AUTH_TOKEN`, async ()
     expect( await providers( {} ) ).toEqual( [] )
 } )
 
+it( `reads logins lazily: never for help, and before a load that may fail`, async () => {
+    let reads = 0
+    const staged_logins = () => {
+        reads++; return { claude: true }
+    }
+    const providers = async ( { staged } ) => new Set( staged?.claude ? [ `Anthropic` ] : [] )
+    expect( await run_benchmarks( [ `--benchmarks`, `--help` ], { staged_logins, providers, load: async () => ( { fetched_at: Date.now(), models: [] } ) } ) ).toContain( `Usage` )
+    expect( reads ).toBe( 0 )
+    // Offline or keyless: the login line still answers the question
+    await expect( run_benchmarks( [ `--benchmarks` ], { staged_logins, providers, load: async () => {
+        throw new Error( `Could not get latest benchmarks` )
+    } } ) ).rejects.toThrow( `Logged in: Anthropic\nCould not get latest benchmarks` )
+    expect( reads ).toBe( 1 )
+} )
+
 it( `every board names the logged-in families, JSON included`, async () => {
     const options = { load: async () => ( { fetched_at: Date.now(), models: [ normalise_benchmark( model( `m` ) ) ] } ), providers: async () => new Set( [ `OpenAI`, `Google` ] ) }
     expect( ( await run_benchmarks( [ `--benchmarks` ], options ) ).split( `\n` )[0] ).toBe( `Logged in: Google · OpenAI` )

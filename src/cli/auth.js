@@ -60,6 +60,37 @@ export const has_host_credentials = ( agent, {
 }
 
 /**
+ * Would a container launched now log this agent in? The adapter's own launch
+ * gate judges what staging would hand it (no model call); only `missing` is a no.
+ * Unlike has_host_credentials, a tokenless file or an expired setup-token fails.
+ * @param {Object} agent - Agent adapter
+ * @param {Object} [options] - Environment, reader and clock seams
+ * @returns {boolean}
+ */
+export const would_launch_logged_in = ( agent, {
+    env = process.env,
+    read_credential = read_host_credential,
+    claude_accounts = list_claude_accounts,
+    claude_route = claude_api_route,
+    now = Date.now(),
+} = {} ) => {
+
+    const gate = agent.credentials?.gate
+    if( !gate ) return has_host_credentials( agent, { env, read_credential, claude_accounts, claude_route } )
+
+    // Claude stages a route or one setup-token account, never the host /login
+    if( agent.credentials.stage_host_login === false ) {
+        if( claude_route( { env } ) ) return true
+        return claude_accounts( { env } ).some( account => gate( { account, now } ) !== `missing` )
+    }
+
+    const env_login = credential_env_keys( agent ).some( key => env[ key ] )
+    const { state, text } = read_credential( agent )
+    return gate( { file: state === `present` ? text : null, env: env_login, now } ) !== `missing`
+
+}
+
+/**
  * Agents worth keeping warm: those with credentials on the host (or a past
  * success on record) whose cache identity does not depend on the launching
  * workspace. Launches no longer probe, so enrollment cannot wait for one; a

@@ -50,8 +50,10 @@ const safe_text = value => String( value ).replace( /[\x00-\x1f\x7f-\x9f]/g, `` 
 const number = ( value, digits ) => value === null ? `—` : value.toFixed( digits )
 
 /** Plain terminal table; preserve the provider's full variant/effort label. */
+const logins_line = providers => `Logged in: ${ providers.size ? [ ...providers ].sort().map( safe_text ).join( ` · ` ) : `none` }`
+
 export const format_benchmarks = report => {
-    const logins = `Logged in: ${ report.logged_in?.length ? report.logged_in.map( safe_text ).join( ` · ` ) : `none` }`
+    const logins = logins_line( new Set( report.logged_in || [] ) )
     if( !report.models.length ) return `${ logins }\nNo matching benchmarks; check CLI authentication.`
     const rows = [ [ `Model`, `Provider`, `Intelligence`, `$/task`, `$/point` ],
         ...report.models.map( model => [ safe_text( model.name ), safe_text( model.provider ),
@@ -66,11 +68,19 @@ export const format_benchmarks = report => {
 }
 
 /** Benchmark listing does not require an active model-control session. */
-export const run_benchmarks = async ( args, { load = load_benchmarks, providers = benchmark_providers, staged } = {} ) => {
+export const run_benchmarks = async ( args, { load = load_benchmarks, providers = benchmark_providers, staged_logins } = {} ) => {
     const options = parse_benchmarks( args )
     if( options.help ) return benchmarks_help
-    const snapshot = await load()
-    const allowed = await providers( { staged } )
+
+    // Logins first: offline or keyless, the user still learns what is logged in
+    const allowed = await providers( { staged: staged_logins?.() } )
+    let snapshot
+    try {
+        snapshot = await load()
+    } catch ( error ) {
+        throw new Error( `${ logins_line( allowed ) }\n${ error.message }` )
+    }
+
     const selected = select_benchmarks( snapshot.models, allowed, { ...options, limit: Infinity } )
     const report = {
         fetched_at: new Date( snapshot.fetched_at ).toISOString(),
