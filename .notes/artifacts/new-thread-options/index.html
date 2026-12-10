@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New thread sheet options</title>
+<meta name="claude:search" content="Decision page with full-size mockups of a new-thread launch sheet. Compare layouts for triggering saved prompts from the first message box and for trimming the sheet (name, preset and mode moved under Advanced). Pick an option per decision, add a comment; picks are saved for the agent.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: the app's own calm, terse product voice; a design review, not a poster
+IDEA: a review board pinned with the real sheet at 1:1 scale, one decision per row
+PICTURE: the New thread sheet itself, live HTML in the app's tokens, swapped per option
+COLOUR and TYPE: Babysit tokens (deep teal primary, solarized night), Nunito + Montserrat
+LAYOUT: stage left (sheet at true size), pick cards right; stacks under 1100px
+*/
+:root{color-scheme:light dark;
+  --bg:light-dark(#fafbfc,#002b36);--surface:light-dark(#fff,#073642);--text:light-dark(#1a1a2e,#e6ecf0);
+  --muted:light-dark(#5f6672,#aab6c1);--line:light-dark(#e6e9ed,#134b58);--border:light-dark(#8a949e,#5b8591);
+  --primary:light-dark(#376675,#7ec0d0);--on-primary:light-dark(#fff,#002b36);--soft:light-dark(#eaf4f7,#0e4553);
+  --halo:rgb(126 192 208 / 27%);--hover:light-dark(#f2f7f9,#0b3f4c);--scrim:light-dark(#8a9aa3,#00161c);--star:light-dark(#b07d0a,#f0c040)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 Nunito,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Montserrat,system-ui,sans-serif;font-weight:400;margin:0;text-wrap:balance}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.1}h2{font-size:24px;line-height:1.2}
+svg.i{width:1rem;height:1rem;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.band{padding:clamp(24px,4vw,48px) max(4vw,16px);max-width:1320px;margin:0 auto}
+header.band p{color:var(--muted);max-width:68ch;margin:.5rem 0 0}
+.bar{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;margin-top:1rem}
+.btn{display:inline-flex;align-items:center;gap:.5rem;min-height:44px;padding:0 1.1rem;border-radius:999px;border:1px solid var(--primary);background:var(--primary);color:var(--on-primary);font:inherit;font-weight:600;cursor:pointer}
+.btn.q{background:transparent;color:var(--text);border-color:var(--border)}
+#status{color:var(--muted);font-size:.875rem}
+.dec{border-top:1px solid var(--line)}
+.dec>h2{display:flex;gap:.75rem;align-items:baseline;flex-wrap:wrap}.dec>h2 small{font:600 .875rem Nunito;color:var(--muted)}
+.why{margin:.5rem 0 1.25rem;color:var(--muted)}.why summary{cursor:pointer;color:var(--text);font-weight:600}.why p{max-width:75ch}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:1.5rem;align-items:start}
+@media(max-width:1100px){.grid{grid-template-columns:minmax(0,1fr)}}
+.stage{background:var(--scrim);border-radius:1rem;padding:clamp(12px,3vw,40px);display:grid;grid-template-columns:minmax(0,1fr);overflow:hidden}
+.view{display:grid;justify-items:center;grid-template-columns:minmax(0,1fr)}
+.tabs{display:flex;flex-wrap:wrap;gap:.25rem;background:var(--soft);border-radius:999px;padding:.25rem;margin-bottom:1rem;justify-self:start}
+.tabs button{border:0;background:none;color:var(--text);font:inherit;padding:.4rem .9rem;border-radius:999px;cursor:pointer;min-height:36px}
+.tabs button[aria-selected=true]{background:var(--surface);box-shadow:0 1px 3px rgb(0 0 0/.15);font-weight:700}
+.shot{max-width:608px;width:100%;border-radius:.75rem;box-shadow:0 20px 50px rgb(0 0 0/.3)}
+.cards{display:grid;gap:.75rem}
+.card{border:1px solid var(--line);border-radius:.75rem;background:var(--surface);padding:.875rem 1rem;cursor:pointer;display:grid;gap:.35rem;text-align:left;font:inherit;color:inherit;width:100%}
+.card:hover{background:var(--hover)}.card:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.card[aria-checked=true]{border-color:var(--primary);box-shadow:0 0 0 4px var(--halo)}
+.card .t{display:flex;align-items:center;gap:.5rem;font-weight:700}
+.card .t .rec{margin-left:auto;font-size:.75rem;color:var(--star);font-weight:800;white-space:nowrap}
+.card .t .inf{border:0;background:none;color:var(--muted);cursor:pointer;padding:.25rem;display:inline-flex;border-radius:50%}
+.card .more{display:none;color:var(--muted);font-size:.875rem;margin:0}.card.open .more{display:block}
+.card ul{margin:0;padding:0;list-style:none;font-size:.875rem;display:grid;gap:.15rem}
+.card li.p::before{content:"+ ";color:var(--primary);font-weight:800}.card li.m::before{content:"− ";color:#c0563a;font-weight:800}
+.cmt{width:100%;min-height:80px;border:1px solid var(--border);border-radius:.5rem;padding:.5rem .75rem;font:inherit;font-size:16px;background:var(--surface);color:var(--text);resize:vertical}
+.cmt:focus{outline:2px solid var(--primary)}
+/* ---------- The sheet mock: app tokens, true scale ---------- */
+.sheet{width:608px;max-width:100%;background:var(--surface);border-radius:.75rem;box-shadow:0 20px 50px rgb(0 0 0/.3);font-size:16px;text-align:left}
+.sheet>.hd{display:flex;align-items:center;justify-content:space-between;padding:1rem 1.25rem;border-bottom:1px solid var(--line)}
+.sheet>.hd b{font:400 1.25rem Montserrat,sans-serif}
+.sheet>.bd{display:grid;gap:1.25rem;padding:1.25rem}
+.sheet>.ft{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.75rem 1.25rem;border-top:1px solid var(--line);color:var(--muted);font-size:.875rem}
+.f{display:grid;gap:.375rem}.f>span{font-size:.875rem;font-weight:600}
+.chip{display:flex;align-items:center;gap:.5rem;background:var(--soft);border-radius:.5rem;padding:.55rem .75rem}.chip small{color:var(--muted)}.chip .x{margin-left:auto}
+.box{border:1px solid var(--border);border-radius:.5rem;display:grid;position:relative}
+.box.focus{border-color:var(--primary);box-shadow:0 0 0 5px var(--halo)}
+.box .ta{min-height:8.5rem;padding:.5rem .75rem;line-height:1.5;color:var(--text);white-space:pre-wrap}
+.box .ta.ph{color:var(--muted)}
+.box .in{display:flex;align-items:center;gap:.5rem;padding:.375rem .5rem;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:.375rem;border:1px solid var(--border);border-radius:999px;padding:.25rem .75rem;font-size:.875rem;white-space:nowrap;background:var(--surface)}
+.split{display:inline-flex}.split .pill:first-child{border-radius:999px 0 0 999px;padding-right:.55rem}.split .pill:last-child{border-radius:0 999px 999px 0;border-left:0;padding:.25rem .45rem;cursor:pointer}
+.pill.on{background:var(--soft);border-color:var(--primary)}
+.seg{display:inline-flex;background:var(--soft);border-radius:999px;padding:.2rem;flex-wrap:wrap}.seg i{font-style:normal;padding:.3rem .8rem;border-radius:999px}.seg i.on{background:var(--surface);box-shadow:0 1px 3px rgb(0 0 0/.15)}
+.opts{border:1px solid var(--line);border-radius:.5rem}
+.opts>.l{display:flex;align-items:center;gap:.75rem;padding:.75rem 1rem}.opts>.l span{color:var(--muted);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.opts>.c{border-top:1px solid var(--line);padding:1rem;display:grid;gap:1rem}
+.inp{border:1px solid var(--border);border-radius:.5rem;padding:.5rem .75rem;color:var(--muted)}
+.sw{display:grid;grid-template-columns:1fr 1fr;gap:.5rem 1.5rem;font-size:.9rem}.sw div{display:flex;justify-content:space-between}.sw em{font-style:normal;width:2.2rem;height:1.2rem;border-radius:999px;background:var(--line);position:relative}.sw em.on{background:var(--primary)}
+.launch{margin-left:auto;display:inline-flex;align-items:center;gap:.5rem;background:var(--primary);color:var(--on-primary);border-radius:999px;padding:.55rem 1.2rem;font-weight:600}
+.menu{position:absolute;z-index:2;background:var(--surface);border:1px solid var(--line);border-radius:.6rem;box-shadow:0 10px 30px rgb(0 0 0/.22);padding:.3rem;min-width:16rem;display:grid;font-size:.9rem}
+.menu div{display:flex;gap:.5rem;align-items:center;padding:.45rem .6rem;border-radius:.4rem}.menu div:first-child{background:var(--hover)}.menu small{color:var(--muted);margin-left:auto;padding-left:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:11rem}
+.menu hr{border:0;border-top:1px solid var(--line);margin:.25rem 0}
+.ghost{display:grid;gap:.15rem;padding:.25rem .5rem .5rem}.ghost div{display:flex;gap:.5rem;align-items:center;color:var(--muted);padding:.3rem .25rem;border-radius:.4rem}.ghost div:hover{background:var(--hover)}
+.sent{display:flex;gap:.5rem;align-items:center;margin-top:.75rem;background:var(--text);color:var(--bg);padding:.6rem 1rem;border-radius:.6rem;font-size:.9rem}
+.note{color:var(--muted);font-size:.8125rem;text-align:center;margin:.75rem 0 0}
+@media(max-width:600px){.sw{grid-template-columns:1fr}.chip small{display:none}.ft>span:first-child{display:none}.menu{min-width:0;width:calc(100% - 1rem)}}
+@media(prefers-reduced-motion:no-preference){.sheet{animation:in .18s ease-out}@keyframes in{from{opacity:.4;transform:translateY(4px)}}}
+</style>
+</head>
+<body>
+<header class="band">
+  <h1>New thread sheet: saved prompts + a trimmed form</h1>
+  <p>Five picks. Previews are the sheet at true size, in the app's tokens. Tap a card to pick it (★ = my recommendation, nothing is preselected); the (i) opens detail. Picks + comments save straight to me.</p>
+  <div class="bar"><button class="btn q" id="copy" type="button">Copy all decisions</button><span id="status" role="status">Connecting…</span></div>
+</header>
+<main id="decs"></main>
+<script>
+{
+const I = {
+  zap:'<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+  down:'<path d="m6 9 6 6 6-6"/>', up:'<path d="m18 15-6-6-6 6"/>', x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  rocket:'<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/>',
+  folder:'<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  sliders:'<path d="M14 17H5"/><path d="M19 7h-9"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
+  check:'<path d="M20 6 9 17l-5-5"/>', pencil:'<path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/>',
+  info:'<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>', spark:'<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>'
+}
+const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ I[ n ] }</svg>`
+
+// Sample saved prompts (mock data)
+const P = [ [ 'Review PR', 'Review the open PR on this branch for bugs and style…' ], [ 'Release checklist', 'Run the changelog, test and deploy steps…' ], [ 'Fix CI', 'CI is red on main. Find the failing job…' ], [ 'Bughunt', 'Audit prod logs for errors since the last deploy…' ] ]
+
+// ---------- Sheet mock: s = { layout, prompts, filled, launching, name, summary, open, menu } ----------
+const menu = ( top, left ) => `<div class="menu" style="top:${ top };left:${ left }">${ P.map( ( [ n, b ], k ) => `<div>${ ic( k ? 'zap' : 'check' ) }${ n }<small>${ b }</small></div>` ).join( '' ) }<hr><div style="background:none">${ ic( 'pencil' ) }Edit prompts…</div></div>`
+
+const trigger = s => {
+  if( s.prompts === 'pill' ) return `<div class="in"><span class="split"><span class="pill${ s.filled ? ' on' : '' }">${ ic( 'zap' ) }Review PR</span><span class="pill">${ ic( 'down' ) }</span></span></div>${ s.menu ? menu( 'calc(100% - .25rem)', '.5rem' ) : '' }`
+  if( s.prompts === 'chips' ) return `<div class="in">${ P.map( ( [ n ], k ) => `<span class="pill${ s.filled && !k ? ' on' : '' }">${ ic( 'zap' ) }${ n }</span>` ).join( '' ) }<span class="pill" style="border-style:dashed">${ ic( 'pencil' ) }</span></div>`
+  return ''
+}
+
+const message = s => {
+  const body = s.filled ? `<div class="ta">${ P[ 0 ][ 1 ].replace( '…', '' ) } and report what you'd change before touching code.</div>`
+    : s.prompts === 'slash' ? `<div class="ta">/</div>${ menu( '2.4rem', '.75rem' ) }`
+    : s.prompts === 'ghost' ? `<div class="ta ph" style="min-height:2.5rem">What should it work on?</div><div class="ghost">${ P.map( ( [ n ] ) => `<div>${ ic( 'zap' ) }${ n }</div>` ).join( '' ) }</div>`
+    : `<div class="ta ph">${ s.prompts === 'slash' ? 'What should it work on? Type / for saved prompts' : 'What should it work on?' }</div>`
+  if( s.layout === 'composer' ) return `<div class="box focus">${ body }<div class="in">${ s.prompts === 'pill' ? `<span class="split"><span class="pill${ s.filled ? ' on' : '' }">${ ic( 'zap' ) }Review PR</span><span class="pill">${ ic( 'down' ) }</span></span>` : '' }<span style="flex:1"></span><span class="pill">Claude ${ ic( 'down' ) }</span><span class="pill">${ ic( 'sliders' ) }Advanced</span></div>${ s.menu ? menu( 'calc(100% - .25rem)', '.5rem' ) : '' }</div>`
+  return `<div class="box focus">${ body }${ trigger( s ) }</div>`
+}
+
+const advanced = s => {
+  const sum = s.summary === 'all' ? 'Regular · YOLO · Clone · personal (auto)' : s.summary === 'diff-ex' ? 'Sandbox · work' : ''
+  const label = s.summary === 'all' ? 'Options' : 'Advanced'
+  if( !s.open ) return `<div class="opts"><div class="l"><b>${ label }</b><span>${ sum }</span>${ ic( 'down' ) }</div></div>`
+  return `<div class="opts"><div class="l"><b>${ label }</b><span>${ sum }</span>${ ic( 'up' ) }</div><div class="c">
+    ${ s.name === 'keep' ? `<div class="f"><span>Name</span><div class="inp">Optional · named from your first message</div></div>` : '' }
+    <div class="f"><span>Preset</span><span class="pill" style="justify-self:start">${ ic( 'spark' ) }None ${ ic( 'down' ) }</span></div>
+    <div class="f"><span>Mode</span><span class="seg"><i class="on">Regular</i><i>Sandbox</i><i>Mudbox</i></span></div>
+    <div class="sw"><div>YOLO<em class="on"></em></div><div>Clone<em class="on"></em></div><div>Loop<em></em></div><div>Docker<em></em></div></div>
+    <div class="f"><span>Account · auto-picked</span><div class="inp">personal · 23% used</div></div>
+    <div class="f"><span>DNS</span><div class="inp">CF Malware Blocked · 1.1.1.2</div></div>
+  </div></div>`
+}
+
+const sheet = s => {
+  const repo = `<div class="chip">${ ic( 'folder' ) }<b>babysit</b><small>/home/me/babysit</small><span class="x">${ ic( 'x' ) }</span></div>`
+  let body
+  if( s.layout === 'sentence' ) body = `<div style="display:flex;flex-wrap:wrap;gap:.5rem;align-items:center"><span class="pill">Claude ${ ic( 'down' ) }</span><span style="color:var(--muted)">in</span><span class="pill">${ ic( 'folder' ) }babysit ${ ic( 'down' ) }</span></div>${ message( s ) }${ advanced( s ) }`
+  else if( s.layout === 'composer' ) body = `<div class="f"><span>Repo</span>${ repo }</div>${ message( s ) }${ s.open ? advanced( s ) : '' }`
+  else body = `<div class="f"><span>Repo</span>${ repo }</div><div class="f"><span>First message</span>${ message( s ) }</div><div class="f"><span>Agent</span><span class="seg" style="justify-self:start"><i class="on">Claude</i><i>Codex</i><i>OpenCode</i><i>Antigravity</i></span></div>${ advanced( s ) }`
+  const go = s.launching ? `${ ic( 'rocket' ) }Launching…` : `${ ic( 'rocket' ) }Launch`
+  return `<div class="sheet"><div class="hd"><b>New thread</b>${ ic( 'x' ) }</div><div class="bd">${ body }</div><div class="ft"><span>In /home/me/babysit · Ctrl Enter</span><span class="launch">${ go }</span></div></div>${ s.launching ? `<div class="sent">${ ic( 'rocket' ) }Launching “Review PR” in babysit…</div>` : '' }`
+}
+
+// Recommended baseline every preview builds on
+const BASE = { layout: 'trim', prompts: 'pill', filled: false, name: 'drop', summary: 'diff', open: false, menu: false }
+const v = o => sheet( { ...BASE, ...o } )
+
+// ---------- Decisions ----------
+const D = [
+  { id: 'layout', title: 'Sheet layout', ask: 'How lean should the sheet get?',
+    why: 'Today: Repo, First message, Name, Agent + Preset, Options. You never type names and rarely touch Preset or Mode, so those three leave the main view. Name and Preset move under Advanced (Options renamed), Mode already lives there. The question left is how far to compress what remains: keep labelled fields, fold agent + advanced into the message box like the thread composer, or read as one sentence.',
+    today: 'before.jpg',
+    opts: [
+      { id: 'trim', rec: true, label: 'Trim', html: () => v( {} ), more: 'Same structure as today minus Name and Preset. Repo, First message (with the ⚡ prompt pill inside the box), Agent, Advanced line.', pros: [ 'Familiar, nothing moves', 'Labels keep it scannable', 'Smallest code change' ], cons: [ 'Still four blocks tall' ] },
+      { id: 'composer', label: 'Composer', html: () => v( { layout: 'composer' } ), more: 'The message box becomes the thread composer: ⚡ pill on the left, Agent ▾ and Advanced as pills on the right inside the box. Advanced expands below.', pros: [ 'Shortest sheet', 'Same look as the in-thread composer' ], cons: [ 'Agent hides behind a ▾ (one more tap to switch)', 'Busier box bar on phones' ] },
+      { id: 'sentence', label: 'Sentence', html: () => v( { layout: 'sentence' } ), more: '“Claude ▾ in babysit ▾” as a header line, then the message box, then Advanced. No field labels.', pros: [ 'Reads at a glance', 'Very compact' ], cons: [ 'Repo search moves into a popover', 'Biggest rewrite; repo picker loses its inline search' ] }
+    ] },
+  { id: 'prompts', title: 'Saved prompt trigger', ask: 'How do saved prompts appear in the first-message box?',
+    why: 'In a thread the composer has the ⚡ pill (last used) with a ▾ for the rest + Edit prompts. The same list (synced host prefs) can feed the new-thread box. Previews use the Trim layout.',
+    opts: [
+      { id: 'pill', rec: true, label: 'Composer pill', html: () => v( { menu: true } ), more: 'The exact composer control: ⚡ last-used prompt, ▾ lists all prompts + Edit prompts…. Preview shows the ▾ open.', pros: [ 'One idiom across the app', 'Scales to 32 prompts', 'Tiny footprint' ], cons: [ 'Non-last prompts are two taps' ] },
+      { id: 'chips', label: 'Chip row', html: () => v( { prompts: 'chips' } ), more: 'Every prompt as a chip along the bottom of the box, pencil chip to edit. Wraps on narrow screens.', pros: [ 'Every prompt one tap', 'Discoverable' ], cons: [ 'Grows with the list; noisy past ~5', 'Differs from the thread composer' ] },
+      { id: 'slash', label: '/ typeahead', html: () => v( { prompts: 'slash' } ), more: 'Type / at the start of the box to get the prompt list, filter by typing, Enter picks. Preview shows “/” typed.', pros: [ 'Zero chrome', 'Fast from the keyboard' ], cons: [ 'Invisible until learned', 'Awkward on phones' ] },
+      { id: 'ghost', label: 'Empty-state list', html: () => v( { prompts: 'ghost' } ), more: 'While the box is empty the prompts list sits inside it; typing hides it.', pros: [ 'Visible exactly when useful', 'No extra controls' ], cons: [ 'Box jumps height when you start typing', 'Gone once you type' ] }
+    ] },
+  { id: 'behaviour', title: 'What a prompt tap does', ask: 'Tap a saved prompt in the new-thread box →',
+    why: 'In a thread a tap sends right away. A new thread also has repo + agent; launching spins up a session, so a mistaken tap costs more.',
+    opts: [
+      { id: 'fill', rec: true, label: 'Fill the message', html: () => v( { filled: true } ), more: 'The body lands in the box (replacing it if empty, else appended on a new line). Launch or Ctrl Enter starts it.', pros: [ 'Add context before launch', 'Mis-tap costs nothing' ], cons: [ 'Two steps, unlike the thread composer' ] },
+      { id: 'launch', label: 'Launch at once', html: () => v( { filled: true, launching: true } ), more: 'Tap = launch with the current repo, agent and advanced settings, prompt as first message, exactly like quicksend in a thread.', pros: [ 'One tap; mirrors the thread composer', 'Great for routine prompts' ], cons: [ 'Wrong repo/agent = a wasted session', 'Can’t add context' ] }
+    ] },
+  { id: 'name', title: 'Name field', ask: 'Where does Name go?',
+    why: 'Threads are auto-named from the first message and can be renamed from the thread header (pencil / ⋯ → Rename).',
+    opts: [
+      { id: 'advanced', rec: true, label: 'Under Advanced', html: () => v( { name: 'keep', open: true } ), more: 'Name stays available as the first Advanced field. Preview shows Advanced open: Name, Preset, Mode, switches, account, DNS.', pros: [ 'Still settable up front for loops/scripts', 'Out of the way' ], cons: [ 'One more Advanced row' ] },
+      { id: 'drop', label: 'Remove it', html: () => v( { name: 'drop', open: true } ), more: 'No name field at launch at all; rename from the thread header if needed.', pros: [ 'Simplest', 'One less field to maintain' ], cons: [ 'Naming before launch gone' ] }
+    ] },
+  { id: 'summary', title: 'Advanced line', ask: 'What does the collapsed line say?',
+    why: 'Today it reads “Options  Regular · YOLO · Clone · personal (auto)”, mostly defaults you never change, with Mode first.',
+    opts: [
+      { id: 'diff', rec: true, label: 'Only changes', html: () => v( { summary: 'diff' } ) + '<p class="note">All defaults → just “Advanced”. A change shows, e.g.:</p>' + v( { summary: 'diff-ex' } ), more: '“Advanced” alone when everything is default; only non-default picks appear (e.g. “Sandbox · work”).', pros: [ 'Quiet in the 99% case', 'A deviation stands out' ], cons: [ 'Defaults (YOLO, Clone) no longer spelled out' ] },
+      { id: 'all', label: 'As today', html: () => v( { summary: 'all' } ), more: 'Keep the full summary and the Options label.', pros: [ 'Always shows the full setup' ], cons: [ 'Mode leads the line you said you ignore' ] }
+    ] }
+]
+
+// ---------- Picks: db first, Copy as fallback ----------
+let picks = {}, ref = null, timer = null
+const status = document.getElementById( 'status' )
+const save = () => { if( !ref ) return; status.textContent = 'Saving…'; ref.set( picks ).then( () => status.textContent = 'Saved' ).catch( () => status.textContent = 'Not saved, use Copy' ) }
+const dec_html = d => `<section class="band dec" id="d-${ d.id }"><h2>${ d.title } <small>${ d.ask }</small></h2>
+  <details class="why"><summary>Detail</summary><p>${ d.why }</p></details>
+  <div class="grid"><div class="stage"><div class="tabs" role="tablist">${ d.today ? `<button role="tab" data-v="today">Today</button>` : '' }${ d.opts.map( o => `<button role="tab" data-v="${ o.id }">${ o.label }${ o.rec ? ' ★' : '' }</button>` ).join( '' ) }</div><div class="view"></div></div>
+  <div class="cards" role="radiogroup" aria-label="${ d.title }">${ d.opts.map( o => `<div class="card" role="radio" tabindex="0" aria-checked="false" data-o="${ o.id }"><div class="t">${ o.label }<button class="inf" type="button" aria-label="More about ${ o.label }">${ ic( 'info' ) }</button>${ o.rec ? '<span class="rec">★ Recommended</span>' : '' }</div><p class="more">${ o.more }</p><ul>${ o.pros.map( x => `<li class="p">${ x }</li>` ).join( '' ) }${ o.cons.map( x => `<li class="m">${ x }</li>` ).join( '' ) }</ul></div>` ).join( '' ) }
+  <textarea class="cmt" placeholder="Comment (optional)" aria-label="${ d.title } comment"></textarea></div></div></section>`
+const main = document.getElementById( 'decs' )
+main.innerHTML = D.map( dec_html ).join( '' )
+
+const show = ( d, id ) => {
+  const sec = document.getElementById( `d-${ d.id }` )
+  sec.querySelectorAll( '[role=tab]' ).forEach( t => t.setAttribute( 'aria-selected', t.dataset.v === id ) )
+  sec.querySelector( '.view' ).innerHTML = id === 'today' ? `<img class="shot" src="${ d.today }" alt="Today's New thread sheet">` : d.opts.find( o => o.id === id ).html()
+}
+const paint = () => D.forEach( d => {
+  const sec = document.getElementById( `d-${ d.id }` ), p = picks[ d.id ] || {}
+  sec.querySelectorAll( '.card' ).forEach( c => c.setAttribute( 'aria-checked', c.dataset.o === p.pick ) )
+  const cmt = sec.querySelector( '.cmt' ); if( document.activeElement !== cmt ) cmt.value = p.comment || ''
+} )
+
+D.forEach( d => {
+  const sec = document.getElementById( `d-${ d.id }` )
+  show( d, d.opts.find( o => o.rec ).id )
+  sec.querySelectorAll( '[role=tab]' ).forEach( t => t.addEventListener( 'click', () => show( d, t.dataset.v ) ) )
+  sec.querySelectorAll( '.card' ).forEach( c => {
+    const pick = () => { picks[ d.id ] = { ...picks[ d.id ], pick: c.dataset.o }; show( d, c.dataset.o ); paint(); save() }
+    c.addEventListener( 'click', e => { if( e.target.closest( '.inf' ) ) { c.classList.toggle( 'open' ); return } pick() } )
+    c.addEventListener( 'keydown', e => { if( e.key === 'Enter' || e.key === ' ' ) { e.preventDefault(); pick() } } )
+  } )
+  sec.querySelector( '.cmt' ).addEventListener( 'input', e => { picks[ d.id ] = { ...picks[ d.id ], comment: e.target.value }; clearTimeout( timer ); timer = setTimeout( save, 600 ) } )
+} )
+
+document.getElementById( 'copy' ).addEventListener( 'click', () => {
+  const text = D.map( d => { const p = picks[ d.id ] || {}; return `${ d.title }: ${ p.pick || '(none)' }${ p.comment ? ` — ${ p.comment }` : '' }` } ).join( '\n' )
+  navigator.clipboard.writeText( text ).then( () => status.textContent = 'Copied' ).catch( () => status.textContent = 'Copy blocked' )
+} )
+
+// db: live picks the agent reads (picks/main)
+const fail = setTimeout( () => { if( !ref ) status.textContent = 'Not saving here, use Copy' }, 10000 )
+if( window.claude?.use ) window.claude.use( 'db' ).then( db => {
+  if( !db ) { status.textContent = 'Not saving here, use Copy'; return }
+  ref = db.doc( 'picks/main' ); clearTimeout( fail ); status.textContent = 'Picks save automatically'
+  ref.onSnapshot( snap => { if( snap.exists ) { picks = { ...snap.data() }; paint() } } )
+} ).catch( () => status.textContent = 'Not saving here, use Copy' )
+else status.textContent = 'Not saving here, use Copy'
+}
+</script>
+</body>
+</html>
