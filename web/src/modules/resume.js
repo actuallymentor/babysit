@@ -16,14 +16,15 @@
  */
 
 const RESUME_KEY = `babysit-resume`
-const MAX_AGE_MS = 10 * 60_000
+const MAX_AGE_MS = 24 * 60 * 60_000
 const RESTORE_MS = 15_000
 const SETTLE_MS = 150
 const FOCUS_CAP_MS = 1_000
 const GUARD_MS = 1_000
 
-// Overlays worth reopening. Not: confirm (a live callback), selection/cursor/order (stale ids)
-const UI_KEYS = [ `palette`, `help`, `prompts`, `sheet`, `brief`, `terminal`, `typing`, `settings`, `labels`, `notify`, `account`, `menu`, `rename`, `note_edit`, `answer`, `search`, `query` ]
+// Overlays worth reopening. Not: confirm (a live callback), selection/cursor/order (stale ids),
+// typing (the terminal reopens read-only: live keys must be switched on by the person)
+const UI_KEYS = [ `palette`, `help`, `prompts`, `sheet`, `brief`, `terminal`, `settings`, `labels`, `notify`, `account`, `menu`, `rename`, `note_edit`, `answer`, `search`, `query` ]
 
 // Typed text only; `data-no-resume` keeps a field (a secret) out of storage
 const TEXT_TYPES = [ `text`, `search`, `url`, `email`, `number`, `date`, `time`, `datetime-local` ]
@@ -31,8 +32,9 @@ const FIELDS = `textarea:not([data-no-resume]), ${ TEXT_TYPES.map( type => `inpu
 
 const location_path = () => `${ window.location.pathname }${ window.location.search }${ window.location.hash }`
 
-// The pending snapshot, read once per page load
+// The pending snapshot, read once per page load, and the restore working on it
 let pending
+let stop_restore = () => undefined
 
 // Age counts from capture to this boot only, so a slow sign-in never expires it;
 // signing out (or a 401) discards it instead, see discard_resume
@@ -53,6 +55,7 @@ const read_pending = () => {
 
 /** Forget any snapshot (logout, expired auth): it must not refill the next person's screen. */
 export const discard_resume = () => {
+    stop_restore()
     pending = null
     try {
         sessionStorage.removeItem( RESUME_KEY )
@@ -77,11 +80,16 @@ const named_fields = () => {
 // Scrollers that matter, each marked with a unique name
 const marked_panes = () => new Map( [ ...document.querySelectorAll( `[data-resume-scroll]` ) ].map( pane => [ pane.dataset.resumeScroll, pane ] ) )
 
-// Distance from the bottom: streamed content grows the pane, the reader's spot stays put
+// Self-pinning panes (the transcript) grow at the bottom: keep the distance from it.
+// Others (the board) change anywhere: keep the offset from the top.
 const from_bottom = pane => pane.scrollHeight - pane.scrollTop - pane.clientHeight
+const pins = pane => `resumePins` in pane.dataset
+const position = pane => pins( pane ) ? from_bottom( pane ) : pane.scrollTop
+const reach = ( pane, wanted ) => pins( pane ) ? pane.scrollHeight - pane.clientHeight - wanted : wanted
 
-// Within this of the bottom a pane is pinned (ThreadView follows from 96 px) and re-pins itself
+// A pane marked data-resume-pins follows the bottom by itself (ThreadView, from 96 px)
 const PINNED_PX = 96
+const pinned = pane => pins( pane ) && from_bottom( pane ) <= PINNED_PX
 
 // ── Capture ─────────────────────────────────────────────────────────
 
@@ -105,10 +113,11 @@ export const capture_resume = ui => {
         if( ui[ key ] !== undefined ) kept[ key ] = ui[ key ]
     } )
 
-    // Only a read-back position needs saving: a pinned pane re-pins itself
+    // A pinned pane re-pins itself; a plain one at the top is where it starts anyway
     const panes = {}
     marked_panes().forEach( ( pane, name ) => {
-        if( pane.scrollTop > 0 && from_bottom( pane ) > PINNED_PX ) panes[ name ] = from_bottom( pane )
+        const starts_there = pins( pane ) ? pinned( pane ) : pane.scrollTop === 0
+        if( !starts_there ) panes[ name ] = position( pane )
     } )
 
     try {
@@ -155,6 +164,7 @@ export const restore_fields = () => {
     let { focus } = snapshot
     let ready_at = 0
     let frame = 0
+    let cancel_frame = () => undefined
     let settle = 0
     let finish = 0
     // Set once the watchers start (bottom of this function)
@@ -170,8 +180,8 @@ export const restore_fields = () => {
     const stop = () => {
         watch.observer.disconnect()
         OWN.forEach( type => document.removeEventListener( type, listeners.release, true ) )
-        cancelAnimationFrame( frame )
-        ;[ frame, settle, finish, watch.deadline ].forEach( clearTimeout )
+        cancel_frame()
+        ;[ settle, finish, watch.deadline ].forEach( clearTimeout )
     }
 
     listeners.release = event => event.isTrusted && stop()
@@ -210,12 +220,13 @@ export const restore_fields = () => {
         } )
         filled.forEach( ( value, key ) => named.get( key ) && fill( named.get( key ), value ) )
 
-        // Panes go back to their distance from the bottom once tall enough, and stay there
+        // Panes go back once tall enough to hold the spot, and stay there
         marked_panes().forEach( ( pane, name ) => {
-            const distance = panes.get( name )
-            if( distance === undefined || pane.scrollHeight - pane.clientHeight < distance ) return
-            if( Math.abs( from_bottom( pane ) - distance ) > 2 ) pane.scrollTop = pane.scrollHeight - pane.clientHeight - distance
-            unplaced.delete( name )
+            const wanted = panes.get( name )
+            if( wanted === undefined || pane.scrollHeight - pane.clientHeight < wanted ) return
+            if( Math.abs( position( pane ) - wanted ) > 2 ) pane.scrollTop = reach( pane, wanted )
+            // Tell a self-pinning pane it was put back on purpose, so it stops following the bottom
+            if( unplaced.delete( name ) ) pane.dispatchEvent( new Event( `babysit-scroll-restored` ) )
         } )
 
         // Focus: wait for quiet, but never past the cap once its field holds its text
@@ -230,10 +241,20 @@ export const restore_fields = () => {
     }
 
     // Hidden tabs (an update swaps those first) get no animation frames: use a timer there
-    const next_frame = () => document.hidden ? setTimeout( apply, 50 ) : requestAnimationFrame( apply )
+    const next_frame = () => {
+        if( document.hidden ) {
+            const timer = setTimeout( apply, 50 )
+            cancel_frame = () => clearTimeout( timer )
+            return timer
+        }
+        const id = requestAnimationFrame( apply )
+        cancel_frame = () => cancelAnimationFrame( id )
+        return id
+    }
     watch.observer = new MutationObserver( () => frame ||= next_frame() )
     watch.observer.observe( document.body, { childList: true, subtree: true } )
     watch.deadline = setTimeout( stop, RESTORE_MS )
+    stop_restore = stop
     apply()
 
 }

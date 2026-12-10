@@ -278,7 +278,7 @@ export function StatusReport( { report, agent } ) {
         </Chat>
 
         <Ask onSubmit={ follow_up }>
-            <input aria-label="Ask a follow-up" maxLength={ 2_000 } onChange={ event => set_question( event.target.value ) } placeholder="Ask a follow-up…" value={ question } />
+            <input aria-label="Ask a follow-up" data-unsaved={ question ? true : undefined } maxLength={ 2_000 } onChange={ event => set_question( event.target.value ) } placeholder="Ask a follow-up…" value={ question } />
             <Button $bare $icon aria-label="Send follow-up" disabled={ !question.trim() || status === `pending` } type="submit"><Send aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         </Ask>
 

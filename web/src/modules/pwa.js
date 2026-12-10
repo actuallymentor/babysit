@@ -1,4 +1,5 @@
 import { registerSW } from 'virtual:pwa-register'
+import { writes_in_flight } from './api.js'
 import { capture_resume } from './resume.js'
 import { get_state } from './store.js'
 
@@ -49,12 +50,19 @@ const track_activity = () => {
     window.addEventListener( `pointercancel`, () => activity.pressing = false, options )
     window.addEventListener( `compositionstart`, () => activity.composing = true, options )
     window.addEventListener( `compositionend`, () => Object.assign( activity, { composing: false, at: Date.now() } ), options )
+
+    // Leaving the window can swallow pointerup/compositionend: let them go after a
+    // moment (a hidden page mid-IME still gets to commit its text first)
+    const let_go = () => setTimeout( () => Object.assign( activity, { pressing: false, composing: false } ), 2_000 )
+    window.addEventListener( `blur`, let_go )
+    document.addEventListener( `visibilitychange`, () => document.hidden && let_go() )
 }
 
 /**
  * One rule for every tab:
- * - never with a yes/no question open (its answer is a live callback) or
- *   unsent attachments on screen (`data-unsaved`), nor mid-IME or mid-press
+ * - never with a yes/no question open (its answer is a live callback), an
+ *   editor whose state can't be carried (`data-unsaved`: attachments, the
+ *   new-thread sheet…), a write still on the wire, nor mid-IME or mid-press
  * - a hidden page goes at once
  * - a visible one goes with a navigation: right after moving to another
  *   page (NAV_WINDOW_MS, unless typing started), the reload reads as part of
@@ -62,9 +70,9 @@ const track_activity = () => {
  *   never counts as a break, so a page never reloads under someone's eyes.
  */
 const can_swap = () => {
-    if( get_state().ui.confirm || document.querySelector( `[data-unsaved]` ) ) return false
-    if( document.visibilityState === `hidden` ) return true
+    if( get_state().ui.confirm || document.querySelector( `[data-unsaved]` ) || writes_in_flight() ) return false
     if( activity.composing || activity.pressing ) return false
+    if( document.visibilityState === `hidden` ) return true
     const just_moved = Date.now() - activity.nav_at < NAV_WINDOW_MS && activity.typed_at <= activity.nav_at
     return just_moved || Date.now() - activity.at >= IDLE_MS
 }
@@ -108,9 +116,19 @@ export const register_pwa = () => {
     track_activity()
     document.addEventListener( `visibilitychange`, attempt )
 
-    // A first install has no previous controller: nothing to reload from
-    if( `serviceWorker` in navigator && navigator.serviceWorker.controller ) {
-        navigator.serviceWorker.addEventListener( `controllerchange`, want_reload )
+    // Every takeover means a new version, except the first claim of a page
+    // that loaded with no worker at all (first visit, after force_update): that
+    // worker serves the very build this page runs. A hard reload also boots
+    // uncontrolled, but its registration is already active: its next takeover is real.
+    if( `serviceWorker` in navigator ) {
+        let baseline = false
+        if( !navigator.serviceWorker.controller ) navigator.serviceWorker.getRegistration()
+            .then( registration => baseline = !registration?.active )
+            .catch( () => undefined )
+        navigator.serviceWorker.addEventListener( `controllerchange`, () => {
+            if( baseline ) baseline = false
+            else want_reload()
+        } )
     }
 
     update_app = registerSW( {

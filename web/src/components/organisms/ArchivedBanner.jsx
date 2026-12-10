@@ -127,13 +127,13 @@ export function ArchivedBanner( { thread } ) {
         { /* Inline sheets */ }
         { mode === `send` && <Inline onSubmit={ send }>
             <label htmlFor="wake-text">First message once it is awake</label>
-            <textarea autoFocus id="wake-text" onChange={ event => set_text( event.target.value ) } placeholder="What should it do when it wakes?" value={ text } />
+            <textarea autoFocus data-unsaved id="wake-text" onChange={ event => set_text( event.target.value ) } placeholder="What should it do when it wakes?" value={ text } />
             <div>
                 <Button disabled={ !text.trim() } type="submit"><Sun aria-hidden="true" strokeWidth={ 1.5 } />Wake and send</Button>
                 <Button $bare onClick={ () => set_mode( null ) } type="button">Cancel</Button>
             </div>
         </Inline> }
-        { mode === `date` && <Inline onSubmit={ schedule }>
+        { mode === `date` && <Inline data-unsaved onSubmit={ schedule }>
             <label htmlFor="wake-at">Wake on</label>
             <input id="wake-at" min={ local_input_time( Date.now() ) } onChange={ event => set_wake_input( event.target.value ) } type="datetime-local" value={ wake_at } />
             <div>

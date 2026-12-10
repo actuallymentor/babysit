@@ -45,7 +45,7 @@ writeFileSync( state_file, JSON.stringify( {
     attachment: `detached`,
     directory: `~/babysit`,
     epoch: `update-epoch`,
-    last_message: `Ready for the next step`,
+    last_message: `## Ready\n\n${ `A long reply worth scrolling back through while an update lands. `.repeat( 120 ) }`,
     modifiers: [],
     name: `Update check`,
     protocol: 1,
@@ -113,13 +113,11 @@ try {
     const page = await open_page()
     await page.goto( origin, { waitUntil: `networkidle2` } )
 
-    // Sign in and wait for the first worker to own the page
+    // Sign in; the first worker claims this very page (no reload), which must still hear later updates
     await page.type( `input[name="access-key"]`, `update-secret` )
     await page.click( `button[type="submit"]` )
     await page.waitForSelector( `[data-sidebar]` )
-    await page.evaluate( async () => navigator.serviceWorker.ready )
-    await page.reload( { waitUntil: `networkidle2` } )
-    await page.waitForFunction( () => Boolean( navigator.serviceWorker.controller ) )
+    await page.waitForFunction( () => Boolean( navigator.serviceWorker.controller ), { polling: 100, timeout: 10_000 } )
 
     // The restore must hold up under a streaming timeline: churn the DOM every 50 ms from the next load on
     await page.evaluateOnNewDocument( () => setInterval( () => {
@@ -141,6 +139,14 @@ try {
     await page.type( LABEL, `plan the migration` )
     await page.$eval( LABEL, field => field.setSelectionRange( 4, 9 ) )
 
+    // Read back up the transcript (the label sheet stays open over it)
+    const THREAD = `[data-resume-scroll="thread"]`
+    const scrollable = await page.$eval( THREAD, pane => {
+        pane.scrollTop = 0
+        return pane.scrollHeight - pane.clientHeight
+    } )
+    assert.ok( scrollable > 200, `the fixture thread must be long enough to scroll (${ scrollable } px)` )
+
     // A visible page with no natural break (reading, a pause in typing) is never swapped under the person
     await mark_old( page )
     await redeploy( page )
@@ -156,6 +162,11 @@ try {
     await page.waitForFunction( selector => document.activeElement === document.querySelector( selector ), { timeout: 5_000 }, LABEL )
     assert.deepEqual( await page.$eval( LABEL, field => [ field.selectionStart, field.selectionEnd ] ), [ 4, 9 ] )
     assert.equal( await page.$eval( COMPOSER, field => field.value ), `half-written reply` )
+
+    // Still reading where they were, not yanked to the latest reply
+    await page.waitForFunction( selector => document.querySelector( selector )?.scrollTop < 50, { polling: 100, timeout: 5_000 }, THREAD )
+    await pause( 1_500 )
+    assert.ok( await page.$eval( THREAD, pane => pane.scrollTop ) < 50, `the transcript must stay where it was read` )
 
     // React state follows the restored value: typing edits what is shown
     await page.type( LABEL, `!` )

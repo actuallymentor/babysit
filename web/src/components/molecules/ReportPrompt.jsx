@@ -114,7 +114,7 @@ export function ReportPrompt( { custom, supported, done } ) {
             { draft.length >= COUNTER_FROM && <small>{ draft.length.toLocaleString() } / { MAX_REPORT_PROMPT_CHARACTERS.toLocaleString() }</small> }
         </label>
 
-        <textarea data-autofocus id="report-prompt" maxLength={ MAX_REPORT_PROMPT_CHARACTERS } onChange={ event => edit( event.target.value ) } value={ draft } />
+        <textarea data-autofocus data-unsaved id="report-prompt" maxLength={ MAX_REPORT_PROMPT_CHARACTERS } onChange={ event => edit( event.target.value ) } value={ draft } />
 
         <p>Tone, focus and language for every thread's status report and follow-ups, on all your devices. Sent with each report to the session's model (visible inside its container). The records and the Done · Now · Needs · Next sections are always added.</p>
 

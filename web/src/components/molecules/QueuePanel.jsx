@@ -4,6 +4,7 @@ import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
+import { hold_updates } from '../../modules/api.js'
 import { await_request, can, host_op, message_op, new_request_id, queue_op, send_op } from '../../modules/data.js'
 import { remember_send, submit, toast } from '../../modules/store.js'
 import { confirm } from '../../modules/actions.js'
@@ -188,6 +189,8 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
         if( skipping ) return
         if( session.blocked === `unknown` && !await confirm( { title: `Send now?`, body: `${ session.agent === `claude` ? `Claude` : `The agent` }'s input box may hold unsent text; this message is typed after it.`, action: `Send now` } ) ) return
         set_skipping( item.id )
+        // Remove → send → maybe restore: an update reload in a gap would lose the item
+        const release = hold_updates()
         try {
             const fail = message => toast( `Send now: ${ message }`, { error: true } )
             if( item.trigger !== `repeat` ) {
@@ -213,6 +216,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
         } catch ( error ) {
             toast( `Send now: ${ error.message }`, { error: true } )
         } finally {
+            release()
             set_skipping( null )
         }
     }
@@ -271,7 +275,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
                 >
                     <GripVertical aria-hidden="true" strokeWidth={ 1.5 } />
                     { editing?.id === item.id
-                        ? <textarea aria-label="Edit queued message" autoFocus onChange={ event => set_editing( { ...editing, text: event.target.value } ) } onKeyDown={ event => {
+                        ? <textarea aria-label="Edit queued message" autoFocus data-unsaved onChange={ event => set_editing( { ...editing, text: event.target.value } ) } onKeyDown={ event => {
                             if( event.key === `Escape` ) set_editing( null )
                             if( event.key === `Enter` && ( event.metaKey || event.ctrlKey ) ) save( item )
                         } } value={ editing.text }

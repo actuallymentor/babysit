@@ -37,6 +37,8 @@ const write_storage = ( key, value ) => {
 const stored = read_storage( SNAPSHOT_KEY, null )
 const cached = stored && { ...stored, prefs: { ...normalize_prefs( null ), ...stored.prefs } }
 
+const UI_DEFAULTS = { palette: false, help: false, prompts: false, sheet: null, brief: false, confirm: null, terminal: null, typing: false, selection: [] }
+
 let state = {
     snapshot: cached,
     loaded: Boolean( cached ),
@@ -53,7 +55,7 @@ let state = {
     // Launches sent but not yet live: optimistic sidebar/board rows (see launch())
     launches: [],
     // An update reload puts back the overlays that were open (see resume.js)
-    ui: { palette: false, help: false, prompts: false, sheet: null, brief: false, confirm: null, terminal: null, typing: false, selection: [], ...take_resume_ui() },
+    ui: { ...UI_DEFAULTS, ...take_resume_ui() },
 }
 
 const listeners = new Set()
@@ -84,6 +86,9 @@ export const use_store = selector => useSyncExternalStore( subscribe, () => sele
 
 /** Merge into the UI slice (dialogs, palette, selection). */
 export const set_ui = patch => set_state( { ui: { ...state.ui, ...typeof patch === `function` ? patch( state.ui ) : patch } } )
+
+/** Close every overlay (signed out: the next person starts clean). */
+export const reset_ui = () => set_state( { ui: { ...UI_DEFAULTS } } )
 
 // ── Toasts ──────────────────────────────────────────────────────────
 

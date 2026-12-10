@@ -96,8 +96,9 @@ export function PromptsSheet() {
         if( accepted ) close()
     }
 
+    // Unsaved cards and edits are component state: updates wait while it is open
     return <Sheet close={ close } title="Saved prompts" width="34rem">
-        <List>
+        <List data-unsaved>
             { prompts.length === 0 && <small>No saved prompts yet. Add one; the composer's prompt button sends the last one you used.</small> }
             { prompts.map( ( prompt, index ) => <Card aria-label={ prompt.name || `Prompt ${ index + 1 }` } disabled={ saving } key={ prompt.id }>
                 <div>

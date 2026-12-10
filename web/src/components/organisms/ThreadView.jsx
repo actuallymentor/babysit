@@ -607,6 +607,16 @@ export function ThreadView( { thread_id } ) {
     // Scroll events land a frame late, after content may have grown: only a
     // move up lets go, reaching the bottom again picks it back up
     const last_top_ref = useRef( 0 )
+    // An update reload put the reader back where they were: stay there
+    useEffect( () => {
+        if( !scroll_element ) return
+        const hold = () => {
+            stick_ref.current = false
+            last_top_ref.current = scroll_element.scrollTop
+        }
+        scroll_element.addEventListener( `babysit-scroll-restored`, hold )
+        return () => scroll_element.removeEventListener( `babysit-scroll-restored`, hold )
+    }, [ scroll_element ] )
     const follow = () => {
         const { scrollTop, scrollHeight, clientHeight } = scroll_element
         if( scrollHeight - scrollTop - clientHeight < 96 ) stick_ref.current = true
@@ -734,7 +744,7 @@ export function ThreadView( { thread_id } ) {
             </Sheet> }
 
 
-            <Scroll data-resume-scroll="thread" onClickCapture={ release_follow } onScroll={ follow } ref={ set_scroll_element }>
+            <Scroll data-resume-pins data-resume-scroll="thread" onClickCapture={ release_follow } onScroll={ follow } ref={ set_scroll_element }>
                 <Body>
 
                     { /* State notices */ }

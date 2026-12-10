@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BrowserRouter, useLocation } from 'react-router-dom'
 import { api } from './modules/api.js'
+import { reset_ui } from './modules/store.js'
 import { force_update, navigated, register_pwa } from './modules/pwa.js'
 import { discard_resume, restore_fields } from './modules/resume.js'
 import { use_install } from './hooks/use_install.js'
@@ -9,6 +10,12 @@ import { use_reading_preferences } from './hooks/use_reading_preferences.js'
 import { Notice } from './components/atoms/Notice.jsx'
 import { LoginPage } from './components/pages/LoginPage.jsx'
 import { Routes } from './routes/Routes.jsx'
+
+// Signed out: nothing from an update snapshot or open overlays carries to the next sign-in
+const forget_open_state = () => {
+    discard_resume()
+    reset_ui()
+}
 
 // Tells the PWA when the person moves to another page: a pending update reloads
 // then. Layout effect: the reload starts before the new page paints, so it reads
@@ -32,9 +39,8 @@ export function App() {
     const reading = use_reading_preferences()
 
     useEffect( () => {
-        // Signed out: an update snapshot must not refill the next sign-in's screen
         const expire_authentication = () => {
-            discard_resume()
+            forget_open_state()
             set_identity( null )
         }
         let retry_timer = null
@@ -49,7 +55,7 @@ export function App() {
             } )
             .catch( failure => {
                 if( failure.status_code === 401 ) {
-                    discard_resume()
+                    forget_open_state()
                     set_identity( null )
                     set_unreachable( null )
                     set_is_loading( false )
@@ -72,7 +78,7 @@ export function App() {
     const login = async token => set_identity( await api( `/api/login`, { body: JSON.stringify( { token } ), method: `POST` } ) )
     const logout = async () => {
         await api( `/api/logout`, { body: `{}`, method: `POST` } )
-        discard_resume()
+        forget_open_state()
         set_identity( null )
     }
 

@@ -381,7 +381,7 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
             value={ text }
         />
 
-        { queueing && <QueueMenu>
+        { queueing && <QueueMenu data-unsaved>
             <legend>Queue it for a time</legend>
             <input aria-label="Send at" onChange={ event => set_at( event.target.value ) } type="datetime-local" value={ at } />
             <label><input checked={ interrupt } onChange={ event => set_interrupt( event.target.checked ) } type="checkbox" />Interrupt if it is busy (default: wait for idle)</label>

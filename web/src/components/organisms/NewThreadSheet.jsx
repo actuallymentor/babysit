@@ -642,7 +642,8 @@ export function NewThreadSheet( { prefill } ) {
     </Sheet>
 
     return <Sheet close={ close } title="New thread" width="38rem">
-        <form onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.25rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
+        { /* Its picks live in component state an update can't carry: updates wait while it is open */ }
+        <form data-unsaved onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.25rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
 
             { /* Repo */ }
             <Field>
