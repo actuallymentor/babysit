@@ -11,10 +11,10 @@ import { IDENTIFIER, PROTOCOL } from './protocol.js'
  * through its read-only state mount.
  *
  *   state/threads/<thread_id>.json
- *   state/host/{fleet,prefs,asks,brief,results}.json
+ *   state/host/{fleet,prefs,asks,results}.json
  */
 
-export const HOST_FILES = [ `fleet`, `prefs`, `asks`, `brief`, `results` ]
+export const HOST_FILES = [ `fleet`, `prefs`, `asks`, `results` ]
 
 const MAX_THREAD_ENTRIES = 500
 const MAX_THREAD_BYTES = 1_024 * 1_024

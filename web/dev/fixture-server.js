@@ -14,7 +14,7 @@ import { createServer } from 'node:http'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { compute_views } from '../server/views.js'
-import { DEFAULT_REPORT_PROMPT } from '../server/protocol.js'
+import { DEFAULT_REPORT_PROMPT, validate_prefs_patch } from '../server/protocol.js'
 import { security_headers } from '../server/headers.js'
 import { parse_question } from '../../src/agents/question.js'
 
@@ -461,9 +461,8 @@ const usage_limits = ( now, five, seven ) => [
  * Fresh fixture state, timestamps relative to now.
  * @param {Object} options
  * @param {boolean} [options.no_roots] - Publish no roots (web launch disabled)
- * @param {number} [options.away_ms] - How long ago the person was last active
  */
-const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
+const seed_state = ( { no_roots = false } = {} ) => {
     const now = Date.now()
     const sessions = SEEDS.map( seed => build_session( seed, now ) )
     const threads = Object.fromEntries( SEEDS.map( seed => [ seed.thread, build_thread( seed, now ) ] ) )
@@ -530,8 +529,6 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
             notify: { 'th-wait': `mute` },
             // The host's default (src/web_host/prefs.js DEFAULT_MUTED)
             muted: [ `idle` ],
-            last_active_at: new Date( now - away_ms ).toISOString(),
-            brief_seen_at: iso( now, 3 * 60 ),
         },
         results: [],
         usage: {
@@ -581,19 +578,7 @@ const status_doc = state => {
     }
 }
 
-const brief_doc = state => {
-    const since = state.prefs.brief_seen_at
-    const live = state.sessions
-    return {
-        protocol: 1, kind: `brief`, since,
-        finished: live.filter( ( { needs } ) => needs === `done` ).map( ( { thread_id, name, preview, last_activity_at } ) => ( { thread_id, name, tldr: preview, at: last_activity_at, turns: 2, tldrs: [ preview ] } ) ),
-        asks: state.asks.filter( ( { status } ) => status === `open` ),
-        stuck: live.filter( ( { needs } ) => needs === `stuck` ).map( ( { thread_id, babysit_id, name, last_activity_at } ) => ( { thread_id, babysit_id, name, reason: `The agent marked itself stuck`, at: last_activity_at } ) ),
-        published_at: new Date().toISOString(),
-    }
-}
-
-const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `brief`, `results` ]
+const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `results` ]
 
 // A request error whose message is safe to show
 const failure = ( status_code, message ) => Object.assign( new Error( message ), { status_code } )
@@ -683,13 +668,12 @@ const apply_queue_op = ( queue, body ) => {
  * @param {string|null} [options.static_dir=null] - Built app to serve for non-API GETs
  * @param {boolean} [options.sse=true] - Whether /api/stream answers
  * @param {boolean} [options.no_roots=false] - Publish no launch roots
- * @param {number} [options.away_ms] - Age of prefs.last_active_at
  * @returns {Promise<Object>} `{ server, origin, state, requests, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet }`
  */
-export async function start_fixture_server( { port = 0, static_dir = null, sse = true, no_roots = false, away_ms } = {} ) {
+export async function start_fixture_server( { port = 0, static_dir = null, sse = true, no_roots = false } = {} ) {
 
     // host_delay_ms: how long the fake dispatcher takes to answer (set_host_delay slows it for tests)
-    const fixture = { state: seed_state( { no_roots, away_ms } ), requests: [], sse_enabled: sse, verdicts: new Map(), host_delay_ms: HOST_DELAY_MS }
+    const fixture = { state: seed_state( { no_roots } ), requests: [], sse_enabled: sse, verdicts: new Map(), host_delay_ms: HOST_DELAY_MS }
     const streams = new Set()
     const host_receipts = new Map()
     const timers = new Set()
@@ -871,7 +855,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
                 state.prefs.notes = { ...state.prefs.notes, ...notes }
                 Object.keys( notes ).forEach( thread_id => notes[ thread_id ] === null && delete state.prefs.notes[ thread_id ] )
             }
-            return { message: `Preferences saved`, sessions: true, host: [ `prefs`, ...`brief_seen_at` in body.patch ? [ `brief` ] : [] ] }
+            return { message: `Preferences saved`, sessions: true, host: [ `prefs` ] }
         }
 
         if( body.kind === `notify` ) {
@@ -889,7 +873,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             const session = state.sessions.find( ( { thread_id } ) => thread_id === ask.thread_id )
             if( session?.needs === `ask` ) session.needs = null
             if( body.op === `respond` ) add_entry( ask.thread_id, `event`, `Answer ${ body.deliver === `now` ? `sent` : `queued for idle` }`, { type: `queue` } )
-            return { message: body.op === `respond` ? `Answer ${ body.deliver === `now` ? `sent` : `queued` }` : `Ask dismissed`, sessions: true, host: [ `asks`, `brief` ], threads: [ ask.thread_id ] }
+            return { message: body.op === `respond` ? `Answer ${ body.deliver === `now` ? `sent` : `queued` }` : `Ask dismissed`, sessions: true, host: [ `asks` ], threads: [ ask.thread_id ] }
         }
 
         if( body.kind === `queue` ) {
@@ -937,7 +921,6 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         '/api/status': () => status_doc( fixture.state ),
         '/api/fleet': () => fixture.state.fleet,
         '/api/asks': () => ( { asks: fixture.state.asks } ),
-        '/api/brief': () => brief_doc( fixture.state ),
         '/api/prefs': () => fixture.state.prefs,
         '/api/results': () => ( { results: fixture.state.results } ),
         '/api/sessions': () => overview_doc( fixture.state ),
@@ -998,6 +981,15 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             if( !required ) throw failure( 400, `Unsupported request kind` )
             const missing = required.find( key => body[ key ] === undefined )
             if( missing ) throw failure( 400, `Missing ${ missing }` )
+
+            // Prefs patches are refused up front with a 400, as the real web server does
+            if( body.kind === `prefs` ) {
+                try {
+                    validate_prefs_patch( body.patch )
+                } catch ( error ) {
+                    throw failure( 400, error.message )
+                }
+            }
 
             const receipt = { request_id, status: `pending` }
             host_receipts.set( request_id, receipt )
@@ -1170,7 +1162,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         // predicts the rev that will carry it, so a rewound rev would keep it "fresh".
         // The margin covers saves the last step left stacked in the fake dispatcher
         const prefs_rev = fixture.state.prefs.rev
-        fixture.state = seed_state( { no_roots, away_ms } )
+        fixture.state = seed_state( { no_roots } )
         fixture.state.prefs.rev = prefs_rev + 100
         // The last step's fake dispatcher work (host ops, reports) belongs to the old state
         timers.forEach( clearTimeout )
@@ -1181,7 +1173,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         fixture.verdicts.clear()
         fixture.host_delay_ms = HOST_DELAY_MS
         markers.sessions.clear()
-        changed( { sessions: true, host: [ `fleet`, `asks`, `brief`, `prefs`, `results` ] } )
+        changed( { sessions: true, host: [ `fleet`, `asks`, `prefs`, `results` ] } )
     }
 
     const set_sse = enabled => {
@@ -1252,7 +1244,6 @@ if( process.argv[ 1 ] && import.meta.url === pathToFileURL( process.argv[ 1 ] ).
         port: Number( process.env.BABYSIT_FIXTURE_PORT ) || 4318,
         static_dir: existsSync( dist ) ? dist : null,
         no_roots: process.argv.includes( `--no-roots` ) || process.env.BABYSIT_FIXTURE_NO_ROOTS === `1`,
-        away_ms: process.argv.includes( `--away` ) ? 3 * HOUR : undefined,
     } )
     console.log( `Babysit fixture server on ${ fixture.origin } (any access key works, except "wrong")${ existsSync( dist ) ? `` : ` — no web/dist, API only` }` )
 }

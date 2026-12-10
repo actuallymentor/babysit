@@ -34,6 +34,13 @@ const write_storage = ( key, value ) => {
 // A copy saved by an older version may lack newer prefs fields: fill defaults under it
 // (not normalize_prefs again: its time parsing would null the stored ms stamps)
 const stored = read_storage( SNAPSHOT_KEY, null )
+// Copies saved before 2.39 still carry the retired brief and its prefs stamps: shed them for good
+if( stored?.brief !== undefined ) {
+    delete stored.brief
+    delete stored.prefs?.brief_seen_at
+    delete stored.prefs?.last_active_at
+    write_storage( SNAPSHOT_KEY, stored )
+}
 const cached = stored && { ...stored, prefs: { ...normalize_prefs( null ), ...stored.prefs } }
 
 let state = {
@@ -51,7 +58,7 @@ let state = {
     follows: {},
     // Launches sent but not yet live: optimistic sidebar/board rows (see launch())
     launches: [],
-    ui: { palette: false, help: false, prompts: false, sheet: null, restart: null, brief: false, confirm: null, terminal: null, typing: false, selection: [] },
+    ui: { palette: false, help: false, prompts: false, sheet: null, restart: null, confirm: null, terminal: null, typing: false, selection: [] },
 }
 
 const listeners = new Set()
@@ -109,7 +116,7 @@ const pending_notes = ( host = {}, local = {} ) => Object.fromEntries( Object.en
 let save_timer = null
 
 const accept = partial => {
-    const snapshot = { status: null, fleet: null, asks: [], brief: null, prefs: normalize_prefs( null ), results: [], ...state.snapshot, ...partial }
+    const snapshot = { status: null, fleet: null, asks: [], prefs: normalize_prefs( null ), results: [], ...state.snapshot, ...partial }
     // Note edits the host now reflects are done: drop them, or a later edit on another device would be masked
     const notes = partial.prefs && state.prefs_patch.notes && pending_notes( partial.prefs.notes, state.prefs_patch.notes )
     const prefs_patch = notes ? { ...state.prefs_patch, notes } : state.prefs_patch
@@ -183,7 +190,7 @@ const start_stream = () => {
     // snapshot: sessions inline, host files by marker; host: names that moved
     on( `snapshot`, data => {
         accept_sessions( data )
-        accept_host( Object.keys( data.host || {} ).length ? Object.keys( data.host ) : [ `fleet`, `asks`, `brief`, `prefs`, `results` ] )
+        accept_host( Object.keys( data.host || {} ).length ? Object.keys( data.host ) : [ `fleet`, `asks`, `prefs`, `results` ] )
         Object.keys( state.threads ).forEach( refresh_thread )
     } )
     on( `sessions`, accept_sessions )
@@ -490,7 +497,7 @@ const for_host = patch => {
  * Patch synced preferences: applied locally at once, then stored on the host.
  * Every top-level key replaces that key, as the host does; `notes` merges per
  * thread (null deletes), `sections` per section and field.
- * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, sections, last_active_at, brief_seen_at, report_prompt, prompts, last_prompt
+ * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, sections, report_prompt, prompts, last_prompt
  */
 export const patch_prefs = patch => {
     // Carry earlier local patches only while the host has not published them yet;
@@ -538,8 +545,7 @@ export const select_prefs = current => {
     if( !fresh ) return { ...base, notes: apply_notes( base.notes, unconfirmed ) }
     if( !Object.keys( patch ).length ) return base
     const notes = apply_notes( base.notes, unconfirmed )
-    const normalized = normalize_prefs( { ...base, ...patch, notes, view: { ...base.view, ...patch.view }, sections: merge_sections( base.sections, patch.sections ) } )
-    return { ...normalized, last_active_at: patch.last_active_at ? Date.parse( patch.last_active_at ) : base.last_active_at, brief_seen_at: patch.brief_seen_at ? Date.parse( patch.brief_seen_at ) : base.brief_seen_at }
+    return normalize_prefs( { ...base, ...patch, notes, view: { ...base.view, ...patch.view }, sections: merge_sections( base.sections, patch.sections ) } )
 }
 
 const apply_notes = ( notes = {}, changes = {} ) => {

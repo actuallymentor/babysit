@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Columns3, CornerDownLeft, FolderGit2, Gauge, Keyboard, Newspaper, PanelLeft, Plus, Search, Settings as SettingsIcon, SortAsc } from 'lucide-react'
+import { Columns3, CornerDownLeft, FolderGit2, Gauge, Keyboard, PanelLeft, Plus, Search, Settings as SettingsIcon, SortAsc } from 'lucide-react'
 import styled from 'styled-components'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
@@ -61,7 +61,6 @@ export function Palette() {
         { id: `board`, icon: Columns3, label: `Go to Board`, hint: MAC ? `⌘B` : `Ctrl+B`, run: () => navigate( `/` ) },
         { id: `settings`, icon: SettingsIcon, label: `Settings`, run: () => set_ui( { settings: `appearance` } ) },
         { id: `usage`, icon: Gauge, label: `Usage and host`, run: () => set_ui( { settings: `system` } ) },
-        { id: `brief`, icon: Newspaper, label: `Open brief`, run: () => set_ui( { brief: true } ) },
         { id: `sort`, icon: SortAsc, label: `Threads: sort by ${ view.sort === `recent` ? `state` : `recent` }`, run: () => patch_prefs( { view: { ...view, sort: view.sort === `recent` ? `state` : `recent` } } ) },
         { id: `group`, icon: FolderGit2, label: view.group_repo ? `Threads: stop grouping by repo` : `Threads: group by repo`, run: () => patch_prefs( { view: { ...view, group_repo: !view.group_repo } } ) },
         { id: `rail`, icon: PanelLeft, label: view.rail ? `Expand sidebar` : `Collapse sidebar to rail`, run: () => patch_prefs( { view: { ...view, rail: !view.rail } } ) },

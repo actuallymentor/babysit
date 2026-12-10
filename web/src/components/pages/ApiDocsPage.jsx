@@ -45,13 +45,12 @@ curl -H "Authorization: Bearer $BABYSIT_KEY" ${ origin }/api/status
 | \`GET /api/threads/:thread_id\` | Thread doc: summary, plan, stats, timeline \`entries[]\`, \`tools[]\` |
 | \`GET /api/fleet\` | Launch roots, repos, presets, closed-thread \`history\`, recoverables |
 | \`GET /api/asks\` | \`{ asks[] }\`: agent notes per repo, open and recently closed |
-| \`GET /api/brief\` | Finished, open asks and stuck since the last seen brief |
 | \`GET /api/prefs\` | Synced view prefs: pins, labels, view, notify levels, status report prompt |
 | \`GET /api/results\` | Recent host request receipts |
 | \`GET /api/stream\` | Server-sent events, see below |
 | \`GET /api/me\` | \`{ role }\`, always \`read\` for API keys |
 
-Host files (\`fleet\`, \`asks\`, \`brief\`, \`prefs\`, \`results\`, threads) answer 404 until the host dispatcher publishes them.
+Host files (\`fleet\`, \`asks\`, \`prefs\`, \`results\`, threads) answer 404 until the host dispatcher publishes them.
 
 ## Live updates
 

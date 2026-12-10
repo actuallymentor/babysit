@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, setDefaultTimeout } from 'bun:test'
 
 // Store writes fsync under a lock; a loaded host can push a test past Bun's 5 s default
 setDefaultTimeout( 30_000 )
-import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -191,6 +191,31 @@ describe( `receipts and prefs`, () => {
         expect( written.view ).not.toHaveProperty( `density` )
         expect( written ).not.toHaveProperty( `compact_default_applied` )
         expect( () => patch_prefs( { view: { density: `bogus` } }, { path } ) ).not.toThrow()
+    } )
+
+    it( `sheds the brief's brief_seen_at and last_active_at, and rejects them from older clients`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        writeFileSync( path, JSON.stringify( { brief_seen_at: `2026-11-30T00:00:00.000Z`, last_active_at: `2026-11-30T00:00:00.000Z`, pins: [ `t1` ] } ) )
+
+        // The brief is gone: its markers never surface, other keys survive
+        expect( read_prefs( { path } ) ).not.toHaveProperty( `brief_seen_at` )
+        expect( read_prefs( { path } ) ).not.toHaveProperty( `last_active_at` )
+        expect( read_prefs( { path } ).pins ).toEqual( [ `t1` ] )
+
+        // The next write drops them from the store; a stale tab's patches are refused
+        const written = patch_prefs( { pins: [] }, { path } )
+        expect( written ).not.toHaveProperty( `brief_seen_at` )
+        expect( written ).not.toHaveProperty( `last_active_at` )
+        expect( () => patch_prefs( { brief_seen_at: `2026-12-01T00:00:00.000Z` }, { path } ) ).toThrow()
+        expect( () => patch_prefs( { last_active_at: `2026-12-01T00:00:00.000Z` }, { path } ) ).toThrow()
+
+        // Notification writes shed them too
+        writeFileSync( path, JSON.stringify( { brief_seen_at: `2026-11-30T00:00:00.000Z`, last_active_at: `2026-11-30T00:00:00.000Z` } ) )
+        set_notify_level( `t1`, `mute`, { path } )
+        const on_disk = JSON.parse( readFileSync( path, `utf8` ) )
+        expect( on_disk ).not.toHaveProperty( `brief_seen_at` )
+        expect( on_disk ).not.toHaveProperty( `last_active_at` )
+        expect( on_disk.notify ).toEqual( { t1: `mute` } )
     } )
 
     it( `merges view prefs and stores notify levels`, () => {

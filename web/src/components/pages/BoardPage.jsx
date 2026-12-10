@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Archive, Check, CircleCheck, Newspaper, Plus } from 'lucide-react'
+import { Archive, Check, CircleCheck, Plus } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { ThreadCard } from '../molecules/ThreadCard.jsx'
@@ -29,7 +29,7 @@ const Page = styled.div`
     > header { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: space-between; }
     > header h1 { font-size: 1.625rem; margin: 0; }
     > header p { color: var(--muted); margin: 0.125rem 0 0; }
-    > header > div:last-child { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+    > header > .actions { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem; }
 `
 
 // Three full-height columns; below 64rem they stack, content-sized, and the page scrolls
@@ -179,8 +179,7 @@ function SwipeDeck( { rows } ) {
 /**
  * Home, the Board. Phone: a swipe deck of Needs-you cards. Desktop: every
  * live thread as full-height status columns (Needs you first). Usage and
- * host live in Settings → System (and the sidebar footer). Brief lives here
- * only, in the header.
+ * host live in Settings → System (and the sidebar footer).
  */
 export function BoardPage() {
     const model = use_model()
@@ -195,10 +194,9 @@ export function BoardPage() {
                 <h1>Board</h1>
                 <p>{ count ? `${ count } ${ count === 1 ? `thread needs` : `threads need` } you · ${ live }` : `${ live }, nothing waiting` }</p>
             </div>
-            <div>
-                <Button $quiet onClick={ () => set_ui( { brief: true } ) } type="button"><Newspaper aria-hidden="true" strokeWidth={ 1.5 } />Brief</Button>
-                { desktop && <Button onClick={ () => set_ui( { sheet: {} } ) } type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } />New thread</Button> }
-            </div>
+            { desktop && <div className="actions">
+                <Button onClick={ () => set_ui( { sheet: {} } ) } type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } />New thread</Button>
+            </div> }
         </header>
 
         { desktop ? <BoardColumns /> : <SwipeDeck rows={ model.needs } /> }
