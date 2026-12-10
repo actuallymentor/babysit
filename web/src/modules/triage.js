@@ -142,6 +142,12 @@ export const build_rows = ( sessions, prefs, asks, server_needs = null, now = Da
 
 const rank = row => NEEDS.indexOf( row.needs )
 
+// A need derived here (just unsnoozed) isn't in the server's order yet: after it, not above it
+const server_place = ( order, row ) => {
+    const place = order.indexOf( row.session.session_id )
+    return place < 0 ? order.length : place
+}
+
 const woke_first = ( first, second ) => Number( second.needs === `woke` ) - Number( first.needs === `woke` )
 
 /**
@@ -152,7 +158,7 @@ const woke_first = ( first, second ) => Number( second.needs === `woke` ) - Numb
 export const rank_needs = ( rows, order = null ) => rows
     .filter( row => row.needs && ( row.notify !== `mute` || row.needs === `woke` ) )
     .sort( ( first, second ) => woke_first( first, second ) || ( order
-        ? order.indexOf( first.session.session_id ) - order.indexOf( second.session.session_id )
+        ? server_place( order, first ) - server_place( order, second ) || rank( first ) - rank( second ) || second.recent_at - first.recent_at
         : rank( first ) - rank( second ) || second.recent_at - first.recent_at ) )
 
 const STATE_ORDER = [ `needs`, `running`, `waiting`, `idle` ]

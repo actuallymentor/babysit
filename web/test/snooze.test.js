@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { MAX_SNOOZE_MS, clock, next_wake, parse_until, presets, read_until, snooze_state, until_in, until_label } from '../src/modules/snooze.js'
+import { MAX_SNOOZE_MS, clock, parse_until, presets, read_until, snooze_state, until_in, until_label } from '../src/modules/snooze.js'
 import { build_rows, column_of, rank_needs } from '../src/modules/triage.js'
 import { normalize_prefs, normalize_session } from '../src/modules/data.js'
+import { sort_needs } from '../src/modules/sections.js'
 import { need_for, needs_you } from '../server/views.js'
 import { validate_prefs_patch } from '../server/protocol.js'
 
@@ -10,6 +11,7 @@ import { validate_prefs_patch } from '../server/protocol.js'
 const NOW = new Date( 2026, 11, 10, 10, 40 ).getTime()
 const at = ( day, hour, minute = 0 ) => new Date( 2026, 11, day, hour, minute ).getTime()
 const HOUR = 3_600_000
+const DAY = 24 * HOUR
 
 // ── Parsing ─────────────────────────────────────────────────────────
 
@@ -28,6 +30,10 @@ test( `moments read as local times`, () => {
     assert.equal( parse_until( `next monday`, NOW ), at( 14, 9 ) )
     assert.equal( parse_until( `tonight`, NOW ), at( 10, 20 ) )
     assert.equal( parse_until( `mon at 8:30`, NOW ), at( 14, 8, 30 ) )
+    assert.equal( parse_until( `tonight 8`, NOW ), at( 10, 20 ) )
+    assert.equal( parse_until( `tonight 21:15`, NOW ), at( 10, 21, 15 ) )
+    assert.equal( parse_until( `tonight 11pm`, NOW ), at( 10, 23 ) )
+    assert.equal( read_until( `tonight 8am`, NOW ).past, true )
 } )
 
 test( `a weekday that is today means next week`, () => {
@@ -94,7 +100,6 @@ test( `state: snoozed before until, woke after, null without`, () => {
     assert.equal( snooze_state( p, `b`, NOW ), `woke` )
     assert.equal( snooze_state( p, `c`, NOW ), null )
     assert.equal( snooze_state( p, `d`, NOW ), null )
-    assert.equal( next_wake( p, NOW ), NOW + HOUR )
 } )
 
 // ── Client rows ─────────────────────────────────────────────────────
@@ -124,6 +129,16 @@ test( `rows: snoozed keeps its real need as held; server woke falls back once cl
     // The host still says woke, but this device already cleared it: the question shows
     const [ cleared ] = build_rows( [ session( `back`, { needs: `question` } ) ], prefs( {} ), [], new Map( [ [ `s-back`, `woke` ] ] ), NOW )
     assert.equal( cleared.needs, `question` )
+} )
+
+test( `rows: a need the server hasn't ranked yet (just unsnoozed) sorts after its order, not above`, () => {
+    const rows = build_rows( [ session( `fresh`, { needs: `done` } ), session( `asked`, { needs: `question` } ) ], prefs( {} ), [], null, NOW )
+    assert.deepEqual( rank_needs( rows, [ `s-asked` ] ).map( row => row.thread_id ), [ `asked`, `fresh` ] )
+} )
+
+test( `sidebar Recent sort keeps woken snoozes first`, () => {
+    const rows = [ { needs: `question`, recent_at: NOW }, { needs: `woke`, recent_at: NOW - DAY } ]
+    assert.deepEqual( sort_needs( rows, `recent` ).map( row => row.needs ), [ `woke`, `question` ] )
 } )
 
 test( `rows: a woken snooze shows even when muted`, () => {

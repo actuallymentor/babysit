@@ -98,7 +98,7 @@ export function ThreadCard( { row, lines = 2, menu: with_menu = true, ...props }
     const context_menu = event => {
         if( !menu || !event.currentTarget.contains( event.target ) || event.shiftKey || event.metaKey ) return
         event.preventDefault()
-        const trigger = event.currentTarget.querySelector( `[aria-haspopup="menu"]` )
+        const trigger = event.currentTarget.querySelector( `[data-thread-menu] [aria-haspopup="menu"]` )
         if( trigger?.offsetParent ) trigger.click()
         else set_ui( { menu: row.thread_id } )
     }
@@ -119,7 +119,7 @@ export function ThreadCard( { row, lines = 2, menu: with_menu = true, ...props }
             <small>{ row.repo }</small>
         </Card>
         { menu && row.snoozed && <span data-snooze=""><SnoozeChip row={ row } /></span> }
-        { menu && <div><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } /></div> }
+        { menu && <div data-thread-menu=""><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } /></div> }
     </Wrap>
 
 }

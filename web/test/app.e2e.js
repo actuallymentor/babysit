@@ -1709,6 +1709,12 @@ try {
         await page.waitForSelector( `[aria-label="Idle"] [data-thread="th-question"] [data-snooze] button` )
         assert.ok( !await page.$( `#needs-heading + ul [data-thread="th-question"]` ), `left the sidebar's Needs you` )
 
+        // Right-clicking a snoozed card still opens the full thread menu, not the chip's
+        await page.click( `[aria-label="Idle"] [data-thread="th-question"]`, { button: `right` } )
+        await page.waitForSelector( `[role=menu] [data-item="snooze"]` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `[role=menu]` ) )
+
         // The chip opens the same choices with Unsnooze on top
         await page.click( `[aria-label="Idle"] [data-thread="th-question"] [data-snooze] button` )
         await page.click( `[role=menu] [data-item="unsnooze"]` )

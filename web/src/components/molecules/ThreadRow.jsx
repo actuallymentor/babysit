@@ -258,7 +258,7 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
         bind.onContextMenu?.( event )
         if( selecting || event.defaultPrevented ) return
         event.preventDefault()
-        const trigger = event.currentTarget.querySelector( `[aria-haspopup="menu"]` )
+        const trigger = event.currentTarget.querySelector( `[data-thread-menu] [aria-haspopup="menu"]` )
         if( trigger?.offsetParent ) trigger.click()
         else set_ui( { menu: row.thread_id } )
     }
@@ -279,7 +279,7 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
                 </Top>
             </Row>
             { row.snoozed && !selecting && <SnoozeChip row={ row } /> }
-            { !row.pending && <div><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } nested /></div> }
+            { !row.pending && <div data-thread-menu=""><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } nested /></div> }
         </Line>
     </Wrap>
 

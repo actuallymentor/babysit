@@ -4,7 +4,6 @@ import { open_search } from '../components/molecules/SidebarSearch.jsx'
 import { mark_read } from '../modules/actions.js'
 import { get_state, set_state, set_ui, start_live, use_store } from '../modules/store.js'
 import { select_model, use_model } from '../modules/triage.js'
-import { next_wake } from '../modules/snooze.js'
 import { MAC } from '../modules/format.js'
 
 /** Thread the keyboard acts on: the open one, else the list cursor. */
@@ -136,17 +135,26 @@ const MAX_TIMER = 2 ** 31 - 1
 /**
  * Wake snoozes on time: when the soonest one runs out, bump the store's
  * wake tick so the model re-derives (Idle → top of Needs you) without
- * waiting for the next snapshot. Keyed on the wake time itself and the tick:
- * prefs keep their identity across a tick, so keying on prefs alone would
- * never arm the second snooze.
+ * waiting for the next snapshot. Armed from what the model still shows as
+ * snoozed, so a deadline that slipped by between renders fires at once;
+ * keyed on the tick too, as prefs keep their identity across one. A tab
+ * coming back (sleep, throttled timers) re-derives right away.
  */
 export const use_snooze_wake = () => {
-    const { prefs } = use_model()
+    const { rows } = use_model()
     const tick = use_store( state => state.wake_tick )
-    const at = next_wake( prefs )
+    const wakes = rows.map( row => row.snoozed ).filter( Boolean )
+    const at = wakes.length ? Math.min( ...wakes ) : null
+
     useEffect( () => {
         if( !at ) return
-        const timer = setTimeout( () => set_state( { wake_tick: Date.now() } ), Math.min( at - Date.now() + 50, MAX_TIMER ) )
+        const timer = setTimeout( () => set_state( { wake_tick: get_state().wake_tick + 1 } ), Math.min( Math.max( at - Date.now() + 50, 0 ), MAX_TIMER ) )
         return () => clearTimeout( timer )
     }, [ at, tick ] )
+
+    useEffect( () => {
+        const back = () => document.visibilityState === `visible` && set_state( { wake_tick: get_state().wake_tick + 1 } )
+        document.addEventListener( `visibilitychange`, back )
+        return () => document.removeEventListener( `visibilitychange`, back )
+    }, [] )
 }

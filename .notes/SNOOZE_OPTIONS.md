@@ -12,3 +12,7 @@
 ## Council round (2026-12-10, after 81e22c1)
 - Fixed: parser past/huge, wake timer re-arm (keyed on next_wake + wake_tick; e2e proves it offline), store sanitize/clamp/evict, archive clears (close keeps on purpose), mark_read before live guard, fresh preset time at click, held need shown muted, server-woke fallback, sheet chips dropped (picked mock had none)
 - Skipped on purpose: agent events breaking a snooze (user picked "time or you engage"), toast Undo, validator time window (one guard: host clamp), server base-need
+
+## Council of models (2026-12-10)
+- Fixed: right-click on snoozed card hit the chip (menus now query `[data-thread-menu]`); snooze live-only; archive clear moved host-side (op.js success path + `babysit archive`, `drop_snooze`); unsnooze only after sends/answers land, incl. quick-send, resend, queue Send now, not `at`-scheduled; woke cleared only while visible; wake timer armed from model rows, monotonic tick, re-derive on visibilitychange; unranked local needs sort after server order; Recent keeps woke first; `tonight 8` → 20:00
+- Skipped: server republish at wake (badge/API lag till next event), cross-device stale-ack, per-entry optimistic confirm, unsnooze → brief need gap until host republishes

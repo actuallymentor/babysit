@@ -35,17 +35,6 @@ export const snooze_state = ( prefs, thread_id, now = Date.now() ) => {
     return until > now ? `snoozed` : `woke`
 }
 
-/**
- * The next moment any snooze wakes, so the UI can re-render right then.
- * @param {Object} [prefs] - Normalized prefs
- * @param {number} [now=Date.now()] - Epoch ms
- * @returns {number|null} Epoch ms
- */
-export const next_wake = ( prefs, now = Date.now() ) => Object.values( prefs?.snooze || {} )
-    .map( entry => entry?.until )
-    .filter( until => Number.isFinite( until ) && until > now )
-    .sort( ( first, second ) => first - second )[ 0 ] ?? null
-
 // ── Times ───────────────────────────────────────────────────────────
 
 // Local midnight of the day `offset` days from `now`, at hour:minute
@@ -132,7 +121,8 @@ const parse_clock = text => {
         if( hour < 1 || hour > 12 ) return null
         hour = hour % 12 + ( match[ 3 ] === `pm` ? 12 : 0 )
     }
-    return hour < 24 && minute < 60 ? [ hour, minute ] : null
+    // Third slot: whether am/pm was said, so `tonight 8` may mean 20:00 but `tonight 8am` stays put
+    return hour < 24 && minute < 60 ? [ hour, minute, Boolean( match[ 3 ] ) ] : null
 }
 
 // `tomorrow`, `fri`, `next monday`, `today`, `tonight` → day offset (and a default hour)
@@ -158,7 +148,8 @@ const resolve = ( text, now ) => {
 
     // `fri` alone, `fri 14:00`; a day with junk after it doesn't read
     if( day && words.length === 1 ) return at_day( now, day.offset, day.hour ?? MORNING )
-    if( day && time ) return at_day( now, day.offset, ...time )
+    // `tonight 8` means 20:00
+    if( day && time ) return at_day( now, day.offset, day.hour && !time[ 2 ] && time[ 0 ] > 0 && time[ 0 ] < 12 ? time[ 0 ] + 12 : time[ 0 ], time[ 1 ] )
     if( day || !time ) return null
 
     // Bare time: today, or tomorrow once it has passed

@@ -81,7 +81,8 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
         !in_thread && { id: `open`, group: `Organise`, label: `Open`, icon: ExternalLink, run: () => navigate( `/t/${ row.thread_id }` ) },
         !inline && live && ( session.unread || row.needs ) && { id: `read`, group: `Organise`, label: `Mark read`, icon: MailOpen, run: () => mark_read( session ) },
         !inline && { id: `pin`, group: `Organise`, label: row.pinned ? `Unpin` : `Pin`, icon: row.pinned ? PinOff : Pin, run: () => toggle_pin( row.thread_id ) },
-        snooze_item( row ),
+        // Only live threads are rows on the board and in Needs you: a closed one has nowhere to rest or wake
+        live && snooze_item( row ),
         { id: `labels`, group: `Organise`, label: `Labels…`, icon: Tag, run: () => set_ui( { labels: row.thread_id } ) },
         { id: `note`, group: `Organise`, label: has_note ? `Edit note…` : `Add note…`, icon: StickyNote, run: edit_note },
         { id: `notify`, group: `Organise`, label: `Notify level…`, icon: Bell, run: () => set_ui( { notify: row.thread_id } ) },

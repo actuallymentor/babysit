@@ -178,3 +178,18 @@ export const set_notify_level = ( thread_id, level, { path = WEB_PREFS_PATH } = 
         return prefs
     }, { fallback: default_prefs } )
 }
+
+/**
+ * Drop one thread's snooze, if it has one: archiving shelves a thread, and a
+ * snooze kept with it would only come back months later as a stale "Snooze
+ * ended". Reads first, so hosts (and tests) without one never write the store.
+ * @param {string} thread_id - Thread
+ * @param {Object} [options]
+ * @param {string} [options.path=WEB_PREFS_PATH] - Store file
+ * @returns {boolean} Whether one was dropped
+ */
+export const drop_snooze = ( thread_id, { path = WEB_PREFS_PATH } = {} ) => {
+    if( !clean_snooze( read_json_store( path, default_prefs ).snooze )[ thread_id ] ) return false
+    patch_prefs( { snooze: { [ thread_id ]: null } }, { path } )
+    return true
+}

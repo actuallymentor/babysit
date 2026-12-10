@@ -7,6 +7,8 @@
  */
 
 const pins_first = ( first, second ) => Number( Boolean( second.pinned ) ) - Number( Boolean( first.pinned ) )
+// A woken snooze is a reminder you set: it leads whatever the sort
+const woke_first = ( first, second ) => Number( second.needs === `woke` ) - Number( first.needs === `woke` )
 const newest = ( first, second ) => ( second.recent_at || 0 ) - ( first.recent_at || 0 )
 // Normalized fleet times are epoch ms; queue times (next_at) stay ISO strings
 const time = value => typeof value === `number` ? value : value ? Date.parse( value ) || 0 : 0
@@ -76,11 +78,12 @@ export const merge_sections = ( base = {}, patch = {} ) => ( {
 // ── Sorting ─────────────────────────────────────────────────────────
 
 /**
- * Sort Needs you: Priority keeps the server's rank; Recent is newest first.
+ * Sort Needs you: Priority keeps the server's rank; Recent is newest first,
+ * woken snoozes ahead either way.
  * @param {Object[]} rows - Ranked rows
  * @param {string} sort - `rank` or `recent`
  */
-export const sort_needs = ( rows, sort ) => sort === `recent` ? [ ...rows ].sort( newest ) : rows
+export const sort_needs = ( rows, sort ) => sort === `recent` ? [ ...rows ].sort( ( first, second ) => woke_first( first, second ) || newest( first, second ) ) : rows
 
 /**
  * Sort loops by their next known run (pins first); runs with no published

@@ -23,6 +23,7 @@ import { RefreshButton, UpdatedAt, use_where_refresh } from '../molecules/WhereR
 import { thread_menu } from '../molecules/thread_menu.js'
 import { display_name, glyph_state, use_model } from '../../modules/triage.js'
 import { forget_send, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
+import { snooze_state } from '../../modules/snooze.js'
 import { answer_question, archive, clear_woke, close, mark_read, rename, resume, unsnooze } from '../../modules/actions.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
 import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
@@ -351,8 +352,8 @@ function Question( { session } ) {
     // `key` names what was tapped (an option's digit, or `next`); `keys` is what the pane gets
     const press = ( key, keys, then ) => {
         set_sent( { key, fingerprint, marks } )
-        answer_question( session, keys, fingerprint )
-        unsnooze( session.thread_id )
+        // Answering ends a snooze, but only once the keys really landed
+        answer_question( session, keys, fingerprint ).then( sent => sent && unsnooze( session.thread_id ) )
         then?.()
     }
 
@@ -509,8 +510,16 @@ export function ThreadView( { thread_id } ) {
     useEffect( () => session_id ? watch_session( session_id ) : undefined, [ session_id ] )
     useEffect( () => set_ui( { cursor: thread_id } ), [ thread_id ] )
     // Opening a woken snooze retires its "Snooze ended" reminder (also when it wakes while open)
-    const woke = row?.needs === `woke`
-    useEffect( () => woke ? clear_woke( thread_id ) : undefined, [ thread_id, woke ] )
+    // Closed threads have no row but keep their snooze: read prefs for those
+    const woke = row ? row.needs === `woke` : snooze_state( model.prefs, thread_id ) === `woke`
+    // Seen means on screen: a background tab left on this thread must not retire the reminder
+    useEffect( () => {
+        if( !woke ) return
+        const seen = () => document.visibilityState === `visible` && clear_woke( thread_id )
+        seen()
+        document.addEventListener( `visibilitychange`, seen )
+        return () => document.removeEventListener( `visibilitychange`, seen )
+    }, [ thread_id, woke ] )
     // Another thread, another context: its modals start closed
     useEffect( () => set_modal( null ), [ thread_id ] )
     // Every report modal opens on the report; an unsaved prompt draft waits behind the gear
@@ -574,6 +583,7 @@ export function ThreadView( { thread_id } ) {
         submit( operation, { label: `Resend` } )
             .then( () => {
                 drop( send )
+                unsnooze( session.thread_id )
                 return refresh_detail( session.session_id )
             } )
             .catch( error => {

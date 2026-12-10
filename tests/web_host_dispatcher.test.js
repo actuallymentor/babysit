@@ -579,16 +579,18 @@ describe( `__web-op`, () => {
         const steps = []
         const result = await run_web_op( { kind: `archive`, babysit_id: `b1`, epoch: `e1`, thread_id: `t1` }, {
             bridge_dir: bridge, fence, threads_root,
+            forget_snooze: id => steps.push( [ `unsnooze`, id ] ),
             update: ( id, fields ) => steps.push( [ `mark`, id, Object.keys( fields ) ] ),
             close: async session => steps.push( [ `close`, session.babysit_id, read_queue( `t1`, { root: threads_root } ).paused, Boolean( read_archived( `t1`, { root: threads_root } ) ) ] ),
         } )
-        expect( steps ).toEqual( [ [ `mark`, `b1`, [ `archived_at` ] ], [ `close`, `b1`, true, true ] ] )
+        // The snooze goes only once the archive really happened
+        expect( steps ).toEqual( [ [ `mark`, `b1`, [ `archived_at` ] ], [ `close`, `b1`, true, true ], [ `unsnooze`, `t1` ] ] )
         expect( locks ).toEqual( [ `claude:/x`, `released` ] )
         expect( result ).toMatchObject( { ref: { babysit_id: `b1`, thread_id: `t1` } } )
 
         // A stale epoch touches nothing
         await expect( run_web_op( { kind: `archive`, babysit_id: `b1`, epoch: `old`, thread_id: `t2` }, { bridge_dir: bridge, fence, threads_root, update: () => steps.push( `again` ), close: async () => steps.push( `again` ) } ) ).rejects.toThrow( REPLACED_MESSAGE )
-        expect( steps ).toHaveLength( 2 )
+        expect( steps ).toHaveLength( 3 )
         expect( read_archived( `t2`, { root: threads_root } ) ).toBe( null )
     } )
 
@@ -598,6 +600,7 @@ describe( `__web-op`, () => {
         const updates = []
         await expect( run_web_op( { kind: `archive`, babysit_id: `b1`, epoch: `e1`, thread_id: `t3` }, {
             bridge_dir: bridge, fence, threads_root,
+            forget_snooze: id => updates.push( [ id, `unsnoozed` ] ),
             update: ( id, fields ) => updates.push( [ id, fields.archived_at === null ? `cleared` : `set` ] ),
             close: async () => {
                 throw new Error( `docker stop timed out` )

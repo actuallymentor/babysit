@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, setDefaultTimeout } from 'bun:test'
 
 // Store writes fsync under a lock; a loaded host can push a test past Bun's 5 s default
 setDefaultTimeout( 30_000 )
-import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -10,7 +10,7 @@ import { append_journal, read_journal, read_thread_meta, update_thread_meta, wri
 import { apply_queue_op, mark_delivered, mark_sending, mutate_queue, read_queue, seed_queue, settle_after_restart } from '../src/threads/queue.js'
 import { add_ask, claim_deliveries, delivery_text, dismiss_ask, mark_ask_delivered, orphaned_claims, read_asks, repo_key_for, respond_ask } from '../src/asks/store.js'
 import { begin_receipt, finish_receipt, read_receipt } from '../src/web_host/receipts.js'
-import { merge_notes, merge_snooze, patch_prefs, read_prefs, set_notify_level } from '../src/web_host/prefs.js'
+import { drop_snooze, merge_notes, merge_snooze, patch_prefs, read_prefs, set_notify_level } from '../src/web_host/prefs.js'
 
 const directories = []
 const make_directory = () => {
@@ -248,6 +248,15 @@ describe( `receipts and prefs`, () => {
 
         const far = merge_snooze( {}, { t2: { until: `2099-01-01T00:00:00.000Z` } }, Date.UTC( 2026, 11, 10 ) )
         expect( Date.parse( far.t2.until ) ).toBe( Date.UTC( 2026, 11, 10 ) + 366 * 86_400_000 )
+    } )
+
+    it( `drop_snooze clears one thread's snooze, and never writes a store without one`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        expect( drop_snooze( `t1`, { path } ) ).toBe( false )
+        expect( existsSync( path ) ).toBe( false )
+        patch_prefs( { snooze: { t1: { until: `2099-01-01T00:00:00.000Z` }, t2: { until: `2099-01-01T00:00:00.000Z` } } }, { path } )
+        expect( drop_snooze( `t1`, { path } ) ).toBe( true )
+        expect( Object.keys( read_prefs( { path } ).snooze ) ).toEqual( [ `t2` ] )
     } )
 
     it( `stores per-section views whole, apart from the Threads view`, () => {

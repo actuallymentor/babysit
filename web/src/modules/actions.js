@@ -128,10 +128,7 @@ export const archive = async sessions => {
     if( !ok ) return false
     if( single && ok.note.trim() !== current ) set_note( single.thread_id, ok.note )
     list.forEach( session => host( `archive`, launch_ref( session ), `Archive ${ session.name }` ).catch( report ) )
-    // Archived is shelved: a snooze would only come back months later as a stale "Snooze ended".
-    // Close keeps it on purpose: a resumed thread should still remind you
-    const snoozed = list.map( session => session.thread_id ).filter( thread_id => select_model( get_state() ).prefs.snooze?.[ thread_id ] )
-    if( snoozed.length && can_snooze() ) patch_prefs( { snooze: Object.fromEntries( snoozed.map( thread_id => [ thread_id, null ] ) ) } )
+    // The host drops the thread's snooze once the archive succeeds (op.js)
     return true
 }
 

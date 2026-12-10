@@ -6,7 +6,7 @@ import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { await_request, can, host_op, message_op, new_request_id, queue_op, send_op } from '../../modules/data.js'
 import { remember_send, submit, toast } from '../../modules/store.js'
-import { confirm } from '../../modules/actions.js'
+import { confirm, unsnooze } from '../../modules/actions.js'
 import { has_due_items, hold_reason } from '../../modules/queue_hold.js'
 import { clock } from '../../modules/format.js'
 
@@ -161,9 +161,10 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
     const items = waiting_items( queue )
 
     // Live: the monitor; dormant: the dispatcher edits the store directly
-    const run = ( body, label ) => {
+    // `then` runs only once the host took it
+    const run = ( body, label, then ) => {
         const operation = session?.live ? queue_op( session, body ) : host_op( `queue`, { thread_id, ...body } )
-        return submit( operation, { label } ).catch( error => toast( `${ label }: ${ error.message }`, { error: true } ) )
+        return submit( operation, { label } ).then( then ).catch( error => toast( `${ label }: ${ error.message }`, { error: true } ) )
     }
 
     // `to` is a slot in the visible list; the host splices the full list, where
@@ -201,6 +202,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
             // A lost response is not a refusal: the request may have landed, so ask for its verdict either way
             await send_op( message ).catch( () => null )
             const typed = await await_request( session.session_id, message.body.request_id )
+            if( typed.status === `accepted` ) unsnooze( session.thread_id )
             if( item.trigger === `repeat` || typed.status === `accepted` ) return
             if( ![ `rejected`, `failed` ].includes( typed.status ) ) return fail( `delivery not confirmed yet. Check the thread before sending "${ item.text.slice( 0, 60 ) }" again.` )
             const { text, trigger, at, busy } = item
@@ -218,7 +220,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
     }
     // An answer can't leave the queue (that drops the ask): it turns due now
     // with busy=now instead, so its ask is still marked delivered on typing
-    const send_answer_now = item => run( { op: `update`, item: { id: item.id, trigger: `at`, at: new Date().toISOString(), busy: `now` } }, `Send now` )
+    const send_answer_now = item => run( { op: `update`, item: { id: item.id, trigger: `at`, at: new Date().toISOString(), busy: `now` } }, `Send now`, () => unsnooze( thread_id ) )
     const can_send_answer_now = item => session?.live && can( session, `queue_now` ) && item.source === `ask` && item.state === `pending` && item.busy !== `now`
     const can_send_now = item => session?.live && session.status !== `frozen` && [ null, `background`, `unknown` ].includes( session.blocked ) && item.source !== `ask` && item.state === `pending`
         // A multi-step item (=== between steps) goes one step per idle; raw, it would resend done steps

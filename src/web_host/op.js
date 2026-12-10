@@ -14,6 +14,7 @@ import { write_atomic_json } from '../web_bridge/files.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
 import { IDENTIFIER } from '../web_bridge/protocol.js'
 import { authorize_workspace, read_web_roots } from './authorize.js'
+import { drop_snooze } from './prefs.js'
 import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
 
 /**
@@ -100,6 +101,7 @@ export const run_web_op = async ( op, {
     update = update_session,
     threads_root = THREADS_DIR,
     now = Date.now,
+    forget_snooze = drop_snooze,
 } = {} ) => {
 
     const fenced = fn => with_fenced_launch( op, fn, { bridge_dir, ...fence } )
@@ -148,6 +150,12 @@ export const run_web_op = async ( op, {
                 unarchive_thread( thread_id, { root: threads_root } )
                 update( session.babysit_id, { archived_at: null } )
                 throw error
+            }
+            // Only once it really is archived; a prefs hiccup never fails the archive
+            try {
+                forget_snooze( thread_id )
+            } catch {
+                // A prefs hiccup leaves a stale reminder at worst
             }
         } )
         return { message: `Archived; wake it from the archive`, ref: { babysit_id: op.babysit_id, thread_id: op.thread_id } }

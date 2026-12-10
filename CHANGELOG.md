@@ -3,10 +3,10 @@
 ## 2.35.0 — 2026-12-10
 
 ### Added
-- Web: snooze a thread from its ⋯ / right-click menu (board card, sidebar row, phone sheet, thread page): **Snooze ▸** 1 hour · 3 hours · Tomorrow 9:00 · Monday 9:00 · Pick time… (→ / ← step in and out)
-- Pick time… takes how long or until when in one field (`45m`, `2h`, `3d`, `tomorrow`, `fri 14:00`, `18:30`, `tonight`) with a live read-back ("Already past" for a named day gone by); calendar picker as fallback; up to a year
+- Web: snooze a live thread from its ⋯ / right-click menu (board card, sidebar row, phone sheet, thread page): **Snooze ▸** 1 hour · 3 hours · Tomorrow 9:00 · Monday 9:00 · Pick time… (→ / ← step in and out)
+- Pick time… takes how long or until when in one field (`45m`, `2h`, `3d`, `tomorrow`, `fri 14:00`, `18:30`, `tonight`, `tonight 9`) with a live read-back ("Already past" for a named day gone by); calendar picker as fallback; up to a year
 - Snoozed threads leave Needs you and rest in Idle with a wake-time chip (click to change or Unsnooze); their real state stays visible, muted
-- When a snooze ends the thread tops Needs you as "Snooze ended" (even if idle or muted; the tooltip says what it was waiting on) until you open it or mark it read; messaging or answering ends a snooze; archiving clears it
+- When a snooze ends the thread tops Needs you as "Snooze ended" (even if idle or muted, whatever the sort; the tooltip says what it was waiting on) until you open it on screen or mark it read; a message or answer that goes through ends a snooze (one queued for later doesn't); archiving, from the web or `babysit archive`, clears it
 - Palette (⌘K): Snooze 1 hour / 3 hours / tomorrow / monday / at a custom time, Unsnooze
 - Host prefs store `snooze` per thread (sanitized on read, clamped to a year, capped at 200: woken first out); the dispatcher advertises `host_features: snooze` (older hosts show Snooze disabled). API `views.needs` gains `woke`
 
