@@ -22,7 +22,7 @@ export const MAX_LABEL_CHARACTERS = 32
 export const MAX_LABELS = 64
 export const MAX_PINS = 64
 // Notes to self: one post-it per thread, merged per thread (null deletes)
-export const MAX_NOTE_CHARACTERS = 500
+export const MAX_NOTE_CHARACTERS = 2_000
 export const MAX_NOTES = 200
 export const MAX_NOTES_PER_PATCH = 50
 export const MAX_KEYS = 32

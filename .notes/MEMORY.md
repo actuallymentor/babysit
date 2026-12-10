@@ -34,3 +34,4 @@
 | [AGY_PLAN.md](AGY_PLAN.md) | Antigravity (agy) re-add scope and design choices (2026-12-08) | Before changing the Antigravity adapter, hooks, creds or controls |
 | [LOOP_COUNTDOWN.md](LOOP_COUNTDOWN.md) | Sidebar loop countdown: decision page URL, recs, missing loop_at plumbing | Before building the loop countdown |
 | [WORKING_TIMELINE.md](WORKING_TIMELINE.md) | Working-card expanded plan timeline: options artifact URL, where picks live, data limits | Before implementing the running-turn timeline |
+| [NOTE_VISIBILITY.md](NOTE_VISIBILITY.md) | Note-to-self visibility: findings, options artifact, picks location (picks/v2), recs | Before changing web notes UI |

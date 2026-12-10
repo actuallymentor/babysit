@@ -390,3 +390,4 @@
 - 2026-12-10: PR #30 council-of-models (non-elite: Sol×2, Terra, Sonnet, Haiku) fixes: host DNS/AGENTS.md pre-close, loop locked on restart, batch restart, per-key env, whole-or-null lists, dup host ports.
 - 2026-12-10: Elite review (GPT-6.2 Astra 5/10): fixed null ports crash, numeric dup ports, env locked when env_known unknown. Deferred host-readiness preflights (see GOTCHAS).
 - 2026-12-10: 2.34.3: web toasts moved bottom-center → top-center (`top: max(1rem, safe-area-inset-top)`, viewport-centered); app.e2e asserts position on the launch toast. PR from feat/toasts-top-center.
+- 2026-12-10: 2.35.0: note-to-self visibility (header note icon + `n`, Archive → ⋯, sidebar mark + hover peek, phone long-press note, 2-line clamp, 2-line board chip, 2000 chars, links). Tasks/reminders idea dropped by user

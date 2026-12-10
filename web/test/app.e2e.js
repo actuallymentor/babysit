@@ -1598,18 +1598,55 @@ try {
         await page.waitForFunction( () => document.querySelector( `section[aria-label="Note to self"] p` )?.textContent === `check the deploy` )
     } )
 
-    await step( `thread header: archive + red close instead of ⓘ and pin; menu leads with where we're at, nests groups, archive/close up front`, async () => {
+    await step( `header note icon and n open the editor; saved note lights the icon, clamps to two lines, links, sidebar mark + hover peek`, async () => {
+        await go( page, `/t/th-done` )
+        await page.waitForSelector( `header button[aria-label="Add note (n)"]` )
+        await page.click( `header button[aria-label="Add note (n)"]` )
+        await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
+        const long = `Swipe threshold felt too twitchy on iPhone mini. Try 80px before shipping. Ask about icon sizes and whether the deck should wrap. Spec: https://example.com/swipe-spec. `.repeat( 3 ).trim()
+        await page.$eval( `section[aria-label="Note to self"] textarea[data-note]`, ( field, value ) => {
+            Object.getOwnPropertyDescriptor( HTMLTextAreaElement.prototype, `value` ).set.call( field, value )
+            field.dispatchEvent( new Event( `input`, { bubbles: true } ) )
+        }, long )
+        await click_text( page, `section[aria-label="Note to self"] button`, `Save` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.notes?.[ `th-done` ]?.text === long )
+        // The icon turns into "Edit note", the note shows two lines with Show all, and links click through
+        await page.waitForSelector( `header button[aria-label="Edit note (n)"]` )
+        await page.waitForSelector( `section[aria-label="Note to self"] p[data-clamped]` )
+        assert.ok( await page.$( `section[aria-label="Note to self"] a[href="https://example.com/swipe-spec"]` ) )
+        await click_text( page, `section[aria-label="Note to self"] button`, `Show all` )
+        await page.waitForFunction( () => !document.querySelector( `section[aria-label="Note to self"] p[data-clamped]` ) )
+        await click_text( page, `section[aria-label="Note to self"] button`, `Show less` )
+        await page.waitForSelector( `section[aria-label="Note to self"] p[data-clamped]` )
+
+        // Sidebar row carries a note mark; hovering it shows the note
+        await page.waitForSelector( `[data-sidebar] [data-thread="th-done"] [data-note-mark]` )
+        await page.hover( `[data-sidebar] [data-thread="th-done"] strong` )
+        await page.waitForFunction( () => document.querySelector( `[data-note-peek]` )?.textContent.includes( `twitchy` ) )
+        await page.mouse.move( 900, 600 )
+        await page.waitForFunction( () => !document.querySelector( `[data-note-peek]` ) )
+
+        // n opens the editor on the open thread (outside a field)
+        await page.evaluate( () => document.activeElement?.blur() )
+        await page.keyboard.press( `n` )
+        await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
+        assert.equal( await page.$eval( `section[aria-label="Note to self"] textarea[data-note]`, field => field.value ), long )
+        await click_text( page, `section[aria-label="Note to self"] button`, `Cancel` )
+    } )
+
+    await step( `thread header: note + red close instead of ⓘ, pin and archive; menu leads with where we're at, nests groups, archive/close up front`, async () => {
         await go( page, `/t/th-ask` )
         await page.waitForSelector( `[aria-label="Timeline"]` )
         const header = await page.$$eval( `header button`, buttons => buttons.map( button => button.getAttribute( `aria-label` ) ) )
-        assert.ok( header.includes( `Archive` ) && header.includes( `Close` ) )
+        assert.ok( header.includes( `Add note (n)` ) && header.includes( `Close` ) )
+        assert.ok( !header.includes( `Archive` ) )
         assert.ok( !header.includes( `Pin` ) && !header.includes( `Unpin` ) )
         assert.equal( await page.$( `main header [aria-label="Thread info"]` ), null )
         // Agent and model in words, effort as a mono chip; no monogram ring
         assert.equal( await text_of( page, `main header [data-agent]` ), `Claude Opushigh` )
         assert.equal( await page.$eval( `main header [data-agent] code`, chip => chip.textContent ), `high` )
         assert.equal( await page.$( `main header [role="img"][aria-label="Claude"]` ), null )
-        // Close is destructive: it wears the danger color, Archive does not
+        // Close is destructive: it wears the danger color, the note icon does not
         const colors = await page.evaluate( () => {
             const button = label => [ ...document.querySelectorAll( `header button` ) ].find( element => element.getAttribute( `aria-label` ) === label )
             const probe = document.createElement( `span` )
@@ -1617,10 +1654,10 @@ try {
             document.body.append( probe )
             const danger = getComputedStyle( probe ).color
             probe.remove()
-            return { danger, close: getComputedStyle( button( `Close` ) ).color, archive: getComputedStyle( button( `Archive` ) ).color }
+            return { danger, close: getComputedStyle( button( `Close` ) ).color, note: getComputedStyle( button( `Add note (n)` ) ).color }
         } )
         assert.equal( colors.close, colors.danger )
-        assert.notEqual( colors.archive, colors.danger )
+        assert.notEqual( colors.note, colors.danger )
         await page.click( `[aria-label="Thread actions"]` )
         const top = await page.$$eval( `[role="menu"] > [role="menuitem"]`, items => items.map( item => item.dataset.item || item.dataset.group ) )
         assert.deepEqual( top, [ `where`, `Organise`, `Session`, `archive`, `close` ] )

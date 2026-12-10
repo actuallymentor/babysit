@@ -47,9 +47,9 @@ const Card = styled( Link )`
     small { color: var(--muted); font-size: 0.75rem; }
 `
 
-// Note to self as a post-it chip: one line, the full text in the tooltip
+// Note to self as a post-it chip: up to two lines, the full text in the tooltip
 const NoteChip = styled.span`
-    align-items: center;
+    align-items: flex-start;
     background: var(--note);
     border-radius: 0.375rem;
     color: var(--note-text);
@@ -62,8 +62,8 @@ const NoteChip = styled.span`
     min-width: 0;
     padding: 0.125rem 0.375rem;
 
-    svg { flex-shrink: 0; height: 0.75rem; width: 0.75rem; }
-    span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    svg { flex-shrink: 0; height: 0.75rem; margin-top: 0.1875rem; width: 0.75rem; }
+    span { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 `
 
 /**

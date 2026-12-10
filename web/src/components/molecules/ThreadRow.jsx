@@ -5,6 +5,7 @@ import styled from 'styled-components'
 import { GLYPHS, StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { LoopChip, LoopGlyph } from './LoopTimer.jsx'
 import { Popover } from './Popover.jsx'
+import { use_note_peek } from './NotePeek.jsx'
 import { thread_menu } from './thread_menu.js'
 import { NEEDS_LABELS, glyph_state, is_loop } from '../../modules/triage.js'
 import { AGENT_NAMES, ago, countdown } from '../../modules/format.js'
@@ -116,6 +117,9 @@ const Top = styled.span`
     min-width: 0;
 
     strong { font-weight: ${ ( { $unread } ) => $unread ? 700 : 600 }; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* A note mark sits at the row's end, the repo right after it */
+    > [data-note-mark] { margin-left: auto; }
+    > [data-note-mark] + span { margin-left: 0; }
     time { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; margin-left: auto; font-variant-numeric: tabular-nums; }
     > svg { color: var(--muted); flex-shrink: 0; height: 0.75rem; width: 0.75rem; }
 `
@@ -131,6 +135,19 @@ const Repo = styled.span`
     padding-left: 0.5rem;
     text-overflow: ellipsis;
     white-space: nowrap;
+`
+
+// The row has a note to self: a small post-it mark, the text on hover
+const NoteMark = styled.span`
+    background: var(--note);
+    border-radius: 0.25rem;
+    color: var(--note-text);
+    display: inline-grid;
+    flex-shrink: 0;
+    padding: 0.125rem;
+    place-items: center;
+
+    svg { height: 0.75rem; width: 0.75rem; }
 `
 
 // A note to self as line 2 of a closed row: warm, quiet, one line
@@ -206,7 +223,8 @@ const row_facts = ( row, { title, word } ) => {
  * One thread in a list, always one line: state glyph, title, and the repo
  * muted at the end (grouped lists drop it, the group heading says it).
  * State word, slug, agent, labels, pin, note and loop timer live in the
- * tooltip and the accessible name. Parked threads render inactive: muted
+ * tooltip and the accessible name. A note to self adds a post-it mark; hover
+ * or keyboard focus shows the note itself (in place of the tooltip). Parked threads render inactive: muted
  * title, hollow glyph. A 3px left edge repeats the state in color. Touch rows
  * swipe right to mark read and left to archive; a long-press opens the menu.
  * Desktop rows show a ⋯ menu on hover, focus and when open; right-click too.
@@ -240,6 +258,8 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
         toggle_selected()
     }
 
+    const { bind: peek_bind, peek } = use_note_peek( row.note )
+
     const state = glyph_state( row )
     // Only a counting loop mounts the ticking glyph and chip (Settings › Lists can turn them off)
     const countdown_on = use_store( current => select_prefs( current ).view.loop_countdown )
@@ -266,26 +286,28 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
         else set_ui( { menu: row.thread_id } )
     }
 
-    return <Wrap data-inactive={ row.inactive || undefined } data-state={ state } data-thread={ row.thread_id }>
+    return <Wrap data-inactive={ row.inactive || undefined } data-state={ state } data-thread={ row.thread_id } { ...peek_bind }>
         { offset !== 0 && <Behind aria-hidden="true" style={ { background: offset > 0 ? `var(--primary)` : `var(--muted)` } }>
             <span><MailOpen strokeWidth={ 1.5 } />Mark read</span>
             <span>Archive<Archive strokeWidth={ 1.5 } /></span>
         </Behind> }
         <Line $active={ active } $cursor={ cursor && !active } $depth={ row.depth || 0 } $inactive={ row.inactive } $state={ state } style={ offset ? { transform: `translateX(${ offset }px)` } : undefined } { ...bind } onContextMenu={ context_menu }>
             { selecting && <Check aria-label={ `Select ${ row.name }` } checked={ selected } onChange={ toggle_selected } type="checkbox" /> }
-            <Row aria-current={ active ? `page` : undefined } aria-label={ facts.join( `, ` ) } onClick={ open } title={ facts.join( ` · ` ) } to={ `/t/${ row.thread_id }` }>
+            <Row aria-current={ active ? `page` : undefined } aria-label={ facts.join( `, ` ) } onClick={ open } title={ row.note ? undefined : facts.join( ` · ` ) } to={ `/t/${ row.thread_id }` }>
                 { counting
                     ? <LoopGlyph hollow={ row.inactive && !row.needs } session={ session } state={ state } />
                     : <StatusGlyph hollow={ row.inactive && !row.needs } state={ state } /> }
                 <Top $unread={ session?.unread }>
                     { row.depth > 0 && <CornerDownRight aria-hidden="true" strokeWidth={ 1.5 } /> }
                     <strong>{ title }</strong>
+                    { row.note && <NoteMark aria-hidden="true" data-note-mark><StickyNote strokeWidth={ 1.75 } /></NoteMark> }
                     { show_repo && <Repo>{ row.repo }</Repo> }
                     { counting && <LoopChip session={ session } /> }
                 </Top>
             </Row>
             { !row.pending && <div><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } nested /></div> }
         </Line>
+        { peek }
     </Wrap>
 
 } )

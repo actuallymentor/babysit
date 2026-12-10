@@ -295,7 +295,7 @@ describe( `receipts and prefs`, () => {
         expect( patch_prefs( { pins: [] }, { path } ) ).not.toHaveProperty( `compact_default_applied` )
         patch_prefs( { notes: { t1: null } }, { path } )
         expect( Object.keys( read_prefs( { path } ).notes ) ).toEqual( [ `t2` ] )
-        expect( () => patch_prefs( { notes: { t3: { text: `x`.repeat( 501 ), at: `2026-12-02T11:00:00.000Z` } } }, { path } ) ).toThrow( /too long/ )
+        expect( () => patch_prefs( { notes: { t3: { text: `x`.repeat( 2_001 ), at: `2026-12-02T11:00:00.000Z` } } }, { path } ) ).toThrow( /too long/ )
         expect( () => patch_prefs( { notes: { t3: { text: `   `, at: `2026-12-02T11:00:00.000Z` } } }, { path } ) ).toThrow( /empty/ )
         // `at` is optional (host stamps it)
         patch_prefs( { notes: { t3: { text: `ok` } } }, { path } )

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { StickyNote } from 'lucide-react'
 import styled from 'styled-components'
-import { MAX_NOTE_CHARACTERS, note_of, set_note } from '../../modules/notes.js'
+import { MAX_NOTE_CHARACTERS, note_of, note_parts, set_note } from '../../modules/notes.js'
 import { set_ui, use_store } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
 import { ago } from '../../modules/format.js'
@@ -17,9 +17,32 @@ const Note = styled.section`
     margin-top: 0.25rem;
     padding: 0.5rem 0.75rem;
 
-    /* A long note scrolls inside the post-it instead of pushing the composer away */
+    /* Two lines by default; expanded, a long note scrolls inside the post-it instead of pushing the composer away */
     > p { margin: 0; max-height: 30vh; overflow-wrap: anywhere; overflow-y: auto; white-space: pre-wrap; }
+    > p[data-clamped] { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+    > p a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 `
+
+// "Show all" / "Show less" under a clamped note
+const More = styled.button`
+    background: none;
+    border: 0;
+    border-radius: 0.25rem;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 700;
+    justify-self: start;
+    padding: 0 0.25rem;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+
+    &:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+`
+
+// Threads whose note is expanded, for this tab's lifetime
+const expanded_threads = new Set()
 
 const Head = styled.div`
     align-items: center;
@@ -48,9 +71,11 @@ const Editor = styled.form`
 `
 
 /**
- * The thread's note to self: a post-it under the header with Edit and Clear. Hidden without a note unless the editor is open, which
- * the ⋯ menu's "Add note…" does through `ui.note_edit`. Notes live in the
- * host's web prefs only; the agent never sees them.
+ * The thread's note to self: a post-it under the header with Edit and Clear.
+ * Shows two lines until expanded ("Show all", remembered per thread); links
+ * are clickable. Hidden without a note unless the editor is open, which the
+ * header's note icon, `n` and the ⋯ menu do through `ui.note_edit`. Notes live
+ * in the host's web prefs only; the agent never sees them.
  * @param {Object} props
  * @param {string} props.thread_id - Thread
  */
@@ -61,6 +86,27 @@ export function NoteSticky( { thread_id } ) {
     const editing = use_store( state => state.ui.note_edit === thread_id )
     const [ draft, set_draft ] = useState( `` )
     const field = useRef( null )
+    const text = useRef( null )
+    const [ open, set_open ] = useState( () => expanded_threads.has( thread_id ) )
+    const [ overflows, set_overflows ] = useState( false )
+
+    // Expanded state follows the thread
+    useEffect( () => set_open( expanded_threads.has( thread_id ) ), [ thread_id ] )
+    const toggle = () => {
+        open ? expanded_threads.delete( thread_id ) : expanded_threads.add( thread_id )
+        set_open( !open )
+    }
+
+    // "Show all" only when the clamp actually hides something
+    useLayoutEffect( () => {
+        const element = text.current
+        if( !element || open ) return
+        const measure = () => set_overflows( element.scrollHeight > element.clientHeight + 1 )
+        measure()
+        const observer = new ResizeObserver( measure )
+        observer.observe( element )
+        return () => observer.disconnect()
+    }, [ note?.text, open, editing ] )
 
     // Opening the editor starts from the current note and focuses the field
     useEffect( () => {
@@ -81,7 +127,7 @@ export function NoteSticky( { thread_id } ) {
 
     if( !note && !editing ) return null
 
-    return <Note aria-label="Note to self">
+    return <Note aria-label="Note to self" data-note-sticky>
         <Head>
             <StickyNote aria-hidden="true" strokeWidth={ 1.75 } />Note to self
             { !editing && <span>
@@ -106,7 +152,14 @@ export function NoteSticky( { thread_id } ) {
                     <Head as="div"><button onClick={ stop } type="button">Cancel</button><button type="submit">Save</button></Head>
                 </div>
             </Editor>
-            : <p>{ note.text }</p> }
+            : <>
+                <p data-clamped={ open ? undefined : `` } ref={ text }>
+                    { note_parts( note.text ).map( ( part, index ) => part.url
+                        ? <a href={ part.url } key={ index } rel="noreferrer noopener" target="_blank">{ part.text }</a>
+                        : part.text ) }
+                </p>
+                { ( open || overflows ) && <More aria-expanded={ open } onClick={ toggle } type="button">{ open ? `Show less` : `Show all` }</More> }
+            </> }
     </Note>
 
 }

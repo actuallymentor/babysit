@@ -17,7 +17,7 @@ const target_row = pathname => {
 const typing = element => element?.closest?.( `input, textarea, select, [contenteditable='true']` )
 
 /**
- * Global keyboard: j/k move, Enter open, e done → next, c new,
+ * Global keyboard: j/k move, Enter open, e done → next, c new, n note,
  * / search, ⌘K palette, ⌘B board, ? help.
  */
 export const use_shortcuts = () => {
@@ -81,6 +81,11 @@ export const use_shortcuts = () => {
                     else navigate( `/` )
                 },
                 c: () => set_ui( { sheet: {} } ),
+                // Note to self on the open thread: the post-it editor lives in the thread view
+                n: () => {
+                    const open_id = path_ref.current.match( /^\/t\/([^/]+)/ )?.[ 1 ]
+                    if( open_id ) set_ui( { note_edit: open_id } )
+                },
                 // Search hides behind a magnifier: open the field (phone: on the Threads tab)
                 '/': () => {
                     // Collapsed sidebar never expands by itself: search through the palette
