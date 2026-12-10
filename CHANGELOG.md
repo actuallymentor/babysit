@@ -8,7 +8,7 @@
 - `babysit threads` in workspace sessions (regular mode): list the threads in repos below the folder, `read <id>` their last messages/replies/TL;DRs (framed as data), `send <id> "…"` to queue a message for a live one. Sends are marked `[From thread …, not the user]`, one per target per 30 s, ≤3 waiting, host/YOLO targets only from host/YOLO senders. Web shows them as "from <thread>"
 
 ### Changed
-- In-session helpers answer faster: the control channel takes up to 5 requests back to back instead of one per 2 s
+- In-session helpers answer faster: requests a host handler answers (`babysit threads`, ask) are taken back to back, up to 3, instead of one per 2 s; model/effort switches keep the 2 s pace
 
 ## 2.34.2 — 2026-12-09
 

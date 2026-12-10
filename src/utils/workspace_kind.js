@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from 'fs'
 import { dirname, join } from 'path'
 
-import { discover_repos } from '../web_host/catalog.js'
+import { discover_repos } from '../web_host/discover.js'
 
 /**
  * What a session folder is:
@@ -31,7 +31,7 @@ const real_or_null = path => {
  * @param {string} real - Resolved folder
  * @returns {boolean}
  */
-const inside_repo = real => {
+export const inside_repo = real => {
 
     let current = real
     while( true ) {

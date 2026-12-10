@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { create_threads_handler, format_transcript, sanitize_prefix_name, OUTPUT_MAX_BYTES } from '../src/control/threads.js'
+import { create_threads_handler, format_transcript, sanitize_prefix_name, strip_invisible, OUTPUT_MAX_BYTES } from '../src/control/threads.js'
 import { threads_helper_allowed } from '../src/cli/monitor.js'
 import { append_journal, read_journal_tail, thread_dir, update_thread_meta } from '../src/threads/journal.js'
 import { read_queue, mutate_queue } from '../src/threads/queue.js'
@@ -129,9 +129,7 @@ describe( `threads scope`, () => {
     it( `caps the list at 20 rows, 50 with --all`, async () => {
         const threads = Array.from( { length: 55 }, ( _, index ) => ( { id: id( index.toString( 16 ).padStart( 4, `0` ) + `ab` ), folder: `dev/api` } ) )
         const { call } = fixture( { threads } )
-        const started = performance.now()
         const short = ( await call( `list` ) ).split( `\n` )
-        expect( performance.now() - started ).toBeLessThan( 500 )
         expect( short.filter( row => /^[0-9a-f]{8}  /.test( row ) ) ).toHaveLength( 20 )
         expect( short ).toContain( `… 35 more: babysit threads --all` )
         const all = ( await call( `list-all` ) ).split( `\n` )
@@ -144,17 +142,34 @@ describe( `threads handles`, () => {
 
     it( `takes a unique prefix of 4+ characters and lists candidates when ambiguous`, async () => {
         const { call, store } = fixture( { threads: [
-            { id: `abcd1111-1111-4111-8111-111111111111`, folder: `dev/api`, name: `One` },
-            { id: `abcd2222-1111-4111-8111-111111111111`, folder: `dev/web`, name: `Two` },
+            { id: `20261210-114438-abcd11111111`, folder: `dev/api`, name: `One` },
+            { id: `20261210-114438-abcd22222222`, folder: `dev/web`, name: `Two` },
         ] } )
-        append_journal( `abcd1111-1111-4111-8111-111111111111`, [ { kind: `user`, text: `hello one` } ], { root: store } )
+        append_journal( `20261210-114438-abcd11111111`, [ { kind: `user`, text: `hello one` } ], { root: store } )
         const ambiguous = await call( `read:abcd` ).catch( error => error.message )
         expect( ambiguous ).toContain( `abcd matches 2 threads` )
-        expect( ambiguous ).toContain( `abcd1111-1111-4111-8111-111111111111  One` )
-        expect( ambiguous ).toContain( `abcd2222-1111-4111-8111-111111111111  Two` )
+        expect( ambiguous ).toContain( `20261210-114438-abcd11111111  One` )
+        expect( ambiguous ).toContain( `20261210-114438-abcd22222222  Two` )
         expect( await call( `read:abcd1` ) ).toContain( `hello one` )
         // Too short never reaches the handler (strict value), but is refused anyway
         expect( await call( `read:abc` ).catch( error => error.message ) ).toContain( `Invalid threads request` )
+    } )
+
+    it( `matches the random tail first, so a date-like handle is not ambiguous`, async () => {
+        const { call, store } = fixture( { threads: [
+            { id: id( `2026beef` ), folder: `dev/api`, name: `Tail 2026` },
+            { id: id( `a1a1` ), folder: `dev/web`, name: `Other` },
+        ] } )
+        append_journal( id( `2026beef` ), [ { kind: `user`, text: `tail match` } ], { root: store } )
+        append_journal( id( `a1a1` ), [ { kind: `user`, text: `full match` } ], { root: store } )
+        // Every full id starts with 2026, one tail does: that one wins
+        expect( await call( `read:2026` ) ).toContain( `tail match` )
+        // No tail matches: a full-id prefix still resolves
+        expect( await call( `read:20261210-114438-a1a1` ) ).toContain( `full match` )
+        // A bare date prefix is a handle, never a full-id search: not found, not "ambiguous"
+        expect( await call( `read:20261210` ).catch( error => error.message ) ).toContain( `No thread 20261210 here` )
+        // ...while a dashed date prefix is a full-id search and lists candidates
+        expect( await call( `read:20261210-114438` ).catch( error => error.message ) ).toContain( `matches 2 threads` )
     } )
 
 } )
@@ -195,29 +210,62 @@ describe( `journal tail read`, () => {
         expect( mid.entries.at( -1 ).text ).toBe( second.entries.at( -1 ).text )
     } )
 
-    it( `reads the end of a 50 MB journal well under 200 ms`, () => {
+    it( `reads the end of a 50 MB journal from its last chunk only`, () => {
         const { root, path } = journal()
         const line = `${ JSON.stringify( { kind: `event`, at: `2026-12-10T10:00`, text: `x`.repeat( 1_000 ), meta: { type: `queue` } } ) }\n`
         const tail_lines = Array.from( { length: 20 }, ( _, index ) => `${ JSON.stringify( { kind: index % 2 ? `reply` : `user`, at: `2026-12-10T11:00`, text: `turn ${ index } ✨` } ) }\n` ).join( `` )
         writeFileSync( path, `${ line.repeat( Math.ceil( 50 * 1_024 * 1_024 / line.length ) ) }${ tail_lines }` )
-        const started = performance.now()
         const tail = read_journal_tail( `t`, { root, limit: 15, filter: entry => entry.kind !== `event` } )
-        const elapsed = performance.now() - started
         expect( tail.entries ).toHaveLength( 15 )
         expect( tail.entries.at( -1 ).text ).toBe( `turn 19 ✨` )
         expect( tail.more ).toBe( true )
-        expect( elapsed ).toBeLessThan( 200 )
+        // Bytes, not wall-clock: one 64 KB chunk holds all 15
+        expect( tail.scanned ).toBeLessThanOrEqual( 64 * 1_024 )
+        expect( tail.scan_limited ).toBe( false )
     } )
 
     it( `a journal of nothing but events stops at the scan budget instead of the whole file`, () => {
         const { root, path } = journal()
         const line = `${ JSON.stringify( { kind: `event`, text: `x`.repeat( 1_000 ), meta: { type: `queue` } } ) }\n`
         writeFileSync( path, line.repeat( 20_000 ) )
-        const started = performance.now()
-        const tail = read_journal_tail( `t`, { root, filter: entry => entry.kind !== `event` } )
-        expect( performance.now() - started ).toBeLessThan( 200 )
+        const max_scan_bytes = 1_024 * 1_024
+        const tail = read_journal_tail( `t`, { root, filter: entry => entry.kind !== `event`, max_scan_bytes } )
         expect( tail.entries ).toEqual( [] )
         expect( tail.more ).toBe( true )
+        expect( tail.scan_limited ).toBe( true )
+        // Stopped within one chunk past the budget, far short of the 20 MB file
+        expect( tail.scanned ).toBeGreaterThanOrEqual( max_scan_bytes )
+        expect( tail.scanned ).toBeLessThan( max_scan_bytes + 64 * 1_024 )
+    } )
+
+    it( `a newline-free tail past the scan budget still moves the cursor back`, () => {
+        const { root, path } = journal()
+        const older = `${ JSON.stringify( { kind: `user`, text: `before the blob` } ) }\n`
+        // One 3 MB line without a newline, longer than the carry cap and the budget
+        const blob = `x`.repeat( 3 * 1_024 * 1_024 )
+        writeFileSync( path, `${ older }${ blob }` )
+        const size = Buffer.byteLength( older ) + blob.length
+        const options = { root, max_scan_bytes: 512 * 1_024, chunk_bytes: 64 * 1_024 }
+
+        const seen = []
+        let before
+        for( let read = 0; read < 20; read++ ) {
+            const tail = read_journal_tail( `t`, { ...options, before } )
+            // Always strictly below the last read's end: never the same answer twice
+            expect( tail.cursor ).toBeLessThan( before ?? size )
+            seen.push( ...tail.entries.map( entry => entry.text ) )
+            if( !tail.more ) break
+            before = tail.cursor
+        }
+        // Walking back reaches the line before the blob
+        expect( seen ).toContain( `before the blob` )
+    } )
+
+    it( `a scan-limited read says so in the footer`, () => {
+        const output = format_transcript( `a1a10000`, { entries: [], cursor: 4_096, more: true, scan_limited: true } )
+        expect( output.split( `\n` ).at( -1 ) ).toBe( `scan limit reached; older: babysit threads read a1a10000 --before 4096` )
+        const plain = format_transcript( `a1a10000`, { entries: [], cursor: 4_096, more: true } )
+        expect( plain.split( `\n` ).at( -1 ) ).toBe( `older: babysit threads read a1a10000 --before 4096` )
     } )
 
 } )
@@ -275,7 +323,7 @@ describe( `threads send`, () => {
         expect( item.source ).toBe( `thread` )
         expect( item.id ).toBe( `thread-00000001-2222-4222-8222-222222222222` )
         expect( item.text ).toBe( `[From thread "Lead" (00000000) via babysit threads, not the user] rebase please` )
-        expect( item.meta ).toEqual( { from_thread: OWN } )
+        expect( item.meta ).toEqual( { from_thread: OWN, from_name: `Lead` } )
     } )
 
     it( `refuses closed and archived targets with the next step`, async () => {
@@ -330,6 +378,70 @@ describe( `threads send`, () => {
         expect( [ ...quoted ].length ).toBeLessThanOrEqual( 60 )
         expect( item.meta.from_thread ).toBe( OWN )
         expect( sanitize_prefix_name( `` ) ).toBe( `unnamed` )
+    } )
+
+} )
+
+/* ---------------------------------------------------------------------------
+ * Invisible text
+ * ------------------------------------------------------------------------- */
+
+describe( `strip_invisible`, () => {
+
+    // Built from code points: raw bidi characters may not appear in source
+    const char = code => String.fromCodePoint( code )
+
+    it( `strips every invisible class and keeps tab and newline`, () => {
+        const classes = {
+            c0: [ 0x00, 0x07, 0x0b, 0x1b, 0x1f ],
+            c1: [ 0x7f, 0x80, 0x9b, 0x9f ],
+            bidi: [ 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x200e, 0x200f, 0x061c ],
+            zero_width: [ 0x200b, 0x200c, 0x200d, 0xfeff ],
+            joiners: [ 0x2060, 0x2061, 0x2062, 0x2063, 0x2064 ],
+            tags: [ 0xe0000, 0xe0041, 0xe007f ],
+        }
+        for( const [ name, codes ] of Object.entries( classes ) ) {
+            for( const code of codes ) expect( [ name, strip_invisible( `a${ char( code ) }b` ) ] ).toEqual( [ name, `ab` ] )
+        }
+        expect( strip_invisible( `a\tb\nc` ) ).toBe( `a\tb\nc` )
+        // Line separators and CR become plain newlines
+        expect( strip_invisible( `a${ char( 0x2028 ) }b${ char( 0x2029 ) }c\r\nd\re` ) ).toBe( `a\nb\nc\nd\ne` )
+        // Visible text, emoji and ZWJ-free scripts untouched
+        expect( strip_invisible( `héllo 🦊 日本` ) ).toBe( `héllo 🦊 日本` )
+        expect( strip_invisible( null ) ).toBe( `` )
+    } )
+
+    const hidden = `${ char( 0x202e ) }${ char( 0x200b ) }${ char( 0xe0041 ) }${ char( 0x2060 ) }`
+
+    it( `applies to send text, read text and at, list names and tldrs, and the sender name`, async () => {
+        const { call, store } = fixture( {
+            own: { name: `Le${ hidden }ad` },
+            threads: [ { id: id( `a1a1` ), folder: `dev/api`, name: `A${ hidden }PI`, live: `idle` } ],
+        } )
+        update_thread_meta( id( `a1a1` ), { where: { now: `do${ hidden }ing` } }, { root: store } )
+        append_journal( id( `a1a1` ), [ { kind: `user`, text: `te${ hidden }xt` } ], { root: store } )
+
+        const list = await call( `list` )
+        expect( list ).toContain( `API — doing` )
+
+        // The journal's own `at` is replaced on append, so feed the formatter directly
+        const read = format_transcript( `a1a10000`, { entries: [ { kind: `user`, text: `te${ hidden }xt`, at: `2026-12-10T${ hidden }10:00`, offset: 0 } ], cursor: 0, more: false } )
+        expect( read ).toContain( `[2026-12-10 10:00 user]` )
+        expect( read ).toContain( `  text` )
+        expect( await call( `read:a1a1` ) ).toContain( `  text` )
+
+        await call( `send:a1a1`, { text: `hi${ hidden } there` } )
+        const [ item ] = read_queue( id( `a1a1` ), { root: store } ).items
+        expect( item.text ).toBe( `[From thread "Lead" (00000000) via babysit threads, not the user] hi there` )
+        expect( item.meta.from_name ).toBe( `Lead` )
+
+        // Every answer is free of the hidden characters
+        for( const answer of [ list, read, item.text ] ) expect( answer ).not.toMatch( /[\u202e\u200b\u2060]|\u{e0041}/u )
+    } )
+
+    it( `a message that is only invisible characters is refused`, async () => {
+        const { call } = fixture( { threads: [ { id: id( `a1a1` ), folder: `dev/api`, name: `API`, live: `idle` } ] } )
+        expect( await call( `send:a1a1`, { text: hidden } ).catch( error => error.message ) ).toContain( `needs a message` )
     } )
 
 } )

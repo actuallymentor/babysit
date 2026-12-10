@@ -145,6 +145,34 @@ describe( `catalog`, () => {
         expect( build_catalog( { roots: [ empty ] } ).repos ).toEqual( [] )
     } )
 
+    it( `derives workspace roots from the one repo walk, no second walk per root`, () => {
+        const base = make_directory()
+        const root = join( base, `dev` )
+        make_repo( root, `app` )
+        make_repo( root, `tools`, `cli` )
+        // Three levels down: a repo for the picker, too deep to make a workspace on its own
+        const other = join( base, `other` )
+        make_repo( other, `a`, `b`, `deep` )
+
+        const walks = []
+        const discover = roots => {
+            walks.push( roots )
+            return discover_repos( roots )
+        }
+        const catalog = build_catalog( { roots: [ root, other ], discover } )
+
+        expect( walks ).toEqual( [ [ root, other ] ] )
+        expect( catalog.repo( repo_key_for( root ) ) ).toMatchObject( { kind: `workspace`, repo_count: 2 } )
+        expect( catalog.repo( repo_key_for( other ) ) ).toBeNull()
+        expect( catalog.repos.filter( repo => repo.kind === `repo` ) ).toHaveLength( 3 )
+    } )
+
+    it( `has no import cycle between the catalog and workspace_kind`, () => {
+        const imports = path => [ ...readFileSync( join( import.meta.dir, `..`, `src`, path ), `utf8` ).matchAll( /^import .* from '(.+)'$/gm ) ].map( match => match[1] )
+        expect( imports( `utils/workspace_kind.js` ).some( path => path.includes( `catalog` ) ) ).toBe( false )
+        expect( imports( `web_host/discover.js` ).every( path => !path.startsWith( `.` ) ) ).toBe( true )
+    } )
+
 } )
 
 // ── Dispatcher ──────────────────────────────────────────────────────

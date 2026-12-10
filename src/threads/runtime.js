@@ -351,7 +351,9 @@ export const create_thread_runtime = ( {
             if( item.source === `ask` && repo_key ) mark_ask_delivered( repo_key, item.id, asks_store )
         },
         on_delivered: item => {
-            event( `queue`, item.text.slice( 0, 200 ), { item_id: item.id, trigger: item.trigger, source: item.source } )
+            // A thread message names its sender, so the web labels the prompt with it
+            const sender = item.source === `thread` ? { from_thread: item.meta?.from_thread, from_name: item.meta?.from_name } : {}
+            event( `queue`, item.text.slice( 0, 200 ), { item_id: item.id, trigger: item.trigger, source: item.source, ...sender } )
             const left = executor.read().items.filter( entry => entry.state === `pending` )
             dry = item.trigger !== `repeat` && !left.length
         },

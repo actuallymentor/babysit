@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
 import * as host_protocol from '../src/web_bridge/protocol.js'
 import * as web_protocol from '../web/server/protocol.js'
-import { publish_host_file, publish_thread, trim_entries } from '../src/web_bridge/publish.js'
+import { publish_host_file, publish_thread, queue_snapshot, trim_entries } from '../src/web_bridge/publish.js'
 import { initialize_web_bridge } from '../src/web_bridge/init.js'
 import { web_bridge_paths } from '../src/web_bridge/paths.js'
 import { BridgeStore } from '../web/server/bridge.js'
@@ -176,6 +176,57 @@ describe( `thread identity`, () => {
         expect( thread_id_of( records.c, load ) ).toBe( `a` )
         expect( thread_id_of( records.d, load ) ).toBe( `a` )
         expect( thread_id_of( { babysit_id: `x`, resumed_from: `gone` }, load ) ).toBe( `x` )
+    } )
+
+} )
+
+describe( `thread sender name: handler → publish → web normalize → label`, () => {
+
+    const OWN = `20261210-114438-626f0ae3206c`
+    const PREFIX = `[From thread "Lead" (626f0ae3) via babysit threads, not the user] `
+
+    // The web normalizes what the monitor publishes, through the real store
+    const normalized = queue => {
+        const directory = make_directory()
+        const store = new BridgeStore( { request_dir: directory, state_dir: directory, request_ttl_ms: 20_000, heartbeat_ttl_ms: 15_000 } )
+        clearInterval( store.cleanup_timer )
+        writeFileSync( join( directory, `s.json` ), JSON.stringify( { protocol: 1, session_id: `s`, epoch: `epoch`, activity: `idle`, queue } ) )
+        return store.session( `s` ).queue.items
+    }
+
+    it( `carries from_name for thread items only and labels with it`, async () => {
+        const { thread_sender, thread_message_text } = await import( '../web/src/modules/format.js' )
+        const snapshot = queue_snapshot( { items: [
+            { id: `thread-1`, text: `${ PREFIX }rebase please`, trigger: `idle`, busy: `wait`, state: `pending`, source: `thread`, meta: { from_thread: OWN, from_name: `Lead`, secret: `x` } },
+            // Old item: only the id
+            { id: `thread-2`, text: `${ PREFIX }old`, trigger: `idle`, busy: `wait`, state: `pending`, source: `thread`, meta: { from_thread: OWN } },
+            // Not a thread item: meta never published
+            { id: `web-1`, text: `hi`, trigger: `idle`, busy: `wait`, state: `pending`, source: `web`, meta: { from_thread: OWN, from_name: `Spoof` } },
+        ] } )
+        expect( snapshot.items.map( item => item.meta ) ).toEqual( [ { from_thread: OWN, from_name: `Lead` }, { from_thread: OWN }, undefined ] )
+
+        const items = normalized( snapshot )
+        expect( items.map( item => item.meta ) ).toEqual( [ { from_thread: OWN, from_name: `Lead` }, { from_thread: OWN }, undefined ] )
+        expect( thread_sender( items[0].meta ) ).toBe( `Lead` )
+        // The handle is the id's random tail, not its date
+        expect( thread_sender( items[1].meta ) ).toBe( `626f0ae3` )
+        expect( thread_sender( {} ) ).toBe( `thread` )
+        // The web shows the message without the prefix; the agent got it whole
+        expect( items[0].text ).toBe( `${ PREFIX }rebase please` )
+        expect( thread_message_text( items[0].text, `thread` ) ).toBe( `rebase please` )
+        expect( thread_message_text( items[0].text, `web` ) ).toBe( items[0].text )
+    } )
+
+    it( `the web bounds and cleans from_name, and never takes it from a non-thread item`, () => {
+        const hidden = `${ String.fromCodePoint( 0x202e ) }${ String.fromCodePoint( 0x200b ) }${ String.fromCodePoint( 0xe0041 ) }`
+        const items = normalized( { items: [
+            { id: `a`, text: `x`, source: `thread`, meta: { from_thread: OWN, from_name: `Le${ hidden }ad${ `n`.repeat( 100 ) }` } },
+            { id: `b`, text: `x`, source: `web`, meta: { from_thread: OWN, from_name: `Spoof` } },
+            { id: `c`, text: `x`, source: `thread`, meta: { from_thread: `../../bad id`, from_name: hidden } },
+        ] } )
+        expect( items[0].meta.from_name ).toBe( `Lead${ `n`.repeat( 56 ) }` )
+        expect( items[1].meta ).toBeUndefined()
+        expect( items[2].meta ).toBeUndefined()
     } )
 
 } )

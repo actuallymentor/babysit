@@ -333,24 +333,20 @@ test( `threads values are strict and only send carries (and needs) text`, async 
     await bridge.close()
 } )
 
-test( `a handled request is followed at once, at most ${ MAX_DRAIN } in a row, in queue order`, async () => {
+test( `host-answered requests are followed at once, at most ${ MAX_DRAIN } in a row`, async () => {
     let time = 1_000
     const order = []
     const requests = [
         { id: `1`, operation: `threads`, value: `list` },
-        { id: `2`, operation: `effort`, value: `low` },
+        { id: `2`, operation: `exit` },
         { id: `3`, operation: `threads`, value: `list` },
-        { id: `4`, operation: `exit` },
+        { id: `4`, operation: `threads`, value: `list` },
         { id: `5`, operation: `threads`, value: `list` },
-        { id: `6`, operation: `threads`, value: `list` },
-        { id: `7`, operation: `threads`, value: `list` },
     ].map( request => ( { remaining_ms: 60_000, ...request } ) )
     const store = queued_store( requests )
     const bridge = create_control_bridge( session, {
         now: () => time,
         runner: store.runner,
-        capture: async () => `ready`,
-        execute: async ( { value } ) => { order.push( `effort:${ value }` ); return { message: `set` } },
         handlers: {
             threads: async request => { order.push( `threads:${ request.id }` ); return `ok` },
             exit: async () => { order.push( `exit` ); return `bye` },
@@ -358,17 +354,81 @@ test( `a handled request is followed at once, at most ${ MAX_DRAIN } in a row, i
     } )
     bridge.tick()
     await settle( bridge )
-    // Five settled in one go, built-ins in their queue place
-    expect( order ).toEqual( [ `threads:1`, `effort:low`, `threads:3`, `exit`, `threads:5` ] )
-    expect( store.takes() ).toBe( 5 )
+    expect( MAX_DRAIN ).toBe( 3 )
+    // First request plus two more, in queue order
+    expect( order ).toEqual( [ `threads:1`, `exit`, `threads:3` ] )
+    expect( store.takes() ).toBe( 3 )
     // Then the 2 s cadence again
     bridge.tick()
     expect( bridge.busy ).toBeFalse()
     time += 2_000
     bridge.tick()
     await settle( bridge )
-    expect( order.slice( 5 ) ).toEqual( [ `threads:6`, `threads:7` ] )
+    expect( order.slice( 3 ) ).toEqual( [ `threads:4`, `threads:5` ] )
     // The empty take ended the chain
-    expect( store.takes() ).toBe( 8 )
+    expect( store.takes() ).toBe( 6 )
+    await bridge.close()
+} )
+
+test( `a terminal control, its failure or a pending result ends the drain`, async () => {
+    let time = 1_000
+    const order = []
+    const requests = [
+        { id: `1`, operation: `threads`, value: `list` },
+        { id: `2`, operation: `effort`, value: `low` },
+        { id: `3`, operation: `threads`, value: `list` },
+        { id: `4`, operation: `model`, value: `broken` },
+        { id: `5`, operation: `threads`, value: `list` },
+        { id: `6`, operation: `model`, value: `later` },
+        { id: `7`, operation: `threads`, value: `list` },
+    ].map( request => ( { remaining_ms: 60_000, ...request } ) )
+    const store = queued_store( requests )
+    const bridge = create_control_bridge( session, {
+        now: () => time,
+        runner: store.runner,
+        capture: async () => `ready`,
+        execute: async ( { value } ) => {
+            order.push( `typed:${ value }` )
+            if( value === `broken` ) throw new Error( `no such model` )
+            if( value === `later` ) throw Object.assign( new Error( `busy` ), { code: `CONTROL_PENDING` } )
+            return { message: `set` }
+        },
+        handlers: { threads: async request => { order.push( `threads:${ request.id }` ); return `ok` } },
+    } )
+    const tick = async () => {
+        bridge.tick()
+        await settle( bridge )
+        time += 2_000
+    }
+    // Applied terminal control: chain stops right after it
+    await tick()
+    expect( order ).toEqual( [ `threads:1`, `typed:low` ] )
+    // Failed terminal control: stops too
+    await tick()
+    expect( order.slice( 2 ) ).toEqual( [ `threads:3`, `typed:broken` ] )
+    expect( store.results.find( result => result.id === `4` ).status ).toBe( `failed` )
+    // Pending: stops, nothing retaken in the same tick
+    await tick()
+    expect( order.slice( 4 ) ).toEqual( [ `threads:5`, `typed:later` ] )
+    expect( store.results.find( result => result.id === `6` ).status ).toBe( `pending` )
+    expect( store.takes() ).toBe( 6 )
+    await bridge.close()
+} )
+
+test( `a failed handler answer and the no-handler answer keep draining`, async () => {
+    const requests = [
+        { id: `1`, operation: `threads`, value: `read:ab12` },
+        { id: `2`, operation: `ask`, value: `q` },
+        { id: `3`, operation: `threads`, value: `list` },
+    ].map( request => ( { remaining_ms: 60_000, ...request } ) )
+    const store = queued_store( requests )
+    const bridge = create_control_bridge( session, {
+        runner: store.runner,
+        handlers: { ask: async () => { throw new Error( `nope` ) } },
+    } )
+    bridge.tick()
+    await settle( bridge )
+    expect( store.results.map( result => [ result.id, result.status ] ) ).toEqual( [ [ `1`, `failed` ], [ `2`, `failed` ], [ `3`, `failed` ] ] )
+    expect( store.results[0].message ).toBe( THREADS_UNAVAILABLE )
     await bridge.close()
 } )

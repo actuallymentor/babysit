@@ -8,7 +8,7 @@ import { await_request, can, host_op, message_op, new_request_id, queue_op, send
 import { remember_send, submit, toast } from '../../modules/store.js'
 import { confirm } from '../../modules/actions.js'
 import { has_due_items, hold_reason } from '../../modules/queue_hold.js'
-import { clock, thread_sender } from '../../modules/format.js'
+import { clock, thread_message_text, thread_sender } from '../../modules/format.js'
 
 // Opens above the composer; the list scrolls inside so the composer stays put
 const Card = styled.section`
@@ -276,7 +276,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
                             if( event.key === `Enter` && ( event.metaKey || event.ctrlKey ) ) save( item )
                         } } value={ editing.text }
                         />
-                        : <p>{ item.text }</p> }
+                        : <p>{ thread_message_text( item.text, item.source ) }</p> }
                     <Tools>
                         { editing?.id === item.id
                             ? <Button onClick={ () => save( item ) } type="button">Save</Button>

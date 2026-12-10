@@ -70,7 +70,8 @@ const TAIL_MAX_SCAN_BYTES = 8 * 1_024 * 1_024
  * 64 KB chunks backwards from `before` (default EOF). Lines are split on the
  * raw `\n` byte before decoding, so a character cut by a chunk edge is joined
  * first. Each chunk's partial first line is carried into the next (older)
- * chunk; every returned `offset` and the `cursor` is a line-start byte offset.
+ * chunk; every returned `offset` is a line-start byte offset, and so is the
+ * `cursor` unless the scan budget ran out inside one line (see below).
  * Lines that do not parse (a fragment after a mid-line `before`, an append in
  * flight) are skipped.
  * @param {string} thread_id - Thread
@@ -81,8 +82,10 @@ const TAIL_MAX_SCAN_BYTES = 8 * 1_024 * 1_024
  * @param {string} [options.root=THREADS_DIR] - Store root
  * @param {number} [options.chunk_bytes] - Chunk size (tests)
  * @param {number} [options.max_scan_bytes] - Scan budget per read
- * @returns {{ entries: Object[], cursor: number, more: boolean }} Entries oldest first, each with
- *   its line's byte `offset`; `cursor` = start of the oldest line looked at; `more` = older bytes remain
+ * @returns {{ entries: Object[], cursor: number, more: boolean, scan_limited: boolean, scanned: number }} Entries oldest
+ *   first, each with its line's byte `offset`; `cursor` = start of the oldest line looked at (or, when the
+ *   budget ran out before any line ended, the scanned position: always below `before`); `more` = older
+ *   bytes remain; `scan_limited` = the scan budget stopped the read; `scanned` = bytes read from disk
  */
 export const read_journal_tail = ( thread_id, {
     before,
@@ -151,7 +154,14 @@ export const read_journal_tail = ( thread_id, {
 
         }
 
-        return { entries: found.reverse(), cursor, more: cursor > 0 }
+        // The scan budget ran out before `limit` entries. With nothing consumed
+        // (one huge line without a newline) the cursor would stay at `end` and
+        // the next read would repeat this answer: step back to where the scan
+        // stopped instead. Not a line start; the fragment there will not parse.
+        const scan_limited = position > 0 && found.length < limit
+        if( scan_limited && cursor >= end ) cursor = position
+
+        return { entries: found.reverse(), cursor, more: cursor > 0, scan_limited, scanned: end - position }
 
     } finally {
         closeSync( fd )

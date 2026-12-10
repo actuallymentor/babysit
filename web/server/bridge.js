@@ -82,6 +82,19 @@ const normalize_limit = limit => ( {
 const identifier = value => typeof value === `string` && IDENTIFIER.test( value ) ? value : null
 const enum_or_null = ( value, list ) => list.includes( value ) ? value : null
 
+// A thread's display name, from the host handler but still another agent's text:
+// no controls, bidi, zero-width or tag characters, at most 60 characters
+const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu
+const sender_name = value => typeof value === `string` ? [ ...value.replace( INVISIBLE, `` ).trim() ].slice( 0, 60 ).join( `` ) || null : null
+
+// `babysit threads send` items name their sender: id (all) and name (2.35.1+)
+const thread_meta = item => {
+    if( item.source !== `thread` ) return {}
+    const meta = { from_thread: identifier( item.meta?.from_thread ), from_name: sender_name( item.meta?.from_name ) }
+    for( const key of Object.keys( meta ) ) if( !meta[ key ] ) delete meta[ key ]
+    return Object.keys( meta ).length ? { meta } : {}
+}
+
 // Old monitors omit every thread-era field, so each normalizer accepts anything
 const normalize_queue = queue => {
     const items = Array.isArray( queue?.items ) ? queue.items : []
@@ -100,7 +113,7 @@ const normalize_queue = queue => {
             text: bounded_text( item.text, MAX_TEXT_BYTES ),
             trigger: [ `idle`, `at`, `repeat` ].includes( item.trigger ) ? item.trigger : `idle`,
             // `babysit threads send`: the sending thread, for the "from …" chip
-            ...identifier( item.meta?.from_thread ) ? { meta: { from_thread: item.meta.from_thread } } : {},
+            ...thread_meta( item ),
         } ) ),
     }
 }

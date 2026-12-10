@@ -169,11 +169,11 @@ test( `workspace threads group as "<name> · all repos", apart from repos with t
     assert.deepEqual( groups.map( group => [ group.name, group.workspace ] ), [ [ `dev · all repos`, true ], [ `app`, false ] ] )
 } )
 
-test( `thread queue items name their sender: name, else the id's first 8`, () => {
-    const item = normalize_queue_item( { id: `q`, text: `hi`, source: `thread`, meta: { from_thread: `api-work` } } )
+test( `thread queue items name their sender: from_name, else the id tail's first 8`, () => {
+    const item = normalize_queue_item( { id: `q`, text: `hi`, source: `thread`, meta: { from_thread: `20261210-114438-626f0ae3206c`, from_name: `api-work` } } )
     assert.equal( item.source, `thread` )
     assert.equal( thread_sender( item.meta ), `api-work` )
-    assert.equal( thread_sender( { from_thread: `0f8e7d6c-1234-4abc-9def-0123456789ab` } ), `0f8e7d6c` )
-    assert.equal( thread_sender( { from_thread: { name: `api-work`, thread_id: `x` } } ), `api-work` )
+    // Old items carry only the id: its random tail, never the date head
+    assert.equal( thread_sender( { from_thread: `20261210-114438-626f0ae3206c` } ), `626f0ae3` )
     assert.equal( thread_sender( {} ), `thread` )
 } )

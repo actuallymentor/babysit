@@ -78,16 +78,31 @@ export const day_time = at => {
 }
 
 /**
- * Who sent a cross-thread message: `meta.from_thread` as a name, an id, or
- * `{ name, thread_id }`; falls back to the first 8 of the id.
+ * Who sent a cross-thread message: `meta.from_name` (2.35.1+), else the short
+ * handle of `meta.from_thread`. Thread ids lead with their start time
+ * (`20261210-114438-626f0ae3206c`), so the handle is the first 8 of the random
+ * tail, never the head (same-day threads share it).
  * @param {Object} [meta] - Queue item or journal event meta
  * @returns {string}
  */
 export const thread_sender = meta => {
-    const from = meta?.from_thread
-    const name = typeof from === `string` ? from : from?.name || from?.thread_id || ``
-    return /^[0-9a-f-]{32,}$/i.test( name ) ? name.slice( 0, 8 ) : name || `thread`
+    const name = typeof meta?.from_name === `string` ? meta.from_name.trim() : ``
+    if( name ) return name
+    const from = typeof meta?.from_thread === `string` ? meta.from_thread : ``
+    return from ? from.split( `-` ).pop().slice( 0, 8 ) : `thread`
 }
+
+// What the host puts before a `babysit threads send` message; the agent reads it,
+// the web shows the sender in its own chip instead
+const THREAD_PREFIX = /^\[From thread "[^"\n]*" \([0-9a-f]{1,12}\) via babysit threads, not the user\] /
+
+/**
+ * A thread-sourced message as the web shows it: without the provenance prefix.
+ * @param {string} text - Item or prompt text
+ * @param {string} [source] - `thread` strips; anything else is returned as is
+ * @returns {string}
+ */
+export const thread_message_text = ( text, source ) => source === `thread` && typeof text === `string` ? text.replace( THREAD_PREFIX, `` ) : text
 
 export const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode`, antigravity: `Antigravity` }
 

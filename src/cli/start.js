@@ -1206,7 +1206,8 @@ export const prepare_runtime = ( mode, seams = LAUNCH_SEAMS ) => {
 /**
  * What kind of folder a session works in: decided once on a new launch, then
  * read back from the record (resume, restart and recovery never re-derive it).
- * A new `--clone` launch of a workspace is refused here, before any copy.
+ * A new `--clone` launch is checked live on the original folder and refused
+ * when it is a workspace, before any copy (resume keeps the stored kind).
  * @param {Object|null} stored - Stored session being resumed, if any
  * @param {string} dir - Original workspace of the launch
  * @param {Object} [options]
@@ -1223,6 +1224,22 @@ export const resolve_workspace_kind = ( stored, dir, { clone = false, kind_of = 
     if( clone ) assert_clone_allowed( kind )
     return kind
 
+}
+
+/**
+ * Repos below a workspace folder, relative to it, for the system prompt. A
+ * folder that is gone (or vanishes mid-walk) yields no list, never a throw.
+ * @param {string} workspace - Session workspace
+ * @param {Function} [repos_of=workspace_repos] - Repo walk, injected by tests
+ * @returns {string[]} Relative repo paths
+ */
+export const workspace_repo_names = ( workspace, repos_of = workspace_repos ) => {
+    try {
+        const real = realpathSync( workspace )
+        return repos_of( real ).map( repo => relative( real, repo ) )
+    } catch {
+        return []
+    }
 }
 
 /**
@@ -1833,7 +1850,7 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
         scratch: base_session_data.run_workspace,
         // Workspace sessions get the repo list (regular mode only, see build_system_prompt)
         workspace_kind: base_session_data.workspace_kind,
-        repos: base_session_data.workspace_kind === `workspace` ? workspace_repos( workspace ).map( repo => relative( realpathSync( workspace ), repo ) ) : [],
+        repos: base_session_data.workspace_kind === `workspace` ? workspace_repo_names( workspace ) : [],
     }
 
     // Load the workspace config (or the --config file). Configs that omit

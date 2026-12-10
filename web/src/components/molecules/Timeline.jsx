@@ -5,7 +5,7 @@ import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
 import { card_weight, line_count, lines_label, shows_length, window_size } from '../../modules/cards.js'
-import { duration, thread_sender } from '../../modules/format.js'
+import { duration, thread_message_text, thread_sender } from '../../modules/format.js'
 import { set_ui } from '../../modules/store.js'
 import { use_unseen } from '../../hooks/use_unseen.js'
 
@@ -407,7 +407,7 @@ const is_loop_event = event => event.meta?.trigger === `repeat` || event.meta?.s
  * after a loop delivery counts as that loop run (best effort).
  * @param {Object} prompt - User entry
  * @param {Object[]} deliveries - Queue events since the last turn, unclaimed ones first
- * @returns {string} `you`, `queue`, `loop` or `ask`
+ * @returns {string} `you`, `queue`, `loop`, `ask` or `thread`
  */
 const source_of = ( prompt, deliveries ) => {
     if( [ `queue`, `loop`, `ask`, `thread` ].includes( prompt.meta?.source ) ) return prompt.meta.source
@@ -417,6 +417,11 @@ const source_of = ( prompt, deliveries ) => {
     if( !match ) return `you`
     match.claimed = true
     if( is_loop_event( match ) ) return `loop`
+    // Another thread's message: the delivery names the sender (prompt is the caller's copy)
+    if( match.meta?.source === `thread` ) {
+        prompt.meta = { ...prompt.meta, from_thread: match.meta.from_thread, from_name: match.meta.from_name }
+        return `thread`
+    }
     return match.meta?.source === `ask` ? `ask` : `queue`
 }
 
@@ -449,7 +454,11 @@ export const turn_cards = ( items, { hidden_asks = new Set() } = {} ) => {
             return
         }
 
-        if( item.kind === `user` ) return prompts.push( { ...item, source: source_of( item, deliveries ) } )
+        if( item.kind === `user` ) {
+            const prompt = { ...item }
+            prompt.source = source_of( prompt, deliveries )
+            return prompts.push( prompt )
+        }
 
         if( item.kind === `ask` ) {
             if( !hidden_asks.has( item.meta?.ask_id ) ) flow.push( item )
@@ -567,7 +576,11 @@ function Delivery( { at, send, resend, drop, latest } ) {
 }
 
 /** Prompt lines on a card: who sent it, then what. */
-const Prompts = ( { prompts } ) => prompts.map( prompt => <Quote key={ prompt.id || prompt.at } title={ prompt.text }><b>{ prompt.source === `thread` ? `From ${ thread_sender( prompt.meta ) }:` : SOURCE_LABELS[ prompt.source ] }</b> { prompt.text }</Quote> )
+const Prompts = ( { prompts } ) => prompts.map( prompt => {
+    // A thread message shows its sender in the label, not the host's prefix
+    const text = thread_message_text( prompt.text, prompt.source )
+    return <Quote key={ prompt.id || prompt.at } title={ text }><b>{ prompt.source === `thread` ? `From ${ thread_sender( prompt.meta ) }:` : SOURCE_LABELS[ prompt.source ] }</b> { text }</Quote>
+} )
 
 /** Elapsed time that keeps counting while the card is on screen. */
 function Elapsed( { from } ) {

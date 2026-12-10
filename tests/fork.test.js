@@ -480,15 +480,29 @@ describe( `cmd_fork`, () => {
 
     } )
 
-    it( `refuses a clone fork of a workspace parent before anything starts`, async () => {
+    it( `refuses a clone fork when the parent's original folder is a workspace now`, async () => {
 
-        const workspace_parent = { ...parent(), workspace_kind: `workspace` }
-        await expect( run_fork( [ `fork`, `1`, `--clone` ], workspace_parent ) ).rejects.toThrow( /Workspaces can't be cloned/ )
+        // The parent's original folder holds a repo: a workspace, checked live
+        mkdirSync( join( workspace, `app`, `.git` ), { recursive: true } )
 
-        // Sharing is fine, and so is a clone fork of a repo or an older record
-        const shared = await run_fork( [ `fork`, `1`, `--share` ], workspace_parent )
+        // Stored kind, no stored kind (pre-2.35), or a stale `folder`: all refused
+        for( const record of [ { workspace_kind: `workspace` }, {}, { workspace_kind: `folder` } ] ) {
+            await expect( run_fork( [ `fork`, `1`, `--clone` ], { ...parent(), ...record } ) ).rejects.toThrow( /Workspaces can't be cloned/ )
+        }
+
+        // The ORIGINAL folder decides, never the clone path the parent ran in
+        const cloned_parent = { ...parent(), pwd: join( directory, `clone-copy` ), clone_path: join( directory, `clone-copy` ) }
+        await expect( run_fork( [ `fork`, `1`, `--clone` ], cloned_parent ) ).rejects.toThrow( /Workspaces can't be cloned/ )
+
+        // Sharing is fine
+        const shared = await run_fork( [ `fork`, `1`, `--share` ], { ...parent(), workspace_kind: `workspace` } )
         expect( shared.started ).toHaveLength( 1 )
-        const cloned = await run_fork( [ `fork`, `1`, `--clone` ], { ...parent(), workspace_kind: `repo` } )
+
+    } )
+
+    it( `lets a clone fork through once the folder is no workspace, whatever was stored`, async () => {
+
+        const cloned = await run_fork( [ `fork`, `1`, `--clone` ], { ...parent(), workspace_kind: `workspace` } )
         expect( cloned.started ).toHaveLength( 1 )
 
     } )

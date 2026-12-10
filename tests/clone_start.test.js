@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { read_sync_state, write_sync_state } from '../src/credentials/refresh.js'
@@ -11,6 +11,7 @@ import {
     ensure_clone_safety_prompt,
     recover_clone_container,
     resolve_workspace_kind,
+    workspace_repo_names,
 } from '../src/cli/start.js'
 import { clone as clone_prompt } from '../src/system_prompt/index.js'
 
@@ -251,6 +252,42 @@ describe( `workspace clone guard`, () => {
         }
         expect( resolve_workspace_kind( { workspace_kind: `workspace` }, `/dev`, { kind_of: never } ) ).toBe( `workspace` )
         expect( resolve_workspace_kind( { babysit_id: `old` }, `/dev`, { clone: true, kind_of: never } ) ).toBe( `folder` )
+    } )
+
+    it( `checks the real folder live on a new --clone launch`, () => {
+        const dev = mkdtempSync( join( tmpdir(), `babysit-ws-live-` ) )
+        try {
+            // Plain folder now: clone allowed
+            expect( resolve_workspace_kind( null, dev, { clone: true } ) ).toBe( `folder` )
+            // A repo appears below it: the same launch is refused
+            mkdirSync( join( dev, `app`, `.git` ), { recursive: true } )
+            expect( () => resolve_workspace_kind( null, dev, { clone: true } ) ).toThrow( /Workspaces can't be cloned/ )
+        } finally {
+            rmSync( dev, { recursive: true, force: true } )
+        }
+    } )
+
+} )
+
+describe( `workspace repo list for the prompt`, () => {
+
+    it( `lists repos relative to the folder`, () => {
+        const dev = mkdtempSync( join( tmpdir(), `babysit-ws-names-` ) )
+        try {
+            mkdirSync( join( dev, `app`, `.git` ), { recursive: true } )
+            mkdirSync( join( dev, `libs`, `ui`, `.git` ), { recursive: true } )
+            expect( workspace_repo_names( dev ).sort() ).toEqual( [ `app`, join( `libs`, `ui` ) ] )
+        } finally {
+            rmSync( dev, { recursive: true, force: true } )
+        }
+    } )
+
+    it( `yields no list for a missing folder, never a throw`, () => {
+        expect( workspace_repo_names( join( tmpdir(), `babysit-gone-${ process.pid }-${ Date.now() }` ) ) ).toEqual( [] )
+        // Vanishing mid-walk is swallowed too
+        expect( workspace_repo_names( tmpdir(), () => {
+            throw new Error( `ENOENT` )
+        } ) ).toEqual( [] )
     } )
 
 } )

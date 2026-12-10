@@ -11,9 +11,10 @@ import { terminal_control } from './terminal.js'
 // The helper ships in every container; only workspace sessions in regular mode answer it
 export const THREADS_UNAVAILABLE = `babysit threads works only in a workspace session (regular mode)`
 
-// After a handled request the next one is taken at once, this many in a row,
-// then the 2 s cadence resumes (a few `babysit threads` calls never queue up)
-export const MAX_DRAIN = 5
+// After a request a host handler settled, the next one is taken at once: the
+// first request plus two more, then the 2 s cadence resumes (a few
+// `babysit threads` calls never queue up behind it)
+export const MAX_DRAIN = 3
 
 /**
  * A launch-scoped control worker. Requests stay inside Docker; the container
@@ -82,10 +83,17 @@ export const create_control_bridge = ( session, {
     }
     /**
      * Take and settle one request.
-     * @returns {Promise<boolean>} Whether one was settled (applied or failed), so the next may follow at once
+     *
+     * Only an answer from a host handler (threads, ask, exit, the no-handler
+     * threads answer) or a `settings` report continues the chain: neither
+     * touches the pane. A terminal control typed into the pane, its failure,
+     * an invalid request or a pending result ends it (normal 2 s cadence).
+     * @returns {Promise<boolean>} Whether the next request may be taken at once
      */
     const poll = async busy => {
         let request
+        // Set once the request is routed to a host handler or a settings report
+        let host_answered = false
         try {
             const started = now()
             request = await store( { action: `take` } )
@@ -111,12 +119,14 @@ export const create_control_bridge = ( session, {
             // A switch the agent made itself (Codex RPC, OpenCode metadata): record only.
             // Same map, same queue order as terminal switches; nothing is typed.
             if( request.operation === `settings` ) {
+                host_answered = true
                 if( request.value !== undefined || !valid_settings( request.settings ) ) throw new Error( `Invalid settings report` )
                 record_settings( request.settings )
                 await store( { action: `result`, id: request.id, status: `applied`, message: `Recorded` } )
                 return true
             }
             if( handlers[ request.operation ] ) {
+                host_answered = true
                 await store( { action: `result`, id: request.id, status: `applied`, message: await handlers[ request.operation ]( request ) } )
                 return true
             }
@@ -146,14 +156,16 @@ export const create_control_bridge = ( session, {
             revision++
             record( request, result )
             await store( { action: `result`, id: request.id, status: `applied`, message: result.message } )
-            return true
+            // The pane just changed: the monitor looks at it before anything else is typed
+            return false
         } catch ( error ) {
             if( request ) {
                 const pending = !closed && error.code === `CONTROL_PENDING` && deadline > now()
                 if( !pending ) revision++
                 await store( { action: `result`, id: request.id, status: pending ? `pending` : `failed`, message: error.message } ).catch( () => {} )
-                // A pending request goes back to the queue: taking again now would only retake it
-                return !pending
+                // A pending request goes back to the queue: taking again now would only
+                // retake it. A failed handler answer still leaves the pane untouched.
+                return host_answered && !pending
             } else {
                 failures++
                 next_poll = now() + Math.min( 60_000, 2_000 * 2 ** Math.min( failures, 5 ) )
@@ -178,9 +190,11 @@ export const create_control_bridge = ( session, {
         tick( { blocked = false, busy = false } = {} ) {
             if( closed || blocked || task || now() < next_poll ) return
             next_poll = now() + 2_000
-            // Drain: settled requests are followed by the next at once, in queue
-            // order (built-ins included), at most MAX_DRAIN in a row. The monitor
-            // starts no action while `busy`, so the chain never races one.
+            // Drain: a request a host handler answered is followed by the next at
+            // once, in queue order, at most MAX_DRAIN in a row. A terminal control
+            // ends the chain, so nothing is typed into the pane twice within one
+            // tick without the monitor looking at it in between (it starts no
+            // action while `busy`).
             const drain = async () => {
                 for( let taken = 0; taken < MAX_DRAIN && !closed; taken++ ) {
                     if( !await poll( busy ) ) return
