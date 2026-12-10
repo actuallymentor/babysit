@@ -4,7 +4,8 @@ import { basename, dirname, join, relative, sep } from 'path'
 
 import { repo_key_for } from '../asks/store.js'
 import { session_original_workspace } from '../sessions/store.js'
-import { inside_repo, WORKSPACE_DEPTH, WORKSPACE_REPO_CAP } from '../utils/workspace_kind.js'
+import { BABYSIT_DIR } from '../utils/paths.js'
+import { is_workspace_root, WORKSPACE_DEPTH, WORKSPACE_REPO_CAP } from '../utils/workspace_kind.js'
 import { is_under_roots } from './authorize.js'
 import { discover_repos, MAX_REPOS } from './discover.js'
 
@@ -79,9 +80,10 @@ export const discover_presets = ( repo, config_dirs = [] ) => {
  * @param {string[]} options.roots - Realpaths from read_web_roots
  * @param {Object[]} [options.sessions=[]] - Stored session records, newest first
  * @param {Function} [options.discover=discover_repos] - Repo walk seam
+ * @param {string} [options.babysit_dir] - State dir: a root holding it is never a workspace (tests)
  * @returns {{ repos: Object[] (`kind` repo|workspace, workspaces add `repo_count`), presets: Object[], repo: Function, preset: Function }}
  */
-export const build_catalog = ( { roots, sessions = [], discover = discover_repos } ) => {
+export const build_catalog = ( { roots, sessions = [], discover = discover_repos, babysit_dir = BABYSIT_DIR } ) => {
 
     // realpath → { key, path, name, recent_at }; recents keep the path sessions
     // recorded so their key matches the `workspace` hash monitors publish
@@ -111,7 +113,8 @@ export const build_catalog = ( { roots, sessions = [], discover = discover_repos
     // picker pins it. Same key scheme as repos, so recents from sessions started there merge.
     // Each root is classified on its own with a bounded walk that stops at the first repo,
     // so roots the shared walk never reached (its 500 cap spent elsewhere) still count.
-    const holds_repos = root => !inside_repo( root ) && discover_repos( [ root ], { max_depth: WORKSPACE_DEPTH, cap: 1 } ).length > 0
+    // workspace_kind's rule: a root holding Babysit's state (~) is never a workspace.
+    const holds_repos = root => is_workspace_root( root, babysit_dir )
     // The count comes from the shared walk with workspace_kind's depth and cap; a walk
     // cut short may undercount, never below the one repo the bounded check saw
     const repos_below = root => Math.max( 1, Math.min( WORKSPACE_REPO_CAP, discovered.filter( repo => {

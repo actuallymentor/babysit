@@ -5,7 +5,7 @@
 ### Added
 - Workspace sessions: start in a folder of repos (e.g. `cd ~/dev && babysit`, or a web root). The agent is told it holds several repos (`git -C <repo>`); clone and clone-forks are refused there (they would copy every repo and drop their git)
 - Web: workspace roots pinned first in the new-thread repo search (`~/dev · all repos · N`); picking one hides Clone. Their threads group as `<name> · all repos`
-- `babysit threads` in workspace sessions (regular mode): list the threads in repos below the folder, `read <id>` their last messages/replies/TL;DRs (framed as data), `send <id> "…"` to queue a message for a live one. Sends are marked `[From thread …, not the user]`, one per target per 30 s, ≤3 waiting, host/YOLO targets only from host/YOLO senders. Web shows them as "from <thread>"
+- `babysit threads` in workspace sessions (regular mode): list the threads in repos below the folder, `read <id>` their last messages/replies/TL;DRs (framed as data), `send <id> "…"` to queue a message for a live one. Sends are marked `[From thread …, not the user]`, one per target per 30 s, ≤3 waiting, a target with more access (host, `--docker`, YOLO or approval-bypass flags, device access) only from a sender with that access, checked again at delivery. Web shows them as "from <thread>". A folder holding Babysit's own state (e.g. `~`) is never a workspace
 
 ### Changed
 - In-session helpers answer faster: requests a host handler answers (`babysit threads`, ask) are taken back to back, up to 3, instead of one per 2 s; model/effort switches keep the 2 s pace

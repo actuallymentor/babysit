@@ -454,6 +454,15 @@ describe( `thread messages: privilege checked again at delivery`, () => {
         expect( dropped[0].text ).toBe( `Dropped a message from thread Lead: this launch has more access than the sender` )
     } )
 
+    it( `a device target drops a message from a sender without that device`, async () => {
+        const { sent, dropped } = await deliver_to( session_for( `p4`, { modifiers: [ `ios` ] } ), [
+            thread_item( `thread-no-ios`, { host: false, docker: true, yolo: false, adb: true } ),
+            thread_item( `thread-ios`, { host: false, docker: false, yolo: false, ios: true } ),
+        ] )
+        expect( sent ).toHaveLength( 1 )
+        expect( dropped.map( entry => entry.meta.item_id ) ).toEqual( [ `thread-no-ios` ] )
+    } )
+
     it( `a plain target takes stamped and pre-stamp messages alike; other sources are untouched`, async () => {
         const { sent, dropped } = await deliver_to( session_for( `p2`, { modifiers: [ `yolo` ] } ), [
             new_queue_item( { id: `web`, text: `from the user` }, `web` ),
@@ -484,7 +493,37 @@ describe( `may_message`, () => {
         expect( may_message( undefined, { modifiers: [] } ) ).toBe( true )
         expect( may_message( undefined, { modifiers: [ `docker` ] } ) ).toBe( false )
         expect( may_message( { host: `yes`, docker: 1, yolo: `true` }, { runtime: `host` } ) ).toBe( false )
-        expect( privilege_of( { runtime: `host`, modifiers: [ `yolo` ] } ) ).toEqual( { host: true, docker: false, yolo: true } )
+        expect( privilege_of( { runtime: `host`, modifiers: [ `yolo` ] } ) ).toEqual( { host: true, docker: false, yolo: true, adb: false, ios: false, mac: false, windows: false } )
+    } )
+
+    it( `a device target needs a host sender or one holding that same device`, () => {
+        const adb_target = { modifiers: [ `adb` ] }
+        expect( message_refusal( none, adb_target ) ).toBe( `adb` )
+        expect( message_refusal( { ...none, docker: true, mac: true }, adb_target ) ).toBe( `adb` )
+        expect( may_message( { ...none, adb: true }, adb_target ) ).toBe( true )
+        expect( may_message( { ...none, host: true }, adb_target ) ).toBe( true )
+        // Every device the target holds is needed
+        expect( message_refusal( { ...none, adb: true }, { modifiers: [ `adb`, `windows` ] } ) ).toBe( `windows` )
+        expect( may_message( { ...none, adb: true, windows: true }, { modifiers: [ `adb`, `windows` ] } ) ).toBe( true )
+        // Malformed device stamps grant nothing
+        expect( may_message( { ...none, ios: `true` }, { modifiers: [ `ios` ] } ) ).toBe( false )
+        expect( privilege_of( { modifiers: [ `mac`, `ios` ] } ) ).toMatchObject( { mac: true, ios: true, adb: false, windows: false } )
+    } )
+
+    it( `approval_bypass counts as yolo; a legacy unreplayable target fails closed, a legacy sender gains nothing`, () => {
+        expect( privilege_of( { modifiers: [], approval_bypass: true } ).yolo ).toBe( true )
+        expect( message_refusal( none, { modifiers: [], approval_bypass: true } ) ).toBe( `yolo` )
+        expect( may_message( privilege_of( { modifiers: [], approval_bypass: true } ), { modifiers: [ `yolo` ] } ) ).toBe( true )
+        // Truthy but not `true` is no bypass
+        expect( privilege_of( { modifiers: [], approval_bypass: `yes` } ).yolo ).toBe( false )
+
+        const legacy = { modifiers: [], launch_spec: { args: [], unsupported: true } }
+        expect( message_refusal( none, legacy ) ).toBe( `yolo` )
+        expect( privilege_of( legacy ).yolo ).toBe( false )
+        expect( may_message( privilege_of( legacy ), legacy ) ).toBe( false )
+        // A recorded false, or replayable args, is trusted
+        expect( may_message( none, { ...legacy, approval_bypass: false } ) ).toBe( true )
+        expect( may_message( none, { modifiers: [], launch_spec: { args: [], unsupported: false } } ) ).toBe( true )
     } )
 
 } )

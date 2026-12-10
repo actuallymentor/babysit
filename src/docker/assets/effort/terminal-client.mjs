@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { control_store } from './control-store.mjs'
+import { carries_text, control_store } from './control-store.mjs'
+
+// A message (`ask`, `threads send`) the host did not confirm in time may
+// still have been queued: a blind resend could deliver it twice
+export const UNCONFIRMED_MESSAGE = `No confirmation (the message may already be queued): run babysit threads before sending again`
 
 const describe = record => {
     if( record.status === `failed` ) throw new Error( record.message )
@@ -23,21 +27,34 @@ export const report_settings = ( settings, env = process.env ) => {
     }
 }
 
-/** Queue native terminal controls without waiting on the calling agent's turn. */
-export async function terminal_request( operation, { value, target, status_id, text, wait_ms } = {} ) {
+/**
+ * Queue native terminal controls without waiting on the calling agent's turn.
+ * @param {string} operation - Control operation
+ * @param {Object} [request] - value, target, status_id, text, wait_ms
+ * @param {Object} [seams] - store, sleep, now, make_id (tests)
+ * @returns {Promise<string>} The host's answer, or a pending note
+ */
+export async function terminal_request( operation, { value, target, status_id, text, wait_ms } = {}, {
+    store = control_store,
+    sleep = delay,
+    now = Date.now,
+    make_id = randomUUID,
+} = {} ) {
     const launch_id = process.env.BABYSIT_CONTROL_ID
-    if( status_id ) return describe( control_store( { action: `status`, launch_id, id: status_id } ) )
-    const id = randomUUID()
-    control_store( { action: `enqueue`, launch_id, id, operation, value, target, text, session_id: process.env.BABYSIT_EFFORT_SESSION_ID } )
+    if( status_id ) return describe( store( { action: `status`, launch_id, id: status_id } ) )
+    const id = make_id()
+    store( { action: `enqueue`, launch_id, id, operation, value, target, text, session_id: process.env.BABYSIT_EFFORT_SESSION_ID } )
     // Return promptly to a tool caller. The host can finish an owned dialog
     // independently after this shell returns, including mid-turn requests.
     // `wait_ms`: requests the host answers by reading (threads) wait out one poll
-    const deadline = Date.now() + ( wait_ms ?? ( value === undefined ? 8_000 : 2_000 ) )
+    const deadline = now() + ( wait_ms ?? ( value === undefined ? 8_000 : 2_000 ) )
     let record
     do {
-        await delay( 100 )
-        record = control_store( { action: `status`, launch_id, id } )
+        await sleep( 100 )
+        record = store( { action: `status`, launch_id, id } )
         if( [ `applied`, `failed` ].includes( record.status ) ) break
-    } while( Date.now() < deadline )
+    } while( now() < deadline )
+    // An unconfirmed message: say so instead of a pending note the agent may resend over
+    if( ![ `applied`, `failed` ].includes( record.status ) && carries_text( operation, value ) ) throw new Error( UNCONFIRMED_MESSAGE )
     return describe( record )
 }

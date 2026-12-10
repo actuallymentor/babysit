@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { create_threads_handler, format_transcript, sanitize_prefix_name, strip_invisible, OUTPUT_MAX_BYTES } from '../src/control/threads.js'
+import { create_threads_handler, format_transcript, sanitize_prefix_name, strip_invisible, ENTRY_MAX_BYTES, OUTPUT_MAX_BYTES } from '../src/control/threads.js'
 import { threads_helper_allowed } from '../src/cli/monitor.js'
 import { append_journal, read_journal_tail, thread_dir, update_thread_meta } from '../src/threads/journal.js'
 import { read_queue, mutate_queue } from '../src/threads/queue.js'
@@ -66,13 +66,29 @@ describe( `threads helper gate`, () => {
 
     it( `answers only in workspace sessions, regular mode, with a thread`, () => {
         const thread = { thread_id: OWN }
-        expect( threads_helper_allowed( { workspace_kind: `workspace`, modifiers: [ `yolo` ] }, thread ) ).toBe( true )
+        const dev = mkdtempSync( join( tmpdir(), `babysit-gate-` ) )
+        roots.push( dev )
+        const state = join( tmpdir(), `babysit-gate-state-elsewhere` )
+        expect( threads_helper_allowed( { workspace_kind: `workspace`, original_pwd: dev, modifiers: [ `yolo` ] }, thread, state ) ).toBe( true )
+        // No folder on the record: nothing to scope by
+        expect( threads_helper_allowed( { workspace_kind: `workspace`, modifiers: [ `yolo` ] }, thread, state ) ).toBe( false )
         expect( threads_helper_allowed( { workspace_kind: `workspace`, modifiers: [] }, null ) ).toBe( false )
         expect( threads_helper_allowed( { workspace_kind: `repo` }, thread ) ).toBe( false )
         // Older records without the field are folders
         expect( threads_helper_allowed( {}, thread ) ).toBe( false )
         expect( threads_helper_allowed( { workspace_kind: `workspace`, modifiers: [ `sandbox` ] }, thread ) ).toBe( false )
         expect( threads_helper_allowed( { workspace_kind: `workspace`, modifiers: [ `mudbox` ] }, thread ) ).toBe( false )
+    } )
+
+    it( `a stored workspace holding Babysit's state (or inside it) gets no handler`, () => {
+        const home = mkdtempSync( join( tmpdir(), `babysit-gate-home-` ) )
+        roots.push( home )
+        const state = join( home, `.babysit` )
+        mkdirSync( join( state, `sessions` ), { recursive: true } )
+        const thread = { thread_id: OWN }
+        expect( threads_helper_allowed( { workspace_kind: `workspace`, original_pwd: home, modifiers: [] }, thread, state ) ).toBe( false )
+        expect( threads_helper_allowed( { workspace_kind: `workspace`, original_pwd: join( state, `sessions` ), modifiers: [] }, thread, state ) ).toBe( false )
+        expect( threads_helper_allowed( { workspace_kind: `workspace`, original_pwd: home, modifiers: [] }, thread, join( tmpdir(), `elsewhere-state` ) ) ).toBe( true )
     } )
 
 } )
@@ -300,6 +316,37 @@ describe( `threads read`, () => {
         expect( output.split( `\n` ).at( -1 ) ).toBe( `older: babysit threads read a1a10000 --before ${ entries[ 15 - blocks.length ].offset }` )
     } )
 
+    it( `short indented lines fill the entry budget instead of collapsing to nothing`, () => {
+        const output = format_transcript( `a1a10000`, { entries: [ { kind: `reply`, at: `2026-12-10T10:00:00Z`, text: `a\n`.repeat( 1_024 ), offset: 0 } ], cursor: 0, more: false } )
+        const block = output.split( `\n` ).slice( 1, -1 ).join( `\n` )
+        expect( Buffer.byteLength( block ) ).toBeLessThanOrEqual( ENTRY_MAX_BYTES )
+        // Each kept line costs 4 bytes ("  a\n"): about 500 fit in 2 KB
+        const kept = block.split( `\n` ).filter( line => line === `  a` ).length
+        expect( kept ).toBeGreaterThan( 480 )
+        expect( block ).toMatch( /…\[\+\d+ chars\]$/ )
+    } )
+
+    it( `footer cursor: oldest shown when truncated, the tail's otherwise; scan note only on the tail's cursor`, () => {
+        const entry = ( offset, text = `hi` ) => ( { kind: `reply`, at: `2026-12-10T10:00:00Z`, text, offset } )
+        const footer = tail => format_transcript( `a1a10000`, tail ).split( `\n` ).at( -1 )
+
+        // Nothing cut: the tail's cursor (it skipped lines below the oldest entry)
+        expect( footer( { entries: [ entry( 500 ), entry( 600 ) ], cursor: 120, more: true, scan_limited: true } ) )
+            .toBe( `scan limit reached; older: babysit threads read a1a10000 --before 120` )
+        expect( footer( { entries: [ entry( 500 ) ], cursor: 120, more: true, scan_limited: false } ) ).toBe( `older: babysit threads read a1a10000 --before 120` )
+
+        // Cut by the 28 KB budget: the oldest shown, never a scan note
+        const big = Array.from( { length: 15 }, ( _, index ) => entry( 1_000 + index, `🦊`.repeat( 5_000 ) ) )
+        const cut = footer( { entries: big, cursor: 7, more: true, scan_limited: true } )
+        expect( cut ).toMatch( /^older: babysit threads read a1a10000 --before 10\d\d$/ )
+        expect( Number( cut.split( ` ` ).at( -1 ) ) ).toBeGreaterThan( 1_000 )
+    } )
+
+    it( `a missing journal answers the full tail shape`, () => {
+        const { store } = fixture()
+        expect( read_journal_tail( `20261210-114438-ffffffffffff`, { root: store } ) ).toEqual( { entries: [], cursor: 0, more: false, scan_limited: false, scanned: 0 } )
+    } )
+
 } )
 
 /* ---------------------------------------------------------------------------
@@ -315,6 +362,8 @@ describe( `threads send`, () => {
         { id: id( `d4d4` ), folder: `dev/api`, name: `Hosted`, live: `idle`, record: { runtime: `host` } },
         { id: id( `e5e5` ), folder: `dev/api`, name: `Wild`, live: `running`, modifiers: [ `yolo` ] },
         { id: id( `f6f6` ), folder: `dev/api`, name: `Docked`, live: `idle`, modifiers: [ `docker` ] },
+        { id: id( `a7a7` ), folder: `dev/api`, name: `Phone`, live: `idle`, modifiers: [ `adb` ] },
+        { id: id( `b8b8` ), folder: `dev/api`, name: `Bypass`, live: `idle`, record: { approval_bypass: true } },
     ] } )
 
     it( `queues a host-prefixed thread item for a live target`, async () => {
@@ -324,7 +373,7 @@ describe( `threads send`, () => {
         expect( item.source ).toBe( `thread` )
         expect( item.id ).toBe( `thread-00000001-2222-4222-8222-222222222222` )
         expect( item.text ).toBe( `[From thread "Lead" (00000000) via babysit threads, not the user] rebase please` )
-        expect( item.meta ).toEqual( { from_thread: OWN, from_name: `Lead`, from_priv: { host: false, docker: false, yolo: false } } )
+        expect( item.meta ).toEqual( { from_thread: OWN, from_name: `Lead`, from_priv: { host: false, docker: false, yolo: false, adb: false, ios: false, mac: false, windows: false } } )
     } )
 
     it( `refuses closed and archived targets with the next step`, async () => {
@@ -336,20 +385,32 @@ describe( `threads send`, () => {
     it( `host and yolo targets need the same privilege, read from the records`, async () => {
         const plain = targets()
         expect( await plain.call( `send:d4d4`, { text: `hi` } ).catch( error => error.message ) ).toBe( `Hosted runs with host access; only a host session may message it` )
-        expect( await plain.call( `send:e5e5`, { text: `hi` } ).catch( error => error.message ) ).toBe( `Wild runs in YOLO mode; only a YOLO session may message it` )
+        expect( await plain.call( `send:e5e5`, { text: `hi` } ).catch( error => error.message ) ).toBe( `Wild runs in YOLO mode (or skips the agent's approvals); only a YOLO session may message it` )
         // Request-supplied privilege fields mean nothing
         expect( await plain.call( `send:e5e5`, { text: `hi`, modifiers: [ `yolo` ], runtime: `host` } ).catch( error => error.message ) ).toContain( `only a YOLO session` )
         const privileged = targets( { runtime: `host`, modifiers: [ `yolo` ] } )
         expect( await privileged.call( `send:d4d4`, { text: `hi` } ) ).toContain( `queued for Hosted` )
         expect( await privileged.call( `send:e5e5`, { text: `hi` } ) ).toBe( `queued for Wild (running); delivers when it is idle` )
         // The sender's access is stamped on the item for the delivery-time check
-        expect( read_queue( id( `e5e5` ), { root: privileged.store } ).items[0].meta.from_priv ).toEqual( { host: true, docker: false, yolo: true } )
+        expect( read_queue( id( `e5e5` ), { root: privileged.store } ).items[0].meta.from_priv ).toEqual( { host: true, docker: false, yolo: true, adb: false, ios: false, mac: false, windows: false } )
     } )
 
     it( `docker targets need a host or --docker sender`, async () => {
         expect( await targets().call( `send:f6f6`, { text: `hi` } ).catch( error => error.message ) ).toBe( `Docked can use the host Docker daemon; only a host or --docker session may message it` )
         expect( await targets( { modifiers: [ `docker` ] } ).call( `send:f6f6`, { text: `hi` } ) ).toContain( `queued for Docked` )
         expect( await targets( { runtime: `host` } ).call( `send:f6f6`, { text: `hi` } ) ).toContain( `queued for Docked` )
+    } )
+
+    it( `device targets need a host sender or the same device`, async () => {
+        expect( await targets().call( `send:a7a7`, { text: `hi` } ).catch( error => error.message ) ).toBe( `Phone can reach ADB devices; only a host session or a --adb session may message it` )
+        expect( await targets( { modifiers: [ `ios`, `docker` ] } ).call( `send:a7a7`, { text: `hi` } ).catch( error => error.message ) ).toContain( `--adb session` )
+        expect( await targets( { modifiers: [ `adb` ] } ).call( `send:a7a7`, { text: `hi` } ) ).toContain( `queued for Phone` )
+        expect( await targets( { runtime: `host` } ).call( `send:a7a7`, { text: `hi` } ) ).toContain( `queued for Phone` )
+    } )
+
+    it( `an approval-bypass target needs a yolo or bypassing sender`, async () => {
+        expect( await targets().call( `send:b8b8`, { text: `hi` } ).catch( error => error.message ) ).toContain( `only a YOLO session` )
+        expect( await targets( { approval_bypass: true } ).call( `send:b8b8`, { text: `hi` } ) ).toContain( `queued for Bypass` )
     } )
 
     it( `one send per target per 30 s`, async () => {

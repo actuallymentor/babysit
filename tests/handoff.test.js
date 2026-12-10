@@ -59,6 +59,20 @@ describe( `parent transcript reader`, () => {
 
     } )
 
+    it( `keeps a thread message that quotes a launch marker`, () => {
+
+        const project = join( home, `.claude/projects/-workspace` )
+        mkdirSync( project, { recursive: true } )
+        const quoted = `[From thread "Lead" (00000000) via babysit threads, not the user] Running under Babysit on this host. was in my prompt`
+        writeFileSync( join( project, `abc.jsonl` ), jsonl( [
+            { type: `user`, message: { role: `user`, content: `> Running under Babysit on this host.` } },
+            { type: `user`, message: { role: `user`, content: quoted } },
+        ] ) )
+
+        expect( read( home, `claude`, `abc` ).user ).toEqual( [ quoted ] )
+
+    } )
+
     it( `reads Codex user messages from either event shape and patch paths`, () => {
 
         const day = join( home, `.codex/sessions/2026/10/17` )

@@ -103,6 +103,9 @@ export const antigravity = {
         user_globals_file: `/home/node/.gemini/GEMINI.md`,
     },
 
+    // Raw passthrough that turns off approvals: the session counts as YOLO for babysit threads
+    approval_bypass_flags: [ [ `--dangerously-skip-permissions` ] ],
+
     flags: {
         skip_permissions: () => `--dangerously-skip-permissions`,
         resume: id => [ `--conversation`, id ],

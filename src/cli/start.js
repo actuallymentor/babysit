@@ -8,6 +8,8 @@ import { wait } from 'mentie'
 import { log, print_error } from '../utils/log.js'
 import { CLONES_DIR, BABYSIT_DIR, ensure_dirs, TMUX_SOCKET } from '../utils/paths.js'
 import { get_agent, has_accounts, retired_agent_message } from '../agents/index.js'
+import { passthrough_bypasses_approvals } from '../agents/approval_bypass.js'
+import { stored_approval_bypass } from '../threads/privilege.js'
 import { config_flags, load_config, load_clone_config } from '../babysit/yaml.js'
 import {
     cleanup_stale_ephemeral_credential_mounts,
@@ -77,7 +79,7 @@ import { resolve_log_path, append_session_header } from '../utils/log_file.js'
 import { strip_ansi } from '../babysit/matcher.js'
 import { observe_pane } from '../agents/screen_view.js'
 import { time_phase, time_phase_sync } from '../utils/timing.js'
-import { assert_clone_allowed, session_workspace_kind, workspace_kind, workspace_repos } from '../utils/workspace_kind.js'
+import { assert_clone_allowed, session_workspace_kind, workspace_kind, workspace_repo_names } from '../utils/workspace_kind.js'
 import { acquire_clone_lock, grant_clone_source_access, prepare_clone_workspace } from '../clone.js'
 import { cmd_resume, resolve_numbered_resume } from './resume.js'
 import { cmd_open } from './open.js'
@@ -1226,21 +1228,23 @@ export const resolve_workspace_kind = ( stored, dir, { clone = false, kind_of = 
 
 }
 
+// Lives with the classifier so the monitor (babysit reset) builds the same prompt
+export { workspace_repo_names }
+
 /**
- * Repos below a workspace folder, relative to it, for the system prompt. A
- * folder that is gone (or vanishes mid-walk) yields no list, never a throw.
- * @param {string} workspace - Session workspace
- * @param {Function} [repos_of=workspace_repos] - Repo walk, injected by tests
- * @returns {string[]} Relative repo paths
+ * Whether this launch's agent skips its own approvals, stored on the record as
+ * `approval_bypass` (babysit threads then treats the session as YOLO). Read
+ * from the RAW passthrough only, never the built command: Babysit adds its own
+ * flags (e.g. Docker Codex's --sandbox danger-full-access). Resume, restart
+ * and recovery keep the stored answer; a legacy record with unreplayable args
+ * stays fail-closed.
+ * @param {Object} agent - Agent definition (`approval_bypass_flags`)
+ * @param {string[]} passthrough - Raw agent args the user gave
+ * @param {Object|null} stored - Record being resumed, if any
+ * @returns {boolean}
  */
-export const workspace_repo_names = ( workspace, repos_of = workspace_repos ) => {
-    try {
-        const real = realpathSync( workspace )
-        return repos_of( real ).map( repo => relative( real, repo ) )
-    } catch {
-        return []
-    }
-}
+export const launch_approval_bypass = ( agent, passthrough, stored = null ) => passthrough_bypasses_approvals( agent, passthrough )
+    || stored_approval_bypass( stored, { legacy_fail_closed: true } )
 
 /**
  * Phase 1: everything decided before any credential is touched (agent,
@@ -1588,6 +1592,8 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     // Lifecycle identity is stable even when a tmux name is reused after reboot.
     const owner = mode.host ? seams.host_identity() : await seams.docker_identity( { id: docker_id } )
     const replay = recovery_arguments( agent, passthrough, mode )
+
+    const approval_bypass = launch_approval_bypass( agent, passthrough, stored_resume_session )
     const release_clone_lock = mode.clone ? acquire_clone_lock( workspace ) : null
     cmd.release_clone_lock = release_clone_lock
     process.chdir( workspace )
@@ -1620,6 +1626,7 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         clone_branch,
         clone_git_repository,
         modifiers,
+        approval_bypass,
         monitor_token,
         ports: flags.ports || [],
         container_name,

@@ -31,7 +31,7 @@ import { create_loop_controller } from '../control/loop.js'
 import { create_reset_controller } from '../control/reset.js'
 import { create_ask_handler } from '../control/ask.js'
 import { create_threads_handler } from '../control/threads.js'
-import { session_workspace_kind } from '../utils/workspace_kind.js'
+import { checked_workspace_kind, workspace_repo_names } from '../utils/workspace_kind.js'
 import { create_thread_runtime } from '../threads/runtime.js'
 import { send_keys, send_text } from '../tmux/send.js'
 import { has_session, kill_session } from '../tmux/session.js'
@@ -148,14 +148,25 @@ export const host_judge = ( session, {
 }
 
 /**
+ * The stored workspace kind, re-checked at monitor start: a folder holding
+ * Babysit's own state (~ with ~/.babysit) is never a workspace, whatever an
+ * older record says. Never re-derives repo/workspace from the disk otherwise.
+ * @param {Object} session - Stored session
+ * @param {string} [babysit_dir] - State dir (tests)
+ * @returns {'repo'|'workspace'|'folder'}
+ */
+export const monitor_workspace_kind = ( session, babysit_dir ) => checked_workspace_kind( session, session_original_workspace( session ), babysit_dir )
+
+/**
  * Whether a session answers `babysit threads`: a thread, launched in a
- * workspace (stored at launch, never re-derived), in regular mode.
+ * workspace (stored at launch, re-checked for Babysit state), in regular mode.
  * @param {Object} session - Stored session
  * @param {Object|null} thread - Thread runtime
+ * @param {string} [babysit_dir] - State dir (tests)
  * @returns {boolean}
  */
-export const threads_helper_allowed = ( session, thread ) => Boolean( thread )
-    && session_workspace_kind( session ) === `workspace`
+export const threads_helper_allowed = ( session, thread, babysit_dir ) => Boolean( thread )
+    && monitor_workspace_kind( session, babysit_dir ) === `workspace`
     && !session.modifiers?.some( modifier => [ `sandbox`, `mudbox` ].includes( modifier ) )
 
 /**
@@ -178,8 +189,27 @@ export const mode_from_modifiers = ( modifiers = [] ) => Object.fromEntries(
 export const session_archiver = ( session, { load = load_session, start = start_transcript_archiver } = {} ) =>
     start( () => load( session.babysit_id ) || session )
 
-// Real paths for the host prompt fragments, scratch for mudbox/sandbox (Docker ignores them)
-const prompt_paths = session => ( { workspace: session_workspace( session ), original: session_original_workspace( session ), scratch: session.run_workspace } )
+/**
+ * Prompt paths as start.js builds them: real paths for the host fragments,
+ * scratch for mudbox/sandbox (Docker ignores them), and the workspace kind
+ * with its repo list, so `babysit reset` keeps the workspace prompt.
+ * @param {Object} session - Stored session
+ * @param {Object} [seams]
+ * @param {Function} [seams.repo_names=workspace_repo_names] - Repo list (never throws)
+ * @param {string} [seams.babysit_dir] - State dir (tests)
+ * @returns {Object} build_system_prompt paths
+ */
+export const prompt_paths = ( session, { repo_names = workspace_repo_names, babysit_dir } = {} ) => {
+    const workspace = session_workspace( session )
+    const kind = monitor_workspace_kind( session, babysit_dir )
+    return {
+        workspace,
+        original: session_original_workspace( session ),
+        scratch: session.run_workspace,
+        workspace_kind: kind,
+        repos: kind === `workspace` && workspace ? repo_names( workspace ) : [],
+    }
+}
 
 /**
  * Load babysit config for a detached monitor using the original launch mode.

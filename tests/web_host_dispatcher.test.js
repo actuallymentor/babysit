@@ -145,6 +145,18 @@ describe( `catalog`, () => {
         expect( build_catalog( { roots: [ empty ] } ).repos ).toEqual( [] )
     } )
 
+    it( `never lists a root holding Babysit's state (~) as a workspace`, () => {
+        const home = make_directory()
+        const app = make_repo( home, `dev`, `app` )
+        const state = join( home, `.babysit` )
+        mkdirSync( state )
+        const catalog = build_catalog( { roots: [ home ], babysit_dir: state } )
+        expect( catalog.repo( repo_key_for( home ) ) ).toBeNull()
+        expect( catalog.repo( repo_key_for( app ) ).kind ).toBe( `repo` )
+        // The same root without the state inside it is a workspace
+        expect( build_catalog( { roots: [ home ], babysit_dir: join( make_directory(), `.babysit` ) } ).repo( repo_key_for( home ) ).kind ).toBe( `workspace` )
+    } )
+
     it( `counts workspace repos from the one shared walk`, () => {
         const base = make_directory()
         const root = join( base, `dev` )

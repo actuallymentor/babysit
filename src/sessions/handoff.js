@@ -2,7 +2,7 @@ import { get_agent } from '../agents/index.js'
 import { docker_command_prefix, get_agent_state_mounts } from '../docker/run.js'
 import { get_image_name } from '../docker/update.js'
 import { run } from '../utils/exec.js'
-import { BABYSIT_PROMPT_MARKERS } from '../system_prompt/index.js'
+import { BABYSIT_PROMPT_MARKERS, THREAD_MESSAGE_PREFIX } from '../system_prompt/index.js'
 import { STATE_READERS } from './state_readers.js'
 import { session_workspace } from './store.js'
 
@@ -19,6 +19,8 @@ const MAX_FILES = 60
 // Babysit types its launch prompt as the first user message; it is not the user's task
 // (Docker and host prompts open with different markers)
 const PROMPT_MARKERS = JSON.stringify( BABYSIT_PROMPT_MARKERS )
+// A thread message may quote a marker; its host prefix keeps it
+const THREAD_PREFIX = JSON.stringify( THREAD_MESSAGE_PREFIX )
 
 /**
  * Read a parent's own words and recent replies from native agent state.
@@ -42,7 +44,9 @@ WRITE_TOOLS = ('Edit', 'Write', 'MultiEdit', 'NotebookEdit')
 def keep(bucket, text):
     text = (text or '').strip()[:LIMIT]
     # Babysit's own launch prompt may arrive wrapped (e.g. as pasted content)
-    if not text or text.startswith(SKIP) or any(marker in text[:400] for marker in ${ PROMPT_MARKERS }): return
+    if not text or text.startswith(SKIP): return
+    # A message from another thread is never Babysit's prompt, whatever it quotes
+    if not text.startswith(${ THREAD_PREFIX }) and any(marker in text[:400] for marker in ${ PROMPT_MARKERS }): return
     # One prompt can be logged twice (event and item); keep it once
     if not bucket or bucket[-1] != text: bucket.append(text)
 

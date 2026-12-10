@@ -249,6 +249,12 @@ export const claude = {
         user_globals_file: `/home/node/.claude/CLAUDE.md`,
     },
 
+    // Raw passthrough that turns off approvals: the session counts as YOLO for babysit threads
+    approval_bypass_flags: [
+        [ `--dangerously-skip-permissions` ],
+        [ `--permission-mode`, `bypassPermissions` ],
+    ],
+
     flags: {
         skip_permissions: () => `--dangerously-skip-permissions`,
         resume: ( id ) => [ `--resume`, id ],

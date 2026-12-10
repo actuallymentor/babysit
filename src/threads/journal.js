@@ -97,7 +97,8 @@ export const read_journal_tail = ( thread_id, {
 } = {} ) => {
 
     const path = journal_path( thread_id, root )
-    if( !existsSync( path ) ) return { entries: [], cursor: 0, more: false }
+    // Same shape as a read: callers never meet a missing field
+    if( !existsSync( path ) ) return { entries: [], cursor: 0, more: false, scan_limited: false, scanned: 0 }
 
     const fd = openSync( path, `r` )
     try {

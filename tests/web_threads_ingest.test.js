@@ -74,6 +74,22 @@ describe( `journal ingester: Claude`, () => {
 
     } )
 
+    it( `keeps a thread message that quotes a launch marker; drops the marker elsewhere`, async () => {
+
+        const projects = join( dir, `projects` )
+        mkdirSync( join( projects, `-workspace` ), { recursive: true } )
+        const file = join( projects, `-workspace`, `${ ident }.jsonl` )
+        const quoted = `[From thread "Lead" (00000000) via babysit threads, not the user] it said: Running inside a Babysit container. Fix it.`
+        jsonl( file, [
+            user( `u0`, `pasted: Running inside a Babysit container. Workspace: /workspace.` ),
+            user( `u1`, quoted ),
+        ] )
+
+        await ingest_thread( { thread_id: `q`, agent: `claude`, ident, roots: [ projects ], run_python, store, flush: true } )
+        expect( kinds( `q` ) ).toEqual( [ [ `user`, quoted ] ] )
+
+    } )
+
 } )
 
 describe( `journal ingester: Codex`, () => {

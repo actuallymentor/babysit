@@ -9,6 +9,10 @@ export const DOCKER_PROMPT_MARKER = `Running inside a Babysit container.`
 export const HOST_PROMPT_MARKER = `Running under Babysit on this host.`
 export const BABYSIT_PROMPT_MARKERS = [ DOCKER_PROMPT_MARKER, HOST_PROMPT_MARKER ]
 
+// The host-added prefix on a `babysit threads send` message. Such a message is
+// always kept by transcript readers, even when it quotes a marker above.
+export const THREAD_MESSAGE_PREFIX = `[From thread `
+
 const babysit_commands = `Use \`babysit model\` and \`babysit effort\` to inspect or change session settings. Run \`babysit exit\` only when the user explicitly tells you to end the session, never because your work is done, and \`babysit stuck\` when you are blocked and need the user. To leave the user a note (question, decision, heads-up) without stopping, run \`babysit ask "…"\` and keep working.`
 
 /**

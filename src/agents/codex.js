@@ -215,6 +215,18 @@ export const codex = {
         user_globals_file: `/home/node/.codex/AGENTS.md`,
     },
 
+    // Raw passthrough that turns off approvals: the session counts as YOLO for babysit threads.
+    // `-c`/`--config` values compare without quotes or spaces (approval_policy="never").
+    approval_bypass_flags: [
+        [ `--dangerously-bypass-approvals-and-sandbox` ],
+        [ `--yolo` ],
+        [ `--full-auto` ],
+        [ `-a`, `never` ],
+        [ `--ask-for-approval`, `never` ],
+        [ `-c`, `approval_policy=never` ],
+        [ `--config`, `approval_policy=never` ],
+    ],
+
     flags: {
         // Codex's --yolo (alias for --dangerously-bypass-approvals-and-sandbox) skips
         // both approvals AND its built-in sandbox. We already wrap codex in our own

@@ -4,7 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { build_system_prompt, ensure_clone_safety_prompt } from '../src/modes/prompt.js'
 import { BABYSIT_PROMPT_MARKERS, HOST_PROMPT_MARKER, base, clone, host_guard_rails, mudbox_host, sandbox_host } from '../src/system_prompt/index.js'
-import { load_monitor_config } from '../src/cli/monitor.js'
+import { load_monitor_config, prompt_paths } from '../src/cli/monitor.js'
 import {
     is_initial_prompt_ready,
     read_startup_log_tail,
@@ -289,6 +289,29 @@ babysit:
             expect( config.initial_prompt ).toContain( `Host instructions, skills, and preferences are omitted` )
         } finally {
             rmSync( dir, { recursive: true, force: true } )
+        }
+
+    } )
+
+    it( `keeps the workspace prompt and repo list (babysit reset)`, () => {
+
+        const dev = mkdtempSync( join( tmpdir(), `babysit-monitor-workspace-` ) )
+
+        try {
+            for( const repo of [ `api`, `group/web` ] ) mkdirSync( join( dev, repo, `.git` ), { recursive: true } )
+
+            const { config } = load_monitor_config( { pwd: dev, workspace_kind: `workspace`, modifiers: [] } )
+            expect( config.initial_prompt ).toContain( `Folder of git repos (api, group/web)` )
+            expect( config.initial_prompt ).toContain( `babysit threads` )
+
+            // Repo names only for workspaces; a gone folder yields none, never a throw
+            expect( prompt_paths( { pwd: dev, workspace_kind: `repo` } ) ).toMatchObject( { workspace_kind: `repo`, repos: [] } )
+            expect( prompt_paths( { pwd: join( dev, `gone` ), workspace_kind: `workspace` } ).repos ).toEqual( [] )
+            // A workspace holding Babysit's state reads as a folder: no workspace prompt
+            mkdirSync( join( dev, `.babysit` ) )
+            expect( prompt_paths( { pwd: dev, workspace_kind: `workspace` }, { babysit_dir: join( dev, `.babysit` ) } ) ).toMatchObject( { workspace_kind: `folder`, repos: [] } )
+        } finally {
+            rmSync( dev, { recursive: true, force: true } )
         }
 
     } )

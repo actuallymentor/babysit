@@ -523,3 +523,91 @@ test( `a failed handler answer and the no-handler answer keep draining`, async (
     expect( store.results[0].message ).toBe( THREADS_UNAVAILABLE )
     await bridge.close()
 } )
+
+/* ---------------------------------------------------------------------------
+ * Revision (the monitor's idle reset) and lost answers after a handled request
+ * ------------------------------------------------------------------------- */
+
+test( `only terminal controls that ran or failed while applying bump the revision`, async () => {
+    let time = 1_000
+    const store = queued_store( [
+        { id: `refused`, operation: `threads`, value: `send:ab12`, text: `x` },
+        { id: `invalid`, operation: `threads`, value: `delete:ab12` },
+        { id: `handled`, operation: `threads`, value: `list` },
+        { id: `settings`, operation: `settings`, settings: { model: `gpt` } },
+        { id: `exit-failed`, operation: `exit` },
+        { id: `typed`, operation: `effort`, value: `low` },
+        { id: `broken`, operation: `model`, value: `broken` },
+        { id: `later`, operation: `model`, value: `later` },
+    ].map( request => ( { remaining_ms: 60_000, ...request } ) ) )
+    const bridge = create_control_bridge( session, {
+        now: () => time,
+        runner: store.runner,
+        capture: async () => `ready`,
+        execute: async ( { value } ) => {
+            if( value === `broken` ) throw new Error( `no such model` )
+            if( value === `later` ) throw Object.assign( new Error( `busy` ), { code: `CONTROL_PENDING` } )
+            return { message: `set` }
+        },
+        handlers: {
+            threads: async request => {
+                if( request.value.startsWith( `send:` ) ) throw new Error( `Already messaged API in the last 30s` )
+                return `ok`
+            },
+            exit: async () => { throw new Error( `no` ) },
+        },
+    } )
+    const revisions = []
+    while( store.left() ) {
+        bridge.tick()
+        await settle( bridge )
+        revisions.push( bridge.revision )
+        time += 2_000
+    }
+    // Refusals, handler answers and settings: never. Applied and failed-while-applying: once each. Pending: no.
+    expect( bridge.revision ).toBe( 2 )
+    expect( store.results.find( result => result.id === `refused` ).status ).toBe( `failed` )
+    await bridge.close()
+} )
+
+test( `a handled request is never answered failed; the applied answer is retried once, then left`, async () => {
+    const results = []
+    let writes = 0
+    let handled = 0
+    let pending = [ { id: `send-1`, operation: `threads`, value: `send:ab12`, text: `hi`, remaining_ms: 60_000 } ]
+    const runner = async ( command, args ) => {
+        const input = JSON.parse( Buffer.from( args.at( -1 ), `base64` ) )
+        if( input.action === `result` ) {
+            writes++
+            results.push( input.status )
+            throw new Error( `docker exec lost` )
+        }
+        const output = input.action === `take` ? pending.shift() || null : input
+        return Buffer.from( JSON.stringify( output ) ).toString( `base64` )
+    }
+    const bridge = create_control_bridge( session, { runner, handlers: { threads: async () => { handled++; return `queued for API (idle)` } } } )
+    bridge.tick()
+    await settle( bridge )
+    expect( handled ).toBe( 1 )
+    expect( writes ).toBe( 2 )
+    expect( results ).toEqual( [ `applied`, `applied` ] )
+    expect( bridge.revision ).toBe( 0 )
+
+    // Second write succeeds: one retry is enough
+    let attempts = 0
+    const flaky = create_control_bridge( session, {
+        runner: async ( command, args ) => {
+            const input = JSON.parse( Buffer.from( args.at( -1 ), `base64` ) )
+            if( input.action === `result` && ++attempts === 1 ) throw new Error( `blip` )
+            const output = input.action === `take` ? pending.shift() || null : input
+            return Buffer.from( JSON.stringify( output ) ).toString( `base64` )
+        },
+        handlers: { threads: async () => `ok` },
+    } )
+    pending = [ { id: `send-2`, operation: `threads`, value: `send:ab12`, text: `hi`, remaining_ms: 60_000 } ]
+    flaky.tick()
+    await settle( flaky )
+    expect( attempts ).toBe( 2 )
+    await bridge.close()
+    await flaky.close()
+} )

@@ -620,9 +620,11 @@ try {
         const first = await page.$eval( `dialog [role="listbox"] li:first-child`, node => ( { option: Boolean( node.querySelector( `[role="option"]` ) ), text: node.textContent } ) )
         assert.ok( first.option, `first list item is a row, not a header` )
         assert.match( first.text, /^dev\/home\/me\/dev · all repos · 4/ )
-        // Searching finds it like a repo
+        // Searching finds it like a repo (type only once the search owns the keyboard)
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
         await page.keyboard.type( `dev` )
-        await page.waitForFunction( () => document.querySelector( `dialog [role="option"] span` )?.textContent === `dev` )
+        // Enter takes the HIGHLIGHTED row: wait until the highlight sits on the match
+        await page.waitForFunction( () => document.querySelector( `dialog [role="option"][data-active="true"] span` )?.textContent === `dev` )
         await page.keyboard.press( `Enter` )
         await page.waitForSelector( `dialog [aria-label="Repo: dev, change"]` )
         // Options: the Clone switch is gone (not disabled), the others stay

@@ -82,6 +82,23 @@ export const create_control_bridge = ( session, {
         settings[ request.operation ] = typeof result.applied === `string` && result.applied ? result.applied : request.value
         record_settings( result.changed )
     }
+    /**
+     * Answer a request a host handler already carried out. Never `failed`
+     * from here on (the work happened): one retry, then log and leave it;
+     * the helper times out and says the outcome is unknown.
+     * @returns {Promise<boolean>} Whether the answer was written
+     */
+    const answer_handled = async ( id, message ) => {
+        for( let attempt = 1; attempt <= 2; attempt++ ) {
+            try {
+                await store( { action: `result`, id, status: `applied`, message } )
+                return true
+            } catch ( error ) {
+                if( attempt === 2 ) log.warn( `Control answer for ${ id } not written (the request was handled): ${ error.message }` )
+            }
+        }
+        return false
+    }
     const active = () => {
         if( closed ) throw new Error( `Control monitor stopped; verify the current setting before retrying.` )
         if( now() >= deadline ) throw new Error( `Control request timed out; inspect the current setting before retrying.` )
@@ -138,8 +155,9 @@ export const create_control_bridge = ( session, {
             }
             if( handlers[ request.operation ] ) {
                 chain_safe = CHAIN_SAFE.includes( request.operation )
-                await store( { action: `result`, id: request.id, status: `applied`, message: await handlers[ request.operation ]( request ) } )
-                return chain_safe
+                const message = await handlers[ request.operation ]( request )
+                // Succeeded: a lost answer never turns into `failed` (a send already queued)
+                return await answer_handled( request.id, message ) && chain_safe
             }
             if( !terminal_agent ) throw new Error( `${ request.operation } is not a terminal control for ${ session.agent }.` )
             // Behind another request in this chain: back to the queue untouched,
@@ -170,6 +188,7 @@ export const create_control_bridge = ( session, {
                     active(); return keys( pane, ...values )
                 },
             } )
+            // The pane changed: the monitor's idle tracking starts over
             revision++
             record( request, result )
             await store( { action: `result`, id: request.id, status: `applied`, message: result.message } )
@@ -178,7 +197,10 @@ export const create_control_bridge = ( session, {
         } catch ( error ) {
             if( request ) {
                 const pending = !closed && error.code === `CONTROL_PENDING` && deadline > now()
-                if( !pending ) revision++
+                // Only a terminal control that failed while applying may have touched
+                // the pane. Refusals and handler failures leave it alone, so they never
+                // reset the monitor's idle tracking (a refused `threads` call included).
+                if( applying && !pending ) revision++
                 await store( { action: `result`, id: request.id, status: pending ? `pending` : `failed`, message: error.message } ).catch( () => {} )
                 // A pending request goes back to the queue: taking again now would only
                 // retake it. A failed handler answer still leaves the pane untouched.

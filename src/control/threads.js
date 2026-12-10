@@ -1,6 +1,7 @@
 import { realpathSync } from 'fs'
 import { relative } from 'path'
 
+import { DEVICE_KINDS } from '../devices/kinds.js'
 import { valid_threads_value } from '../docker/assets/effort/control-store.mjs'
 import { list_stored_sessions, load_session, session_original_workspace } from '../sessions/store.js'
 import { list_sessions } from '../tmux/session.js'
@@ -8,6 +9,7 @@ import { read_journal_tail, read_thread_meta } from '../threads/journal.js'
 import { message_refusal, privilege_of } from '../threads/privilege.js'
 import { mutate_queue, new_queue_item } from '../threads/queue.js'
 import { THREADS_DIR } from '../utils/paths.js'
+import { THREAD_MESSAGE_PREFIX } from '../system_prompt/index.js'
 import { clip, one_line, strip_invisible } from '../utils/text.js'
 import { is_under_roots } from '../web_host/authorize.js'
 import { archived_mark, group_threads } from '../web_host/publisher.js'
@@ -47,7 +49,11 @@ const PREFIX_NAME_CHARACTERS = 60
 const REFUSALS = {
     host: `runs with host access; only a host session may message it`,
     docker: `can use the host Docker daemon; only a host or --docker session may message it`,
-    yolo: `runs in YOLO mode; only a YOLO session may message it`,
+    yolo: `runs in YOLO mode (or skips the agent's approvals); only a YOLO session may message it`,
+    // One per device kind: real hardware or remote machines stay with sessions that hold them
+    ...Object.fromEntries( DEVICE_KINDS.map( ( { name, label } ) => [
+        name, `can reach ${ label } devices; only a host session or a --${ name } session may message it`,
+    ] ) ),
 }
 
 // The one sanitizer for text crossing between threads (re-exported for callers here)
@@ -117,14 +123,19 @@ const format_entry = entry => {
         return `[${ at } ${ entry.kind }]\n${ body.split( `\n` ).map( line => `  ${ line }` ).join( `\n` ) }`
     }
 
-    // Header, indentation and the cut marker count too: shrink until it fits
-    let budget = ENTRY_MAX_BYTES
-    let result = block( budget )
-    while( Buffer.byteLength( result ) > ENTRY_MAX_BYTES && budget > 0 ) {
-        budget = Math.max( 0, budget - ( Buffer.byteLength( result ) - ENTRY_MAX_BYTES ) - 24 )
-        result = block( budget )
+    // Header, indentation and the cut marker count too. Indentation can double
+    // short lines ("a\n" → "  a\n"), so a one-shot shrink would collapse to
+    // nothing: binary search the largest text budget whose block still fits.
+    const fits = budget => Buffer.byteLength( block( budget ) ) <= ENTRY_MAX_BYTES
+    let high = Buffer.byteLength( clean )
+    if( fits( high ) ) return block( high )
+    let low = 0
+    while( low < high ) {
+        const middle = Math.ceil( ( low + high ) / 2 )
+        if( fits( middle ) ) low = middle
+        else high = middle - 1
     }
-    return result
+    return block( low )
 
 }
 
@@ -140,8 +151,8 @@ export const format_transcript = ( id8, tail ) => {
     const end = `--- end ---`
     // Room for the longest footer a 15-digit cursor can make. A read the scan
     // budget stopped says so: the cursor may sit inside one huge line.
-    const footer_for = cursor => `${ tail.scan_limited ? `scan limit reached; ` : `` }older: babysit threads read ${ id8 } --before ${ cursor }`
-    const reserved = Buffer.byteLength( `${ header }\n${ end }\n${ footer_for( 10 ** 15 ) }` ) + 2
+    const footer_for = ( cursor, scan_note ) => `${ scan_note ? `scan limit reached; ` : `` }older: babysit threads read ${ id8 } --before ${ cursor }`
+    const reserved = Buffer.byteLength( `${ header }\n${ end }\n${ footer_for( 10 ** 15, true ) }` ) + 2
 
     const blocks = []
     let used = reserved
@@ -155,12 +166,16 @@ export const format_transcript = ( id8, tail ) => {
         oldest = entry.offset
     }
 
-    // Older entries remain when the byte cap cut some, or the tail stopped early
-    const cursor = oldest ?? tail.cursor
-    const more = cursor > 0 && ( blocks.length < tail.entries.length || tail.more )
+    // The byte cap cut entries: continue from the oldest one shown, or, when
+    // none fit, from the newest one so the next read still makes progress.
+    // Otherwise the tail's own cursor (past any lines it skipped) is next.
+    const truncated = blocks.length < tail.entries.length
+    const cursor = truncated ? oldest ?? tail.entries.at( -1 ).offset : tail.cursor
+    const more = cursor > 0 && ( truncated || tail.more )
     const body = blocks.length ? blocks.join( `\n` ) : `(no messages${ tail.entries.length ? ` fit` : `` })`
 
-    return [ header, body, end, ...more ? [ footer_for( cursor ) ] : [] ].join( `\n` )
+    // The scan note belongs to the tail's cursor only
+    return [ header, body, end, ...more ? [ footer_for( cursor, !truncated && tail.scan_limited ) ] : [] ].join( `\n` )
 
 }
 
@@ -314,7 +329,7 @@ export const create_threads_handler = ( session, {
         const message = strip_invisible( request.text ).trim()
         if( !message ) throw new Error( `babysit threads send needs a message` )
         const own_name = sanitize_prefix_name( read_thread_meta( thread_id, store ).name || sender.name || session.name )
-        const text = `[From thread "${ own_name }" (${ short_id( thread_id ) }) via babysit threads, not the user] ${ message }`
+        const text = `${ THREAD_MESSAGE_PREFIX }"${ own_name }" (${ short_id( thread_id ) }) via babysit threads, not the user] ${ message }`
         const item_id = `thread-${ request.id }`
 
         let paused = false

@@ -7,7 +7,7 @@ import { log } from '../utils/log.js'
 import { STATE_READERS } from '../sessions/state_readers.js'
 import { archive_index_entry } from '../sessions/transcript_archive.js'
 import { session_workspace } from '../sessions/store.js'
-import { BABYSIT_PROMPT_MARKERS } from '../system_prompt/index.js'
+import { BABYSIT_PROMPT_MARKERS, THREAD_MESSAGE_PREFIX } from '../system_prompt/index.js'
 import { append_journal, read_cursor, update_thread_meta, write_cursor } from './journal.js'
 
 /**
@@ -39,6 +39,8 @@ const SAFE_IDENT = /^[a-zA-Z0-9_-]{1,256}$/
 // Babysit types its launch prompt as the first user message; it is not the person's
 // (Docker and host prompts open with different markers)
 const PROMPT_MARKERS = JSON.stringify( BABYSIT_PROMPT_MARKERS )
+// A thread message may quote a marker; its host prefix keeps it
+const THREAD_PREFIX = JSON.stringify( THREAD_MESSAGE_PREFIX )
 
 /**
  * Reads one agent's native state from a cursor position. Arguments: agent,
@@ -65,7 +67,9 @@ def newest(candidates):
 
 def human(text):
     text = (text or '').strip()
-    if not text or text.startswith(SKIP) or any(marker in text[:400] for marker in ${ PROMPT_MARKERS }): return None
+    if not text or text.startswith(SKIP): return None
+    # A message from another thread is never Babysit's prompt, whatever it quotes
+    if not text.startswith(${ THREAD_PREFIX }) and any(marker in text[:400] for marker in ${ PROMPT_MARKERS }): return None
     return text[:TEXT]
 
 
