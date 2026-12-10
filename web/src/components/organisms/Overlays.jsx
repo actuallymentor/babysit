@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, CornerDownLeft, Delete, Keyboard, Plus, TextCursorInput, X } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, CornerDownLeft, Delete, Keyboard, Plus, StickyNote, TextCursorInput, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
@@ -389,9 +389,29 @@ function Terminal( { session, typing: start_typing } ) {
 
 // ── Phone long-press menu ───────────────────────────────────────────
 
+// Touch has no hover: the thread's note sits on top of its long-press menu
+const MenuNote = styled.p`
+    background: var(--note);
+    border-radius: 0.5rem;
+    color: var(--note-text);
+    display: grid;
+    font-size: 0.875rem;
+    gap: 0.125rem;
+    margin: 0 0 0.75rem;
+    max-height: 30vh;
+    overflow-wrap: anywhere;
+    overflow-y: auto;
+    padding: 0.5rem 0.75rem;
+    white-space: pre-wrap;
+
+    b { align-items: center; display: flex; font-size: 0.6875rem; gap: 0.375rem; letter-spacing: 0.04em; text-transform: uppercase; }
+    svg { height: 0.875rem; width: 0.875rem; }
+`
+
 function RowMenu( { row } ) {
     const navigate = useNavigate()
     return <Sheet close={ () => set_ui( { menu: null } ) } title={ row.name } width="24rem">
+        { row.note && <MenuNote aria-label="Note to self"><b><StickyNote aria-hidden="true" strokeWidth={ 1.75 } />Note to self</b>{ row.note }</MenuNote> }
         <div role="menu" aria-label={ `Actions for ${ row.name }` }>
             <MenuItems done={ () => set_ui( { menu: null } ) } items={ thread_menu( row, { navigate } ) } />
         </div>
@@ -416,6 +436,7 @@ export const SHORTCUTS = [
     [ `Enter`, `Open the highlighted thread` ],
     [ `e`, `Done: mark read, then the next one that needs you` ],
     [ `c`, `New thread` ],
+    [ `n`, `Add or edit the open thread's note to self` ],
     [ `/`, `Search threads` ],
     [ MAC ? `⌘K` : `Ctrl+K`, `Command palette` ],
     [ MAC ? `⌘B` : `Ctrl+B`, `Board` ],

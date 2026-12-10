@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.35.0 — 2026-12-10
+
+### Added
+- Web thread header: note-to-self icon (first action, post-it yellow when a note exists) opens the note editor; `n` does the same on the open thread
+- Web sidebar: rows with a note carry a small post-it mark; hovering (or keyboard focus) shows the note beside the row. Phone long-press menu shows the note on top
+- Web notes: links in a note are clickable
+
+### Changed
+- Web thread: the note post-it shows two lines with Show all / Show less (remembered per thread while the tab is open)
+- Web board cards: the note chip shows up to two lines (was one)
+- Notes to self hold up to 2000 characters (was 500)
+- Web thread header: Archive moves into the ⋯ menu to make room
+
 ## 2.34.2 — 2026-12-09
 
 ### Fixed

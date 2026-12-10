@@ -369,7 +369,7 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 - **Density is gone (round 7).** Rows are always one line. Both protocol validators still ACCEPT `view.density` (any value; pre-round-7 clients spread it into every view patch) and `src/web_host/prefs.js` `shed_legacy` drops it plus the old `compact_default_applied` marker on every read/write. Don't remove `density` from `exact_keys` until old clients are gone.
 - **Header effort follows `babysit effort`/`model` applied by the control bridge** (`control_bridge.settings` → web bridge `settings_fn`). Codex switches over its own RPC and manual `/effort` typed in the TUI are NOT seen; header shows the launch flag then.
 - **Quiet is UI-dead, not wire-dead.** `include_quiet` stays in both validators (old clients still send it) but nothing reads it; parked = `row.inactive` styling only. Escalation ignores `parked` in BOTH `server/views.js` and `triage.js` escalates.
-- **Prefs `notes` merge per thread** (null deletes), unlike other top-level keys which replace. Cap: 500 chars, 50 per patch, host keeps newest 200.
+- **Prefs `notes` merge per thread** (null deletes), unlike other top-level keys which replace. Cap: 2000 chars (since 2.35.0), 50 per patch, host keeps newest 200; host prefs doc stays under the 2 MiB published cap.
 - **`[skip ci]` on the tip commit skips the whole push's workflows.** A release push whose last commit is a notes commit tagged `[skip ci]` never triggers `publish.yml`. Push the release commit as the tip, or `gh workflow run publish.yml --ref main` (+ `test.yml`).
 - **Reviewer CLIs can detach HEAD.** After a codex/claude council run, check `git branch --show-current` before committing; reattach with `git checkout -B <branch> HEAD`.
 - **Host dispatcher = separate long-running service.** Any change in `src/web_host` or `src/web_bridge/protocol.js` only reaches users after the dispatcher restarts. Since 2.19.1 `babysit update` does it; tell users on older versions `systemctl --user restart babysit-web.service`.
@@ -438,3 +438,5 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 - **Web command key is platform-split** (`MAC` in `modules/format.js`): ⌘ on Apple, Ctrl elsewhere; Mac Ctrl+K/B stay text editing. Puppeteer Chrome on Linux: e2e must press `Control`, not `Meta`.
 - **app.e2e under host load (load avg ~25 on chonki):** the archive step (`[data-thread="th-arch-1"]` lookup) flakes ~1 in 3 on both 2.34.1 and 2.34.2; reruns pass. Not a regression signal; compare against a baseline build before chasing.
 - **Commit trailers:** user CLAUDE.md forbids `Co-Authored-By` lines even when the harness reminder asks for them (two 2.34.x commits slipped; history left as-is).
+
+- **`pkill -f`/`pgrep -f` + kill in a compound Bash command kills the agent's own shell** when the pattern appears in that command line (exit 144). Kill by PID from `ps -eo pid,args | awk '/[f]ixture-server/'`.
