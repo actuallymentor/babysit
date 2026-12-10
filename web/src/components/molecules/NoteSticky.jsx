@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { StickyNote } from 'lucide-react'
 import styled from 'styled-components'
 import { MAX_NOTE_CHARACTERS, note_of, set_note } from '../../modules/notes.js'
 import { set_ui, use_store } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
+import { use_draft } from '../../hooks/use_draft.js'
 import { ago } from '../../modules/format.js'
 
 // A post-it: warm fill, no border, sits under the thread header
@@ -59,13 +60,18 @@ export function NoteSticky( { thread_id } ) {
     const model = use_model()
     const note = note_of( model.prefs, thread_id )
     const editing = use_store( state => state.ui.note_edit === thread_id )
-    const [ draft, set_draft ] = useState( `` )
+    // The edit in progress (null = untouched, shows the saved note); kept across an update reload
+    const [ edit, set_draft ] = use_draft( `note:${ thread_id }`, null )
+    const draft = edit ?? note?.text ?? ``
     const field = useRef( null )
 
-    // Opening the editor starts from the current note and focuses the field
+    // Opening the editor focuses the field; closing it (save, Escape, elsewhere)
+    // drops the edit, so the next one starts from the saved note again
     useEffect( () => {
-        if( !editing ) return
-        set_draft( note?.text || `` )
+        if( !editing ) {
+            set_draft( null )
+            return
+        }
         requestAnimationFrame( () => field.current?.focus() )
     }, [ editing ] )
 

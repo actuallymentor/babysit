@@ -9,6 +9,7 @@ import { read_draft, write_draft } from '../../modules/drafts.js'
 import { AGENT_NAMES, local_input_time, shortcut_hint } from '../../modules/format.js'
 import { fresh_history, history_draft, history_step, message_history } from '../../modules/history.js'
 import { use_model } from '../../modules/triage.js'
+import { use_draft } from '../../hooks/use_draft.js'
 import { use_coarse } from '../../hooks/use_media.js'
 
 const MAX_BYTES = 16_384
@@ -144,10 +145,11 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
     const editor = textarea_ref || own_ref
     const file_ref = useRef( null )
     const [ text, set_text ] = useState( () => read_draft( thread_id ) )
-    const [ attachments, set_attachments ] = useState( [] )
-    const [ queueing, set_queueing ] = useState( false )
-    const [ at, set_at ] = useState( () => local_input_time( Date.now() + 30 * 60_000 ) )
-    const [ interrupt, set_interrupt ] = useState( false )
+    // Uploaded images and an open Queue-at menu are kept across an update reload (use_draft)
+    const [ attachments, set_attachments ] = use_draft( `attachments:${ thread_id }`, [] )
+    const [ queueing, set_queueing ] = use_draft( `queue-at:${ thread_id }`, false )
+    const [ at, set_at ] = use_draft( `queue-at-time:${ thread_id }`, local_input_time( Date.now() + 30 * 60_000 ) )
+    const [ interrupt, set_interrupt ] = use_draft( `queue-at-interrupt:${ thread_id }`, false )
     const [ sending, set_sending ] = useState( false )
     // One request id per pending send, reused if the person retries the same text
     const request_ref = useRef( null )
@@ -358,9 +360,10 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
             <Button $bare $icon aria-label="Stop answering" onClick={ clear_answer } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         </Answering> }
 
-        { attachments.length > 0 && <Chips>
+        { /* An upload still running can't be carried over: updates wait for it */ }
+        { attachments.length > 0 && <Chips data-unsaved={ uploading || undefined }>
             { attachments.map( attachment => <span key={ attachment.key }>
-                <img alt="" src={ attachment.preview } />{ attachment.id ? attachment.name : `Uploading…` }
+                <img alt="" onError={ event => event.currentTarget.hidden = true } src={ attachment.preview } />{ attachment.id ? attachment.name : `Uploading…` }
                 <Button $bare $icon aria-label={ `Remove ${ attachment.name }` } onClick={ () => set_attachments( current => current.filter( other => other.key !== attachment.key ) ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
             </span> ) }
         </Chips> }

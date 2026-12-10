@@ -5,6 +5,7 @@ import { Button } from '../atoms/Button.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { new_request_id } from '../../modules/data.js'
 import { patch_prefs, set_ui } from '../../modules/store.js'
+import { use_draft } from '../../hooks/use_draft.js'
 import { use_model } from '../../modules/triage.js'
 
 // Host limits (protocol.js): 32 prompts, 80-char names, bodies without control
@@ -70,7 +71,8 @@ const problem = prompts => {
 export function PromptsSheet() {
 
     const { prefs } = use_model()
-    const [ prompts, set_prompts ] = useState( () => prefs.prompts.map( prompt => ( { ...prompt } ) ) )
+    // Unsaved edits are kept across an update reload (use_draft) and dropped when the sheet closes
+    const [ prompts, set_prompts ] = use_draft( `prompts`, prefs.prompts )
     const [ saving, set_saving ] = useState( false )
     const [ added, set_added ] = useState( null )
     const error = problem( filled( prompts ) )

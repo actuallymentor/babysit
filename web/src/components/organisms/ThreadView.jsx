@@ -22,12 +22,14 @@ import { WhereSteps } from '../molecules/WhereSteps.jsx'
 import { RefreshButton, UpdatedAt, use_where_refresh } from '../molecules/WhereRefresh.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { display_name, glyph_state, use_model } from '../../modules/triage.js'
+import { remember_scroll, take_resume_scroll } from '../../modules/resume.js'
 import { forget_send, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
 import { answer_question, archive, close, mark_read, rename, resume } from '../../modules/actions.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
 import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
 import { key_label, next_keys, next_label, option_hint } from '../../modules/question.js'
 import { ago, AGENT_NAMES, duration, compact_number, model_label } from '../../modules/format.js'
+import { use_draft } from '../../hooks/use_draft.js'
 import { use_desktop } from '../../hooks/use_media.js'
 
 // The conversation column; where we're at (⋯ menu) and the status report (header icon) open as modals
@@ -442,7 +444,8 @@ function Name( { thread_id, heading } ) {
         stop()
     }
 
-    if( editing ) return <form onSubmit={ save }>
+    // Blur saves: an update reload would submit a half-typed name, so updates wait
+    if( editing ) return <form data-unsaved onSubmit={ save }>
         <input aria-label="Thread name" autoFocus maxLength={ 80 } onBlur={ save } onChange={ event => set_value( event.target.value ) } onKeyDown={ cancel } value={ value } />
     </form>
 
@@ -493,22 +496,25 @@ export function ThreadView( { thread_id } ) {
     const thread = use_store( state => state.threads[ thread_id ] )
     const answer_id = use_store( state => state.ui.answer?.thread_id === thread_id ? state.ui.answer.ask_id : null )
     const composer_ref = useRef( null )
+    // After an update reload: where this transcript was being read (distance
+    // from the bottom), held until the person scrolls or taps it themselves
+    const [ resume_at ] = useState( () => take_resume_scroll( thread_id ) )
+    const resuming_ref = useRef( resume_at !== null )
     // Follow new messages while you are at the bottom, as a messenger does
-    const stick_ref = useRef( true )
-    // Where we're at (⋯ menu) / Status report (header icon) open as modals, one at a time
-    const [ modal, set_modal ] = useState( null )
+    const stick_ref = useRef( resume_at === null )
+    // Where we're at (⋯ menu) / Status report (header icon) open as modals, one at a time.
+    // Per thread and kept across an update reload (use_draft), like Thread info and the queue
+    const [ modal, set_modal ] = use_draft( `modal:${ thread_id }`, null )
     // The status report modal's gear: edit the prompt instead of reading the report
     const [ prompt_open, set_prompt_open ] = useState( false )
     // Thread info (name, account, uptime, tokens, tags): ⋯ → Thread info…
-    const [ info, set_info ] = useState( false )
-    const [ queue_open, set_queue_open ] = useState( false )
+    const [ info, set_info ] = use_draft( `info:${ thread_id }`, false )
+    const [ queue_open, set_queue_open ] = use_draft( `queue:${ thread_id }`, false )
     const [ dropped, set_dropped ] = useState( [] )
 
     useEffect( () => watch_thread( thread_id ), [ thread_id ] )
     useEffect( () => session_id ? watch_session( session_id ) : undefined, [ session_id ] )
     useEffect( () => set_ui( { cursor: thread_id } ), [ thread_id ] )
-    // Another thread, another context: its modals start closed
-    useEffect( () => set_modal( null ), [ thread_id ] )
     // Every report modal opens on the report; an unsaved prompt draft waits behind the gear
     useEffect( () => set_prompt_open( false ), [ modal ] )
 
@@ -588,12 +594,20 @@ export function ThreadView( { thread_id } ) {
     const working = summary_session?.activity === `running`
     const [ scroll_element, set_scroll_element ] = useState( null )
     const pin = () => {
-        if( scroll_element && stick_ref.current ) scroll_element.scrollTop = scroll_element.scrollHeight
+        if( !scroll_element ) return
+        // Back where they were reading; refined as the timeline loads
+        if( resuming_ref.current ) scroll_element.scrollTop = Math.max( 0, scroll_element.scrollHeight - scroll_element.clientHeight - resume_at )
+        else if( stick_ref.current ) scroll_element.scrollTop = scroll_element.scrollHeight
     }
+    // The person's own scroll or tap ends that hold
+    const let_go = () => resuming_ref.current = false
     // Your own send always brings you back to the bottom, as in a messenger
     const sends_ref = useRef( sends.length )
     useLayoutEffect( () => {
-        if( sends.length > sends_ref.current ) stick_ref.current = true
+        if( sends.length > sends_ref.current ) {
+            stick_ref.current = true
+            resuming_ref.current = false
+        }
         sends_ref.current = sends.length
     }, [ sends.length ] )
     useLayoutEffect( pin, [ scroll_element, entries?.length, sends.length, working ] )
@@ -609,9 +623,12 @@ export function ThreadView( { thread_id } ) {
     const last_top_ref = useRef( 0 )
     const follow = () => {
         const { scrollTop, scrollHeight, clientHeight } = scroll_element
-        if( scrollHeight - scrollTop - clientHeight < 96 ) stick_ref.current = true
+        if( resuming_ref.current ) stick_ref.current = false
+        else if( scrollHeight - scrollTop - clientHeight < 96 ) stick_ref.current = true
         else if( scrollTop < last_top_ref.current - 1 ) stick_ref.current = false
         last_top_ref.current = scrollTop
+        // Kept for an update reload (resume.js): null while following the latest reply
+        remember_scroll( thread_id, stick_ref.current ? null : scrollHeight - scrollTop - clientHeight )
     }
     // Opening an entry is reading back: stop following until you scroll down again
     const release_follow = event => {
@@ -675,7 +692,8 @@ export function ThreadView( { thread_id } ) {
         typing: Boolean( session?.live ) && can( session, `typing` ),
     } : null
 
-    return <Page>
+    // A report being written is polled by this page: updates wait for it to land
+    return <Page data-unsaved={ report.status === `pending` || undefined }>
         <Column>
 
             { /* Slim header: title, agent · model, repo, state; the rest under ⋯ → Thread info */ }
@@ -734,7 +752,7 @@ export function ThreadView( { thread_id } ) {
             </Sheet> }
 
 
-            <Scroll onClickCapture={ release_follow } onScroll={ follow } ref={ set_scroll_element }>
+            <Scroll data-transcript onClickCapture={ release_follow } onKeyDown={ let_go } onPointerDown={ let_go } onScroll={ follow } onTouchStart={ let_go } onWheel={ let_go } ref={ set_scroll_element }>
                 <Body>
 
                     { /* State notices */ }

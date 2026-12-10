@@ -1,6 +1,6 @@
 {
   "name": "babysit-web",
-  "version": "0.60.2",
+  "version": "0.61.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -16,7 +16,7 @@
     "start": "node server/index.js",
     "test": "node --test test/*.test.js",
     "test:e2e": "npm run build && npm run test:browser",
-    "test:browser": "node test/browser.e2e.js && node test/app.e2e.js"
+    "test:browser": "node test/browser.e2e.js && node test/app.e2e.js && node test/update.e2e.js"
   },
   "dependencies": {
     "mentie": "^0.5.4"

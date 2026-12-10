@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.35.0 — 2026-12-10
+
+### Changed
+- Web app updates apply themselves and come back on the same page with open sheets/modals, typed text and picks, caret and transcript scroll intact. Every open tab swaps at a natural break: when hidden, right as you move to another page, or after 10 min untouched. Never while you read or type on screen, with a yes/no question open, an upload running or a write still in flight
+- Web looks for a new version every 5 min and on wake (tab shown, back online, live stream reconnect after a redeploy), not hourly
+- Settings → "Update app" also keeps what was open
+
+### Removed
+- Sidebar/top-bar "Update" button (no longer needed)
+
 ## 2.34.2 — 2026-12-09
 
 ### Fixed

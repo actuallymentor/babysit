@@ -1,9 +1,9 @@
-import { useState } from 'react'
 import { Archive, CalendarClock, Power, Send, Sun } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { close_for_good, set_wake_at, wake } from '../../modules/actions.js'
 import { day_time, disk_size, local_input_time } from '../../modules/format.js'
+import { use_draft } from '../../hooks/use_draft.js'
 import { use_model } from '../../modules/triage.js'
 
 const DAY = 24 * 60 * 60_000
@@ -69,9 +69,11 @@ const kept_list = thread => {
  */
 export function ArchivedBanner( { thread } ) {
 
-    const [ mode, set_mode ] = useState( null )
-    const [ text, set_text ] = useState( `` )
-    const [ wake_at, set_wake_input ] = useState( `` )
+    // Half-filled wake forms stay with the tab (an update reload keeps them)
+    const id = thread?.thread_id || `none`
+    const [ mode, set_mode ] = use_draft( `wake-mode:${ id }`, null )
+    const [ text, set_text ] = use_draft( `wake-text:${ id }`, `` )
+    const [ wake_at, set_wake_input ] = use_draft( `wake-at:${ id }`, `` )
     // Wake and unarchive need a 2.18+ dispatcher; older ones reject the kinds
     const can_wake = use_model().fleet?.host_kinds?.includes( `wake` )
 

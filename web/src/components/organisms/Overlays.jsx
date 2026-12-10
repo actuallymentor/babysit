@@ -17,6 +17,7 @@ import { dismiss_toast, set_ui, use_store, watch_session } from '../../modules/s
 import { use_model } from '../../modules/triage.js'
 import { accepts_keys, key_of, text_batches } from '../../modules/terminal_keys.js'
 import { use_remembered_open } from '../../hooks/use_section_open.js'
+import { use_draft } from '../../hooks/use_draft.js'
 import { MAC } from '../../modules/format.js'
 
 // ── Toasts ──────────────────────────────────────────────────────────
@@ -126,7 +127,7 @@ const Inline = styled.form`
 
 function Labels( { thread_id } ) {
     const { prefs } = use_model()
-    const [ value, set_value ] = useState( `` )
+    const [ value, set_value ] = use_draft( `label:${ thread_id }`, `` )
     const current = prefs.labels[ thread_id ] || []
     const known = [ ...new Set( [ ...Object.keys( prefs.label_colors ), ...Object.values( prefs.labels ).flat() ] ) ]
 

@@ -4,6 +4,7 @@ import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
+import { use_draft } from '../../hooks/use_draft.js'
 import { await_report, report_op, send_op } from '../../modules/data.js'
 
 // What the first ask means, shown as your bubble (the request carries no question)
@@ -26,14 +27,16 @@ const report_text = report => report.sections
  * @param {Object|null} session - Normalized live session
  * @param {string} [progress=``] - Fingerprint of what counts as real progress (see ThreadView)
  * @param {string} [prompt=``] - Instructions reports use now (`` when the monitor ignores custom ones)
- * @returns {Object} `{ messages, status, error, ask, retry, started, outdated }`
+ * @returns {Object} `{ id, messages, status, error, ask, retry, started, outdated }`
  */
 export function use_report( session, progress = ``, prompt = `` ) {
 
-    const [ messages, set_messages ] = useState( [] )
+    // The chat and what the last fresh report described stay with the tab (an update reload keeps them)
+    const id = session?.session_id || `none`
+    const [ messages, set_messages ] = use_draft( `report:${ id }`, [] )
     const [ { status, error }, set_status ] = useState( { status: `idle`, error: null } )
     // The progress the latest fresh report described (null until one lands)
-    const [ stamp, set_stamp ] = useState( null )
+    const [ stamp, set_stamp ] = use_draft( `report-stamp:${ id }`, null )
     const progress_ref = useRef( progress )
     progress_ref.current = progress
     const prompt_ref = useRef( prompt )
@@ -87,7 +90,7 @@ export function use_report( session, progress = ``, prompt = `` ) {
 
     const outdated = stamp !== null && stamp !== `${ progress }|${ prompt }` && status !== `pending`
 
-    return { messages, status, error, ask, retry, started: messages.length > 0, outdated }
+    return { id, messages, status, error, ask, retry, started: messages.length > 0, outdated }
 
 }
 
@@ -226,7 +229,7 @@ const seconds = ms => ms === null ? `` : ` · ${ Math.max( 1, Math.round( ms / 1
  */
 export function StatusReport( { report, agent } ) {
 
-    const [ question, set_question ] = useState( `` )
+    const [ question, set_question ] = use_draft( `report-question:${ report.id }`, `` )
     const chat_ref = useRef( null )
     const { messages, status, error } = report
     const answers = messages.filter( message => message.role === `assistant` )

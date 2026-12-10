@@ -6,6 +6,7 @@ import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { glyph_state, matches, use_model } from '../../modules/triage.js'
 import { get_state, patch_prefs, set_ui } from '../../modules/store.js'
+import { use_draft } from '../../hooks/use_draft.js'
 import { MAC } from '../../modules/format.js'
 
 const Dialog = styled.dialog`
@@ -41,7 +42,7 @@ export function Palette() {
     const navigate = useNavigate()
     const { pathname } = useLocation()
     const ref = useRef( null )
-    const [ query, set_query ] = useState( `` )
+    const [ query, set_query ] = use_draft( `palette`, `` )
     const [ index, set_index ] = useState( 0 )
     const close = () => set_ui( { palette: false } )
 

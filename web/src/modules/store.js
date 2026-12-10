@@ -6,6 +6,7 @@
 import { useSyncExternalStore } from 'react'
 import { host_op, load_host_files, load_session, load_snapshot, load_thread, normalize_prefs, normalize_status, send_op } from './data.js'
 import { merge_sections } from './sections.js'
+import { take_resume_ui } from './resume.js'
 
 const SNAPSHOT_KEY = `babysit-snapshot`
 const OUTBOX_KEY = `babysit-outbox`
@@ -36,6 +37,8 @@ const write_storage = ( key, value ) => {
 const stored = read_storage( SNAPSHOT_KEY, null )
 const cached = stored && { ...stored, prefs: { ...normalize_prefs( null ), ...stored.prefs } }
 
+const UI_DEFAULTS = { palette: false, help: false, prompts: false, sheet: null, brief: false, confirm: null, terminal: null, typing: false, selection: [] }
+
 let state = {
     snapshot: cached,
     loaded: Boolean( cached ),
@@ -51,7 +54,8 @@ let state = {
     follows: {},
     // Launches sent but not yet live: optimistic sidebar/board rows (see launch())
     launches: [],
-    ui: { palette: false, help: false, prompts: false, sheet: null, brief: false, confirm: null, terminal: null, typing: false, selection: [] },
+    // An update reload puts back the overlays that were open (see resume.js)
+    ui: { ...UI_DEFAULTS, ...take_resume_ui() },
 }
 
 const listeners = new Set()
@@ -82,6 +86,9 @@ export const use_store = selector => useSyncExternalStore( subscribe, () => sele
 
 /** Merge into the UI slice (dialogs, palette, selection). */
 export const set_ui = patch => set_state( { ui: { ...state.ui, ...typeof patch === `function` ? patch( state.ui ) : patch } } )
+
+/** Close every overlay (signed out: the next person starts clean). */
+export const reset_ui = () => set_state( { ui: { ...UI_DEFAULTS } } )
 
 // ── Toasts ──────────────────────────────────────────────────────────
 
@@ -191,6 +198,8 @@ const start_stream = () => {
 
     source.addEventListener( `open`, () => {
         opened = true
+        // A (re)connect often follows a redeploy: let the PWA look for a new shell
+        window.dispatchEvent( new Event( `babysit-live-open` ) )
         set_state( { transport: `sse` } )
         clearInterval( poll_timer )
         poll_timer = null

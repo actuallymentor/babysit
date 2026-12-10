@@ -10,6 +10,7 @@ import { Sheet } from '../atoms/Sheet.jsx'
 import { Switch } from '../atoms/Switch.jsx'
 import { launch, set_ui, toast } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
+import { use_draft } from '../../hooks/use_draft.js'
 import { AGENT_NAMES, ago, shortcut_hint } from '../../modules/format.js'
 
 const Field = styled.div`
@@ -537,16 +538,17 @@ export function NewThreadSheet( { prefill } ) {
     const open_repo = [ ...rows || [], ...history || [] ].find( thread => thread.thread_id === open_thread )?.repo_key
     const likely = prefill?.repo_key || open_repo || [ ...repos ].sort( by_recency ).find( repo => repo.recent_at )?.key || null
 
-    const [ repo_key, set_repo_key ] = useState( likely )
-    const [ agent, set_agent ] = useState( `claude` )
-    const [ message, set_message ] = useState( `` )
-    const [ mode, set_mode ] = useState( `regular` )
-    const [ flags, set_flags ] = useState( { yolo: true, clone: true, loop: false, docker: false } )
-    const [ name, set_name ] = useState( `` )
-    const [ preset_id, set_preset_id ] = useState( null )
-    const [ account, set_account ] = useState( null )
-    const [ dns, set_dns ] = useState( DNS[ 0 ][ 0 ] )
-    const [ expanded, set_expanded ] = useState( false )
+    // Every pick is kept across an update reload (use_draft) and dropped when the sheet closes
+    const [ repo_key, set_repo_key ] = use_draft( `new-thread:repo`, likely )
+    const [ agent, set_agent ] = use_draft( `new-thread:agent`, `claude` )
+    const [ message, set_message ] = use_draft( `new-thread:message`, `` )
+    const [ mode, set_mode ] = use_draft( `new-thread:mode`, `regular` )
+    const [ flags, set_flags ] = use_draft( `new-thread:flags`, { yolo: true, clone: true, loop: false, docker: false } )
+    const [ name, set_name ] = use_draft( `new-thread:name`, `` )
+    const [ preset_id, set_preset_id ] = use_draft( `new-thread:preset`, null )
+    const [ account, set_account ] = use_draft( `new-thread:account`, null )
+    const [ dns, set_dns ] = use_draft( `new-thread:dns`, DNS[ 0 ][ 0 ] )
+    const [ expanded, set_expanded ] = use_draft( `new-thread:expanded`, false )
     const [ busy, set_busy ] = useState( false )
 
     const close = () => set_ui( { sheet: null } )
