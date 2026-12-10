@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.42.2 — 2026-12-10
+
+Model-council fixes for 2.42. Web 0.68.2.
+
+### Fixed
+- Web Fork… of a Codex, OpenCode or Antigravity thread no longer fails with "no subscription accounts": only a Claude container parent's account is carried into the sheet. Forks no longer advertise the parent's ports (a fork drops them)
+- A Docker launch whose agent misses its ready screen (slow start) parks the first message for the monitor to type once ready, as host launches do, instead of dropping it; recovery carries a parked prompt to the replacement, and a close removes it. Fixes a web fork's first message being lost on a slow container
+- A fork that never launches leaves no thread record behind; an unnamed fork (unnamed parent) titles from its first message once it started
+- A fork's op accepts only its own `<request>.message.txt`, never a sibling op's; an all-digit fork name is refused before anything starts, even with spaces around it
+- Side chat: closing the modal right after ✎ New chat no longer throws
+- README: duplicated Fork… line
+
 ## 2.42.1 — 2026-12-10
 
 Merge-review fixes for 2.42.0. Web 0.68.1.

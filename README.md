@@ -229,7 +229,6 @@ babysit fork 3 --clone --takeover # snapshot copy, close the original
 - `--takeover` closes a live parent without asking
 - Launcher: `f` (off the Name row) picks a session to fork
 - Web: thread menu → Session → **Fork…**: chat + clone snapshot (regular mode), agent, model, effort, mode and switches picked anew; optional first message
-- Web: thread menu → Session → **Fork…**: chat + clone snapshot (regular mode), agent, model, effort, mode and switches picked anew; optional first message
 
 ### Audit
 

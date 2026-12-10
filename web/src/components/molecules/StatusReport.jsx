@@ -302,8 +302,11 @@ export function StatusReport( { report, agent, autofocus = false } ) {
         report.reset()
         set_question( FIRST_QUESTION )
         if( autofocus ) requestAnimationFrame( () => {
-            input_ref.current?.focus()
-            select_opener( { target: input_ref.current } )
+            // Closed within the frame: nothing to focus
+            const input = input_ref.current
+            if( !input ) return
+            input.focus()
+            select_opener( { target: input } )
         } )
     }
 

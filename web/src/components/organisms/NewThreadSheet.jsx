@@ -778,8 +778,8 @@ const MODELS = { claude: [ `opus`, `sonnet`, `haiku`, `fable`, `opus[1m]`, `sonn
  * the parent's and every one can change, model and effort included. Lands as
  * its own thread nested under the parent (a `fork` request; Starting… row).
  * Mode and the YOLO / Loop / Docker chips, account and DNS come from the
- * shared LaunchOptions (no clone: the fork decides its files; no devices,
- * ports or env: they follow the parent).
+ * shared LaunchOptions (no clone: the fork decides its files). Devices and env
+ * follow the parent; ports are dropped (two threads can't bind one port).
  * @param {Object} props
  * @param {string} props.fork - The parent's session id
  */
@@ -803,10 +803,14 @@ export function ForkSheet( { fork } ) {
     const [ model, set_model ] = useState( `` )
     const [ effort, set_effort ] = useState( `` )
     // As the parent runs; its account sticks for the same agent
+    // The parent's account only for a Claude container parent: records carry the nested Claude
+    // login on every agent, and the host refuses accounts for agents without them (host: fixed)
+    const initial_account = parent?.agent === `claude` && !host_parent ? parent.account || null : null
     const [ options, set_options ] = useState( () => {
         if( !parent ) return launch_defaults()
         const own = options_of_session( parent )
-        return { ...own, clone: false, account: parent.account || null, ...workspace_parent && !host_parent && own.mode === `regular` && { mode: `mudbox` } }
+        // No ports: a fork drops them
+        return { ...own, clone: false, ports: [], account: initial_account, ...workspace_parent && !host_parent && own.mode === `regular` && { mode: `mudbox` } }
     } )
     const [ busy, set_busy ] = useState( false )
     const message_ref = useRef( null )
@@ -830,7 +834,7 @@ export function ForkSheet( { fork } ) {
         set_agent( value )
         set_model( `` )
         set_effort( `` )
-        set_options( { ...options, account: value === parent?.agent ? parent.account || null : null } )
+        set_options( { ...options, account: value === parent?.agent ? initial_account : null } )
     }
     const agent_items = ( host_parent ? [ agent ] : AGENTS ).map( value => ( { id: value, label: AGENT_NAMES[ value ], icon: value === agent ? Check : Bot, checked: value === agent, run: () => pick_agent( value ) } ) )
 

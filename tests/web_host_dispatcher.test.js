@@ -456,7 +456,8 @@ describe( `dispatcher`, () => {
         expect( existsSync( message_path ) ).toBe( false )
         expect( existsSync( join( world.host_root, `ops`, `${ ID( 305 ) }.message.txt` ) ) ).toBe( false )
         expect( read_queue( id, { root: world.threads_root } ).items || [] ).toEqual( [] )
-        expect( read_thread_meta( id, { root: world.threads_root } ).first_message ).toBe( `try codex` )
+        // Forks are always named: no first_message meta, so a refused fork leaves no thread record
+        expect( read_thread_meta( id, { root: world.threads_root } ).first_message ).toBeUndefined()
         expect( world.ops.map( strip ) ).toHaveLength( 3 )
 
         // The child's argv: switches explicit both ways; model/effort through the agent's own flags
@@ -906,14 +907,20 @@ describe( `__web-op`, () => {
         writeFileSync( message_path, `again` )
         await expect( run_web_op( { ...op, parent_epoch: `old` }, seams ) ).rejects.toThrow( REPLACED_MESSAGE )
         expect( existsSync( message_path ) ).toBe( false )
-        // Only this op's own message file is ever read or removed
-        const elsewhere = join( make_directory(), `x.message.txt` )
-        writeFileSync( elsewhere, `keep` )
-        await expect( run_web_op( { ...op, message_path: elsewhere }, seams ) ).rejects.toThrow( `Invalid message path` )
-        expect( existsSync( elsewhere ) ).toBe( true )
+        // Only this op's own message file is ever read or removed: not one elsewhere, nor a sibling op's
+        for( const other of [ join( make_directory(), `m.message.txt` ), join( ops, `n.message.txt` ) ] ) {
+            writeFileSync( other, `keep` )
+            await expect( run_web_op( { ...op, message_path: other }, seams ) ).rejects.toThrow( `Invalid message path` )
+            expect( existsSync( other ) ).toBe( true )
+        }
         // Roots are checked again in the child; a fork that never started is a failure
         await expect( run_web_op( { ...op, message_path: undefined }, { ...seams, roots: () => [] } ) ).rejects.toThrow( NO_ROOTS_MESSAGE )
         await expect( run_web_op( { ...op, message_path: undefined }, { ...seams, fork: async () => undefined } ) ).rejects.toThrow( `The fork did not start` )
+        // An unnamed fork (unnamed parent) titles from the person's words, once it started
+        const threads_root = make_directory()
+        writeFileSync( message_path, `name me` )
+        await run_web_op( op, { ...seams, threads_root, fork: async cmd => ( { babysit_id: cmd.babysit_id, name: null } ) } )
+        expect( read_thread_meta( op.babysit_id, { root: threads_root } ).first_message ).toBe( `name me` )
         expect( forked ).toHaveLength( 1 )
     } )
 

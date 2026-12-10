@@ -15,6 +15,7 @@ import { cmd_freeze } from '../cli/freeze.js'
 import { inspect_docker_container_state, stop_docker_container } from '../docker/file_transport.js'
 import { session_original_workspace, update_session } from '../sessions/store.js'
 import { archive_thread, unarchive_thread } from '../threads/archive.js'
+import { update_thread_meta } from '../threads/journal.js'
 import { THREADS_DIR } from '../utils/paths.js'
 import { write_atomic_json } from '../web_bridge/files.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
@@ -220,7 +221,8 @@ export const run_web_op = async ( op, {
         // Only ever a `<request>.message.txt` next to this op's own result
         let message = null
         if( op.message_path ) {
-            const own = typeof op.result === `string` && resolve( dirname( op.message_path ) ) === resolve( dirname( op.result ) ) && basename( op.message_path ).endsWith( `.message.txt` )
+            const own = typeof op.result === `string` && op.result.endsWith( `.result.json` )
+                && resolve( op.message_path ) === resolve( dirname( op.result ), basename( op.result ).replace( /\.result\.json$/, `.message.txt` ) )
             if( !isAbsolute( op.message_path ) || !own ) throw new Error( `Invalid message path` )
             try {
                 message = readFileSync( op.message_path, `utf8` )
@@ -240,6 +242,9 @@ export const run_web_op = async ( op, {
             input: { isTTY: false },
         } )
         if( !session ) throw new Error( `The fork did not start` )
+        // An unnamed fork (its parent had no name) titles from the person's words, never the
+        // transcript (native forks open on the parent's turns). Only once it really started
+        if( message && !session.name ) update_thread_meta( session.thread_id || session.babysit_id, { first_message: message }, { root: threads_root } )
         return { message: `Forked into ${ session.name || op.name || session.babysit_id }`, ref: { babysit_id: session.babysit_id, thread_id: session.thread_id || session.babysit_id } }
     }
 

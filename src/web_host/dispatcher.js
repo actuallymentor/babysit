@@ -393,7 +393,7 @@ export const create_dispatcher = ( {
             // Without its own conversation id a handoff would read the newest transcript
             // in a shared store, possibly another thread's
             if( !parent.agent_session_id ) refuse( `That thread has no conversation id yet; try again after its first turn` )
-            if( request.name && /^\d+$/.test( request.name ) ) refuse( `A name cannot be only digits` )
+            if( request.name && /^\d+$/.test( request.name.trim() ) ) refuse( `A name cannot be only digits` )
             if( request.account && !has_accounts( request.agent ) ) refuse( `${ request.agent } sessions have no subscription accounts` )
 
             // Host conversations fork in place: same agent and account, regular mode
@@ -424,7 +424,8 @@ export const create_dispatcher = ( {
                 mkdirSync( ops_dir, { recursive: true, mode: 0o700 } )
                 message_path = join( ops_dir, `${ request.request_id }.message.txt` )
                 writeFileSync( message_path, request.message, { mode: 0o600 } )
-                if( !request.name ) update_thread_meta( babysit_id, { first_message: request.message }, { root: threads_root } )
+                // No first_message meta: a fork is always named (fork_name), so nothing titles from it,
+                // and a fork the child refuses would leave a thread record behind
             }
 
             const flags = Object.fromEntries( [ `agent`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `model`, `effort` ].filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )

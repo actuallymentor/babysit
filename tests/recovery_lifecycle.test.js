@@ -65,6 +65,16 @@ describe( `recovery command contract`, () => {
         } finally { f.dispose() }
     } )
 
+    it( `a Docker replay carries an undelivered initial prompt (a slow start parked it) to the replacement`, async () => {
+        const f = fixture()
+        try {
+            f.session.initial_prompt_state = `pending`
+            f.dependencies.carry_prompt = ( from, to, state ) => f.calls.push( [ `carry_prompt`, from, to, state ] )
+            expect( ( await recover_session( f.session, {}, f.dependencies ) ).status ).toBe( `recovered` )
+            expect( f.calls.filter( call => call[0] === `carry_prompt` ) ).toEqual( [ [ `carry_prompt`, f.session.babysit_id, `new`, `pending` ] ] )
+        } finally { f.dispose() }
+    } )
+
     it( `repairs a surviving agent without replaying or sending continuation`, async () => {
         const f = fixture()
         try {

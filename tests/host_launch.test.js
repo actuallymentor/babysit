@@ -584,6 +584,21 @@ describe( `host launch phases make zero Docker calls`, () => {
         expect( lines.join( `\n` ) ).toContain( `may be asking to trust` )
     } )
 
+    it( `parks the initial prompt on a slow container start too, never drops it`, async () => {
+        const { calls, seams } = harness()
+        const launch = host_launch()
+        await acquire_credentials( launch )
+        await quietly( () => prepare_container( launch, seams ) )
+        launch.initial_prompt = `Build the thing`
+        // Same tail as a Docker launch: only the runtime flag differs past this point
+        launch.mode = { ...launch.mode, host: false }
+
+        const { lines } = await quietly( () => start_tmux_and_prompt( launch, seams ) )
+        expect( calls.filter( call => call.name === `defer_initial_prompt` ).map( call => call.args ) ).toEqual( [ [ `host-test`, `Build the thing` ] ] )
+        expect( calls.some( call => call.name === `send_text` ) ).toBe( false )
+        expect( lines.join( `\n` ) ).toContain( `sends the task once it is` )
+    } )
+
     it( `names the startup dialog on screen when deferring`, async () => {
         const { seams } = harness()
         seams.startup_dialog = async () => `update`
