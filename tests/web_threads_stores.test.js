@@ -255,6 +255,8 @@ describe( `receipts and prefs`, () => {
         expect( read_prefs( { path } ).muted ).toEqual( [ `idle`, `done` ] )
         writeFileSync( path, JSON.stringify( { muted: `idle` } ) )
         expect( read_prefs( { path } ).muted ).toEqual( [ `idle` ] )
+    } )
+
     it( `merges snoozes per thread, null clears, the host stamps at`, () => {
         const path = join( make_directory(), `prefs.json` )
         expect( read_prefs( { path } ).snooze ).toEqual( {} )
