@@ -2,14 +2,14 @@ import { log } from '../utils/log.js'
 import { DEFAULT_REPORT_PROMPT, MAX_REPORT_PROMPT_CHARACTERS } from '../web_bridge/protocol.js'
 
 /**
- * On-demand status report: the person presses "Status report" (or asks a
- * follow-up) and the session's workhorse model answers from the thread's
+ * On-demand side chat: the person sends the default opener (a status report)
+ * or asks anything and the session's workhorse model answers from the thread's
  * own records: recent journal and TL;DRs, plan, where-we're-at, queue and
  * open asks. Never typed into the pane, never automatic. One report in
  * flight per launch; it runs in the background, never on the monitor tick.
  *
- *   first question → JSON { done, now, needs, next }   published as `sections`
- *   follow-up      → free text                          published as `answer`
+ *   bare ask (no question, no chat) → JSON { done, now, needs, next }   published as `sections`
+ *   any question                    → free text                          published as `answer`
  *
  * Prompt = instructions (editable in the web, prefs `report_prompt`) + the
  * thread's records + the answer contract, last so it overrides the instructions.
@@ -58,7 +58,8 @@ export const report_guidance = instructions => clean_text( instructions, MAX_REP
  */
 const compose_report_prompt = ( { instructions = null, name = null, entries = [], plan = [], where = null, summary = null, queue = [], asks = [], question, context = [] }, activity_room ) => {
 
-    const follow_up = context.length > 0
+    // Any question gets a direct answer; only a bare ask is a sectioned status report
+    const follow_up = context.length > 0 || Boolean( question )
     const activity = entries
         .map( entry => `[${ entry.at || `?` }] ${ entry.kind }${ entry.meta?.type ? `/${ entry.meta.type }` : `` }: ${ one_line( entry.text, MAX_ENTRY_CHARS ) }` )
         .join( `\n` )
@@ -83,14 +84,14 @@ ${ activity || `(nothing recorded yet)` }
 </activity>
 
 ${ follow_up
-        ? `Conversation so far:\n${ context.map( turn => `${ turn.role === `user` ? `Person` : `You` }: ${ turn.text }` ).join( `\n\n` ) }\n\nPerson: ${ question || `Go on.` }\n\nAnswer the person directly in plain text (short paragraphs or a short list). No JSON.`
-        : `${ question ? `The person asks: ${ question }\n\n` : `` }Whatever the instructions above say, reply with only JSON, each field a markdown string:
+        ? `${ context.length ? `Conversation so far:\n${ context.map( turn => `${ turn.role === `user` ? `Person` : `You` }: ${ turn.text }` ).join( `\n\n` ) }\n\n` : `` }Person: ${ question || `Go on.` }\n\nAnswer the person directly in plain text (short paragraphs or a short list). No JSON.`
+        : `Whatever the instructions above say, reply with only JSON, each field a markdown string:
 {"done": "...", "now": "...", "needs": "...", "next": "..."}
 
 - done: what the agent has accomplished so far, outcomes first
 - now: what is happening right now, or what it waits for
 - needs: the specific decisions, answers or actions needed from the person; an empty string when none
-- next: the remaining work and what comes after it${ question ? `\n- Fold the answer to the person's question into the most fitting field` : `` }` }`
+- next: the remaining work and what comes after it` }`
 
 }
 
@@ -168,7 +169,7 @@ export const create_reporter = ( { thread_id, model, inputs, on_change = () => {
     }
 
     const run = async ( { request_id, question, context }, started ) => {
-        const follow_up = context.length > 0
+        const follow_up = context.length > 0 || Boolean( question )
         let timer = null
         let call = null
         try {

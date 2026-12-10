@@ -148,7 +148,7 @@ try {
         const terminal = pills.find( pill => pill.label === `Terminal` )
         assert.ok( terminal, `Terminal pill missing` )
         // Rename is an inline pencil; an outdated report pill keeps its "Outdated" badge
-        for( const pill of pills.filter( pill => ![ `Rename thread`, `Status report (outdated)` ].includes( pill.label ) ) ) {
+        for( const pill of pills.filter( pill => ![ `Rename thread`, `Side chat (outdated)` ].includes( pill.label ) ) ) {
             assert.ok( pill.title, `${ pill.label } has no tooltip` )
             assert.equal( pill.text, ``, `${ pill.label } shows a label` )
         }
@@ -444,45 +444,58 @@ try {
         await page.waitForFunction( () => !document.querySelector( `[aria-label="Queued messages"] li` ) )
     } )
 
-    await step( `status report modal: side chat, follow-up with context, kept when closed, Outdated after progress`, async () => {
+    await step( `side chat modal: opens unsent on the editable default, follow-up with context, kept when closed, Outdated after progress`, async () => {
         await go( page, `/t/th-ask` )
-        const report_button = `button[aria-label^="Status report"]`
+        const report_button = `button[aria-label^="Side chat"]`
         await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
         // Where we're at: the current step holds the person's move in amber
         await open_where( page )
         await page.waitForSelector( `dialog[open] [role="note"]` )
         assert.match( await text_of( page, `dialog[open] [role="note"]` ), /compact or comfortable/ )
 
-        // Its footer leads to the report, which opens as its own modal and asks once
-        await click_text( page, `dialog[open] footer button`, `Status report` )
+        // Its footer leads to the side chat, which opens as its own modal and asks nothing yet
+        const before = fixture.requests.filter( request => request.path === `/api/sessions/bs-ask/report` ).length
+        await click_text( page, `dialog[open] footer button`, `Side chat` )
+        await page.waitForSelector( `dialog[open][aria-label="Side chat"]` )
+        await wait( 300 )
+        assert.equal( fixture.requests.filter( request => request.path === `/api/sessions/bs-ask/report` ).length, before )
+        // The default question waits, focused and editable; sent as is it is a plain report
+        assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.value ), `What's going on in this thread?` )
+        assert.equal( await page.evaluate( () => document.activeElement?.getAttribute( `aria-label` ) ), `Side chat question` )
+        // Selected, so typing replaces it
+        assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.selectionEnd - element.selectionStart ), `What's going on in this thread?`.length )
+        // A click into the already-focused opener places the caret (partial edits), then re-select for the next steps
+        await page.click( `[aria-label="Side chat question"]` )
+        assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.selectionEnd - element.selectionStart ), 0 )
+        await page.$eval( `[aria-label="Side chat question"]`, element => element.select() )
+        await page.click( `[aria-label="Send to side chat"]` )
         const first = await posted( request => request.path === `/api/sessions/bs-ask/report` )
         assert.equal( first.body.question, undefined )
         assert.match( first.body.request_id, /^[0-9a-f-]{36}$/ )
-        await page.waitForSelector( `dialog[open][aria-label="Status report"]` )
         await page.waitForSelector( `[aria-label="Suggested follow-ups"]`, { timeout: 8_000 } )
-        const chat = await text_of( page, `[aria-label="Status report chat"]` )
+        const chat = await text_of( page, `[aria-label="Side chat messages"]` )
         for( const section of [ `Done`, `Happening now`, `Needs from you`, `Next`, `compact or comfortable` ] ) assert.match( chat, new RegExp( section ) )
-        assert.match( await text_of( page, `dialog[open][aria-label="Status report"]` ), /Opus 5\.5 · 14 s[\s\S]*Never sent to Claude in the session/ )
+        assert.match( await text_of( page, `dialog[open][aria-label="Side chat"]` ), /Opus 5\.5 · 14 s[\s\S]*Never sent to Claude in the session/ )
 
         // A suggested follow-up carries the question and the chat so far
         await click_text( page, `[aria-label="Suggested follow-ups"] button`, `Any risks?` )
         const follow = await posted( request => request.path === `/api/sessions/bs-ask/report` && request.body.question === `Any risks?` )
         assert.deepEqual( follow.body.context.map( entry => entry.role ), [ `user`, `assistant` ] )
-        await page.waitForFunction( () => document.querySelector( `[aria-label="Status report chat"]` ).textContent.includes( `390px` ), { timeout: 8_000 } )
+        await page.waitForFunction( () => document.querySelector( `[aria-label="Side chat messages"]` ).textContent.includes( `390px` ), { timeout: 8_000 } )
 
         // A failed report says so and offers Retry
-        await page.type( `[aria-label="Ask a follow-up"]`, `Anything odd? [fail]` )
-        await page.click( `[aria-label="Send follow-up"]` )
-        await page.waitForSelector( `[aria-label="Status report chat"] [role="alert"]`, { timeout: 8_000 } )
-        assert.match( await text_of( page, `[aria-label="Status report chat"] [role="alert"]` ), /timed out/ )
+        await page.type( `[aria-label="Side chat question"]`, `Anything odd? [fail]` )
+        await page.click( `[aria-label="Send to side chat"]` )
+        await page.waitForSelector( `[aria-label="Side chat messages"] [role="alert"]`, { timeout: 8_000 } )
+        assert.match( await text_of( page, `[aria-label="Side chat messages"] [role="alert"]` ), /timed out/ )
 
         // Closing keeps the chat: reopening asks nothing new
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
         const asked = fixture.requests.filter( request => request.path === `/api/sessions/bs-ask/report` ).length
         await page.click( report_button )
-        await page.waitForSelector( `dialog[open] [aria-label="Status report chat"]` )
-        assert.match( await text_of( page, `[aria-label="Status report chat"]` ), /390px/ )
+        await page.waitForSelector( `dialog[open] [aria-label="Side chat messages"]` )
+        assert.match( await text_of( page, `[aria-label="Side chat messages"]` ), /390px/ )
         await wait( 300 )
         assert.equal( fixture.requests.filter( request => request.path === `/api/sessions/bs-ask/report` ).length, asked )
         assert.equal( await page.$( `dialog[open] button[title^="The thread moved on"]` ), null )
@@ -492,15 +505,34 @@ try {
         // A finished turn is real progress: the header icon and the modal say Outdated
         fixture.state.threads[ `th-ask` ].entries.push( { id: `outdated-1`, at: new Date().toISOString(), kind: `reply`, text: `Went with comfortable`, turn_id: `reply:outdated-1` } )
         fixture.touch_thread( `th-ask` )
-        await page.waitForSelector( `button[aria-label="Status report (outdated)"]`, { timeout: 8_000 } )
-        assert.match( await text_of( page, `button[aria-label="Status report (outdated)"]` ), /Outdated/ )
+        await page.waitForSelector( `button[aria-label="Side chat (outdated)"]`, { timeout: 8_000 } )
+        assert.match( await text_of( page, `button[aria-label="Side chat (outdated)"]` ), /Outdated/ )
         await page.click( report_button )
         await click_text( page, `dialog[open] button`, `Outdated · New report` )
-        await posted( request => request.path === `/api/sessions/bs-ask/report` && request.body.question === undefined && request.body.request_id !== first.body.request_id )
+        const fresh = await posted( request => request.path === `/api/sessions/bs-ask/report` && request.body.question === undefined && request.body.request_id !== first.body.request_id )
+        assert.equal( fresh.body.context?.length || 0, 0 )
         await page.waitForSelector( `[aria-label="Suggested follow-ups"]`, { timeout: 8_000 } )
         await page.waitForFunction( () => ![ ...document.querySelectorAll( `dialog[open] button` ) ].some( button => button.textContent.includes( `Outdated` ) ) )
+        // The fresh report lands under the conversation; it doesn't wipe it
+        assert.match( await text_of( page, `[aria-label="Side chat messages"]` ), /390px/ )
+
+        // New chat clears the conversation and refills the default without asking
+        const count = fixture.requests.filter( request => request.path === `/api/sessions/bs-ask/report` ).length
+        await page.click( `dialog[open] button[aria-label="New chat"]` )
+        await page.waitForFunction( () => !document.querySelector( `[aria-label="Side chat messages"]` ).textContent.trim() )
+        assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.value ), `What's going on in this thread?` )
+        assert.equal( fixture.requests.filter( request => request.path === `/api/sessions/bs-ask/report` ).length, count )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Side chat question` )
+        assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.selectionEnd - element.selectionStart ), `What's going on in this thread?`.length )
+
+        // An edited opener is the question, with no chat context yet (typing replaces the selected default)
+        await page.keyboard.type( `Is CI green?` )
+        await page.click( `[aria-label="Send to side chat"]` )
+        const opener = await posted( request => request.path === `/api/sessions/bs-ask/report` && request.body.question === `Is CI green?` )
+        assert.equal( opener.body.context?.length || 0, 0 )
+        await page.waitForSelector( `[aria-label="Suggested follow-ups"]`, { timeout: 8_000 } )
         await page.keyboard.press( `Escape` )
-        await page.waitForSelector( `button[aria-label="Status report"]` )
+        await page.waitForSelector( `button[aria-label="Side chat"]` )
 
         // No report capability, no button (header or modal)
         await go( page, `/t/th-done` )
@@ -508,21 +540,22 @@ try {
         assert.equal( await page.$( report_button ), null )
         await open_where( page )
         await page.waitForSelector( `dialog[open][aria-label="Where we're at"]` )
-        assert.doesNotMatch( await text_of( page, `dialog[open][aria-label="Where we're at"]` ), /Status report/ )
+        assert.doesNotMatch( await text_of( page, `dialog[open][aria-label="Where we're at"]` ), /Side chat/ )
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
     } )
 
-    await step( `status report gear: edit the prompt, save to host prefs, reset to default`, async () => {
+    await step( `side chat gear: edit the prompt, save to host prefs, reset to default`, async () => {
         await go( page, `/t/th-run` )
         await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
-        await page.click( `button[aria-label^="Status report"]` )
-        await page.waitForSelector( `dialog[open][aria-label="Status report"]` )
+        await page.click( `button[aria-label^="Side chat"]` )
+        await page.waitForSelector( `dialog[open][aria-label="Side chat"]` )
+        await page.click( `[aria-label="Send to side chat"]` )
         await page.waitForSelector( `[aria-label="Suggested follow-ups"]`, { timeout: 8_000 } )
 
         // The gear swaps the chat for the prompt editor, prefilled with the default
-        await page.click( `dialog[open] button[aria-label="Edit report prompt"]` )
-        await page.waitForSelector( `dialog[open][aria-label="Status report prompt"] textarea` )
+        await page.click( `dialog[open] button[aria-label="Edit side chat prompt"]` )
+        await page.waitForSelector( `dialog[open][aria-label="Side chat prompt"] textarea` )
         const prompt = `dialog[open] textarea#report-prompt`
         assert.match( await page.$eval( prompt, element => element.value ), /^You brief a busy person/ )
         assert.match( await text_of( page, `dialog[open] form label` ), /Instructions · all threads\s*Default$/ )
@@ -534,23 +567,23 @@ try {
         await page.$eval( prompt, element => element.select() )
         await page.keyboard.type( `Answer like a pirate.` )
         assert.match( await text_of( page, `dialog[open] form label` ), /Default/ )
-        await page.click( `dialog[open] button[aria-label="Edit report prompt"]` )
-        await page.waitForSelector( `dialog[open] [aria-label="Status report chat"]` )
+        await page.click( `dialog[open] button[aria-label="Edit side chat prompt"]` )
+        await page.waitForSelector( `dialog[open] [aria-label="Side chat messages"]` )
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
-        await page.click( `button[aria-label^="Status report"]` )
-        await page.click( `dialog[open] button[aria-label="Edit report prompt"]` )
+        await page.click( `button[aria-label^="Side chat"]` )
+        await page.click( `dialog[open] button[aria-label="Edit side chat prompt"]` )
         await page.waitForFunction( css => document.querySelector( css )?.value === `Answer like a pirate.`, { timeout: 5_000 }, prompt )
 
         // Save: one host prefs patch, back on the chat, and the report is Outdated (new prompt)
         await page.click( `dialog[open] form button[type="submit"]` )
-        await page.waitForSelector( `dialog[open][aria-label="Status report"] [aria-label="Status report chat"]` )
+        await page.waitForSelector( `dialog[open][aria-label="Side chat"] [aria-label="Side chat messages"]` )
         const saved = await posted( request => request.path === `/api/host` && request.body?.kind === `prefs` && request.body.patch?.report_prompt === `Answer like a pirate.` )
         assert.deepEqual( Object.keys( saved.body.patch ), [ `report_prompt` ] )
         await page.waitForSelector( `dialog[open] button[title^="The thread moved on"]`, { timeout: 8_000 } )
 
         // Reopening shows the saved prompt; Reset + Save stores null (the default)
-        await page.click( `dialog[open] button[aria-label="Edit report prompt"]` )
+        await page.click( `dialog[open] button[aria-label="Edit side chat prompt"]` )
         await page.waitForFunction( css => document.querySelector( css )?.value === `Answer like a pirate.`, { timeout: 5_000 }, prompt )
         assert.match( await text_of( page, `dialog[open] form label` ), /Custom/ )
         await click_text( page, `dialog[open] form button`, `Reset to default` )
@@ -569,8 +602,8 @@ try {
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
 
         // Another device saves while the editor is open: an untouched draft follows it
-        await page.click( `button[aria-label^="Status report"]` )
-        await page.click( `dialog[open] button[aria-label="Edit report prompt"]` )
+        await page.click( `button[aria-label^="Side chat"]` )
+        await page.click( `dialog[open] button[aria-label="Edit side chat prompt"]` )
         await page.waitForFunction( css => /^You brief a busy person/.test( document.querySelector( css )?.value || `` ), { timeout: 5_000 }, prompt )
         fixture.remote_prefs( { report_prompt: `From the phone.` } )
         await page.waitForFunction( css => document.querySelector( css )?.value === `From the phone.`, { timeout: 8_000 }, prompt )
@@ -580,10 +613,10 @@ try {
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
 
         // An edited draft is kept when another device saves; a notice offers theirs
-        await page.click( `button[aria-label^="Status report"]` )
-        await page.waitForSelector( `dialog[open] [aria-label="Status report chat"]` )
-        await page.type( `dialog[open] input[aria-label="Ask a follow-up"]`, `half typed` )
-        await page.click( `dialog[open] button[aria-label="Edit report prompt"]` )
+        await page.click( `button[aria-label^="Side chat"]` )
+        await page.waitForSelector( `dialog[open] [aria-label="Side chat messages"]` )
+        await page.type( `dialog[open] input[aria-label="Side chat question"]`, `half typed` )
+        await page.click( `dialog[open] button[aria-label="Edit side chat prompt"]` )
         await page.waitForSelector( prompt )
         await page.$eval( prompt, element => element.select() )
         await page.keyboard.type( `Mine.` )
@@ -594,20 +627,20 @@ try {
         await page.waitForFunction( css => document.querySelector( css )?.value === `Theirs.`, {}, prompt )
         // Cancel: back on the chat, the half-typed follow-up still there
         await click_text( page, `dialog[open] form button`, `Cancel` )
-        assert.equal( await page.$eval( `dialog[open] input[aria-label="Ask a follow-up"]`, element => element.value ), `half typed` )
+        assert.equal( await page.$eval( `dialog[open] input[aria-label="Side chat question"]`, element => element.value ), `half typed` )
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
 
         // An older monitor (bs-ask) says its reports keep the default until restarted
         await go( page, `/t/th-ask` )
         await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
-        await page.click( `button[aria-label^="Status report"]` )
-        await page.click( `dialog[open] button[aria-label="Edit report prompt"]` )
+        await page.click( `button[aria-label^="Side chat"]` )
+        await page.click( `dialog[open] button[aria-label="Edit side chat prompt"]` )
         await page.waitForSelector( `dialog[open] textarea#report-prompt` )
         assert.match( await text_of( page, `dialog[open] form` ), /predates custom prompts/ )
         // Cancel goes back to the chat; closing and reopening starts on the chat
         await click_text( page, `dialog[open] form button`, `Cancel` )
-        await page.waitForSelector( `dialog[open] [aria-label="Status report chat"]` )
+        await page.waitForSelector( `dialog[open] [aria-label="Side chat messages"]` )
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
     } )
@@ -2066,7 +2099,8 @@ try {
         assert.equal( await phone.$( `aside[aria-label="Where we're at"]` ), null )
         await open_where( phone )
         await phone.waitForSelector( `dialog[open] [aria-label="Plan"] li` )
-        await click_text( phone, `dialog[open] footer button`, `Status report` )
+        await click_text( phone, `dialog[open] footer button`, `Side chat` )
+        await phone.click( `dialog[open] [aria-label="Send to side chat"]` )
         await phone.waitForSelector( `dialog[open] [aria-label="Suggested follow-ups"]`, { timeout: 8_000 } )
         assert.equal( await phone.evaluate( () => document.documentElement.scrollWidth <= innerWidth ), true )
         await phone.keyboard.press( `Escape` )

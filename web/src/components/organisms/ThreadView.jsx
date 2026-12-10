@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { AppWindow, ArrowRight, BellOff, Bot, Check, ChevronLeft, ClipboardList, Clock, Files, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
+import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronLeft, Clock, Files, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
@@ -36,7 +36,7 @@ import { ago, AGENT_NAMES, duration, compact_number, model_label } from '../../m
 import { use_draft } from '../../hooks/use_draft.js'
 import { use_desktop } from '../../hooks/use_media.js'
 
-// The conversation column; where we're at (⋯ menu) and the status report (header icon) open as modals
+// The conversation column; where we're at (⋯ menu) and the side chat (header icon) open as modals
 const Page = styled.div`
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -75,7 +75,7 @@ const TitleRow = styled.div`
     > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
 `
 
-// Terminal, Status report, Mark read, Archive, Close and ⋯ at the row's end
+// Terminal, Side chat, Mark read, Archive, Close and ⋯ at the row's end
 const Actions = styled.div`
     align-items: center;
     display: flex;
@@ -508,7 +508,7 @@ const progress_of = ( session, doc, row ) => {
 }
 
 /**
- * One thread as a conversation: header (Where we're at and Status report open as modals),
+ * One thread as a conversation: header (Where we're at and Side chat open as modals),
  * asks, then the stream (oldest at the top, latest reply right above the
  * composer). The queue is a chip in the composer row that opens the list.
  * Works for live threads and, read-mostly, for closed ones from history
@@ -536,10 +536,10 @@ export function ThreadView( { thread_id } ) {
     const resuming_ref = useRef( resume_at !== null )
     // Follow new messages while you are at the bottom, as a messenger does
     const stick_ref = useRef( resume_at === null )
-    // Where we're at (⋯ menu) / Status report (header icon) open as modals, one at a time.
+    // Where we're at (⋯ menu) / Side chat (header icon) open as modals, one at a time.
     // Per thread and kept across an update reload (use_draft), like Thread info and the queue
     const [ modal, set_modal ] = use_draft( `modal:${ thread_id }`, null )
-    // The status report modal's gear: edit the prompt instead of reading the report
+    // The side chat modal's gear: edit the prompt instead of reading the chat
     const [ prompt_open, set_prompt_open ] = use_draft( `report-prompt-open:${ thread_id }`, false )
     // Thread info (name, account, uptime, tokens, tags): ⋯ → Thread info…
     const [ info, set_info ] = use_draft( `info:${ thread_id }`, false )
@@ -576,7 +576,7 @@ export function ThreadView( { thread_id } ) {
 
     // The detail has the queue items, plan and last reply; the summary is fresher for state
     const session = summary_session && merge_session( summary_session, detail?.session )
-    // Status report side chat: kept while the modal is closed, outdated once the thread
+    // Side chat: kept while the modal is closed, outdated once the thread
     // makes real progress (a plan step, a finished turn, needing you or getting stuck)
     // A saved prompt change counts too (on monitors that read it): Outdated offers a report with the new prompt
     const prompt_mark = can( session, `report_prompt` ) ? effective_report_prompt( model.prefs.report_prompt ) : ``
@@ -737,16 +737,14 @@ export function ThreadView( { thread_id } ) {
     const where_at = where?.at || session?.summary_at || null
     const agent_name = AGENT_NAMES[ agent ] || agent || `The agent`
     const can_report = Boolean( session?.live ) && can( session, `report` )
-    const report_label = report.outdated ? `Status report (outdated)` : `Status report`
+    const report_label = report.outdated ? `Side chat (outdated)` : `Side chat`
     const where_shown = Boolean( where || summary || plan.length || refresh.available )
     // What this thread published (pages, files): header pill + ⋯ item, on dispatchers that serve them
     const artifacts_shown = artifacts_on( model.fleet )
     const artifact_count = artifacts_shown ? model.artifacts.filter( artifact => artifact.thread_id === thread_id ).length : 0
     const open_artifacts = artifacts_shown ? () => set_ui( { artifacts: thread_id } ) : null
-    const open_report = () => {
-        set_modal( `report` )
-        if( !report.started ) report.ask()
-    }
+    // Opening asks nothing: the chat starts on an editable default question
+    const open_report = () => set_modal( `report` )
     // The running turn's card: plan step and elapsed time
     const active_index = plan.findIndex( step => step.status === `active` )
     const live = working ? {
@@ -774,7 +772,7 @@ export function ThreadView( { thread_id } ) {
                         { ( desktop || !has_note ) && <NoteButton has_note={ has_note } open={ () => get_state().ui.note_edit === thread_id ? document.querySelector( `textarea[data-note]` )?.focus() : set_ui( { note_edit: thread_id } ) } /> }
                         { session?.live && <Pill $bare aria-label="Terminal" onClick={ () => set_ui( { terminal: session.session_id, typing: can( session, `typing` ) } ) } title="Terminal" type="button"><SquareTerminal aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { can_report && <Pill $bare aria-label={ report_label } onClick={ open_report } title={ report_label } type="button">
-                            <ReportIcon><ClipboardList aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true">Outdated</OutdatedPill> }</ReportIcon>
+                            <ReportIcon><BotMessageSquare aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true">Outdated</OutdatedPill> }</ReportIcon>
                         </Pill> }
                         { /* Phones keep the title readable: Artifacts stays in ⋯ there */ }
                         { artifact_count > 0 && desktop && <Pill $bare aria-label={ `Artifacts (${ artifact_count })` } onClick={ open_artifacts } title="Artifacts" type="button">
@@ -893,23 +891,23 @@ export function ThreadView( { thread_id } ) {
                 <p>{ session?.live
                     ? where_at || refresh.busy ? <UpdatedAt at={ where_at } busy={ refresh.busy } /> : `Rebuilt each turn`
                     : <>{ where_at ? <UpdatedAt at={ where_at } label="Last summary" /> : `Last summary` }. Nothing is running.</> }</p>
-                { can_report && <Button $quiet onClick={ open_report } type="button"><ClipboardList aria-hidden="true" strokeWidth={ 1.5 } />Status report{ report.outdated && <OutdatedPill>Outdated</OutdatedPill> }</Button> }
+                { can_report && <Button $quiet onClick={ open_report } type="button"><BotMessageSquare aria-hidden="true" strokeWidth={ 1.5 } />Side chat{ report.outdated && <OutdatedPill>Outdated</OutdatedPill> }</Button> }
                 <RefreshButton at={ where_at } refresh={ refresh } />
             </WhereFoot>
         </Sheet> }
 
-        { /* Status report: a side chat with a workhorse model, kept while closed */ }
+        { /* Side chat with a workhorse model about this thread, kept while closed */ }
         { /* The gear swaps in the prompt editor; saving or cancelling comes back to the chat */ }
         { modal === `report` && can_report && <Sheet
-            actions={ <Button $bare $icon aria-label="Edit report prompt" aria-pressed={ prompt_open } onClick={ () => set_prompt_open( open => !open ) } title="Edit report prompt" type="button"><Settings aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
+            actions={ <Button $bare $icon aria-label="Edit side chat prompt" aria-pressed={ prompt_open } onClick={ () => set_prompt_open( open => !open ) } title="Edit side chat prompt" type="button"><Settings aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
             close={ () => set_modal( null ) }
-            title={ prompt_open ? `Status report prompt` : `Status report` }
+            title={ prompt_open ? `Side chat prompt` : `Side chat` }
             width="56rem"
         >
             <section style={ { height: `min(44rem, calc(100dvh - 10rem))` } }>
                 { prompt_open && <ReportPrompt custom={ model.prefs.report_prompt } done={ () => set_prompt_open( false ) } supported={ can( session, `report_prompt` ) } /> }
                 { /* Hidden, not unmounted: a half-typed follow-up survives the gear */ }
-                <div hidden={ prompt_open } style={ { height: `100%` } }><StatusReport agent={ agent_name } report={ report } /></div>
+                <div hidden={ prompt_open } style={ { height: `100%` } }><StatusReport agent={ agent_name } autofocus={ desktop } report={ report } /></div>
             </section>
         </Sheet> }
 
