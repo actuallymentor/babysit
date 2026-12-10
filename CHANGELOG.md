@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.40.3 — 2026-12-10
+
+### Fixed
+- Web: pinch-zoomed pages pan again over the thread timeline and Board columns (they were frozen there; you had to zoom out to move)
+- Web: trackpad / Magic Mouse swipe-back works with the pointer over the thread timeline. Popovers, the queue panel, note peek and the status-report chat keep vertical scroll containment only
+
 ## 2.40.2 — 2026-12-10
 
 ### Fixed

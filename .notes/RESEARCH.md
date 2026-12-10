@@ -331,3 +331,8 @@ Fake Anthropic server + real CLIs in a private tmux socket (scratch: SSE text/to
   - Pickers: "Switch Model" / "Set Effort", each followed by `Keyboard:`.
   - Exit prints `agy --conversation=<uuid>`.
 - CLI: `agy models` prints `slug\tName`; `--model` takes a slug, family or name; `--effort` takes low…max. `agy usage --json` needs a Google login, and its schema is unverified, so the parser goes by shape. There is no CLI fork (only the in-app `/fork`).
+
+## Claude Code 2.1.341 dialog layout (2026-12-10)
+- Permission dialogs: numbered options kept (`❯ 1. Yes`), footer now lowercase: `tab to amend · ctrl+x r to report unwanted prompt · esc to cancel`. Case-sensitive `Esc to` misses it → YOLO stops answering (issue #39).
+- Folder trust: options unnumbered (`❯ No, exit` / `Yes, I trust this folder`), footer `enter to confirm · esc to cancel`.
+- Capture a live dialog without the host: run `claude` in a local `tmux new-session -d` inside the container and `tmux capture-pane -p`.

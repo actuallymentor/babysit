@@ -23,7 +23,8 @@ const Peek = styled.div`
     max-width: 18rem;
     /* Clamped to the screen by inline max-height: a tall note scrolls inside (hoverable) */
     overflow-y: auto;
-    overscroll-behavior: contain;
+    /* Vertical only: an x-axis contain blocks pinch-zoom panning and swipe-back over this box */
+    overscroll-behavior-y: contain;
     padding: 0.5rem 0.75rem;
     position: fixed;
     z-index: 40;

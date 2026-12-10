@@ -50,7 +50,6 @@ const Column = styled.section`
     gap: 0.5rem;
     min-height: 0;
     overflow-y: auto;
-    overscroll-behavior: contain;
     padding: 0 0.75rem 0.75rem;
 
     @media (max-width: 64rem) { overflow-y: visible; }
