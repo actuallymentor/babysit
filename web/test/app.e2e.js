@@ -630,10 +630,14 @@ try {
         // Name lives under Options; agent is the ▾ in the message bar
         await page.click( `dialog [aria-controls="launch-options"]` )
         await page.type( `#thread-name`, `retry-logs` )
-        await page.click( `dialog button[aria-label^="Agent"]` )
-        await click_text( page, `dialog [role="menuitemradio"]`, `Codex` )
+        // By keyboard: focus lands on the checked agent, ↓ walks, Enter picks, focus returns to the trigger
+        await page.focus( `dialog button[aria-label^="Agent"]` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `role` ) === `menuitemradio` && document.activeElement.textContent.includes( `Claude` ) )
+        await page.keyboard.press( `ArrowDown` )
+        await page.keyboard.press( `Enter` )
         await page.waitForFunction( () => document.querySelector( `dialog button[aria-label^="Agent"]` ).textContent.includes( `Codex` ) )
-        await page.focus( `#first-message` )
+        assert.match( await page.evaluate( () => document.activeElement?.getAttribute( `aria-label` ) ), /^Agent/ )
         // ⌘S launches like the button
         await page.keyboard.down( `Meta` )
         await page.keyboard.press( `KeyS` )
@@ -712,7 +716,7 @@ try {
         await page.click( `dialog button[aria-label="Saved prompts"]` )
         await page.waitForSelector( `dialog [role="menu"][aria-label="Saved prompts"]` )
         assert.match( await text_of( page, `dialog [role="menu"][aria-label="Saved prompts"]` ), /Edit prompts/ )
-        await click_text( page, `dialog [role="menuitemradio"]`, `Continue` )
+        await click_text( page, `dialog [role="menu"] [role="menuitem"]`, `Continue` )
         // Appended below what was typed, focus back in the box
         await page.waitForFunction( () => document.querySelector( `#first-message` ).value === `Context\n\nKeep going` )
         await page.waitForFunction( () => document.activeElement?.id === `first-message` )
@@ -722,6 +726,14 @@ try {
         await page.waitForFunction( () => document.querySelector( `#first-message` ).value === `Context\n\nKeep going\n\nKeep going` )
         await wait( 200 )
         assert.equal( host_posts( `launch` ).length, launches )
+        // Escape with a menu open closes the menu only: the sheet and its text stay
+        await page.click( `dialog button[aria-label^="Agent"]` )
+        await page.waitForSelector( `dialog [role="menu"][aria-label="Agent"]` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog [role="menu"]` ) )
+        await wait( 200 )
+        assert.ok( await page.$( `dialog[open]` ) )
+        assert.match( await page.$eval( `#first-message`, box => box.value ), /^Context/ )
         // Name and Preset only show inside Options
         assert.equal( await page.$( `#thread-name` ), null )
         assert.equal( await page.$( `dialog button[title="Presets"]` ), null )

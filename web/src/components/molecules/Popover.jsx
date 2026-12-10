@@ -155,6 +155,66 @@ export function MenuItems( { items, done, nested = false } ) {
 }
 
 /**
+ * Keyboard and outside-click behaviour for an open ▾ menu: focus lands on the
+ * checked item (else the first), ↑/↓ wrap, Tab leaves and Escape closes (both
+ * hand focus back to the trigger), pointer-down outside closes. Listeners
+ * live only while open, so Escape otherwise still reaches sheets and dialogs.
+ * @param {Object} options
+ * @param {boolean} options.open
+ * @param {Function} options.close
+ * @param {Object} options.trigger_ref - The ▾ button
+ * @param {Object} options.menu_ref - The list
+ * @param {Object} [options.anchor_ref] - Wrapper whose clicks count as inside
+ */
+export const use_menu_keys = ( { open, close, trigger_ref, menu_ref, anchor_ref } ) => {
+
+    // Latest close in a ref: the listeners live across renders
+    const close_ref = useRef( close )
+    close_ref.current = close
+
+    useEffect( () => {
+        if( !open ) return
+        const buttons = () => [ ...menu_ref.current?.querySelectorAll( `button:not(:disabled)` ) || [] ]
+
+        // Next frame: the menu is placed and visible by then
+        const frame = requestAnimationFrame( () => {
+            const first = menu_ref.current?.querySelector( `button[aria-checked="true"]` ) || buttons()[ 0 ]
+            first?.focus( { preventScroll: true } )
+        } )
+
+        const outside = event => ![ anchor_ref?.current, trigger_ref.current, menu_ref.current ].some( node => node?.contains( event.target ) ) && close_ref.current()
+        const keys = event => {
+            // Escape closes the menu only: a surrounding <dialog> must not cancel too
+            if( event.key === `Escape` ) {
+                event.preventDefault()
+                event.stopPropagation()
+                close_ref.current()
+                return trigger_ref.current?.focus()
+            }
+            // Tab leaves the menu: close it and carry on from the trigger
+            if( event.key === `Tab` ) {
+                close_ref.current()
+                return trigger_ref.current?.focus()
+            }
+            if( ![ `ArrowDown`, `ArrowUp` ].includes( event.key ) ) return
+            event.preventDefault()
+            const list = buttons()
+            const at = list.indexOf( document.activeElement )
+            list[ ( at + ( event.key === `ArrowDown` ? 1 : -1 ) + list.length ) % list.length ]?.focus()
+        }
+
+        document.addEventListener( `pointerdown`, outside )
+        document.addEventListener( `keydown`, keys, true )
+        return () => {
+            cancelAnimationFrame( frame )
+            document.removeEventListener( `pointerdown`, outside )
+            document.removeEventListener( `keydown`, keys, true )
+        }
+    }, [ open ] )
+
+}
+
+/**
  * ⋯ button with a dropdown menu: outside click and Escape close it, arrows walk it.
  * @param {Object} props
  * @param {string} props.label - Accessible name of the trigger and menu
@@ -194,38 +254,7 @@ export function Popover( { label, items, children, button = {}, nested = false }
         }
     }, [ open ] )
 
-    useEffect( () => {
-        if( !open ) return
-        // Next frame: the menu is placed and visible by then
-        const frame = requestAnimationFrame( () => menu_ref.current?.querySelector( `button:not(:disabled)` )?.focus( { preventScroll: true } ) )
-
-        const outside = event => ![ anchor_ref.current, menu_ref.current ].some( node => node?.contains( event.target ) ) && set_open( false )
-        const keys = event => {
-            if( event.key === `Escape` ) {
-                event.stopPropagation()
-                set_open( false )
-                return trigger_ref.current?.focus()
-            }
-            // Tab leaves the menu: close it and carry on from the trigger
-            if( event.key === `Tab` ) {
-                set_open( false )
-                return trigger_ref.current?.focus()
-            }
-            if( ![ `ArrowDown`, `ArrowUp` ].includes( event.key ) ) return
-            event.preventDefault()
-            const buttons = [ ...menu_ref.current?.querySelectorAll( `button:not(:disabled)` ) || [] ]
-            const at = buttons.indexOf( document.activeElement )
-            buttons[ ( at + ( event.key === `ArrowDown` ? 1 : -1 ) + buttons.length ) % buttons.length ]?.focus()
-        }
-
-        document.addEventListener( `pointerdown`, outside )
-        document.addEventListener( `keydown`, keys, true )
-        return () => {
-            cancelAnimationFrame( frame )
-            document.removeEventListener( `pointerdown`, outside )
-            document.removeEventListener( `keydown`, keys, true )
-        }
-    }, [ open ] )
+    use_menu_keys( { open, close: () => set_open( false ), trigger_ref, menu_ref, anchor_ref } )
 
     return <Anchor ref={ anchor_ref }>
         <Button $bare $icon { ...button } aria-expanded={ open } aria-haspopup="menu" aria-label={ label } onClick={ event => {

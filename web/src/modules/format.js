@@ -79,6 +79,16 @@ export const day_time = at => {
 
 export const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode`, antigravity: `Antigravity` }
 
+/**
+ * Menu hint for a saved prompt: its first line, unless that just repeats the name.
+ * @param {{ name: string, body: string }} prompt
+ * @returns {string|undefined}
+ */
+export const prompt_hint = prompt => {
+    const line = prompt.body.trim().split( `\n` )[ 0 ].slice( 0, 60 )
+    return line !== prompt.name ? line : undefined
+}
+
 const capitalise = word => `${ word.charAt( 0 ).toUpperCase() }${ word.slice( 1 ) }`
 
 /**

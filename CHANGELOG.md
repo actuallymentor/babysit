@@ -7,6 +7,8 @@
 
 ### Changed
 - Web new-thread sheet: first message is a composer box with Agent ▾ in its bar; Name and Preset moved under Options (threads name themselves); the Options line also shows a set name or preset
+- Web ▾ menus share one keyboard model (focus on the checked item, ↑/↓, Tab out, Escape closes only the menu and refocuses its trigger); a pick keeps ⌘/Ctrl+Enter working
+- New-thread sheet shows the byte count near the 16 KiB cap and won't launch past it
 
 ## 2.34.2 — 2026-12-09
 

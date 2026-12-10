@@ -6,6 +6,9 @@ import { api } from './api.js'
 import { normalize_question } from './question.js'
 import { SECTION_IDS, normalize_section } from './sections.js'
 
+// Host cap on one message (src/web_bridge/protocol.js MAX_TEXT_BYTES): composer and launch
+export const MAX_TEXT_BYTES = 16_384
+
 // ── Small helpers ───────────────────────────────────────────────────
 
 const text = value => typeof value === `string` ? value : ``

@@ -8,9 +8,11 @@ import { Notice } from '../atoms/Notice.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { Switch } from '../atoms/Switch.jsx'
+import { use_menu_keys } from '../molecules/Popover.jsx'
+import { MAX_TEXT_BYTES } from '../../modules/data.js'
 import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
-import { AGENT_NAMES, ago, shortcut_hint } from '../../modules/format.js'
+import { AGENT_NAMES, ago, prompt_hint, shortcut_hint } from '../../modules/format.js'
 
 const Field = styled.div`
     display: grid;
@@ -161,7 +163,9 @@ const MessageBox = styled.div`
     }
     /* The box draws the one focus halo */
     textarea:focus-visible { box-shadow: none; }
-    > div { align-items: center; display: flex; gap: 0.5rem; justify-content: space-between; padding: 0 0.375rem 0.375rem; }
+    > div { align-items: center; display: flex; gap: 0.5rem; padding: 0 0.375rem 0.375rem; }
+    /* Agent ▾ sits right, with or without prompts on the left */
+    > div > :last-child { margin-left: auto; }
 `
 
 // Saved prompt pill: the composer's ⚡ name + ▾, outline, the name gives way first
@@ -293,13 +297,7 @@ const Code = styled.pre`
 `
 
 const MODES = [ [ `regular`, `Regular` ], [ `sandbox`, `Sandbox` ], [ `mudbox`, `Mudbox` ] ]
-const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
-
-// Menu hint for a saved prompt: its first line, unless that is just the name again
-const first_line = prompt => {
-    const line = prompt.body.trim().split( `\n` )[ 0 ].slice( 0, 60 )
-    return line !== prompt.name ? line : undefined
-}
+const AGENTS = Object.keys( AGENT_NAMES )
 
 // Busiest window decides headroom: a 90%-used weekly limit blocks a fresh 5-hour one
 const used_of = entry => Math.max( 0, ...( entry.limits || [] ).map( limit => limit.used_percent ?? ( limit.remaining_percent !== null && limit.remaining_percent !== undefined ? 100 - limit.remaining_percent : 0 ) ) )
@@ -521,9 +519,9 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
 }
 
 /**
- * ▾ menu kept inside the sheet. Items with `checked` act as radios (a check
- * marks the picked one); `divider` draws a hairline above an item.
- * Outside pointer-down or Escape closes it.
+ * ▾ menu kept inside the sheet, with the app's menu keys (use_menu_keys).
+ * Items with `checked` are radios; `divider` draws a hairline above an item.
+ * Pass the Check icon yourself to mark the picked one.
  * @param {Object} props
  * @param {string} props.label - Accessible name of the menu
  * @param {Object[]} props.items - `{ id, label, icon, run, hint?, checked?, divider? }`
@@ -535,28 +533,25 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
 function InlineMenu( { label, items, button = {}, align = `right`, up = false, children } ) {
 
     const [ open, set_open ] = useState( false )
-    const ref = useRef( null )
-    use_outside( open, ref, () => set_open( false ) )
+    const anchor_ref = useRef( null )
+    const trigger_ref = useRef( null )
+    const menu_ref = useRef( null )
+    use_menu_keys( { open, close: () => set_open( false ), trigger_ref, menu_ref, anchor_ref } )
 
-    // Escape closes the list, not the whole sheet
-    const escape = event => {
-        if( event.key !== `Escape` || !open ) return
-        event.preventDefault()
-        event.stopPropagation()
-        set_open( false )
-    }
-
-    return <MenuBox $align={ align } $up={ up } onKeyDown={ escape } ref={ ref }>
-        <Button $quiet aria-expanded={ open } aria-haspopup="menu" onClick={ () => set_open( !open ) } title={ label } type="button" { ...button }>{ children }</Button>
-        { open && <div aria-label={ label } role="menu">
+    return <MenuBox $align={ align } $up={ up } ref={ anchor_ref }>
+        <Button $quiet aria-expanded={ open } aria-haspopup="menu" onClick={ () => set_open( !open ) } ref={ trigger_ref } title={ label } type="button" { ...button }>{ children }</Button>
+        { open && <div aria-label={ label } ref={ menu_ref } role="menu">
             { items.map( ( { id, label: text, icon: Icon, run, hint, checked, divider } ) => <Fragment key={ id }>
                 { divider && <hr /> }
                 <button aria-checked={ checked } onClick={ () => {
-                    run()
+                    // Focus back on the trigger first: the item unmounts, and focus on
+                    // <body> would miss the form's ⌘/Ctrl+Enter. A run that moves focus wins
+                    trigger_ref.current?.focus()
                     set_open( false )
+                    run()
                 } } role={ checked === undefined ? `menuitem` : `menuitemradio` } type="button"
                 >
-                    { checked ? <Check aria-hidden="true" strokeWidth={ 1.5 } /> : <Icon aria-hidden="true" strokeWidth={ 1.5 } /> }{ text }{ hint && <small>{ hint }</small> }
+                    <Icon aria-hidden="true" strokeWidth={ 1.5 } />{ text }{ hint && <small>{ hint }</small> }
                 </button>
             </Fragment> ) }
         </div> }
@@ -636,8 +631,10 @@ export function NewThreadSheet( { prefill } ) {
 
     // A pick fills the message (appended below anything typed); Launch starts it
     const use_prompt = prompt => {
-        set_message( current => current.trim() ? `${ current.trimEnd() }\n\n${ prompt.body }` : prompt.body )
-        if( prompt.id !== prefs?.last_prompt ) patch_prefs( { last_prompt: prompt.id } )
+        const body = prompt.body.trim()
+        set_message( current => current.trim() ? `${ current.trimEnd() }\n\n${ body }` : body )
+        // Always: another device may have moved the default since
+        patch_prefs( { last_prompt: prompt.id } )
         requestAnimationFrame( () => {
             const box = message_ref.current
             box?.focus()
@@ -645,18 +642,31 @@ export function NewThreadSheet( { prefill } ) {
         } )
     }
     const prompt_items = [
-        ...prompts.map( prompt => ( { id: prompt.id, label: prompt.name, hint: first_line( prompt ), icon: Zap, checked: prompt === current_prompt, run: () => use_prompt( prompt ) } ) ),
-        { id: `edit`, label: `Edit prompts…`, icon: Pencil, divider: prompts.length > 0, run: () => set_ui( { prompts: true } ) },
+        // Actions, not radios: a check only marks the pill's current prompt
+        ...prompts.map( prompt => ( { id: `prompt-${ prompt.id }`, label: prompt.name, hint: prompt_hint( prompt ), icon: prompt === current_prompt ? Check : Zap, run: () => use_prompt( prompt ) } ) ),
+        { id: `prompts-edit`, label: `Edit prompts…`, icon: Pencil, divider: prompts.length > 0, run: () => set_ui( { prompts: true } ) },
     ]
-    const agent_items = AGENTS.map( value => ( { id: value, label: AGENT_NAMES[ value ], icon: Bot, checked: value === agent, run: () => {
+    const agent_items = AGENTS.map( value => ( { id: value, label: AGENT_NAMES[ value ], icon: value === agent ? Check : Bot, checked: value === agent, run: () => {
         set_agent( value )
         set_account( null )
     } } ) )
     // Picking the checked preset again clears it; one from another repo switches repo
-    const preset_items = presets.map( entry => ( { id: entry.id, label: entry.label, hint: entry.repo_label || undefined, icon: Sparkles, checked: entry.id === preset_id, run: () => {
+    const preset_items = presets.map( entry => ( { id: entry.id, label: entry.label, hint: entry.repo_label || undefined, icon: entry.id === preset_id ? Check : Sparkles, checked: entry.id === preset_id, run: () => {
         set_preset_id( entry.id === preset_id ? null : entry.id )
         if( entry.id !== preset_id ) set_repo_key( entry.repo_key )
     } } ) )
+
+    // The host refuses a first message over its cap: say so before Launch does
+    const bytes = new TextEncoder().encode( message ).length
+    const too_long = bytes > MAX_TEXT_BYTES
+
+    // Saved prompt control: the pill + ▾ once any exist, else a button to make one
+    const prompt_control = can_prompt && ( current_prompt
+        ? <Quick>
+            <Button $quiet onClick={ () => use_prompt( current_prompt ) } title={ `Use “${ current_prompt.name }”` } type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>{ current_prompt.name }</span></Button>
+            <InlineMenu align="left" button={ { $icon: true, 'aria-label': `Saved prompts` } } items={ prompt_items } label="Saved prompts" up><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></InlineMenu>
+        </Quick>
+        : <Button $quiet onClick={ () => set_ui( { prompts: true } ) } title="Saved prompts" type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } />Prompts</Button> )
 
     const summary = [
         name.trim() && `“${ name.trim() }”`,
@@ -673,7 +683,7 @@ export function NewThreadSheet( { prefill } ) {
 
     const submit = async event => {
         event.preventDefault()
-        if( !known_repo || busy ) return
+        if( !known_repo || busy || too_long ) return
         set_busy( true )
         const fields = {
             repo_key: known_repo.key,
@@ -737,16 +747,10 @@ export function NewThreadSheet( { prefill } ) {
 
             { /* First message as a composer: the actual work, with prompts and agent in its bar */ }
             <MessageBox>
-                <textarea aria-label="First message" id="first-message" onChange={ event => set_message( event.target.value ) } placeholder="What should it work on? (optional)" ref={ message_ref } value={ message } />
+                <textarea aria-invalid={ too_long } aria-label="First message" id="first-message" onChange={ event => set_message( event.target.value ) } placeholder="What should it work on? (optional)" ref={ message_ref } value={ message } />
                 <div>
-                    { can_prompt ? current_prompt
-                        ? <Quick>
-                            <Button $quiet onClick={ () => use_prompt( current_prompt ) } title={ `Use “${ current_prompt.name }”` } type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>{ current_prompt.name }</span></Button>
-                            <InlineMenu align="left" up button={ { $icon: true, 'aria-label': `Saved prompts` } } items={ prompt_items } label="Saved prompts"><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></InlineMenu>
-                        </Quick>
-                        : <Button $quiet onClick={ () => set_ui( { prompts: true } ) } title="Saved prompts" type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } />Prompts</Button>
-                        : <span /> }
-                    <InlineMenu up button={ { 'aria-label': `Agent: ${ AGENT_NAMES[ agent ] }` } } items={ agent_items } label="Agent">
+                    { prompt_control }
+                    <InlineMenu button={ { 'aria-label': `Agent: ${ AGENT_NAMES[ agent ] }` } } items={ agent_items } label="Agent" up>
                         { AGENT_NAMES[ agent ] }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
                     </InlineMenu>
                 </div>
@@ -767,7 +771,7 @@ export function NewThreadSheet( { prefill } ) {
                     { presets.length > 0 && <Field>
                         <span>Preset</span>
                         <div>
-                            <InlineMenu align="left" items={ preset_items } label="Presets">
+                            <InlineMenu align="left" button={ { 'aria-label': `Preset: ${ preset?.label || `None` }` } } items={ preset_items } label="Presets">
                                 <Sparkles aria-hidden="true" strokeWidth={ 1.5 } />{ preset ? preset.label : `None` }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
                             </InlineMenu>
                         </div>
@@ -811,8 +815,8 @@ export function NewThreadSheet( { prefill } ) {
             </Options>
 
             <Footer>
-                <span>{ known_repo ? <>In { known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span>
-                <Button disabled={ !known_repo || busy } type="submit"><Rocket aria-hidden="true" strokeWidth={ 1.5 } />{ busy ? `Launching…` : `Launch` }</Button>
+                <span role="status">{ bytes > MAX_TEXT_BYTES * 0.9 ? `${ bytes.toLocaleString() } / 16,384 bytes` : known_repo ? <>In { known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span>
+                <Button disabled={ !known_repo || busy || too_long } type="submit"><Rocket aria-hidden="true" strokeWidth={ 1.5 } />{ busy ? `Launching…` : `Launch` }</Button>
             </Footer>
 
         </form>
