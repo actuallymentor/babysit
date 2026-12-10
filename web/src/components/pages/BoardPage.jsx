@@ -93,7 +93,7 @@ export function BoardColumns() {
     return <Columns>
         { BOARD_COLUMNS.map( column => {
             const rows = column === `needs` ? model.needs : model.board.filter( row => board_column( row ) === column )
-            return <Column aria-label={ COLUMN_TITLES[ column ] } key={ column }>
+            return <Column aria-label={ COLUMN_TITLES[ column ] } data-resume-scroll={ `board-${ column }` } key={ column }>
                 <h2>{ COLUMN_TITLES[ column ] } · { rows.length }</h2>
                 { rows.map( row => <ThreadCard key={ row.thread_id } row={ row } /> ) }
             </Column>

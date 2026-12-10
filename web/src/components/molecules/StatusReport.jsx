@@ -246,7 +246,8 @@ export function StatusReport( { report, agent } ) {
         set_question( `` )
     }
 
-    return <Wrap>
+    // Its conversation is component state: updates wait while one is under way
+    return <Wrap data-unsaved={ messages.length > 1 || status === `pending` ? true : undefined }>
 
         <header>
             { /* The thread moved on since the last fresh report: one click gets a new one */ }

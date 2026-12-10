@@ -44,7 +44,8 @@ const track_activity = () => {
     const type = () => Object.assign( activity, { at: Date.now(), typed_at: Date.now() } )
     const options = { capture: true, passive: true }
     ;[ `wheel`, `touchmove` ].forEach( name => window.addEventListener( name, touch, options ) )
-    ;[ `keydown`, `input` ].forEach( name => window.addEventListener( name, type, options ) )
+    // Trusted only: a restore refilling fields is not the person typing
+    ;[ `keydown`, `input` ].forEach( name => window.addEventListener( name, event => event.isTrusted && type(), options ) )
     window.addEventListener( `pointerdown`, () => Object.assign( activity, { pressing: true, at: Date.now() } ), options )
     window.addEventListener( `pointerup`, () => Object.assign( activity, { pressing: false, at: Date.now() } ), options )
     window.addEventListener( `pointercancel`, () => activity.pressing = false, options )
@@ -66,15 +67,16 @@ const track_activity = () => {
  * - a hidden page goes at once
  * - a visible one goes with a navigation: right after moving to another
  *   page (NAV_WINDOW_MS, unless typing started), the reload reads as part of
- *   that page load. Or, as a last resort, after IDLE_MS untouched. Reading
- *   never counts as a break, so a page never reloads under someone's eyes.
+ *   that page load. Or, as a last resort, after IDLE_MS untouched with no
+ *   sheet open (someone may be reading one). Reading never counts as a break.
  */
 const can_swap = () => {
     if( get_state().ui.confirm || document.querySelector( `[data-unsaved]` ) || writes_in_flight() ) return false
     if( activity.composing || activity.pressing ) return false
     if( document.visibilityState === `hidden` ) return true
     const just_moved = Date.now() - activity.nav_at < NAV_WINDOW_MS && activity.typed_at <= activity.nav_at
-    return just_moved || Date.now() - activity.at >= IDLE_MS
+    const left_alone = Date.now() - activity.at >= IDLE_MS && !document.querySelector( `dialog[open]` )
+    return just_moved || left_alone
 }
 
 // ── Applying updates ────────────────────────────────────────────────

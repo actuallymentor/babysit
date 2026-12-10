@@ -104,7 +104,8 @@ export const capture_resume = ui => {
 
     named_fields().forEach( ( field, key ) => {
         if( !field ) return
-        if( field.value ) fields[ key ] = field.value
+        // Empty counts: a cleared prefilled field (a note being emptied) must stay cleared
+        fields[ key ] = field.value
         if( field === document.activeElement ) focus = { key, start: field.selectionStart ?? null, end: field.selectionEnd ?? null }
     } )
 
