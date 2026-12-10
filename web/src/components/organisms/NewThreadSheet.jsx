@@ -10,7 +10,7 @@ import { LaunchOptions } from '../molecules/LaunchOptions.jsx'
 import { use_menu_keys } from '../molecules/Popover.jsx'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref } from '../../modules/data.js'
 import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
-import { HOST_AGENTS, launch_defaults, legacy_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
+import { EFFORTS, HOST_AGENTS, MODEL_ID, launch_defaults, legacy_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
 import { use_model } from '../../modules/triage.js'
 import { AGENT_NAMES, ago, prompt_hint, shortcut_hint } from '../../modules/format.js'
 
@@ -767,22 +767,11 @@ const Row = styled.div`
     gap: 1rem;
 `
 
-// Reasoning levels each agent's own flag takes (OpenCode has none).
-// Mirrors EFFORTS in server/protocol.js, which the dispatcher enforces
-const EFFORTS = {
-    claude: [ `low`, `medium`, `high`, `xhigh`, `max` ],
-    codex: [ `minimal`, `low`, `medium`, `high`, `xhigh` ],
-    antigravity: [ `low`, `medium`, `high`, `xhigh`, `max` ],
-}
-
 // Agents without a native CLI fork: theirs is always a summary handoff
 const NO_NATIVE_FORK = [ `antigravity` ]
 
 // Model suggestions; any id the agent takes can be typed
 const MODELS = { claude: [ `opus`, `sonnet`, `haiku`, `fable`, `opus[1m]`, `sonnet[1m]` ] }
-
-// One CLI argument (mirrors protocol LAUNCH_SETTING)
-const SETTING = /^[\w.@[][\w./:@[\]-]{0,63}$/
 
 /**
  * Fork a running thread: its history and files go along, the options start as
@@ -803,6 +792,8 @@ export function ForkSheet( { fork } ) {
     const has = flag => Boolean( parent?.modifiers?.includes( flag ) )
     // Host conversations fork in place, with the same agent and mode
     const host_parent = has( `host` )
+    // A folder of repos can't be copied: such a fork reads it (Mudbox) or runs sandboxed
+    const workspace_parent = parent?.workspace_kind === `workspace`
 
     const [ agent, set_agent ] = useState( () => AGENTS.includes( parent?.agent ) ? parent.agent : `claude` )
     const [ message, set_message ] = useState( `` )
@@ -812,7 +803,11 @@ export function ForkSheet( { fork } ) {
     const [ model, set_model ] = useState( `` )
     const [ effort, set_effort ] = useState( `` )
     // As the parent runs; its account sticks for the same agent
-    const [ options, set_options ] = useState( () => parent ? { ...options_of_session( parent ), clone: false, account: parent.account || null } : launch_defaults() )
+    const [ options, set_options ] = useState( () => {
+        if( !parent ) return launch_defaults()
+        const own = options_of_session( parent )
+        return { ...own, clone: false, account: parent.account || null, ...workspace_parent && !host_parent && own.mode === `regular` && { mode: `mudbox` } }
+    } )
     const [ busy, set_busy ] = useState( false )
     const message_ref = useRef( null )
 
@@ -827,7 +822,7 @@ export function ForkSheet( { fork } ) {
     const same_agent = agent === parent?.agent
     const accounts = ( usage?.agents || [] ).filter( entry => entry.agent === agent && entry.status !== `unauthenticated` )
     const efforts = EFFORTS[ agent ] || []
-    const model_ok = !model.trim() || SETTING.test( model.trim() )
+    const model_ok = !model.trim() || MODEL_ID.test( model.trim() )
 
     // A model, effort or account of another agent means nothing here
     const pick_agent = value => {
@@ -844,7 +839,8 @@ export function ForkSheet( { fork } ) {
     // files lived in its container: a fork gets the repo instead
     const parent_sandbox = has( `sandbox` )
     const native = same_agent && !parent_sandbox && !NO_NATIVE_FORK.includes( agent ) && options.mode !== `sandbox`
-    const history_label = native ? `History` : `History summary`
+    // Another agent gets a summary, not the chat itself: say so in words, not just a shorter label
+    const history_label = native ? `History` : same_agent ? `History summary` : `Summary only (another agent)`
     const files_label = host_parent ? `, sharing its workspace`
         : options.mode === `sandbox` ? `, no files`
             : parent_sandbox ? options.mode === `regular` ? ` and a fresh copy of the repo` : `, reading the repo`
@@ -875,10 +871,13 @@ export function ForkSheet( { fork } ) {
     const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( `fork`, { ...fields, request_id: REQUEST_ID_SIZED } ).body ) ) > MAX_REQUEST_BYTES
     const unsafe = UNSAFE_TEXT.test( message )
     const message_invalid = bytes > MAX_TEXT_BYTES || body_too_big || unsafe
-    const invalid = message_invalid || !model_ok
+    // Same words as the dispatcher's refusal, which stays the real check (the kind may be stale)
+    const uncopyable = workspace_parent && !host_parent && options.mode === `regular`
+    const invalid = message_invalid || !model_ok || uncopyable
     const problem = unsafe ? `Unsupported control characters`
         : bytes > MAX_TEXT_BYTES * 0.9 || body_too_big ? `${ bytes.toLocaleString() } / 16,384 bytes`
-            : !model_ok ? `One model id, no spaces` : ``
+            : !model_ok ? `One model id, no spaces`
+                : uncopyable ? `A folder of repos cannot be copied; fork it as Mudbox` : ``
 
     const submit = async event => {
         event.preventDefault()

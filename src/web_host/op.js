@@ -1,5 +1,5 @@
 import { readFileSync, rmSync } from 'fs'
-import { isAbsolute } from 'path'
+import { basename, dirname, isAbsolute, resolve } from 'path'
 
 import { restart_modes, restart_refusal } from '../cli/launcher.js'
 import { host_conflicts } from '../modes/host.js'
@@ -215,18 +215,24 @@ export const run_web_op = async ( op, {
     }
 
     case `fork`: {
+        // The person's first words, from the dispatcher's host-only file: read and
+        // removed before anything can refuse, so a refused fork leaves nothing behind.
+        // Only ever a `<request>.message.txt` next to this op's own result
+        let message = null
+        if( op.message_path ) {
+            const own = typeof op.result === `string` && resolve( dirname( op.message_path ) ) === resolve( dirname( op.result ) ) && basename( op.message_path ).endsWith( `.message.txt` )
+            if( !isAbsolute( op.message_path ) || !own ) throw new Error( `Invalid message path` )
+            try {
+                message = readFileSync( op.message_path, `utf8` )
+            } finally {
+                rmSync( op.message_path, { force: true } )
+            }
+        }
+
         // The parent must still be the live launch the web saw, in an allowed root.
         // No lock: a fork reads the parent, and its lifecycle may go on meanwhile
         const parent = assert_live_launch( { babysit_id: op.parent_id, epoch: op.parent_epoch }, { bridge_dir, ...fence } )
         authorize_workspace( session_original_workspace( parent ), { roots: roots() } )
-
-        // The person's first words, from the dispatcher's host-only file
-        let message = null
-        if( op.message_path ) {
-            if( !isAbsolute( op.message_path ) ) throw new Error( `Invalid message path` )
-            message = readFileSync( op.message_path, `utf8` )
-            rmSync( op.message_path, { force: true } )
-        }
 
         // exact_parent: the launch fenced above, never an alias or its successor
         const cmd = parse_args( fork_argv( op ) )

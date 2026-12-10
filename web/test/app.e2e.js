@@ -545,6 +545,23 @@ try {
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
     } )
 
+    await step( `side chat: an opener cut off by a reload before the plain flag (2.41) retries as a plain report`, async () => {
+        await go( page, `/t/th-ask` )
+        await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
+        // What 2.41.1 kept for an ask an update reload cut off: the bubble, no answer, no flag
+        await page.evaluate( () => sessionStorage.setItem( `babysit-keep:report:bs-ask`, JSON.stringify( [ { role: `user`, text: `What's going on in this thread?` } ] ) ) )
+        await page.evaluate( () => sessionStorage.setItem( `babysit-keep:modal:th-ask`, JSON.stringify( `report` ) ) )
+        // As an update reload leaves it (a plain reload starts fresh)
+        await page.evaluate( () => sessionStorage.setItem( `babysit-resume`, JSON.stringify( { at: Date.now(), path: location.pathname, ui: {}, scroll: {}, focus: null } ) ) )
+        await page.reload()
+        await page.waitForSelector( `dialog[open][aria-label="Side chat"] [role="alert"]` )
+        await click_text( page, `dialog[open] [role="alert"] button`, `Retry` )
+        const retried = await posted( request => request.path === `/api/sessions/bs-ask/report` )
+        assert.equal( retried.body.question, undefined )
+        assert.deepEqual( retried.body.context || [], [] )
+        await page.keyboard.press( `Escape` )
+    } )
+
     await step( `side chat gear: edit the prompt, save to host prefs, reset to default`, async () => {
         await go( page, `/t/th-run` )
         await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
@@ -1487,7 +1504,7 @@ try {
         // Another agent: a summary of the chat, its own defaults; a bad id blocks the button
         await page.click( `dialog button[aria-label="Agent: Claude"]` )
         await click_text( page, `dialog [role="menuitemradio"]`, `Codex` )
-        assert.match( await text_of( page, `dialog` ), /History summary and a copy of its files/ )
+        assert.match( await text_of( page, `dialog` ), /Summary only \(another agent\) and a copy of its files/ )
         assert.equal( await page.$eval( `#fork-model`, input => input.placeholder ), `Codex default` )
         assert.equal( await page.$eval( `dialog [aria-label="Effort"] [aria-checked="true"]`, button => button.textContent ), `Default` )
         await page.type( `#fork-model`, `--yolo` )

@@ -1,14 +1,19 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-    advanced_summary, all_devices, compact_port, device_count, disabled_reasons, group_on, launch_defaults,
+    EFFORTS, MODEL_ID, advanced_summary, all_devices, compact_port, device_count, disabled_reasons, group_on, launch_defaults,
     legacy_fields, options_of_session, port_error, request_fields, summary_of, toggle_devices, toggle_group,
 } from '../src/modules/launch_options.js'
-import { LAUNCH_SWITCHES, RESTART_SWITCHES } from '../server/protocol.js'
+import { EFFORTS as HOST_EFFORTS, LAUNCH_SETTING, LAUNCH_SWITCHES, RESTART_SWITCHES } from '../server/protocol.js'
 
 const GROUPS = [ { title: `GitHub`, keys: [ `GH_TOKEN` ], default: true }, { title: `Stripe`, keys: [ `STRIPE_KEY` ], default: false } ]
 
 describe( `launch options`, () => {
+
+    it( `fork model and effort rules match the host's, so the sheet never offers what the dispatcher refuses`, () => {
+        assert.deepEqual( EFFORTS, HOST_EFFORTS )
+        assert.equal( MODEL_ID.source, LAUNCH_SETTING.source )
+    } )
 
     it( `Devices: all kinds or none; a partial set counts`, () => {
         const some = { ...launch_defaults(), adb: true, mac: true }

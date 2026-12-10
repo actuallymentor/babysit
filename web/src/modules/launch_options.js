@@ -40,6 +40,15 @@ export const HINTS = {
 // Host runtime: Linux, Claude and Codex only; no docker, devices or ports
 export const HOST_AGENTS = [ `claude`, `codex` ]
 
+// Fork: reasoning levels each agent's own flag takes (OpenCode has none) and a model
+// that is one CLI argument. Same as protocol EFFORTS / LAUNCH_SETTING (launch_options.test.js)
+export const EFFORTS = {
+    claude: [ `low`, `medium`, `high`, `xhigh`, `max` ],
+    codex: [ `minimal`, `low`, `medium`, `high`, `xhigh` ],
+    antigravity: [ `low`, `medium`, `high`, `xhigh`, `max` ],
+}
+export const MODEL_ID = /^[\w.@[][\w./:@[\]-]{0,63}$/
+
 // ── Ports ───────────────────────────────────────────────────────────
 
 const PORT = /^(\d{1,5})(?::(\d{1,5}))?$/

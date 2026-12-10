@@ -50,15 +50,26 @@ export function use_report( session, progress = ``, prompt = `` ) {
     const controller_ref = useRef( null )
     const pending_ref = useRef( false )
 
-    // Leaving the thread stops polling
-    useEffect( () => () => controller_ref.current?.abort(), [] )
+    // Leaving the thread, or its session changing (restart, resume), stops polling: an
+    // answer for the old session must never land in, or block, the new one's chat
+    useEffect( () => () => {
+        controller_ref.current?.abort()
+        pending_ref.current = false
+        set_status( { status: `idle`, error: null } )
+    }, [ id ] )
 
     // `base` is the context the model gets, `shown` the chat it lands under: a plain
-    // report reads fresh (no context) but keeps the conversation on screen
-    const run = async ( question, base, shown = base ) => {
+    // report reads fresh (no context) but keeps the conversation on screen.
+    // Returns whether the ask started (the caller keeps typed text when it didn't)
+    const run = ( question, base, shown = base ) => {
         // A ref, not state: two clicks in one render both see status `idle`
-        if( !session || pending_ref.current ) return
+        if( !session || pending_ref.current ) return false
         pending_ref.current = true
+        write( question, base, shown )
+        return true
+    }
+
+    const write = async ( question, base, shown ) => {
 
         const context = base.map( message => ( { role: message.role, text: message.role === `user` ? message.text : report_text( message.report ) } ) ).filter( message => message.text )
         // `plain` marks a sectioned report's bubble (no question), so Retry asks the same kind
@@ -102,7 +113,9 @@ export function use_report( session, progress = ``, prompt = `` ) {
     const retry = () => {
         const last = messages.at( -1 )
         const settled = last?.role === `user` ? messages.slice( 0, -1 ) : messages
-        if( last?.role !== `user` || last.plain ) return run( undefined, [], settled )
+        // An unflagged lone opener is a plain report from before the flag (2.41)
+        const plain = last?.plain || last?.text === FIRST_QUESTION && !settled.length
+        if( last?.role !== `user` || plain ) return run( undefined, [], settled )
         return run( last.text, settled )
     }
 
@@ -297,8 +310,8 @@ export function StatusReport( { report, agent, autofocus = false } ) {
     const send = event => {
         event.preventDefault()
         if( !question.trim() || status === `pending` ) return
-        report.ask( question.trim() )
-        set_question( `` )
+        // Busy or no session: nothing went out, so the typed question stays
+        if( report.ask( question.trim() ) ) set_question( `` )
     }
 
     return <Wrap>

@@ -223,6 +223,7 @@ const make_world = ( { roots_list = null, records = [] } = {} ) => {
 
     const sessions = [ ...records ]
     const ops = []
+    const messages = new Map()
     const updates = []
     const live = new Set()
 
@@ -235,6 +236,8 @@ const make_world = ( { roots_list = null, records = [] } = {} ) => {
         live_tmux: async () => live,
         run_op: async ( op, { log_path } ) => {
             ops.push( op )
+            // What a real child would read before the dispatcher sweeps the file
+            if( op.message_path ) messages.set( op.message_path, readFileSync( op.message_path, `utf8` ) )
             writeFileSync( op.result, JSON.stringify( { status: `done`, message: `ran ${ op.kind }` } ) )
             return 0
         },
@@ -250,7 +253,7 @@ const make_world = ( { roots_list = null, records = [] } = {} ) => {
         await Promise.all( dispatcher.running.values() )
     }
 
-    return { base, bridge, paths, store, root, repo, host_root, threads_root, asks_root, prefs_path, sessions, ops, updates, live, dispatcher, live_state, settle }
+    return { base, bridge, paths, store, root, repo, host_root, threads_root, asks_root, prefs_path, sessions, ops, messages, updates, live, dispatcher, live_state, settle }
 
 }
 
@@ -392,8 +395,13 @@ describe( `dispatcher`, () => {
             { babysit_id: `h1`, name: `native`, agent: `codex`, agent_session_id: `n-1`, original_pwd: world.repo, tmux_session: `babysit-h1`, runtime: `host`, modifiers: [ `host` ] },
             { babysit_id: `h2`, name: `fresh`, agent: `codex`, original_pwd: world.repo, tmux_session: `babysit-h2`, runtime: `host`, modifiers: [ `host` ] },
             { babysit_id: `h3`, name: `boxed`, agent: `codex`, agent_session_id: `n-3`, original_pwd: world.repo, tmux_session: `babysit-h3`, runtime: `host`, modifiers: [ `host`, `mudbox` ] },
+            // A folder of repos (the web root itself) and a host agent with no native fork
+            { babysit_id: `w1`, name: `all`, agent: `claude`, agent_session_id: `c-w`, original_pwd: world.root, tmux_session: `babysit-w1`, modifiers: [ `yolo` ] },
+            { babysit_id: `g1`, name: `gem`, agent: `antigravity`, agent_session_id: `g-1`, original_pwd: world.repo, tmux_session: `babysit-g1`, runtime: `host`, modifiers: [ `host` ] },
         )
         world.live_state( `h3`, `e4` )
+        world.live_state( `w1`, `e5` )
+        world.live_state( `g1`, `e6` )
         world.live_state( `b1`, `e1` )
         world.live_state( `h1`, `e2` )
         world.live_state( `h2`, `e3` )
@@ -411,6 +419,8 @@ describe( `dispatcher`, () => {
         world.store.host_request( { kind: `fork`, babysit_id: `h3`, epoch: `e4`, agent: `codex`, mode: `regular` }, { request_id: ID( 309 ) } )
         world.store.host_request( { kind: `fork`, babysit_id: `b1`, epoch: `e1`, agent: `codex`, account: `work` }, { request_id: ID( 311 ) } )
         world.store.host_request( { kind: `fork`, babysit_id: `b1`, epoch: `e1`, agent: `claude`, name: `123` }, { request_id: ID( 312 ) } )
+        world.store.host_request( { kind: `fork`, babysit_id: `w1`, epoch: `e5`, agent: `claude`, mode: `regular`, message: `never written` }, { request_id: ID( 313 ) } )
+        world.store.host_request( { kind: `fork`, babysit_id: `g1`, epoch: `e6`, agent: `antigravity` }, { request_id: ID( 314 ) } )
         // A tick claims at most 8 requests
         await world.settle()
         await world.settle()
@@ -435,8 +445,15 @@ describe( `dispatcher`, () => {
         expect( refused( ID( 312 ) ) ).toMatchObject( { state: `failed`, message: `A name cannot be only digits` } )
         expect( refused( ID( 307 ) ) ).toMatchObject( { state: `failed`, message: `Host sandbox and mudbox threads cannot be forked` } )
         expect( refused( ID( 308 ) ).message ).toMatch( /no conversation id yet/ )
+        // Refused before anything is written: no clone of a folder of repos, no host handoff
+        expect( refused( ID( 313 ) ) ).toMatchObject( { state: `failed`, message: `A folder of repos cannot be copied; fork it as Mudbox` } )
+        expect( existsSync( join( world.host_root, `ops`, `${ ID( 313 ) }.message.txt` ) ) ).toBe( false )
+        expect( refused( ID( 314 ) ) ).toMatchObject( { state: `failed`, message: `antigravity host threads cannot be forked` } )
         // The first message waits in a host-only file for the fork's launch prompt, not in the queue
-        expect( readFileSync( join( world.host_root, `ops`, `${ ID( 300 ) }.message.txt` ), `utf8` ) ).toBe( `try codex` )
+        const message_path = join( world.host_root, `ops`, `${ ID( 300 ) }.message.txt` )
+        expect( world.messages.get( message_path ) ).toBe( `try codex` )
+        // Swept once the child is done, whatever it did
+        expect( existsSync( message_path ) ).toBe( false )
         expect( existsSync( join( world.host_root, `ops`, `${ ID( 305 ) }.message.txt` ) ) ).toBe( false )
         expect( read_queue( id, { root: world.threads_root } ).items || [] ).toEqual( [] )
         expect( read_thread_meta( id, { root: world.threads_root } ).first_message ).toBe( `try codex` )
@@ -873,9 +890,10 @@ describe( `__web-op`, () => {
                 return { babysit_id: cmd.babysit_id, name: `api-fork` }
             },
         }
-        const message_path = join( make_directory(), `m.message.txt` )
+        const ops = make_directory()
+        const message_path = join( ops, `m.message.txt` )
         writeFileSync( message_path, `only review` )
-        const op = { kind: `fork`, parent_id: `b1`, parent_epoch: `e1`, babysit_id: `20261130-120000-aaaaaaaaaaaa`, agent: `claude`, mode: `regular`, clone: true, yolo: true, model: `sonnet`, message_path }
+        const op = { kind: `fork`, parent_id: `b1`, parent_epoch: `e1`, babysit_id: `20261130-120000-aaaaaaaaaaaa`, agent: `claude`, mode: `regular`, clone: true, yolo: true, model: `sonnet`, message_path, result: join( ops, `m.result.json` ) }
         const result = await run_web_op( op, seams )
         // The message is read once, into the fork's prompt
         expect( forked[0].cmd.message ).toBe( `only review` )
@@ -884,7 +902,15 @@ describe( `__web-op`, () => {
         expect( forked[0].tty ).toBe( false )
         expect( result ).toEqual( { message: `Forked into api-fork`, ref: { babysit_id: op.babysit_id, thread_id: op.babysit_id } } )
 
+        // A refused fork still removes the person's message
+        writeFileSync( message_path, `again` )
         await expect( run_web_op( { ...op, parent_epoch: `old` }, seams ) ).rejects.toThrow( REPLACED_MESSAGE )
+        expect( existsSync( message_path ) ).toBe( false )
+        // Only this op's own message file is ever read or removed
+        const elsewhere = join( make_directory(), `x.message.txt` )
+        writeFileSync( elsewhere, `keep` )
+        await expect( run_web_op( { ...op, message_path: elsewhere }, seams ) ).rejects.toThrow( `Invalid message path` )
+        expect( existsSync( elsewhere ) ).toBe( true )
         // Roots are checked again in the child; a fork that never started is a failure
         await expect( run_web_op( { ...op, message_path: undefined }, { ...seams, roots: () => [] } ) ).rejects.toThrow( NO_ROOTS_MESSAGE )
         await expect( run_web_op( { ...op, message_path: undefined }, { ...seams, fork: async () => undefined } ) ).rejects.toThrow( `The fork did not start` )

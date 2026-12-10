@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.42.1 — 2026-12-10
+
+Merge-review fixes for 2.42.0. Web 0.68.1.
+
+### Fixed
+- Web Fork… of a Docker thread in a folder of repos: refused up front ("fork it as Mudbox") instead of failing after "Forking…"; the sheet starts such forks on Mudbox
+- Host Antigravity threads (no native fork): Fork… is disabled with why, and the dispatcher refuses before writing anything
+- A fork's first message never lingers on the host: read and removed before the fork's checks run, and swept when the fork never started; only the op's own `<request>.message.txt` is accepted
+- Side chat: Retry of an opener cut off by the 2.42 update reload asks for the report again (not a plain answer); a typed question stays when the send didn't go out; a restart or resume mid-answer no longer blocks the new session's chat
+- Fork sheet says "Summary only (another agent)" when switching agent drops the chat to a summary
+
 ## 2.42.0 — 2026-12-10
 
 Combined release of PRs #44 (side chat) and #45 (web Fork…), both drafted as 2.35.0. Web 0.68.0.

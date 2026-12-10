@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, realpathSync, writeFileSync } from 'fs'
 import { join } from 'path'
 
-import { has_accounts } from '../agents/index.js'
+import { get_agent, has_accounts } from '../agents/index.js'
 import { dismiss_ask, read_asks, redeliver_ask, respond_ask } from '../asks/store.js'
 import { answers_pointer, index_fits, mutate_artifact_index, new_artifact_id, read_artifact_index, remove_answers, remove_tree, stage_tree, write_answers } from '../artifacts/store.js'
 import { copy_tree } from '../artifacts/tree.js'
@@ -385,9 +385,10 @@ export const create_dispatcher = ( {
             // (a clone snapshot in regular mode), launched with the options picked here.
             // Every refusal lands here, before anything is written
             const parent = load_exact( request.babysit_id, load ) || refuse( `Session not found` )
-            authorized( session_original_workspace( parent ) )
-            const restricted = [ `sandbox`, `mudbox` ].find( name => parent.modifiers?.includes( name ) )
-            const mode = request.mode || restricted || `regular`
+            const workspace = authorized( session_original_workspace( parent ) )
+            // The parent's restricted mode is only the default: launch may pick regular as well
+            const parent_mode = [ `sandbox`, `mudbox` ].find( name => parent.modifiers?.includes( name ) )
+            const mode = request.mode || parent_mode || `regular`
 
             // Without its own conversation id a handoff would read the newest transcript
             // in a shared store, possibly another thread's
@@ -399,10 +400,20 @@ export const create_dispatcher = ( {
             const host = session_runtime( parent ) === `host`
             if( host ) {
                 if( request.agent !== parent.agent ) refuse( `A host thread forks with its own agent (${ parent.agent })` )
-                if( restricted || mode !== `regular` ) refuse( `Host sandbox and mudbox threads cannot be forked` )
+                if( parent_mode || mode !== `regular` ) refuse( `Host sandbox and mudbox threads cannot be forked` )
+                // A host fork never hands off: without the agent's own fork there is nothing to copy
+                if( !get_agent( parent.agent )?.flags?.fork ) refuse( `${ parent.agent } host threads cannot be forked` )
                 if( request.docker || request.dns || request.account ) refuse( `Docker, DNS and account settings do not apply to host threads` )
             }
             const clone = !host && mode === `regular`
+            // Live, as on launch: a clone of a folder of repos would copy every repo and drop their git
+            if( clone ) {
+                try {
+                    assert_clone_allowed( workspace_kind( workspace ) )
+                } catch {
+                    refuse( `A folder of repos cannot be copied; fork it as Mudbox` )
+                }
+            }
 
             // The id is chosen here, like launch. The first message rides the fork's
             // launch prompt (after the handoff, never behind it), handed over in a
@@ -585,6 +596,8 @@ export const create_dispatcher = ( {
                 return null
             } )
             .then( code => {
+                // A fork's first message is read by its child; one that never ran leaves it behind
+                if( op.message_path ) rmSync( op.message_path, { force: true } )
                 settle( request_id, { code } )
                 running.delete( request_id )
             } )
@@ -668,6 +681,7 @@ export const create_dispatcher = ( {
                     if( !LIFECYCLE.includes( receipt.kind ) ) {
                         finish_receipt( claim.request_id, { status: `failed`, message: INTERRUPTED_MESSAGE }, receipt_options )
                     } else if( !existsSync( result ) && !existsSync( log_path ) ) {
+                        rmSync( join( ops_dir, `${ claim.request_id }.message.txt` ), { force: true } )
                         finish_receipt( claim.request_id, { status: `failed`, message: NOT_STARTED_MESSAGE }, receipt_options )
                     }
                 }

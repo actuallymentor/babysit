@@ -65,14 +65,15 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
     const { session } = row
     const live = Boolean( session?.live )
     const frozen = session?.status === `frozen`
-    // Older dispatchers refuse the `fork` kind: offer it only where the host says so
-    // Fork: offered where the dispatcher knows the kind; disabled (with why) where it would refuse
-    const { fleet } = select_model( get_state() )
+    // Fork: offered where the dispatcher knows the kind; disabled (with why) where it would refuse.
+    // Mirrors the dispatcher's host refusals (antigravity: no native fork, so no host handoff)
+    const { fleet, prefs } = select_model( get_state() )
     const has = flag => Boolean( session?.modifiers?.includes( flag ) )
     const can_fork = live && Boolean( fleet?.host_kinds?.includes( `fork` ) )
     const fork_blocked = !fleet?.roots?.length ? `Needs a launch root (babysit web roots add)`
-        : has( `host` ) && ( has( `sandbox` ) || has( `mudbox` ) ) ? `Host sandbox and mudbox threads cannot fork` : null
-    const has_note = Boolean( row.note ?? note_of( select_model( get_state() ).prefs, row.thread_id ) )
+        : has( `host` ) && ( has( `sandbox` ) || has( `mudbox` ) ) ? `Host sandbox and mudbox threads cannot fork`
+            : has( `host` ) && session?.agent === `antigravity` ? `Antigravity host threads cannot fork` : null
+    const has_note = Boolean( row.note ?? note_of( prefs, row.thread_id ) )
 
     // The note editor lives in the thread view: open the thread, then edit
     const edit_note = () => {
