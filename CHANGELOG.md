@@ -3,7 +3,7 @@
 ## 2.35.0 — 2026-12-10
 
 ### Changed
-- Web: Status report → **Side chat**. Opening it asks nothing: the input starts on the default question ("What's going on in this thread?"), editable. Sent as is = the usual Done · Now · Needs · Next report; edited = your question. Two-bubble icon; ✎ New chat clears the chat and refills the default (the old ⟳ asked straight away). Outdated · New report still asks in one click
+- Web: Status report → **Side chat**. Opening it asks nothing: the input starts on the default question ("What's going on in this thread?"), editable. Sent as is = the usual Done · Now · Needs · Next report; edited = your question. Bot-chat icon; ✎ New chat clears the chat and refills the default (the old ⟳ asked straight away). Outdated · New report still asks in one click
 - Monitor: a first question gets a direct answer instead of a status report with the answer folded in; only the bare opener writes Done · Now · Needs · Next (restart a session to pick it up)
 - Side chat on desktop: input focused with the opener selected (type to replace, Enter to send); phones don't pop the keyboard on open
 

@@ -378,8 +378,8 @@ const fit_context = context => {
 }
 
 /**
- * Status report request: a side chat with the session's workhorse model,
- * never typed into the pane. The first ask has no question.
+ * Side chat request to the session's workhorse model, never typed into the
+ * pane. No question = a plain status report (sections); any question = an answer.
  * @param {Object} session - Normalized session
  * @param {Object} [fields] - `{ question?, context?: [{ role, text }] }`
  */

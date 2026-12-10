@@ -264,16 +264,23 @@ export function StatusReport( { report, agent, autofocus = false } ) {
         if( element ) element.scrollTop = element.scrollHeight
     }, [ messages.length, status ] )
 
-    // The opener comes selected: type to replace it, Enter to send it as is.
-    // The untouched opener comes selected (on focus and on a click or tap, which
-    // would otherwise drop the selection): type to replace it, Enter to send it as is
+    // The untouched opener comes selected: type to replace it, Enter to send it as is.
+    // On focus, and on the click or tap that focused it (its caret placement would
+    // drop the selection); later clicks place the caret, for a partial edit
     const select_opener = ( { target } ) => target.value === FIRST_QUESTION && target.select()
+    const had_focus_ref = useRef( false )
+    const note_focus = ( { target } ) => had_focus_ref.current = document.activeElement === target
+    const click_opener = event => had_focus_ref.current || select_opener( event )
 
-    // Desktop goes straight back into the opener; phones wait for a tap (no keyboard pop)
+    // Desktop goes straight back into the opener; phones wait for a tap (no keyboard pop).
+    // Selected here too: a button click can leave focus on the input (Safari), so no focus event
     const new_chat = () => {
         report.reset()
         set_question( FIRST_QUESTION )
-        if( autofocus ) requestAnimationFrame( () => input_ref.current?.focus() )
+        if( autofocus ) requestAnimationFrame( () => {
+            input_ref.current?.focus()
+            select_opener( { target: input_ref.current } )
+        } )
     }
 
     const send = event => {
@@ -315,7 +322,7 @@ export function StatusReport( { report, agent, autofocus = false } ) {
         </Chat>
 
         <Ask onSubmit={ send }>
-            <input aria-label="Side chat question" data-autofocus={ autofocus || undefined } maxLength={ 2_000 } onChange={ event => set_question( event.target.value ) } onClick={ select_opener } onFocus={ select_opener } placeholder={ report.started ? `Ask a follow-up…` : `Ask about this thread…` } ref={ input_ref } value={ question } />
+            <input aria-label="Side chat question" data-autofocus={ autofocus || undefined } maxLength={ 2_000 } onChange={ event => set_question( event.target.value ) } onClick={ click_opener } onFocus={ select_opener } onPointerDown={ note_focus } placeholder={ report.started ? `Ask a follow-up…` : `Ask about this thread…` } ref={ input_ref } value={ question } />
             <Button $bare $icon aria-label="Send to side chat" disabled={ !question.trim() || status === `pending` } type="submit"><Send aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         </Ask>
 

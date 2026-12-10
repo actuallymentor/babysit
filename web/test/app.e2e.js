@@ -376,6 +376,10 @@ try {
         assert.equal( await page.evaluate( () => document.activeElement?.getAttribute( `aria-label` ) ), `Side chat question` )
         // Selected, so typing replaces it
         assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.selectionEnd - element.selectionStart ), `What's going on in this thread?`.length )
+        // A click into the already-focused opener places the caret (partial edits), then re-select for the next steps
+        await page.click( `[aria-label="Side chat question"]` )
+        assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.selectionEnd - element.selectionStart ), 0 )
+        await page.$eval( `[aria-label="Side chat question"]`, element => element.select() )
         await page.click( `[aria-label="Send to side chat"]` )
         const first = await posted( request => request.path === `/api/sessions/bs-ask/report` )
         assert.equal( first.body.question, undefined )
@@ -431,6 +435,7 @@ try {
         assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.value ), `What's going on in this thread?` )
         assert.equal( fixture.requests.filter( request => request.path === `/api/sessions/bs-ask/report` ).length, count )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Side chat question` )
+        assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.selectionEnd - element.selectionStart ), `What's going on in this thread?`.length )
 
         // An edited opener is the question, with no chat context yet (typing replaces the selected default)
         await page.keyboard.type( `Is CI green?` )

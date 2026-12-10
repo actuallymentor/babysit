@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Archive, ArrowRight, BellOff, Bot, Check, ChevronLeft, Clock, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, MessagesSquare, Pencil, Power, RotateCcw, Settings, SquareTerminal, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
+import { Archive, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronLeft, Clock, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Settings, SquareTerminal, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
@@ -685,7 +685,7 @@ export function ThreadView( { thread_id } ) {
                     <Actions>
                         { session?.live && <Pill $bare aria-label="Terminal" onClick={ () => set_ui( { terminal: session.session_id, typing: can( session, `typing` ) } ) } title="Terminal" type="button"><SquareTerminal aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { can_report && <Pill $bare aria-label={ report_label } onClick={ open_report } title={ report_label } type="button">
-                            <ReportIcon><MessagesSquare aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true">Outdated</OutdatedPill> }</ReportIcon>
+                            <ReportIcon><BotMessageSquare aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true">Outdated</OutdatedPill> }</ReportIcon>
                         </Pill> }
                         { unread && <Pill $bare aria-label="Mark read" onClick={ () => mark_read( session ) } title="Mark read" type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { /* Phones keep the title readable: Archive and Close stay in ⋯ there */ }
@@ -799,7 +799,7 @@ export function ThreadView( { thread_id } ) {
                 <p>{ session?.live
                     ? where_at || refresh.busy ? <UpdatedAt at={ where_at } busy={ refresh.busy } /> : `Rebuilt each turn`
                     : <>{ where_at ? <UpdatedAt at={ where_at } label="Last summary" /> : `Last summary` }. Nothing is running.</> }</p>
-                { can_report && <Button $quiet onClick={ open_report } type="button"><MessagesSquare aria-hidden="true" strokeWidth={ 1.5 } />Side chat{ report.outdated && <OutdatedPill>Outdated</OutdatedPill> }</Button> }
+                { can_report && <Button $quiet onClick={ open_report } type="button"><BotMessageSquare aria-hidden="true" strokeWidth={ 1.5 } />Side chat{ report.outdated && <OutdatedPill>Outdated</OutdatedPill> }</Button> }
                 <RefreshButton at={ where_at } refresh={ refresh } />
             </WhereFoot>
         </Sheet> }
