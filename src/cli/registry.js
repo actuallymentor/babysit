@@ -293,7 +293,7 @@ export const COMMANDS = [
     // In-session helpers: dispatched before parse_args, text lives in the container assets
     { name: `effort`, context: `container`, usage: [ [ `babysit effort [level]`, `Inspect/change effort inside a managed agent session` ] ] },
     { name: `model`, context: `container`, usage: [
-        [ `babysit model [model-name]`, `List/change models in the current agent session` ],
+        [ `babysit model [model-name]`, `List/change session models; on the host, top benchmarks` ],
         [ `babysit model --benchmarks`, `Compare benchmarks; --sort intelligence is default` ],
     ] },
     { name: `exit`, context: `container`, usage: [ [ `babysit exit [--yes]`, `End the session gracefully after the current turn (asks first)` ] ] },

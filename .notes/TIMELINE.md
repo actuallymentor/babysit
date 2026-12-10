@@ -391,3 +391,4 @@
 - 2026-12-10: Elite review (GPT-6.2 Astra 5/10): fixed null ports crash, numeric dup ports, env locked when env_known unknown. Deferred host-readiness preflights (see GOTCHAS).
 - 2026-12-10: 2.34.3: web toasts moved bottom-center → top-center (`top: max(1rem, safe-area-inset-top)`, viewport-centered); app.e2e asserts position on the launch toast. PR from feat/toasts-top-center.
 - 2026-12-10: 2.35.0: note-to-self visibility (header note icon + `n`, Archive → ⋯, sidebar mark + hover peek, phone long-press note, 2-line clamp, 2-line board chip, 2000 chars, links). Tasks/reminders idea dropped by user
+- 2026-12-10: 2.35.0: `babysit model` shows Gemini (agy nested token fix in benchmark providers + launch gate); host `--benchmarks` no longer needs CLIs on PATH; bare host `babysit model` prints the top-35 board instead of failing.
