@@ -20,6 +20,9 @@ const Menu = styled.div`
     padding: 0.25rem;
     position: fixed;
     z-index: 70;
+
+    /* Focusable (tabIndex -1) so a click on its padding keeps focus inside; no ring for that */
+    &:focus { outline: none; }
 `
 
 // Gap between trigger and menu, and the minimum margin to the viewport edge (px)
@@ -277,7 +280,7 @@ export function Popover( { label, items, children, button = {}, nested = false }
         >
             { children || <Ellipsis aria-hidden="true" strokeWidth={ 1.5 } /> }
         </Button>
-        { open && createPortal( <Menu aria-label={ label } onClick={ event => event.stopPropagation() } ref={ menu_ref } role="menu" style={ position || { visibility: `hidden` } }>
+        { open && createPortal( <Menu aria-label={ label } onClick={ event => event.stopPropagation() } ref={ menu_ref } role="menu" tabIndex={ -1 } style={ position || { visibility: `hidden` } }>
             { /* Focus back on the trigger before an item runs: the item unmounts, and a sheet it opens returns focus there */ }
             <MenuItems done={ () => {
                 trigger_ref.current?.focus()

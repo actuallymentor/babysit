@@ -17,8 +17,8 @@ const Wrap = styled.div`
 
     /* ⋯ shows on hover, keyboard focus and while its menu is open; the time steps aside */
     > div:last-child { opacity: 0; position: absolute; right: 0.375rem; top: 0.375rem; transition: opacity 160ms ease; }
-    &:hover > div:last-child, &:focus-within > div:last-child, > div:last-child:has([aria-expanded='true']) { opacity: 1; }
-    &:hover time, &:focus-within time, &:has([aria-expanded='true']) time { opacity: 0; }
+    &:hover > div:last-child, &:has(:focus-visible) > div:last-child, > div:last-child:has([aria-expanded='true']) { opacity: 1; }
+    &:hover time, &:has(:focus-visible) time, &:has([aria-expanded='true']) time { opacity: 0; }
 
     /* Touch has no hover: ⋯ always shows, and the time moves left of it instead of hiding */
     @media (pointer: coarse) {

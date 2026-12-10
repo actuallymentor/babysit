@@ -16,3 +16,4 @@
 - Shared `use_menu_keys` (Popover.jsx) now drives Popover + InlineMenu: checked item focused, ↑/↓ (stopPropagation, else sidebar cursor moves), Tab, Escape capture+preventDefault (dialog cancel suppressed), focusin/pointerdown outside closes
 - Size check = raw ≤ MAX_TEXT_BYTES AND exact `host_op('launch', fields).body` JSON ≤ MAX_REQUEST_BYTES (17,408, web/server/app.js); UNSAFE_TEXT shared with Composer
 - Skipped: Composer escaped-body cap (pre-existing), dialog-bounds sizing of up-menus
+- Gemini round (Hydrogen 9.5, Neon 9, Carbon 8.5) → menus focusable (tabIndex -1: scrollbar/padding clicks keep them open), ⋯ revealed by :has(:focus-visible) not :focus-within (mouse-pick refocus left ⋯ stuck over timestamps), footer status wraps, Sheet focus falls back into the sheet below when its opener unmounted. Skipped: Palette over an open menu, size check before a repo is picked.

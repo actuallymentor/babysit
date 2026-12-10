@@ -137,6 +137,8 @@ const MenuBox = styled.div`
         ${ ( { $up } ) => $up ? `bottom: calc(100% + 0.25rem); max-height: 16rem; overflow-y: auto;` : `top: calc(100% + 0.25rem);` }
         z-index: 2;
     }
+    /* Focusable (tabIndex -1): a click on the scrollbar or padding keeps focus inside the menu */
+    > [role='menu']:focus { outline: none; }
     > [role='menu'] button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: flex; font: inherit; gap: 0.5rem; min-height: 2.5rem; padding: 0 0.5rem; text-align: left; white-space: nowrap; }
     > [role='menu'] button:hover, > [role='menu'] button:focus-visible { background: var(--hover); outline: none; }
     > [role='menu'] button svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
@@ -290,9 +292,10 @@ const Footer = styled.div`
     position: sticky;
     z-index: 1;
 
-    > span { color: var(--muted); font-size: 0.875rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    /* The empty live region stays in the DOM (so it announces) but takes no room */
-    > span:empty { display: contents; }
+    > div { display: grid; min-width: 0; }
+    > div > span { color: var(--muted); font-size: 0.875rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* A message problem wraps on phones: it says why Launch is off */
+    > div > span[role='status'] { white-space: normal; }
     kbd { font: inherit; font-size: 0.75rem; }
     i { font-style: normal; }
 
@@ -311,6 +314,11 @@ const Code = styled.pre`
 
 const MODES = [ [ `regular`, `Regular` ], [ `sandbox`, `Sandbox` ], [ `mudbox`, `Mudbox` ] ]
 const AGENTS = Object.keys( AGENT_NAMES )
+
+// UTF-8 byte length; the size check measures with a request id of the real length
+const utf8 = new TextEncoder()
+const encode = text => utf8.encode( text ).length
+const REQUEST_ID_SIZED = `00000000-0000-0000-0000-000000000000`
 
 // Busiest window decides headroom: a 90%-used weekly limit blocks a fresh 5-hour one
 const used_of = entry => Math.max( 0, ...( entry.limits || [] ).map( limit => limit.used_percent ?? ( limit.remaining_percent !== null && limit.remaining_percent !== undefined ? 100 - limit.remaining_percent : 0 ) ) )
@@ -553,7 +561,7 @@ function InlineMenu( { label, items, button = {}, align = `right`, up = false, c
 
     return <MenuBox $align={ align } $up={ up } ref={ anchor_ref }>
         <Button $quiet aria-expanded={ open } aria-haspopup="menu" onClick={ () => set_open( !open ) } ref={ trigger_ref } title={ label } type="button" { ...button }>{ children }</Button>
-        { open && <div aria-label={ label } ref={ menu_ref } role="menu">
+        { open && <div aria-label={ label } ref={ menu_ref } role="menu" tabIndex={ -1 }>
             { items.map( ( { id, label: text, icon: Icon, run, hint, checked, divider } ) => <Fragment key={ id }>
                 { divider && <hr /> }
                 <button aria-checked={ checked } onClick={ () => {
@@ -693,9 +701,8 @@ export function NewThreadSheet( { prefill } ) {
     // The host refuses a first message over its cap or with control characters: say so before Launch does.
     // The web server also caps the whole request (17 KiB), where newlines and quotes count double once
     // JSON-escaped: measure the exact body Launch would send
-    const encode = text => new TextEncoder().encode( text ).length
     const bytes = encode( message )
-    const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( `launch`, fields ).body ) ) > MAX_REQUEST_BYTES
+    const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( `launch`, { ...fields, request_id: REQUEST_ID_SIZED } ).body ) ) > MAX_REQUEST_BYTES
     const unsafe = UNSAFE_TEXT.test( message )
     const invalid = bytes > MAX_TEXT_BYTES || body_too_big || unsafe
     const problem = unsafe ? `Unsupported control characters`
@@ -841,9 +848,11 @@ export function NewThreadSheet( { prefill } ) {
             </Options>
 
             <Footer>
-                { /* Only a problem with the message is announced; the repo path is not a live region */ }
-                <span id="first-message-problem" role="status">{ problem }</span>
-                { !problem && <span>{ known_repo ? <>In { known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span> }
+                { /* Only a problem with the message is announced (it wraps); the repo path is not a live region */ }
+                <div>
+                    <span id="first-message-problem" role="status">{ problem }</span>
+                    { !problem && <span>{ known_repo ? <>In { known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span> }
+                </div>
                 <Button disabled={ !known_repo || busy || invalid } type="submit"><Rocket aria-hidden="true" strokeWidth={ 1.5 } />{ busy ? `Launching…` : `Launch` }</Button>
             </Footer>
 

@@ -135,7 +135,11 @@ export function Sheet( { title, close, width = `34rem`, full = false, actions = 
         dialog.querySelector( `[data-autofocus]` )?.focus()
         return () => {
             dialog.close()
-            previous?.focus?.()
+            // The opener can be gone (a pill that became a button once prompts were saved):
+            // stay inside the sheet underneath, if any, so its keyboard shortcuts still work
+            if( previous?.isConnected ) return previous.focus?.()
+            const below = [ ...document.querySelectorAll( `dialog[open]` ) ].at( -1 )
+            below?.querySelector( `textarea, input, button` )?.focus()
         }
     }, [] )
 
