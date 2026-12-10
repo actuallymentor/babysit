@@ -39,9 +39,13 @@ export const mark_read = session => {
     if( can_act( session, `read` ) ) return monitor_action( session, `read`, `Mark read` )
 }
 
-/** Restart; a busy session asks first and then forces. */
+/**
+ * Restart. With a 2.38+ dispatcher it opens the restart sheet (switches,
+ * account, continue); older ones restart as is, a busy session asking first.
+ */
 export const restart = async session => {
     if( !session?.live ) return
+    if( select_model( get_state() ).fleet?.host_features?.includes( `launch_options` ) ) return set_ui( { restart: session.session_id } )
     const forced = busy( session )
     if( forced && !await confirm( { title: `Restart ${ session.name }?`, body: `It is ${ session.status || session.activity }; the current turn is cut off.`, action: `Restart anyway`, danger: true } ) ) return
     if( has_dispatcher() ) return host( `restart`, forced ? { ...launch_ref( session ), force: true } : launch_ref( session ), `Restart ${ session.name }` ).catch( report )

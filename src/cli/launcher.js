@@ -488,6 +488,35 @@ export const fork_from_menu = async ( {
 const RESTART_KEYS = [ ...Object.keys( flags_from_modifiers() ), `devices`, `name`, `ports`, `log`, `env_exclude`, `dns` ]
 
 /**
+ * Why a restart cannot take these switches, or null. Shared by the terminal
+ * menu and the web's restart sheet, checked before the close.
+ * @param {Object} session - Stored session
+ * @param {Object} flags - Chosen flags
+ * @returns {string|null}
+ */
+export const restart_refusal = ( session, flags ) => {
+    // Sandbox mounts no conversation storage, so the resumed agent would start blank
+    if( flags.sandbox ) return `Sandbox has no conversation storage; a restart would lose the conversation`
+    // Legacy clones carry the path without the modifier
+    const clone = Boolean( session.clone_path || session.modifiers?.includes( `clone` ) )
+    if( clone && flags.mudbox ) return `A clone session restarts in regular mode (--clone cannot be combined with --mudbox)`
+    return null
+}
+
+/**
+ * The modes a restart resumes with: every switch the menu (or the web's
+ * restart sheet) produced, unchecked included.
+ * @param {Object} session - Stored session
+ * @param {Object} flags - parse_args flags of the chosen launch
+ * @returns {Object} Modes for cmd_resume
+ */
+export const restart_modes = ( session, flags ) => ( {
+    ...Object.fromEntries( RESTART_KEYS.map( key => [ key, flags[ key ] ] ) ),
+    // Clone cannot change, so the stored value stands (legacy clones lack the modifier)
+    clone: flags_from_modifiers( session.modifiers ).clone,
+} )
+
+/**
  * Launch menu for `babysit restart`, prefilled with the session as it runs.
  * The agent, the clone workspace and the runtime (host) are fixed, and Sandbox is refused (no
  * conversation storage); everything else may change.
@@ -520,15 +549,14 @@ export const restart_from_menu = async ( session, { account = false, menu = laun
         // Runtime is fixed per conversation
         fixed: [ `agent`, `clone`, `host` ],
         validate: ( { flags: next } ) => {
-            // Sandbox mounts no conversation storage, so the resumed agent would start blank
-            if( next.sandbox ) throw new Error( `Sandbox has no conversation storage; a restart would lose the conversation` )
+            const refusal = restart_refusal( session, next )
+            if( refusal ) throw new Error( refusal )
         },
     } )
     if( !chosen ) return null
 
     return {
-        // Clone cannot change, so the stored value stands (legacy clones lack the modifier)
-        modes: { ...Object.fromEntries( RESTART_KEYS.map( key => [ key, chosen.flags[ key ] ] ) ), clone: flags.clone },
+        modes: restart_modes( session, chosen.flags ),
         passthrough: chosen.passthrough,
         account: chosen.flags.account || false,
     }

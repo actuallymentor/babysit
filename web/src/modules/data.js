@@ -99,6 +99,14 @@ export const normalize_session = raw => {
         effort: text( raw?.effort || raw?.stats?.effort ),
         account: text( raw?.account ),
         modifiers: list( raw?.modifiers ).filter( value => typeof value === `string` ),
+        // Restart-sheet prefill (ports, dns, env_exclude); null from monitors before 2.38.0
+        launch: raw?.launch && typeof raw.launch === `object` ? {
+            clone: raw.launch.clone === true,
+            ports: Array.isArray( raw.launch.ports ) ? raw.launch.ports.filter( port => typeof port === `string` ) : null,
+            dns: text( raw.launch.dns ) || null,
+            env_exclude: Array.isArray( raw.launch.env_exclude ) ? raw.launch.env_exclude.filter( key => typeof key === `string` ) : null,
+            env_known: Array.isArray( raw.launch.env_known ) ? raw.launch.env_known.filter( key => typeof key === `string` ) : null,
+        } : null,
         directory: text( raw?.directory ),
         // `workspace` is the repo hash (= repo_key), never a path; `directory` is the label
         workspace: text( raw?.workspace ),
@@ -211,6 +219,12 @@ export const normalize_fleet = raw => raw ? {
     host_kinds: list( raw.host_kinds ).filter( kind => typeof kind === `string` ),
     // Prefs features (2.34+: `prompts`); older dispatchers reject unknown prefs keys
     host_features: list( raw.host_features ).filter( feature => typeof feature === `string` ),
+    // ~/.babysitrc groups (names only) for the env chips; 2.38+ with `launch_options`
+    env_groups: list( raw.env_groups ).filter( group => Array.isArray( group?.keys ) ).map( group => ( {
+        title: text( group.title ) || null,
+        keys: group.keys.filter( key => typeof key === `string` ),
+        default: group.default !== false,
+    } ) ),
     roots: list( raw.roots ),
     repos: list( raw.repos ).map( repo => ( { key: text( repo.key ), path: text( repo.path ), name: text( repo.name ) || text( repo.path ), recent_at: time( repo.recent_at ) } ) ),
     presets: list( raw.presets ),

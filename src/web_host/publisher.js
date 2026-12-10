@@ -232,6 +232,7 @@ export const create_publisher = ( {
     sessions = () => list_stored_sessions(),
     live_tmux = async () => new Set(),
     catalog = () => ( { repos: [], presets: [] } ),
+    env_groups = () => [],
     recover_candidates = async () => [],
     archive_root = () => transcript_archive_root(),
     ingest = ingest_thread,
@@ -387,7 +388,15 @@ export const create_publisher = ( {
                 // Request kinds this dispatcher runs: the web gates wake/unarchive on it
                 host_kinds: [ ...HOST_KINDS ],
                 // Prefs features this dispatcher validates: the web hides saved prompts / section views without them
-                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted` ],
+                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options` ],
+                // ~/.babysitrc groups for the launch/restart env chips: variable names only, never values
+                env_groups: ( () => {
+                    try {
+                        return env_groups()
+                    } catch {
+                        return []
+                    }
+                } )(),
             } )
             // Top-level fields: the web server reads `notify`, `pins`, … directly
             offer( `prefs`, prefs )
