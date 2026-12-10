@@ -1,5 +1,34 @@
 # Changelog
 
+## 2.39.0 — 2026-12-10
+
+### Added
+- Web (0.65.0) thread header: note-to-self icon (first action, post-it yellow when a note exists) opens the note editor; `n` does the same on the open thread
+- Web sidebar: rows with a note carry a small post-it mark; hovering (or keyboard focus) shows the note beside the row. Phone long-press menu shows the note on top
+- Web notes: links in a note are clickable
+- Every benchmark board opens with `Logged in: Anthropic · Google · OpenAI` (JSON: `logged_in`); kept even when benchmarks can't load (offline, no key)
+- Host `babysit model` (outside any session) prints the top-35 benchmark board for your logged-in CLIs instead of failing with "Model control is unavailable"; `--sort/--limit/--json` work there too, a model name points at `babysit <agent> --model <id>`
+
+### Changed
+- Web: toasts (Launching…, errors, etc.) show top-center instead of bottom-center, clear of the composer and phone tab bar
+- Web thread: the note post-it shows two lines with Show all / Show less (remembered per thread while the tab is open)
+- Web board cards: the note chip shows up to two lines (was one)
+- Notes to self hold up to 2000 characters (was 500)
+- Web thread header: Archive moves into the ⋯ menu to make room
+
+### Fixed
+- `babysit model` / `--benchmarks` now list Google (Gemini) rows for an Antigravity login: agy nests its OAuth fields under `token`, which was read as logged out
+- Host `babysit model --benchmarks` no longer hides OpenAI/Google when `codex`/`agy` are not installed on the host; credentials alone count there
+- Antigravity launch gate reads the nested token as `usable`/`refreshable` instead of `unknown`
+- Missing benchmark key error names `ARTIFICIAL_ANALYSIS_API_KEY`
+- Benchmark providers count a refresh-only Codex login and `ANTHROPIC_AUTH_TOKEN`; on the host, providers come from each agent's launch gate on what a new container would be handed (a tokenless file or expired setup-token is not a login; a host `/login` never counts for Claude)
+
+### Removed
+- Web Brief: the board header button, the ⌘K "Open brief" command and the Brief sheet are gone
+- Host: the dispatcher no longer publishes `brief.json` and deletes the last one on start; `GET /api/brief` is gone (404)
+- Prefs: `brief_seen_at` and `last_active_at` (brief auto-open leftover) are dropped from stored prefs and refused in patches; a tab still open on an older version may toast an error on "Mark seen" until reloaded
+- Web fixture server: `--away` flag
+
 ## 2.38.0 — 2026-12-10
 
 ### Added

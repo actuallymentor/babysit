@@ -1,6 +1,6 @@
 # Web threads plan v2 (2026-11-30)
 
-> **2.35.0:** the Brief is removed — `brief.json`, `/api/brief`, `brief_seen_at`, `last_active_at` below are historical.
+> **2.39.0:** the Brief is removed — `brief.json`, `/api/brief`, `brief_seen_at`, `last_active_at` below are historical.
 
 Product decisions: `WEB_THREADS_DECISIONS.md` (source of truth). This file = architecture, contract, lanes.
 v1 → v2: phoneafriend (Codex gpt-6.1-sol × DHH/Linus/Jobs/Primeagen/de Raadt), consensus findings adopted. Reviews: see TIMELINE 2026-11-30.

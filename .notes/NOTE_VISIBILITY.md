@@ -9,7 +9,7 @@ Ask: per-thread notes so thoughts aren't forgotten. v1 explored tasks/reminders;
 - User feedback on decision pages: wants DESKTOP-scale previews; tiny thumbnail mockups read as cramped
 - Source: scratchpad notes/src2.html (may be gone; read back via read_artifact)
 
-## Picks (2026-12-10) → built in 2.35.0
+## Picks (2026-12-10) → built in 2.39.0 (PR #34, merged)
 - entry=icon (+ user: move Archive out of header into ⋯ to make room) · sidebar=glyph+hover · show=clamp · other=board only (2-line chip; NOT ⌘K note search) · size=2000
 - Sidebar peek = `use_note_peek` (NotePeek.jsx): pointer events, skips pointerType touch; `(hover: hover)` media check was false in headless Chrome, so don't gate on it
 - Rows with a note drop the native `title` tooltip (the peek replaces it; aria-label keeps all facts)
