@@ -618,19 +618,22 @@ try {
         fixture.set_host_delay( 2_000 )
         await page.keyboard.press( `c` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
-        // Name stays in view without scrolling the sheet
-        const name_box = await page.$eval( `#thread-name`, input => [ input.getBoundingClientRect().bottom, input.closest( `dialog` ).getBoundingClientRect().bottom ] )
-        assert.ok( name_box[ 0 ] <= name_box[ 1 ], `Name field is below the fold` )
+        // The Options line stays in view without scrolling the sheet
+        const options_box = await page.$eval( `dialog [aria-controls="launch-options"]`, button => [ button.getBoundingClientRect().bottom, button.closest( `dialog` ).getBoundingClientRect().bottom ] )
+        assert.ok( options_box[ 0 ] <= options_box[ 1 ], `Options line is below the fold` )
         // Type to search, Tab takes the top match and moves to the message
         await page.keyboard.type( `couch` )
         await page.keyboard.press( `Tab` )
         await page.waitForSelector( `dialog [aria-label="Repo: couchcaster, change"]` )
         await page.waitForFunction( () => document.activeElement?.id === `first-message` )
         await page.keyboard.type( `Add retry logging` )
-        await page.keyboard.press( `Tab` )
-        assert.equal( await page.evaluate( () => document.activeElement?.id ), `thread-name` )
-        await page.keyboard.type( `retry-logs` )
-        await click_text( page, `dialog [role="radio"]`, `Codex` )
+        // Name lives under Options; agent is the ▾ in the message bar
+        await page.click( `dialog [aria-controls="launch-options"]` )
+        await page.type( `#thread-name`, `retry-logs` )
+        await page.click( `dialog button[aria-label^="Agent"]` )
+        await click_text( page, `dialog [role="menuitemradio"]`, `Codex` )
+        await page.waitForFunction( () => document.querySelector( `dialog button[aria-label^="Agent"]` ).textContent.includes( `Codex` ) )
+        await page.focus( `#first-message` )
         // ⌘S launches like the button
         await page.keyboard.down( `Meta` )
         await page.keyboard.press( `KeyS` )
@@ -692,6 +695,41 @@ try {
         await click_text( page, `dialog button`, `Launch` )
         const launch = await posted( request => request.body?.kind === `launch` && request.body.dns )
         assert.equal( launch.body.dns, `google` )
+    } )
+
+    await step( `new thread sheet: saved prompts fill the message, never launch; Name and Preset under Options`, async () => {
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading` )
+        fixture.remote_prefs( { prompts: [ { id: `p-review`, name: `Review`, body: `Review the diff` }, { id: `p-continue`, name: `Continue`, body: `Keep going` } ], last_prompt: `p-review` } )
+        const launches = host_posts( `launch` ).length
+        await page.keyboard.press( `c` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForFunction( () => document.activeElement?.id === `first-message` )
+        await page.keyboard.type( `Context` )
+        // The pill holds the last used prompt; the ▾ lists them all plus Edit prompts…
+        await page.waitForFunction( () => document.querySelector( `dialog button[title^="Use"]` )?.textContent === `Review` )
+        await page.click( `dialog button[aria-label="Saved prompts"]` )
+        await page.waitForSelector( `dialog [role="menu"][aria-label="Saved prompts"]` )
+        assert.match( await text_of( page, `dialog [role="menu"][aria-label="Saved prompts"]` ), /Edit prompts/ )
+        await click_text( page, `dialog [role="menuitemradio"]`, `Continue` )
+        // Appended below what was typed, focus back in the box
+        await page.waitForFunction( () => document.querySelector( `#first-message` ).value === `Context\n\nKeep going` )
+        await page.waitForFunction( () => document.activeElement?.id === `first-message` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.last_prompt === `p-continue` )
+        // The pill now holds that prompt; tapping it appends it again
+        await click_text( page, `dialog button[title^="Use"]`, `Continue` )
+        await page.waitForFunction( () => document.querySelector( `#first-message` ).value === `Context\n\nKeep going\n\nKeep going` )
+        await wait( 200 )
+        assert.equal( host_posts( `launch` ).length, launches )
+        // Name and Preset only show inside Options
+        assert.equal( await page.$( `#thread-name` ), null )
+        assert.equal( await page.$( `dialog button[title="Presets"]` ), null )
+        await page.click( `dialog [aria-controls="launch-options"]` )
+        await page.waitForSelector( `#thread-name` )
+        await page.waitForSelector( `dialog button[title="Presets"]` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
     } )
 
     await step( `new thread sheet: a long repo name truncates, never widens the sheet (desktop and phone)`, async () => {

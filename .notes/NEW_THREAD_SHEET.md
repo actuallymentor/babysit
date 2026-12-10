@@ -5,3 +5,8 @@
 - Source: `.notes/artifacts/new-thread-options/` (index.html + before.jpg, real fixture screenshot)
 - ★ recs: Trim layout, composer pill, tap fills message, Name under Advanced, Advanced line shows only non-defaults
 - Code touchpoints: web/src/components/organisms/NewThreadSheet.jsx, Composer.jsx (Quick pill, prompt_options), host_features `prompts` gate
+
+## Picks (db v5, 2026-12-10) → built 2.35.0 (branch feat/new-thread-prompts)
+- layout **composer** (not ★ trim), prompts pill, tap fills, Name under Options, summary **as today** (label stays "Options", full summary)
+- Composer+as-today reconciled: Options summary line kept below the box (no in-box Advanced pill); summary also shows a set name/preset since both are now hidden
+- Menus inside the sheet are inline (`InlineMenu`), never Popover: portals land behind the modal <dialog>. Bar menus open upward (footer clips downward ones)

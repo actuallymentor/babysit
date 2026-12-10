@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.35.0 — 2026-12-10
+
+### Added
+- Web new-thread sheet: saved prompts in the first-message box: ⚡ pill (last used) + ▾ (all, Edit prompts…), same prompts as the thread composer. A pick fills the message (appended below typed text); Launch starts it
+
+### Changed
+- Web new-thread sheet: first message is a composer box with Agent ▾ in its bar; Name and Preset moved under Options (threads name themselves); the Options line also shows a set name or preset
+
 ## 2.34.2 — 2026-12-09
 
 ### Fixed
