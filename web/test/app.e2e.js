@@ -167,7 +167,11 @@ try {
         const live = `[aria-label="Running turn"]`
         assert.equal( ( await page.$$( live ) ).length, 1 )
         assert.ok( await page.$( `${ live }[data-turn][data-live="true"]` ), `Live state merged into the latest card` )
-        assert.match( await text_of( page, live ), /Working · Step 2 of 3 · Swipe deck/ )
+        // A multi-step plan draws as a rail at the card's bottom: done, the current step with what's happening, pending
+        assert.deepEqual( await page.$$eval( `${ live } [aria-label="Plan"] li`, items => items.map( item => item.dataset.status ) ), [ `done`, `active`, `pending` ] )
+        assert.match( await text_of( page, `${ live } [aria-label="Plan"] li[data-status="active"]` ), /Current: Swipe deck\s*Building the Board swipe deck/ )
+        assert.ok( await page.$eval( live, card => card.lastElementChild.textContent.startsWith( `Working` ) ), `Working line closes the card` )
+        assert.doesNotMatch( await text_of( page, live ), /Step 2 of 3/ )
         assert.doesNotMatch( await text_of( page, `[aria-label="Timeline"]` ), /is working…/ )
 
         // Its toggle still collapses and reopens it
@@ -263,6 +267,57 @@ try {
         assert.equal( still, null )
     } )
 
+    await step( `loop countdown: ring + time on the row, Settings switch, wait field and Run now with its prompts`, async () => {
+        await go( page, `/` )
+        const row = `[data-thread="th-triage"]`
+        await page.waitForSelector( `${ row } [data-ring]` )
+        // 56 min left of an hour: minutes, rounded up
+        assert.match( await text_of( page, `${ row } [data-loop-chip]` ), /^5[67]m$/ )
+        assert.match( await page.$eval( `${ row } a`, link => link.title ), /Next loop in 5[56]m/ )
+        // Waiting on background work: no countdown, as the monitor publishes none
+        assert.equal( await page.$( `[data-thread="th-wait"] [data-ring]` ), null )
+
+        // Settings › Lists: off hides ring and chip, synced as a view pref
+        await page.click( `[aria-label="Settings"]` )
+        await page.waitForFunction( () => document.querySelector( `#settings` )?.open )
+        await page.click( `nav[aria-label="Settings sections"] ::-p-text(Lists)` )
+        const toggle = async () => page.evaluate( () => [ ...document.querySelectorAll( `#settings label, #settings div` ) ].find( box => box.querySelector( `:scope > input[role="switch"]` ) && box.textContent.startsWith( `Loop countdown` ) ).querySelector( `input` ).click() )
+        await toggle()
+        await posted( request => request.body?.kind === `prefs` && request.body.patch?.view?.loop_countdown === false )
+        await page.waitForFunction( css => !document.querySelector( css ), {}, `${ row } [data-ring]` )
+        await toggle()
+        await page.waitForSelector( `${ row } [data-loop-chip]` )
+        await page.keyboard.press( `Escape` )
+
+        // The chip opens its thread (a yaml rule loop has no queue item to show)
+        await page.click( `${ row } [data-loop-chip]` )
+        await page.waitForFunction( () => location.pathname === `/t/th-triage` )
+
+        // A --loop thread: the chip asks for the queue; here we open it ourselves
+        await go( page, `/t/th-wait` )
+        await page.waitForSelector( `button[aria-controls="queue-panel"]` )
+        await page.click( `button[aria-controls="queue-panel"]` )
+        await page.waitForSelector( `#queue-panel [aria-label="Queued messages"]` )
+        // Launch default as the placeholder (the monitor's loop_idle_s)
+        assert.equal( await page.$eval( `#queue-panel input[type="number"]`, input => input.placeholder ), `5` )
+
+        // After idle: minutes in, idle_s out
+        await page.$eval( `#queue-panel input[type="number"]`, input => input.focus() )
+        await page.keyboard.type( `2` )
+        await page.keyboard.press( `Enter` )
+        const wait = await posted( request => request.body?.op === `update` && request.body.item?.idle_s === 120 )
+        assert.deepEqual( Object.keys( wait.body.item ).sort(), [ `id`, `idle_s` ] )
+
+        // Run now: confirm shows exactly what will be typed, then the trigger op
+        await page.click( `#queue-panel button[aria-label="Run loop now"]` )
+        await page.waitForSelector( `dialog[open] [aria-label="Prompts to send"]` )
+        assert.match( await text_of( page, `dialog[open] [aria-label="Prompts to send"]` ), /LoopContinue with LOOP\.md/ )
+        await page.click( `dialog[open] [data-confirm]` )
+        await posted( request => request.body?.op === `run_loop` )
+        await page.waitForFunction( () => document.querySelector( `#queue-panel` )?.textContent.includes( `runs at next idle` ) )
+        assert.equal( await page.$( `#queue-panel button[aria-label="Run loop now"]` ), null )
+    } )
+
     await step( `composer history: ↑/↓ walk sent messages and restore the draft`, async () => {
         // Fresh composer: earlier steps' sends from this page would be recallable too
         await go( page, `/` )
@@ -342,6 +397,20 @@ try {
         await page.waitForFunction( () => [ ...document.querySelectorAll( `[aria-label="Composer"] button` ) ].some( button => button.textContent === `Review` ) )
         // The composer's own text is untouched
         assert.equal( await page.$eval( `textarea[aria-label="Message"]`, element => element.value ), `` )
+    } )
+
+    await step( `finished plan: the latest card folds it into a chip that opens the rail`, async () => {
+        await go( page, `/t/th-dry` )
+        const done = await page.waitForFunction( () => [ ...document.querySelectorAll( `[data-turn] button` ) ].find( button => /^Plan done · 3 steps$/.test( button.textContent.trim() ) ) )
+        assert.equal( await page.$( `[aria-label="Plan"]` ), null, `Rail stays folded` )
+        await done.click()
+        assert.deepEqual( await page.$$eval( `[aria-label="Plan"] li`, items => items.map( item => item.dataset.status ) ), [ `done`, `done`, `done` ] )
+        assert.equal( await done.evaluate( button => button.getAttribute( `aria-expanded` ) ), `true` )
+        // Status is spoken, not just drawn; the chip points at the rail it opens
+        assert.match( await text_of( page, `[aria-label="Plan"] li` ), /^Done: README section/ )
+        assert.equal( await done.evaluate( button => document.getElementById( button.getAttribute( `aria-controls` ) )?.getAttribute( `aria-label` ) ), `Plan` )
+        await done.click()
+        await page.waitForFunction( () => !document.querySelector( `[aria-label="Plan"]` ) )
     } )
 
     await step( `dormant queue: visible on the closed thread, edited through the dispatcher`, async () => {
@@ -1097,6 +1166,12 @@ try {
         assert.doesNotMatch( panel, /Sort|Group by repo/ )
         assert.match( panel, /Select threads/ )
         await page.keyboard.press( `Escape` )
+        // Its view validator predates loop_countdown: view patches leave the key out
+        await page.$eval( `button[aria-label="Group Threads by repo"]`, button => button.click() )
+        const view = ( await posted( request => request.body?.kind === `prefs` && request.body.patch.view ) ).body.patch.view
+        assert.equal( `loop_countdown` in view, false )
+        await page.$eval( `button[aria-label="Group Threads by repo"]`, button => button.click() )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.group_repo === true )
     } )
 
     await step( `sections: Loops and Archive sort and group on their own`, async () => {
@@ -1183,6 +1258,10 @@ try {
         assert.deepEqual( loops.sort(), [ `th-triage`, `th-wait` ] )
         // Loops leave the repo groups
         assert.equal( await page.$( `section[aria-labelledby="threads-heading"] [data-thread="th-wait"]` ), null )
+        // Loops glyph their live state like threads (th-wait waits on background work); at rest, unread or not, the loop glyph
+        const loop_state = thread => page.$eval( `section[aria-labelledby="loops-heading"] li[data-thread="${ thread }"]`, item => item.dataset.state )
+        assert.equal( await loop_state( `th-wait` ), `waiting` )
+        assert.equal( await loop_state( `th-triage` ), `loop` )
         // Near midnight the next run is tomorrow and gains a date ("next Dec 3 12:01 AM")
         assert.match( await text_of( page, `section[aria-labelledby="loops-heading"]` ), /next (?:\w{3} \d{1,2} )?\d{1,2}:\d{2}/ )
 

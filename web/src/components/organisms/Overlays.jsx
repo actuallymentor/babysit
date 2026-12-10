@@ -73,9 +73,24 @@ const NoteField = styled.label`
     textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); outline: none; }
 `
 
+// What a confirm is about to send, verbatim: label + text per prompt
+const Prompts = styled.ol`
+    display: grid;
+    gap: 0.5rem;
+    list-style: none;
+    margin: 0;
+    max-height: 40vh;
+    overflow-y: auto;
+    padding: 0;
+
+    small { color: var(--muted); display: block; font-size: 0.75rem; font-weight: 600; margin-bottom: 0.125rem; }
+    p { background: var(--background); border: 1px solid var(--line); border-radius: 0.5rem; margin: 0; overflow-wrap: anywhere; padding: 0.5rem 0.625rem; white-space: pre-wrap; }
+`
+
 /**
  * Yes/no sheet. With `confirm.note` (a string, maybe empty) it also offers a
  * "Note to self" field and resolves `{ note }` on confirm instead of `true`.
+ * `confirm.prompts` (`[{ label, text }]`) shows what will be sent, verbatim.
  */
 function Confirm( { confirm } ) {
     const with_note = typeof confirm.note === `string`
@@ -87,6 +102,9 @@ function Confirm( { confirm } ) {
     const Primary = confirm.danger ? DangerButton : Button
     return <Sheet close={ () => finish( false ) } title={ confirm.title } width="26rem">
         { confirm.body && <p style={ { margin: 0 } }>{ confirm.body }</p> }
+        { confirm.prompts?.length > 0 && <Prompts aria-label="Prompts to send">
+            { confirm.prompts.map( ( prompt, index ) => <li key={ index }><small>{ prompt.label }</small><p>{ prompt.text }</p></li> ) }
+        </Prompts> }
         { with_note && <NoteField>
             <span>Note to self (optional, only you see it)</span>
             <textarea data-note maxLength={ 500 } onChange={ event => set_note( event.target.value ) } onKeyDown={ event => {

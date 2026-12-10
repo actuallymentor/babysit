@@ -82,8 +82,12 @@ export const merge_sections = ( base = {}, patch = {} ) => ( {
  */
 export const sort_needs = ( rows, sort ) => sort === `recent` ? [ ...rows ].sort( newest ) : rows
 
+// A loop's next run: its countdown, else its next timed item
+const next_run = row => time( row.session?.queue?.loop_at || row.session?.queue?.next_at ) || null
+
 /**
- * Sort loops by their next known run (pins first); runs with no published
+ * Sort loops by their next known run (the host's loop_at, else a timed
+ * item; pins first); runs with no published
  * time go last, newest first. Recent and State use the Threads sorter.
  * @param {Object[]} rows - Loop rows
  * @param {Function} sort_rows - triage.sort_rows, for `recent` and `state`
@@ -92,8 +96,18 @@ export const sort_needs = ( rows, sort ) => sort === `recent` ? [ ...rows ].sort
 export const sort_loops = ( rows, sort_rows, sort ) => sort !== `next`
     ? sort_rows( rows, sort )
     : [ ...rows ].sort( ( first, second ) => pins_first( first, second )
-        || ascending( time( first.session?.queue?.next_at ) || null, time( second.session?.queue?.next_at ) || null )
+        || ascending( next_run( first ), next_run( second ) )
         || newest( first, second ) )
+
+/**
+ * Calm-order score for the Next run sort: sooner runs score higher; a loop
+ * without a countdown (running, a dialog, something queued first) is unknown,
+ * so it holds its place mid-run. Only `loop_at`: a timed item's `next_at`
+ * standing in once the countdown clears would move it.
+ * @param {Object} row - Loop row
+ * @returns {number|null}
+ */
+export const next_score = row => time( row.session?.queue?.loop_at ) ? -time( row.session.queue.loop_at ) : null
 
 /**
  * Sort archived threads: last archived first, soonest wake first, or

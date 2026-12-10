@@ -66,11 +66,13 @@ export const KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c`, `left`, `ri
 export const is_key = key => is_one_of( key, KEYS ) || is_char_key( key )
 export const is_char_key = key => typeof key === `string` && [ ...key ].length === 1 && !UNSAFE_INPUT_TEXT.test( key ) && !/[\t\n]/.test( key )
 
-export const QUEUE_OPS = [ `add`, `update`, `remove`, `move`, `pause`, `resume`, `clear`, `ack_uncertain` ]
+export const QUEUE_OPS = [ `add`, `update`, `remove`, `move`, `pause`, `resume`, `clear`, `ack_uncertain`, `run_loop` ]
 export const QUEUE_TRIGGERS = [ `idle`, `at`, `repeat` ]
 // now = a person's Send now: skips the idle settle and unreadable screens, never a dialog
 export const QUEUE_BUSY = [ `wait`, `interrupt`, `now` ]
 export const QUEUE_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
+// A repeat item's own wait after idle (seconds): 30s to a day
+export const LOOP_IDLE_RANGE = [ 30, 86_400 ]
 
 export const HOST_KINDS = [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue` ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
@@ -85,8 +87,8 @@ export const REPORT_ROLES = [ `user`, `assistant` ]
 export const VIEW_SORTS = [ `recent`, `state` ]
 // Per-section sorts under prefs `sections` (mirrors web/src/modules/sections.js)
 export const SECTION_SORTS = { needs: [ `rank`, `recent` ], loops: [ `next`, `recent`, `state` ], archive: [ `archived`, `wake`, `size` ] }
-// Round 5 view toggles: where-we're-at rail, loops and quiet threads in Needs you / board
-export const VIEW_FLAGS = [ `where_rail`, `include_loops`, `include_quiet` ]
+// View toggles: where-we're-at rail, loops and quiet threads in Needs you / board, sidebar loop countdown
+export const VIEW_FLAGS = [ `where_rail`, `include_loops`, `include_quiet`, `loop_countdown` ]
 
 // The editable half of the status report prompt: tone, focus, language. The
 // monitor always adds the grounding rule, the thread's records and the answer
@@ -209,15 +211,15 @@ export const validate_report_fields = request => {
 
 /**
  * Validate a queue item as the web or CLI submits it (no host-owned state).
- * @param {Object} item - `{ id, text, trigger, at?, busy? }`
+ * @param {Object} item - `{ id, text, trigger, at?, busy?, idle_s? }`
  * @param {Object} [options]
  * @param {boolean} [options.partial=false] - Updates may omit fields except `id`
  * @returns {Object} The item
  */
 export const validate_queue_item = ( item, { partial = false } = {} ) => {
 
-    const fields = [ `text`, `trigger`, `at`, `busy` ]
-    exact_keys( item, partial ? [ `id` ] : [ `id`, `text`, `trigger` ], partial ? fields : [ `at`, `busy` ], `queue item` )
+    const fields = [ `text`, `trigger`, `at`, `busy`, `idle_s` ]
+    exact_keys( item, partial ? [ `id` ] : [ `id`, `text`, `trigger` ], partial ? fields : [ `at`, `busy`, `idle_s` ], `queue item` )
 
     if( !is_identifier( item.id ) ) fail( `Invalid queue item id` )
     if( item.text !== undefined ) checked_text( item.text, { what: `Queue item` } )
@@ -225,6 +227,9 @@ export const validate_queue_item = ( item, { partial = false } = {} ) => {
     if( item.busy !== undefined && !is_one_of( item.busy, QUEUE_BUSY ) ) fail( `Unsupported busy policy` )
     if( item.at !== undefined ) checked_time( item.at )
     if( !partial && item.trigger === `at` && item.at === undefined ) fail( `A timed item needs a time` )
+    // null clears a repeat item's own wait back to the launch default
+    const [ min_idle, max_idle ] = LOOP_IDLE_RANGE
+    if( item.idle_s !== undefined && item.idle_s !== null && !( Number.isInteger( item.idle_s ) && item.idle_s >= min_idle && item.idle_s <= max_idle ) ) fail( `Loop wait must be ${ min_idle }s to ${ max_idle / 3_600 }h` )
 
     return item
 
@@ -241,7 +246,7 @@ export const validate_queue_op = body => {
 
     if( body.op === `add` ) validate_queue_item( body.item )
     if( body.op === `update` ) validate_queue_item( body.item, { partial: true } )
-    if( [ `remove`, `move`, `ack_uncertain` ].includes( body.op ) && !is_identifier( body.item_id ) ) fail( `Invalid queue item id` )
+    if( [ `remove`, `move`, `ack_uncertain`, `run_loop` ].includes( body.op ) && !is_identifier( body.item_id ) ) fail( `Invalid queue item id` )
     if( body.op === `move` && ( !Number.isInteger( body.to ) || body.to < 0 || body.to >= MAX_QUEUE_ITEMS ) ) fail( `Invalid queue position` )
     if( body.op === `ack_uncertain` && !is_one_of( body.resolution, [ `resend`, `drop` ] ) ) fail( `Choose resend or drop` )
 
@@ -258,6 +263,7 @@ const QUEUE_OP_KEYS = {
     resume: [ [ `op` ], [] ],
     clear: [ [ `op` ], [] ],
     ack_uncertain: [ [ `op`, `item_id`, `resolution` ], [] ],
+    run_loop: [ [ `op`, `item_id` ], [] ],
 }
 
 // ── Prefs ───────────────────────────────────────────────────────────

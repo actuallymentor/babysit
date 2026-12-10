@@ -89,6 +89,10 @@ const normalize_queue = queue => {
     return {
         paused: queue?.paused === true,
         next_at: iso_time( queue?.next_at ),
+        // The loop's countdown: when it types next (null while it can't) and its wait
+        loop_at: iso_time( queue?.loop_at ),
+        // (a yaml rule may wait longer than the web's 24h edit cap)
+        loop_idle_s: Number.isSafeInteger( queue?.loop_idle_s ) && queue.loop_idle_s > 0 ? queue.loop_idle_s : null,
         items: items.filter( item => identifier( item?.id ) && typeof item.text === `string` ).slice( 0, 50 ).map( item => ( {
             at: short_text( item.at ),
             busy: [ `wait`, `interrupt` ].includes( item.busy ) ? item.busy : `wait`,
@@ -99,6 +103,10 @@ const normalize_queue = queue => {
             // Same cap the protocol accepts for queue text; previews shorten on their own.
             text: bounded_text( item.text, MAX_TEXT_BYTES ),
             trigger: [ `idle`, `at`, `repeat` ].includes( item.trigger ) ? item.trigger : `idle`,
+            ...item.trigger === `repeat` && Number.isInteger( item.idle_s ) && item.idle_s > 0 && item.idle_s <= 86_400 ? { idle_s: item.idle_s } : {},
+            ...item.trigger === `repeat` && item.run_now === true ? { run_now: true } : {},
+            // The next === step, so Run now can preview the right one
+            ...Number.isSafeInteger( item.segment ) && item.segment > 0 ? { segment: item.segment } : {},
         } ) ),
     }
 }
@@ -208,7 +216,7 @@ const state_summary = state => ( {
     needs: state.needs,
     question: state.question,
     loop: state.loop,
-    queue: { count: state.queue.items.length, paused: state.queue.paused, next_at: state.queue.next_at, uncertain: state.queue.items.filter( item => item.state === `uncertain` ).length },
+    queue: { count: state.queue.items.length, paused: state.queue.paused, next_at: state.queue.next_at, loop_at: state.queue.loop_at, loop_idle_s: state.queue.loop_idle_s, uncertain: state.queue.items.filter( item => item.state === `uncertain` ).length },
     ready: state.ready,
     repo_key: state.repo_key,
     forked_from: state.forked_from,
@@ -254,6 +262,8 @@ const normalize_state = parsed => {
         // The monitor's own verdict (idle rule or repeat item); null from monitors before 2.18.2
         loop: typeof parsed.loop === `boolean` ? parsed.loop : null,
         plan: normalize_plan( parsed.plan ),
+        // When the plan last changed (2.36.0 monitors): a finished plan shows only on its own turn
+        plan_at: typeof parsed.plan_at === `string` ? parsed.plan_at.slice( 0, 40 ) : null,
         queue: normalize_queue( parsed.queue ),
         ready: typeof parsed.ready === `boolean` ? parsed.ready : null,
         stats: normalize_stats( parsed.stats ),

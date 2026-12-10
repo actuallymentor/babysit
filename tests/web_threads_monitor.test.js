@@ -214,6 +214,75 @@ describe( `thread runtime state`, () => {
 
 describe( `thread runtime row facts`, () => {
 
+    it( `publishes the loop's next run only while it can fire (the old next_at never covered it)`, () => {
+        let now = Date.parse( `2026-11-30T12:00:00Z` )
+        const store = { root: join( dir, `threads` ) }
+        mutate_queue( `t-loop`, queue => ( { ...queue, items: [
+            { id: `loop`, text: `Keep going`, trigger: `repeat`, busy: `wait`, state: `pending`, source: `loop` },
+        ] } ), store )
+        const runtime = create_thread_runtime( {
+            session: { babysit_id: `b-loop`, thread_id: `t-loop`, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers: [ `loop` ] },
+            agent: get_agent( `claude` ), config: { idle_timeout_s: 300 }, rules: [], workspace: join( dir, `repo` ),
+            deps: { now: () => now, store, asks_store: { root: join( dir, `asks` ) }, bridge_directory: join( dir, `bridge` ), run_python: null, model: null, settings: { enabled: false } },
+        } )
+
+        // Running: no countdown, but the wait is known
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `running` } )
+        expect( runtime.state().queue ).toMatchObject( { loop_at: null, loop_idle_s: 300, next_at: null } )
+
+        // Ready: ready since + the wait
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        expect( runtime.state().queue ).toMatchObject( { loop_at: `2026-11-30T12:05:00.000Z`, loop_idle_s: 300 } )
+
+        // Its own wait, then Run now: the settle only
+        now += 10_000
+        runtime.queue( { op: `update`, item: { id: `loop`, idle_s: 60 } } )
+        expect( runtime.state().queue.loop_at ).toBe( `2026-11-30T12:01:00.000Z` )
+        runtime.queue( { op: `run_loop`, item_id: `loop` } )
+        expect( runtime.state().queue ).toMatchObject( { loop_at: `2026-11-30T12:00:05.000Z`, loop_idle_s: 5 } )
+
+        // A message queued ahead goes first: no countdown until it's out
+        runtime.queue( { op: `add`, item: { id: `one`, text: `Rebase first`, trigger: `idle` } } )
+        expect( runtime.state().queue.loop_at ).toBe( null )
+        runtime.queue( { op: `remove`, item_id: `one` } )
+        expect( runtime.state().queue.loop_at ).toBe( `2026-11-30T12:00:05.000Z` )
+
+        // Paused: none
+        runtime.queue( { op: `pause` } )
+        expect( runtime.state().queue.loop_at ).toBe( null )
+    } )
+
+    it( `a multi-step loop's later step counts down only the settle`, () => {
+        const store = { root: join( dir, `threads` ) }
+        mutate_queue( `t-steps`, queue => ( { ...queue, items: [
+            { id: `loop`, text: `Check\n===\nFix`, trigger: `repeat`, busy: `wait`, state: `pending`, source: `loop`, segment: 1 },
+        ] } ), store )
+        const runtime = create_thread_runtime( {
+            session: { babysit_id: `b-steps`, thread_id: `t-steps`, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers: [ `loop` ] },
+            agent: get_agent( `claude` ), config: { idle_timeout_s: 300 }, rules: [], workspace: join( dir, `repo` ),
+            deps: { now: () => Date.parse( `2026-11-30T12:00:00Z` ), store, asks_store: { root: join( dir, `asks` ) }, bridge_directory: join( dir, `bridge` ), run_python: null, model: null, settings: { enabled: false } },
+        } )
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        expect( runtime.state().queue ).toMatchObject( { loop_at: `2026-11-30T12:00:05.000Z`, loop_idle_s: 5 } )
+    } )
+
+    it( `a yaml idle-rule loop counts down to the monitor's deadline`, () => {
+        const runtime = create_thread_runtime( {
+            session: { babysit_id: `b-rule`, thread_id: `t-rule`, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers: [] },
+            agent: get_agent( `claude` ), config: {}, rules: [ { on: { type: `idle` }, do: `Next task`, timeout_s: 600 } ], workspace: join( dir, `repo` ),
+            deps: { now: () => Date.parse( `2026-11-30T12:00:00Z` ), store: { root: join( dir, `threads` ) }, asks_store: { root: join( dir, `asks` ) }, bridge_directory: join( dir, `bridge` ), run_python: null, model: null, settings: { enabled: false } },
+        } )
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle`, rule_timer: { at_s: Date.parse( `2026-11-30T12:10:00Z` ) / 1_000, wait_s: 600 } } )
+        expect( runtime.state().queue ).toMatchObject( { loop_at: `2026-11-30T12:10:00.000Z`, loop_idle_s: 600 } )
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `running` } )
+        expect( runtime.state().queue ).toMatchObject( { loop_at: null, loop_idle_s: null } )
+
+        // A queued message goes before the rule: no countdown
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle`, rule_timer: { at_s: Date.parse( `2026-11-30T12:10:00Z` ) / 1_000, wait_s: 600 } } )
+        runtime.queue( { op: `add`, item: { id: `first`, text: `Rebase first`, trigger: `idle` } } )
+        expect( runtime.state().queue.loop_at ).toBe( null )
+    } )
+
     it( `publishes the newest TL;DR as preview, last activity and the next timed item`, () => {
         const session = { babysit_id: `b4`, thread_id: `t4`, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers: [] }
         const store = { root: join( dir, `threads` ) }

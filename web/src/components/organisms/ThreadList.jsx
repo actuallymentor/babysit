@@ -11,7 +11,7 @@ import { ClosedRow, ThreadRow } from '../molecules/ThreadRow.jsx'
 import { NeedsToggles } from '../molecules/NeedsToggles.jsx'
 import { group_rows, is_loop, nest_forks, row_matcher, row_tier, sort_rows } from '../../modules/triage.js'
 import { closed_facts, compile_query } from '../../modules/query.js'
-import { SECTION_VIEWS, group_closed, patch_section, repo_label, section_view, sort_archive, sort_keys, sort_loops, sort_needs } from '../../modules/sections.js'
+import { SECTION_VIEWS, group_closed, next_score, patch_section, repo_label, section_view, sort_archive, sort_keys, sort_loops, sort_needs } from '../../modules/sections.js'
 import { use_model } from '../../modules/triage.js'
 import { use_calm_order, use_freeze } from '../../hooks/use_calm_order.js'
 import { use_folded_repos, use_section_open } from '../../hooks/use_section_open.js'
@@ -319,8 +319,8 @@ export function RepoGroups( { section, groups, grouped, folded, toggle_fold, ren
     } )
 }
 
-// Soonest known next run across loops (repeat timers publish no time yet)
-const soonest = rows => rows.map( row => row.session.queue.next_at ).filter( Boolean ).sort()[ 0 ] || null
+// Soonest known next run across loops: the loop countdown, else a timed item
+const soonest = rows => rows.map( row => row.session.queue.loop_at || row.session.queue.next_at ).filter( Boolean ).sort()[ 0 ] || null
 
 // Line 2 of an archived thread (after when it wakes): repo (unless its group says it), queue and disk
 const archive_details = ( thread, with_repo ) => [
@@ -478,7 +478,9 @@ export function ThreadList( { new_thread } ) {
     const view_key = section => `${ views[ section ].sort }|${ views[ section ].group_repo }`
     const calm_needs = use_calm_order( { groups: section_groups( prefs, `needs`, lists.needs ), tier_of: views.needs.sort === `recent` ? () => 0 : null, settle_groups: false, view: view_key( `needs` ) }, frozen )
     const calm_threads = use_calm_order( { groups: section_groups( prefs, `threads`, lists.threads ), tier_of: row_tier( views.threads.sort ), view: view_key( `threads` ) }, frozen )
-    const calm_loops = use_calm_order( { groups: section_groups( prefs, `loops`, lists.loops ), tier_of: recency( views.loops.sort ) ? row_tier( views.loops.sort ) : null, settle_groups: recency( views.loops.sort ), view: view_key( `loops` ) }, frozen )
+    // Loops run on a clock: Next run settles by schedule (a run only nudges it), the others by recency
+    const by_next = views.loops.sort === `next`
+    const calm_loops = use_calm_order( { groups: section_groups( prefs, `loops`, lists.loops ), tier_of: row_tier( views.loops.sort ), score: by_next ? next_score : undefined, settle_groups: by_next || recency( views.loops.sort ), view: view_key( `loops` ) }, frozen )
     const nested = calm => calm.groups.map( group => ( { ...group, rows: nest_forks( group.rows ) } ) )
     const needs_groups = calm_needs.groups
     const thread_groups = nested( calm_threads )

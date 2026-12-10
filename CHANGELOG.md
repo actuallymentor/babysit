@@ -1,15 +1,63 @@
 # Changelog
 
-## 2.35.0 — 2026-12-09
+## 2.37.0 — 2026-12-10
 
 ### Added
-- Web (0.61.0): muted replies (⚙ Settings → Muted replies, host prefs `muted`, synced; default `idle`). A matching agent reply folds into one quiet "N muted replies" line you can open; loop prompts and loop delivery lines fold with it. Your own messages (and queued items, answers, and any prompt only guessed to be the loop's) always stay. Run numbers count muted runs. Board cards and the Brief never show a muted reply as their text; a muted last reply with no journal still gets its line. Only an exact text match or explicit metadata proves a prompt came from the loop: anything guessed stays visible. Muting applies only while the host advertises it (a downgraded host can't leave an uneditable list in force)
+- Web (0.63.0): muted replies (⚙ Settings → Muted replies, host prefs `muted`, synced; default `idle`). A matching agent reply folds into one quiet "N muted replies" line you can open; loop prompts and loop delivery lines fold with it. Your own messages (and queued items, answers, and any prompt only guessed to be the loop's) always stay. Run numbers count muted runs. Board cards and the Brief never show a muted reply as their text; a muted last reply with no journal still gets its line. Only an exact text match or explicit metadata proves a prompt came from the loop: anything guessed stays visible. Muting applies only while the host advertises it (a downgraded host can't leave an uneditable list in force)
 - Patterns: plain text = a literal match of the whole reply (only surrounding whitespace ignored: `idle` mutes "idle", not "Idle."); `/regex/flags` (i/m/s/u) tests replies up to 500 characters and keeps to a grammar a browser can't get stuck on: one repeat (`*` `+` `?` `{}`), never on a group, four `|` at most, no backreferences. Also rejected: no letter or digit, multi-line, over 200 characters, duplicates, more than 32. The host drops junk entries from a hand-edited store on read
 - A turn whose replies are all muted no longer marks the session unread (no Needs you, no badge, no flash): the thread stamps unread itself once it has read the turn's replies; a turn with no reply read still goes unread
 - The dispatcher advertises `host_features: muted`; against an older host the web mutes nothing and asks you to update
 
 ### Changed
 - Web: `timeline_items` / `turn_cards` live in `web/src/modules/flow.js` (pure, unit-tested); Timeline.jsx re-exports them
+
+## 2.36.4 — 2026-12-09
+
+### Fixed
+- Web: a loop waiting on a question shows the question glyph even with "+ Loops" off (the Needs-you toggle had hidden it); a dry queue stays routine on a loop
+- Web Loops (Next run): order settles on the countdown only, so a timed message no longer moves a loop mid-run; a repo holds its place while one of its loops runs; a new loop slots in without displacing a running one
+
+## 2.36.3 — 2026-12-09
+
+### Fixed
+- Web Loops (Next run): a running loop no longer walls off the loops around it; they settle past it while it keeps its slot. Repo groups settle by their soonest loop instead of freezing in place
+- Web: a loop row's tooltip no longer says "Finished" while its glyph shows the loop
+
+## 2.36.2 — 2026-12-09
+
+### Fixed
+- Web: loop rows glyph their live state like other threads (running, background work, question, stuck, frozen…) instead of a bare loop icon once the countdown ends; the loop icon (with its countdown ring) marks a loop at rest, and unread finished turns never show on a loop
+- Web: Loops sorted by Next run settle instead of reshuffling each run: a loop passes the one above only when its next run is 5+ min sooner, a running loop (no countdown) keeps its place, repo groups keep the order shown
+
+## 2.36.1 — 2026-12-09
+
+### Changed
+- Web status report: a bigger sheet (56rem wide, up to 44rem tall) and the normal body font size for the report, chat, chips and follow-up field instead of the small side-chat text
+
+## 2.36.0 — 2026-12-09
+
+### Added
+- Web running card: a multi-step plan (2+ steps) draws as a timeline at the card's bottom, above the working line: done ✓, the current step haloed with what's happening now, pending muted. Replaces `Step 4 of 7 · …` in the working line
+- Web: a plan that finished during the latest turn folds into a `✓ Plan done · N steps` chip on that card (slim rows too) that reopens the timeline; older finished plans show nowhere
+- Monitor publishes `plan_at` (when the plan's steps or statuses last changed, from the transcript's own time) on sessions and thread documents, closed threads included
+- Web: a running turn that finishes its last step keeps the rail until it ends; the chip then takes over
+
+### Fixed
+- Web: OpenCode journal times (epoch ms) were read as missing
+
+### Changed
+- Where we're at and the card share one plan rail; step status is read out to screen readers (`Done:` / `Current:` / `To do:`), long step text wraps
+
+## 2.35.0 — 2026-12-09
+
+### Added
+- Web loop countdown: a lavender ring drains around a loop's icon in the sidebar, with the time to its next run at the row's end (`4m`, seconds in the last minute). The time drops on narrow rows, the ring stays. Only while the loop can actually fire: none while running, paused, frozen, waiting on you or with a message queued ahead of it; `now` once due. A later `===` step counts its 5s settle. Covers `--loop` repeat items and yaml `on: idle` loops
+- Settings › Lists › Loop countdown switch (default on, synced as `view.loop_countdown`)
+- Queue panel, loop item: "After idle __ min" sets this thread's own wait on live threads (30s–24h, empty = launch default; queue store only, never yaml) and a live "next in …" badge. Clicking a row's countdown opens the thread on its queue
+- Run loop now (▷ on the loop item): previews exactly what will be typed (queued one-offs first, then the loop's next `===` step), then sends at the next settled idle. The loop keeps its steps and goes back to its usual wait. Refused while the queue is paused; a pause or new loop text cancels a pending Run now. Replaces the repeat item's "send a copy" on monitors with the new `loop_timer` capability
+
+### Fixed
+- Web loop timing never showed for real loops: the row tooltip, the Loops "Next run" sort and the Loops header's "next" time read `queue.next_at`, which only covers timed items. The host now publishes `queue.loop_at` + `queue.loop_idle_s` (protocol: queue op `run_loop`, repeat item `idle_s`). Running sessions need a restart to publish them
 
 ## 2.34.2 — 2026-12-09
 

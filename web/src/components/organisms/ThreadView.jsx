@@ -504,6 +504,13 @@ export function ThreadView( { thread_id } ) {
     const [ info, set_info ] = useState( false )
     const [ queue_open, set_queue_open ] = useState( false )
     const [ dropped, set_dropped ] = useState( [] )
+    // A row's loop countdown was clicked: open this thread on its queue
+    const queue_asked = use_store( state => state.ui.queue_for === thread_id )
+    useEffect( () => {
+        if( !queue_asked ) return
+        set_queue_open( true )
+        set_ui( { queue_for: null } )
+    }, [ queue_asked ] )
 
     useEffect( () => watch_thread( thread_id ), [ thread_id ] )
     useEffect( () => session_id ? watch_session( session_id ) : undefined, [ session_id ] )
@@ -639,6 +646,8 @@ export function ThreadView( { thread_id } ) {
     // The live session is the freshest (a refresh lands there first), then the thread doc
     const summary = session?.summary || doc?.summary || closed?.summary || ``
     const plan = session?.plan?.length ? session.plan : doc?.plan || []
+    // Its stamp follows the same source as the plan itself
+    const plan_at = session?.plan?.length ? session.plan_at : doc?.plan_at ?? null
     const last_reply = session?.last_message || [ ...doc?.entries || [] ].reverse().find( entry => entry.kind === `reply` )?.text || ``
     const cost = model.cost[ thread_id ]
     const stand_in = row || { thread_id, name, pinned: model.prefs.pins.includes( thread_id ), labels: model.prefs.labels[ thread_id ] || [], session: null }
@@ -751,7 +760,7 @@ export function ThreadView( { thread_id } ) {
                     { /* The conversation: oldest first, latest reply last. Keyed by thread so a switch
                         starts a fresh visit (unseen marker, landing); open cards and paging reset with it */ }
                     { doc || last_reply || thread?.error
-                        ? <Timeline drop={ drop } entries={ doc?.entries || [] } fallback={ last_reply } hidden_asks={ hidden_asks } hold={ hold_follow } jump_slot={ jump_slot } key={ thread_id } live={ live } muted={ effective_muted( model.prefs, model.fleet ) } resend={ resend } sends={ sends } settled={ !thread?.stale } thread_id={ thread_id } truncated={ Boolean( doc?.truncated ) } />
+                        ? <Timeline drop={ drop } entries={ doc?.entries || [] } fallback={ last_reply } hidden_asks={ hidden_asks } hold={ hold_follow } jump_slot={ jump_slot } key={ thread_id } live={ live } muted={ effective_muted( model.prefs, model.fleet ) } now={ where?.now || `` } plan={ plan } plan_at={ plan_at } resend={ resend } sends={ sends } settled={ !thread?.stale } thread_id={ thread_id } truncated={ Boolean( doc?.truncated ) } />
                         : <Skeleton $height="12rem" /> }
 
                     { /* A dialog on the pane: answer it right here */ }
@@ -813,9 +822,9 @@ export function ThreadView( { thread_id } ) {
             actions={ <Button $bare $icon aria-label="Edit report prompt" aria-pressed={ prompt_open } onClick={ () => set_prompt_open( open => !open ) } title="Edit report prompt" type="button"><Settings aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
             close={ () => set_modal( null ) }
             title={ prompt_open ? `Status report prompt` : `Status report` }
-            width="40rem"
+            width="56rem"
         >
-            <section style={ { height: `min(36rem, 70dvh)` } }>
+            <section style={ { height: `min(44rem, calc(100dvh - 10rem))` } }>
                 { prompt_open && <ReportPrompt custom={ model.prefs.report_prompt } done={ () => set_prompt_open( false ) } supported={ can( session, `report_prompt` ) } /> }
                 { /* Hidden, not unmounted: a half-typed follow-up survives the gear */ }
                 <div hidden={ prompt_open } style={ { height: `100%` } }><StatusReport agent={ agent_name } report={ report } /></div>

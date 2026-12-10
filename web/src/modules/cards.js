@@ -136,3 +136,40 @@ export const window_size = ( flow, key, limit, cap = 200 ) => {
     const index = key ? flow.findIndex( node => node.id === key ) : -1
     return index < 0 ? limit : Math.max( limit, Math.min( cap, flow.length - index ) )
 }
+
+
+// ── The plan on a card ──────────────────────────────────────────────
+
+/**
+ * How the thread's plan shows on the stream. A running turn gets the rail
+ * while steps are left, and keeps it once its own work finished them; a
+ * plan whose last step went done during the latest turn folds into a chip
+ * on that card. An old finished plan shows nowhere, and a plan of fewer
+ * than two steps stays a line of text.
+ * @param {Object} input
+ * @param {Object[]} input.plan - `{ text, status }` steps
+ * @param {number|null} input.plan_at - When the plan last changed (epoch ms); null on older monitors
+ * @param {boolean} input.live - A turn is running
+ * @param {number|null} [input.since] - When the turn in question started (its first prompt); null when unknown
+ * @returns {{ rail: boolean, chip: boolean, host: number }} What to draw, and the step that carries "now"
+ */
+export const plan_view = ( { plan, plan_at, live, since = null } ) => {
+
+    const planned = plan.length >= 2
+    const left = plan.some( step => step.status !== `done` )
+
+    // The step "now" belongs under: the first active, else the next pending, else the last done
+    const active = plan.findIndex( step => step.status === `active` )
+    const pending = plan.findIndex( step => step.status === `pending` )
+    const host = active >= 0 ? active : pending >= 0 ? pending : plan.length - 1
+
+    // Changed during this turn: a turn's start comes after the previous turn's summary stamped its plan
+    const fresh = plan_at !== null && ( since === null || plan_at >= since )
+
+    return {
+        rail: live && planned && ( left || fresh ),
+        chip: !live && planned && !left && fresh,
+        host,
+    }
+
+}

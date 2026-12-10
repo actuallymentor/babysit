@@ -276,9 +276,11 @@ function MutedPane() {
 
 /** Thread list options, synced to every device through host prefs. */
 function ListsPane() {
-    const { prefs } = use_model()
+    const { prefs, fleet } = use_model()
     const { view } = prefs
     const set_view = patch => patch_prefs( { view: { ...view, ...patch } } )
+    // An older host dispatcher would refuse the key (the countdown itself still shows)
+    const can_toggle_countdown = !!fleet?.host_features?.includes( `loop_countdown` )
 
     return <>
         <Row>
@@ -286,7 +288,8 @@ function ListsPane() {
             <Segmented change={ sort => set_view( { sort } ) } label="Sort" options={ [ [ `recent`, `Recent` ], [ `state`, `State` ] ] } value={ view.sort } />
         </Row>
         <Switch change={ group_repo => set_view( { group_repo } ) } checked={ view.group_repo } label="Group threads by repo" />
-        <Hint>Synced to every device.</Hint>
+        { can_toggle_countdown && <Switch change={ loop_countdown => set_view( { loop_countdown } ) } checked={ view.loop_countdown } label="Loop countdown" /> }
+        <Hint>Synced to every device.{ can_toggle_countdown && ` Loop countdown rings a loop's icon and shows the time to its next run.` }</Hint>
     </>
 }
 

@@ -319,6 +319,7 @@ export const create_publisher = ( {
                 summary: meta.summary,
                 where: meta.where || null,
                 plan: meta.plan,
+                plan_at: meta.plan_at || null,
                 stats: meta.stats,
                 entries: read_journal( entry.thread_id, { root: threads_root } ),
                 queue,
@@ -386,7 +387,7 @@ export const create_publisher = ( {
                 // Request kinds this dispatcher runs: the web gates wake/unarchive on it
                 host_kinds: [ ...HOST_KINDS ],
                 // Prefs features this dispatcher validates: the web hides saved prompts / section views without them
-                host_features: [ `prompts`, `sections`, `muted` ],
+                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted` ],
             } )
             // Top-level fields: the web server reads `notify`, `pins`, … directly
             offer( `prefs`, prefs )

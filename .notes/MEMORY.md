@@ -31,3 +31,5 @@
 | [p3-spike.md](p3-spike.md) | P3 fact-finding on bare Ubuntu host: Claude sandbox write/read matrix, socat, probe, MCP off, Codex 0.172 permission-profile TOML, projects override | Before implementing or reviewing host mode P3 (restricted modes) |
 | [ROUND5_CONTRACT.md](ROUND5_CONTRACT.md) | Wire contract + lane ownership for the round 5 web build (where fields, report request, archive/wake, loops needs) | Before touching round 5 web/backend work |
 | [AGY_PLAN.md](AGY_PLAN.md) | Antigravity (agy) re-add scope and design choices (2026-12-08) | Before changing the Antigravity adapter, hooks, creds or controls |
+| [LOOP_COUNTDOWN.md](LOOP_COUNTDOWN.md) | Sidebar loop countdown: decision page URL, recs, missing loop_at plumbing | Before building the loop countdown |
+| [WORKING_TIMELINE.md](WORKING_TIMELINE.md) | Working-card expanded plan timeline: options artifact URL, where picks live, data limits | Before implementing the running-turn timeline |

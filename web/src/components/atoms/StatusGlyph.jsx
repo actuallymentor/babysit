@@ -53,6 +53,12 @@ const Glyph = styled.span`
         : css`height: 1.5rem; width: 1.5rem;` }
     ${ ( { $pulse } ) => $pulse && css`svg { animation: ${ pulse } 2.4s ease-in-out infinite; }` }
 
+    /* Loop countdown: a ring around the glyph drains as the next run nears */
+    ${ ( { $ring } ) => $ring && css`
+        position: relative;
+        > svg:last-child { height: calc(100% + 6px); inset: -3px; position: absolute; transform: rotate(-90deg); width: calc(100% + 6px); }
+    ` }
+
     /* Inactive: an outline ring, no tint and no pulse, so the row reads as resting */
     ${ ( { $hollow } ) => $hollow && css`
         background: transparent;
@@ -69,12 +75,27 @@ const Glyph = styled.span`
  * @param {string} props.state - Key of GLYPHS
  * @param {boolean} [props.labelled] - Show the words
  * @param {boolean} [props.hollow] - Inactive thread: outline ring instead of the tint
+ * @param {number} [props.ring] - 0–1 of a countdown left, drawn as a ring (round glyph only)
  */
-export function StatusGlyph( { state, labelled = false, hollow = false } ) {
+export function StatusGlyph( { state, labelled = false, hollow = false, ring } ) {
     const { icon: Icon, label, color, text } = GLYPHS[ state ] || GLYPHS.unknown
+    const ringed = Number.isFinite( ring ) && !labelled
 
-    return <Glyph $color={ color } $hollow={ hollow } $labelled={ labelled } $pulse={ [ `running`, `starting` ].includes( state ) && !hollow } $text={ text } data-state={ state } title={ labelled ? undefined : label }>
+    return <Glyph $color={ color } $hollow={ hollow } $labelled={ labelled } $pulse={ [ `running`, `starting` ].includes( state ) && !hollow } $ring={ ringed } $text={ text } data-state={ state } title={ labelled ? undefined : label }>
         <Icon aria-hidden="true" strokeWidth={ 1.75 } />
         { labelled ? <span>{ label }</span> : <span className="visually-hidden">{ label }</span> }
+        { ringed && <Ring left={ ring } /> }
     </Glyph>
+}
+
+// r=13 in a 30 box: the glyph is 24, so the ring sits 3px outside it
+const RING_LENGTH = 2 * Math.PI * 13
+
+/** The countdown ring: a faint track, and the time left in the loop color. */
+function Ring( { left } ) {
+    const offset = RING_LENGTH * ( 1 - Math.min( 1, Math.max( 0, left ) ) )
+    return <svg aria-hidden="true" data-ring viewBox="0 0 30 30">
+        <circle cx="15" cy="15" fill="none" r="13" stroke="var(--loop)" strokeOpacity="0.2" strokeWidth="2" />
+        <circle cx="15" cy="15" fill="none" r="13" stroke="var(--loop)" strokeDasharray={ RING_LENGTH } strokeDashoffset={ offset } strokeLinecap="round" strokeWidth="2" />
+    </svg>
 }

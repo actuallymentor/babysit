@@ -84,6 +84,8 @@ export const publish_thread = ( thread, { directory = WEB_BRIDGE_DIR, now = Date
         // `{ now, needs, next, at }`; null until the first structured summary
         where: thread.where ?? null,
         plan: thread.plan || [],
+        // When the plan last changed: the web shows a finished plan only on its own turn
+        plan_at: thread.plan_at ?? null,
         stats: thread.stats || null,
         entries,
         // Older entries live on the host; the web shows a "more on host" marker

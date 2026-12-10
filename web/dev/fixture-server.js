@@ -39,7 +39,7 @@ const CONTENT_TYPES = {
 }
 
 const ALL_ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
-const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `queue_now` ]
+const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `queue_now`, `loop_timer` ]
 
 // A real Claude AskUserQuestion walk-through, one pane per answered step
 const QUESTION_PANES = [ `ask-user-question-2.1.333`, `ask-user-question-multi-2.1.333`, `ask-user-question-multi-checked-2.1.333`, `ask-user-question-review-2.1.333` ]
@@ -276,11 +276,14 @@ SEEDS.push( {
     summary: `Loop that triages the issue inbox every hour.`, plan: [ [ `Triage new issues`, true ] ],
 } )
 
-// Minutes until each loop's next run (the summary's queue.next_at)
-const LOOP_NEXT_MINUTES = { 'bs-wait': 12, 'bs-triage': 56 }
+// Counting loops: minutes to the next run and the wait (queue.loop_at / loop_idle_s).
+// bs-wait waits on background work, so like a real monitor it publishes no countdown
+const LOOP_TIMERS = { 'bs-triage': { next: 56, wait_s: 3_600 } }
 
 const apply_loop_timers = ( sessions, now ) => sessions.forEach( session => {
-    if( LOOP_NEXT_MINUTES[ session.session_id ] ) session.queue.next_at = new Date( now + LOOP_NEXT_MINUTES[ session.session_id ] * MINUTE ).toISOString()
+    const timer = LOOP_TIMERS[ session.session_id ]
+    session.queue.loop_at = timer ? new Date( now + timer.next * MINUTE ).toISOString() : null
+    session.queue.loop_idle_s = timer?.wait_s || ( session.queue.items.some( item => item.trigger === `repeat` ) ? 300 : null )
 } )
 
 // Plan rows as the bridge normalizes them: the first open step is the active one
@@ -323,7 +326,7 @@ const build_session = ( seed, now ) => {
         raw_screen: seed.question_step === undefined ? RAW_SCREEN : QUESTION_PANES[ seed.question_step ],
         question: seed.question_step === undefined ? null : parse_question( QUESTION_PANES[ seed.question_step ] ),
         question_step: seed.question_step,
-        summary: seed.summary, plan: plan_entries( seed.plan ),
+        summary: seed.summary, plan: plan_entries( seed.plan ), plan_at: iso( now, seed.active ),
         stats: thread_stats( seed.opened ),
         versions: seed.legacy ? { babysit: `2.7.3` } : { babysit: `2.9.0`, protocol: `1` },
         queue: { paused: false, next_at, items: queue_items },
@@ -392,7 +395,7 @@ const build_thread = ( seed, now ) => {
 
     return {
         thread_id: seed.thread, launches: [ seed.id ], name: seed.name,
-        summary: seed.summary, plan: plan_entries( seed.plan ), where: where_of( seed, now ),
+        summary: seed.summary, plan: plan_entries( seed.plan ), plan_at: iso( now, seed.active ), where: where_of( seed, now ),
         stats: thread_stats( seed.opened ),
         entries, truncated: seed.thread === `th-ask`,
         // The ingester's tool records: `{ id, at, name, target }`
@@ -499,7 +502,7 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
         fleet: {
             version: `2.9.0`,
             host_kinds: [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `prefs`, `notify`, `ask`, `queue`, `account` ],
-            host_features: [ `prompts`, `sections`, `muted` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted` ],
             roots: no_roots ? [] : [ `~/` ],
             repos: no_roots ? [] : REPOS.map( ( { key, path, name, recent } ) => ( { key, path, name, recent_at: recent ? iso( now, recent / MINUTE ) : null } ) ),
             presets: no_roots ? [] : [
@@ -547,7 +550,7 @@ const SUMMARY_KEYS = [
 
 const summarize = session => ( {
     ...Object.fromEntries( SUMMARY_KEYS.map( key => [ key, session[ key ] ] ) ),
-    queue: { count: session.queue.items.length, paused: session.queue.paused, next_at: session.queue.next_at, uncertain: session.queue.items.filter( item => item.state === `uncertain` ).length },
+    queue: { count: session.queue.items.length, paused: session.queue.paused, next_at: session.queue.next_at, loop_at: session.queue.loop_at, loop_idle_s: session.queue.loop_idle_s, uncertain: session.queue.items.filter( item => item.state === `uncertain` ).length },
     updated_at: new Date().toISOString(),
 } )
 
@@ -657,6 +660,10 @@ const apply_queue_op = ( queue, body ) => {
         const index = index_of( body.item_id )
         if( body.resolution === `drop` ) queue.items.splice( index, 1 )
         else queue.items[ index ] = { ...queue.items[ index ], state: `pending` }
+    } else if( body.op === `run_loop` ) {
+        const index = index_of( body.item_id )
+        if( queue.items[ index ].trigger !== `repeat` ) throw failure( 400, `Only the loop can run now` )
+        queue.items[ index ] = { ...queue.items[ index ], run_now: true }
     } else throw failure( 400, `Unsupported queue operation` )
 
     queue.next_at = queue.items.find( item => item.trigger === `at` )?.at || null

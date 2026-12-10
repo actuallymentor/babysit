@@ -18,7 +18,7 @@ export const default_prefs = () => ( {
     labels: {},
     label_colors: {},
     notes: {},
-    view: { sort: `recent`, group_repo: true, rail: false, board: false, where_rail: true, include_loops: false, include_quiet: false },
+    view: { sort: `recent`, group_repo: true, rail: false, board: false, where_rail: true, include_loops: false, include_quiet: false, loop_countdown: true },
     sections: {},
     notify: {},
     last_active_at: null,
