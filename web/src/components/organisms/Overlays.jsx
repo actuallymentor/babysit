@@ -21,6 +21,7 @@ import { dismiss_toast, set_ui, use_store, watch_session } from '../../modules/s
 import { use_model } from '../../modules/triage.js'
 import { accepts_keys, key_of, text_batches } from '../../modules/terminal_keys.js'
 import { use_remembered_open } from '../../hooks/use_section_open.js'
+import { use_draft } from '../../hooks/use_draft.js'
 import { MAC } from '../../modules/format.js'
 
 // ── Toasts ──────────────────────────────────────────────────────────
@@ -170,7 +171,7 @@ const Inline = styled.form`
 
 function Labels( { thread_id } ) {
     const { prefs } = use_model()
-    const [ value, set_value ] = useState( `` )
+    const [ value, set_value ] = use_draft( `label:${ thread_id }`, `` )
     const current = prefs.labels[ thread_id ] || []
     const known = [ ...new Set( [ ...Object.keys( prefs.label_colors ), ...Object.values( prefs.labels ).flat() ] ) ]
 
@@ -329,13 +330,13 @@ function Terminal( { session, typing: start_typing } ) {
     const screen = detail?.raw_screen || session.raw_screen
     const screen_ref = useRef( null )
     const [ live, set_live ] = useState( false )
-    const [ text, set_text ] = useState( `` )
+    const [ text, set_text ] = use_draft( `terminal-text:${ session.session_id }`, `` )
     const [ keys_open, set_keys_open ] = use_remembered_open( `terminal_keys`, false )
     const keys_on = can( session, `keys` )
     const typing_on = can( session, `typing` )
     const allowed = keys => accepts_keys( session.capabilities, keys )
     // Typing live shows the tray: its hint says where keys go
-    const tray = keys_open || live
+    const tray = keys_open || live || Boolean( text )
 
     useEffect( () => watch_session( session.session_id ), [ session.session_id ] )
     useEffect( () => () => drop_typing( session.session_id ), [ session.session_id ] )

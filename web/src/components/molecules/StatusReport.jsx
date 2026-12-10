@@ -4,6 +4,7 @@ import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
+import { use_draft } from '../../hooks/use_draft.js'
 import { await_report, report_op, send_op } from '../../modules/data.js'
 
 // What the first ask means, shown as your bubble (the request carries no question)
@@ -26,21 +27,26 @@ const report_text = report => report.sections
  * @param {Object|null} session - Normalized live session
  * @param {string} [progress=``] - Fingerprint of what counts as real progress (see ThreadView)
  * @param {string} [prompt=``] - Instructions reports use now (`` when the monitor ignores custom ones)
- * @returns {Object} `{ messages, status, error, ask, retry, started, outdated }`
+ * @returns {Object} `{ id, messages, status, error, ask, retry, started, outdated }`
  */
 export function use_report( session, progress = ``, prompt = `` ) {
 
-    const [ messages, set_messages ] = useState( [] )
-    const [ { status, error }, set_status ] = useState( { status: `idle`, error: null } )
+    // The chat and what the last fresh report described stay with the tab (an update reload keeps them)
+    const id = session?.session_id || `none`
+    const [ messages, set_messages ] = use_draft( `report:${ id }`, [] )
+    const [ { status: live_status, error: live_error }, set_status ] = useState( { status: `idle`, error: null } )
+    // An ask with no answer and nothing running here: it failed, or a reload cut it off. Offer Retry
+    const unanswered = live_status === `idle` && messages.at( -1 )?.role === `user`
+    const status = unanswered ? `failed` : live_status
+    const error = unanswered ? `The report didn't finish` : live_error
     // The progress the latest fresh report described (null until one lands)
-    const [ stamp, set_stamp ] = useState( null )
+    const [ stamp, set_stamp ] = use_draft( `report-stamp:${ id }`, null )
     const progress_ref = useRef( progress )
     progress_ref.current = progress
     const prompt_ref = useRef( prompt )
     prompt_ref.current = prompt
     const controller_ref = useRef( null )
     const pending_ref = useRef( false )
-    const last_ref = useRef( null )
 
     // Leaving the thread stops polling
     useEffect( () => () => controller_ref.current?.abort(), [] )
@@ -52,7 +58,6 @@ export function use_report( session, progress = ``, prompt = `` ) {
         pending_ref.current = true
 
         const context = base.map( message => ( { role: message.role, text: message.role === `user` ? message.text : report_text( message.report ) } ) ).filter( message => message.text )
-        last_ref.current = question || null
         set_messages( [ ...base, { role: `user`, text: question || FIRST_QUESTION } ] )
         set_status( { status: `pending`, error: null } )
 
@@ -82,12 +87,16 @@ export function use_report( session, progress = ``, prompt = `` ) {
 
     const ask = question => run( question, question ? messages : [] )
 
-    // Retry drops the unanswered bubble and asks the same thing again
-    const retry = () => run( last_ref.current, last_ref.current ? messages.slice( 0, -1 ) : [] )
+    // Retry drops the unanswered bubble and asks the same thing again (a fresh report has no question)
+    const retry = () => {
+        const last = messages.at( -1 )
+        const question = last?.role === `user` && last.text !== FIRST_QUESTION ? last.text : null
+        run( question, question ? messages.slice( 0, -1 ) : [] )
+    }
 
     const outdated = stamp !== null && stamp !== `${ progress }|${ prompt }` && status !== `pending`
 
-    return { messages, status, error, ask, retry, started: messages.length > 0, outdated }
+    return { id, messages, status, error, ask, retry, started: messages.length > 0, outdated }
 
 }
 
@@ -228,7 +237,7 @@ const seconds = ms => ms === null ? `` : ` · ${ Math.max( 1, Math.round( ms / 1
  */
 export function StatusReport( { report, agent } ) {
 
-    const [ question, set_question ] = useState( `` )
+    const [ question, set_question ] = use_draft( `report-question:${ report.id }`, `` )
     const chat_ref = useRef( null )
     const { messages, status, error } = report
     const answers = messages.filter( message => message.role === `assistant` )

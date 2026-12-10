@@ -15,6 +15,7 @@ import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
 import { MAX_PATTERNS, clean_patterns, pattern_error } from '../../modules/muted.js'
 import { use_model } from '../../modules/triage.js'
 import { use_desktop } from '../../hooks/use_media.js'
+import { use_draft } from '../../hooks/use_draft.js'
 
 /** Settings sections, in nav order: [ id, label, icon ]. */
 export const SETTINGS_SECTIONS = [
@@ -228,7 +229,8 @@ const AddPattern = styled.form`
  */
 function MutedPane() {
     const { prefs, fleet } = use_model()
-    const [ draft, set_draft ] = useState( `` )
+    // A half-typed pattern is kept across an update reload (use_draft)
+    const [ draft, set_draft ] = use_draft( `muted`, `` )
     const [ saving, set_saving ] = useState( false )
     const { muted } = prefs
     const pattern = draft.trim()

@@ -2,6 +2,8 @@
 
 ## 2.41.0 — 2026-12-10
 
+Combined release of PRs #43 (workspace sessions + `babysit threads`), #38 (saved prompts in the new-thread sheet), #42 (artifacts) and #41 (state-backed web updates, replacing 2.40.0's page scrape). Web 0.67.0.
+
 ### Added
 - Workspace sessions: start in a folder of repos (e.g. `cd ~/dev && babysit`, or a web root). The agent is told it holds several repos (`git -C <repo>`); clone and clone-forks are refused there (they would copy every repo and drop their git)
 - Web: workspace roots pinned first in the new-thread repo search (`~/dev · all repos · N`); picking one hides Clone. Their threads group as `<name> · all repos`
@@ -14,11 +16,15 @@
 - `babysit prune` offers closed-thread artifacts older than 30 days
 
 ### Changed
+- Web update reloads carry state instead of scraping the page: drafts (attachments, Queue-at, labels, palette, terminal text, saved-prompt edits, queue edit, status-report chat and follow-up, wake forms, note editor, muted pattern) and open thread dialogs (Where we're at, Status report, Thread info, queue, Artifacts list) come back exactly; closing a dialog drops its draft. A plain reload or new visit starts fresh; sign-out clears everything
+- Web: a new app version takes over at once (`skipWaiting` + `clientsClaim`), so first-visit tabs update too; the transcript comes back at the exact spot you were reading while streaming replies land below
+- Web update reload also waits for writes on the wire (Send now, terminal key bursts, uploads), pending launches, a status report being written, a rename in progress, a typed login key and an open artifact viewer
 - Web new-thread sheet: first message is a composer box with Agent ▾ in its bar; Name and Preset moved under Advanced (threads name themselves); the Advanced line also shows a set name or preset
 - Web ▾ menus share one keyboard model (focus on the checked item, ↑/↓, Tab out, Escape closes only the menu and refocuses its trigger); a pick keeps ⌘/Ctrl+Enter working
 - In-session helpers answer faster: requests a host handler answers (`babysit threads`, ask) are taken back to back, up to 3, instead of one per 2 s; model/effort switches keep the 2 s pace
 
 ### Fixed
+- Web: an interrupted status report offers Retry
 - ⋯ menus: ↑/↓ no longer also move the thread-list cursor; a menu closes when a shortcut opens a sheet over it, and focus returns to its trigger
 - New-thread sheet shows the byte count near the 16 KiB cap and won't launch a message the host or web server would refuse (size, escaped size, control characters)
 

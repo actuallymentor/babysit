@@ -78,6 +78,8 @@ export function LoginPage( { login } ) {
                     <input
                         autoComplete="current-password"
                         autoFocus
+                        // A key is never stored anywhere: updates wait while one is typed
+                        data-unsaved={ token ? true : undefined }
                         name="access-key"
                         onChange={ event => set_token( event.target.value ) }
                         required

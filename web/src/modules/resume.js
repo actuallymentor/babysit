@@ -1,44 +1,40 @@
 /**
- * Carries what the person had open across an update reload.
+ * What an update reload carries over besides drafts (those live in
+ * use_draft): the open overlays and where each thread transcript was read.
  *
- * Right before the new shell takes over, `capture_resume` writes one
- * snapshot to sessionStorage: the open overlays (an allowlist of `state.ui`),
- * typed text, the focused field with its caret, and where each marked pane
- * (`data-resume-scroll`: the main view, the thread transcript) was scrolled.
- * The URL already survives a reload. On the next boot the store takes the
- * overlays back (`take_resume_ui`) and `restore_fields` refills text and
- * scroll as things mount, since most appear only after data loads. The
- * snapshot is single-use, so a normal reload or a later visit never replays it.
- *
- * Only text comes back, and only into fields with a stable, unique name:
- * toggles and selects mirror server state, restoring them would fire real
- * handlers, and guessing between same-named fields puts text in the wrong one.
+ * Right before the reload `capture_resume` writes one snapshot to
+ * sessionStorage; the next boot takes it once. Everything comes from app
+ * state, except which field had the caret. The URL survives a reload itself.
  */
+import { clear_drafts } from '../hooks/use_draft.js'
 
 const RESUME_KEY = `babysit-resume`
-const MAX_AGE_MS = 10 * 60_000
-const RESTORE_MS = 15_000
-const SETTLE_MS = 150
-const FOCUS_CAP_MS = 1_000
-const GUARD_MS = 1_000
+const MAX_AGE_MS = 24 * 60 * 60_000
 
 // Overlays worth reopening. Not: confirm (a live callback), selection/cursor/order (stale ids),
-// typing (a reload while away must not aim the returning person's keys at the agent's terminal),
-// restart (its switches live in the sheet: it would reopen reset, and restart with other options)
-const UI_KEYS = [ `palette`, `help`, `prompts`, `sheet`, `snooze`, `terminal`, `settings`, `labels`, `notify`, `account`, `menu`, `rename`, `note_edit`, `answer`, `search`, `query` ]
+// typing (the terminal reopens read-only: live keys are switched on by the person),
+// rename (it saves on blur: updates wait while it is open, data-unsaved),
+// restart (its switches live in the sheet: updates wait while it is open, data-unsaved)
+const UI_KEYS = [ `palette`, `help`, `prompts`, `sheet`, `snooze`, `terminal`, `settings`, `labels`, `notify`, `account`, `menu`, `note_edit`, `answer`, `search`, `query`, `artifacts` ]
 
-// Typed text only; `data-no-resume` keeps a field (a secret) out of storage
-const TEXT_TYPES = [ `text`, `search`, `url`, `email`, `number`, `date`, `time`, `datetime-local` ]
-const FIELDS = `textarea:not([data-no-resume]), ${ TEXT_TYPES.map( type => `input[type="${ type }"]:not([data-no-resume])` ).join( `, ` ) }, input:not([type]):not([data-no-resume])`
+const location_path = () => `${ window.location.pathname }${ window.location.search }`
 
-const location_path = () => `${ window.location.pathname }${ window.location.search }${ window.location.hash }`
+// Open transcripts: thread id → where it is read right now (scrollTop, null = following the latest reply)
+const reading = new Map()
 
-// The pending snapshot, read once per page load
+/**
+ * ThreadView: report where this transcript is read, asked at capture time.
+ * @returns {Function} Unregister (on unmount)
+ */
+export const remember_scroll = ( thread_id, position ) => {
+    reading.set( thread_id, position )
+    return () => reading.get( thread_id ) === position && reading.delete( thread_id )
+}
+
+// The snapshot from before this page's reload, read once
 let pending
 
-// Age counts from capture to this boot only, so a slow sign-in never expires it;
-// signing out (or a 401) discards it instead, see discard_resume
-const read_pending = () => {
+const take = () => {
 
     if( pending !== undefined ) return pending
     pending = null
@@ -49,197 +45,107 @@ const read_pending = () => {
         if( snapshot && Date.now() - snapshot.at < MAX_AGE_MS && snapshot.path === location_path() ) pending = snapshot
     } catch { /* Private mode or junk: start fresh */ }
 
+    // Not an update reload (one you did yourself, a new visit): drafts start fresh too
+    if( !pending ) clear_drafts()
+
     return pending
 
 }
 
-/** Forget any snapshot (logout, expired auth): it must not refill the next person's screen. */
-export const discard_resume = () => {
-    pending = null
-    try {
-        sessionStorage.removeItem( RESUME_KEY )
-    } catch { /* Nothing stored */ }
-}
-
-// ── Identity ────────────────────────────────────────────────────────
-
-/** A field's stable name; unnamed fields are never guessed at. */
-const field_key = field => field.id || field.name || field.getAttribute( `aria-label` ) || null
-
-// Named fields, each once: a name on two fields is ambiguous, so it maps to null
-const named_fields = () => {
-    const found = new Map()
-    document.querySelectorAll( FIELDS ).forEach( field => {
-        const key = field_key( field )
-        if( key ) found.set( key, found.has( key ) ? null : field )
-    } )
-    return found
-}
-
-// Scrollers that matter, each marked with a unique name
-const marked_panes = () => new Map( [ ...document.querySelectorAll( `[data-resume-scroll]` ) ].map( pane => [ pane.dataset.resumeScroll, pane ] ) )
-
-// Distance from the bottom: streamed content grows the pane, the reader's spot stays put
-const from_bottom = pane => pane.scrollHeight - pane.scrollTop - pane.clientHeight
-
-// Within this of the bottom a pane is pinned (ThreadView follows from 96 px) and re-pins itself
-const PINNED_PX = 96
-
-// ── Capture ─────────────────────────────────────────────────────────
-
 /**
- * Snapshot the open page right before an update reload.
- * @param {Object} ui - The store's ui slice (overlays, sheets, search)
+ * Save the open overlays and reading positions right before an update reload.
+ * @param {Object} ui - The store's ui slice
+ * @returns {boolean} Whether it was stored (if not, the caller keeps the page)
  */
 export const capture_resume = ui => {
 
-    const fields = {}
-    let focus = null
-
-    named_fields().forEach( ( field, key ) => {
-        if( !field ) return
-        if( field.value ) fields[ key ] = field.value
-        if( field === document.activeElement ) focus = { key, start: field.selectionStart ?? null, end: field.selectionEnd ?? null }
-    } )
-
-    const kept = {}
-    UI_KEYS.forEach( key => {
-        if( ui[ key ] !== undefined ) kept[ key ] = ui[ key ]
-    } )
-
-    // Only a read-back position needs saving: a pinned pane re-pins itself
-    const panes = {}
-    marked_panes().forEach( ( pane, name ) => {
-        if( pane.scrollTop > 0 && from_bottom( pane ) > PINNED_PX ) panes[ name ] = from_bottom( pane )
-    } )
+    const kept = Object.fromEntries( UI_KEYS.filter( key => ui[ key ] !== undefined ).map( key => [ key, ui[ key ] ] ) )
+    const scroll = Object.fromEntries( [ ...reading ].map( ( [ id, position ] ) => [ id, position() ] ).filter( ( [ , top ] ) => top !== null ) )
 
     try {
-        sessionStorage.setItem( RESUME_KEY, JSON.stringify( { at: Date.now(), path: location_path(), ui: kept, fields, focus, panes } ) )
-    } catch { /* Quota, private mode or an odd value: the reload still happens, just fresh */ }
+        sessionStorage.setItem( RESUME_KEY, JSON.stringify( { at: Date.now(), path: location_path(), ui: kept, scroll, focus: caret() } ) )
+        return true
+    } catch {
+        return false
+    }
 
 }
 
-// ── Restore ─────────────────────────────────────────────────────────
+// ── Caret ───────────────────────────────────────────────────────────
 
-/** The overlays saved before the update reload, or null. */
-export const take_resume_ui = () => {
-    // Allowlisted again on the way in: a snapshot from another shell version may carry retired keys
-    const ui = read_pending()?.ui
-    return ui ? Object.fromEntries( Object.entries( ui ).filter( ( [ key ] ) => UI_KEYS.includes( key ) ) ) : null
-}
+// A text field is found again by its accessible name (every field here has one)
+const FIELD = `input, textarea`
+const name_of = field => field.id ? `#${ CSS.escape( field.id ) }` : field.getAttribute( `aria-label` ) && `${ field.localName }[aria-label="${ CSS.escape( field.getAttribute( `aria-label` ) ) }"]`
 
-// React tracks input values itself: set through the native setter, then
-// fire the event React listens to so its state follows
-const fill = ( field, value ) => {
-    if( field.value === value ) return
-    Object.getOwnPropertyDescriptor( Object.getPrototypeOf( field ), `value` )?.set?.call( field, value )
-    field.dispatchEvent( new Event( `input`, { bubbles: true } ) )
+const caret = () => {
+    const field = document.activeElement
+    if( !field?.matches?.( FIELD ) ) return null
+    const selector = name_of( field )
+    if( !selector || document.querySelectorAll( selector ).length !== 1 ) return null
+    let start = null
+    let end = null
+    try {
+        start = field.selectionStart
+        end = field.selectionEnd
+    } catch { /* Not a text input (date, checkbox): focus is enough */ }
+    return { selector, start, end }
 }
 
 /**
- * Refill saved text and scroll as things mount, then refocus with the caret.
- *
- * - Filled fields and scrolled panes are held until the person first acts:
- *   a mount effect, late data or a pin-to-bottom can reset them. After that
- *   any change (Send clearing the composer) is theirs. Leaving the page ends
- *   the restore, so nothing lands in another thread's fields.
- * - Focus waits for SETTLE_MS of DOM quiet (a sheet's showModal moves focus
- *   on open) but no more than FOCUS_CAP_MS, so streaming can't starve it.
- * - Work runs once per frame (a timer tick while hidden); everything stops GUARD_MS after the last piece
- *   is back, or after RESTORE_MS.
+ * Put the caret back where it was, once its field has mounted (at most 2 s):
+ * the text itself is already there, it is app state (use_draft, drafts.js).
+ * Called once after sign-in; the person's own click or key wins.
  */
-export const restore_fields = () => {
+export const restore_caret = () => {
 
-    const snapshot = read_pending()
-    if( !snapshot ) return
-    pending = null
+    const focus = take()?.focus
+    if( !focus ) return
 
-    const waiting = new Map( Object.entries( snapshot.fields ) )
-    const filled = new Map()
-    const panes = new Map( Object.entries( snapshot.panes || {} ) )
-    const unplaced = new Set( panes.keys() )
-    let { focus } = snapshot
-    let ready_at = 0
-    let frame = 0
-    let settle = 0
-    let finish = 0
-    // Set once the watchers start (bottom of this function)
-    const watch = { observer: null, deadline: 0 }
+    // Looked for up to 2 s; once found it is set three times 100 ms apart,
+    // since a dialog opening around it focuses its own first field
+    const until = Date.now() + 2_000
+    let placed = 0
+    let stopped = false
+    const stop = () => stopped = true
+    window.addEventListener( `pointerdown`, stop, { capture: true, once: true } )
+    window.addEventListener( `keydown`, stop, { capture: true, once: true } )
 
-    // The first real action anywhere ends the restore: from then on a cleared
-    // field (Send, a button-driven reset) or a moved pane is the person's doing,
-    // not a mount effect's, and a field mounting later stays as the app made it.
-    // Mount resets land in the first frames, long before a person acts.
-    const OWN = [ `pointerdown`, `keydown`, `paste`, `input`, `submit` ]
-    const listeners = { release: null }
-
-    const stop = () => {
-        watch.observer.disconnect()
-        OWN.forEach( type => document.removeEventListener( type, listeners.release, true ) )
-        cancelAnimationFrame( frame )
-        ;[ frame, settle, finish, watch.deadline ].forEach( clearTimeout )
-    }
-
-    listeners.release = event => event.isTrusted && stop()
-    OWN.forEach( type => document.addEventListener( type, listeners.release, true ) )
-
-    // All back: keep guarding filled fields a little longer, then let go
-    const finish_when_done = () => {
-        if( !waiting.size && !focus && !unplaced.size && !finish ) finish = setTimeout( stop, GUARD_MS )
-    }
-
-    const place_focus = () => {
-        const field = focus && named_fields().get( focus.key )
-        if( !field ) return
-        field.focus( { preventScroll: true } )
-        try {
-            if( focus.start !== null ) field.setSelectionRange( focus.start, focus.end )
-        } catch { /* email/number fields have no caret API */ }
-        focus = null
-        finish_when_done()
-    }
-
-
-    const apply = () => {
-
-        frame = 0
-        if( location_path() !== snapshot.path ) return stop()
-        const named = named_fields()
-
-        // New arrivals, then anything a mount effect has reset
-        waiting.forEach( ( value, key ) => {
-            const field = named.get( key )
-            if( !field ) return
-            fill( field, value )
-            waiting.delete( key )
-            filled.set( key, value )
-        } )
-        filled.forEach( ( value, key ) => named.get( key ) && fill( named.get( key ), value ) )
-
-        // Panes go back to their distance from the bottom once tall enough, and stay there
-        marked_panes().forEach( ( pane, name ) => {
-            const distance = panes.get( name )
-            if( distance === undefined || pane.scrollHeight - pane.clientHeight < distance ) return
-            if( Math.abs( from_bottom( pane ) - distance ) > 2 ) pane.scrollTop = pane.scrollHeight - pane.clientHeight - distance
-            unplaced.delete( name )
-        } )
-
-        // Focus: wait for quiet, but never past the cap once its field holds its text
-        if( focus && !waiting.has( focus.key ) && named.get( focus.key ) ) {
-            ready_at ||= Date.now()
-            clearTimeout( settle )
-            settle = setTimeout( place_focus, Math.max( 0, Math.min( SETTLE_MS, ready_at + FOCUS_CAP_MS - Date.now() ) ) )
+    const place = () => {
+        if( stopped || Date.now() > until ) return
+        const field = document.querySelector( focus.selector )
+        if( field ) {
+            field.focus( { preventScroll: true } )
+            if( focus.start !== null ) try {
+                field.setSelectionRange( focus.start, focus.end )
+            } catch { /* Field type without a caret */ }
+            placed++
         }
-
-        finish_when_done()
-
+        if( placed < 3 ) window.setTimeout( place, 100 )
     }
+    place()
 
-    // Hidden tabs (an update swaps those first) get no animation frames: use a timer there
-    const next_frame = () => document.hidden ? setTimeout( apply, 50 ) : requestAnimationFrame( apply )
-    watch.observer = new MutationObserver( () => frame ||= next_frame() )
-    watch.observer.observe( document.body, { childList: true, subtree: true } )
-    watch.deadline = setTimeout( stop, RESTORE_MS )
-    apply()
+}
 
+/** The overlays open before the update reload, or null (the store merges them at boot). */
+export const take_resume_ui = () => {
+    // Allowlisted again on the way in: a snapshot from another shell version may carry retired keys
+    const ui = take()?.ui
+    return ui ? Object.fromEntries( Object.entries( ui ).filter( ( [ key ] ) => UI_KEYS.includes( key ) ) ) : null
+}
+
+/** Where the transcript of `thread_id` was read before the update reload (scrollTop), once; null when it followed the bottom. */
+export const take_resume_scroll = thread_id => {
+    const top = take()?.scroll?.[ thread_id ] ?? null
+    if( pending?.scroll ) delete pending.scroll[ thread_id ]
+    return top
+}
+
+/** Signed out: nothing from before carries to the next person. */
+export const discard_resume = () => {
+    pending = null
+    reading.clear()
+    clear_drafts()
+    try {
+        sessionStorage.removeItem( RESUME_KEY )
+    } catch { /* Nothing stored */ }
 }

@@ -5,6 +5,7 @@ import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { patch_prefs } from '../../modules/store.js'
 import { DEFAULT_REPORT_PROMPT, MAX_REPORT_PROMPT_CHARACTERS, effective_report_prompt, stored_report_prompt } from '../../modules/report_prompt.js'
+import { keep, kept } from '../../hooks/use_draft.js'
 
 // What the host refuses (protocol UNSAFE_INPUT_TEXT): caught here, so Save never closes on a rejected prompt
 const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
@@ -12,10 +13,11 @@ const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u20
 // The counter only shows once the cap is in sight
 const COUNTER_FROM = MAX_REPORT_PROMPT_CHARACTERS * 0.8
 
-// One unsaved draft for the whole app (the prompt is global, not per thread):
-// it survives the gear, ✕ and thread switches, and is dropped once the saved
-// prompt it started from changes elsewhere (another device), so it never overwrites that
-let kept = null
+// One unsaved draft for the whole app (the prompt is global, not per thread),
+// kept in this tab's session (`{ base, text }`): it survives the gear, ✕,
+// thread switches and update reloads, and is dropped once the saved prompt it
+// started from changes elsewhere (another device), so it never overwrites that
+const KEY = `report-prompt`
 
 const Form = styled.form`
     display: grid;
@@ -72,7 +74,7 @@ const State = styled.span`
 export function ReportPrompt( { custom, supported, done } ) {
 
     const saved = custom?.trim() || null
-    const [ draft, set_draft ] = useState( () => kept?.base === saved ? kept.text : effective_report_prompt( saved ) )
+    const [ draft, set_draft ] = useState( () => kept( KEY )?.base === saved ? kept( KEY ).text : effective_report_prompt( saved ) )
     const next = stored_report_prompt( draft )
     const changed = next !== saved
 
@@ -89,13 +91,13 @@ export function ReportPrompt( { custom, supported, done } ) {
     const unsafe = UNSAFE.test( draft )
 
     const edit = text => {
-        kept = { base: saved, text }
+        keep( KEY, { base: saved, text } )
         set_draft( text )
     }
 
     // Saving or cancelling ends the draft; ✕ and the gear keep it
     const finish = () => {
-        kept = null
+        keep( KEY, null )
         done()
     }
 
@@ -120,7 +122,7 @@ export function ReportPrompt( { custom, supported, done } ) {
 
         { unsafe && <Notice $error role="alert">Remove the invisible control characters (often pasted along) before saving.</Notice> }
         { elsewhere && <Notice $warning>Changed on another device while you edited. Save replaces it with yours; <button onClick={ () => {
-            kept = null
+            keep( KEY, null )
             set_elsewhere( false )
             set_draft( effective_report_prompt( saved ) )
         } } type="button">use theirs</button> instead.</Notice> }

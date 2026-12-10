@@ -9,6 +9,8 @@ import { read_draft, write_draft } from '../../modules/drafts.js'
 import { AGENT_NAMES, local_input_time, prompt_hint, shortcut_hint } from '../../modules/format.js'
 import { fresh_history, history_draft, history_step, message_history } from '../../modules/history.js'
 import { use_model } from '../../modules/triage.js'
+import { use_draft } from '../../hooks/use_draft.js'
+import { hold_updates } from '../../modules/api.js'
 import { use_coarse } from '../../hooks/use_media.js'
 import { unsnooze } from '../../modules/actions.js'
 
@@ -143,10 +145,13 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
     const editor = textarea_ref || own_ref
     const file_ref = useRef( null )
     const [ text, set_text ] = useState( () => read_draft( thread_id ) )
-    const [ attachments, set_attachments ] = useState( [] )
-    const [ queueing, set_queueing ] = useState( false )
-    const [ at, set_at ] = useState( () => local_input_time( Date.now() + 30 * 60_000 ) )
-    const [ interrupt, set_interrupt ] = useState( false )
+    // Uploaded images and an open Queue-at menu are kept across an update reload (use_draft)
+    const [ attachments, set_attachments ] = use_draft( `attachments:${ thread_id }`, [] )
+    // An upload cut off by a forced reload never finishes: drop its chip
+    useEffect( () => set_attachments( current => current.some( attachment => !attachment.id ) ? current.filter( attachment => attachment.id ) : current ), [] )
+    const [ queueing, set_queueing ] = use_draft( `queue-at:${ thread_id }`, false )
+    const [ at, set_at ] = use_draft( `queue-at-time:${ thread_id }`, local_input_time( Date.now() + 30 * 60_000 ) )
+    const [ interrupt, set_interrupt ] = use_draft( `queue-at-interrupt:${ thread_id }`, false )
     const [ sending, set_sending ] = useState( false )
     // One request id per pending send, reused if the person retries the same text
     const request_ref = useRef( null )
@@ -196,6 +201,8 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
             const draft = history_draft( browse_ref.current, `` )
             browse_ref.current = fresh_history()
             set_text( draft )
+            // Now, not in the effect a render later: an update reload in between would bring the sent text back
+            write_draft( thread_id, draft )
         }
         set_attachments( current => current.filter( attachment => !sent_attachments.includes( attachment ) ) )
         set_queueing( false )
@@ -282,12 +289,16 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
             const key = `${ file.name }-${ Date.now() }`
             const preview = URL.createObjectURL( file )
             set_attachments( current => [ ...current, { key, name: file.name, preview, id: null } ] )
+            // Held like any write: an update reload can't carry a half-done upload
+            const release = hold_updates()
             try {
                 const id = await upload_image( file )
                 set_attachments( current => current.map( attachment => attachment.key === key ? { ...attachment, id } : attachment ) )
             } catch ( error ) {
                 set_attachments( current => current.filter( attachment => attachment.key !== key ) )
                 toast( `${ file.name }: ${ error.message }`, { error: true } )
+            } finally {
+                release()
             }
         }
     }
@@ -357,9 +368,10 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
             <Button $bare $icon aria-label="Stop answering" onClick={ clear_answer } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         </Answering> }
 
-        { attachments.length > 0 && <Chips data-unsaved>
+        { /* An upload still running can't be carried over: updates wait for it */ }
+        { attachments.length > 0 && <Chips data-unsaved={ uploading || undefined }>
             { attachments.map( attachment => <span key={ attachment.key }>
-                <img alt="" src={ attachment.preview } />{ attachment.id ? attachment.name : `Uploading…` }
+                <img alt="" onError={ event => event.currentTarget.hidden = true } src={ attachment.preview } />{ attachment.id ? attachment.name : `Uploading…` }
                 <Button $bare $icon aria-label={ `Remove ${ attachment.name }` } onClick={ () => set_attachments( current => current.filter( other => other.key !== attachment.key ) ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
             </span> ) }
         </Chips> }

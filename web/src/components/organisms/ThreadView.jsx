@@ -24,6 +24,7 @@ import { thread_menu } from '../molecules/thread_menu.js'
 import { effective_muted } from '../../modules/muted.js'
 import { artifacts_on } from '../../modules/artifacts.js'
 import { display_name, glyph_state, use_model } from '../../modules/triage.js'
+import { remember_scroll, take_resume_scroll } from '../../modules/resume.js'
 import { forget_send, get_state, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
 import { snooze_state } from '../../modules/snooze.js'
 import { answer_question, clear_woke, close, mark_read, rename, resume, unsnooze } from '../../modules/actions.js'
@@ -32,6 +33,7 @@ import { can, message_op, new_request_id } from '../../modules/data.js'
 import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
 import { key_label, next_keys, next_label, option_hint } from '../../modules/question.js'
 import { ago, AGENT_NAMES, duration, compact_number, model_label } from '../../modules/format.js'
+import { use_draft } from '../../hooks/use_draft.js'
 import { use_desktop } from '../../hooks/use_media.js'
 
 // The conversation column; where we're at (⋯ menu) and the status report (header icon) open as modals
@@ -476,7 +478,8 @@ function Name( { thread_id, heading } ) {
         stop()
     }
 
-    if( editing ) return <form onSubmit={ save }>
+    // Blur saves: an update reload would submit a half-typed name, so updates wait
+    if( editing ) return <form data-unsaved onSubmit={ save }>
         <input aria-label="Thread name" autoFocus maxLength={ 80 } onBlur={ save } onChange={ event => set_value( event.target.value ) } onKeyDown={ cancel } value={ value } />
     </form>
 
@@ -527,15 +530,20 @@ export function ThreadView( { thread_id } ) {
     const thread = use_store( state => state.threads[ thread_id ] )
     const answer_id = use_store( state => state.ui.answer?.thread_id === thread_id ? state.ui.answer.ask_id : null )
     const composer_ref = useRef( null )
+    // After an update reload: where this transcript was being read (scrollTop: new
+    // replies land below, so the top offset stays put), held until reached or touched
+    const [ resume_at ] = useState( () => take_resume_scroll( thread_id ) )
+    const resuming_ref = useRef( resume_at !== null )
     // Follow new messages while you are at the bottom, as a messenger does
-    const stick_ref = useRef( true )
-    // Where we're at (⋯ menu) / Status report (header icon) open as modals, one at a time
-    const [ modal, set_modal ] = useState( null )
+    const stick_ref = useRef( resume_at === null )
+    // Where we're at (⋯ menu) / Status report (header icon) open as modals, one at a time.
+    // Per thread and kept across an update reload (use_draft), like Thread info and the queue
+    const [ modal, set_modal ] = use_draft( `modal:${ thread_id }`, null )
     // The status report modal's gear: edit the prompt instead of reading the report
-    const [ prompt_open, set_prompt_open ] = useState( false )
+    const [ prompt_open, set_prompt_open ] = use_draft( `report-prompt-open:${ thread_id }`, false )
     // Thread info (name, account, uptime, tokens, tags): ⋯ → Thread info…
-    const [ info, set_info ] = useState( false )
-    const [ queue_open, set_queue_open ] = useState( false )
+    const [ info, set_info ] = use_draft( `info:${ thread_id }`, false )
+    const [ queue_open, set_queue_open ] = use_draft( `queue:${ thread_id }`, false )
     const [ dropped, set_dropped ] = useState( [] )
     // A row's loop countdown was clicked: open this thread on its queue
     const queue_asked = use_store( state => state.ui.queue_for === thread_id )
@@ -559,10 +567,12 @@ export function ThreadView( { thread_id } ) {
         document.addEventListener( `visibilitychange`, seen )
         return () => document.removeEventListener( `visibilitychange`, seen )
     }, [ thread_id, woke ] )
-    // Another thread, another context: its modals start closed
-    useEffect( () => set_modal( null ), [ thread_id ] )
     // Every report modal opens on the report; an unsaved prompt draft waits behind the gear
-    useEffect( () => set_prompt_open( false ), [ modal ] )
+    const modal_ref = useRef( modal )
+    useEffect( () => {
+        if( modal_ref.current !== modal ) set_prompt_open( false )
+        modal_ref.current = modal
+    }, [ modal ] )
 
     // The detail has the queue items, plan and last reply; the summary is fresher for state
     const session = summary_session && merge_session( summary_session, detail?.session )
@@ -641,15 +651,27 @@ export function ThreadView( { thread_id } ) {
     const working = summary_session?.activity === `running`
     const [ scroll_element, set_scroll_element ] = useState( null )
     const pin = () => {
-        if( scroll_element && stick_ref.current ) scroll_element.scrollTop = scroll_element.scrollHeight
+        if( !scroll_element ) return
+        // Back where they were reading, refined as the timeline loads until it fits
+        if( resuming_ref.current ) {
+            scroll_element.scrollTop = resume_at
+            if( Math.abs( scroll_element.scrollTop - resume_at ) <= 1 ) resuming_ref.current = false
+        } else if( stick_ref.current ) scroll_element.scrollTop = scroll_element.scrollHeight
     }
+    // The person's own scroll or tap ends that hold
+    const let_go = () => resuming_ref.current = false
     // Your own send always brings you back to the bottom, as in a messenger
     const sends_ref = useRef( sends.length )
     useLayoutEffect( () => {
-        if( sends.length > sends_ref.current ) stick_ref.current = true
+        if( sends.length > sends_ref.current ) {
+            stick_ref.current = true
+            resuming_ref.current = false
+        }
         sends_ref.current = sends.length
     }, [ sends.length ] )
     useLayoutEffect( pin, [ scroll_element, entries?.length, sends.length, working ] )
+    // An update reload asks where this transcript is read right then (null while following the latest reply)
+    useEffect( () => scroll_element ? remember_scroll( thread_id, () => stick_ref.current ? null : scroll_element.scrollTop ) : undefined, [ scroll_element, thread_id ] )
     useEffect( () => {
         if( !scroll_element ) return
         const observer = new ResizeObserver( pin )
@@ -662,7 +684,8 @@ export function ThreadView( { thread_id } ) {
     const last_top_ref = useRef( 0 )
     const follow = () => {
         const { scrollTop, scrollHeight, clientHeight } = scroll_element
-        if( scrollHeight - scrollTop - clientHeight < 96 ) stick_ref.current = true
+        if( resuming_ref.current ) stick_ref.current = false
+        else if( scrollHeight - scrollTop - clientHeight < 96 ) stick_ref.current = true
         else if( scrollTop < last_top_ref.current - 1 ) stick_ref.current = false
         last_top_ref.current = scrollTop
     }
@@ -702,7 +725,8 @@ export function ThreadView( { thread_id } ) {
     const unread = Boolean( session?.live && ( session.unread || row?.needs ) )
     // No live session: the dispatcher-published host queue of the dormant thread
     const queue = session ? session.queue : doc?.queue || { paused: false, items: [] }
-    const queue_known = !session || session.queue.detailed || !session.capabilities.includes( `queue` )
+    // A dormant thread's queue is known once its document loaded (an update reload must not close an open panel early)
+    const queue_known = session ? session.queue.detailed || !session.capabilities.includes( `queue` ) : Boolean( doc )
     const queued = queue_known && waiting_items( queue ).length > 0
     // An emptied queue closes its panel, so the next queued item doesn't pop it open again
     if( queue_open && queue_known && !queued ) set_queue_open( false )
@@ -735,7 +759,8 @@ export function ThreadView( { thread_id } ) {
         typing: Boolean( session?.live ) && can( session, `typing` ),
     } : null
 
-    return <Page>
+    // A report being written is polled by this page: updates wait for it to land
+    return <Page data-unsaved={ report.status === `pending` || undefined }>
         <Column>
 
             { /* Slim header: title, agent · model, repo, state; the rest under ⋯ → Thread info */ }
@@ -799,7 +824,7 @@ export function ThreadView( { thread_id } ) {
             </Sheet> }
 
 
-            <Scroll data-resume-scroll="thread" onClickCapture={ release_follow } onScroll={ follow } ref={ set_scroll_element }>
+            <Scroll data-transcript onClickCapture={ release_follow } onKeyDown={ let_go } onPointerDown={ let_go } onScroll={ follow } onTouchStart={ let_go } onWheel={ let_go } ref={ set_scroll_element }>
                 <Body>
 
                     { /* State notices */ }
