@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { MAX_SNOOZE_MS, clock, parse_until, presets, read_until, snooze_state, until_in, until_label } from '../src/modules/snooze.js'
-import { build_rows, column_of, rank_needs } from '../src/modules/triage.js'
+import { build_rows, column_of, glyph_state, rank_needs } from '../src/modules/triage.js'
 import { normalize_prefs, normalize_session } from '../src/modules/data.js'
 import { sort_needs } from '../src/modules/sections.js'
 import { need_for, needs_you } from '../server/views.js'
@@ -129,6 +129,10 @@ test( `rows: snoozed keeps its real need as held; server woke falls back once cl
     // The host still says woke, but this device already cleared it: the question shows
     const [ cleared ] = build_rows( [ session( `back`, { needs: `question` } ) ], prefs( {} ), [], new Map( [ [ `s-back`, `woke` ] ] ), NOW )
     assert.equal( cleared.needs, `question` )
+    // A loop too: the server's woke never lingers on its glyph once cleared here
+    const [ loop ] = build_rows( [ session( `loop`, { loop: true } ) ], prefs( {} ), [], new Map( [ [ `s-loop`, `woke` ] ] ), NOW )
+    assert.notEqual( loop.raw_need, `woke` )
+    assert.notEqual( glyph_state( loop ), `woke` )
 } )
 
 test( `rows: a need the server hasn't ranked yet (just unsnoozed) sorts after its order, not above`, () => {

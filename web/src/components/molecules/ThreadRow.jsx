@@ -273,9 +273,8 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
     // What the row no longer prints: the hover tooltip and the link's accessible name
     // A loop's unread need is dropped from its glyph: the words follow the glyph.
     // A woken snooze says what it was waiting on: "Snooze ended · Stuck"
-    // A snoozed row's words say what it is doing, not the need it holds back
+    // A snoozed row's words follow its hollow glyph (the held need), next to "Snoozed until …"
     const word = row.needs === `woke` ? [ NEEDS_LABELS.woke, NEEDS_LABELS[ row.held ] ].filter( Boolean ).join( ` · ` )
-        : row.snoozed ? state_word( session )
         : NEEDS_LABELS[ state ] || state_word( session )
     const facts = row_facts( row, { title, word } )
 
@@ -316,7 +315,8 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
                     <strong>{ title }</strong>
                     { row.note && <NoteMark aria-hidden="true" data-note-mark><StickyNote strokeWidth={ 1.75 } /></NoteMark> }
                     { show_repo && <Repo>{ row.repo }</Repo> }
-                    { counting && <LoopChip session={ session } /> }
+                    { /* Snoozed: the wake chip is the one clock; the ring keeps the loop's */ }
+                    { counting && !row.snoozed && <LoopChip session={ session } /> }
                 </Top>
             </Row>
             { row.snoozed && !selecting && <SnoozeChip row={ row } /> }

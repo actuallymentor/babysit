@@ -136,7 +136,8 @@ export const build_rows = ( sessions, prefs, asks, server_needs = null, now = Da
     return {
         // Unfiltered by the Needs-you toggles: a loop's glyph still shows its question.
         // With a ranking server, asks are its call; the monitor's own facts still count
-        raw_need: server_needs ? server_need || raw_need( session, [] ) : raw_need( session, asks ),
+        // A server `woke` is not a need of the thread: once cleared here it must not linger on a loop's glyph
+        raw_need: server_needs ? server_need && server_need !== `woke` ? server_need : raw_need( session, [] ) : raw_need( session, asks ),
         key: session.thread_id,
         thread_id: session.thread_id,
         session,

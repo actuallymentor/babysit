@@ -22,8 +22,9 @@ const SETTLE_MS = 150
 const FOCUS_CAP_MS = 1_000
 const GUARD_MS = 1_000
 
-// Overlays worth reopening. Not: confirm (a live callback), selection/cursor/order (stale ids)
-const UI_KEYS = [ `palette`, `help`, `prompts`, `sheet`, `restart`, `snooze`, `terminal`, `typing`, `settings`, `labels`, `notify`, `account`, `menu`, `rename`, `note_edit`, `answer`, `search`, `query` ]
+// Overlays worth reopening. Not: confirm (a live callback), selection/cursor/order (stale ids),
+// typing (a reload while away must not aim the returning person's keys at the agent's terminal)
+const UI_KEYS = [ `palette`, `help`, `prompts`, `sheet`, `restart`, `snooze`, `terminal`, `settings`, `labels`, `notify`, `account`, `menu`, `rename`, `note_edit`, `answer`, `search`, `query` ]
 
 // Typed text only; `data-no-resume` keeps a field (a secret) out of storage
 const TEXT_TYPES = [ `text`, `search`, `url`, `email`, `number`, `date`, `time`, `datetime-local` ]
@@ -120,7 +121,11 @@ export const capture_resume = ui => {
 // ── Restore ─────────────────────────────────────────────────────────
 
 /** The overlays saved before the update reload, or null. */
-export const take_resume_ui = () => read_pending()?.ui || null
+export const take_resume_ui = () => {
+    // Allowlisted again on the way in: a snapshot from another shell version may carry retired keys
+    const ui = read_pending()?.ui
+    return ui ? Object.fromEntries( Object.entries( ui ).filter( ( [ key ] ) => UI_KEYS.includes( key ) ) ) : null
+}
 
 // React tracks input values itself: set through the native setter, then
 // fire the event React listens to so its state follows
