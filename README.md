@@ -455,7 +455,7 @@ launch:
 
 ## Web app
 
-Every session is a thread: triage what needs you, read where each agent is at, queue follow-ups, answer agents' questions, launch and close sessions. Desktop and phone (installable PWA).
+Every session is a thread: triage what needs you, read where each agent is at, queue follow-ups, answer agents' questions, launch and close sessions. Desktop and phone (installable PWA). New versions apply themselves at a quiet moment, keeping the open page, sheets and typed text.
 
 ```bash
 babysit web init         # Bridge + dispatcher service, print token; rerun to rotate

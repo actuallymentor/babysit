@@ -358,7 +358,7 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
             <Button $bare $icon aria-label="Stop answering" onClick={ clear_answer } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         </Answering> }
 
-        { attachments.length > 0 && <Chips>
+        { attachments.length > 0 && <Chips data-unsaved>
             { attachments.map( attachment => <span key={ attachment.key }>
                 <img alt="" src={ attachment.preview } />{ attachment.id ? attachment.name : `Uploading…` }
                 <Button $bare $icon aria-label={ `Remove ${ attachment.name }` } onClick={ () => set_attachments( current => current.filter( other => other.key !== attachment.key ) ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
