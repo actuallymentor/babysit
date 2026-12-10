@@ -125,6 +125,8 @@ const MenuBox = styled.div`
         border-radius: 0.5rem;
         box-shadow: 0 10px 28px rgb(0 0 0 / 14%);
         display: grid;
+        /* One shrinkable column: long rows ellipsize instead of widening the list */
+        grid-template-columns: minmax(0, 1fr);
         max-width: min(24rem, calc(100vw - 4rem));
         min-width: 13rem;
         padding: 0.25rem;
@@ -138,11 +140,14 @@ const MenuBox = styled.div`
     > [role='menu'] button:hover, > [role='menu'] button:focus-visible { background: var(--hover); outline: none; }
     > [role='menu'] button svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
     /* Long names (80 chars) truncate; the hint gives way first */
-    > [role='menu'] button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-    > [role='menu'] button small { flex-shrink: 2; min-width: 0; }
+    > [role='menu'] button span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    /* The hint only takes what the name leaves */
+    > [role='menu'] button small { flex: 1 1 0; min-width: 0; text-align: right; }
     > [role='menu'] button[aria-checked='true'] svg { color: var(--primary); }
     > [role='menu'] button small { color: var(--muted); font-size: 0.75rem; margin-left: auto; overflow: hidden; padding-left: 0.75rem; text-overflow: ellipsis; }
     > [role='menu'] hr { border: 0; border-top: 1px solid var(--line); margin: 0.25rem 0; }
+    /* Forced colours drop the hover background: keep a visible focus ring */
+    @media (forced-colors: active) { > [role='menu'] button:focus-visible { outline: 2px solid Highlight; } }
 `
 
 // First message as a composer: the text, then a bar with prompts (left) and agent (right)
@@ -150,6 +155,8 @@ const MessageBox = styled.div`
     border: 1px solid var(--border);
     border-radius: 0.5rem;
     display: grid;
+    /* One shrinkable column: a long prompt name truncates in its pill, never widens the sheet */
+    grid-template-columns: minmax(0, 1fr);
 
     &:focus-within { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); }
     textarea {
@@ -636,7 +643,8 @@ export function NewThreadSheet( { prefill } ) {
 
     // A pick fills the message (appended below anything typed); Launch starts it
     const use_prompt = prompt => {
-        const body = prompt.body.trim()
+        // Trailing whitespace goes; leading indentation (a Markdown code block) stays
+        const body = prompt.body.replace( /\s+$/, `` )
         // Only trailing newlines go: two trailing spaces are a Markdown line break
         set_message( current => current.trim() ? `${ current.replace( /\n+$/, `` ) }\n\n${ body }` : body )
         // Always: another device may have moved the default since
@@ -653,6 +661,8 @@ export function NewThreadSheet( { prefill } ) {
         { id: `prompts-edit`, label: `Edit prompts…`, icon: Pencil, divider: prompts.length > 0, run: () => set_ui( { prompts: true } ) },
     ]
     const agent_items = AGENTS.map( value => ( { id: value, label: AGENT_NAMES[ value ], icon: value === agent ? Check : Bot, checked: value === agent, run: () => {
+        // Re-picking the same agent keeps an account override
+        if( value === agent ) return
         set_agent( value )
         set_account( null )
     } } ) )
@@ -662,17 +672,33 @@ export function NewThreadSheet( { prefill } ) {
         if( entry.id !== preset_id ) set_repo_key( entry.repo_key )
     } } ) )
 
+    // The launch request, built once: the size check measures exactly what Launch sends
+    const fields = known_repo && {
+        repo_key: known_repo.key,
+        agent,
+        mode,
+        yolo: flags.yolo,
+        clone,
+        loop: flags.loop,
+        docker: flags.docker,
+        ...name.trim() && { name: name.trim() },
+        ...message.trim() && { message },
+        ...preset_id && { preset_id },
+        ...account && chosen?.account && { account: chosen.account },
+        // The default is the host's own; an older dispatcher would refuse the key
+        ...dns !== DNS[ 0 ][ 0 ] && { dns },
+    }
+
     // The host refuses a first message over its cap or with control characters: say so before Launch does.
     // The web server also caps the whole request (17 KiB), where newlines and quotes count double once
-    // JSON-escaped: the escaped message plus 1 KiB for the other fields must fit too
+    // JSON-escaped; 256 bytes cover the envelope (kind, protocol, request id)
     const encode = text => new TextEncoder().encode( text ).length
     const bytes = encode( message )
-    const escaped_too_big = encode( JSON.stringify( message ) ) + 1_024 > MAX_REQUEST_BYTES
+    const body_too_big = Boolean( fields ) && encode( JSON.stringify( fields ) ) + 256 > MAX_REQUEST_BYTES
     const unsafe = UNSAFE_TEXT.test( message )
-    const invalid = bytes > MAX_TEXT_BYTES || escaped_too_big || unsafe
+    const invalid = bytes > MAX_TEXT_BYTES || body_too_big || unsafe
     const problem = unsafe ? `Unsupported control characters`
-        : escaped_too_big && bytes <= MAX_TEXT_BYTES ? `Too long to send: newlines and quotes count double`
-        : bytes > MAX_TEXT_BYTES * 0.9 ? `${ bytes.toLocaleString() } / 16,384 bytes` : ``
+        : bytes > MAX_TEXT_BYTES * 0.9 || body_too_big ? `${ bytes.toLocaleString() } / 16,384 bytes${ body_too_big && bytes <= MAX_TEXT_BYTES ? ` · newlines and quotes count double` : `` }` : ``
 
     // Saved prompt control: the pill + ▾ once any exist, else a button to make one
     const prompt_control = can_prompt && ( current_prompt
@@ -699,21 +725,6 @@ export function NewThreadSheet( { prefill } ) {
         event.preventDefault()
         if( !known_repo || busy || invalid ) return
         set_busy( true )
-        const fields = {
-            repo_key: known_repo.key,
-            agent,
-            mode,
-            yolo: flags.yolo,
-            clone,
-            loop: flags.loop,
-            docker: flags.docker,
-            ...name.trim() && { name: name.trim() },
-            ...message.trim() && { message },
-            ...preset_id && { preset_id },
-            ...account && chosen?.account && { account: chosen.account },
-            // The default is the host's own; an older dispatcher would refuse the key
-            ...dns !== DNS[ 0 ][ 0 ] && { dns },
-        }
         try {
             // Stays on this page: the thread shows up in the sidebar and board as Starting…
             const title = name.trim() || message.trim().split( `\n` )[ 0 ].slice( 0, 80 ) || `New ${ AGENT_NAMES[ agent ] } thread`

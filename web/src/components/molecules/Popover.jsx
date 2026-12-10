@@ -201,7 +201,9 @@ export const use_menu_keys = ( { open, close, trigger_ref, menu_ref, anchor_ref,
                 return trigger_ref.current?.focus()
             }
             if( ![ `ArrowDown`, `ArrowUp` ].includes( event.key ) ) return
+            // The menu owns the arrows: the thread list's cursor must not move underneath
             event.preventDefault()
+            event.stopPropagation()
             const list = buttons()
             const down = event.key === `ArrowDown`
             const at = list.indexOf( document.activeElement )

@@ -757,6 +757,8 @@ try {
         await page.waitForFunction( () => document.activeElement?.id === `first-message` )
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        // Focus returns to the ⋯ trigger, not the menu item that unmounted
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Thread actions` )
     } )
 
     await step( `new thread sheet: a long repo name truncates, never widens the sheet (desktop and phone)`, async () => {
