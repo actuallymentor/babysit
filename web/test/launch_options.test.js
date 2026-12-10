@@ -65,6 +65,10 @@ describe( `launch options`, () => {
         assert.equal( `loop` in fields, false )
         assert.match( disabled_reasons( options, { agent: `claude`, restart: true } ).loop, /queue/ )
         assert.match( disabled_reasons( { ...options, env_exclude: null }, { agent: `claude`, restart: true } ).env, /Unknown/ )
+        // Lists too long to publish whole arrive as null: locked, no crash
+        const unknown = options_of_session( { modifiers: [], launch: { ports: null, dns: null, env_exclude: [ `A` ], env_known: null } }, groups )
+        assert.equal( unknown.ports, null )
+        assert.equal( unknown.env_exclude, null )
     } )
 
     it( `restart: unknown facts, fixed switches and untouched env never travel`, () => {

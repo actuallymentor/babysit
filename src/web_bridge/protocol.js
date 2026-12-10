@@ -497,7 +497,7 @@ const checked_launch_options = request => {
     const in_range = port => port.split( `:` ).every( part => +part >= 1 && +part <= 65_535 )
     if( ports !== undefined && ( !Array.isArray( ports ) || ports.length > 32 || !ports.every( port => typeof port === `string` && PORT.test( port ) && in_range( port ) ) ) ) fail( `Invalid ports` )
     // Docker binds each host port once: a second mapping would fail after the close
-    const host_ports = ( ports || [] ).map( port => port.split( `:` )[ 0 ] )
+    const host_ports = ( ports || [] ).map( port => Number( port.split( `:` )[ 0 ] ) )
     if( new Set( host_ports ).size !== host_ports.length ) fail( `Duplicate host port` )
     if( env_exclude !== undefined && ( !Array.isArray( env_exclude ) || env_exclude.length > 256 || !env_exclude.every( key => typeof key === `string` && ENV_NAME.test( key ) ) ) ) fail( `Invalid env exclusions` )
 }

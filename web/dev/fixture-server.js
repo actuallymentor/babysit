@@ -310,7 +310,7 @@ const build_session = ( seed, now ) => {
         epoch: `ep-${ seed.id }`, name: seed.name, title: seed.title,
         agent: seed.agent, model: seed.model, effort: seed.effort, account: seed.account, modifiers: seed.modifiers,
         // Restart-sheet prefill; legacy monitors publish none
-        launch: seed.legacy ? null : seed.launch || { ports: [], dns: `cf-malware`, env_exclude: null },
+        launch: seed.legacy ? null : seed.launch || { ports: [], dns: `cf-malware`, env_exclude: [ `STRIPE_SECRET_KEY` ], env_known: [ `GH_TOKEN`, `GITHUB_USER`, `CF_API_TOKEN`, `STRIPE_SECRET_KEY` ] },
         // The monitor's loop verdict: idle rule or repeat item
         loop: Boolean( seed.loop || seed.modifiers.includes( `loop` ) ),
         directory: compact_directory( repo.path ), workspace: repo.key, repo_key: repo.key,
@@ -836,7 +836,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
                 const kept = session.modifiers.filter( modifier => [ `clone`, `host` ].includes( modifier ) )
                 const kinds = [ `adb`, `ios`, `mac`, `windows` ].filter( kind => body[ kind ] )
                 session.modifiers = [ ...kept, body.mode !== `regular` && body.mode, body.yolo && `yolo`, body.loop && `loop`, body.docker && `docker`, ...kinds, body.ignore_host_agents_md && `ignore-host-agents-md` ].filter( Boolean )
-                session.launch = { ports: ( body.ports || [] ).map( port => port.includes( `:` ) ? port : `${ port }:${ port }` ), dns: body.dns || null, env_exclude: body.env_exclude ?? null }
+                session.launch = { ports: ( body.ports || [] ).map( port => port.includes( `:` ) ? port : `${ port }:${ port }` ), dns: body.dns || null, env_exclude: body.env_exclude ?? session.launch?.env_exclude ?? null, env_known: session.launch?.env_known ?? null }
             }
             add_entry( session.thread_id, `event`, `Restarted from the web`, { type: `restart` } )
             return { message: `Restarted ${ session.name }`, sessions: true, threads: [ session.thread_id ] }

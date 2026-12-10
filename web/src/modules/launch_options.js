@@ -76,8 +76,9 @@ export const options_of_session = ( session, groups = [] ) => {
         yolo: has( `yolo` ), clone: has( `clone` ) || Boolean( launch?.clone ), loop: has( `loop` ), docker: has( `docker` ),
         ...Object.fromEntries( KIND_KEYS.map( key => [ key, has( key ) ] ) ),
         ignore_host_agents_md: has( `ignore-host-agents-md` ), host: has( `host` ),
-        ports: launch ? launch.ports.map( compact_port ) : null,
-        env_exclude: launch?.env_exclude ? [ ...new Set( [ ...launch.env_exclude, ...added_off ] ) ] : null,
+        ports: launch?.ports?.map( compact_port ) ?? null,
+        // Without the launch's known keys, a new default-off key can't be told apart: unknown, locked
+        env_exclude: launch?.env_exclude && Array.isArray( known ) ? [ ...new Set( [ ...launch.env_exclude, ...added_off ] ) ] : null,
         // Only a touched env chip sends a list; untouched, the host resolves its own
         env_dirty: false,
         dns: launch ? launch.dns || DNS[ 0 ][ 0 ] : null,

@@ -16,7 +16,7 @@ describe( `launch options in host requests`, () => {
         expect( () => validate_host_request( launch( { ports: [ `3000;rm` ] } ) ) ).toThrow( /ports/ )
         expect( () => validate_host_request( launch( { ports: `3000` } ) ) ).toThrow( /ports/ )
         expect( () => validate_host_request( launch( { ports: [ `0` ] } ) ) ).toThrow( /ports/ )
-        expect( () => validate_host_request( launch( { ports: [ `8080:80`, `8080:81` ] } ) ) ).toThrow( /Duplicate/ )
+        expect( () => validate_host_request( launch( { ports: [ `8080:80`, `08080:81` ] } ) ) ).toThrow( /Duplicate/ )
         expect( () => validate_host_request( launch( { ports: [ `8080:99999` ] } ) ) ).toThrow( /ports/ )
         // Devices go as kinds; the all-kinds key is not part of the protocol
         expect( () => validate_host_request( launch( { devices: true } ) ) ).toThrow()

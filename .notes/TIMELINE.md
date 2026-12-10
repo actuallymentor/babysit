@@ -386,3 +386,4 @@
 - 2026-12-10: 2.38.0 (web 0.64.0) built on feat/restart-options: restart sheet with switch picks, chip switches + Advanced (devices, AGENTS.md, host, ports, env groups) for New thread; host_features launch_options.
 - 2026-12-10: PR #30 council-of-perspectives round: env only when touched (+env_known), clone/host refusals shared with CLI menu (restart_refusal), devices key dropped from protocol, ports range-checked, sandbox → New thread here, chip a11y/UX. Skipped (told user): web ports bound LAN-wide, no host allowlist for host/docker from web.
 - 2026-12-10: PR #30 council-of-models (non-elite: Sol×2, Terra, Sonnet, Haiku) fixes: host DNS/AGENTS.md pre-close, loop locked on restart, batch restart, per-key env, whole-or-null lists, dup host ports.
+- 2026-12-10: Elite review (GPT-6.2 Astra 5/10): fixed null ports crash, numeric dup ports, env locked when env_known unknown. Deferred host-readiness preflights (see GOTCHAS).
