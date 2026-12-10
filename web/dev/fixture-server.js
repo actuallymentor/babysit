@@ -817,12 +817,6 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         }
 
         if( body.kind === `prefs` ) {
-            // Same refusals as the real host (retired keys, bad shapes)
-            try {
-                validate_prefs_patch( body.patch )
-            } catch ( error ) {
-                throw failure( 400, error.message )
-            }
             // Notes merge per thread (null deletes) and sections per id, as the host does
             const { notes, sections, ...rest } = body.patch
             Object.assign( state.prefs, rest, { rev: state.prefs.rev + 1 } )
@@ -957,6 +951,15 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             if( !required ) throw failure( 400, `Unsupported request kind` )
             const missing = required.find( key => body[ key ] === undefined )
             if( missing ) throw failure( 400, `Missing ${ missing }` )
+
+            // Prefs patches are refused up front with a 400, as the real web server does
+            if( body.kind === `prefs` ) {
+                try {
+                    validate_prefs_patch( body.patch )
+                } catch ( error ) {
+                    throw failure( 400, error.message )
+                }
+            }
 
             const receipt = { request_id, status: `pending` }
             host_receipts.set( request_id, receipt )

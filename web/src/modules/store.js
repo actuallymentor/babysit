@@ -34,11 +34,12 @@ const write_storage = ( key, value ) => {
 // A copy saved by an older version may lack newer prefs fields: fill defaults under it
 // (not normalize_prefs again: its time parsing would null the stored ms stamps)
 const stored = read_storage( SNAPSHOT_KEY, null )
-// Copies saved before 2.35 still carry the retired brief and its prefs stamps: shed them
-if( stored ) {
+// Copies saved before 2.35 still carry the retired brief and its prefs stamps: shed them for good
+if( stored?.brief !== undefined ) {
     delete stored.brief
     delete stored.prefs?.brief_seen_at
     delete stored.prefs?.last_active_at
+    write_storage( SNAPSHOT_KEY, stored )
 }
 const cached = stored && { ...stored, prefs: { ...normalize_prefs( null ), ...stored.prefs } }
 
