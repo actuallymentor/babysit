@@ -4,9 +4,10 @@ import { Archive, CornerDownRight, MailOpen, StickyNote } from 'lucide-react'
 import styled from 'styled-components'
 import { GLYPHS, StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
+import { SnoozeChip } from './SnoozeChip.jsx'
 import { thread_menu } from './thread_menu.js'
 import { NEEDS_LABELS, glyph_state, is_loop } from '../../modules/triage.js'
-import { AGENT_NAMES, ago, countdown } from '../../modules/format.js'
+import { AGENT_NAMES, ago, countdown, day_time } from '../../modules/format.js'
 import { archive, mark_read } from '../../modules/actions.js'
 import { set_ui } from '../../modules/store.js'
 import { use_swipe } from '../../hooks/use_swipe.js'
@@ -17,7 +18,7 @@ const EDGES = {
     ask: `var(--warning)`, auth: `var(--warning)`, dry: `var(--warning)`, waiting: `var(--warning)`,
     stuck: `var(--danger)`,
     done: `var(--success)`, turn: `var(--success)`,
-    running: `var(--accent)`,
+    running: `var(--accent)`, woke: `var(--accent)`,
     loop: `var(--loop)`,
     archived: `var(--cold)`,
 }
@@ -192,6 +193,7 @@ const row_facts = ( row, { title, word } ) => {
         AGENT_NAMES[ session?.agent ] || session?.agent,
         ...row.labels,
         row.pinned && `Pinned`,
+        row.snoozed && `Snoozed until ${ day_time( row.snoozed ) }`,
         row.note && `Note: ${ row.note }`,
         next && `Next loop ${ countdown( next ) }`,
         row.old_helpers && `Runs older Babysit helpers; restart to update`,
@@ -273,6 +275,7 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
                     { show_repo && <Repo>{ row.repo }</Repo> }
                 </Top>
             </Row>
+            { row.snoozed && !selecting && <SnoozeChip row={ row } /> }
             { !row.pending && <div><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } nested /></div> }
         </Line>
     </Wrap>

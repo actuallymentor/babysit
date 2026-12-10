@@ -5,13 +5,14 @@
 import { apply_overrides, select_prefs, use_store } from './store.js'
 import { normalize_session } from './data.js'
 import { compile_query, live_facts } from './query.js'
+import { snooze_state } from './snooze.js'
 
 // ── Vocabulary ──────────────────────────────────────────────────────
 
-/** Needs-you reasons in rank order: question > ask > stuck > auth/limit > finished > queue dry. */
-export const NEEDS = [ `question`, `ask`, `stuck`, `auth`, `done`, `dry`, `turn` ]
+/** Needs-you reasons in rank order: snooze ended > question > ask > stuck > auth/limit > finished > queue dry. */
+export const NEEDS = [ `woke`, `question`, `ask`, `stuck`, `auth`, `done`, `dry`, `turn` ]
 
-export const NEEDS_LABELS = { question: `Waiting on your answer`, ask: `Asks you`, stuck: `Stuck`, auth: `Logged out or limit`, done: `Finished`, dry: `Queue ran dry`, turn: `Turn ended` }
+export const NEEDS_LABELS = { woke: `Snooze ended`, question: `Waiting on your answer`, ask: `Asks you`, stuck: `Stuck`, auth: `Logged out or limit`, done: `Finished`, dry: `Queue ran dry`, turn: `Turn ended` }
 
 // ── Per-session derivations ─────────────────────────────────────────
 
@@ -74,8 +75,8 @@ export const needs_of = ( session, asks = [], view = {} ) => {
  */
 export const glyph_state = row => row.pending ? `starting` : row.needs || row.session?.status || ( is_loop( row.session ) ? `loop` : row.session?.activity ) || `closed`
 
-/** Board column for a row. */
-export const column_of = row => row.needs ? `needs` : row.session?.activity === `running` ? `running` : row.session?.activity === `waiting` ? `waiting` : `idle`
+/** Board column for a row; snoozed threads rest in Idle whatever they are doing. */
+export const column_of = row => row.snoozed ? `idle` : row.needs ? `needs` : row.session?.activity === `running` ? `running` : row.session?.activity === `waiting` ? `waiting` : `idle`
 
 // `directory` is the host's last two path levels; `workspace` is only a hash
 const repo_name = session => session.directory.split( `/` ).filter( Boolean ).pop() || `Unknown repo`
@@ -99,11 +100,14 @@ export const display_name = ( name, title ) => title && /^[a-z0-9]+(?:[-_][a-z0-
  * @param {Object} prefs - Effective prefs
  * @param {Object[]} asks - All asks
  */
-export const build_rows = ( sessions, prefs, asks, server_needs = null ) => sessions.map( session => {
+export const build_rows = ( sessions, prefs, asks, server_needs = null, now = Date.now() ) => sessions.map( session => {
     // The server ranks and honours notify levels; derive only for older servers.
     // Toggles re-apply locally so switching one off shows before the host echoes it.
     const server_need = server_needs && server_needs.get( session.session_id )
-    const needs = server_needs ? escalates( session, server_need, prefs.view ) ? server_need : null : needs_of( session, asks, prefs.view )
+    const derived = server_needs ? escalates( session, server_need, prefs.view ) ? server_need : null : needs_of( session, asks, prefs.view )
+    // Snooze applies locally too, so a snooze shows at once and wakes on time between snapshots
+    const snooze = snooze_state( prefs, session.thread_id, now )
+    const needs = snooze === `snoozed` ? null : snooze === `woke` ? `woke` : derived === `woke` ? null : derived
     return {
         key: session.thread_id,
         thread_id: session.thread_id,
@@ -114,6 +118,8 @@ export const build_rows = ( sessions, prefs, asks, server_needs = null ) => sess
         repo: repo_name( session ),
         needs,
         notify: prefs.notify[ session.thread_id ] || `needs`,
+        // Snoozed: when it wakes (ms); null when not snoozed or already woken
+        snoozed: snooze === `snoozed` ? prefs.snooze[ session.thread_id ].until : null,
         pinned: prefs.pins.includes( session.thread_id ),
         labels: prefs.labels[ session.thread_id ] || [],
         recent_at: session.last_activity_at || ( session.last_opened || 0 ) * 1_000,
@@ -128,15 +134,18 @@ export const build_rows = ( sessions, prefs, asks, server_needs = null ) => sess
 
 const rank = row => NEEDS.indexOf( row.needs )
 
+const woke_first = ( first, second ) => Number( second.needs === `woke` ) - Number( first.needs === `woke` )
+
 /**
- * Rows that need the person, ranked; muted threads stay out. With the
- * server's ranked list the server's order wins.
+ * Rows that need the person, ranked; muted threads stay out (a woken snooze
+ * comes back anyway: it is a reminder you set). With the server's ranked list
+ * the server's order wins, behind woken snoozes.
  */
 export const rank_needs = ( rows, order = null ) => rows
-    .filter( row => row.needs && row.notify !== `mute` )
-    .sort( ( first, second ) => order
+    .filter( row => row.needs && ( row.notify !== `mute` || row.needs === `woke` ) )
+    .sort( ( first, second ) => woke_first( first, second ) || ( order
         ? order.indexOf( first.session.session_id ) - order.indexOf( second.session.session_id )
-        : rank( first ) - rank( second ) || second.recent_at - first.recent_at )
+        : rank( first ) - rank( second ) || second.recent_at - first.recent_at ) )
 
 const STATE_ORDER = [ `needs`, `running`, `waiting`, `idle` ]
 
@@ -242,7 +251,7 @@ let memo = { inputs: [], model: null }
 
 const select_model = state => {
 
-    const inputs = [ state.snapshot, state.prefs_patch, state.overrides, state.launches ]
+    const inputs = [ state.snapshot, state.prefs_patch, state.overrides, state.launches, state.wake_tick ]
     if( memo.model && inputs.every( ( input, index ) => input === memo.inputs[ index ] ) ) return memo.model
 
     const snapshot = state.snapshot || {}

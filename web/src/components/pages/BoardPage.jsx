@@ -80,7 +80,8 @@ const COLUMN_TITLES = { needs: `Needs you`, working: `Working`, idle: `Idle` }
 /** Column for a row: triage's needs / running / waiting / idle, with running + waiting folded into working. */
 export const board_column = row => {
     // Muted threads keep a need but stay out of Needs you: file them by activity
-    const column = column_of( row.notify === `mute` ? { ...row, needs: null } : row )
+    // Muted threads never need you, except a woken snooze (a reminder you set)
+    const column = column_of( row.notify === `mute` && row.needs !== `woke` ? { ...row, needs: null } : row )
     return column === `running` || column === `waiting` ? `working` : column
 }
 

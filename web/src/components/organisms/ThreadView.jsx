@@ -23,7 +23,7 @@ import { RefreshButton, UpdatedAt, use_where_refresh } from '../molecules/WhereR
 import { thread_menu } from '../molecules/thread_menu.js'
 import { display_name, glyph_state, use_model } from '../../modules/triage.js'
 import { forget_send, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
-import { answer_question, archive, close, mark_read, rename, resume } from '../../modules/actions.js'
+import { answer_question, archive, clear_woke, close, mark_read, rename, resume, unsnooze } from '../../modules/actions.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
 import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
 import { key_label, next_keys, next_label, option_hint } from '../../modules/question.js'
@@ -352,6 +352,7 @@ function Question( { session } ) {
     const press = ( key, keys, then ) => {
         set_sent( { key, fingerprint, marks } )
         answer_question( session, keys, fingerprint )
+        unsnooze( session.thread_id )
         then?.()
     }
 
@@ -507,6 +508,9 @@ export function ThreadView( { thread_id } ) {
     useEffect( () => watch_thread( thread_id ), [ thread_id ] )
     useEffect( () => session_id ? watch_session( session_id ) : undefined, [ session_id ] )
     useEffect( () => set_ui( { cursor: thread_id } ), [ thread_id ] )
+    // Opening a woken snooze retires its "Snooze ended" reminder (also when it wakes while open)
+    const woke = row?.needs === `woke`
+    useEffect( () => woke ? clear_woke( thread_id ) : undefined, [ thread_id, woke ] )
     // Another thread, another context: its modals start closed
     useEffect( () => set_modal( null ), [ thread_id ] )
     // Every report modal opens on the report; an unsaved prompt draft waits behind the gear

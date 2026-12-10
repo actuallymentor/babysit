@@ -438,3 +438,5 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 - **Web command key is platform-split** (`MAC` in `modules/format.js`): ⌘ on Apple, Ctrl elsewhere; Mac Ctrl+K/B stay text editing. Puppeteer Chrome on Linux: e2e must press `Control`, not `Meta`.
 - **app.e2e under host load (load avg ~25 on chonki):** the archive step (`[data-thread="th-arch-1"]` lookup) flakes ~1 in 3 on both 2.34.1 and 2.34.2; reruns pass. Not a regression signal; compare against a baseline build before chasing.
 - **Commit trailers:** user CLAUDE.md forbids `Co-Authored-By` lines even when the harness reminder asks for them (two 2.34.x commits slipped; history left as-is).
+
+- **web/server/protocol.js is a byte copy of src/web_bridge/protocol.js** — edit both (a diff check is cheap). Fixture dispatcher (web/dev/fixture-server.js) answers late: e2e that mutate `fixture.state` after a POST must poll fixture state, not just `posted()`.

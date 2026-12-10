@@ -10,7 +10,7 @@ import { append_journal, read_journal, read_thread_meta, update_thread_meta, wri
 import { apply_queue_op, mark_delivered, mark_sending, mutate_queue, read_queue, seed_queue, settle_after_restart } from '../src/threads/queue.js'
 import { add_ask, claim_deliveries, delivery_text, dismiss_ask, mark_ask_delivered, orphaned_claims, read_asks, repo_key_for, respond_ask } from '../src/asks/store.js'
 import { begin_receipt, finish_receipt, read_receipt } from '../src/web_host/receipts.js'
-import { merge_notes, patch_prefs, read_prefs, set_notify_level } from '../src/web_host/prefs.js'
+import { merge_notes, merge_snooze, patch_prefs, read_prefs, set_notify_level } from '../src/web_host/prefs.js'
 
 const directories = []
 const make_directory = () => {
@@ -208,6 +208,29 @@ describe( `receipts and prefs`, () => {
         patch_prefs( { view: { ...prefs.view, where_rail: false, include_loops: true, include_quiet: true } }, { path } )
         expect( read_prefs( { path } ).view ).toMatchObject( { sort: `state`, where_rail: false, include_loops: true, include_quiet: true } )
         expect( () => patch_prefs( { view: { include_loops: `yes` } }, { path } ) ).toThrow( /include_loops/ )
+    } )
+
+    it( `merges snoozes per thread, null clears, the host stamps at`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        expect( read_prefs( { path } ).snooze ).toEqual( {} )
+        patch_prefs( { snooze: { t1: { until: `2026-12-11T09:00:00.000Z` } } }, { path } )
+        patch_prefs( { snooze: { t2: { until: `2026-12-14T09:00:00.000Z` } } }, { path } )
+        const both = read_prefs( { path } ).snooze
+        expect( Object.keys( both ).sort() ).toEqual( [ `t1`, `t2` ] )
+        expect( both.t1.until ).toBe( `2026-12-11T09:00:00.000Z` )
+        expect( typeof both.t1.at ).toBe( `string` )
+        patch_prefs( { snooze: { t1: null } }, { path } )
+        expect( Object.keys( read_prefs( { path } ).snooze ) ).toEqual( [ `t2` ] )
+        expect( () => patch_prefs( { snooze: { t3: { until: `soon` } } }, { path } ) ).toThrow()
+    } )
+
+    it( `caps snoozes, dropping the soonest first but never the new one`, () => {
+        const stored = Object.fromEntries( Array.from( { length: 200 }, ( _, index ) => [ `t${ index }`, { until: new Date( Date.UTC( 2027, 0, 1 ) + index * 60_000 ).toISOString(), at: `x` } ] ) )
+        const merged = merge_snooze( stored, { fresh: { until: `2020-01-01T00:00:00.000Z` } } )
+        expect( Object.keys( merged ) ).toHaveLength( 200 )
+        expect( merged ).toHaveProperty( `fresh` )
+        expect( merged ).not.toHaveProperty( `t0` )
+        expect( merged ).toHaveProperty( `t199` )
     } )
 
     it( `stores per-section views whole, apart from the Threads view`, () => {

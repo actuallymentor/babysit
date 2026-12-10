@@ -1,5 +1,7 @@
 # Timeline
 
+- **2026-12-10 (snooze)**: Right-click Snooze ▸ (presets + smart "Pick time…" field), snoozed → Idle with wake chip, wakes on top of Needs you as "Snooze ended" until opened. State in host prefs `snooze`; woke derived at read time, so no host timer/scheduler. Picks from options artifact (see SNOOZE_OPTIONS.md).
+
 - **2026-12-09 (2.33.1/2.33.2 council fixes)**: Persona council → field meanings back in code, global kept draft, Outdated on save. Model council (Sol/Terra/Sonnet/Haiku + Astra elite, 2 rounds, Astra 8/10) → argv `-` bug, monitor publishes `report.prompt` used so Outdated is exact. Skipped: transitional 2.33.0–1 monitors, optimistic-prefs multi-device edges, `needs: null`.
 
 - **2026-12-09 (2.33.0 report prompt)**: Status report ⚙ edits only the *instructions* half of the prompt; stored in host prefs (`report_prompt`, null = default) and read by the monitor at report time — chosen over sending it per request so no monitor request shape changed. Records + JSON contract stay code-owned so parsing can't break. Default lives in protocol.js, mirrored in web/src/modules/report_prompt.js.

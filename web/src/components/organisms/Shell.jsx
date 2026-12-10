@@ -13,7 +13,7 @@ import { ThreadList } from './ThreadList.jsx'
 import { use_model } from '../../modules/triage.js'
 import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
 import { use_desktop } from '../../hooks/use_media.js'
-import { use_app_signals, use_shortcuts } from '../../hooks/use_shell.js'
+import { use_app_signals, use_shortcuts, use_snooze_wake } from '../../hooks/use_shell.js'
 
 // ── Desktop ─────────────────────────────────────────────────────────
 
@@ -199,6 +199,7 @@ export function Shell( { menu, has_update, update, children } ) {
 
     use_app_signals()
     use_shortcuts()
+    use_snooze_wake()
 
     const desktop = use_desktop()
     const model = use_model()

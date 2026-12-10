@@ -1,5 +1,5 @@
 import { WEB_PREFS_PATH } from '../utils/paths.js'
-import { MAX_NOTES, NOTIFY_LEVELS, SECTION_SORTS, validate_prefs_patch } from '../web_bridge/protocol.js'
+import { MAX_NOTES, MAX_SNOOZES, NOTIFY_LEVELS, SECTION_SORTS, validate_prefs_patch } from '../web_bridge/protocol.js'
 import { mutate_json_store, read_json_store } from './json_store.js'
 
 /**
@@ -18,6 +18,8 @@ export const default_prefs = () => ( {
     view: { sort: `recent`, group_repo: true, rail: false, board: false, where_rail: true, include_loops: false, include_quiet: false },
     sections: {},
     notify: {},
+    // thread_id → { until (ISO), at (ISO) }; past `until` = woken, kept until the thread is opened
+    snooze: {},
     last_active_at: null,
     brief_seen_at: null,
     // Custom status report instructions; null = the default (protocol DEFAULT_REPORT_PROMPT)
@@ -91,7 +93,28 @@ export const merge_notes = ( notes = {}, changes = {}, now = Date.now() ) => {
 }
 
 /**
- * Apply a validated patch: each top-level key replaces; `view`, `notes` and `sections` (per id) merge.
+ * Merge per-thread snooze changes: `{ until }` sets, `null` clears. The host
+ * stamps `at`. Past the cap the entries that wake soonest go first; entries
+ * written by this patch never do.
+ * @param {Object} snooze - Stored, thread_id → { until, at }
+ * @param {Object} changes - thread_id → { until } | null
+ * @param {number} [now=Date.now()] - Epoch ms for the stamp
+ * @returns {Object} Merged snoozes
+ */
+export const merge_snooze = ( snooze = {}, changes = {}, now = Date.now() ) => {
+    const merged = is_plain( snooze ) ? { ...snooze } : {}
+    const at = new Date( now ).toISOString()
+    for( const [ thread_id, entry ] of Object.entries( changes ) ) {
+        if( entry?.until ) merged[ thread_id ] = { until: new Date( entry.until ).toISOString(), at }
+        else delete merged[ thread_id ]
+    }
+    const fresh = thread_id => thread_id in changes ? 1 : 0
+    const ranked = Object.entries( merged ).sort( ( first, second ) => fresh( second[ 0 ] ) - fresh( first[ 0 ] ) || Date.parse( second[ 1 ].until ) - Date.parse( first[ 1 ].until ) )
+    return Object.fromEntries( ranked.slice( 0, MAX_SNOOZES ) )
+}
+
+/**
+ * Apply a validated patch: each top-level key replaces; `view`, `notes`, `snooze` and `sections` (per id) merge.
  * @param {Object} patch - See protocol.validate_prefs_patch
  * @param {Object} [options]
  * @param {string} [options.path=WEB_PREFS_PATH] - Store file
@@ -101,7 +124,7 @@ export const patch_prefs = ( patch, { path = WEB_PREFS_PATH } = {} ) => {
     validate_prefs_patch( patch )
     return mutate_json_store( path, stored => {
         const prefs = shed_legacy( stored )
-        const { view, notes, sections, ...rest } = patch
+        const { view, notes, sections, snooze, ...rest } = patch
         Object.assign( prefs, rest )
 
         // Older clients still send `density`: accepted by the validator, never stored
@@ -112,6 +135,7 @@ export const patch_prefs = ( patch, { path = WEB_PREFS_PATH } = {} ) => {
             prefs.sections = { ...stored_sections, ...Object.fromEntries( Object.entries( sections ).map( ( [ id, section ] ) => [ id, { ...stored_sections[ id ], ...section } ] ) ) }
         }
         if( notes ) prefs.notes = merge_notes( prefs.notes, notes )
+        if( snooze ) prefs.snooze = merge_snooze( prefs.snooze, snooze )
         return prefs
     }, { fallback: default_prefs } )
 }

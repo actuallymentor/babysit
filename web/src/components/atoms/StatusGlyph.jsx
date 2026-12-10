@@ -1,8 +1,10 @@
-import { Activity, Archive, Rocket, CircleAlert, CircleCheck, CircleCheckBig, CircleDot, CircleHelp, Gauge, Hourglass, ListChecks, ListX, MessageCircleQuestion, Moon, Repeat, Snowflake } from 'lucide-react'
+import { Activity, AlarmClockCheck, Archive, Rocket, CircleAlert, CircleCheck, CircleCheckBig, CircleDot, CircleHelp, Gauge, Hourglass, ListChecks, ListX, MessageCircleQuestion, Moon, Repeat, Snowflake } from 'lucide-react'
 import styled, { css, keyframes } from 'styled-components'
 
 // Icon + color + words: the icon carries meaning, color only reinforces it
 export const GLYPHS = {
+    // A snooze ran out: back on top of Needs you until opened
+    woke: { icon: AlarmClockCheck, label: `Snooze ended`, color: `var(--accent)`, text: `var(--primary)` },
     question: { icon: ListChecks, label: `Waiting on your answer`, color: `var(--warning)`, text: `var(--warning-text)` },
     ask: { icon: MessageCircleQuestion, label: `Asks you`, color: `var(--warning)`, text: `var(--warning-text)` },
     stuck: { icon: CircleAlert, label: `Stuck`, color: `var(--danger)`, text: `var(--danger)` },

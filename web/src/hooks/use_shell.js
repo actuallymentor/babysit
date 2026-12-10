@@ -2,8 +2,9 @@ import { useEffect, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { open_search } from '../components/molecules/SidebarSearch.jsx'
 import { mark_read } from '../modules/actions.js'
-import { get_state, set_ui, start_live, use_store } from '../modules/store.js'
-import { select_model } from '../modules/triage.js'
+import { get_state, set_state, set_ui, start_live, use_store } from '../modules/store.js'
+import { select_model, use_model } from '../modules/triage.js'
+import { next_wake } from '../modules/snooze.js'
 import { MAC } from '../modules/format.js'
 
 /** Thread the keyboard acts on: the open one, else the list cursor. */
@@ -127,4 +128,22 @@ export const use_app_signals = () => {
         if( !count && navigator.clearAppBadge ) navigator.clearAppBadge().catch( () => {} )
     }, [ count ] )
 
+}
+
+// setTimeout overflows past ~24.8 days: wait in chunks, re-arming on each prefs change anyway
+const MAX_TIMER = 2 ** 31 - 1
+
+/**
+ * Wake snoozes on time: when the soonest one runs out, bump the store's
+ * wake tick so the model re-derives (Idle → top of Needs you) without
+ * waiting for the next snapshot.
+ */
+export const use_snooze_wake = () => {
+    const { prefs } = use_model()
+    useEffect( () => {
+        const at = next_wake( prefs )
+        if( !at ) return
+        const timer = setTimeout( () => set_state( { wake_tick: Date.now() } ), Math.min( at - Date.now() + 50, MAX_TIMER ) )
+        return () => clearTimeout( timer )
+    }, [ prefs ] )
 }

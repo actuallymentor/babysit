@@ -10,6 +10,7 @@ import { AGENT_NAMES, local_input_time, shortcut_hint } from '../../modules/form
 import { fresh_history, history_draft, history_step, message_history } from '../../modules/history.js'
 import { use_model } from '../../modules/triage.js'
 import { use_coarse } from '../../hooks/use_media.js'
+import { unsnooze } from '../../modules/actions.js'
 
 const MAX_BYTES = 16_384
 const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
@@ -210,6 +211,8 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         try {
             await submit( operation, { label } )
             reset( ...sent )
+            // Messaging a snoozed thread means you're back on it
+            unsnooze( thread_id )
             clear_answer?.()
         } catch ( error ) {
             toast( `${ label }: ${ error.message }`, { error: true } )

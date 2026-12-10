@@ -11,6 +11,7 @@ import { BriefPanel } from './BriefPanel.jsx'
 import { NewThreadSheet } from './NewThreadSheet.jsx'
 import { Palette } from './Palette.jsx'
 import { PromptsSheet } from './PromptsSheet.jsx'
+import { SnoozeSheet } from './SnoozeSheet.jsx'
 import { LABEL_PALETTE, drop_typing, move_account, set_notify, toggle_label, type_keys } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { dismiss_toast, set_ui, use_store, watch_session } from '../../modules/store.js'
@@ -449,6 +450,7 @@ export function Overlays() {
         { ui.prompts && <PromptsSheet /> }
         { ui.labels && <Labels thread_id={ ui.labels } /> }
         { ui.notify && <Notify thread_id={ ui.notify } /> }
+        { ui.snooze && row_of( ui.snooze ) && <SnoozeSheet row={ row_of( ui.snooze ) } /> }
         { ui.account && session_of( ui.account ) && <Account session={ session_of( ui.account ) } /> }
         { ui.terminal && session_of( ui.terminal ) && <Terminal session={ session_of( ui.terminal ) } typing={ ui.typing } /> }
         { ui.menu && row_of( ui.menu ) && <RowMenu row={ row_of( ui.menu ) } /> }

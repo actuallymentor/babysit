@@ -249,6 +249,10 @@ export const normalize_prefs = raw => {
         // Per-section sort and grouping; Threads keeps view.sort / view.group_repo
         sections: Object.fromEntries( SECTION_IDS.map( id => [ id, normalize_section( id, object( raw?.sections )[ id ] ) ] ) ),
         notify: object( raw?.notify ),
+        // Snoozes, thread_id → { until (ms) }; past `until` = woken until opened (modules/snooze.js)
+        snooze: Object.fromEntries( Object.entries( object( raw?.snooze ) )
+            .map( ( [ thread_id, entry ] ) => [ thread_id, { until: typeof entry?.until === `number` ? entry.until : time( entry?.until ) } ] )
+            .filter( ( [ , entry ] ) => Number.isFinite( entry.until ) ) ),
         last_active_at: time( raw?.last_active_at ),
         brief_seen_at: time( raw?.brief_seen_at ),
         // Custom status report instructions; null = the default (report_prompt.js)

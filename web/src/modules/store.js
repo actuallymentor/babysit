@@ -51,6 +51,8 @@ let state = {
     follows: {},
     // Launches sent but not yet live: optimistic sidebar/board rows (see launch())
     launches: [],
+    // Bumped when a snooze wakes, so the model re-derives with no new snapshot
+    wake_tick: 0,
     ui: { palette: false, help: false, prompts: false, sheet: null, brief: false, confirm: null, terminal: null, typing: false, selection: [] },
 }
 
@@ -475,8 +477,8 @@ const settle_follows = results => {
 /**
  * Patch synced preferences: applied locally at once, then stored on the host.
  * Every top-level key replaces that key, as the host does; `notes` merges per
- * thread (null deletes), `sections` per section and field.
- * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, sections, last_active_at, brief_seen_at, report_prompt, prompts, last_prompt
+ * thread (null deletes), `snooze` per thread, `sections` per section and field.
+ * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, sections, snooze, last_active_at, brief_seen_at, report_prompt, prompts, last_prompt
  */
 export const patch_prefs = patch => {
     // Carry earlier local patches only while the host has not published them yet;
@@ -490,11 +492,13 @@ export const patch_prefs = patch => {
     const notes = patch.notes ? { ...kept_notes, ...patch.notes } : Object.keys( kept_notes ).length ? kept_notes : null
     // Section patches carry one field each: pending ones stack per id and field, as on the host
     const sections = patch.sections && merge_sections( carried.sections, patch.sections )
+    // Snoozes merge per thread on the host: pending ones stack the same way
+    const snooze = patch.snooze && { ...carried.snooze, ...patch.snooze }
     // The host rev that will carry this patch: one past the host's, or past our own
     // patches still on their way. Quick toggles then never drop each other: the echo
     // of the first no longer passes for the second
     const rev = Math.max( host_rev, in_flight ? previous.rev : 0 ) + 1
-    set_state( { prefs_patch: { ...carried, ...patch, ...notes && { notes }, ...sections && { sections }, at: Date.now(), rev } } )
+    set_state( { prefs_patch: { ...carried, ...patch, ...notes && { notes }, ...sections && { sections }, ...snooze && { snooze }, at: Date.now(), rev } } )
     // Resolves true once accepted (or queued offline), false after a refusal (toasted)
     return submit( host_op( `prefs`, { patch } ), { label: `Preferences` } ).then( () => true, error => {
         // Refused by the web server (a bad value): drop the whole optimistic overlay and show the
@@ -524,8 +528,15 @@ export const select_prefs = current => {
     if( !fresh ) return { ...base, notes: apply_notes( base.notes, unconfirmed ) }
     if( !Object.keys( patch ).length ) return base
     const notes = apply_notes( base.notes, unconfirmed )
-    const normalized = normalize_prefs( { ...base, ...patch, notes, view: { ...base.view, ...patch.view }, sections: merge_sections( base.sections, patch.sections ) } )
+    const normalized = normalize_prefs( { ...base, ...patch, notes, view: { ...base.view, ...patch.view }, sections: merge_sections( base.sections, patch.sections ), snooze: apply_snooze( base.snooze, patch.snooze ) } )
     return { ...normalized, last_active_at: patch.last_active_at ? Date.parse( patch.last_active_at ) : base.last_active_at, brief_seen_at: patch.brief_seen_at ? Date.parse( patch.brief_seen_at ) : base.brief_seen_at }
+}
+
+// Pending snooze changes over the host copy: `{ until }` sets, null clears
+const apply_snooze = ( snooze = {}, changes = {} ) => {
+    const merged = { ...snooze }
+    Object.entries( changes ).forEach( ( [ thread_id, entry ] ) => entry ? merged[ thread_id ] = entry : delete merged[ thread_id ] )
+    return merged
 }
 
 const apply_notes = ( notes = {}, changes = {} ) => {

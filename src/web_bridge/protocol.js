@@ -25,6 +25,8 @@ export const MAX_PINS = 64
 export const MAX_NOTE_CHARACTERS = 500
 export const MAX_NOTES = 200
 export const MAX_NOTES_PER_PATCH = 50
+// Snoozes: stored per thread, merged per id; woken ones linger until opened
+export const MAX_SNOOZES = 200
 export const MAX_KEYS = 32
 export const MAX_ATTACHMENTS = 4
 export const MAX_QUEUE_ITEMS = 50
@@ -268,7 +270,7 @@ const QUEUE_OP_KEYS = {
  */
 export const validate_prefs_patch = patch => {
 
-    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `last_active_at`, `brief_seen_at`, `report_prompt`, `prompts`, `last_prompt` ], `preferences` )
+    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `last_active_at`, `brief_seen_at`, `report_prompt`, `prompts`, `last_prompt`, `snooze` ], `preferences` )
     if( !Object.keys( patch ).length ) fail( `Empty preferences patch` )
 
     if( patch.pins !== undefined ) {
@@ -301,6 +303,17 @@ export const validate_prefs_patch = patch => {
             exact_keys( note, [ `text` ], [ `at` ], `note` )
             checked_chars( note.text, MAX_NOTE_CHARACTERS, `Note` )
             if( note.at !== undefined ) checked_time( note.at )
+        }
+    }
+    // Snooze: thread_id → { until } snoozes (or moves) it, null clears it; merged per id by the host
+    if( patch.snooze !== undefined ) {
+        if( !is_object( patch.snooze ) || Object.keys( patch.snooze ).length > MAX_NOTES_PER_PATCH ) fail( `Invalid snooze` )
+        for( const [ thread_id, entry ] of Object.entries( patch.snooze ) ) {
+            if( !is_identifier( thread_id ) ) fail( `Invalid snooze` )
+            if( entry === null ) continue
+            if( !is_object( entry ) ) fail( `Invalid snooze` )
+            exact_keys( entry, [ `until` ], [], `snooze` )
+            checked_time( entry.until )
         }
     }
     if( patch.view !== undefined ) {

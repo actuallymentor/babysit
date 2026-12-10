@@ -7,6 +7,7 @@ import { get_state, host, override_session, patch_prefs, set_ui, submit, toast }
 import { select_model } from './triage.js'
 import { MAX_KEYS_PER_REQUEST } from './terminal_keys.js'
 import { note_of, set_note } from './notes.js'
+import { snooze_state, until_label } from './snooze.js'
 
 // ── Confirm dialog ──────────────────────────────────────────────────
 
@@ -35,6 +36,7 @@ const busy = session => session.activity !== `idle` || Boolean( session.status )
 /** Mark read = done: drops the thread from Needs you. */
 export const mark_read = session => {
     if( !session?.live ) return
+    clear_woke( session.thread_id )
     override_session( session.session_id, { unread: false, needs: null } )
     if( can_act( session, `read` ) ) return monitor_action( session, `read`, `Mark read` )
 }
@@ -207,6 +209,38 @@ export const toggle_label = ( thread_id, label ) => {
     const next = current.includes( label ) ? current.filter( entry => entry !== label ) : [ ...current, label ]
     const colors = label_colors[ label ] ? label_colors : { ...label_colors, [ label ]: LABEL_PALETTE[ Object.keys( label_colors ).length % LABEL_PALETTE.length ] }
     patch_prefs( { labels: { ...labels, [ thread_id ]: next }, ...colors !== label_colors && { label_colors: colors } } )
+}
+
+// ── Snooze (host feature `snooze`) ──────────────────────────────────
+
+/** Whether the host stores snoozes; older dispatchers refuse the prefs key. */
+export const can_snooze = () => Boolean( select_model( get_state() ).fleet?.host_features?.includes( `snooze` ) )
+
+/**
+ * Snooze a thread until a time: out of Needs you, into Idle, back on top when it wakes.
+ * @param {string} thread_id - Thread
+ * @param {number} at - Epoch ms, in the future
+ */
+export const snooze = ( thread_id, at ) => patch_prefs( { snooze: { [ thread_id ]: { until: new Date( at ).toISOString() } } } )
+    .then( ok => ok && toast( `Snoozed until ${ until_label( at ) }` ) )
+
+/**
+ * End a snooze (or clear a woken one). No-op when the thread has none, so
+ * opening or messaging any thread can call it freely.
+ * @param {string} thread_id - Thread
+ */
+export const unsnooze = thread_id => {
+    if( !select_model( get_state() ).prefs.snooze?.[ thread_id ] || !can_snooze() ) return
+    patch_prefs( { snooze: { [ thread_id ]: null } } )
+}
+
+/**
+ * Retire a woken snooze ("Snooze ended" in Needs you): opening the thread or
+ * marking it read does. A snooze still running stays.
+ * @param {string} thread_id - Thread
+ */
+export const clear_woke = thread_id => {
+    if( snooze_state( select_model( get_state() ).prefs, thread_id ) === `woke` ) unsnooze( thread_id )
 }
 
 export const LABEL_PALETTE = [ `#7ec0d0`, `#e07c5a`, `#f0c040`, `#8fbf7a`, `#b48ead`, `#d08770`, `#88a0d0` ]

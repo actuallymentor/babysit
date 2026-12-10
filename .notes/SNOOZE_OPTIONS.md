@@ -1,6 +1,10 @@
-# Snooze (2026-12-10) — options stage
+# Snooze (2026-12-10)
 
-- Options artifact: https://claude.ai/artifact/PFs5jQwcDYAsVbnTL4N6Mt (slug b43c53c1-25ee-44cc-8544-a47101dc02c7)
-- Picks in artifact db: collection `picks`, one doc per decision id (menu, input, presets, ends, wake, board, sidebar, extras) → `{ choice: [k…], comment, at }`. Read with db_list before building.
-- Recs: menu A (submenu presets), input A (smart field), presets A (1h/3h/Tomorrow 9/Mon 9), ends B (time or you engage), wake B (unread + push if needs), board B (Snoozed subgroup in Idle), sidebar A (🌙 time in time slot), extras A,B,C
-- Fixed plan: entry in web/src/components/molecules/thread_menu.js; host prefs `snooze` beside `notify` (src/web_host/prefs.js); board_column() → idle like notify mute; host timer wakes; gate via host_features `snooze`
+- Options artifact: https://claude.ai/artifact/PFs5jQwcDYAsVbnTL4N6Mt (slug b43c53c1-25ee-44cc-8544-a47101dc02c7); picks in its db collection `picks`
+- Picks: menu A (Snooze ▸ submenu; user: no emoji icon → lucide AlarmClock like siblings), input A (smart field), presets A (1h/3h/Tomorrow 9/Mon 9), ends B (time or you message/answer), wake C (top of Needs, "Snooze ended" until opened, even muted/idle), board A (mixed into Idle, chip replaces age), sidebar A (chip at row end), extras B+C (palette, chip click)
+- Built as an inline-expanding submenu (same pattern as collapsible groups), not a hover flyout: works for touch sheet + keyboard
+
+## Shape
+- Host prefs `snooze: { thread_id: { until, at } }`, merged per id (`merge_snooze`), cap MAX_SNOOZES; gated by fleet `host_features: snooze`
+- No host timer: `woke` = entry with until ≤ now, derived at read time (web/server/views.js need_for + client triage build_rows). Client re-derives on time via `wake_tick` (use_snooze_wake)
+- Woke entry cleared by: opening thread (ThreadView), mark read, Composer send, question-card answer
