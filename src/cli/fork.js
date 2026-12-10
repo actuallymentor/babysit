@@ -24,7 +24,7 @@ import { merge_resume_flags } from './resume.js'
 import { cmd_start } from './start.js'
 import { close_session, use_launch_environment } from './recover.js'
 import { host_fork_refusal } from '../modes/host.js'
-import { DOCKER_PROMPT_MARKER, HOST_PROMPT_MARKER } from '../system_prompt/index.js'
+import { BABYSIT_PROMPT_MARKERS, DOCKER_PROMPT_MARKER, HOST_PROMPT_MARKER } from '../system_prompt/index.js'
 
 // Container paths the fork reads its handoff and the parent's raw transcript from
 export const HANDOFF_CONTAINER_PATH = `/tmp/babysit-fork-handoff.md`
@@ -645,9 +645,14 @@ export const cmd_fork = async ( cmd, {
             return {
                 agent_args: native ? agent.flags.fork( parent.agent_session_id ) : [],
                 mounts,
-                // A native fork already carries the launch prompt in its history; its notes
-                // still open with the Babysit marker, so readers never take them for the person's words
-                prompt: base => [ native ? notes.length ? host ? HOST_PROMPT_MARKER : DOCKER_PROMPT_MARKER : `` : base, ...notes ].filter( Boolean ).join( `\n\n` ),
+                // A native fork already carries the launch prompt in its history. Notes always
+                // open with a Babysit marker (native, or a custom/empty yaml prompt), so the
+                // timeline and later handoffs never take them for the person's words
+                prompt: base => {
+                    const parts = [ native ? `` : base, ...notes ].filter( Boolean )
+                    const marked = BABYSIT_PROMPT_MARKERS.some( marker => parts[0]?.includes( marker ) )
+                    return ( notes.length && !marked ? [ host ? HOST_PROMPT_MARKER : DOCKER_PROMPT_MARKER, ...parts ] : parts ).join( `\n\n` )
+                },
             }
 
         },

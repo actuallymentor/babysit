@@ -5,13 +5,14 @@
 ### Added
 - Web: **Fork…** on running threads (thread menu → Session). Copies the chat (native fork, or a handoff across agents) and the files (clone snapshot in regular mode; host threads share in place), then launches with agent, model, effort, mode, YOLO/Loop/Docker, account, DNS and name picked anew, plus an optional first message. The fork nests under its parent
 - Fork sheet states what carries over, by the host's rule: "History" (same agent with a native fork, outside a sandbox) or "History summary", and whether files are copied, shared, read or (sandbox parent) freshly cloned from the repo. Left empty, model, effort, account and DNS stay the parent's (same agent) or the agent's defaults; tap a DNS choice again to go back to the parent's
-- A fork with a first message is told to wait for it (handoff: "then wait for the person's next message") instead of carrying on with the old task; the message itself stays queued, so it is journaled and survives a slow start. A fork whose agent is slow to get ready now gets its launch prompt (handoff pointer) deferred like a host launch instead of dropped, so it always precedes the message
+- A fork with a first message is told to wait for it (handoff: "then wait for the person's next message") instead of carrying on with the old task; the message itself stays queued, so it is journaled and survives a slow start
 - Dispatcher: `fork` host request kind (`babysit_id`, `epoch`, `agent`; optional `mode`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `model`, `effort`). Model is one CLI value (no leading `-`, no spaces); effort must be one of the agent's levels (`EFFORTS`; OpenCode has none). Both go through the agent's own flags. Refused up front: a parent with no conversation id yet (a handoff could read another thread's transcript), all-digit names, accounts for agents without them, and on host threads agent change, Docker/DNS/account and sandbox/mudbox. The child re-checks roots and needs the parent still running. Web hides Fork… on dispatchers without the kind and disables it (with why) without launch roots
 
 ### Changed
 - `babysit fork` honours a dispatcher-chosen session id and returns the fork's record when it does not attach; web forks take exactly the fenced launch (no native-id alias, no successor, refused once closed or replaced)
 
 ### Known gaps
+- A Docker fork whose agent misses the readiness timeout skips its launch prompt (handoff pointer, "wait" note), as any Docker launch does; the queued first message still arrives. Deferring it like host launches needs Docker recovery/cleanup support first
 - Fork… is offered before a thread's conversation id is captured; the host then refuses ("try again after its first turn") and the draft is gone
 - An empty model/effort on a same-agent fork keeps the parent's launch value; the web cannot reset to the agent's default
 - A Codex fork with an effort (`-c model_reasoning_effort`) is not auto-replayed by boot recovery (same as the CLI)

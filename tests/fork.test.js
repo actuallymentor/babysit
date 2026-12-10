@@ -432,6 +432,8 @@ describe( `cmd_fork`, () => {
         // Babysit marker, so the timeline never shows them as the person's words
         expect( cmd.launch.prompt( `LAUNCH` ) ).not.toContain( `LAUNCH` )
         expect( cmd.launch.prompt( `LAUNCH` ) ).toMatch( /^Running inside a Babysit container\./ )
+        // A custom yaml prompt without the marker still gets one ahead of the notes
+        expect( cmd.launch.prompt( `` ) ).toMatch( /^Running inside a Babysit container\./ )
         expect( cmd.launch.prompt( `LAUNCH` ) ).toContain( `snapshot clone` )
         expect( chdirs ).toEqual( [ workspace ] )
         expect( output ).toContain( `Forked #1 feature` )
@@ -451,7 +453,9 @@ describe( `cmd_fork`, () => {
         const handoff = cmd.uploaded[ `/tmp/babysit-fork-handoff.md` ]
         expect( handoff ).toContain( `> Build it` )
         expect( handoff ).toContain( `/tmp/babysit-fork-transcript-s.jsonl` )
-        expect( cmd.launch.prompt( `LAUNCH` ) ).toMatch( /^LAUNCH\n\n[\s\S]*Read \/tmp\/babysit-fork-handoff.md first/ )
+        expect( cmd.launch.prompt( `Running inside a Babysit container. LAUNCH` ) ).toMatch( /^Running inside a Babysit container\. LAUNCH\n\n[\s\S]*Read \/tmp\/babysit-fork-handoff.md first/ )
+        // An unmarked (custom yaml) prompt gets the marker in front, never inside the person's words
+        expect( cmd.launch.prompt( `LAUNCH` ) ).toMatch( /^Running inside a Babysit container\.\n\nLAUNCH\n\n/ )
 
         // Uploaded, so the host copy is gone; the record names where the fork reads it
         expect( cmd.fork.record.fork_handoff ).toBe( `/tmp/babysit-fork-handoff.md` )
