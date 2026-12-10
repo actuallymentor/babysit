@@ -23,7 +23,7 @@ const ACCOUNT_USAGE_MAX_AGE_MS = 24 * 60 * 60_000
 const USAGE_STATUSES = [ `ok`, `unavailable`, `unauthenticated`, `error` ]
 const OUTDATED_MONITOR = `This session runs an older babysit that cannot take web actions. Restart it on the host to enable them.`
 
-const HOST_FILES = [ `fleet`, `prefs`, `asks`, `brief`, `results` ]
+const HOST_FILES = [ `fleet`, `prefs`, `asks`, `brief`, `results`, `artifacts` ]
 const BLOCKED_REASONS = [ `dialog`, `auth`, `limit`, `continuation`, `background`, `unknown` ]
 const NEEDS = [ `question`, `ask`, `stuck`, `auth`, `done`, `dry` ]
 // Keys every monitor since the key pad accepts; anything else needs `typing`

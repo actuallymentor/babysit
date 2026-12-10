@@ -39,6 +39,10 @@ export const UPLOAD_MAX_FILES = 20
 export const UPLOAD_MAX_TOTAL_BYTES = 50 * 1_024 * 1_024
 export const UPLOAD_TTL_MS = 60 * 60_000
 export const REQUEST_TTL_MS = 20_000
+// Artifacts: pages and files agents publish (src/artifacts, web/server/artifacts.js)
+export const MAX_ARTIFACT_ANSWER_BYTES = 16 * 1_024
+export const ARTIFACT_MAX_BYTES = 50 * 1_024 * 1_024
+export const ARTIFACT_MAX_FILES = 2_000
 
 // ── Vocabulary ──────────────────────────────────────────────────────
 
@@ -69,7 +73,7 @@ export const QUEUE_TRIGGERS = [ `idle`, `at`, `repeat` ]
 export const QUEUE_BUSY = [ `wait`, `interrupt`, `now` ]
 export const QUEUE_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
 
-export const HOST_KINDS = [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue` ]
+export const HOST_KINDS = [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link` ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 // Container DNS presets (src/docker/dns.js)
@@ -78,6 +82,14 @@ export const NOTIFY_LEVELS = [ `needs`, `turn`, `mute` ]
 export const ASK_OPS = [ `respond`, `dismiss` ]
 export const DELIVER = [ `idle`, `now` ]
 export const ATTACHMENT_TYPES = [ `png`, `jpg`, `webp`, `gif` ]
+// Artifact and public link ids: 128 random bits as lowercase hex
+export const ARTIFACT_ID = /^[0-9a-f]{32}$/
+// Artifact version: sha256 hex over its file manifest
+export const ARTIFACT_VERSION = /^[0-9a-f]{64}$/
+export const ARTIFACT_OPS = [ `submit`, `delete`, `publicize` ]
+export const PUBLIC_LINK_OPS = [ `revoke` ]
+// Public link lifetimes the user picks from; there is deliberately no "never"
+export const PUBLIC_EXPIRY_MS = { '24h': 24 * 60 * 60_000, '7d': 7 * 24 * 60 * 60_000, '30d': 30 * 24 * 60 * 60_000 }
 export const REPORT_ROLES = [ `user`, `assistant` ]
 export const VIEW_SORTS = [ `recent`, `state` ]
 // Per-section sorts under prefs `sections` (mirrors web/src/modules/sections.js)
@@ -408,6 +420,40 @@ const HOST_SHAPES = {
     notify: [ [ `thread_id`, `level` ], [] ],
     ask: [ [ `ask_id`, `op` ], [ `text`, `deliver` ] ],
     queue: [ [ `thread_id`, `op` ], [ `item`, `item_id`, `to`, `resolution` ] ],
+    artifact: [ [ `artifact_id`, `op` ], [ `payload`, `version`, `expiry` ] ],
+    public_link: [ [ `public_id`, `op` ], [] ],
+}
+
+/**
+ * Artifact ops from the web. Only a person's write session reaches these:
+ * agents have no path to `requests/` (see .notes/PAGES_RESEARCH.md).
+ *   submit    — the page's saved answers, frozen by the viewer (JSON object)
+ *   delete    — remove the artifact and its files
+ *   publicize — snapshot exactly `version` into a public link for `expiry`
+ * @param {Object} request - Host request with kind `artifact`
+ */
+const validate_artifact_op = request => {
+
+    const { artifact_id, op, payload, version, expiry } = request
+    if( !ARTIFACT_ID.test( artifact_id ) ) fail( `Invalid artifact id` )
+    if( !is_one_of( op, ARTIFACT_OPS ) ) fail( `Unsupported artifact operation` )
+
+    // Each op takes exactly its own fields
+    const allowed = { submit: [ `payload` ], delete: [], publicize: [ `version`, `expiry` ] }[ op ]
+    for( const key of [ `payload`, `version`, `expiry` ] ) {
+        const given = request[ key ] !== undefined
+        if( given !== allowed.includes( key ) ) fail( given ? `Unexpected ${ key }` : `Missing ${ key }` )
+    }
+
+    if( op === `submit` ) {
+        if( !is_object( payload ) ) fail( `Answers must be an object` )
+        if( new TextEncoder().encode( JSON.stringify( payload ) ).length > MAX_ARTIFACT_ANSWER_BYTES ) fail( `Answers are too large` )
+    }
+    if( op === `publicize` ) {
+        if( typeof version !== `string` || !ARTIFACT_VERSION.test( version ) ) fail( `Invalid artifact version` )
+        if( !Object.hasOwn( PUBLIC_EXPIRY_MS, expiry ) ) fail( `Unsupported expiry` )
+    }
+
 }
 
 /**
@@ -463,6 +509,11 @@ export const validate_host_request = request => {
         const op_body = Object.fromEntries( Object.entries( request ).filter( ( [ key ] ) => [ ...op_required, ...op_optional ].includes( key ) ) )
         exact_keys( op_body, op_required, op_optional, `queue operation` )
         validate_queue_op( request )
+    }
+    if( kind === `artifact` ) validate_artifact_op( request )
+    if( kind === `public_link` ) {
+        if( !ARTIFACT_ID.test( request.public_id ) ) fail( `Invalid public link id` )
+        if( !is_one_of( request.op, PUBLIC_LINK_OPS ) ) fail( `Unsupported public link operation` )
     }
 
     return request

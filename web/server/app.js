@@ -152,7 +152,7 @@ const serve_static = ( request, response, pathname, config ) => {
     createReadStream( asset_path ).pipe( response )
 }
 
-const HOST_DOCUMENTS = { '/api/asks': `asks`, '/api/brief': `brief`, '/api/fleet': `fleet`, '/api/prefs': `prefs`, '/api/results': `results` }
+const HOST_DOCUMENTS = { '/api/asks': `asks`, '/api/brief': `brief`, '/api/fleet': `fleet`, '/api/prefs': `prefs`, '/api/results': `results`, '/api/artifacts': `artifacts` }
 const SESSION_ID = `([A-Za-z0-9-]+)`
 
 /** GET endpoints, shared by browser sessions and API keys. */

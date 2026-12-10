@@ -14,7 +14,7 @@ import { IDENTIFIER, PROTOCOL } from './protocol.js'
  *   state/host/{fleet,prefs,asks,brief,results}.json
  */
 
-export const HOST_FILES = [ `fleet`, `prefs`, `asks`, `brief`, `results` ]
+export const HOST_FILES = [ `fleet`, `prefs`, `asks`, `brief`, `results`, `artifacts` ]
 
 const MAX_THREAD_ENTRIES = 500
 const MAX_THREAD_BYTES = 1_024 * 1_024
