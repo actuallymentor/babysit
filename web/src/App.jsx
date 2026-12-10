@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
-import { BrowserRouter } from 'react-router-dom'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { BrowserRouter, useLocation } from 'react-router-dom'
 import { api } from './modules/api.js'
-import { force_update, register_pwa } from './modules/pwa.js'
+import { force_update, navigated, register_pwa } from './modules/pwa.js'
 import { discard_resume, restore_fields } from './modules/resume.js'
 import { use_install } from './hooks/use_install.js'
 import { Shell } from './components/organisms/Shell.jsx'
@@ -9,6 +9,19 @@ import { use_reading_preferences } from './hooks/use_reading_preferences.js'
 import { Notice } from './components/atoms/Notice.jsx'
 import { LoginPage } from './components/pages/LoginPage.jsx'
 import { Routes } from './routes/Routes.jsx'
+
+// Tells the PWA when the person moves to another page: a pending update reloads
+// then. Layout effect: the reload starts before the new page paints, so it reads
+// as one page load. The first run is boot, not a move, and is skipped.
+function NavigationSignal() {
+    const { pathname } = useLocation()
+    const booted = useRef( false )
+    useLayoutEffect( () => {
+        if( booted.current ) navigated()
+        booted.current = true
+    }, [ pathname ] )
+    return null
+}
 
 /** Owns authentication and the PWA lifecycle (updates reload themselves, see pwa.js). */
 export function App() {
@@ -74,6 +87,7 @@ export function App() {
     if( !identity ) return <LoginPage login={ login } />
 
     return <BrowserRouter>
+        <NavigationSignal />
         <Shell menu={ { can_install, force_update, install, logout, reading } }>
             <Routes />
         </Shell>
