@@ -9,7 +9,7 @@ import { Segmented } from '../atoms/Segmented.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { Switch } from '../atoms/Switch.jsx'
 import { use_menu_keys } from '../molecules/Popover.jsx'
-import { MAX_TEXT_BYTES } from '../../modules/data.js'
+import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT } from '../../modules/data.js'
 import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
 import { AGENT_NAMES, ago, prompt_hint, shortcut_hint } from '../../modules/format.js'
@@ -137,6 +137,9 @@ const MenuBox = styled.div`
     > [role='menu'] button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: flex; font: inherit; gap: 0.5rem; min-height: 2.5rem; padding: 0 0.5rem; text-align: left; white-space: nowrap; }
     > [role='menu'] button:hover, > [role='menu'] button:focus-visible { background: var(--hover); outline: none; }
     > [role='menu'] button svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
+    /* Long names (80 chars) truncate; the hint gives way first */
+    > [role='menu'] button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    > [role='menu'] button small { flex-shrink: 2; min-width: 0; }
     > [role='menu'] button[aria-checked='true'] svg { color: var(--primary); }
     > [role='menu'] button small { color: var(--muted); font-size: 0.75rem; margin-left: auto; overflow: hidden; padding-left: 0.75rem; text-overflow: ellipsis; }
     > [role='menu'] hr { border: 0; border-top: 1px solid var(--line); margin: 0.25rem 0; }
@@ -280,6 +283,8 @@ const Footer = styled.div`
     z-index: 1;
 
     > span { color: var(--muted); font-size: 0.875rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* The empty live region stays in the DOM (so it announces) but takes no room */
+    > span:empty { display: contents; }
     kbd { font: inherit; font-size: 0.75rem; }
     i { font-style: normal; }
 
@@ -536,7 +541,7 @@ function InlineMenu( { label, items, button = {}, align = `right`, up = false, c
     const anchor_ref = useRef( null )
     const trigger_ref = useRef( null )
     const menu_ref = useRef( null )
-    use_menu_keys( { open, close: () => set_open( false ), trigger_ref, menu_ref, anchor_ref } )
+    use_menu_keys( { open, close: () => set_open( false ), trigger_ref, menu_ref, anchor_ref, scroll: true } )
 
     return <MenuBox $align={ align } $up={ up } ref={ anchor_ref }>
         <Button $quiet aria-expanded={ open } aria-haspopup="menu" onClick={ () => set_open( !open ) } ref={ trigger_ref } title={ label } type="button" { ...button }>{ children }</Button>
@@ -551,7 +556,7 @@ function InlineMenu( { label, items, button = {}, align = `right`, up = false, c
                     run()
                 } } role={ checked === undefined ? `menuitem` : `menuitemradio` } type="button"
                 >
-                    <Icon aria-hidden="true" strokeWidth={ 1.5 } />{ text }{ hint && <small>{ hint }</small> }
+                    <Icon aria-hidden="true" strokeWidth={ 1.5 } /><span>{ text }</span>{ hint && <small>{ hint }</small> }
                 </button>
             </Fragment> ) }
         </div> }
@@ -632,7 +637,8 @@ export function NewThreadSheet( { prefill } ) {
     // A pick fills the message (appended below anything typed); Launch starts it
     const use_prompt = prompt => {
         const body = prompt.body.trim()
-        set_message( current => current.trim() ? `${ current.trimEnd() }\n\n${ body }` : body )
+        // Only trailing newlines go: two trailing spaces are a Markdown line break
+        set_message( current => current.trim() ? `${ current.replace( /\n+$/, `` ) }\n\n${ body }` : body )
         // Always: another device may have moved the default since
         patch_prefs( { last_prompt: prompt.id } )
         requestAnimationFrame( () => {
@@ -656,9 +662,17 @@ export function NewThreadSheet( { prefill } ) {
         if( entry.id !== preset_id ) set_repo_key( entry.repo_key )
     } } ) )
 
-    // The host refuses a first message over its cap: say so before Launch does
-    const bytes = new TextEncoder().encode( message ).length
-    const too_long = bytes > MAX_TEXT_BYTES
+    // The host refuses a first message over its cap or with control characters: say so before Launch does.
+    // The web server also caps the whole request (17 KiB), where newlines and quotes count double once
+    // JSON-escaped: the escaped message plus 1 KiB for the other fields must fit too
+    const encode = text => new TextEncoder().encode( text ).length
+    const bytes = encode( message )
+    const escaped_too_big = encode( JSON.stringify( message ) ) + 1_024 > MAX_REQUEST_BYTES
+    const unsafe = UNSAFE_TEXT.test( message )
+    const invalid = bytes > MAX_TEXT_BYTES || escaped_too_big || unsafe
+    const problem = unsafe ? `Unsupported control characters`
+        : escaped_too_big && bytes <= MAX_TEXT_BYTES ? `Too long to send: newlines and quotes count double`
+        : bytes > MAX_TEXT_BYTES * 0.9 ? `${ bytes.toLocaleString() } / 16,384 bytes` : ``
 
     // Saved prompt control: the pill + ▾ once any exist, else a button to make one
     const prompt_control = can_prompt && ( current_prompt
@@ -683,7 +697,7 @@ export function NewThreadSheet( { prefill } ) {
 
     const submit = async event => {
         event.preventDefault()
-        if( !known_repo || busy || too_long ) return
+        if( !known_repo || busy || invalid ) return
         set_busy( true )
         const fields = {
             repo_key: known_repo.key,
@@ -747,7 +761,7 @@ export function NewThreadSheet( { prefill } ) {
 
             { /* First message as a composer: the actual work, with prompts and agent in its bar */ }
             <MessageBox>
-                <textarea aria-invalid={ too_long } aria-label="First message" id="first-message" onChange={ event => set_message( event.target.value ) } placeholder="What should it work on? (optional)" ref={ message_ref } value={ message } />
+                <textarea aria-describedby="first-message-problem" aria-invalid={ invalid } aria-label="First message" id="first-message" onChange={ event => set_message( event.target.value ) } placeholder="What should it work on? (optional)" ref={ message_ref } value={ message } />
                 <div>
                     { prompt_control }
                     <InlineMenu button={ { 'aria-label': `Agent: ${ AGENT_NAMES[ agent ] }` } } items={ agent_items } label="Agent" up>
@@ -815,8 +829,10 @@ export function NewThreadSheet( { prefill } ) {
             </Options>
 
             <Footer>
-                <span role="status">{ bytes > MAX_TEXT_BYTES * 0.9 ? `${ bytes.toLocaleString() } / 16,384 bytes` : known_repo ? <>In { known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span>
-                <Button disabled={ !known_repo || busy || too_long } type="submit"><Rocket aria-hidden="true" strokeWidth={ 1.5 } />{ busy ? `Launching…` : `Launch` }</Button>
+                { /* Only a problem with the message is announced; the repo path is not a live region */ }
+                <span id="first-message-problem" role="status">{ problem }</span>
+                { !problem && <span>{ known_repo ? <>In { known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span> }
+                <Button disabled={ !known_repo || busy || invalid } type="submit"><Rocket aria-hidden="true" strokeWidth={ 1.5 } />{ busy ? `Launching…` : `Launch` }</Button>
             </Footer>
 
         </form>

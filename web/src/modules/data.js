@@ -8,6 +8,10 @@ import { SECTION_IDS, normalize_section } from './sections.js'
 
 // Host cap on one message (src/web_bridge/protocol.js MAX_TEXT_BYTES): composer and launch
 export const MAX_TEXT_BYTES = 16_384
+// Web server cap on one /api request body (server/app.js)
+export const MAX_REQUEST_BYTES = 17 * 1_024
+// Control and text-direction characters the host refuses in a message
+export const UNSAFE_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 
 // ── Small helpers ───────────────────────────────────────────────────
 

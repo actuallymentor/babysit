@@ -3,7 +3,7 @@ import { Check, ChevronDown, Clock, Hourglass, ImagePlus, ListPlus, MessageCircl
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Popover } from './Popover.jsx'
-import { MAX_TEXT_BYTES, can, host_op, message_op, new_request_id, queue_op, upload_image } from '../../modules/data.js'
+import { MAX_TEXT_BYTES, UNSAFE_TEXT, can, host_op, message_op, new_request_id, queue_op, upload_image } from '../../modules/data.js'
 import { patch_prefs, refresh_detail, remember_send, set_ui, submit, toast } from '../../modules/store.js'
 import { read_draft, write_draft } from '../../modules/drafts.js'
 import { AGENT_NAMES, local_input_time, prompt_hint, shortcut_hint } from '../../modules/format.js'
@@ -11,7 +11,6 @@ import { fresh_history, history_draft, history_step, message_history } from '../
 import { use_model } from '../../modules/triage.js'
 import { use_coarse } from '../../hooks/use_media.js'
 
-const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 
 const Form = styled.form`
     background: var(--surface);
@@ -180,7 +179,7 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
     }, [ text ] )
 
     const bytes = new TextEncoder().encode( text ).length
-    const unsafe = UNSAFE.test( text )
+    const unsafe = UNSAFE_TEXT.test( text )
     const uploading = attachments.some( attachment => !attachment.id && !attachment.error )
     const valid = text.trim().length > 0 && bytes <= MAX_TEXT_BYTES && !unsafe && !uploading && !sending
     const live = Boolean( session?.live )

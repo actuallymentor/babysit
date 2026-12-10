@@ -744,6 +744,21 @@ try {
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
     } )
 
+    await step( `an open ⋯ menu closes when a shortcut opens the new-thread sheet: Escape then closes the sheet`, async () => {
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `[aria-label="Thread actions"]` )
+        await page.click( `[aria-label="Thread actions"]` )
+        await page.waitForFunction( () => document.activeElement?.closest( `[role="menu"]` ) )
+        await page.keyboard.press( `c` )
+        await page.waitForSelector( `dialog[open]` )
+        await page.waitForFunction( () => !document.querySelector( `body > [role="menu"]` ) )
+        // Enter keeps the repo (the search's own Escape shuts its list); Escape from the message closes the sheet
+        await page.keyboard.press( `Enter` )
+        await page.waitForFunction( () => document.activeElement?.id === `first-message` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+    } )
+
     await step( `new thread sheet: a long repo name truncates, never widens the sheet (desktop and phone)`, async () => {
         for( const viewport of [ { width: 1280, height: 860 }, { width: 375, height: 760, mobile: true } ] ) {
             const tab = await open_page( viewport )

@@ -157,7 +157,7 @@ export function MenuItems( { items, done, nested = false } ) {
 /**
  * Keyboard and outside-click behaviour for an open ▾ menu: focus lands on the
  * checked item (else the first), ↑/↓ wrap, Tab leaves and Escape closes (both
- * hand focus back to the trigger), pointer-down outside closes. Listeners
+ * hand focus back to the trigger), pointer-down or focus outside closes. Listeners
  * live only while open, so Escape otherwise still reaches sheets and dialogs.
  * @param {Object} options
  * @param {boolean} options.open
@@ -165,8 +165,9 @@ export function MenuItems( { items, done, nested = false } ) {
  * @param {Object} options.trigger_ref - The ▾ button
  * @param {Object} options.menu_ref - The list
  * @param {Object} [options.anchor_ref] - Wrapper whose clicks count as inside
+ * @param {boolean} [options.scroll=false] - Scroll the first focused item into view (inline lists)
  */
-export const use_menu_keys = ( { open, close, trigger_ref, menu_ref, anchor_ref } ) => {
+export const use_menu_keys = ( { open, close, trigger_ref, menu_ref, anchor_ref, scroll = false } ) => {
 
     // Latest close in a ref: the listeners live across renders
     const close_ref = useRef( close )
@@ -178,11 +179,14 @@ export const use_menu_keys = ( { open, close, trigger_ref, menu_ref, anchor_ref 
 
         // Next frame: the menu is placed and visible by then
         const frame = requestAnimationFrame( () => {
-            const first = menu_ref.current?.querySelector( `button[aria-checked="true"]` ) || buttons()[ 0 ]
+            const first = menu_ref.current?.querySelector( `button[aria-checked="true"]:not(:disabled)` ) || buttons()[ 0 ]
             first?.focus( { preventScroll: true } )
+            // An inline list can sit below the fold of its scrolling sheet
+            if( scroll ) first?.scrollIntoView?.( { block: `nearest` } )
         } )
 
-        const outside = event => ![ anchor_ref?.current, trigger_ref.current, menu_ref.current ].some( node => node?.contains( event.target ) ) && close_ref.current()
+        const inside = node => [ anchor_ref?.current, trigger_ref.current, menu_ref.current ].some( part => part?.contains( node ) )
+        const outside = event => !inside( event.target ) && close_ref.current()
         const keys = event => {
             // Escape closes the menu only: a surrounding <dialog> must not cancel too
             if( event.key === `Escape` ) {
@@ -199,15 +203,22 @@ export const use_menu_keys = ( { open, close, trigger_ref, menu_ref, anchor_ref 
             if( ![ `ArrowDown`, `ArrowUp` ].includes( event.key ) ) return
             event.preventDefault()
             const list = buttons()
+            const down = event.key === `ArrowDown`
             const at = list.indexOf( document.activeElement )
-            list[ ( at + ( event.key === `ArrowDown` ? 1 : -1 ) + list.length ) % list.length ]?.focus()
+            // Focus outside the list (a click on its padding): ↓ starts at the top, ↑ at the bottom
+            const edge = down ? 0 : list.length - 1
+            const step = down ? 1 : -1
+            list[ at < 0 ? edge : ( at + step + list.length ) % list.length ]?.focus()
         }
 
         document.addEventListener( `pointerdown`, outside )
+        // Focus moving elsewhere (a shortcut opened a sheet on top) closes it, so its keys go free
+        document.addEventListener( `focusin`, outside )
         document.addEventListener( `keydown`, keys, true )
         return () => {
             cancelAnimationFrame( frame )
             document.removeEventListener( `pointerdown`, outside )
+            document.removeEventListener( `focusin`, outside )
             document.removeEventListener( `keydown`, keys, true )
         }
     }, [ open ] )
