@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'fs'
 import { join } from 'path'
 
 import { has_accounts } from '../agents/index.js'
@@ -242,7 +242,7 @@ export const create_dispatcher = ( {
             // Without its own conversation id a handoff would read the newest transcript
             // in a shared store, possibly another thread's
             if( !parent.agent_session_id ) refuse( `That thread has no conversation id yet; try again after its first turn` )
-            if( request.name && /^\d+$/.test( request.name ) ) refuse( `A name cannot be only digits` )
+            if( request.name && /^\d+$/.test( request.name.trim() ) ) refuse( `A name cannot be only digits` )
             if( request.account && !has_accounts( request.agent ) ) refuse( `${ request.agent } sessions have no subscription accounts` )
 
             // Host conversations fork in place: same agent and account, regular mode
@@ -254,21 +254,20 @@ export const create_dispatcher = ( {
             }
             const clone = !host && mode === `regular`
 
-            // The id is chosen here, like launch. The first message rides the fork's
-            // launch prompt (after the handoff, never behind it), handed over in a
-            // host-only file: argv is world-readable
+            // Same contract as launch: the id is chosen here so the first message can wait
+            // in its queue (durable, and journaled as the person's own words). The fork's
+            // launch prompt then says to wait for it instead of carrying on
             const babysit_id = generate_id()
-            let message_path = null
             if( request.message ) {
-                mkdirSync( ops_dir, { recursive: true, mode: 0o700 } )
-                message_path = join( ops_dir, `${ request.request_id }.message.txt` )
-                writeFileSync( message_path, request.message, { mode: 0o600 } )
+                mutate_queue( babysit_id, queue => apply_queue_op( queue, {
+                    op: `add`, item: { id: randomUUID(), text: request.message, trigger: `idle` },
+                }, { source: `web`, now } ), { root: threads_root } )
                 if( !request.name ) update_thread_meta( babysit_id, { first_message: request.message }, { root: threads_root } )
             }
 
             const flags = Object.fromEntries( [ `agent`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `model`, `effort` ].filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
             return {
-                op: { kind: `fork`, parent_id: parent.babysit_id, parent_epoch: request.epoch, babysit_id, mode, clone, ...flags, ...message_path && { message_path } },
+                op: { kind: `fork`, parent_id: parent.babysit_id, parent_epoch: request.epoch, babysit_id, mode, clone, ...flags, ...request.message && { awaits_message: true } },
                 message: `Forking ${ parent.name || parent.babysit_id }…`,
                 ref: { babysit_id, thread_id: babysit_id },
             }

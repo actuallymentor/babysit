@@ -625,7 +625,8 @@ export function NewThreadSheet( { prefill } ) {
     // A same-agent fork keeps the parent's account (the host does that), listed or not;
     // otherwise most headroom
     const same_agent = forking && agent === parent?.agent
-    const inherits_account = Boolean( same_agent && parent.account )
+    // Only Claude has accounts to inherit; other agents publish the nested Claude login
+    const inherits_account = Boolean( same_agent && agent === `claude` && parent.account )
     const auto = inherits_account ? accounts.find( entry => entry.account === parent.account ) : [ ...accounts ].sort( ( first, second ) => used_of( first ) - used_of( second ) )[ 0 ]
     const chosen = accounts.find( entry => entry.account === account ) || auto
     const account_label = account ? chosen?.account : inherits_account ? `${ parent.account } (parent's)` : chosen?.account && `${ chosen.account } (auto)`
@@ -636,9 +637,14 @@ export function NewThreadSheet( { prefill } ) {
     const clone = mode === `regular` && flags.clone
     const efforts = EFFORTS[ agent ] || []
     const model_ok = !model.trim() || SETTING.test( model.trim() )
+    // The host refuses all-digit names (they read as list numbers)
+    const name_ok = !/^\d+$/.test( name.trim() )
+    // An unnamed parent publishes its id as its name: no name to derive a fork name from
+    const parent_named = Boolean( parent?.name && parent.name !== parent.session_id )
 
     // A model or effort of another agent means nothing here
     const pick_agent = value => {
+        if( value === agent ) return
         set_agent( value )
         set_account( null )
         set_model( `` )
@@ -670,8 +676,10 @@ export function NewThreadSheet( { prefill } ) {
 
     // Fork: the parent launch the web saw, plus every option, explicit both ways
     const submit_fork = async () => {
+        // The parent's current epoch: a monitor restart while typing is not a replaced launch
+        const live = ( rows || [] ).find( row => row.session?.session_id === parent.session_id )?.session
         const fields = {
-            ...launch_ref( parent ),
+            ...launch_ref( live?.babysit_id === parent.babysit_id ? live : parent ),
             agent,
             ...!host_parent && { mode },
             yolo: flags.yolo,
@@ -686,7 +694,7 @@ export function NewThreadSheet( { prefill } ) {
             ...model.trim() && { model: model.trim() },
             ...effort && { effort },
         }
-        const title = name.trim() || `${ parent.name }-fork`
+        const title = name.trim() || ( parent_named ? `${ parent.name }-fork` : `Fork of ${ parent.title || parent.name }` )
         await launch( fields, { directory: parent.directory, title, repo_key: parent.repo_key, forked_from: parent.thread_id }, `Fork ${ parent.name }`, `fork` )
         toast( `Forking ${ parent.name }…` )
         close()
@@ -695,7 +703,7 @@ export function NewThreadSheet( { prefill } ) {
     const submit = async event => {
         event.preventDefault()
         if( forking ) {
-            if( !parent || !model_ok || busy ) return
+            if( !parent || !model_ok || !name_ok || busy ) return
             set_busy( true )
             try {
                 await submit_fork()
@@ -755,7 +763,8 @@ export function NewThreadSheet( { prefill } ) {
         { /* Name: always visible, never tucked into Options */ }
         <Field>
             <label htmlFor="thread-name">Name</label>
-            <input id="thread-name" maxLength={ 80 } onChange={ event => set_name( event.target.value ) } placeholder={ forking ? `Optional · ${ parent?.name }-fork` : `Optional · named from your first message` } type="text" value={ name } />
+            <input aria-invalid={ forking && !name_ok } id="thread-name" maxLength={ 80 } onChange={ event => set_name( event.target.value ) } placeholder={ forking ? parent_named ? `Optional · ${ parent.name }-fork` : `Optional` : `Optional · named from your first message` } type="text" value={ name } />
+            { forking && !name_ok && <small style={ { color: `var(--danger)` } }>A name needs a letter (digits alone read as list numbers)</small> }
         </Field>
     </>
 
@@ -877,7 +886,7 @@ export function NewThreadSheet( { prefill } ) {
             <Footer>
                 { forking ? <>
                     <span>In { parent.directory }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></span>
-                    <Button disabled={ !model_ok || busy } type="submit"><GitFork aria-hidden="true" strokeWidth={ 1.5 } />{ busy ? `Forking…` : `Fork` }</Button>
+                    <Button disabled={ !model_ok || !name_ok || busy } type="submit"><GitFork aria-hidden="true" strokeWidth={ 1.5 } />{ busy ? `Forking…` : `Fork` }</Button>
                 </> : <>
                     <span>{ known_repo ? <>In { known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span>
                     <Button disabled={ !known_repo || busy } type="submit"><Rocket aria-hidden="true" strokeWidth={ 1.5 } />{ busy ? `Launching…` : `Launch` }</Button>

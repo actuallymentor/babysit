@@ -314,10 +314,11 @@ describe( `parent tree state`, () => {
         expect( fork_prompt_notes( { filesystem: `share`, history: `native`, parent_live: false } ).join( `\n` ) ).toContain( `has ended` )
         expect( fork_prompt_notes( { filesystem: `share`, history: `native`, parent_live: true } ).join( `\n` ) ).toContain( `share /workspace` )
 
-        // The person's words come last, after the handoff they steer
-        const steered = fork_prompt_notes( { filesystem: `clone`, history: `handoff`, parent_live: true, message: `Only review` } )
-        expect( steered.at( -1 ) ).toBe( `The person who forked this session asks:\n\nOnly review` )
-        expect( steered.join( `\n` ) ).toContain( `continue that work, as directed below` )
+        // A queued first message (web): the fork waits for it instead of carrying on
+        const waiting = fork_prompt_notes( { filesystem: `clone`, history: `handoff`, parent_live: true, awaits_message: true } ).join( `\n` )
+        expect( waiting ).toContain( `Then wait for the person's next message` )
+        expect( waiting ).not.toContain( `continue that work` )
+        expect( fork_prompt_notes( { filesystem: `share`, history: `native`, parent_live: true, awaits_message: true } ).at( -1 ) ).toMatch( /^Wait for the person's next message/ )
 
     } )
 
