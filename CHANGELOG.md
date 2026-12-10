@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.42.0 — 2026-12-10
+
+Combined release of PRs #44 (side chat) and #45 (web Fork…), both drafted as 2.35.0. Web 0.68.0.
+
+### Added
+- Web: **Fork…** on running threads (thread menu → Session). Copies the chat (native fork, or a handoff across agents) and the files (clone snapshot in regular mode; host threads share in place), then launches with agent, model, effort, mode, YOLO/Loop/Docker, account, DNS and name picked anew, plus an optional first message. The fork nests under its parent
+- Fork sheet: Fork of chip says what carries over by the host's rule ("History" for a same-agent native fork outside a sandbox, else "History summary"; files copied, shared, read, or freshly cloned for a sandbox parent). Message box with Agent ▾, Model (free text + suggestions) and Effort (per agent; OpenCode has none) up front; mode and YOLO/Loop/Docker chips, Name, account and DNS under the shared launch options, starting as the parent's
+- A fork's first message is part of its launch prompt, after any handoff, so the agent reads it before acting
+- Dispatcher: `fork` host request kind (`babysit_id`, `epoch`, `agent`; optional `mode`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `model`, `effort`). Model is one CLI value (no leading `-`, no spaces); effort must be one of the agent's levels. Both go through the agent's own flags. Refused up front: a parent with no conversation id yet, all-digit names, accounts for agents without them, and on host threads agent change, Docker/DNS/account and sandbox/mudbox. The child re-checks roots and needs the parent still running. Web hides Fork… on dispatchers without the kind and disables it (with why) without launch roots
+
+### Changed
+- Web: Status report → **Side chat**. Opening it asks nothing: the input starts on the default question ("What's going on in this thread?"), editable. Sent as is = the usual Done · Now · Needs · Next report; edited = your question. Bot-chat icon; ✎ New chat clears the chat and refills the default. Outdated · New report still asks in one click and keeps the chat above it
+- Side chat on desktop: input focused with the opener selected (type to replace, Enter to send); phones don't pop the keyboard on open. The chat, its draft and Retry survive an update reload
+- Monitor: a first question gets a direct answer instead of a status report with the answer folded in; only the bare opener writes Done · Now · Needs · Next (restart a session to pick it up)
+- `babysit fork` honours a dispatcher-chosen session id and returns the fork's record when it does not attach; web forks take exactly the fenced launch (no native-id alias, no successor, refused once closed or replaced)
+
+### Fixed
+- Side chat: a failed send's bubble is no longer sent as context
+
+### Known gaps
+- An empty model/effort on a same-agent fork keeps the parent's launch value; the web cannot reset to the agent's default
+- A Codex fork with an effort (`-c model_reasoning_effort`) is not auto-replayed by boot recovery (same as the CLI)
+
 ## 2.41.1 — 2026-12-10
 
 Merge-review fixes for 2.41.0. Web 0.67.1.

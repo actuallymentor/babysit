@@ -1,3 +1,4 @@
+import { readFileSync, rmSync } from 'fs'
 import { isAbsolute } from 'path'
 
 import { restart_modes, restart_refusal } from '../cli/launcher.js'
@@ -5,12 +6,14 @@ import { host_conflicts } from '../modes/host.js'
 import { parse_args } from '../cli/parse.js'
 import { flags_from_modifiers } from '../cli/registry.js'
 import { cmd_start } from '../cli/start.js'
+import { cmd_fork } from '../cli/fork.js'
+import { get_agent } from '../agents/index.js'
 import { close_session, cmd_recover } from '../cli/recover.js'
 import { cmd_restart } from '../cli/restart.js'
 import { cmd_resume } from '../cli/resume.js'
 import { cmd_freeze } from '../cli/freeze.js'
 import { inspect_docker_container_state, stop_docker_container } from '../docker/file_transport.js'
-import { update_session } from '../sessions/store.js'
+import { session_original_workspace, update_session } from '../sessions/store.js'
 import { archive_thread, unarchive_thread } from '../threads/archive.js'
 import { THREADS_DIR } from '../utils/paths.js'
 import { write_atomic_json } from '../web_bridge/files.js'
@@ -29,6 +32,7 @@ import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
  * `op.result` (a host-only file) so a dispatcher restart loses nothing.
  *
  *   launch   { workspace, agent, mode, yolo, clone, loop, docker, name?, account?, dns?, config_path?, babysit_id }
+ *   fork     { parent_id, parent_epoch, babysit_id, message_path?, agent, mode, clone, yolo?, loop?, docker?, name?, account?, dns?, model?, effort? }
  *   close    { babysit_id, epoch }
  *   archive  { babysit_id, epoch, thread_id }          close + keep (clone, transcript, queue)
  *   restart  { babysit_id, epoch, force?, account?, continue?, options? }   (`account` requests land here)
@@ -38,7 +42,7 @@ import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
  *   dismiss  { babysit_id }                              closes an interrupted launch so it is never recovered
  */
 
-export const OP_KINDS = [ `launch`, `close`, `archive`, `restart`, `freeze`, `resume`, `recover`, `dismiss` ]
+export const OP_KINDS = [ `launch`, `fork`, `close`, `archive`, `restart`, `freeze`, `resume`, `recover`, `dismiss` ]
 
 // The child already holds the lifecycle lock when it calls close_session
 const held = () => () => {}
@@ -125,6 +129,39 @@ export const restart_options_modes = ( session, options ) => {
 }
 
 /**
+ * Babysit argv for a web fork: `babysit fork <id> <agent> [flags]`. Switches
+ * are explicit both ways, or the parent's would carry over.
+ * @param {Object} op - Fork op
+ * @returns {string[]}
+ */
+export const fork_argv = op => [
+    `fork`, op.parent_id, op.agent,
+    `--${ op.mode || `regular` }`,
+    ...[ `yolo`, `loop`, `docker` ].filter( flag => op[ flag ] !== undefined ).map( flag => op[ flag ] ? `--${ flag }` : `--no-${ flag }` ),
+    ...op.clone ? [ `--clone` ] : [],
+    ...op.name ? [ `--name=${ op.name }` ] : [],
+    ...op.account ? [ `--account=${ op.account }` ] : [],
+    ...op.dns ? [ `--dns=${ op.dns }` ] : [],
+    // Never asks: the default filesystem, and the parent keeps running
+    `--yes`,
+]
+
+/**
+ * Agent arguments for a web fork's model and effort, through the agent's own
+ * flags. Set as passthrough directly: the CLI parser would mistake Codex's
+ * `-c` for a Babysit flag.
+ * @param {Object} op - Fork op
+ * @returns {string[]}
+ */
+export const fork_agent_args = op => {
+    const { flags } = get_agent( op.agent )
+    return [
+        ...op.model ? flags.model( op.model ) : [],
+        ...op.effort && flags.effort ? flags.effort( op.effort ) : [],
+    ]
+}
+
+/**
  * Run one operation.
  * @param {Object} op - See the table above
  * @param {Object} [seams] - CLI entry points and readers, for tests
@@ -132,6 +169,7 @@ export const restart_options_modes = ( session, options ) => {
  */
 export const run_web_op = async ( op, {
     start = cmd_start,
+    fork = cmd_fork,
     close = close_session,
     restart = cmd_restart,
     resume = cmd_resume,
@@ -174,6 +212,29 @@ export const run_web_op = async ( op, {
         const session = await start( { ...cmd, detached: true, batch: true, babysit_id: op.babysit_id, flags: { ...cmd.flags, yes: true } } )
         const babysit_id = session?.babysit_id || op.babysit_id
         return { message: `Started ${ op.name || op.agent }`, ref: { babysit_id, thread_id: session?.thread_id || babysit_id } }
+    }
+
+    case `fork`: {
+        // The parent must still be the live launch the web saw, in an allowed root.
+        // No lock: a fork reads the parent, and its lifecycle may go on meanwhile
+        const parent = assert_live_launch( { babysit_id: op.parent_id, epoch: op.parent_epoch }, { bridge_dir, ...fence } )
+        authorize_workspace( session_original_workspace( parent ), { roots: roots() } )
+
+        // The person's first words, from the dispatcher's host-only file
+        let message = null
+        if( op.message_path ) {
+            if( !isAbsolute( op.message_path ) ) throw new Error( `Invalid message path` )
+            message = readFileSync( op.message_path, `utf8` )
+            rmSync( op.message_path, { force: true } )
+        }
+
+        // exact_parent: the launch fenced above, never an alias or its successor
+        const cmd = parse_args( fork_argv( op ) )
+        const session = await fork( { ...cmd, passthrough: fork_agent_args( op ), babysit_id: op.babysit_id, batch: true, exact_parent: true, ...message && { message } }, {
+            input: { isTTY: false },
+        } )
+        if( !session ) throw new Error( `The fork did not start` )
+        return { message: `Forked into ${ session.name || op.name || session.babysit_id }`, ref: { babysit_id: session.babysit_id, thread_id: session.thread_id || session.babysit_id } }
     }
 
     case `close`: {

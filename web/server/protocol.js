@@ -58,6 +58,15 @@ export const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 // or their own picker labels (`Opus 4.6`, `Opus (1M context)`). Host and server share it.
 export const SETTING_LABEL = /^[\w./:@[\]-][\w ./:@[\]()-]{0,63}$/
 export const setting_label = value => typeof value === `string` && SETTING_LABEL.test( value ) ? value : null
+// A model a fork launches with: one CLI argument, never an option (no leading dash, no spaces)
+export const LAUNCH_SETTING = /^[\w.@[][\w./:@[\]-]{0,63}$/
+// Reasoning levels each agent's own flag takes (Claude/agy `--effort`, Codex
+// `model_reasoning_effort`); OpenCode has none. NewThreadSheet.jsx mirrors it
+export const EFFORTS = {
+    claude: [ `low`, `medium`, `high`, `xhigh`, `max` ],
+    codex: [ `minimal`, `low`, `medium`, `high`, `xhigh` ],
+    antigravity: [ `low`, `medium`, `high`, `xhigh`, `max` ],
+}
 export const UNSAFE_INPUT_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 
 export const MONITOR_KINDS = [ `text`, `action`, `keys`, `queue`, `report` ]
@@ -81,7 +90,7 @@ export const QUEUE_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
 // A repeat item's own wait after idle (seconds): 30s to a day
 export const LOOP_IDLE_RANGE = [ 30, 86_400 ]
 
-export const HOST_KINDS = [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link` ]
+export const HOST_KINDS = [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link` ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 // Container DNS presets (src/docker/dns.js)
@@ -492,6 +501,8 @@ export const validate_monitor_request = request => {
 
 const HOST_SHAPES = {
     launch: [ [ `repo_key`, `agent` ], [ `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns`, `message`, `preset_id` ] ],
+    // Copies a live thread (history + files) into a new one with its own options
+    fork: [ [ `babysit_id`, `epoch`, `agent` ], [ `mode`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `model`, `effort` ] ],
     close: [ [ `babysit_id`, `epoch` ], [] ],
     resume: [ [ `thread_id` ], [] ],
     recover: [ [ `babysit_id` ], [] ],
@@ -583,11 +594,14 @@ export const validate_host_request = request => {
     for( const key of [ ...LAUNCH_SWITCHES, `force`, `unfreeze`, `continue` ] ) {
         if( request[ key ] !== undefined && typeof request[ key ] !== `boolean` ) fail( `Invalid ${ key.replaceAll( `_`, ` ` ) }` )
     }
-    if( kind === `launch` || kind === `restart` ) checked_launch_options( request )
+    // A fork takes only mode/account/dns of these (its shape has no ports or env)
+    if( kind === `launch` || kind === `restart` || kind === `fork` ) checked_launch_options( request )
 
-    if( kind === `launch` ) {
+    if( kind === `launch` || kind === `fork` ) {
         if( !is_one_of( request.agent, AGENTS ) ) fail( `Unsupported agent` )
         if( request.clone && request.mode && request.mode !== `regular` ) fail( `Clone needs regular mode` )
+        if( request.model !== undefined && ( typeof request.model !== `string` || !LAUNCH_SETTING.test( request.model ) ) ) fail( `Invalid model` )
+        if( request.effort !== undefined && !is_one_of( request.effort, EFFORTS[ request.agent ] || [] ) ) fail( `Unsupported effort for ${ request.agent }` )
         if( request.name !== undefined ) checked_name( request.name )
         if( request.message !== undefined ) checked_text( request.message )
     }

@@ -848,15 +848,15 @@ export const record_launch_progress = ( id, fields, { recovering = false, update
 const SESSION_ID_SHAPE = /^\d{8}-\d{6}-[0-9a-f]{12}$/
 
 /**
- * A caller-chosen id for a fresh launch: well formed and never used before.
- * Resumes and forks always get a generated one.
+ * A caller-chosen id for a fresh launch or fork: well formed and never used
+ * before. Resumes always get a generated one.
  * @param {Object} cmd - Parsed command; `babysit_id` is set by the web dispatcher only
  * @param {Object|null} stored_resume_session - Launch being resumed
  * @returns {string|null}
  */
 const preset_babysit_id = ( cmd, stored_resume_session ) => {
 
-    if( !cmd.babysit_id || stored_resume_session || cmd.fork ) return null
+    if( !cmd.babysit_id || stored_resume_session ) return null
     if( !SESSION_ID_SHAPE.test( cmd.babysit_id ) ) throw new Error( `Invalid preset session id: ${ cmd.babysit_id }` )
     if( load_session( cmd.babysit_id ) ) throw new Error( `Session id already exists: ${ cmd.babysit_id }` )
     return cmd.babysit_id

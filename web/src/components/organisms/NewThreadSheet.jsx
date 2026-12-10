@@ -1,15 +1,16 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { Bot, Check, ChevronDown, FolderGit2, Folders, Pencil, Rocket, Search, Sparkles, X, Zap } from 'lucide-react'
+import { Bot, Check, ChevronDown, FolderGit2, Folders, GitFork, Pencil, Rocket, Search, Sparkles, X, Zap } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
+import { Segmented } from '../atoms/Segmented.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { LaunchOptions } from '../molecules/LaunchOptions.jsx'
 import { use_menu_keys } from '../molecules/Popover.jsx'
-import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op } from '../../modules/data.js'
+import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref } from '../../modules/data.js'
 import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
-import { HOST_AGENTS, launch_defaults, legacy_fields, request_fields } from '../../modules/launch_options.js'
+import { HOST_AGENTS, launch_defaults, legacy_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
 import { use_model } from '../../modules/triage.js'
 import { AGENT_NAMES, ago, prompt_hint, shortcut_hint } from '../../modules/format.js'
 
@@ -107,6 +108,8 @@ const Chip = styled.div`
         padding: 0;
         text-align: left;
     }
+    /* A fork's parent is shown, not changed */
+    > button:first-child:disabled { cursor: default; opacity: 1; }
     > button:first-child svg { color: var(--primary); flex-shrink: 0; height: 1rem; width: 1rem; }
     /* A long name truncates instead of widening the sheet; the path only takes leftover room */
     > button:first-child span { flex: 0 1 auto; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -737,6 +740,226 @@ export function NewThreadSheet( { prefill } ) {
                     { !problem && <span>{ known_repo ? <>In { known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span> }
                 </div>
                 <Button disabled={ !known_repo || busy || invalid } type="submit"><Rocket aria-hidden="true" strokeWidth={ 1.5 } />{ busy ? `Launching…` : `Launch` }</Button>
+            </Footer>
+
+        </form>
+    </Sheet>
+
+}
+
+// ── Fork ────────────────────────────────────────────────────────────
+
+// Fork effort: six levels stay one line on a phone, scrolling before they ever wrap
+const Levels = styled.div`
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+
+    button { white-space: nowrap; }
+    @media (max-width: 47.99rem) { button { padding: 0 0.5rem; } }
+`
+
+// Model and effort side by side, wrapping on phones
+const Row = styled.div`
+    align-items: start;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+`
+
+// Reasoning levels each agent's own flag takes (OpenCode has none).
+// Mirrors EFFORTS in server/protocol.js, which the dispatcher enforces
+const EFFORTS = {
+    claude: [ `low`, `medium`, `high`, `xhigh`, `max` ],
+    codex: [ `minimal`, `low`, `medium`, `high`, `xhigh` ],
+    antigravity: [ `low`, `medium`, `high`, `xhigh`, `max` ],
+}
+
+// Agents without a native CLI fork: theirs is always a summary handoff
+const NO_NATIVE_FORK = [ `antigravity` ]
+
+// Model suggestions; any id the agent takes can be typed
+const MODELS = { claude: [ `opus`, `sonnet`, `haiku`, `fable`, `opus[1m]`, `sonnet[1m]` ] }
+
+// One CLI argument (mirrors protocol LAUNCH_SETTING)
+const SETTING = /^[\w.@[][\w./:@[\]-]{0,63}$/
+
+/**
+ * Fork a running thread: its history and files go along, the options start as
+ * the parent's and every one can change, model and effort included. Lands as
+ * its own thread nested under the parent (a `fork` request; Starting… row).
+ * Mode and the YOLO / Loop / Docker chips, account and DNS come from the
+ * shared LaunchOptions (no clone: the fork decides its files; no devices,
+ * ports or env: they follow the parent).
+ * @param {Object} props
+ * @param {string} props.fork - The parent's session id
+ */
+export function ForkSheet( { fork } ) {
+
+    const { usage, rows } = use_model()
+
+    // Held from the first render, so a parent that goes away mid-edit still names the sheet
+    const [ parent ] = useState( () => ( rows || [] ).find( row => row.session?.session_id === fork && !row.pending )?.session || null )
+    const has = flag => Boolean( parent?.modifiers?.includes( flag ) )
+    // Host conversations fork in place, with the same agent and mode
+    const host_parent = has( `host` )
+
+    const [ agent, set_agent ] = useState( () => AGENTS.includes( parent?.agent ) ? parent.agent : `claude` )
+    const [ message, set_message ] = useState( `` )
+    const [ name, set_name ] = useState( `` )
+    // Empty = what the host would use anyway (the parent's settings for the same agent, else
+    // the agent's default). Never prefilled: the published model can be a picker label, no CLI id
+    const [ model, set_model ] = useState( `` )
+    const [ effort, set_effort ] = useState( `` )
+    // As the parent runs; its account sticks for the same agent
+    const [ options, set_options ] = useState( () => parent ? { ...options_of_session( parent ), clone: false, account: parent.account || null } : launch_defaults() )
+    const [ busy, set_busy ] = useState( false )
+    const message_ref = useRef( null )
+
+    const close = () => set_ui( { sheet: null } )
+
+    // Straight to the message: there is no repo to pick
+    useEffect( () => {
+        const frame = requestAnimationFrame( () => message_ref.current?.focus() )
+        return () => cancelAnimationFrame( frame )
+    }, [] )
+
+    const same_agent = agent === parent?.agent
+    const accounts = ( usage?.agents || [] ).filter( entry => entry.agent === agent && entry.status !== `unauthenticated` )
+    const efforts = EFFORTS[ agent ] || []
+    const model_ok = !model.trim() || SETTING.test( model.trim() )
+
+    // A model, effort or account of another agent means nothing here
+    const pick_agent = value => {
+        if( value === agent ) return
+        set_agent( value )
+        set_model( `` )
+        set_effort( `` )
+        set_options( { ...options, account: value === parent?.agent ? parent.account || null : null } )
+    }
+    const agent_items = ( host_parent ? [ agent ] : AGENTS ).map( value => ( { id: value, label: AGENT_NAMES[ value ], icon: value === agent ? Check : Bot, checked: value === agent, run: () => pick_agent( value ) } ) )
+
+    // What the fork gets, as the host decides it (plan_fork_history): the agent's own fork
+    // for the same agent with one, outside a sandbox; else a summary. A sandbox parent's
+    // files lived in its container: a fork gets the repo instead
+    const parent_sandbox = has( `sandbox` )
+    const native = same_agent && !parent_sandbox && !NO_NATIVE_FORK.includes( agent ) && options.mode !== `sandbox`
+    const history_label = native ? `History` : `History summary`
+    const files_label = host_parent ? `, sharing its workspace`
+        : options.mode === `sandbox` ? `, no files`
+            : parent_sandbox ? options.mode === `regular` ? ` and a fresh copy of the repo` : `, reading the repo`
+                : options.mode === `regular` ? ` and a copy of its files` : `, reading its files`
+
+    // Every option explicit both ways, or the parent's would carry over.
+    // Host threads take no mode, Docker, account or DNS (the dispatcher refuses them)
+    const fields = parent && {
+        ...launch_ref( parent ),
+        agent,
+        yolo: options.yolo,
+        loop: options.loop,
+        ...!host_parent && {
+            mode: options.mode,
+            docker: options.docker,
+            ...options.account && { account: options.account },
+            // null = unknown (older monitor): the host carries the parent's over
+            ...options.dns && { dns: options.dns },
+        },
+        ...name.trim() && { name: name.trim() },
+        ...message.trim() && { message },
+        ...model.trim() && { model: model.trim() },
+        ...effort && { effort },
+    }
+
+    // The host refuses an oversized or control-character message: say so before Fork does
+    const bytes = encode( message )
+    const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( `fork`, { ...fields, request_id: REQUEST_ID_SIZED } ).body ) ) > MAX_REQUEST_BYTES
+    const unsafe = UNSAFE_TEXT.test( message )
+    const message_invalid = bytes > MAX_TEXT_BYTES || body_too_big || unsafe
+    const invalid = message_invalid || !model_ok
+    const problem = unsafe ? `Unsupported control characters`
+        : bytes > MAX_TEXT_BYTES * 0.9 || body_too_big ? `${ bytes.toLocaleString() } / 16,384 bytes`
+            : !model_ok ? `One model id, no spaces` : ``
+
+    const submit = async event => {
+        event.preventDefault()
+        if( !parent || busy || invalid ) return
+        set_busy( true )
+        try {
+            const title = name.trim() || `${ parent.name }-fork`
+            await launch( fields, { directory: parent.directory, title, repo_key: parent.repo_key, forked_from: parent.thread_id }, `Fork ${ parent.name }`, `fork` )
+            toast( `Forking ${ parent.name }…` )
+            close()
+        } catch ( error ) {
+            toast( `Fork: ${ error.message }`, { error: true } )
+        } finally {
+            set_busy( false )
+        }
+    }
+
+    // ⌘/Ctrl+Enter or ⌘/Ctrl+S forks from any field
+    const shortcut = event => {
+        const go = event.key === `Enter` || event.key.toLowerCase() === `s`
+        if( !go || !( event.metaKey || event.ctrlKey ) ) return
+        event.preventDefault()
+        event.currentTarget.requestSubmit()
+    }
+
+    if( !parent ) return <Sheet close={ close } title="Fork thread">
+        <Notice>That thread is no longer running, so it cannot be forked from here.</Notice>
+    </Sheet>
+
+    // Name leads Advanced, as in New thread
+    const lead = <Field>
+        <label htmlFor="thread-name">Name</label>
+        <input id="thread-name" maxLength={ 80 } onChange={ event => set_name( event.target.value ) } placeholder={ `Optional · ${ parent.name }-fork` } type="text" value={ name } />
+    </Field>
+
+    return <Sheet close={ close } title="Fork thread" width="38rem">
+        { /* data-unsaved: its picks live only here, so an update reload waits until it closes */ }
+        <form data-unsaved onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.25rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
+
+            { /* What is copied, in place of the repo */ }
+            <Field>
+                <span>Fork of</span>
+                <Chip>
+                    <button disabled title={ parent.directory } type="button">
+                        <GitFork aria-hidden="true" strokeWidth={ 1.5 } />
+                        <span>{ parent.name }</span>
+                        <small>{ history_label }{ files_label }</small>
+                    </button>
+                </Chip>
+            </Field>
+
+            { /* First message, with the agent in its bar */ }
+            <MessageBox>
+                <textarea aria-describedby="fork-problem" aria-invalid={ message_invalid } aria-label="First message" id="first-message" onChange={ event => set_message( event.target.value ) } placeholder="What should the fork do next? (optional)" ref={ message_ref } value={ message } />
+                <div>
+                    <InlineMenu button={ { 'aria-label': `Agent: ${ AGENT_NAMES[ agent ] }`, disabled: host_parent } } items={ agent_items } label="Agent" up>
+                        { AGENT_NAMES[ agent ] }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
+                    </InlineMenu>
+                </div>
+            </MessageBox>
+
+            { /* Model and effort: the reason most forks happen */ }
+            <Row>
+                <Field style={ { flex: `1 1 12rem` } }>
+                    <label htmlFor="fork-model">Model</label>
+                    <input aria-invalid={ !model_ok } id="fork-model" list="fork-models" maxLength={ 64 } onChange={ event => set_model( event.target.value ) } placeholder={ same_agent ? `Same as parent${ parent.model ? ` · ${ parent.model }` : `` }` : `${ AGENT_NAMES[ agent ] } default` } spellCheck={ false } type="text" value={ model } />
+                    <datalist id="fork-models">
+                        { ( MODELS[ agent ] || [] ).map( value => <option key={ value } value={ value } /> ) }
+                    </datalist>
+                </Field>
+                { efforts.length > 0 && <Field><span>Effort</span><Levels><Segmented change={ set_effort } label="Effort" options={ [ [ ``, same_agent ? `Parent's` : `Default` ], ...efforts.map( level => [ level, level ] ) ] } value={ effort } /></Levels></Field> }
+            </Row>
+
+            <LaunchOptions accounts={ host_parent ? [] : accounts } agent={ agent } change={ set_options } lead={ lead } lead_summary={ name.trim() ? [ `“${ name.trim() }”` ] : [] } no_clone no_mode={ host_parent } options={ options } rich={ false } />
+
+            <Footer>
+                <div>
+                    <span id="fork-problem" role="status">{ problem }</span>
+                    { !problem && <span>In { parent.directory }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></span> }
+                </div>
+                <Button disabled={ busy || invalid } type="submit"><GitFork aria-hidden="true" strokeWidth={ 1.5 } />{ busy ? `Forking…` : `Fork` }</Button>
             </Footer>
 
         </form>

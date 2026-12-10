@@ -19,6 +19,7 @@ import {
     cmd_fork,
     copy_agent_state_volumes,
     default_fork_filesystem,
+    exact_fork_parent,
     describe_parent_tree,
     fork_prompt_notes,
     format_parent_state,
@@ -313,6 +314,11 @@ describe( `parent tree state`, () => {
         expect( fork_prompt_notes( { filesystem: `share`, history: `native`, parent_live: false } ).join( `\n` ) ).toContain( `has ended` )
         expect( fork_prompt_notes( { filesystem: `share`, history: `native`, parent_live: true } ).join( `\n` ) ).toContain( `share /workspace` )
 
+        // The person's words come last, after the handoff they steer
+        const steered = fork_prompt_notes( { filesystem: `clone`, history: `handoff`, parent_live: true, message: `Only review` } )
+        expect( steered.at( -1 ) ).toBe( `The person who forked this session asks:\n\nOnly review` )
+        expect( steered.join( `\n` ) ).toContain( `continue that work, as directed below` )
+
     } )
 
 } )
@@ -369,6 +375,46 @@ describe( `cmd_fork`, () => {
     const parent = () => ( {
         babysit_id: `p-1`, tmux_session: `t-parent`, agent: `claude`, agent_session_id: `native-1`,
         pwd: workspace, original_pwd: workspace, modifiers: [ `yolo` ], name: `feature`, claude_account: `work`,
+    } )
+
+    it( `a web fork takes exactly the fenced launch: no alias, no successor, nothing closed`, () => {
+        const ordered = [ { name: `t-1` } ]
+        const launch = { babysit_id: `b-1`, agent_session_id: `native-1`, tmux_session: `t-1` }
+        expect( exact_fork_parent( `b-1`, ordered, [ launch ] ) ).toEqual( { parent: launch, number: 1 } )
+        // A launch whose native id equals the selector never wins
+        expect( exact_fork_parent( `b-1`, ordered, [ { babysit_id: `x`, agent_session_id: `b-1` }, launch ] ).parent ).toBe( launch )
+        expect( () => exact_fork_parent( `native-1`, ordered, [ launch ] ) ).toThrow( /not found/ )
+        expect( () => exact_fork_parent( `b-1`, ordered, [ { ...launch, superseded_by: `b-2` } ] ) ).toThrow( /closed or replaced/ )
+        expect( () => exact_fork_parent( `b-1`, ordered, [ { ...launch, expected_open: false } ] ) ).toThrow( /closed or replaced/ )
+    } )
+
+    it( `a web fork keeps its preset id, never prompts, and gets the record back`, async () => {
+
+        const started = []
+        let returned
+        await capture_console( async () => {
+            returned = await cmd_fork( { ...parse_args( [ `fork`, `p-1`, `--clone`, `--yes` ] ), babysit_id: `20261130-120000-aaaaaaaaaaaa`, batch: true, exact_parent: true }, {
+                list_sessions_fn: async () => [ { name: `t-parent` } ],
+                list_stored_sessions_fn: () => [ parent() ],
+                start: async cmd => ( started.push( cmd ), { babysit_id: cmd.babysit_id, name: `feature-fork` } ),
+                input: { isTTY: false },
+                chdir: () => {},
+                forks_dir: join( directory, `forks` ),
+                clones_dir: join( directory, `clones` ),
+            } )
+        } )
+
+        expect( started[0] ).toMatchObject( { babysit_id: `20261130-120000-aaaaaaaaaaaa`, batch: true, detached: true } )
+
+        // Exact forks need a running parent
+        await expect( capture_console( () => cmd_fork( { ...parse_args( [ `fork`, `p-1`, `--clone`, `--yes` ] ), exact_parent: true }, {
+            list_sessions_fn: async () => [],
+            list_stored_sessions_fn: () => [ parent() ],
+            start: async () => started.push( `no` ),
+            input: { isTTY: false },
+        } ) ) ).rejects.toThrow( `no longer running` )
+        expect( returned ).toEqual( { babysit_id: `20261130-120000-aaaaaaaaaaaa`, name: `feature-fork` } )
+
     } )
 
     it( `natively forks a live parent into a clone snapshot by default under YOLO`, async () => {

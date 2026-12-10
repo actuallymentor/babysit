@@ -258,7 +258,7 @@ export const matches = ( row, query ) => row_matcher( query )( row )
  * Rows for launches still on their way (store.launch): a stand-in session
  * that renders like any live thread, marked `pending` so it never opens and
  * offers no actions. It sorts as just now and sits in the Running column.
- * @param {Object[]} launches - Store entries `{ request_id, at, thread_id, fields, directory, title }`
+ * @param {Object[]} launches - Store entries `{ request_id, at, thread_id, fields, directory, title, repo_key?, forked_from? }`
  * @param {Object} prefs - Effective prefs
  * @returns {Object[]} Thread rows
  */
@@ -271,7 +271,9 @@ const pending_rows = ( launches, prefs ) => launches.map( entry => {
             name: fields.name || entry.title,
             agent: fields.agent,
             directory: entry.directory,
-            repo_key: fields.repo_key,
+            // A fork names no repo: the placeholder carries its parent's, and nests under it
+            repo_key: fields.repo_key || entry.repo_key,
+            forked_from: entry.forked_from,
             activity: `running`,
             loop: Boolean( fields.loop ),
             modifiers: [ `yolo`, `clone`, `loop`, `docker` ].filter( flag => fields[ flag ] ),

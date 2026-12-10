@@ -9,7 +9,7 @@ import { MenuItems } from '../molecules/Popover.jsx'
 import { NoteText } from '../molecules/NoteText.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { ArtifactViewer, ArtifactsSheet, PublicDialog } from './Artifacts.jsx'
-import { NewThreadSheet } from './NewThreadSheet.jsx'
+import { ForkSheet, NewThreadSheet } from './NewThreadSheet.jsx'
 import { Palette } from './Palette.jsx'
 import { PromptsSheet } from './PromptsSheet.jsx'
 import { RestartSheet } from './RestartSheet.jsx'
@@ -531,7 +531,8 @@ export function Overlays() {
     const artifacts = model.fleet?.host_kinds?.includes( `artifact` )
 
     return <>
-        { ui.sheet && <NewThreadSheet prefill={ ui.sheet } /> }
+        { /* Keyed: one fork's sheet never carries over into another's */ }
+        { ui.sheet && ( ui.sheet.fork ? <ForkSheet fork={ ui.sheet.fork } key={ ui.sheet.fork } /> : <NewThreadSheet prefill={ ui.sheet } /> ) }
         { ui.palette && <Palette /> }
         { ui.help && <Help /> }
         { ui.prompts && <PromptsSheet /> }

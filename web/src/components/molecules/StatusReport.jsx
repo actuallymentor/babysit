@@ -62,7 +62,7 @@ export function use_report( session, progress = ``, prompt = `` ) {
 
         const context = base.map( message => ( { role: message.role, text: message.role === `user` ? message.text : report_text( message.report ) } ) ).filter( message => message.text )
         // `plain` marks a sectioned report's bubble (no question), so Retry asks the same kind
-        set_messages( [ ...shown, { role: `user`, text: question || FIRST_QUESTION, ...( question ? {} : { plain: true } ) } ] )
+        set_messages( [ ...shown, { role: `user`, text: question || FIRST_QUESTION, ...!question && { plain: true } } ] )
         set_status( { status: `pending`, error: null } )
 
         // What the report will describe: progress as of the ask, so a change

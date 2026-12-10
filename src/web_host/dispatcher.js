@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, realpathSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, realpathSync, writeFileSync } from 'fs'
 import { join } from 'path'
 
 import { has_accounts } from '../agents/index.js'
@@ -7,7 +7,7 @@ import { dismiss_ask, read_asks, redeliver_ask, respond_ask } from '../asks/stor
 import { answers_pointer, index_fits, mutate_artifact_index, new_artifact_id, read_artifact_index, remove_answers, remove_tree, stage_tree, write_answers } from '../artifacts/store.js'
 import { copy_tree } from '../artifacts/tree.js'
 import { acquire_session_lock } from '../sessions/lock.js'
-import { generate_session_id, list_stored_sessions, load_session, session_original_workspace, update_session } from '../sessions/store.js'
+import { generate_session_id, list_stored_sessions, load_session, session_original_workspace, session_runtime, update_session } from '../sessions/store.js'
 import { list_sessions } from '../tmux/session.js'
 import { claim_due_wakes, read_archived, schedule_wake, unarchive_thread } from '../threads/archive.js'
 import { thread_id_of } from '../threads/identity.js'
@@ -52,8 +52,8 @@ const WAKE_SCAN_MS = 30_000
 // Defined keys of a request, in list order
 const pick = ( request, keys ) => Object.fromEntries( keys.filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
 
-const FENCED = [ `close`, `restart`, `account`, `freeze`, `archive` ]
-const LIFECYCLE = [ `launch`, `close`, `restart`, `account`, `freeze`, `resume`, `recover`, `dismiss`, `archive`, `wake` ]
+const FENCED = [ `fork`, `close`, `restart`, `account`, `freeze`, `archive` ]
+const LIFECYCLE = [ `launch`, `fork`, `close`, `restart`, `account`, `freeze`, `resume`, `recover`, `dismiss`, `archive`, `wake` ]
 
 const INTERRUPTED_MESSAGE = `Interrupted by a dispatcher restart; check the result before retrying`
 const NOT_STARTED_MESSAGE = `Interrupted by a dispatcher restart before it started; try again`
@@ -376,6 +376,50 @@ export const create_dispatcher = ( {
             return {
                 op: { kind: `launch`, workspace, babysit_id, ...flags, ...config_path ? { config_path } : {} },
                 message: `Starting ${ request.name || request.agent }…`,
+                ref: { babysit_id, thread_id: babysit_id },
+            }
+        }
+
+        case `fork`: {
+            // A live thread copied: its history (native fork or handoff) and its files
+            // (a clone snapshot in regular mode), launched with the options picked here.
+            // Every refusal lands here, before anything is written
+            const parent = load_exact( request.babysit_id, load ) || refuse( `Session not found` )
+            authorized( session_original_workspace( parent ) )
+            const restricted = [ `sandbox`, `mudbox` ].find( name => parent.modifiers?.includes( name ) )
+            const mode = request.mode || restricted || `regular`
+
+            // Without its own conversation id a handoff would read the newest transcript
+            // in a shared store, possibly another thread's
+            if( !parent.agent_session_id ) refuse( `That thread has no conversation id yet; try again after its first turn` )
+            if( request.name && /^\d+$/.test( request.name ) ) refuse( `A name cannot be only digits` )
+            if( request.account && !has_accounts( request.agent ) ) refuse( `${ request.agent } sessions have no subscription accounts` )
+
+            // Host conversations fork in place: same agent and account, regular mode
+            const host = session_runtime( parent ) === `host`
+            if( host ) {
+                if( request.agent !== parent.agent ) refuse( `A host thread forks with its own agent (${ parent.agent })` )
+                if( restricted || mode !== `regular` ) refuse( `Host sandbox and mudbox threads cannot be forked` )
+                if( request.docker || request.dns || request.account ) refuse( `Docker, DNS and account settings do not apply to host threads` )
+            }
+            const clone = !host && mode === `regular`
+
+            // The id is chosen here, like launch. The first message rides the fork's
+            // launch prompt (after the handoff, never behind it), handed over in a
+            // host-only file: argv is world-readable
+            const babysit_id = generate_id()
+            let message_path = null
+            if( request.message ) {
+                mkdirSync( ops_dir, { recursive: true, mode: 0o700 } )
+                message_path = join( ops_dir, `${ request.request_id }.message.txt` )
+                writeFileSync( message_path, request.message, { mode: 0o600 } )
+                if( !request.name ) update_thread_meta( babysit_id, { first_message: request.message }, { root: threads_root } )
+            }
+
+            const flags = Object.fromEntries( [ `agent`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `model`, `effort` ].filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
+            return {
+                op: { kind: `fork`, parent_id: parent.babysit_id, parent_epoch: request.epoch, babysit_id, mode, clone, ...flags, ...message_path && { message_path } },
+                message: `Forking ${ parent.name || parent.babysit_id }…`,
                 ref: { babysit_id, thread_id: babysit_id },
             }
         }

@@ -75,6 +75,25 @@ export const select_fork_parent = ( selector, ordered, stored ) => {
 }
 
 /**
+ * The web's parent: exactly the launch the dispatcher fenced. No native-id
+ * alias, no walk to a successor; a launch closed or replaced since is refused.
+ * @param {string} babysit_id - Fenced launch
+ * @param {Array<{ name: string }>} ordered - order_active_sessions output
+ * @param {Object[]} stored - Stored session records
+ * @returns {{ parent: Object, number: number|null }}
+ */
+export const exact_fork_parent = ( babysit_id, ordered, stored ) => {
+
+    const parent = stored.find( session => session.babysit_id === babysit_id )
+    if( !parent ) throw new Error( `Session not found: ${ babysit_id }` )
+    if( parent.superseded_by || parent.expected_open === false ) throw new Error( `That launch was closed or replaced; fork the current one` )
+
+    const index = ordered.findIndex( row => row.name === parent.tmux_session )
+    return { parent, number: index === -1 ? null : index + 1 }
+
+}
+
+/**
  * Name for a fork: forks of forks do not stack (`x-fork-fork`), they count
  * up instead (`x-fork-2`), skipping names already in use.
  * @param {string|null} name - Parent name
@@ -441,22 +460,26 @@ const copy_mount = ( source, target ) => {
  * @param {string|null} options.clone_branch - Branch created for a clone fork
  * @param {boolean} options.parent_live - Whether the parent keeps running
  * @param {string} [options.workspace=`/workspace`] - Workspace as the agent sees it (host: the real path)
+ * @param {string|null} [options.message=null] - The person's first words for the fork (web), sent last
  * @returns {string[]} Prompt paragraphs
  */
-export const fork_prompt_notes = ( { filesystem, history, parent_branch, clone_branch, parent_live, workspace = `/workspace` } ) => [
+export const fork_prompt_notes = ( { filesystem, history, parent_branch, clone_branch, parent_live, workspace = `/workspace`, message = null } ) => [
     ... history === `native` ? [ `This conversation was forked by babysit into a new session; the original session ${ parent_live ? `keeps running` : `has ended` }.` ] : [],
     ... filesystem === `share` && parent_live ? [ `You share ${ workspace } with the original session, which may still be editing it.` ] : [],
     ... filesystem === `clone` ? [
         `/workspace is now a snapshot clone of the original session's tree${ clone_branch ? ` on the new branch ${ clone_branch }` : `` }.`,
         ... parent_branch ? [ `Do not push to the parent's branch ${ parent_branch }.` ] : [],
     ] : [],
-    ... history === `handoff` ? [ `Read ${ HANDOFF_CONTAINER_PATH } first: babysit summarised the session this one was forked from there. Then continue that work.` ] : [],
+    ... history === `handoff` ? [ `Read ${ HANDOFF_CONTAINER_PATH } first: babysit summarised the session this one was forked from there. Then continue that work${ message ? `, as directed below` : `` }.` ] : [],
+    // The person's own words for the fork (web): last, so they steer everything above
+    ... message ? [ `The person who forked this session asks:\n\n${ message }` ] : [],
 ]
 
 /**
  * Fork a session into a fresh launch that keeps (or summarises) its chat.
- * @param {Object} cmd - Parsed fork command { session_id, agent, flags, passthrough }
+ * @param {Object} cmd - Parsed fork command { session_id, agent, flags, passthrough, babysit_id?, batch?, exact_parent?, message? }
  * @param {Object} [deps] - Seams for tests
+ * @returns {Promise<Object|undefined>} The fork's record when not attaching
  */
 export const cmd_fork = async ( cmd, {
     list_sessions_fn = list_sessions,
@@ -483,9 +506,11 @@ export const cmd_fork = async ( cmd, {
     const stored = list_stored_sessions_fn()
     const live = await list_sessions_fn()
     const ordered = order_active_sessions( live, stored )
-    const { parent, number } = select_fork_parent( cmd.session_id, ordered, stored )
+    const { parent, number } = cmd.exact_parent ? exact_fork_parent( cmd.session_id, ordered, stored ) : select_fork_parent( cmd.session_id, ordered, stored )
     const host = session_runtime( parent ) === `host`
     const parent_live = live.some( tmux => tmux.name === parent.tmux_session )
+    // The web forks running threads only; an exit since the fence check ends it here
+    if( cmd.exact_parent && !parent_live ) throw new Error( `That thread is no longer running` )
     const parent_state = !parent_live ? `exited` : parent.stuck_at ? `stuck` : `live`
     const label = `${ number ? `#${ number } ` : `` }${ parent.name || parent.babysit_id }`
 
@@ -619,6 +644,7 @@ export const cmd_fork = async ( cmd, {
                 parent_branch: tree.branch,
                 clone_branch,
                 parent_live,
+                message: cmd.message || null,
                 ... host && { workspace },
             } )
             return {
@@ -645,6 +671,9 @@ export const cmd_fork = async ( cmd, {
         passthrough,
         fork,
         detached: true,
+        // The web dispatcher picks the fork's id up front and never prompts
+        ... cmd.babysit_id && { babysit_id: cmd.babysit_id },
+        ... cmd.batch && { batch: true },
     } ).finally( () => {
         restore_environment()
         rmSync( fork_dir, { recursive: true, force: true } )
@@ -662,7 +691,10 @@ export const cmd_fork = async ( cmd, {
     }
 
     console.log( `Forked ${ label } → ${ session.name || session.babysit_id }` )
-    if( !input.isTTY ) return console.log( `Attach with:\n\nbabysit open ${ session.babysit_id }\n` )
+    if( !input.isTTY ) {
+        console.log( `Attach with:\n\nbabysit open ${ session.babysit_id }\n` )
+        return session
+    }
 
     // Like `babysit open`: the shell lands in the base directory (never a clone) and stays there after detaching
     follow( session_original_workspace( session ) )

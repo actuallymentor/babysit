@@ -222,14 +222,15 @@ function PortsInput( { ports, change, disabled } ) {
  * @param {Function} props.change - Receives the next options
  * @param {string} props.agent
  * @param {boolean} [props.restart] - Clone and runtime are fixed; no Sandbox
- * @param {boolean} [props.no_clone] - A workspace (folder of repos): the Clone switch is gone
+ * @param {boolean} [props.no_clone] - A workspace (folder of repos) or a fork: the Clone switch is gone
+ * @param {boolean} [props.no_mode] - Mode is fixed (a fork of a host-runtime thread)
  * @param {boolean} [props.rich] - Dispatcher takes devices, host, ports, env (launch_options)
  * @param {Object[]} [props.accounts] - Usage entries for this agent
  * @param {Object[]} [props.env_groups] - ~/.babysitrc groups, names only
  * @param {Object} [props.lead] - Fields that open the Advanced disclosure (New thread: name, preset)
  * @param {string[]} [props.lead_summary] - Their words, ahead of the Advanced summary
  */
-export function LaunchOptions( { options, change, agent, restart = false, no_clone = false, rich = true, accounts = [], env_groups = [], lead = null, lead_summary = [] } ) {
+export function LaunchOptions( { options, change, agent, restart = false, no_clone = false, no_mode = false, rich = true, accounts = [], env_groups = [], lead = null, lead_summary = [] } ) {
 
     const [ hint, set_hint ] = useState( null )
     const [ expanded, set_expanded ] = useState( false )
@@ -256,7 +257,7 @@ export function LaunchOptions( { options, change, agent, restart = false, no_clo
     const chosen = accounts.find( entry => entry.account === options.account ) || auto_account( accounts )
     // A restart keeps a clone in regular mode and never offers Sandbox
     const modes = restart ? MODES.filter( ( [ value ] ) => value !== `sandbox` ) : MODES
-    const show_mode = !restart || !options.clone
+    const show_mode = !no_mode && ( !restart || !options.clone )
 
     return <Wrap>
 
