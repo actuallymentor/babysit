@@ -92,7 +92,8 @@ export function NoteSticky( { thread_id } ) {
             </span> }
         </Head>
         { editing
-            ? <Editor onSubmit={ save }>
+            // Its draft resets from the saved note on mount: updates wait while it is open
+            ? <Editor data-unsaved onSubmit={ save }>
                 <textarea aria-label="Note to self" data-note maxLength={ MAX_NOTE_CHARACTERS } onChange={ event => set_draft( event.target.value ) } onKeyDown={ event => {
                     // Keep Escape away from the global shortcuts
                     if( event.key === `Escape` ) {

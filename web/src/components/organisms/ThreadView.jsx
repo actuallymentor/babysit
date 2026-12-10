@@ -442,7 +442,8 @@ function Name( { thread_id, heading } ) {
         stop()
     }
 
-    if( editing ) return <form onSubmit={ save }>
+    // Blur saves: an update reload would submit a half-typed name, so updates wait
+    if( editing ) return <form data-unsaved onSubmit={ save }>
         <input aria-label="Thread name" autoFocus maxLength={ 80 } onBlur={ save } onChange={ event => set_value( event.target.value ) } onKeyDown={ cancel } value={ value } />
     </form>
 
@@ -587,7 +588,10 @@ export function ThreadView( { thread_id } ) {
     // reading back, so it stops following until you scroll down again.
     const working = summary_session?.activity === `running`
     const [ scroll_element, set_scroll_element ] = useState( null )
+    // An update reload is putting the reader back (resume.js marks the pane): never pin over that
+    const held = () => scroll_element?.hasAttribute( `data-resume-held` )
     const pin = () => {
+        if( held() ) stick_ref.current = false
         if( scroll_element && stick_ref.current ) scroll_element.scrollTop = scroll_element.scrollHeight
     }
     // Your own send always brings you back to the bottom, as in a messenger
@@ -607,19 +611,10 @@ export function ThreadView( { thread_id } ) {
     // Scroll events land a frame late, after content may have grown: only a
     // move up lets go, reaching the bottom again picks it back up
     const last_top_ref = useRef( 0 )
-    // An update reload put the reader back where they were: stay there
-    useEffect( () => {
-        if( !scroll_element ) return
-        const hold = () => {
-            stick_ref.current = false
-            last_top_ref.current = scroll_element.scrollTop
-        }
-        scroll_element.addEventListener( `babysit-scroll-restored`, hold )
-        return () => scroll_element.removeEventListener( `babysit-scroll-restored`, hold )
-    }, [ scroll_element ] )
     const follow = () => {
         const { scrollTop, scrollHeight, clientHeight } = scroll_element
-        if( scrollHeight - scrollTop - clientHeight < 96 ) stick_ref.current = true
+        if( held() ) stick_ref.current = false
+        else if( scrollHeight - scrollTop - clientHeight < 96 ) stick_ref.current = true
         else if( scrollTop < last_top_ref.current - 1 ) stick_ref.current = false
         last_top_ref.current = scrollTop
     }

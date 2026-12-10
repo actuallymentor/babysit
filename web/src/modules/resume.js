@@ -23,8 +23,9 @@ const FOCUS_CAP_MS = 1_000
 const GUARD_MS = 1_000
 
 // Overlays worth reopening. Not: confirm (a live callback), selection/cursor/order (stale ids),
-// typing (the terminal reopens read-only: live keys must be switched on by the person)
-const UI_KEYS = [ `palette`, `help`, `prompts`, `sheet`, `brief`, `terminal`, `settings`, `labels`, `notify`, `account`, `menu`, `rename`, `note_edit`, `answer`, `search`, `query` ]
+// typing (the terminal reopens read-only: live keys must be switched on by the person),
+// rename/note_edit (their editors hold updates while open: data-unsaved)
+const UI_KEYS = [ `palette`, `help`, `prompts`, `sheet`, `brief`, `terminal`, `settings`, `labels`, `notify`, `account`, `menu`, `answer`, `search`, `query` ]
 
 // Typed text only. `data-no-resume` keeps a field's text out of storage (a
 // secret, or a field persisting itself like the composer); its focus still counts
@@ -194,6 +195,7 @@ export const restore_fields = () => {
 
     const stop = () => {
         restoring = false
+        document.querySelectorAll( `[data-resume-held]` ).forEach( pane => pane.removeAttribute( `data-resume-held` ) )
         watch.observer.disconnect()
         OWN.forEach( type => document.removeEventListener( type, listeners.release, true ) )
         cancel_frame()
@@ -235,13 +237,16 @@ export const restore_fields = () => {
         } )
         filled.forEach( ( value, key ) => named.get( key ) && fill( named.get( key ), value ) )
 
-        // Panes go back once tall enough to hold the spot, and stay there
+        // Panes go back as near the spot as their content allows, refined while it loads.
+        // data-resume-held tells a self-pinning pane (ThreadView) not to pin over it.
         marked_panes().forEach( ( pane, name ) => {
             const wanted = panes.get( name )
-            if( wanted === undefined || pane.scrollHeight - pane.clientHeight < wanted ) return
-            if( Math.abs( position( pane ) - wanted ) > 2 ) pane.scrollTop = reach( pane, wanted )
-            // Tell a self-pinning pane it was put back on purpose, so it stops following the bottom
-            if( unplaced.delete( name ) ) pane.dispatchEvent( new Event( `babysit-scroll-restored` ) )
+            const room = pane.scrollHeight - pane.clientHeight
+            if( wanted === undefined || room <= 0 ) return
+            pane.setAttribute( `data-resume-held`, `` )
+            const top = Math.min( room, Math.max( 0, reach( pane, wanted ) ) )
+            if( Math.abs( pane.scrollTop - top ) > 2 ) pane.scrollTop = top
+            unplaced.delete( name )
         } )
 
         // Focus: wait for quiet, but never past the cap once its field holds its text
