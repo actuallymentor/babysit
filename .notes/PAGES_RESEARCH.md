@@ -1,7 +1,61 @@
 # Babysit artifacts (agent-published pages + files) — research + design
 
-## CURRENT DIRECTION (2026-12-10, supersedes the v5 "native spec" design below)
-User picks: build ✓, freeform artifacts ✓ (not a fixed spec), answers = fixed pointer + JSON pull ✓. User wants arbitrary artifacts incl. downloadable files (CSV…), hosted on a SUBDIRECTORY of the same babysit domain, pragmatic security ("don't over-index, don't hamper function"). Open picks in the artifact (db collection answers, ids a-surface, a-open, a-life, a-net).
+## FINAL DESIGN (v8 + v9, all user decisions answered 2026-12-10) — build from this
+
+# Babysit artifacts — plan v8 (v7 + user's final picks)
+
+## User picks (final)
+- Surface: thread card for everything; Needs you only for pages awaiting answers; PLUS a per-thread "Artifacts" list in the thread view (header icon / ⋯ → Artifacts) listing everything published in that thread.
+- Opening: new tabs allowed (raw page in its own tab is fine), BUT pages open and files download only for a browser logged in to Babysit. Viewer stays the default.
+- Lifetime: live + archived threads serve their artifacts. A closed thread's artifacts stop being served but are kept; `babysit prune` reclaims them with the thread's clone (same rule: prune skips archived). Resume/wake/restore → served again.
+- Network: any https (CDNs, fetch).
+- Earlier: build ✓, freeform ✓, answers = fixed pointer + `babysit artifact answers` JSON ✓.
+
+## Auth: "logged in only" (spike-verified in Chrome)
+Spike: the document request carries the session cookie (Strict + Lax) for an iframe from the SPA (same-origin), a new tab from an SPA link (same-origin) and a typed URL (site none). An external link (cross-site) wasn't tested; per spec Strict isn't sent there. Subresources the sandboxed page loads (script/img/fetch) are cross-site and carry NO cookie.
+Design:
+1. `GET /a/<id>/[path]` (navigation, Sec-Fetch-Mode navigate or Dest document/iframe/absent) requires a valid session cookie (read or write role; read-only Bearer keys also OK for downloads via `Authorization`). No session → plain 401 page "Log in to Babysit to view this" with a login link (artifact header set).
+2. Authorised → 302 to `/a/<id>/~<viewkey>/<path>`. viewkey = HMAC(domain-separated key derived from the current access secret, id + expiry), 12 h. Rotating the login token kills all view keys.
+3. Everything under `/a/<id>/~<viewkey>/` serves without a cookie if the viewkey verifies (subresources, fetches, in-page downloads). Relative URLs keep working because they resolve under the view prefix.
+4. Downloads (Download button, direct link) are navigations → cookie → served as attachment directly (no redirect needed).
+Consequence: a pasted stable link `/a/<id>/` needs login; a view URL copied from the address bar works for ≤12 h. `<id>` no longer has to be a secret (still random).
+Strict cookie on an external link (e.g. clicking the link in Slack): first navigation is cross-site → Strict not sent → 401 page → "Log in / Continue" button (same-site click) → works. Lax would avoid the extra click; keep Strict (existing app choice).
+
+## Serving (unchanged from v7, all still required)
+/a/ handled first incl. errors/redirects; one header set (CSP sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; explicit origin; https: for script/style/img/font/media/connect; no frame-ancestors/form-action), nosniff, no-referrer, no-store, ACAO * only on viewkey paths; correct MIME map (js/css/fonts/wasm inline), unknown → attachment; serve-time containment (id + viewkey regex, decode in try, no symlinks, regular files); Range; SW bypass + auto-activate. Sec-Fetch-Dest gate dropped (user allows new tabs).
+
+## Lifecycle
+- Store `web-bridge/state/artifacts/<id>/` + host index `~/.babysit/artifacts/<thread>.json` (title, kind, size, files, answers, status).
+- Serving check per request: artifact's thread is live or archived (from published thread docs); closed → 410 "This thread is closed. Resume it to view."; files kept.
+- `babysit prune`: lists closed-thread artifacts with their clone as reclaimable; archived skipped. Thread resume/wake/unarchive → served again, no copy needed.
+- Host copy: dir-fd walk, O_NOFOLLOW every component, fstat, copy from fd, entry/byte caps, atomic publish, link printed once ready.
+
+## UI
+- Thread stream card (Download / Open ▸), Needs you only for answer-collecting pages.
+- Thread "Artifacts" list: header icon with count → sheet listing title, kind, size, published time, status (answers wanted / submitted), actions Open · New tab · Download · Delete.
+- Viewer: label + Full screen (wrapper) + New tab + Download + Delete + Submit (when page saved state).
+
+# v9 delta over v8 (auth + lifecycle fixes after round 5)
+1. View key = HMAC(key derived from the login secret, artifact id + session family id + expiry 12 h). Verification also checks the session family isn't revoked (logout/rotation kills keys). Scoped to ONE artifact id.
+   Threat argument for accepting page-readable keys: the only party that can script-read the key is the artifact's own page, written by the agent that already has those exact files and the network; leaking the key gives an outsider nothing the agent couldn't send directly. What the key bounds is accidental leaks (copied URL, screenshot): ≤12 h, one artifact, dies on logout.
+2. Path rule, not Sec-Fetch: no valid view key ⇒ cookie (or Bearer) required for any request. Expired/invalid key on a navigation ⇒ 302 to /a/<id>/<path> (re-auth by cookie); on a subresource ⇒ 401.
+3. 401 interstitial is a server-generated page with NO agent content, served with the normal app security_headers (unsandboxed, same-origin); its button goes to the SPA route /#artifact/<id>, which opens the viewer. No loop.
+4. Authoritative lifecycle: the host writes artifacts/<id>/meta.json { thread_id, state: live|archived|closed|deleted, title, kind } on every lifecycle transition (launch/resume/wake/archive/close/unarchive/delete), atomically. Companion checks meta.json on every request incl. view-key paths; missing/unknown ⇒ fail closed (404). History (unarchived, not running) = closed. Ids never reused.
+5. Prune: own category "artifacts of closed threads" (not tied to managed clones), revalidated under a lock right before deletion, so a concurrent resume wins.
+6. iOS PWA / separate cookie jars: SPA "New tab" opens a freshly minted view URL instead of the bare /a/<id>/.
+7. SameSite=Strict is now load-bearing (comment + test); never Lax.
+8. CSP keeps 'unsafe-inline' + 'unsafe-eval' for scripts (v8 text was abbreviated).
+
+## v9 final adjustments (round 6: Astra/Sol 7, Fable 8.5; personas 8–8.5)
+- Page documents (HTML navigations) ALWAYS need the session cookie, even on a view-key URL (spike: navigations carry it). View keys only authorize subresources and attachment downloads → a copied/leaked URL opens no page without login; worst case ≤12 h access to that artifact's files (the agent page is the only scripted reader, and it already has them).
+- View-key HMAC secret = random per companion process + bound to session family + artifact id + 12 h → logout, token rotation and companion restart all kill keys (no persisted revocation needed). Expired key on navigation → 302 to /a/<id>/<path>; viewer re-mints on focus.
+- Lifecycle: one per-thread state file `state/artifacts/threads/<thread>.json` (live|archived|closed), artifacts' meta.json holds only thread_id; host reconciles at startup; fail closed if missing. Prune: own "closed-thread artifacts" category, same lock as resume.
+- 401 interstitial: server-generated, app headers, button → SPA /#artifact/<id>. Viewer handles a blocked iframe with its own error state.
+- Submit only in the viewer (write role). PDFs → attachment (Chrome's viewer refuses sandboxed docs). SameSite=Strict load-bearing (test + comment).
+
+
+## Previous direction (v7, superseded by the final design above)
+User picks: build ✓, freeform artifacts ✓ (not a fixed spec), answers = fixed pointer + JSON pull ✓. User wants arbitrary artifacts incl. downloadable files (CSV…), hosted on a SUBDIRECTORY of the same babysit domain, pragmatic security ("don't over-index, don't hamper function"). All picks answered (artifact db, collection answers).
 Spike (headless Chrome, real node server): CSP sandbox header on /a/ → origin null in iframe + top-level; cookie/localStorage throw; parent DOM blocked; fetch /api fails; own data.csv fetch works ('self'+ACAO *); cdnjs script loads; event.source check works.
 Gotchas found: catch-all in web/server/app.js emits security_headers (no sandbox) → /a/ must be handled first incl. errors; SW registerType 'prompt' keeps old navigateFallback → auto-activate + runtime bypass; serve-time containment (token regex, decode in try, no symlinks); Sec-Fetch-Dest absent on insecure-HTTP LAN origins → refuse only explicit 'document'; fullscreen the viewer wrapper not the iframe; host copy must walk by dir fd + O_NOFOLLOW + fstat + copy-from-fd (symlink swap → publish ~/.ssh); store under state/artifacts/ (no compose change); 'self' → explicit origin for Safari; no frame-ancestors (nested own frames).
 
