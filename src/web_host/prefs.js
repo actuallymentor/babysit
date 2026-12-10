@@ -46,6 +46,20 @@ const known_sections = sections => is_plain( sections )
     ? Object.fromEntries( Object.entries( sections ).filter( ( [ id, section ] ) => Object.hasOwn( SECTION_SORTS, id ) && is_plain( section ) ) )
     : {}
 
+// The furthest a snooze reaches; mirrors MAX_SNOOZE_MS in web/src/modules/snooze.js
+const MAX_SNOOZE_MS = 366 * 24 * 3_600_000
+
+/**
+ * Stored snoozes, cleaned: plain entries with a parseable `until` only. The
+ * store never trusts itself (hand edits, older writers), so one bad entry
+ * can't wedge every later snooze write.
+ * @param {*} snooze - Stored value
+ * @returns {Object} thread_id → { until, at }
+ */
+export const clean_snooze = snooze => is_plain( snooze )
+    ? Object.fromEntries( Object.entries( snooze ).filter( ( [ , entry ] ) => is_plain( entry ) && Number.isFinite( Date.parse( entry.until ) ) ) )
+    : {}
+
 /**
  * @param {Object} [options]
  * @param {string} [options.path=WEB_PREFS_PATH] - Store file
@@ -91,20 +105,6 @@ export const merge_notes = ( notes = {}, changes = {}, now = Date.now() ) => {
     const ranked = Object.entries( merged ).sort( ( first, second ) => fresh( second ) - fresh( first ) || Date.parse( second[ 1 ].at ) - Date.parse( first[ 1 ].at ) )
     return Object.fromEntries( ranked.slice( 0, MAX_NOTES ) )
 }
-
-// The furthest a snooze reaches; mirrors MAX_SNOOZE_MS in web/src/modules/snooze.js
-const MAX_SNOOZE_MS = 366 * 24 * 3_600_000
-
-/**
- * Stored snoozes, cleaned: plain entries with a parseable `until` only. The
- * store never trusts itself (hand edits, older writers), so one bad entry
- * can't wedge every later snooze write.
- * @param {*} snooze - Stored value
- * @returns {Object} thread_id → { until, at }
- */
-export const clean_snooze = snooze => is_plain( snooze )
-    ? Object.fromEntries( Object.entries( snooze ).filter( ( [ , entry ] ) => is_plain( entry ) && Number.isFinite( Date.parse( entry.until ) ) ) )
-    : {}
 
 /**
  * Merge per-thread snooze changes: `{ until }` sets, `null` clears. The host
