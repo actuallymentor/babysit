@@ -11,7 +11,7 @@ import { read_thread_meta, thread_dir } from './journal.js'
  * A thread's message queue. One document per thread, shared by the monitor
  * (delivery), the dispatcher (dormant threads), the CLI and asks.
  *
- *   { rev, seeded, paused, dropped?, items: [{ id, text, trigger, at?, busy, state, source, created_at, sent_at?, segment? }] }
+ *   { rev, seeded, paused, dropped?, items: [{ id, text, trigger, at?, busy, state, source, created_at, sent_at?, segment?, meta? }] }
  *
  * States: pending → sending (persisted before typing) → removed on delivery
  * (repeat items return to pending). A LOOP.md / yaml text with `===` steps
@@ -23,7 +23,8 @@ import { read_thread_meta, thread_dir } from './journal.js'
  * replaying input that may already have landed is worse than asking.
  */
 
-export const QUEUE_SOURCES = [ `web`, `cli`, `yaml`, `loop`, `ask` ]
+// `thread`: another thread's `babysit threads send` (meta.from_thread names it)
+export const QUEUE_SOURCES = [ `web`, `cli`, `yaml`, `loop`, `ask`, `thread` ]
 
 const empty_queue = () => ( { seeded: false, paused: false, items: [] } )
 
@@ -64,7 +65,7 @@ const find_index = ( queue, item_id ) => {
 
 /**
  * Build a host-side item from a submitted one.
- * @param {Object} item - Validated `{ id?, text, trigger, at?, busy? }`
+ * @param {Object} item - Validated `{ id?, text, trigger, at?, busy?, meta? }` (meta: host-side only)
  * @param {string} source - One of QUEUE_SOURCES
  * @param {Function} [now=Date.now] - Clock seam
  * @returns {Object} Stored item
@@ -78,6 +79,7 @@ export const new_queue_item = ( item, source, now = Date.now ) => ( {
     state: `pending`,
     source,
     created_at: new Date( now() ).toISOString(),
+    ...item.meta ? { meta: item.meta } : {},
 } )
 
 /**

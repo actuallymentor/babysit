@@ -99,6 +99,8 @@ const normalize_queue = queue => {
             // Same cap the protocol accepts for queue text; previews shorten on their own.
             text: bounded_text( item.text, MAX_TEXT_BYTES ),
             trigger: [ `idle`, `at`, `repeat` ].includes( item.trigger ) ? item.trigger : `idle`,
+            // `babysit threads send`: the sending thread, for the "from …" chip
+            ...identifier( item.meta?.from_thread ) ? { meta: { from_thread: item.meta.from_thread } } : {},
         } ) ),
     }
 }
@@ -212,6 +214,7 @@ const state_summary = state => ( {
     ready: state.ready,
     repo_key: state.repo_key,
     forked_from: state.forked_from,
+    workspace_kind: state.workspace_kind,
     model: state.model,
     effort: state.effort,
     account: state.account,
@@ -270,6 +273,7 @@ const normalize_state = parsed => {
         // Row facts; monitors before the threads UI omit them
         repo_key: identifier( parsed.repo_key ) || identifier( parsed.workspace ),
         forked_from: identifier( parsed.forked_from ),
+        workspace_kind: [ `repo`, `workspace`, `folder` ].includes( parsed.workspace_kind ) ? parsed.workspace_kind : `folder`,
         // Live labels may carry parentheses (`Opus (1M context)`): the host's own validator
         model: setting_label( parsed.model ),
         effort: setting_label( parsed.effort ),

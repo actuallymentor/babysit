@@ -61,6 +61,31 @@ describe( `build_system_prompt`, () => {
         expect( prompt ).toContain( `/workspace is empty` )
     } )
 
+    it( `names the repos of a regular workspace session`, () => {
+        const repos = [ `a`, `b`, `grp/c` ]
+        for( const mode of [ {}, { host: true } ] ) {
+            const prompt = build_system_prompt( mode, { workspace: `/dev`, workspace_kind: `workspace`, repos } )
+            expect( prompt ).toContain( `Folder of git repos (a, b, grp/c); not a repo itself: use git -C <repo>.` )
+            expect( prompt ).toContain( `\`babysit threads read <id>\` and \`babysit threads send <id> "…"\`` )
+        }
+    } )
+
+    it( `caps the workspace repo list at 30 names`, () => {
+        const repos = Array.from( { length: 31 }, ( _, index ) => `r${ index }` )
+        const prompt = build_system_prompt( {}, { workspace_kind: `workspace`, repos } )
+        expect( prompt ).toContain( `r29, …);` )
+        expect( prompt ).not.toContain( `r30` )
+    } )
+
+    it( `leaves the workspace line out of repos, folders, sandbox and mudbox`, () => {
+        const repos = [ `a` ]
+        expect( build_system_prompt( {}, { workspace_kind: `repo`, repos } ) ).not.toContain( `Folder of git repos` )
+        expect( build_system_prompt( {}, { workspace_kind: `folder`, repos } ) ).not.toContain( `Folder of git repos` )
+        expect( build_system_prompt( {} ) ).not.toContain( `Folder of git repos` )
+        expect( build_system_prompt( { sandbox: true }, { workspace_kind: `workspace`, repos } ) ).not.toContain( `Folder of git repos` )
+        expect( build_system_prompt( { mudbox: true, host: true }, { workspace_kind: `workspace`, repos, scratch: `/s`, workspace: `/w` } ) ).not.toContain( `Folder of git repos` )
+    } )
+
     it( `appends MUDBOX fragment when mode.mudbox is set`, () => {
         const prompt = build_system_prompt( { mudbox: true } )
         expect( prompt ).toContain( `Mudbox:` )

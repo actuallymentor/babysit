@@ -10,6 +10,7 @@ import {
     confirm_default_yes,
     ensure_clone_safety_prompt,
     recover_clone_container,
+    resolve_workspace_kind,
 } from '../src/cli/start.js'
 import { clone as clone_prompt } from '../src/system_prompt/index.js'
 
@@ -228,6 +229,28 @@ describe( `clone container recovery`, () => {
             inspect_container: async () => `exited`,
             monitor_alive: () => true,
         } ) ).rejects.toThrow( `cleanup is still running` )
+    } )
+
+} )
+
+describe( `workspace clone guard`, () => {
+
+    it( `refuses a new --clone launch of a workspace`, () => {
+        expect( () => resolve_workspace_kind( null, `/dev`, { clone: true, kind_of: () => `workspace` } ) ).toThrow( /Workspaces can't be cloned/ )
+    } )
+
+    it( `lets repos and folders clone, and workspaces start without clone`, () => {
+        expect( resolve_workspace_kind( null, `/p`, { clone: true, kind_of: () => `repo` } ) ).toBe( `repo` )
+        expect( resolve_workspace_kind( null, `/p`, { clone: true, kind_of: () => `folder` } ) ).toBe( `folder` )
+        expect( resolve_workspace_kind( null, `/dev`, { kind_of: () => `workspace` } ) ).toBe( `workspace` )
+    } )
+
+    it( `reads the stored kind on resume and never re-derives it`, () => {
+        const never = () => {
+            throw new Error( `re-derived` )
+        }
+        expect( resolve_workspace_kind( { workspace_kind: `workspace` }, `/dev`, { kind_of: never } ) ).toBe( `workspace` )
+        expect( resolve_workspace_kind( { babysit_id: `old` }, `/dev`, { clone: true, kind_of: never } ) ).toBe( `folder` )
     } )
 
 } )

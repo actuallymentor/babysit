@@ -23,6 +23,7 @@ import { assert_live_launch, load_exact } from './fence.js'
 import { rename_thread, thread_launches } from './rename.js'
 import { create_request_claimer, read_claimed_request } from './requests.js'
 import { log } from '../utils/log.js'
+import { assert_clone_allowed, workspace_kind } from '../utils/workspace_kind.js'
 
 /**
  * The host dispatcher: claims `requests/host--<uuid>.json`, runs each once
@@ -203,6 +204,15 @@ export const create_dispatcher = ( {
             if( !roots().length ) refuse( NO_ROOTS_MESSAGE )
             const repo = find_repo( request.repo_key )
             const workspace = authorized( repo.path )
+
+            // Live, never the catalog's cached kind: the folder may have gained or lost repos
+            if( request.clone ) {
+                try {
+                    assert_clone_allowed( workspace_kind( workspace ) )
+                } catch ( error ) {
+                    refuse( error.message )
+                }
+            }
 
             let config_path = null
             if( request.preset_id ) {

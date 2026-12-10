@@ -170,14 +170,14 @@ describe( `publisher`, () => {
         const { fleet, brief, asks, prefs } = world.files
         expect( fleet ).toMatchObject( {
             roots: [ `/code` ],
-            repos: [ { key: `k1`, path: `/code/app`, name: `app`, recent_at: null } ],
+            repos: [ { key: `k1`, path: `/code/app`, name: `app`, recent_at: null, kind: `repo` } ],
             presets: [ { id: `p1`, repo_key: `k1`, label: `babysit.yaml` } ],
             version: `9.9.9`,
         } )
         // Presets never carry paths
         expect( fleet.presets[0].path ).toBeUndefined()
         expect( fleet.history ).toEqual( [ {
-            thread_id: `done-1`, name: `Finished`, agent: `codex`, repo_key: repo_key_for( `/code/lib` ), directory: `code/lib`,
+            thread_id: `done-1`, name: `Finished`, agent: `codex`, repo_key: repo_key_for( `/code/lib` ), directory: `code/lib`, workspace_kind: `folder`,
             closed_at: `2026-11-29T12:00:00.000Z`, summary: `Shipped the parser`, launches: [ `done-1` ],
             queue: { count: 0, paused: false, uncertain: 0, rev: 0 },
             archived: null, disk_bytes: null,

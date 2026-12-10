@@ -1,5 +1,20 @@
 import { expect, test } from 'bun:test'
-import { create_control_bridge } from '../src/control/bridge.js'
+import { create_control_bridge, MAX_DRAIN, THREADS_UNAVAILABLE } from '../src/control/bridge.js'
+
+// The real store never hands a settled request out again (the bridge drains,
+// taking the next one at once); fakes that answer every `take` alike get that rule here
+const store_rule = runner => {
+    const settled = new Set()
+    return async ( command, args ) => {
+        const input = JSON.parse( Buffer.from( args.at( -1 ), `base64` ) )
+        if( input.action === `result` && [ `applied`, `failed` ].includes( input.status ) ) settled.add( input.id )
+        const output = await runner( command, args )
+        if( input.action !== `take` ) return output
+        const request = JSON.parse( Buffer.from( output, `base64` ) )
+        return request && settled.has( request.id ) ? Buffer.from( `null` ).toString( `base64` ) : output
+    }
+}
+const bridge_for = ( target, options = {} ) => create_control_bridge( target, options.runner ? { ...options, runner: store_rule( options.runner ) } : options )
 
 const session = { control_id: `11111111-1111-1111-1111-111111111111`, pane_id: `%7`, container_id: `a`.repeat( 64 ), agent: `claude` }
 const settle = async bridge => {
@@ -11,7 +26,7 @@ test( `each queued request gets its own deadline and exact launch pane`, async (
     let next
     const results = []
     const panes = []
-    const bridge = create_control_bridge( session, {
+    const bridge = bridge_for( session, {
         now: () => time,
         runner: async ( command, args ) => {
             expect( args ).toContain( session.container_id )
@@ -43,7 +58,7 @@ test( `each queued request gets its own deadline and exact launch pane`, async (
 const settings_after = async ( requests, answers ) => {
     let time = 1_000
     let next
-    const bridge = create_control_bridge( session, {
+    const bridge = bridge_for( session, {
         now: () => time,
         runner: async ( command, args ) => {
             const input = JSON.parse( Buffer.from( args.at( -1 ), `base64` ) )
@@ -100,7 +115,7 @@ test( `settings: switches the agent made itself (Codex RPC, OpenCode metadata) l
 test( `settings reports never type, never bump the revision, and are answered applied`, async () => {
     const results = []
     let executed = 0
-    const bridge = create_control_bridge( { ...session, agent: `codex` }, {
+    const bridge = bridge_for( { ...session, agent: `codex` }, {
         handlers: { exit: async () => `bye` },
         runner: async ( command, args ) => {
             const input = JSON.parse( Buffer.from( args.at( -1 ), `base64` ) )
@@ -122,7 +137,7 @@ test( `settings reports never type, never bump the revision, and are answered ap
 test( `drafts stay pending while a closed worker cannot type`, async () => {
     const results = []
     let calls = 0
-    const bridge = create_control_bridge( session, {
+    const bridge = bridge_for( session, {
         runner: async ( command, args ) => {
             const input = JSON.parse( Buffer.from( args.at( -1 ), `base64` ) )
             if( input.action === `result` ) results.push( input )
@@ -145,7 +160,7 @@ test( `drafts stay pending while a closed worker cannot type`, async () => {
 test( `slow empty polls leave time for monitor rules and web input`, async () => {
     let time = 1_000
     let calls = 0
-    const bridge = create_control_bridge( session, {
+    const bridge = bridge_for( session, {
         now: () => time,
         runner: async () => {
             calls++
@@ -168,7 +183,7 @@ test( `slow empty polls leave time for monitor rules and web input`, async () =>
 test( `expired controls can dismiss their owned dialog but cannot keep typing`, async () => {
     let time = 0
     const sent = []
-    const bridge = create_control_bridge( session, {
+    const bridge = bridge_for( session, {
         now: () => time,
         runner: async ( command, args ) => {
             const input = JSON.parse( Buffer.from( args.at( -1 ), `base64` ) )
@@ -194,7 +209,7 @@ test( `expired controls can dismiss their owned dialog but cannot keep typing`, 
 test( `exit requests go to the exit handler for every agent, including codex`, async () => {
     const results = []
     let exits = 0
-    const bridge = create_control_bridge( { ...session, agent: `codex` }, {
+    const bridge = bridge_for( { ...session, agent: `codex` }, {
         handlers: { exit: async () => {
             exits++
             return `Exiting after the current turn finishes.`
@@ -218,9 +233,9 @@ test( `exit requests go to the exit handler for every agent, including codex`, a
 } )
 
 test( `codex sessions without an exit handler get no bridge, and terminal controls are refused`, async () => {
-    expect( create_control_bridge( { ...session, agent: `codex` } ) ).toBeNull()
+    expect( bridge_for( { ...session, agent: `codex` } ) ).toBeNull()
     const results = []
-    const bridge = create_control_bridge( { ...session, agent: `codex` }, {
+    const bridge = bridge_for( { ...session, agent: `codex` }, {
         handlers: { exit: async () => `bye` },
         runner: async ( command, args ) => {
             const input = JSON.parse( Buffer.from( args.at( -1 ), `base64` ) )
@@ -239,7 +254,7 @@ test( `codex sessions without an exit handler get no bridge, and terminal contro
 
 test( `a host launch uses the in-process store, never docker exec`, async () => {
     const calls = []
-    const bridge = create_control_bridge( { ...session, container_id: null, runtime: `host` }, {
+    const bridge = bridge_for( { ...session, container_id: null, runtime: `host` }, {
         runner: async () => {
             throw new Error( `no docker for host launches` )
         },
@@ -254,5 +269,106 @@ test( `a host launch uses the in-process store, never docker exec`, async () => 
     expect( calls ).toEqual( [ { input: { action: `take`, launch_id: session.control_id }, env: { BABYSIT_CONTROL_ID: session.control_id } } ] )
     await bridge.close()
     // Without the runtime marker a containerless session stays disabled
-    expect( create_control_bridge( { ...session, container_id: null } ) ).toBeNull()
+    expect( bridge_for( { ...session, container_id: null } ) ).toBeNull()
+} )
+
+/* ---------------------------------------------------------------------------
+ * babysit threads: validation, the no-handler answer, drain
+ * ------------------------------------------------------------------------- */
+
+// A fake store holding real pending requests: take hands out the oldest once
+const queued_store = requests => {
+    const pending = [ ...requests ]
+    const results = []
+    let takes = 0
+    const runner = async ( command, args ) => {
+        const input = JSON.parse( Buffer.from( args.at( -1 ), `base64` ) )
+        if( input.action === `result` ) results.push( input )
+        if( input.action === `take` ) takes++
+        const output = input.action === `take` ? pending.shift() || null : input
+        return Buffer.from( JSON.stringify( output ) ).toString( `base64` )
+    }
+    return { runner, results, takes: () => takes, left: () => pending.length }
+}
+
+test( `threads without a handler answers how to get one`, async () => {
+    const store = queued_store( [ { id: `t`, operation: `threads`, value: `list`, remaining_ms: 60_000 } ] )
+    const bridge = create_control_bridge( session, { runner: store.runner, handlers: { exit: async () => `bye` } } )
+    bridge.tick()
+    await settle( bridge )
+    expect( store.results ).toEqual( [ { action: `result`, id: `t`, status: `failed`, message: THREADS_UNAVAILABLE, launch_id: session.control_id } ] )
+    await bridge.close()
+} )
+
+test( `threads values are strict and only send carries (and needs) text`, async () => {
+    const seen = []
+    const requests = [
+        { id: `ok-list`, operation: `threads`, value: `list` },
+        { id: `ok-read`, operation: `threads`, value: `read:ab12@4096` },
+        { id: `ok-send`, operation: `threads`, value: `send:ab12cd34`, text: `hello\nthere` },
+        { id: `bad-shape`, operation: `threads`, value: `read:AB12` },
+        { id: `bad-op`, operation: `threads`, value: `delete:ab12` },
+        { id: `bad-short`, operation: `threads`, value: `read:ab1` },
+        { id: `bad-list-id`, operation: `threads`, value: `list:ab12` },
+        { id: `bad-read-text`, operation: `threads`, value: `read:ab12`, text: `smuggled` },
+        { id: `bad-send-empty`, operation: `threads`, value: `send:ab12` },
+        { id: `bad-send-cursor`, operation: `threads`, value: `send:ab12@5`, text: `x` },
+        { id: `bad-model-text`, operation: `model`, value: `sonnet`, text: `x` },
+    ].map( request => ( { remaining_ms: 60_000, ...request } ) )
+    let time = 1_000
+    const store = queued_store( requests )
+    const bridge = create_control_bridge( session, {
+        now: () => time,
+        runner: store.runner,
+        handlers: { threads: async request => { seen.push( request.id ); return `ok` } },
+        execute: async () => { throw new Error( `no terminal for these` ) },
+    } )
+    while( store.left() ) {
+        bridge.tick()
+        await settle( bridge )
+        time += 2_000
+    }
+    expect( seen ).toEqual( [ `ok-list`, `ok-read`, `ok-send` ] )
+    expect( store.results.filter( result => result.id.startsWith( `bad` ) ).map( result => result.status ) ).toEqual( Array( 8 ).fill( `failed` ) )
+    await bridge.close()
+} )
+
+test( `a handled request is followed at once, at most ${ MAX_DRAIN } in a row, in queue order`, async () => {
+    let time = 1_000
+    const order = []
+    const requests = [
+        { id: `1`, operation: `threads`, value: `list` },
+        { id: `2`, operation: `effort`, value: `low` },
+        { id: `3`, operation: `threads`, value: `list` },
+        { id: `4`, operation: `exit` },
+        { id: `5`, operation: `threads`, value: `list` },
+        { id: `6`, operation: `threads`, value: `list` },
+        { id: `7`, operation: `threads`, value: `list` },
+    ].map( request => ( { remaining_ms: 60_000, ...request } ) )
+    const store = queued_store( requests )
+    const bridge = create_control_bridge( session, {
+        now: () => time,
+        runner: store.runner,
+        capture: async () => `ready`,
+        execute: async ( { value } ) => { order.push( `effort:${ value }` ); return { message: `set` } },
+        handlers: {
+            threads: async request => { order.push( `threads:${ request.id }` ); return `ok` },
+            exit: async () => { order.push( `exit` ); return `bye` },
+        },
+    } )
+    bridge.tick()
+    await settle( bridge )
+    // Five settled in one go, built-ins in their queue place
+    expect( order ).toEqual( [ `threads:1`, `effort:low`, `threads:3`, `exit`, `threads:5` ] )
+    expect( store.takes() ).toBe( 5 )
+    // Then the 2 s cadence again
+    bridge.tick()
+    expect( bridge.busy ).toBeFalse()
+    time += 2_000
+    bridge.tick()
+    await settle( bridge )
+    expect( order.slice( 5 ) ).toEqual( [ `threads:6`, `threads:7` ] )
+    // The empty take ended the chain
+    expect( store.takes() ).toBe( 8 )
+    await bridge.close()
 } )

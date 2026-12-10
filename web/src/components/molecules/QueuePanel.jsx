@@ -8,7 +8,7 @@ import { await_request, can, host_op, message_op, new_request_id, queue_op, send
 import { remember_send, submit, toast } from '../../modules/store.js'
 import { confirm } from '../../modules/actions.js'
 import { has_due_items, hold_reason } from '../../modules/queue_hold.js'
-import { clock } from '../../modules/format.js'
+import { clock, thread_sender } from '../../modules/format.js'
 
 // Opens above the composer; the list scrolls inside so the composer stays put
 const Card = styled.section`
@@ -293,7 +293,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
                         <Badge><TriggerIcon aria-hidden="true" strokeWidth={ 1.5 } />{ trigger.label( item ) }</Badge>
                         { item.trigger === `at` && <Badge>{ BUSY_LABELS[ item.busy ] || BUSY_LABELS.wait }</Badge> }
                         { STATE_LABELS[ item.state ] && <Badge $color={ uncertain ? `var(--warning)` : undefined }>{ STATE_LABELS[ item.state ] }</Badge> }
-                        { item.source && item.source !== `web` && <Badge>from { item.source }</Badge> }
+                        { item.source && item.source !== `web` && <Badge>from { item.source === `thread` ? thread_sender( item.meta ) : item.source }</Badge> }
                     </Meta>
                     { uncertain && <Row>
                         <small>The host restarted mid-send; it may or may not have arrived.</small>

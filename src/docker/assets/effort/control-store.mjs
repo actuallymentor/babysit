@@ -6,9 +6,37 @@ const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 export const CONTROL_TIMEOUT_MS = 60_000
 const MAX_BYTES = 128 * 1_024
 // Operations the host monitor applies; `ask` carries a separate `text` payload,
-// `settings` reports a switch the agent made itself (Codex RPC, OpenCode metadata)
-export const CONTROL_OPERATIONS = [ `model`, `effort`, `exit`, `stuck`, `loop`, `reset`, `ask`, `settings` ]
+// `settings` reports a switch the agent made itself (Codex RPC, OpenCode metadata),
+// `threads` lists, reads or messages the other threads of a workspace session
+export const CONTROL_OPERATIONS = [ `model`, `effort`, `exit`, `stuck`, `loop`, `reset`, `ask`, `settings`, `threads` ]
 export const MAX_ASK_CHARACTERS = 4_000
+
+// `threads` value: op, optional id prefix, optional byte cursor (`read:ab12cd34@4096`)
+export const THREADS_VALUE = /^(list|list-all|read|send)(:[0-9a-f-]{4,64})?(@[0-9]{1,15})?$/
+
+/**
+ * Whether a request may (and must) carry `text`: `ask` always, `threads` only
+ * for `send`. The one rule shared by the store, the bridge and the CLI.
+ * @param {string} operation - Control operation
+ * @param {string} [value] - Control value
+ * @returns {boolean}
+ */
+export const carries_text = ( operation, value ) => operation === `ask` || operation === `threads` && typeof value === `string` && value.startsWith( `send:` )
+
+/**
+ * Whether a `threads` value is well formed: list takes no id or cursor,
+ * read needs an id (cursor optional), send needs an id and no cursor.
+ * @param {string} value - Control value
+ * @returns {boolean}
+ */
+export const valid_threads_value = value => {
+    const match = typeof value === `string` && value.match( THREADS_VALUE )
+    if( !match ) return false
+    const [ , op, id, cursor ] = match
+    if( op.startsWith( `list` ) ) return !id && !cursor
+    if( op === `send` ) return Boolean( id ) && !cursor
+    return Boolean( id )
+}
 // A reported `{ model?, effort? }`: the live values the web header shows
 export const valid_settings = settings => Boolean( settings ) && typeof settings === `object` && !Array.isArray( settings )
     && Object.keys( settings ).length > 0
@@ -80,8 +108,9 @@ export function control_store( input, env = process.env ) {
     if( input.action === `enqueue` ) {
         if( !CONTROL_OPERATIONS.includes( input.operation ) ) throw new Error( `Invalid control operation` )
         if( input.value !== undefined && ( typeof input.value !== `string` || !/^[^\x00-\x1f\x7f-\x9f]{1,160}$/.test( input.value ) ) ) throw new Error( `Invalid control value` )
-        if(  input.operation === `ask`  !== ( input.text !== undefined ) ) throw new Error( `Only ask carries text` )
-        if( input.text !== undefined && !valid_text( input.text ) ) throw new Error( `Ask text must be 1-${ MAX_ASK_CHARACTERS } characters without control characters` )
+        if( input.operation === `threads` && !valid_threads_value( input.value ) ) throw new Error( `Invalid threads request` )
+        if( carries_text( input.operation, input.value ) !== ( input.text !== undefined ) ) throw new Error( `Only ask and threads send carry text` )
+        if( input.text !== undefined && !valid_text( input.text ) ) throw new Error( `Text must be 1-${ MAX_ASK_CHARACTERS } characters without control characters` )
         if(  input.operation === `settings`  !== ( input.settings !== undefined ) ) throw new Error( `Only settings carries settings` )
         if( input.settings !== undefined && !valid_settings( input.settings ) ) throw new Error( `Invalid settings report` )
         const record = {

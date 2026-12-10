@@ -73,6 +73,8 @@ const REPOS = [
     { key: `babysit`, path: `/home/me/babysit`, name: `babysit`, recent: 5 * MINUTE },
     { key: `couchcaster`, path: `/home/me/couchcaster`, name: `couchcaster`, recent: 2 * HOUR },
     { key: `dolist`, path: `/home/me/dolist`, name: `dolist`, recent: 26 * HOUR },
+    // A folder of repos (a web root that is not itself a repo): the picker pins it, its threads group as "dev · all repos"
+    { key: `dev-workspace`, path: `/home/me/dev`, name: `dev`, kind: `workspace`, repo_count: 4 },
     { key: `mentie`, path: `/home/me/mentie`, name: `mentie` },
     { key: `airier`, path: `/home/me/airier`, name: `airier` },
     { key: `notes-site`, path: `/home/me/sites/notes-site`, name: `notes-site` },
@@ -308,7 +310,7 @@ const build_session = ( seed, now ) => {
         agent: seed.agent, model: seed.model, effort: seed.effort, account: seed.account, modifiers: seed.modifiers,
         // The monitor's loop verdict: idle rule or repeat item
         loop: Boolean( seed.loop || seed.modifiers.includes( `loop` ) ),
-        directory: compact_directory( repo.path ), workspace: repo.key, repo_key: repo.key,
+        directory: compact_directory( repo.path ), workspace: repo.key, repo_key: repo.key, workspace_kind: repo.kind === `workspace` ? `workspace` : `repo`,
         activity: seed.activity, status: seed.status || null, blocked: seed.blocked || null, needs: seed.needs || null,
         ready: !!seed.ready, unread: !!seed.unread, parked: !!seed.parked,
         last_opened: Math.floor( ( now - seed.opened * MINUTE ) / 1_000 ),
@@ -494,7 +496,7 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
             host_kinds: [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `prefs`, `notify`, `ask`, `queue`, `account` ],
             host_features: [ `prompts`, `sections` ],
             roots: no_roots ? [] : [ `~/` ],
-            repos: no_roots ? [] : REPOS.map( ( { key, path, name, recent } ) => ( { key, path, name, recent_at: recent ? iso( now, recent / MINUTE ) : null } ) ),
+            repos: no_roots ? [] : REPOS.map( ( { key, path, name, recent, kind = `repo`, repo_count } ) => ( { key, path, name, recent_at: recent ? iso( now, recent / MINUTE ) : null, kind, ...kind === `workspace` && { repo_count } } ) ),
             presets: no_roots ? [] : [
                 { id: `babysit-review`, repo_key: `babysit`, label: `Review PR` },
                 { id: `babysit-release`, repo_key: `babysit`, label: `Release checklist` },
@@ -533,7 +535,7 @@ const SUMMARY_KEYS = [
     `activity`, `actions`, `last_opened`, `parked`, `status`, `title`, `unread`,
     `babysit_id`, `blocked`, `capabilities`, `needs`, `loop`, `question`, `ready`, `stats`, `summary`, `thread_id`, `versions`,
     `agent`, `attachment`, `container`, `directory`, `workspace`, `epoch`, `modifiers`, `name`, `revision`, `session_id`,
-    `model`, `effort`, `account`, `repo_key`, `forked_from`, `preview`, `started_at`, `last_activity_at`,
+    `model`, `effort`, `account`, `repo_key`, `workspace_kind`, `forked_from`, `preview`, `started_at`, `last_activity_at`,
 ]
 
 const summarize = session => ( {

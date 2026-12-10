@@ -1,12 +1,19 @@
 import { get_agent } from '../agents/index.js'
 import { docker_command_prefix } from '../docker/run.js'
-import { control_store, valid_settings } from '../docker/assets/effort/control-store.mjs'
+import { carries_text, control_store, valid_settings, valid_threads_value } from '../docker/assets/effort/control-store.mjs'
 import { run } from '../utils/exec.js'
 import { capture_pane } from '../tmux/capture.js'
 import { send_text, send_keys } from '../tmux/send.js'
 import { log } from '../utils/log.js'
 import { is_host_session } from '../sessions/store.js'
 import { terminal_control } from './terminal.js'
+
+// The helper ships in every container; only workspace sessions in regular mode answer it
+export const THREADS_UNAVAILABLE = `babysit threads works only in a workspace session (regular mode)`
+
+// After a handled request the next one is taken at once, this many in a row,
+// then the 2 s cadence resumes (a few `babysit threads` calls never queue up)
+export const MAX_DRAIN = 5
 
 /**
  * A launch-scoped control worker. Requests stay inside Docker; the container
@@ -73,6 +80,10 @@ export const create_control_bridge = ( session, {
         if( closed ) throw new Error( `Control monitor stopped; verify the current setting before retrying.` )
         if( now() >= deadline ) throw new Error( `Control request timed out; inspect the current setting before retrying.` )
     }
+    /**
+     * Take and settle one request.
+     * @returns {Promise<boolean>} Whether one was settled (applied or failed), so the next may follow at once
+     */
     const poll = async busy => {
         let request
         try {
@@ -80,9 +91,17 @@ export const create_control_bridge = ( session, {
             request = await store( { action: `take` } )
             failures = 0
             if( !request ) return
+            // Taken before anything else, so it always gets an answer (a bare
+            // `Invalid control request` would tell the agent nothing)
+            if( request.operation === `threads` && !handlers.threads ) {
+                await store( { action: `result`, id: request.id, status: `failed`, message: THREADS_UNAVAILABLE } )
+                return true
+            }
             if( ![ `model`, `effort`, `settings`, ...Object.keys( handlers ) ].includes( request.operation ) || request.value !== undefined && ( typeof request.value !== `string` || !/^[^\x00-\x1f\x7f-\x9f]{1,160}$/.test( request.value ) ) ) throw new Error( `Invalid control request` )
-            // Only `ask` carries free text (≤4000 chars, newlines allowed); `value` stays short
-            if( request.text !== undefined && ( request.operation !== `ask` || typeof request.text !== `string` || request.text.length > 4_000 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test( request.text ) ) ) throw new Error( `Invalid control request` )
+            if( request.operation === `threads` && !valid_threads_value( request.value ) ) throw new Error( `Invalid control request` )
+            // Only `ask` and `threads send` carry free text (≤4000 chars, newlines allowed); `value` stays short
+            if( request.text !== undefined && ( !carries_text( request.operation, request.value ) || typeof request.text !== `string` || request.text.length > 4_000 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test( request.text ) ) ) throw new Error( `Invalid control request` )
+            if( request.operation === `threads` && carries_text( request.operation, request.value ) && !request.text?.trim() ) throw new Error( `Invalid control request` )
             if( request.target && ( request.target.id !== request.value || typeof request.target.name !== `string` || request.target.name.length > 200 || /[\x00-\x1f\x7f-\x9f]/.test( request.target.name ) ) ) throw new Error( `Invalid model picker target` )
             const remaining = Math.min( 60_000, request.remaining_ms ) - ( now() - started )
             if( !Number.isFinite( remaining ) ) throw new Error( `Invalid control deadline` )
@@ -95,11 +114,11 @@ export const create_control_bridge = ( session, {
                 if( request.value !== undefined || !valid_settings( request.settings ) ) throw new Error( `Invalid settings report` )
                 record_settings( request.settings )
                 await store( { action: `result`, id: request.id, status: `applied`, message: `Recorded` } )
-                return
+                return true
             }
             if( handlers[ request.operation ] ) {
                 await store( { action: `result`, id: request.id, status: `applied`, message: await handlers[ request.operation ]( request ) } )
-                return
+                return true
             }
             if( !terminal_agent ) throw new Error( `${ request.operation } is not a terminal control for ${ session.agent }.` )
             applying = true
@@ -127,11 +146,14 @@ export const create_control_bridge = ( session, {
             revision++
             record( request, result )
             await store( { action: `result`, id: request.id, status: `applied`, message: result.message } )
+            return true
         } catch ( error ) {
             if( request ) {
                 const pending = !closed && error.code === `CONTROL_PENDING` && deadline > now()
                 if( !pending ) revision++
                 await store( { action: `result`, id: request.id, status: pending ? `pending` : `failed`, message: error.message } ).catch( () => {} )
+                // A pending request goes back to the queue: taking again now would only retake it
+                return !pending
             } else {
                 failures++
                 next_poll = now() + Math.min( 60_000, 2_000 * 2 ** Math.min( failures, 5 ) )
@@ -156,7 +178,15 @@ export const create_control_bridge = ( session, {
         tick( { blocked = false, busy = false } = {} ) {
             if( closed || blocked || task || now() < next_poll ) return
             next_poll = now() + 2_000
-            task = poll( busy ).finally( () => {
+            // Drain: settled requests are followed by the next at once, in queue
+            // order (built-ins included), at most MAX_DRAIN in a row. The monitor
+            // starts no action while `busy`, so the chain never races one.
+            const drain = async () => {
+                for( let taken = 0; taken < MAX_DRAIN && !closed; taken++ ) {
+                    if( !await poll( busy ) ) return
+                }
+            }
+            task = drain().finally( () => {
                 // Leave monitor ticks for rules/web input even when Docker is slow.
                 next_poll = Math.max( next_poll, now() + 2_000 )
                 task = null

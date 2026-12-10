@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { SECTION_IDS, group_closed, merge_sections, patch_section, section_view, sort_archive, sort_keys, sort_loops, sort_needs } from '../src/modules/sections.js'
+import { SECTION_IDS, group_closed, repo_label, merge_sections, patch_section, section_view, sort_archive, sort_keys, sort_loops, sort_needs } from '../src/modules/sections.js'
 import { closed_facts, live_facts, matches_facts, parse_query } from '../src/modules/query.js'
-import { normalize_prefs } from '../src/modules/data.js'
+import { normalize_prefs, normalize_queue_item } from '../src/modules/data.js'
+import { thread_sender } from '../src/modules/format.js'
 import { SECTION_SORTS, validate_prefs_patch } from '../server/protocol.js'
 
 // ── Fixtures ────────────────────────────────────────────────────────
@@ -155,4 +156,24 @@ test( `tokens filter live and closed threads alike`, () => {
     // Labels and pins outlive the session: closed threads match them too
     const prefs = { labels: { old: [ `infra` ] }, pins: [ `old` ] }
     assert.equal( matches_facts( closed_facts( closed( `old` ), prefs ), `label:infra is:pinned` ), true )
+} )
+
+test( `workspace threads group as "<name> · all repos", apart from repos with the same label`, () => {
+    assert.equal( repo_label( `code/dev` ), `dev` )
+    assert.equal( repo_label( `code/dev`, `workspace` ), `dev · all repos` )
+    assert.equal( repo_label( ``, `workspace` ), `Unknown repo · all repos` )
+    const groups = group_closed( [
+        { thread_id: `a`, repo_key: `k1`, directory: `me/dev`, workspace_kind: `workspace` },
+        { thread_id: `b`, repo_key: `k2`, directory: `me/app`, workspace_kind: `repo` },
+    ] )
+    assert.deepEqual( groups.map( group => [ group.name, group.workspace ] ), [ [ `dev · all repos`, true ], [ `app`, false ] ] )
+} )
+
+test( `thread queue items name their sender: name, else the id's first 8`, () => {
+    const item = normalize_queue_item( { id: `q`, text: `hi`, source: `thread`, meta: { from_thread: `api-work` } } )
+    assert.equal( item.source, `thread` )
+    assert.equal( thread_sender( item.meta ), `api-work` )
+    assert.equal( thread_sender( { from_thread: `0f8e7d6c-1234-4abc-9def-0123456789ab` } ), `0f8e7d6c` )
+    assert.equal( thread_sender( { from_thread: { name: `api-work`, thread_id: `x` } } ), `api-work` )
+    assert.equal( thread_sender( {} ), `thread` )
 } )

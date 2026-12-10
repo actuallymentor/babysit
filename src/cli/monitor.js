@@ -30,6 +30,8 @@ import { create_stuck_controller } from '../control/stuck.js'
 import { create_loop_controller } from '../control/loop.js'
 import { create_reset_controller } from '../control/reset.js'
 import { create_ask_handler } from '../control/ask.js'
+import { create_threads_handler } from '../control/threads.js'
+import { session_workspace_kind } from '../utils/workspace_kind.js'
 import { create_thread_runtime } from '../threads/runtime.js'
 import { send_keys, send_text } from '../tmux/send.js'
 import { has_session, kill_session } from '../tmux/session.js'
@@ -144,6 +146,17 @@ export const host_judge = ( session, {
     }
 
 }
+
+/**
+ * Whether a session answers `babysit threads`: a thread, launched in a
+ * workspace (stored at launch, never re-derived), in regular mode.
+ * @param {Object} session - Stored session
+ * @param {Object|null} thread - Thread runtime
+ * @returns {boolean}
+ */
+export const threads_helper_allowed = ( session, thread ) => Boolean( thread )
+    && session_workspace_kind( session ) === `workspace`
+    && !session.modifiers?.some( modifier => [ `sandbox`, `mudbox` ].includes( modifier ) )
 
 /**
  * Rebuild the launch mode from stored session modifiers.
@@ -583,6 +596,9 @@ export const cmd_monitor = async ( cmd ) => {
             reset: () => reset_controller.request(),
             // `babysit ask`: filed per repository, answered later through the queue
             ...thread ? { ask: create_ask_handler( session, { thread_id: thread.thread_id } ) } : {},
+            // `babysit threads`: workspace sessions in regular mode only; without
+            // it the bridge answers that the helper does not work here
+            ...threads_helper_allowed( session, thread ) ? { threads: create_threads_handler( session, { thread_id: thread.thread_id } ) } : {},
         } } )
 
         await start_monitor( {

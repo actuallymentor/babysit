@@ -1,5 +1,5 @@
 import { is_agent } from '../agents/index.js'
-import { ask_help, effort_help, exit_help, loop_help, model_help, reset_help, stuck_help } from '../docker/assets/effort/command.mjs'
+import { ask_help, effort_help, exit_help, loop_help, model_help, reset_help, stuck_help, threads_help } from '../docker/assets/effort/command.mjs'
 import { usage_help } from '../docker/assets/usage/command.mjs'
 import { FLAGS, LAUNCH_FLAG_ROWS, dashed, format_rows, options_table } from './registry.js'
 import { QUEUE_USAGE } from './queue_args.js'
@@ -731,6 +731,7 @@ Examples:
     exit: () => exit_help,
     stuck: () => stuck_help,
     ask: () => ask_help,
+    threads: () => threads_help,
     loop: () => loop_help,
     reset: () => reset_help,
 

@@ -33,7 +33,11 @@ const ensure = directory => {
 export const queue_snapshot = queue => ( {
     rev: queue.rev || 0,
     paused: queue.paused === true,
-    items: ( queue.items || [] ).map( ( { id, text, trigger, at, busy, state, source } ) => ( { id, text, trigger, at: at || null, busy, state, source } ) ),
+    // A `thread` item names its sender (meta.from_thread); other meta stays host-side
+    items: ( queue.items || [] ).map( ( { id, text, trigger, at, busy, state, source, meta } ) => ( {
+        id, text, trigger, at: at || null, busy, state, source,
+        ...source === `thread` && meta?.from_thread ? { meta: { from_thread: meta.from_thread } } : {},
+    } ) ),
 } )
 
 /**

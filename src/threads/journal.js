@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto'
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'fs'
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from 'fs'
 import { join } from 'path'
 
 import { THREADS_DIR } from '../utils/paths.js'
@@ -55,6 +55,107 @@ export const read_journal = ( thread_id, { limit, since, root = THREADS_DIR } = 
     let entries = parse_lines( readFileSync( path, `utf8` ) )
     if( since ) entries = entries.filter( entry => entry.at > since )
     return limit ? entries.slice( -limit ) : entries
+
+}
+
+// Tail reads: chunk size, the longest line carried across chunks (journal
+// texts are capped at 64 KB, so only a corrupt line gets near it), and how far
+// back one read may scan before it stops with what it found
+const TAIL_CHUNK_BYTES = 64 * 1_024
+const TAIL_MAX_LINE_BYTES = 1_024 * 1_024
+const TAIL_MAX_SCAN_BYTES = 8 * 1_024 * 1_024
+
+/**
+ * Read the newest entries from the end of the journal, never the whole file:
+ * 64 KB chunks backwards from `before` (default EOF). Lines are split on the
+ * raw `\n` byte before decoding, so a character cut by a chunk edge is joined
+ * first. Each chunk's partial first line is carried into the next (older)
+ * chunk; every returned `offset` and the `cursor` is a line-start byte offset.
+ * Lines that do not parse (a fragment after a mid-line `before`, an append in
+ * flight) are skipped.
+ * @param {string} thread_id - Thread
+ * @param {Object} [options]
+ * @param {number} [options.before] - Byte offset to read up to (exclusive); a cursor from an earlier read
+ * @param {number} [options.limit=15] - Matching entries wanted
+ * @param {Function} [options.filter] - ( entry ) => keep
+ * @param {string} [options.root=THREADS_DIR] - Store root
+ * @param {number} [options.chunk_bytes] - Chunk size (tests)
+ * @param {number} [options.max_scan_bytes] - Scan budget per read
+ * @returns {{ entries: Object[], cursor: number, more: boolean }} Entries oldest first, each with
+ *   its line's byte `offset`; `cursor` = start of the oldest line looked at; `more` = older bytes remain
+ */
+export const read_journal_tail = ( thread_id, {
+    before,
+    limit = 15,
+    filter = () => true,
+    root = THREADS_DIR,
+    chunk_bytes = TAIL_CHUNK_BYTES,
+    max_scan_bytes = TAIL_MAX_SCAN_BYTES,
+} = {} ) => {
+
+    const path = journal_path( thread_id, root )
+    if( !existsSync( path ) ) return { entries: [], cursor: 0, more: false }
+
+    const fd = openSync( path, `r` )
+    try {
+
+        const { size } = fstatSync( fd )
+        const end = Number.isSafeInteger( before ) && before >= 0 ? Math.min( before, size ) : size
+
+        // Newest first while scanning
+        const found = []
+        let position = end
+        let cursor = end
+        // Tail of a line whose start lies in an older chunk (no newline inside)
+        let carry = Buffer.alloc( 0 )
+
+        while( position > 0 && found.length < limit && end - position < max_scan_bytes ) {
+
+            const start = Math.max( 0, position - chunk_bytes )
+            const chunk = Buffer.alloc( position - start )
+            readSync( fd, chunk, 0, chunk.length, start )
+            const data = carry.length ? Buffer.concat( [ chunk, carry ] ) : chunk
+            position = start
+
+            // The first line may begin in an older chunk: carry it, unless this is byte 0
+            const first_newline = start > 0 ? data.indexOf( 0x0a ) : -1
+            if( start > 0 && first_newline === -1 ) {
+                // A line longer than the carry cap is dropped; its head will not parse
+                carry = data.length > TAIL_MAX_LINE_BYTES ? Buffer.alloc( 0 ) : data
+                continue
+            }
+            const body_start = start > 0 ? first_newline + 1 : 0
+            carry = start > 0 ? data.subarray( 0, first_newline ) : Buffer.alloc( 0 )
+
+            // Complete lines of this chunk, newest first, each with its byte offset
+            const lines = []
+            let line_start = body_start
+            for( let index = body_start; index <= data.length; index++ ) {
+                if( index < data.length && data[ index ] !== 0x0a ) continue
+                if( index > line_start ) lines.push( [ start + line_start, data.subarray( line_start, index ) ] )
+                line_start = index + 1
+            }
+
+            for( const [ offset, bytes ] of lines.reverse() ) {
+                cursor = offset
+                let entry
+                try {
+                    entry = JSON.parse( bytes.toString( `utf8` ) )
+                } catch {
+                    continue
+                }
+                if( !entry || typeof entry !== `object` || !filter( entry ) ) continue
+                found.push( { ...entry, offset } )
+                if( found.length >= limit ) break
+            }
+
+        }
+
+        return { entries: found.reverse(), cursor, more: cursor > 0 }
+
+    } finally {
+        closeSync( fd )
+    }
 
 }
 

@@ -611,6 +611,39 @@ try {
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
     } )
 
+    await step( `new thread sheet: workspace row pinned first, Clone hidden once picked, launches without clone, group label`, async () => {
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading` )
+        await page.keyboard.press( `c` )
+        await page.waitForSelector( `dialog [role="option"]` )
+        // First row, no section header above it; hint carries the repo count
+        const first = await page.$eval( `dialog [role="listbox"] li:first-child`, node => ( { option: Boolean( node.querySelector( `[role="option"]` ) ), text: node.textContent } ) )
+        assert.ok( first.option, `first list item is a row, not a header` )
+        assert.match( first.text, /^dev\/home\/me\/dev · all repos · 4/ )
+        // Searching finds it like a repo
+        await page.keyboard.type( `dev` )
+        await page.waitForFunction( () => document.querySelector( `dialog [role="option"] span` )?.textContent === `dev` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForSelector( `dialog [aria-label="Repo: dev, change"]` )
+        // Options: the Clone switch is gone (not disabled), the others stay
+        await click_text( page, `dialog button`, `Options` )
+        await page.waitForSelector( `#launch-options` )
+        const switches = await page.$$eval( `#launch-options [role="switch"]`, nodes => nodes.map( node => node.getAttribute( `aria-label` ) || node.closest( `label` )?.textContent || node.textContent ) )
+        assert.ok( switches.some( text => /YOLO/.test( text ) ), `YOLO still offered: ${ switches }` )
+        assert.ok( !switches.some( text => /Clone/.test( text ) ), `Clone is hidden: ${ switches }` )
+        await page.type( `#first-message`, `Look across the repos` )
+        await page.keyboard.down( COMMAND )
+        await page.keyboard.press( `Enter` )
+        await page.keyboard.up( COMMAND )
+        const launch = await posted( request => request.body?.kind === `launch` && request.body.repo_key === `dev-workspace` )
+        assert.equal( launch.body.clone, false )
+        // The thread lands in its own group: "<name> · all repos"
+        await page.waitForFunction( () => [ ...document.querySelectorAll( `aside` ) ].some( node => node.textContent.includes( `dev · all repos` ) ), { timeout: 8_000 } )
+        // …and lands: the Starting… placeholder gives way to the real thread
+        await page.waitForFunction( () => ![ ...document.querySelectorAll( `[data-state="starting"]` ) ].length, { timeout: 8_000 } )
+        await page.keyboard.press( `Escape` )
+    } )
+
     await step( `new thread sheet launches in place with the keyboard alone: Starting… row in sidebar and board, never navigates`, async () => {
         await go( page, `/` )
         await page.waitForSelector( `#needs-heading` )

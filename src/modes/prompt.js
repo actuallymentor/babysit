@@ -1,7 +1,7 @@
 import { DEVICE_KINDS } from '../devices/kinds.js'
 import {
     base, base_host, yolo, sandbox, mudbox, clone, clone_host, docker_mode, host_agent_context_ignored,
-    host_guard_rails, mudbox_host, sandbox_host,
+    host_guard_rails, mudbox_host, sandbox_host, workspace_prompt,
 } from '../system_prompt/index.js'
 
 /**
@@ -11,9 +11,14 @@ import {
  * @param {string} [paths.workspace] - The user's workspace (the project, or the clone)
  * @param {string} [paths.original] - Clone source directory
  * @param {string} [paths.scratch] - Host mudbox/sandbox: the scratch dir the agent works in
+ * @param {string} [paths.workspace_kind] - repo, workspace or folder (stored on the session)
+ * @param {string[]} [paths.repos] - Workspace sessions: repo names relative to the workspace
  * @returns {string} Combined system prompt
  */
-export const build_system_prompt = ( mode, { workspace, original, scratch } = {} ) => {
+export const build_system_prompt = ( mode, { workspace, original, scratch, workspace_kind, repos } = {} ) => {
+
+    // The repo line is for regular sessions only: sandbox/mudbox have no threads helper
+    const in_workspace = workspace_kind === `workspace` && !mode.sandbox && !mode.mudbox
 
     // Host mode: a restricted launch (mudbox, sandbox) works in its scratch dir under guard rails
     const guarded = Boolean( mode.host && ( mode.mudbox || mode.sandbox ) )
@@ -22,6 +27,7 @@ export const build_system_prompt = ( mode, { workspace, original, scratch } = {}
         mode.mudbox && mudbox_host( scratch, workspace ),
         mode.sandbox && sandbox_host( scratch ),
         mode.clone && clone_host( workspace, original ),
+        in_workspace && workspace_prompt( repos ),
         mode.yolo && yolo,
     ].filter( Boolean ).join( `\n\n` )
 
@@ -30,6 +36,7 @@ export const build_system_prompt = ( mode, { workspace, original, scratch } = {}
     if( mode.sandbox ) parts.push( sandbox )
     if( mode.mudbox ) parts.push( mudbox )
     if( mode.clone ) parts.push( clone )
+    if( in_workspace ) parts.push( workspace_prompt( repos ) )
     if( mode.docker ) parts.push( docker_mode )
     DEVICE_KINDS.filter( kind => mode[ kind.name ] ).forEach( kind => parts.push( kind.prompt ) )
     if( mode.ignore_host_agents_md ) parts.push( host_agent_context_ignored )

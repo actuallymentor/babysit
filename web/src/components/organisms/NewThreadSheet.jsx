@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { Check, ChevronDown, FolderGit2, Rocket, Search, Sparkles, X } from 'lucide-react'
+import { Check, ChevronDown, FolderGit2, Folders, Rocket, Search, Sparkles, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Meter } from '../atoms/Meter.jsx'
@@ -283,6 +283,14 @@ const use_outside = ( open, ref, close ) => {
 
 }
 
+/** A fleet repo that is really a folder of repos. */
+const is_workspace = repo => repo?.kind === `workspace`
+
+/** Stacked folders for a workspace, the repo glyph otherwise. */
+const RepoIcon = ( { repo } ) => is_workspace( repo )
+    ? <Folders aria-hidden="true" strokeWidth={ 1.5 } />
+    : <FolderGit2 aria-hidden="true" strokeWidth={ 1.5 } />
+
 /**
  * Repo combobox: the sheet opens on its search with the likely repo highlighted,
  * so Enter or Tab keeps it and moves on to the message. Typing searches everything.
@@ -308,18 +316,33 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
     // Empty query: recent repos only (all of them when none are recent), plus the
     // preselected repo if it is older; typing searches everything
     const shown = useMemo( () => {
-        const sorted = [ ...repos ].sort( by_recency )
+        // Workspaces (a folder of repos, ~/dev) are pinned first, whatever the query
+        const workspaces = repos.filter( is_workspace ).sort( by_recency )
+        const sorted = repos.filter( repo => !is_workspace( repo ) ).sort( by_recency )
         if( query ) {
             const needle = query.toLowerCase()
-            return sorted.filter( repo => `${ repo.name } ${ repo.path }`.toLowerCase().includes( needle ) ).slice( 0, 40 )
+            return [ ...workspaces, ...sorted ].filter( repo => `${ repo.name } ${ repo.path }`.toLowerCase().includes( needle ) ).slice( 0, 40 )
         }
         const recent = sorted.some( repo => repo.recent_at ) ? sorted.filter( repo => repo.recent_at ).slice( 0, 6 ) : sorted.slice( 0, 6 )
-        const missing = value && !recent.some( repo => repo.key === value.key )
-        return missing ? [ value, ...recent.slice( 0, 5 ) ] : recent
+        const missing = value && !is_workspace( value ) && !recent.some( repo => repo.key === value.key )
+        return [ ...workspaces, ...missing ? [ value, ...recent.slice( 0, 5 ) ] : recent ]
     }, [ repos, query, value?.key ] )
 
+    // Index of the first plain repo with a recency stamp (where the "Recent" label sits)
+    const first_recent = shown.findIndex( repo => !is_workspace( repo ) && repo.recent_at )
+
     // Highlight the picked repo when the list opens without a query
-    const preferred = () => Math.max( 0, shown.findIndex( repo => repo.key === value?.key ) )
+    // (none picked: the most recent plain repo, since pinned workspaces sit above it)
+    const preferred = () => {
+        const picked = shown.findIndex( repo => repo.key === value?.key )
+        return picked >= 0 ? picked : Math.max( 0, shown.findIndex( repo => !is_workspace( repo ) ) )
+    }
+
+    // Query cleared: back to the likely repo, not the pinned workspace row at the top
+    // (layout effect: lands before the next key press can read a stale highlight)
+    useLayoutEffect( () => {
+        if( !query ) set_active( preferred() )
+    }, [ query ] )
 
     const close = () => {
         set_open( false )
@@ -425,7 +448,7 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
 
     if( value && !editing ) return <Chip>
         <button aria-label={ `Repo: ${ value.name }, change` } onClick={ edit } title={ value.path } type="button">
-            <FolderGit2 aria-hidden="true" strokeWidth={ 1.5 } />
+            <RepoIcon repo={ value } />
             <span>{ value.name }</span>
             <small>{ value.path }</small>
         </button>
@@ -465,15 +488,18 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
             />
         </label>
         { open && <ul aria-labelledby="repo-label" id="repo-list" role="listbox">
-            { !query && shown.some( repo => repo.recent_at ) && <li role="presentation"><small>Recent</small></li> }
-            { shown.map( ( repo, index ) => <li key={ repo.key } role="presentation">
-                <button aria-selected={ repo.key === value?.key } data-active={ index === active } id={ `repo-${ repo.key }` } onClick={ () => choose( repo ) } onMouseEnter={ () => set_active( index ) } role="option" tabIndex={ -1 } type="button">
-                    <FolderGit2 aria-hidden="true" strokeWidth={ 1.5 } />
-                    <span>{ repo.name }</span>
-                    <small>{ repo.path }{ repo.recent_at ? ` · ${ ago( repo.recent_at ) } ago` : `` }</small>
-                    { repo.key === value?.key && <Check aria-hidden="true" strokeWidth={ 1.5 } /> }
-                </button>
-            </li> ) }
+            { shown.map( ( repo, index ) => <Fragment key={ repo.key }>
+                { /* "Recent" labels the repos only: workspace rows above it carry no header */ }
+                { !query && index === first_recent && <li role="presentation"><small>Recent</small></li> }
+                <li role="presentation">
+                    <button aria-selected={ repo.key === value?.key } data-active={ index === active } id={ `repo-${ repo.key }` } onClick={ () => choose( repo ) } onMouseEnter={ () => set_active( index ) } role="option" tabIndex={ -1 } type="button">
+                        <RepoIcon repo={ repo } />
+                        <span>{ repo.name }</span>
+                        <small>{ repo.path }{ is_workspace( repo ) ? ` · all repos · ${ repo.repo_count }` : `` }{ repo.recent_at ? ` · ${ ago( repo.recent_at ) } ago` : `` }</small>
+                        { repo.key === value?.key && <Check aria-hidden="true" strokeWidth={ 1.5 } /> }
+                    </button>
+                </li>
+            </Fragment> ) }
             { shown.length === 0 && <li style={ { color: `var(--muted)`, padding: `0.5rem` } }>No git repos match under { roots.join( `, ` ) }</li> }
         </ul> }
     </Combo>
@@ -578,7 +604,9 @@ export function NewThreadSheet( { prefill } ) {
     const presets = ( fleet?.presets || [] )
         .map( preset => ( { ...preset, repo_label: preset.repo_key === known_repo?.key ? null : repos.find( repo => repo.key === preset.repo_key )?.name } ) )
         .sort( ( first, second ) => Boolean( first.repo_label ) - Boolean( second.repo_label ) )
-    const clone = mode === `regular` && flags.clone
+    // Workspaces can't be cloned (it would copy every repo): no switch, never sent on
+    const workspace = is_workspace( known_repo )
+    const clone = mode === `regular` && flags.clone && !workspace
 
     const summary = [
         MODES.find( ( [ value ] ) => value === mode )[ 1 ],
@@ -691,7 +719,7 @@ export function NewThreadSheet( { prefill } ) {
 
                     <Switches>
                         <Switch change={ yolo => set_flags( { ...flags, yolo } ) } checked={ flags.yolo } hint="Skip permission prompts" label="YOLO" />
-                        <Switch change={ clone => set_flags( { ...flags, clone } ) } checked={ clone } disabled={ mode !== `regular` } hint={ mode === `regular` ? `Work in a fresh clone` : `Regular mode only` } label="Clone" />
+                        { !workspace && <Switch change={ clone => set_flags( { ...flags, clone } ) } checked={ clone } disabled={ mode !== `regular` } hint={ mode === `regular` ? `Work in a fresh clone` : `Regular mode only` } label="Clone" /> }
                         <Switch change={ loop => set_flags( { ...flags, loop } ) } checked={ flags.loop } hint="Seed a repeat-on-idle item" label="Loop" />
                         <Switch change={ docker => set_flags( { ...flags, docker } ) } checked={ flags.docker } hint="Docker access inside" label="Docker" />
                     </Switches>

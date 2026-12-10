@@ -5,7 +5,7 @@ import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
 import { card_weight, line_count, lines_label, shows_length, window_size } from '../../modules/cards.js'
-import { duration } from '../../modules/format.js'
+import { duration, thread_sender } from '../../modules/format.js'
 import { set_ui } from '../../modules/store.js'
 import { use_unseen } from '../../hooks/use_unseen.js'
 
@@ -410,7 +410,7 @@ const is_loop_event = event => event.meta?.trigger === `repeat` || event.meta?.s
  * @returns {string} `you`, `queue`, `loop` or `ask`
  */
 const source_of = ( prompt, deliveries ) => {
-    if( [ `queue`, `loop`, `ask` ].includes( prompt.meta?.source ) ) return prompt.meta.source
+    if( [ `queue`, `loop`, `ask`, `thread` ].includes( prompt.meta?.source ) ) return prompt.meta.source
     const said = normalise( prompt.text )
     const match = deliveries.find( event => !event.claimed && said && ( said.startsWith( normalise( event.text ) ) || normalise( event.text ).startsWith( said ) ) )
         || deliveries.find( event => !event.claimed && is_loop_event( event ) )
@@ -567,7 +567,7 @@ function Delivery( { at, send, resend, drop, latest } ) {
 }
 
 /** Prompt lines on a card: who sent it, then what. */
-const Prompts = ( { prompts } ) => prompts.map( prompt => <Quote key={ prompt.id || prompt.at } title={ prompt.text }><b>{ SOURCE_LABELS[ prompt.source ] }</b> { prompt.text }</Quote> )
+const Prompts = ( { prompts } ) => prompts.map( prompt => <Quote key={ prompt.id || prompt.at } title={ prompt.text }><b>{ prompt.source === `thread` ? `From ${ thread_sender( prompt.meta ) }:` : SOURCE_LABELS[ prompt.source ] }</b> { prompt.text }</Quote> )
 
 /** Elapsed time that keeps counting while the card is on screen. */
 function Elapsed( { from } ) {

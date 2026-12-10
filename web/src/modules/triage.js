@@ -4,6 +4,7 @@
  */
 import { apply_overrides, select_prefs, use_store } from './store.js'
 import { normalize_session } from './data.js'
+import { repo_label } from './sections.js'
 import { compile_query, live_facts } from './query.js'
 
 // ── Vocabulary ──────────────────────────────────────────────────────
@@ -78,7 +79,7 @@ export const glyph_state = row => row.pending ? `starting` : row.needs || row.se
 export const column_of = row => row.needs ? `needs` : row.session?.activity === `running` ? `running` : row.session?.activity === `waiting` ? `waiting` : `idle`
 
 // `directory` is the host's last two path levels; `workspace` is only a hash
-const repo_name = session => session.directory.split( `/` ).filter( Boolean ).pop() || `Unknown repo`
+const repo_name = session => repo_label( session.directory, session.workspace_kind )
 
 /**
  * One name per thread. Launches get a slug (`thread-view-phone`); the agent
@@ -185,7 +186,7 @@ export const nest_forks = rows => {
 export const group_rows = rows => {
     const groups = new Map()
     rows.forEach( row => {
-        const group = groups.get( row.repo_key ) || { key: row.repo_key, name: row.repo, rows: [] }
+        const group = groups.get( row.repo_key ) || { key: row.repo_key, name: row.repo, workspace: row.session.workspace_kind === `workspace`, rows: [] }
         group.rows.push( row )
         groups.set( row.repo_key, group )
     } )

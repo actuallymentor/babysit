@@ -480,6 +480,19 @@ describe( `cmd_fork`, () => {
 
     } )
 
+    it( `refuses a clone fork of a workspace parent before anything starts`, async () => {
+
+        const workspace_parent = { ...parent(), workspace_kind: `workspace` }
+        await expect( run_fork( [ `fork`, `1`, `--clone` ], workspace_parent ) ).rejects.toThrow( /Workspaces can't be cloned/ )
+
+        // Sharing is fine, and so is a clone fork of a repo or an older record
+        const shared = await run_fork( [ `fork`, `1`, `--share` ], workspace_parent )
+        expect( shared.started ).toHaveLength( 1 )
+        const cloned = await run_fork( [ `fork`, `1`, `--clone` ], { ...parent(), workspace_kind: `repo` } )
+        expect( cloned.started ).toHaveLength( 1 )
+
+    } )
+
     it( `numbers a fork of a fork instead of stacking -fork`, async () => {
 
         const child = { ...parent(), babysit_id: `c-1`, tmux_session: `t-child`, name: `feature-fork`, forked_from: `p-1` }

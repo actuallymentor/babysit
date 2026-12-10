@@ -577,7 +577,7 @@ describe( `per-session web bridge`, () => {
         const state = JSON.parse( readFileSync( state_path, `utf8` ) )
 
         expect( Object.keys( state ).sort() ).toEqual( [
-            `actions`, `activity`, `agent`, `attachment`, `container`, `directory`, `epoch`, `last_message`, `workspace`,
+            `actions`, `activity`, `agent`, `attachment`, `container`, `directory`, `epoch`, `last_message`, `workspace`, `workspace_kind`,
             `modifiers`, `name`, `protocol`, `raw_screen`, `results`, `revision`, `session_id`, `updated_at`,
             `last_opened`, `unread`, `parked`, `status`, `title`, `capabilities`, `thread_id`, `babysit_id`,
             `repo_key`, `model`, `effort`, `account`, `started_at`, `forked_from`, `preview`, `last_activity_at`,

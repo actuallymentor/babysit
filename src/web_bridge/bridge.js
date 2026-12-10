@@ -35,6 +35,7 @@ import { AuthorizationError, authorize_workspace, read_web_roots } from '../web_
 import { begin_receipt, finish_receipt } from '../web_host/receipts.js'
 import { WEB_HOST_DIR } from '../utils/paths.js'
 import { thread_id_of } from '../threads/identity.js'
+import { session_workspace_kind } from '../utils/workspace_kind.js'
 import { cached_usage, host_cpu_percent } from '../docker/stats.js'
 import { STAGING_DIR, claim_attachment, copy_attachments, sweep_expired, with_attachments } from '../threads/attachments.js'
 
@@ -573,6 +574,8 @@ export const create_web_bridge = ( {
         workspace: workspace_key,
         // Same hash under the name fleet.json and asks use
         repo_key: workspace_key,
+        // repo | workspace | folder, as stored at launch (the web groups workspace threads apart)
+        workspace_kind: session_workspace_kind( session ),
         ...launch_facts,
         // A mid-session `babysit model` / `babysit effort` switch beats the launch flag
         ...live_settings(),

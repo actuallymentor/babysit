@@ -5,6 +5,8 @@ import { basename, dirname, join, relative } from 'path'
 import { repo_key_for } from '../asks/store.js'
 import { session_original_workspace } from '../sessions/store.js'
 import { is_under_roots } from './authorize.js'
+// Cycle with workspace_kind.js (it imports discover_repos): only used inside functions
+import { workspace_repos } from '../utils/workspace_kind.js'
 
 /**
  * What the web may pick from: repositories under the web roots (recents from
@@ -120,7 +122,7 @@ export const discover_presets = ( repo, config_dirs = [] ) => {
  * @param {string[]} options.roots - Realpaths from read_web_roots
  * @param {Object[]} [options.sessions=[]] - Stored session records, newest first
  * @param {Function} [options.discover=discover_repos] - Repo walk seam
- * @returns {{ repos: Object[], presets: Object[], repo: Function, preset: Function }}
+ * @returns {{ repos: Object[] (`kind` repo|workspace, workspaces add `repo_count`), presets: Object[], repo: Function, preset: Function }}
  */
 export const build_catalog = ( { roots, sessions = [], discover = discover_repos } ) => {
 
@@ -146,6 +148,15 @@ export const build_catalog = ( { roots, sessions = [], discover = discover_repos
         for( const repo of discover( roots ) ) add( repo )
     }
 
+    // A web root that is not in a repo but holds repos (~/dev) is a workspace entry: the
+    // picker pins it. Same key scheme as repos, so recents from sessions started there merge
+    const workspaces = new Map( roots.map( root => [ root, workspace_repos( root ).length ] ).filter( ( [ , count ] ) => count ) )
+    for( const root of workspaces.keys() ) add( root )
+    for( const entry of by_real.values() ) {
+        const count = workspaces.get( entry.real )
+        Object.assign( entry, count ? { kind: `workspace`, repo_count: count } : { kind: `repo` } )
+    }
+
     const repos = [ ...by_real.values() ]
         .sort( ( a, b ) => ( b.recent_at || `` ).localeCompare( a.recent_at || `` ) || a.name.localeCompare( b.name ) )
         .slice( 0, MAX_REPOS )
@@ -156,7 +167,8 @@ export const build_catalog = ( { roots, sessions = [], discover = discover_repos
         .filter( Boolean )
 
     const presets = repos.flatMap( repo => {
-        const inside = [ ...new Set( config_dirs.filter( directory => is_under_roots( directory, [ repo.real ] ) ) ) ]
+        // A workspace holds only its own presets, not those of the repos beneath it
+        const inside = repo.kind === `workspace` ? [] : [ ...new Set( config_dirs.filter( directory => is_under_roots( directory, [ repo.real ] ) ) ) ]
         return discover_presets( repo.real, inside ).flatMap( path => {
             const real = real_or_null( path )
             // A preset symlinked out of its repo is not a preset of that repo

@@ -30,6 +30,8 @@ export const normalize_queue_item = item => ( {
     busy: [ `interrupt`, `now` ].includes( item?.busy ) ? item.busy : `wait`,
     state: [ `pending`, `sending`, `delivered`, `uncertain` ].includes( item?.state ) ? item.state : `pending`,
     source: text( item?.source ) || `web`,
+    // `thread` items carry `meta.from_thread` (the sending thread)
+    meta: object( item?.meta ),
 } )
 
 /** Plan steps: `{ text, status: pending|active|done }`, `done` kept as a shortcut. */
@@ -97,6 +99,8 @@ export const normalize_session = raw => {
         // `workspace` is the repo hash (= repo_key), never a path; `directory` is the label
         workspace: text( raw?.workspace ),
         repo_key: text( raw?.repo_key ) || text( raw?.workspace ),
+        // repo | workspace | folder; older monitors omit it
+        workspace_kind: text( raw?.workspace_kind ) || `folder`,
         activity: [ `idle`, `running`, `waiting` ].includes( raw?.activity ) ? raw.activity : `unknown`,
         status: [ `frozen`, `stuck` ].includes( raw?.status ) ? raw.status : null,
         blocked: text( raw?.blocked ) || null,
@@ -201,7 +205,7 @@ export const normalize_fleet = raw => raw ? {
     // Prefs features (2.34+: `prompts`); older dispatchers reject unknown prefs keys
     host_features: list( raw.host_features ).filter( feature => typeof feature === `string` ),
     roots: list( raw.roots ),
-    repos: list( raw.repos ).map( repo => ( { key: text( repo.key ), path: text( repo.path ), name: text( repo.name ) || text( repo.path ), recent_at: time( repo.recent_at ) } ) ),
+    repos: list( raw.repos ).map( repo => ( { key: text( repo.key ), path: text( repo.path ), name: text( repo.name ) || text( repo.path ), recent_at: time( repo.recent_at ), kind: repo.kind === `workspace` ? `workspace` : `repo`, repo_count: Number.isFinite( repo.repo_count ) ? repo.repo_count : 0 } ) ),
     presets: list( raw.presets ),
     history: list( raw.history ).map( thread => ( {
         ...thread,

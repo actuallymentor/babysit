@@ -366,3 +366,5 @@
 - 2026-12-09: 2.34.1: council fixes on the merge (5 personas): repo '+' starts on chip, sections gated by host_features, Mac-only ⌘K/⌘B, Threads-labelled palette/settings, ↑/↓ in help, bounded e2e wait.
 - 2026-12-09: 2.34.2: council-of-models (gpt-6.2-sol/6.1-sol/6.1-terra, sonnet, haiku, gemini; elite gpt-6.2-astra x2) fixes: zero-match repo search no longer launches in old repo (Tab, ⌘Enter), prefs refusal resets overlay to host truth, ⌘K shift/alt guard, fixture reset cancels timers. Skipped: history ↓-to-draft drops edits (by design), offline replay refusal, Shift+Tab-click path.
 - 2026-12-09: monstermerge done: prod monitored 13:16–15:05 UTC (26 ticks across 3 deploys), zero alerts, zero failed host ops.
+
+- 2026-12-10: Workspace (parent-folder) sessions + `babysit threads` list/read/send built (plan v3 in WORKSPACE_SESSIONS_PLAN.md, 2 council rounds). Decision page https://claude.ai/artifact/AiYFFvyibTuGsQVZJ4f1jX; user picked all ★ except send allowed. Live: list/read/send verified in local Codex --host sessions; delivery untested (local readiness gap).

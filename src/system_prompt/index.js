@@ -93,3 +93,22 @@ export const mac_mode = `Mac enabled: remote Macs on the LAN, driven over SSH an
 export const windows_mode = `Windows enabled: remote Windows PCs on the LAN, driven over SSH and Remote Desktop. \`babysit windows list\` shows them; \`babysit windows --help\` shows the rest. Prefer SSH: \`babysit windows ps NAME 'script'\` runs PowerShell (an admin account's session is already elevated), \`babysit windows ssh|scp NAME ...\` for cmd and files. SSH runs outside the desktop session, so GUI apps started over SSH stay invisible; use the GUI (\`babysit windows shot|click|type|key|scroll|run NAME\`) for anything on screen: the Remote Desktop session stays connected between calls, coordinates are pixels of the latest screenshot, chain steps with \`run\`, and screenshot to read typed text before pressing Return. A locked screen or a dropped connection: \`babysit windows unlock NAME\` signs in again; password prompts: click the field, \`babysit windows password NAME\` types it for you. Credentials live in ~/.config/babysit-windows; never copy, print or log them. The PC belongs to a person: installs are fine, but touch nothing outside your profile or temp folders, and leave user accounts, disks, BitLocker, Defender, the firewall, the login password, OpenSSH, Remote Desktop, sleep and lock settings alone, since changing them cuts off every session. Prefer reversible steps and say what you changed.`
 
 export const host_agent_context_ignored = `Host instructions, skills, and preferences are omitted. Project instructions and authentication remain available.`
+
+// Most repos named in the workspace line before it trails off
+export const WORKSPACE_PROMPT_REPO_LIMIT = 30
+
+/**
+ * Regular sessions in a folder of git repos (~/dev): the folder is not a repo
+ * itself, and `babysit threads` reaches the other threads working in it.
+ * Names are relative to the workspace, so Docker and host read the same.
+ * @param {string[]} repos - Repo paths relative to the workspace
+ * @returns {string} Workspace fragment
+ */
+export const workspace_prompt = ( repos = [] ) => {
+
+    const shown = repos.slice( 0, WORKSPACE_PROMPT_REPO_LIMIT ).join( `, ` )
+    const list = repos.length > WORKSPACE_PROMPT_REPO_LIMIT ? `${ shown }, …` : shown
+
+    return `Folder of git repos (${ list }); not a repo itself: use git -C <repo>. \`babysit threads\` lists the other threads working in them; \`babysit threads read <id>\` and \`babysit threads send <id> "…"\` read and message them.`
+
+}

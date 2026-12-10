@@ -77,6 +77,7 @@ import { resolve_log_path, append_session_header } from '../utils/log_file.js'
 import { strip_ansi } from '../babysit/matcher.js'
 import { observe_pane } from '../agents/screen_view.js'
 import { time_phase, time_phase_sync } from '../utils/timing.js'
+import { assert_clone_allowed, session_workspace_kind, workspace_kind, workspace_repos } from '../utils/workspace_kind.js'
 import { acquire_clone_lock, grant_clone_source_access, prepare_clone_workspace } from '../clone.js'
 import { cmd_resume, resolve_numbered_resume } from './resume.js'
 import { cmd_open } from './open.js'
@@ -1203,6 +1204,28 @@ export const prepare_runtime = ( mode, seams = LAUNCH_SEAMS ) => {
 }
 
 /**
+ * What kind of folder a session works in: decided once on a new launch, then
+ * read back from the record (resume, restart and recovery never re-derive it).
+ * A new `--clone` launch of a workspace is refused here, before any copy.
+ * @param {Object|null} stored - Stored session being resumed, if any
+ * @param {string} dir - Original workspace of the launch
+ * @param {Object} [options]
+ * @param {boolean} [options.clone] - Whether the launch is a clone
+ * @param {Function} [options.kind_of] - Classifier, injected by tests
+ * @returns {'repo'|'workspace'|'folder'} Kind to store on the record
+ * @throws {Error} When a workspace would be cloned
+ */
+export const resolve_workspace_kind = ( stored, dir, { clone = false, kind_of = workspace_kind } = {} ) => {
+
+    if( stored ) return session_workspace_kind( stored )
+
+    const kind = kind_of( dir )
+    if( clone ) assert_clone_allowed( kind )
+    return kind
+
+}
+
+/**
  * Phase 1: everything decided before any credential is touched (agent,
  * resume target, mode, Claude login, workspace/clone, launch identity),
  * ending with the saved `preparing` record so a power loss can recover it.
@@ -1385,6 +1408,15 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     const original_exists = existsSync( original_workspace )
     let original_mount = original_exists ? original_workspace : null
 
+    // Decided once per conversation; a workspace is never cloned (refused before any copy)
+    let session_kind
+    try {
+        session_kind = resolve_workspace_kind( stored_resume_session, original_workspace, { clone: mode.clone } )
+    } catch ( error ) {
+        log.error( error.message )
+        throw new Error( `Session launch aborted; see diagnostic above` )
+    }
+
     // On the host the agent reads the user's and the project's settings files,
     // whose env and apiKeyHelper outrank the account token and no env scrub can
     // reach. Checked on the source before a clone, then on the final workspace.
@@ -1564,6 +1596,7 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         original_pwd: original_workspace,
         workspace,
         clone: mode.clone,
+        workspace_kind: session_kind,
         // A read-only fork of a clone keeps its clone_id across resumes for prune
         clone_id: mode.clone ? clone_id : stored_resume_session?.clone_id || null,
         clone_path: mode.clone ? workspace : null,
@@ -1794,7 +1827,14 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
 
     const { agent, cmd, flags, mode, workspace, config_path, fork_launch, transaction, base_session_data } = launch
     transaction.context = `launch failure`
-    const paths = { workspace, original: launch.original_workspace, scratch: base_session_data.run_workspace }
+    const paths = {
+        workspace,
+        original: launch.original_workspace,
+        scratch: base_session_data.run_workspace,
+        // Workspace sessions get the repo list (regular mode only, see build_system_prompt)
+        workspace_kind: base_session_data.workspace_kind,
+        repos: base_session_data.workspace_kind === `workspace` ? workspace_repos( workspace ).map( repo => relative( realpathSync( workspace ), repo ) ) : [],
+    }
 
     // Load the workspace config (or the --config file). Configs that omit
     // initial_prompt receive the generated mode-aware launch prompt.

@@ -18,6 +18,7 @@ import { list_stored_sessions, session_original_workspace, session_runtime, sess
 import { build_handoff_markdown, read_parent_transcript } from '../sessions/handoff.js'
 import { replayable_options } from '../sessions/recovery.js'
 import { load_managed_clone } from '../prune.js'
+import { assert_clone_allowed, session_workspace_kind } from '../utils/workspace_kind.js'
 import { fork_parent_of, order_active_sessions, stored_by_tmux } from './list.js'
 import { FORK_NEGATABLE_FLAGS } from './parse.js'
 import { merge_resume_flags } from './resume.js'
@@ -526,6 +527,9 @@ export const cmd_fork = async ( cmd, {
         ask,
         input,
     } )
+    // Workspaces are never cloned: the parent's stored kind decides, before any copy
+    if( filesystem === `clone` ) assert_clone_allowed( session_workspace_kind( parent ) )
+
     if( parent_sandbox && history.kind !== `none` ) log.warn( `The parent ran in a sandbox: its conversation lives only in its container, so the fork gets a summary${ parent_live ? `` : ` without the transcript` }.` )
     log.info( `  filesystem: ${ filesystem }, history: ${ history.kind } (${ history.reason })` )
 

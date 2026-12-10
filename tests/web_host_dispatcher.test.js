@@ -105,8 +105,9 @@ describe( `catalog`, () => {
         const sessions = [ { babysit_id: `b1`, original_pwd: repo, started_at: `2026-11-30T10:00:00.000Z` }, { babysit_id: `b2`, original_pwd: join( base, `elsewhere` ) } ]
         const catalog = build_catalog( { roots: [ root ], sessions } )
 
-        expect( catalog.repos ).toHaveLength( 1 )
-        expect( catalog.repos[0] ).toMatchObject( { key: repo_key_for( repo ), name: `app`, recent_at: `2026-11-30T10:00:00.000Z` } )
+        // The root holds a repo, so it is a workspace entry beside it
+        expect( catalog.repos ).toHaveLength( 2 )
+        expect( catalog.repo( repo_key_for( repo ) ) ).toMatchObject( { key: repo_key_for( repo ), name: `app`, recent_at: `2026-11-30T10:00:00.000Z` } )
         expect( catalog.presets.map( preset => preset.label ).sort() ).toEqual( [ `babysit.yaml`, `babysit/review.yaml` ] )
         expect( catalog.presets.every( preset => /^[0-9a-f]{16}$/.test( preset.id ) ) ).toBe( true )
 
@@ -120,6 +121,28 @@ describe( `catalog`, () => {
 
         // No roots, no repos
         expect( build_catalog( { roots: [], sessions } ).repos ).toEqual( [] )
+    } )
+
+    it( `lists a web root that holds repos as a workspace entry, merged with its recents`, () => {
+        const base = make_directory()
+        const root = join( base, `dev` )
+        const app = make_repo( root, `app` )
+        make_repo( root, `tools`, `cli` )
+
+        const sessions = [ { babysit_id: `w1`, original_pwd: root, started_at: `2026-12-01T10:00:00.000Z` } ]
+        const catalog = build_catalog( { roots: [ root ], sessions } )
+
+        // Two repos plus the workspace itself, one entry per key
+        expect( catalog.repos.map( repo => repo.kind ).sort() ).toEqual( [ `repo`, `repo`, `workspace` ] )
+        expect( catalog.repo( repo_key_for( root ) ) ).toMatchObject( { kind: `workspace`, repo_count: 2, name: `dev`, recent_at: `2026-12-01T10:00:00.000Z` } )
+        expect( catalog.repo( repo_key_for( app ) ).kind ).toBe( `repo` )
+
+        // Without a session the root still shows up; a root that is a repo, or an empty folder, does not
+        expect( build_catalog( { roots: [ root ] } ).repo( repo_key_for( root ) ).kind ).toBe( `workspace` )
+        expect( build_catalog( { roots: [ app ] } ).repos.map( repo => repo.kind ) ).toEqual( [ `repo` ] )
+        const empty = join( base, `empty` )
+        mkdirSync( empty )
+        expect( build_catalog( { roots: [ empty ] } ).repos ).toEqual( [] )
     } )
 
 } )
@@ -302,6 +325,24 @@ describe( `dispatcher`, () => {
         await world.settle()
         const { babysit_id } = world.ops.find( op => op.kind === `launch` )
         expect( read_thread_meta( babysit_id, { root: world.threads_root } ).first_message ).toBe( `the login page loops forever` )
+    }, 20_000 )
+
+    it( `refuses a clone launch in a workspace (live kind), but not without clone or in a repo`, async () => {
+        // The web root itself holds the repos: a workspace
+        const dev = make_directory()
+        make_repo( dev, `one` )
+        const world2 = make_world( { roots_list: [ dev ] } )
+        world2.sessions.push( { babysit_id: `w1`, original_pwd: dev, started_at: `2026-12-01T10:00:00.000Z` } )
+        const key = repo_key_for( dev )
+        world2.store.host_request( { kind: `launch`, repo_key: key, agent: `claude`, clone: true }, { request_id: ID( 60 ) } )
+        world2.store.host_request( { kind: `launch`, repo_key: key, agent: `claude`, clone: false }, { request_id: ID( 61 ) } )
+        world2.store.host_request( { kind: `launch`, repo_key: repo_key_for( join( dev, `one` ) ), agent: `claude`, clone: true }, { request_id: ID( 62 ) } )
+        await world2.settle()
+
+        expect( read_receipt( ID( 60 ), { root: world2.host_root } ) ).toMatchObject( { state: `failed`, message: expect.stringMatching( /Workspaces can't be cloned/ ) } )
+        expect( read_receipt( ID( 61 ), { root: world2.host_root } ).state ).toBe( `done` )
+        expect( read_receipt( ID( 62 ), { root: world2.host_root } ).state ).toBe( `done` )
+        expect( world2.ops.filter( op => op.kind === `launch` ).map( op => op.clone ) ).toEqual( [ false, true ] )
     }, 20_000 )
 
     it( `refuses web launches and resumes without roots, and outside them`, async () => {

@@ -114,8 +114,16 @@ export const sort_archive = ( threads, sort ) => {
 
 // ── Grouping ────────────────────────────────────────────────────────
 
-/** Repo label from a directory: its last segment. */
-export const repo_label = directory => ( directory || `` ).split( `/` ).filter( Boolean ).pop() || `Unknown repo`
+/**
+ * Repo label from a directory: its last segment. Workspace folders (a folder of
+ * repos, ~/dev) read `dev · all repos`.
+ * @param {string} directory - Host's compact directory label
+ * @param {string} [kind] - workspace_kind of the thread
+ */
+export const repo_label = ( directory, kind ) => {
+    const name = ( directory || `` ).split( `/` ).filter( Boolean ).pop() || `Unknown repo`
+    return kind === `workspace` ? `${ name } · all repos` : name
+}
 
 /**
  * Group closed threads per repo, keeping their order; groups ordered by
@@ -127,7 +135,7 @@ export const group_closed = threads => {
     const groups = new Map()
     threads.forEach( thread => {
         const key = thread.repo_key || thread.directory || `unknown`
-        const group = groups.get( key ) || { key, name: repo_label( thread.directory ), rows: [] }
+        const group = groups.get( key ) || { key, name: repo_label( thread.directory, thread.workspace_kind ), workspace: thread.workspace_kind === `workspace`, rows: [] }
         group.rows.push( thread )
         groups.set( key, group )
     } )

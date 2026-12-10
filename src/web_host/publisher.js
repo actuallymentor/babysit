@@ -16,6 +16,7 @@ import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
 import { HOST_KINDS, IDENTIFIER } from '../web_bridge/protocol.js'
 import { read_prefs } from './prefs.js'
 import { log } from '../utils/log.js'
+import { session_workspace_kind } from '../utils/workspace_kind.js'
 
 /**
  * Host → web publication the dispatcher owns:
@@ -136,6 +137,7 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
             agent: latest.agent || null,
             repo_key: workspace ? repo_key_for( workspace ) : null,
             directory: compact_directory( workspace ),
+            workspace_kind: session_workspace_kind( latest ),
             closed_at: latest.closed_at || latest.ended_at || latest.last_used_at || latest.started_at || null,
             summary: meta.summary || null,
             launches: launches.map( launch => launch.babysit_id ).reverse(),
@@ -378,7 +380,7 @@ export const create_publisher = ( {
 
             offer( `fleet`, {
                 roots: roots(),
-                repos: current.repos.map( ( { key, path, name, recent_at } ) => ( { key, path, name, recent_at: recent_at || null } ) ),
+                repos: current.repos.map( ( { key, path, name, recent_at, kind, repo_count } ) => ( { key, path, name, recent_at: recent_at || null, kind: kind || `repo`, ...kind === `workspace` ? { repo_count } : {} } ) ),
                 presets: current.presets.map( ( { id, repo_key, label } ) => ( { id, repo_key, label } ) ),
                 history,
                 recover: recover.filter( candidate => !settled.has( candidate.id ) ),

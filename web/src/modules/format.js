@@ -77,6 +77,18 @@ export const day_time = at => {
     return `${ day } ${ date.toLocaleTimeString( [], { hour: `2-digit`, minute: `2-digit` } ) }`
 }
 
+/**
+ * Who sent a cross-thread message: `meta.from_thread` as a name, an id, or
+ * `{ name, thread_id }`; falls back to the first 8 of the id.
+ * @param {Object} [meta] - Queue item or journal event meta
+ * @returns {string}
+ */
+export const thread_sender = meta => {
+    const from = meta?.from_thread
+    const name = typeof from === `string` ? from : from?.name || from?.thread_id || ``
+    return /^[0-9a-f-]{32,}$/i.test( name ) ? name.slice( 0, 8 ) : name || `thread`
+}
+
 export const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode`, antigravity: `Antigravity` }
 
 const capitalise = word => `${ word.charAt( 0 ).toUpperCase() }${ word.slice( 1 ) }`

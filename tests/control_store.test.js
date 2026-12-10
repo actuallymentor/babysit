@@ -124,3 +124,21 @@ test( `refuses a control dir that is shared or not a real directory`, () => {
     symlinkSync( join( root, `elsewhere` ), directory )
     expect( () => request( { action: `take` } ) ).toThrow( `Unsafe control directory` )
 } )
+
+test( `threads requests: strict values, text only (and always) for send`, () => {
+    const { request } = fixture()
+    const enqueue = ( value, text ) => request( { action: `enqueue`, id: randomUUID(), operation: `threads`, value, text } )
+    expect( enqueue( `list` ).status ).toBe( `pending` )
+    expect( enqueue( `list-all` ).status ).toBe( `pending` )
+    expect( enqueue( `read:3f2a9c1e@65536` ).status ).toBe( `pending` )
+    expect( enqueue( `send:3f2a9c1e`, `hello 🦊` ).text ).toBe( `hello 🦊` )
+    for( const value of [ undefined, `list:3f2a`, `read`, `read:3F2A`, `read:3f2`, `read:3f2a@x`, `send:3f2a@1`, `remove:3f2a`, `read:3f2a\n` ] ) {
+        expect( () => enqueue( value ) ).toThrow()
+    }
+    expect( () => enqueue( `send:3f2a9c1e` ) ).toThrow( `Only ask and threads send carry text` )
+    expect( () => enqueue( `read:3f2a9c1e`, `smuggled` ) ).toThrow( `Only ask and threads send carry text` )
+    expect( () => enqueue( `send:3f2a9c1e`, `x`.repeat( 4_001 ) ) ).toThrow( `1-4000 characters` )
+    // ask is unchanged
+    expect( request( { action: `enqueue`, id: randomUUID(), operation: `ask`, text: `note` } ).status ).toBe( `pending` )
+    expect( () => request( { action: `enqueue`, id: randomUUID(), operation: `ask` } ) ).toThrow()
+} )

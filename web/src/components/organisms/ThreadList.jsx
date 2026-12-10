@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useMatch } from 'react-router-dom'
-import { Archive, ChevronDown, FolderGit2, History, LifeBuoy, ListChecks, MailOpen, Plus, Power, Repeat, RotateCcw, SlidersHorizontal, Snowflake, StickyNote, X } from 'lucide-react'
+import { Archive, ChevronDown, FolderGit2, Folders, History, LifeBuoy, ListChecks, MailOpen, Plus, Power, Repeat, RotateCcw, SlidersHorizontal, Snowflake, StickyNote, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Count } from '../atoms/Badge.jsx'
@@ -310,7 +310,7 @@ export function RepoGroups( { section, groups, grouped, folded, toggle_fold, ren
                 { toggle_fold && <FoldButton aria-expanded={ !is_folded } aria-label={ `${ is_folded ? `Unfold` : `Fold` } ${ group.name }` } onClick={ () => toggle_fold( id ) } title={ is_folded ? `Unfold` : `Fold` }>
                     <ChevronDown aria-hidden="true" data-folded={ is_folded || undefined } strokeWidth={ 1.5 } />
                 </FoldButton> }
-                <FolderGit2 aria-hidden="true" strokeWidth={ 1.5 } /><span>{ group.name }</span>
+                { group.workspace ? <Folders aria-hidden="true" strokeWidth={ 1.5 } /> : <FolderGit2 aria-hidden="true" strokeWidth={ 1.5 } /> }<span>{ group.name }</span>
                 { is_folded && <small>{ group.rows.length }</small> }
                 { add && <Button $bare $icon aria-label={ `New thread in ${ group.name }` } onClick={ () => add( group ) } type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
             </RepoHeader>
