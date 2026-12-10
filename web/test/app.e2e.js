@@ -1620,7 +1620,10 @@ try {
         await page.waitForSelector( `section[aria-label="Note to self"] p[data-clamped]` )
 
         // Keyboard focus on a link hidden by the clamp expands the note
-        await page.focus( `section[aria-label="Note to self"] a[href="https://example.com/swipe-spec"]` )
+        // A real Tab from Clear (focus-visible), not a scripted focus
+        await page.focus( `section[aria-label="Note to self"] [title="Delete the note"]` )
+        await page.keyboard.press( `Tab` )
+        assert.equal( await page.evaluate( () => document.activeElement?.getAttribute( `href` ) ), `https://example.com/swipe-spec` )
         await page.waitForFunction( () => !document.querySelector( `section[aria-label="Note to self"] p[data-clamped]` ) )
         await click_text( page, `section[aria-label="Note to self"] button`, `Show less` )
 

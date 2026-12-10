@@ -52,4 +52,10 @@ test( `note_cap: 2000 only on hosts advertising long_notes, 500 otherwise and wh
     assert.equal( note_cap( { host_features: [ `prompts`, `sections`, `long_notes` ] } ), 2_000 )
     assert.equal( note_cap( { host_features: [ `prompts`, `sections` ] } ), 500 )
     assert.equal( note_cap( null ), 500 )
+    assert.equal( note_cap( { host_features: [ `long_notes` ] }, false ), 500, `a cached fleet is not proof` )
+} )
+
+test( `note_parts: scheme matches in any case`, async () => {
+    const { note_parts } = await import( '../src/modules/notes.js' )
+    assert.equal( note_parts( `HTTPS://Example.com/x` )[ 0 ].url, `HTTPS://Example.com/x` )
 } )

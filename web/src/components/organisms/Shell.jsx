@@ -211,7 +211,7 @@ export function Shell( { menu, has_update, update, children } ) {
     const open_settings = () => set_ui( { settings: `appearance` } )
     const update_button = has_update && <Button onClick={ update } type="button"><RefreshCw aria-hidden="true" strokeWidth={ 1.5 } />Update</Button>
     const gear = <Button $bare $icon aria-label="Settings" onClick={ open_settings } title="Settings" type="button"><Gear aria-hidden="true" strokeWidth={ 1.5 } /></Button>
-    const new_button = <Button $bare $icon aria-label="New thread (n)" onClick={ () => new_thread() } title="New thread (n)" type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+    const new_button = <Button $bare $icon aria-label="New thread (c)" onClick={ () => new_thread() } title="New thread (c)" type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></Button>
 
     // Only the edge handle folds or unfolds the sidebar
     const toggle_rail = () => patch_prefs( { view: { ...model.prefs.view, rail: !rail } } )
