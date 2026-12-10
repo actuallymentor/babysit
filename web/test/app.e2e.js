@@ -51,6 +51,15 @@ const posted = async ( match, timeout = 5_000 ) => {
     throw new Error( `No matching POST; saw ${ fixture.requests.map( request => `${ request.path } ${ JSON.stringify( request.body ) }` ).join( `\n` ) }` )
 }
 
+/** Poll a Node-side condition (fixture state) until true; throws with the label on timeout. */
+const wait_until = async ( check, label, timeout = 5_000 ) => {
+    const deadline = Date.now() + timeout
+    while( !check() ) {
+        if( Date.now() > deadline ) throw new Error( `Timed out: ${ label }` )
+        await wait( 50 )
+    }
+}
+
 const host_posts = kind => fixture.requests.filter( request => request.path === `/api/host` && request.body?.kind === kind )
 
 const open_page = async ( { width = 1280, height = 820, mobile = false, init = null } = {} ) => {
@@ -1975,6 +1984,67 @@ try {
         await fallback.waitForFunction( () => document.body.textContent.includes( `Queue docs renamed` ), { timeout: 8_000 } )
         fixture.set_sse( true )
         await fallback.close()
+    } )
+
+    await step( `snooze: right-click → Snooze ▸ → Idle with a chip, chip unsnoozes, Pick time… parses, wakes on top, opening clears`, async () => {
+        const page = await open_page( { width: 1400 } )
+        await go( page, `/` )
+        await page.waitForSelector( `[aria-label="Needs you"] [data-thread="th-question"]` )
+
+        // Right-click a board card → Snooze ▸ → 1 hour
+        await page.click( `[aria-label="Needs you"] [data-thread="th-question"]`, { button: `right` } )
+        await page.click( `[role=menu] [data-item="snooze"]` )
+        await page.click( `[role=menu] [data-item="snooze-1h"]` )
+        const set = await posted( request => request.body?.kind === `prefs` && request.body.patch?.snooze?.[ `th-question` ] )
+        const until = Date.parse( set.body.patch.snooze[ `th-question` ].until )
+        assert.ok( Math.abs( until - Date.now() - 3_600_000 ) < 60_000, `1 hour from now` )
+        await page.waitForSelector( `[aria-label="Idle"] [data-thread="th-question"] [data-snooze] button` )
+        assert.ok( !await page.$( `#needs-heading + ul [data-thread="th-question"]` ), `left the sidebar's Needs you` )
+
+        // Right-clicking a snoozed card still opens the full thread menu, not the chip's
+        await page.click( `[aria-label="Idle"] [data-thread="th-question"]`, { button: `right` } )
+        await page.waitForSelector( `[role=menu] [data-item="snooze"]` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `[role=menu]` ) )
+
+        // The chip opens the same choices with Unsnooze on top
+        await page.click( `[aria-label="Idle"] [data-thread="th-question"] [data-snooze] button` )
+        await page.click( `[role=menu] [data-item="unsnooze"]` )
+        await page.waitForSelector( `[aria-label="Needs you"] [data-thread="th-question"]` )
+
+        // Pick time…: typed text reads back live, Enter snoozes
+        await page.click( `[aria-label="Needs you"] [data-thread="th-question"]`, { button: `right` } )
+        await page.click( `[role=menu] [data-item="snooze"]` )
+        await page.click( `[role=menu] [data-item="snooze-pick"]` )
+        await page.type( `#snooze-when`, `3h` )
+        await page.waitForFunction( () => document.querySelector( `dialog[open] p[aria-live]` )?.textContent.includes( `in 3h` ) )
+        await page.keyboard.press( `Enter` )
+        await page.waitForSelector( `[aria-label="Idle"] [data-thread="th-question"]` )
+        // The fake dispatcher answers late: let it store the 3h snooze before time "passes"
+        await wait_until( () => Date.parse( fixture.state.prefs.snooze?.[ `th-question` ]?.until ) > Date.now() + 2 * 3_600_000, `host stores the 3h snooze` )
+
+        // Time passes on the host: it wakes on top of Needs you as "Snooze ended"
+        fixture.remote_prefs( { snooze: { 'th-question': { until: new Date( Date.now() - 1_000 ).toISOString() } } } )
+        await page.waitForFunction( () => document.querySelector( `[aria-label="Needs you"] [data-thread]` )?.dataset.thread === `th-question` && document.querySelector( `[aria-label="Needs you"] [data-thread] [data-state="woke"]` ) )
+        assert.ok( !await page.$( `[aria-label="Idle"] [data-thread="th-question"]` ), `out of Idle once awake` )
+
+        // Opening it retires the reminder
+        await go( page, `/t/th-question` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch?.snooze?.[ `th-question` ] === null )
+        await wait_until( () => !Object.keys( fixture.state.prefs.snooze ).length, `opening clears the woken snooze` )
+
+        // The device's own timer wakes them, one after the other, with no push from the host
+        const soon = offset => ( { until: new Date( Date.now() + offset ).toISOString() } )
+        fixture.remote_prefs( { snooze: { 'th-ask': soon( 2_000 ), 'th-stuck': soon( 4_000 ) } } )
+        await go( page, `/` )
+        await page.waitForSelector( `[aria-label="Idle"] [data-thread="th-stuck"]` )
+        // Offline: no SSE, no polling, no new snapshot. Only the device's wake timer can move them
+        await page.setOfflineMode( true )
+        const woke = thread => page.waitForSelector( `[aria-label="Needs you"] [data-thread="${ thread }"] [data-state="woke"]`, { timeout: 8_000 } )
+        await woke( `th-ask` )
+        await woke( `th-stuck` )
+        await page.setOfflineMode( false )
+        await page.close()
     } )
 
     assert.deepEqual( errors, [] )

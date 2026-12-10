@@ -35,3 +35,4 @@
 | [LOOP_COUNTDOWN.md](LOOP_COUNTDOWN.md) | Sidebar loop countdown: decision page URL, recs, missing loop_at plumbing | Before building the loop countdown |
 | [WORKING_TIMELINE.md](WORKING_TIMELINE.md) | Working-card expanded plan timeline: options artifact URL, where picks live, data limits | Before implementing the running-turn timeline |
 | [NOTE_VISIBILITY.md](NOTE_VISIBILITY.md) | Note-to-self visibility: findings, options artifact, picks location (picks/v2), recs | Before changing web notes UI |
+| [SNOOZE_OPTIONS.md](SNOOZE_OPTIONS.md) | Snooze picks, data shape (prefs snooze, woke derived at read time), what clears it | Before changing snooze |

@@ -1,10 +1,30 @@
 # Changelog
 
-## 2.39.1 — 2026-12-10
+## 2.40.0 — 2026-12-10
+
+Combined release of PRs #35 (self-applying web updates), #36 (2.39.1 note fixes, folded in) and #37 (snooze). Web 0.66.0.
+
+### Added
+- Web: snooze a live thread from its ⋯ / right-click menu (board card, sidebar row, phone sheet, thread page): **Snooze ▸** 1 hour · 3 hours · Tomorrow 9:00 · Monday 9:00 · Pick time… (→ / ← step in and out)
+- Pick time… takes how long or until when in one field (`45m`, `2h`, `3d`, `tomorrow`, `fri 14:00`, `18:30`, `tonight`, `tonight 9`) with a live read-back ("Already past" for a named day gone by); calendar picker as fallback; up to a year
+- Snoozed threads leave Needs you and rest in Idle with a wake-time chip (click to change or Unsnooze); their real state stays visible, muted
+- When a snooze ends the thread tops Needs you as "Snooze ended" (even if idle or muted, whatever the sort; the tooltip says what it was waiting on) until you open it on screen or mark it read; a message or answer that goes through ends a snooze (one queued for later doesn't); archiving, from the web or `babysit archive`, clears it
+- Palette (⌘K): Snooze 1 hour / 3 hours / tomorrow / monday / at a custom time, Unsnooze
+- Host prefs store `snooze` per thread (sanitized on read, clamped to a year, capped at 200: woken first out); the dispatcher advertises `host_features: snooze` (older hosts show Snooze disabled). API `views.needs` gains `woke`
+
+### Changed
+- Web app updates apply themselves and come back on the same page with open sheets/modals (restart and snooze sheets included), typed text, focus, caret and scroll intact. Every open tab swaps at a natural break: when hidden, after moving to another page and pausing, or after 10 min untouched. Never while reading, typing, composing (IME), with a yes/no question open or with unsent attachments
+- Web looks for a new version every 5 min and on wake (tab shown, back online, live stream reconnect after a redeploy), not hourly
+- Settings → "Update app" also keeps what was open
+
+### Removed
+- Sidebar/top-bar "Update" button (no longer needed)
+
+## 2.39.1 — 2026-12-10 (not released separately)
 
 ### Fixed
 - Web note editor: opening it before the page loaded never wipes or silently replaces the note that arrives (an untouched draft takes it; typed text lands below it). A save the host refuses keeps the editor open with your draft (cd56bcc, 328964c)
-- Notes: the 2000-character cap needs a host on 2.39.1+ (dispatcher advertises `long_notes`); older hosts and a page that has not heard from the host this session keep 500. A changed note over the cap stays in the editor with the reason; Archive waits for it. An existing longer note is never cut
+- Notes: the 2000-character cap needs a host on 2.40.0+ (dispatcher advertises `long_notes`); older hosts and a page that has not heard from the host this session keep 500. A changed note over the cap stays in the editor with the reason; Archive waits for it. An existing longer note is never cut
 - Web sidebar note peek: it carries the row's title and facts (it replaces the tooltip), stays open while hovered (long notes scroll inside and stay on screen), skips the open thread's row, opens on keyboard focus of the row link only, and hides on Escape, resize, or a scroll that moves the row
 - Web notes: links also work in the phone long-press menu; Tab onto a link hidden by the two-line clamp expands the note; "Show less" resets when the note changes
 - Web: New thread button label shows its key `c` (was `n`, now the note key); the lit note icon keeps its hover color; the note icon and menu refocus an open editor

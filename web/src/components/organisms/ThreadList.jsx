@@ -475,8 +475,10 @@ export function ThreadList( { new_thread } ) {
     // and State columns still win at once); Priority and Next run keep their
     // order; everything holds while pointing at the list
     const recency = sort => [ `recent`, `state` ].includes( sort )
+    // A woken snooze is a reminder you set: it leads Recent too
+    const woke_tier = row => row.needs === `woke` ? 0 : 1
     const view_key = section => `${ views[ section ].sort }|${ views[ section ].group_repo }`
-    const calm_needs = use_calm_order( { groups: section_groups( prefs, `needs`, lists.needs ), tier_of: views.needs.sort === `recent` ? () => 0 : null, settle_groups: false, view: view_key( `needs` ) }, frozen )
+    const calm_needs = use_calm_order( { groups: section_groups( prefs, `needs`, lists.needs ), tier_of: views.needs.sort === `recent` ? woke_tier : null, settle_groups: false, view: view_key( `needs` ) }, frozen )
     const calm_threads = use_calm_order( { groups: section_groups( prefs, `threads`, lists.threads ), tier_of: row_tier( views.threads.sort ), view: view_key( `threads` ) }, frozen )
     // Loops run on a clock: Next run settles by schedule (a run only nudges it), the others by recency
     const by_next = views.loops.sort === `next`

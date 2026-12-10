@@ -1,6 +1,7 @@
 # Timeline
 
 - **2026-12-10 (2.39.0 brief removed, PR #32)**: User asked to rip out the Brief entirely (board button, palette command, sheet, host `brief.json`, `/api/brief`, `brief_seen_at`). Old stores shed `brief_seen_at` like `density`; stale-tab "Mark seen" patches are refused rather than tolerated (simplicity). The publisher deletes a stale `state/host/brief.json` on start (an older web server would otherwise keep serving it). Persona council: also retired `last_active_at` (only reader was the brief auto-open) and the fixture `--away` flag. Supersedes the brief decisions in WEB_THREADS_DECISIONS.md. Model council (Sol 6.2/6.1, Terra, Sonnet, Haiku, Gemini; 2 rounds 7→8.5–9; elite Astra 9/10): `retire_brief()` lives in serve.js start path and never throws; notify writes shed retired keys; browser cache shed persisted; fixture refuses bad prefs with 400 up front. Skipped (endorsed by Astra): bridge protocol bump, SSE null-marker for old tabs, tolerating retired keys. Accepted leftovers: one error toast for a stale/offline-queued "Mark seen"; old web server serves old prefs.json until the dispatcher republishes.
+- **2026-12-10 (snooze)**: Right-click Snooze ▸ (presets + smart "Pick time…" field), snoozed → Idle with wake chip, wakes on top of Needs you as "Snooze ended" until opened. State in host prefs `snooze`; woke derived at read time, so no host timer/scheduler. Picks from options artifact (see SNOOZE_OPTIONS.md).
 
 - **2026-12-09 (2.33.1/2.33.2 council fixes)**: Persona council → field meanings back in code, global kept draft, Outdated on save. Model council (Sol/Terra/Sonnet/Haiku + Astra elite, 2 rounds, Astra 8/10) → argv `-` bug, monitor publishes `report.prompt` used so Outdated is exact. Skipped: transitional 2.33.0–1 monitors, optimistic-prefs multi-device edges, `needs: null`.
 
@@ -368,7 +369,6 @@
 - 2026-12-09: 2.34.1: council fixes on the merge (5 personas): repo '+' starts on chip, sections gated by host_features, Mac-only ⌘K/⌘B, Threads-labelled palette/settings, ↑/↓ in help, bounded e2e wait.
 - 2026-12-09: 2.34.2: council-of-models (gpt-6.2-sol/6.1-sol/6.1-terra, sonnet, haiku, gemini; elite gpt-6.2-astra x2) fixes: zero-match repo search no longer launches in old repo (Tab, ⌘Enter), prefs refusal resets overlay to host truth, ⌘K shift/alt guard, fixture reset cancels timers. Skipped: history ↓-to-draft drops edits (by design), offline replay refusal, Shift+Tab-click path.
 - 2026-12-09: monstermerge done: prod monitored 13:16–15:05 UTC (26 ticks across 3 deploys), zero alerts, zero failed host ops.
-<<<<<<< HEAD
 - 2026-12-09: 2.35.0 (web 0.61.0) loop countdown on branch feat/loop-countdown (rebased on main 2.34.1): ring + time chip, Settings switch (gated by host_features `loop_countdown`), per-loop idle_s, Run now (`run_loop` op) with prompt preview; fixes loop_at never published. Decisions: .notes/LOOP_COUNTDOWN.md. PR opened, not merged/deployed.
 - 2026-12-09: PR #29 councils done (perspectives + models incl. astra 7.5); fixes pushed. Not merged/deployed.
 - 2026-12-09: monstermerge #2: PR #29 (loop countdown) → 2.35.0, PR #27 (working timeline, branched pre-2.34.1) → 2.36.0, status report sheet bigger + body font → 2.36.1 (web 0.62.1). One push, one release (2.36.1). Conflicts: versions, CHANGELOG, README Thread/Composer rows (took #27 Thread + #29 Composer), notes, store.js patch_prefs (2.34.2 refusal reset + #29 `for_host`). Session had no Docker socket → chonki not updated from here.
@@ -395,6 +395,4 @@
 - 2026-12-10: 2.35.0: `babysit model` shows Gemini (agy nested token fix in benchmark providers + launch gate); host `--benchmarks` no longer needs CLIs on PATH; bare host `babysit model` prints the top-35 board instead of failing.
 - 2026-12-10: monstermerge #31 (toasts), #32 (remove Brief), #34 (note-to-self), #33 (babysit model Gemini/host board) — all branched off 2.34.2 while main moved to 2.38.0 — folded into one 2.39.0 / web 0.65.0. Conflicts: versions, CHANGELOG, notes, prefs key lists (main's `muted` + Brief keys dropped), store ui (`restart` kept, `brief` dropped), ThreadRow (main's LoopGlyph + note tooltip suppression), README web table. Version refs 2.35.0 → 2.39.0.
 - 2026-12-10: PR #34 merged into 2.39.0 before its council fixes landed → follow-up branch `fix/note-visibility-council` (2.39.1 / web 0.65.1): cherry-picked council fixes, `long_notes` added to main's host_features list
-=======
 - 2026-12-10: web PWA updates auto-apply with state kept (route, overlays, fields, caret); sidebar Update button removed.
->>>>>>> origin/web/pwa-auto-update

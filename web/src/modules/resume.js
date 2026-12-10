@@ -22,7 +22,7 @@ const FOCUS_CAP_MS = 1_000
 const GUARD_MS = 1_000
 
 // Overlays worth reopening. Not: confirm (a live callback), selection/cursor/order (stale ids)
-const UI_KEYS = [ `palette`, `help`, `prompts`, `sheet`, `restart`, `terminal`, `typing`, `settings`, `labels`, `notify`, `account`, `menu`, `rename`, `note_edit`, `answer`, `search`, `query` ]
+const UI_KEYS = [ `palette`, `help`, `prompts`, `sheet`, `restart`, `snooze`, `terminal`, `typing`, `settings`, `labels`, `notify`, `account`, `menu`, `rename`, `note_edit`, `answer`, `search`, `query` ]
 
 // Typed text only; `data-no-resume` keeps a field (a secret) out of storage
 const TEXT_TYPES = [ `text`, `search`, `url`, `email`, `number`, `date`, `time`, `datetime-local` ]

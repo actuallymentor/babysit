@@ -6,9 +6,10 @@ import { GLYPHS, StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { LoopChip, LoopGlyph } from './LoopTimer.jsx'
 import { Popover } from './Popover.jsx'
 import { use_note_peek } from './NotePeek.jsx'
+import { SnoozeChip } from './SnoozeChip.jsx'
 import { thread_menu } from './thread_menu.js'
 import { NEEDS_LABELS, glyph_state, is_loop } from '../../modules/triage.js'
-import { AGENT_NAMES, ago, countdown } from '../../modules/format.js'
+import { AGENT_NAMES, ago, countdown, day_time } from '../../modules/format.js'
 import { archive, mark_read } from '../../modules/actions.js'
 import { select_prefs, set_ui, use_store } from '../../modules/store.js'
 import { use_swipe } from '../../hooks/use_swipe.js'
@@ -19,7 +20,7 @@ const EDGES = {
     ask: `var(--warning)`, auth: `var(--warning)`, dry: `var(--warning)`, waiting: `var(--warning)`,
     stuck: `var(--danger)`,
     done: `var(--success)`, turn: `var(--success)`,
-    running: `var(--accent)`,
+    running: `var(--accent)`, woke: `var(--accent)`,
     loop: `var(--loop)`,
     archived: `var(--cold)`,
 }
@@ -213,6 +214,7 @@ const row_facts = ( row, { title, word } ) => {
         AGENT_NAMES[ session?.agent ] || session?.agent,
         ...row.labels,
         row.pinned && `Pinned`,
+        row.snoozed && `Snoozed until ${ day_time( row.snoozed ) }`,
         // The start only: a 2000-char note would drown the row's name
         row.note && `Note: ${ row.note.length > 80 ? `${ row.note.slice( 0, 80 ).trimEnd() }…` : row.note }`,
         next && `Next loop ${ countdown( next ) }`,
@@ -263,12 +265,18 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
     // Only a counting loop mounts the ticking glyph and chip (Settings › Lists can turn them off)
     const countdown_on = use_store( current => select_prefs( current ).view.loop_countdown )
     const counting = countdown_on && Boolean( session?.queue?.loop_at )
+    // The colored edge says "look here": a snoozed row shouldn't, its glyph keeps the real state
+    const edge = row.snoozed ? `idle` : state
     const title = row.title || row.name
     const show_repo = context !== `grouped` && Boolean( row.repo )
 
     // What the row no longer prints: the hover tooltip and the link's accessible name
-    // A loop's unread need is dropped from its glyph: the words follow the glyph
-    const word = NEEDS_LABELS[ state ] || state_word( session )
+    // A loop's unread need is dropped from its glyph: the words follow the glyph.
+    // A woken snooze says what it was waiting on: "Snooze ended · Stuck"
+    // A snoozed row's words say what it is doing, not the need it holds back
+    const word = row.needs === `woke` ? [ NEEDS_LABELS.woke, NEEDS_LABELS[ row.held ] ].filter( Boolean ).join( ` · ` )
+        : row.snoozed ? state_word( session )
+        : NEEDS_LABELS[ state ] || state_word( session )
     const facts = row_facts( row, { title, word } )
 
     // A row with a note shows a post-it peek instead of the tooltip: title, facts, note.
@@ -287,22 +295,22 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
         bind.onContextMenu?.( event )
         if( selecting || event.defaultPrevented ) return
         event.preventDefault()
-        const trigger = event.currentTarget.querySelector( `[aria-haspopup="menu"]` )
+        const trigger = event.currentTarget.querySelector( `[data-thread-menu] [aria-haspopup="menu"]` )
         if( trigger?.offsetParent ) trigger.click()
         else set_ui( { menu: row.thread_id } )
     }
 
-    return <Wrap data-inactive={ row.inactive || undefined } data-state={ state } data-thread={ row.thread_id } { ...peek_bind }>
+    return <Wrap data-inactive={ row.inactive || undefined } data-state={ edge } data-thread={ row.thread_id } { ...peek_bind }>
         { offset !== 0 && <Behind aria-hidden="true" style={ { background: offset > 0 ? `var(--primary)` : `var(--muted)` } }>
             <span><MailOpen strokeWidth={ 1.5 } />Mark read</span>
             <span>Archive<Archive strokeWidth={ 1.5 } /></span>
         </Behind> }
-        <Line $active={ active } $cursor={ cursor && !active } $depth={ row.depth || 0 } $inactive={ row.inactive } $state={ state } style={ offset ? { transform: `translateX(${ offset }px)` } : undefined } { ...bind } onContextMenu={ context_menu }>
+        <Line $active={ active } $cursor={ cursor && !active } $depth={ row.depth || 0 } $inactive={ row.inactive } $state={ edge } style={ offset ? { transform: `translateX(${ offset }px)` } : undefined } { ...bind } onContextMenu={ context_menu }>
             { selecting && <Check aria-label={ `Select ${ row.name }` } checked={ selected } onChange={ toggle_selected } type="checkbox" /> }
             <Row aria-current={ active ? `page` : undefined } aria-label={ facts.join( `, ` ) } onClick={ open } title={ row.note && !active ? undefined : facts.join( ` · ` ) } data-row-link to={ `/t/${ row.thread_id }` }>
                 { counting
-                    ? <LoopGlyph hollow={ row.inactive && !row.needs } session={ session } state={ state } />
-                    : <StatusGlyph hollow={ row.inactive && !row.needs } state={ state } /> }
+                    ? <LoopGlyph hollow={ Boolean( row.snoozed ) || row.inactive && !row.needs } session={ session } state={ state } />
+                    : <StatusGlyph hollow={ Boolean( row.snoozed ) || row.inactive && !row.needs } state={ state } /> }
                 <Top $unread={ session?.unread }>
                     { row.depth > 0 && <CornerDownRight aria-hidden="true" strokeWidth={ 1.5 } /> }
                     <strong>{ title }</strong>
@@ -311,7 +319,8 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
                     { counting && <LoopChip session={ session } /> }
                 </Top>
             </Row>
-            { !row.pending && <div><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } nested /></div> }
+            { row.snoozed && !selecting && <SnoozeChip row={ row } /> }
+            { !row.pending && <div data-thread-menu=""><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } nested /></div> }
         </Line>
         { peek }
     </Wrap>

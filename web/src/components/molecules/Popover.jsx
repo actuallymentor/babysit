@@ -101,16 +101,61 @@ const Nested = styled.div`
 
 const GROUP_ICONS = { Organise: FolderCog, Session: Server, Advanced: Wrench }
 
+// Right-aligned detail on an item (a preset's resolved time)
+const Aside = styled.span`
+    color: var(--muted);
+    font-size: 0.8125rem;
+    margin-left: auto;
+    padding-left: 1rem;
+    white-space: nowrap;
+`
+
 const Item = ( { item, done } ) => {
+    if( item.items ) return <Submenu done={ done } item={ item } />
     const Icon = item.icon
     return <MenuItem $danger={ item.danger } data-item={ item.id } disabled={ item.disabled } onClick={ () => {
         done()
         item.run()
     } } role="menuitem" type="button"
     >
-        <Icon aria-hidden="true" strokeWidth={ 1.5 } />
+        { Icon && <Icon aria-hidden="true" strokeWidth={ 1.5 } /> }
         <span>{ item.label }{ item.hint && <small>{ item.hint }</small> }</span>
+        { item.aside && <Aside>{ item.aside }</Aside> }
     </MenuItem>
+}
+
+// An item with `items`: a row that opens its choices underneath, like a
+// collapsible group, so it works the same with a mouse, keys and touch
+const Submenu = ( { item, done } ) => {
+    const [ open, set_open ] = useState( false )
+    const toggle_ref = useRef( null )
+    const nested_ref = useRef( null )
+    const Icon = item.icon
+
+    // Keys: → opens and steps into the first choice, ← from a choice steps back out
+    const step_in = () => {
+        set_open( true )
+        requestAnimationFrame( () => nested_ref.current?.querySelector( `button:not(:disabled)` )?.focus() )
+    }
+    const step_out = () => {
+        set_open( false )
+        toggle_ref.current?.focus()
+    }
+
+    return <>
+        <GroupToggle aria-expanded={ open } data-item={ item.id } disabled={ item.disabled } onClick={ () => set_open( !open ) } onKeyDown={ event => {
+            if( event.key === `ArrowRight` ) step_in()
+            if( event.key === `ArrowLeft` && open ) set_open( false )
+        } } ref={ toggle_ref } role="menuitem" type="button"
+        >
+            { Icon && <Icon aria-hidden="true" strokeWidth={ 1.5 } /> }
+            <span>{ item.label }{ item.hint && <small>{ item.hint }</small> }</span>
+            <ChevronRight aria-hidden="true" strokeWidth={ 1.5 } />
+        </GroupToggle>
+        { open && <Nested aria-label={ item.label } onKeyDown={ event => event.key === `ArrowLeft` && step_out() } ref={ nested_ref } role="group">
+            { item.items.map( child => <Item done={ done } item={ child } key={ child.id } /> ) }
+        </Nested> }
+    </>
 }
 
 /**
@@ -119,7 +164,7 @@ const Item = ( { item, done } ) => {
  * collapsible row, so only the `end` group (archive, close) shows up front.
  * The `end` group is always set apart by a rule.
  * @param {Object} props
- * @param {Object[]} props.items - `{ id, label, icon, run, group?, danger?, disabled?, hint? }`
+ * @param {Object[]} props.items - `{ id, label, icon?, run, group?, danger?, disabled?, hint?, aside?, items? }`; `items` makes a submenu
  * @param {Function} props.done - Called after an item runs (closes the container)
  * @param {boolean} [props.nested=false] - Groups collapse behind their name
  */
@@ -162,8 +207,9 @@ export function MenuItems( { items, done, nested = false } ) {
  * @param {Object} [props.button] - Extra props for the trigger (e.g. `$bare: false`, `disabled`)
  * @param {Object} [props.children] - Trigger icon, ⋯ by default
  * @param {boolean} [props.nested=false] - Groups collapse (thread menus)
+ * @param {Object} [props.trigger=Button] - Trigger component (a chip instead of the round button)
  */
-export function Popover( { label, items, children, button = {}, nested = false } ) {
+export function Popover( { label, items, children, button = {}, nested = false, trigger: Trigger = Button } ) {
     const [ open, set_open ] = useState( false )
     const anchor_ref = useRef( null )
     const trigger_ref = useRef( null )
@@ -228,13 +274,14 @@ export function Popover( { label, items, children, button = {}, nested = false }
     }, [ open ] )
 
     return <Anchor ref={ anchor_ref }>
-        <Button $bare $icon { ...button } aria-expanded={ open } aria-haspopup="menu" aria-label={ label } onClick={ event => {
+        <Trigger $bare $icon { ...button } aria-expanded={ open } aria-haspopup="menu" aria-label={ label } onClick={ event => {
+            event.preventDefault()
             event.stopPropagation()
             set_open( !open )
         } } ref={ trigger_ref } type="button"
         >
             { children || <Ellipsis aria-hidden="true" strokeWidth={ 1.5 } /> }
-        </Button>
+        </Trigger>
         { open && createPortal( <Menu aria-label={ label } onClick={ event => event.stopPropagation() } ref={ menu_ref } role="menu" style={ position || { visibility: `hidden` } }>
             <MenuItems done={ () => set_open( false ) } items={ items } nested={ nested } />
         </Menu>, document.body ) }

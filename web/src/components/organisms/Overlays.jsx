@@ -12,6 +12,7 @@ import { NewThreadSheet } from './NewThreadSheet.jsx'
 import { Palette } from './Palette.jsx'
 import { PromptsSheet } from './PromptsSheet.jsx'
 import { RestartSheet } from './RestartSheet.jsx'
+import { SnoozeSheet } from './SnoozeSheet.jsx'
 import { LABEL_PALETTE, drop_typing, move_account, set_notify, toggle_label, type_keys } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { note_cap } from '../../modules/notes.js'
@@ -497,6 +498,7 @@ export function Overlays() {
         { ui.labels && <Labels thread_id={ ui.labels } /> }
         { ui.notify && <Notify thread_id={ ui.notify } /> }
         { ui.restart && session_of( ui.restart ) && <RestartSheet key={ session_of( ui.restart ).epoch } session={ session_of( ui.restart ) } /> }
+        { ui.snooze && row_of( ui.snooze ) && <SnoozeSheet row={ row_of( ui.snooze ) } /> }
         { ui.account && session_of( ui.account ) && <Account session={ session_of( ui.account ) } /> }
         { ui.terminal && session_of( ui.terminal ) && <Terminal session={ session_of( ui.terminal ) } typing={ ui.typing } /> }
         { ui.menu && row_of( ui.menu ) && <RowMenu row={ row_of( ui.menu ) } /> }

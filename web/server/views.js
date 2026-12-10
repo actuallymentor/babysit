@@ -23,6 +23,20 @@ export const notify_level = ( prefs, thread_id ) => {
 }
 
 /**
+ * Snooze state for a thread: `snoozed` until its time, then `woke` until the
+ * thread is opened (the client clears the entry), else null.
+ * @param {Object} [prefs] - Published prefs (`snooze: { thread_id: { until } }`)
+ * @param {string} thread_id - Thread id
+ * @param {number} [now=Date.now()] - Epoch ms
+ * @returns {string|null} `snoozed` | `woke` | null
+ */
+export const snooze_state = ( prefs, thread_id, now = Date.now() ) => {
+    const until = Date.parse( prefs?.snooze?.[ thread_id ]?.until )
+    if( Number.isNaN( until ) ) return null
+    return until > now ? `snoozed` : `woke`
+}
+
+/**
  * A loop: the monitor's `loop` verdict (idle rule or repeat item); monitors
  * before 2.18.2 publish none, so the `loop` launch modifier stands in.
  * @param {Object} session - Session summary
@@ -56,12 +70,19 @@ export const escalates = ( session, need, prefs ) => {
  * The reason a session wants the person, or null.
  *   mute => never; needs => the monitor's `needs`; turn => also any finished
  *   unread turn the monitor did not call "done" (e.g. background work still running).
- *   Loops pass `escalates` first.
+ *   Loops pass `escalates` first. Snoozed => never, until it wakes; woken =>
+ *   `woke`, ranked above everything, until opened (even if idle or muted:
+ *   a snooze is also a reminder).
  * @param {Object} session - Session summary
  * @param {Object} [prefs] - Published prefs
- * @returns {string|null} Need kind, `turn`, or null
+ * @param {number} [now=Date.now()] - Epoch ms
+ * @returns {string|null} Need kind, `turn`, `woke`, or null
  */
-export const need_for = ( session, prefs ) => {
+export const need_for = ( session, prefs, now = Date.now() ) => {
+    const snooze = snooze_state( prefs, thread_key( session ), now )
+    if( snooze === `snoozed` ) return null
+    if( snooze === `woke` ) return `woke`
+
     const level = notify_level( prefs, thread_key( session ) )
     if( level === `mute` ) return null
 
@@ -72,10 +93,10 @@ export const need_for = ( session, prefs ) => {
     return need && escalates( session, need, prefs ) ? need : null
 }
 
-const rank = need => need === `turn` ? NEEDS_ORDER.length : NEEDS_ORDER.indexOf( need )
+const rank = need => need === `woke` ? -1 : need === `turn` ? NEEDS_ORDER.length : NEEDS_ORDER.indexOf( need )
 
 /**
- * Needs-you list: question > ask > stuck > auth > done > dry > turn, newest first within a rank.
+ * Needs-you list: woke > question > ask > stuck > auth > done > dry > turn, newest first within a rank.
  * @param {Object[]} sessions - Session summaries
  * @param {Object} [prefs] - Published prefs
  * @returns {{ session_id: string, thread_id: string, need: string }[]} Ranked entries

@@ -503,7 +503,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
         fleet: {
             version: `2.9.0`,
             host_kinds: [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `prefs`, `notify`, `ask`, `queue`, `account` ],
-            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `long_notes` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `long_notes`, `snooze` ],
             env_groups: [
                 { title: `GitHub`, keys: [ `GH_TOKEN`, `GITHUB_USER` ], default: true },
                 { title: `Cloudflare`, keys: [ `CF_API_TOKEN` ], default: true },
@@ -847,13 +847,17 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         }
 
         if( body.kind === `prefs` ) {
-            // Notes merge per thread (null deletes) and sections per id, as the host does
-            const { notes, sections, ...rest } = body.patch
+            // Notes and snoozes merge per thread (null deletes) and sections per id, as the host does
+            const { notes, sections, snooze, ...rest } = body.patch
             Object.assign( state.prefs, rest, { rev: state.prefs.rev + 1 } )
             if( sections ) state.prefs.sections = { ...state.prefs.sections, ...Object.fromEntries( Object.entries( sections ).map( ( [ id, section ] ) => [ id, { ...state.prefs.sections?.[ id ], ...section } ] ) ) }
             if( notes ) {
                 state.prefs.notes = { ...state.prefs.notes, ...notes }
                 Object.keys( notes ).forEach( thread_id => notes[ thread_id ] === null && delete state.prefs.notes[ thread_id ] )
+            }
+            if( snooze ) {
+                state.prefs.snooze = { ...state.prefs.snooze, ...snooze }
+                Object.keys( snooze ).forEach( thread_id => snooze[ thread_id ] === null && delete state.prefs.snooze[ thread_id ] )
             }
             return { message: `Preferences saved`, sessions: true, host: [ `prefs` ] }
         }
