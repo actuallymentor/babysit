@@ -4,16 +4,18 @@
 
 ### Added
 - Web thread header: note-to-self icon (first action, post-it yellow when a note exists) opens the note editor; `n` does the same on the open thread
-- Web sidebar: rows with a note carry a small post-it mark; hovering (or keyboard focus on the row) shows a post-it with the title, the row facts and the note, in place of the tooltip. Not on the open thread's row; hides on scroll/resize/Escape. Phone long-press menu shows the note on top
+- Web sidebar: rows with a note carry a small post-it mark; hovering (or keyboard focus on the row) shows a post-it with the title, the row facts and the note, in place of the tooltip. It stays open while hovered (a long note scrolls inside, always on screen); not on the open thread's row; hides when the sidebar scrolls, on resize or Escape. Phone long-press menu shows the note on top
 - Web notes: links in a note are clickable (post-it and phone menu); focusing a link hidden by the two-line clamp expands the note
 
 ### Changed
 - Web thread: the note post-it shows two lines with Show all / Show less (remembered per thread while the tab is open)
 - Web board cards: the note chip shows up to two lines (was one)
-- Notes to self hold up to 2000 characters (was 500) once the host runs 2.35+ (dispatcher advertises `long_notes`); older hosts and a still-loading page keep the 500 cap. An existing longer note is never cut
+- Notes to self hold up to 2000 characters (was 500) once the host runs 2.35+ (dispatcher advertises `long_notes`); older hosts, and a page that has not heard from the host yet this session, keep the 500 cap. An existing longer note is never cut; a changed one over the cap stays in the editor with the reason (Archive waits too)
 - Web thread header: Archive moves into the ⋯ menu to make room. Phones show the note icon only while there is no note (the post-it's Edit takes over)
 - Sidebar row accessible names carry only the first 80 characters of a note
 - Web server logs once when it ignores an oversized published host file (was silent)
+- Web: the New thread button label says `c` (its key); `n` is the note
+- Web note editor: a save the host refuses keeps the editor open with your draft; opening the editor before the page loaded never wipes or replaces the note that arrives (an untouched draft takes it, typed text lands below it)
 
 ## 2.34.2 — 2026-12-09
 

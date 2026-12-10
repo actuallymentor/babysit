@@ -30,6 +30,8 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
 
     // The note editor lives in the thread view: open the thread, then edit
     const edit_note = () => {
+        // Already editing it: just bring the cursor back
+        if( get_state().ui.note_edit === row.thread_id ) return document.querySelector( `textarea[data-note]` )?.focus()
         set_ui( { note_edit: row.thread_id } )
         if( !in_thread ) navigate( `/t/${ row.thread_id }` )
     }

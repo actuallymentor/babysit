@@ -16,7 +16,8 @@ export const LEGACY_NOTE_CHARACTERS = 500
  * @param {Object|null} fleet - Fleet facts (`model.fleet`)
  * @returns {number} Character cap
  */
-export const note_cap = fleet => fleet?.host_features?.includes( `long_notes` ) ? MAX_NOTE_CHARACTERS : LEGACY_NOTE_CHARACTERS
+// A fleet only counts once fetched this session (live): a cached one may name a host since rolled back
+export const note_cap = ( fleet, live = true ) => live && fleet?.host_features?.includes( `long_notes` ) ? MAX_NOTE_CHARACTERS : LEGACY_NOTE_CHARACTERS
 
 /**
  * The note on a thread, or null.
@@ -41,7 +42,7 @@ export const set_note = ( thread_id, text = `` ) => {
 }
 
 // http(s) links inside a note; trailing punctuation stays text
-const URL_PATTERN = /https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)\]]/g
+const URL_PATTERN = /https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)\]]/gi
 
 // A link may end in ")" when it opened one itself: …/Foo_(bar)
 const with_closing_paren = ( text, url, end ) => {

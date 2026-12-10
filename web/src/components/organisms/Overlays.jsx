@@ -82,8 +82,9 @@ const NoteField = styled.label`
 function Confirm( { confirm } ) {
     const with_note = typeof confirm.note === `string`
     const [ note, set_note ] = useState( confirm.note || `` )
-    // The host's cap, never below the note already there
-    const cap = Math.max( note_cap( use_model().fleet ), confirm.note?.length || 0 )
+    // The host's cap: an existing longer note loads as is, a changed one over the cap can't archive yet
+    const cap = note_cap( use_model().fleet, use_store( state => state.received_at > 0 ) )
+    const too_long = with_note && note !== confirm.note && note.trim().length > cap
     const finish = answer => {
         set_ui( { confirm: null } )
         confirm.resolve( answer && with_note ? { note } : answer )
@@ -96,13 +97,14 @@ function Confirm( { confirm } ) {
             <textarea data-note maxLength={ cap } onChange={ event => set_note( event.target.value ) } onKeyDown={ event => {
                 if( event.key === `Enter` && ( event.metaKey || event.ctrlKey ) ) {
                     event.preventDefault()
-                    finish( true )
+                    if( !too_long ) finish( true )
                 }
             } } placeholder="What still needs doing?" value={ note } />
+            { too_long && <small role="alert">Notes on this host hold { cap } characters; shorten it to archive.</small> }
         </NoteField> }
         <Actions>
             <Button $quiet onClick={ () => finish( false ) } type="button">Cancel</Button>
-            <Primary data-autofocus data-confirm onClick={ () => finish( true ) } type="button">{ confirm.action }</Primary>
+            <Primary data-autofocus data-confirm disabled={ too_long } onClick={ () => finish( true ) } type="button">{ confirm.action }</Primary>
         </Actions>
     </Sheet>
 }

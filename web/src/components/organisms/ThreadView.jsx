@@ -22,7 +22,7 @@ import { WhereSteps } from '../molecules/WhereSteps.jsx'
 import { RefreshButton, UpdatedAt, use_where_refresh } from '../molecules/WhereRefresh.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { display_name, glyph_state, use_model } from '../../modules/triage.js'
-import { forget_send, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
+import { forget_send, get_state, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
 import { answer_question, close, mark_read, rename, resume } from '../../modules/actions.js'
 import { note_of } from '../../modules/notes.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
@@ -95,7 +95,7 @@ const NotePill = styled( Pill )`
         background: var(--note);
         color: var(--note-text);
         svg { color: var(--note-text); }
-        &:hover { background: color-mix(in srgb, var(--note-text) 12%, var(--note)); }
+        &:hover:not(:disabled) { background: color-mix(in srgb, var(--note-text) 12%, var(--note)); }
     ` }
 `
 
@@ -709,7 +709,7 @@ export function ThreadView( { thread_id } ) {
                     { muted && <BellOff aria-label="Notifications muted" role="img" strokeWidth={ 1.5 } /> }
                     <Actions>
                         { /* Phones: once a note exists its post-it's Edit does this, the title keeps the room */ }
-                        { ( desktop || !has_note ) && <NoteButton has_note={ has_note } open={ () => set_ui( { note_edit: thread_id } ) } /> }
+                        { ( desktop || !has_note ) && <NoteButton has_note={ has_note } open={ () => get_state().ui.note_edit === thread_id ? document.querySelector( `textarea[data-note]` )?.focus() : set_ui( { note_edit: thread_id } ) } /> }
                         { session?.live && <Pill $bare aria-label="Terminal" onClick={ () => set_ui( { terminal: session.session_id, typing: can( session, `typing` ) } ) } title="Terminal" type="button"><SquareTerminal aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { can_report && <Pill $bare aria-label={ report_label } onClick={ open_report } title={ report_label } type="button">
                             <ReportIcon><ClipboardList aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true">Outdated</OutdatedPill> }</ReportIcon>

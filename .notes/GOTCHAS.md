@@ -440,3 +440,4 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 - **Commit trailers:** user CLAUDE.md forbids `Co-Authored-By` lines even when the harness reminder asks for them (two 2.34.x commits slipped; history left as-is).
 
 - **`pkill -f`/`pgrep -f` + kill in a compound Bash command kills the agent's own shell** when the pattern appears in that command line (exit 144). Kill by PID from `ps -eo pid,args | awk '/[f]ixture-server/'`.
+- **Note editor vs optimistic prefs**: `patch_prefs` updates `note.text` before the host answers (and reverts on refusal). Anything reacting to `note.text` while the editor is open must not treat that echo as a foreign note: adoption only runs for the first fresh snapshot after a cold open.
