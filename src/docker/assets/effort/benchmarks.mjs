@@ -51,29 +51,31 @@ const number = ( value, digits ) => value === null ? `—` : value.toFixed( digi
 
 /** Plain terminal table; preserve the provider's full variant/effort label. */
 export const format_benchmarks = report => {
-    if( !report.models.length ) return `No matching benchmarks; check CLI authentication.`
+    const logins = `Logged in: ${ report.logged_in?.length ? report.logged_in.map( safe_text ).join( ` · ` ) : `none` }`
+    if( !report.models.length ) return `${ logins }\nNo matching benchmarks; check CLI authentication.`
     const rows = [ [ `Model`, `Provider`, `Intelligence`, `$/task`, `$/point` ],
         ...report.models.map( model => [ safe_text( model.name ), safe_text( model.provider ),
             number( model.intelligence, 1 ), number( model.cost, 4 ), number( model.cost_per_point, 6 ),
         ] ),
     ]
     const widths = rows[0].map( ( _, index ) => Math.max( ...rows.map( row => row[index].length ) ) )
-    return [ `Artificial Analysis · sorted by ${ report.sort } · ${ report.models.length }/${ report.total } rows${ report.stale ? ` · stale` : `` }`,
+    return [ logins, `Artificial Analysis · sorted by ${ report.sort } · ${ report.models.length }/${ report.total } rows${ report.stale ? ` · stale` : `` }`,
         ...rows.map( row => row.map( ( value, index ) => index < 2 ? value.padEnd( widths[index] ) : value.padStart( widths[index] ) ).join( `  ` ) ),
         `$/task: intelligence benchmark cost. $/point: $/task ÷ intelligence. —: unavailable.`,
     ].join( `\n` )
 }
 
 /** Benchmark listing does not require an active model-control session. */
-export const run_benchmarks = async ( args, { load = load_benchmarks, providers = benchmark_providers, host = false, claude_login } = {} ) => {
+export const run_benchmarks = async ( args, { load = load_benchmarks, providers = benchmark_providers, staged } = {} ) => {
     const options = parse_benchmarks( args )
     if( options.help ) return benchmarks_help
     const snapshot = await load()
-    const allowed = await providers( { host, claude_login } )
+    const allowed = await providers( { staged } )
     const selected = select_benchmarks( snapshot.models, allowed, { ...options, limit: Infinity } )
     const report = {
         fetched_at: new Date( snapshot.fetched_at ).toISOString(),
         index_version: snapshot.index_version, stale: !!snapshot.stale,
+        logged_in: [ ...allowed ].sort(),
         sort: options.sort, total: selected.length, models: selected.slice( 0, options.limit ),
     }
     return options.json ? JSON.stringify( report, null, 2 ) : format_benchmarks( report )

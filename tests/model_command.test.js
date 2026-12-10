@@ -69,15 +69,15 @@ const no_control = async () => {
 it( `on a bare host shell, prints the hinted board instead of failing control`, async () => {
     const { calls, benchmarks } = recorder()
     const output = await run_model( [], { host: true, session: null, control: no_control, benchmarks } )
-    expect( output ).toStartWith( `No agent session` )
+    expect( output ).toStartWith( `No agent session · what a new container could run` )
     expect( output ).toEndWith( `\n\nBoard` )
-    expect( calls ).toEqual( [ [ [ `--benchmarks`, `--limit`, `35` ], { host: true, claude_login: undefined } ] ] )
+    expect( calls ).toEqual( [ [ [ `--benchmarks`, `--limit`, `35` ], { staged: undefined } ] ] )
 } )
 
 it( `on a bare host, board flags reach the board and --json stays parseable`, async () => {
     const { calls, benchmarks } = recorder()
     expect( await run_model( [ `--sort`, `cost`, `--json` ], { host: true, session: null, control: no_control, benchmarks } ) ).toBe( `Board` )
-    expect( calls[0] ).toEqual( [ [ `--benchmarks`, `--sort`, `cost`, `--json` ], { host: true, claude_login: undefined } ] )
+    expect( calls[0] ).toEqual( [ [ `--benchmarks`, `--sort`, `cost`, `--json` ], { staged: undefined } ] )
     // Unknown flags go to the board, whose parser rejects them; they never become a model name
     await run_model( [ `--limt`, `5` ], { host: true, session: null, control: no_control, benchmarks } )
     expect( calls[1][0] ).toEqual( [ `--benchmarks`, `--limt`, `5` ] )
@@ -93,12 +93,13 @@ it( `a --host session lists its own models and keeps the real CLI check`, async 
     const { calls, benchmarks } = recorder()
     expect( await run_model( [], { host: true, session: `claude`, control: async () => `Available`, benchmarks } ) ).toBe( `Available\n\nBoard` )
     await run_model( [ `--benchmarks` ], { host: true, session: `claude`, control: no_control, benchmarks } )
-    expect( calls.map( ( [ , options ] ) => options ) ).toEqual( [ { host: false, claude_login: undefined }, { host: false, claude_login: undefined } ] )
+    expect( calls.map( ( [ , options ] ) => options ) ).toEqual( [ { staged: undefined }, { staged: undefined } ] )
 } )
 
-it( `the host's Claude launch verdict applies only on a bare host board`, async () => {
+it( `a bare host asks what a new container would get; sessions never do`, async () => {
     const { calls, benchmarks } = recorder()
-    await run_model( [ `--benchmarks` ], { host: true, session: null, claude_login: false, control: no_control, benchmarks } )
-    await run_model( [ `--benchmarks` ], { host: true, session: `codex`, claude_login: false, control: no_control, benchmarks } )
-    expect( calls.map( ( [ , options ] ) => options.claude_login ) ).toEqual( [ false, undefined ] )
+    const staged_logins = () => ( { claude: true, codex: false, antigravity: true } )
+    await run_model( [], { host: true, session: null, staged_logins, control: no_control, benchmarks } )
+    await run_model( [ `--benchmarks` ], { host: true, session: `codex`, staged_logins, control: no_control, benchmarks } )
+    expect( calls.map( ( [ , options ] ) => options.staged ) ).toEqual( [ staged_logins(), undefined ] )
 } )

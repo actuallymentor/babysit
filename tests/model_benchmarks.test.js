@@ -101,26 +101,27 @@ it( `the agent image installs every CLI the host counts by credentials alone`, a
     for( const install of [ `@openai/codex@`, `opencode-ai@`, `claude.ai/install.sh`, `install-antigravity.sh` ] ) expect( dockerfile ).toContain( install )
 } )
 
-it( `on the host, credentials alone count: containers ship every CLI`, async () => {
-    const discover = async () => ( { env: {}, codex: { tokens: { access_token: `secret` } }, claude: { claudeAiOauth: { accessToken: `secret` } },
-        antigravity: { refresh_token: `r` } } )
-    expect( [ ...await benchmark_providers( { discover, host: true } ) ].sort() ).toEqual( [ `Anthropic`, `Google`, `OpenAI` ] )
-    // run_benchmarks forwards the host flag to provider discovery
-    let received
-    await run_benchmarks( [ `--benchmarks` ], { host: true, load: async () => ( { fetched_at: Date.now(), models: [] } ), providers: async options => {
-        received = options; return new Set()
-    } } )
-    expect( received ).toEqual( { host: true, claude_login: undefined } )
+it( `on a bare host, the launcher's staging verdict decides; OpenCode providers still count`, async () => {
+    // Host /login, codex tokens, no CLIs on PATH: only the staged verdict matters
+    const discover = async () => ( { env: {}, claude: { claudeAiOauth: { accessToken: `a` } }, codex: { tokens: { access_token: `a` } },
+        opencode: { deepseek: { key: `k` } } } )
+    const staged = { claude: false, codex: true, antigravity: true }
+    expect( [ ...await benchmark_providers( { discover, staged, has_cli: async () => false } ) ].sort() ).toEqual( [ `DeepSeek`, `Google`, `OpenAI` ] )
 } )
 
-it( `counts refresh-only Codex, ANTHROPIC_AUTH_TOKEN, and defers Claude to the host launch verdict`, async () => {
-    const providers = async ( auth, options = {} ) => [ ...await benchmark_providers( { discover: async () => ( { env: {}, ...auth } ), host: true, ...options } ) ]
+it( `in a session, counts refresh-only Codex and ANTHROPIC_AUTH_TOKEN`, async () => {
+    const providers = async auth => [ ...await benchmark_providers( { discover: async () => ( { env: {}, ...auth } ), has_cli: async name => name !== `opencode` } ) ]
     expect( await providers( { codex: { tokens: { refresh_token: `r` } } } ) ).toEqual( [ `OpenAI` ] )
     expect( await providers( { env: { ANTHROPIC_AUTH_TOKEN: `t` } } ) ).toEqual( [ `Anthropic` ] )
-    expect( await providers( {}, { claude_login: true } ) ).toEqual( [ `Anthropic` ] )
-    // A host /login alone does not launch babysit claude, so the verdict wins over it
-    expect( await providers( { claude: { claudeAiOauth: { accessToken: `a` } } }, { claude_login: false } ) ).toEqual( [] )
     expect( await providers( {} ) ).toEqual( [] )
+} )
+
+it( `every board names the logged-in families, JSON included`, async () => {
+    const options = { load: async () => ( { fetched_at: Date.now(), models: [ normalise_benchmark( model( `m` ) ) ] } ), providers: async () => new Set( [ `OpenAI`, `Google` ] ) }
+    expect( ( await run_benchmarks( [ `--benchmarks` ], options ) ).split( `\n` )[0] ).toBe( `Logged in: Google · OpenAI` )
+    expect( JSON.parse( await run_benchmarks( [ `--benchmarks`, `--json` ], options ) ).logged_in ).toEqual( [ `Google`, `OpenAI` ] )
+    const none = await run_benchmarks( [ `--benchmarks` ], { ...options, providers: async () => new Set() } )
+    expect( none ).toStartWith( `Logged in: none\n` )
 } )
 
 it( `fetches all pages once, sanitizes fields, and reuses the shared snapshot`, async () => {

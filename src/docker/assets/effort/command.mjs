@@ -22,7 +22,7 @@ Examples:
 export const model_help = `Usage: babysit model [model-name]
 List models or switch within the current managed agent session.
 With no arguments, append the top 35 benchmarks, sorted by intelligence; missing metrics show as —.
-On the host (no session), a bare call prints that benchmark board for every logged-in CLI.
+On the host (no session), a bare call prints that board for the logins a new container would get.
 Preserves compatible effort, otherwise uses the new model's default.
 Terminal controls queue for up to 60s; --status <request-id> reads the result.
 
@@ -186,7 +186,7 @@ const model_control = async args => {
 
 // The bare listing's benchmark board: the hottest models you can run
 const TOP = [ `--benchmarks`, `--limit`, `35` ]
-const HOST_HINT = `No agent session · top models for your logged-in CLIs · babysit <agent> --model <id> to use one`
+const HOST_HINT = `No agent session · what a new container could run · babysit <agent> --model <id> to use one`
 
 /** Host shell outside any session: nothing to list or switch, so the board is the whole answer. */
 const host_board = async ( args, benchmarks, options ) => {
@@ -206,14 +206,15 @@ export const run_model = async ( args, {
     control = model_control,
     benchmarks = run_benchmarks,
     host = false,
-    claude_login,
+    // Bare host only, called lazily: { claude, codex, antigravity } logins a container launched now would get
+    staged_logins,
     session = process.env.BABYSIT_CONTROL_AGENT || process.env.BABYSIT_EFFORT_AGENT,
 } = {} ) => {
 
-    // Host credentials count alone only outside sessions: --host sessions run agent CLIs natively,
-    // and the host's Claude launch verdict means nothing inside a session
+    // Outside a session, "available" means what a new container would get; --host sessions
+    // run CLIs natively, so they keep the installed-CLI check like containers do
     const bare_host = host && !session
-    const options = { host: bare_host, claude_login: bare_host ? claude_login : undefined }
+    const options = { staged: bare_host ? staged_logins?.() : undefined }
     if( args.includes( `--benchmarks` ) ) return benchmarks( args, options )
 
     // Help and queued-status reads stay with control (its parser wants them first)

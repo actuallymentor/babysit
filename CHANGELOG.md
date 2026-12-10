@@ -3,6 +3,7 @@
 ## 2.35.0 — 2026-12-10
 
 ### Added
+- Every benchmark board opens with `Logged in: Anthropic · Google · OpenAI` (JSON: `logged_in`)
 - Host `babysit model` (outside any session) prints the top-35 benchmark board for your logged-in CLIs instead of failing with "Model control is unavailable"; `--sort/--limit/--json` work there too, a model name points at `babysit <agent> --model <id>`
 
 ### Fixed
@@ -10,7 +11,7 @@
 - Host `babysit model --benchmarks` no longer hides OpenAI/Google when `codex`/`agy` are not installed on the host; credentials alone count there
 - Antigravity launch gate reads the nested token as `usable`/`refreshable` instead of `unknown`
 - Missing benchmark key error names `ARTIFICIAL_ANALYSIS_API_KEY`
-- Benchmark providers count a refresh-only Codex login and `ANTHROPIC_AUTH_TOKEN`; the host board lists Anthropic exactly when `babysit claude` would launch (setup-token account or API route)
+- Benchmark providers count a refresh-only Codex login and `ANTHROPIC_AUTH_TOKEN`; on the host, providers come from the launcher's staging check (what a container launched now would get), e.g. Anthropic only with a setup-token account or API route
 
 ## 2.34.2 — 2026-12-09
 

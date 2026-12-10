@@ -70,11 +70,12 @@ const DEP_CHECK_VERBS = new Set( COMMANDS.filter( command => command.deps ).map(
 // argv and output; usage alone returns an exit code
 const IN_SESSION = {
     effort: run_effort,
-    // Host shells pass what only the host knows: no session, and whether a Claude launch would authenticate
-    model: args => {
-        const host = detect_mode() === `host`
-        return run_model( args, { host, claude_login: host ? has_host_credentials( get_agent( `claude` ) ) : undefined } )
-    },
+    // Host shells answer "what would a container get?" with the launcher's own staging check
+    model: args => run_model( args, {
+        host: detect_mode() === `host`,
+        staged_logins: () => Object.fromEntries( [ `claude`, `codex`, `antigravity` ]
+            .map( name => [ name, has_host_credentials( get_agent( name ) ) ] ) ),
+    } ),
     exit: run_exit, stuck: run_stuck, reset: run_reset, loop: run_loop, ask: run_ask,
 }
 

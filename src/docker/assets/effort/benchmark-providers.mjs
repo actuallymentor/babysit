@@ -22,24 +22,36 @@ const creator_names = {
     minimax: `MiniMax`, zai: `Z AI`, 'zai-coding-plan': `Z AI`,
 }
 
-// Containers launched from the host ship every CLI, so host access is credentials alone
-const everywhere = async () => true
+// Each agent's executable; Antigravity's is agy
+const AGENT_CLIS = { codex: `codex`, claude: `claude`, antigravity: `agy`, opencode: `opencode` }
 
-/** Credential discovery is local/read-only; never authenticate by making paid inference calls. */
-export const benchmark_providers = async ( {
-    discover = discover_credentials,
-    host = false,
-    has_cli = host ? everywhere : installed,
-    // Bare host only: the launcher's own verdict (setup-token account or API route; host /login is never staged)
-    claude_login,
-} = {} ) => {
+/**
+ * Credential discovery is local/read-only; never authenticate by making paid inference calls.
+ * In a session: installed CLI + its credentials. On a bare host, `staged` holds the launcher's
+ * verdict per agent (what a container launched now would get), since the image ships every CLI.
+ */
+export const benchmark_providers = async ( { discover = discover_credentials, has_cli = installed, staged } = {} ) => {
     const auth = await discover()
     const env = auth.env || {}
-    const [ codex, claude, opencode, agy ] = await Promise.all( [ `codex`, `claude`, `opencode`, `agy` ].map( has_cli ) )
+
+    const credentials = {
+        codex: auth.codex?.tokens?.access_token || auth.codex?.tokens?.refresh_token || auth.codex?.OPENAI_API_KEY || env.OPENAI_API_KEY || env.CODEX_API_KEY,
+        claude: auth.claude?.claudeAiOauth?.accessToken || env.CLAUDE_CODE_OAUTH_TOKEN || env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN,
+        antigravity: auth.antigravity?.access_token || auth.antigravity?.refresh_token || env.GEMINI_API_KEY,
+        // OpenCode's per-provider logins are read below; a free tier needs none
+        opencode: true,
+    }
+    const logged_in = async agent => {
+        // The image ships OpenCode; its per-provider logins decide below
+        if( staged ) return agent === `opencode` || Boolean( staged[ agent ] )
+        return Boolean( await has_cli( AGENT_CLIS[ agent ] ) && credentials[ agent ] )
+    }
+    const [ codex, claude, antigravity, opencode ] = await Promise.all( [ `codex`, `claude`, `antigravity`, `opencode` ].map( logged_in ) )
+
     const providers = new Set()
-    if( codex && ( auth.codex?.tokens?.access_token || auth.codex?.tokens?.refresh_token || auth.codex?.OPENAI_API_KEY || env.OPENAI_API_KEY || env.CODEX_API_KEY ) ) providers.add( `OpenAI` )
-    if( claude_login ?? ( claude && ( auth.claude?.claudeAiOauth?.accessToken || env.CLAUDE_CODE_OAUTH_TOKEN || env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN ) ) ) providers.add( `Anthropic` )
-    if( agy && ( auth.antigravity?.access_token || auth.antigravity?.refresh_token || env.GEMINI_API_KEY ) ) providers.add( `Google` )
+    if( codex ) providers.add( `OpenAI` )
+    if( claude ) providers.add( `Anthropic` )
+    if( antigravity ) providers.add( `Google` )
     if( opencode ) {
         for( const [ provider, credential ] of Object.entries( auth.opencode || {} ) ) {
             if( ( credential?.key || credential?.access ) && creator_names[provider] ) providers.add( creator_names[provider] )
