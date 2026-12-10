@@ -283,6 +283,9 @@ const EFFORTS = {
     antigravity: [ `low`, `medium`, `high`, `xhigh`, `max` ],
 }
 
+// Fork only: agents without a native CLI fork; theirs is always a summary handoff
+const NO_NATIVE_FORK = [ `antigravity` ]
+
 // Fork only: model suggestions; any id the agent takes can be typed
 const MODELS = { claude: [ `opus`, `sonnet`, `haiku`, `fable`, `opus[1m]`, `sonnet[1m]` ] }
 
@@ -619,12 +622,13 @@ export function NewThreadSheet( { prefill } ) {
     }, [ likely, repos.length ] )
 
     const accounts = ( usage?.agents || [] ).filter( entry => entry.agent === agent && entry.status !== `unauthenticated` )
-    // A same-agent fork keeps the parent's account (the host does that); otherwise most headroom
+    // A same-agent fork keeps the parent's account (the host does that), listed or not;
+    // otherwise most headroom
     const same_agent = forking && agent === parent?.agent
-    const inherited = same_agent ? accounts.find( entry => entry.account === parent.account ) : null
-    const auto = inherited || [ ...accounts ].sort( ( first, second ) => used_of( first ) - used_of( second ) )[ 0 ]
+    const inherits_account = Boolean( same_agent && parent.account )
+    const auto = inherits_account ? accounts.find( entry => entry.account === parent.account ) : [ ...accounts ].sort( ( first, second ) => used_of( first ) - used_of( second ) )[ 0 ]
     const chosen = accounts.find( entry => entry.account === account ) || auto
-    const auto_label = inherited ? `parent's` : `auto`
+    const account_label = account ? chosen?.account : inherits_account ? `${ parent.account } (parent's)` : chosen?.account && `${ chosen.account } (auto)`
     // Every preset: this repo's first, others labelled with their repo (picking one switches repo)
     const presets = ( fleet?.presets || [] )
         .map( preset => ( { ...preset, repo_label: preset.repo_key === known_repo?.key ? null : repos.find( repo => repo.key === preset.repo_key )?.name } ) )
@@ -641,14 +645,16 @@ export function NewThreadSheet( { prefill } ) {
         set_effort( `` )
     }
 
-    // What the fork gets, stated as the host decides it (cmd_fork): the agent's own
-    // fork for the same agent outside a sandbox, else a summary; files only in regular
-    // mode, and never from a sandbox (its files lived in its container)
+    // What the fork gets, as the host decides it (plan_fork_history): the agent's own
+    // fork for the same agent with one, outside a sandbox; else a summary. A sandbox
+    // parent's files lived in its container: a fork gets the repo instead
     const parent_sandbox = parent_has( `sandbox` )
-    const history_label = same_agent && !parent_sandbox ? `History` : `History summary`
+    const native = same_agent && !parent_sandbox && !NO_NATIVE_FORK.includes( agent ) && mode !== `sandbox`
+    const history_label = native ? `History` : `History summary`
     const files_label = host_parent ? `, sharing its workspace`
-        : mode === `mudbox` ? `, reading its files`
-            : mode === `regular` && !parent_sandbox ? ` and a copy of its files` : ``
+        : mode === `sandbox` ? `, no files`
+            : parent_sandbox ? mode === `regular` ? ` and a fresh copy of the repo` : `, reading the repo`
+                : mode === `regular` ? ` and a copy of its files` : `, reading its files`
 
     const summary = [
         MODES.find( ( [ value ] ) => value === mode )[ 1 ],
@@ -656,10 +662,10 @@ export function NewThreadSheet( { prefill } ) {
         !forking && clone && `Clone`,
         flags.loop && `Loop`,
         flags.docker && `Docker`,
-        chosen?.account && `${ chosen.account }${ account ? `` : ` (${ auto_label })` }`,
+        account_label,
         // Only a non-default resolver is worth a word
         forking && !host_parent && !dns && `parent's DNS`,
-        dns && dns !== DNS[ 0 ][ 0 ] && DNS.find( ( [ value ] ) => value === dns )[ 1 ],
+        dns && ( forking || dns !== DNS[ 0 ][ 0 ] ) && DNS.find( ( [ value ] ) => value === dns )[ 1 ],
     ].filter( Boolean ).join( ` · ` )
 
     // Fork: the parent launch the web saw, plus every option, explicit both ways
@@ -674,7 +680,7 @@ export function NewThreadSheet( { prefill } ) {
             ...!host_parent && { docker: flags.docker },
             ...name.trim() && { name: name.trim() },
             ...message.trim() && { message },
-            ...account && chosen?.account && { account: chosen.account },
+            ...!host_parent && account && chosen?.account && { account: chosen.account },
             // Picked = sent, the default included: unpicked keeps the parent's
             ...dns && { dns },
             ...model.trim() && { model: model.trim() },
@@ -715,7 +721,7 @@ export function NewThreadSheet( { prefill } ) {
             ...preset_id && { preset_id },
             ...account && chosen?.account && { account: chosen.account },
             // The default is the host's own; an older dispatcher would refuse the key
-            ...dns !== DNS[ 0 ][ 0 ] && { dns },
+            ...dns && dns !== DNS[ 0 ][ 0 ] && { dns },
         }
         try {
             // Stays on this page: the thread shows up in the sidebar and board as Starting…
@@ -840,9 +846,9 @@ export function NewThreadSheet( { prefill } ) {
                         { !host_parent && <Switch change={ docker => set_flags( { ...flags, docker } ) } checked={ flags.docker } hint="Docker access inside" label="Docker" /> }
                     </Switches>
 
-                    { /* Account: most headroom wins unless overridden */ }
-                    { accounts.length > 0 && <Field>
-                        <span id="account-label">Account { !account && <small style={ { color: `var(--muted)`, fontWeight: 400 } }>· { inherited ? `parent's` : `auto-picked` }, tap to override</small> }</span>
+                    { /* Account: most headroom wins unless overridden (a fork: the parent's; host: fixed) */ }
+                    { !host_parent && accounts.length > 0 && <Field>
+                        <span id="account-label">Account { !account && <small style={ { color: `var(--muted)`, fontWeight: 400 } }>· { inherits_account ? `parent's` : `auto-picked` }, tap to override</small> }</span>
                         <Accounts aria-labelledby="account-label" role="radiogroup">
                             { accounts.map( entry => {
                                 const used = used_of( entry )
@@ -857,9 +863,9 @@ export function NewThreadSheet( { prefill } ) {
 
                     { /* DNS: malware-blocking Cloudflare unless picked otherwise (a fork: the parent's) */ }
                     { !host_parent && <Field>
-                        <span id="dns-label">DNS { forking && !dns && <small style={ { color: `var(--muted)`, fontWeight: 400 } }>· parent's, tap to override</small> }</span>
+                        <span id="dns-label">DNS { forking && !dns && <small style={ { color: `var(--muted)`, fontWeight: 400 } }>· parent's, tap to override</small> }{ forking && dns && <small style={ { color: `var(--muted)`, fontWeight: 400 } }>· tap again for the parent's</small> }</span>
                         <DnsChoices aria-labelledby="dns-label" role="radiogroup">
-                            { DNS.map( ( [ value, label, servers ] ) => <button aria-checked={ dns === value } key={ value } onClick={ () => set_dns( value ) } role="radio" type="button">
+                            { DNS.map( ( [ value, label, servers ] ) => <button aria-checked={ dns === value } key={ value } onClick={ () => set_dns( forking && dns === value ? null : value ) } role="radio" type="button">
                                 <span>{ label }</span>
                                 <small>{ servers }</small>
                             </button> ) }

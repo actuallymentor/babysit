@@ -442,7 +442,8 @@ export function Overlays() {
     const row_of = id => model.rows.find( row => row.thread_id === id )
 
     return <>
-        { ui.sheet && <NewThreadSheet prefill={ ui.sheet } /> }
+        { /* Keyed: switching between new thread and a fork (or two forks) starts fresh */ }
+        { ui.sheet && <NewThreadSheet key={ ui.sheet.fork || ui.sheet.repo_key || `new` } prefill={ ui.sheet } /> }
         { ui.brief && <BriefPanel /> }
         { ui.palette && <Palette /> }
         { ui.help && <Help /> }

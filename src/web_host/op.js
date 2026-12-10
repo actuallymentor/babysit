@@ -1,3 +1,4 @@
+import { readFileSync, rmSync } from 'fs'
 import { isAbsolute } from 'path'
 
 import { parse_args } from '../cli/parse.js'
@@ -9,7 +10,7 @@ import { cmd_restart } from '../cli/restart.js'
 import { cmd_resume } from '../cli/resume.js'
 import { cmd_freeze } from '../cli/freeze.js'
 import { inspect_docker_container_state, stop_docker_container } from '../docker/file_transport.js'
-import { update_session } from '../sessions/store.js'
+import { session_original_workspace, update_session } from '../sessions/store.js'
 import { archive_thread, unarchive_thread } from '../threads/archive.js'
 import { THREADS_DIR } from '../utils/paths.js'
 import { write_atomic_json } from '../web_bridge/files.js'
@@ -27,7 +28,7 @@ import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
  * `op.result` (a host-only file) so a dispatcher restart loses nothing.
  *
  *   launch   { workspace, agent, mode, yolo, clone, loop, docker, name?, account?, dns?, config_path?, babysit_id }
- *   fork     { parent_id, parent_epoch, babysit_id, agent, mode, clone, yolo?, loop?, docker?, name?, account?, dns?, model?, effort? }
+ *   fork     { parent_id, parent_epoch, babysit_id, message_path?, agent, mode, clone, yolo?, loop?, docker?, name?, account?, dns?, model?, effort? }
  *   close    { babysit_id, epoch }
  *   archive  { babysit_id, epoch, thread_id }          close + keep (clone, transcript, queue)
  *   restart  { babysit_id, epoch, force?, account? }   (`account` requests land here)
@@ -166,16 +167,26 @@ export const run_web_op = async ( op, {
     }
 
     case `fork`: {
-        // The parent must still be the live launch the web saw. No lock: a fork
-        // reads the parent, and its lifecycle (close, restart) may go on meanwhile
-        assert_live_launch( { babysit_id: op.parent_id, epoch: op.parent_epoch }, { bridge_dir, ...fence } )
-        const cmd = parse_args( fork_argv( op ) )
+        // The parent must still be the live launch the web saw, in an allowed root.
+        // No lock: a fork reads the parent, and its lifecycle may go on meanwhile
+        const parent = assert_live_launch( { babysit_id: op.parent_id, epoch: op.parent_epoch }, { bridge_dir, ...fence } )
+        authorize_workspace( session_original_workspace( parent ), { roots: roots() } )
+
+        // The person's first words, from the dispatcher's host-only file
+        let message = null
+        if( op.message_path ) {
+            if( !isAbsolute( op.message_path ) ) throw new Error( `Invalid message path` )
+            message = readFileSync( op.message_path, `utf8` )
+            rmSync( op.message_path, { force: true } )
+        }
+
         // exact_parent: the launch fenced above, never an alias or its successor
-        const session = await fork( { ...cmd, passthrough: fork_agent_args( op ), babysit_id: op.babysit_id, batch: true, exact_parent: true }, {
+        const cmd = parse_args( fork_argv( op ) )
+        const session = await fork( { ...cmd, passthrough: fork_agent_args( op ), babysit_id: op.babysit_id, batch: true, exact_parent: true, ...message && { message } }, {
             input: { isTTY: false },
         } )
-        const babysit_id = session?.babysit_id || op.babysit_id
-        return { message: `Forked into ${ session?.name || op.name || babysit_id }`, ref: { babysit_id, thread_id: session?.thread_id || babysit_id } }
+        if( !session ) throw new Error( `The fork did not start` )
+        return { message: `Forked into ${ session.name || op.name || session.babysit_id }`, ref: { babysit_id: session.babysit_id, thread_id: session.thread_id || session.babysit_id } }
     }
 
     case `close`: {

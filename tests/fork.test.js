@@ -314,6 +314,11 @@ describe( `parent tree state`, () => {
         expect( fork_prompt_notes( { filesystem: `share`, history: `native`, parent_live: false } ).join( `\n` ) ).toContain( `has ended` )
         expect( fork_prompt_notes( { filesystem: `share`, history: `native`, parent_live: true } ).join( `\n` ) ).toContain( `share /workspace` )
 
+        // The person's words come last, after the handoff they steer
+        const steered = fork_prompt_notes( { filesystem: `clone`, history: `handoff`, parent_live: true, message: `Only review` } )
+        expect( steered.at( -1 ) ).toBe( `The person who forked this session asks:\n\nOnly review` )
+        expect( steered.join( `\n` ) ).toContain( `continue that work, as directed below` )
+
     } )
 
 } )
@@ -400,6 +405,14 @@ describe( `cmd_fork`, () => {
         } )
 
         expect( started[0] ).toMatchObject( { babysit_id: `20261130-120000-aaaaaaaaaaaa`, batch: true, detached: true } )
+
+        // Exact forks need a running parent
+        await expect( capture_console( () => cmd_fork( { ...parse_args( [ `fork`, `p-1`, `--clone`, `--yes` ] ), exact_parent: true }, {
+            list_sessions_fn: async () => [],
+            list_stored_sessions_fn: () => [ parent() ],
+            start: async () => started.push( `no` ),
+            input: { isTTY: false },
+        } ) ) ).rejects.toThrow( `no longer running` )
         expect( returned ).toEqual( { babysit_id: `20261130-120000-aaaaaaaaaaaa`, name: `feature-fork` } )
 
     } )

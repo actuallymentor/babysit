@@ -27,9 +27,12 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
     const live = Boolean( session?.live )
     const frozen = session?.status === `frozen`
     // Older dispatchers refuse the `fork` kind: offer it only where the host says so
+    // Fork: offered where the dispatcher knows the kind; disabled (with why) where it would refuse
+    const { fleet } = select_model( get_state() )
     const has = flag => Boolean( session?.modifiers?.includes( flag ) )
-    // Host sandbox/mudbox threads cannot fork (their scratch dir is not the workspace)
-    const can_fork = live && Boolean( select_model( get_state() ).fleet?.host_kinds?.includes( `fork` ) ) && !( has( `host` ) && ( has( `sandbox` ) || has( `mudbox` ) ) )
+    const can_fork = live && Boolean( fleet?.host_kinds?.includes( `fork` ) )
+    const fork_blocked = !fleet?.roots?.length ? `Needs a launch root (babysit web roots add)`
+        : has( `host` ) && ( has( `sandbox` ) || has( `mudbox` ) ) ? `Host sandbox and mudbox threads cannot fork` : null
     const has_note = Boolean( row.note ?? note_of( select_model( get_state() ).prefs, row.thread_id ) )
 
     // The note editor lives in the thread view: open the thread, then edit
@@ -55,7 +58,7 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
 
         // Session: what the container does
         // A copy with its own options: history and files carry over, agent and model are picked anew
-        can_fork && { id: `fork`, group: `Session`, label: `Fork…`, icon: GitFork, run: () => set_ui( { sheet: { fork: session.session_id } } ) },
+        can_fork && { id: `fork`, group: `Session`, label: `Fork…`, icon: GitFork, run: () => set_ui( { sheet: { fork: session.session_id } } ), ...fork_blocked && { disabled: true, hint: fork_blocked } },
         live && { id: `restart`, group: `Session`, label: `Restart`, icon: RotateCcw, run: () => restart( session ) },
         live && { id: `freeze`, group: `Session`, label: frozen ? `Unfreeze` : `Freeze`, icon: frozen ? Sun : Snowflake, run: () => toggle_freeze( session ) },
         live && { id: `account`, group: `Session`, label: `Move account…`, icon: UserRound, run: () => set_ui( { account: session.session_id } ) },

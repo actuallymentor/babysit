@@ -991,6 +991,7 @@ try {
         assert.equal( fork.body.repo_key, undefined )
         assert.equal( fork.body.clone, undefined )
         assert.equal( fork.body.dns, undefined )
+        assert.equal( fork.body.account, undefined )
 
         // The fork lands as its own thread, nested under its parent
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
