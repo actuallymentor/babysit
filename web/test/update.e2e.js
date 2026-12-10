@@ -45,7 +45,7 @@ writeFileSync( state_file, JSON.stringify( {
     attachment: `detached`,
     directory: `~/babysit`,
     epoch: `update-epoch`,
-    last_message: `Ready for the next step`,
+    last_message: `## Ready\n\n${ `A long reply worth scrolling back through while an update lands. `.repeat( 120 ) }`,
     modifiers: [],
     name: `Update check`,
     protocol: 1,
@@ -102,24 +102,32 @@ try {
         const all = [ page, ...pages ]
         await Promise.all( all.map( tab => tab.evaluate( () => navigator.serviceWorker.addEventListener( `controllerchange`, () => window.taken_over = true ) ) ) )
         appendFileSync( join( static_dir, `sw.js` ), `\n// release ${ ++release }\n` )
-        await page.evaluate( () => window.dispatchEvent( new Event( `babysit-live-open` ) ) )
+        // The first goes through the app's own check (live-stream reconnect); later ones
+        // land inside its 30 s gap between checks, so they ask the worker directly
+        if( release === 1 ) await page.evaluate( () => window.dispatchEvent( new Event( `babysit-live-open` ) ) )
+        else await page.evaluate( () => navigator.serviceWorker.getRegistration().then( registration => registration.update() ) )
         await Promise.all( all.map( tab => tab.waitForFunction( () => window.taken_over || !window.old_shell, { polling: 200, timeout: 10_000 } ) ) )
     }
     const mark_old = page => page.evaluate( () => window.old_shell = true )
     const reloaded = page => page.waitForFunction( () => !window.old_shell, { polling: 200, timeout: 20_000 } )
     const still_old = async page => assert.equal( await page.evaluate( () => window.old_shell ), true )
+    // ⋯ → item, opening the Organise group when the menu nests it
+    const thread_action = async ( tab, item ) => {
+        await tab.click( `[aria-label="Thread actions"]` )
+        if( await tab.$( `[role="menu"] [data-group="Organise"]` ) ) await tab.click( `[role="menu"] [data-group="Organise"]` )
+        await tab.waitForSelector( `[role="menu"] [data-item="${ item }"]` )
+        await tab.click( `[role="menu"] [data-item="${ item }"]` )
+    }
     const pause = ms => new Promise( resolve_pause => setTimeout( resolve_pause, ms ) )
 
     const page = await open_page()
     await page.goto( origin, { waitUntil: `networkidle2` } )
 
-    // Sign in and wait for the first worker to own the page
+    // Sign in; the first worker claims this very page (no reload), which must still hear later updates
     await page.type( `input[name="access-key"]`, `update-secret` )
     await page.click( `button[type="submit"]` )
     await page.waitForSelector( `[data-sidebar]` )
-    await page.evaluate( async () => navigator.serviceWorker.ready )
-    await page.reload( { waitUntil: `networkidle2` } )
-    await page.waitForFunction( () => Boolean( navigator.serviceWorker.controller ) )
+    await page.waitForFunction( () => Boolean( navigator.serviceWorker.controller ), { polling: 100, timeout: 10_000 } )
 
     // The restore must hold up under a streaming timeline: churn the DOM every 50 ms from the next load on
     await page.evaluateOnNewDocument( () => setInterval( () => {
@@ -133,13 +141,18 @@ try {
     await page.goto( `${ origin }/t/update-session`, { waitUntil: `networkidle2` } )
     await page.waitForSelector( COMPOSER )
     await page.type( COMPOSER, `half-written reply` )
-    await page.click( `[aria-label="Thread actions"]` )
-    if( await page.$( `[role="menu"] [data-group="Organise"]` ) ) await page.click( `[role="menu"] [data-group="Organise"]` )
-    await page.waitForSelector( `[role="menu"] [data-item="labels"]` )
-    await page.click( `[role="menu"] [data-item="labels"]` )
+    await thread_action( page, `labels` )
     await page.waitForSelector( LABEL )
     await page.type( LABEL, `plan the migration` )
     await page.$eval( LABEL, field => field.setSelectionRange( 4, 9 ) )
+
+    // Read back up the transcript (the label sheet stays open over it)
+    const THREAD = `[data-transcript]`
+    const scrollable = await page.$eval( THREAD, pane => {
+        pane.scrollTop = 0
+        return pane.scrollHeight - pane.clientHeight
+    } )
+    assert.ok( scrollable > 200, `the fixture thread must be long enough to scroll (${ scrollable } px)` )
 
     // A visible page with no natural break (reading, a pause in typing) is never swapped under the person
     await mark_old( page )
@@ -157,11 +170,35 @@ try {
     assert.deepEqual( await page.$eval( LABEL, field => [ field.selectionStart, field.selectionEnd ] ), [ 4, 9 ] )
     assert.equal( await page.$eval( COMPOSER, field => field.value ), `half-written reply` )
 
+    // Still reading where they were, not yanked to the latest reply
+    await page.waitForFunction( selector => document.querySelector( selector )?.scrollTop < 50, { polling: 100, timeout: 5_000 }, THREAD )
+    await pause( 1_500 )
+    assert.ok( await page.$eval( THREAD, pane => pane.scrollTop ) < 50, `the transcript must stay where it was read` )
+
     // React state follows the restored value: typing edits what is shown
     await page.type( LABEL, `!` )
     assert.equal( await page.$eval( LABEL, field => field.value ), `plan!migration` )
     await page.keyboard.press( `Escape` )
     await page.waitForFunction( selector => !document.querySelector( selector ), {}, LABEL )
+
+    // ── 1b. A half-written note and an open thread dialog (component state) come back too ──
+
+    const NOTE = `textarea[aria-label="Note to self"]`
+    await thread_action( page, `note` )
+    await page.waitForSelector( NOTE )
+    await page.type( NOTE, `check the flaky test` )
+    await thread_action( page, `info` )
+    await page.waitForSelector( `dialog[open][aria-label="Thread info"], dialog[open] h2` )
+    await mark_old( page )
+    await redeploy( page )
+    await hide( page )
+    await reloaded( page )
+    await page.waitForFunction( selector => document.querySelector( selector )?.value === `check the flaky test`, { polling: 100, timeout: 5_000 }, NOTE )
+    await page.waitForFunction( () => [ ...document.querySelectorAll( `dialog[open]` ) ].some( dialog => dialog.textContent.includes( `Thread info` ) ), { polling: 100, timeout: 5_000 } )
+    await set_visibility( page, `visible` )
+    await page.bringToFront()
+    await page.keyboard.press( `Escape` )
+    await page.keyboard.press( `Escape` )
 
     // ── 2. A second tab types through the first tab's swap, then follows with its text ──
 
@@ -194,6 +231,8 @@ try {
     await hide( other )
     await reloaded( other )
     await other.waitForFunction( selector => document.querySelector( selector )?.value === `typed through the update`, { polling: 100, timeout: 5_000 }, COMPOSER )
+    // Its text comes from the per-thread draft; focus still comes back from the snapshot
+    await other.waitForFunction( selector => document.activeElement === document.querySelector( selector ), { polling: 100, timeout: 5_000 }, COMPOSER )
 
     // A restored draft is the person's once they act: Send clears it for good
     const send = await other.evaluateHandle( selector => document.querySelector( selector ).closest( `form` ).querySelector( `button[type="submit"]` ), COMPOSER )

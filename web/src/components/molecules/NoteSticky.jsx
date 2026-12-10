@@ -5,6 +5,7 @@ import { MAX_NOTE_CHARACTERS, note_cap, note_of, set_note } from '../../modules/
 import { NoteText } from './NoteText.jsx'
 import { get_state, set_ui, use_store } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
+import { use_draft } from '../../hooks/use_draft.js'
 import { ago } from '../../modules/format.js'
 
 // A post-it: warm fill, no border, sits under the thread header
@@ -86,7 +87,12 @@ export function NoteSticky( { thread_id } ) {
     const model = use_model()
     const note = note_of( model.prefs, thread_id )
     const editing = use_store( state => state.ui.note_edit === thread_id )
-    const [ draft, set_draft ] = useState( `` )
+    // The open edit, `{ base, text }`: base is the note it started from. Kept across
+    // an update reload (use_draft); closing the editor drops it
+    const [ edit, set_edit ] = use_draft( `note:${ thread_id }`, null )
+    // Until the open effect seeds it, the editor shows the saved note (no blank first frame)
+    const draft = edit?.text ?? note?.text ?? ``
+    const set_draft = text => set_edit( current => ( { base: current?.base ?? note?.text ?? ``, text } ) )
     const draft_ref = useRef( draft )
     draft_ref.current = draft
     const field = useRef( null )
@@ -100,7 +106,7 @@ export function NoteSticky( { thread_id } ) {
     const live = use_store( state => state.received_at > 0 )
     const cap = note_cap( model.fleet, live )
     const waiting = useRef( false )
-    const started_with = useRef( `` )
+    const started_with = edit?.base ?? note?.text ?? ``
     const [ refused, set_refused ] = useState( false )
 
     // Remembered per thread; the view keys this component by thread
@@ -127,12 +133,16 @@ export function NoteSticky( { thread_id } ) {
         return () => observer.disconnect()
     }, [ note?.text, open, editing ] )
 
-    // Opening the editor starts from the current note and focuses the field
+    // Opening the editor focuses the field; closing it (save, Escape, elsewhere)
+    // drops the edit, so the next one starts from the saved note again
     useEffect( () => {
-        if( !editing ) return
-        started_with.current = note?.text || ``
+        if( !editing ) {
+            set_edit( null )
+            return
+        }
         waiting.current = !live
-        set_draft( started_with.current )
+        // An edit brought back by an update reload stays as it was
+        if( !edit ) set_edit( { base: note?.text || ``, text: note?.text || `` } )
         set_refused( false )
         requestAnimationFrame( () => field.current?.focus() )
     }, [ editing ] )
@@ -143,10 +153,9 @@ export function NoteSticky( { thread_id } ) {
     useEffect( () => {
         if( !editing || !waiting.current || !live ) return
         waiting.current = false
-        if( !note?.text || note.text === started_with.current ) return
-        const typed = draft.trim() && draft !== started_with.current
-        started_with.current = note.text
-        set_draft( typed ? `${ note.text }\n\n${ draft }` : note.text )
+        if( !note?.text || note.text === started_with ) return
+        const typed = draft.trim() && draft !== started_with
+        set_edit( { base: note.text, text: typed ? `${ note.text }\n\n${ draft }` : note.text } )
     }, [ live, note?.text ] )
 
     const stop = () => set_ui( { note_edit: null } )
@@ -156,7 +165,7 @@ export function NoteSticky( { thread_id } ) {
     const save = async event => {
         event?.preventDefault()
         // Untouched: nothing to save (and nothing to delete)
-        if( draft.trim() === started_with.current.trim() || draft.trim() === ( note?.text || `` ) ) return stop()
+        if( draft.trim() === started_with.trim() || draft.trim() === ( note?.text || `` ) ) return stop()
         if( draft.trim().length > cap ) return set_refused( true )
         // A refused save (toast already shown) keeps the draft open
         // Closes only the editor it was saved from, and only if nothing was typed meanwhile

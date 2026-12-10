@@ -4,10 +4,12 @@ import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
+import { hold_updates } from '../../modules/api.js'
 import { await_request, can, host_op, message_op, new_request_id, queue_op, send_op } from '../../modules/data.js'
 import { remember_send, submit, toast } from '../../modules/store.js'
 import { confirm, unsnooze } from '../../modules/actions.js'
 import { has_due_items, hold_reason } from '../../modules/queue_hold.js'
+import { use_draft } from '../../hooks/use_draft.js'
 import { clock, countdown, thread_message_text, thread_sender } from '../../modules/format.js'
 import { loop_run_prompts } from '../../modules/loop_run.js'
 import { use_clock } from '../../hooks/use_clock.js'
@@ -196,7 +198,8 @@ export function QueueChip( { queue, session, open, toggle } ) {
  */
 export function QueuePanel( { session, thread_id, queue, close } ) {
 
-    const [ editing, set_editing ] = useState( null )
+    // A half-edited queued message stays with the tab (an update reload keeps it)
+    const [ editing, set_editing ] = use_draft( `queue-edit:${ thread_id }`, null )
     const [ drag, set_drag ] = useState( null )
     // The item Send now is moving, so a double click can't send it twice
     const [ skipping, set_skipping ] = useState( null )
@@ -240,6 +243,8 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
         if( skipping ) return
         if( session.blocked === `unknown` && !await confirm( { title: `Send now?`, body: `${ session.agent === `claude` ? `Claude` : `The agent` }'s input box may hold unsent text; this message is typed after it.`, action: `Send now` } ) ) return
         set_skipping( item.id )
+        // Remove → send → maybe restore: an update reload in a gap would lose the item
+        const release = hold_updates()
         try {
             const fail = message => toast( `Send now: ${ message }`, { error: true } )
             if( item.trigger !== `repeat` ) {
@@ -266,6 +271,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
         } catch ( error ) {
             toast( `Send now: ${ error.message }`, { error: true } )
         } finally {
+            release()
             set_skipping( null )
         }
     }

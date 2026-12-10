@@ -2,6 +2,7 @@
  * Thread actions shared by menus, keyboard shortcuts, the palette and bulk
  * select. Each maps to exactly one request kind; consequential ones confirm.
  */
+import { hold_updates } from './api.js'
 import { action_op, can_act, keys_op, launch_ref, send_op } from './data.js'
 import { get_state, host, override_session, patch_prefs, set_ui, submit, toast } from './store.js'
 import { select_model } from './triage.js'
@@ -210,6 +211,8 @@ export const type_keys = ( session, keys ) => {
     line.buffer.push( ...keys )
     if( line.busy ) return
     line.busy = true
+    // Buffered keys must reach the terminal before an update reload
+    const release = hold_updates()
 
     const drain = async () => {
         while( line.buffer.length ) {
@@ -220,6 +223,7 @@ export const type_keys = ( session, keys ) => {
             await new Promise( resolve => setTimeout( resolve, TYPE_GAP_MS ) )
         }
         line.busy = false
+        release()
     }
     drain()
 }

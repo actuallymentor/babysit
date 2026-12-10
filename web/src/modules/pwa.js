@@ -1,4 +1,5 @@
 import { registerSW } from 'virtual:pwa-register'
+import { writes_in_flight } from './api.js'
 import { capture_resume } from './resume.js'
 import { get_state } from './store.js'
 
@@ -35,38 +36,46 @@ const watch_for_updates = registration => {
 
 // ── When to swap ────────────────────────────────────────────────────
 
-// What the person is doing; programmatic scrolling (timeline pinning) is not them
-const activity = { at: Date.now(), typed_at: 0, nav_at: 0, composing: false, pressing: false }
+// The last keystroke, the last touch of any kind, the last move to another page,
+// and whether an IME composition or a press is under way right now
+const activity = { typed_at: 0, at: Date.now(), nav_at: 0, composing: false, pressing: false }
 
 const track_activity = () => {
-    const touch = () => activity.at = Date.now()
-    const type = () => Object.assign( activity, { at: Date.now(), typed_at: Date.now() } )
     const options = { capture: true, passive: true }
-    ;[ `wheel`, `touchmove` ].forEach( name => window.addEventListener( name, touch, options ) )
-    ;[ `keydown`, `input` ].forEach( name => window.addEventListener( name, type, options ) )
-    window.addEventListener( `pointerdown`, () => Object.assign( activity, { pressing: true, at: Date.now() } ), options )
-    window.addEventListener( `pointerup`, () => Object.assign( activity, { pressing: false, at: Date.now() } ), options )
+    const touched = event => {
+        if( !event.isTrusted ) return
+        activity.at = Date.now()
+        if( event.type === `keydown` || event.type === `input` ) activity.typed_at = activity.at
+    }
+    for( const type of [ `keydown`, `input`, `pointerdown`, `wheel`, `touchstart` ] ) window.addEventListener( type, touched, options )
+    window.addEventListener( `pointerdown`, () => activity.pressing = true, options )
+    window.addEventListener( `pointerup`, () => activity.pressing = false, options )
     window.addEventListener( `pointercancel`, () => activity.pressing = false, options )
     window.addEventListener( `compositionstart`, () => activity.composing = true, options )
-    window.addEventListener( `compositionend`, () => Object.assign( activity, { composing: false, at: Date.now() } ), options )
+    window.addEventListener( `compositionend`, () => activity.composing = false, options )
 }
 
 /**
- * One rule for every tab:
- * - never with a yes/no question open (its answer is a live callback) or
- *   unsent attachments on screen (`data-unsaved`), nor mid-IME or mid-press
- * - a hidden page goes at once
- * - a visible one goes with a navigation: right after moving to another
- *   page (NAV_WINDOW_MS, unless typing started), the reload reads as part of
- *   that page load. Or, as a last resort, after IDLE_MS untouched. Reading
- *   never counts as a break, so a page never reloads under someone's eyes.
+ * One rule for every tab. Drafts and open dialogs live in state that survives
+ * the reload (use_draft, resume.js), so the gate only waits out what can't:
+ * - a yes/no question (its answer is a live callback), an editor marked
+ *   `data-unsaved` (attachments mid-upload, a rename that saves on blur, the
+ *   New thread / Restart / Snooze sheets whose picks live only in the sheet…),
+ *   a write on the wire, a launch or host result still awaited
+ * Then: a hidden page goes at once; a visible one never mid-IME or mid-press,
+ * and goes as it moves to another
+ * page (NAV_WINDOW_MS, unless typing started), so the reload reads as part of
+ * that page load, or once nobody touched it for IDLE_MS (a window left open).
+ * A page someone is reading or typing in never reloads under them.
  */
 const can_swap = () => {
-    if( get_state().ui.confirm || document.querySelector( `[data-unsaved]` ) ) return false
+    const { ui, launches, follows } = get_state()
+    if( ui.confirm || document.querySelector( `[data-unsaved]` ) || writes_in_flight() ) return false
+    if( launches.length || Object.keys( follows ).length ) return false
     if( document.visibilityState === `hidden` ) return true
     if( activity.composing || activity.pressing ) return false
-    const just_moved = Date.now() - activity.nav_at < NAV_WINDOW_MS && activity.typed_at <= activity.nav_at
-    return just_moved || Date.now() - activity.at >= IDLE_MS
+    if( Date.now() - activity.at > IDLE_MS ) return true
+    return Date.now() - activity.nav_at < NAV_WINDOW_MS && activity.typed_at <= activity.nav_at
 }
 
 // ── Applying updates ────────────────────────────────────────────────
@@ -84,9 +93,10 @@ let poller = 0
 
 const attempt = () => {
     if( !reload_wanted || reloading || !can_swap() ) return
+    // Storage refused the snapshot: keep the page rather than lose what is open
+    if( !capture_resume( get_state().ui ) ) return
     reloading = true
     window.clearInterval( poller )
-    capture_resume( get_state().ui )
     window.location.reload()
 }
 
@@ -108,9 +118,19 @@ export const register_pwa = () => {
     track_activity()
     document.addEventListener( `visibilitychange`, attempt )
 
-    // A first install has no previous controller: nothing to reload from
-    if( `serviceWorker` in navigator && navigator.serviceWorker.controller ) {
-        navigator.serviceWorker.addEventListener( `controllerchange`, want_reload )
+    // Every takeover means a new version, except the first claim of a page
+    // that loaded with no worker at all (first visit, after force_update): that
+    // worker serves the very build this page runs. A hard reload also boots
+    // uncontrolled, but its registration is already active: its next takeover is real.
+    if( `serviceWorker` in navigator ) {
+        let baseline = false
+        if( !navigator.serviceWorker.controller ) navigator.serviceWorker.getRegistration()
+            .then( registration => baseline = !registration?.active )
+            .catch( () => undefined )
+        navigator.serviceWorker.addEventListener( `controllerchange`, () => {
+            if( baseline ) baseline = false
+            else want_reload()
+        } )
     }
 
     update_app = registerSW( {

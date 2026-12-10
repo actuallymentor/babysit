@@ -246,7 +246,7 @@ export function Shell( { menu, children } ) {
                 { gear }
             </SideFoot>
         </Sidebar>
-        <Main $thread={ Boolean( thread_match ) } data-resume-scroll="main">
+        <Main $thread={ Boolean( thread_match ) }>
             { /* Definite height on every route: the board fills it, the thread view scrolls inside it */ }
             <div style={ { display: `grid`, gridTemplateRows: `auto minmax(0, 1fr)`, height: `100%`, minHeight: 0 } }>
                 <StaleBar />
@@ -267,7 +267,7 @@ export function Shell( { menu, children } ) {
             <span style={ { display: `flex`, gap: `0.25rem` } }>{ threads_tab && !search_open && <SearchButton /> }{ gear }</span>
         </TopBar> }
         <StaleBar />
-        <PhoneMain $thread={ in_thread } data-resume-scroll="main">{ children }</PhoneMain>
+        <PhoneMain $thread={ in_thread }>{ children }</PhoneMain>
         { in_thread ? <div /> : <Tabs aria-label="Main">
             <NavLink aria-label="Board" end to="/"><LayoutDashboard aria-hidden="true" strokeWidth={ 1.5 } />{ needs > 0 && <Count>{ needs }</Count> }</NavLink>
             <NavLink aria-label="Threads" to="/threads"><MessagesSquare aria-hidden="true" strokeWidth={ 1.5 } /></NavLink>
