@@ -40,3 +40,16 @@ test( `note_parts: links become parts, trailing punctuation stays text`, async (
     // Only http(s): no javascript: or other schemes
     assert.deepEqual( note_parts( `javascript:alert(1)` ), [ { text: `javascript:alert(1)` } ] )
 } )
+
+test( `note_parts: a link keeps a ")" it opened, a wrapping one stays text`, async () => {
+    const { note_parts } = await import( '../src/modules/notes.js' )
+    assert.deepEqual( note_parts( `see https://en.wikipedia.org/wiki/Foo_(bar) ok` )[ 1 ], { text: `https://en.wikipedia.org/wiki/Foo_(bar)`, url: `https://en.wikipedia.org/wiki/Foo_(bar)` } )
+    assert.deepEqual( note_parts( `(see https://x.com/a)` ), [ { text: `(see ` }, { text: `https://x.com/a`, url: `https://x.com/a` }, { text: `)` } ] )
+} )
+
+test( `note_cap: 2000 only on hosts advertising long_notes, 500 otherwise and while loading`, async () => {
+    const { note_cap } = await import( '../src/modules/notes.js' )
+    assert.equal( note_cap( { host_features: [ `prompts`, `sections`, `long_notes` ] } ), 2_000 )
+    assert.equal( note_cap( { host_features: [ `prompts`, `sections` ] } ), 500 )
+    assert.equal( note_cap( null ), 500 )
+} )

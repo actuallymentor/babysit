@@ -1394,18 +1394,45 @@ try {
         await click_text( page, `section[aria-label="Note to self"] button`, `Show less` )
         await page.waitForSelector( `section[aria-label="Note to self"] p[data-clamped]` )
 
-        // Sidebar row carries a note mark; hovering it shows the note
+        // Keyboard focus on a link hidden by the clamp expands the note
+        await page.focus( `section[aria-label="Note to self"] a[href="https://example.com/swipe-spec"]` )
+        await page.waitForFunction( () => !document.querySelector( `section[aria-label="Note to self"] p[data-clamped]` ) )
+        await click_text( page, `section[aria-label="Note to self"] button`, `Show less` )
+
+        // Sidebar rows carry a note mark. The open thread's row shows no peek (its post-it is on screen)
         await page.waitForSelector( `[data-sidebar] [data-thread="th-done"] [data-note-mark]` )
         await page.hover( `[data-sidebar] [data-thread="th-done"] strong` )
-        await page.waitForFunction( () => document.querySelector( `[data-note-peek]` )?.textContent.includes( `twitchy` ) )
-        await page.mouse.move( 900, 600 )
+        await new Promise( resolve => setTimeout( resolve, 600 ) )
+        assert.equal( await page.$( `[data-note-peek]` ), null )
+
+        // Another row's peek: title, facts and the note, standing in for the tooltip; scrolling hides it
+        await page.hover( `[data-sidebar] [data-thread="th-stuck"] strong` )
+        await page.waitForFunction( () => document.querySelector( `[data-note-peek]` )?.textContent.includes( `check the deploy` ) )
+        assert.match( await text_of( page, `[data-note-peek]` ), /Fix cast session sync drift/ )
+        await page.$eval( `[data-sidebar]`, sidebar => sidebar.dispatchEvent( new Event( `scroll` ) ) )
         await page.waitForFunction( () => !document.querySelector( `[data-note-peek]` ) )
+        await page.mouse.move( 900, 600 )
 
         // n opens the editor on the open thread (outside a field)
         await page.evaluate( () => document.activeElement?.blur() )
         await page.keyboard.press( `n` )
         await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
         assert.equal( await page.$eval( `section[aria-label="Note to self"] textarea[data-note]`, field => field.value ), long )
+        await click_text( page, `section[aria-label="Note to self"] button`, `Cancel` )
+    } )
+
+    await step( `notes on a host without long_notes cap at 500 (editor and archive dialog)`, async () => {
+        fixture.set_fleet( { host_features: [ `prompts`, `sections` ] } )
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `header button[aria-label="Add note (n)"]` )
+        await page.waitForFunction( () => !document.querySelector( `[data-note-sticky]` ) )
+        await page.click( `header button[aria-label="Add note (n)"]` )
+        await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
+        assert.equal( await page.$eval( `section[aria-label="Note to self"] textarea[data-note]`, field => field.maxLength ), 500 )
+        await click_text( page, `section[aria-label="Note to self"] button`, `Cancel` )
+        fixture.set_fleet( { host_features: [ `prompts`, `sections`, `long_notes` ] } )
+        await page.click( `header button[aria-label="Add note (n)"]` )
+        await page.waitForFunction( () => document.querySelector( `section[aria-label="Note to self"] textarea[data-note]` )?.maxLength === 2_000 )
         await click_text( page, `section[aria-label="Note to self"] button`, `Cancel` )
     } )
 
