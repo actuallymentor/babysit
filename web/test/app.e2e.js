@@ -949,6 +949,65 @@ try {
         await reader.tab.close()
     } )
 
+    await step( `fork: thread menu opens a prefilled sheet; model and effort ride the fork request`, async () => {
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        await page.click( `[aria-label="Thread actions"]` )
+        await click_text( page, `[role="menuitem"]`, `Session` )
+        await click_text( page, `[role="menuitem"]`, `Fork…` )
+        await page.waitForFunction( () => document.querySelector( `dialog[open]` )?.textContent.includes( `Fork of` ) )
+
+        // Starts as the parent: its agent, model and effort; no repo picker, no clone switch
+        assert.equal( await page.$( `dialog input[aria-label="Search repos"]` ), null )
+        assert.equal( await page.$eval( `#fork-model`, input => input.value ), `opus` )
+        assert.equal( await page.$eval( `dialog [aria-label="Agent"] [aria-checked="true"]`, button => button.textContent ), `Claude` )
+        assert.equal( await page.$eval( `dialog [aria-label="Effort"] [aria-checked="true"]`, button => button.textContent ), `medium` )
+        await page.waitForFunction( () => document.activeElement?.id === `first-message` )
+
+        // A switched agent drops the parent's model; a bad id blocks the button
+        await click_text( page, `dialog [role="radio"]`, `Codex` )
+        assert.equal( await page.$eval( `#fork-model`, input => input.value ), `` )
+        await page.type( `#fork-model`, `--yolo` )
+        await page.waitForFunction( () => document.querySelector( `dialog button[type="submit"]` ).disabled )
+        await page.$eval( `#fork-model`, input => input.select() )
+        await page.keyboard.type( `gpt-6.1-mini` )
+        await click_text( page, `dialog [aria-label="Effort"] [role="radio"]`, `high` )
+        await page.type( `#first-message`, `Try it on Codex` )
+        await click_text( page, `dialog button[type="submit"]`, `Fork` )
+
+        const fork = await posted( request => request.body?.kind === `fork` )
+        assert.equal( fork.body.babysit_id, `bs-run` )
+        assert.ok( fork.body.epoch )
+        assert.equal( fork.body.agent, `codex` )
+        assert.equal( fork.body.model, `gpt-6.1-mini` )
+        assert.equal( fork.body.effort, `high` )
+        assert.equal( fork.body.message, `Try it on Codex` )
+        assert.equal( fork.body.yolo, true )
+        assert.equal( fork.body.repo_key, undefined )
+        assert.equal( fork.body.clone, undefined )
+
+        // The fork lands as its own thread, nested under its parent
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        const deadline = Date.now() + 10_000
+        let landed = null
+        while( !( landed = fixture.state.results.find( result => result.request_id === fork.body.request_id && result.state === `done` ) ) && Date.now() < deadline ) await wait( 50 )
+        assert.ok( landed, `fork never landed` )
+        assert.equal( fixture.state.sessions.find( session => session.thread_id === landed.ref.thread_id )?.forked_from, `th-run` )
+        await page.waitForSelector( `aside [data-thread="${ landed.ref.thread_id }"]` )
+        assert.equal( await page.$( `[data-thread="pending-${ fork.body.request_id }"]` ), null )
+
+        // An older dispatcher without the kind: no Fork… item
+        fixture.set_fleet( { host_kinds: [ `launch`, `close` ] } )
+        await wait( 1_500 )
+        await page.click( `[aria-label="Thread actions"]` )
+        await click_text( page, `[role="menuitem"]`, `Session` )
+        await wait( 100 )
+        assert.equal( await page.evaluate( () => [ ...document.querySelectorAll( `[role="menuitem"]` ) ].some( item => item.textContent.includes( `Fork` ) ) ), false )
+        await page.keyboard.press( `Escape` )
+        fixture.set_fleet( { host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `prefs`, `notify`, `ask`, `queue`, `account` ] } )
+        await wait( 1_500 )
+    } )
+
     await step( `close always confirms (thread menu)`, async () => {
         const open_close = async () => {
             await page.click( `[aria-label="Thread actions"]` )

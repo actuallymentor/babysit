@@ -2,6 +2,8 @@ import { isAbsolute } from 'path'
 
 import { parse_args } from '../cli/parse.js'
 import { cmd_start } from '../cli/start.js'
+import { cmd_fork } from '../cli/fork.js'
+import { get_agent } from '../agents/index.js'
 import { close_session, cmd_recover } from '../cli/recover.js'
 import { cmd_restart } from '../cli/restart.js'
 import { cmd_resume } from '../cli/resume.js'
@@ -25,6 +27,7 @@ import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
  * `op.result` (a host-only file) so a dispatcher restart loses nothing.
  *
  *   launch   { workspace, agent, mode, yolo, clone, loop, docker, name?, account?, dns?, config_path?, babysit_id }
+ *   fork     { parent_id, parent_epoch, babysit_id, agent, mode, clone, yolo?, loop?, docker?, name?, account?, dns?, model?, effort? }
  *   close    { babysit_id, epoch }
  *   archive  { babysit_id, epoch, thread_id }          close + keep (clone, transcript, queue)
  *   restart  { babysit_id, epoch, force?, account? }   (`account` requests land here)
@@ -34,7 +37,7 @@ import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
  *   dismiss  { babysit_id }                              closes an interrupted launch so it is never recovered
  */
 
-export const OP_KINDS = [ `launch`, `close`, `archive`, `restart`, `freeze`, `resume`, `recover`, `dismiss` ]
+export const OP_KINDS = [ `launch`, `fork`, `close`, `archive`, `restart`, `freeze`, `resume`, `recover`, `dismiss` ]
 
 // The child already holds the lifecycle lock when it calls close_session
 const held = () => () => {}
@@ -78,6 +81,39 @@ export const launch_argv = op => [
 ]
 
 /**
+ * Babysit argv for a web fork: `babysit fork <id> <agent> [flags]`. Switches
+ * are explicit both ways, or the parent's would carry over.
+ * @param {Object} op - Fork op
+ * @returns {string[]}
+ */
+export const fork_argv = op => [
+    `fork`, op.parent_id, op.agent,
+    `--${ op.mode || `regular` }`,
+    ...[ `yolo`, `loop`, `docker` ].filter( flag => op[ flag ] !== undefined ).map( flag => op[ flag ] ? `--${ flag }` : `--no-${ flag }` ),
+    ...op.clone ? [ `--clone` ] : [],
+    ...op.name ? [ `--name=${ op.name }` ] : [],
+    ...op.account ? [ `--account=${ op.account }` ] : [],
+    ...op.dns ? [ `--dns=${ op.dns }` ] : [],
+    // Never asks: the default filesystem, and the parent keeps running
+    `--yes`,
+]
+
+/**
+ * Agent arguments for a web fork's model and effort, through the agent's own
+ * flags. Set as passthrough directly: the CLI parser would mistake Codex's
+ * `-c` for a Babysit flag.
+ * @param {Object} op - Fork op
+ * @returns {string[]}
+ */
+export const fork_agent_args = op => {
+    const { flags } = get_agent( op.agent )
+    return [
+        ...op.model ? flags.model( op.model ) : [],
+        ...op.effort && flags.effort ? flags.effort( op.effort ) : [],
+    ]
+}
+
+/**
  * Run one operation.
  * @param {Object} op - See the table above
  * @param {Object} [seams] - CLI entry points and readers, for tests
@@ -85,6 +121,7 @@ export const launch_argv = op => [
  */
 export const run_web_op = async ( op, {
     start = cmd_start,
+    fork = cmd_fork,
     close = close_session,
     restart = cmd_restart,
     resume = cmd_resume,
@@ -126,6 +163,19 @@ export const run_web_op = async ( op, {
         const session = await start( { ...cmd, detached: true, batch: true, babysit_id: op.babysit_id, flags: { ...cmd.flags, yes: true } } )
         const babysit_id = session?.babysit_id || op.babysit_id
         return { message: `Started ${ op.name || op.agent }`, ref: { babysit_id, thread_id: session?.thread_id || babysit_id } }
+    }
+
+    case `fork`: {
+        // The parent must still be the live launch the web saw. No lock: a fork
+        // reads the parent, and its lifecycle (close, restart) may go on meanwhile
+        assert_live_launch( { babysit_id: op.parent_id, epoch: op.parent_epoch }, { bridge_dir, ...fence } )
+        const cmd = parse_args( fork_argv( op ) )
+        const session = await fork( { ...cmd, passthrough: fork_agent_args( op ), babysit_id: op.babysit_id, batch: true }, {
+            input: { isTTY: false },
+            ask: async () => `n`,
+        } )
+        const babysit_id = session?.babysit_id || op.babysit_id
+        return { message: `Forked into ${ session?.name || op.name || babysit_id }`, ref: { babysit_id, thread_id: session?.thread_id || babysit_id } }
     }
 
     case `close`: {

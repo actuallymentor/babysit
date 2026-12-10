@@ -405,13 +405,14 @@ const LAUNCH_PENDING_MS = 5 * 60_000
  * Launch a thread without leaving the page: the new thread shows at once in
  * the sidebar and on the board as a "Starting…" row, until its session goes
  * live, the host refuses it, or LAUNCH_PENDING_MS pass.
- * @param {Object} fields - `launch` request fields (repo_key, agent, name?, message?, …)
- * @param {Object} placeholder - What the row shows: `{ directory, title }`
+ * @param {Object} fields - `launch` (or `fork`) request fields (repo_key, agent, name?, message?, …)
+ * @param {Object} placeholder - What the row shows: `{ directory, title, repo_key?, forked_from? }`
  * @param {string} label - Human name for toasts
+ * @param {string} [kind=launch] - Host request kind: `launch` or `fork`
  * @returns {Promise<Object>} Server reply
  */
-export const launch = async ( fields, placeholder, label ) => {
-    const operation = host_op( `launch`, fields )
+export const launch = async ( fields, placeholder, label, kind = `launch` ) => {
+    const operation = host_op( kind, fields )
     const { request_id } = operation.body
     set_state( { launches: [ ...state.launches, { request_id, at: Date.now(), thread_id: null, fields, ...placeholder } ] } )
     try {

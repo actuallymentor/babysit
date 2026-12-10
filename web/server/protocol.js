@@ -48,6 +48,8 @@ export const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 // or their own picker labels (`Opus 4.6`, `Opus (1M context)`). Host and server share it.
 export const SETTING_LABEL = /^[\w./:@[\]-][\w ./:@[\]()-]{0,63}$/
 export const setting_label = value => typeof value === `string` && SETTING_LABEL.test( value ) ? value : null
+// A model or effort a fork launches with: one CLI argument, never an option (no leading dash, no spaces)
+export const LAUNCH_SETTING = /^[\w.@[][\w./:@[\]-]{0,63}$/
 export const UNSAFE_INPUT_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 
 export const MONITOR_KINDS = [ `text`, `action`, `keys`, `queue`, `report` ]
@@ -69,7 +71,7 @@ export const QUEUE_TRIGGERS = [ `idle`, `at`, `repeat` ]
 export const QUEUE_BUSY = [ `wait`, `interrupt`, `now` ]
 export const QUEUE_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
 
-export const HOST_KINDS = [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue` ]
+export const HOST_KINDS = [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue` ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 // Container DNS presets (src/docker/dns.js)
@@ -393,6 +395,8 @@ export const validate_monitor_request = request => {
 
 const HOST_SHAPES = {
     launch: [ [ `repo_key`, `agent` ], [ `mode`, `yolo`, `clone`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `preset_id` ] ],
+    // Copies a live thread (history + files) into a new one with its own options
+    fork: [ [ `babysit_id`, `epoch`, `agent` ], [ `mode`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `model`, `effort` ] ],
     close: [ [ `babysit_id`, `epoch` ], [] ],
     resume: [ [ `thread_id` ], [] ],
     recover: [ [ `babysit_id` ], [] ],
@@ -434,10 +438,13 @@ export const validate_host_request = request => {
         if( request[ key ] !== undefined && typeof request[ key ] !== `boolean` ) fail( `Invalid ${ key }` )
     }
 
-    if( kind === `launch` ) {
+    if( kind === `launch` || kind === `fork` ) {
         if( !is_one_of( request.agent, AGENTS ) ) fail( `Unsupported agent` )
         if( request.mode !== undefined && !is_one_of( request.mode, MODES ) ) fail( `Unsupported mode` )
         if( request.clone && request.mode && request.mode !== `regular` ) fail( `Clone needs regular mode` )
+        for( const key of [ `model`, `effort` ] ) {
+            if( request[ key ] !== undefined && ( typeof request[ key ] !== `string` || !LAUNCH_SETTING.test( request[ key ] ) ) ) fail( `Invalid ${ key }` )
+        }
         if( request.name !== undefined ) checked_name( request.name )
         if( request.account !== undefined ) checked_name( request.account, `Account` )
         if( request.dns !== undefined && !is_one_of( request.dns, DNS ) ) fail( `Unsupported DNS preset` )

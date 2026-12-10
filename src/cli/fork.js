@@ -454,8 +454,9 @@ export const fork_prompt_notes = ( { filesystem, history, parent_branch, clone_b
 
 /**
  * Fork a session into a fresh launch that keeps (or summarises) its chat.
- * @param {Object} cmd - Parsed fork command { session_id, agent, flags, passthrough }
+ * @param {Object} cmd - Parsed fork command { session_id, agent, flags, passthrough, babysit_id?, batch? }
  * @param {Object} [deps] - Seams for tests
+ * @returns {Promise<Object|undefined>} The fork's record when not attaching
  */
 export const cmd_fork = async ( cmd, {
     list_sessions_fn = list_sessions,
@@ -638,6 +639,9 @@ export const cmd_fork = async ( cmd, {
         passthrough,
         fork,
         detached: true,
+        // The web dispatcher picks the fork's id up front and never prompts
+        ... cmd.babysit_id && { babysit_id: cmd.babysit_id },
+        ... cmd.batch && { batch: true },
     } ).finally( () => {
         restore_environment()
         rmSync( fork_dir, { recursive: true, force: true } )
@@ -655,7 +659,10 @@ export const cmd_fork = async ( cmd, {
     }
 
     console.log( `Forked ${ label } → ${ session.name || session.babysit_id }` )
-    if( !input.isTTY ) return console.log( `Attach with:\n\nbabysit open ${ session.babysit_id }\n` )
+    if( !input.isTTY ) {
+        console.log( `Attach with:\n\nbabysit open ${ session.babysit_id }\n` )
+        return session
+    }
 
     // Like `babysit open`: the shell lands in the base directory (never a clone) and stays there after detaching
     follow( session_original_workspace( session ) )

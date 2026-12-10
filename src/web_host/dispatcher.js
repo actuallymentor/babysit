@@ -2,10 +2,10 @@ import { randomUUID } from 'crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'fs'
 import { join } from 'path'
 
-import { has_accounts } from '../agents/index.js'
+import { get_agent, has_accounts } from '../agents/index.js'
 import { dismiss_ask, read_asks, respond_ask } from '../asks/store.js'
 import { acquire_session_lock } from '../sessions/lock.js'
-import { generate_session_id, list_stored_sessions, load_session, session_original_workspace, update_session } from '../sessions/store.js'
+import { generate_session_id, list_stored_sessions, load_session, session_original_workspace, session_runtime, update_session } from '../sessions/store.js'
 import { list_sessions } from '../tmux/session.js'
 import { claim_due_wakes, read_archived, schedule_wake, unarchive_thread } from '../threads/archive.js'
 import { thread_id_of } from '../threads/identity.js'
@@ -45,8 +45,8 @@ const OP_FILE_TTL_MS = 7 * 24 * 60 * 60_000
 // Scheduled wakes need minute precision, not a meta scan every second
 const WAKE_SCAN_MS = 30_000
 
-const FENCED = [ `close`, `restart`, `account`, `freeze`, `archive` ]
-const LIFECYCLE = [ `launch`, `close`, `restart`, `account`, `freeze`, `resume`, `recover`, `dismiss`, `archive`, `wake` ]
+const FENCED = [ `fork`, `close`, `restart`, `account`, `freeze`, `archive` ]
+const LIFECYCLE = [ `launch`, `fork`, `close`, `restart`, `account`, `freeze`, `resume`, `recover`, `dismiss`, `archive`, `wake` ]
 
 const INTERRUPTED_MESSAGE = `Interrupted by a dispatcher restart; check the result before retrying`
 const NOT_STARTED_MESSAGE = `Interrupted by a dispatcher restart before it started; try again`
@@ -226,6 +226,36 @@ export const create_dispatcher = ( {
             return {
                 op: { kind: `launch`, workspace, babysit_id, ...flags, ...config_path ? { config_path } : {} },
                 message: `Starting ${ request.name || request.agent }…`,
+                ref: { babysit_id, thread_id: babysit_id },
+            }
+        }
+
+        case `fork`: {
+            // A live thread copied: its history (native fork or handoff) and its files
+            // (a clone snapshot in regular mode), launched with the options picked here
+            const parent = load_exact( request.babysit_id, load ) || refuse( `Session not found` )
+            authorized( session_original_workspace( parent ) )
+            const agent = get_agent( request.agent ) || refuse( `Unsupported agent` )
+            if( request.effort && !agent.flags.effort ) refuse( `${ request.agent } takes no effort setting` )
+
+            // Host conversations fork in place (shared workspace, same agent): a copy is Docker-only
+            const host = session_runtime( parent ) === `host`
+            const mode = request.mode || [ `sandbox`, `mudbox` ].find( name => parent.modifiers?.includes( name ) ) || `regular`
+            const clone = !host && mode === `regular`
+
+            // Same contract as launch: the id is chosen here so the first message can wait in its queue
+            const babysit_id = generate_id()
+            if( request.message ) {
+                mutate_queue( babysit_id, queue => apply_queue_op( queue, {
+                    op: `add`, item: { id: randomUUID(), text: request.message, trigger: `idle` },
+                }, { source: `web`, now } ), { root: threads_root } )
+                if( !request.name ) update_thread_meta( babysit_id, { first_message: request.message }, { root: threads_root } )
+            }
+
+            const flags = Object.fromEntries( [ `agent`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `model`, `effort` ].filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
+            return {
+                op: { kind: `fork`, parent_id: parent.babysit_id, parent_epoch: request.epoch, babysit_id, mode, clone, ...flags },
+                message: `Forking ${ parent.name || parent.babysit_id }…`,
                 ref: { babysit_id, thread_id: babysit_id },
             }
         }

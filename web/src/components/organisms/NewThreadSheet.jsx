@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { Check, ChevronDown, FolderGit2, Rocket, Search, Sparkles, X } from 'lucide-react'
+import { Check, ChevronDown, FolderGit2, GitFork, Rocket, Search, Sparkles, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Meter } from '../atoms/Meter.jsx'
@@ -11,6 +11,7 @@ import { Switch } from '../atoms/Switch.jsx'
 import { launch, set_ui, toast } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
 import { AGENT_NAMES, ago, shortcut_hint } from '../../modules/format.js'
+import { launch_ref } from '../../modules/data.js'
 
 const Field = styled.div`
     display: grid;
@@ -106,6 +107,8 @@ const Chip = styled.div`
         padding: 0;
         text-align: left;
     }
+    /* A fork's parent is shown, not changed */
+    > button:first-child:disabled { cursor: default; opacity: 1; }
     > button:first-child svg { color: var(--primary); flex-shrink: 0; height: 1rem; width: 1rem; }
     /* A long name truncates instead of widening the sheet; the path only takes leftover room */
     > button:first-child span { flex: 0 1 auto; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -118,6 +121,16 @@ const Row = styled.div`
     flex-wrap: wrap;
     gap: 0.5rem 1rem;
     justify-content: space-between;
+`
+
+// Fork effort: six levels stay one line on a phone, scrolling before they ever wrap
+const Levels = styled.div`
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+
+    button { white-space: nowrap; }
+    @media (max-width: 47.99rem) { button { padding: 0 0.5rem; } }
 `
 
 // Preset ▾: an inline menu (portals would land behind the modal <dialog>)
@@ -260,6 +273,20 @@ const Code = styled.pre`
 `
 
 const MODES = [ [ `regular`, `Regular` ], [ `sandbox`, `Sandbox` ], [ `mudbox`, `Mudbox` ] ]
+const AGENTS = [ [ `claude`, `Claude` ], [ `codex`, `Codex` ], [ `opencode`, `OpenCode` ], [ `antigravity`, `Antigravity` ] ]
+
+// Fork only: reasoning levels each agent's own flag takes (OpenCode has none)
+const EFFORTS = {
+    claude: [ `low`, `medium`, `high`, `xhigh`, `max` ],
+    codex: [ `minimal`, `low`, `medium`, `high`, `xhigh` ],
+    antigravity: [ `low`, `medium`, `high`, `xhigh`, `max` ],
+}
+
+// Fork only: model suggestions; any id the agent takes can be typed
+const MODELS = { claude: [ `opus`, `sonnet`, `haiku`, `fable`, `opus[1m]`, `sonnet[1m]` ] }
+
+// What a fork may launch with: one CLI argument (protocol LAUNCH_SETTING)
+const SETTING = /^[\w.@[][\w./:@[\]-]{0,63}$/
 
 // Busiest window decides headroom: a 90%-used weekly limit blocks a fresh 5-hour one
 const used_of = entry => Math.max( 0, ...( entry.limits || [] ).map( limit => limit.used_percent ?? ( limit.remaining_percent !== null && limit.remaining_percent !== undefined ? 100 - limit.remaining_percent : 0 ) ) )
@@ -532,16 +559,31 @@ export function NewThreadSheet( { prefill } ) {
     const { pathname } = useLocation()
     const repos = fleet?.repos || []
 
+    // Fork: a copy of a running thread; its options start as the parent's.
+    // Held from the first render, so a parent that goes away mid-edit still names the sheet
+    const live_parent = prefill?.fork ? ( rows || [] ).find( row => row.session?.session_id === prefill.fork && !row.pending )?.session : null
+    const [ parent ] = useState( live_parent )
+    const forking = Boolean( prefill?.fork )
+    const parent_has = flag => Boolean( parent?.modifiers?.includes( flag ) )
+    const parent_agent = AGENTS.some( ( [ value ] ) => value === parent?.agent ) ? parent.agent : `claude`
+    // Host conversations fork in place with the same agent and mode
+    const host_parent = parent_has( `host` )
+
     // Likely repo: explicit prefill, else the open thread's, else the most recent
     const open_thread = pathname.match( /^\/t\/([^/]+)/ )?.[ 1 ]
     const open_repo = [ ...rows || [], ...history || [] ].find( thread => thread.thread_id === open_thread )?.repo_key
     const likely = prefill?.repo_key || open_repo || [ ...repos ].sort( by_recency ).find( repo => repo.recent_at )?.key || null
 
     const [ repo_key, set_repo_key ] = useState( likely )
-    const [ agent, set_agent ] = useState( `claude` )
+    const [ agent, set_agent ] = useState( parent ? parent_agent : `claude` )
     const [ message, set_message ] = useState( `` )
-    const [ mode, set_mode ] = useState( `regular` )
-    const [ flags, set_flags ] = useState( { yolo: true, clone: true, loop: false, docker: false } )
+    const [ mode, set_mode ] = useState( parent ? MODES.find( ( [ value ] ) => parent_has( value ) )?.[ 0 ] || `regular` : `regular` )
+    const [ flags, set_flags ] = useState( parent
+        ? { yolo: parent_has( `yolo` ), clone: true, loop: parent_has( `loop` ), docker: parent_has( `docker` ) }
+        : { yolo: true, clone: true, loop: false, docker: false } )
+    // Fork: empty = the agent's default
+    const [ model, set_model ] = useState( parent?.model || `` )
+    const [ effort, set_effort ] = useState( EFFORTS[ parent_agent ]?.includes( parent?.effort ) ? parent.effort : `` )
     const [ name, set_name ] = useState( `` )
     const [ preset_id, set_preset_id ] = useState( null )
     const [ account, set_account ] = useState( null )
@@ -557,7 +599,8 @@ export function NewThreadSheet( { prefill } ) {
     // Decided once at open; a stale or not-yet-loaded key falls back to the search
     const [ prefilled ] = useState( () => Boolean( prefill?.repo_key && known_repo ) )
     useEffect( () => {
-        if( !prefilled ) return
+        // A fork has no repo to pick: straight to its message
+        if( !prefilled && !parent ) return
         const frame = requestAnimationFrame( () => message_ref.current?.focus() )
         return () => cancelAnimationFrame( frame )
     }, [] )
@@ -579,11 +622,23 @@ export function NewThreadSheet( { prefill } ) {
         .map( preset => ( { ...preset, repo_label: preset.repo_key === known_repo?.key ? null : repos.find( repo => repo.key === preset.repo_key )?.name } ) )
         .sort( ( first, second ) => Boolean( first.repo_label ) - Boolean( second.repo_label ) )
     const clone = mode === `regular` && flags.clone
+    const efforts = EFFORTS[ agent ] || []
+    const model_ok = !model.trim() || SETTING.test( model.trim() )
+
+    // A model or effort of another agent means nothing here: back to the default, or the parent's
+    const pick_agent = value => {
+        set_agent( value )
+        set_account( null )
+        if( !forking ) return
+        const own = value === parent?.agent
+        set_model( own ? parent.model || `` : `` )
+        set_effort( own && EFFORTS[ value ]?.includes( parent.effort ) ? parent.effort : `` )
+    }
 
     const summary = [
         MODES.find( ( [ value ] ) => value === mode )[ 1 ],
         flags.yolo && `YOLO`,
-        clone && `Clone`,
+        !forking && clone && `Clone`,
         flags.loop && `Loop`,
         flags.docker && `Docker`,
         chosen?.account && `${ chosen.account }${ account ? `` : ` (auto)` }`,
@@ -591,8 +646,42 @@ export function NewThreadSheet( { prefill } ) {
         dns !== DNS[ 0 ][ 0 ] && DNS.find( ( [ value ] ) => value === dns )[ 1 ],
     ].filter( Boolean ).join( ` · ` )
 
+    // Fork: the parent launch the web saw, plus every option, explicit both ways
+    const submit_fork = async () => {
+        const fields = {
+            ...launch_ref( parent ),
+            agent,
+            ...!host_parent && { mode },
+            yolo: flags.yolo,
+            loop: flags.loop,
+            docker: flags.docker,
+            ...name.trim() && { name: name.trim() },
+            ...message.trim() && { message },
+            ...account && chosen?.account && { account: chosen.account },
+            ...dns !== DNS[ 0 ][ 0 ] && { dns },
+            ...model.trim() && { model: model.trim() },
+            ...effort && { effort },
+        }
+        const title = name.trim() || `${ parent.name }-fork`
+        await launch( fields, { directory: parent.directory, title, repo_key: parent.repo_key, forked_from: parent.thread_id }, `Fork ${ parent.name }`, `fork` )
+        toast( `Forking ${ parent.name }…` )
+        close()
+    }
+
     const submit = async event => {
         event.preventDefault()
+        if( forking ) {
+            if( !parent || !model_ok || busy ) return
+            set_busy( true )
+            try {
+                await submit_fork()
+            } catch ( error ) {
+                toast( `Fork: ${ error.message }`, { error: true } )
+            } finally {
+                set_busy( false )
+            }
+            return
+        }
         if( !known_repo || busy ) return
         set_busy( true )
         const fields = {
@@ -631,21 +720,39 @@ export function NewThreadSheet( { prefill } ) {
         event.currentTarget.requestSubmit()
     }
 
-    if( !fleet ) return <Sheet close={ close } title="New thread">
+    const sheet_title = forking ? `Fork thread` : `New thread`
+
+    if( forking && !parent ) return <Sheet close={ close } title={ sheet_title }>
+        <Notice>That thread is no longer running, so it cannot be forked from here.</Notice>
+    </Sheet>
+
+    if( !fleet ) return <Sheet close={ close } title={ sheet_title }>
         <Notice>Launching from the web needs the host dispatcher. Run <code>babysit web init</code> on the host to install it.</Notice>
     </Sheet>
 
-    if( !fleet.roots.length ) return <Sheet close={ close } title="New thread">
+    if( !forking && !fleet.roots.length ) return <Sheet close={ close } title="New thread">
         <Notice>No launch roots configured, so the web cannot start threads. Allow folders on the host:</Notice>
         <Code>babysit web roots add ~/dev</Code>
         <p style={ { color: `var(--muted)`, margin: 0 } }>Git repos under these folders appear here. Existing folders only; nothing outside them can launch.</p>
     </Sheet>
 
-    return <Sheet close={ close } title="New thread" width="38rem">
+    return <Sheet close={ close } title={ sheet_title } width="38rem">
         <form onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.25rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
 
+            { /* Fork: what is copied, in place of the repo */ }
+            { forking && <Field>
+                <span>Fork of</span>
+                <Chip>
+                    <button disabled title={ parent.directory } type="button">
+                        <GitFork aria-hidden="true" strokeWidth={ 1.5 } />
+                        <span>{ parent.name }</span>
+                        <small>{ host_parent ? `History, sharing its workspace` : mode === `regular` ? `History and a copy of its files` : `History` } · { parent.directory }</small>
+                    </button>
+                </Chip>
+            </Field> }
+
             { /* Repo */ }
-            <Field>
+            { !forking && <Field>
                 <span id="repo-label">Repo</span>
                 <RepoPicker pick={ repo => {
                     set_repo_key( repo?.key || null )
@@ -653,33 +760,43 @@ export function NewThreadSheet( { prefill } ) {
                     if( repo ) requestAnimationFrame( () => message_ref.current?.focus() )
                 } } repos={ repos } roots={ fleet.roots } start_on_chip={ prefilled } value={ known_repo }
                 />
-            </Field>
+            </Field> }
 
             { /* First message: the actual work */ }
             <Field>
                 <label htmlFor="first-message">First message</label>
-                <textarea id="first-message" onChange={ event => set_message( event.target.value ) } placeholder="What should it work on? (optional)" ref={ message_ref } value={ message } />
+                <textarea id="first-message" onChange={ event => set_message( event.target.value ) } placeholder={ forking ? `What should the fork do next? (optional)` : `What should it work on? (optional)` } ref={ message_ref } value={ message } />
             </Field>
 
             { /* Name: always visible, never tucked into Options */ }
             <Field>
                 <label htmlFor="thread-name">Name</label>
-                <input id="thread-name" maxLength={ 80 } onChange={ event => set_name( event.target.value ) } placeholder="Optional · named from your first message" type="text" value={ name } />
+                <input id="thread-name" maxLength={ 80 } onChange={ event => set_name( event.target.value ) } placeholder={ forking ? `Optional · ${ parent.name }-fork` : `Optional · named from your first message` } type="text" value={ name } />
             </Field>
 
             { /* Agent, and presets for this repo */ }
             <Row>
-                <Field><span>Agent</span><Segmented change={ value => {
-                    set_agent( value )
-                    set_account( null )
-                } } label="Agent" options={ [ [ `claude`, `Claude` ], [ `codex`, `Codex` ], [ `opencode`, `OpenCode` ], [ `antigravity`, `Antigravity` ] ] } value={ agent }
+                <Field><span>Agent</span><Segmented change={ pick_agent } label="Agent" options={ host_parent ? AGENTS.filter( ( [ value ] ) => value === agent ) : AGENTS } value={ agent }
                 /></Field>
-                { presets.length > 0 && <Presets change={ preset => {
+                { !forking && presets.length > 0 && <Presets change={ preset => {
                     set_preset_id( preset?.id || null )
                     if( preset ) set_repo_key( preset.repo_key )
                 } } presets={ presets } value={ preset_id }
                 /> }
             </Row>
+
+            { /* Fork: model and effort, the reason most forks happen */ }
+            { forking && <Row style={ { alignItems: `start` } }>
+                <Field style={ { flex: `1 1 12rem` } }>
+                    <label htmlFor="fork-model">Model</label>
+                    <input aria-invalid={ !model_ok } id="fork-model" list="fork-models" maxLength={ 64 } onChange={ event => set_model( event.target.value ) } placeholder={ `${ AGENT_NAMES[ agent ] } default` } spellCheck={ false } type="text" value={ model } />
+                    <datalist id="fork-models">
+                        { [ ...new Set( [ ...agent === parent.agent && parent.model ? [ parent.model ] : [], ...MODELS[ agent ] || [] ] ) ].map( value => <option key={ value } value={ value } /> ) }
+                    </datalist>
+                    { !model_ok && <small style={ { color: `var(--danger)` } }>One model id, no spaces</small> }
+                </Field>
+                { efforts.length > 0 && <Field><span>Effort</span><Levels><Segmented change={ set_effort } label="Effort" options={ [ [ ``, `Default` ], ...efforts.map( level => [ level, level ] ) ] } value={ effort } /></Levels></Field> }
+            </Row> }
 
             { /* Everything rarer, summarised on one line */ }
             <Options>
@@ -687,11 +804,11 @@ export function NewThreadSheet( { prefill } ) {
                     <b>Options</b><span>{ summary }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
                 </button>
                 { expanded && <div id="launch-options">
-                    <Field><span>Mode</span><Segmented change={ set_mode } label="Mode" options={ MODES } value={ mode } /></Field>
+                    { !host_parent && <Field><span>Mode</span><Segmented change={ set_mode } label="Mode" options={ MODES } value={ mode } /></Field> }
 
                     <Switches>
                         <Switch change={ yolo => set_flags( { ...flags, yolo } ) } checked={ flags.yolo } hint="Skip permission prompts" label="YOLO" />
-                        <Switch change={ clone => set_flags( { ...flags, clone } ) } checked={ clone } disabled={ mode !== `regular` } hint={ mode === `regular` ? `Work in a fresh clone` : `Regular mode only` } label="Clone" />
+                        { !forking && <Switch change={ clone => set_flags( { ...flags, clone } ) } checked={ clone } disabled={ mode !== `regular` } hint={ mode === `regular` ? `Work in a fresh clone` : `Regular mode only` } label="Clone" /> }
                         <Switch change={ loop => set_flags( { ...flags, loop } ) } checked={ flags.loop } hint="Seed a repeat-on-idle item" label="Loop" />
                         <Switch change={ docker => set_flags( { ...flags, docker } ) } checked={ flags.docker } hint="Docker access inside" label="Docker" />
                     </Switches>
@@ -725,8 +842,13 @@ export function NewThreadSheet( { prefill } ) {
             </Options>
 
             <Footer>
-                <span>{ known_repo ? <>In { known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span>
-                <Button disabled={ !known_repo || busy } type="submit"><Rocket aria-hidden="true" strokeWidth={ 1.5 } />{ busy ? `Launching…` : `Launch` }</Button>
+                { forking ? <>
+                    <span>In { parent.directory }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></span>
+                    <Button disabled={ !model_ok || busy } type="submit"><GitFork aria-hidden="true" strokeWidth={ 1.5 } />{ busy ? `Forking…` : `Fork` }</Button>
+                </> : <>
+                    <span>{ known_repo ? <>In { known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span>
+                    <Button disabled={ !known_repo || busy } type="submit"><Rocket aria-hidden="true" strokeWidth={ 1.5 } />{ busy ? `Launching…` : `Launch` }</Button>
+                </> }
             </Footer>
 
         </form>

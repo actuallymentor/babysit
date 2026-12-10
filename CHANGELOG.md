@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.35.0 — 2026-12-10
+
+### Added
+- Web: **Fork…** on running threads (thread menu → Session). Copies the chat (native fork, or a handoff across agents) and the files (clone snapshot in regular mode; host threads share in place), then launches with agent, model, effort, mode, YOLO/Loop/Docker, account, DNS and name picked anew, plus an optional first message. The fork nests under its parent
+- Dispatcher: `fork` host request kind (`babysit_id`, `epoch`, `agent`; optional `mode`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `model`, `effort`). Model/effort are single CLI values (no leading `-`, no spaces) passed through the agent's own flags; OpenCode takes no effort. Web hides Fork… on dispatchers without the kind
+
+### Changed
+- `babysit fork` honours a dispatcher-chosen session id and returns the fork's record when it does not attach
+
 ## 2.34.2 — 2026-12-09
 
 ### Fixed

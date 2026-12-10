@@ -371,6 +371,28 @@ describe( `cmd_fork`, () => {
         pwd: workspace, original_pwd: workspace, modifiers: [ `yolo` ], name: `feature`, claude_account: `work`,
     } )
 
+    it( `a web fork keeps its preset id, never prompts, and gets the record back`, async () => {
+
+        const started = []
+        let returned
+        await capture_console( async () => {
+            returned = await cmd_fork( { ...parse_args( [ `fork`, `p-1`, `--clone`, `--yes` ] ), babysit_id: `20261130-120000-aaaaaaaaaaaa`, batch: true }, {
+                list_sessions_fn: async () => [ { name: `t-parent` } ],
+                list_stored_sessions_fn: () => [ parent() ],
+                start: async cmd => ( started.push( cmd ), { babysit_id: cmd.babysit_id, name: `feature-fork` } ),
+                input: { isTTY: false },
+                ask: async () => `n`,
+                chdir: () => {},
+                forks_dir: join( directory, `forks` ),
+                clones_dir: join( directory, `clones` ),
+            } )
+        } )
+
+        expect( started[0] ).toMatchObject( { babysit_id: `20261130-120000-aaaaaaaaaaaa`, batch: true, detached: true } )
+        expect( returned ).toEqual( { babysit_id: `20261130-120000-aaaaaaaaaaaa`, name: `feature-fork` } )
+
+    } )
+
     it( `natively forks a live parent into a clone snapshot by default under YOLO`, async () => {
 
         const { started, chdirs, output } = await run_fork( [ `fork`, `1` ], parent(), { env: { AGENT_AUTONOMY_MODE: `yolo` } } )

@@ -1,4 +1,4 @@
-import { Archive, Bell, ExternalLink, Info, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Route, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
+import { Archive, Bell, ExternalLink, GitFork, Info, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Route, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
 import { archive, close, mark_read, restart, toggle_freeze, toggle_pin } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { note_of } from '../../modules/notes.js'
@@ -26,6 +26,8 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
     const { session } = row
     const live = Boolean( session?.live )
     const frozen = session?.status === `frozen`
+    // Older dispatchers refuse the `fork` kind: offer it only where the host says so
+    const can_fork = live && Boolean( select_model( get_state() ).fleet?.host_kinds?.includes( `fork` ) )
     const has_note = Boolean( row.note ?? note_of( select_model( get_state() ).prefs, row.thread_id ) )
 
     // The note editor lives in the thread view: open the thread, then edit
@@ -50,6 +52,8 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
         in_thread && { id: `rename`, group: `Organise`, label: `Rename`, icon: Pencil, run: () => set_ui( { rename: row.thread_id } ) },
 
         // Session: what the container does
+        // A copy with its own options: history and files carry over, agent and model are picked anew
+        can_fork && { id: `fork`, group: `Session`, label: `Fork…`, icon: GitFork, run: () => set_ui( { sheet: { fork: session.session_id } } ) },
         live && { id: `restart`, group: `Session`, label: `Restart`, icon: RotateCcw, run: () => restart( session ) },
         live && { id: `freeze`, group: `Session`, label: frozen ? `Unfreeze` : `Freeze`, icon: frozen ? Sun : Snowflake, run: () => toggle_freeze( session ) },
         live && { id: `account`, group: `Session`, label: `Move account…`, icon: UserRound, run: () => set_ui( { account: session.session_id } ) },

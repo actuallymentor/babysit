@@ -47,6 +47,7 @@ const QUESTION_PANES = [ `ask-user-question-2.1.333`, `ask-user-question-multi-2
 
 const HOST_REQUIRED = {
     launch: [ `repo_key`, `agent` ],
+    fork: [ `babysit_id`, `epoch`, `agent` ],
     close: [ `babysit_id`, `epoch` ],
     archive: [ `babysit_id`, `epoch` ],
     restart: [ `babysit_id`, `epoch` ],
@@ -491,7 +492,7 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
         threads,
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `prefs`, `notify`, `ask`, `queue`, `account` ],
+            host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `prefs`, `notify`, `ask`, `queue`, `account` ],
             host_features: [ `prompts`, `sections` ],
             roots: no_roots ? [] : [ `~/` ],
             repos: no_roots ? [] : REPOS.map( ( { key, path, name, recent } ) => ( { key, path, name, recent_at: recent ? iso( now, recent / MINUTE ) : null } ) ),
@@ -769,6 +770,26 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             ] }
             repo.recent_at = new Date().toISOString()
             return { message: `Launched ${ name }`, ref: { babysit_id: id, thread_id }, sessions: true, host: [ `fleet` ] }
+        }
+
+        // A copy of a live thread: same repo, its own options, nested under the parent
+        if( body.kind === `fork` ) {
+            const parent = by_babysit()
+            const id = `bs-${ randomUUID().slice( 0, 8 ) }`
+            const thread_id = `th-${ id.slice( 3 ) }`
+            const name = body.name || `${ parent.name }-fork`
+            const seed = {
+                id, thread: thread_id, name, title: body.message?.split( `\n` )[ 0 ].slice( 0, 60 ) || parent.title, repo: parent.repo_key,
+                agent: body.agent, model: body.model || ( body.agent === `claude` ? `opus` : `gpt-6.1` ), effort: body.effort || `medium`,
+                account: body.account || parent.account,
+                modifiers: [ body.mode && body.mode !== `regular` && body.mode, body.yolo && `yolo`, `clone`, body.loop && `loop` ].filter( Boolean ),
+                activity: `running`, opened: 0, active: 0, last_message: ``, preview: `Just forked`, summary: `Forked from ${ parent.name }.`, plan: [],
+            }
+            state.sessions.unshift( build_session( { ...seed, forked_from: parent.thread_id }, Date.now() ) )
+            state.threads[ thread_id ] = { ...build_thread( { ...seed, plan: [] }, Date.now() ), entries: [
+                { id: randomUUID(), at: new Date().toISOString(), kind: `event`, text: `Forked from ${ parent.name }`, meta: { type: `launch` } },
+            ] }
+            return { message: `Forked into ${ name }`, ref: { babysit_id: id, thread_id }, sessions: true, host: [ `fleet` ] }
         }
 
         if( body.kind === `close` || body.kind === `archive` ) {
