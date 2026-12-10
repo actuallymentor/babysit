@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.41.1 — 2026-12-10
+
+Merge-review fixes for 2.41.0. Web 0.67.1.
+
+### Fixed
+- Web: an open artifact viewer holds an update reload only while an `--ask` page has answers to lose (not yet submitted, or a newer save), and only for a login that can submit; plain pages and files no longer pin a tab to the old version
+- Web new-thread sheet: a bad port no longer marks the first message invalid; the footer says "Fix the ports under Advanced" while Launch is off
+- Web: a first visit can no longer reload once for nothing when the new app worker claims the page before its registration is read
+- `babysit artifact`: a slow copy that outlives its request says it may already be published instead of inviting a retry (no duplicate artifact)
+
 ## 2.41.0 — 2026-12-10
 
 Combined release of PRs #43 (workspace sessions + `babysit threads`), #38 (saved prompts in the new-thread sheet), #42 (artifacts) and #41 (state-backed web updates, replacing 2.40.0's page scrape). Web 0.67.0.

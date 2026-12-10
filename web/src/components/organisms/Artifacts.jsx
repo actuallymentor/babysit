@@ -256,9 +256,9 @@ export function ArtifactViewer( { artifact_id } ) {
     const many = artifact.kind === `file` && artifact.files.length > 1
 
     return <Sheet close={ close } full title={ artifact.title }>
-        { /* data-unsaved: the page's own state (an --ask page's answers) lives in its sandboxed frame,
-             which no reload can bring back: an update waits until the viewer closes (pwa.js can_swap) */ }
-        <Frame data-unsaved ref={ wrap_ref }>
+        { /* data-unsaved: an --ask page not yet submitted, or holding a new save, keeps its answers in its sandboxed frame, which no
+             reload can bring back: an update waits until it is submitted or closed (pwa.js can_swap) */ }
+        <Frame data-unsaved={ write && artifact.ask_id && ( !submitted || saved ) ? true : undefined } ref={ wrap_ref }>
             <Bar>
                 <div>
                     <b>{ artifact.title }</b>

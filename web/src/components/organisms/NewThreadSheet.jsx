@@ -632,9 +632,12 @@ export function NewThreadSheet( { prefill } ) {
     const bytes = encode( message )
     const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( `launch`, { ...fields, request_id: REQUEST_ID_SIZED } ).body ) ) > MAX_REQUEST_BYTES
     const unsafe = UNSAFE_TEXT.test( message )
-    const invalid = bytes > MAX_TEXT_BYTES || body_too_big || unsafe || options.ports_invalid
+    const message_invalid = bytes > MAX_TEXT_BYTES || body_too_big || unsafe
+    // Launch is off for the message or a bad port (Advanced may be folded): the footer says which
+    const invalid = message_invalid || options.ports_invalid
     const problem = unsafe ? `Unsupported control characters`
-        : bytes > MAX_TEXT_BYTES * 0.9 || body_too_big ? `${ bytes.toLocaleString() } / 16,384 bytes${ body_too_big && bytes <= MAX_TEXT_BYTES ? ` · newlines and quotes count double` : `` }` : ``
+        : bytes > MAX_TEXT_BYTES * 0.9 || body_too_big ? `${ bytes.toLocaleString() } / 16,384 bytes${ body_too_big && bytes <= MAX_TEXT_BYTES ? ` · newlines and quotes count double` : `` }`
+            : options.ports_invalid ? `Fix the ports under Advanced` : ``
 
     // Saved prompt control: the pill + ▾ once any exist, else a button to make one
     const prompt_control = can_prompt && ( current_prompt
@@ -715,7 +718,7 @@ export function NewThreadSheet( { prefill } ) {
 
             { /* First message as a composer: the actual work, with prompts and agent in its bar */ }
             <MessageBox>
-                <textarea aria-describedby="first-message-problem" aria-invalid={ invalid } aria-label="First message" id="first-message" onChange={ event => set_message( event.target.value ) } placeholder="What should it work on? (optional)" ref={ message_ref } value={ message } />
+                <textarea aria-describedby="first-message-problem" aria-invalid={ message_invalid } aria-label="First message" id="first-message" onChange={ event => set_message( event.target.value ) } placeholder="What should it work on? (optional)" ref={ message_ref } value={ message } />
                 <div>
                     { prompt_control }
                     <InlineMenu button={ { 'aria-label': `Agent: ${ AGENT_NAMES[ agent ] }` } } items={ agent_items } label="Agent" up>

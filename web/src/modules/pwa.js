@@ -123,9 +123,12 @@ export const register_pwa = () => {
     // worker serves the very build this page runs. A hard reload also boots
     // uncontrolled, but its registration is already active: its next takeover is real.
     if( `serviceWorker` in navigator ) {
-        let baseline = false
-        if( !navigator.serviceWorker.controller ) navigator.serviceWorker.getRegistration()
-            .then( registration => baseline = !registration?.active )
+        // Set before any await: the first claim can land before getRegistration answers
+        let baseline = !navigator.serviceWorker.controller
+        if( baseline ) navigator.serviceWorker.getRegistration()
+            .then( registration => {
+                if( registration?.active ) baseline = false
+            } )
             .catch( () => undefined )
         navigator.serviceWorker.addEventListener( `controllerchange`, () => {
             if( baseline ) baseline = false

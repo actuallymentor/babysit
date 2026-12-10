@@ -1164,7 +1164,9 @@ try {
         await page.keyboard.press( `c` )
         await page.waitForSelector( `dialog[open]` )
         await page.waitForFunction( () => !document.querySelector( `body > [role="menu"]` ) )
-        // Enter keeps the repo (the search's own Escape shuts its list); Escape from the message closes the sheet
+        // Enter keeps the repo (the search's own Escape shuts its list); Escape from the message closes the sheet.
+        // The likely repo is highlighted once the fleet is in: Enter before that keeps nothing
+        await page.waitForSelector( `dialog [role="option"][data-active="true"]` )
         await page.keyboard.press( `Enter` )
         await page.waitForFunction( () => document.activeElement?.id === `first-message` )
         await page.keyboard.press( `Escape` )

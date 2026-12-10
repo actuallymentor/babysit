@@ -28,7 +28,9 @@ export const unconfirmed_message = operation => operation === `ask`
 // A message request that ran out of time may still have landed: never say it failed plainly
 const expired_message = record => carries_text( record.operation, record.value )
     ? unconfirmed_message( record.operation )
-    : `Timed out awaiting confirmation. Inspect the current setting before retrying.`
+    // A slow copy can finish after its record expired: never invite a duplicate publish
+    : record.operation === `artifact` ? `No confirmation (it may already be published): check the thread's Artifacts before publishing again`
+        : `Timed out awaiting confirmation. Inspect the current setting before retrying.`
 
 /**
  * Whether a request may (and must) carry `text`: `ask` always, `threads` only
