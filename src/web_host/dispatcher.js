@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'fs'
 import { join } from 'path'
 
-import { get_agent, has_accounts } from '../agents/index.js'
+import { has_accounts } from '../agents/index.js'
 import { dismiss_ask, read_asks, respond_ask } from '../asks/store.js'
 import { acquire_session_lock } from '../sessions/lock.js'
 import { generate_session_id, list_stored_sessions, load_session, session_original_workspace, session_runtime, update_session } from '../sessions/store.js'
@@ -235,12 +235,17 @@ export const create_dispatcher = ( {
             // (a clone snapshot in regular mode), launched with the options picked here
             const parent = load_exact( request.babysit_id, load ) || refuse( `Session not found` )
             authorized( session_original_workspace( parent ) )
-            const agent = get_agent( request.agent ) || refuse( `Unsupported agent` )
-            if( request.effort && !agent.flags.effort ) refuse( `${ request.agent } takes no effort setting` )
-
-            // Host conversations fork in place (shared workspace, same agent): a copy is Docker-only
-            const host = session_runtime( parent ) === `host`
             const mode = request.mode || [ `sandbox`, `mudbox` ].find( name => parent.modifiers?.includes( name ) ) || `regular`
+
+            // Host conversations fork in place: same agent, regular mode, the agent's own
+            // fork of a known conversation. Refused here, before anything is written
+            const host = session_runtime( parent ) === `host`
+            if( host ) {
+                if( request.agent !== parent.agent ) refuse( `A host thread forks with its own agent (${ parent.agent })` )
+                if( mode !== `regular` ) refuse( `Host sandbox and mudbox threads cannot be forked` )
+                if( request.docker || request.dns ) refuse( `Docker and DNS settings do not apply to host threads` )
+                if( !parent.agent_session_id ) refuse( `That host thread has no conversation id yet; try again after its first turn` )
+            }
             const clone = !host && mode === `regular`
 
             // Same contract as launch: the id is chosen here so the first message can wait in its queue

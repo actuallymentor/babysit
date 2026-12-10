@@ -957,16 +957,21 @@ try {
         await click_text( page, `[role="menuitem"]`, `Fork…` )
         await page.waitForFunction( () => document.querySelector( `dialog[open]` )?.textContent.includes( `Fork of` ) )
 
-        // Starts as the parent: its agent, model and effort; no repo picker, no clone switch
+        // Starts as the parent: its agent, its model and effort unless changed; no repo picker, no clone switch
         assert.equal( await page.$( `dialog input[aria-label="Search repos"]` ), null )
-        assert.equal( await page.$eval( `#fork-model`, input => input.value ), `opus` )
+        assert.equal( await page.$eval( `#fork-model`, input => input.value ), `` )
+        assert.equal( await page.$eval( `#fork-model`, input => input.placeholder ), `Same as parent · opus` )
         assert.equal( await page.$eval( `dialog [aria-label="Agent"] [aria-checked="true"]`, button => button.textContent ), `Claude` )
-        assert.equal( await page.$eval( `dialog [aria-label="Effort"] [aria-checked="true"]`, button => button.textContent ), `medium` )
+        assert.equal( await page.$eval( `dialog [aria-label="Effort"] [aria-checked="true"]`, button => button.textContent ), `Parent's` )
+        assert.match( await text_of( page, `dialog` ), /History and a copy of its files/ )
+        assert.match( await text_of( page, `dialog [aria-controls="launch-options"]` ), /parent's DNS/ )
         await page.waitForFunction( () => document.activeElement?.id === `first-message` )
 
-        // A switched agent drops the parent's model; a bad id blocks the button
+        // Another agent: a summary of the chat, its own defaults; a bad id blocks the button
         await click_text( page, `dialog [role="radio"]`, `Codex` )
-        assert.equal( await page.$eval( `#fork-model`, input => input.value ), `` )
+        assert.match( await text_of( page, `dialog` ), /History summary and a copy of its files/ )
+        assert.equal( await page.$eval( `#fork-model`, input => input.placeholder ), `Codex default` )
+        assert.equal( await page.$eval( `dialog [aria-label="Effort"] [aria-checked="true"]`, button => button.textContent ), `Default` )
         await page.type( `#fork-model`, `--yolo` )
         await page.waitForFunction( () => document.querySelector( `dialog button[type="submit"]` ).disabled )
         await page.$eval( `#fork-model`, input => input.select() )
@@ -985,6 +990,7 @@ try {
         assert.equal( fork.body.yolo, true )
         assert.equal( fork.body.repo_key, undefined )
         assert.equal( fork.body.clone, undefined )
+        assert.equal( fork.body.dns, undefined )
 
         // The fork lands as its own thread, nested under its parent
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )

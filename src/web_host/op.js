@@ -170,9 +170,9 @@ export const run_web_op = async ( op, {
         // reads the parent, and its lifecycle (close, restart) may go on meanwhile
         assert_live_launch( { babysit_id: op.parent_id, epoch: op.parent_epoch }, { bridge_dir, ...fence } )
         const cmd = parse_args( fork_argv( op ) )
-        const session = await fork( { ...cmd, passthrough: fork_agent_args( op ), babysit_id: op.babysit_id, batch: true }, {
+        // exact_parent: the launch fenced above, never an alias or its successor
+        const session = await fork( { ...cmd, passthrough: fork_agent_args( op ), babysit_id: op.babysit_id, batch: true, exact_parent: true }, {
             input: { isTTY: false },
-            ask: async () => `n`,
         } )
         const babysit_id = session?.babysit_id || op.babysit_id
         return { message: `Forked into ${ session?.name || op.name || babysit_id }`, ref: { babysit_id, thread_id: session?.thread_id || babysit_id } }

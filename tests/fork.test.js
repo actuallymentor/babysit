@@ -19,6 +19,7 @@ import {
     cmd_fork,
     copy_agent_state_volumes,
     default_fork_filesystem,
+    exact_fork_parent,
     describe_parent_tree,
     fork_prompt_notes,
     format_parent_state,
@@ -371,17 +372,27 @@ describe( `cmd_fork`, () => {
         pwd: workspace, original_pwd: workspace, modifiers: [ `yolo` ], name: `feature`, claude_account: `work`,
     } )
 
+    it( `a web fork takes exactly the fenced launch: no alias, no successor, nothing closed`, () => {
+        const ordered = [ { name: `t-1` } ]
+        const launch = { babysit_id: `b-1`, agent_session_id: `native-1`, tmux_session: `t-1` }
+        expect( exact_fork_parent( `b-1`, ordered, [ launch ] ) ).toEqual( { parent: launch, number: 1 } )
+        // A launch whose native id equals the selector never wins
+        expect( exact_fork_parent( `b-1`, ordered, [ { babysit_id: `x`, agent_session_id: `b-1` }, launch ] ).parent ).toBe( launch )
+        expect( () => exact_fork_parent( `native-1`, ordered, [ launch ] ) ).toThrow( /not found/ )
+        expect( () => exact_fork_parent( `b-1`, ordered, [ { ...launch, superseded_by: `b-2` } ] ) ).toThrow( /closed or replaced/ )
+        expect( () => exact_fork_parent( `b-1`, ordered, [ { ...launch, expected_open: false } ] ) ).toThrow( /closed or replaced/ )
+    } )
+
     it( `a web fork keeps its preset id, never prompts, and gets the record back`, async () => {
 
         const started = []
         let returned
         await capture_console( async () => {
-            returned = await cmd_fork( { ...parse_args( [ `fork`, `p-1`, `--clone`, `--yes` ] ), babysit_id: `20261130-120000-aaaaaaaaaaaa`, batch: true }, {
+            returned = await cmd_fork( { ...parse_args( [ `fork`, `p-1`, `--clone`, `--yes` ] ), babysit_id: `20261130-120000-aaaaaaaaaaaa`, batch: true, exact_parent: true }, {
                 list_sessions_fn: async () => [ { name: `t-parent` } ],
                 list_stored_sessions_fn: () => [ parent() ],
                 start: async cmd => ( started.push( cmd ), { babysit_id: cmd.babysit_id, name: `feature-fork` } ),
                 input: { isTTY: false },
-                ask: async () => `n`,
                 chdir: () => {},
                 forks_dir: join( directory, `forks` ),
                 clones_dir: join( directory, `clones` ),

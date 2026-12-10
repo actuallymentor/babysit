@@ -48,8 +48,15 @@ export const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 // or their own picker labels (`Opus 4.6`, `Opus (1M context)`). Host and server share it.
 export const SETTING_LABEL = /^[\w./:@[\]-][\w ./:@[\]()-]{0,63}$/
 export const setting_label = value => typeof value === `string` && SETTING_LABEL.test( value ) ? value : null
-// A model or effort a fork launches with: one CLI argument, never an option (no leading dash, no spaces)
+// A model a fork launches with: one CLI argument, never an option (no leading dash, no spaces)
 export const LAUNCH_SETTING = /^[\w.@[][\w./:@[\]-]{0,63}$/
+// Reasoning levels each agent's own flag takes (Claude/agy `--effort`, Codex
+// `model_reasoning_effort`); OpenCode has none. NewThreadSheet.jsx mirrors it
+export const EFFORTS = {
+    claude: [ `low`, `medium`, `high`, `xhigh`, `max` ],
+    codex: [ `minimal`, `low`, `medium`, `high`, `xhigh` ],
+    antigravity: [ `low`, `medium`, `high`, `xhigh`, `max` ],
+}
 export const UNSAFE_INPUT_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 
 export const MONITOR_KINDS = [ `text`, `action`, `keys`, `queue`, `report` ]
@@ -442,9 +449,8 @@ export const validate_host_request = request => {
         if( !is_one_of( request.agent, AGENTS ) ) fail( `Unsupported agent` )
         if( request.mode !== undefined && !is_one_of( request.mode, MODES ) ) fail( `Unsupported mode` )
         if( request.clone && request.mode && request.mode !== `regular` ) fail( `Clone needs regular mode` )
-        for( const key of [ `model`, `effort` ] ) {
-            if( request[ key ] !== undefined && ( typeof request[ key ] !== `string` || !LAUNCH_SETTING.test( request[ key ] ) ) ) fail( `Invalid ${ key }` )
-        }
+        if( request.model !== undefined && ( typeof request.model !== `string` || !LAUNCH_SETTING.test( request.model ) ) ) fail( `Invalid model` )
+        if( request.effort !== undefined && !is_one_of( request.effort, EFFORTS[ request.agent ] || [] ) ) fail( `Unsupported effort for ${ request.agent }` )
         if( request.name !== undefined ) checked_name( request.name )
         if( request.account !== undefined ) checked_name( request.account, `Account` )
         if( request.dns !== undefined && !is_one_of( request.dns, DNS ) ) fail( `Unsupported DNS preset` )

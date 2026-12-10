@@ -4,10 +4,15 @@
 
 ### Added
 - Web: **Fork…** on running threads (thread menu → Session). Copies the chat (native fork, or a handoff across agents) and the files (clone snapshot in regular mode; host threads share in place), then launches with agent, model, effort, mode, YOLO/Loop/Docker, account, DNS and name picked anew, plus an optional first message. The fork nests under its parent
-- Dispatcher: `fork` host request kind (`babysit_id`, `epoch`, `agent`; optional `mode`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `model`, `effort`). Model/effort are single CLI values (no leading `-`, no spaces) passed through the agent's own flags; OpenCode takes no effort. Web hides Fork… on dispatchers without the kind
+- Fork sheet states what carries over: "History" (same agent) or "History summary" (other agent, sandbox parent), and whether files are copied, shared or read. Left empty, model, effort, account and DNS stay the parent's (same agent) or the agent's defaults
+- Dispatcher: `fork` host request kind (`babysit_id`, `epoch`, `agent`; optional `mode`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `model`, `effort`). Model is one CLI value (no leading `-`, no spaces); effort must be one of the agent's levels (`EFFORTS`; OpenCode has none). Both go through the agent's own flags. Host threads are refused up front for agent change, Docker/DNS, sandbox/mudbox or a missing conversation id. Web hides Fork… on dispatchers without the kind
 
 ### Changed
-- `babysit fork` honours a dispatcher-chosen session id and returns the fork's record when it does not attach
+- `babysit fork` honours a dispatcher-chosen session id and returns the fork's record when it does not attach; web forks take exactly the fenced launch (no native-id alias, no successor, refused once closed or replaced)
+
+### Known gaps
+- An empty model/effort on a same-agent fork keeps the parent's launch value; the web cannot reset to the agent's default
+- A Codex fork with an effort (`-c model_reasoning_effort`) is not auto-replayed by boot recovery (same as the CLI)
 
 ## 2.34.2 — 2026-12-09
 

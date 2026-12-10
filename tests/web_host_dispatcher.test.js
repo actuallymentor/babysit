@@ -300,16 +300,22 @@ describe( `dispatcher`, () => {
         const world = make_world()
         world.sessions.push(
             { babysit_id: `b1`, name: `api`, agent: `claude`, original_pwd: world.repo, tmux_session: `babysit-b1`, modifiers: [ `yolo`, `mudbox` ] },
-            { babysit_id: `h1`, name: `native`, agent: `codex`, original_pwd: world.repo, tmux_session: `babysit-h1`, runtime: `host`, modifiers: [ `host` ] },
+            { babysit_id: `h1`, name: `native`, agent: `codex`, agent_session_id: `n-1`, original_pwd: world.repo, tmux_session: `babysit-h1`, runtime: `host`, modifiers: [ `host` ] },
+            { babysit_id: `h2`, name: `fresh`, agent: `codex`, original_pwd: world.repo, tmux_session: `babysit-h2`, runtime: `host`, modifiers: [ `host` ] },
         )
         world.live_state( `b1`, `e1` )
         world.live_state( `h1`, `e2` )
+        world.live_state( `h2`, `e3` )
 
         world.store.host_request( { kind: `fork`, babysit_id: `b1`, epoch: `e1`, agent: `codex`, mode: `regular`, yolo: false, model: `gpt-5.5`, effort: `high`, message: `try codex` }, { request_id: ID( 300 ) } )
         world.store.host_request( { kind: `fork`, babysit_id: `b1`, epoch: `e1`, agent: `claude` }, { request_id: ID( 301 ) } )
         world.store.host_request( { kind: `fork`, babysit_id: `h1`, epoch: `e2`, agent: `codex`, mode: `regular` }, { request_id: ID( 302 ) } )
         world.store.host_request( { kind: `fork`, babysit_id: `b1`, epoch: `stale`, agent: `claude` }, { request_id: ID( 303 ) } )
-        world.store.host_request( { kind: `fork`, babysit_id: `b1`, epoch: `e1`, agent: `opencode`, effort: `high` }, { request_id: ID( 304 ) } )
+        // Host refusals land before anything is written
+        world.store.host_request( { kind: `fork`, babysit_id: `h1`, epoch: `e2`, agent: `claude`, message: `never queued` }, { request_id: ID( 305 ) } )
+        world.store.host_request( { kind: `fork`, babysit_id: `h1`, epoch: `e2`, agent: `codex`, docker: true }, { request_id: ID( 306 ) } )
+        world.store.host_request( { kind: `fork`, babysit_id: `h1`, epoch: `e2`, agent: `codex`, mode: `mudbox` }, { request_id: ID( 307 ) } )
+        world.store.host_request( { kind: `fork`, babysit_id: `h2`, epoch: `e3`, agent: `codex` }, { request_id: ID( 308 ) } )
         await world.settle()
 
         const strip = ( { result, ...op } ) => op
@@ -324,8 +330,14 @@ describe( `dispatcher`, () => {
             { kind: `fork`, parent_id: `h1`, parent_epoch: `e2`, babysit_id: id, mode: `regular`, clone: false, agent: `codex` },
         ] )
         expect( read_receipt( ID( 303 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: REPLACED_MESSAGE } )
-        expect( read_receipt( ID( 304 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: `opencode takes no effort setting` } )
+        const refused = id => read_receipt( id, { root: world.host_root } )
+        expect( refused( ID( 305 ) ) ).toMatchObject( { state: `failed`, message: `A host thread forks with its own agent (codex)` } )
+        expect( refused( ID( 306 ) ) ).toMatchObject( { state: `failed`, message: `Docker and DNS settings do not apply to host threads` } )
+        expect( refused( ID( 307 ) ) ).toMatchObject( { state: `failed`, message: `Host sandbox and mudbox threads cannot be forked` } )
+        expect( refused( ID( 308 ) ).message ).toMatch( /no conversation id yet/ )
+        expect( read_queue( id, { root: world.threads_root } ).items.map( item => item.text ) ).toEqual( [ `try codex` ] )
         expect( read_queue( id, { root: world.threads_root } ).items ).toMatchObject( [ { text: `try codex`, trigger: `idle` } ] )
+        expect( world.ops.map( strip ) ).toHaveLength( 3 )
 
         // The child's argv: switches explicit both ways; model/effort through the agent's own flags
         const op = world.ops.find( candidate => candidate.model )
@@ -334,11 +346,13 @@ describe( `dispatcher`, () => {
         expect( fork_agent_args( { agent: `claude`, model: `sonnet`, effort: `max` } ) ).toEqual( [ `--model`, `sonnet`, `--effort`, `max` ] )
     } )
 
-    it( `refuses fork settings that could be read as options`, () => {
+    it( `refuses fork settings that could be read as options, and efforts the agent does not take`, () => {
         const world = make_world()
-        for( const model of [ `--dangerously-skip-permissions`, `two words`, `` ] ) {
-            expect( () => world.store.host_request( { kind: `fork`, babysit_id: `b1`, epoch: `e1`, agent: `claude`, model }, { request_id: ID( 310 ) } ) ).toThrow( `Invalid model` )
-        }
+        const fork = fields => world.store.host_request( { kind: `fork`, babysit_id: `b1`, epoch: `e1`, agent: `claude`, ...fields }, { request_id: ID( 310 ) } )
+        for( const model of [ `--dangerously-skip-permissions`, `two words`, `` ] ) expect( () => fork( { model } ) ).toThrow( `Invalid model` )
+        expect( () => fork( { effort: `banana` } ) ).toThrow( `Unsupported effort for claude` )
+        expect( () => fork( { agent: `codex`, effort: `max` } ) ).toThrow( `Unsupported effort for codex` )
+        expect( () => fork( { agent: `opencode`, effort: `high` } ) ).toThrow( `Unsupported effort for opencode` )
     } )
 
     it( `an unnamed web launch keeps its first message as the title source`, async () => {
@@ -680,14 +694,14 @@ describe( `__web-op`, () => {
         const seams = {
             bridge_dir: bridge, fence,
             fork: async ( cmd, deps ) => {
-                forked.push( { cmd, tty: deps.input.isTTY, takeover: await deps.ask( `Close?` ) } )
+                forked.push( { cmd, tty: deps.input.isTTY } )
                 return { babysit_id: cmd.babysit_id, name: `api-fork` }
             },
         }
         const op = { kind: `fork`, parent_id: `b1`, parent_epoch: `e1`, babysit_id: `20261130-120000-aaaaaaaaaaaa`, agent: `claude`, mode: `regular`, clone: true, yolo: true, model: `sonnet` }
         const result = await run_web_op( op, seams )
-        expect( forked[0].cmd ).toMatchObject( { verb: `fork`, session_id: `b1`, agent: `claude`, batch: true, babysit_id: op.babysit_id, passthrough: [ `--model`, `sonnet` ], flags: { regular: true, clone: true, yolo: true, yes: true } } )
-        expect( forked[0] ).toMatchObject( { tty: false, takeover: `n` } )
+        expect( forked[0].cmd ).toMatchObject( { verb: `fork`, session_id: `b1`, agent: `claude`, batch: true, exact_parent: true, babysit_id: op.babysit_id, passthrough: [ `--model`, `sonnet` ], flags: { regular: true, clone: true, yolo: true, yes: true } } )
+        expect( forked[0].tty ).toBe( false )
         expect( result ).toEqual( { message: `Forked into api-fork`, ref: { babysit_id: op.babysit_id, thread_id: op.babysit_id } } )
 
         await expect( run_web_op( { ...op, parent_epoch: `old` }, seams ) ).rejects.toThrow( REPLACED_MESSAGE )

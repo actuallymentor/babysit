@@ -74,6 +74,25 @@ export const select_fork_parent = ( selector, ordered, stored ) => {
 }
 
 /**
+ * The web's parent: exactly the launch the dispatcher fenced. No native-id
+ * alias, no walk to a successor; a launch closed or replaced since is refused.
+ * @param {string} babysit_id - Fenced launch
+ * @param {Array<{ name: string }>} ordered - order_active_sessions output
+ * @param {Object[]} stored - Stored session records
+ * @returns {{ parent: Object, number: number|null }}
+ */
+export const exact_fork_parent = ( babysit_id, ordered, stored ) => {
+
+    const parent = stored.find( session => session.babysit_id === babysit_id )
+    if( !parent ) throw new Error( `Session not found: ${ babysit_id }` )
+    if( parent.superseded_by || parent.expected_open === false ) throw new Error( `That launch was closed or replaced; fork the current one` )
+
+    const index = ordered.findIndex( row => row.name === parent.tmux_session )
+    return { parent, number: index === -1 ? null : index + 1 }
+
+}
+
+/**
  * Name for a fork: forks of forks do not stack (`x-fork-fork`), they count
  * up instead (`x-fork-2`), skipping names already in use.
  * @param {string|null} name - Parent name
@@ -454,7 +473,7 @@ export const fork_prompt_notes = ( { filesystem, history, parent_branch, clone_b
 
 /**
  * Fork a session into a fresh launch that keeps (or summarises) its chat.
- * @param {Object} cmd - Parsed fork command { session_id, agent, flags, passthrough, babysit_id?, batch? }
+ * @param {Object} cmd - Parsed fork command { session_id, agent, flags, passthrough, babysit_id?, batch?, exact_parent? }
  * @param {Object} [deps] - Seams for tests
  * @returns {Promise<Object|undefined>} The fork's record when not attaching
  */
@@ -482,7 +501,7 @@ export const cmd_fork = async ( cmd, {
     const stored = list_stored_sessions_fn()
     const live = await list_sessions_fn()
     const ordered = order_active_sessions( live, stored )
-    const { parent, number } = select_fork_parent( cmd.session_id, ordered, stored )
+    const { parent, number } = cmd.exact_parent ? exact_fork_parent( cmd.session_id, ordered, stored ) : select_fork_parent( cmd.session_id, ordered, stored )
     const host = session_runtime( parent ) === `host`
     const parent_live = live.some( tmux => tmux.name === parent.tmux_session )
     const parent_state = !parent_live ? `exited` : parent.stuck_at ? `stuck` : `live`

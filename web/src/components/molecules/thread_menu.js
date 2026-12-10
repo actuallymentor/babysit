@@ -27,7 +27,9 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
     const live = Boolean( session?.live )
     const frozen = session?.status === `frozen`
     // Older dispatchers refuse the `fork` kind: offer it only where the host says so
-    const can_fork = live && Boolean( select_model( get_state() ).fleet?.host_kinds?.includes( `fork` ) )
+    const has = flag => Boolean( session?.modifiers?.includes( flag ) )
+    // Host sandbox/mudbox threads cannot fork (their scratch dir is not the workspace)
+    const can_fork = live && Boolean( select_model( get_state() ).fleet?.host_kinds?.includes( `fork` ) ) && !( has( `host` ) && ( has( `sandbox` ) || has( `mudbox` ) ) )
     const has_note = Boolean( row.note ?? note_of( select_model( get_state() ).prefs, row.thread_id ) )
 
     // The note editor lives in the thread view: open the thread, then edit
