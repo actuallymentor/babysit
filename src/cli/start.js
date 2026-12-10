@@ -2047,10 +2047,7 @@ export const start_tmux_and_prompt = async ( launch, seams = LAUNCH_SEAMS ) => {
             const dialog = await seams.startup_dialog( session_name, agent )
             log.warn( deferred_prompt_warning( agent.name, dialog, session_agent_cwd( launch.base_session_data ) ) )
         } else {
-            // A slow container start: parked, never dropped (a web fork's first message rides here).
-            // The monitor types it once the pane is ready, as on the host
-            seams.defer_initial_prompt( launch.babysit_id, launch.initial_prompt )
-            log.warn( `${ agent.name } was not ready yet; Babysit sends the task once it is.` )
+            log.warn( `Skipped initial prompt because ${ agent.name } did not reach its ready screen.` )
         }
     }
 

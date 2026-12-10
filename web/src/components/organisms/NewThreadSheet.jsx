@@ -877,11 +877,14 @@ export function ForkSheet( { fork } ) {
     const message_invalid = bytes > MAX_TEXT_BYTES || body_too_big || unsafe
     // Same words as the dispatcher's refusal, which stays the real check (the kind may be stale)
     const uncopyable = workspace_parent && !host_parent && options.mode === `regular`
-    const invalid = message_invalid || !model_ok || uncopyable
+    // Mirrors the dispatcher: a read-only fork of a clone would live outside the web roots
+    const clone_mudbox = ( has( `clone` ) || Boolean( parent?.launch?.clone ) ) && !host_parent && options.mode === `mudbox`
+    const invalid = message_invalid || !model_ok || uncopyable || clone_mudbox
     const problem = unsafe ? `Unsupported control characters`
         : bytes > MAX_TEXT_BYTES * 0.9 || body_too_big ? `${ bytes.toLocaleString() } / 16,384 bytes`
             : !model_ok ? `One model id, no spaces`
-                : uncopyable ? `A folder of repos cannot be copied; fork it as Mudbox` : ``
+                : uncopyable ? `A folder of repos cannot be copied; fork it as Mudbox`
+                    : clone_mudbox ? `A clone thread forks as Regular (a fresh copy) or Sandbox` : ``
 
     const submit = async event => {
         event.preventDefault()
@@ -947,12 +950,12 @@ export function ForkSheet( { fork } ) {
             <Row>
                 <Field style={ { flex: `1 1 12rem` } }>
                     <label htmlFor="fork-model">Model</label>
-                    <input aria-invalid={ !model_ok } id="fork-model" list="fork-models" maxLength={ 64 } onChange={ event => set_model( event.target.value ) } placeholder={ same_agent ? `Same as parent${ parent.model ? ` · ${ parent.model }` : `` }` : `${ AGENT_NAMES[ agent ] } default` } spellCheck={ false } type="text" value={ model } />
+                    <input aria-invalid={ !model_ok } id="fork-model" list="fork-models" maxLength={ 64 } onChange={ event => set_model( event.target.value ) } placeholder={ same_agent ? `Same as parent's launch` : `${ AGENT_NAMES[ agent ] } default` } spellCheck={ false } type="text" value={ model } />
                     <datalist id="fork-models">
                         { ( MODELS[ agent ] || [] ).map( value => <option key={ value } value={ value } /> ) }
                     </datalist>
                 </Field>
-                { efforts.length > 0 && <Field><span>Effort</span><Levels><Segmented change={ set_effort } label="Effort" options={ [ [ ``, same_agent ? `Parent's` : `Default` ], ...efforts.map( level => [ level, level ] ) ] } value={ effort } /></Levels></Field> }
+                { efforts.length > 0 && <Field><span>Effort</span><Levels><Segmented change={ set_effort } label="Effort" options={ [ [ ``, same_agent ? `Parent's launch` : `Default` ], ...efforts.map( level => [ level, level ] ) ] } value={ effort } /></Levels></Field> }
             </Row>
 
             <LaunchOptions accounts={ host_parent ? [] : accounts } agent={ agent } change={ set_options } lead={ lead } lead_summary={ name.trim() ? [ `“${ name.trim() }”` ] : [] } no_clone no_mode={ host_parent } options={ options } rich={ false } />

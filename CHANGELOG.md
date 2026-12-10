@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.42.3 — 2026-12-10
+
+Elite-council fixes for 2.42.2. Web 0.68.3.
+
+### Fixed
+- Reverted 2.42.2's Docker initial-prompt parking: it also caught launches with a typed prompt whose agent was already busy (input blocked for the whole first turn, the prompt sent again later), and the parked text could outlive restarts and failed launches. Docker launches skip an initial prompt the agent never got ready for, as before 2.42.2. A Docker session started on 2.42.2 that still owes a parked prompt (input held): restart it
+- Web Fork…: a clone thread can't fork as Mudbox (the fork would live in Babysit's clone store, outside the web roots, and could never be restarted or forked from the web); the sheet says so and the dispatcher refuses it
+- Fork sheet's model placeholder says "Same as parent's launch": the parent's launch model is reused, not one switched to mid-session
+
+### Known gaps
+- A web fork's first message is dropped (with a warning in its log) when a Docker agent misses its ready screen, as CLI launches with a prompt always were
+
 ## 2.42.2 — 2026-12-10
 
 Model-council fixes for 2.42. Web 0.68.2.

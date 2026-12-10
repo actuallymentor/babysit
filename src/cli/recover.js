@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from 'fs'
+import { existsSync } from 'fs'
 import { hostname } from 'os'
 import { randomUUID } from 'crypto'
 import { wait } from 'mentie'
@@ -18,7 +18,7 @@ import { set_container_paused } from './freeze.js'
 import { log } from '../utils/log.js'
 import { container_python, host_python, ingest_source, live_roots } from '../threads/ingest.js'
 import { host_entry_alive, host_identity, host_session_dir, read_owned, remove_host_session, session_host_roots, stop_host_session } from '../runtime/host/index.js'
-import { carry_initial_prompt, initial_prompt_path } from '../sessions/initial_prompt.js'
+import { carry_initial_prompt } from '../sessions/initial_prompt.js'
 
 // The last transcript read before a close stops the container: bounded, best effort
 const FINAL_READ_MS = 15_000
@@ -241,10 +241,11 @@ export const recover_session = async ( record, flags = {}, {
         } )
         if( !resumed ) throw new Error( `Recovery launch did not complete` )
         // The relaunch has its own files; the superseded launch's are spent,
-        // except an undelivered initial prompt, which moves over first (any runtime:
-        // a slow Docker start parks it too)
-        carry_prompt( session.babysit_id, resumed.babysit_id, reconciled?.initial_prompt_state )
-        if( host ) remove_host( session )
+        // except an undelivered initial prompt, which moves over first
+        if( host ) {
+            carry_prompt( session.babysit_id, resumed.babysit_id, reconciled?.initial_prompt_state )
+            remove_host( session )
+        }
         const completed = await wait_continuation( resumed.babysit_id )
         const reason = continuation_result( completed )
         return { id: session.babysit_id, recovered_id: resumed.babysit_id, status: reason ? `blocked` : `recovered`, ... reason ? { reason } : {}  }
@@ -383,8 +384,6 @@ export const close_session = async ( session, { shutdown = false } = {}, {
         if( active ) await kill( latest.tmux_session )
         // A person's close leaves nothing of a host launch; shutdown keeps recovery evidence
         if( host && !shutdown ) remove_host( latest )
-        // A Docker launch's parked prompt (slow start) is the person's text: gone with a person's close
-        if( !host && !shutdown ) rmSync( initial_prompt_path( latest.babysit_id ), { force: true } )
         if( !host && !monitor_alive( latest.monitor_pid, latest.monitor_token, { boot_id: latest.boot_id } ) ) await reconcile( load( latest.babysit_id ) )
     } finally {
         restore_environment()

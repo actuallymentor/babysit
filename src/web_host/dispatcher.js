@@ -406,6 +406,9 @@ export const create_dispatcher = ( {
                 if( request.docker || request.dns || request.account ) refuse( `Docker, DNS and account settings do not apply to host threads` )
             }
             const clone = !host && mode === `regular`
+            // A clone thread read-only (Mudbox) would run from inside ~/.babysit/clones, outside every
+            // web root: the fork could never be restarted, moved or forked from the web again
+            if( !host && ( parent.clone_id || parent.modifiers?.includes( `clone` ) ) && mode === `mudbox` ) refuse( `A clone thread forks as Regular (a fresh copy) or Sandbox` )
             // Live, as on launch: a clone of a folder of repos would copy every repo and drop their git
             if( clone ) {
                 try {

@@ -398,10 +398,12 @@ describe( `dispatcher`, () => {
             // A folder of repos (the web root itself) and a host agent with no native fork
             { babysit_id: `w1`, name: `all`, agent: `claude`, agent_session_id: `c-w`, original_pwd: world.root, tmux_session: `babysit-w1`, modifiers: [ `yolo` ] },
             { babysit_id: `g1`, name: `gem`, agent: `antigravity`, agent_session_id: `g-1`, original_pwd: world.repo, tmux_session: `babysit-g1`, runtime: `host`, modifiers: [ `host` ] },
+            { babysit_id: `c1`, name: `copy`, agent: `claude`, agent_session_id: `c-c`, original_pwd: world.repo, clone_id: `clone-1`, tmux_session: `babysit-c1`, modifiers: [ `clone` ] },
         )
         world.live_state( `h3`, `e4` )
         world.live_state( `w1`, `e5` )
         world.live_state( `g1`, `e6` )
+        world.live_state( `c1`, `e7` )
         world.live_state( `b1`, `e1` )
         world.live_state( `h1`, `e2` )
         world.live_state( `h2`, `e3` )
@@ -421,6 +423,7 @@ describe( `dispatcher`, () => {
         world.store.host_request( { kind: `fork`, babysit_id: `b1`, epoch: `e1`, agent: `claude`, name: `123` }, { request_id: ID( 312 ) } )
         world.store.host_request( { kind: `fork`, babysit_id: `w1`, epoch: `e5`, agent: `claude`, mode: `regular`, message: `never written` }, { request_id: ID( 313 ) } )
         world.store.host_request( { kind: `fork`, babysit_id: `g1`, epoch: `e6`, agent: `antigravity` }, { request_id: ID( 314 ) } )
+        world.store.host_request( { kind: `fork`, babysit_id: `c1`, epoch: `e7`, agent: `claude`, mode: `mudbox` }, { request_id: ID( 315 ) } )
         // A tick claims at most 8 requests
         await world.settle()
         await world.settle()
@@ -449,6 +452,8 @@ describe( `dispatcher`, () => {
         expect( refused( ID( 313 ) ) ).toMatchObject( { state: `failed`, message: `A folder of repos cannot be copied; fork it as Mudbox` } )
         expect( existsSync( join( world.host_root, `ops`, `${ ID( 313 ) }.message.txt` ) ) ).toBe( false )
         expect( refused( ID( 314 ) ) ).toMatchObject( { state: `failed`, message: `antigravity host threads cannot be forked` } )
+        // A read-only fork of a clone would run outside every web root
+        expect( refused( ID( 315 ) ) ).toMatchObject( { state: `failed`, message: `A clone thread forks as Regular (a fresh copy) or Sandbox` } )
         // The first message waits in a host-only file for the fork's launch prompt, not in the queue
         const message_path = join( world.host_root, `ops`, `${ ID( 300 ) }.message.txt` )
         expect( world.messages.get( message_path ) ).toBe( `try codex` )

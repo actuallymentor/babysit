@@ -1492,10 +1492,10 @@ try {
         // Starts as the parent: its agent, its model and effort unless changed; no repo picker, no clone switch
         assert.equal( await page.$( `dialog input[aria-label="Search repos"]` ), null )
         assert.equal( await page.$eval( `#fork-model`, input => input.value ), `` )
-        assert.equal( await page.$eval( `#fork-model`, input => input.placeholder ), `Same as parent · opus` )
+        assert.equal( await page.$eval( `#fork-model`, input => input.placeholder ), `Same as parent's launch` )
         assert.ok( await page.$( `dialog button[aria-label="Agent: Claude"]` ) )
         assert.equal( await page.$$eval( `dialog [aria-label="Switches"] button`, buttons => buttons.some( button => button.textContent.includes( `Clone` ) ) ), false )
-        assert.equal( await page.$eval( `dialog [aria-label="Effort"] [aria-checked="true"]`, button => button.textContent ), `Parent's` )
+        assert.equal( await page.$eval( `dialog [aria-label="Effort"] [aria-checked="true"]`, button => button.textContent ), `Parent's launch` )
         assert.match( await text_of( page, `dialog` ), /History and a copy of its files/ )
         // Advanced starts on the parent's account
         assert.match( await text_of( page, `dialog [aria-controls="launch-advanced"]` ), /work/ )
