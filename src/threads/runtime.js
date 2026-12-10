@@ -17,6 +17,7 @@ import { session_host_roots } from '../runtime/host/layout.js'
 import { append_journal, read_journal, read_thread_meta, update_thread_meta } from './journal.js'
 import { unarchive_thread } from './archive.js'
 import { edit_queue, mutate_queue, new_queue_item, settle_after_restart, settle_dropped_asks } from './queue.js'
+import { may_message } from './privilege.js'
 import { assess_readiness, needs_of, question_of } from './readiness.js'
 import { create_summarizer, session_model, summary_settings } from './summary.js'
 import { REPORT_JOURNAL_ENTRIES, REPORT_MAX_TOKENS, REPORT_TIMEOUT_MS, create_reporter } from './report.js'
@@ -344,9 +345,18 @@ export const create_thread_runtime = ( {
         now,
         segments_of,
         send: ( item, text ) => send_text_fn( executor.target, text ),
-        // An answer reassigned since it was queued here belongs to another thread now
-        admit: item => item.source !== `ask` || !repo_key
-            || claim_current( read_asks( repo_key, asks_store ).asks.find( ask => ask.id === item.id ), item, thread_id ),
+        admit: item => {
+            // A thread message is checked again against the launch that would type
+            // it: relaunched with more access than its sender, it never arrives
+            if( item.source === `thread` && !may_message( item.meta?.from_priv, session ) ) {
+                const from = typeof item.meta?.from_name === `string` && item.meta.from_name ? item.meta.from_name : `unnamed`
+                event( `dropped`, `Dropped a message from thread ${ from }: this launch has more access than the sender`, { item_id: item.id, source: item.source } )
+                return false
+            }
+            // An answer reassigned since it was queued here belongs to another thread now
+            return item.source !== `ask` || !repo_key
+                || claim_current( read_asks( repo_key, asks_store ).asks.find( ask => ask.id === item.id ), item, thread_id )
+        },
         on_sent: item => {
             if( item.source === `ask` && repo_key ) mark_ask_delivered( repo_key, item.id, asks_store )
         },

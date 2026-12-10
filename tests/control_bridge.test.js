@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { create_control_bridge, MAX_DRAIN, THREADS_UNAVAILABLE } from '../src/control/bridge.js'
+import { CHAIN_SAFE, create_control_bridge, MAX_DRAIN, THREADS_UNAVAILABLE } from '../src/control/bridge.js'
 
 // The real store never hands a settled request out again (the bridge drains,
 // taking the next one at once); fakes that answer every `take` alike get that rule here
@@ -338,7 +338,7 @@ test( `host-answered requests are followed at once, at most ${ MAX_DRAIN } in a 
     const order = []
     const requests = [
         { id: `1`, operation: `threads`, value: `list` },
-        { id: `2`, operation: `exit` },
+        { id: `2`, operation: `ask`, value: `q`, text: `which?` },
         { id: `3`, operation: `threads`, value: `list` },
         { id: `4`, operation: `threads`, value: `list` },
         { id: `5`, operation: `threads`, value: `list` },
@@ -349,14 +349,14 @@ test( `host-answered requests are followed at once, at most ${ MAX_DRAIN } in a 
         runner: store.runner,
         handlers: {
             threads: async request => { order.push( `threads:${ request.id }` ); return `ok` },
-            exit: async () => { order.push( `exit` ); return `bye` },
+            ask: async () => { order.push( `ask` ); return `asked` },
         },
     } )
     bridge.tick()
     await settle( bridge )
     expect( MAX_DRAIN ).toBe( 3 )
     // First request plus two more, in queue order
-    expect( order ).toEqual( [ `threads:1`, `exit`, `threads:3` ] )
+    expect( order ).toEqual( [ `threads:1`, `ask`, `threads:3` ] )
     expect( store.takes() ).toBe( 3 )
     // Then the 2 s cadence again
     bridge.tick()
@@ -370,19 +370,70 @@ test( `host-answered requests are followed at once, at most ${ MAX_DRAIN } in a 
     await bridge.close()
 } )
 
+// Like the real store: take hands out the oldest pending request; a `pending`
+// result puts it back in place, `applied`/`failed` settle it for good
+const requeue_store = requests => {
+    const records = requests.map( request => ( { ...request, status: `pending` } ) )
+    const results = []
+    let takes = 0
+    const runner = async ( command, args ) => {
+        const input = JSON.parse( Buffer.from( args.at( -1 ), `base64` ) )
+        let output = input
+        if( input.action === `result` ) {
+            results.push( input )
+            records.find( record => record.id === input.id ).status = input.status
+        }
+        if( input.action === `take` ) {
+            takes++
+            const record = records.find( entry => entry.status === `pending` )
+            if( record ) record.status = `processing`
+            output = record ? { ...record, status: undefined } : null
+        }
+        return Buffer.from( JSON.stringify( output ) ).toString( `base64` )
+    }
+    return { runner, results, takes: () => takes, status: id => records.find( record => record.id === id ).status }
+}
+
+test( `a terminal control behind another request waits for the next tick, then applies`, async () => {
+    let time = 1_000
+    const order = []
+    const store = requeue_store( [
+        { id: `1`, operation: `threads`, value: `list` },
+        { id: `2`, operation: `model`, value: `sonnet` },
+    ].map( request => ( { remaining_ms: 60_000, ...request } ) ) )
+    const bridge = create_control_bridge( session, {
+        now: () => time,
+        runner: store.runner,
+        capture: async () => `ready`,
+        execute: async ( { value } ) => { order.push( `typed:${ value }` ); return { message: `set` } },
+        handlers: { threads: async () => { order.push( `threads` ); return `ok` } },
+    } )
+    // Claude types controls while busy; a deferred request still waits
+    bridge.tick( { busy: true } )
+    await settle( bridge )
+    expect( order ).toEqual( [ `threads` ] )
+    expect( store.results.map( result => [ result.id, result.status ] ) ).toEqual( [ [ `1`, `applied` ], [ `2`, `pending` ] ] )
+    expect( store.status( `2` ) ).toBe( `pending` )
+    time += 2_000
+    bridge.tick()
+    await settle( bridge )
+    expect( order ).toEqual( [ `threads`, `typed:sonnet` ] )
+    expect( store.status( `2` ) ).toBe( `applied` )
+    expect( bridge.settings ).toEqual( { model: `sonnet` } )
+    await bridge.close()
+} )
+
 test( `a terminal control, its failure or a pending result ends the drain`, async () => {
     let time = 1_000
     const order = []
-    const requests = [
-        { id: `1`, operation: `threads`, value: `list` },
-        { id: `2`, operation: `effort`, value: `low` },
-        { id: `3`, operation: `threads`, value: `list` },
-        { id: `4`, operation: `model`, value: `broken` },
-        { id: `5`, operation: `threads`, value: `list` },
-        { id: `6`, operation: `model`, value: `later` },
-        { id: `7`, operation: `threads`, value: `list` },
-    ].map( request => ( { remaining_ms: 60_000, ...request } ) )
-    const store = queued_store( requests )
+    const store = requeue_store( [
+        { id: `1`, operation: `effort`, value: `low` },
+        { id: `2`, operation: `threads`, value: `list` },
+        { id: `3`, operation: `model`, value: `broken` },
+        { id: `4`, operation: `threads`, value: `list` },
+        { id: `5`, operation: `model`, value: `later` },
+        { id: `6`, operation: `threads`, value: `list` },
+    ].map( request => ( { remaining_ms: 60_000, ...request } ) ) )
     const bridge = create_control_bridge( session, {
         now: () => time,
         runner: store.runner,
@@ -400,19 +451,59 @@ test( `a terminal control, its failure or a pending result ends the drain`, asyn
         await settle( bridge )
         time += 2_000
     }
-    // Applied terminal control: chain stops right after it
+    // Applied terminal control first: chain stops right after it
     await tick()
-    expect( order ).toEqual( [ `threads:1`, `typed:low` ] )
-    // Failed terminal control: stops too
+    expect( order ).toEqual( [ `typed:low` ] )
+    expect( store.takes() ).toBe( 1 )
+    // threads, then the model is deferred; next tick it fails and stops
     await tick()
-    expect( order.slice( 2 ) ).toEqual( [ `threads:3`, `typed:broken` ] )
-    expect( store.results.find( result => result.id === `4` ).status ).toBe( `failed` )
-    // Pending: stops, nothing retaken in the same tick
+    expect( order.slice( 1 ) ).toEqual( [ `threads:2` ] )
     await tick()
-    expect( order.slice( 4 ) ).toEqual( [ `threads:5`, `typed:later` ] )
-    expect( store.results.find( result => result.id === `6` ).status ).toBe( `pending` )
-    expect( store.takes() ).toBe( 6 )
+    expect( order.slice( 2 ) ).toEqual( [ `typed:broken` ] )
+    expect( store.status( `3` ) ).toBe( `failed` )
+    expect( store.takes() ).toBe( 4 )
+    // threads, model deferred; then the agent itself answers pending: stops, nothing retaken in the same tick
+    await tick()
+    await tick()
+    expect( order.slice( 3 ) ).toEqual( [ `threads:4`, `typed:later` ] )
+    expect( store.status( `5` ) ).toBe( `pending` )
+    expect( store.takes() ).toBe( 7 )
     await bridge.close()
+} )
+
+test( `only threads, ask and settings continue a drain; other handlers end it`, async () => {
+    expect( CHAIN_SAFE ).toEqual( [ `threads`, `ask` ] )
+    const order = []
+    const store = requeue_store( [
+        { id: `1`, operation: `threads`, value: `list` },
+        { id: `2`, operation: `settings`, settings: { model: `gpt` } },
+        { id: `3`, operation: `reset` },
+        { id: `4`, operation: `threads`, value: `list` },
+    ].map( request => ( { remaining_ms: 60_000, ...request } ) ) )
+    const bridge = create_control_bridge( session, {
+        runner: store.runner,
+        handlers: {
+            threads: async request => { order.push( `threads:${ request.id }` ); return `ok` },
+            reset: async () => { order.push( `reset` ); return `reset` },
+        },
+    } )
+    bridge.tick()
+    await settle( bridge )
+    expect( order ).toEqual( [ `threads:1`, `reset` ] )
+    expect( store.status( `2` ) ).toBe( `applied` )
+    expect( store.status( `4` ) ).toBe( `pending` )
+    // A failing non-chain-safe handler ends it too
+    const failing = requeue_store( [ { id: `a`, operation: `exit` }, { id: `b`, operation: `threads`, value: `list` } ].map( request => ( { remaining_ms: 60_000, ...request } ) ) )
+    const second = create_control_bridge( session, {
+        runner: failing.runner,
+        handlers: { exit: async () => { throw new Error( `no` ) }, threads: async () => `ok` },
+    } )
+    second.tick()
+    await settle( second )
+    expect( failing.status( `a` ) ).toBe( `failed` )
+    expect( failing.status( `b` ) ).toBe( `pending` )
+    await bridge.close()
+    await second.close()
 } )
 
 test( `a failed handler answer and the no-handler answer keep draining`, async () => {

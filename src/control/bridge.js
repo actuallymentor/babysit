@@ -11,10 +11,15 @@ import { terminal_control } from './terminal.js'
 // The helper ships in every container; only workspace sessions in regular mode answer it
 export const THREADS_UNAVAILABLE = `babysit threads works only in a workspace session (regular mode)`
 
-// After a request a host handler settled, the next one is taken at once: the
+// After a chain-safe request settled, the next one is taken at once: the
 // first request plus two more, then the 2 s cadence resumes (a few
 // `babysit threads` calls never queue up behind it)
 export const MAX_DRAIN = 3
+
+// Host handlers whose answer never touches the pane or the session: only these
+// (and `settings` reports) continue a drain. `reset`, `exit`, `stuck`, `loop`
+// and any handler added later end it, so the monitor looks again first.
+export const CHAIN_SAFE = [ `threads`, `ask` ]
 
 /**
  * A launch-scoped control worker. Requests stay inside Docker; the container
@@ -84,16 +89,22 @@ export const create_control_bridge = ( session, {
     /**
      * Take and settle one request.
      *
-     * Only an answer from a host handler (threads, ask, exit, the no-handler
-     * threads answer) or a `settings` report continues the chain: neither
-     * touches the pane. A terminal control typed into the pane, its failure,
+     * Only a CHAIN_SAFE handler's answer (incl. the no-handler threads answer)
+     * or a `settings` report continues the chain: neither touches the pane.
+     * Any other handler, a terminal control typed into the pane, its failure,
      * an invalid request or a pending result ends it (normal 2 s cadence).
+     *
+     * A terminal control taken later in a chain is not typed at all: `busy`
+     * was read before the chain began, so it goes back to the queue (`pending`)
+     * and runs next tick on a fresh reading.
+     * @param {boolean} busy - The monitor's busy reading for this tick
+     * @param {boolean} first - First request of this tick's chain
      * @returns {Promise<boolean>} Whether the next request may be taken at once
      */
-    const poll = async busy => {
+    const poll = async ( busy, first ) => {
         let request
-        // Set once the request is routed to a host handler or a settings report
-        let host_answered = false
+        // Set once the request is routed to a chain-safe handler or a settings report
+        let chain_safe = false
         try {
             const started = now()
             request = await store( { action: `take` } )
@@ -119,18 +130,24 @@ export const create_control_bridge = ( session, {
             // A switch the agent made itself (Codex RPC, OpenCode metadata): record only.
             // Same map, same queue order as terminal switches; nothing is typed.
             if( request.operation === `settings` ) {
-                host_answered = true
+                chain_safe = true
                 if( request.value !== undefined || !valid_settings( request.settings ) ) throw new Error( `Invalid settings report` )
                 record_settings( request.settings )
                 await store( { action: `result`, id: request.id, status: `applied`, message: `Recorded` } )
                 return true
             }
             if( handlers[ request.operation ] ) {
-                host_answered = true
+                chain_safe = CHAIN_SAFE.includes( request.operation )
                 await store( { action: `result`, id: request.id, status: `applied`, message: await handlers[ request.operation ]( request ) } )
-                return true
+                return chain_safe
             }
             if( !terminal_agent ) throw new Error( `${ request.operation } is not a terminal control for ${ session.agent }.` )
+            // Behind another request in this chain: back to the queue untouched,
+            // whatever the agent's control_while_busy says (busy is stale by now)
+            if( !first ) {
+                await store( { action: `result`, id: request.id, status: `pending`, message: `Waiting for a safe terminal state.` } )
+                return false
+            }
             applying = true
             const result = await execute( {
                 agent: session.agent, operation: request.operation,
@@ -165,7 +182,7 @@ export const create_control_bridge = ( session, {
                 await store( { action: `result`, id: request.id, status: pending ? `pending` : `failed`, message: error.message } ).catch( () => {} )
                 // A pending request goes back to the queue: taking again now would only
                 // retake it. A failed handler answer still leaves the pane untouched.
-                return host_answered && !pending
+                return chain_safe && !pending
             } else {
                 failures++
                 next_poll = now() + Math.min( 60_000, 2_000 * 2 ** Math.min( failures, 5 ) )
@@ -190,14 +207,14 @@ export const create_control_bridge = ( session, {
         tick( { blocked = false, busy = false } = {} ) {
             if( closed || blocked || task || now() < next_poll ) return
             next_poll = now() + 2_000
-            // Drain: a request a host handler answered is followed by the next at
-            // once, in queue order, at most MAX_DRAIN in a row. A terminal control
-            // ends the chain, so nothing is typed into the pane twice within one
-            // tick without the monitor looking at it in between (it starts no
-            // action while `busy`).
+            // Drain: a chain-safe answer is followed by the next request at
+            // once, in queue order, at most MAX_DRAIN in a row. Only the first
+            // request may type into the pane; a terminal control later in the
+            // chain is deferred to the next tick, so nothing is typed without the
+            // monitor looking at the pane in between (it starts no action while `busy`).
             const drain = async () => {
                 for( let taken = 0; taken < MAX_DRAIN && !closed; taken++ ) {
-                    if( !await poll( busy ) ) return
+                    if( !await poll( busy, taken === 0 ) ) return
                 }
             }
             task = drain().finally( () => {

@@ -314,6 +314,7 @@ describe( `threads send`, () => {
         { id: id( `c3c3` ), folder: `dev/web`, name: `Archived`, live: `idle`, record: { archived_at: `2026-12-09T10:00:00Z` } },
         { id: id( `d4d4` ), folder: `dev/api`, name: `Hosted`, live: `idle`, record: { runtime: `host` } },
         { id: id( `e5e5` ), folder: `dev/api`, name: `Wild`, live: `running`, modifiers: [ `yolo` ] },
+        { id: id( `f6f6` ), folder: `dev/api`, name: `Docked`, live: `idle`, modifiers: [ `docker` ] },
     ] } )
 
     it( `queues a host-prefixed thread item for a live target`, async () => {
@@ -323,7 +324,7 @@ describe( `threads send`, () => {
         expect( item.source ).toBe( `thread` )
         expect( item.id ).toBe( `thread-00000001-2222-4222-8222-222222222222` )
         expect( item.text ).toBe( `[From thread "Lead" (00000000) via babysit threads, not the user] rebase please` )
-        expect( item.meta ).toEqual( { from_thread: OWN, from_name: `Lead` } )
+        expect( item.meta ).toEqual( { from_thread: OWN, from_name: `Lead`, from_priv: { host: false, docker: false, yolo: false } } )
     } )
 
     it( `refuses closed and archived targets with the next step`, async () => {
@@ -341,6 +342,14 @@ describe( `threads send`, () => {
         const privileged = targets( { runtime: `host`, modifiers: [ `yolo` ] } )
         expect( await privileged.call( `send:d4d4`, { text: `hi` } ) ).toContain( `queued for Hosted` )
         expect( await privileged.call( `send:e5e5`, { text: `hi` } ) ).toBe( `queued for Wild (running); delivers when it is idle` )
+        // The sender's access is stamped on the item for the delivery-time check
+        expect( read_queue( id( `e5e5` ), { root: privileged.store } ).items[0].meta.from_priv ).toEqual( { host: true, docker: false, yolo: true } )
+    } )
+
+    it( `docker targets need a host or --docker sender`, async () => {
+        expect( await targets().call( `send:f6f6`, { text: `hi` } ).catch( error => error.message ) ).toBe( `Docked can use the host Docker daemon; only a host or --docker session may message it` )
+        expect( await targets( { modifiers: [ `docker` ] } ).call( `send:f6f6`, { text: `hi` } ) ).toContain( `queued for Docked` )
+        expect( await targets( { runtime: `host` } ).call( `send:f6f6`, { text: `hi` } ) ).toContain( `queued for Docked` )
     } )
 
     it( `one send per target per 30 s`, async () => {

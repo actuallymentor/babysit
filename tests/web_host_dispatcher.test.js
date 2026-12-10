@@ -145,7 +145,7 @@ describe( `catalog`, () => {
         expect( build_catalog( { roots: [ empty ] } ).repos ).toEqual( [] )
     } )
 
-    it( `derives workspace roots from the one repo walk, no second walk per root`, () => {
+    it( `counts workspace repos from the one shared walk`, () => {
         const base = make_directory()
         const root = join( base, `dev` )
         make_repo( root, `app` )
@@ -165,6 +165,22 @@ describe( `catalog`, () => {
         expect( catalog.repo( repo_key_for( root ) ) ).toMatchObject( { kind: `workspace`, repo_count: 2 } )
         expect( catalog.repo( repo_key_for( other ) ) ).toBeNull()
         expect( catalog.repos.filter( repo => repo.kind === `repo` ) ).toHaveLength( 3 )
+    } )
+
+    it( `keeps every workspace root when repos under another root exhaust the cap`, () => {
+        const base = make_directory()
+        const crowded = join( base, `a-crowded` )
+        for( let index = 0; index < 510; index++ ) mkdirSync( join( crowded, `r${ String( index ).padStart( 3, `0` ) }`, `.git` ), { recursive: true } )
+        const quiet = join( base, `b-quiet` )
+        make_repo( quiet, `lone` )
+
+        const catalog = build_catalog( { roots: [ crowded, quiet ] } )
+
+        // The shared walk spent its 500 on the crowded root and never reached the quiet one
+        expect( catalog.repos ).toHaveLength( 500 )
+        expect( catalog.repo( repo_key_for( quiet ) ) ).toMatchObject( { kind: `workspace`, repo_count: 1 } )
+        expect( catalog.repo( repo_key_for( crowded ) ) ).toMatchObject( { kind: `workspace` } )
+        expect( catalog.repos.filter( repo => repo.kind === `repo` ) ).toHaveLength( 498 )
     } )
 
     it( `has no import cycle between the catalog and workspace_kind`, () => {

@@ -2,11 +2,13 @@ import { realpathSync } from 'fs'
 import { relative } from 'path'
 
 import { valid_threads_value } from '../docker/assets/effort/control-store.mjs'
-import { is_host_session, list_stored_sessions, load_session, session_original_workspace } from '../sessions/store.js'
+import { list_stored_sessions, load_session, session_original_workspace } from '../sessions/store.js'
 import { list_sessions } from '../tmux/session.js'
 import { read_journal_tail, read_thread_meta } from '../threads/journal.js'
+import { message_refusal, privilege_of } from '../threads/privilege.js'
 import { mutate_queue, new_queue_item } from '../threads/queue.js'
 import { THREADS_DIR } from '../utils/paths.js'
+import { clip, one_line, strip_invisible } from '../utils/text.js'
 import { is_under_roots } from '../web_host/authorize.js'
 import { archived_mark, group_threads } from '../web_host/publisher.js'
 import { MAX_QUEUE_ITEMS } from '../web_bridge/protocol.js'
@@ -41,28 +43,15 @@ export const MAX_PENDING_FROM_THREADS = 3
 const SEEN_REQUESTS = 200
 const PREFIX_NAME_CHARACTERS = 60
 
-// Text from other agents reaches this agent's terminal (and the user's web view).
-// Everything that is invisible or moves what is shown goes:
-//   C0/C1 controls (tab and newline stay)     \u0000-\u0008 \u000b-\u001f \u007f-\u009f
-//   bidi marks, embeddings, isolates          \u061c \u200e \u200f \u202a-\u202e \u2066-\u2069
-//   zero-width space/joiners, BOM             \u200b-\u200d \ufeff
-//   word joiner, invisible operators          \u2060-\u2064
-//   tag characters (hidden ASCII)             \u{e0000}-\u{e007f}
-// Line and paragraph separators (and CR) become plain newlines first.
-// Spelled escaped: raw bidi characters in source are refused (tests/bidi_source.test.js).
-const INVISIBLE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu
-const LINE_BREAKS = /\r\n?|[\u2028\u2029]/g
+// Send refusals by the access the sender lacks (message_refusal), each with the next step
+const REFUSALS = {
+    host: `runs with host access; only a host session may message it`,
+    docker: `can use the host Docker daemon; only a host or --docker session may message it`,
+    yolo: `runs in YOLO mode; only a YOLO session may message it`,
+}
 
-/**
- * The one sanitizer for text crossing between threads: strips controls, bidi
- * and zero-width characters and tag characters; keeps `\n` and `\t`.
- * @param {*} text - Any value (stringified)
- * @returns {string}
- */
-export const strip_invisible = text => String( text ?? `` ).replace( LINE_BREAKS, `\n` ).replace( INVISIBLE, `` )
-
-const one_line = text => strip_invisible( text ).replace( /\s+/g, ` ` ).trim()
-const clip = ( text, characters ) => [ ...text ].length > characters ? `${ [ ...text ].slice( 0, characters - 1 ).join( `` ) }…` : text
+// The one sanitizer for text crossing between threads (re-exported for callers here)
+export { strip_invisible }
 
 // Thread ids lead with their start time (20261210-114438-626f0ae3206c): same-day
 // threads share 15 characters, so the handle is the random tail, never the head
@@ -308,11 +297,12 @@ export const create_threads_handler = ( session, {
         if( thread.state === `archived` ) throw new Error( `${ name } is archived: ask the user to wake it` )
         if( thread.state === `closed` ) throw new Error( `${ name } is closed: ask the user to resume it` )
 
-        // Privilege: the target's latest record against this session's own, both read now
+        // Privilege: the target's latest record against this session's own, both
+        // read now. The sender's access rides along, so delivery checks again.
         const sender = load( session.babysit_id ) || session
-        const sender_yolo = Boolean( sender.modifiers?.includes( `yolo` ) )
-        if( is_host_session( thread.latest ) && !is_host_session( sender ) ) throw new Error( `${ name } runs with host access; only a host session may message it` )
-        if( thread.latest.modifiers?.includes( `yolo` ) && !sender_yolo ) throw new Error( `${ name } runs in YOLO mode; only a YOLO session may message it` )
+        const from_priv = privilege_of( sender )
+        const refusal = message_refusal( from_priv, thread.latest )
+        if( refusal ) throw new Error( `${ name } ${ REFUSALS[ refusal ] }` )
 
         const last = sent_at.get( target )
         if( last !== undefined && now() - last < SEND_INTERVAL_MS ) {
@@ -336,8 +326,8 @@ export const create_threads_handler = ( session, {
             const waiting = queue.items.filter( item => item.source === `thread` ).length
             if( waiting >= MAX_PENDING_FROM_THREADS ) throw new Error( `${ name } already has ${ MAX_PENDING_FROM_THREADS } messages from threads waiting: wait until it reads them` )
             if( queue.items.length >= MAX_QUEUE_ITEMS ) throw new Error( `${ name }'s queue is full: ask the user to clear it` )
-            // from_thread/from_name come from this handler's own thread, never from the request
-            queue.items.push( new_queue_item( { id: item_id, text, trigger: `idle`, busy: `wait`, meta: { from_thread: thread_id, from_name: own_name } }, `thread`, now ) )
+            // from_thread/from_name/from_priv come from this handler's own thread, never from the request
+            queue.items.push( new_queue_item( { id: item_id, text, trigger: `idle`, busy: `wait`, meta: { from_thread: thread_id, from_name: own_name, from_priv } }, `thread`, now ) )
             return queue
         }, store )
 

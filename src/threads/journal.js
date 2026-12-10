@@ -19,7 +19,7 @@ import { mutate_json_store, read_json_store } from '../web_host/json_store.js'
  */
 
 export const ENTRY_KINDS = [ `user`, `reply`, `tldr`, `event`, `ask` ]
-export const EVENT_TYPES = [ `launch`, `close`, `recover`, `restart`, `account`, `queue`, `limit`, `freeze`, `unfreeze`, `rule`, `dialog` ]
+export const EVENT_TYPES = [ `launch`, `close`, `recover`, `restart`, `account`, `queue`, `limit`, `freeze`, `unfreeze`, `rule`, `dialog`, `dropped` ]
 
 const MAX_ENTRY_TEXT = 64 * 1_024
 // Dedupe looks back this far; ingest cursors make older duplicates impossible

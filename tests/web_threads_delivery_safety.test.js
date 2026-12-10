@@ -8,6 +8,8 @@ import { read_asks, repo_key_for, respond_ask, add_ask, claim_deliveries, releas
 import { create_queue_executor, select_queue_item } from '../src/queue/executor.js'
 import { apply_queue_op, edit_queue, mutate_queue, new_queue_item, read_queue } from '../src/threads/queue.js'
 import { assess_readiness, interruptible } from '../src/threads/readiness.js'
+import { read_journal } from '../src/threads/journal.js'
+import { message_refusal, may_message, privilege_of } from '../src/threads/privilege.js'
 import { create_thread_runtime } from '../src/threads/runtime.js'
 
 /**
@@ -411,6 +413,78 @@ describe( `cleared answers stay dropped`, () => {
         expect( states().every( state => state === `dropped` ) ).toBe( true )
         expect( read_queue( `a1`, threads() ).items ).toEqual( [] )
         expect( read_queue( `a1`, threads() ).dropped ).toHaveLength( 50 )
+    } )
+
+} )
+
+describe( `thread messages: privilege checked again at delivery`, () => {
+
+    const thread_item = ( id, from_priv ) => new_queue_item( {
+        id, text: `[From thread "Lead" (00000000) via babysit threads, not the user] hi`, trigger: `idle`, busy: `wait`,
+        meta: { from_thread: `lead`, from_name: `Lead`, ...from_priv && { from_priv } },
+    }, `thread` )
+
+    const deliver_to = async ( target, items ) => {
+        const { runtime, sent, settle } = runtime_for( target )
+        runtime.start()
+        mutate_queue( target.thread_id, queue => {
+            queue.items.push( ...items )
+        }, threads() )
+        // A delivery starts a turn: settle again before each next one
+        for( let round = 0; round < items.length; round++ ) {
+            settle()
+            const next = runtime.next_delivery()
+            if( next ) await runtime.deliver( next.item, `%1` )
+        }
+        const dropped = read_journal( target.thread_id, threads() ).filter( entry => entry.kind === `event` && entry.meta?.type === `dropped` )
+        return { sent, dropped, left: read_queue( target.thread_id, threads() ).items }
+    }
+
+    it( `a target relaunched with more access than the sender drops the message and says so`, async () => {
+        const { sent, dropped, left } = await deliver_to( session_for( `p1`, { modifiers: [ `yolo`, `docker` ] } ), [
+            thread_item( `thread-plain`, { host: false, docker: false, yolo: false } ),
+            thread_item( `thread-yolo-only`, { host: false, docker: false, yolo: true } ),
+            thread_item( `thread-ok`, { host: false, docker: true, yolo: true } ),
+            // Pre-stamp item: no from_priv reads as no access
+            thread_item( `thread-legacy` ),
+        ] )
+        expect( sent ).toHaveLength( 1 )
+        expect( left ).toEqual( [] )
+        expect( dropped.map( entry => entry.meta.item_id ) ).toEqual( [ `thread-plain`, `thread-yolo-only`, `thread-legacy` ] )
+        expect( dropped[0].text ).toBe( `Dropped a message from thread Lead: this launch has more access than the sender` )
+    } )
+
+    it( `a plain target takes stamped and pre-stamp messages alike; other sources are untouched`, async () => {
+        const { sent, dropped } = await deliver_to( session_for( `p2`, { modifiers: [ `yolo` ] } ), [
+            new_queue_item( { id: `web`, text: `from the user` }, `web` ),
+        ] )
+        expect( sent ).toEqual( [ `from the user` ] )
+        expect( dropped ).toEqual( [] )
+        const plain = await deliver_to( session_for( `p3` ), [ thread_item( `thread-legacy` ), thread_item( `thread-stamped`, { host: false, docker: false, yolo: false } ) ] )
+        expect( plain.sent ).toHaveLength( 2 )
+        expect( plain.dropped ).toEqual( [] )
+    } )
+
+} )
+
+describe( `may_message`, () => {
+
+    const none = { host: false, docker: false, yolo: false }
+
+    it( `host needs host, docker needs host or docker, yolo needs yolo`, () => {
+        expect( may_message( none, { modifiers: [] } ) ).toBe( true )
+        expect( may_message( none, { runtime: `host` } ) ).toBe( false )
+        expect( may_message( { ...none, docker: true }, { runtime: `host` } ) ).toBe( false )
+        expect( may_message( { ...none, host: true }, { runtime: `host`, modifiers: [ `docker` ] } ) ).toBe( true )
+        expect( may_message( none, { modifiers: [ `docker` ] } ) ).toBe( false )
+        expect( may_message( { ...none, docker: true }, { modifiers: [ `docker` ] } ) ).toBe( true )
+        expect( may_message( { ...none, host: true }, { modifiers: [ `yolo` ] } ) ).toBe( false )
+        expect( message_refusal( { ...none, host: true }, { runtime: `host`, modifiers: [ `docker`, `yolo` ] } ) ).toBe( `yolo` )
+        // Missing or malformed stamps grant nothing
+        expect( may_message( undefined, { modifiers: [] } ) ).toBe( true )
+        expect( may_message( undefined, { modifiers: [ `docker` ] } ) ).toBe( false )
+        expect( may_message( { host: `yes`, docker: 1, yolo: `true` }, { runtime: `host` } ) ).toBe( false )
+        expect( privilege_of( { runtime: `host`, modifiers: [ `yolo` ] } ) ).toEqual( { host: true, docker: false, yolo: true } )
     } )
 
 } )

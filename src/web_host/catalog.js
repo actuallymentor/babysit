@@ -109,21 +109,30 @@ export const build_catalog = ( { roots, sessions = [], discover = discover_repos
 
     // A web root that is not in a repo but holds repos (~/dev) is a workspace entry: the
     // picker pins it. Same key scheme as repos, so recents from sessions started there merge.
-    // Counted from the walk above with workspace_kind's own depth and cap, no second walk.
-    const repos_below = root => Math.min( WORKSPACE_REPO_CAP, discovered.filter( repo => {
+    // Each root is classified on its own with a bounded walk that stops at the first repo,
+    // so roots the shared walk never reached (its 500 cap spent elsewhere) still count.
+    const holds_repos = root => !inside_repo( root ) && discover_repos( [ root ], { max_depth: WORKSPACE_DEPTH, cap: 1 } ).length > 0
+    // The count comes from the shared walk with workspace_kind's depth and cap; a walk
+    // cut short may undercount, never below the one repo the bounded check saw
+    const repos_below = root => Math.max( 1, Math.min( WORKSPACE_REPO_CAP, discovered.filter( repo => {
         if( repo === root || !is_under_roots( repo, [ root ] ) ) return false
         return relative( root, repo ).split( sep ).length <= WORKSPACE_DEPTH
-    } ).length )
-    const workspaces = new Map( roots.filter( root => !inside_repo( root ) ).map( root => [ root, repos_below( root ) ] ).filter( ( [ , count ] ) => count ) )
+    } ).length ) )
+    const workspaces = new Map( roots.filter( holds_repos ).map( root => [ root, repos_below( root ) ] ) )
     for( const root of workspaces.keys() ) add( root )
     for( const entry of by_real.values() ) {
         const count = workspaces.get( entry.real )
         Object.assign( entry, count ? { kind: `workspace`, repo_count: count } : { kind: `repo` } )
     }
 
-    const repos = [ ...by_real.values() ]
+    // Workspace entries are reserved before the cap: many repos under one root
+    // never push another root's workspace entry out of the list
+    const ordered = [ ...by_real.values() ]
         .sort( ( a, b ) => ( b.recent_at || `` ).localeCompare( a.recent_at || `` ) || a.name.localeCompare( b.name ) )
-        .slice( 0, MAX_REPOS )
+    const reserved = ordered.filter( entry => entry.kind === `workspace` ).slice( 0, MAX_REPOS )
+    const room = ordered.filter( entry => entry.kind !== `workspace` ).slice( 0, MAX_REPOS - reserved.length )
+    const kept = new Set( [ ...reserved, ...room ] )
+    const repos = ordered.filter( entry => kept.has( entry ) )
 
     // --config DIR/ sets seen in history, grouped by the repo they live in
     const config_dirs = sessions

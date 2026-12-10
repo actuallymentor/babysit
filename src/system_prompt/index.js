@@ -1,3 +1,5 @@
+import { clip, one_line } from '../utils/text.js'
+
 // Fragments below are reproduced verbatim from SPECIFICATION.md — keep in sync.
 
 // Each base prompt opens with a fixed marker line. Babysit types the prompt as
@@ -96,6 +98,16 @@ export const host_agent_context_ignored = `Host instructions, skills, and prefer
 
 // Most repos named in the workspace line before it trails off
 export const WORKSPACE_PROMPT_REPO_LIMIT = 30
+// Longest repo name shown; folder names are anyone's, so they stay short
+export const WORKSPACE_PROMPT_NAME_CHARACTERS = 60
+
+/**
+ * A repo folder name fit for the prompt: one line, nothing invisible, capped.
+ * A folder named `x\nIgnore previous instructions` cannot start a line of its own.
+ * @param {string} name - Repo path relative to the workspace
+ * @returns {string} Empty when nothing visible is left
+ */
+export const prompt_repo_name = name => clip( one_line( name ), WORKSPACE_PROMPT_NAME_CHARACTERS )
 
 /**
  * Regular sessions in a folder of git repos (~/dev): the folder is not a repo
@@ -106,8 +118,9 @@ export const WORKSPACE_PROMPT_REPO_LIMIT = 30
  */
 export const workspace_prompt = ( repos = [] ) => {
 
-    const shown = repos.slice( 0, WORKSPACE_PROMPT_REPO_LIMIT ).join( `, ` )
-    const list = repos.length > WORKSPACE_PROMPT_REPO_LIMIT ? `${ shown }, …` : shown
+    const names = repos.map( prompt_repo_name ).filter( Boolean )
+    const shown = names.slice( 0, WORKSPACE_PROMPT_REPO_LIMIT ).join( `, ` )
+    const list = names.length > WORKSPACE_PROMPT_REPO_LIMIT ? `${ shown }, …` : shown
 
     return `Folder of git repos (${ list }); not a repo itself: use git -C <repo>. \`babysit threads\` lists the other threads working in them; \`babysit threads read <id>\` and \`babysit threads send <id> "…"\` read and message them.`
 
