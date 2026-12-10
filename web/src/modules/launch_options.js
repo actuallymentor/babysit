@@ -69,7 +69,8 @@ export const options_of_session = ( session, groups = [] ) => {
     const has = modifier => session.modifiers.includes( modifier )
     const { launch } = session
     const known = launch?.env_known
-    const added_off = Array.isArray( known ) ? groups.filter( group => !group.default && group.keys.every( key => !known.includes( key ) ) ).flatMap( group => group.keys ) : []
+    // Per key, as resolve_env_exclude does: a key new to a default-off group stays out
+    const added_off = Array.isArray( known ) ? groups.filter( group => !group.default ).flatMap( group => group.keys ).filter( key => !known.includes( key ) ) : []
     return {
         mode: has( `sandbox` ) ? `sandbox` : has( `mudbox` ) ? `mudbox` : `regular`,
         yolo: has( `yolo` ), clone: has( `clone` ) || Boolean( launch?.clone ), loop: has( `loop` ), docker: has( `docker` ),
@@ -137,13 +138,17 @@ export const toggle_group = ( group, env_exclude, groups ) => {
  */
 export const disabled_reasons = ( options, { agent, restart = false } ) => {
     const reasons = {}
-    if( restart ) Object.assign( reasons, { clone: `Fixed for this conversation`, host: `Fixed for this conversation` } )
+    // Looping follows the thread queue's repeat item, not the launch switch
+    if( restart ) Object.assign( reasons, { clone: `Fixed for this conversation`, host: `Fixed for this conversation`, loop: `Change looping from the thread's queue` } )
     else if( options.mode !== `regular` ) reasons.clone = `Regular mode only`
     // An older monitor published no ports: adding one would replace ones nobody can see
     if( restart && options.ports === null ) reasons.ports = `Unknown for this session (older Babysit): kept as launched`
+    // Same for env: a rebuilt list would drop exclusions nobody can see
+    if( restart && !Array.isArray( options.env_exclude ) ) reasons.env = `Unknown for this session (older Babysit): kept as launched`
     if( !restart && !HOST_AGENTS.includes( agent ) ) reasons.host = `Claude and Codex only`
     if( options.host ) {
-        for( const key of [ `docker`, `devices`, ...KIND_KEYS, `ports` ] ) reasons[ key ] = `Not with Host runtime`
+        for( const key of [ `docker`, `devices`, ...KIND_KEYS, `ports`, `dns` ] ) reasons[ key ] = `Not with Host runtime`
+        reasons.ignore_host_agents_md = `Host runtime runs in your real home`
     }
     return reasons
 }
@@ -187,17 +192,16 @@ export const request_fields = ( options, { restart = false } = {} ) => {
     const fields = {
         mode: options.mode,
         yolo: options.yolo,
-        loop: options.loop,
         docker: !host_runtime && options.docker,
         ...Object.fromEntries( KIND_KEYS.map( key => [ key, !host_runtime && options[ key ] ] ) ),
-        ignore_host_agents_md: options.ignore_host_agents_md,
+        ignore_host_agents_md: !host_runtime && options.ignore_host_agents_md,
         ...options.ports && !host_runtime && { ports: options.ports },
         ...Array.isArray( options.env_exclude ) && ( !restart || options.env_dirty ) && { env_exclude: options.env_exclude },
-        ...options.dns && { dns: options.dns },
+        ...options.dns && !host_runtime && { dns: options.dns },
         ...options.account && { account: options.account },
     }
     // Clone and runtime are fixed on restart
-    if( !restart ) Object.assign( fields, { clone: options.mode === `regular` && options.clone, host: host_runtime } )
+    if( !restart ) Object.assign( fields, { clone: options.mode === `regular` && options.clone, loop: options.loop, host: host_runtime } )
     // A fresh launch's default DNS needs no key (older dispatchers refused it)
     if( !restart && fields.dns === DNS[ 0 ][ 0 ] ) delete fields.dns
     // Empty ports on a launch say nothing

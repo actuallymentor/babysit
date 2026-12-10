@@ -102,7 +102,7 @@ export const normalize_session = raw => {
         // Restart-sheet prefill (ports, dns, env_exclude); null from monitors before 2.38.0
         launch: raw?.launch && typeof raw.launch === `object` ? {
             clone: raw.launch.clone === true,
-            ports: list( raw.launch.ports ).filter( port => typeof port === `string` ),
+            ports: Array.isArray( raw.launch.ports ) ? raw.launch.ports.filter( port => typeof port === `string` ) : null,
             dns: text( raw.launch.dns ) || null,
             env_exclude: Array.isArray( raw.launch.env_exclude ) ? raw.launch.env_exclude.filter( key => typeof key === `string` ) : null,
             env_known: Array.isArray( raw.launch.env_known ) ? raw.launch.env_known.filter( key => typeof key === `string` ) : null,

@@ -83,7 +83,7 @@ describe( `web threads protocol`, () => {
             { kind: `dismiss`, babysit_id: `b1` },
             { kind: `restart`, babysit_id: `b1`, epoch: `e1`, force: true },
             { kind: `launch`, repo_key: `abc123`, agent: `codex`, adb: true, ignore_host_agents_md: true, host: false, ports: [ `3000`, `8080:80` ], env_exclude: [ `GH_TOKEN` ], dns: `google` },
-            { kind: `restart`, babysit_id: `b1`, epoch: `e1`, mode: `mudbox`, yolo: true, loop: false, docker: true, adb: false, ios: false, mac: true, windows: false, ignore_host_agents_md: false, ports: [], env_exclude: [], dns: `cf-malware`, account: `work`, continue: true },
+            { kind: `restart`, babysit_id: `b1`, epoch: `e1`, mode: `mudbox`, yolo: true, docker: true, adb: false, ios: false, mac: true, windows: false, ignore_host_agents_md: false, ports: [], env_exclude: [], dns: `cf-malware`, account: `work`, continue: true },
             { kind: `freeze`, babysit_id: `b1`, epoch: `e1`, unfreeze: true },
             { kind: `archive`, babysit_id: `b1`, epoch: `e1` },
             { kind: `wake`, thread_id: `t1` },

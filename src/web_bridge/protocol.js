@@ -84,7 +84,8 @@ export const DEVICE_KINDS = [ `adb`, `ios`, `mac`, `windows` ]
 // Switches a web launch or restart may set (fleet `host_features` has `launch_options`)
 export const LAUNCH_SWITCHES = [ `yolo`, `clone`, `loop`, `docker`, ...DEVICE_KINDS, `ignore_host_agents_md`, `host` ]
 // A restart keeps agent, clone and runtime; the rest may change
-export const RESTART_SWITCHES = LAUNCH_SWITCHES.filter( key => ![ `clone`, `host` ].includes( key ) )
+// Clone and runtime are fixed per conversation; looping follows the thread queue's repeat item
+export const RESTART_SWITCHES = LAUNCH_SWITCHES.filter( key => ![ `clone`, `host`, `loop` ].includes( key ) )
 const PORT = /^\d{1,5}(?::\d{1,5})?$/
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 export const NOTIFY_LEVELS = [ `needs`, `turn`, `mute` ]
@@ -495,6 +496,9 @@ const checked_launch_options = request => {
     const { ports, env_exclude } = request
     const in_range = port => port.split( `:` ).every( part => +part >= 1 && +part <= 65_535 )
     if( ports !== undefined && ( !Array.isArray( ports ) || ports.length > 32 || !ports.every( port => typeof port === `string` && PORT.test( port ) && in_range( port ) ) ) ) fail( `Invalid ports` )
+    // Docker binds each host port once: a second mapping would fail after the close
+    const host_ports = ( ports || [] ).map( port => port.split( `:` )[ 0 ] )
+    if( new Set( host_ports ).size !== host_ports.length ) fail( `Duplicate host port` )
     if( env_exclude !== undefined && ( !Array.isArray( env_exclude ) || env_exclude.length > 256 || !env_exclude.every( key => typeof key === `string` && ENV_NAME.test( key ) ) ) ) fail( `Invalid env exclusions` )
 }
 

@@ -187,6 +187,13 @@ describe( `babysit restart`, () => {
         expect( resumed.at( -1 ) ).toEqual( { account: `work` } )
         expect( named.events ).not.toContain( `best account` )
 
+        // The web restarts in batch: no terminal for launch prompts
+        const batch = harness( { overrides: claude } )
+        const commands = []
+        batch.seams.resume = async cmd => commands.push( cmd )
+        await cmd_restart( { session_id: `1`, flags: { force: true, batch: true } }, batch.seams )
+        expect( commands[0].batch ).toBe( true )
+
         // Codex has no subscriptions to pick from
         const codex = harness()
         await cmd_restart( { session_id: `1`, flags: { force: true } }, codex.seams )

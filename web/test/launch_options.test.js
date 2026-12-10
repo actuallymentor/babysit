@@ -54,6 +54,19 @@ describe( `launch options`, () => {
         assert.equal( `ports` in fields, false )
     } )
 
+    it( `restart: a key new to a default-off group stays out; host runtime sends no DNS, AGENTS.md or loop`, () => {
+        const groups = [ { title: `Stripe`, keys: [ `STRIPE_KEY`, `STRIPE_NEW` ], default: false } ]
+        const session = { modifiers: [ `host` ], launch: { ports: [], dns: `cf-malware`, env_exclude: [], env_known: [ `STRIPE_KEY` ] } }
+        const options = options_of_session( session, groups )
+        assert.deepEqual( options.env_exclude, [ `STRIPE_NEW` ] )
+        const fields = request_fields( { ...options, ignore_host_agents_md: true }, { restart: true } )
+        assert.equal( `dns` in fields, false )
+        assert.equal( fields.ignore_host_agents_md, false )
+        assert.equal( `loop` in fields, false )
+        assert.match( disabled_reasons( options, { agent: `claude`, restart: true } ).loop, /queue/ )
+        assert.match( disabled_reasons( { ...options, env_exclude: null }, { agent: `claude`, restart: true } ).env, /Unknown/ )
+    } )
+
     it( `restart: unknown facts, fixed switches and untouched env never travel`, () => {
         const legacy = options_of_session( { modifiers: [ `yolo`, `clone`, `mac` ], launch: null } )
         assert.equal( legacy.ports, null )

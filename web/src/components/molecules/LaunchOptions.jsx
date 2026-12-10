@@ -298,11 +298,12 @@ export function LaunchOptions( { options, change, agent, restart = false, rich =
                 { rich && <PortsInput change={ ( ports, ports_invalid ) => set( { ports: options.ports === null && !ports.length ? null : ports, ports_invalid } ) } disabled={ disabled.ports } ports={ options.ports } /> }
 
                 { rich && show_env && <Field>
-                    <span id="env-label">Env from ~/.babysitrc { !Array.isArray( options.env_exclude ) && <small>· { restart ? `unknown for this session, kept unless changed` : `group defaults` }</small> }</span>
+                    <span id="env-label">Env from ~/.babysitrc { !Array.isArray( options.env_exclude ) && <small>· { restart ? `unknown for this session, kept as launched` : `group defaults` }</small> }</span>
                     <Chips aria-labelledby="env-label" role="group">
                         { env_groups.map( group => <Chip
                             key={ group.keys.join( `,` ) }
                             label={ group.title || group.keys.slice( 0, 2 ).join( `, ` ) + ( group.keys.length > 2 ? ` +${ group.keys.length - 2 }` : `` ) }
+                            disabled={ disabled.env }
                             on={ group_on( group, options.env_exclude ) }
                             title={ group.keys.join( `, ` ) }
                             toggle={ () => set( { env_exclude: toggle_group( group, options.env_exclude, env_groups ), env_dirty: true } ) }
@@ -326,8 +327,8 @@ export function LaunchOptions( { options, change, agent, restart = false, rich =
                     </Accounts>
                 </Field> }
 
-                { /* DNS: malware-blocking Cloudflare unless picked otherwise */ }
-                <Field>
+                { /* DNS: malware-blocking Cloudflare unless picked otherwise; host runtime has none */ }
+                { !disabled.dns && <Field>
                     <span id="dns-label">DNS { options.dns === null && <small>· unknown for this session, kept unless picked</small> }</span>
                     <DnsChoices aria-labelledby="dns-label" role="radiogroup">
                         { DNS.map( ( [ value, label, servers ] ) => <button aria-checked={ options.dns === value } key={ value } onClick={ () => set( { dns: value } ) } role="radio" type="button">
@@ -335,7 +336,7 @@ export function LaunchOptions( { options, change, agent, restart = false, rich =
                             <small>{ servers }</small>
                         </button> ) }
                     </DnsChoices>
-                </Field>
+                </Field> }
 
             </div> }
         </Advanced>

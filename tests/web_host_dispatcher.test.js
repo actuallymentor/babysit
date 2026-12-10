@@ -634,7 +634,7 @@ describe( `__web-op`, () => {
             },
         } )
         expect( seen ).toEqual( {
-            flags: { force: false, detach: true, account: `work`, continue_prompt: false, no_continue: true },
+            flags: { force: false, detach: true, batch: true, account: `work`, continue_prompt: false, no_continue: true },
             selected: `b1`, asked: false, menu: undefined, closed: `b1`,
         } )
     } )
@@ -675,6 +675,10 @@ describe( `__web-op`, () => {
         expect( () => restart_options_modes( { agent: `claude`, modifiers: [], clone_path: `/clones/x` }, { mode: `mudbox` } ) ).toThrow( /regular mode/ )
         expect( () => restart_options_modes( { agent: `claude`, modifiers: [ `host` ] }, { ports: [ `3000` ] } ) ).toThrow( /host-runtime/ )
         expect( () => restart_options_modes( { agent: `claude`, modifiers: [ `host` ] }, { docker: true } ) ).toThrow( /host-runtime/ )
+        expect( () => restart_options_modes( { agent: `claude`, modifiers: [ `host` ] }, { dns: `cf-general` } ) ).toThrow( /host-runtime/ )
+        expect( () => restart_options_modes( { agent: `claude`, modifiers: [ `host` ] }, { ignore_host_agents_md: true } ) ).toThrow( /AGENTS\.md/ )
+        // A stored default DNS on a host record never becomes --dns
+        expect( restart_options_modes( { agent: `claude`, modifiers: [ `host` ], dns: `cf-malware` }, {} ).dns ).toBeFalsy()
         expect( restart_options_modes( { agent: `claude`, modifiers: [ `host`, `yolo` ] }, { yolo: false } ) ).toMatchObject( { yolo: false, host: true } )
     } )
 

@@ -8,6 +8,8 @@
 - Host requests: `launch` takes `adb`/`ios`/`mac`/`windows`, `ignore_host_agents_md`, `host`, `ports`, `env_exclude`; `restart` takes the same switches (not clone/host/sandbox) plus `ports`, `env_exclude`, `dns`, `account`, `continue`. The dispatcher advertises `host_features: launch_options` and publishes `env_groups`; against an older host the web keeps the old four switches and an instant restart
 - Monitors publish `launch: { clone, ports, dns, env_exclude, env_known }` for the restart sheet; on older monitors ports stay as launched (field locked) and DNS/env are kept unless changed
 - Restart safety: env exclusions travel only when an env chip is touched (a default-off group added since launch stays out); a clone (legacy ones too) can't switch to Mudbox and a host-runtime session can't gain Docker, devices or ports, both refused before the close (terminal menu too); Sandbox threads get a "New thread here" instead
+- Restart refusals moved before the close: host-runtime sessions never get a stored DNS or "No host AGENTS.md"; duplicate host ports refused; Docker + Mudbox restarts from the web don't wait on a terminal prompt (the sheet is the confirmation)
+- Loop is locked on restart (looping follows the thread queue's repeat item); env exclusions resolve per key, so a key new to a default-off group stays out; port/env lists too long to publish whole show as unknown instead of being truncated on restart
 
 ## 2.37.0 — 2026-12-10
 

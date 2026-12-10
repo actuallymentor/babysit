@@ -38,6 +38,9 @@ import { thread_id_of } from '../threads/identity.js'
 import { cached_usage, host_cpu_percent } from '../docker/stats.js'
 import { STAGING_DIR, claim_attachment, copy_attachments, sweep_expired, with_attachments } from '../threads/attachments.js'
 
+// A string list published only when complete; otherwise null (unknown)
+const whole = ( list, max ) => Array.isArray( list ) && list.length <= max && list.every( item => typeof item === `string` ) ? list : null
+
 const MAX_REQUEST_BYTES = 24 * 1_024
 const MAX_SCREEN_CHARACTERS = 65_536
 const MAX_REQUESTS_PER_TICK = 8
@@ -542,11 +545,12 @@ export const create_web_bridge = ( {
         launch: {
             // Legacy clones carry a clone path but no modifier
             clone: Boolean( session.clone_path || session.modifiers?.includes( `clone` ) ),
-            ports: Array.isArray( session.ports ) ? session.ports.filter( port => typeof port === `string` ).slice( 0, 32 ) : [],
+            // A list the web can't carry whole is unknown (null): never a truncated replacement
+            ports: whole( session.ports ?? [], 32 ),
             dns: typeof session.dns === `string` ? session.dns : null,
-            env_exclude: Array.isArray( session.env_exclude ) ? session.env_exclude.filter( key => typeof key === `string` ).slice( 0, 256 ) : null,
+            env_exclude: whole( session.env_exclude, 256 ),
             // Variables on offer at launch: a default-off group added since stays off
-            env_known: Array.isArray( session.env_known ) ? session.env_known.filter( key => typeof key === `string` ).slice( 0, 512 ) : null,
+            env_known: whole( session.env_known, 512 ),
         },
         // The parent's thread, so the web can nest forks under it
         forked_from: ( () => {

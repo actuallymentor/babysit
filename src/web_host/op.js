@@ -1,6 +1,7 @@
 import { isAbsolute } from 'path'
 
 import { restart_modes, restart_refusal } from '../cli/launcher.js'
+import { host_conflicts } from '../modes/host.js'
 import { parse_args } from '../cli/parse.js'
 import { flags_from_modifiers } from '../cli/registry.js'
 import { cmd_start } from '../cli/start.js'
@@ -14,7 +15,7 @@ import { archive_thread, unarchive_thread } from '../threads/archive.js'
 import { THREADS_DIR } from '../utils/paths.js'
 import { write_atomic_json } from '../web_bridge/files.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
-import { DEVICE_KINDS, IDENTIFIER, LAUNCH_SWITCHES } from '../web_bridge/protocol.js'
+import { IDENTIFIER, LAUNCH_SWITCHES } from '../web_bridge/protocol.js'
 import { authorize_workspace, read_web_roots } from './authorize.js'
 import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
 
@@ -101,15 +102,18 @@ export const restart_options_modes = ( session, options ) => {
         ports: Array.isArray( session.ports ) ? session.ports : [],
         // No env_exclude: unless the sheet sends one, resume resolves the stored list
         // plus groups added since launch (a new default-off key stays out)
-        ...session.dns && { dns: session.dns },
+        // Host runtime takes no DNS preset (the record may still carry the default)
+        ...session.dns && !host_runtime && { dns: session.dns },
         ...session.name && { name: session.name },
         ...typeof session.launch_spec?.log === `string` && { log: session.launch_spec.log },
     }
     const merged = { ...base, ...options }
 
     // Refused before the close, so a bad pick never leaves the session down
-    const asks_container = merged.docker || merged.ports.length || DEVICE_KINDS.some( kind => merged[ kind ] )
-    if( host_runtime && asks_container ) throw new Error( `A host-runtime session has no Docker, devices or ports` )
+    // The launch's own host check, run here because there it would come after the close
+    const conflicts = host_runtime ? host_conflicts( merged ) : []
+    if( conflicts.length ) throw new Error( `A host-runtime session cannot take ${ conflicts.join( `, ` ) }` )
+    if( host_runtime && merged.ignore_host_agents_md ) throw new Error( `A host-runtime session runs in your real home; host AGENTS.md cannot be hidden` )
 
     // Clone and runtime are fixed: restart_modes keeps the stored ones
     const { flags } = parse_args( launch_argv( { ...merged, clone: false } ) )
@@ -201,7 +205,7 @@ export const run_web_op = async ( op, {
         await restart( {
             session_id: op.babysit_id,
             session_ids: [ op.babysit_id ],
-            flags: { force: Boolean( op.force ), detach: true, account: op.account || false, continue_prompt: Boolean( op.continue ), no_continue: !op.continue },
+            flags: { force: Boolean( op.force ), detach: true, batch: true, account: op.account || false, continue_prompt: Boolean( op.continue ), no_continue: !op.continue },
         }, {
             // The exact launch the web saw; never a successor found by alias
             select: async () => session,
