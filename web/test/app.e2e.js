@@ -88,6 +88,12 @@ const click_text = async ( page, selector, text ) => {
     await handle.click()
 }
 
+// Menus open a frame after the click that opens them: wait for the item first
+const click_menu = async ( page, selector ) => {
+    await page.waitForSelector( selector, { visible: true } )
+    await page.click( selector )
+}
+
 // Where we're at lives in the thread page's ⋯ menu, ungrouped at the top
 const open_where = async page => {
     await page.click( `[aria-label="Thread actions"]` )
@@ -846,7 +852,8 @@ try {
         await go( page, `/` )
         await page.waitForSelector( `#needs-heading` )
         // The dispatcher takes a while: the thread must show before it answers
-        fixture.set_host_delay( 2_000 )
+        // (5 s: under load the asserts below can take a while; the placeholders must still be up)
+        fixture.set_host_delay( 5_000 )
         await page.keyboard.press( `c` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
         // The Advanced line stays in view without scrolling the sheet
@@ -895,9 +902,9 @@ try {
         assert.ok( Math.abs( toast_box.center - 640 ) < 2, `Toast is not centered (center: ${ toast_box.center })` )
 
         // Before the host answers: a Starting… row in the sidebar and a card on the board, no menu
-        const starting = ( root, text ) => [ ...document.querySelectorAll( `${ root } [data-thread]` ) ].find( node => node.textContent.includes( text ) && node.querySelector( `[data-state="starting"]` ) )
-        await page.waitForFunction( starting, {}, `aside`, `retry-logs` )
-        await page.waitForFunction( starting, {}, `main`, `retry-logs` )
+        // Both at once: checked one after the other, the host could answer in between
+        await page.waitForFunction( text => [ `aside`, `main` ].every( root => [ ...document.querySelectorAll( `${ root } [data-thread]` ) ]
+            .some( node => node.textContent.includes( text ) && node.querySelector( `[data-state="starting"]` ) ) ), {}, `retry-logs` )
         assert.equal( fixture.state.results.find( result => result.request_id === launch.body.request_id )?.state, `claimed` )
         assert.equal( await page.evaluate( ( root, text ) => [ ...document.querySelectorAll( `${ root } [data-thread]` ) ].find( node => node.textContent.includes( text ) ).querySelector( `[aria-haspopup="menu"]` ), `aside`, `retry-logs` ), null )
         // A placeholder doesn't open
@@ -2247,8 +2254,8 @@ try {
 
         // Right-click a board card → Snooze ▸ → 1 hour
         await page.click( `[aria-label="Needs you"] [data-thread="th-question"]`, { button: `right` } )
-        await page.click( `[role=menu] [data-item="snooze"]` )
-        await page.click( `[role=menu] [data-item="snooze-1h"]` )
+        await click_menu( page, `[role=menu] [data-item="snooze"]` )
+        await click_menu( page, `[role=menu] [data-item="snooze-1h"]` )
         const set = await posted( request => request.body?.kind === `prefs` && request.body.patch?.snooze?.[ `th-question` ] )
         const until = Date.parse( set.body.patch.snooze[ `th-question` ].until )
         assert.ok( Math.abs( until - Date.now() - 3_600_000 ) < 60_000, `1 hour from now` )
@@ -2263,13 +2270,13 @@ try {
 
         // The chip opens the same choices with Unsnooze on top
         await page.click( `[aria-label="Idle"] [data-thread="th-question"] [data-snooze] button` )
-        await page.click( `[role=menu] [data-item="unsnooze"]` )
+        await click_menu( page, `[role=menu] [data-item="unsnooze"]` )
         await page.waitForSelector( `[aria-label="Needs you"] [data-thread="th-question"]` )
 
         // Pick time…: typed text reads back live, Enter snoozes
         await page.click( `[aria-label="Needs you"] [data-thread="th-question"]`, { button: `right` } )
-        await page.click( `[role=menu] [data-item="snooze"]` )
-        await page.click( `[role=menu] [data-item="snooze-pick"]` )
+        await click_menu( page, `[role=menu] [data-item="snooze"]` )
+        await click_menu( page, `[role=menu] [data-item="snooze-pick"]` )
         await page.type( `#snooze-when`, `3h` )
         await page.waitForFunction( () => document.querySelector( `dialog[open] p[aria-live]` )?.textContent.includes( `in 3h` ) )
         await page.keyboard.press( `Enter` )
