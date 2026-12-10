@@ -14,7 +14,7 @@ import { createServer } from 'node:http'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { compute_views } from '../server/views.js'
-import { DEFAULT_REPORT_PROMPT } from '../server/protocol.js'
+import { DEFAULT_REPORT_PROMPT, validate_prefs_patch } from '../server/protocol.js'
 import { security_headers } from '../server/headers.js'
 import { parse_question } from '../../src/agents/question.js'
 
@@ -817,6 +817,12 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         }
 
         if( body.kind === `prefs` ) {
+            // Same refusals as the real host (retired keys, bad shapes)
+            try {
+                validate_prefs_patch( body.patch )
+            } catch ( error ) {
+                throw failure( 400, error.message )
+            }
             // Notes merge per thread (null deletes) and sections per id, as the host does
             const { notes, sections, ...rest } = body.patch
             Object.assign( state.prefs, rest, { rev: state.prefs.rev + 1 } )

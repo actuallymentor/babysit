@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, setDefaultTimeout } from 'bun:test'
 
 // Store writes fsync under a lock; a loaded host can push a test past Bun's 5 s default
 setDefaultTimeout( 30_000 )
-import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -208,6 +208,14 @@ describe( `receipts and prefs`, () => {
         expect( written ).not.toHaveProperty( `last_active_at` )
         expect( () => patch_prefs( { brief_seen_at: `2026-12-01T00:00:00.000Z` }, { path } ) ).toThrow()
         expect( () => patch_prefs( { last_active_at: `2026-12-01T00:00:00.000Z` }, { path } ) ).toThrow()
+
+        // Notification writes shed them too
+        writeFileSync( path, JSON.stringify( { brief_seen_at: `2026-11-30T00:00:00.000Z`, last_active_at: `2026-11-30T00:00:00.000Z` } ) )
+        set_notify_level( `t1`, `mute`, { path } )
+        const on_disk = JSON.parse( readFileSync( path, `utf8` ) )
+        expect( on_disk ).not.toHaveProperty( `brief_seen_at` )
+        expect( on_disk ).not.toHaveProperty( `last_active_at` )
+        expect( on_disk.notify ).toEqual( { t1: `mute` } )
     } )
 
     it( `merges view prefs and stores notify levels`, () => {

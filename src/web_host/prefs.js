@@ -125,7 +125,8 @@ export const patch_prefs = ( patch, { path = WEB_PREFS_PATH } = {} ) => {
  */
 export const set_notify_level = ( thread_id, level, { path = WEB_PREFS_PATH } = {} ) => {
     if( !NOTIFY_LEVELS.includes( level ) ) throw new Error( `Unsupported notify level` )
-    return mutate_json_store( path, prefs => {
+    return mutate_json_store( path, stored => {
+        const prefs = shed_legacy( stored )
         prefs.notify = { ...prefs.notify, [ thread_id ]: level }
         return prefs
     }, { fallback: default_prefs } )

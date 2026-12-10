@@ -176,6 +176,20 @@ export const build_asks = asks_root => {
 }
 
 /**
+ * 2.35 retired the brief: drop its last published copy so an older web server
+ * can't keep serving it. Cleanup only, so a failure logs and never blocks startup.
+ * Safe to remove once no 2.34 hosts remain.
+ * @param {string} [bridge_dir=WEB_BRIDGE_DIR] - Web bridge root
+ */
+export const retire_brief = ( bridge_dir = WEB_BRIDGE_DIR ) => {
+    try {
+        rmSync( join( web_bridge_paths( bridge_dir ).host, `brief.json` ), { force: true } )
+    } catch ( error ) {
+        log.warn( `Could not remove the retired brief.json: ${ error.message }` )
+    }
+}
+
+/**
  * Build a publisher. Seams keep tests in temp directories.
  * @param {Object} [options]
  * @returns {{ publish_all: Function, publish_results: Function }}
@@ -198,9 +212,6 @@ export const create_publisher = ( {
     publish_thread_fn = publish_thread,
     measure = measure_disk,
 } = {} ) => {
-
-    // 2.35 retired the brief: drop its last copy so an older web server can't keep serving it
-    rmSync( join( web_bridge_paths( bridge_dir ).host, `brief.json` ), { force: true } )
 
     const published = new Map()
     const thread_signatures = new Map()

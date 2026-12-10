@@ -8,7 +8,7 @@ import {
     render_dispatcher_launch_agent, render_dispatcher_unit, resolve_dispatcher_service,
 } from '../src/web_host/service.js'
 import { detect_scope } from '../src/web_host/spawn.js'
-import { build_asks, create_publisher } from '../src/web_host/publisher.js'
+import { build_asks, create_publisher, retire_brief } from '../src/web_host/publisher.js'
 import { append_journal, update_thread_meta } from '../src/threads/journal.js'
 import { apply_queue_op, mutate_queue } from '../src/threads/queue.js'
 import { archive_thread } from '../src/threads/archive.js'
@@ -160,10 +160,15 @@ describe( `publisher`, () => {
         writeFileSync( join( host, `brief.json` ), `{}` )
         writeFileSync( join( host, `fleet.json` ), `{}` )
 
-        create_publisher( { bridge_dir: base } )
+        retire_brief( base )
 
         expect( existsSync( join( host, `brief.json` ) ) ).toBe( false )
         expect( existsSync( join( host, `fleet.json` ) ) ).toBe( true )
+
+        // Gone already, or unremovable: never throws (startup must not depend on it)
+        expect( () => retire_brief( base ) ).not.toThrow()
+        mkdirSync( join( host, `brief.json`, `nested` ), { recursive: true } )
+        expect( () => retire_brief( base ) ).not.toThrow()
     } )
 
     it( `publishes fleet, prefs and asks shapes, only on change`, async () => {
