@@ -106,7 +106,7 @@ export function ReportPrompt( { custom, supported, done } ) {
         finish()
     }
 
-    return <Form aria-label="Status report prompt" onSubmit={ save }>
+    return <Form aria-label="Side chat prompt" onSubmit={ save }>
 
         <label htmlFor="report-prompt">
             Instructions · all threads
@@ -116,7 +116,7 @@ export function ReportPrompt( { custom, supported, done } ) {
 
         <textarea data-autofocus id="report-prompt" maxLength={ MAX_REPORT_PROMPT_CHARACTERS } onChange={ event => edit( event.target.value ) } value={ draft } />
 
-        <p>Tone, focus and language for every thread's status report and follow-ups, on all your devices. Sent with each report to the session's model (visible inside its container). The records and the Done · Now · Needs · Next sections are always added.</p>
+        <p>Tone, focus and language for every thread's side chat, on all your devices. Sent with each report to the session's model (visible inside its container). The records and the Done · Now · Needs · Next sections are always added.</p>
 
         { unsafe && <Notice $error role="alert">Remove the invisible control characters (often pasted along) before saving.</Notice> }
         { elsewhere && <Notice $warning>Changed on another device while you edited. Save replaces it with yours; <button onClick={ () => {

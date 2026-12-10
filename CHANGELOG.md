@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.35.0 — 2026-12-10
+
+### Changed
+- Web: Status report → **Side chat**. Opening it asks nothing: the input starts on the default question ("What's going on in this thread?"), editable. Sent as is = the usual Done · Now · Needs · Next report; edited = your question. Two-bubble icon; ✎ New chat clears the chat and refills the default (the old ⟳ asked straight away). Outdated · New report still asks in one click
+
 ## 2.34.2 — 2026-12-09
 
 ### Fixed

@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { RotateCw, Send } from 'lucide-react'
+import { RotateCw, Send, SquarePen } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
 import { await_report, report_op, send_op } from '../../modules/data.js'
 
-// What the first ask means, shown as your bubble (the request carries no question)
-const FIRST_QUESTION = `What's going on in this thread?`
+// The side chat's opening prompt, prefilled and editable. Sent unchanged it
+// asks for a plain status report (no question); edited, it is the question
+export const FIRST_QUESTION = `What's going on in this thread?`
 const FOLLOW_UPS = [ `What changed today?`, `Any risks?`, `What's in the queue?` ]
 const SECTIONS = [ [ `done`, `Done` ], [ `now`, `Happening now` ], [ `needs`, `Needs from you` ], [ `next`, `Next` ] ]
 
@@ -17,8 +18,9 @@ const report_text = report => report.sections
     : report.answer
 
 /**
- * One status report side chat per thread view: the first ask has no
- * question, follow-ups carry the question plus the chat so far. Requests go
+ * One side chat per thread view: nothing is asked until you send. The
+ * default opener asks for a status report (no question); anything else is
+ * the question. Follow-ups carry the question plus the chat so far. Requests go
  * straight to the server (no offline outbox): a stale report helps no one.
  * A fresh report remembers the thread's `progress` it described and the prompt
  * it was written with; once either moves (a step, a finished turn, a needs/stuck
@@ -26,7 +28,7 @@ const report_text = report => report.sections
  * @param {Object|null} session - Normalized live session
  * @param {string} [progress=``] - Fingerprint of what counts as real progress (see ThreadView)
  * @param {string} [prompt=``] - Instructions reports use now (`` when the monitor ignores custom ones)
- * @returns {Object} `{ messages, status, error, ask, retry, started, outdated }`
+ * @returns {Object} `{ messages, status, error, ask, retry, reset, started, outdated }`
  */
 export function use_report( session, progress = ``, prompt = `` ) {
 
@@ -80,14 +82,27 @@ export function use_report( session, progress = ``, prompt = `` ) {
         }
     }
 
-    const ask = question => run( question, question ? messages : [] )
+    // The unchanged default opener is a plain report: sections, and the Outdated stamp
+    const ask = question => {
+        const plain = !question || !messages.length && question === FIRST_QUESTION
+        return plain ? run( undefined, [] ) : run( question, messages )
+    }
 
     // Retry drops the unanswered bubble and asks the same thing again
     const retry = () => run( last_ref.current, last_ref.current ? messages.slice( 0, -1 ) : [] )
 
+    // New chat: drop the conversation (the button waits out a pending answer,
+    // since the monitor writes one at a time)
+    const reset = () => {
+        last_ref.current = null
+        set_messages( [] )
+        set_status( { status: `idle`, error: null } )
+        set_stamp( null )
+    }
+
     const outdated = stamp !== null && stamp !== `${ progress }|${ prompt }` && status !== `pending`
 
-    return { messages, status, error, ask, retry, started: messages.length > 0, outdated }
+    return { messages, status, error, ask, retry, reset, started: messages.length > 0, outdated }
 
 }
 
@@ -216,17 +231,18 @@ const Ask = styled.form`
 const seconds = ms => ms === null ? `` : ` · ${ Math.max( 1, Math.round( ms / 1_000 ) ) } s`
 
 /**
- * The status report as a short side chat: Done / Happening now / Needs from
- * you / Next, then suggested and free-form follow-ups. Answers render as
- * (restricted) markdown. Never typed into the
- * session.
+ * A side chat about the thread. Opens with the default question prefilled
+ * (edit it or send as is: a status report, Done / Happening now / Needs from
+ * you / Next), then suggested and free-form follow-ups. Answers render as
+ * (restricted) markdown. Never typed into the session.
  * @param {Object} props
  * @param {Object} props.report - From use_report
  * @param {string} props.agent - Agent's display name, e.g. `Claude`
  */
 export function StatusReport( { report, agent } ) {
 
-    const [ question, set_question ] = useState( `` )
+    // A fresh chat starts on the editable default; nothing is sent until you do
+    const [ question, set_question ] = useState( () => report.started ? `` : FIRST_QUESTION )
     const chat_ref = useRef( null )
     const { messages, status, error } = report
     const answers = messages.filter( message => message.role === `assistant` )
@@ -239,7 +255,12 @@ export function StatusReport( { report, agent } ) {
         if( element ) element.scrollTop = element.scrollHeight
     }, [ messages.length, status ] )
 
-    const follow_up = event => {
+    const new_chat = () => {
+        report.reset()
+        set_question( FIRST_QUESTION )
+    }
+
+    const send = event => {
         event.preventDefault()
         if( !question.trim() || status === `pending` ) return
         report.ask( question.trim() )
@@ -252,10 +273,10 @@ export function StatusReport( { report, agent } ) {
             { /* The thread moved on since the last fresh report: one click gets a new one */ }
             { report.outdated && <Outdated onClick={ () => report.ask() } title="The thread moved on since this report. Get a new one" type="button">Outdated · New report</Outdated> }
             { model && <Model>{ model }{ seconds( latest.ms ) }</Model> }
-            <Button $bare $icon aria-label="New report" disabled={ status === `pending` } onClick={ () => report.ask() } style={ model ? undefined : { marginLeft: `auto` } } title="New report" type="button"><RotateCw aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+            <Button $bare $icon aria-label="New chat" disabled={ !report.started || status === `pending` } onClick={ new_chat } style={ model ? undefined : { marginLeft: `auto` } } title="New chat" type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         </header>
 
-        <Chat aria-label="Status report chat" aria-live="polite" ref={ chat_ref }>
+        <Chat aria-label="Side chat messages" aria-live="polite" ref={ chat_ref }>
             { messages.map( ( message, index ) => message.role === `user`
                 ? <Me key={ index }>{ message.text }</Me>
                 : <Answer key={ index }>
@@ -268,18 +289,18 @@ export function StatusReport( { report, agent } ) {
                         </section> )
                         : <MarkdownMessage>{ message.report.answer }</MarkdownMessage> }
                 </Answer> ) }
-            { status === `pending` && <Writing><span aria-hidden="true"><i /><i /><i /></span>Writing the report…</Writing> }
+            { status === `pending` && <Writing><span aria-hidden="true"><i /><i /><i /></span>Writing…</Writing> }
             { status === `failed` && <Notice $error role="alert">
-                No report: { error }. <Button $quiet onClick={ report.retry } style={ { marginTop: `0.375rem` } } type="button"><RotateCw aria-hidden="true" strokeWidth={ 1.5 } />Retry</Button>
+                No answer: { error }. <Button $quiet onClick={ report.retry } style={ { marginTop: `0.375rem` } } type="button"><RotateCw aria-hidden="true" strokeWidth={ 1.5 } />Retry</Button>
             </Notice> }
             { status === `idle` && latest && <Chips aria-label="Suggested follow-ups">
                 { FOLLOW_UPS.map( chip => <button key={ chip } onClick={ () => report.ask( chip ) } type="button">{ chip }</button> ) }
             </Chips> }
         </Chat>
 
-        <Ask onSubmit={ follow_up }>
-            <input aria-label="Ask a follow-up" maxLength={ 2_000 } onChange={ event => set_question( event.target.value ) } placeholder="Ask a follow-up…" value={ question } />
-            <Button $bare $icon aria-label="Send follow-up" disabled={ !question.trim() || status === `pending` } type="submit"><Send aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+        <Ask onSubmit={ send }>
+            <input aria-label="Side chat question" data-autofocus maxLength={ 2_000 } onChange={ event => set_question( event.target.value ) } placeholder={ report.started ? `Ask a follow-up…` : `Ask about this thread…` } value={ question } />
+            <Button $bare $icon aria-label="Send to side chat" disabled={ !question.trim() || status === `pending` } type="submit"><Send aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         </Ask>
 
         <p>Side chat with { model || `a workhorse model` } on this thread's account. Never sent to { agent } in the session.</p>
