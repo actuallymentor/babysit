@@ -3,7 +3,8 @@
  *
  * Right before the new shell takes over, `capture_resume` writes one
  * snapshot to sessionStorage: the open overlays (an allowlist of `state.ui`),
- * typed text, the focused field with its caret, and the main pane's scroll.
+ * typed text, the focused field with its caret, and where each marked pane
+ * (`data-resume-scroll`: the main view, the thread transcript) was scrolled.
  * The URL already survives a reload. On the next boot the store takes the
  * overlays back (`take_resume_ui`) and `restore_fields` refills text and
  * scroll as things mount, since most appear only after data loads. The
@@ -33,7 +34,8 @@ const location_path = () => `${ window.location.pathname }${ window.location.sea
 // The pending snapshot, read once per page load
 let pending
 
-// Age counts from capture to this boot only: a slow sign-in after it never expires it
+// Age counts from capture to this boot only, so a slow sign-in never expires it;
+// signing out (or a 401) discards it instead, see discard_resume
 const read_pending = () => {
 
     if( pending !== undefined ) return pending
@@ -72,8 +74,14 @@ const named_fields = () => {
     return found
 }
 
-// The routed view's scroller (desktop Main / phone PhoneMain)
-const main_pane = () => document.querySelector( `main` )
+// Scrollers that matter, each marked with a unique name
+const marked_panes = () => new Map( [ ...document.querySelectorAll( `[data-resume-scroll]` ) ].map( pane => [ pane.dataset.resumeScroll, pane ] ) )
+
+// Distance from the bottom: streamed content grows the pane, the reader's spot stays put
+const from_bottom = pane => pane.scrollHeight - pane.scrollTop - pane.clientHeight
+
+// Within this of the bottom a pane is pinned (ThreadView follows from 96 px) and re-pins itself
+const PINNED_PX = 96
 
 // ── Capture ─────────────────────────────────────────────────────────
 
@@ -97,12 +105,14 @@ export const capture_resume = ui => {
         if( ui[ key ] !== undefined ) kept[ key ] = ui[ key ]
     } )
 
-    // A pane pinned to the bottom re-pins itself; only a read-back position needs saving
-    const pane = main_pane()
-    const scroll = pane && pane.scrollHeight - pane.scrollTop - pane.clientHeight > 8 ? pane.scrollTop : 0
+    // Only a read-back position needs saving: a pinned pane re-pins itself
+    const panes = {}
+    marked_panes().forEach( ( pane, name ) => {
+        if( pane.scrollTop > 0 && from_bottom( pane ) > PINNED_PX ) panes[ name ] = from_bottom( pane )
+    } )
 
     try {
-        sessionStorage.setItem( RESUME_KEY, JSON.stringify( { at: Date.now(), path: location_path(), ui: kept, fields, focus, scroll } ) )
+        sessionStorage.setItem( RESUME_KEY, JSON.stringify( { at: Date.now(), path: location_path(), ui: kept, fields, focus, panes } ) )
     } catch { /* Quota, private mode or an odd value: the reload still happens, just fresh */ }
 
 }
@@ -123,9 +133,10 @@ const fill = ( field, value ) => {
 /**
  * Refill saved text and scroll as things mount, then refocus with the caret.
  *
- * - A filled field is watched until the page settles: a component's mount
- *   effect (or late data) can reset it, so it is filled again, unless the
- *   person typed there since.
+ * - Filled fields and scrolled panes are held until the person first acts:
+ *   a mount effect, late data or a pin-to-bottom can reset them. After that
+ *   any change (Send clearing the composer) is theirs. Leaving the page ends
+ *   the restore, so nothing lands in another thread's fields.
  * - Focus waits for SETTLE_MS of DOM quiet (a sheet's showModal moves focus
  *   on open) but no more than FOCUS_CAP_MS, so streaming can't starve it.
  * - Work runs once per frame; everything stops GUARD_MS after the last piece
@@ -139,7 +150,9 @@ export const restore_fields = () => {
 
     const waiting = new Map( Object.entries( snapshot.fields ) )
     const filled = new Map()
-    let { focus, scroll } = snapshot
+    const panes = new Map( Object.entries( snapshot.panes || {} ) )
+    const unplaced = new Set( panes.keys() )
+    let { focus } = snapshot
     let ready_at = 0
     let frame = 0
     let settle = 0
@@ -147,28 +160,37 @@ export const restore_fields = () => {
     // Set once the watchers start (bottom of this function)
     const watch = { observer: null, deadline: 0 }
 
-    // A real keystroke in a filled field makes it the person's again
-    const typed = event => event.isTrusted && filled.delete( field_key( event.target ) )
-    const OWN = [ `input`, `keydown`, `paste` ]
-    OWN.forEach( type => document.addEventListener( type, typed, true ) )
+    // The first real action anywhere hands every field back: from then on a
+    // cleared field (Send, a button-driven reset) is the person's doing, not a
+    // mount effect's. Mount resets land in the first frames, long before that.
+    const release = event => {
+        if( !event.isTrusted ) return
+        filled.clear()
+        panes.clear()
+        unplaced.clear()
+    }
+    const OWN = [ `pointerdown`, `keydown`, `paste`, `input`, `submit` ]
+    OWN.forEach( type => document.addEventListener( type, release, true ) )
 
     const stop = () => {
         watch.observer.disconnect()
-        OWN.forEach( type => document.removeEventListener( type, typed, true ) )
+        OWN.forEach( type => document.removeEventListener( type, release, true ) )
         cancelAnimationFrame( frame )
         ;[ settle, finish, watch.deadline ].forEach( clearTimeout )
     }
 
     // All back: keep guarding filled fields a little longer, then let go
     const finish_when_done = () => {
-        if( !waiting.size && !focus && !scroll && !finish ) finish = setTimeout( stop, GUARD_MS )
+        if( !waiting.size && !focus && !unplaced.size && !finish ) finish = setTimeout( stop, GUARD_MS )
     }
 
     const place_focus = () => {
         const field = focus && named_fields().get( focus.key )
         if( !field ) return
         field.focus( { preventScroll: true } )
-        if( focus.start !== null ) field.setSelectionRange?.( focus.start, focus.end )
+        try {
+            if( focus.start !== null ) field.setSelectionRange( focus.start, focus.end )
+        } catch { /* email/number fields have no caret API */ }
         focus = null
         finish_when_done()
     }
@@ -177,6 +199,7 @@ export const restore_fields = () => {
     const apply = () => {
 
         frame = 0
+        if( location_path() !== snapshot.path ) return stop()
         const named = named_fields()
 
         // New arrivals, then anything a mount effect has reset
@@ -189,12 +212,13 @@ export const restore_fields = () => {
         } )
         filled.forEach( ( value, key ) => named.get( key ) && fill( named.get( key ), value ) )
 
-        // The main pane comes back once it holds enough content to scroll that far
-        const pane = main_pane()
-        if( scroll && pane && pane.scrollHeight - pane.clientHeight >= scroll ) {
-            pane.scrollTop = scroll
-            scroll = 0
-        }
+        // Panes go back to their distance from the bottom once tall enough, and stay there
+        marked_panes().forEach( ( pane, name ) => {
+            const distance = panes.get( name )
+            if( distance === undefined || pane.scrollHeight - pane.clientHeight < distance ) return
+            if( Math.abs( from_bottom( pane ) - distance ) > 2 ) pane.scrollTop = pane.scrollHeight - pane.clientHeight - distance
+            unplaced.delete( name )
+        } )
 
         // Focus: wait for quiet, but never past the cap once its field holds its text
         if( focus && !waiting.has( focus.key ) && named.get( focus.key ) ) {

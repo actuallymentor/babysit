@@ -3,7 +3,7 @@
 ## 2.35.0 — 2026-12-10
 
 ### Changed
-- Web app updates apply themselves and come back on the same page with open sheets/modals, typed text, focus, caret and scroll intact. Every open tab swaps at a natural break: when hidden, after moving to another page and pausing, or after 10 min untouched. Never while reading, typing, composing (IME), with a yes/no question open or with unsent attachments
+- Web app updates apply themselves and come back on the same page with open sheets/modals, typed text, focus, caret and scroll intact. Every open tab swaps at a natural break: when hidden, right as you move to another page, or after 10 min untouched. Never while reading, typing, composing (IME), with a yes/no question open or with unsent attachments
 - Web looks for a new version every 5 min and on wake (tab shown, back online, live stream reconnect after a redeploy), not hourly
 - Settings → "Update app" also keeps what was open
 

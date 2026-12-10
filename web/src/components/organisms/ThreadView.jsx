@@ -734,7 +734,7 @@ export function ThreadView( { thread_id } ) {
             </Sheet> }
 
 
-            <Scroll onClickCapture={ release_follow } onScroll={ follow } ref={ set_scroll_element }>
+            <Scroll data-resume-scroll="thread" onClickCapture={ release_follow } onScroll={ follow } ref={ set_scroll_element }>
                 <Body>
 
                     { /* State notices */ }

@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { appendFileSync, cpSync, existsSync, mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
@@ -27,6 +27,11 @@ const state_file = join( state_dir, `update-session.json` )
 mkdirSync( state_dir )
 mkdirSync( request_dir )
 cpSync( resolve( `dist` ), static_dir, { recursive: true } )
+
+// Tabs keep running their loaded bundle under a newer worker until a break (pwa.js):
+// that is only safe while the app is one file with no lazy chunks (workbox-window loads at boot)
+const chunks = readdirSync( join( static_dir, `assets` ) ).filter( name => name.endsWith( `.js` ) && !name.startsWith( `workbox-window` ) )
+assert.equal( chunks.length, 1, `web build must stay a single JS bundle, found ${ chunks.join( `, ` ) }` )
 
 writeFileSync( access_file, JSON.stringify( {
     protocol: 1,
@@ -90,12 +95,15 @@ try {
     }, state )
     const hide = page => set_visibility( page, `hidden` )
 
-    // Redeploy: any byte change to sw.js is a new version; the live-stream reconnect looks for it
+    // Redeploy: any byte change to sw.js is a new version; the live-stream reconnect looks for it.
+    // The new worker takes over at once (every listed tab hears it); reloads wait for a break.
     let release = 0
-    const redeploy = async page => {
+    const redeploy = async ( page, ...pages ) => {
+        const all = [ page, ...pages ]
+        await Promise.all( all.map( tab => tab.evaluate( () => navigator.serviceWorker.addEventListener( `controllerchange`, () => window.taken_over = true ) ) ) )
         appendFileSync( join( static_dir, `sw.js` ), `\n// release ${ ++release }\n` )
         await page.evaluate( () => window.dispatchEvent( new Event( `babysit-live-open` ) ) )
-        await page.waitForFunction( async () => Boolean( ( await navigator.serviceWorker.getRegistration() ).waiting ), { polling: 200, timeout: 10_000 } )
+        await Promise.all( all.map( tab => tab.waitForFunction( () => window.taken_over || !window.old_shell, { polling: 200, timeout: 10_000 } ) ) )
     }
     const mark_old = page => page.evaluate( () => window.old_shell = true )
     const reloaded = page => page.waitForFunction( () => !window.old_shell, { polling: 200, timeout: 20_000 } )
@@ -168,9 +176,9 @@ try {
     await set_visibility( other, `visible` )
     await mark_old( page )
     await mark_old( other )
-    await redeploy( page )
+    await redeploy( page, other )
 
-    // First tab: a route change plus a quiet moment is a natural break
+    // First tab: moving to another page is the break; the reload rides on that navigation
     const typing = other.type( COMPOSER, `typed through the update`, { delay: 200 } )
     typing.catch( () => undefined )
     await page.click( `[data-sidebar] [data-thread="update-session"]` )
@@ -186,6 +194,13 @@ try {
     await hide( other )
     await reloaded( other )
     await other.waitForFunction( selector => document.querySelector( selector )?.value === `typed through the update`, { timeout: 5_000 }, COMPOSER )
+
+    // A restored draft is the person's once they act: Send clears it for good
+    const send = await other.evaluateHandle( selector => document.querySelector( selector ).closest( `form` ).querySelector( `button[type="submit"]` ), COMPOSER )
+    await other.bringToFront()
+    await send.click()
+    await pause( 1_500 )
+    assert.equal( await other.$eval( COMPOSER, field => field.value ), `` )
     await other.close()
 
     // The snapshot is single-use: a plain reload starts fresh
