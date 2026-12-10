@@ -6,6 +6,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { load_benchmarks, normalise_benchmark } from '../src/docker/assets/effort/benchmark-cache.mjs'
 import { benchmark_providers } from '../src/docker/assets/effort/benchmark-providers.mjs'
+import { agy_oauth, discover_credentials } from '../src/docker/assets/usage/credentials.mjs'
 import { parse_benchmarks, select_benchmarks, run_benchmarks } from '../src/docker/assets/effort/benchmarks.mjs'
 
 const directories = []
@@ -77,14 +78,32 @@ it( `requires installed CLIs plus credentials; routers never imply every creator
     expect( [ ...await benchmark_providers( { discover, has_cli: async () => true } ) ].sort() ).toEqual( [ `Anthropic`, `Google`, `OpenAI` ] )
 } )
 
-it( `reads agy's nested token file as a Google login`, async () => {
-    const discover = async () => ( { env: {}, antigravity: { token: { access_token: `secret`, refresh_token: `r` }, auth_method: `consumer` } } )
-    expect( [ ...await benchmark_providers( { discover, has_cli: async () => true } ) ] ).toEqual( [ `Google` ] )
+it( `unwraps agy's nested token file once, at discovery`, async () => {
+    expect( agy_oauth( { token: { access_token: `a` }, auth_method: `consumer` } ) ).toEqual( { access_token: `a` } )
+    expect( agy_oauth( { access_token: `a` } ) ).toEqual( { access_token: `a` } )
+    expect( agy_oauth( { token: `opaque`, refresh_token: `r` } ) ).toEqual( { token: `opaque`, refresh_token: `r` } )
+    expect( agy_oauth( null ) ).toBeNull()
+    const file = JSON.stringify( { token: { access_token: `secret`, refresh_token: `r` }, auth_method: `consumer` } )
+    const auth = await discover_credentials( { env: {}, home: `/nowhere`, platform: `linux`,
+        read_file: async path => {
+            if( path.endsWith( `antigravity-oauth-token` ) ) return file
+            throw new Error( `absent` )
+        },
+        run: async () => {
+            throw new Error( `no keyring` )
+        } } )
+    expect( auth.antigravity.refresh_token ).toBe( `r` )
+    expect( [ ...await benchmark_providers( { discover: async () => auth, has_cli: async () => true } ) ] ).toEqual( [ `Google` ] )
+} )
+
+it( `the agent image installs every CLI the host counts by credentials alone`, async () => {
+    const dockerfile = await readFile( new URL( `../src/docker/assets/Dockerfile`, import.meta.url ), `utf8` )
+    for( const install of [ `@openai/codex@`, `opencode-ai@`, `claude.ai/install.sh`, `install-antigravity.sh` ] ) expect( dockerfile ).toContain( install )
 } )
 
 it( `on the host, credentials alone count: containers ship every CLI`, async () => {
     const discover = async () => ( { env: {}, codex: { tokens: { access_token: `secret` } }, claude: { claudeAiOauth: { accessToken: `secret` } },
-        antigravity: { token: { refresh_token: `r` } } } )
+        antigravity: { refresh_token: `r` } } )
     expect( [ ...await benchmark_providers( { discover, host: true } ) ].sort() ).toEqual( [ `Anthropic`, `Google`, `OpenAI` ] )
     // run_benchmarks forwards the host flag to provider discovery
     let received
@@ -140,7 +159,7 @@ it( `TTL zero bypasses disk; invalid TTL and missing key never fetch`, async () 
     expect( calls ).toBe( 2 )
     await expect( readFile( options.cache_path ) ).rejects.toThrow()
     for( const setting of [ `-1`, `nonsense`, ``, `Infinity` ] ) await expect( load_benchmarks( { ...options, env: { ...options.env, ARTIFICIAL_ANALYSIS_TTL_MINUTES: setting }, fetch_fn } ) ).rejects.toThrow( `nonnegative` )
-    await expect( load_benchmarks( { ...options, env: {}, fetch_fn } ) ).rejects.toThrow( `Artificial analysis API key not set, could not get latest benchmarks` )
+    await expect( load_benchmarks( { ...options, env: {}, fetch_fn } ) ).rejects.toThrow( `ARTIFICIAL_ANALYSIS_API_KEY not set (free key, add it to ~/.babysitrc); could not get latest benchmarks` )
     expect( calls ).toBe( 2 )
 } )
 

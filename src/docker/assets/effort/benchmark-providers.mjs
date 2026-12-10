@@ -30,12 +30,10 @@ export const benchmark_providers = async ( { discover = discover_credentials, ho
     const auth = await discover()
     const env = auth.env || {}
     const [ codex, claude, opencode, agy ] = await Promise.all( [ `codex`, `claude`, `opencode`, `agy` ].map( has_cli ) )
-    // agy nests its OAuth fields: { token: { access_token, refresh_token }, auth_method }
-    const agy_login = auth.antigravity?.token || auth.antigravity
     const providers = new Set()
     if( codex && ( auth.codex?.tokens?.access_token || auth.codex?.OPENAI_API_KEY || env.OPENAI_API_KEY || env.CODEX_API_KEY ) ) providers.add( `OpenAI` )
     if( claude && ( auth.claude?.claudeAiOauth?.accessToken || env.CLAUDE_CODE_OAUTH_TOKEN || env.ANTHROPIC_API_KEY ) ) providers.add( `Anthropic` )
-    if( agy && ( agy_login?.access_token || agy_login?.refresh_token || env.GEMINI_API_KEY ) ) providers.add( `Google` )
+    if( agy && ( auth.antigravity?.access_token || auth.antigravity?.refresh_token || env.GEMINI_API_KEY ) ) providers.add( `Google` )
     if( opencode ) {
         for( const [ provider, credential ] of Object.entries( auth.opencode || {} ) ) {
             if( ( credential?.key || credential?.access ) && creator_names[provider] ) providers.add( creator_names[provider] )

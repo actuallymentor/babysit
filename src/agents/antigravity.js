@@ -57,9 +57,10 @@ const gate = ( { file, env } ) => {
     if( env ) return `usable`
     if( file === null ) return `missing`
     try {
-        // agy 1.5+ nests the OAuth fields under `token`; older files were flat
+        // agy nests the OAuth fields under `token`; older files were flat.
+        // Same unwrap as agy_oauth (usage/credentials.mjs), copied: host agents don't import container assets
         const parsed = JSON.parse( file ) || {}
-        const token = parsed.token || parsed
+        const token = parsed.token && typeof parsed.token === `object` ? parsed.token : parsed
         if( token.access_token ) return `usable`
         if( token.refresh_token ) return `refreshable`
         return `unknown`

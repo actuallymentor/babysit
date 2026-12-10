@@ -186,19 +186,38 @@ const model_control = async args => {
 
 // The bare listing's benchmark board: the hottest models you can run
 const TOP = [ `--benchmarks`, `--limit`, `35` ]
+const BOARD_FLAGS = new Set( [ `--sort`, `--limit`, `--json`, `--all` ] )
+const HOST_HINT = `No agent session · top models for your logged-in CLIs · babysit <agent> --model <name> to use one`
+
+/** Host shell outside any session: nothing to list or switch, so the board is the whole answer. */
+const host_board = async ( args, benchmarks ) => {
+    if( args.length && !BOARD_FLAGS.has( args[0] ) ) {
+        throw new Error( `No agent session here; launch with babysit <agent> --model ${ args[0] }, or run inside a session` )
+    }
+    const board = await benchmarks( args.length ? [ `--benchmarks`, ...args ] : TOP, { host: true } )
+    return args.includes( `--json` ) ? board : `${ HOST_HINT }\n\n${ board }`
+}
 
 /** Supplement bare model listings without making benchmarks a control dependency. */
-export const run_model = async ( args, { control = model_control, benchmarks = run_benchmarks, host = false } = {} ) => {
-    if( args.includes( `--benchmarks` ) ) return benchmarks( args, { host } )
+export const run_model = async ( args, {
+    control = model_control,
+    benchmarks = run_benchmarks,
+    host = false,
+    session = process.env.BABYSIT_CONTROL_AGENT || process.env.BABYSIT_EFFORT_AGENT,
+} = {} ) => {
 
-    // Host shell outside any session: nothing to list or switch, so the board is the whole answer
-    const in_session = process.env.BABYSIT_CONTROL_AGENT || process.env.BABYSIT_EFFORT_AGENT
-    if( host && !in_session && !args.length ) return benchmarks( TOP, { host } )
+    // Host credentials count alone only outside sessions: --host sessions run agent CLIs natively
+    const bare_host = host && !session
+    if( args.includes( `--benchmarks` ) ) return benchmarks( args, { host: bare_host } )
+
+    // Help and queued-status reads stay with control everywhere
+    const meta = [ `--help`, `-h`, `--status` ].includes( args[0] )
+    if( bare_host && !meta ) return host_board( args, benchmarks )
 
     const result = await control( args )
     if( args.length ) return result
     try {
-        return `${ result }\n\n${ await benchmarks( TOP ) }`
+        return `${ result }\n\n${ await benchmarks( TOP, { host: bare_host } ) }`
     } catch ( error ) {
         // A missing API key or offline endpoint must not hide available models.
         return `${ result }\n\n${ error.message }`
