@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.35.0 — 2026-12-10
+
+### Removed
+- Web Brief: the board header button, the ⌘K "Open brief" command and the Brief sheet are gone
+- Host: the dispatcher no longer publishes `brief.json`; `GET /api/brief` is gone (404); `brief_seen_at` is dropped from stored prefs and refused in prefs patches
+
 ## 2.34.2 — 2026-12-09
 
 ### Fixed

@@ -13,7 +13,7 @@ const frame = ( event, data ) => `event: ${ event }\ndata: ${ JSON.stringify( da
  * Events:
  *   snapshot     { sessions, usage, views, host: {name: marker}, threads: {id: marker}, generated_at }
  *   sessions     { sessions, usage, views }    session files, usage or prefs changed
- *   host         { changed: {name: marker} }   fleet/prefs/asks/brief/results moved: refetch them
+ *   host         { changed: {name: marker} }   fleet/prefs/asks/results moved: refetch them
  *   thread:<id>  { thread_id, marker }         a thread doc moved (live or dormant): refetch it
  * Comment frames (`: heartbeat`) keep proxies from idling the connection out.
  */

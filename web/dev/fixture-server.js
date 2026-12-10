@@ -512,7 +512,6 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
             view: { sort: `recent`, group_repo: true, rail: false, board: false, include_loops: false, include_quiet: false },
             notify: { 'th-wait': `mute` },
             last_active_at: new Date( now - away_ms ).toISOString(),
-            brief_seen_at: iso( now, 3 * 60 ),
         },
         results: [],
         usage: {
@@ -562,19 +561,7 @@ const status_doc = state => {
     }
 }
 
-const brief_doc = state => {
-    const since = state.prefs.brief_seen_at
-    const live = state.sessions
-    return {
-        protocol: 1, kind: `brief`, since,
-        finished: live.filter( ( { needs } ) => needs === `done` ).map( ( { thread_id, name, preview, last_activity_at } ) => ( { thread_id, name, tldr: preview, at: last_activity_at, turns: 2, tldrs: [ preview ] } ) ),
-        asks: state.asks.filter( ( { status } ) => status === `open` ),
-        stuck: live.filter( ( { needs } ) => needs === `stuck` ).map( ( { thread_id, babysit_id, name, last_activity_at } ) => ( { thread_id, babysit_id, name, reason: `The agent marked itself stuck`, at: last_activity_at } ) ),
-        published_at: new Date().toISOString(),
-    }
-}
-
-const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `brief`, `results` ]
+const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `results` ]
 
 // A request error whose message is safe to show
 const failure = ( status_code, message ) => Object.assign( new Error( message ), { status_code } )
@@ -841,7 +828,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
                 state.prefs.notes = { ...state.prefs.notes, ...notes }
                 Object.keys( notes ).forEach( thread_id => notes[ thread_id ] === null && delete state.prefs.notes[ thread_id ] )
             }
-            return { message: `Preferences saved`, sessions: true, host: [ `prefs`, ...`brief_seen_at` in body.patch ? [ `brief` ] : [] ] }
+            return { message: `Preferences saved`, sessions: true, host: [ `prefs` ] }
         }
 
         if( body.kind === `notify` ) {
@@ -859,7 +846,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             const session = state.sessions.find( ( { thread_id } ) => thread_id === ask.thread_id )
             if( session?.needs === `ask` ) session.needs = null
             if( body.op === `respond` ) add_entry( ask.thread_id, `event`, `Answer ${ body.deliver === `now` ? `sent` : `queued for idle` }`, { type: `queue` } )
-            return { message: body.op === `respond` ? `Answer ${ body.deliver === `now` ? `sent` : `queued` }` : `Ask dismissed`, sessions: true, host: [ `asks`, `brief` ], threads: [ ask.thread_id ] }
+            return { message: body.op === `respond` ? `Answer ${ body.deliver === `now` ? `sent` : `queued` }` : `Ask dismissed`, sessions: true, host: [ `asks` ], threads: [ ask.thread_id ] }
         }
 
         if( body.kind === `queue` ) {
@@ -907,7 +894,6 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         '/api/status': () => status_doc( fixture.state ),
         '/api/fleet': () => fixture.state.fleet,
         '/api/asks': () => ( { asks: fixture.state.asks } ),
-        '/api/brief': () => brief_doc( fixture.state ),
         '/api/prefs': () => fixture.state.prefs,
         '/api/results': () => ( { results: fixture.state.results } ),
         '/api/sessions': () => overview_doc( fixture.state ),
@@ -1151,7 +1137,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         fixture.verdicts.clear()
         fixture.host_delay_ms = HOST_DELAY_MS
         markers.sessions.clear()
-        changed( { sessions: true, host: [ `fleet`, `asks`, `brief`, `prefs`, `results` ] } )
+        changed( { sessions: true, host: [ `fleet`, `asks`, `prefs`, `results` ] } )
     }
 
     const set_sse = enabled => {

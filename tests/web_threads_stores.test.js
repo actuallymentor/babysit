@@ -193,6 +193,19 @@ describe( `receipts and prefs`, () => {
         expect( () => patch_prefs( { view: { density: `bogus` } }, { path } ) ).not.toThrow()
     } )
 
+    it( `sheds a stale brief_seen_at and rejects it from older clients`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        writeFileSync( path, JSON.stringify( { brief_seen_at: `2026-11-30T00:00:00.000Z`, pins: [ `t1` ] } ) )
+
+        // The brief is gone: its marker never surfaces, other keys survive
+        expect( read_prefs( { path } ) ).not.toHaveProperty( `brief_seen_at` )
+        expect( read_prefs( { path } ).pins ).toEqual( [ `t1` ] )
+
+        // The next write drops it from the store; a stale tab's "Mark seen" is refused
+        expect( patch_prefs( { pins: [] }, { path } ) ).not.toHaveProperty( `brief_seen_at` )
+        expect( () => patch_prefs( { brief_seen_at: `2026-12-01T00:00:00.000Z` }, { path } ) ).toThrow()
+    } )
+
     it( `merges view prefs and stores notify levels`, () => {
         const path = join( make_directory(), `prefs.json` )
         patch_prefs( { view: { sort: `state` } }, { path } )

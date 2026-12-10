@@ -19,7 +19,6 @@ export const default_prefs = () => ( {
     sections: {},
     notify: {},
     last_active_at: null,
-    brief_seen_at: null,
     // Custom status report instructions; null = the default (protocol DEFAULT_REPORT_PROMPT)
     report_prompt: null,
     prompts: [],
@@ -28,12 +27,13 @@ export const default_prefs = () => ( {
 
 // Round 7 dropped the density switch (rows are always one line). Stores written
 // earlier still hold `view.density` and the round 6 `compact_default_applied`
-// marker: shed both on every read and write so neither is published again.
-const LEGACY_MARK = `compact_default_applied`
+// marker; 2.35 dropped the brief and its `brief_seen_at`. Shed all three on
+// every read and write so none is published again.
+const LEGACY_KEYS = [ `compact_default_applied`, `brief_seen_at` ]
 
 const shed_legacy = prefs => {
     const shed = { ...prefs, view: { ...prefs.view } }
-    delete shed[ LEGACY_MARK ]
+    for( const key of LEGACY_KEYS ) delete shed[ key ]
     delete shed.view.density
     return shed
 }

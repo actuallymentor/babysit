@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Archive, Check, CircleCheck, Newspaper, Plus } from 'lucide-react'
+import { Archive, Check, CircleCheck, Plus } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { ThreadCard } from '../molecules/ThreadCard.jsx'
@@ -179,8 +179,7 @@ function SwipeDeck( { rows } ) {
 /**
  * Home, the Board. Phone: a swipe deck of Needs-you cards. Desktop: every
  * live thread as full-height status columns (Needs you first). Usage and
- * host live in Settings → System (and the sidebar footer). Brief lives here
- * only, in the header.
+ * host live in Settings → System (and the sidebar footer).
  */
 export function BoardPage() {
     const model = use_model()
@@ -196,7 +195,6 @@ export function BoardPage() {
                 <p>{ count ? `${ count } ${ count === 1 ? `thread needs` : `threads need` } you · ${ live }` : `${ live }, nothing waiting` }</p>
             </div>
             <div>
-                <Button $quiet onClick={ () => set_ui( { brief: true } ) } type="button"><Newspaper aria-hidden="true" strokeWidth={ 1.5 } />Brief</Button>
                 { desktop && <Button onClick={ () => set_ui( { sheet: {} } ) } type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } />New thread</Button> }
             </div>
         </header>

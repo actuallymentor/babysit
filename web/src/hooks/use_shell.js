@@ -110,7 +110,6 @@ export const use_shortcuts = () => {
 /**
  * App lifecycle signals: open the live connection, mirror the needs-you
  * count in the tab title and PWA badge. Launches never navigate.
- * The brief never opens by itself: returning lands on the list.
  */
 export const use_app_signals = () => {
 

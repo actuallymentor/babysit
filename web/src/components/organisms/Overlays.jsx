@@ -7,7 +7,6 @@ import { Notice } from '../atoms/Notice.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { MenuItems } from '../molecules/Popover.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
-import { BriefPanel } from './BriefPanel.jsx'
 import { NewThreadSheet } from './NewThreadSheet.jsx'
 import { Palette } from './Palette.jsx'
 import { PromptsSheet } from './PromptsSheet.jsx'
@@ -443,7 +442,6 @@ export function Overlays() {
 
     return <>
         { ui.sheet && <NewThreadSheet prefill={ ui.sheet } /> }
-        { ui.brief && <BriefPanel /> }
         { ui.palette && <Palette /> }
         { ui.help && <Help /> }
         { ui.prompts && <PromptsSheet /> }

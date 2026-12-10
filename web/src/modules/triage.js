@@ -268,7 +268,6 @@ const select_model = state => {
         prefs,
         asks,
         fleet,
-        brief: snapshot.brief || null,
         usage: snapshot.status?.usage || null,
         containers: snapshot.status?.containers || null,
         results: snapshot.results || [],

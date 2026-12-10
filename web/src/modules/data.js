@@ -250,7 +250,6 @@ export const normalize_prefs = raw => {
         sections: Object.fromEntries( SECTION_IDS.map( id => [ id, normalize_section( id, object( raw?.sections )[ id ] ) ] ) ),
         notify: object( raw?.notify ),
         last_active_at: time( raw?.last_active_at ),
-        brief_seen_at: time( raw?.brief_seen_at ),
         // Custom status report instructions; null = the default (report_prompt.js)
         report_prompt: typeof raw?.report_prompt === `string` && raw.report_prompt.trim() ? raw.report_prompt : null,
         // Saved prompts for the composer's quicksend; last_prompt is the default
@@ -258,17 +257,6 @@ export const normalize_prefs = raw => {
         last_prompt: text( raw?.last_prompt ) || null,
     }
 }
-
-const brief_row = item => ( { ...item, thread_id: text( item?.thread_id ), name: text( item?.name ), at: time( item?.at ) } )
-
-/** brief.json: finished turns, open asks and stuck threads since the last seen brief. */
-export const normalize_brief = raw => raw ? {
-    since: time( raw.since ),
-    generated_at: time( raw.generated_at || raw.published_at ),
-    finished: list( raw.finished ).map( item => ( { ...brief_row( item ), tldr: text( item?.tldr ) } ) ),
-    asks: normalize_asks( list( raw.asks ) ),
-    stuck: list( raw.stuck ).map( item => ( { ...brief_row( item ), reason: text( item?.reason ) } ) ),
-} : null
 
 export const normalize_results = raw => list( raw?.results ?? raw )
 
@@ -287,7 +275,6 @@ const optional = async ( path, normalize ) => {
 export const HOST_FILES = {
     fleet: [ `/api/fleet`, normalize_fleet ],
     asks: [ `/api/asks`, normalize_asks ],
-    brief: [ `/api/brief`, normalize_brief ],
     prefs: [ `/api/prefs`, normalize_prefs ],
     results: [ `/api/results`, normalize_results ],
 }

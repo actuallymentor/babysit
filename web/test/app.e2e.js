@@ -1007,7 +1007,8 @@ try {
         await page.waitForFunction( () => location.pathname === `/` && document.querySelector( `main section[aria-label="Working"]` ) )
         // Three columns: running and waiting share Working
         assert.deepEqual( await page.$$eval( `main section[aria-label]`, sections => sections.map( section => section.getAttribute( `aria-label` ) ) ), [ `Needs you`, `Working`, `Idle` ] )
-        // The Loops chip lives in the sidebar only; the board header has Brief and New thread
+        // The Loops chip lives in the sidebar only; the board header has New thread
+        assert.equal( await page.$( `main header button::-p-text(Brief)` ), null )
         assert.equal( await page.$( `main button::-p-text(Loops)` ), null )
         assert.ok( await page.$( `section[aria-labelledby="needs-heading"] button::-p-text(Loops)` ) )
         // Density is gone: no palette command
@@ -1017,6 +1018,10 @@ try {
         await page.waitForSelector( `dialog[open] input` )
         await page.type( `dialog[open] input`, `density` )
         assert.doesNotMatch( await text_of( page, `dialog[open]` ), /Density/ )
+        // The brief is gone: no palette command either
+        await page.click( `dialog[open] input`, { count: 3 } )
+        await page.type( `dialog[open] input`, `brief` )
+        assert.doesNotMatch( await text_of( page, `dialog[open]` ), /brief/i )
         await page.keyboard.press( `Escape` )
 
         // ⌘B on Apple, Ctrl+B elsewhere goes to the board, even from the composer. The

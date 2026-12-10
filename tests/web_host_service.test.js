@@ -152,22 +152,19 @@ describe( `publisher`, () => {
         expect( world.files.fleet.history[0].queue.paused ).toBe( true )
     } )
 
-    it( `publishes fleet, prefs, asks and brief shapes, only on change`, async () => {
+    it( `publishes fleet, prefs and asks shapes, only on change`, async () => {
         const world = make_publisher()
-        append_journal( `live-1`, [
-            { kind: `reply`, text: `old reply`, at: `2026-11-29T10:00:00.000Z` },
-            { kind: `reply`, text: `Tests pass now`, at: `2026-11-30T10:00:00.000Z` },
-            { kind: `tldr`, text: `Fixed the flaky test`, at: `2026-11-30T10:01:00.000Z` },
-        ], { root: world.threads_root } )
         update_thread_meta( `done-1`, { summary: `Shipped the parser` }, { root: world.threads_root } )
         append_journal( `done-1`, [ { kind: `reply`, text: `All done`, at: `2026-11-29T11:00:00.000Z` } ], { root: world.threads_root } )
         add_ask( { repo: `/code/app`, thread_id: `live-1`, babysit_id: `live-2`, agent: `claude`, text: `Merge it?` }, { root: world.asks_root } )
-        patch_prefs( { brief_seen_at: `2026-11-30T00:00:00.000Z` }, { path: world.prefs_path } )
+        patch_prefs( { pins: [ `live-1` ] }, { path: world.prefs_path } )
 
-        expect( ( await world.publisher.publish_all() ).sort() ).toEqual( [ `asks`, `brief`, `fleet`, `prefs` ] )
+        expect( ( await world.publisher.publish_all() ).sort() ).toEqual( [ `asks`, `fleet`, `prefs` ] )
         await world.publisher.settled()
 
-        const { fleet, brief, asks, prefs } = world.files
+        const { fleet, asks, prefs } = world.files
+        // The brief is gone: no host file for it
+        expect( world.files.brief ).toBeUndefined()
         expect( fleet ).toMatchObject( {
             roots: [ `/code` ],
             repos: [ { key: `k1`, path: `/code/app`, name: `app`, recent_at: null } ],
@@ -185,14 +182,9 @@ describe( `publisher`, () => {
         expect( fleet.host_kinds ).toEqual( expect.arrayContaining( [ `archive`, `wake`, `unarchive` ] ) )
         expect( fleet.host_features ).toContain( `prompts` )
         expect( fleet.host_features ).toContain( `sections` )
-        expect( prefs.brief_seen_at ).toBe( `2026-11-30T00:00:00.000Z` )
+        expect( prefs.pins ).toEqual( [ `live-1` ] )
+        expect( prefs ).not.toHaveProperty( `brief_seen_at` )
         expect( asks.asks ).toMatchObject( [ { text: `Merge it?`, repo_name: `app`, status: `open` } ] )
-
-        expect( brief.since ).toBe( `2026-11-30T00:00:00.000Z` )
-        // The UI's shape: one finished row per thread, newest TL;DR first choice
-        expect( brief.finished ).toEqual( [ { thread_id: `live-1`, name: `Live one`, tldr: `Fixed the flaky test`, at: `2026-11-30T10:01:00.000Z`, turns: 1, tldrs: [ `Fixed the flaky test` ] } ] )
-        expect( brief.asks ).toHaveLength( 1 )
-        expect( brief.stuck ).toEqual( [ { thread_id: `live-1`, babysit_id: `live-2`, name: `Live one`, reason: `The agent marked itself stuck`, at: `2026-11-30T09:30:00.000Z` } ] )
 
         // Closed thread docs come from the full journal
         expect( world.threads[ `done-1` ] ).toMatchObject( { launches: [ `done-1` ], name: `Finished`, summary: `Shipped the parser`, entries: [ { text: `All done` } ] } )

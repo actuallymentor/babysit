@@ -502,7 +502,6 @@ Stored as `web: roots:` in `~/.babysitrc.yaml` (comments kept). `web: { summarie
 | Lifecycle | New thread (keyboard-first: opens on the repo search with the open/last thread's repo highlighted, Enter/Tab keeps it and jumps to the first message; first message, agent, Preset ▾; Options line: mode, YOLO/clone/loop (clone on by default), Docker, account from usage meters, presets from `babysit.yaml`; Ctrl/⌘+Enter launches), close (always confirms), restart, freeze, archive, rename, resume, recover, bulk |
 | Archive | Close + keep: the session stops, clone/transcript/queue stay (prune skips them). Archive drawer shows clone size; **Wake** resumes (optionally with a first message), or schedule a wake time; **Unarchive** moves it to History |
 | Status report | On demand, never automatic: the thread's workhorse model (Claude Opus · `gpt-6.2-sol`) writes done · now · needs you · next from the journal, plan and queue; follow-up questions in the side chat. Opens as a modal from the header; the first open asks, reopening keeps the chat. **Outdated** pill (header icon + modal, one click for a new one) once the thread moves on: a plan step, a finished turn, or needs-you/stuck changes. ⚙ in the modal edits the prompt's tone/focus instructions (host prefs, all threads + devices; records + sections stay code-owned; Reset to default). Never typed into the session |
-| Brief | What finished, open asks, stuck threads since the last brief you saw; on demand only |
 | Keys | `j`/`k` move, `e` done → next, `c` new, `/` search, `⌘K` palette, `⌘B` board (Ctrl off Mac), `?` help; `⌘S`/`⌘Enter` launches from the new-thread sheet |
 
 Notifications are in-app only (badges, tab title). For pushes, use a YAML rule with a `command:`.
@@ -535,7 +534,7 @@ curl -H "Authorization: Bearer $BABYSIT_KEY" https://babysit.example.com/api/sta
 |---|---|
 | `GET /api/status` · `/api/sessions` | `{ sessions, usage, views }` (views: needs ranking, badge, cost share) |
 | `GET /api/sessions/:id` | `{ session, pending }` incl. queue + plan |
-| `GET /api/threads/:id` · `/api/fleet` · `/api/asks` · `/api/brief` · `/api/prefs` · `/api/results` | Published thread / host documents |
+| `GET /api/threads/:id` · `/api/fleet` · `/api/asks` · `/api/prefs` · `/api/results` | Published thread / host documents |
 | `GET /api/stream` | SSE: `snapshot`, `sessions`, `host`, `thread:<id>` |
 | `POST /api/sessions/:id/messages` · `/queue` · `/keys` · `/actions` · `/report` | Write key only; `request_id` = retry-safe operation id. Report outcome → `session.report` |
 | `POST /api/host` | Lifecycle, prefs, asks, `archive` / `wake` / `unarchive` / `dismiss`: `{ request_id?, kind, … }`; supported kinds in `/api/fleet` `host_kinds` |
