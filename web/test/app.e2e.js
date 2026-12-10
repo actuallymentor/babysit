@@ -123,6 +123,10 @@ try {
         const body = await text_of( page, `main` )
         for( const expected of [ `Phone layout for thread view`, `Claude is working. Your message goes into this turn.` ] ) assert.match( body, new RegExp( expected ) )
 
+        // An x-axis overscroll contain anywhere in the page blocks pinch-zoom panning and swipe-back
+        const contained_x = await page.$$eval( `main *`, elements => elements.filter( element => getComputedStyle( element ).overscrollBehaviorX !== `auto` ).length )
+        assert.equal( contained_x, 0, `overscroll-behavior-x must stay auto in the thread page` )
+
         // Header actions are fixed icon pills: no visible label, a native tooltip as the hint
         const pills = await page.$$eval( `header button[aria-label]`, buttons => buttons.map( button => ( { label: button.getAttribute( `aria-label` ), title: button.title, text: button.textContent.trim(), width: button.getBoundingClientRect().width } ) ) )
         assert.ok( !pills.some( pill => pill.label === `Where we're at` ), `Where we're at belongs in ⋯` )

@@ -21,7 +21,8 @@ const Card = styled.section`
     margin-bottom: 0.5rem;
     max-height: min(45vh, 28rem);
     overflow-y: auto;
-    overscroll-behavior: contain;
+    /* Vertical only: an x-axis contain blocks pinch-zoom panning and swipe-back over this box */
+    overscroll-behavior-y: contain;
     padding: 0.5rem 0.75rem 0.75rem;
 
     > header { align-items: center; display: flex; gap: 0.5rem; justify-content: space-between; min-height: 2.25rem; }

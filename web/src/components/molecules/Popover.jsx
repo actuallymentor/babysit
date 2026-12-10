@@ -16,7 +16,8 @@ const Menu = styled.div`
     box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
     display: grid;
     min-width: 13.5rem;
-    overscroll-behavior: contain;
+    /* Vertical only: an x-axis contain blocks pinch-zoom panning and swipe-back over this box */
+    overscroll-behavior-y: contain;
     padding: 0.25rem;
     position: fixed;
     z-index: 70;

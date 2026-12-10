@@ -366,3 +366,4 @@
 - 2026-12-09: 2.34.1: council fixes on the merge (5 personas): repo '+' starts on chip, sections gated by host_features, Mac-only ⌘K/⌘B, Threads-labelled palette/settings, ↑/↓ in help, bounded e2e wait.
 - 2026-12-09: 2.34.2: council-of-models (gpt-6.2-sol/6.1-sol/6.1-terra, sonnet, haiku, gemini; elite gpt-6.2-astra x2) fixes: zero-match repo search no longer launches in old repo (Tab, ⌘Enter), prefs refusal resets overlay to host truth, ⌘K shift/alt guard, fixture reset cancels timers. Skipped: history ↓-to-draft drops edits (by design), offline replay refusal, Shift+Tab-click path.
 - 2026-12-09: monstermerge done: prod monitored 13:16–15:05 UTC (26 ticks across 3 deploys), zero alerts, zero failed host ops.
+- 2026-12-10: 2.34.3 (web 0.60.3): pinch-zoom pan + swipe-back fixed by dropping x overscroll containment. Filed issue #39: YOLO misses Claude 2.1.341 dialogs (lowercase `esc to cancel` footer).

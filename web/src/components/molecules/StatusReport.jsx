@@ -141,7 +141,8 @@ const Chat = styled.div`
     gap: 0.625rem;
     min-height: 0;
     overflow-y: auto;
-    overscroll-behavior: contain;
+    /* Vertical only: an x-axis contain blocks pinch-zoom panning and swipe-back over this box */
+    overscroll-behavior-y: contain;
 `
 
 const Me = styled.p`
