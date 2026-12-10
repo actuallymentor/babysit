@@ -685,7 +685,10 @@ export function ThreadView( { thread_id } ) {
         typing: Boolean( session?.live ) && can( session, `typing` ),
     } : null
 
-    return <Page>
+    // Where we're at, Thread info and the report chat are component state: updates wait while they are in use
+    // (a first report is two messages and can simply be asked again; a follow-up chat cannot)
+    const unsaved = Boolean( modal || info || report.status === `pending` || report.messages.length > 2 )
+    return <Page data-unsaved={ unsaved || undefined }>
         <Column>
 
             { /* Slim header: title, agent · model, repo, state; the rest under ⋯ → Thread info */ }

@@ -1,6 +1,6 @@
 import { registerSW } from 'virtual:pwa-register'
 import { writes_in_flight } from './api.js'
-import { capture_resume } from './resume.js'
+import { capture_resume, is_restoring } from './resume.js'
 import { get_state } from './store.js'
 
 const CHECK_EVERY_MS = 5 * 60 * 1_000
@@ -71,7 +71,10 @@ const track_activity = () => {
  *   sheet open (someone may be reading one). Reading never counts as a break.
  */
 const can_swap = () => {
-    if( get_state().ui.confirm || document.querySelector( `[data-unsaved]` ) || writes_in_flight() ) return false
+    const { ui, launches, follows } = get_state()
+    if( ui.confirm || document.querySelector( `[data-unsaved]` ) || writes_in_flight() || is_restoring() ) return false
+    // Launches and host results are awaited in memory: a reload would drop their outcome
+    if( launches.length || Object.keys( follows ).length ) return false
     if( activity.composing || activity.pressing ) return false
     if( document.visibilityState === `hidden` ) return true
     const just_moved = Date.now() - activity.nav_at < NAV_WINDOW_MS && activity.typed_at <= activity.nav_at
@@ -94,9 +97,11 @@ let poller = 0
 
 const attempt = () => {
     if( !reload_wanted || reloading || !can_swap() ) return
+    // Leaving for another page: that page hasn't scrolled anywhere yet, so its scroll isn't saved
+    const navigating = Date.now() - activity.nav_at < NAV_WINDOW_MS
+    if( !capture_resume( get_state().ui, { panes: !navigating } ) ) return
     reloading = true
     window.clearInterval( poller )
-    capture_resume( get_state().ui )
     window.location.reload()
 }
 

@@ -35,6 +35,10 @@ const location_path = () => `${ window.location.pathname }${ window.location.sea
 // The pending snapshot, read once per page load, and the restore working on it
 let pending
 let stop_restore = () => undefined
+let restoring = false
+
+/** A restore is still putting things back: capturing now would save a half-built page. */
+export const is_restoring = () => restoring
 
 // Age counts from capture to this boot only, so a slow sign-in never expires it;
 // signing out (or a 401) discards it instead, see discard_resume
@@ -96,8 +100,11 @@ const pinned = pane => pins( pane ) && from_bottom( pane ) <= PINNED_PX
 /**
  * Snapshot the open page right before an update reload.
  * @param {Object} ui - The store's ui slice (overlays, sheets, search)
+ * @param {Object} [options]
+ * @param {boolean} [options.panes=true] - Save scroll; off when leaving for another page
+ * @returns {boolean} Whether the snapshot was stored
  */
-export const capture_resume = ui => {
+export const capture_resume = ( ui, { panes: with_panes = true } = {} ) => {
 
     const fields = {}
     let focus = null
@@ -116,14 +123,18 @@ export const capture_resume = ui => {
 
     // A pinned pane re-pins itself; a plain one at the top is where it starts anyway
     const panes = {}
-    marked_panes().forEach( ( pane, name ) => {
+    if( with_panes ) marked_panes().forEach( ( pane, name ) => {
         const starts_there = pins( pane ) ? pinned( pane ) : pane.scrollTop === 0
         if( !starts_there ) panes[ name ] = position( pane )
     } )
 
     try {
         sessionStorage.setItem( RESUME_KEY, JSON.stringify( { at: Date.now(), path: location_path(), ui: kept, fields, focus, panes } ) )
-    } catch { /* Quota, private mode or an odd value: the reload still happens, just fresh */ }
+        return true
+    } catch {
+        // Quota or blocked storage: say so, the caller keeps the page rather than lose it
+        return false
+    }
 
 }
 
@@ -157,6 +168,7 @@ export const restore_fields = () => {
     const snapshot = read_pending()
     if( !snapshot ) return
     pending = null
+    restoring = true
 
     const waiting = new Map( Object.entries( snapshot.fields ) )
     const filled = new Map()
@@ -179,6 +191,7 @@ export const restore_fields = () => {
     const listeners = { release: null }
 
     const stop = () => {
+        restoring = false
         watch.observer.disconnect()
         OWN.forEach( type => document.removeEventListener( type, listeners.release, true ) )
         cancel_frame()

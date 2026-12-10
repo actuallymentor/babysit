@@ -26,9 +26,13 @@ export const api = async ( path, options={} ) => {
     const writing = Boolean( options.method ) && options.method !== `GET`
     if( writing ) writes++
 
-    // Bound stalled mobile connections so polling can report failure and retry.
-    const response = await fetch( path, { signal: AbortSignal.timeout( 10_000 ), ...options, credentials: `same-origin`, headers } )
-        .finally( () => writing && writes-- )
-    if( response.status === 401 && path !== `/api/login` && typeof window !== `undefined` ) window.dispatchEvent( new Event( `babysit-auth-expired` ) )
-    return parse_response( response )
+    // Counted until the body is in: the reply is what clears the composer
+    try {
+        // Bound stalled mobile connections so polling can report failure and retry.
+        const response = await fetch( path, { signal: AbortSignal.timeout( 10_000 ), ...options, credentials: `same-origin`, headers } )
+        if( response.status === 401 && path !== `/api/login` && typeof window !== `undefined` ) window.dispatchEvent( new Event( `babysit-auth-expired` ) )
+        return await parse_response( response )
+    } finally {
+        if( writing ) writes--
+    }
 }
