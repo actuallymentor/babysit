@@ -100,7 +100,7 @@ const Wrap = styled.div`
 
     > header { align-items: center; display: flex; gap: 0.375rem; }
     > header h3 { font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.9375rem; font-weight: 600; margin: 0; }
-    > p { color: var(--muted); font-size: 0.75rem; margin: 0; }
+    > p { color: var(--muted); font-size: 0.875rem; margin: 0; }
 `
 
 const Model = styled.span`
@@ -141,34 +141,36 @@ const Chat = styled.div`
     gap: 0.625rem;
     min-height: 0;
     overflow-y: auto;
-    overscroll-behavior: contain;
+    /* Vertical only: an x-axis contain blocks pinch-zoom panning and swipe-back over this box */
+    overscroll-behavior-y: contain;
 `
 
 const Me = styled.p`
     background: var(--soft);
     border-radius: 0.75rem 0.75rem 0.25rem 0.75rem;
-    font-size: 0.8125rem;
+    font-size: inherit;
     justify-self: end;
     margin: 0;
     max-width: 85%;
-    padding: 0.375rem 0.625rem;
+    padding: 0.5rem 0.75rem;
     white-space: pre-wrap;
 `
 
 const Answer = styled.div`
+    /* Normal reading size: the report is the point of the sheet */
     display: grid;
-    font-size: 0.8125rem;
+    font-size: inherit;
     gap: 0.25rem;
 
-    > section > h4 { color: var(--muted); font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.65625rem; font-weight: 800; letter-spacing: 0.06em; margin: 0.375rem 0 0; text-transform: uppercase; }
+    > section > h4 { color: var(--muted); font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.06em; margin: 0.625rem 0 0.125rem; text-transform: uppercase; }
     > section > p { margin: 0; }
 
     /* Markdown, tightened for the side chat */
-    article { line-height: 1.5; max-width: none; }
-    article p, article ul, article ol, article pre, article blockquote, article table { margin: 0 0 0.375rem; }
+    article { line-height: 1.6; max-width: none; }
+    article p, article ul, article ol, article pre, article blockquote, article table { margin: 0 0 0.5rem; }
     article ul, article ol { padding-left: 1.125rem; }
     article li + li { margin-top: 0.125rem; }
-    article h1, article h2, article h3, article h4 { font-size: 0.875rem; font-weight: 600; margin: 0.5rem 0 0.25rem; }
+    article h1, article h2, article h3, article h4 { font-size: 1.0625rem; font-weight: 600; margin: 0.5rem 0 0.25rem; }
     [data-you='true'] article { color: var(--warning-text); font-weight: 700; }
 `
 
@@ -177,7 +179,7 @@ const Chips = styled.div`
     flex-wrap: wrap;
     gap: 0.375rem;
 
-    button { background: none; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); cursor: pointer; font: inherit; font-size: 0.75rem; padding: 0.125rem 0.5625rem; transition: background 160ms ease, color 160ms ease; }
+    button { background: none; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); cursor: pointer; font: inherit; font-size: 0.875rem; padding: 0.25rem 0.75rem; transition: background 160ms ease, color 160ms ease; }
     button:hover { background: var(--hover); color: var(--text); }
 `
 
@@ -190,7 +192,7 @@ const Writing = styled.p`
     align-items: center;
     color: var(--muted);
     display: flex;
-    font-size: 0.8125rem;
+    font-size: inherit;
     gap: 0.5rem;
     margin: 0;
 
@@ -210,7 +212,7 @@ const Ask = styled.form`
     padding: 0.25rem 0.25rem 0.25rem 0.75rem;
 
     &:focus-within { box-shadow: 0 0 0 4px var(--halo); }
-    input { background: none; border: 0; color: var(--text); flex: 1; font-size: 0.8125rem; min-width: 0; outline: none; padding: 0.375rem 0; }
+    input { background: none; border: 0; color: var(--text); flex: 1; font-size: inherit; min-width: 0; outline: none; padding: 0.375rem 0; }
 `
 
 const seconds = ms => ms === null ? `` : ` · ${ Math.max( 1, Math.round( ms / 1_000 ) ) } s`

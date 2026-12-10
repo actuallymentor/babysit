@@ -7,9 +7,9 @@ import { expand_segments, split_segments } from '../babysit/segments.js'
 import { claim_current, claim_deliveries, delivery_text, mark_ask_delivered, mark_asks_dropped, orphaned_claims, read_asks, release_claim, repo_key_for } from '../asks/store.js'
 import { is_host_session, session_original_workspace } from '../sessions/store.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
-import { PROTOCOL } from '../web_bridge/protocol.js'
+import { PROTOCOL, muted_reply } from '../web_bridge/protocol.js'
 import { publish_thread } from '../web_bridge/publish.js'
-import { create_queue_executor, select_queue_item } from '../queue/executor.js'
+import { create_queue_executor, repeat_wait_s, select_queue_item } from '../queue/executor.js'
 import { seed_thread_queue } from '../queue/seed.js'
 import { loop_idle_timeout } from '../modes/loop.js'
 import { container_python, host_python, ingest_source, live_roots } from './ingest.js'
@@ -22,7 +22,8 @@ import { assess_readiness, needs_of, question_of } from './readiness.js'
 import { create_summarizer, session_model, summary_settings } from './summary.js'
 import { REPORT_JOURNAL_ENTRIES, REPORT_MAX_TOKENS, REPORT_TIMEOUT_MS, create_reporter } from './report.js'
 import { create_titler } from './title.js'
-import { read_report_prompt } from '../web_host/prefs.js'
+import { read_prefs, read_report_prompt } from '../web_host/prefs.js'
+import { mark_unread } from '../tmux/session.js'
 
 /**
  * The monitor's thread side, one per live launch: readiness, the message
@@ -103,7 +104,7 @@ const journal_digest = ( thread_id, store ) => read_journal( thread_id, { ...sto
  * @param {Function} [options.publishing] - () => whether the web bridge is open
  * @param {Function} [options.identity] - () => current native session id
  * @param {Function} [options.update_session_fn] - Session record writer (loop modifier sync)
- * @param {Object} [options.deps] - Seams: run_python, model, report_model, report_prompt, rename, send_text_fn, now, store, asks_store, bridge_directory, settings
+ * @param {Object} [options.deps] - Seams: run_python, model, report_model, report_prompt, muted, mark_unread_fn, rename, send_text_fn, now, store, asks_store, bridge_directory, settings
  * @returns {Object} Thread runtime
  */
 export const create_thread_runtime = ( {
@@ -127,6 +128,9 @@ export const create_thread_runtime = ( {
         settings = summary_settings(),
         // Custom status report instructions, edited in the web (host prefs)
         report_prompt = () => read_report_prompt(),
+        // Muted replies (host prefs): a turn whose replies all match stays read
+        muted = () => read_prefs().muted,
+        mark_unread_fn = mark_unread,
         // Host launches read the user's own store with the launch's python
         run_python = is_host_session( session ) ? host_python( { python: session.host_launch?.python } )
             : session.container_id ? container_python( session.container_id ) : null,
@@ -141,6 +145,8 @@ export const create_thread_runtime = ( {
     // The numbered-choice dialog on screen, published so the web can answer it
     let question = null
     let ready_since = null
+    // A yaml `on: idle` loop's deadline from the monitor: `{ at_s, wait_s }` or null
+    let rule_timer = null
     let frozen = false
     let queue = { paused: false, items: [] }
     let queue_rev = null
@@ -209,22 +215,61 @@ export const create_thread_runtime = ( {
 
     // ── Ingest ──────────────────────────────────────────────────────
 
+    // Unread verdicts (muted replies). The monitor defers the unread stamp to
+    // the thread when it can read transcripts: `turn_finished` (its old stamp
+    // point) asks for a flush that settles it. Counters tie a verdict to its turn
+    let turns_finished = 0
+    // The newest launch-event turn the monitor observed (open = an approval dialog's idle)
+    let last_turn = null
+    let turns_started = 0
+    let turn_replies = []
+
+    /**
+     * Stamp unread for a finished turn unless every reply read since it
+     * started is muted. Stale verdicts stand down and leave the replies to the
+     * current turn: a newer finish settles itself, a new turn supersedes this
+     * one (as a new turn clears unread at the monitor). No reply read or a
+     * failed read stamps unread: never hide what wasn't seen.
+     * @param {{ finished: number, started: number }} snapshot - Counters at the finish
+     * @param {Object} [options]
+     * @param {boolean} [options.failed=false] - The read threw
+     * @returns {Promise<void>}
+     */
+    const settle_unread = async ( snapshot, { failed = false } = {} ) => {
+        if( snapshot.finished !== turns_finished || snapshot.started !== turns_started ) return
+        const replies = turn_replies
+        turn_replies = []
+        if( !session.tmux_session ) return
+        const patterns = muted()
+        if( !failed && replies.length && replies.every( reply => muted_reply( patterns, reply.text ) ) ) return
+        await mark_unread_fn( session.tmux_session )
+    }
+
     /**
      * Read the transcript in the background. A wakeup during a read runs
      * once more after it; `flush` sticks if any caller asked for it.
      * @param {Object} [options]
      * @param {boolean} [options.flush=false] - The turn is over
+     * @param {Object|null} [options.settle=null] - Then decide unread for the finish with these counters (settle_unread)
      * @returns {Promise<void>}
      */
-    const wake = ( { flush = false } = {} ) => {
+    const wake = ( { flush = false, settle = null } = {} ) => {
         if( !run_python || closed && !flush ) return Promise.resolve()
         if( ingest_task ) {
-            ingest_again = { flush: flush || ingest_again?.flush }
+            // The newest finish's snapshot wins: older ones would stand down anyway
+            ingest_again = { flush: flush || ingest_again?.flush, settle: settle || ingest_again?.settle || null }
             return ingest_task
         }
         ingested_at = now()
+        const snapshot = settle
+        const started = turns_started
+        let failed = false
         ingest_task = ingest_source( { thread_id, agent: session.agent, ident: identity() || ``, roots, run_python, flush, store } )
             .then( result => {
+                if( result.error ) failed = true
+                // A read that straddled a turn start can't tell whose replies these are:
+                // none count (a turn with none to judge goes unread)
+                if( started === turns_started ) turn_replies.push( ...result.entries.filter( entry => entry.kind === `reply` ) )
                 if( result.entries.length || result.tools.length || result.plan ) mark_dirty()
                 summarizer.add( result.digest )
                 titler.offer( result.entries )
@@ -232,7 +277,13 @@ export const create_thread_runtime = ( {
                 if( flush ) summarizer.run( { turn_end: true, turn_id: result.entries.findLast( entry => entry.kind === `reply` )?.turn_id } )
                 else if( summarizer.due() ) summarizer.run()
             } )
-            .catch( error => log.debug( `Journal ingest failed for ${ thread_id }: ${ error.message }` ) )
+            .catch( error => {
+                failed = true
+                log.debug( `Journal ingest failed for ${ thread_id }: ${ error.message }` )
+            } )
+            // After the read, failed or not (failed = unread)
+            .then( () => snapshot && settle_unread( snapshot, { failed } ) )
+            .catch( error => log.debug( `Unread verdict failed for ${ thread_id }: ${ error.message }` ) )
             .finally( () => {
                 ingest_task = null
                 const again = ingest_again
@@ -454,6 +505,32 @@ export const create_thread_runtime = ( {
         .map( item => item.at )
         .sort()[0] || null
 
+    /**
+     * When the loop types next, for the web's countdown: ready since + its wait.
+     * Only while it can happen: a pending repeat item, queue running, agent
+     * ready and not frozen, nothing queued ahead of it. A turn in progress, a
+     * dialog, a pause or a queued message has none.
+     * Without a repeat item, a yaml idle rule's deadline (monitor's rule_timer).
+     * The executor's own repeat_wait_s, so the two never disagree.
+     * @returns {{ loop_at: string|null, loop_idle_s: number|null }}
+     */
+    const loop_timer = () => {
+        const repeat = ( queue.items || [] ).find( item => item.trigger === `repeat` && item.state === `pending` )
+        // A one-off that would go first, asked as if ready forever (the loop's own wait
+        // infinite), so only queue order decides; null or the loop itself means nothing's ahead
+        const next_up = select_queue_item( queue, { readiness: { ready: true, blocked: null }, ready_for_s: Infinity, loop_idle_s: Infinity, now: now(), frozen: false } )
+
+        // No repeat item: a yaml idle rule's own deadline, as `babysit watch` shows it,
+        // while it can fire: ready (no dialog, draft or hold) and no queued message first
+        if( !repeat ) return rule_timer && !frozen && readiness.ready && !next_up
+            ? { loop_at: new Date( rule_timer.at_s * 1_000 ).toISOString(), loop_idle_s: Math.round( rule_timer.wait_s ) }
+            : { loop_at: null, loop_idle_s: null }
+        const loop_idle_s = Math.round( repeat_wait_s( repeat, loop_idle_timeout( rules, config ) ) )
+        // Something queued goes first: the loop's turn comes after it, at no known time
+        const counting = !queue.paused && !frozen && readiness.ready && ready_since !== null && ( !next_up || next_up.item.id === repeat.id )
+        return { loop_at: counting ? new Date( ready_since + loop_idle_s * 1_000 ).toISOString() : null, loop_idle_s }
+    }
+
     const publish = ( force = false ) => {
         if( !publishing() || !dirty && !force ) return
         if( !force && now() - published_at < PUBLISH_DEBOUNCE_MS ) return
@@ -470,6 +547,7 @@ export const create_thread_runtime = ( {
                 summary: meta.summary || null,
                 where: meta.where || null,
                 plan: meta.plan || [],
+                plan_at: meta.plan_at || null,
                 stats: meta.stats || null,
                 entries,
                 // An archive closes the launch: its last publication says so too
@@ -530,13 +608,17 @@ export const create_thread_runtime = ( {
 
         /**
          * One monitor tick: readiness, stats, wakeups, asks, publication.
-         * @param {Object} input - assess_readiness input plus `turn`, `stuck`
+         * @param {Object} input - assess_readiness input plus `turn`, `stuck` and the yaml idle loop's `rule_timer`
          * @returns {{ ready: boolean, blocked: string|null }}
          */
-        observe( { screen, activity, turn = null, idle_seconds = 0, input_allowed = true, logout = false, limit = false, stuck: is_stuck = false } ) {
+        observe( { screen, activity, turn = null, idle_seconds = 0, input_allowed = true, logout = false, limit = false, stuck: is_stuck = false, rule_timer: rule_deadline = null } ) {
+
+            if( rule_deadline?.at_s !== rule_timer?.at_s ) mark_dirty()
+            rule_timer = rule_deadline
 
             const tick_at = now()
             const elapsed = Math.min( tick_at - last_tick_at, MAX_TICK_S * 1_000 )
+            last_turn = turn
             last_tick_at = tick_at
             if( activity === `idle` ) idle_ms += elapsed
             else {
@@ -608,7 +690,7 @@ export const create_thread_runtime = ( {
                 op, ...item ? { item } : {}, ...item_id ? { item_id } : {}, ...to !== undefined ? { to } : {}, ...resolution ? { resolution } : {},
             }, { source: `web`, now, repo_key, root: store.root, asks_root: asks_store.root } )
             read_queue_cached()
-            return { add: `Queued`, update: `Updated`, remove: `Removed`, move: `Moved`, pause: `Queue paused`, resume: `Queue resumed`, clear: `Queue cleared`, ack_uncertain: resolution === `drop` ? `Dropped` : `Will resend` }[ op ]
+            return { add: `Queued`, update: `Updated`, remove: `Removed`, move: `Moved`, pause: `Queue paused`, resume: `Queue resumed`, clear: `Queue cleared`, ack_uncertain: resolution === `drop` ? `Dropped` : `Will resend`, run_loop: `Loop runs at the next idle` }[ op ]
         },
 
         /** The question this tick's pane shows (what the web card fingerprinted), or null */
@@ -643,6 +725,25 @@ export const create_thread_runtime = ( {
             const verdict = await summarizer.run( { force: true, idle: readiness.ready } )
             mark_dirty()
             return verdict?.cached ? `cached` : verdict ? `refreshed` : `failed`
+        },
+
+        /** Whether this thread stamps unread itself (it can read the transcript) */
+        judges_unread: () => Boolean( run_python ),
+
+        /** The monitor saw a turn finish (its unread stamp point): read the replies, then decide */
+        turn_finished() {
+            turns_finished++
+            // An approval dialog reads idle while its launch turn is still open:
+            // no flush (it would promote commentary to the final reply); nothing
+            // read means unread, right for a dialog waiting on you
+            const open = Boolean( last_turn?.reports_turns ) && [ `open`, `blocked` ].includes( last_turn.state )
+            wake( { flush: !open, settle: { finished: turns_finished, started: turns_started } } )
+        },
+
+        /** The monitor saw a new turn start: an unsettled verdict is moot, replies start over */
+        turn_started() {
+            turns_started++
+            turn_replies = []
         },
 
         /** Whether a pending repeat item (the loop) will nudge an idle agent */
@@ -685,7 +786,7 @@ export const create_thread_runtime = ( {
                 // Looping = anything that types on idle: a repeat item (--loop, web) or an
                 // `on: idle` rule from any yaml layer. The `loop` modifier misses the latter
                 loop: rules.some( rule => rule.on?.type === `idle` ) || ( queue.items || [] ).some( item => item.trigger === `repeat` ),
-                queue: { paused: Boolean( queue.paused ), next_at: queue.paused ? null : next_due_at(), items: queue.items || [] },
+                queue: { paused: Boolean( queue.paused ), next_at: queue.paused ? null : next_due_at(), ...loop_timer(), items: queue.items || [] },
                 summary: meta.summary || null,
                 // The structured catch-up; old metas only have `summary`
                 ...meta.where ? { where: meta.where } : {},
@@ -695,6 +796,7 @@ export const create_thread_runtime = ( {
                 ...preview ? { preview } : {},
                 last_activity_at: [ last_entry_at, active_at && new Date( active_at ).toISOString() ].filter( Boolean ).sort().at( -1 ) || null,
                 plan: meta.plan || [],
+                plan_at: meta.plan_at || null,
                 stats: {
                     tokens: meta.stats?.tokens || 0,
                     input_tokens: meta.stats?.input_tokens || 0,

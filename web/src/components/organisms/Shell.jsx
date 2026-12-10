@@ -13,7 +13,7 @@ import { ThreadList } from './ThreadList.jsx'
 import { use_model } from '../../modules/triage.js'
 import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
 import { use_desktop } from '../../hooks/use_media.js'
-import { use_app_signals, use_shortcuts } from '../../hooks/use_shell.js'
+import { use_app_signals, use_shortcuts, use_snooze_wake } from '../../hooks/use_shell.js'
 
 // ── Desktop ─────────────────────────────────────────────────────────
 
@@ -195,10 +195,11 @@ function StaleBar() {
  * @param {Object} props
  * @param {Object} props.menu - Props for Settings (reading, install, logout, …)
  */
-export function Shell( { menu, has_update, update, children } ) {
+export function Shell( { menu, children } ) {
 
     use_app_signals()
     use_shortcuts()
+    use_snooze_wake()
 
     const desktop = use_desktop()
     const model = use_model()
@@ -209,9 +210,8 @@ export function Shell( { menu, has_update, update, children } ) {
     const needs = model.needs.length
     const new_thread = prefill => set_ui( { sheet: prefill || {} } )
     const open_settings = () => set_ui( { settings: `appearance` } )
-    const update_button = has_update && <Button onClick={ update } type="button"><RefreshCw aria-hidden="true" strokeWidth={ 1.5 } />Update</Button>
     const gear = <Button $bare $icon aria-label="Settings" onClick={ open_settings } title="Settings" type="button"><Gear aria-hidden="true" strokeWidth={ 1.5 } /></Button>
-    const new_button = <Button $bare $icon aria-label="New thread (n)" onClick={ () => new_thread() } title="New thread (n)" type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+    const new_button = <Button $bare $icon aria-label="New thread (c)" onClick={ () => new_thread() } title="New thread (c)" type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></Button>
 
     // Only the edge handle folds or unfolds the sidebar
     const toggle_rail = () => patch_prefs( { view: { ...model.prefs.view, rail: !rail } } )
@@ -234,7 +234,6 @@ export function Shell( { menu, has_update, update, children } ) {
                         ? <SearchField />
                         : <>
                             <Brand aria-label={ needs ? `Babysit board, ${ needs } need you` : `Babysit board` } title="Board" to="/"><img alt="" src="/icon.svg" />Babysit{ needs > 0 && <Count>{ needs }</Count> }</Brand>
-                            { update_button }
                             <SearchButton />
                         </> }
                 { new_button }
@@ -247,7 +246,7 @@ export function Shell( { menu, has_update, update, children } ) {
                 { gear }
             </SideFoot>
         </Sidebar>
-        <Main $thread={ Boolean( thread_match ) }>
+        <Main $thread={ Boolean( thread_match ) } data-resume-scroll="main">
             { /* Definite height on every route: the board fills it, the thread view scrolls inside it */ }
             <div style={ { display: `grid`, gridTemplateRows: `auto minmax(0, 1fr)`, height: `100%`, minHeight: 0 } }>
                 <StaleBar />
@@ -265,11 +264,10 @@ export function Shell( { menu, has_update, update, children } ) {
         { in_thread ? <div /> : <TopBar>
             { /* Threads tab: search sits beside the gear and replaces the brand while open */ }
             { threads_tab && search_open ? <SearchField /> : <Brand to="/"><img alt="" src="/icon.svg" />Babysit</Brand> }
-            { update_button }
             <span style={ { display: `flex`, gap: `0.25rem` } }>{ threads_tab && !search_open && <SearchButton /> }{ gear }</span>
         </TopBar> }
         <StaleBar />
-        <PhoneMain $thread={ in_thread }>{ children }</PhoneMain>
+        <PhoneMain $thread={ in_thread } data-resume-scroll="main">{ children }</PhoneMain>
         { in_thread ? <div /> : <Tabs aria-label="Main">
             <NavLink aria-label="Board" end to="/"><LayoutDashboard aria-hidden="true" strokeWidth={ 1.5 } />{ needs > 0 && <Count>{ needs }</Count> }</NavLink>
             <NavLink aria-label="Threads" to="/threads"><MessagesSquare aria-hidden="true" strokeWidth={ 1.5 } /></NavLink>

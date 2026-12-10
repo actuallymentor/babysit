@@ -2,8 +2,8 @@ import { useEffect, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { open_search } from '../components/molecules/SidebarSearch.jsx'
 import { mark_read } from '../modules/actions.js'
-import { get_state, set_ui, start_live, use_store } from '../modules/store.js'
-import { select_model } from '../modules/triage.js'
+import { get_state, set_state, set_ui, start_live, use_store } from '../modules/store.js'
+import { select_model, use_model } from '../modules/triage.js'
 import { MAC } from '../modules/format.js'
 
 /** Thread the keyboard acts on: the open one, else the list cursor. */
@@ -17,7 +17,7 @@ const target_row = pathname => {
 const typing = element => element?.closest?.( `input, textarea, select, [contenteditable='true']` )
 
 /**
- * Global keyboard: j/k move, Enter open, e done → next, c new,
+ * Global keyboard: j/k move, Enter open, e done → next, c new, n note,
  * / search, ⌘K palette, ⌘B board, ? help.
  */
 export const use_shortcuts = () => {
@@ -81,6 +81,14 @@ export const use_shortcuts = () => {
                     else navigate( `/` )
                 },
                 c: () => set_ui( { sheet: {} } ),
+                // Note to self on the open thread: the post-it editor lives in the thread view
+                n: () => {
+                    const open_id = path_ref.current.match( /^\/t\/([^/]+)/ )?.[ 1 ]
+                    if( !open_id ) return
+                    // Already open (e.g. after Escape blurred it): just focus the field
+                    if( ui.note_edit === open_id ) return document.querySelector( `textarea[data-note]` )?.focus()
+                    set_ui( { note_edit: open_id } )
+                },
                 // Search hides behind a magnifier: open the field (phone: on the Threads tab)
                 '/': () => {
                     // Collapsed sidebar never expands by itself: search through the palette
@@ -110,7 +118,6 @@ export const use_shortcuts = () => {
 /**
  * App lifecycle signals: open the live connection, mirror the needs-you
  * count in the tab title and PWA badge. Launches never navigate.
- * The brief never opens by itself: returning lands on the list.
  */
 export const use_app_signals = () => {
 
@@ -127,4 +134,34 @@ export const use_app_signals = () => {
         if( !count && navigator.clearAppBadge ) navigator.clearAppBadge().catch( () => {} )
     }, [ count ] )
 
+}
+
+// setTimeout overflows past ~24.8 days: wait in chunks (each tick re-arms)
+const MAX_TIMER = 2 ** 31 - 1
+
+/**
+ * Wake snoozes on time: when the soonest one runs out, bump the store's
+ * wake tick so the model re-derives (Idle → top of Needs you) without
+ * waiting for the next snapshot. Armed from what the model still shows as
+ * snoozed, so a deadline that slipped by between renders fires at once;
+ * keyed on the tick too, as prefs keep their identity across one. A tab
+ * coming back (sleep, throttled timers) re-derives right away.
+ */
+export const use_snooze_wake = () => {
+    const { rows } = use_model()
+    const tick = use_store( state => state.wake_tick )
+    const wakes = rows.map( row => row.snoozed ).filter( Boolean )
+    const at = wakes.length ? Math.min( ...wakes ) : null
+
+    useEffect( () => {
+        if( !at ) return
+        const timer = setTimeout( () => set_state( { wake_tick: get_state().wake_tick + 1 } ), Math.min( Math.max( at - Date.now() + 50, 0 ), MAX_TIMER ) )
+        return () => clearTimeout( timer )
+    }, [ at, tick ] )
+
+    useEffect( () => {
+        const back = () => document.visibilityState === `visible` && set_state( { wake_tick: get_state().wake_tick + 1 } )
+        document.addEventListener( `visibilitychange`, back )
+        return () => document.removeEventListener( `visibilitychange`, back )
+    }, [] )
 }

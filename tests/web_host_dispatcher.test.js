@@ -7,7 +7,7 @@ import { authorize_workspace, AuthorizationError, NO_ROOTS_MESSAGE, read_web_roo
 import { build_catalog, discover_repos, resolve_preset_path } from '../src/web_host/catalog.js'
 import { create_dispatcher } from '../src/web_host/dispatcher.js'
 import { REPLACED_MESSAGE } from '../src/web_host/fence.js'
-import { launch_argv, run_web_op } from '../src/web_host/op.js'
+import { launch_argv, restart_options_modes, run_web_op } from '../src/web_host/op.js'
 import { owned_argv } from '../src/web_host/spawn.js'
 import { begin_receipt, finish_receipt, read_receipt } from '../src/web_host/receipts.js'
 import { read_prefs, read_report_prompt } from '../src/web_host/prefs.js'
@@ -316,6 +316,16 @@ describe( `dispatcher`, () => {
         expect( world.ops ).toEqual( [] )
         expect( world.updates ).toEqual( [] )
         for( const id of [ ID( 3 ), ID( 4 ), ID( 5 ) ] ) expect( read_receipt( id, { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: REPLACED_MESSAGE } )
+    } )
+
+    it( `forwards restart-sheet options and continue to the restart op`, async () => {
+        const world = make_world()
+        world.sessions.push( { babysit_id: `b1`, agent: `claude`, original_pwd: world.repo, tmux_session: `babysit-b1` } )
+        world.live_state( `b1`, `e1` )
+        world.store.host_request( { kind: `restart`, babysit_id: `b1`, epoch: `e1`, mode: `regular`, docker: true, mac: true, ports: [ `3000` ], continue: true }, { request_id: ID( 40 ) } )
+        await world.settle()
+        const { result, ...op } = world.ops[0]
+        expect( op ).toEqual( { kind: `restart`, babysit_id: `b1`, epoch: `e1`, continue: true, options: { mode: `regular`, docker: true, mac: true, ports: [ `3000` ] } } )
     } )
 
     it( `turns each lifecycle kind into its operation`, async () => {
@@ -676,16 +686,18 @@ describe( `__web-op`, () => {
         const steps = []
         const result = await run_web_op( { kind: `archive`, babysit_id: `b1`, epoch: `e1`, thread_id: `t1` }, {
             bridge_dir: bridge, fence, threads_root,
+            forget_snooze: id => steps.push( [ `unsnooze`, id ] ),
             update: ( id, fields ) => steps.push( [ `mark`, id, Object.keys( fields ) ] ),
             close: async session => steps.push( [ `close`, session.babysit_id, read_queue( `t1`, { root: threads_root } ).paused, Boolean( read_archived( `t1`, { root: threads_root } ) ) ] ),
         } )
-        expect( steps ).toEqual( [ [ `mark`, `b1`, [ `archived_at` ] ], [ `close`, `b1`, true, true ] ] )
+        // The snooze goes only once the archive really happened
+        expect( steps ).toEqual( [ [ `mark`, `b1`, [ `archived_at` ] ], [ `close`, `b1`, true, true ], [ `unsnooze`, `t1` ] ] )
         expect( locks ).toEqual( [ `claude:/x`, `released` ] )
         expect( result ).toMatchObject( { ref: { babysit_id: `b1`, thread_id: `t1` } } )
 
         // A stale epoch touches nothing
         await expect( run_web_op( { kind: `archive`, babysit_id: `b1`, epoch: `old`, thread_id: `t2` }, { bridge_dir: bridge, fence, threads_root, update: () => steps.push( `again` ), close: async () => steps.push( `again` ) } ) ).rejects.toThrow( REPLACED_MESSAGE )
-        expect( steps ).toHaveLength( 2 )
+        expect( steps ).toHaveLength( 3 )
         expect( read_archived( `t2`, { root: threads_root } ) ).toBe( null )
     } )
 
@@ -695,6 +707,7 @@ describe( `__web-op`, () => {
         const updates = []
         await expect( run_web_op( { kind: `archive`, babysit_id: `b1`, epoch: `e1`, thread_id: `t3` }, {
             bridge_dir: bridge, fence, threads_root,
+            forget_snooze: id => updates.push( [ id, `unsnoozed` ] ),
             update: ( id, fields ) => updates.push( [ id, fields.archived_at === null ? `cleared` : `set` ] ),
             close: async () => {
                 throw new Error( `docker stop timed out` )
@@ -721,9 +734,58 @@ describe( `__web-op`, () => {
             },
         } )
         expect( seen ).toEqual( {
-            flags: { force: false, detach: true, account: `work`, continue_prompt: false, no_continue: true },
+            flags: { force: false, detach: true, batch: true, account: `work`, continue_prompt: false, no_continue: true },
             selected: `b1`, asked: false, menu: undefined, closed: `b1`,
         } )
+    } )
+
+    it( `restarts with the sheet's options: modes replace the stored switches, continue nudges`, async () => {
+        const { bridge, sessions, fence } = make_child()
+        Object.assign( sessions[0], { modifiers: [ `yolo`, `clone` ], ports: [ `3000:3000` ], dns: `google`, launch_spec: { args: [ `--model`, `opus` ] } } )
+        const seen = {}
+        await run_web_op( { kind: `restart`, babysit_id: `b1`, epoch: `e1`, continue: true, options: { mode: `regular`, yolo: false, docker: true, adb: true, ios: false, mac: true, windows: false, ports: [ `8080:80` ] } }, {
+            bridge_dir: bridge, fence,
+            close: async () => {},
+            restart: async ( cmd, seams ) => {
+                seen.flags = cmd.flags
+                seen.chosen = seams.choose()
+            },
+        } )
+        expect( seen.flags ).toMatchObject( { continue_prompt: true, no_continue: false } )
+        expect( seen.chosen.modes ).toMatchObject( {
+            yolo: false, docker: true, adb: true, ios: false, mac: true, windows: false,
+            // Fixed or untouched facts stay the session's
+            clone: true, host: false, sandbox: false, mudbox: false, ports: [ `8080:80` ], dns: `google`,
+        } )
+    } )
+
+    it( `builds restart modes from the session plus picks; an untouched sheet changes nothing`, () => {
+        const session = { agent: `codex`, modifiers: [ `yolo`, `docker`, `adb` ], ports: [ `3000:3000` ], env_exclude: [ `A` ], env_known: [ `A`, `B` ], name: `api`, launch_spec: { log: `` } }
+        // Untouched: the session as it runs; env left to resume (stored list + groups added since)
+        const untouched = restart_options_modes( session, {} )
+        expect( untouched ).toMatchObject( { yolo: true, docker: true, adb: true, mac: false, ports: [ `3000:3000` ], name: `api`, log: `` } )
+        expect( untouched.env_exclude ).toBeFalsy()
+        // Kinds one by one; mudbox, an explicit empty exclusion list (pass everything), new DNS
+        expect( restart_options_modes( session, { adb: false, mac: true } ) ).toMatchObject( { adb: false, mac: true } )
+        expect( restart_options_modes( session, { mode: `mudbox`, env_exclude: [], dns: `cf-general` } ) ).toMatchObject( { mudbox: true, sandbox: false, env_exclude: [], dns: `cf-general` } )
+    } )
+
+    it( `refuses impossible restarts before the close: clone to mudbox (legacy clones too), container picks on host runtime`, () => {
+        expect( () => restart_options_modes( { agent: `claude`, modifiers: [ `clone` ] }, { mode: `mudbox` } ) ).toThrow( /regular mode/ )
+        expect( () => restart_options_modes( { agent: `claude`, modifiers: [], clone_path: `/clones/x` }, { mode: `mudbox` } ) ).toThrow( /regular mode/ )
+        expect( () => restart_options_modes( { agent: `claude`, modifiers: [ `host` ] }, { ports: [ `3000` ] } ) ).toThrow( /host-runtime/ )
+        expect( () => restart_options_modes( { agent: `claude`, modifiers: [ `host` ] }, { docker: true } ) ).toThrow( /host-runtime/ )
+        expect( () => restart_options_modes( { agent: `claude`, modifiers: [ `host` ] }, { dns: `cf-general` } ) ).toThrow( /host-runtime/ )
+        expect( () => restart_options_modes( { agent: `claude`, modifiers: [ `host` ] }, { ignore_host_agents_md: true } ) ).toThrow( /AGENTS\.md/ )
+        // A stored default DNS on a host record never becomes --dns
+        expect( restart_options_modes( { agent: `claude`, modifiers: [ `host` ], dns: `cf-malware` }, {} ).dns ).toBeFalsy()
+        expect( restart_options_modes( { agent: `claude`, modifiers: [ `host`, `yolo` ] }, { yolo: false } ) ).toMatchObject( { yolo: false, host: true } )
+    } )
+
+    it( `renders device, host-context, port and env flags for a web launch`, () => {
+        expect( launch_argv( { agent: `claude`, adb: true, mac: true, ignore_host_agents_md: true, ports: [ `3000`, `8080:80` ], env_exclude: [ `GH_TOKEN`, `CF_API_TOKEN` ] } ) )
+            .toEqual( [ `claude`, `--adb`, `--mac`, `--ignore-host-agents-md`, `--port=3000`, `--port=8080:80`, `--env-exclude=GH_TOKEN,CF_API_TOKEN` ] )
+        expect( launch_argv( { agent: `codex`, host: true, env_exclude: [] } ) ).toEqual( [ `codex`, `--host`, `--env-exclude=` ] )
     } )
 
     it( `launches detached with the pre-generated id, after re-authorizing`, async () => {

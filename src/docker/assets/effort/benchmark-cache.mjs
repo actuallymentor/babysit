@@ -92,7 +92,7 @@ export const load_benchmarks = async ( {
     warn = message => process.stderr.write( `${ message }\n` ),
 } = {} ) => {
     const api_key = env.ARTIFICIAL_ANALYSIS_API_KEY?.trim()
-    if( !api_key ) throw new Error( `Artificial analysis API key not set, could not get latest benchmarks` )
+    if( !api_key ) throw new Error( `ARTIFICIAL_ANALYSIS_API_KEY not set (free key, add it to ~/.babysitrc); could not get latest benchmarks` )
     const setting = env.ARTIFICIAL_ANALYSIS_TTL_MINUTES
     const ttl = setting === undefined ? 15 : Number( setting )
     if( setting?.trim() === `` || !Number.isFinite( ttl ) || ttl < 0 ) throw new Error( `ARTIFICIAL_ANALYSIS_TTL_MINUTES must be a nonnegative number` )

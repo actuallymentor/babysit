@@ -1,6 +1,9 @@
 import { isAbsolute } from 'path'
 
+import { restart_modes, restart_refusal } from '../cli/launcher.js'
+import { host_conflicts } from '../modes/host.js'
 import { parse_args } from '../cli/parse.js'
+import { flags_from_modifiers } from '../cli/registry.js'
 import { cmd_start } from '../cli/start.js'
 import { close_session, cmd_recover } from '../cli/recover.js'
 import { cmd_restart } from '../cli/restart.js'
@@ -12,8 +15,9 @@ import { archive_thread, unarchive_thread } from '../threads/archive.js'
 import { THREADS_DIR } from '../utils/paths.js'
 import { write_atomic_json } from '../web_bridge/files.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
-import { IDENTIFIER } from '../web_bridge/protocol.js'
+import { IDENTIFIER, LAUNCH_SWITCHES } from '../web_bridge/protocol.js'
 import { authorize_workspace, read_web_roots } from './authorize.js'
+import { drop_snooze } from './prefs.js'
 import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
 
 /**
@@ -27,7 +31,7 @@ import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
  *   launch   { workspace, agent, mode, yolo, clone, loop, docker, name?, account?, dns?, config_path?, babysit_id }
  *   close    { babysit_id, epoch }
  *   archive  { babysit_id, epoch, thread_id }          close + keep (clone, transcript, queue)
- *   restart  { babysit_id, epoch, force?, account? }   (`account` requests land here)
+ *   restart  { babysit_id, epoch, force?, account?, continue?, options? }   (`account` requests land here)
  *   freeze   { babysit_id, epoch, unfreeze? }
  *   resume   { babysit_id }                              latest launch of a dormant thread
  *   recover  { babysit_id }
@@ -70,12 +74,55 @@ export const closed_anyway = async ( babysit_id, { load = load_exact, inspect = 
 export const launch_argv = op => [
     op.agent,
     ...op.mode === `sandbox` ? [ `--sandbox` ] : op.mode === `mudbox` ? [ `--mudbox` ] : [],
-    ...[ `yolo`, `clone`, `loop`, `docker` ].filter( flag => op[ flag ] ).map( flag => `--${ flag }` ),
+    ...LAUNCH_SWITCHES.filter( flag => op[ flag ] ).map( flag => `--${ flag.replaceAll( `_`, `-` ) }` ),
+    ...( op.ports || [] ).map( port => `--port=${ port }` ),
+    // An empty list is meaningful: pass every ~/.babysitrc variable
+    ...Array.isArray( op.env_exclude ) ? [ `--env-exclude=${ op.env_exclude.join( `,` ) }` ] : [],
+    ...typeof op.log === `string` ? [ `--log=${ op.log }` ] : [],
     ...op.name ? [ `--name=${ op.name }` ] : [],
     ...op.account ? [ `--account=${ op.account }` ] : [],
     ...op.dns ? [ `--dns=${ op.dns }` ] : [],
     ...op.config_path ? [ `--config=${ op.config_path }` ] : [],
 ]
+
+/**
+ * Restart modes for a web restart sheet: the session as it runs, with the
+ * picked options on top, parsed like a menu choice so the CLI path is shared.
+ * @param {Object} session - Stored session
+ * @param {Object} options - Validated restart options (mode, switches, ports, env_exclude, dns)
+ * @returns {Object} Modes for cmd_resume
+ */
+export const restart_options_modes = ( session, options ) => {
+
+    const current = flags_from_modifiers( session.modifiers )
+    const host_runtime = Boolean( current.host )
+    const base = {
+        agent: session.agent,
+        mode: current.sandbox ? `sandbox` : current.mudbox ? `mudbox` : `regular`,
+        ...Object.fromEntries( LAUNCH_SWITCHES.map( flag => [ flag, Boolean( current[ flag ] ) ] ) ),
+        ports: Array.isArray( session.ports ) ? session.ports : [],
+        // No env_exclude: unless the sheet sends one, resume resolves the stored list
+        // plus groups added since launch (a new default-off key stays out)
+        // Host runtime takes no DNS preset (the record may still carry the default)
+        ...session.dns && !host_runtime && { dns: session.dns },
+        ...session.name && { name: session.name },
+        ...typeof session.launch_spec?.log === `string` && { log: session.launch_spec.log },
+    }
+    const merged = { ...base, ...options }
+
+    // Refused before the close, so a bad pick never leaves the session down
+    // The launch's own host check, run here because there it would come after the close
+    const conflicts = host_runtime ? host_conflicts( merged ) : []
+    if( conflicts.length ) throw new Error( `A host-runtime session cannot take ${ conflicts.join( `, ` ) }` )
+    if( host_runtime && merged.ignore_host_agents_md ) throw new Error( `A host-runtime session runs in your real home; host AGENTS.md cannot be hidden` )
+
+    // Clone and runtime are fixed: restart_modes keeps the stored ones
+    const { flags } = parse_args( launch_argv( { ...merged, clone: false } ) )
+    const refusal = restart_refusal( session, flags )
+    if( refusal ) throw new Error( refusal )
+    return restart_modes( session, flags )
+
+}
 
 /**
  * Run one operation.
@@ -100,6 +147,7 @@ export const run_web_op = async ( op, {
     update = update_session,
     threads_root = THREADS_DIR,
     now = Date.now,
+    forget_snooze = drop_snooze,
 } = {} ) => {
 
     const fenced = fn => with_fenced_launch( op, fn, { bridge_dir, ...fence } )
@@ -149,6 +197,12 @@ export const run_web_op = async ( op, {
                 update( session.babysit_id, { archived_at: null } )
                 throw error
             }
+            // Only once it really is archived; a prefs hiccup never fails the archive
+            try {
+                forget_snooze( thread_id )
+            } catch {
+                // A prefs hiccup leaves a stale reminder at worst
+            }
         } )
         return { message: `Archived; wake it from the archive`, ref: { babysit_id: op.babysit_id, thread_id: op.thread_id } }
     }
@@ -159,11 +213,12 @@ export const run_web_op = async ( op, {
         await restart( {
             session_id: op.babysit_id,
             session_ids: [ op.babysit_id ],
-            flags: { force: Boolean( op.force ), detach: true, account: op.account || false, continue_prompt: false, no_continue: true },
+            flags: { force: Boolean( op.force ), detach: true, batch: true, account: op.account || false, continue_prompt: Boolean( op.continue ), no_continue: !op.continue },
         }, {
             // The exact launch the web saw; never a successor found by alias
             select: async () => session,
-            choose: () => undefined,
+            // The restart sheet's picks replace the stored switches; none keeps them
+            choose: () => op.options ? { modes: restart_options_modes( session, op.options ) } : undefined,
             ask: async () => false,
             // The fence is re-checked under the lock right before the close
             close: fenced_close,

@@ -22,7 +22,40 @@ test( `prefs normalize: notes keep text + time, blank ones drop, a stale density
 
 test( `server protocol accepts note patches and rejects bad ones`, () => {
     assert.doesNotThrow( () => validate_prefs_patch( { notes: { t1: { text: `ok`, at: `2026-12-02T10:00:00.000Z` }, t2: null } } ) )
-    assert.throws( () => validate_prefs_patch( { notes: { t1: { text: `x`.repeat( 501 ), at: `2026-12-02T10:00:00.000Z` } } } ), /too long/ )
+    assert.doesNotThrow( () => validate_prefs_patch( { notes: { t1: { text: `x`.repeat( 2_000 ), at: `2026-12-02T10:00:00.000Z` } } } ) )
+    assert.throws( () => validate_prefs_patch( { notes: { t1: { text: `x`.repeat( 2_001 ), at: `2026-12-02T10:00:00.000Z` } } } ), /too long/ )
     assert.throws( () => validate_prefs_patch( { notes: { t1: `text` } } ), /Invalid note/ )
     assert.throws( () => validate_prefs_patch( { notes: { 'bad id!': null } } ), /Invalid notes/ )
+} )
+
+test( `note_parts: links become parts, trailing punctuation stays text`, async () => {
+    const { note_parts } = await import( '../src/modules/notes.js' )
+    assert.deepEqual( note_parts( `see https://example.com/a?b=1. then` ), [
+        { text: `see ` },
+        { text: `https://example.com/a?b=1`, url: `https://example.com/a?b=1` },
+        { text: `. then` },
+    ] )
+    assert.deepEqual( note_parts( `plain` ), [ { text: `plain` } ] )
+    assert.deepEqual( note_parts( `` ), [] )
+    // Only http(s): no javascript: or other schemes
+    assert.deepEqual( note_parts( `javascript:alert(1)` ), [ { text: `javascript:alert(1)` } ] )
+} )
+
+test( `note_parts: a link keeps a ")" it opened, a wrapping one stays text`, async () => {
+    const { note_parts } = await import( '../src/modules/notes.js' )
+    assert.deepEqual( note_parts( `see https://en.wikipedia.org/wiki/Foo_(bar) ok` )[ 1 ], { text: `https://en.wikipedia.org/wiki/Foo_(bar)`, url: `https://en.wikipedia.org/wiki/Foo_(bar)` } )
+    assert.deepEqual( note_parts( `(see https://x.com/a)` ), [ { text: `(see ` }, { text: `https://x.com/a`, url: `https://x.com/a` }, { text: `)` } ] )
+} )
+
+test( `note_cap: 2000 only on hosts advertising long_notes, 500 otherwise and while loading`, async () => {
+    const { note_cap } = await import( '../src/modules/notes.js' )
+    assert.equal( note_cap( { host_features: [ `prompts`, `sections`, `long_notes` ] } ), 2_000 )
+    assert.equal( note_cap( { host_features: [ `prompts`, `sections` ] } ), 500 )
+    assert.equal( note_cap( null ), 500 )
+    assert.equal( note_cap( { host_features: [ `long_notes` ] }, false ), 500, `a cached fleet is not proof` )
+} )
+
+test( `note_parts: scheme matches in any case`, async () => {
+    const { note_parts } = await import( '../src/modules/notes.js' )
+    assert.equal( note_parts( `HTTPS://Example.com/x` )[ 0 ].url, `HTTPS://Example.com/x` )
 } )

@@ -82,6 +82,8 @@ describe( `web threads protocol`, () => {
             { kind: `recover`, babysit_id: `b1` },
             { kind: `dismiss`, babysit_id: `b1` },
             { kind: `restart`, babysit_id: `b1`, epoch: `e1`, force: true },
+            { kind: `launch`, repo_key: `abc123`, agent: `codex`, adb: true, ignore_host_agents_md: true, host: false, ports: [ `3000`, `8080:80` ], env_exclude: [ `GH_TOKEN` ], dns: `google` },
+            { kind: `restart`, babysit_id: `b1`, epoch: `e1`, mode: `mudbox`, yolo: true, docker: true, adb: false, ios: false, mac: true, windows: false, ignore_host_agents_md: false, ports: [], env_exclude: [], dns: `cf-malware`, account: `work`, continue: true },
             { kind: `freeze`, babysit_id: `b1`, epoch: `e1`, unfreeze: true },
             { kind: `archive`, babysit_id: `b1`, epoch: `e1` },
             { kind: `wake`, thread_id: `t1` },
@@ -140,13 +142,15 @@ describe( `web threads protocol`, () => {
     it( `publishes thread and host documents the web reads back`, () => {
         const { root, store } = make_store()
         const entries = Array.from( { length: 600 }, ( _, i ) => ( { id: `e${ i }`, at: `2026-11-30T00:00:00.000Z`, kind: `reply`, text: `reply ${ i }` } ) )
-        publish_thread( { thread_id: `t1`, launches: [ `b1` ], entries }, { directory: root } )
+        publish_thread( { thread_id: `t1`, launches: [ `b1` ], entries, plan: [ { text: `Ship`, status: `done` } ], plan_at: `2026-11-30T01:00:00.000Z` }, { directory: root } )
         publish_host_file( `prefs`, { pins: [ `t1` ] }, { directory: root } )
 
         const thread = store.thread( `t1` )
         expect( thread.entries ).toHaveLength( 500 )
         expect( thread.entries.at( -1 ).id ).toBe( `e599` )
         expect( thread.truncated ).toBe( true )
+        // The plan's stamp survives publishing: closed threads still know when their plan finished
+        expect( thread.plan_at ).toBe( `2026-11-30T01:00:00.000Z` )
         expect( store.host_file( `prefs` ).pins ).toEqual( [ `t1` ] )
         expect( store.thread( `../t1` ) ).toBeNull()
         expect( store.host_file( `secrets` ) ).toBeNull()

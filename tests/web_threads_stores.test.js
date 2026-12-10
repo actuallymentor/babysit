@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, setDefaultTimeout } from 'bun:test'
 
 // Store writes fsync under a lock; a loaded host can push a test past Bun's 5 s default
 setDefaultTimeout( 30_000 )
-import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -10,7 +10,7 @@ import { append_journal, read_journal, read_thread_meta, update_thread_meta, wri
 import { apply_queue_op, mark_delivered, mark_sending, mutate_queue, read_queue, seed_queue, settle_after_restart } from '../src/threads/queue.js'
 import { add_ask, claim_deliveries, delivery_text, dismiss_ask, mark_ask_delivered, orphaned_claims, read_asks, repo_key_for, respond_ask } from '../src/asks/store.js'
 import { begin_receipt, finish_receipt, read_receipt } from '../src/web_host/receipts.js'
-import { merge_notes, patch_prefs, read_prefs, set_notify_level } from '../src/web_host/prefs.js'
+import { drop_snooze, merge_notes, merge_snooze, patch_prefs, read_prefs, set_notify_level } from '../src/web_host/prefs.js'
 
 const directories = []
 const make_directory = () => {
@@ -193,6 +193,31 @@ describe( `receipts and prefs`, () => {
         expect( () => patch_prefs( { view: { density: `bogus` } }, { path } ) ).not.toThrow()
     } )
 
+    it( `sheds the brief's brief_seen_at and last_active_at, and rejects them from older clients`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        writeFileSync( path, JSON.stringify( { brief_seen_at: `2026-11-30T00:00:00.000Z`, last_active_at: `2026-11-30T00:00:00.000Z`, pins: [ `t1` ] } ) )
+
+        // The brief is gone: its markers never surface, other keys survive
+        expect( read_prefs( { path } ) ).not.toHaveProperty( `brief_seen_at` )
+        expect( read_prefs( { path } ) ).not.toHaveProperty( `last_active_at` )
+        expect( read_prefs( { path } ).pins ).toEqual( [ `t1` ] )
+
+        // The next write drops them from the store; a stale tab's patches are refused
+        const written = patch_prefs( { pins: [] }, { path } )
+        expect( written ).not.toHaveProperty( `brief_seen_at` )
+        expect( written ).not.toHaveProperty( `last_active_at` )
+        expect( () => patch_prefs( { brief_seen_at: `2026-12-01T00:00:00.000Z` }, { path } ) ).toThrow()
+        expect( () => patch_prefs( { last_active_at: `2026-12-01T00:00:00.000Z` }, { path } ) ).toThrow()
+
+        // Notification writes shed them too
+        writeFileSync( path, JSON.stringify( { brief_seen_at: `2026-11-30T00:00:00.000Z`, last_active_at: `2026-11-30T00:00:00.000Z` } ) )
+        set_notify_level( `t1`, `mute`, { path } )
+        const on_disk = JSON.parse( readFileSync( path, `utf8` ) )
+        expect( on_disk ).not.toHaveProperty( `brief_seen_at` )
+        expect( on_disk ).not.toHaveProperty( `last_active_at` )
+        expect( on_disk.notify ).toEqual( { t1: `mute` } )
+    } )
+
     it( `merges view prefs and stores notify levels`, () => {
         const path = join( make_directory(), `prefs.json` )
         patch_prefs( { view: { sort: `state` } }, { path } )
@@ -208,6 +233,77 @@ describe( `receipts and prefs`, () => {
         patch_prefs( { view: { ...prefs.view, where_rail: false, include_loops: true, include_quiet: true } }, { path } )
         expect( read_prefs( { path } ).view ).toMatchObject( { sort: `state`, where_rail: false, include_loops: true, include_quiet: true } )
         expect( () => patch_prefs( { view: { include_loops: `yes` } }, { path } ) ).toThrow( /include_loops/ )
+    } )
+
+    it( `mutes "idle" by default; the muted list replaces whole and rejects bad regexes`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        expect( read_prefs( { path } ).muted ).toEqual( [ `idle` ] )
+        patch_prefs( { muted: [ `idle`, `/^no changes/i` ] }, { path } )
+        expect( read_prefs( { path } ).muted ).toEqual( [ `idle`, `/^no changes/i` ] )
+        patch_prefs( { muted: [] }, { path } )
+        expect( read_prefs( { path } ).muted ).toEqual( [] )
+        expect( () => patch_prefs( { muted: [ `/(/` ] }, { path } ) ).toThrow( /regex/ )
+        expect( () => patch_prefs( { muted: [ `  ` ] }, { path } ) ).toThrow( /muted/ )
+        expect( () => patch_prefs( { muted: `idle` }, { path } ) ).toThrow( /muted/ )
+        expect( () => patch_prefs( { muted: [ `/(a+)+$/` ] }, { path } ) ).toThrow( /repeated group/ )
+        expect( () => patch_prefs( { muted: [ `idle`, `idle` ] }, { path } ) ).toThrow( /Duplicate/ )
+    } )
+
+    it( `sheds junk muted patterns on read, so a bad store never blocks a save`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        writeFileSync( path, JSON.stringify( { muted: [ `idle`, `idle`, `...`, `/(/`, 4, `done` ] } ) )
+        expect( read_prefs( { path } ).muted ).toEqual( [ `idle`, `done` ] )
+        writeFileSync( path, JSON.stringify( { muted: `idle` } ) )
+        expect( read_prefs( { path } ).muted ).toEqual( [ `idle` ] )
+    } )
+
+    it( `merges snoozes per thread, null clears, the host stamps at`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        expect( read_prefs( { path } ).snooze ).toEqual( {} )
+        patch_prefs( { snooze: { t1: { until: `2026-12-11T09:00:00.000Z` } } }, { path } )
+        patch_prefs( { snooze: { t2: { until: `2026-12-14T09:00:00.000Z` } } }, { path } )
+        const both = read_prefs( { path } ).snooze
+        expect( Object.keys( both ).sort() ).toEqual( [ `t1`, `t2` ] )
+        expect( both.t1.until ).toBe( `2026-12-11T09:00:00.000Z` )
+        expect( typeof both.t1.at ).toBe( `string` )
+        patch_prefs( { snooze: { t1: null } }, { path } )
+        expect( Object.keys( read_prefs( { path } ).snooze ) ).toEqual( [ `t2` ] )
+        expect( () => patch_prefs( { snooze: { t3: { until: `soon` } } }, { path } ) ).toThrow()
+    } )
+
+    it( `caps snoozes: woken go first, running ones stay, the new one always lands`, () => {
+        const now = Date.UTC( 2026, 11, 10 )
+        const iso = ms => new Date( ms ).toISOString()
+        // 150 running (set at increasing times) + 50 woken
+        const running = Array.from( { length: 150 }, ( _, index ) => [ `r${ index }`, { until: iso( now + 3_600_000 ), at: iso( now - ( 150 - index ) * 60_000 ) } ] )
+        const woken = Array.from( { length: 50 }, ( _, index ) => [ `w${ index }`, { until: iso( now - ( index + 1 ) * 60_000 ), at: iso( now - 86_400_000 ) } ] )
+        const merged = merge_snooze( Object.fromEntries( [ ...running, ...woken ] ), { fresh: { until: iso( now + 60_000 ) } }, now )
+        expect( Object.keys( merged ) ).toHaveLength( 200 )
+        expect( merged ).toHaveProperty( `fresh` )
+        expect( running.every( ( [ id ] ) => id in merged ) ).toBe( true )
+        // The woken one awake longest is the one dropped
+        expect( merged ).not.toHaveProperty( `w49` )
+        expect( merged ).toHaveProperty( `w0` )
+    } )
+
+    it( `a corrupt snooze store never wedges writes, and until is clamped to a year`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        writeFileSync( path, JSON.stringify( { snooze: { a: null, b: { until: `x` }, c: 5, ok: { until: `2026-12-11T09:00:00.000Z`, at: `2026-12-10T09:00:00.000Z` } } } ) )
+        expect( Object.keys( read_prefs( { path } ).snooze ) ).toEqual( [ `ok` ] )
+        expect( () => patch_prefs( { snooze: { t1: { until: `2026-12-12T09:00:00.000Z` } } }, { path } ) ).not.toThrow()
+        expect( Object.keys( read_prefs( { path } ).snooze ).sort() ).toEqual( [ `ok`, `t1` ] )
+
+        const far = merge_snooze( {}, { t2: { until: `2099-01-01T00:00:00.000Z` } }, Date.UTC( 2026, 11, 10 ) )
+        expect( Date.parse( far.t2.until ) ).toBe( Date.UTC( 2026, 11, 10 ) + 366 * 86_400_000 )
+    } )
+
+    it( `drop_snooze clears one thread's snooze, and never writes a store without one`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        expect( drop_snooze( `t1`, { path } ) ).toBe( false )
+        expect( existsSync( path ) ).toBe( false )
+        patch_prefs( { snooze: { t1: { until: `2099-01-01T00:00:00.000Z` }, t2: { until: `2099-01-01T00:00:00.000Z` } } }, { path } )
+        expect( drop_snooze( `t1`, { path } ) ).toBe( true )
+        expect( Object.keys( read_prefs( { path } ).snooze ) ).toEqual( [ `t2` ] )
     } )
 
     it( `stores per-section views whole, apart from the Threads view`, () => {
@@ -248,7 +344,7 @@ describe( `receipts and prefs`, () => {
         expect( patch_prefs( { pins: [] }, { path } ) ).not.toHaveProperty( `compact_default_applied` )
         patch_prefs( { notes: { t1: null } }, { path } )
         expect( Object.keys( read_prefs( { path } ).notes ) ).toEqual( [ `t2` ] )
-        expect( () => patch_prefs( { notes: { t3: { text: `x`.repeat( 501 ), at: `2026-12-02T11:00:00.000Z` } } }, { path } ) ).toThrow( /too long/ )
+        expect( () => patch_prefs( { notes: { t3: { text: `x`.repeat( 2_001 ), at: `2026-12-02T11:00:00.000Z` } } }, { path } ) ).toThrow( /too long/ )
         expect( () => patch_prefs( { notes: { t3: { text: `   `, at: `2026-12-02T11:00:00.000Z` } } }, { path } ) ).toThrow( /empty/ )
         // `at` is optional (host stamps it)
         patch_prefs( { notes: { t3: { text: `ok` } } }, { path } )

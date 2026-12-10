@@ -27,6 +27,7 @@ import {
     render_auth_timer_units,
     resolve_checker_scheduler,
     has_host_credentials,
+    would_launch_logged_in,
     select_auth_check_agents,
 } from '../src/cli/auth.js'
 
@@ -255,6 +256,27 @@ describe( `auth check`, () => {
         expect( has_host_credentials( codex, { env: {}, read_credential: () => ( { state: `absent` } ) } ) ).toBe( false )
         expect( has_host_credentials( codex, { env: { OPENAI_API_KEY: `k` }, read_credential: () => ( { state: `absent` } ) } ) ).toBe( true )
         expect( has_host_credentials( codex, { env: {}, read_credential: () => ( { state: `present`, text: `{}` } ) } ) ).toBe( true )
+
+    } )
+
+    it( `asks each launch gate whether a new container would log in (babysit model board)`, () => {
+
+        const file = text => ( { env: {}, read_credential: () => ( { state: `present`, text } ), now: NOW } )
+        const codex = get_agent( `codex` )
+        // Presence alone is not a login: a tokenless file fails the launch gate
+        expect( would_launch_logged_in( codex, file( `{"tokens":{}}` ) ) ).toBe( false )
+        expect( would_launch_logged_in( codex, file( `{"tokens":{"refresh_token":"r"}}` ) ) ).toBe( true )
+        expect( would_launch_logged_in( codex, { env: { OPENAI_API_KEY: `k` }, read_credential: () => ( { state: `absent` } ) } ) ).toBe( true )
+
+        const agy = get_agent( `antigravity` )
+        expect( would_launch_logged_in( agy, file( `{"token":{"refresh_token":"r"},"auth_method":"consumer"}` ) ) ).toBe( true )
+        expect( would_launch_logged_in( agy, { env: {}, read_credential: () => ( { state: `absent` } ) } ) ).toBe( false )
+
+        const claude = get_agent( `claude` )
+        const accounts = list => ( { claude_route: () => null, claude_accounts: () => list, now: NOW } )
+        expect( would_launch_logged_in( claude, accounts( [ { name: `a`, expires_at: `2026-01-01T00:00:00Z` } ] ) ) ).toBe( false )
+        expect( would_launch_logged_in( claude, accounts( [ { name: `a`, expires_at: `2026-01-01T00:00:00Z` }, { name: `b`, expires_at: null } ] ) ) ).toBe( true )
+        expect( would_launch_logged_in( claude, { ...accounts( [] ), claude_route: () => `ANTHROPIC_API_KEY` } ) ).toBe( true )
 
     } )
 

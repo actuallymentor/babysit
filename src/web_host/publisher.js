@@ -1,5 +1,5 @@
 import { spawn } from 'child_process'
-import { existsSync, readdirSync, statSync } from 'fs'
+import { existsSync, readdirSync, rmSync, statSync } from 'fs'
 import { basename, join, sep } from 'path'
 
 import pkg from '../../package.json' with { type: 'json' }
@@ -11,7 +11,7 @@ import { ingest_thread } from '../threads/ingest.js'
 import { read_journal, read_thread_meta } from '../threads/journal.js'
 import { read_queue } from '../threads/queue.js'
 import { ASKS_DIR, THREADS_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
-import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
+import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
 import { HOST_KINDS, IDENTIFIER } from '../web_bridge/protocol.js'
 import { read_prefs } from './prefs.js'
@@ -26,7 +26,6 @@ import { session_workspace_kind } from '../utils/workspace_kind.js'
  *                           host_kinds (request kinds this dispatcher runs)
  *   state/host/prefs.json   web preferences
  *   state/host/asks.json    every repo's open asks + the last 50 closed
- *   state/host/brief.json   what happened since the last SEEN brief
  *   state/threads/<id>.json closed threads (monitors publish live ones)
  *
  * Each file is rewritten only when its body changes. Closed threads without a
@@ -37,25 +36,13 @@ import { session_workspace_kind } from '../utils/workspace_kind.js'
 const MAX_HISTORY = 200
 const MAX_CLOSED_ASKS = 50
 const MAX_THREAD_DOCS_PER_PASS = 25
-const BRIEF_FALLBACK_MS = 24 * 60 * 60_000
-const BRIEF_TLDRS = 5
 const RECOVER_REFRESH_MS = 60_000
-const PREVIEW_CHARACTERS = 200
 // Clone sizes for the archive drawer: measured in the background, one at a time
 const DISK_TTL_MS = 10 * 60_000
 const DISK_TIMEOUT_MS = 60_000
 
 // Same label monitors publish as `directory`: the last two path levels
 const compact_directory = path => path ? path.split( sep ).filter( Boolean ).slice( -2 ).join( `/` ) || null : null
-const one_line = text => String( text || `` ).replace( /\s+/g, ` ` ).trim().slice( 0, PREVIEW_CHARACTERS )
-
-const is_directory = path => {
-    try {
-        return statSync( path ).isDirectory()
-    } catch {
-        return false
-    }
-}
 
 const file_signature = path => {
     try {
@@ -191,32 +178,17 @@ export const build_asks = asks_root => {
 }
 
 /**
- * One thread's `finished` row in the brief: what its turns since `since`
- * came to. Large stretches keep the newest TL;DRs plus a turn count; the full
- * journal is the source, never a transport-trimmed copy.
- * @param {string} thread_id - Thread
- * @param {string} since - ISO time
- * @param {string} threads_root - Thread store root
- * @returns {{ thread_id, tldr, at, turns, tldrs }|null}
+ * 2.39 retired the brief: drop its last published copy so an older web server
+ * can't keep serving it. Cleanup only, so a failure logs and never blocks startup.
+ * Safe to remove once no 2.34 hosts remain.
+ * @param {string} [bridge_dir=WEB_BRIDGE_DIR] - Web bridge root
  */
-export const brief_for_thread = ( thread_id, since, threads_root ) => {
-
-    const entries = read_journal( thread_id, { since, root: threads_root } )
-    const replies = entries.filter( entry => entry.kind === `reply` )
-    const tldrs = entries.filter( entry => entry.kind === `tldr` )
-    if( !replies.length && !tldrs.length ) return null
-
-    // The newest TL;DR says it best; a turn without one falls back to its reply
-    const latest = tldrs.at( -1 ) || replies.at( -1 )
-    return {
-        thread_id,
-        tldr: one_line( latest.text ),
-        at: entries.findLast( entry => [ `reply`, `tldr` ].includes( entry.kind ) ).at,
-        turns: replies.length,
-        // Earlier TL;DRs of a long stretch, newest last
-        tldrs: tldrs.slice( -BRIEF_TLDRS ).map( entry => one_line( entry.text ) ),
+export const retire_brief = ( bridge_dir = WEB_BRIDGE_DIR ) => {
+    try {
+        rmSync( join( web_bridge_paths( bridge_dir ).host, `brief.json` ), { force: true } )
+    } catch ( error ) {
+        log.warn( `Could not remove the retired brief.json: ${ error.message }` )
     }
-
 }
 
 /**
@@ -234,6 +206,7 @@ export const create_publisher = ( {
     sessions = () => list_stored_sessions(),
     live_tmux = async () => new Set(),
     catalog = () => ( { repos: [], presets: [] } ),
+    env_groups = () => [],
     recover_candidates = async () => [],
     archive_root = () => transcript_archive_root(),
     ingest = ingest_thread,
@@ -245,7 +218,6 @@ export const create_publisher = ( {
 
     const published = new Map()
     const thread_signatures = new Map()
-    const brief_cache = new Map()
     const backfill_tried = new Set()
     let backfilling = null
     let recover = []
@@ -293,16 +265,6 @@ export const create_publisher = ( {
         return cached?.bytes ?? null
     }
 
-    const brief_threads = ( since, names ) => {
-        if( !is_directory( threads_root ) ) return []
-        return readdirSync( threads_root ).filter( id => IDENTIFIER.test( id ) ).flatMap( thread_id => {
-            const key = `${ since }|${ file_signature( join( threads_root, thread_id, `journal.jsonl` ) ) }`
-            if( brief_cache.get( thread_id )?.key !== key ) brief_cache.set( thread_id, { key, value: brief_for_thread( thread_id, since, threads_root ) } )
-            const { value } = brief_cache.get( thread_id )
-            return value ? [ { ...value, name: read_thread_meta( thread_id, { root: threads_root } ).name || names.get( thread_id ) || null } ] : []
-        } ).sort( ( a, b ) => b.at.localeCompare( a.at ) )
-    }
-
     const publish_closed_threads = ( history, threads ) => {
         let written = 0
         for( const entry of history ) {
@@ -321,6 +283,7 @@ export const create_publisher = ( {
                 summary: meta.summary,
                 where: meta.where || null,
                 plan: meta.plan,
+                plan_at: meta.plan_at || null,
                 stats: meta.stats,
                 entries: read_journal( entry.thread_id, { root: threads_root } ),
                 queue,
@@ -352,7 +315,7 @@ export const create_publisher = ( {
     return {
 
         /**
-         * Publish fleet, prefs, asks, brief and closed thread docs (only changes).
+         * Publish fleet, prefs, asks and closed thread docs (only changes).
          * @returns {Promise<string[]>} Names of the files rewritten
          */
         async publish_all() {
@@ -369,12 +332,6 @@ export const create_publisher = ( {
             // archived threads live in the Archive drawer, closed ones are done
             const settled = new Set( records.filter( session => session.archived_at || session.expected_open === false ).map( session => session.babysit_id ) )
 
-            const names = new Map( [ ...threads ].map( ( [ thread_id, launches ] ) => [ thread_id, launches[0].name || null ] ) )
-            const since = prefs.brief_seen_at || new Date( now() - BRIEF_FALLBACK_MS ).toISOString()
-            const stuck = [ ...threads ]
-                .filter( ( [ , [ latest ] ] ) => latest.stuck_at && live.has( latest.tmux_session ) )
-                .map( ( [ thread_id, [ latest ] ] ) => ( { thread_id, babysit_id: latest.babysit_id, name: latest.name || null, reason: `The agent marked itself stuck`, at: latest.stuck_at } ) )
-
             const written = []
             const offer = ( name, body ) => publish_if_changed( name, body ) && written.push( name )
 
@@ -388,17 +345,19 @@ export const create_publisher = ( {
                 // Request kinds this dispatcher runs: the web gates wake/unarchive on it
                 host_kinds: [ ...HOST_KINDS ],
                 // Prefs features this dispatcher validates: the web hides saved prompts / section views without them
-                host_features: [ `prompts`, `sections` ],
+                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `long_notes`, `snooze` ],
+                // ~/.babysitrc groups for the launch/restart env chips: variable names only, never values
+                env_groups: ( () => {
+                    try {
+                        return env_groups()
+                    } catch {
+                        return []
+                    }
+                } )(),
             } )
             // Top-level fields: the web server reads `notify`, `pins`, … directly
             offer( `prefs`, prefs )
             offer( `asks`, { asks } )
-            offer( `brief`, {
-                since,
-                finished: brief_threads( since, names ),
-                asks: asks.filter( ask => ask.status === `open` ),
-                stuck,
-            } )
 
             publish_closed_threads( history, threads )
             return written

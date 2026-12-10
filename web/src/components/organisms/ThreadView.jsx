@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Archive, ArrowRight, BellOff, Bot, Check, ChevronLeft, ClipboardList, Clock, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Settings, SquareTerminal, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
+import { ArrowRight, BellOff, Bot, Check, ChevronLeft, ClipboardList, Clock, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
@@ -21,9 +21,12 @@ import { turn_start } from '../../modules/cards.js'
 import { WhereSteps } from '../molecules/WhereSteps.jsx'
 import { RefreshButton, UpdatedAt, use_where_refresh } from '../molecules/WhereRefresh.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
+import { effective_muted } from '../../modules/muted.js'
 import { display_name, glyph_state, use_model } from '../../modules/triage.js'
-import { forget_send, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
-import { answer_question, archive, close, mark_read, rename, resume } from '../../modules/actions.js'
+import { forget_send, get_state, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
+import { snooze_state } from '../../modules/snooze.js'
+import { answer_question, clear_woke, close, mark_read, rename, resume, unsnooze } from '../../modules/actions.js'
+import { note_of } from '../../modules/notes.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
 import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
 import { key_label, next_keys, next_label, option_hint } from '../../modules/question.js'
@@ -87,6 +90,27 @@ const Pill = styled( Button )`
     min-width: 2rem;
     padding: 0 calc(0.5rem - 1px);
 `
+
+// The note icon turns post-it yellow once the thread has a note
+const NotePill = styled( Pill )`
+    ${ ( { $lit } ) => $lit && `
+        background: var(--note);
+        color: var(--note-text);
+        svg { color: var(--note-text); }
+        &:hover:not(:disabled) { background: color-mix(in srgb, var(--note-text) 12%, var(--note)); }
+    ` }
+`
+
+/**
+ * Header shortcut to the note to self: opens the editor (new or existing).
+ * @param {Object} props
+ * @param {boolean} props.has_note - The thread has a note (icon lit)
+ * @param {Function} props.open - Opens the editor
+ */
+function NoteButton( { has_note, open } ) {
+    const label = has_note ? `Edit note (n)` : `Add note (n)`
+    return <NotePill $bare $lit={ has_note } aria-label={ label } onClick={ open } title={ label } type="button"><StickyNote aria-hidden="true" strokeWidth={ 1.5 } /></NotePill>
+}
 
 const Back = styled( Link )`
     align-items: center;
@@ -161,7 +185,6 @@ const Scroll = styled.div`
     mask-image: linear-gradient(to bottom, black calc(100% - ${ FADE }), transparent);
     min-height: 0;
     overflow-y: auto;
-    overscroll-behavior: contain;
 
     /* Pinned to the bottom, the last card (the live one's working line, its halo) ends clear of the fade */
     > div { padding-bottom: calc(${ FADE } + 1.25rem); }
@@ -351,7 +374,8 @@ function Question( { session } ) {
     // `key` names what was tapped (an option's digit, or `next`); `keys` is what the pane gets
     const press = ( key, keys, then ) => {
         set_sent( { key, fingerprint, marks } )
-        answer_question( session, keys, fingerprint )
+        // Answering ends a snooze, but only once the keys really landed
+        answer_question( session, keys, fingerprint ).then( sent => sent && unsnooze( session.thread_id ) )
         then?.()
     }
 
@@ -503,10 +527,28 @@ export function ThreadView( { thread_id } ) {
     const [ info, set_info ] = useState( false )
     const [ queue_open, set_queue_open ] = useState( false )
     const [ dropped, set_dropped ] = useState( [] )
+    // A row's loop countdown was clicked: open this thread on its queue
+    const queue_asked = use_store( state => state.ui.queue_for === thread_id )
+    useEffect( () => {
+        if( !queue_asked ) return
+        set_queue_open( true )
+        set_ui( { queue_for: null } )
+    }, [ queue_asked ] )
 
     useEffect( () => watch_thread( thread_id ), [ thread_id ] )
     useEffect( () => session_id ? watch_session( session_id ) : undefined, [ session_id ] )
     useEffect( () => set_ui( { cursor: thread_id } ), [ thread_id ] )
+    // Opening a woken snooze retires its "Snooze ended" reminder (also when it wakes while open)
+    // Closed threads have no row but keep their snooze: read prefs for those
+    const woke = row ? row.needs === `woke` : snooze_state( model.prefs, thread_id ) === `woke`
+    // Seen means on screen: a background tab left on this thread must not retire the reminder
+    useEffect( () => {
+        if( !woke ) return
+        const seen = () => document.visibilityState === `visible` && clear_woke( thread_id )
+        seen()
+        document.addEventListener( `visibilitychange`, seen )
+        return () => document.removeEventListener( `visibilitychange`, seen )
+    }, [ thread_id, woke ] )
     // Another thread, another context: its modals start closed
     useEffect( () => set_modal( null ), [ thread_id ] )
     // Every report modal opens on the report; an unsaved prompt draft waits behind the gear
@@ -570,6 +612,7 @@ export function ThreadView( { thread_id } ) {
         submit( operation, { label: `Resend` } )
             .then( () => {
                 drop( send )
+                unsnooze( session.thread_id )
                 return refresh_detail( session.session_id )
             } )
             .catch( error => {
@@ -638,11 +681,14 @@ export function ThreadView( { thread_id } ) {
     // The live session is the freshest (a refresh lands there first), then the thread doc
     const summary = session?.summary || doc?.summary || closed?.summary || ``
     const plan = session?.plan?.length ? session.plan : doc?.plan || []
+    // Its stamp follows the same source as the plan itself
+    const plan_at = session?.plan?.length ? session.plan_at : doc?.plan_at ?? null
     const last_reply = session?.last_message || [ ...doc?.entries || [] ].reverse().find( entry => entry.kind === `reply` )?.text || ``
     const cost = model.cost[ thread_id ]
     const stand_in = row || { thread_id, name, pinned: model.prefs.pins.includes( thread_id ), labels: model.prefs.labels[ thread_id ] || [], session: null }
     const modes = session?.modifiers || []
     const muted = model.prefs.notify[ thread_id ] === `mute`
+    const has_note = Boolean( note_of( model.prefs, thread_id ) )
     const unread = Boolean( session?.live && ( session.unread || row?.needs ) )
     // No live session: the dispatcher-published host queue of the dormant thread
     const queue = session ? session.queue : doc?.queue || { paused: false, items: [] }
@@ -685,13 +731,14 @@ export function ThreadView( { thread_id } ) {
                     <Name heading={ heading } thread_id={ thread_id } />
                     { muted && <BellOff aria-label="Notifications muted" role="img" strokeWidth={ 1.5 } /> }
                     <Actions>
+                        { /* Phones: once a note exists its post-it's Edit does this, the title keeps the room */ }
+                        { ( desktop || !has_note ) && <NoteButton has_note={ has_note } open={ () => get_state().ui.note_edit === thread_id ? document.querySelector( `textarea[data-note]` )?.focus() : set_ui( { note_edit: thread_id } ) } /> }
                         { session?.live && <Pill $bare aria-label="Terminal" onClick={ () => set_ui( { terminal: session.session_id, typing: can( session, `typing` ) } ) } title="Terminal" type="button"><SquareTerminal aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { can_report && <Pill $bare aria-label={ report_label } onClick={ open_report } title={ report_label } type="button">
                             <ReportIcon><ClipboardList aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true">Outdated</OutdatedPill> }</ReportIcon>
                         </Pill> }
                         { unread && <Pill $bare aria-label="Mark read" onClick={ () => mark_read( session ) } title="Mark read" type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { /* Phones keep the title readable: Archive and Close stay in ⋯ there */ }
-                        { session?.live && desktop && <Pill $bare aria-label="Archive" onClick={ () => archive( session ) } title="Archive" type="button"><Archive aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { session?.live && desktop && <Pill $bare $danger aria-label="Close" onClick={ () => close( session ) } title="Close" type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         <Popover button={ { title: `Thread actions` } } items={ thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), where: where_shown ? () => set_modal( `where` ) : null, terminal: false } ) } label="Thread actions" nested />
                     </Actions>
@@ -703,7 +750,7 @@ export function ThreadView( { thread_id } ) {
                     <span><StatusGlyph labelled state={ row ? glyph_state( row ) : closed?.archived ? `archived` : `closed` } /></span>
                 </Meta>
                 { /* Note to self: a post-it only you see, never sent to the agent */ }
-                <NoteSticky thread_id={ thread_id } />
+                <NoteSticky key={ thread_id } thread_id={ thread_id } />
             </Header>
             { info && <Sheet close={ () => set_info( false ) } title="Thread info" width="30rem">
                 <Facts>
@@ -734,7 +781,7 @@ export function ThreadView( { thread_id } ) {
             </Sheet> }
 
 
-            <Scroll onClickCapture={ release_follow } onScroll={ follow } ref={ set_scroll_element }>
+            <Scroll data-resume-scroll="thread" onClickCapture={ release_follow } onScroll={ follow } ref={ set_scroll_element }>
                 <Body>
 
                     { /* State notices */ }
@@ -750,7 +797,7 @@ export function ThreadView( { thread_id } ) {
                     { /* The conversation: oldest first, latest reply last. Keyed by thread so a switch
                         starts a fresh visit (unseen marker, landing); open cards and paging reset with it */ }
                     { doc || last_reply || thread?.error
-                        ? <Timeline drop={ drop } entries={ doc?.entries || [] } fallback={ last_reply } hidden_asks={ hidden_asks } hold={ hold_follow } jump_slot={ jump_slot } key={ thread_id } live={ live } resend={ resend } sends={ sends } settled={ !thread?.stale } thread_id={ thread_id } truncated={ Boolean( doc?.truncated ) } />
+                        ? <Timeline drop={ drop } entries={ doc?.entries || [] } fallback={ last_reply } hidden_asks={ hidden_asks } hold={ hold_follow } jump_slot={ jump_slot } key={ thread_id } live={ live } muted={ effective_muted( model.prefs, model.fleet ) } now={ where?.now || `` } plan={ plan } plan_at={ plan_at } resend={ resend } sends={ sends } settled={ !thread?.stale } thread_id={ thread_id } truncated={ Boolean( doc?.truncated ) } />
                         : <Skeleton $height="12rem" /> }
 
                     { /* A dialog on the pane: answer it right here */ }
@@ -812,9 +859,9 @@ export function ThreadView( { thread_id } ) {
             actions={ <Button $bare $icon aria-label="Edit report prompt" aria-pressed={ prompt_open } onClick={ () => set_prompt_open( open => !open ) } title="Edit report prompt" type="button"><Settings aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
             close={ () => set_modal( null ) }
             title={ prompt_open ? `Status report prompt` : `Status report` }
-            width="40rem"
+            width="56rem"
         >
-            <section style={ { height: `min(36rem, 70dvh)` } }>
+            <section style={ { height: `min(44rem, calc(100dvh - 10rem))` } }>
                 { prompt_open && <ReportPrompt custom={ model.prefs.report_prompt } done={ () => set_prompt_open( false ) } supported={ can( session, `report_prompt` ) } /> }
                 { /* Hidden, not unmounted: a half-typed follow-up survives the gear */ }
                 <div hidden={ prompt_open } style={ { height: `100%` } }><StatusReport agent={ agent_name } report={ report } /></div>

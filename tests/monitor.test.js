@@ -2,6 +2,7 @@ import { describe, it, expect } from 'bun:test'
 import {
     agent_exit_status,
     publish_agent_status,
+    unread_seams,
     should_fire_rule,
     start_monitor,
     AGENT_EXIT_SENTINEL,
@@ -135,6 +136,34 @@ describe( `should_fire_rule`, () => {
 } )
 
 describe( `publish_agent_status`, () => {
+
+    it( `hands the unread verdict to a thread that reads transcripts`, async () => {
+
+        const calls = []
+        const thread = { judges_unread: () => true, turn_finished: () => calls.push( `finished` ), turn_started: () => calls.push( `started` ) }
+        const seams = unread_seams( thread, {
+            mark_idle_fn: async ( name, options ) => calls.push( [ `idle`, options ] ),
+            mark_read_fn: async () => calls.push( `read` ),
+        } )
+        const publish = async () => true
+        const step = ( agent_status, last_agent_status ) => publish_agent_status( { session_name: `babysit_one`, agent_status, last_agent_status, publish, ...seams } )
+
+        // First look: age only, no verdict; a finish: age only, then the thread decides
+        await step( `idle`, null )
+        await step( `running`, `idle` )
+        await step( `idle`, `running` )
+        expect( calls ).toEqual( [
+            [ `idle`, { finished: false, unread: false } ],
+            `started`, `read`,
+            [ `idle`, { finished: true, unread: false } ], `finished`,
+        ] )
+
+        // No transcript reader: the monitor keeps stamping
+        expect( unread_seams( { judges_unread: () => false } ) ).toEqual( {} )
+        expect( unread_seams( null ) ).toEqual( {} )
+
+    } )
+
 
     it( `publishes transitions but skips unchanged activity`, async () => {
 

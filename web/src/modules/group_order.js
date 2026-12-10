@@ -72,38 +72,58 @@ export const ROW_MARGIN_MS = 5 * 60_000
  * sort's column) that always wins: a row in a better tier moves up at once,
  * inside a tier it passes its upper neighbour only when more than `margin_ms`
  * fresher. New rows slot in where their tier and recency put them.
+ * `score` swaps recency for another "higher goes first" key (loops: the
+ * sooner next run); a null score is unknown: that row holds its place and
+ * new ones slot in below the known.
  * @param {string[]} remembered - Thread ids in the order last shown
  * @param {Object[]} rows - Current rows (`thread_id`, `recent_at`)
  * @param {Function} tier_of - Row → number, lower first
  * @param {number} [margin_ms=ROW_MARGIN_MS]
+ * @param {Function} [score] - Row → number (higher first) or null; defaults to recency
  * @returns {Object[]} Rows, top first
  */
-export const settle_rows = ( remembered, rows, tier_of, margin_ms = ROW_MARGIN_MS ) => {
+export const settle_rows = ( remembered, rows, tier_of, margin_ms = ROW_MARGIN_MS, score_of = row => row.recent_at || 0 ) => {
 
     const by_id = new Map( rows.map( row => [ row.thread_id, row ] ) )
-    const recent = row => row.recent_at || 0
-    // Must `second` sit above `first`? Tier first, then a clear recency lead
-    const outranks = ( second, first ) => tier_of( second ) !== tier_of( first )
-        ? tier_of( second ) < tier_of( first )
-        : recent( second ) - recent( first ) > margin_ms
+    const scores = new Map( rows.map( row => [ row, score_of( row ) ?? null ] ) )
+    const score = row => scores.get( row )
+    const known = row => score( row ) !== null
+
+    const ahead = ( row, other ) => tier_of( row ) < tier_of( other )
+        || tier_of( row ) === tier_of( other ) && known( row ) && ( !known( other ) || score( row ) > score( other ) )
 
     const kept = [ ...new Set( remembered ) ].filter( id => by_id.has( id ) ).map( id => by_id.get( id ) )
     const fresh = rows.filter( row => !kept.includes( row ) )
-    const order = fresh.reduce( ( list, row ) => {
-        const at = list.findIndex( other => tier_of( row ) < tier_of( other ) || tier_of( row ) === tier_of( other ) && recent( row ) > recent( other ) )
+    // Tiers win at once (stable, so the order inside a tier is kept)
+    const by_tier = list => list.map( ( row, index ) => ( { row, index } ) )
+        .sort( ( first, second ) => tier_of( first.row ) - tier_of( second.row ) || first.index - second.index )
+        .map( ( { row } ) => row )
+    const insert = ( list, row ) => {
+        const at = list.findIndex( other => ahead( row, other ) )
         return at < 0 ? [ ...list, row ] : [ ...list.slice( 0, at ), row, ...list.slice( at ) ]
-    }, kept )
+    }
 
-    // Each swap fixes one inversion of (tier, recency), so the passes end
+    // Unknown scores hold their slot; the known rows (new ones slotted in among
+    // them) settle around them, passing the known row above only with a clear lead
+    const movable = fresh.filter( known ).reduce( insert, by_tier( kept.filter( known ) ) )
+    const outranks = ( second, first ) => tier_of( second ) === tier_of( first ) && score( second ) - score( first ) > margin_ms
+
+    // Each swap fixes one inversion, so the passes end
     let moved = true
     while( moved ) {
         moved = false
-        for( let index = 1; index < order.length; index++ ) {
-            if( !outranks( order[ index ], order[ index - 1 ] ) ) continue
-            order.splice( index - 1, 2, order[ index ], order[ index - 1 ] )
+        for( let index = 1; index < movable.length; index++ ) {
+            if( !outranks( movable[ index ], movable[ index - 1 ] ) ) continue
+            movable.splice( index - 1, 2, movable[ index ], movable[ index - 1 ] )
             moved = true
         }
     }
-    return order
+
+    // Refill: unknown rows at their old index, extra known rows after, new unknown rows last
+    let next = 0
+    const refilled = kept.map( row => known( row ) ? movable[ next++ ] : row )
+    const order = [ ...refilled, ...movable.slice( next ), ...fresh.filter( row => !known( row ) ) ]
+
+    return by_tier( order )
 
 }

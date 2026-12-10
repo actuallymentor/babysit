@@ -13,6 +13,9 @@ const parse = value => {
     }
 }
 
+/** agy nests its OAuth fields: { token: { access_token, refresh_token }, auth_method }; older files were flat */
+export const agy_oauth = parsed => parsed?.token && typeof parsed.token === `object` ? parsed.token : parsed
+
 /** Read only native credential stores; never refresh or rewrite OAuth tokens. */
 export const discover_credentials = async ( {
     env = process.env,
@@ -71,7 +74,7 @@ export const discover_credentials = async ( {
         claude: claude_keychain || claude_file,
         codex,
         opencode,
-        antigravity: antigravity_keyring || antigravity_file,
+        antigravity: agy_oauth( antigravity_keyring || antigravity_file ),
         env,
     }
 

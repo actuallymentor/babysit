@@ -11,10 +11,10 @@ import { IDENTIFIER, PROTOCOL } from './protocol.js'
  * through its read-only state mount.
  *
  *   state/threads/<thread_id>.json
- *   state/host/{fleet,prefs,asks,brief,results}.json
+ *   state/host/{fleet,prefs,asks,results}.json
  */
 
-export const HOST_FILES = [ `fleet`, `prefs`, `asks`, `brief`, `results` ]
+export const HOST_FILES = [ `fleet`, `prefs`, `asks`, `results` ]
 
 const MAX_THREAD_ENTRIES = 500
 const MAX_THREAD_BYTES = 1_024 * 1_024
@@ -92,6 +92,8 @@ export const publish_thread = ( thread, { directory = WEB_BRIDGE_DIR, now = Date
         // `{ now, needs, next, at }`; null until the first structured summary
         where: thread.where ?? null,
         plan: thread.plan || [],
+        // When the plan last changed: the web shows a finished plan only on its own turn
+        plan_at: thread.plan_at ?? null,
         stats: thread.stats || null,
         entries,
         // Older entries live on the host; the web shows a "more on host" marker

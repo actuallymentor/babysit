@@ -399,11 +399,12 @@ const settle_legacy_unread = async ( target, run_command ) => {
  * @param {string} session_name - Babysit tmux session name
  * @param {Object} [options]
  * @param {boolean} [options.finished=true] - Whether a turn just ended (vs a first observation)
+ * @param {boolean} [options.unread=true] - Stamp unread too; false when the thread decides later (muted replies)
  * @param {Function} [options.run_command=run] - Command runner seam
  * @param {Function} [options.now=Date.now] - Clock seam
  * @returns {Promise<boolean>} Whether the session was marked unread
  */
-export const mark_idle = async ( session_name, { finished = true, run_command = run, now = Date.now } = {} ) => {
+export const mark_idle = async ( session_name, { finished = true, unread = true, run_command = run, now = Date.now } = {} ) => {
 
     const target = `=${ session_name }:`
     const stamp = String( Math.floor( now() / 1_000 ) )
@@ -419,12 +420,36 @@ export const mark_idle = async ( session_name, { finished = true, run_command = 
         }
 
         await set( `-t`, target, IDLE_OPTION, stamp )
+        if( !unread ) return false
         await set( `-t`, target, UNREAD_OPTION, stamp )
         await set( `-t`, target, UNREAD_V2_OPTION, `1` ).catch( () => {} )
         return true
 
     } catch ( error ) {
         log.debug( `Could not mark ${ session_name } idle: ${ error.message }` )
+        return false
+    }
+
+}
+
+/**
+ * Stamp unread on its own: the thread runtime's verdict on a finished turn
+ * whose stamp it deferred (see mark_idle `unread`). Cosmetic: failures are only logged.
+ * @param {string} session_name - Babysit tmux session name
+ * @param {Object} [options]
+ * @param {Function} [options.run_command=run] - Command runner seam
+ * @param {Function} [options.now=Date.now] - Clock seam
+ * @returns {Promise<boolean>} Whether the stamp was set
+ */
+export const mark_unread = async ( session_name, { run_command = run, now = Date.now } = {} ) => {
+
+    const target = `=${ session_name }:`
+    try {
+        await run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-t`, target, UNREAD_OPTION, String( Math.floor( now() / 1_000 ) ) ] )
+        await run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-t`, target, UNREAD_V2_OPTION, `1` ] ).catch( () => {} )
+        return true
+    } catch ( error ) {
+        log.debug( `Could not mark ${ session_name } unread: ${ error.message }` )
         return false
     }
 

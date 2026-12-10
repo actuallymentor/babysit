@@ -51,6 +51,15 @@ const posted = async ( match, timeout = 5_000 ) => {
     throw new Error( `No matching POST; saw ${ fixture.requests.map( request => `${ request.path } ${ JSON.stringify( request.body ) }` ).join( `\n` ) }` )
 }
 
+/** Poll a Node-side condition (fixture state) until true; throws with the label on timeout. */
+const wait_until = async ( check, label, timeout = 5_000 ) => {
+    const deadline = Date.now() + timeout
+    while( !check() ) {
+        if( Date.now() > deadline ) throw new Error( `Timed out: ${ label }` )
+        await wait( 50 )
+    }
+}
+
 const host_posts = kind => fixture.requests.filter( request => request.path === `/api/host` && request.body?.kind === kind )
 
 const open_page = async ( { width = 1280, height = 820, mobile = false, init = null } = {} ) => {
@@ -123,6 +132,10 @@ try {
         const body = await text_of( page, `main` )
         for( const expected of [ `Phone layout for thread view`, `Claude is working. Your message goes into this turn.` ] ) assert.match( body, new RegExp( expected ) )
 
+        // An x-axis overscroll contain anywhere in the page blocks pinch-zoom panning and swipe-back
+        const contained_x = await page.$$eval( `main *`, elements => elements.filter( element => getComputedStyle( element ).overscrollBehaviorX !== `auto` ).length )
+        assert.equal( contained_x, 0, `overscroll-behavior-x must stay auto in the thread page` )
+
         // Header actions are fixed icon pills: no visible label, a native tooltip as the hint
         const pills = await page.$$eval( `header button[aria-label]`, buttons => buttons.map( button => ( { label: button.getAttribute( `aria-label` ), title: button.title, text: button.textContent.trim(), width: button.getBoundingClientRect().width } ) ) )
         assert.ok( !pills.some( pill => pill.label === `Where we're at` ), `Where we're at belongs in ⋯` )
@@ -167,7 +180,11 @@ try {
         const live = `[aria-label="Running turn"]`
         assert.equal( ( await page.$$( live ) ).length, 1 )
         assert.ok( await page.$( `${ live }[data-turn][data-live="true"]` ), `Live state merged into the latest card` )
-        assert.match( await text_of( page, live ), /Working · Step 2 of 3 · Swipe deck/ )
+        // A multi-step plan draws as a rail at the card's bottom: done, the current step with what's happening, pending
+        assert.deepEqual( await page.$$eval( `${ live } [aria-label="Plan"] li`, items => items.map( item => item.dataset.status ) ), [ `done`, `active`, `pending` ] )
+        assert.match( await text_of( page, `${ live } [aria-label="Plan"] li[data-status="active"]` ), /Current: Swipe deck\s*Building the Board swipe deck/ )
+        assert.ok( await page.$eval( live, card => card.lastElementChild.textContent.startsWith( `Working` ) ), `Working line closes the card` )
+        assert.doesNotMatch( await text_of( page, live ), /Step 2 of 3/ )
         assert.doesNotMatch( await text_of( page, `[aria-label="Timeline"]` ), /is working…/ )
 
         // Its toggle still collapses and reopens it
@@ -263,6 +280,57 @@ try {
         assert.equal( still, null )
     } )
 
+    await step( `loop countdown: ring + time on the row, Settings switch, wait field and Run now with its prompts`, async () => {
+        await go( page, `/` )
+        const row = `[data-thread="th-triage"]`
+        await page.waitForSelector( `${ row } [data-ring]` )
+        // 56 min left of an hour: minutes, rounded up
+        assert.match( await text_of( page, `${ row } [data-loop-chip]` ), /^5[67]m$/ )
+        assert.match( await page.$eval( `${ row } a`, link => link.title ), /Next loop in 5[56]m/ )
+        // Waiting on background work: no countdown, as the monitor publishes none
+        assert.equal( await page.$( `[data-thread="th-wait"] [data-ring]` ), null )
+
+        // Settings › Lists: off hides ring and chip, synced as a view pref
+        await page.click( `[aria-label="Settings"]` )
+        await page.waitForFunction( () => document.querySelector( `#settings` )?.open )
+        await page.click( `nav[aria-label="Settings sections"] ::-p-text(Lists)` )
+        const toggle = async () => page.evaluate( () => [ ...document.querySelectorAll( `#settings label, #settings div` ) ].find( box => box.querySelector( `:scope > input[role="switch"]` ) && box.textContent.startsWith( `Loop countdown` ) ).querySelector( `input` ).click() )
+        await toggle()
+        await posted( request => request.body?.kind === `prefs` && request.body.patch?.view?.loop_countdown === false )
+        await page.waitForFunction( css => !document.querySelector( css ), {}, `${ row } [data-ring]` )
+        await toggle()
+        await page.waitForSelector( `${ row } [data-loop-chip]` )
+        await page.keyboard.press( `Escape` )
+
+        // The chip opens its thread (a yaml rule loop has no queue item to show)
+        await page.click( `${ row } [data-loop-chip]` )
+        await page.waitForFunction( () => location.pathname === `/t/th-triage` )
+
+        // A --loop thread: the chip asks for the queue; here we open it ourselves
+        await go( page, `/t/th-wait` )
+        await page.waitForSelector( `button[aria-controls="queue-panel"]` )
+        await page.click( `button[aria-controls="queue-panel"]` )
+        await page.waitForSelector( `#queue-panel [aria-label="Queued messages"]` )
+        // Launch default as the placeholder (the monitor's loop_idle_s)
+        assert.equal( await page.$eval( `#queue-panel input[type="number"]`, input => input.placeholder ), `5` )
+
+        // After idle: minutes in, idle_s out
+        await page.$eval( `#queue-panel input[type="number"]`, input => input.focus() )
+        await page.keyboard.type( `2` )
+        await page.keyboard.press( `Enter` )
+        const wait = await posted( request => request.body?.op === `update` && request.body.item?.idle_s === 120 )
+        assert.deepEqual( Object.keys( wait.body.item ).sort(), [ `id`, `idle_s` ] )
+
+        // Run now: confirm shows exactly what will be typed, then the trigger op
+        await page.click( `#queue-panel button[aria-label="Run loop now"]` )
+        await page.waitForSelector( `dialog[open] [aria-label="Prompts to send"]` )
+        assert.match( await text_of( page, `dialog[open] [aria-label="Prompts to send"]` ), /LoopContinue with LOOP\.md/ )
+        await page.click( `dialog[open] [data-confirm]` )
+        await posted( request => request.body?.op === `run_loop` )
+        await page.waitForFunction( () => document.querySelector( `#queue-panel` )?.textContent.includes( `runs at next idle` ) )
+        assert.equal( await page.$( `#queue-panel button[aria-label="Run loop now"]` ), null )
+    } )
+
     await step( `composer history: ↑/↓ walk sent messages and restore the draft`, async () => {
         // Fresh composer: earlier steps' sends from this page would be recallable too
         await go( page, `/` )
@@ -342,6 +410,20 @@ try {
         await page.waitForFunction( () => [ ...document.querySelectorAll( `[aria-label="Composer"] button` ) ].some( button => button.textContent === `Review` ) )
         // The composer's own text is untouched
         assert.equal( await page.$eval( `textarea[aria-label="Message"]`, element => element.value ), `` )
+    } )
+
+    await step( `finished plan: the latest card folds it into a chip that opens the rail`, async () => {
+        await go( page, `/t/th-dry` )
+        const done = await page.waitForFunction( () => [ ...document.querySelectorAll( `[data-turn] button` ) ].find( button => /^Plan done · 3 steps$/.test( button.textContent.trim() ) ) )
+        assert.equal( await page.$( `[aria-label="Plan"]` ), null, `Rail stays folded` )
+        await done.click()
+        assert.deepEqual( await page.$$eval( `[aria-label="Plan"] li`, items => items.map( item => item.dataset.status ) ), [ `done`, `done`, `done` ] )
+        assert.equal( await done.evaluate( button => button.getAttribute( `aria-expanded` ) ), `true` )
+        // Status is spoken, not just drawn; the chip points at the rail it opens
+        assert.match( await text_of( page, `[aria-label="Plan"] li` ), /^Done: README section/ )
+        assert.equal( await done.evaluate( button => document.getElementById( button.getAttribute( `aria-controls` ) )?.getAttribute( `aria-label` ) ), `Plan` )
+        await done.click()
+        await page.waitForFunction( () => !document.querySelector( `[aria-label="Plan"]` ) )
     } )
 
     await step( `dormant queue: visible on the closed thread, edited through the dispatcher`, async () => {
@@ -562,6 +644,9 @@ try {
         await page.waitForSelector( `[data-turn]` )
         const timeline = await text_of( page, `[aria-label="Timeline"]` )
         for( const run of [ `Run 1`, `Run 2`, `Run 3`, `Loop: Continue with LOOP.md`, `Loop run sent` ] ) assert.match( timeline, new RegExp( run ) )
+        // The fourth run replied `idle`: muted by default (host prefs), folded into one quiet line
+        assert.doesNotMatch( timeline, /Run 4/ )
+        assert.match( timeline, /1 muted reply/ )
     } )
 
     await step( `ask: respond from the thread, delivered on idle`, async () => {
@@ -611,41 +696,6 @@ try {
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
     } )
 
-    await step( `new thread sheet: workspace row pinned first, Clone hidden once picked, launches without clone, group label`, async () => {
-        await go( page, `/` )
-        await page.waitForSelector( `#needs-heading` )
-        await page.keyboard.press( `c` )
-        await page.waitForSelector( `dialog [role="option"]` )
-        // First row, no section header above it; hint carries the repo count
-        const first = await page.$eval( `dialog [role="listbox"] li:first-child`, node => ( { option: Boolean( node.querySelector( `[role="option"]` ) ), text: node.textContent } ) )
-        assert.ok( first.option, `first list item is a row, not a header` )
-        assert.match( first.text, /^dev\/home\/me\/dev · all repos · 4/ )
-        // Searching finds it like a repo (type only once the search owns the keyboard)
-        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
-        await page.keyboard.type( `dev` )
-        // Enter takes the HIGHLIGHTED row: wait until the highlight sits on the match
-        await page.waitForFunction( () => document.querySelector( `dialog [role="option"][data-active="true"] span` )?.textContent === `dev` )
-        await page.keyboard.press( `Enter` )
-        await page.waitForSelector( `dialog [aria-label="Repo: dev, change"]` )
-        // Options: the Clone switch is gone (not disabled), the others stay
-        await click_text( page, `dialog button`, `Options` )
-        await page.waitForSelector( `#launch-options` )
-        const switches = await page.$$eval( `#launch-options [role="switch"]`, nodes => nodes.map( node => node.getAttribute( `aria-label` ) || node.closest( `label` )?.textContent || node.textContent ) )
-        assert.ok( switches.some( text => /YOLO/.test( text ) ), `YOLO still offered: ${ switches }` )
-        assert.ok( !switches.some( text => /Clone/.test( text ) ), `Clone is hidden: ${ switches }` )
-        await page.type( `#first-message`, `Look across the repos` )
-        await page.keyboard.down( COMMAND )
-        await page.keyboard.press( `Enter` )
-        await page.keyboard.up( COMMAND )
-        const launch = await posted( request => request.body?.kind === `launch` && request.body.repo_key === `dev-workspace` )
-        assert.equal( launch.body.clone, false )
-        // The thread lands in its own group: "<name> · all repos"
-        await page.waitForFunction( () => [ ...document.querySelectorAll( `aside` ) ].some( node => node.textContent.includes( `dev · all repos` ) ), { timeout: 8_000 } )
-        // …and lands: the Starting… placeholder gives way to the real thread
-        await page.waitForFunction( () => ![ ...document.querySelectorAll( `[data-state="starting"]` ) ].length, { timeout: 8_000 } )
-        await page.keyboard.press( `Escape` )
-    } )
-
     await step( `new thread sheet launches in place with the keyboard alone: Starting… row in sidebar and board, never navigates`, async () => {
         await go( page, `/` )
         await page.waitForSelector( `#needs-heading` )
@@ -682,6 +732,15 @@ try {
         // The default DNS (Cloudflare malware-blocked) is the host's own: no key
         assert.equal( launch.body.dns, undefined )
 
+        // The launch toast sits top-center, clear of the composer
+        await page.waitForFunction( () => document.querySelector( `[role="status"][aria-live] > div` )?.textContent.includes( `Launching in couchcaster` ) )
+        const toast_box = await page.$eval( `[role="status"][aria-live] > div`, node => {
+            const { top, left, right } = node.getBoundingClientRect()
+            return { top, center: ( left + right ) / 2 }
+        } )
+        assert.ok( toast_box.top < 40, `Toast is not at the top (top: ${ toast_box.top })` )
+        assert.ok( Math.abs( toast_box.center - 640 ) < 2, `Toast is not centered (center: ${ toast_box.center })` )
+
         // Before the host answers: a Starting… row in the sidebar and a card on the board, no menu
         const starting = ( root, text ) => [ ...document.querySelectorAll( `${ root } [data-thread]` ) ].find( node => node.textContent.includes( text ) && node.querySelector( `[data-state="starting"]` ) )
         await page.waitForFunction( starting, {}, `aside`, `retry-logs` )
@@ -710,12 +769,48 @@ try {
         assert.match( await text_of( page, `[aria-label="Running turn"]` ), /Working[\s\S]*You: Add retry logging/ )
     } )
 
-    await step( `new thread sheet: DNS under Options, malware-blocked by default`, async () => {
+    await step( `new thread sheet: workspace row pinned first, Clone hidden once picked, launches without clone, group label`, async () => {
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading` )
+        await page.keyboard.press( `c` )
+        await page.waitForSelector( `dialog [role="option"]` )
+        // First row, no section header above it; hint carries the repo count
+        const first = await page.$eval( `dialog [role="listbox"] li:first-child`, node => ( { option: Boolean( node.querySelector( `[role="option"]` ) ), text: node.textContent } ) )
+        assert.ok( first.option, `first list item is a row, not a header` )
+        assert.match( first.text, /^dev\/home\/me\/dev · all repos · 4/ )
+        // Searching finds it like a repo (type only once the search owns the keyboard)
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
+        await page.keyboard.type( `dev` )
+        // Enter takes the HIGHLIGHTED row: wait until the highlight sits on the match
+        await page.waitForFunction( () => document.querySelector( `dialog [role="option"][data-active="true"] span` )?.textContent === `dev` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForSelector( `dialog [aria-label="Repo: dev, change"]` )
+        // Switch chips: Clone is gone (not disabled), the others stay
+        await page.waitForSelector( `dialog [aria-label="Switches"] button` )
+        const switches = await page.$$eval( `dialog [aria-label="Switches"] button`, buttons => buttons.map( button => button.textContent.trim() ) )
+        assert.ok( switches.some( text => /YOLO/.test( text ) ), `YOLO still offered: ${ switches }` )
+        assert.ok( !switches.some( text => /Clone/.test( text ) ), `Clone is hidden: ${ switches }` )
+        await page.type( `#first-message`, `Look across the repos` )
+        await page.keyboard.down( COMMAND )
+        await page.keyboard.press( `Enter` )
+        await page.keyboard.up( COMMAND )
+        const launch = await posted( request => request.body?.kind === `launch` && request.body.repo_key === `dev-workspace` )
+        assert.equal( launch.body.clone, false )
+        // The thread lands in its own group: "<name> · all repos"
+        await page.waitForFunction( () => [ ...document.querySelectorAll( `aside` ) ].some( node => node.textContent.includes( `dev · all repos` ) ), { timeout: 8_000 } )
+        // …and lands: the Starting… placeholder gives way to the real thread
+        await page.waitForFunction( () => ![ ...document.querySelectorAll( `[data-state="starting"]` ) ].length, { timeout: 8_000 } )
+        // The host's answer is in too: the next step's reset must not cut a launch short
+        await wait_until( () => fixture.state.results.find( result => result.request_id === launch.body.request_id )?.state === `done`, `workspace launch answered` )
+        await page.keyboard.press( `Escape` )
+    } )
+
+    await step( `new thread sheet: DNS under Advanced, malware-blocked by default`, async () => {
         await go( page, `/` )
         await page.waitForSelector( `#needs-heading` )
         await page.keyboard.press( `c` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
-        await page.click( `dialog [aria-controls="launch-options"]` )
+        await page.$eval( `dialog [aria-controls="launch-advanced"]`, button => button.click() )
         await page.waitForSelector( `dialog [aria-labelledby="dns-label"] [role="radio"]` )
         const checked = await page.$eval( `dialog [aria-labelledby="dns-label"] [aria-checked="true"]`, element => element.innerText )
         assert.match( checked, /CF Malware Blocked\s+1\.1\.1\.2, 1\.0\.0\.2/ )
@@ -723,10 +818,139 @@ try {
         assert.deepEqual( labels, [ `CF Malware Blocked`, `CF General`, `Host default`, `Google DNS` ] )
         await click_text( page, `dialog [aria-labelledby="dns-label"] [role="radio"]`, `Google DNS` )
         // A non-default pick shows in the Options summary
-        await page.waitForFunction( () => document.querySelector( `dialog [aria-controls="launch-options"]` ).textContent.includes( `Google DNS` ) )
+        await page.waitForFunction( () => document.querySelector( `dialog [aria-controls="launch-advanced"]` ).textContent.includes( `Google DNS` ) )
         await click_text( page, `dialog button`, `Launch` )
         const launch = await posted( request => request.body?.kind === `launch` && request.body.dns )
         assert.equal( launch.body.dns, `google` )
+    } )
+
+    // Switch chips in the open; Devices = every kind, kinds show while it is not all
+    const switches = tab => tab.$$eval( `dialog [aria-label="Switches"] button`, buttons => buttons.map( button => button.textContent.trim() + ( button.getAttribute( `aria-pressed` ) === `true` ? `*` : `` ) ) )
+    const press_chip = ( tab, label ) => tab.$$eval( `dialog [role="group"] button`, ( buttons, wanted ) => buttons.find( button => button.textContent.trim().replace( /\d\/4$/, `` ) === wanted ).click(), label )
+
+    await step( `new thread sheet: switch chips, Devices folds its kinds, Advanced carries AGENTS.md, ports and env`, async () => {
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading` )
+        await page.keyboard.press( `c` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
+        await page.keyboard.press( `Enter` )
+        assert.deepEqual( await switches( page ), [ `YOLO*`, `Clone*`, `Loop`, `Docker`, `Devices`, `Android`, `iOS`, `Mac`, `Windows` ] )
+
+        // Two kinds: Devices counts them; all four fold into Devices; Devices again clears
+        await press_chip( page, `Android` )
+        await press_chip( page, `Mac` )
+        assert.deepEqual( ( await switches( page ) ).slice( 4 ), [ `Devices2/4`, `Android*`, `iOS`, `Mac*`, `Windows` ] )
+        await press_chip( page, `iOS` )
+        await press_chip( page, `Windows` )
+        assert.deepEqual( ( await switches( page ) ).slice( 4 ), [ `Devices*` ] )
+        await press_chip( page, `Devices` )
+        assert.deepEqual( ( await switches( page ) ).slice( 4 ), [ `Devices`, `Android`, `iOS`, `Mac`, `Windows` ] )
+        await press_chip( page, `Devices` )
+        // The hint line names the chip last touched
+        assert.match( await text_of( page, `dialog [aria-live="polite"]` ), /Devices · Every device kind/ )
+
+        // Advanced: AGENTS.md chip, a port (bad one refused inline), env group off
+        await page.$eval( `dialog [aria-controls="launch-advanced"]`, button => button.click() )
+        await press_chip( page, `No host AGENTS.md` )
+        // Ignoring host setup drops ~/.babysitrc too: no env chips; back on for the env pick
+        assert.equal( await page.$( `dialog #env-label` ), null )
+        await press_chip( page, `No host AGENTS.md` )
+        await page.type( `dialog [aria-label="Add port"]`, `70000` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForFunction( () => document.querySelector( `dialog [role="alert"]` )?.textContent.includes( `1–65535` ) )
+        await page.$eval( `dialog [aria-label="Add port"]`, input => input.select() )
+        await page.keyboard.type( `8080:80` )
+        // Enter adds the port; it never launches
+        await page.keyboard.press( `Enter` )
+        await page.waitForFunction( () => document.querySelector( `dialog [aria-label="Remove port 8080:80"]` ) )
+        assert.equal( host_posts( `launch` ).filter( request => request.body.ports ).length, 0 )
+        await press_chip( page, `Cloudflare` )
+        assert.match( await text_of( page, `dialog [aria-controls="launch-advanced"]` ), /ports 8080:80 · 2 env excluded/ )
+
+        // Host runtime turns off what a container brings
+        await press_chip( page, `Host runtime` )
+        // Disabled chips stay tappable and say why in the hint line
+        await press_chip( page, `Docker` )
+        assert.match( await text_of( page, `dialog [aria-live="polite"]` ), /Docker · Not with Host runtime/ )
+        assert.equal( await page.$eval( `dialog [aria-label="Switches"] button[aria-disabled="true"]`, button => button.textContent.trim() ), `Docker` )
+        await press_chip( page, `Host runtime` )
+
+        await click_text( page, `dialog button`, `Launch` )
+        const launch = await posted( request => request.body?.kind === `launch` && request.body.ports )
+        assert.deepEqual( launch.body.ports, [ `8080:80` ] )
+        assert.deepEqual( launch.body.env_exclude, [ `CF_API_TOKEN`, `STRIPE_SECRET_KEY` ] )
+        assert.equal( launch.body.adb, true )
+        assert.equal( launch.body.windows, true )
+        assert.equal( launch.body.ignore_host_agents_md, false )
+        assert.equal( launch.body.host, false )
+    } )
+
+    await step( `restart opens a sheet prefilled with the session; Enter restarts with the picks`, async () => {
+        await go( page, `/t/th-question` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        await page.keyboard.down( COMMAND )
+        await page.keyboard.press( `k` )
+        await page.keyboard.up( COMMAND )
+        await page.keyboard.type( `Restart` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForSelector( `dialog[open] [aria-label="Switches"]` )
+        assert.match( await text_of( page, `dialog[open] h2` ), /Restart · Pick a database/ )
+        // Clone and runtime are fixed: no Clone chip, no Sandbox
+        assert.deepEqual( await switches( page ), [ `YOLO*`, `Loop`, `Docker`, `Devices`, `Android`, `iOS`, `Mac`, `Windows` ] )
+        assert.doesNotMatch( await text_of( page, `dialog[open] [aria-label="Mode"]` ), /Sandbox/ )
+        await page.waitForFunction( () => document.activeElement?.textContent.trim() === `Restart` )
+
+        await press_chip( page, `Docker` )
+        await press_chip( page, `Mac` )
+        await page.$eval( `dialog[open] input[role="switch"]`, input => input.click() )
+        await page.$eval( `dialog[open] button[type="submit"]`, button => button.focus() )
+        await page.keyboard.press( `Enter` )
+        const restart = await posted( request => request.body?.kind === `restart` && request.body.mac )
+        assert.equal( restart.body.babysit_id, `bs-question` )
+        assert.equal( restart.body.docker, true )
+        assert.equal( restart.body.yolo, true )
+        assert.equal( restart.body.adb, false )
+        assert.equal( restart.body.continue, true )
+        // Known launch facts go back as they were; clone, host and untouched env never travel
+        assert.deepEqual( restart.body.ports, [] )
+        assert.equal( restart.body.dns, `cf-malware` )
+        assert.equal( `env_exclude` in restart.body, false )
+        assert.equal( `clone` in restart.body, false )
+        assert.equal( `host` in restart.body, false )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+    } )
+
+    await step( `restart on a sandbox thread explains and offers a new thread instead`, async () => {
+        await go( page, `/t/th-limit` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        await page.keyboard.down( COMMAND )
+        await page.keyboard.press( `k` )
+        await page.keyboard.up( COMMAND )
+        await page.keyboard.type( `Restart` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForFunction( () => document.querySelector( `dialog[open]` )?.textContent.includes( `keep no conversation` ) )
+        assert.equal( await page.$( `dialog[open] [aria-label="Switches"]` ), null )
+        await click_text( page, `dialog[open] button`, `New thread here` )
+        await page.waitForSelector( `dialog [aria-label="Repo: dolist, change"]` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+    } )
+
+    await step( `restart on an older dispatcher (no launch_options) restarts at once, no sheet`, async () => {
+        fixture.set_fleet( { host_features: [ `prompts`, `sections`, `loop_countdown`, `muted` ] } )
+        await go( page, `/t/th-question` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        const before = host_posts( `restart` ).length
+        await page.keyboard.down( COMMAND )
+        await page.keyboard.press( `k` )
+        await page.keyboard.up( COMMAND )
+        await page.keyboard.type( `Restart` )
+        await page.keyboard.press( `Enter` )
+        const sent = await posted( request => request.body?.kind === `restart` && !( `mode` in request.body ) )
+        assert.equal( host_posts( `restart` ).length, before + 1 )
+        assert.equal( await page.$( `dialog[open] [aria-label="Switches"]` ), null )
+        assert.deepEqual( Object.keys( sent.body ).filter( key => ![ `protocol`, `request_id`, `created_at` ].includes( key ) ).sort(), [ `babysit_id`, `epoch`, `kind` ] )
+        fixture.set_fleet( { host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options` ] } )
     } )
 
     await step( `new thread sheet: a long repo name truncates, never widens the sheet (desktop and phone)`, async () => {
@@ -1042,7 +1266,8 @@ try {
         await page.waitForFunction( () => location.pathname === `/` && document.querySelector( `main section[aria-label="Working"]` ) )
         // Three columns: running and waiting share Working
         assert.deepEqual( await page.$$eval( `main section[aria-label]`, sections => sections.map( section => section.getAttribute( `aria-label` ) ) ), [ `Needs you`, `Working`, `Idle` ] )
-        // The Loops chip lives in the sidebar only; the board header has Brief and New thread
+        // The Loops chip lives in the sidebar only; the board header has New thread
+        assert.equal( await page.$( `main header button::-p-text(Brief)` ), null )
         assert.equal( await page.$( `main button::-p-text(Loops)` ), null )
         assert.ok( await page.$( `section[aria-labelledby="needs-heading"] button::-p-text(Loops)` ) )
         // Density is gone: no palette command
@@ -1052,6 +1277,10 @@ try {
         await page.waitForSelector( `dialog[open] input` )
         await page.type( `dialog[open] input`, `density` )
         assert.doesNotMatch( await text_of( page, `dialog[open]` ), /Density/ )
+        // The brief is gone: no palette command either
+        await page.click( `dialog[open] input`, { count: 3 } )
+        await page.type( `dialog[open] input`, `brief` )
+        assert.doesNotMatch( await text_of( page, `dialog[open]` ), /Open brief/i )
         await page.keyboard.press( `Escape` )
 
         // ⌘B on Apple, Ctrl+B elsewhere goes to the board, even from the composer. The
@@ -1129,6 +1358,12 @@ try {
         assert.doesNotMatch( panel, /Sort|Group by repo/ )
         assert.match( panel, /Select threads/ )
         await page.keyboard.press( `Escape` )
+        // Its view validator predates loop_countdown: view patches leave the key out
+        await page.$eval( `button[aria-label="Group Threads by repo"]`, button => button.click() )
+        const view = ( await posted( request => request.body?.kind === `prefs` && request.body.patch.view ) ).body.patch.view
+        assert.equal( `loop_countdown` in view, false )
+        await page.$eval( `button[aria-label="Group Threads by repo"]`, button => button.click() )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.group_repo === true )
     } )
 
     await step( `sections: Loops and Archive sort and group on their own`, async () => {
@@ -1215,6 +1450,10 @@ try {
         assert.deepEqual( loops.sort(), [ `th-triage`, `th-wait` ] )
         // Loops leave the repo groups
         assert.equal( await page.$( `section[aria-labelledby="threads-heading"] [data-thread="th-wait"]` ), null )
+        // Loops glyph their live state like threads (th-wait waits on background work); at rest, unread or not, the loop glyph
+        const loop_state = thread => page.$eval( `section[aria-labelledby="loops-heading"] li[data-thread="${ thread }"]`, item => item.dataset.state )
+        assert.equal( await loop_state( `th-wait` ), `waiting` )
+        assert.equal( await loop_state( `th-triage` ), `loop` )
         // Near midnight the next run is tomorrow and gains a date ("next Dec 3 12:01 AM")
         assert.match( await text_of( page, `section[aria-labelledby="loops-heading"]` ), /next (?:\w{3} \d{1,2} )?\d{1,2}:\d{2}/ )
 
@@ -1408,18 +1647,85 @@ try {
         await page.waitForFunction( () => document.querySelector( `section[aria-label="Note to self"] p` )?.textContent === `check the deploy` )
     } )
 
-    await step( `thread header: archive + red close instead of ⓘ and pin; menu leads with where we're at, nests groups, archive/close up front`, async () => {
+    await step( `header note icon and n open the editor; saved note lights the icon, clamps to two lines, links, sidebar mark + hover peek`, async () => {
+        await go( page, `/t/th-done` )
+        await page.waitForSelector( `header button[aria-label="Add note (n)"]` )
+        await page.click( `header button[aria-label="Add note (n)"]` )
+        await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
+        const long = `Swipe threshold felt too twitchy on iPhone mini. Try 80px before shipping. Ask about icon sizes and whether the deck should wrap. Spec: https://example.com/swipe-spec. `.repeat( 3 ).trim()
+        await page.$eval( `section[aria-label="Note to self"] textarea[data-note]`, ( field, value ) => {
+            Object.getOwnPropertyDescriptor( HTMLTextAreaElement.prototype, `value` ).set.call( field, value )
+            field.dispatchEvent( new Event( `input`, { bubbles: true } ) )
+        }, long )
+        await click_text( page, `section[aria-label="Note to self"] button`, `Save` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.notes?.[ `th-done` ]?.text === long )
+        // The icon turns into "Edit note", the note shows two lines with Show all, and links click through
+        await page.waitForSelector( `header button[aria-label="Edit note (n)"]` )
+        await page.waitForSelector( `section[aria-label="Note to self"] p[data-clamped]` )
+        assert.ok( await page.$( `section[aria-label="Note to self"] a[href="https://example.com/swipe-spec"]` ) )
+        await click_text( page, `section[aria-label="Note to self"] button`, `Show all` )
+        await page.waitForFunction( () => !document.querySelector( `section[aria-label="Note to self"] p[data-clamped]` ) )
+        await click_text( page, `section[aria-label="Note to self"] button`, `Show less` )
+        await page.waitForSelector( `section[aria-label="Note to self"] p[data-clamped]` )
+
+        // Keyboard focus on a link hidden by the clamp expands the note
+        // A real Tab from Clear (focus-visible), not a scripted focus
+        await page.focus( `section[aria-label="Note to self"] [title="Delete the note"]` )
+        await page.keyboard.press( `Tab` )
+        assert.equal( await page.evaluate( () => document.activeElement?.getAttribute( `href` ) ), `https://example.com/swipe-spec` )
+        await page.waitForFunction( () => !document.querySelector( `section[aria-label="Note to self"] p[data-clamped]` ) )
+        await click_text( page, `section[aria-label="Note to self"] button`, `Show less` )
+
+        // Sidebar rows carry a note mark. The open thread's row shows no peek (its post-it is on screen)
+        await page.waitForSelector( `[data-sidebar] [data-thread="th-done"] [data-note-mark]` )
+        await page.hover( `[data-sidebar] [data-thread="th-done"] strong` )
+        await new Promise( resolve => setTimeout( resolve, 600 ) )
+        assert.equal( await page.$( `[data-note-peek]` ), null )
+
+        // Another row's peek: title, facts and the note, standing in for the tooltip; scrolling hides it
+        await page.hover( `[data-sidebar] [data-thread="th-stuck"] strong` )
+        await page.waitForFunction( () => document.querySelector( `[data-note-peek]` )?.textContent.includes( `check the deploy` ) )
+        assert.match( await text_of( page, `[data-note-peek]` ), /Fix cast session sync drift/ )
+        await page.$eval( `[data-sidebar]`, sidebar => sidebar.dispatchEvent( new Event( `scroll` ) ) )
+        await page.waitForFunction( () => !document.querySelector( `[data-note-peek]` ) )
+        await page.mouse.move( 900, 600 )
+
+        // n opens the editor on the open thread (outside a field)
+        await page.evaluate( () => document.activeElement?.blur() )
+        await page.keyboard.press( `n` )
+        await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
+        assert.equal( await page.$eval( `section[aria-label="Note to self"] textarea[data-note]`, field => field.value ), long )
+        await click_text( page, `section[aria-label="Note to self"] button`, `Cancel` )
+    } )
+
+    await step( `notes on a host without long_notes cap at 500 (editor and archive dialog)`, async () => {
+        fixture.set_fleet( { host_features: [ `prompts`, `sections` ] } )
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `header button[aria-label="Add note (n)"]` )
+        await page.waitForFunction( () => !document.querySelector( `[data-note-sticky]` ) )
+        await page.click( `header button[aria-label="Add note (n)"]` )
+        await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
+        assert.equal( await page.$eval( `section[aria-label="Note to self"] textarea[data-note]`, field => field.maxLength ), 500 )
+        await click_text( page, `section[aria-label="Note to self"] button`, `Cancel` )
+        fixture.set_fleet( { host_features: [ `prompts`, `sections`, `long_notes` ] } )
+        await page.click( `header button[aria-label="Add note (n)"]` )
+        await page.waitForFunction( () => document.querySelector( `section[aria-label="Note to self"] textarea[data-note]` )?.maxLength === 2_000 )
+        await click_text( page, `section[aria-label="Note to self"] button`, `Cancel` )
+    } )
+
+    await step( `thread header: note + red close instead of ⓘ, pin and archive; menu leads with where we're at, nests groups, archive/close up front`, async () => {
         await go( page, `/t/th-ask` )
         await page.waitForSelector( `[aria-label="Timeline"]` )
         const header = await page.$$eval( `header button`, buttons => buttons.map( button => button.getAttribute( `aria-label` ) ) )
-        assert.ok( header.includes( `Archive` ) && header.includes( `Close` ) )
+        assert.ok( header.includes( `Add note (n)` ) && header.includes( `Close` ) )
+        assert.ok( !header.includes( `Archive` ) )
         assert.ok( !header.includes( `Pin` ) && !header.includes( `Unpin` ) )
         assert.equal( await page.$( `main header [aria-label="Thread info"]` ), null )
         // Agent and model in words, effort as a mono chip; no monogram ring
         assert.equal( await text_of( page, `main header [data-agent]` ), `Claude Opushigh` )
         assert.equal( await page.$eval( `main header [data-agent] code`, chip => chip.textContent ), `high` )
         assert.equal( await page.$( `main header [role="img"][aria-label="Claude"]` ), null )
-        // Close is destructive: it wears the danger color, Archive does not
+        // Close is destructive: it wears the danger color, the note icon does not
         const colors = await page.evaluate( () => {
             const button = label => [ ...document.querySelectorAll( `header button` ) ].find( element => element.getAttribute( `aria-label` ) === label )
             const probe = document.createElement( `span` )
@@ -1427,10 +1733,10 @@ try {
             document.body.append( probe )
             const danger = getComputedStyle( probe ).color
             probe.remove()
-            return { danger, close: getComputedStyle( button( `Close` ) ).color, archive: getComputedStyle( button( `Archive` ) ).color }
+            return { danger, close: getComputedStyle( button( `Close` ) ).color, note: getComputedStyle( button( `Add note (n)` ) ).color }
         } )
         assert.equal( colors.close, colors.danger )
-        assert.notEqual( colors.archive, colors.danger )
+        assert.notEqual( colors.note, colors.danger )
         await page.click( `[aria-label="Thread actions"]` )
         const top = await page.$$eval( `[role="menu"] > [role="menuitem"]`, items => items.map( item => item.dataset.item || item.dataset.group ) )
         assert.deepEqual( top, [ `where`, `Organise`, `Session`, `archive`, `close` ] )
@@ -1718,6 +2024,67 @@ try {
         await fallback.waitForFunction( () => document.body.textContent.includes( `Queue docs renamed` ), { timeout: 8_000 } )
         fixture.set_sse( true )
         await fallback.close()
+    } )
+
+    await step( `snooze: right-click → Snooze ▸ → Idle with a chip, chip unsnoozes, Pick time… parses, wakes on top, opening clears`, async () => {
+        const page = await open_page( { width: 1400 } )
+        await go( page, `/` )
+        await page.waitForSelector( `[aria-label="Needs you"] [data-thread="th-question"]` )
+
+        // Right-click a board card → Snooze ▸ → 1 hour
+        await page.click( `[aria-label="Needs you"] [data-thread="th-question"]`, { button: `right` } )
+        await page.click( `[role=menu] [data-item="snooze"]` )
+        await page.click( `[role=menu] [data-item="snooze-1h"]` )
+        const set = await posted( request => request.body?.kind === `prefs` && request.body.patch?.snooze?.[ `th-question` ] )
+        const until = Date.parse( set.body.patch.snooze[ `th-question` ].until )
+        assert.ok( Math.abs( until - Date.now() - 3_600_000 ) < 60_000, `1 hour from now` )
+        await page.waitForSelector( `[aria-label="Idle"] [data-thread="th-question"] [data-snooze] button` )
+        assert.ok( !await page.$( `#needs-heading + ul [data-thread="th-question"]` ), `left the sidebar's Needs you` )
+
+        // Right-clicking a snoozed card still opens the full thread menu, not the chip's
+        await page.click( `[aria-label="Idle"] [data-thread="th-question"]`, { button: `right` } )
+        await page.waitForSelector( `[role=menu] [data-item="snooze"]` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `[role=menu]` ) )
+
+        // The chip opens the same choices with Unsnooze on top
+        await page.click( `[aria-label="Idle"] [data-thread="th-question"] [data-snooze] button` )
+        await page.click( `[role=menu] [data-item="unsnooze"]` )
+        await page.waitForSelector( `[aria-label="Needs you"] [data-thread="th-question"]` )
+
+        // Pick time…: typed text reads back live, Enter snoozes
+        await page.click( `[aria-label="Needs you"] [data-thread="th-question"]`, { button: `right` } )
+        await page.click( `[role=menu] [data-item="snooze"]` )
+        await page.click( `[role=menu] [data-item="snooze-pick"]` )
+        await page.type( `#snooze-when`, `3h` )
+        await page.waitForFunction( () => document.querySelector( `dialog[open] p[aria-live]` )?.textContent.includes( `in 3h` ) )
+        await page.keyboard.press( `Enter` )
+        await page.waitForSelector( `[aria-label="Idle"] [data-thread="th-question"]` )
+        // The fake dispatcher answers late: let it store the 3h snooze before time "passes"
+        await wait_until( () => Date.parse( fixture.state.prefs.snooze?.[ `th-question` ]?.until ) > Date.now() + 2 * 3_600_000, `host stores the 3h snooze` )
+
+        // Time passes on the host: it wakes on top of Needs you as "Snooze ended"
+        fixture.remote_prefs( { snooze: { 'th-question': { until: new Date( Date.now() - 1_000 ).toISOString() } } } )
+        await page.waitForFunction( () => document.querySelector( `[aria-label="Needs you"] [data-thread]` )?.dataset.thread === `th-question` && document.querySelector( `[aria-label="Needs you"] [data-thread] [data-state="woke"]` ) )
+        assert.ok( !await page.$( `[aria-label="Idle"] [data-thread="th-question"]` ), `out of Idle once awake` )
+
+        // Opening it retires the reminder
+        await go( page, `/t/th-question` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch?.snooze?.[ `th-question` ] === null )
+        await wait_until( () => !Object.keys( fixture.state.prefs.snooze ).length, `opening clears the woken snooze` )
+
+        // The device's own timer wakes them, one after the other, with no push from the host
+        const soon = offset => ( { until: new Date( Date.now() + offset ).toISOString() } )
+        fixture.remote_prefs( { snooze: { 'th-ask': soon( 2_000 ), 'th-stuck': soon( 4_000 ) } } )
+        await go( page, `/` )
+        await page.waitForSelector( `[aria-label="Idle"] [data-thread="th-stuck"]` )
+        // Offline: no SSE, no polling, no new snapshot. Only the device's wake timer can move them
+        await page.setOfflineMode( true )
+        const woke = thread => page.waitForSelector( `[aria-label="Needs you"] [data-thread="${ thread }"] [data-state="woke"]`, { timeout: 8_000 } )
+        await woke( `th-ask` )
+        await woke( `th-stuck` )
+        await page.setOfflineMode( false )
+        await page.close()
     } )
 
     assert.deepEqual( errors, [] )

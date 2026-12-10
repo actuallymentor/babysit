@@ -7,6 +7,7 @@ import { execFileSync } from 'child_process'
 import { host_python, ingest_source as ingest_thread, ingest_thread as ingest_archive, reduce_records } from '../src/threads/ingest.js'
 import { read_journal, read_thread_meta } from '../src/threads/journal.js'
 import { base_host } from '../src/system_prompt/index.js'
+import { iso_time, stamp_plan } from '../src/threads/plan.js'
 
 const run_python = host_python( { run_command: async ( command, args ) => execFileSync( command, args, { encoding: `utf8` } ) } )
 
@@ -65,6 +66,8 @@ describe( `journal ingester: Claude`, () => {
         const meta = read_thread_meta( `t`, store )
         expect( meta.tools.map( tool => [ tool.name, tool.target ] ) ).toEqual( [ [ `Read`, `/workspace/login.js` ], [ `TodoWrite`, `` ] ] )
         expect( meta.plan ).toEqual( [ { text: `write test`, status: `active` }, { text: `run it`, status: `pending` } ] )
+        // Stamped with the transcript time of the todo write, not when ingest ran
+        expect( meta.plan_at ).toBe( new Date( at ).toISOString() )
         expect( meta.stats.input_tokens ).toBe( 440 )
 
         // Replay from scratch: nothing duplicates
@@ -178,6 +181,15 @@ describe( `reduce_records`, () => {
         expect( first.entries.map( entry => entry.kind ) ).toEqual( [ `user` ] )
         const second = reduce_records( [ { type: `user`, id: `3`, text: `status?` } ], first.position )
         expect( second.entries.map( entry => [ entry.kind, entry.text ] ) ).toEqual( [ [ `reply`, `working` ], [ `user`, `status?` ] ] )
+    } )
+
+    it( `keeps every todo write in order with its time, so a repeat keeps the real change's stamp`, () => {
+        const todo = ( at, status ) => ( { type: `plan`, at, items: [ { text: `a`, status: `completed` }, { text: `b`, status } ] } )
+        const { plan, plans } = reduce_records( [ todo( `2026-12-01T10:00:00Z`, `in_progress` ), todo( `2026-12-01T11:00:00Z`, `completed` ), todo( `2026-12-01T12:00:00Z`, `completed` ) ] )
+        expect( plan ).toEqual( [ { text: `a`, status: `done` }, { text: `b`, status: `done` } ] )
+        // Folded like ingest does: the finishing write at 11:00 owns the stamp, the 12:00 repeat doesn't move it
+        const meta = plans.reduce( ( current, { plan: next, at } ) => ( { ...current, ...stamp_plan( current, next, iso_time( at ) ) } ), {} )
+        expect( meta.plan_at ).toBe( `2026-12-01T11:00:00.000Z` )
     } )
 
 } )

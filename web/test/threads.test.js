@@ -154,7 +154,7 @@ test( `thread-era state fields are normalized and old monitors get safe defaults
         assert.equal( summary.needs, `ask` )
         assert.equal( summary.blocked, `auth` )
         assert.equal( summary.ready, true )
-        assert.deepEqual( summary.queue, { count: 1, paused: true, next_at: null, uncertain: 1 } )
+        assert.deepEqual( summary.queue, { count: 1, paused: true, next_at: null, loop_at: null, loop_idle_s: null, uncertain: 1 } )
         // Row facts: repo_key falls back to the workspace hash, junk times drop
         assert.deepEqual( [ summary.repo_key, summary.forked_from, summary.model, summary.effort, summary.account ], [ `0123456789abcdef`, `thread-0`, `opus`, `high`, `work` ] )
         assert.equal( summary.preview.length, 200 )
@@ -172,7 +172,7 @@ test( `thread-era state fields are normalized and old monitors get safe defaults
         const old = ( await env.call( `/api/sessions`, { cookie } ) ).body.sessions[ 0 ]
         assert.deepEqual( [ old.thread_id, old.needs, old.ready, old.blocked, old.summary, old.capabilities ], [ null, null, null, null, null, [] ] )
         assert.equal( old.loop, null, `monitors before 2.18.2 publish no loop verdict` )
-        assert.deepEqual( old.queue, { count: 0, paused: false, next_at: null, uncertain: 0 } )
+        assert.deepEqual( old.queue, { count: 0, paused: false, next_at: null, loop_at: null, loop_idle_s: null, uncertain: 0 } )
         assert.deepEqual( [ old.model, old.preview, old.repo_key ], [ null, null, null ] )
         assert.deepEqual( old.stats, {} )
     } finally {
@@ -186,14 +186,18 @@ test( `published documents: cookie and bearer read, 404 until published, auth re
     const env = await start_server()
     try {
         const cookie = await env.login()
-        const paths = [ `/api/fleet`, `/api/asks`, `/api/brief`, `/api/prefs`, `/api/results`, `/api/threads/thread-1` ]
+        const paths = [ `/api/fleet`, `/api/asks`, `/api/prefs`, `/api/results`, `/api/threads/thread-1` ]
         writeFileSync( join( env.fixture, `api-keys.json` ), JSON.stringify( { protocol: 1, keys: [ { name: `grafana`, token_sha256: sha256( `bsk_one` ) } ] } ) )
         const bearer = { headers: { Authorization: `Bearer bsk_one` } }
 
         for( const path of paths ) assert.equal( ( await env.call( path ) ).status, 401, `${ path } needs auth` )
         for( const path of paths ) assert.equal( ( await env.call( path, { cookie } ) ).status, 404, `${ path } unpublished` )
 
-        for( const name of [ `fleet`, `asks`, `brief`, `prefs`, `results` ] ) write_json( join( env.state_dir, `host`, `${ name }.json` ), { name, protocol: 1 } )
+        for( const name of [ `fleet`, `asks`, `prefs`, `results` ] ) write_json( join( env.state_dir, `host`, `${ name }.json` ), { name, protocol: 1 } )
+        // The brief is retired: a stale copy on disk is never served
+        write_json( join( env.state_dir, `host`, `brief.json` ), { name: `brief`, protocol: 1 } )
+        assert.equal( ( await env.call( `/api/brief`, { cookie } ) ).status, 404 )
+        assert.equal( ( await env.call( `/api/brief`, bearer ) ).status, 404 )
         write_json( join( env.state_dir, `threads`, `thread-1.json` ), { entries: [], protocol: 1, thread_id: `thread-1` } )
         // Wrong protocol is never served
         write_json( join( env.state_dir, `threads`, `thread-2.json` ), { protocol: 9 } )

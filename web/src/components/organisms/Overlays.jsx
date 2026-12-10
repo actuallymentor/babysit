@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, CornerDownLeft, Delete, Keyboard, Plus, TextCursorInput, X } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, CornerDownLeft, Delete, Keyboard, Plus, StickyNote, TextCursorInput, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { MenuItems } from '../molecules/Popover.jsx'
+import { NoteText } from '../molecules/NoteText.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
-import { BriefPanel } from './BriefPanel.jsx'
 import { NewThreadSheet } from './NewThreadSheet.jsx'
 import { Palette } from './Palette.jsx'
 import { PromptsSheet } from './PromptsSheet.jsx'
+import { RestartSheet } from './RestartSheet.jsx'
+import { SnoozeSheet } from './SnoozeSheet.jsx'
 import { LABEL_PALETTE, drop_typing, move_account, set_notify, toggle_label, type_keys } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
+import { note_cap } from '../../modules/notes.js'
 import { dismiss_toast, set_ui, use_store, watch_session } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
 import { accepts_keys, key_of, text_batches } from '../../modules/terminal_keys.js'
@@ -21,14 +24,15 @@ import { MAC } from '../../modules/format.js'
 
 // ── Toasts ──────────────────────────────────────────────────────────
 
+// Top-center: clear of the composer and the mobile tab bar
 const ToastStack = styled.div`
-    bottom: calc(max(1rem, env(safe-area-inset-bottom)) + var(--tab-height, 0px));
     display: grid;
     gap: 0.5rem;
     left: 50%;
     max-width: calc(100vw - 2rem);
     pointer-events: none;
     position: fixed;
+    top: max(1rem, env(safe-area-inset-top));
     transform: translateX(-50%);
     width: 26rem;
     z-index: 60;
@@ -73,13 +77,31 @@ const NoteField = styled.label`
     textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); outline: none; }
 `
 
+// What a confirm is about to send, verbatim: label + text per prompt
+const Prompts = styled.ol`
+    display: grid;
+    gap: 0.5rem;
+    list-style: none;
+    margin: 0;
+    max-height: 40vh;
+    overflow-y: auto;
+    padding: 0;
+
+    small { color: var(--muted); display: block; font-size: 0.75rem; font-weight: 600; margin-bottom: 0.125rem; }
+    p { background: var(--background); border: 1px solid var(--line); border-radius: 0.5rem; margin: 0; overflow-wrap: anywhere; padding: 0.5rem 0.625rem; white-space: pre-wrap; }
+`
+
 /**
  * Yes/no sheet. With `confirm.note` (a string, maybe empty) it also offers a
  * "Note to self" field and resolves `{ note }` on confirm instead of `true`.
+ * `confirm.prompts` (`[{ label, text }]`) shows what will be sent, verbatim.
  */
 function Confirm( { confirm } ) {
     const with_note = typeof confirm.note === `string`
     const [ note, set_note ] = useState( confirm.note || `` )
+    // The host's cap: an existing longer note loads as is, a changed one over the cap can't archive yet
+    const cap = note_cap( use_model().fleet, use_store( state => state.received_at > 0 ) )
+    const too_long = with_note && note !== confirm.note && note.trim().length > cap
     const finish = answer => {
         set_ui( { confirm: null } )
         confirm.resolve( answer && with_note ? { note } : answer )
@@ -87,18 +109,22 @@ function Confirm( { confirm } ) {
     const Primary = confirm.danger ? DangerButton : Button
     return <Sheet close={ () => finish( false ) } title={ confirm.title } width="26rem">
         { confirm.body && <p style={ { margin: 0 } }>{ confirm.body }</p> }
+        { confirm.prompts?.length > 0 && <Prompts aria-label="Prompts to send">
+            { confirm.prompts.map( ( prompt, index ) => <li key={ index }><small>{ prompt.label }</small><p>{ prompt.text }</p></li> ) }
+        </Prompts> }
         { with_note && <NoteField>
             <span>Note to self (optional, only you see it)</span>
-            <textarea data-note maxLength={ 500 } onChange={ event => set_note( event.target.value ) } onKeyDown={ event => {
+            <textarea data-note maxLength={ cap } onChange={ event => set_note( event.target.value ) } onKeyDown={ event => {
                 if( event.key === `Enter` && ( event.metaKey || event.ctrlKey ) ) {
                     event.preventDefault()
-                    finish( true )
+                    if( !too_long ) finish( true )
                 }
             } } placeholder="What still needs doing?" value={ note } />
+            { too_long && <small role="alert">Notes on this host hold { cap } characters; shorten it to archive.</small> }
         </NoteField> }
         <Actions>
             <Button $quiet onClick={ () => finish( false ) } type="button">Cancel</Button>
-            <Primary data-autofocus data-confirm onClick={ () => finish( true ) } type="button">{ confirm.action }</Primary>
+            <Primary data-autofocus data-confirm disabled={ too_long } onClick={ () => finish( true ) } type="button">{ confirm.action }</Primary>
         </Actions>
     </Sheet>
 }
@@ -389,9 +415,31 @@ function Terminal( { session, typing: start_typing } ) {
 
 // ── Phone long-press menu ───────────────────────────────────────────
 
+// Touch has no hover: the thread's note sits on top of its long-press menu
+const MenuNote = styled.section`
+    background: var(--note);
+    border-radius: 0.5rem;
+    color: var(--note-text);
+    display: grid;
+    font-size: 0.875rem;
+    gap: 0.125rem;
+    margin: 0 0 0.75rem;
+    max-height: 30vh;
+    overflow-wrap: anywhere;
+    overflow-y: auto;
+    padding: 0.5rem 0.75rem;
+    white-space: pre-wrap;
+
+    b { align-items: center; display: flex; font-size: 0.6875rem; gap: 0.375rem; letter-spacing: 0.04em; text-transform: uppercase; }
+    svg { height: 0.875rem; width: 0.875rem; }
+    p { margin: 0; }
+    a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+`
+
 function RowMenu( { row } ) {
     const navigate = useNavigate()
     return <Sheet close={ () => set_ui( { menu: null } ) } title={ row.name } width="24rem">
+        { row.note && <MenuNote aria-label="Note to self"><b><StickyNote aria-hidden="true" strokeWidth={ 1.75 } />Note to self</b><p><NoteText text={ row.note } /></p></MenuNote> }
         <div role="menu" aria-label={ `Actions for ${ row.name }` }>
             <MenuItems done={ () => set_ui( { menu: null } ) } items={ thread_menu( row, { navigate } ) } />
         </div>
@@ -416,6 +464,7 @@ export const SHORTCUTS = [
     [ `Enter`, `Open the highlighted thread` ],
     [ `e`, `Done: mark read, then the next one that needs you` ],
     [ `c`, `New thread` ],
+    [ `n`, `Add or edit the open thread's note to self` ],
     [ `/`, `Search threads` ],
     [ MAC ? `⌘K` : `Ctrl+K`, `Command palette` ],
     [ MAC ? `⌘B` : `Ctrl+B`, `Board` ],
@@ -443,12 +492,13 @@ export function Overlays() {
 
     return <>
         { ui.sheet && <NewThreadSheet prefill={ ui.sheet } /> }
-        { ui.brief && <BriefPanel /> }
         { ui.palette && <Palette /> }
         { ui.help && <Help /> }
         { ui.prompts && <PromptsSheet /> }
         { ui.labels && <Labels thread_id={ ui.labels } /> }
         { ui.notify && <Notify thread_id={ ui.notify } /> }
+        { ui.restart && session_of( ui.restart ) && <RestartSheet key={ session_of( ui.restart ).epoch } session={ session_of( ui.restart ) } /> }
+        { ui.snooze && row_of( ui.snooze ) && <SnoozeSheet row={ row_of( ui.snooze ) } /> }
         { ui.account && session_of( ui.account ) && <Account session={ session_of( ui.account ) } /> }
         { ui.terminal && session_of( ui.terminal ) && <Terminal session={ session_of( ui.terminal ) } typing={ ui.typing } /> }
         { ui.menu && row_of( ui.menu ) && <RowMenu row={ row_of( ui.menu ) } /> }

@@ -22,9 +22,12 @@ export const MAX_LABEL_CHARACTERS = 32
 export const MAX_LABELS = 64
 export const MAX_PINS = 64
 // Notes to self: one post-it per thread, merged per thread (null deletes)
-export const MAX_NOTE_CHARACTERS = 500
+export const MAX_NOTE_CHARACTERS = 2_000
 export const MAX_NOTES = 200
 export const MAX_NOTES_PER_PATCH = 50
+// Snoozes: stored per thread, merged per id; woken ones linger until opened
+export const MAX_SNOOZES = 200
+export const MAX_SNOOZES_PER_PATCH = 50
 export const MAX_KEYS = 32
 export const MAX_ATTACHMENTS = 4
 export const MAX_QUEUE_ITEMS = 50
@@ -34,6 +37,9 @@ export const MAX_REPORT_CONTEXT_CHARACTERS = 8_000
 // Custom status report instructions (web prefs `report_prompt`)
 export const MAX_REPORT_PROMPT_CHARACTERS = 4_000
 export const MAX_PROMPTS = 32
+// Muted reply patterns (web prefs `muted`): plain text or /regex/flags
+export const MAX_MUTED = 32
+export const MAX_MUTED_CHARACTERS = 200
 export const ATTACHMENT_MAX_BYTES = 5 * 1_024 * 1_024
 export const UPLOAD_MAX_FILES = 20
 export const UPLOAD_MAX_TOTAL_BYTES = 50 * 1_024 * 1_024
@@ -63,17 +69,28 @@ export const KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c`, `left`, `ri
 export const is_key = key => is_one_of( key, KEYS ) || is_char_key( key )
 export const is_char_key = key => typeof key === `string` && [ ...key ].length === 1 && !UNSAFE_INPUT_TEXT.test( key ) && !/[\t\n]/.test( key )
 
-export const QUEUE_OPS = [ `add`, `update`, `remove`, `move`, `pause`, `resume`, `clear`, `ack_uncertain` ]
+export const QUEUE_OPS = [ `add`, `update`, `remove`, `move`, `pause`, `resume`, `clear`, `ack_uncertain`, `run_loop` ]
 export const QUEUE_TRIGGERS = [ `idle`, `at`, `repeat` ]
 // now = a person's Send now: skips the idle settle and unreadable screens, never a dialog
 export const QUEUE_BUSY = [ `wait`, `interrupt`, `now` ]
 export const QUEUE_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
+// A repeat item's own wait after idle (seconds): 30s to a day
+export const LOOP_IDLE_RANGE = [ 30, 86_400 ]
 
 export const HOST_KINDS = [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue` ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 // Container DNS presets (src/docker/dns.js)
 export const DNS = [ `cf-malware`, `cf-general`, `host`, `google` ]
+// Device kinds a launch can grant (src/devices/kinds.js); the web's Devices chip sends all four
+export const DEVICE_KINDS = [ `adb`, `ios`, `mac`, `windows` ]
+// Switches a web launch or restart may set (fleet `host_features` has `launch_options`)
+export const LAUNCH_SWITCHES = [ `yolo`, `clone`, `loop`, `docker`, ...DEVICE_KINDS, `ignore_host_agents_md`, `host` ]
+// A restart keeps agent, clone and runtime; the rest may change
+// Clone and runtime are fixed per conversation; looping follows the thread queue's repeat item
+export const RESTART_SWITCHES = LAUNCH_SWITCHES.filter( key => ![ `clone`, `host`, `loop` ].includes( key ) )
+const PORT = /^\d{1,5}(?::\d{1,5})?$/
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 export const NOTIFY_LEVELS = [ `needs`, `turn`, `mute` ]
 export const ASK_OPS = [ `respond`, `dismiss` ]
 export const DELIVER = [ `idle`, `now` ]
@@ -82,8 +99,8 @@ export const REPORT_ROLES = [ `user`, `assistant` ]
 export const VIEW_SORTS = [ `recent`, `state` ]
 // Per-section sorts under prefs `sections` (mirrors web/src/modules/sections.js)
 export const SECTION_SORTS = { needs: [ `rank`, `recent` ], loops: [ `next`, `recent`, `state` ], archive: [ `archived`, `wake`, `size` ] }
-// Round 5 view toggles: where-we're-at rail, loops and quiet threads in Needs you / board
-export const VIEW_FLAGS = [ `where_rail`, `include_loops`, `include_quiet` ]
+// View toggles: where-we're-at rail, loops and quiet threads in Needs you / board, sidebar loop countdown
+export const VIEW_FLAGS = [ `where_rail`, `include_loops`, `include_quiet`, `loop_countdown` ]
 
 // The editable half of the status report prompt: tone, focus, language. The
 // monitor always adds the grounding rule, the thread's records and the answer
@@ -206,15 +223,15 @@ export const validate_report_fields = request => {
 
 /**
  * Validate a queue item as the web or CLI submits it (no host-owned state).
- * @param {Object} item - `{ id, text, trigger, at?, busy? }`
+ * @param {Object} item - `{ id, text, trigger, at?, busy?, idle_s? }`
  * @param {Object} [options]
  * @param {boolean} [options.partial=false] - Updates may omit fields except `id`
  * @returns {Object} The item
  */
 export const validate_queue_item = ( item, { partial = false } = {} ) => {
 
-    const fields = [ `text`, `trigger`, `at`, `busy` ]
-    exact_keys( item, partial ? [ `id` ] : [ `id`, `text`, `trigger` ], partial ? fields : [ `at`, `busy` ], `queue item` )
+    const fields = [ `text`, `trigger`, `at`, `busy`, `idle_s` ]
+    exact_keys( item, partial ? [ `id` ] : [ `id`, `text`, `trigger` ], partial ? fields : [ `at`, `busy`, `idle_s` ], `queue item` )
 
     if( !is_identifier( item.id ) ) fail( `Invalid queue item id` )
     if( item.text !== undefined ) checked_text( item.text, { what: `Queue item` } )
@@ -222,6 +239,9 @@ export const validate_queue_item = ( item, { partial = false } = {} ) => {
     if( item.busy !== undefined && !is_one_of( item.busy, QUEUE_BUSY ) ) fail( `Unsupported busy policy` )
     if( item.at !== undefined ) checked_time( item.at )
     if( !partial && item.trigger === `at` && item.at === undefined ) fail( `A timed item needs a time` )
+    // null clears a repeat item's own wait back to the launch default
+    const [ min_idle, max_idle ] = LOOP_IDLE_RANGE
+    if( item.idle_s !== undefined && item.idle_s !== null && !( Number.isInteger( item.idle_s ) && item.idle_s >= min_idle && item.idle_s <= max_idle ) ) fail( `Loop wait must be ${ min_idle }s to ${ max_idle / 3_600 }h` )
 
     return item
 
@@ -238,7 +258,7 @@ export const validate_queue_op = body => {
 
     if( body.op === `add` ) validate_queue_item( body.item )
     if( body.op === `update` ) validate_queue_item( body.item, { partial: true } )
-    if( [ `remove`, `move`, `ack_uncertain` ].includes( body.op ) && !is_identifier( body.item_id ) ) fail( `Invalid queue item id` )
+    if( [ `remove`, `move`, `ack_uncertain`, `run_loop` ].includes( body.op ) && !is_identifier( body.item_id ) ) fail( `Invalid queue item id` )
     if( body.op === `move` && ( !Number.isInteger( body.to ) || body.to < 0 || body.to >= MAX_QUEUE_ITEMS ) ) fail( `Invalid queue position` )
     if( body.op === `ack_uncertain` && !is_one_of( body.resolution, [ `resend`, `drop` ] ) ) fail( `Choose resend or drop` )
 
@@ -255,20 +275,69 @@ const QUEUE_OP_KEYS = {
     resume: [ [ `op` ], [] ],
     clear: [ [ `op` ], [] ],
     ack_uncertain: [ [ `op`, `item_id`, `resolution` ], [] ],
+    run_loop: [ [ `op`, `item_id` ], [] ],
 }
 
 // ── Prefs ───────────────────────────────────────────────────────────
+
+// Muted reply pattern problems, or null. Mirrors web/src/modules/muted.js
+// `pattern_error`: plain text needs a letter or digit; a /regex/ takes flags
+// i/m/s/u only and keeps to the grammar a browser can run safely (it can't
+// interrupt a regex): one quantifier of any kind and never on a group, four `|`,
+// no backreferences
+const MUTED_REGEX = /^\/(.+)\/([a-z]*)$/s
+const regex_risk = source => {
+    if( /\\[1-9]|\\k</.test( source ) ) return `Muted regex has a backreference`
+    const plain = source.replace( /\\./g, `_` ).replace( /\[[^\]]*\]/g, `_` ).replace( /\(\?(<?[=!]|<[^>]*>|:)?/g, `(` )
+    if( /\)[*+{]/.test( plain ) ) return `Muted regex has a repeated group`
+    if( ( plain.match( /[*+?]|\{\d*(,\d*)?\}/g ) || [] ).length > 1 ) return `Muted regex has more than one repeat`
+    if( ( plain.match( /\|/g ) || [] ).length > 4 ) return `Muted regex has more than four |`
+    return null
+}
+export const muted_error = pattern => {
+    if( typeof pattern !== `string` || !pattern.trim() || pattern.length > MAX_MUTED_CHARACTERS || pattern.includes( `\n` ) ) return `Invalid muted reply`
+    const regex = pattern.match( MUTED_REGEX )
+    if( !regex ) return /[\p{L}\p{N}]/u.test( pattern ) ? null : `Muted reply needs a letter or digit`
+    const [ , source, flags ] = regex
+    if( !/^[imsu]*$/.test( flags ) ) return `Muted regex flags: i, m, s, u only`
+    const risk = regex_risk( source )
+    if( risk ) return risk
+    try {
+        new RegExp( source, flags )
+        return null
+    } catch {
+        return `Invalid muted regex`
+    }
+}
+
+/**
+ * Whether a reply matches a muted pattern list: plain text when the reply IS
+ * exactly that text (literal; surrounding whitespace ignored), a /regex/ on replies
+ * up to 500 characters. Mirrors web/src/modules/muted.js `muted_by`; the host
+ * uses it to keep muted turns from marking a session unread.
+ * @param {string[]} patterns - Prefs `muted`
+ * @param {string} text - Reply text
+ * @returns {boolean}
+ */
+export const muted_reply = ( patterns, text ) => {
+    if( typeof text !== `string` || !text || !Array.isArray( patterns ) ) return false
+    return patterns.filter( pattern => !muted_error( pattern ) ).some( pattern => {
+        const regex = pattern.match( MUTED_REGEX )
+        if( !regex ) return text.length <= pattern.length + 64 && text.trim() === pattern.trim()
+        return text.length <= 500 && new RegExp( regex[1], regex[2] ).test( text )
+    } )
+}
 
 /**
  * Validate a preferences patch. Every top-level key replaces that key.
  * `notes` is the exception: it merges per thread, and `null` deletes one.
  * `report_prompt`: custom status report instructions, `null` restores the default.
- * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, last_active_at, brief_seen_at, report_prompt, prompts, last_prompt }`
+ * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, report_prompt, prompts, last_prompt, muted }`
  * @returns {Object} The patch
  */
 export const validate_prefs_patch = patch => {
 
-    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `last_active_at`, `brief_seen_at`, `report_prompt`, `prompts`, `last_prompt` ], `preferences` )
+    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `report_prompt`, `prompts`, `last_prompt`, `muted`, `snooze` ], `preferences` )
     if( !Object.keys( patch ).length ) fail( `Empty preferences patch` )
 
     if( patch.pins !== undefined ) {
@@ -303,6 +372,17 @@ export const validate_prefs_patch = patch => {
             if( note.at !== undefined ) checked_time( note.at )
         }
     }
+    // Snooze: thread_id → { until } snoozes (or moves) it, null clears it; merged per id by the host
+    if( patch.snooze !== undefined ) {
+        if( !is_object( patch.snooze ) || Object.keys( patch.snooze ).length > MAX_SNOOZES_PER_PATCH ) fail( `Invalid snooze` )
+        for( const [ thread_id, entry ] of Object.entries( patch.snooze ) ) {
+            if( !is_identifier( thread_id ) ) fail( `Invalid snooze` )
+            if( entry === null ) continue
+            if( !is_object( entry ) ) fail( `Invalid snooze` )
+            exact_keys( entry, [ `until` ], [], `snooze` )
+            checked_time( entry.until )
+        }
+    }
     if( patch.view !== undefined ) {
         // `density` is gone (round 7, one-line rows only); older clients still
         // spread it into every view patch, so it is accepted and ignored
@@ -332,9 +412,16 @@ export const validate_prefs_patch = patch => {
         }
         if( new Set( patch.prompts.map( prompt => prompt.id ) ).size !== patch.prompts.length ) fail( `Duplicate prompt id` )
     }
+    // Muted replies: the whole list replaces; each pattern once
+    if( patch.muted !== undefined ) {
+        if( !Array.isArray( patch.muted ) || patch.muted.length > MAX_MUTED ) fail( `Invalid muted replies` )
+        for( const pattern of patch.muted ) {
+            const error = muted_error( pattern )
+            if( error ) fail( error )
+        }
+        if( new Set( patch.muted ).size !== patch.muted.length ) fail( `Duplicate muted reply` )
+    }
     if( patch.last_prompt !== undefined && patch.last_prompt !== null && !is_identifier( patch.last_prompt ) ) fail( `Invalid last prompt` )
-    if( patch.last_active_at !== undefined ) checked_time( patch.last_active_at )
-    if( patch.brief_seen_at !== undefined ) checked_time( patch.brief_seen_at )
     if( patch.report_prompt !== undefined && patch.report_prompt !== null ) checked_chars( patch.report_prompt, MAX_REPORT_PROMPT_CHARACTERS, `Report prompt` )
 
     return patch
@@ -392,12 +479,12 @@ export const validate_monitor_request = request => {
 // ── Host requests ───────────────────────────────────────────────────
 
 const HOST_SHAPES = {
-    launch: [ [ `repo_key`, `agent` ], [ `mode`, `yolo`, `clone`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `preset_id` ] ],
+    launch: [ [ `repo_key`, `agent` ], [ `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns`, `message`, `preset_id` ] ],
     close: [ [ `babysit_id`, `epoch` ], [] ],
     resume: [ [ `thread_id` ], [] ],
     recover: [ [ `babysit_id` ], [] ],
     dismiss: [ [ `babysit_id` ], [] ],
-    restart: [ [ `babysit_id`, `epoch` ], [ `force` ] ],
+    restart: [ [ `babysit_id`, `epoch` ], [ `force`, `mode`, ...RESTART_SWITCHES, `ports`, `env_exclude`, `account`, `dns`, `continue` ] ],
     freeze: [ [ `babysit_id`, `epoch` ], [ `unfreeze` ] ],
     archive: [ [ `babysit_id`, `epoch` ], [] ],
     wake: [ [ `thread_id` ], [ `text`, `wake_at` ] ],
@@ -408,6 +495,23 @@ const HOST_SHAPES = {
     notify: [ [ `thread_id`, `level` ], [] ],
     ask: [ [ `ask_id`, `op` ], [ `text`, `deliver` ] ],
     queue: [ [ `thread_id`, `op` ], [ `item`, `item_id`, `to`, `resolution` ] ],
+}
+
+/**
+ * Values shared by launch and restart: mode, account, DNS, ports, env exclusions.
+ * @param {Object} request - Host request
+ */
+const checked_launch_options = request => {
+    if( request.mode !== undefined && !is_one_of( request.mode, MODES ) ) fail( `Unsupported mode` )
+    if( request.account !== undefined ) checked_name( request.account, `Account` )
+    if( request.dns !== undefined && !is_one_of( request.dns, DNS ) ) fail( `Unsupported DNS preset` )
+    const { ports, env_exclude } = request
+    const in_range = port => port.split( `:` ).every( part => +part >= 1 && +part <= 65_535 )
+    if( ports !== undefined && ( !Array.isArray( ports ) || ports.length > 32 || !ports.every( port => typeof port === `string` && PORT.test( port ) && in_range( port ) ) ) ) fail( `Invalid ports` )
+    // Docker binds each host port once: a second mapping would fail after the close
+    const host_ports = ( ports || [] ).map( port => Number( port.split( `:` )[ 0 ] ) )
+    if( new Set( host_ports ).size !== host_ports.length ) fail( `Duplicate host port` )
+    if( env_exclude !== undefined && ( !Array.isArray( env_exclude ) || env_exclude.length > 256 || !env_exclude.every( key => typeof key === `string` && ENV_NAME.test( key ) ) ) ) fail( `Invalid env exclusions` )
 }
 
 /**
@@ -430,19 +534,19 @@ export const validate_host_request = request => {
     for( const key of [ `babysit_id`, `epoch`, `thread_id`, `repo_key`, `preset_id`, `ask_id` ] ) {
         if( request[ key ] !== undefined && !is_identifier( request[ key ] ) ) fail( `Invalid ${ key.replace( `_`, ` ` ) }` )
     }
-    for( const key of [ `yolo`, `clone`, `loop`, `docker`, `force`, `unfreeze` ] ) {
-        if( request[ key ] !== undefined && typeof request[ key ] !== `boolean` ) fail( `Invalid ${ key }` )
+    for( const key of [ ...LAUNCH_SWITCHES, `force`, `unfreeze`, `continue` ] ) {
+        if( request[ key ] !== undefined && typeof request[ key ] !== `boolean` ) fail( `Invalid ${ key.replaceAll( `_`, ` ` ) }` )
     }
+    if( kind === `launch` || kind === `restart` ) checked_launch_options( request )
 
     if( kind === `launch` ) {
         if( !is_one_of( request.agent, AGENTS ) ) fail( `Unsupported agent` )
-        if( request.mode !== undefined && !is_one_of( request.mode, MODES ) ) fail( `Unsupported mode` )
         if( request.clone && request.mode && request.mode !== `regular` ) fail( `Clone needs regular mode` )
         if( request.name !== undefined ) checked_name( request.name )
-        if( request.account !== undefined ) checked_name( request.account, `Account` )
-        if( request.dns !== undefined && !is_one_of( request.dns, DNS ) ) fail( `Unsupported DNS preset` )
         if( request.message !== undefined ) checked_text( request.message )
     }
+    // Sandbox mounts no conversation storage: the resumed agent would start blank
+    if( kind === `restart` && request.mode === `sandbox` ) fail( `Sandbox has no conversation storage; a restart would lose the conversation` )
     if( kind === `wake` ) {
         if( request.text !== undefined ) checked_text( request.text, { what: `Message` } )
         // null clears a scheduled wake; a time sets one
