@@ -5,7 +5,7 @@ import { log } from 'mentie'
 import { AccessStore, ApiKeyStore, cookie_value, LoginLimiter, SessionStore } from './auth.js'
 import { artifact_prefixed, create_artifact_handler, is_artifact_target } from './artifacts.js'
 import { BridgeStore } from './bridge.js'
-import { ARTIFACT_ID, REQUEST_ID, ATTACHMENT_MAX_BYTES } from './protocol.js'
+import { REQUEST_ID, ATTACHMENT_MAX_BYTES } from './protocol.js'
 import { StreamHub } from './stream.js'
 import { security_headers } from './headers.js'
 
@@ -160,7 +160,7 @@ const HOST_DOCUMENTS = { '/api/asks': `asks`, '/api/brief': `brief`, '/api/fleet
 const SESSION_ID = `([A-Za-z0-9-]+)`
 
 /** GET endpoints, shared by browser sessions and API keys. */
-const read_route = ( request, response, pathname, identity, { artifacts, bridge, hub, revalidate } ) => {
+const read_route = ( request, response, pathname, identity, { bridge, hub, revalidate } ) => {
 
     if( pathname === `/api/me` ) return json( response, 200, { role: identity.role } )
     if( pathname === `/api/sessions` ) return json( response, 200, bridge.overview() )
@@ -175,15 +175,6 @@ const read_route = ( request, response, pathname, identity, { artifacts, bridge,
     if( HOST_DOCUMENTS[ pathname ] ) {
         const document = bridge.host_file( HOST_DOCUMENTS[ pathname ] )
         return document ? json( response, 200, document ) : json( response, 404, { error: `Not published yet` } )
-    }
-
-    // A fresh view URL for one artifact (e.g. a file link opened in another
-    // cookie jar). Browser sessions only: a key is bound to a login family.
-    const view_match = pathname.match( /^\/api\/artifacts\/([^/]+)\/view$/ )
-    if( view_match ) {
-        if( !ARTIFACT_ID.test( view_match[ 1 ] ) ) return json( response, 404, { error: `Not found` } )
-        if( !identity.family ) return json( response, 403, { error: `View links need a browser session` } )
-        return json( response, 200, { url: `/a/${ view_match[ 1 ] }/~${ artifacts.mint( view_match[ 1 ], identity ) }/` } )
     }
 
     const thread_match = pathname.match( /^\/api\/threads\/([A-Za-z0-9-]+)$/ )
@@ -259,7 +250,7 @@ const api_route = async ( request, response, pathname, stores, config ) => {
     if( bearer ) {
         if( !api_keys.authenticate( bearer ) ) return json( response, 401, { error: `Invalid API key` } )
         if( request.method !== `GET` ) return json( response, 403, { error: `API keys are read-only` } )
-        return read_route( request, response, pathname, { role: `read` }, { artifacts: stores.artifacts, bridge, hub, revalidate: () => api_keys.authenticate( bearer ) } )
+        return read_route( request, response, pathname, { role: `read` }, { bridge, hub, revalidate: () => api_keys.authenticate( bearer ) } )
     }
 
     if( request.method === `POST` && !valid_unsafe_origin( request, config ) ) return json( response, 403, { error: `Origin is not allowed` } )
@@ -292,7 +283,7 @@ const api_route = async ( request, response, pathname, stores, config ) => {
     }
 
     if( request.method === `GET` ) {
-        return read_route( request, response, pathname, identity, { artifacts: stores.artifacts, bridge, hub, revalidate: () => !!authenticated_session( request, sessions, access ) } )
+        return read_route( request, response, pathname, identity, { bridge, hub, revalidate: () => !!authenticated_session( request, sessions, access ) } )
     }
 
     if( request.method === `POST` ) {

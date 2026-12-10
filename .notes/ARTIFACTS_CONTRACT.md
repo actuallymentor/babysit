@@ -64,7 +64,6 @@ The companion authorises `/a/<id>/…` only if `artifacts[].id === id && serving
 - `/a/<id>/~<viewkey>/<path>`: viewkey valid → serve. HTML documents (`.html`) ALSO need the cookie. Expired/invalid key: HTML/navigation → 302 `/a/<id>/<path>`; else 401.
 - `?download` on any file → `Content-Disposition: attachment`.
 - viewkey = `<family>.<exp_base36>.<hmac_b64url>`, HMAC-SHA256(per-process random secret, `id|family|access_id|exp`), exp = min(12 h, session expiry). Valid only while the family isn't revoked and the access id is current. Top-level names starting with `~` are reserved (rejected at publish).
-- `GET /api/artifacts/<id>/view` → `{ url }` pre-minted key URL (cookie sessions only).
 - Bearer read keys: `/a/<id>/<path>` served directly as attachment.
 - `/p/<pid>/` → public shell (static, server-escaped text, no JS): bar "Shared via Babysit · made by an AI agent · view only · expires <date> · Open raw" + sandboxed iframe of `raw/<entry>`. File kinds: the shell shows a Download link instead of an iframe.
 - `/p/<pid>/raw/<path>` → no auth; artifact header set + `X-Robots-Tag: noindex, nofollow`.

@@ -7,7 +7,7 @@ import { Notice } from '../atoms/Notice.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { ArtifactIcon, ArtifactStatus } from '../molecules/ArtifactCard.jsx'
-import { EXPIRY, artifact_url, copy_link, delete_artifact, download_url, expires_at, kind_size, public_of, public_url, publicize, revoke_link, submit_answers } from '../../modules/artifacts.js'
+import { EXPIRY, artifact_url, copy_link, delete_artifact, download_url, expires_at, file_url, kind_size, public_of, public_url, publicize, revoke_link, submit_answers } from '../../modules/artifacts.js'
 import { AGENT_NAMES, ago, day_time, disk_size, duration } from '../../modules/format.js'
 import { force_update } from '../../modules/pwa.js'
 import { set_ui, toast, use_store } from '../../modules/store.js'
@@ -239,6 +239,7 @@ export function ArtifactViewer( { artifact_id } ) {
     const remove = async () => {
         if( await delete_artifact( artifact ) ) close()
     }
+    // Sent: the bar waits for the page's next save. Cancelled or refused: kept for a retry
     const submit = async () => {
         if( await submit_answers( artifact, saved ) ) set_saved( null )
     }
@@ -250,6 +251,8 @@ export function ArtifactViewer( { artifact_id } ) {
     const { link, outdated } = public_of( artifact, model.public_links )
     const preview = artifact.kind !== `file` || PREVIEWS.test( artifact.entry )
     const submitted = artifact.answers === `submitted`
+    // A folder without index.html: every file gets its own download
+    const many = artifact.kind === `file` && artifact.files.length > 1
 
     return <Sheet close={ close } full title={ artifact.title }>
         <Frame ref={ wrap_ref }>
@@ -284,11 +287,20 @@ export function ArtifactViewer( { artifact_id } ) {
                 <Button as="a" download href={ download_url( artifact ) }><Download aria-hidden="true" strokeWidth={ 1.5 } />Download</Button>
             </Missing> }
 
-            { saved && write && !submitted && <Answers aria-label="Answers ready" role="status">
-                <span>Answers ready</span>
-                <Button data-submit onClick={ submit } type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } />Submit</Button>
+            { serving && many && <Files aria-label="Files">
+                { artifact.files.map( file => <li key={ file.path }>
+                    <code>{ file.path }</code>
+                    <span>{ disk_size( file.size ) }</span>
+                    <a download href={ file_url( artifact, file.path ) }>Download</a>
+                </li> ) }
+            </Files> }
+
+            { /* New saves since opening (or since the last submit) offer Submit, or Update once submitted */ }
+            { saved && write && artifact.ask_id && <Answers aria-label="Answers ready" role="status">
+                <span>{ submitted ? `New answers ready` : `Answers ready` }</span>
+                <Button data-submit onClick={ submit } type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } />{ submitted ? `Update answers` : `Submit` }</Button>
             </Answers> }
-            { submitted && <Answers aria-label="Answers submitted" role="status"><span>Answers submitted</span></Answers> }
+            { submitted && !( saved && write ) && <Answers aria-label="Answers submitted" role="status"><span>Answers submitted</span></Answers> }
         </Frame>
     </Sheet>
 }
@@ -305,8 +317,9 @@ const Files = styled.ul`
     padding: 0.25rem 0;
 
     li { display: flex; font-size: 0.8125rem; gap: 0.75rem; justify-content: space-between; padding: 0.25rem 0.75rem; }
-    li code { overflow-wrap: anywhere; }
+    li code { flex: 1; overflow-wrap: anywhere; }
     li span { color: var(--muted); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+    li a { color: var(--primary); flex-shrink: 0; }
 `
 
 const Field = styled.div`

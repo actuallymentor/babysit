@@ -47,6 +47,8 @@ export const copy_from_container = ( { container_id, path, writer, spawn_fn = sp
     const fail = error => {
         if( failure ) return
         failure = error
+        // Close the half-written file now, not when the monitor exits
+        extractor.abort()
         child.kill( `SIGKILL` )
     }
     const timer = setTimeout( () => fail( new Error( `Copying took longer than ${ Math.round( timeout_ms / 1_000 ) }s; publish something smaller` ) ), timeout_ms )

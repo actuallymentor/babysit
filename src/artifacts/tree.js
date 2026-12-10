@@ -1,6 +1,6 @@
 import { createHash } from 'crypto'
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, writeSync } from 'fs'
-import { basename, join } from 'path'
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, writeSync } from 'fs'
+import { basename, dirname, join } from 'path'
 
 import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES } from '../web_bridge/protocol.js'
 
@@ -148,6 +148,13 @@ const copy_file = ( source, path, seen, writer ) => {
     try {
         const stat = fstatSync( fd )
         if( !stat.isFile() || stat.ino !== seen.ino || stat.dev !== seen.dev ) refuse( `${ path } changed while it was being published` )
+
+        // O_NOFOLLOW guards only the last component: a parent directory swapped
+        // for a link after the walk looked at it would redirect the open. The
+        // walk builds paths from a real root, so a clean path is its own
+        // realpath, and that path must still name the file we hold.
+        const now = realpathSync( source ) === source && lstatSync( source )
+        if( !now || now.ino !== stat.ino || now.dev !== stat.dev ) refuse( `${ path } changed while it was being published` )
         out = writer.open_file( path )
         const buffer = Buffer.alloc( READ_CHUNK )
         let length
@@ -175,9 +182,11 @@ const kind_of = stat => stat.isSymbolicLink() ? `a symlink`
  * @param {Object} writer - From create_tree_writer
  * @returns {'file'|'dir'} What the source was
  */
-export const copy_tree = ( source, writer ) => {
+export const copy_tree = ( given, writer ) => {
 
-    const top = lstatSync( source )
+    // Walk from the real path so every built path can be checked against its realpath
+    const top = lstatSync( given )
+    const source = top.isSymbolicLink() ? given : join( realpathSync( dirname( given ) ), basename( given ) )
     if( top.isFile() ) {
         copy_file( source, valid_relative_path( basename( source ) ), top, writer )
         return `file`

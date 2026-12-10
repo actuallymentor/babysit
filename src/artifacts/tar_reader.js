@@ -142,9 +142,10 @@ export const create_tar_extractor = ( { root_name, writer } ) => {
         if( type === `5` ) {
             if( root_type === `file` ) refuse( `Unexpected archive layout` )
             root_type = `dir`
+            // Directories carry no data: a sized one would stream bytes past the cap
+            if( size ) refuse( `Unexpected archive layout` )
             if( path ) writer.directory( path )
-            remaining = entry_size = size
-            state = size ? `skip` : `header`
+            state = `header`
             return
         }
 
@@ -250,6 +251,12 @@ export const create_tar_extractor = ( { root_name, writer } ) => {
          * The stream ended: it must have ended cleanly.
          * @returns {'file'|'dir'}
          */
+        /** Give up mid-stream: close any half-written file. */
+        abort() {
+            if( file ) file.abort()
+            file = null
+        },
+
         end() {
             if( file ) file.abort()
             if( state !== `done` && !( state === `header` && zero_blocks >= 1 ) ) refuse( `Truncated archive` )

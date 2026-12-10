@@ -110,7 +110,7 @@ export const manifest_version = files => createHash( `sha256` )
  * @returns {{ kind: 'page'|'site'|'file', entry: string }}
  */
 export const classify = ( root_type, files ) => {
-    if( root_type === `file` ) return { kind: /\.html?$/i.test( files[0].path ) ? `page` : `file`, entry: files[0].path }
+    if( root_type === `file` ) return { kind: /\.html$/i.test( files[0].path ) ? `page` : `file`, entry: files[0].path }
     if( files.some( file => file.path === `index.html` ) ) return { kind: `site`, entry: `index.html` }
     return { kind: `file`, entry: files[0].path }
 }

@@ -75,6 +75,7 @@ const HOST_REQUIRED = {
 
 const PAGE_ID = `0a7e5d1c3b9f4e2d8c6a1b0f9e8d7c6b`
 const CSV_ID = `c5f0a1b2c3d4e5f60718293a4b5c6d7e`
+const FOLDER_ID = `f01de2a3b4c5d6e7f8091a2b3c4d5e6f`
 const PUBLIC_ID = `9b8a7f6e5d4c3b2a1908f7e6d5c4b3a2`
 
 // The page's whole SDK is one postMessage; the button saves a pick
@@ -101,7 +102,11 @@ const FIXTURE_CSV = `repo,threads,tokens\nbabysit,12,1840000\ncouchcaster,4,4200
 const ARTIFACT_FILES = {
     [ PAGE_ID ]: { 'index.html': FIXTURE_PAGE },
     [ CSV_ID ]: { 'usage.csv': FIXTURE_CSV },
+    // A folder without index.html: kind file, entry = first path
+    [ FOLDER_ID ]: { 'logs/run #1.txt': `run 1: ok\n`, 'logs/summary.txt': `1 run, 0 failures\n` },
 }
+
+const folder_files = Object.entries( ARTIFACT_FILES[ FOLDER_ID ] ).map( ( [ path, body ] ) => ( { path, size: body.length } ) )
 
 const version_of = id => createHash( `sha256` ).update( `${ id }:v1` ).digest( `hex` )
 
@@ -115,6 +120,11 @@ const seed_artifacts = now => [
         id: CSV_ID, thread_id: `th-ask`, babysit_id: `bs-ask`, agent: `claude`, title: `Token usage by repo`, kind: `file`, entry: `usage.csv`,
         files: [ { path: `usage.csv`, size: FIXTURE_CSV.length } ], bytes: FIXTURE_CSV.length, version: version_of( CSV_ID ),
         created_at: iso( now, 20 ), ask_id: null, answers: `none`, serving: true,
+    },
+    {
+        id: FOLDER_ID, thread_id: `th-ask`, babysit_id: `bs-ask`, agent: `claude`, title: `Run logs`, kind: `file`, entry: folder_files[ 0 ].path,
+        files: folder_files, bytes: folder_files.reduce( ( sum, { size } ) => sum + size, 0 ), version: version_of( FOLDER_ID ),
+        created_at: iso( now, 30 ), ask_id: null, answers: `none`, serving: true,
     },
 ]
 
@@ -995,7 +1005,8 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             }
 
             if( body.op === `submit` ) {
-                if( artifact.answers !== `waiting` ) throw failure( 409, `This page doesn't take answers now` )
+                // Like the host: a resubmit overwrites the answers and tells the agent again
+                if( !artifact.ask_id ) throw failure( 409, `This page doesn't take answers` )
                 Object.assign( artifact, { answers: `submitted` } )
                 if( ask ) Object.assign( ask, { status: `resolved`, response: `Decisions answered`, delivery: { state: `queued`, thread_id: ask.thread_id } } )
                 add_entry( artifact.thread_id, `event`, `Answers to "${ artifact.title }" queued for idle`, { type: `queue` } )
@@ -1049,7 +1060,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         if( !artifact ) return send_artifact( response, 404, `Not found`, `404.txt` )
         if( !artifact.serving ) return send_artifact( response, 410, `This thread is closed. Resume it to view.`, `410.txt` )
         if( !rest.startsWith( `~fixture/` ) ) {
-            response.writeHead( 302, { ...ARTIFACT_HEADERS, Location: `/a/${ id }/~fixture/${ rest || artifact.entry }${ url.search }` } )
+            response.writeHead( 302, { ...ARTIFACT_HEADERS, Location: `/a/${ id }/~fixture/${ rest || artifact.entry.split( `/` ).map( encodeURIComponent ).join( `/` ) }${ url.search }` } )
             return response.end()
         }
         const path = decodeURIComponent( rest.slice( `~fixture/`.length ) )

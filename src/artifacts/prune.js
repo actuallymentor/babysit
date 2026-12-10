@@ -15,7 +15,8 @@ import { mutate_artifact_index, read_artifact_index, remove_answers, remove_tree
  */
 
 const DAY_MS = 24 * 60 * 60 * 1_000
-const RECLAIMABLE = [ `closed`, `unknown` ]
+// Only threads known to be closed: unknown liveness never deletes
+const RECLAIMABLE = [ `closed` ]
 
 const default_seams = {
     root: ARTIFACTS_DIR,
@@ -23,7 +24,8 @@ const default_seams = {
     threads_root: THREADS_DIR,
     bridge_dir: WEB_BRIDGE_DIR,
     sessions: () => list_stored_sessions(),
-    live_tmux: async () => new Set( ( await list_sessions() ).map( session => session.name ) ),
+    // strict: a tmux failure throws instead of looking like "nothing is live"
+    live_tmux: async () => new Set( ( await list_sessions( { strict: true } ) ).map( session => session.name ) ),
 }
 
 const state_reader = async seams => thread_states( group_threads( seams.sessions() ), await seams.live_tmux(), seams.threads_root )

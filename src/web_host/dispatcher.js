@@ -232,13 +232,19 @@ export const create_dispatcher = ( {
     }
 
     // Delete: index first (the web stops serving), then files, answers and ask. Public links stay
+    // Deleting is withdrawing: its public link goes too (republishing keeps
+    // the old link, which stays listed under Settings → Public links)
     const delete_artifact = request => {
         let removed = null
+        let links = []
         mutate_artifact_index( document => {
             removed = document.artifacts.find( artifact => artifact.id === request.artifact_id ) || null
             document.artifacts = document.artifacts.filter( artifact => artifact !== removed )
+            links = removed ? document.public.filter( link => link.artifact_id === removed.id ) : []
+            document.public = document.public.filter( link => !links.includes( link ) )
         }, artifact_store )
         if( !removed ) refuse( `That artifact no longer exists` )
+        links.forEach( link => remove_tree( bridge_paths.public, link.public_id ) )
         remove_tree( bridge_paths.artifacts, removed.id )
         remove_answers( removed.id, artifact_store )
         close_ask( removed )

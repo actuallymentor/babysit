@@ -21,8 +21,11 @@ const encode_path = path => path.split( `/` ).map( encodeURIComponent ).join( `/
 /** The viewer's (and New tab's) address: the server picks the entry. */
 export const artifact_url = artifact => `/a/${ artifact.id }/`
 
-/** A download of the entry file (`?download` → attachment). */
-export const download_url = artifact => `/a/${ artifact.id }/${ encode_path( artifact.entry ) }?download`
+/** A download of one of its files (`?download` → attachment). */
+export const file_url = ( artifact, path ) => `/a/${ artifact.id }/${ encode_path( path ) }?download`
+
+/** A download of the entry file. */
+export const download_url = artifact => file_url( artifact, artifact.entry )
 
 /** The public shell anyone with the link can open. */
 export const public_url = public_id => `${ location.origin }/p/${ public_id }/`
@@ -73,7 +76,7 @@ export const copy_link = async url => {
 
 /** Delete after a confirm; resolves true when the request went out. */
 export const delete_artifact = async artifact => {
-    const sure = await confirm( { title: `Delete "${ artifact.title }"?`, body: `Its files are removed for good and its links stop working.`, action: `Delete`, danger: true } )
+    const sure = await confirm( { title: `Delete "${ artifact.title }"?`, body: `Deletes the files and its answers. Its public link (if any) stops working too.`, action: `Delete`, danger: true } )
     if( !sure ) return false
     await host( `artifact`, { artifact_id: artifact.id, op: `delete` }, `Delete ${ artifact.title }` ).catch( report )
     return true
@@ -87,15 +90,27 @@ export const revoke_link = async link => {
 
 /**
  * Submit what the page saved: shows the exact JSON, then sends that frozen copy.
+ * Resubmitting overwrites the earlier answers and tells the agent again.
  * @param {Object} artifact
  * @param {Object} state - The page's latest `babysit:save` state
+ * @returns {Promise<boolean>} true once sent; false when cancelled or refused,
+ *   so the viewer keeps the answers for a retry
  */
 export const submit_answers = async ( artifact, state ) => {
+
     // Frozen now: later saves from the page can't change what you approved
     const payload = Object.freeze( structuredClone( state ) )
-    const sure = await confirm( { title: `Submit answers?`, body: `The agent receives exactly this:`, code: JSON.stringify( payload, null, 2 ), action: `Submit` } )
-    if( sure ) await host( `artifact`, { artifact_id: artifact.id, op: `submit`, payload }, `Submit answers` ).catch( report )
-    return sure
+    const again = artifact.answers === `submitted`
+    const sure = await confirm( { title: again ? `Update answers?` : `Submit answers?`, body: `The agent receives exactly this:`, code: JSON.stringify( payload, null, 2 ), action: again ? `Update` : `Submit` } )
+    if( !sure ) return false
+
+    try {
+        await host( `artifact`, { artifact_id: artifact.id, op: `submit`, payload }, again ? `Update answers` : `Submit answers` )
+        return true
+    } catch ( error ) {
+        report( error )
+        return false
+    }
 }
 
 /** Publish (or refresh) the frozen public copy of the version on screen. */

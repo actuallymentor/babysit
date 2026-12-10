@@ -307,15 +307,6 @@ test( `view keys: valid, tampered, expired, wrong id, logout, rotation`, async (
         const logout = await fetch( `${ server.origin }/api/logout`, { headers: { Cookie: cookie, Origin: server.origin }, method: `POST` } )
         assert.equal( logout.status, 200 )
         assert.equal( ( await server.get( `${ base }style.css` ) ).status, 401 )
-
-        // Fresh view URL API (browser sessions only)
-        const cookie_two = cookie_header( await server.login() )
-        const minted = await fetch( `${ server.origin }/api/artifacts/${ SITE }/view`, { headers: { Cookie: cookie_two } } )
-        const { url } = await minted.json()
-        assert.match( url, new RegExp( `^/a/${ SITE }/~[^/]+/$` ) )
-        assert.equal( ( await server.get( `${ url }style.css` ) ).status, 200 )
-        const by_key = await fetch( `${ server.origin }/api/artifacts/${ SITE }/view`, { headers: { Authorization: `Bearer api-key` } } )
-        assert.equal( by_key.status, 403 )
     } finally {
         server.stop()
     }

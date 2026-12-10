@@ -174,7 +174,7 @@ export const delivery_text = ask => `This is a response to your note: ${ ask.tex
 /**
  * Claim pending deliveries for one live thread. A thread takes its own
  * answers; answers whose asking thread is not live go to the first live
- * thread of the repo that asks. The claim and the caller's enqueue are two
+ * thread of the repo that asks (except page answers, which wait for theirs). The claim and the caller's enqueue are two
  * writes: the caller enqueues with the ask id as queue item id, so a crash
  * between them is repaired by `orphaned_claims` on the next start.
  * @param {string} repo_key - Repository key
@@ -188,8 +188,11 @@ export const claim_deliveries = ( repo_key, thread_id, { live_threads, root = AS
 
     let claimed = []
     mutate_asks( repo_key, document => {
+        // A page's answers stay with the thread that published it: only it can
+        // read them (`babysit artifact answers` is thread-scoped). It gets them
+        // when it is resumed or woken.
         claimed = document.asks.filter( ask => ask.delivery?.state === `pending`
-            && ( ask.thread_id === thread_id || !live_threads.has( ask.thread_id ) ) )
+            && ( ask.thread_id === thread_id || !ask.artifact_id && !live_threads.has( ask.thread_id ) ) )
         for( const ask of claimed ) ask.delivery = { ...ask.delivery, state: `queued`, thread_id, gen: ( ask.delivery.gen || 0 ) + 1, claimed_at: new Date( now() ).toISOString() }
     }, root )
 

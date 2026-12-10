@@ -583,6 +583,7 @@ try {
 
     const PAGE = `0a7e5d1c3b9f4e2d8c6a1b0f9e8d7c6b`
     const CSV = `c5f0a1b2c3d4e5f60718293a4b5c6d7e`
+    const FOLDER = `f01de2a3b4c5d6e7f8091a2b3c4d5e6f`
     const PUBLIC = `9b8a7f6e5d4c3b2a1908f7e6d5c4b3a2`
     const close_dialog = label => page.click( `dialog[open][aria-label="${ label }"] > header [aria-label="Close"]` )
     const no_dialog = label => page.waitForFunction( name => !document.querySelector( `dialog[open][aria-label="${ name }"]` ), {}, label )
@@ -614,11 +615,35 @@ try {
         assert.ok( frame, `the artifact frame loaded` )
         await ( await frame.waitForSelector( `#pick-a` ) ).click()
         await page.waitForSelector( `[aria-label="Answers ready"]` )
+
+        // A refused submit keeps the answers, ready for a retry
+        const refuse = request => request.method() === `POST` && new URL( request.url() ).pathname === `/api/host`
+            ? request.respond( { status: 400, contentType: `application/json`, body: JSON.stringify( { error: `Refused for the test` } ) } )
+            : request.continue()
+        await page.setRequestInterception( true )
+        page.on( `request`, refuse )
+        await page.click( `[data-submit]` )
+        await page.click( `[data-confirm]` )
+        await page.waitForFunction( () => /Refused for the test/.test( document.body.textContent ) )
+        page.off( `request`, refuse )
+        await page.setRequestInterception( false )
+        await page.waitForSelector( `[aria-label="Answers ready"] [data-submit]` )
+
         await page.click( `[data-submit]` )
         assert.deepEqual( JSON.parse( await text_of( page, `[data-code]` ) ), { pick: `A` } )
         await page.click( `[data-confirm]` )
         const submit = await posted( request => request.body?.kind === `artifact` && request.body.op === `submit` )
         assert.deepEqual( { artifact_id: submit.body.artifact_id, payload: submit.body.payload }, { artifact_id: PAGE, payload: { pick: `A` } } )
+        await page.waitForSelector( `[aria-label="Answers submitted"]` )
+
+        // A new save after submitting offers Update answers, which resubmits
+        await ( await frame.waitForSelector( `#pick-b` ) ).click()
+        await page.waitForSelector( `[aria-label="Answers ready"] [data-submit]` )
+        assert.match( await text_of( page, `[aria-label="Answers ready"] [data-submit]` ), /Update answers/ )
+        await page.click( `[data-submit]` )
+        await page.click( `[data-confirm]` )
+        const update = await posted( request => request.body?.kind === `artifact` && request.body.op === `submit` && request.body.payload?.pick === `B` )
+        assert.equal( update.body.artifact_id, PAGE )
         await page.waitForSelector( `[aria-label="Answers submitted"]` )
         await close_dialog( `Density options` )
         await no_dialog( `Density options` )
@@ -629,10 +654,10 @@ try {
         await page.click( `[aria-label="Thread actions"]` )
         await page.waitForSelector( `[role="menu"] [data-item="artifacts"]` )
         await page.keyboard.press( `Escape` )
-        await page.click( `[aria-label="Artifacts (2)"]` )
+        await page.click( `[aria-label="Artifacts (3)"]` )
         await page.waitForSelector( `dialog[open][aria-label="Artifacts"] li[data-artifact]` )
         const rows = await page.$$eval( `dialog[open][aria-label="Artifacts"] li[data-artifact]`, items => items.map( item => [ item.dataset.artifact, item.querySelector( `[data-status]` )?.textContent || `` ] ) )
-        assert.deepEqual( rows, [ [ PAGE, `Answers wanted` ], [ CSV, `Public` ] ] )
+        assert.deepEqual( rows, [ [ PAGE, `Answers wanted` ], [ CSV, `Public` ], [ FOLDER, `` ] ] )
         const tab = await page.$eval( `dialog[open] li[data-artifact="${ PAGE }"] a[target="_blank"]`, link => [ link.getAttribute( `href` ), link.rel ] )
         assert.deepEqual( tab, [ `/a/${ PAGE }/`, `noopener` ] )
 
@@ -646,6 +671,21 @@ try {
         await page.waitForSelector( `[aria-label="Timeline"] li[data-artifact="${ CSV }"][data-state="deleted"]` )
         await close_dialog( `Artifacts` )
         await no_dialog( `Artifacts` )
+    } )
+
+    await step( `artifacts: a folder without index.html lists every file with its own download`, async () => {
+        await go( page, `/t/th-ask?artifact=${ FOLDER }` )
+        await page.waitForSelector( `dialog[open][aria-label="Run logs"] [aria-label="Files"] li` )
+        const files = await page.$$eval( `dialog[open][aria-label="Run logs"] [aria-label="Files"] li`, items => items.map( item => [ item.querySelector( `code` ).textContent, item.querySelector( `a[download]` ).getAttribute( `href` ) ] ) )
+        assert.deepEqual( files, [
+            [ `logs/run #1.txt`, `/a/${ FOLDER }/logs/run%20%231.txt?download` ],
+            [ `logs/summary.txt`, `/a/${ FOLDER }/logs/summary.txt?download` ],
+        ] )
+        // Each link really serves that file
+        const body = await page.evaluate( href => fetch( href ).then( response => response.text() ), files[ 0 ][ 1 ] )
+        assert.equal( body, `run 1: ok\n` )
+        await close_dialog( `Run logs` )
+        await no_dialog( `Run logs` )
     } )
 
     await step( `artifacts: ?artifact= opens the viewer; Make public shows files, defaults to 7 days, posts the version`, async () => {

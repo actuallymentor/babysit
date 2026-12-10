@@ -27,6 +27,11 @@ import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 
 const MAX_ANSWERS_CHARACTERS = 32_000
 
+// Host-wide quota. Every artifact's file list rides in the one published
+// index the companion reads, so unbounded publishing would push it past its
+// size cap and take every artifact (and public link) offline. Refuse instead.
+export const ARTIFACT_QUOTA = { artifacts: 300, files: 20_000, bytes: 2 * 1_024 ** 3 }
+
 const plural = ( count, noun ) => `${ count } ${ noun }${ count === 1 ? `` : `s` }`
 
 // Where a public origin is known host-side (the compose env, when exported)
@@ -60,7 +65,12 @@ export const host_source = ( session, path ) => {
         throw error
     }
 
-    const roots = [ session_workspace( session ), session_original_workspace( session ), session.run_workspace, control_dir( session.control_id ) ]
+    // Restricted host launches (mudbox/sandbox) may only publish from their
+    // scratch dir: the monitor reads as you, so it must not reach further
+    // than the agent's own sandbox does
+    const restricted = typeof session.run_workspace === `string`
+    const roots = ( restricted ? [ session.run_workspace ] : [ session_workspace( session ), session_original_workspace( session ) ] )
+        .concat( control_dir( session.control_id ) )
         .filter( root => typeof root === `string` && isAbsolute( root ) )
         .flatMap( root => {
             try {
@@ -69,7 +79,9 @@ export const host_source = ( session, path ) => {
                 return []
             }
         } )
-    if( !roots.some( root => inside( real, root ) ) ) throw new Error( `Refusing to publish ${ path }: only files inside this session's workspace can be published` )
+    if( !roots.some( root => inside( real, root ) ) ) throw new Error( restricted
+        ? `Refusing to publish ${ path }: this sandboxed session can only publish from its working directory (copy the files there first)`
+        : `Refusing to publish ${ path }: only files inside this session's workspace can be published` )
 
     return real
 
@@ -109,11 +121,23 @@ export const create_artifact_handler = ( session, { thread_id, on_publish = () =
     const repo = session_original_workspace( session )
     let ask_id = null
 
+    // Undo on any failure below: no orphan tree on disk, no ask for a page that never landed
+    const undo = () => {
+        remove_tree( private_root, id )
+        if( ask_id && repo ) {
+            try {
+                dismiss_ask( repo_key_for( repo ), ask_id, stores.asks )
+            } catch {
+                // Already gone
+            }
+        }
+    }
+
     try {
         if( ask && kind === `file` ) throw new Error( `--ask needs a page: publish an .html file or a folder with index.html` )
         if( ask ) ask_id = add_ask( { repo, thread_id, babysit_id: session.babysit_id, agent: session.agent, text: `Answer the page: ${ title }`, artifact_id: id }, stores.asks ).id
     } catch ( error ) {
-        remove_tree( private_root, id )
+        undo()
         throw error
     }
 
@@ -127,10 +151,21 @@ export const create_artifact_handler = ( session, { thread_id, on_publish = () =
 
     // Latest only: the same path from the same thread replaces what it published before
     let replaced = []
-    mutate_artifact_index( document => {
-        replaced = document.artifacts.filter( item => item.thread_id === thread_id && item.source === source )
-        document.artifacts = [ artifact, ...document.artifacts.filter( item => !replaced.includes( item ) ) ]
-    }, stores.artifacts )
+    try {
+        mutate_artifact_index( document => {
+            replaced = document.artifacts.filter( item => item.thread_id === thread_id && item.source === source )
+            const kept = [ artifact, ...document.artifacts.filter( item => !replaced.includes( item ) ) ]
+            const files = kept.reduce( ( total, item ) => total + item.files.length, 0 )
+            const bytes = kept.reduce( ( total, item ) => total + item.bytes, 0 )
+            if( kept.length > ARTIFACT_QUOTA.artifacts || files > ARTIFACT_QUOTA.files || bytes > ARTIFACT_QUOTA.bytes ) {
+                throw new Error( `Artifact storage is full (${ kept.length - 1 } artifacts, ${ format_bytes( bytes - artifact.bytes ) }). Ask the user to delete old ones in Babysit Web, or run babysit prune` )
+            }
+            document.artifacts = kept
+        }, stores.artifacts )
+    } catch ( error ) {
+        undo()
+        throw error
+    }
 
     for( const old of replaced ) {
         remove_tree( private_root, old.id )

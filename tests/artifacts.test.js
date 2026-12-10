@@ -5,7 +5,10 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync
 import { tmpdir } from 'os'
 import { join } from 'path'
 
-import { add_ask, read_asks, repo_key_for } from '../src/asks/store.js'
+import { add_ask, claim_deliveries, read_asks, repo_key_for, respond_ask } from '../src/asks/store.js'
+
+// Answer an ask so it is pending delivery
+const mutate_asks_delivery = ( repo_key, ask_id, stores ) => respond_ask( repo_key, ask_id, `pointer`, { deliver: `idle`, ...stores } )
 import { closed_artifacts, prune_closed_artifacts } from '../src/artifacts/prune.js'
 import { classify, manifest_version, mutate_artifact_index, read_answers, read_artifact_index, stage_tree } from '../src/artifacts/store.js'
 import { create_tar_extractor } from '../src/artifacts/tar_reader.js'
@@ -81,6 +84,16 @@ const site = parent => {
 // ── Tar reader ──────────────────────────────────────────────────────
 
 describe( `tar reader`, () => {
+
+    it( `refuses a directory entry that carries data (would dodge the byte cap)`, () => {
+        const sized = header( `site/`, { type: `5`, data: Buffer.alloc( 2_048, 1 ) } )
+        expect( () => extract( archive( sized ), `site` ) ).toThrow( /Unexpected archive layout/ )
+    } )
+
+    it( `classifies only .html as a page (.htm is served as a download)`, () => {
+        expect( classify( `file`, [ { path: `a.htm` } ] ).kind ).toBe( `file` )
+        expect( classify( `file`, [ { path: `a.HTML` } ] ).kind ).toBe( `page` )
+    } )
 
     it( `unpacks a tree, strips the top-level dir and hashes every file`, () => {
         site( dir )
@@ -166,6 +179,43 @@ describe( `host copy`, () => {
         const staging = join( dir, `stage` )
         mkdirSync( staging )
         expect( () => copy_tree( join( workspace, `site` ), create_tree_writer( staging ) ) ).toThrow( /assets\/secret.txt is a symlink/ )
+    } )
+
+    it( `scopes restricted host launches to their scratch dir`, () => {
+        const workspace = join( dir, `repo` )
+        const scratch = join( dir, `scratch` )
+        mkdirSync( workspace )
+        mkdirSync( scratch )
+        writeFileSync( join( workspace, `notes.txt` ), `ws` )
+        writeFileSync( join( scratch, `out.csv` ), `a,b` )
+        const session = { runtime: `host`, original_pwd: workspace, run_workspace: scratch }
+        expect( host_source( session, join( scratch, `out.csv` ) ) ).toBe( join( scratch, `out.csv` ) )
+        expect( () => host_source( session, join( workspace, `notes.txt` ) ) ).toThrow( /sandboxed session can only publish from its working directory/ )
+    } )
+
+    it( `refuses a file whose real path left the tree (parent swapped for a link)`, () => {
+        // Simulate the race outcome: the walk built a path whose realpath no
+        // longer matches it, so the opened file is not the one inside the tree
+        const outside = join( dir, `outside` )
+        mkdirSync( join( outside ) )
+        writeFileSync( join( outside, `secret.txt` ), `secret` )
+        const tree = join( dir, `tree` )
+        mkdirSync( join( tree, `sub` ), { recursive: true } )
+        writeFileSync( join( tree, `sub`, `secret.txt` ), `decoy` )
+        const staging = join( dir, `stage-swap` )
+        mkdirSync( staging )
+        const writer = create_tree_writer( staging )
+        // Swap `sub` for a link once the writer creates the matching directory
+        const original_directory = writer.directory
+        writer.directory = path => {
+            original_directory( path )
+            if( path === `sub` ) {
+                rmSync( join( tree, `sub` ), { recursive: true } )
+                symlinkSync( outside, join( tree, `sub` ) )
+            }
+        }
+        expect( () => copy_tree( tree, writer ) ).toThrow( /sub\/secret.txt changed while it was being published/ )
+        expect( existsSync( join( staging, `sub`, `secret.txt` ) ) ).toBe( false )
     } )
 
 } )
@@ -321,6 +371,41 @@ describe( `babysit artifact round trip`, () => {
 
 } )
 
+describe( `publish guards`, () => {
+
+    const host_world = () => {
+        const world = make_world()
+        const workspace = join( dir, `ws` )
+        mkdirSync( workspace )
+        site( workspace )
+        const session = { babysit_id: `b1`, agent: `claude`, runtime: `host`, original_pwd: workspace, control_id: randomUUID() }
+        const publish = create_artifact_handler( session, { thread_id: `t1`, bridge_dir: world.bridge_dir, stores: world.stores, env: {} } )
+        return { world, workspace, publish }
+    }
+
+    it( `refuses past the host quota and leaves no tree or ask behind`, async () => {
+        const { world, workspace, publish } = host_world()
+        // Fill the index to the artifact cap with other threads' entries
+        mutate_artifact_index( document => {
+            document.artifacts = Array.from( { length: 300 }, ( _, index ) => artifact_entry( index.toString( 16 ).padStart( 32, `0` ), `t-other` ) )
+        }, world.stores.artifacts )
+        await expect( publish( { path: join( workspace, `site` ), value: `ask` } ) ).rejects.toThrow( /storage is full/ )
+        expect( readdirSync( world.paths.artifacts ).filter( name => !name.startsWith( `.` ) ) ).toEqual( [] )
+        expect( read_asks( repo_key_for( workspace ), world.stores.asks ).asks.every( ask => ask.status === `dismissed` ) ).toBe( true )
+    } )
+
+    it( `keeps a page's answers on its own thread`, async () => {
+        const { world, workspace, publish } = host_world()
+        await publish( { path: join( workspace, `site` ), value: `ask` } )
+        const { asks } = read_asks( repo_key_for( workspace ), world.stores.asks )
+        mutate_asks_delivery( repo_key_for( workspace ), asks[0].id, world.stores.asks )
+        // t1 is not live; another live thread in the repo must not take it
+        expect( claim_deliveries( repo_key_for( workspace ), `t2`, { live_threads: new Set( [ `t2` ] ), ...world.stores.asks } ) ).toEqual( [] )
+        expect( claim_deliveries( repo_key_for( workspace ), `t1`, { live_threads: new Set( [ `t1`, `t2` ] ), ...world.stores.asks } ) ).toHaveLength( 1 )
+    } )
+
+} )
+
 // ── Publisher ───────────────────────────────────────────────────────
 
 const artifact_entry = ( id, thread_id, extra = {} ) => ( {
@@ -459,17 +544,18 @@ describe( `dispatcher artifacts`, () => {
         expect( existsSync( join( world.paths.public, public_id ) ) ).toBe( false )
         expect( read_artifact_index( world.stores.artifacts ).public.map( link => link.public_id ) ).toEqual( [ second.ref.public_id ] )
 
-        // Deleting the artifact keeps its public link
-        await dispatcher.handle( { kind: `artifact`, artifact_id: artifact.id, op: `delete` } )
-        expect( read_artifact_index( world.stores.artifacts ).artifacts ).toEqual( [] )
-        expect( existsSync( join( world.paths.artifacts, artifact.id ) ) ).toBe( false )
-        expect( existsSync( join( world.paths.public, second.ref.public_id ) ) ).toBe( true )
-        await expect( dispatcher.handle( { kind: `artifact`, artifact_id: artifact.id, op: `delete` } ) ).rejects.toThrow( /no longer exists/ )
-
         await dispatcher.handle( { kind: `public_link`, public_id: second.ref.public_id, op: `revoke` } )
         expect( read_artifact_index( world.stores.artifacts ).public ).toEqual( [] )
         expect( existsSync( join( world.paths.public, second.ref.public_id ) ) ).toBe( false )
         expect( read_journal( `t1`, world.stores.threads ).at( -1 ).text ).toBe( `Revoked public link for "${ artifact.title }"` )
+
+        // Deleting the artifact withdraws its public link too
+        const third = await dispatcher.handle( { kind: `artifact`, artifact_id: artifact.id, op: `publicize`, version: artifact.version, expiry: `24h` } )
+        await dispatcher.handle( { kind: `artifact`, artifact_id: artifact.id, op: `delete` } )
+        expect( read_artifact_index( world.stores.artifacts ) ).toMatchObject( { artifacts: [], public: [] } )
+        expect( existsSync( join( world.paths.artifacts, artifact.id ) ) ).toBe( false )
+        expect( existsSync( join( world.paths.public, third.ref.public_id ) ) ).toBe( false )
+        await expect( dispatcher.handle( { kind: `artifact`, artifact_id: artifact.id, op: `delete` } ) ).rejects.toThrow( /no longer exists/ )
     } )
 
 } )
