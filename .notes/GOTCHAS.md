@@ -441,3 +441,4 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 
 - **web/server/protocol.js is a byte copy of src/web_bridge/protocol.js** — edit both (a diff check is cheap). Fixture dispatcher (web/dev/fixture-server.js) answers late: e2e that mutate `fixture.state` after a POST must poll fixture state, not just `posted()`.
 - **Snooze**: server leaves snoozed threads out of `views.needs`, so the client derives `held` and the post-clear fallback itself (triage build_rows). Timers that depend on time alone need a store tick in their deps: prefs identity doesn't change when only the clock does.
+- **Root lint** (pre-commit) errors on empty `catch {}` (no-empty) and `eslint --fix` reformats staged files: put a comment inside best-effort catches.
