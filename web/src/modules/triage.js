@@ -73,7 +73,7 @@ export const needs_of = ( session, asks = [], view = {} ) => {
  * The one state a glyph shows: a needs reason outranks host status, then a
  * loop, then observed activity.
  */
-export const glyph_state = row => row.pending ? `starting` : row.needs || row.session?.status || ( is_loop( row.session ) ? `loop` : row.session?.activity ) || `closed`
+export const glyph_state = row => row.pending ? `starting` : row.needs || row.held || row.session?.status || ( is_loop( row.session ) ? `loop` : row.session?.activity ) || `closed`
 
 /** Board column for a row; snoozed threads rest in Idle whatever they are doing. */
 export const column_of = row => row.snoozed ? `idle` : row.needs ? `needs` : row.session?.activity === `running` ? `running` : row.session?.activity === `waiting` ? `waiting` : `idle`
@@ -104,10 +104,16 @@ export const build_rows = ( sessions, prefs, asks, server_needs = null, now = Da
     // The server ranks and honours notify levels; derive only for older servers.
     // Toggles re-apply locally so switching one off shows before the host echoes it.
     const server_need = server_needs && server_needs.get( session.session_id )
-    const derived = server_needs ? escalates( session, server_need, prefs.view ) ? server_need : null : needs_of( session, asks, prefs.view )
-    // Snooze applies locally too, so a snooze shows at once and wakes on time between snapshots
+    // The server's `woke` hides the need under it: once cleared here, derive that need locally
+    // until the next status snapshot, so a pending question never drops out of Needs you
+    // The same goes for a snoozed thread, which the server leaves out of `needs` altogether
     const snooze = snooze_state( prefs, session.thread_id, now )
-    const needs = snooze === `snoozed` ? null : snooze === `woke` ? `woke` : derived === `woke` ? null : derived
+    const derived = !server_needs || server_need === `woke` || snooze ? needs_of( session, asks, prefs.view )
+        : escalates( session, server_need, prefs.view ) ? server_need : null
+    // Snooze applies locally too, so a snooze shows at once and wakes on time between snapshots.
+    // The server badge reads the server's clock, this list the device's: a skewed device can
+    // differ by its skew around the wake moment, which is fine
+    const needs = snooze === `snoozed` ? null : snooze === `woke` ? `woke` : derived
     return {
         key: session.thread_id,
         thread_id: session.thread_id,
@@ -120,6 +126,8 @@ export const build_rows = ( sessions, prefs, asks, server_needs = null, now = Da
         notify: prefs.notify[ session.thread_id ] || `needs`,
         // Snoozed: when it wakes (ms); null when not snoozed or already woken
         snoozed: snooze === `snoozed` ? prefs.snooze[ session.thread_id ].until : null,
+        // What it would need without the snooze: shown muted while snoozed, in the tooltip once woken
+        held: snooze ? derived : null,
         pinned: prefs.pins.includes( session.thread_id ),
         labels: prefs.labels[ session.thread_id ] || [],
         recent_at: session.last_activity_at || ( session.last_opened || 0 ) * 1_000,

@@ -515,6 +515,13 @@ export const patch_prefs = patch => {
     } )
 }
 
+// Pending snooze changes over the host copy: `{ until }` sets, null clears
+const apply_snooze = ( snooze = {}, changes = {} ) => {
+    const merged = { ...snooze }
+    Object.entries( changes ).forEach( ( [ thread_id, entry ] ) => entry ? merged[ thread_id ] = entry : delete merged[ thread_id ] )
+    return merged
+}
+
 /** Effective preferences: host copy plus local patches the host has not echoed yet. */
 export const select_prefs = current => {
     const base = current.snapshot?.prefs || normalize_prefs( null )
@@ -530,13 +537,6 @@ export const select_prefs = current => {
     const notes = apply_notes( base.notes, unconfirmed )
     const normalized = normalize_prefs( { ...base, ...patch, notes, view: { ...base.view, ...patch.view }, sections: merge_sections( base.sections, patch.sections ), snooze: apply_snooze( base.snooze, patch.snooze ) } )
     return { ...normalized, last_active_at: patch.last_active_at ? Date.parse( patch.last_active_at ) : base.last_active_at, brief_seen_at: patch.brief_seen_at ? Date.parse( patch.brief_seen_at ) : base.brief_seen_at }
-}
-
-// Pending snooze changes over the host copy: `{ until }` sets, null clears
-const apply_snooze = ( snooze = {}, changes = {} ) => {
-    const merged = { ...snooze }
-    Object.entries( changes ).forEach( ( [ thread_id, entry ] ) => entry ? merged[ thread_id ] = entry : delete merged[ thread_id ] )
-    return merged
 }
 
 const apply_notes = ( notes = {}, changes = {} ) => {

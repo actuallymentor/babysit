@@ -51,6 +51,15 @@ const posted = async ( match, timeout = 5_000 ) => {
     throw new Error( `No matching POST; saw ${ fixture.requests.map( request => `${ request.path } ${ JSON.stringify( request.body ) }` ).join( `\n` ) }` )
 }
 
+/** Poll a Node-side condition (fixture state) until true; throws with the label on timeout. */
+const wait_until = async ( check, label, timeout = 5_000 ) => {
+    const deadline = Date.now() + timeout
+    while( !check() ) {
+        if( Date.now() > deadline ) throw new Error( `Timed out: ${ label }` )
+        await wait( 50 )
+    }
+}
+
 const host_posts = kind => fixture.requests.filter( request => request.path === `/api/host` && request.body?.kind === kind )
 
 const open_page = async ( { width = 1280, height = 820, mobile = false, init = null } = {} ) => {
@@ -1714,8 +1723,7 @@ try {
         await page.keyboard.press( `Enter` )
         await page.waitForSelector( `[aria-label="Idle"] [data-thread="th-question"]` )
         // The fake dispatcher answers late: let it store the 3h snooze before time "passes"
-        const stored = Date.now() + 5_000
-        while( !( Date.parse( fixture.state.prefs.snooze?.[ `th-question` ]?.until ) > Date.now() + 2 * 3_600_000 ) && Date.now() < stored ) await wait( 50 )
+        await wait_until( () => Date.parse( fixture.state.prefs.snooze?.[ `th-question` ]?.until ) > Date.now() + 2 * 3_600_000, `host stores the 3h snooze` )
 
         // Time passes on the host: it wakes on top of Needs you as "Snooze ended"
         fixture.remote_prefs( { snooze: { 'th-question': { until: new Date( Date.now() - 1_000 ).toISOString() } } } )
@@ -1725,9 +1733,19 @@ try {
         // Opening it retires the reminder
         await go( page, `/t/th-question` )
         await posted( request => request.body?.kind === `prefs` && request.body.patch?.snooze?.[ `th-question` ] === null )
-        const cleared = Date.now() + 5_000
-        while( Object.keys( fixture.state.prefs.snooze ).length && Date.now() < cleared ) await wait( 50 )
-        assert.deepEqual( fixture.state.prefs.snooze, {} )
+        await wait_until( () => !Object.keys( fixture.state.prefs.snooze ).length, `opening clears the woken snooze` )
+
+        // The device's own timer wakes them, one after the other, with no push from the host
+        const soon = offset => ( { until: new Date( Date.now() + offset ).toISOString() } )
+        fixture.remote_prefs( { snooze: { 'th-ask': soon( 2_000 ), 'th-stuck': soon( 4_000 ) } } )
+        await go( page, `/` )
+        await page.waitForSelector( `[aria-label="Idle"] [data-thread="th-stuck"]` )
+        // Offline: no SSE, no polling, no new snapshot. Only the device's wake timer can move them
+        await page.setOfflineMode( true )
+        const woke = thread => page.waitForSelector( `[aria-label="Needs you"] [data-thread="${ thread }"] [data-state="woke"]`, { timeout: 8_000 } )
+        await woke( `th-ask` )
+        await woke( `th-stuck` )
+        await page.setOfflineMode( false )
         await page.close()
     } )
 

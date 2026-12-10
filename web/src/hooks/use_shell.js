@@ -130,20 +130,23 @@ export const use_app_signals = () => {
 
 }
 
-// setTimeout overflows past ~24.8 days: wait in chunks, re-arming on each prefs change anyway
+// setTimeout overflows past ~24.8 days: wait in chunks (each tick re-arms)
 const MAX_TIMER = 2 ** 31 - 1
 
 /**
  * Wake snoozes on time: when the soonest one runs out, bump the store's
  * wake tick so the model re-derives (Idle → top of Needs you) without
- * waiting for the next snapshot.
+ * waiting for the next snapshot. Keyed on the wake time itself and the tick:
+ * prefs keep their identity across a tick, so keying on prefs alone would
+ * never arm the second snooze.
  */
 export const use_snooze_wake = () => {
     const { prefs } = use_model()
+    const tick = use_store( state => state.wake_tick )
+    const at = next_wake( prefs )
     useEffect( () => {
-        const at = next_wake( prefs )
         if( !at ) return
         const timer = setTimeout( () => set_state( { wake_tick: Date.now() } ), Math.min( at - Date.now() + 50, MAX_TIMER ) )
         return () => clearTimeout( timer )
-    }, [ prefs ] )
+    }, [ at, tick ] )
 }

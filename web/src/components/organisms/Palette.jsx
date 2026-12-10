@@ -31,12 +31,12 @@ const Dialog = styled.dialog`
     li small { color: var(--muted); font-size: 0.75rem; }
 `
 
-// A submenu (Snooze ▸) becomes one command per choice: "Snooze 3 hours", "Unsnooze", "Snooze at a custom time"
+// A submenu (Snooze ▸) becomes one command per choice, named by the choice's own `command`
 const flatten = item => !item.items ? [ item ] : item.items.map( child => ( {
     ...child,
     icon: item.icon,
     hint: child.aside,
-    label: child.id === `unsnooze` ? child.label : child.id === `snooze-pick` ? `${ item.label } at a custom time` : `${ item.label } ${ child.label.toLowerCase() }`,
+    label: child.command || `${ item.label } ${ child.label }`,
 } ) )
 
 /**

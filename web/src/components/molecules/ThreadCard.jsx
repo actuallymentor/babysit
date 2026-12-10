@@ -21,8 +21,8 @@ const Wrap = styled.div`
     &:hover > div:last-child, &:focus-within > div:last-child, > div:last-child:has([aria-expanded='true']) { opacity: 1; }
     &:hover time, &:focus-within time, &:has([aria-expanded='true']) time { opacity: 0; }
 
-    /* Snoozed: the wake chip stands where the time would, left of the ⋯ so both stay clickable */
-    > [data-snooze] { position: absolute; right: 2.75rem; top: 0.8125rem; }
+    /* Snoozed: the wake chip sits in the bottom corner beside the repo, clear of the state words and the ⋯ */
+    > [data-snooze] { bottom: 0.625rem; position: absolute; right: 0.875rem; }
 
     /* Touch has no hover: ⋯ always shows, and the time moves left of it instead of hiding */
     @media (pointer: coarse) {
@@ -48,6 +48,9 @@ const Card = styled( Link )`
     time { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; margin-left: auto; transition: opacity 160ms ease; white-space: nowrap; }
     p { color: var(--muted); display: -webkit-box; font-size: 0.875rem; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: ${ ( { $lines } ) => $lines }; }
     small { color: var(--muted); font-size: 0.75rem; }
+
+    /* Room for the snooze chip at the repo line's end */
+    ${ ( { $snoozed } ) => $snoozed && `> small { margin-right: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }` }
 `
 
 // Note to self as a post-it chip: one line, the full text in the tooltip
@@ -74,7 +77,7 @@ const NoteChip = styled.span`
  * title (the slug is the tooltip), repo, and the most useful line (open ask, else summary, else preview),
  * plus the note to self as a chip when there is one.
  * Like a sidebar row it has the thread's ⋯ menu: on hover, and on right-click.
- * Snoozed cards show when they wake instead of their age.
+ * Snoozed cards show when they wake in a chip at the bottom corner.
  * @param {Object} props
  * @param {Object} props.row - Thread row
  * @param {number} [props.lines=2] - Preview lines
@@ -101,10 +104,11 @@ export function ThreadCard( { row, lines = 2, menu: with_menu = true, ...props }
     }
 
     return <Wrap data-thread={ row.thread_id } onContextMenu={ context_menu }>
-        <Card $lines={ lines } aria-disabled={ row.pending || undefined } to={ `/t/${ row.thread_id }` } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
+        <Card $lines={ lines } $snoozed={ Boolean( row.snoozed ) } aria-disabled={ row.pending || undefined } to={ `/t/${ row.thread_id }` } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
             <div>
-                <StatusGlyph labelled state={ glyph_state( row ) } />
-                { !row.snoozed && <time>{ ago( row.recent_at ) }</time> }
+                { /* Snoozed: its real state, hollow, so it reads as resting rather than idle */ }
+                <StatusGlyph hollow={ Boolean( row.snoozed ) } labelled state={ glyph_state( row ) } />
+                <time>{ ago( row.recent_at ) }</time>
             </div>
             <div>
                 { row.session && <Monogram agent={ row.session.agent } /> }

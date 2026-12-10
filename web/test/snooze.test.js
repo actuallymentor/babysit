@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { next_wake, parse_until, preset_time, presets, snooze_state, until_in, until_label } from '../src/modules/snooze.js'
+import { MAX_SNOOZE_MS, clock, next_wake, parse_until, presets, read_until, snooze_state, until_in, until_label } from '../src/modules/snooze.js'
 import { build_rows, column_of, rank_needs } from '../src/modules/triage.js'
 import { normalize_prefs, normalize_session } from '../src/modules/data.js'
 import { need_for, needs_you } from '../server/views.js'
@@ -40,6 +40,18 @@ test( `a bare time rolls to tomorrow once past`, () => {
     assert.equal( parse_until( `9am`, NOW ), at( 11, 9 ) )
 } )
 
+test( `a named day already past is past, not moved; huge lengths don't read`, () => {
+    const late = at( 10, 21 )
+    for( const input of [ `today`, `tonight`, `today 8:00` ] ) assert.deepEqual( read_until( input, late ), { at: null, past: true }, input )
+    assert.equal( parse_until( `today 22:00`, late ), at( 10, 22 ) )
+    // A bare time still rolls: that's what people mean
+    assert.equal( parse_until( `8:00`, late ), at( 11, 8 ) )
+    assert.equal( parse_until( `99999999d`, NOW ), null )
+    assert.equal( parse_until( `400d`, NOW ), null )
+    assert.equal( parse_until( `52w`, NOW ), NOW + 52 * 7 * 24 * HOUR )
+    assert.ok( 52 * 7 * 24 * HOUR <= MAX_SNOOZE_MS )
+} )
+
 test( `junk and zero don't read`, () => {
     for( const input of [ ``, `xyz`, `fri junk`, `25:00`, `0m`, `13pm`, `2 parsecs`, `tu` ] ) assert.equal( parse_until( input, NOW ), null, input )
 } )
@@ -55,14 +67,9 @@ test( `presets: 1h, 3h, tomorrow and monday mornings`, () => {
     ] )
     // Monday on a Monday is next week's
     assert.equal( presets( at( 14, 8 ) )[ 3 ].at, at( 21, 9 ) )
-    // The time beside a preset doesn't repeat its day
-    const [ , , tomorrow, monday ] = presets( NOW )
-    assert.equal( preset_time( tomorrow, NOW ), clock( at( 11, 9 ) ) )
-    assert.equal( preset_time( monday, NOW ), clock( at( 14, 9 ) ) )
+    // Every preset lands within the week
+    assert.ok( presets( NOW ).every( preset => preset.at - NOW < 7 * 24 * HOUR ) )
 } )
-
-// The viewer's own clock format (14:00 or 02:00 PM)
-const clock = time => new Date( time ).toLocaleTimeString( [], { hour: `2-digit`, minute: `2-digit` } )
 
 test( `labels shrink with distance`, () => {
     assert.equal( until_label( at( 10, 14 ), NOW ), clock( at( 10, 14 ) ) )
@@ -71,7 +78,10 @@ test( `labels shrink with distance`, () => {
     assert.match( until_label( at( 24, 9 ), NOW ), /24/ )
     assert.equal( until_in( NOW + 45 * 60_000, NOW ), `in 45m` )
     assert.equal( until_in( NOW + 200 * 60_000, NOW ), `in 3h 20m` )
+    assert.equal( until_in( NOW + 26 * HOUR, NOW ), `in 26h` )
     assert.equal( until_in( NOW + 72 * HOUR, NOW ), `in 3 days` )
+    // No leading zero on 12-hour clocks: `9:00 AM`, never `09:00 AM`
+    assert.doesNotMatch( clock( at( 11, 9 ) ), /^0\d.*[AP]M/ )
 } )
 
 // ── State ───────────────────────────────────────────────────────────
@@ -105,6 +115,15 @@ test( `rows: snoozed leaves Needs you for Idle, woke tops Needs you`, () => {
     assert.equal( by.back.needs, `woke` )
     assert.equal( by.back.snoozed, null )
     assert.deepEqual( rank_needs( rows, [ `s-other` ] ).map( row => row.thread_id ), [ `back`, `other` ] )
+} )
+
+test( `rows: snoozed keeps its real need as held; server woke falls back once cleared locally`, () => {
+    const p = prefs( { asking: { until: new Date( NOW + HOUR ).toISOString() } } )
+    const [ held ] = build_rows( [ session( `asking`, { needs: `question` } ) ], p, [], new Map(), NOW )
+    assert.equal( held.held, `question` )
+    // The host still says woke, but this device already cleared it: the question shows
+    const [ cleared ] = build_rows( [ session( `back`, { needs: `question` } ) ], prefs( {} ), [], new Map( [ [ `s-back`, `woke` ] ] ), NOW )
+    assert.equal( cleared.needs, `question` )
 } )
 
 test( `rows: a woken snooze shows even when muted`, () => {

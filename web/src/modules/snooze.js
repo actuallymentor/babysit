@@ -15,6 +15,9 @@ const DAY = 24 * HOUR
 /** The hour presets and date-only input land on. */
 export const MORNING = 9
 
+/** The furthest a snooze can reach; the host clamps to the same. */
+export const MAX_SNOOZE_MS = 366 * DAY
+
 const WEEKDAYS = [ `sunday`, `monday`, `tuesday`, `wednesday`, `thursday`, `friday`, `saturday` ]
 
 // ── State ───────────────────────────────────────────────────────────
@@ -68,8 +71,8 @@ export const presets = ( now = Date.now() ) => [
     { id: `monday`, label: `Monday`, at: at_day( now, days_until( now, 1 ) ) },
 ]
 
-// Hours and minutes in the viewer's own format (14:00 or 02:00 PM), like the rest of the app
-const clock = at => new Date( at ).toLocaleTimeString( [], { hour: `2-digit`, minute: `2-digit` } )
+/** Hours and minutes in the viewer's own format: `14:00`, or `2:00 PM` (no leading zero). */
+export const clock = at => new Date( at ).toLocaleTimeString( [], { hour: `numeric`, minute: `2-digit` } )
 
 /**
  * When a snooze ends, as short as it can be: `14:00` today, `Tomorrow 09:00`,
@@ -88,20 +91,7 @@ export const until_label = ( at, now = Date.now() ) => {
 }
 
 /**
- * A preset's resolved time without repeating its name: `Tomorrow` → `09:00`,
- * `Monday` → `09:00` (or `21 Dec 09:00` when it isn't this week's).
- * @param {Object} preset - From presets()
- * @param {number} [now=Date.now()] - Epoch ms
- * @returns {string}
- */
-export const preset_time = ( preset, now = Date.now() ) => {
-    const label = until_label( preset.at, now )
-    const [ first, ...rest ] = label.split( ` ` )
-    return rest.length && preset.label.toLowerCase().startsWith( first.toLowerCase().slice( 0, 3 ) ) ? rest.join( ` ` ) : label
-}
-
-/**
- * How far away a time is: `in 45m`, `in 3h 20m`, `in 2 days`.
+ * How far away a time is: `in 45m`, `in 3h 20m`, `in 26h`, `in 3 days`.
  * @param {number} at - Epoch ms
  * @param {number} [now=Date.now()] - Epoch ms
  * @returns {string}
@@ -110,7 +100,8 @@ export const until_in = ( at, now = Date.now() ) => {
     const minutes = Math.round( ( at - now ) / MINUTE )
     if( minutes < 60 ) return `in ${ Math.max( 1, minutes ) }m`
     const hours = Math.floor( minutes / 60 )
-    if( hours < 24 ) return `in ${ hours }h${ minutes % 60 ? ` ${ minutes % 60 }m` : `` }`
+    if( hours < 10 ) return `in ${ hours }h${ minutes % 60 ? ` ${ minutes % 60 }m` : `` }`
+    if( hours < 48 ) return `in ${ hours }h`
     const days = Math.round( hours / 24 )
     return `in ${ days } ${ days === 1 ? `day` : `days` }`
 }
@@ -154,16 +145,8 @@ const parse_day = ( word, now ) => {
     return weekday >= 0 ? { offset: days_until( now, weekday ) } : null
 }
 
-/**
- * Read what someone typed as a snooze end: a duration (`2h`, `in 3 days`) or
- * a moment (`tomorrow`, `fri 14:00`, `18:30`, `tonight`). A bare time already
- * past today means tomorrow. Only future times count.
- * @param {string} input - What was typed
- * @param {number} [now=Date.now()] - Epoch ms
- * @returns {number|null} Epoch ms, or null when it doesn't read
- */
-export const parse_until = ( input, now = Date.now() ) => {
-    const text = String( input || `` ).trim().toLowerCase().replace( /^(in|for|until|till|til)\s+/, `` ).replace( /\s+at\s+/, ` ` )
+// The raw reading, past or not
+const resolve = ( text, now ) => {
     if( !text ) return null
 
     const length = parse_duration( text )
@@ -182,3 +165,22 @@ export const parse_until = ( input, now = Date.now() ) => {
     const today = at_day( now, 0, ...time )
     return today > now ? today : at_day( now, 1, ...time )
 }
+
+/**
+ * Read what someone typed as a snooze end: a duration (`2h`, `in 3 days`) or
+ * a moment (`tomorrow`, `fri 14:00`, `18:30`, `tonight`). A bare time already
+ * past today means tomorrow; a named day that has passed (`today 8:00` at
+ * noon, `tonight` at 21:00) is `past`, not quietly moved.
+ * @param {string} input - What was typed
+ * @param {number} [now=Date.now()] - Epoch ms
+ * @returns {{ at: number|null, past: boolean }} `at` only when it reads, is ahead and within MAX_SNOOZE_MS
+ */
+export const read_until = ( input, now = Date.now() ) => {
+    const at = resolve( String( input || `` ).trim().toLowerCase().replace( /^(in|for|until|till|til)\s+/, `` ).replace( /\s+at\s+/, ` ` ), now )
+    if( at === null || !Number.isFinite( at ) ) return { at: null, past: false }
+    if( at <= now ) return { at: null, past: true }
+    return { at: at - now <= MAX_SNOOZE_MS ? at : null, past: false }
+}
+
+/** read_until's time alone: epoch ms, or null. */
+export const parse_until = ( input, now = Date.now() ) => read_until( input, now ).at

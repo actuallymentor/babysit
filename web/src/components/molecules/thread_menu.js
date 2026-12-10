@@ -4,7 +4,7 @@ import { can } from '../../modules/data.js'
 import { note_of } from '../../modules/notes.js'
 import { get_state, set_ui } from '../../modules/store.js'
 import { select_model } from '../../modules/triage.js'
-import { preset_time, presets, until_label } from '../../modules/snooze.js'
+import { clock, presets, until_label } from '../../modules/snooze.js'
 
 /**
  * The submenu itself, on its own for the chip's menu.
@@ -12,14 +12,17 @@ import { preset_time, presets, until_label } from '../../modules/snooze.js'
  * @param {number} [now=Date.now()] - Epoch ms
  */
 export const snooze_choices = ( row, now = Date.now() ) => [
-    row.snoozed && { id: `unsnooze`, label: `Unsnooze`, aside: until_label( row.snoozed, now ), run: () => unsnooze( row.thread_id ) },
+    row.snoozed && { id: `unsnooze`, label: `Unsnooze`, command: `Unsnooze`, aside: until_label( row.snoozed, now ), run: () => unsnooze( row.thread_id ) },
     ...presets( now ).map( preset => ( {
         id: `snooze-${ preset.id }`,
         label: preset.label,
-        aside: preset_time( preset, now ),
-        run: () => snooze( row.thread_id, preset.at ),
+        command: `Snooze ${ preset.label.toLowerCase() }`,
+        // Every preset lands within the week: the clock alone says when
+        aside: clock( preset.at ),
+        // Resolved again at click: a palette left open must not snooze from a stale `now`
+        run: () => snooze( row.thread_id, presets().find( fresh => fresh.id === preset.id ).at ),
     } ) ),
-    { id: `snooze-pick`, label: `Pick time…`, run: () => set_ui( { snooze: row.thread_id } ) },
+    { id: `snooze-pick`, label: `Pick time…`, command: `Snooze at a custom time…`, run: () => set_ui( { snooze: row.thread_id } ) },
 ].filter( Boolean )
 
 /**

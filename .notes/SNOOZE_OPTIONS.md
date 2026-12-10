@@ -8,3 +8,7 @@
 - Host prefs `snooze: { thread_id: { until, at } }`, merged per id (`merge_snooze`), cap MAX_SNOOZES; gated by fleet `host_features: snooze`
 - No host timer: `woke` = entry with until ≤ now, derived at read time (web/server/views.js need_for + client triage build_rows). Client re-derives on time via `wake_tick` (use_snooze_wake)
 - Woke entry cleared by: opening thread (ThreadView), mark read, Composer send, question-card answer
+
+## Council round (2026-12-10, after 81e22c1)
+- Fixed: parser past/huge, wake timer re-arm (keyed on next_wake + wake_tick; e2e proves it offline), store sanitize/clamp/evict, archive clears (close keeps on purpose), mark_read before live guard, fresh preset time at click, held need shown muted, server-woke fallback, sheet chips dropped (picked mock had none)
+- Skipped on purpose: agent events breaking a snooze (user picked "time or you engage"), toast Undo, validator time window (one guard: host clamp), server base-need

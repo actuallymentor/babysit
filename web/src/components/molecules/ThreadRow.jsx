@@ -239,11 +239,14 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
     }
 
     const state = glyph_state( row )
+    // The colored edge says "look here": a snoozed row shouldn't, its glyph keeps the real state
+    const edge = row.snoozed ? `idle` : state
     const title = row.title || row.name
     const show_repo = context !== `grouped` && Boolean( row.repo )
 
     // What the row no longer prints: the hover tooltip and the link's accessible name
-    const word = row.needs ? NEEDS_LABELS[ row.needs ] : state_word( session )
+    // A woken snooze says what it was waiting on: "Snooze ended · Stuck"
+    const word = row.needs ? [ NEEDS_LABELS[ row.needs ], row.needs === `woke` && NEEDS_LABELS[ row.held ] ].filter( Boolean ).join( ` · ` ) : state_word( session )
     const facts = row_facts( row, { title, word } )
 
     // Right-click opens the row's own ⋯ menu where it is shown, else the touch
@@ -260,15 +263,15 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
         else set_ui( { menu: row.thread_id } )
     }
 
-    return <Wrap data-inactive={ row.inactive || undefined } data-state={ state } data-thread={ row.thread_id }>
+    return <Wrap data-inactive={ row.inactive || undefined } data-state={ edge } data-thread={ row.thread_id }>
         { offset !== 0 && <Behind aria-hidden="true" style={ { background: offset > 0 ? `var(--primary)` : `var(--muted)` } }>
             <span><MailOpen strokeWidth={ 1.5 } />Mark read</span>
             <span>Archive<Archive strokeWidth={ 1.5 } /></span>
         </Behind> }
-        <Line $active={ active } $cursor={ cursor && !active } $depth={ row.depth || 0 } $inactive={ row.inactive } $state={ state } style={ offset ? { transform: `translateX(${ offset }px)` } : undefined } { ...bind } onContextMenu={ context_menu }>
+        <Line $active={ active } $cursor={ cursor && !active } $depth={ row.depth || 0 } $inactive={ row.inactive } $state={ edge } style={ offset ? { transform: `translateX(${ offset }px)` } : undefined } { ...bind } onContextMenu={ context_menu }>
             { selecting && <Check aria-label={ `Select ${ row.name }` } checked={ selected } onChange={ toggle_selected } type="checkbox" /> }
             <Row aria-current={ active ? `page` : undefined } aria-label={ facts.join( `, ` ) } onClick={ open } title={ facts.join( ` · ` ) } to={ `/t/${ row.thread_id }` }>
-                <StatusGlyph hollow={ row.inactive && !row.needs } state={ state } />
+                <StatusGlyph hollow={ Boolean( row.snoozed ) || row.inactive && !row.needs } state={ state } />
                 <Top $unread={ session?.unread }>
                     { row.depth > 0 && <CornerDownRight aria-hidden="true" strokeWidth={ 1.5 } /> }
                     <strong>{ title }</strong>

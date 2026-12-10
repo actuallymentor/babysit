@@ -224,13 +224,30 @@ describe( `receipts and prefs`, () => {
         expect( () => patch_prefs( { snooze: { t3: { until: `soon` } } }, { path } ) ).toThrow()
     } )
 
-    it( `caps snoozes, dropping the soonest first but never the new one`, () => {
-        const stored = Object.fromEntries( Array.from( { length: 200 }, ( _, index ) => [ `t${ index }`, { until: new Date( Date.UTC( 2027, 0, 1 ) + index * 60_000 ).toISOString(), at: `x` } ] ) )
-        const merged = merge_snooze( stored, { fresh: { until: `2020-01-01T00:00:00.000Z` } } )
+    it( `caps snoozes: woken go first, running ones stay, the new one always lands`, () => {
+        const now = Date.UTC( 2026, 11, 10 )
+        const iso = ms => new Date( ms ).toISOString()
+        // 150 running (set at increasing times) + 50 woken
+        const running = Array.from( { length: 150 }, ( _, index ) => [ `r${ index }`, { until: iso( now + 3_600_000 ), at: iso( now - ( 150 - index ) * 60_000 ) } ] )
+        const woken = Array.from( { length: 50 }, ( _, index ) => [ `w${ index }`, { until: iso( now - ( index + 1 ) * 60_000 ), at: iso( now - 86_400_000 ) } ] )
+        const merged = merge_snooze( Object.fromEntries( [ ...running, ...woken ] ), { fresh: { until: iso( now + 60_000 ) } }, now )
         expect( Object.keys( merged ) ).toHaveLength( 200 )
         expect( merged ).toHaveProperty( `fresh` )
-        expect( merged ).not.toHaveProperty( `t0` )
-        expect( merged ).toHaveProperty( `t199` )
+        expect( running.every( ( [ id ] ) => id in merged ) ).toBe( true )
+        // The woken one awake longest is the one dropped
+        expect( merged ).not.toHaveProperty( `w49` )
+        expect( merged ).toHaveProperty( `w0` )
+    } )
+
+    it( `a corrupt snooze store never wedges writes, and until is clamped to a year`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        writeFileSync( path, JSON.stringify( { snooze: { a: null, b: { until: `x` }, c: 5, ok: { until: `2026-12-11T09:00:00.000Z`, at: `2026-12-10T09:00:00.000Z` } } } ) )
+        expect( Object.keys( read_prefs( { path } ).snooze ) ).toEqual( [ `ok` ] )
+        expect( () => patch_prefs( { snooze: { t1: { until: `2026-12-12T09:00:00.000Z` } } }, { path } ) ).not.toThrow()
+        expect( Object.keys( read_prefs( { path } ).snooze ).sort() ).toEqual( [ `ok`, `t1` ] )
+
+        const far = merge_snooze( {}, { t2: { until: `2099-01-01T00:00:00.000Z` } }, Date.UTC( 2026, 11, 10 ) )
+        expect( Date.parse( far.t2.until ) ).toBe( Date.UTC( 2026, 11, 10 ) + 366 * 86_400_000 )
     } )
 
     it( `stores per-section views whole, apart from the Threads view`, () => {

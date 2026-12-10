@@ -3,12 +3,12 @@
 ## 2.35.0 — 2026-12-10
 
 ### Added
-- Web: snooze a thread from its ⋯ / right-click menu (board card, sidebar row, phone sheet, thread page): **Snooze ▸** 1 hour · 3 hours · Tomorrow 09:00 · Monday 09:00 · Pick time…
-- Pick time… takes how long or until when in one field (`45m`, `2h`, `3d`, `tomorrow`, `fri 14:00`, `18:30`, `tonight`) with a live read-back; calendar picker as fallback
-- Snoozed threads leave Needs you and rest in Idle with a wake-time chip; click the chip to change the time or Unsnooze
-- When a snooze ends the thread tops Needs you as "Snooze ended" (even if idle or muted) until you open it or mark it read; messaging or answering a snoozed thread ends its snooze
+- Web: snooze a thread from its ⋯ / right-click menu (board card, sidebar row, phone sheet, thread page): **Snooze ▸** 1 hour · 3 hours · Tomorrow 9:00 · Monday 9:00 · Pick time… (→ / ← step in and out)
+- Pick time… takes how long or until when in one field (`45m`, `2h`, `3d`, `tomorrow`, `fri 14:00`, `18:30`, `tonight`) with a live read-back ("Already past" for a named day gone by); calendar picker as fallback; up to a year
+- Snoozed threads leave Needs you and rest in Idle with a wake-time chip (click to change or Unsnooze); their real state stays visible, muted
+- When a snooze ends the thread tops Needs you as "Snooze ended" (even if idle or muted; the tooltip says what it was waiting on) until you open it or mark it read; messaging or answering ends a snooze; archiving clears it
 - Palette (⌘K): Snooze 1 hour / 3 hours / tomorrow / monday / at a custom time, Unsnooze
-- Host prefs store `snooze` per thread; the dispatcher advertises `host_features: snooze` (older hosts show Snooze disabled)
+- Host prefs store `snooze` per thread (sanitized on read, clamped to a year, capped at 200: woken first out); the dispatcher advertises `host_features: snooze` (older hosts show Snooze disabled). API `views.needs` gains `woke`
 
 ## 2.34.2 — 2026-12-09
 

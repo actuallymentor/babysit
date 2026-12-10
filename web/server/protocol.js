@@ -27,6 +27,7 @@ export const MAX_NOTES = 200
 export const MAX_NOTES_PER_PATCH = 50
 // Snoozes: stored per thread, merged per id; woken ones linger until opened
 export const MAX_SNOOZES = 200
+export const MAX_SNOOZES_PER_PATCH = 50
 export const MAX_KEYS = 32
 export const MAX_ATTACHMENTS = 4
 export const MAX_QUEUE_ITEMS = 50
@@ -307,7 +308,7 @@ export const validate_prefs_patch = patch => {
     }
     // Snooze: thread_id → { until } snoozes (or moves) it, null clears it; merged per id by the host
     if( patch.snooze !== undefined ) {
-        if( !is_object( patch.snooze ) || Object.keys( patch.snooze ).length > MAX_NOTES_PER_PATCH ) fail( `Invalid snooze` )
+        if( !is_object( patch.snooze ) || Object.keys( patch.snooze ).length > MAX_SNOOZES_PER_PATCH ) fail( `Invalid snooze` )
         for( const [ thread_id, entry ] of Object.entries( patch.snooze ) ) {
             if( !is_identifier( thread_id ) ) fail( `Invalid snooze` )
             if( entry === null ) continue

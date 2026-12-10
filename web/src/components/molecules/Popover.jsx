@@ -128,18 +128,33 @@ const Item = ( { item, done } ) => {
 // collapsible group, so it works the same with a mouse, keys and touch
 const Submenu = ( { item, done } ) => {
     const [ open, set_open ] = useState( false )
+    const toggle_ref = useRef( null )
+    const nested_ref = useRef( null )
     const Icon = item.icon
+
+    // Keys: → opens and steps into the first choice, ← from a choice steps back out
+    const step_in = () => {
+        set_open( true )
+        requestAnimationFrame( () => nested_ref.current?.querySelector( `button:not(:disabled)` )?.focus() )
+    }
+    const step_out = () => {
+        set_open( false )
+        toggle_ref.current?.focus()
+    }
+
     return <>
         <GroupToggle aria-expanded={ open } data-item={ item.id } disabled={ item.disabled } onClick={ () => set_open( !open ) } onKeyDown={ event => {
-            if( event.key === `ArrowRight` && !open ) set_open( true )
+            if( event.key === `ArrowRight` ) step_in()
             if( event.key === `ArrowLeft` && open ) set_open( false )
-        } } role="menuitem" type="button"
+        } } ref={ toggle_ref } role="menuitem" type="button"
         >
             { Icon && <Icon aria-hidden="true" strokeWidth={ 1.5 } /> }
             <span>{ item.label }{ item.hint && <small>{ item.hint }</small> }</span>
             <ChevronRight aria-hidden="true" strokeWidth={ 1.5 } />
         </GroupToggle>
-        { open && <Nested role="group" aria-label={ item.label }>{ item.items.map( child => <Item done={ done } item={ child } key={ child.id } /> ) }</Nested> }
+        { open && <Nested aria-label={ item.label } onKeyDown={ event => event.key === `ArrowLeft` && step_out() } ref={ nested_ref } role="group">
+            { item.items.map( child => <Item done={ done } item={ child } key={ child.id } /> ) }
+        </Nested> }
     </>
 }
 
