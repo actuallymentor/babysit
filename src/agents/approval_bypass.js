@@ -18,18 +18,28 @@ const normalize = value => String( value ).replace( /["'\s]/g, `` )
  * @param {string[]} alias - [ flag ] or [ flag, value ]
  * @returns {boolean}
  */
-const has_alias = ( args, [ flag, value ] ) => args.some( ( argument, index ) => {
+const has_alias = ( args, [ flag, value ] ) => {
 
-    if( typeof argument !== `string` ) return false
+    // Options end at `--`: what follows is positional (a prompt), never a flag
+    const end = args.indexOf( `--` )
+    const options = end >= 0 ? args.slice( 0, end ) : args
+    const short = /^-[^-]$/.test( flag )
 
-    // A bare switch: exact match only
-    if( value === undefined ) return argument === flag
+    return options.some( ( argument, index ) => {
 
-    // `flag value` or `flag=value`
-    if( argument === flag ) return typeof args[ index + 1 ] === `string` && normalize( args[ index + 1 ] ) === normalize( value )
-    return argument.startsWith( `${ flag }=` ) && normalize( argument.slice( flag.length + 1 ) ) === normalize( value )
+        if( typeof argument !== `string` ) return false
 
-} )
+        // A bare switch: exact match only
+        if( value === undefined ) return argument === flag
+
+        // `flag value`, `flag=value`, and for short flags the attached `-anever`
+        if( argument === flag ) return typeof options[ index + 1 ] === `string` && normalize( options[ index + 1 ] ) === normalize( value )
+        if( argument.startsWith( `${ flag }=` ) ) return normalize( argument.slice( flag.length + 1 ) ) === normalize( value )
+        return short && argument.startsWith( flag ) && normalize( argument.slice( flag.length ) ) === normalize( value )
+
+    } )
+
+}
 
 /**
  * Whether the raw passthrough turns off the agent's approvals.

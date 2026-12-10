@@ -9,7 +9,6 @@ import { log, print_error } from '../utils/log.js'
 import { CLONES_DIR, BABYSIT_DIR, ensure_dirs, TMUX_SOCKET } from '../utils/paths.js'
 import { get_agent, has_accounts, retired_agent_message } from '../agents/index.js'
 import { passthrough_bypasses_approvals } from '../agents/approval_bypass.js'
-import { stored_approval_bypass } from '../threads/privilege.js'
 import { config_flags, load_config, load_clone_config } from '../babysit/yaml.js'
 import {
     cleanup_stale_ephemeral_credential_mounts,
@@ -1243,8 +1242,9 @@ export { workspace_repo_names }
  * @param {Object|null} stored - Record being resumed, if any
  * @returns {boolean}
  */
-export const launch_approval_bypass = ( agent, passthrough, stored = null ) => passthrough_bypasses_approvals( agent, passthrough )
-    || stored_approval_bypass( stored, { legacy_fail_closed: true } )
+// What THIS launch runs: resume/restart replay no passthrough, so a stored or
+// legacy value is never inherited (target-side legacy fail-closed lives in privilege_of)
+export const launch_approval_bypass = ( agent, passthrough ) => passthrough_bypasses_approvals( agent, passthrough )
 
 /**
  * Phase 1: everything decided before any credential is touched (agent,
@@ -1593,7 +1593,7 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     const owner = mode.host ? seams.host_identity() : await seams.docker_identity( { id: docker_id } )
     const replay = recovery_arguments( agent, passthrough, mode )
 
-    const approval_bypass = launch_approval_bypass( agent, passthrough, stored_resume_session )
+    const approval_bypass = launch_approval_bypass( agent, passthrough )
     const release_clone_lock = mode.clone ? acquire_clone_lock( workspace ) : null
     cmd.release_clone_lock = release_clone_lock
     process.chdir( workspace )

@@ -21,6 +21,22 @@ export const THREADS_VALUE = /^(list|list-all|read|send)(:[0-9a-f-]{4,64})?(@[0-
  * @param {string} [value] - Control value
  * @returns {boolean}
  */
+/**
+ * What to tell the agent when a message it sent was never confirmed: it may be
+ * queued already, so point at where to check instead of inviting a resend.
+ * @param {string} operation - `ask` or `threads`
+ * @param {string} id - Control request id
+ * @returns {string}
+ */
+export const unconfirmed_message = ( operation, id ) => operation === `ask`
+    ? `No confirmation (the note may already be filed): check with babysit ask --status ${ id } before asking again`
+    : `No confirmation (the message may already be queued): run babysit threads before sending again`
+
+// A message request that ran out of time may still have landed: never say it failed plainly
+const expired_message = record => carries_text( record.operation, record.value )
+    ? unconfirmed_message( record.operation, record.id )
+    : `Timed out awaiting confirmation. Inspect the current setting before retrying.`
+
 export const carries_text = ( operation, value ) => operation === `ask` || operation === `threads` && typeof value === `string` && value.startsWith( `send:` )
 
 /**
@@ -128,14 +144,14 @@ export function control_store( input, env = process.env ) {
         if( record.launch_id !== launch_id ) throw new Error( `Stale control request` )
         if( [ `pending`, `processing` ].includes( record.status ) && record.expires_at <= Date.now() ) return write( { ...record, status: `failed`, message: record.status === `pending`
             ? `Timed out waiting for a safe terminal state; no change applied.`
-            : `Timed out awaiting confirmation. Inspect the current setting before retrying.` } )
+            : expired_message( record ) } )
         return record
     }
     if( input.action === `result` ) {
         const record = read_record( file( input.id ) )
         if( ![ `pending`, `applied`, `failed` ].includes( input.status ) ) throw new Error( `Invalid control result` )
         if( [ `applied`, `failed` ].includes( record.status ) ) return record
-        if( record.expires_at <= Date.now() ) return write( { ...record, status: `failed`, message: `Timed out awaiting confirmation. Inspect the current setting before retrying.` } )
+        if( record.expires_at <= Date.now() ) return write( { ...record, status: `failed`, message: expired_message( record ) } )
         const result = { ...record, status: input.status, message: String( input.message ).slice( 0, 32_768 ), completed_at: Date.now() }
         if( input.status === `applied` && record.operation === `model` && record.target && record.session_id ) {
             replace_file( join( directory, `selection.json` ), JSON.stringify( result ) )

@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { carries_text, control_store } from './control-store.mjs'
+import { carries_text, control_store, unconfirmed_message } from './control-store.mjs'
 
 // A message (`ask`, `threads send`) the host did not confirm in time may
 // still have been queued: a blind resend could deliver it twice
-export const UNCONFIRMED_MESSAGE = `No confirmation (the message may already be queued): run babysit threads before sending again`
+export const UNCONFIRMED_MESSAGE = unconfirmed_message( `threads` )
 
 const describe = record => {
     if( record.status === `failed` ) throw new Error( record.message )
@@ -55,6 +55,6 @@ export async function terminal_request( operation, { value, target, status_id, t
         if( [ `applied`, `failed` ].includes( record.status ) ) break
     } while( now() < deadline )
     // An unconfirmed message: say so instead of a pending note the agent may resend over
-    if( ![ `applied`, `failed` ].includes( record.status ) && carries_text( operation, value ) ) throw new Error( UNCONFIRMED_MESSAGE )
+    if( ![ `applied`, `failed` ].includes( record.status ) && carries_text( operation, value ) ) throw new Error( unconfirmed_message( operation, id ) )
     return describe( record )
 }

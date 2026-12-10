@@ -9,6 +9,7 @@ import { read_journal_tail, read_thread_meta } from '../threads/journal.js'
 import { message_refusal, privilege_of } from '../threads/privilege.js'
 import { mutate_queue, new_queue_item } from '../threads/queue.js'
 import { THREADS_DIR } from '../utils/paths.js'
+import { holds_babysit_state } from '../utils/workspace_kind.js'
 import { THREAD_MESSAGE_PREFIX } from '../system_prompt/index.js'
 import { clip, one_line, strip_invisible } from '../utils/text.js'
 import { is_under_roots } from '../web_host/authorize.js'
@@ -220,6 +221,8 @@ export const create_threads_handler = ( session, {
 
         const own_real = real_or_null( session_original_workspace( session ) )
         if( !own_real ) throw new Error( `This session's folder is gone; babysit threads needs it to find the threads below it` )
+        // Rechecked per request: the folder may have been swapped since the monitor started
+        if( holds_babysit_state( own_real ) ) throw new Error( `This folder holds Babysit's own state, so it is not a workspace: start the session in a folder of repos instead` )
 
         const tmux = new Map( ( await live() ).map( entry => [ entry.name, entry ] ) )
         const threads = []

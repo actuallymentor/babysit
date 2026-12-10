@@ -220,7 +220,6 @@ export const codex = {
     approval_bypass_flags: [
         [ `--dangerously-bypass-approvals-and-sandbox` ],
         [ `--yolo` ],
-        [ `--full-auto` ],
         [ `-a`, `never` ],
         [ `--ask-for-approval`, `never` ],
         [ `-c`, `approval_policy=never` ],

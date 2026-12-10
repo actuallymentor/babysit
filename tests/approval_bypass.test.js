@@ -26,7 +26,6 @@ describe( `passthrough_bypasses_approvals`, () => {
         for( const args of [
             [ `--dangerously-bypass-approvals-and-sandbox` ],
             [ `--yolo` ],
-            [ `--full-auto` ],
             [ `-a`, `never` ],
             [ `-a=never` ],
             [ `--ask-for-approval`, `never` ],
@@ -71,12 +70,24 @@ describe( `launch_approval_bypass`, () => {
         expect( launch_approval_bypass( claude, [] ) ).toBe( false )
     } )
 
-    it( `resume keeps the stored value; a legacy unreplayable record stays fail-closed`, () => {
-        expect( launch_approval_bypass( claude, [], { approval_bypass: true } ) ).toBe( true )
-        expect( launch_approval_bypass( claude, [], { approval_bypass: false } ) ).toBe( false )
-        expect( launch_approval_bypass( claude, [ `--dangerously-skip-permissions` ], { approval_bypass: false } ) ).toBe( true )
-        expect( launch_approval_bypass( claude, [], { launch_spec: { args: [], unsupported: true } } ) ).toBe( true )
-        expect( launch_approval_bypass( claude, [], { launch_spec: { args: [], unsupported: false } } ) ).toBe( false )
+    it( `never inherits: a resumed launch (no passthrough replayed) records false, so a sender gains nothing`, () => {
+        // A resume or restart replays launch_spec.args only: whatever bypassed before is not running now
+        expect( launch_approval_bypass( claude, [] ) ).toBe( false )
+        expect( launch_approval_bypass.length ).toBe( 2 )
+    } )
+
+} )
+
+describe( `approval bypass option boundaries`, () => {
+
+    const codex = get_agent( `codex` )
+
+    it( `matches attached short forms, ignores what follows --, and --full-auto keeps approvals`, () => {
+        expect( passthrough_bypasses_approvals( codex, [ `-anever` ] ) ).toBe( true )
+        expect( passthrough_bypasses_approvals( codex, [ `-capproval_policy=never` ] ) ).toBe( true )
+        expect( passthrough_bypasses_approvals( codex, [ `--`, `--yolo` ] ) ).toBe( false )
+        expect( passthrough_bypasses_approvals( codex, [ `--full-auto` ] ) ).toBe( false )
+        expect( passthrough_bypasses_approvals( codex, [ `-aon-request` ] ) ).toBe( false )
     } )
 
 } )
