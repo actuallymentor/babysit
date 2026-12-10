@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Columns3, CornerDownLeft, FolderGit2, Gauge, Keyboard, Newspaper, PanelLeft, Plus, Search, Settings as SettingsIcon, SortAsc } from 'lucide-react'
+import { Columns3, CornerDownLeft, FolderGit2, Gauge, Keyboard, PanelLeft, Plus, Search, Settings as SettingsIcon, SortAsc } from 'lucide-react'
 import styled from 'styled-components'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
@@ -31,6 +31,14 @@ const Dialog = styled.dialog`
     li small { color: var(--muted); font-size: 0.75rem; }
 `
 
+// A submenu (Snooze ▸) becomes one command per choice, named by the choice's own `command`
+const flatten = item => !item.items ? [ item ] : item.items.map( child => ( {
+    ...child,
+    icon: item.icon,
+    hint: child.aside,
+    label: child.command || `${ item.label } ${ child.label }`,
+} ) )
+
 /**
  * ⌘K: jump to any thread, run any action on the current one, or start a new
  * thread. Arrow keys move, Enter runs, Escape closes.
@@ -57,11 +65,10 @@ export function Palette() {
 
     const commands = useMemo( () => [
         { id: `new`, icon: Plus, label: `New thread`, hint: `c`, run: () => set_ui( { sheet: {} } ) },
-        ...current ? thread_menu( current, { navigate, in_thread: current.thread_id === pathname.match( /^\/t\/([^/]+)/ )?.[ 1 ], inline: false } ).filter( item => !item.disabled ).map( item => ( { ...item, id: `thread-${ item.id }`, label: `${ item.label.replace( /…$/, `` ) }: ${ current.name }` } ) ) : [],
+        ...current ? thread_menu( current, { navigate, in_thread: current.thread_id === pathname.match( /^\/t\/([^/]+)/ )?.[ 1 ], inline: false } ).filter( item => !item.disabled ).flatMap( flatten ).map( item => ( { ...item, id: `thread-${ item.id }`, label: `${ item.label.replace( /…$/, `` ) }: ${ current.name }` } ) ) : [],
         { id: `board`, icon: Columns3, label: `Go to Board`, hint: MAC ? `⌘B` : `Ctrl+B`, run: () => navigate( `/` ) },
         { id: `settings`, icon: SettingsIcon, label: `Settings`, run: () => set_ui( { settings: `appearance` } ) },
         { id: `usage`, icon: Gauge, label: `Usage and host`, run: () => set_ui( { settings: `system` } ) },
-        { id: `brief`, icon: Newspaper, label: `Open brief`, run: () => set_ui( { brief: true } ) },
         { id: `sort`, icon: SortAsc, label: `Threads: sort by ${ view.sort === `recent` ? `state` : `recent` }`, run: () => patch_prefs( { view: { ...view, sort: view.sort === `recent` ? `state` : `recent` } } ) },
         { id: `group`, icon: FolderGit2, label: view.group_repo ? `Threads: stop grouping by repo` : `Threads: group by repo`, run: () => patch_prefs( { view: { ...view, group_repo: !view.group_repo } } ) },
         { id: `rail`, icon: PanelLeft, label: view.rail ? `Expand sidebar` : `Collapse sidebar to rail`, run: () => patch_prefs( { view: { ...view, rail: !view.rail } } ) },

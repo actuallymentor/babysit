@@ -1,5 +1,5 @@
 import { WEB_PREFS_PATH } from '../utils/paths.js'
-import { MAX_NOTES, NOTIFY_LEVELS, SECTION_SORTS, validate_prefs_patch } from '../web_bridge/protocol.js'
+import { MAX_MUTED, MAX_NOTES, MAX_SNOOZES, NOTIFY_LEVELS, SECTION_SORTS, muted_error, validate_prefs_patch } from '../web_bridge/protocol.js'
 import { mutate_json_store, read_json_store } from './json_store.js'
 
 /**
@@ -10,30 +10,36 @@ import { mutate_json_store, read_json_store } from './json_store.js'
  * session's model, so it is visible inside session containers.
  */
 
+/** Muted by default: loops that report nothing to do. The web has no default of its own. */
+export const DEFAULT_MUTED = `idle`
+
 export const default_prefs = () => ( {
     pins: [],
     labels: {},
     label_colors: {},
     notes: {},
-    view: { sort: `recent`, group_repo: true, rail: false, board: false, where_rail: true, include_loops: false, include_quiet: false },
+    view: { sort: `recent`, group_repo: true, rail: false, board: false, where_rail: true, include_loops: false, include_quiet: false, loop_countdown: true },
     sections: {},
     notify: {},
-    last_active_at: null,
-    brief_seen_at: null,
+    // thread_id → { until (ISO), at (ISO) }; past `until` = woken, kept until the thread is opened
+    snooze: {},
     // Custom status report instructions; null = the default (protocol DEFAULT_REPORT_PROMPT)
     report_prompt: null,
     prompts: [],
     last_prompt: null,
+    // Agent replies hidden from the web timeline: plain text (whole reply) or /regex/flags
+    muted: [ DEFAULT_MUTED ],
 } )
 
 // Round 7 dropped the density switch (rows are always one line). Stores written
 // earlier still hold `view.density` and the round 6 `compact_default_applied`
-// marker: shed both on every read and write so neither is published again.
-const LEGACY_MARK = `compact_default_applied`
+// marker; 2.39 dropped the brief with its `brief_seen_at` and `last_active_at`.
+// Shed them all on every read and write so none is published again.
+const LEGACY_KEYS = [ `compact_default_applied`, `brief_seen_at`, `last_active_at` ]
 
 const shed_legacy = prefs => {
     const shed = { ...prefs, view: { ...prefs.view } }
-    delete shed[ LEGACY_MARK ]
+    for( const key of LEGACY_KEYS ) delete shed[ key ]
     delete shed.view.density
     return shed
 }
@@ -44,6 +50,25 @@ const known_sections = sections => is_plain( sections )
     ? Object.fromEntries( Object.entries( sections ).filter( ( [ id, section ] ) => Object.hasOwn( SECTION_SORTS, id ) && is_plain( section ) ) )
     : {}
 
+// Stored muted patterns: usable ones, each once; a non-list (hand edits, junk) is the default.
+// The host owns this field's shape, so a bad store never reaches a browser or blocks a save
+const known_muted = muted => Array.isArray( muted )
+    ? [ ...new Set( muted.filter( pattern => !muted_error( pattern ) ) ) ].slice( 0, MAX_MUTED )
+    : [ DEFAULT_MUTED ]
+// The furthest a snooze reaches; mirrors MAX_SNOOZE_MS in web/src/modules/snooze.js
+const MAX_SNOOZE_MS = 366 * 24 * 3_600_000
+
+/**
+ * Stored snoozes, cleaned: plain entries with a parseable `until` only. The
+ * store never trusts itself (hand edits, older writers), so one bad entry
+ * can't wedge every later snooze write.
+ * @param {*} snooze - Stored value
+ * @returns {Object} thread_id → { until, at }
+ */
+export const clean_snooze = snooze => is_plain( snooze )
+    ? Object.fromEntries( Object.entries( snooze ).filter( ( [ , entry ] ) => is_plain( entry ) && Number.isFinite( Date.parse( entry.until ) ) ) )
+    : {}
+
 /**
  * @param {Object} [options]
  * @param {string} [options.path=WEB_PREFS_PATH] - Store file
@@ -52,7 +77,7 @@ const known_sections = sections => is_plain( sections )
 export const read_prefs = ( { path = WEB_PREFS_PATH } = {} ) => {
     const stored = shed_legacy( read_json_store( path, default_prefs ) )
     const defaults = default_prefs()
-    return { ...defaults, ...stored, view: { ...defaults.view, ...stored.view }, sections: known_sections( stored.sections ) }
+    return { ...defaults, ...stored, view: { ...defaults.view, ...stored.view }, sections: known_sections( stored.sections ), muted: known_muted( stored.muted ), snooze: clean_snooze( stored.snooze ) }
 }
 
 
@@ -91,7 +116,37 @@ export const merge_notes = ( notes = {}, changes = {}, now = Date.now() ) => {
 }
 
 /**
- * Apply a validated patch: each top-level key replaces; `view`, `notes` and `sections` (per id) merge.
+ * Merge per-thread snooze changes: `{ until }` sets, `null` clears. The host
+ * stamps `at` and clamps `until` to a year out. Past the cap, woken entries
+ * go first (longest awake first), then the oldest snoozes; entries written by
+ * this patch never do. Dropping an unseen woken reminder at 200 is accepted.
+ * @param {Object} snooze - Stored, thread_id → { until, at }
+ * @param {Object} changes - thread_id → { until } | null
+ * @param {number} [now=Date.now()] - Epoch ms for the stamp
+ * @returns {Object} Merged snoozes
+ */
+export const merge_snooze = ( snooze = {}, changes = {}, now = Date.now() ) => {
+    const merged = clean_snooze( snooze )
+    const at = new Date( now ).toISOString()
+    for( const [ thread_id, entry ] of Object.entries( changes ) ) {
+        const until = Date.parse( entry?.until )
+        if( Number.isFinite( until ) ) merged[ thread_id ] = { until: new Date( Math.min( until, now + MAX_SNOOZE_MS ) ).toISOString(), at }
+        else delete merged[ thread_id ]
+    }
+    // Lower keeps: this patch, then running snoozes (newest first), then woken ones (latest wake first)
+    const keep = ( [ thread_id, entry ] ) => thread_id in changes ? [ 0, 0 ]
+        : Date.parse( entry.until ) > now ? [ 1, -Date.parse( entry.at ) || 0 ]
+            : [ 2, -Date.parse( entry.until ) ]
+    const ranked = Object.entries( merged ).sort( ( first, second ) => {
+        const [ tier_a, age_a ] = keep( first )
+        const [ tier_b, age_b ] = keep( second )
+        return tier_a - tier_b || age_a - age_b
+    } )
+    return Object.fromEntries( ranked.slice( 0, MAX_SNOOZES ) )
+}
+
+/**
+ * Apply a validated patch: each top-level key replaces; `view`, `notes`, `snooze` and `sections` (per id) merge.
  * @param {Object} patch - See protocol.validate_prefs_patch
  * @param {Object} [options]
  * @param {string} [options.path=WEB_PREFS_PATH] - Store file
@@ -101,7 +156,7 @@ export const patch_prefs = ( patch, { path = WEB_PREFS_PATH } = {} ) => {
     validate_prefs_patch( patch )
     return mutate_json_store( path, stored => {
         const prefs = shed_legacy( stored )
-        const { view, notes, sections, ...rest } = patch
+        const { view, notes, sections, snooze, ...rest } = patch
         Object.assign( prefs, rest )
 
         // Older clients still send `density`: accepted by the validator, never stored
@@ -112,6 +167,7 @@ export const patch_prefs = ( patch, { path = WEB_PREFS_PATH } = {} ) => {
             prefs.sections = { ...stored_sections, ...Object.fromEntries( Object.entries( sections ).map( ( [ id, section ] ) => [ id, { ...stored_sections[ id ], ...section } ] ) ) }
         }
         if( notes ) prefs.notes = merge_notes( prefs.notes, notes )
+        if( snooze ) prefs.snooze = merge_snooze( prefs.snooze, snooze )
         return prefs
     }, { fallback: default_prefs } )
 }
@@ -126,8 +182,24 @@ export const patch_prefs = ( patch, { path = WEB_PREFS_PATH } = {} ) => {
  */
 export const set_notify_level = ( thread_id, level, { path = WEB_PREFS_PATH } = {} ) => {
     if( !NOTIFY_LEVELS.includes( level ) ) throw new Error( `Unsupported notify level` )
-    return mutate_json_store( path, prefs => {
+    return mutate_json_store( path, stored => {
+        const prefs = shed_legacy( stored )
         prefs.notify = { ...prefs.notify, [ thread_id ]: level }
         return prefs
     }, { fallback: default_prefs } )
+}
+
+/**
+ * Drop one thread's snooze, if it has one: archiving shelves a thread, and a
+ * snooze kept with it would only come back months later as a stale "Snooze
+ * ended". Reads first, so hosts (and tests) without one never write the store.
+ * @param {string} thread_id - Thread
+ * @param {Object} [options]
+ * @param {string} [options.path=WEB_PREFS_PATH] - Store file
+ * @returns {boolean} Whether one was dropped
+ */
+export const drop_snooze = ( thread_id, { path = WEB_PREFS_PATH } = {} ) => {
+    if( !clean_snooze( read_json_store( path, default_prefs ).snooze )[ thread_id ] ) return false
+    patch_prefs( { snooze: { [ thread_id ]: null } }, { path } )
+    return true
 }

@@ -131,7 +131,7 @@ const assert_restartable = ( session, { force = false, account = false } = {} ) 
  * @param {Object} flags - { force, detach, account, continue_prompt, modes, passthrough }
  * @param {Object} [options] - Injectable seams
  */
-const restart_session = async ( session, { force = false, detach = false, account = false, continue_prompt = false, modes = null, passthrough = null }, {
+const restart_session = async ( session, { force = false, detach = false, account = false, continue_prompt = false, modes = null, passthrough = null, batch = false }, {
     best_account = most_headroom_account,
     capture = capture_pane,
     activity = agent_activity,
@@ -181,6 +181,8 @@ const restart_session = async ( session, { force = false, detach = false, accoun
             // Menu switches replace the stored ones, unchecked included
             ...modes && { modes },
             passthrough: passthrough ?? session.launch_spec?.args ?? [], detached: detach,
+            // No terminal to prompt on (the web): launch prompts are answered by the sheet or refused
+            ...batch && { batch: true },
         } ).catch( error => {
             // Past the close the session is down; say so, and how to get it back
             throw Object.assign( new Error( `${ session.babysit_id } closed but did not resume (${ error.message }); run babysit resume ${ session.babysit_id }` ), { closed: true } )

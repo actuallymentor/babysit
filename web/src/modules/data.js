@@ -12,7 +12,8 @@ const text = value => typeof value === `string` ? value : ``
 const list = value => Array.isArray( value ) ? value : []
 const object = value => value && typeof value === `object` && !Array.isArray( value ) ? value : {}
 const time = value => {
-    const parsed = Date.parse( value )
+    // OpenCode journals epoch milliseconds; the rest write ISO strings
+    const parsed = typeof value === `number` ? value : Date.parse( value )
     return Number.isFinite( parsed ) ? parsed : null
 }
 
@@ -30,6 +31,11 @@ export const normalize_queue_item = item => ( {
     busy: [ `interrupt`, `now` ].includes( item?.busy ) ? item.busy : `wait`,
     state: [ `pending`, `sending`, `delivered`, `uncertain` ].includes( item?.state ) ? item.state : `pending`,
     source: text( item?.source ) || `web`,
+    // The loop's own wait after idle (null: the launch default) and a pending Run now
+    idle_s: item?.trigger === `repeat` && Number.isInteger( item?.idle_s ) ? item.idle_s : null,
+    run_now: item?.trigger === `repeat` && item?.run_now === true,
+    // Next === step of a multi-step item (0 = the first)
+    segment: Number.isInteger( item?.segment ) && item.segment > 0 ? item.segment : 0,
 } )
 
 /** Plan steps: `{ text, status: pending|active|done }`, `done` kept as a shortcut. */
@@ -93,6 +99,14 @@ export const normalize_session = raw => {
         effort: text( raw?.effort || raw?.stats?.effort ),
         account: text( raw?.account ),
         modifiers: list( raw?.modifiers ).filter( value => typeof value === `string` ),
+        // Restart-sheet prefill (ports, dns, env_exclude); null from monitors before 2.38.0
+        launch: raw?.launch && typeof raw.launch === `object` ? {
+            clone: raw.launch.clone === true,
+            ports: Array.isArray( raw.launch.ports ) ? raw.launch.ports.filter( port => typeof port === `string` ) : null,
+            dns: text( raw.launch.dns ) || null,
+            env_exclude: Array.isArray( raw.launch.env_exclude ) ? raw.launch.env_exclude.filter( key => typeof key === `string` ) : null,
+            env_known: Array.isArray( raw.launch.env_known ) ? raw.launch.env_known.filter( key => typeof key === `string` ) : null,
+        } : null,
         directory: text( raw?.directory ),
         // `workspace` is the repo hash (= repo_key), never a path; `directory` is the label
         workspace: text( raw?.workspace ),
@@ -121,6 +135,7 @@ export const normalize_session = raw => {
         raw_screen: text( raw?.raw_screen ),
         summary: text( raw?.summary ),
         plan: normalize_plan( raw?.plan ),
+        plan_at: time( raw?.plan_at ),
         where: normalize_where( raw?.where ),
         summary_at: time( raw?.summary_at ),
         report: normalize_report( raw?.report ),
@@ -130,6 +145,9 @@ export const normalize_session = raw => {
         queue: {
             paused: queue.paused === true,
             next_at: queue.next_at || null,
+            // The loop's next run (null while running, paused or blocked) and its wait
+            loop_at: Number.isFinite( Date.parse( queue.loop_at ) ) ? queue.loop_at : null,
+            loop_idle_s: Number.isInteger( queue.loop_idle_s ) && queue.loop_idle_s > 0 ? queue.loop_idle_s : null,
             items: list( queue.items ).map( normalize_queue_item ),
             count: Number.isFinite( queue.count ) ? queue.count : list( queue.items ).length,
             uncertain: Number.isFinite( queue.uncertain ) ? queue.uncertain : list( queue.items ).filter( item => item?.state === `uncertain` ).length,
@@ -166,6 +184,7 @@ export const normalize_thread = raw => ( {
     name: text( raw?.name ),
     summary: text( raw?.summary ),
     plan: normalize_plan( raw?.plan ),
+    plan_at: time( raw?.plan_at ),
     where: normalize_where( raw?.where ),
     stats: object( raw?.stats ),
     entries: list( raw?.entries )
@@ -200,6 +219,12 @@ export const normalize_fleet = raw => raw ? {
     host_kinds: list( raw.host_kinds ).filter( kind => typeof kind === `string` ),
     // Prefs features (2.34+: `prompts`); older dispatchers reject unknown prefs keys
     host_features: list( raw.host_features ).filter( feature => typeof feature === `string` ),
+    // ~/.babysitrc groups (names only) for the env chips; 2.38+ with `launch_options`
+    env_groups: list( raw.env_groups ).filter( group => Array.isArray( group?.keys ) ).map( group => ( {
+        title: text( group.title ) || null,
+        keys: group.keys.filter( key => typeof key === `string` ),
+        default: group.default !== false,
+    } ) ),
     roots: list( raw.roots ),
     repos: list( raw.repos ).map( repo => ( { key: text( repo.key ), path: text( repo.path ), name: text( repo.name ) || text( repo.path ), recent_at: time( repo.recent_at ) } ) ),
     presets: list( raw.presets ),
@@ -245,30 +270,25 @@ export const normalize_prefs = raw => {
             // Needs-you toggles: loops escalate only ask/stuck/auth, quiet threads stay out
             include_loops: view.include_loops === true,
             include_quiet: view.include_quiet === true,
+            // Sidebar ring + time to a loop's next run; on unless switched off
+            loop_countdown: view.loop_countdown !== false,
         },
         // Per-section sort and grouping; Threads keeps view.sort / view.group_repo
         sections: Object.fromEntries( SECTION_IDS.map( id => [ id, normalize_section( id, object( raw?.sections )[ id ] ) ] ) ),
         notify: object( raw?.notify ),
-        last_active_at: time( raw?.last_active_at ),
-        brief_seen_at: time( raw?.brief_seen_at ),
+        // Snoozes, thread_id → { until (ms) }; past `until` = woken until opened (modules/snooze.js)
+        snooze: Object.fromEntries( Object.entries( object( raw?.snooze ) )
+            .map( ( [ thread_id, entry ] ) => [ thread_id, { until: typeof entry?.until === `number` ? entry.until : time( entry?.until ) } ] )
+            .filter( ( [ , entry ] ) => Number.isFinite( entry.until ) ) ),
         // Custom status report instructions; null = the default (report_prompt.js)
         report_prompt: typeof raw?.report_prompt === `string` && raw.report_prompt.trim() ? raw.report_prompt : null,
         // Saved prompts for the composer's quicksend; last_prompt is the default
         prompts: list( raw?.prompts ).filter( prompt => prompt?.id && prompt?.body ).map( ( { id, name, body } ) => ( { id: text( id ), name: text( name ) || `Untitled`, body: text( body ) } ) ),
         last_prompt: text( raw?.last_prompt ) || null,
+        // Muted reply patterns. The host fills in its default (`idle`); hosts before 2.35 send none and mute nothing
+        muted: list( raw?.muted ).filter( pattern => typeof pattern === `string` && pattern.trim() ),
     }
 }
-
-const brief_row = item => ( { ...item, thread_id: text( item?.thread_id ), name: text( item?.name ), at: time( item?.at ) } )
-
-/** brief.json: finished turns, open asks and stuck threads since the last seen brief. */
-export const normalize_brief = raw => raw ? {
-    since: time( raw.since ),
-    generated_at: time( raw.generated_at || raw.published_at ),
-    finished: list( raw.finished ).map( item => ( { ...brief_row( item ), tldr: text( item?.tldr ) } ) ),
-    asks: normalize_asks( list( raw.asks ) ),
-    stuck: list( raw.stuck ).map( item => ( { ...brief_row( item ), reason: text( item?.reason ) } ) ),
-} : null
 
 export const normalize_results = raw => list( raw?.results ?? raw )
 
@@ -287,7 +307,6 @@ const optional = async ( path, normalize ) => {
 export const HOST_FILES = {
     fleet: [ `/api/fleet`, normalize_fleet ],
     asks: [ `/api/asks`, normalize_asks ],
-    brief: [ `/api/brief`, normalize_brief ],
     prefs: [ `/api/prefs`, normalize_prefs ],
     results: [ `/api/results`, normalize_results ],
 }

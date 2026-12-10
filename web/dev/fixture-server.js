@@ -14,7 +14,7 @@ import { createServer } from 'node:http'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { compute_views } from '../server/views.js'
-import { DEFAULT_REPORT_PROMPT } from '../server/protocol.js'
+import { DEFAULT_REPORT_PROMPT, validate_prefs_patch } from '../server/protocol.js'
 import { security_headers } from '../server/headers.js'
 import { parse_question } from '../../src/agents/question.js'
 
@@ -39,7 +39,7 @@ const CONTENT_TYPES = {
 }
 
 const ALL_ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
-const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `queue_now` ]
+const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `queue_now`, `loop_timer` ]
 
 // A real Claude AskUserQuestion walk-through, one pane per answered step
 const QUESTION_PANES = [ `ask-user-question-2.1.333`, `ask-user-question-multi-2.1.333`, `ask-user-question-multi-checked-2.1.333`, `ask-user-question-review-2.1.333` ]
@@ -276,11 +276,14 @@ SEEDS.push( {
     summary: `Loop that triages the issue inbox every hour.`, plan: [ [ `Triage new issues`, true ] ],
 } )
 
-// Minutes until each loop's next run (the summary's queue.next_at)
-const LOOP_NEXT_MINUTES = { 'bs-wait': 12, 'bs-triage': 56 }
+// Counting loops: minutes to the next run and the wait (queue.loop_at / loop_idle_s).
+// bs-wait waits on background work, so like a real monitor it publishes no countdown
+const LOOP_TIMERS = { 'bs-triage': { next: 56, wait_s: 3_600 } }
 
 const apply_loop_timers = ( sessions, now ) => sessions.forEach( session => {
-    if( LOOP_NEXT_MINUTES[ session.session_id ] ) session.queue.next_at = new Date( now + LOOP_NEXT_MINUTES[ session.session_id ] * MINUTE ).toISOString()
+    const timer = LOOP_TIMERS[ session.session_id ]
+    session.queue.loop_at = timer ? new Date( now + timer.next * MINUTE ).toISOString() : null
+    session.queue.loop_idle_s = timer?.wait_s || ( session.queue.items.some( item => item.trigger === `repeat` ) ? 300 : null )
 } )
 
 // Plan rows as the bridge normalizes them: the first open step is the active one
@@ -306,6 +309,8 @@ const build_session = ( seed, now ) => {
         session_id: seed.id, babysit_id: seed.id, thread_id: seed.thread, forked_from: seed.forked_from || null,
         epoch: `ep-${ seed.id }`, name: seed.name, title: seed.title,
         agent: seed.agent, model: seed.model, effort: seed.effort, account: seed.account, modifiers: seed.modifiers,
+        // Restart-sheet prefill; legacy monitors publish none
+        launch: seed.legacy ? null : seed.launch || { ports: [], dns: `cf-malware`, env_exclude: [ `STRIPE_SECRET_KEY` ], env_known: [ `GH_TOKEN`, `GITHUB_USER`, `CF_API_TOKEN`, `STRIPE_SECRET_KEY` ] },
         // The monitor's loop verdict: idle rule or repeat item
         loop: Boolean( seed.loop || seed.modifiers.includes( `loop` ) ),
         directory: compact_directory( repo.path ), workspace: repo.key, repo_key: repo.key,
@@ -323,7 +328,7 @@ const build_session = ( seed, now ) => {
         raw_screen: seed.question_step === undefined ? RAW_SCREEN : QUESTION_PANES[ seed.question_step ],
         question: seed.question_step === undefined ? null : parse_question( QUESTION_PANES[ seed.question_step ] ),
         question_step: seed.question_step,
-        summary: seed.summary, plan: plan_entries( seed.plan ),
+        summary: seed.summary, plan: plan_entries( seed.plan ), plan_at: iso( now, seed.active ),
         stats: thread_stats( seed.opened ),
         versions: seed.legacy ? { babysit: `2.7.3` } : { babysit: `2.9.0`, protocol: `1` },
         queue: { paused: false, next_at, items: queue_items },
@@ -367,6 +372,13 @@ const build_thread = ( seed, now ) => {
         )
     } )
 
+    // A run with nothing to do: its `idle` reply is muted by default (prefs `muted`)
+    if( seed.modifiers.includes( `loop` ) ) entries.push(
+        entry( 10.95, `event`, `Continue with LOOP.md`, { type: `queue`, trigger: `repeat`, source: `loop` } ),
+        entry( 10.96, `user`, `Continue with LOOP.md` ),
+        entry( 10.97, `reply`, `idle`, null, turn( 13 ) ),
+    )
+
     // Mixed weights: short untitled updates (slim rows) between turns, and one long report
     if( seed.mixed ) entries.push(
         entry( 5.3, `reply`, `Pushed ${ seed.plan[ 0 ]?.[ 0 ].toLowerCase() || `the first step` } to the branch; CI is running.` ),
@@ -385,7 +397,7 @@ const build_thread = ( seed, now ) => {
 
     return {
         thread_id: seed.thread, launches: [ seed.id ], name: seed.name,
-        summary: seed.summary, plan: plan_entries( seed.plan ), where: where_of( seed, now ),
+        summary: seed.summary, plan: plan_entries( seed.plan ), plan_at: iso( now, seed.active ), where: where_of( seed, now ),
         stats: thread_stats( seed.opened ),
         entries, truncated: seed.thread === `th-ask`,
         // The ingester's tool records: `{ id, at, name, target }`
@@ -449,9 +461,8 @@ const usage_limits = ( now, five, seven ) => [
  * Fresh fixture state, timestamps relative to now.
  * @param {Object} options
  * @param {boolean} [options.no_roots] - Publish no roots (web launch disabled)
- * @param {number} [options.away_ms] - How long ago the person was last active
  */
-const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
+const seed_state = ( { no_roots = false } = {} ) => {
     const now = Date.now()
     const sessions = SEEDS.map( seed => build_session( seed, now ) )
     const threads = Object.fromEntries( SEEDS.map( seed => [ seed.thread, build_thread( seed, now ) ] ) )
@@ -492,7 +503,12 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
         fleet: {
             version: `2.9.0`,
             host_kinds: [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `prefs`, `notify`, `ask`, `queue`, `account` ],
-            host_features: [ `prompts`, `sections` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `long_notes`, `snooze` ],
+            env_groups: [
+                { title: `GitHub`, keys: [ `GH_TOKEN`, `GITHUB_USER` ], default: true },
+                { title: `Cloudflare`, keys: [ `CF_API_TOKEN` ], default: true },
+                { title: `Stripe live`, keys: [ `STRIPE_SECRET_KEY` ], default: false },
+            ],
             roots: no_roots ? [] : [ `~/` ],
             repos: no_roots ? [] : REPOS.map( ( { key, path, name, recent } ) => ( { key, path, name, recent_at: recent ? iso( now, recent / MINUTE ) : null } ) ),
             presets: no_roots ? [] : [
@@ -511,8 +527,8 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
             label_colors: { urgent: `#e07c5a`, infra: `#7ec0d0` },
             view: { sort: `recent`, group_repo: true, rail: false, board: false, include_loops: false, include_quiet: false },
             notify: { 'th-wait': `mute` },
-            last_active_at: new Date( now - away_ms ).toISOString(),
-            brief_seen_at: iso( now, 3 * 60 ),
+            // The host's default (src/web_host/prefs.js DEFAULT_MUTED)
+            muted: [ `idle` ],
         },
         results: [],
         usage: {
@@ -532,13 +548,13 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
 const SUMMARY_KEYS = [
     `activity`, `actions`, `last_opened`, `parked`, `status`, `title`, `unread`,
     `babysit_id`, `blocked`, `capabilities`, `needs`, `loop`, `question`, `ready`, `stats`, `summary`, `thread_id`, `versions`,
-    `agent`, `attachment`, `container`, `directory`, `workspace`, `epoch`, `modifiers`, `name`, `revision`, `session_id`,
+    `agent`, `attachment`, `container`, `directory`, `workspace`, `epoch`, `modifiers`, `launch`, `name`, `revision`, `session_id`,
     `model`, `effort`, `account`, `repo_key`, `forked_from`, `preview`, `started_at`, `last_activity_at`,
 ]
 
 const summarize = session => ( {
     ...Object.fromEntries( SUMMARY_KEYS.map( key => [ key, session[ key ] ] ) ),
-    queue: { count: session.queue.items.length, paused: session.queue.paused, next_at: session.queue.next_at, uncertain: session.queue.items.filter( item => item.state === `uncertain` ).length },
+    queue: { count: session.queue.items.length, paused: session.queue.paused, next_at: session.queue.next_at, loop_at: session.queue.loop_at, loop_idle_s: session.queue.loop_idle_s, uncertain: session.queue.items.filter( item => item.state === `uncertain` ).length },
     updated_at: new Date().toISOString(),
 } )
 
@@ -562,19 +578,7 @@ const status_doc = state => {
     }
 }
 
-const brief_doc = state => {
-    const since = state.prefs.brief_seen_at
-    const live = state.sessions
-    return {
-        protocol: 1, kind: `brief`, since,
-        finished: live.filter( ( { needs } ) => needs === `done` ).map( ( { thread_id, name, preview, last_activity_at } ) => ( { thread_id, name, tldr: preview, at: last_activity_at, turns: 2, tldrs: [ preview ] } ) ),
-        asks: state.asks.filter( ( { status } ) => status === `open` ),
-        stuck: live.filter( ( { needs } ) => needs === `stuck` ).map( ( { thread_id, babysit_id, name, last_activity_at } ) => ( { thread_id, babysit_id, name, reason: `The agent marked itself stuck`, at: last_activity_at } ) ),
-        published_at: new Date().toISOString(),
-    }
-}
-
-const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `brief`, `results` ]
+const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `results` ]
 
 // A request error whose message is safe to show
 const failure = ( status_code, message ) => Object.assign( new Error( message ), { status_code } )
@@ -648,6 +652,10 @@ const apply_queue_op = ( queue, body ) => {
         const index = index_of( body.item_id )
         if( body.resolution === `drop` ) queue.items.splice( index, 1 )
         else queue.items[ index ] = { ...queue.items[ index ], state: `pending` }
+    } else if( body.op === `run_loop` ) {
+        const index = index_of( body.item_id )
+        if( queue.items[ index ].trigger !== `repeat` ) throw failure( 400, `Only the loop can run now` )
+        queue.items[ index ] = { ...queue.items[ index ], run_now: true }
     } else throw failure( 400, `Unsupported queue operation` )
 
     queue.next_at = queue.items.find( item => item.trigger === `at` )?.at || null
@@ -660,13 +668,12 @@ const apply_queue_op = ( queue, body ) => {
  * @param {string|null} [options.static_dir=null] - Built app to serve for non-API GETs
  * @param {boolean} [options.sse=true] - Whether /api/stream answers
  * @param {boolean} [options.no_roots=false] - Publish no launch roots
- * @param {number} [options.away_ms] - Age of prefs.last_active_at
  * @returns {Promise<Object>} `{ server, origin, state, requests, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet }`
  */
-export async function start_fixture_server( { port = 0, static_dir = null, sse = true, no_roots = false, away_ms } = {} ) {
+export async function start_fixture_server( { port = 0, static_dir = null, sse = true, no_roots = false } = {} ) {
 
     // host_delay_ms: how long the fake dispatcher takes to answer (set_host_delay slows it for tests)
-    const fixture = { state: seed_state( { no_roots, away_ms } ), requests: [], sse_enabled: sse, verdicts: new Map(), host_delay_ms: HOST_DELAY_MS }
+    const fixture = { state: seed_state( { no_roots } ), requests: [], sse_enabled: sse, verdicts: new Map(), host_delay_ms: HOST_DELAY_MS }
     const streams = new Set()
     const host_receipts = new Map()
     const timers = new Set()
@@ -808,6 +815,13 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         if( body.kind === `restart` ) {
             const session = by_babysit()
             Object.assign( session, { activity: `running`, status: null, needs: null, epoch: `ep-${ randomUUID().slice( 0, 8 ) }` } )
+            // Restart-sheet picks replace the switches (clone and host stay)
+            if( body.mode !== undefined ) {
+                const kept = session.modifiers.filter( modifier => [ `clone`, `host` ].includes( modifier ) )
+                const kinds = [ `adb`, `ios`, `mac`, `windows` ].filter( kind => body[ kind ] )
+                session.modifiers = [ ...kept, body.mode !== `regular` && body.mode, body.yolo && `yolo`, body.loop && `loop`, body.docker && `docker`, ...kinds, body.ignore_host_agents_md && `ignore-host-agents-md` ].filter( Boolean )
+                session.launch = { ports: ( body.ports || [] ).map( port => port.includes( `:` ) ? port : `${ port }:${ port }` ), dns: body.dns || null, env_exclude: body.env_exclude ?? session.launch?.env_exclude ?? null, env_known: session.launch?.env_known ?? null }
+            }
             add_entry( session.thread_id, `event`, `Restarted from the web`, { type: `restart` } )
             return { message: `Restarted ${ session.name }`, sessions: true, threads: [ session.thread_id ] }
         }
@@ -833,15 +847,19 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         }
 
         if( body.kind === `prefs` ) {
-            // Notes merge per thread (null deletes) and sections per id, as the host does
-            const { notes, sections, ...rest } = body.patch
+            // Notes and snoozes merge per thread (null deletes) and sections per id, as the host does
+            const { notes, sections, snooze, ...rest } = body.patch
             Object.assign( state.prefs, rest, { rev: state.prefs.rev + 1 } )
             if( sections ) state.prefs.sections = { ...state.prefs.sections, ...Object.fromEntries( Object.entries( sections ).map( ( [ id, section ] ) => [ id, { ...state.prefs.sections?.[ id ], ...section } ] ) ) }
             if( notes ) {
                 state.prefs.notes = { ...state.prefs.notes, ...notes }
                 Object.keys( notes ).forEach( thread_id => notes[ thread_id ] === null && delete state.prefs.notes[ thread_id ] )
             }
-            return { message: `Preferences saved`, sessions: true, host: [ `prefs`, ...`brief_seen_at` in body.patch ? [ `brief` ] : [] ] }
+            if( snooze ) {
+                state.prefs.snooze = { ...state.prefs.snooze, ...snooze }
+                Object.keys( snooze ).forEach( thread_id => snooze[ thread_id ] === null && delete state.prefs.snooze[ thread_id ] )
+            }
+            return { message: `Preferences saved`, sessions: true, host: [ `prefs` ] }
         }
 
         if( body.kind === `notify` ) {
@@ -859,7 +877,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             const session = state.sessions.find( ( { thread_id } ) => thread_id === ask.thread_id )
             if( session?.needs === `ask` ) session.needs = null
             if( body.op === `respond` ) add_entry( ask.thread_id, `event`, `Answer ${ body.deliver === `now` ? `sent` : `queued for idle` }`, { type: `queue` } )
-            return { message: body.op === `respond` ? `Answer ${ body.deliver === `now` ? `sent` : `queued` }` : `Ask dismissed`, sessions: true, host: [ `asks`, `brief` ], threads: [ ask.thread_id ] }
+            return { message: body.op === `respond` ? `Answer ${ body.deliver === `now` ? `sent` : `queued` }` : `Ask dismissed`, sessions: true, host: [ `asks` ], threads: [ ask.thread_id ] }
         }
 
         if( body.kind === `queue` ) {
@@ -907,7 +925,6 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         '/api/status': () => status_doc( fixture.state ),
         '/api/fleet': () => fixture.state.fleet,
         '/api/asks': () => ( { asks: fixture.state.asks } ),
-        '/api/brief': () => brief_doc( fixture.state ),
         '/api/prefs': () => fixture.state.prefs,
         '/api/results': () => ( { results: fixture.state.results } ),
         '/api/sessions': () => overview_doc( fixture.state ),
@@ -968,6 +985,15 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             if( !required ) throw failure( 400, `Unsupported request kind` )
             const missing = required.find( key => body[ key ] === undefined )
             if( missing ) throw failure( 400, `Missing ${ missing }` )
+
+            // Prefs patches are refused up front with a 400, as the real web server does
+            if( body.kind === `prefs` ) {
+                try {
+                    validate_prefs_patch( body.patch )
+                } catch ( error ) {
+                    throw failure( 400, error.message )
+                }
+            }
 
             const receipt = { request_id, status: `pending` }
             host_receipts.set( request_id, receipt )
@@ -1140,7 +1166,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         // predicts the rev that will carry it, so a rewound rev would keep it "fresh".
         // The margin covers saves the last step left stacked in the fake dispatcher
         const prefs_rev = fixture.state.prefs.rev
-        fixture.state = seed_state( { no_roots, away_ms } )
+        fixture.state = seed_state( { no_roots } )
         fixture.state.prefs.rev = prefs_rev + 100
         // The last step's fake dispatcher work (host ops, reports) belongs to the old state
         timers.forEach( clearTimeout )
@@ -1151,7 +1177,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         fixture.verdicts.clear()
         fixture.host_delay_ms = HOST_DELAY_MS
         markers.sessions.clear()
-        changed( { sessions: true, host: [ `fleet`, `asks`, `brief`, `prefs`, `results` ] } )
+        changed( { sessions: true, host: [ `fleet`, `asks`, `prefs`, `results` ] } )
     }
 
     const set_sse = enabled => {
@@ -1222,7 +1248,6 @@ if( process.argv[ 1 ] && import.meta.url === pathToFileURL( process.argv[ 1 ] ).
         port: Number( process.env.BABYSIT_FIXTURE_PORT ) || 4318,
         static_dir: existsSync( dist ) ? dist : null,
         no_roots: process.argv.includes( `--no-roots` ) || process.env.BABYSIT_FIXTURE_NO_ROOTS === `1`,
-        away_ms: process.argv.includes( `--away` ) ? 3 * HOUR : undefined,
     } )
     console.log( `Babysit fixture server on ${ fixture.origin } (any access key works, except "wrong")${ existsSync( dist ) ? `` : ` — no web/dist, API only` }` )
 }

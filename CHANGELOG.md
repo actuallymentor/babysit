@@ -1,10 +1,157 @@
 # Changelog
 
-## 2.34.3 — 2026-12-10
+## 2.40.3 — 2026-12-10
 
 ### Fixed
 - Web: pinch-zoomed pages pan again over the thread timeline and Board columns (they were frozen there; you had to zoom out to move)
-- Web: trackpad / Magic Mouse swipe-back works with the pointer over the thread timeline. Popovers, the queue panel and the status-report chat keep vertical scroll containment only
+- Web: trackpad / Magic Mouse swipe-back works with the pointer over the thread timeline. Popovers, the queue panel, note peek and the status-report chat keep vertical scroll containment only
+
+## 2.40.2 — 2026-12-10
+
+### Fixed
+- Web update reload waits while the New thread, Restart or Snooze sheet is open: their picks (repo, agent, switches, env groups, time) live only in the sheet and used to come back reset, so a launch or restart could go out with other options
+- Web: signing out (or an expired login) closes overlays an update reload had just reopened; a pending confirm settles as "no"
+- Web: snoozing toasts "Snoozed until …" (was "Moved to Idle", wrong for loops and phones)
+
+## 2.40.1 — 2026-12-10
+
+### Fixed
+- Web: opening a woken snoozed loop clears its "Snooze ended" glyph at once (the host's `woke` no longer lingers until the next snapshot)
+- Web sidebar: a snoozed row's words match its dimmed glyph (the need it holds back), next to "Snoozed until …"; a snoozed loop shows only the wake chip, not its countdown chip too (the ring stays)
+- Web update reload: an open terminal comes back view-only, never live-typing, so keys pressed on return don't go to the agent; restored overlays are re-checked against the allowlist
+
+## 2.40.0 — 2026-12-10
+
+Combined release of PRs #35 (self-applying web updates), #36 (2.39.1 note fixes, folded in) and #37 (snooze). Web 0.66.0.
+
+### Added
+- Web: snooze a live thread from its ⋯ / right-click menu (board card, sidebar row, phone sheet, thread page): **Snooze ▸** 1 hour · 3 hours · Tomorrow 9:00 · Monday 9:00 · Pick time… (→ / ← step in and out)
+- Pick time… takes how long or until when in one field (`45m`, `2h`, `3d`, `tomorrow`, `fri 14:00`, `18:30`, `tonight`, `tonight 9`) with a live read-back ("Already past" for a named day gone by); calendar picker as fallback; up to a year
+- Snoozed threads leave Needs you (board: Idle column) with a wake-time chip (click to change or Unsnooze); their real state stays visible, dimmed
+- When a snooze ends the thread tops Needs you as "Snooze ended" (even if idle or set to never notify, whatever the sort; the tooltip says what it was waiting on) until you open it on screen or mark it read; a message or answer that goes through ends a snooze (one queued for later doesn't); archiving, from the web or `babysit archive`, clears it
+- Palette (⌘K): Snooze 1 hour / 3 hours / tomorrow / monday / at a custom time, Unsnooze
+- Host prefs store `snooze` per thread (sanitized on read, clamped to a year, capped at 200: woken first out); the dispatcher advertises `host_features: snooze` (older hosts show Snooze disabled). API `views.needs` gains `woke`
+
+### Changed
+- Web app updates apply themselves and come back on the same page with open sheets/modals, typed text, focus, caret and scroll intact. Every open tab swaps at a natural break: when hidden, right as you move to another page, or after 10 min untouched. Never while reading, typing, composing (IME), with a yes/no question open or with unsent attachments
+- Web looks for a new version every 5 min and on wake (tab shown, back online, live stream reconnect after a redeploy), not hourly
+- Settings → "Update app" also keeps what was open
+
+### Removed
+- Sidebar/top-bar "Update" button (no longer needed)
+
+## 2.39.1 — 2026-12-10 (not released separately)
+
+### Fixed
+- Web note editor: opening it before the page loaded never wipes or silently replaces the note that arrives (an untouched draft takes it; typed text lands below it). A save the host refuses keeps the editor open with your draft (cd56bcc, 328964c)
+- Notes: the 2000-character cap needs a host on 2.40.0+ (dispatcher advertises `long_notes`); older hosts and a page that has not heard from the host this session keep 500. A changed note over the cap stays in the editor with the reason; Archive waits for it. An existing longer note is never cut
+- Web sidebar note peek: it carries the row's title and facts (it replaces the tooltip), stays open while hovered (long notes scroll inside and stay on screen), skips the open thread's row, opens on keyboard focus of the row link only, and hides on Escape, resize, or a scroll that moves the row
+- Web notes: links also work in the phone long-press menu; Tab onto a link hidden by the two-line clamp expands the note; "Show less" resets when the note changes
+- Web: New thread button label shows its key `c` (was `n`, now the note key); the lit note icon keeps its hover color; the note icon and menu refocus an open editor
+- Web server: logs once when it ignores an oversized published host file (was silent)
+
+### Changed
+- Web thread header on phones: the note icon shows only while there is no note (the post-it's Edit takes over)
+- Sidebar row accessible names carry only the first 80 characters of a note
+
+## 2.39.0 — 2026-12-10
+
+### Added
+- Web (0.65.0) thread header: note-to-self icon (first action, post-it yellow when a note exists) opens the note editor; `n` does the same on the open thread
+- Web sidebar: rows with a note carry a small post-it mark; hovering (or keyboard focus) shows the note beside the row. Phone long-press menu shows the note on top
+- Web notes: links in a note are clickable
+- Every benchmark board opens with `Logged in: Anthropic · Google · OpenAI` (JSON: `logged_in`); kept even when benchmarks can't load (offline, no key)
+- Host `babysit model` (outside any session) prints the top-35 benchmark board for your logged-in CLIs instead of failing with "Model control is unavailable"; `--sort/--limit/--json` work there too, a model name points at `babysit <agent> --model <id>`
+
+### Changed
+- Web: toasts (Launching…, errors, etc.) show top-center instead of bottom-center, clear of the composer and phone tab bar
+- Web thread: the note post-it shows two lines with Show all / Show less (remembered per thread while the tab is open)
+- Web board cards: the note chip shows up to two lines (was one)
+- Notes to self hold up to 2000 characters (was 500)
+- Web thread header: Archive moves into the ⋯ menu to make room
+
+### Fixed
+- `babysit model` / `--benchmarks` now list Google (Gemini) rows for an Antigravity login: agy nests its OAuth fields under `token`, which was read as logged out
+- Host `babysit model --benchmarks` no longer hides OpenAI/Google when `codex`/`agy` are not installed on the host; credentials alone count there
+- Antigravity launch gate reads the nested token as `usable`/`refreshable` instead of `unknown`
+- Missing benchmark key error names `ARTIFICIAL_ANALYSIS_API_KEY`
+- Benchmark providers count a refresh-only Codex login and `ANTHROPIC_AUTH_TOKEN`; on the host, providers come from each agent's launch gate on what a new container would be handed (a tokenless file or expired setup-token is not a login; a host `/login` never counts for Claude)
+
+### Removed
+- Web Brief: the board header button, the ⌘K "Open brief" command and the Brief sheet are gone
+- Host: the dispatcher no longer publishes `brief.json` and deletes the last one on start; `GET /api/brief` is gone (404)
+- Prefs: `brief_seen_at` and `last_active_at` (brief auto-open leftover) are dropped from stored prefs and refused in patches; a tab still open on an older version may toast an error on "Mark seen" until reloaded
+- Web fixture server: `--away` flag
+
+## 2.38.0 — 2026-12-10
+
+### Added
+- Web (0.64.0): Restart opens a restart sheet prefilled with the session's switches: mode (no Sandbox), YOLO, Loop, Docker, Devices, AGENTS.md, ports, env groups, DNS, account, plus "Continue after restart". Agent, clone and runtime show as fixed; Enter restarts. Restart all keeps each session's own switches
+- Web: New thread and restart share chip switches in view (YOLO, Clone, Loop, Docker, Devices); Devices turns on every kind, kind chips (Android, iOS, Mac, Windows) show while not all are on, with an n/4 count. Advanced holds No host AGENTS.md, Host runtime (Claude/Codex), ports (chip input, validated), `~/.babysitrc` env groups (names only), account and DNS
+- Host requests: `launch` takes `adb`/`ios`/`mac`/`windows`, `ignore_host_agents_md`, `host`, `ports`, `env_exclude`; `restart` takes the same switches (not clone/host/sandbox) plus `ports`, `env_exclude`, `dns`, `account`, `continue`. The dispatcher advertises `host_features: launch_options` and publishes `env_groups`; against an older host the web keeps the old four switches and an instant restart
+- Monitors publish `launch: { clone, ports, dns, env_exclude, env_known }` for the restart sheet; on older monitors ports stay as launched (field locked) and DNS/env are kept unless changed
+- Restart safety: env exclusions travel only when an env chip is touched (a default-off group added since launch stays out); a clone (legacy ones too) can't switch to Mudbox and a host-runtime session can't gain Docker, devices or ports, both refused before the close (terminal menu too); Sandbox threads get a "New thread here" instead
+- Restart refusals moved before the close: host-runtime sessions never get a stored DNS or "No host AGENTS.md"; duplicate host ports refused; Docker + Mudbox restarts from the web don't wait on a terminal prompt (the sheet is the confirmation)
+- Loop is locked on restart (looping follows the thread queue's repeat item); env exclusions resolve per key, so a key new to a default-off group stays out; port/env lists too long to publish whole show as unknown instead of being truncated on restart
+
+## 2.37.0 — 2026-12-10
+
+### Added
+- Web (0.63.0): muted replies (⚙ Settings → Muted replies, host prefs `muted`, synced; default `idle`). A matching agent reply folds into one quiet "N muted replies" line you can open; loop prompts and loop delivery lines fold with it. Your own messages (and queued items, answers, and any prompt only guessed to be the loop's) always stay. Run numbers count muted runs. Board cards and the Brief never show a muted reply as their text; a muted last reply with no journal still gets its line. Only an exact text match or explicit metadata proves a prompt came from the loop: anything guessed stays visible. Muting applies only while the host advertises it (a downgraded host can't leave an uneditable list in force)
+- Patterns: plain text = a literal match of the whole reply (only surrounding whitespace ignored: `idle` mutes "idle", not "Idle."); `/regex/flags` (i/m/s/u) tests replies up to 500 characters and keeps to a grammar a browser can't get stuck on: one repeat (`*` `+` `?` `{}`), never on a group, four `|` at most, no backreferences. Also rejected: no letter or digit, multi-line, over 200 characters, duplicates, more than 32. The host drops junk entries from a hand-edited store on read
+- A turn whose replies are all muted no longer marks the session unread (no Needs you, no badge, no flash): the thread stamps unread itself once it has read the turn's replies; a turn with no reply read still goes unread
+- The dispatcher advertises `host_features: muted`; against an older host the web mutes nothing and asks you to update
+
+### Changed
+- Web: `timeline_items` / `turn_cards` live in `web/src/modules/flow.js` (pure, unit-tested); Timeline.jsx re-exports them
+
+## 2.36.4 — 2026-12-09
+
+### Fixed
+- Web: a loop waiting on a question shows the question glyph even with "+ Loops" off (the Needs-you toggle had hidden it); a dry queue stays routine on a loop
+- Web Loops (Next run): order settles on the countdown only, so a timed message no longer moves a loop mid-run; a repo holds its place while one of its loops runs; a new loop slots in without displacing a running one
+
+## 2.36.3 — 2026-12-09
+
+### Fixed
+- Web Loops (Next run): a running loop no longer walls off the loops around it; they settle past it while it keeps its slot. Repo groups settle by their soonest loop instead of freezing in place
+- Web: a loop row's tooltip no longer says "Finished" while its glyph shows the loop
+
+## 2.36.2 — 2026-12-09
+
+### Fixed
+- Web: loop rows glyph their live state like other threads (running, background work, question, stuck, frozen…) instead of a bare loop icon once the countdown ends; the loop icon (with its countdown ring) marks a loop at rest, and unread finished turns never show on a loop
+- Web: Loops sorted by Next run settle instead of reshuffling each run: a loop passes the one above only when its next run is 5+ min sooner, a running loop (no countdown) keeps its place, repo groups keep the order shown
+
+## 2.36.1 — 2026-12-09
+
+### Changed
+- Web status report: a bigger sheet (56rem wide, up to 44rem tall) and the normal body font size for the report, chat, chips and follow-up field instead of the small side-chat text
+
+## 2.36.0 — 2026-12-09
+
+### Added
+- Web running card: a multi-step plan (2+ steps) draws as a timeline at the card's bottom, above the working line: done ✓, the current step haloed with what's happening now, pending muted. Replaces `Step 4 of 7 · …` in the working line
+- Web: a plan that finished during the latest turn folds into a `✓ Plan done · N steps` chip on that card (slim rows too) that reopens the timeline; older finished plans show nowhere
+- Monitor publishes `plan_at` (when the plan's steps or statuses last changed, from the transcript's own time) on sessions and thread documents, closed threads included
+- Web: a running turn that finishes its last step keeps the rail until it ends; the chip then takes over
+
+### Fixed
+- Web: OpenCode journal times (epoch ms) were read as missing
+
+### Changed
+- Where we're at and the card share one plan rail; step status is read out to screen readers (`Done:` / `Current:` / `To do:`), long step text wraps
+
+## 2.35.0 — 2026-12-09
+
+### Added
+- Web loop countdown: a lavender ring drains around a loop's icon in the sidebar, with the time to its next run at the row's end (`4m`, seconds in the last minute). The time drops on narrow rows, the ring stays. Only while the loop can actually fire: none while running, paused, frozen, waiting on you or with a message queued ahead of it; `now` once due. A later `===` step counts its 5s settle. Covers `--loop` repeat items and yaml `on: idle` loops
+- Settings › Lists › Loop countdown switch (default on, synced as `view.loop_countdown`)
+- Queue panel, loop item: "After idle __ min" sets this thread's own wait on live threads (30s–24h, empty = launch default; queue store only, never yaml) and a live "next in …" badge. Clicking a row's countdown opens the thread on its queue
+- Run loop now (▷ on the loop item): previews exactly what will be typed (queued one-offs first, then the loop's next `===` step), then sends at the next settled idle. The loop keeps its steps and goes back to its usual wait. Refused while the queue is paused; a pause or new loop text cancels a pending Run now. Replaces the repeat item's "send a copy" on monitors with the new `loop_timer` capability
+
+### Fixed
+- Web loop timing never showed for real loops: the row tooltip, the Loops "Next run" sort and the Loops header's "next" time read `queue.next_at`, which only covers timed items. The host now publishes `queue.loop_at` + `queue.loop_idle_s` (protocol: queue op `run_loop`, repeat item `idle_s`). Running sessions need a restart to publish them
 
 ## 2.34.2 — 2026-12-09
 

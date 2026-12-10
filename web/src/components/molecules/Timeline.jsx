@@ -1,13 +1,19 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, Check, ChevronDown, CircleAlert, Clock3, Dot, FileText, ListOrdered, MessageCircleQuestion, Repeat, RotateCw, ServerCog, SquareTerminal, Trash2 } from 'lucide-react'
+import { ArrowDown, Check, CheckCheck, ChevronDown, CircleAlert, Clock3, Dot, EyeOff, FileText, ListOrdered, MessageCircleQuestion, Repeat, RotateCw, ServerCog, SquareTerminal, Trash2 } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
-import { card_weight, line_count, lines_label, shows_length, window_size } from '../../modules/cards.js'
+import { PlanRail } from './WhereSteps.jsx'
+import { muted_for } from '../../modules/muted.js'
+import { is_loop_event, normalise, timeline_items, turn_cards } from '../../modules/flow.js'
+import { card_weight, line_count, lines_label, plan_view, shows_length, window_size } from '../../modules/cards.js'
 import { duration } from '../../modules/format.js'
 import { set_ui } from '../../modules/store.js'
 import { use_unseen } from '../../hooks/use_unseen.js'
+
+// Moved to modules/flow.js; importers of the timeline keep working
+export { timeline_items, turn_cards }
 
 const List = styled.ol`
     display: grid;
@@ -159,6 +165,27 @@ const Working = styled.div`
     > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     > span:nth-child(2) b { color: var(--text); font-weight: 600; }
     time { flex-shrink: 0; font-size: 0.75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+`
+
+// A finished plan folds into this chip; it opens the rail again
+const PlanDone = styled.button`
+    align-items: center;
+    background: color-mix(in srgb, var(--success) 12%, var(--surface));
+    border: 0;
+    border-radius: 999px;
+    color: var(--success);
+    cursor: pointer;
+    display: inline-flex;
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 700;
+    gap: 0.375rem;
+    justify-self: start;
+    padding: 0.125rem 0.625rem;
+
+    svg { height: 0.875rem; width: 0.875rem; }
+    &[aria-expanded='true'] > svg:last-child { transform: rotate(180deg); }
+    &:focus-visible { box-shadow: 0 0 0 4px var(--halo); outline: none; }
 `
 
 // The running card's way into the terminal: a tinted icon pill
@@ -366,107 +393,7 @@ const More = styled.p`
     button { background: none; border: 0; color: var(--primary); cursor: pointer; font: inherit; padding: 0; text-decoration: underline; }
 `
 
-/**
- * Pair each TL;DR with the reply it summarises: same turn when the host says
- * so, else the newest reply at or before it. Replies no TL;DR covers become
- * entries of their own, so nothing the agent said is lost.
- * @param {Object[]} entries - Thread entries, oldest first
- * @returns {Object[]} Timeline items, oldest first (the stream reads down)
- */
-export const timeline_items = entries => {
-
-    const replies = entries.filter( entry => entry.kind === `reply` )
-    const claimed = new Set()
-
-    const items = entries.flatMap( entry => {
-        if( entry.kind === `tldr` ) {
-            const reply = replies.find( candidate => entry.meta.turn_id && candidate.meta.turn_id === entry.meta.turn_id )
-                || [ ...replies ].reverse().find( candidate => ( candidate.at || 0 ) <= ( entry.at || 0 ) && !claimed.has( candidate.id ) )
-            if( reply ) claimed.add( reply.id )
-            return [ { ...entry, reply } ]
-        }
-        if( [ `event`, `user`, `ask` ].includes( entry.kind ) ) return [ entry ]
-        return []
-    } )
-
-    const orphans = replies.filter( reply => !claimed.has( reply.id ) ).map( reply => ( { ...reply, reply } ) )
-
-    return [ ...items, ...orphans ].sort( ( first, second ) => ( first.at || 0 ) - ( second.at || 0 ) )
-
-}
-
-const normalise = text => text.replace( /\s+/g, ` ` ).trim()
-
-// Queue deliveries journal an event with the item's text before the agent sees it
-const is_loop_event = event => event.meta?.trigger === `repeat` || event.meta?.source === `loop`
-
-/**
- * Who sent a prompt: the person, the queue or the loop. The runtime journals
- * a `queue` event for each delivery; a prompt whose text matches one came
- * from the queue. Loop texts are split into steps, so an unmatched prompt
- * after a loop delivery counts as that loop run (best effort).
- * @param {Object} prompt - User entry
- * @param {Object[]} deliveries - Queue events since the last turn, unclaimed ones first
- * @returns {string} `you`, `queue`, `loop` or `ask`
- */
-const source_of = ( prompt, deliveries ) => {
-    if( [ `queue`, `loop`, `ask` ].includes( prompt.meta?.source ) ) return prompt.meta.source
-    const said = normalise( prompt.text )
-    const match = deliveries.find( event => !event.claimed && said && ( said.startsWith( normalise( event.text ) ) || normalise( event.text ).startsWith( said ) ) )
-        || deliveries.find( event => !event.claimed && is_loop_event( event ) )
-    if( !match ) return `you`
-    match.claimed = true
-    if( is_loop_event( match ) ) return `loop`
-    return match.meta?.source === `ask` ? `ask` : `queue`
-}
-
 const SOURCE_LABELS = { you: `You:`, queue: `Queue:`, loop: `Loop:`, ask: `Answer:` }
-
-/**
- * The stream as cards: each agent turn absorbs the prompts that started it;
- * Babysit's events stay where they happened, folded into one line per run.
- * Prompts no turn has answered yet come back separately.
- * @param {Object[]} items - From timeline_items, oldest first
- * @param {Object} [options]
- * @param {Set<string>} [options.hidden_asks] - Ask ids the view shows as cards already
- * @returns {{ flow: Object[], open: Object[] }} Flow nodes (`turn`, `events`, `ask`) and unanswered prompts
- */
-export const turn_cards = ( items, { hidden_asks = new Set() } = {} ) => {
-
-    const flow = []
-    let prompts = []
-    let deliveries = []
-    let runs = 0
-
-    items.forEach( item => {
-
-        if( item.kind === `event` ) {
-            // Both arrays are this call's own: growing them in place keeps the walk linear
-            if( item.meta?.type === `queue` ) deliveries.push( { ...item } )
-            const last = flow[ flow.length - 1 ]
-            if( last?.kind === `events` ) last.events.push( item )
-            else flow.push( { kind: `events`, id: `events-${ item.id || item.at }`, at: item.at, events: [ item ] } )
-            return
-        }
-
-        if( item.kind === `user` ) return prompts.push( { ...item, source: source_of( item, deliveries ) } )
-
-        if( item.kind === `ask` ) {
-            if( !hidden_asks.has( item.meta?.ask_id ) ) flow.push( item )
-            return
-        }
-
-        // An agent turn: TL;DR (with or without its reply) or a reply no TL;DR covers
-        const run = prompts.some( prompt => prompt.source === `loop` ) ? ++runs : null
-        flow.push( { ...item, kind: `turn`, entry_kind: item.kind, prompts, run } )
-        prompts = []
-        deliveries = []
-
-    } )
-
-    return { flow, open: prompts }
-
-}
 
 // First meaningful line of a markdown reply, stripped of its markup
 const strip_line = line => line.replace( /^[#>*\-+\s`|]+/, `` ).replace( /[*_`]/g, `` ).trim()
@@ -593,12 +520,13 @@ const kind_of = item => {
 /**
  * The running turn's status line: dots, plan step, elapsed. The terminal
  * button sits beside it or in the card header, never inside a toggle.
+ * With the plan drawn as a rail the step lives there, not here.
  */
-const WorkingLine = ( { live, from } ) => <Working>
+const WorkingLine = ( { live, from, railed = false } ) => <Working>
     <Typing aria-hidden="true"><i /><i /><i /></Typing>
     <span>
         <b>Working</b>
-        { live.step && ` · Step ${ live.step.index } of ${ live.step.total } · ${ live.step.text }` }
+        { live.step && !railed && ` · Step ${ live.step.index } of ${ live.step.total } · ${ live.step.text }` }
     </span>
     <Elapsed from={ from } />
 </Working>
@@ -629,14 +557,18 @@ const Terminal = ( { live } ) => {
  * @param {Object[]} [props.sends] - This page's sends, with server status
  * @param {string} [props.fallback] - Latest reply when nothing is journaled yet
  * @param {Object|null} [props.live] - Running turn: `{ agent, step?, started_at?, session_id?, typing? }`
+ * @param {Object[]} [props.plan] - The thread's plan, `{ text, status }` steps: a rail on the running card
+ * @param {number|null} [props.plan_at] - When the plan last changed: a finished plan shows only on the turn that finished it
+ * @param {string} [props.now] - What the agent is doing now, under the plan's active step
  * @param {Set<string>} [props.hidden_asks] - Asks shown as cards by the view (keep it stable: it keys the grouping memo)
  * @param {Function} [props.resend] - Resend a failed send
  * @param {Function} [props.drop] - Forget a failed send
  * @param {Function} [props.hold] - Makes the view's pin-to-bottom let go (landing on the unseen divider)
  * @param {boolean} [props.settled=true] - Entries are fresh, not a copy cached from an earlier visit (unseen waits for it)
  * @param {HTMLElement|null} [props.jump_slot] - Where the "N new" pill renders, right above the composer
+ * @param {string[]} [props.muted] - Muted reply patterns (prefs `muted`): matching turns are hidden
  */
-export function Timeline( { thread_id, entries, truncated, sends = [], fallback = ``, live = null, hidden_asks, resend, drop, hold, settled = true, jump_slot = null } ) {
+export function Timeline( { thread_id, entries, truncated, sends = [], fallback = ``, live = null, plan = [], plan_at = null, now = ``, hidden_asks, resend, drop, hold, settled = true, jump_slot = null, muted = [] } ) {
 
     const [ open, set_open ] = useState( {} )
     const [ limit, set_limit ] = useState( 30 )
@@ -644,7 +576,9 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
     const items = useMemo( () => timeline_items( entries ), [ entries ] )
     const { statuses, pending } = useMemo( () => match_sends( items, sends ), [ items, sends ] )
     const latest_send = sends.reduce( ( newest, send ) => !newest || send.at > newest.at ? send : newest, null )?.request_id
-    const { flow, open: unanswered } = useMemo( () => turn_cards( items, { hidden_asks } ), [ items, hidden_asks ] )
+    // Patterns arrive as a fresh array per prefs frame: the shared predicate stays the same object while they don't change
+    const is_muted = muted_for( muted )
+    const { flow, open: unanswered } = useMemo( () => turn_cards( items, { hidden_asks, muted: is_muted } ), [ items, hidden_asks, is_muted ] )
 
     // New since you left: decided before the window, which must reach its divider
     const newest = items.at( -1 )?.at || null
@@ -671,14 +605,42 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
     const empty = !items.length && !pending.length
     // No journaled reply yet (a fresh launch, an older monitor): show the last one we know
-    const orphan_fallback = !empty && !latest && fallback
+    const orphan_fallback = !empty && !flow.some( item => item.kind === `turn` || item.kind === `muted` ) && fallback
+    // A muted last reply with nothing journaled still gets its quiet line, never silence
+    const fallback_node = fallback && { kind: `muted`, id: `muted-fallback`, prompts: [], turns: [ { kind: `turn`, text: fallback } ] }
     // The running turn holds the prompts it is answering; idle, they stay your bubbles
     const live_prompts = live ? unanswered : []
     const bubbles = live ? [] : unanswered
     const live_from = live && ( live.started_at || unanswered[ 0 ]?.at || null )
     // Running with nothing new asked: the latest card is the turn still going, so it
     // carries the live state. New prompts (or no card yet) get a small card of their own
-    const live_key = live && !live_prompts.length ? latest_key : null
+    // A muted line after it means the newest reply was muted: the small running card shows at the bottom instead
+    const newest_reply = flow.findLast( item => item.kind === `turn` || item.kind === `muted` )
+    const live_key = live && !live_prompts.length && newest_reply?.kind === `turn` ? latest_key : null
+
+    // A multi-step plan: a rail while steps are left, a chip on the turn that finished it
+    // The turn that counts: the running one, else the latest card's (its first prompt, else after the card before it)
+    const previous_at = flow.filter( item => item.kind === `turn` ).at( -2 )?.at ?? null
+    const since = live ? live_from : latest?.prompts?.[ 0 ]?.at ?? previous_at
+    const { rail: railed, chip, host } = plan_view( { plan, plan_at, live: Boolean( live ), since } )
+    const rail_id = useId()
+    const plan_key = `plan-${ latest_key }`
+    const plan_open = Boolean( open[ plan_key ] )
+    // "now" is live news: a finished plan's rail leaves it out
+    const rail = <PlanRail compact detail={ index => live && index === host && now && <p>{ now }</p> } id={ rail_id } plan={ plan } />
+    const open_plan = () => {
+        flip( plan_key )
+        if( plan_open ) return
+        // Opened at the very bottom: let go of the pin and bring the rail into view
+        hold?.()
+        requestAnimationFrame( () => document.getElementById( rail_id )?.scrollIntoView( { behavior: `smooth`, block: `nearest` } ) )
+    }
+    const plan_chip = <>
+        <PlanDone aria-controls={ rail_id } aria-expanded={ plan_open } onClick={ open_plan } type="button">
+            <CheckCheck aria-hidden="true" strokeWidth={ 2 } />Plan done · { plan.length } steps<ChevronDown aria-hidden="true" strokeWidth={ 2 } />
+        </PlanDone>
+        { plan_open && rail }
+    </>
 
 
     // ── Rendering ───────────────────────────────────────────────────
@@ -714,6 +676,23 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             ]
         }
 
+        // Muted loop turns: one quiet line, the replies behind it (prefs `muted`)
+        if( item.kind === `muted` ) {
+            const count = item.turns.length
+            const expanded = Boolean( open[ key ] )
+            return [
+                // What you (or the queue, or an answer) said is never muted: your messages stay
+                ...item.prompts.map( prompt => <Mine key={ key_of( prompt ) }>
+                    <BubbleText text={ prompt.text } />
+                    <Delivery at={ prompt.at } drop={ drop } latest={ statuses.get( prompt.id )?.request_id === latest_send } resend={ resend } send={ statuses.get( prompt.id ) } />
+                </Mine> ),
+                <Divider key={ key }>
+                    <button aria-expanded={ expanded } onClick={ () => flip( key ) } title="Hidden by Settings → Muted replies" type="button"><EyeOff aria-hidden="true" strokeWidth={ 1.5 } /><span>{ count } muted { count === 1 ? `reply` : `replies` }</span></button>
+                </Divider>,
+                expanded && <Events key={ `${ key }-list` }><ul>{ item.turns.map( turn => <li key={ key_of( turn ) }><time>{ hm( turn.at ) }</time>{ turn.run ? `Run ${ turn.run }: ` : `` }{ turn.reply?.text || turn.text }</li> ) }</ul></Events>,
+            ]
+        }
+
         if( item.kind === `ask` ) return <Note key={ key }><MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } /><time>{ hm( item.at ) }</time> Asked: { item.text }</Note>
 
         // Agent turn
@@ -737,6 +716,8 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
                 <Prompts prompts={ item.prompts } />
                 <MarkdownMessage>{ reply }</MarkdownMessage>
             </SlimBody> }
+            { /* Plans often end on a short reply: the chip rides along, indented like the reply */ }
+            { key === latest_key && chip && <SlimBody>{ plan_chip }</SlimBody> }
         </Slim>
 
         // A reply worth reading: the full card with its kind in front
@@ -757,10 +738,13 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
                     : <Head>{ head }</Head> }
                 { running && <Terminal live={ live } /> }
             </Row>
-            { running && <WorkingLine from={ live_from } live={ live } /> }
+            { running && !railed && <WorkingLine from={ live_from } live={ live } /> }
             <Prompts prompts={ item.prompts } />
             { preview && !expanded && <Preview>{ preview }</Preview> }
             { expanded && <Reply><MarkdownMessage>{ reply }</MarkdownMessage></Reply> }
+            { /* A planned turn ends with its rail, then the working line, right above the composer */ }
+            { running && railed && <>{ rail }<WorkingLine from={ live_from } live={ live } railed /></> }
+            { key === latest_key && chip && plan_chip }
         </Card>
     }
 
@@ -770,13 +754,14 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
         <List aria-label="Timeline" ref={ top_ref }>
 
-            { empty && ( fallback
+            { empty && ( fallback && !is_muted( fallback )
                 ? <Fallback><MarkdownMessage>{ fallback }</MarkdownMessage></Fallback>
-                : !live && <Note><ServerCog aria-hidden="true" strokeWidth={ 1.5 } />No messages yet: replies appear here as turns finish.</Note> ) }
+                : fallback ? render( fallback_node )
+                    : !live && <Note><ServerCog aria-hidden="true" strokeWidth={ 1.5 } />No messages yet: replies appear here as turns finish.</Note> ) }
 
             { shown.flatMap( item => [ day_break( item.at ), unseen_break( item ), render( item ) ] ) }
 
-            { orphan_fallback && <Fallback><MarkdownMessage>{ fallback }</MarkdownMessage></Fallback> }
+            { orphan_fallback && ( is_muted( fallback ) ? render( fallback_node ) : <Fallback><MarkdownMessage>{ fallback }</MarkdownMessage></Fallback> ) }
 
             { bubbles.map( item => [ day_break( item.at ), <Mine key={ key_of( item ) }>
                 <BubbleText text={ item.text } />
@@ -789,12 +774,14 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             </Mine> ) }
 
             { /* A turn with no card yet (fresh thread, or new prompts): a small live card */ }
+            { /* With a rail, prompts and plan come first so the working line closes the card */ }
             { live && !live_key && <Card aria-label="Running turn" data-live="true">
+                { railed && <><Prompts prompts={ live_prompts } />{ rail }</> }
                 <Row>
-                    <WorkingLine from={ live_from } live={ live } />
+                    <WorkingLine from={ live_from } live={ live } railed={ railed } />
                     <Terminal live={ live } />
                 </Row>
-                <Prompts prompts={ live_prompts } />
+                { !railed && <Prompts prompts={ live_prompts } /> }
             </Card> }
 
             { /* Always mounted so screen readers hear the turn start */ }

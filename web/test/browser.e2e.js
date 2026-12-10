@@ -209,8 +209,8 @@ try {
     }
     await open_account()
     await Promise.all( [ page.waitForNavigation( { waitUntil: `networkidle2` } ), page.click( `button[title="Clear the app cache and reload"]` ) ] )
-    await page.waitForSelector( `nav[aria-label="Main"]` )
-    await open_account()
+    // The reload keeps what was open: Settings is back on Account
+    await page.waitForSelector( `[role="region"][aria-label="Account"]` )
     await page.locator( `::-p-text(Log out)` ).click()
     await page.waitForSelector( `input[name="access-key"]` )
     assert.equal( await page.evaluate( async () => ( await fetch( `/api/sessions` ) ).status ), 401 )

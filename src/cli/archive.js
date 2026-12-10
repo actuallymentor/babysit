@@ -2,6 +2,7 @@ import { createInterface } from 'node:readline/promises'
 
 import { list_sessions } from '../tmux/session.js'
 import { list_stored_sessions, update_session } from '../sessions/store.js'
+import { drop_snooze } from '../web_host/prefs.js'
 import { relative_time } from '../docker/assets/usage/format.mjs'
 import { exited_session_message, order_active_sessions, session_dot, stored_by_tmux } from './list.js'
 
@@ -89,11 +90,21 @@ export const cmd_archive = async ( cmd, {
     list_sessions_fn = list_sessions,
     list_stored_sessions_fn = list_stored_sessions,
     update_session_fn = update_session,
+    forget_snooze = drop_snooze,
     ask_fn = ask_default_yes,
     interactive = Boolean( process.stdin.isTTY ),
     now = Date.now(),
     print = message => console.log( message ),
 } = {} ) => {
+
+    // Shelved: a web snooze would only come back later as a stale reminder. Best effort
+    const unsnooze = session => {
+        try {
+            forget_snooze( session.thread_id || session.babysit_id )
+        } catch {
+            // A prefs hiccup leaves a stale reminder at worst
+        }
+    }
 
     const stored = list_stored_sessions_fn()
     const active = order_active_sessions( await list_sessions_fn(), stored )
@@ -121,7 +132,10 @@ export const cmd_archive = async ( cmd, {
         }
         if( !cmd.flags?.yes && !await ask_fn( `Archive ${ count }? [Y/n] ` ) ) return 0
 
-        stale.forEach( ( { session } ) => update_session_fn( session.babysit_id, { archived_at: new Date( now ).toISOString() } ) )
+        stale.forEach( ( { session } ) => {
+            update_session_fn( session.babysit_id, { archived_at: new Date( now ).toISOString() } )
+            unsnooze( session )
+        } )
         print( `Archived ${ count }; babysit open brings one back.` )
         return 0
 
@@ -138,6 +152,7 @@ export const cmd_archive = async ( cmd, {
         }
 
         update_session_fn( session.babysit_id, { archived_at: new Date().toISOString() } )
+        unsnooze( session )
         print( `Archived ${ session.name || session.babysit_id }; babysit open brings it back.` )
 
     }

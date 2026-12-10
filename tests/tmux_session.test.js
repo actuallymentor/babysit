@@ -2,7 +2,7 @@ import { describe, it, expect } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { attach_session, clipboard_command, create_session, get_session_pane, has_session, kill_session, list_sessions, mark_idle, mark_read, set_agent_status } from '../src/tmux/session.js'
+import { attach_session, clipboard_command, create_session, get_session_pane, has_session, kill_session, list_sessions, mark_idle, mark_read, mark_unread, set_agent_status } from '../src/tmux/session.js'
 import { TMUX_SOCKET } from '../src/utils/paths.js'
 
 describe( `create_session mouse copy`, () => {
@@ -265,6 +265,18 @@ describe( `mark_idle`, () => {
 
         expect( await mark_idle( `babysit_one`, { run_command, now } ) ).toBe( true )
         expect( sets( calls ).map( args => args[2] ) ).toEqual( [ `@babysit_idle_since`, `@babysit_unread_since`, `@babysit_unread_v2` ] )
+    } )
+
+    it( `defers unread to the thread: a finished turn stamps only its age, mark_unread stamps later`, async () => {
+        const { calls, run_command } = runner( `detached` )
+
+        expect( await mark_idle( `babysit_one`, { unread: false, run_command, now } ) ).toBe( false )
+        expect( await mark_unread( `babysit_one`, { run_command, now } ) ).toBe( true )
+        expect( sets( calls ) ).toEqual( [
+            [ `-t`, `=babysit_one:`, `@babysit_idle_since`, `1700000000` ],
+            [ `-t`, `=babysit_one:`, `@babysit_unread_since`, `1700000000` ],
+            [ `-t`, `=babysit_one:`, `@babysit_unread_v2`, `1` ],
+        ] )
     } )
 
     it( `only fills a missing age on a first observation`, async () => {

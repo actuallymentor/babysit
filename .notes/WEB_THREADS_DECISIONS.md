@@ -46,6 +46,8 @@ Source of truth for the redesign. Raw picks: artifacts listed in WEB_THREADS_RED
 - New-thread sheet: agent, first message, mode, yolo/clone/loop, name, docker; usage meters show auto-picked account (most headroom), tap to override. Presets from babysit.yaml / --config DIR. "+" per repo
 
 ## Notifications & briefs
+
+> **2.39.0: Brief removed entirely** (user decision). Brief lines below are historical.
 - NO push of any kind. Notifications = in-app only (badges, tab title, Needs you)
 - REMOVE built-in Pushover from Babysit (user decision; flagged in HUMAN.md)
 - Brief = "since last SEEN brief" (unseen briefs roll up): finished, open asks, stuck. Triggers: button + auto after 2h away

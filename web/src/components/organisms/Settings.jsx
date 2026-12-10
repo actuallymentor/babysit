@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { BookOpen, Download, Gauge, Keyboard, LayoutList, LogOut, Minus, Palette as PaletteIcon, Plus, RefreshCw, TriangleAlert, UserRound, X } from 'lucide-react'
+import { BookOpen, Download, EyeOff, Gauge, Keyboard, LayoutList, LogOut, Minus, Palette as PaletteIcon, Plus, RefreshCw, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
@@ -10,6 +10,7 @@ import { Switch } from '../atoms/Switch.jsx'
 import { Overview } from '../molecules/Overview.jsx'
 import { SHORTCUTS } from './Overlays.jsx'
 import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
+import { MAX_PATTERNS, clean_patterns, pattern_error } from '../../modules/muted.js'
 import { use_model } from '../../modules/triage.js'
 import { use_desktop } from '../../hooks/use_media.js'
 
@@ -17,6 +18,7 @@ import { use_desktop } from '../../hooks/use_media.js'
 export const SETTINGS_SECTIONS = [
     [ `appearance`, `Appearance`, PaletteIcon ],
     [ `lists`, `Lists`, LayoutList ],
+    [ `muted`, `Muted replies`, EyeOff ],
     [ `system`, `System`, Gauge ],
     [ `shortcuts`, `Shortcuts`, Keyboard ],
     [ `account`, `Account`, UserRound ],
@@ -193,11 +195,92 @@ function AppearancePane( { reading } ) {
     </>
 }
 
+// Removable pattern chips, then the add field
+const Chips = styled.ul`
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+
+    li { align-items: center; border: 1px solid var(--line); border-radius: 999px; display: inline-flex; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 0.8125rem; gap: 0.125rem; padding: 0 0.125rem 0 0.625rem; }
+    button { height: 1.75rem; min-height: 0; width: 1.75rem; }
+    button svg { height: 0.875rem; width: 0.875rem; }
+`
+
+const AddPattern = styled.form`
+    display: flex;
+    gap: 0.5rem;
+
+    input { background: var(--surface); border: 1px solid var(--line); border-radius: 0.5rem; color: var(--text); flex: 1; font: inherit; min-height: 2.5rem; min-width: 0; padding: 0 0.75rem; }
+    input:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--halo); outline: none; }
+    input[aria-invalid='true'] { border-color: var(--danger); }
+`
+
+/**
+ * Muted replies: loop replies matching any pattern fold into one quiet
+ * "N muted replies" line. Plain text = the whole reply; `/regex/flags`.
+ */
+function MutedPane() {
+    const { prefs, fleet } = use_model()
+    const [ draft, set_draft ] = useState( `` )
+    const [ saving, set_saving ] = useState( false )
+    const { muted } = prefs
+    const pattern = draft.trim()
+    const full = muted.length >= MAX_PATTERNS
+    // While saving, the optimistic list already holds the draft: no "Already muted" flash
+    const error = !pattern || saving ? null
+        : muted.includes( pattern ) ? `Already muted`
+            : full ? `${ MAX_PATTERNS } patterns max`
+                : pattern_error( pattern )
+
+    // Hosts before 2.35 refuse the `muted` key (and mute nothing)
+    const editable = !!fleet?.host_features?.includes( `muted` )
+    // Cleaned first: a junk entry left in the store never blocks the next save
+    // One save at a time (add or unmute): each sends the whole list
+    const save = async list => {
+        set_saving( true )
+        const saved = await patch_prefs( { muted: clean_patterns( list ) } )
+        set_saving( false )
+        return saved
+    }
+
+    // The draft stays until the host takes it: a refusal (toasted) keeps what you typed,
+    // and a draft edited meanwhile is yours, not cleared
+    const add = async event => {
+        event.preventDefault()
+        if( !pattern || error || saving ) return
+        if( await save( [ ...muted, pattern ] ) ) set_draft( current => current.trim() === pattern ? `` : current )
+    }
+
+    if( !fleet ) return <Hint>Waiting for the host…</Hint>
+    if( !editable ) return <Hint>Update the host (babysit update) to mute replies.</Hint>
+
+    return <>
+        <Hint>Agent replies that say exactly this are folded into one quiet line you can open, and don't mark the thread unread. Exact match: case and punctuation count. Your own messages always show. Advanced: <code>/regex/i</code> with one repeat (<code>*</code> <code>+</code> <code>?</code> <code>{ `{}` }</code>), tested on replies up to 500 characters.</Hint>
+        { muted.length > 0
+            ? <Chips aria-label="Muted replies">{ muted.map( item => <li key={ item }>
+                { item }
+                <Button $bare $icon aria-label={ `Unmute ${ item }` } disabled={ saving } onClick={ () => save( muted.filter( other => other !== item ) ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+            </li> ) }</Chips>
+            : <Hint>Nothing muted.</Hint> }
+        <AddPattern onSubmit={ add }>
+            <input aria-invalid={ !!error } aria-label="Mute replies that say" onChange={ event => set_draft( event.target.value ) } placeholder="idle" value={ draft } />
+            <Button disabled={ !pattern || !!error || saving } type="submit">Mute</Button>
+        </AddPattern>
+        { error && <Hint role="alert">{ error }.</Hint> }
+        <Hint>Synced to every device.</Hint>
+    </>
+}
+
 /** Thread list options, synced to every device through host prefs. */
 function ListsPane() {
-    const { prefs } = use_model()
+    const { prefs, fleet } = use_model()
     const { view } = prefs
     const set_view = patch => patch_prefs( { view: { ...view, ...patch } } )
+    // An older host dispatcher would refuse the key (the countdown itself still shows)
+    const can_toggle_countdown = !!fleet?.host_features?.includes( `loop_countdown` )
 
     return <>
         <Row>
@@ -205,7 +288,8 @@ function ListsPane() {
             <Segmented change={ sort => set_view( { sort } ) } label="Sort" options={ [ [ `recent`, `Recent` ], [ `state`, `State` ] ] } value={ view.sort } />
         </Row>
         <Switch change={ group_repo => set_view( { group_repo } ) } checked={ view.group_repo } label="Group threads by repo" />
-        <Hint>Synced to every device.</Hint>
+        { can_toggle_countdown && <Switch change={ loop_countdown => set_view( { loop_countdown } ) } checked={ view.loop_countdown } label="Loop countdown" /> }
+        <Hint>Synced to every device.{ can_toggle_countdown && ` Loop countdown rings a loop's icon and shows the time to its next run.` }</Hint>
     </>
 }
 
@@ -327,6 +411,7 @@ export function Settings( props ) {
             <header><h3>{ label }</h3>{ desktop && close_button }</header>
             { id === `appearance` && <AppearancePane reading={ props.reading } /> }
             { id === `lists` && <ListsPane /> }
+            { id === `muted` && <MutedPane /> }
             { id === `system` && <SystemPane /> }
             { id === `shortcuts` && <ShortcutsPane /> }
             { id === `account` && <AccountPane { ...props } /> }

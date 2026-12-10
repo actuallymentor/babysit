@@ -6,6 +6,7 @@
 import { useSyncExternalStore } from 'react'
 import { host_op, load_host_files, load_session, load_snapshot, load_thread, normalize_prefs, normalize_status, send_op } from './data.js'
 import { merge_sections } from './sections.js'
+import { take_resume_ui } from './resume.js'
 
 const SNAPSHOT_KEY = `babysit-snapshot`
 const OUTBOX_KEY = `babysit-outbox`
@@ -34,7 +35,17 @@ const write_storage = ( key, value ) => {
 // A copy saved by an older version may lack newer prefs fields: fill defaults under it
 // (not normalize_prefs again: its time parsing would null the stored ms stamps)
 const stored = read_storage( SNAPSHOT_KEY, null )
+// Copies saved before 2.39 still carry the retired brief and its prefs stamps: shed them for good
+if( stored?.brief !== undefined ) {
+    delete stored.brief
+    delete stored.prefs?.brief_seen_at
+    delete stored.prefs?.last_active_at
+    write_storage( SNAPSHOT_KEY, stored )
+}
 const cached = stored && { ...stored, prefs: { ...normalize_prefs( null ), ...stored.prefs } }
+
+// Overlays closed: the boot state, and what signing out returns to
+const ui_defaults = () => ( { palette: false, help: false, prompts: false, sheet: null, restart: null, confirm: null, terminal: null, typing: false, selection: [] } )
 
 let state = {
     snapshot: cached,
@@ -51,7 +62,10 @@ let state = {
     follows: {},
     // Launches sent but not yet live: optimistic sidebar/board rows (see launch())
     launches: [],
-    ui: { palette: false, help: false, prompts: false, sheet: null, brief: false, confirm: null, terminal: null, typing: false, selection: [] },
+    // Bumped when a snooze wakes, so the model re-derives with no new snapshot
+    wake_tick: 0,
+    // An update reload puts back the overlays that were open (see resume.js)
+    ui: { ...ui_defaults(), ...take_resume_ui() },
 }
 
 const listeners = new Set()
@@ -79,6 +93,13 @@ const subscribe = listener => {
  * @param {Function} selector - `state => slice`, must return stable references
  */
 export const use_store = selector => useSyncExternalStore( subscribe, () => selector( state ) )
+
+/** Signed out: close everything, overlays an update reload brought back included. */
+export const reset_ui = () => {
+    // A confirm still waiting answers "no", so the action awaiting it settles
+    state.ui.confirm?.resolve?.( false )
+    set_state( { ui: ui_defaults() } )
+}
 
 /** Merge into the UI slice (dialogs, palette, selection). */
 export const set_ui = patch => set_state( { ui: { ...state.ui, ...typeof patch === `function` ? patch( state.ui ) : patch } } )
@@ -109,7 +130,7 @@ const pending_notes = ( host = {}, local = {} ) => Object.fromEntries( Object.en
 let save_timer = null
 
 const accept = partial => {
-    const snapshot = { status: null, fleet: null, asks: [], brief: null, prefs: normalize_prefs( null ), results: [], ...state.snapshot, ...partial }
+    const snapshot = { status: null, fleet: null, asks: [], prefs: normalize_prefs( null ), results: [], ...state.snapshot, ...partial }
     // Note edits the host now reflects are done: drop them, or a later edit on another device would be masked
     const notes = partial.prefs && state.prefs_patch.notes && pending_notes( partial.prefs.notes, state.prefs_patch.notes )
     const prefs_patch = notes ? { ...state.prefs_patch, notes } : state.prefs_patch
@@ -183,7 +204,7 @@ const start_stream = () => {
     // snapshot: sessions inline, host files by marker; host: names that moved
     on( `snapshot`, data => {
         accept_sessions( data )
-        accept_host( Object.keys( data.host || {} ).length ? Object.keys( data.host ) : [ `fleet`, `asks`, `brief`, `prefs`, `results` ] )
+        accept_host( Object.keys( data.host || {} ).length ? Object.keys( data.host ) : [ `fleet`, `asks`, `prefs`, `results` ] )
         Object.keys( state.threads ).forEach( refresh_thread )
     } )
     on( `sessions`, accept_sessions )
@@ -191,6 +212,8 @@ const start_stream = () => {
 
     source.addEventListener( `open`, () => {
         opened = true
+        // A (re)connect often follows a redeploy: let the PWA look for a new shell
+        window.dispatchEvent( new Event( `babysit-live-open` ) )
         set_state( { transport: `sse` } )
         clearInterval( poll_timer )
         poll_timer = null
@@ -473,10 +496,24 @@ const settle_follows = results => {
 // ── Preferences (host-synced) ───────────────────────────────────────
 
 /**
+ * A dispatcher before 2.35 refuses view keys it doesn't know, and every view
+ * toggle sends the whole view: leave `loop_countdown` out until the host
+ * advertises it, so Sort and Group keep working there.
+ * @param {Object} patch - Prefs patch
+ * @returns {Object} The patch this host accepts
+ */
+const for_host = patch => {
+    if( !patch.view || state.snapshot?.fleet?.host_features?.includes( `loop_countdown` ) ) return patch
+    const view = { ...patch.view }
+    delete view.loop_countdown
+    return { ...patch, view }
+}
+
+/**
  * Patch synced preferences: applied locally at once, then stored on the host.
  * Every top-level key replaces that key, as the host does; `notes` merges per
- * thread (null deletes), `sections` per section and field.
- * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, sections, last_active_at, brief_seen_at, report_prompt, prompts, last_prompt
+ * thread (null deletes), `snooze` per thread, `sections` per section and field.
+ * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, sections, snooze, report_prompt, prompts, last_prompt, muted
  */
 export const patch_prefs = patch => {
     // Carry earlier local patches only while the host has not published them yet;
@@ -490,13 +527,15 @@ export const patch_prefs = patch => {
     const notes = patch.notes ? { ...kept_notes, ...patch.notes } : Object.keys( kept_notes ).length ? kept_notes : null
     // Section patches carry one field each: pending ones stack per id and field, as on the host
     const sections = patch.sections && merge_sections( carried.sections, patch.sections )
+    // Snoozes merge per thread on the host: pending ones stack the same way
+    const snooze = patch.snooze && { ...carried.snooze, ...patch.snooze }
     // The host rev that will carry this patch: one past the host's, or past our own
     // patches still on their way. Quick toggles then never drop each other: the echo
     // of the first no longer passes for the second
     const rev = Math.max( host_rev, in_flight ? previous.rev : 0 ) + 1
-    set_state( { prefs_patch: { ...carried, ...patch, ...notes && { notes }, ...sections && { sections }, at: Date.now(), rev } } )
+    set_state( { prefs_patch: { ...carried, ...patch, ...notes && { notes }, ...sections && { sections }, ...snooze && { snooze }, at: Date.now(), rev } } )
     // Resolves true once accepted (or queued offline), false after a refusal (toasted)
-    return submit( host_op( `prefs`, { patch } ), { label: `Preferences` } ).then( () => true, error => {
+    return submit( host_op( `prefs`, { patch: for_host( patch ) } ), { label: `Preferences` } ).then( () => true, error => {
         // Refused by the web server (a bad value): drop the whole optimistic overlay and show the
         // host's copy. Patches stacked on this one carry its keys and its predicted rev, so they
         // can't be kept apart; still-unconfirmed notes stay. A dispatcher refusal arrives later as
@@ -509,6 +548,13 @@ export const patch_prefs = patch => {
         toast( `Preferences: ${ error.message }`, { error: true } )
         return false
     } )
+}
+
+// Pending snooze changes over the host copy: `{ until }` sets, null clears
+const apply_snooze = ( snooze = {}, changes = {} ) => {
+    const merged = { ...snooze }
+    Object.entries( changes ).forEach( ( [ thread_id, entry ] ) => entry ? merged[ thread_id ] = entry : delete merged[ thread_id ] )
+    return merged
 }
 
 /** Effective preferences: host copy plus local patches the host has not echoed yet. */
@@ -524,8 +570,7 @@ export const select_prefs = current => {
     if( !fresh ) return { ...base, notes: apply_notes( base.notes, unconfirmed ) }
     if( !Object.keys( patch ).length ) return base
     const notes = apply_notes( base.notes, unconfirmed )
-    const normalized = normalize_prefs( { ...base, ...patch, notes, view: { ...base.view, ...patch.view }, sections: merge_sections( base.sections, patch.sections ) } )
-    return { ...normalized, last_active_at: patch.last_active_at ? Date.parse( patch.last_active_at ) : base.last_active_at, brief_seen_at: patch.brief_seen_at ? Date.parse( patch.brief_seen_at ) : base.brief_seen_at }
+    return normalize_prefs( { ...base, ...patch, notes, view: { ...base.view, ...patch.view }, sections: merge_sections( base.sections, patch.sections ), snooze: apply_snooze( base.snooze, patch.snooze ) } )
 }
 
 const apply_notes = ( notes = {}, changes = {} ) => {

@@ -3,12 +3,15 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Archive, CornerDownRight, MailOpen, StickyNote } from 'lucide-react'
 import styled from 'styled-components'
 import { GLYPHS, StatusGlyph } from '../atoms/StatusGlyph.jsx'
+import { LoopChip, LoopGlyph } from './LoopTimer.jsx'
 import { Popover } from './Popover.jsx'
+import { use_note_peek } from './NotePeek.jsx'
+import { SnoozeChip } from './SnoozeChip.jsx'
 import { thread_menu } from './thread_menu.js'
 import { NEEDS_LABELS, glyph_state, is_loop } from '../../modules/triage.js'
-import { AGENT_NAMES, ago, countdown } from '../../modules/format.js'
+import { AGENT_NAMES, ago, countdown, day_time } from '../../modules/format.js'
 import { archive, mark_read } from '../../modules/actions.js'
-import { set_ui } from '../../modules/store.js'
+import { select_prefs, set_ui, use_store } from '../../modules/store.js'
 import { use_swipe } from '../../hooks/use_swipe.js'
 
 // State edge: 3px in the row's state color, dashed while waiting. The glyph
@@ -17,7 +20,7 @@ const EDGES = {
     ask: `var(--warning)`, auth: `var(--warning)`, dry: `var(--warning)`, waiting: `var(--warning)`,
     stuck: `var(--danger)`,
     done: `var(--success)`, turn: `var(--success)`,
-    running: `var(--accent)`,
+    running: `var(--accent)`, woke: `var(--accent)`,
     loop: `var(--loop)`,
     archived: `var(--cold)`,
 }
@@ -89,6 +92,8 @@ const Row = styled( Link )`
     min-width: 0;
     padding: 0.3125rem 0.5rem;
     text-decoration: none;
+    /* The loop chip hides on narrow rows */
+    container: row / inline-size;
 
     &:focus-visible { border-radius: 0 0.5rem 0.5rem 0; box-shadow: inset 0 0 0 3px var(--halo); outline: none; }
 `
@@ -113,6 +118,9 @@ const Top = styled.span`
     min-width: 0;
 
     strong { font-weight: ${ ( { $unread } ) => $unread ? 700 : 600 }; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* A note mark sits at the row's end, the repo right after it */
+    > [data-note-mark] { margin-left: auto; }
+    > [data-note-mark] + span { margin-left: 0; }
     time { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; margin-left: auto; font-variant-numeric: tabular-nums; }
     > svg { color: var(--muted); flex-shrink: 0; height: 0.75rem; width: 0.75rem; }
 `
@@ -128,6 +136,19 @@ const Repo = styled.span`
     padding-left: 0.5rem;
     text-overflow: ellipsis;
     white-space: nowrap;
+`
+
+// The row has a note to self: a small post-it mark, the text on hover
+const NoteMark = styled.span`
+    background: var(--note);
+    border-radius: 0.25rem;
+    color: var(--note-text);
+    display: inline-grid;
+    flex-shrink: 0;
+    padding: 0.125rem;
+    place-items: center;
+
+    svg { height: 0.75rem; width: 0.75rem; }
 `
 
 // A note to self as line 2 of a closed row: warm, quiet, one line
@@ -181,7 +202,8 @@ const state_word = session => session?.status === `frozen` ? `Frozen` : session?
  */
 const row_facts = ( row, { title, word } ) => {
     const { session } = row
-    const next = ( session?.queue.items.find( item => item.trigger === `repeat` ) || is_loop( session ) ) && session.queue.next_at
+    // The host's loop deadline; `next_at` is timed items, never the loop
+    const next = session?.queue?.loop_at
     return [
         title,
         word || GLYPHS[ glyph_state( row ) ]?.label,
@@ -192,7 +214,9 @@ const row_facts = ( row, { title, word } ) => {
         AGENT_NAMES[ session?.agent ] || session?.agent,
         ...row.labels,
         row.pinned && `Pinned`,
-        row.note && `Note: ${ row.note }`,
+        row.snoozed && `Snoozed until ${ day_time( row.snoozed ) }`,
+        // The start only: a 2000-char note would drown the row's name
+        row.note && `Note: ${ row.note.length > 80 ? `${ row.note.slice( 0, 80 ).trimEnd() }…` : row.note }`,
         next && `Next loop ${ countdown( next ) }`,
         row.old_helpers && `Runs older Babysit helpers; restart to update`,
     ].filter( Boolean )
@@ -202,7 +226,8 @@ const row_facts = ( row, { title, word } ) => {
  * One thread in a list, always one line: state glyph, title, and the repo
  * muted at the end (grouped lists drop it, the group heading says it).
  * State word, slug, agent, labels, pin, note and loop timer live in the
- * tooltip and the accessible name. Parked threads render inactive: muted
+ * tooltip and the accessible name. A note to self adds a post-it mark; hover
+ * or keyboard focus shows the note itself (in place of the tooltip). Parked threads render inactive: muted
  * title, hollow glyph. A 3px left edge repeats the state in color. Touch rows
  * swipe right to mark read and left to archive; a long-press opens the menu.
  * Desktop rows show a ⋯ menu on hover, focus and when open; right-click too.
@@ -237,12 +262,28 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
     }
 
     const state = glyph_state( row )
+    // Only a counting loop mounts the ticking glyph and chip (Settings › Lists can turn them off)
+    const countdown_on = use_store( current => select_prefs( current ).view.loop_countdown )
+    const counting = countdown_on && Boolean( session?.queue?.loop_at )
+    // The colored edge says "look here": a snoozed row shouldn't, its glyph keeps the real state
+    const edge = row.snoozed ? `idle` : state
     const title = row.title || row.name
     const show_repo = context !== `grouped` && Boolean( row.repo )
 
     // What the row no longer prints: the hover tooltip and the link's accessible name
-    const word = row.needs ? NEEDS_LABELS[ row.needs ] : state_word( session )
+    // A loop's unread need is dropped from its glyph: the words follow the glyph.
+    // A woken snooze says what it was waiting on: "Snooze ended · Stuck"
+    // A snoozed row's words follow its hollow glyph (the held need), next to "Snoozed until …"
+    const word = row.needs === `woke` ? [ NEEDS_LABELS.woke, NEEDS_LABELS[ row.held ] ].filter( Boolean ).join( ` · ` )
+        : NEEDS_LABELS[ state ] || state_word( session )
     const facts = row_facts( row, { title, word } )
+
+    // A row with a note shows a post-it peek instead of the tooltip: title, facts, note.
+    // Not on the open thread's row: its post-it is already on screen
+    const { bind: peek_bind, peek } = use_note_peek( active ? `` : row.note, {
+        title,
+        facts: facts.slice( 1 ).filter( fact => !fact.startsWith( `Note: ` ) ),
+    } )
 
     // Right-click opens the row's own ⋯ menu where it is shown, else the touch
     // sheet; a touch long-press is the swipe hook's (it prevents the default).
@@ -253,28 +294,35 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
         bind.onContextMenu?.( event )
         if( selecting || event.defaultPrevented ) return
         event.preventDefault()
-        const trigger = event.currentTarget.querySelector( `[aria-haspopup="menu"]` )
+        const trigger = event.currentTarget.querySelector( `[data-thread-menu] [aria-haspopup="menu"]` )
         if( trigger?.offsetParent ) trigger.click()
         else set_ui( { menu: row.thread_id } )
     }
 
-    return <Wrap data-inactive={ row.inactive || undefined } data-state={ state } data-thread={ row.thread_id }>
+    return <Wrap data-inactive={ row.inactive || undefined } data-state={ edge } data-thread={ row.thread_id } { ...peek_bind }>
         { offset !== 0 && <Behind aria-hidden="true" style={ { background: offset > 0 ? `var(--primary)` : `var(--muted)` } }>
             <span><MailOpen strokeWidth={ 1.5 } />Mark read</span>
             <span>Archive<Archive strokeWidth={ 1.5 } /></span>
         </Behind> }
-        <Line $active={ active } $cursor={ cursor && !active } $depth={ row.depth || 0 } $inactive={ row.inactive } $state={ state } style={ offset ? { transform: `translateX(${ offset }px)` } : undefined } { ...bind } onContextMenu={ context_menu }>
+        <Line $active={ active } $cursor={ cursor && !active } $depth={ row.depth || 0 } $inactive={ row.inactive } $state={ edge } style={ offset ? { transform: `translateX(${ offset }px)` } : undefined } { ...bind } onContextMenu={ context_menu }>
             { selecting && <Check aria-label={ `Select ${ row.name }` } checked={ selected } onChange={ toggle_selected } type="checkbox" /> }
-            <Row aria-current={ active ? `page` : undefined } aria-label={ facts.join( `, ` ) } onClick={ open } title={ facts.join( ` · ` ) } to={ `/t/${ row.thread_id }` }>
-                <StatusGlyph hollow={ row.inactive && !row.needs } state={ state } />
+            <Row aria-current={ active ? `page` : undefined } aria-label={ facts.join( `, ` ) } onClick={ open } title={ row.note && !active ? undefined : facts.join( ` · ` ) } data-row-link to={ `/t/${ row.thread_id }` }>
+                { counting
+                    ? <LoopGlyph hollow={ Boolean( row.snoozed ) || row.inactive && !row.needs } session={ session } state={ state } />
+                    : <StatusGlyph hollow={ Boolean( row.snoozed ) || row.inactive && !row.needs } state={ state } /> }
                 <Top $unread={ session?.unread }>
                     { row.depth > 0 && <CornerDownRight aria-hidden="true" strokeWidth={ 1.5 } /> }
                     <strong>{ title }</strong>
+                    { row.note && <NoteMark aria-hidden="true" data-note-mark><StickyNote strokeWidth={ 1.75 } /></NoteMark> }
                     { show_repo && <Repo>{ row.repo }</Repo> }
+                    { /* Snoozed: the wake chip is the one clock; the ring keeps the loop's */ }
+                    { counting && !row.snoozed && <LoopChip session={ session } /> }
                 </Top>
             </Row>
-            { !row.pending && <div><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } nested /></div> }
+            { row.snoozed && !selecting && <SnoozeChip row={ row } /> }
+            { !row.pending && <div data-thread-menu=""><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } nested /></div> }
         </Line>
+        { peek }
     </Wrap>
 
 } )

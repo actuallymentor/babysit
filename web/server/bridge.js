@@ -13,6 +13,9 @@ const MAX_STATE_BYTES = 1_048_576
 // Thread documents are capped at 1 MiB of entries plus their envelope
 const MAX_PUBLISHED_BYTES = 2 * 1_048_576
 const MAX_MESSAGE_BYTES = 16_384
+
+// Published files already warned about for size (cleared once a file fits again)
+const oversized_warned = new Set()
 const MAX_QUEUED_REQUESTS = 64
 // Thread docs the SSE hub watches: live ones plus the dispatcher's closed history (≤ 200)
 const MAX_THREAD_DOCS = 1_000
@@ -23,10 +26,28 @@ const ACCOUNT_USAGE_MAX_AGE_MS = 24 * 60 * 60_000
 const USAGE_STATUSES = [ `ok`, `unavailable`, `unauthenticated`, `error` ]
 const OUTDATED_MONITOR = `This session runs an older babysit that cannot take web actions. Restart it on the host to enable them.`
 
-const HOST_FILES = [ `fleet`, `prefs`, `asks`, `brief`, `results` ]
+const HOST_FILES = [ `fleet`, `prefs`, `asks`, `results` ]
 const BLOCKED_REASONS = [ `dialog`, `auth`, `limit`, `continuation`, `background`, `unknown` ]
 const NEEDS = [ `question`, `ask`, `stuck`, `auth`, `done`, `dry` ]
 // Keys every monitor since the key pad accepts; anything else needs `typing`
+/**
+ * Launch facts a monitor publishes for the restart sheet.
+ * @param {*} raw - Published `launch`
+ * @returns {{ clone: boolean, ports: string[]|null, dns: string|null, env_exclude: string[]|null, env_known: string[]|null }|null}
+ */
+const normalize_launch = raw => {
+    if( !raw || typeof raw !== `object` ) return null
+    // Whole or unknown (null): a filtered or truncated list would replace the real one on restart
+    const strings = ( value, max, pattern ) => Array.isArray( value ) && value.length <= max && value.every( item => typeof item === `string` && pattern.test( item ) ) ? value : null
+    return {
+        clone: raw.clone === true,
+        ports: strings( raw.ports, 32, /^\d{1,5}:\d{1,5}$/ ),
+        dns: typeof raw.dns === `string` && /^[a-z-]{1,20}$/.test( raw.dns ) ? raw.dns : null,
+        env_exclude: strings( raw.env_exclude, 256, /^[A-Za-z_][A-Za-z0-9_]{0,127}$/ ),
+        env_known: strings( raw.env_known, 512, /^[A-Za-z_][A-Za-z0-9_]{0,127}$/ ),
+    }
+}
+
 const LEGACY_KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c` ]
 const QUEUE_ITEM_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
 const PLAN_STATUSES = [ `pending`, `active`, `done` ]
@@ -89,6 +110,10 @@ const normalize_queue = queue => {
     return {
         paused: queue?.paused === true,
         next_at: iso_time( queue?.next_at ),
+        // The loop's countdown: when it types next (null while it can't) and its wait
+        loop_at: iso_time( queue?.loop_at ),
+        // (a yaml rule may wait longer than the web's 24h edit cap)
+        loop_idle_s: Number.isSafeInteger( queue?.loop_idle_s ) && queue.loop_idle_s > 0 ? queue.loop_idle_s : null,
         items: items.filter( item => identifier( item?.id ) && typeof item.text === `string` ).slice( 0, 50 ).map( item => ( {
             at: short_text( item.at ),
             busy: [ `wait`, `interrupt` ].includes( item.busy ) ? item.busy : `wait`,
@@ -99,6 +124,10 @@ const normalize_queue = queue => {
             // Same cap the protocol accepts for queue text; previews shorten on their own.
             text: bounded_text( item.text, MAX_TEXT_BYTES ),
             trigger: [ `idle`, `at`, `repeat` ].includes( item.trigger ) ? item.trigger : `idle`,
+            ...item.trigger === `repeat` && Number.isInteger( item.idle_s ) && item.idle_s > 0 && item.idle_s <= 86_400 ? { idle_s: item.idle_s } : {},
+            ...item.trigger === `repeat` && item.run_now === true ? { run_now: true } : {},
+            // The next === step, so Run now can preview the right one
+            ...Number.isSafeInteger( item.segment ) && item.segment > 0 ? { segment: item.segment } : {},
         } ) ),
     }
 }
@@ -208,7 +237,7 @@ const state_summary = state => ( {
     needs: state.needs,
     question: state.question,
     loop: state.loop,
-    queue: { count: state.queue.items.length, paused: state.queue.paused, next_at: state.queue.next_at, uncertain: state.queue.items.filter( item => item.state === `uncertain` ).length },
+    queue: { count: state.queue.items.length, paused: state.queue.paused, next_at: state.queue.next_at, loop_at: state.queue.loop_at, loop_idle_s: state.queue.loop_idle_s, uncertain: state.queue.items.filter( item => item.state === `uncertain` ).length },
     ready: state.ready,
     repo_key: state.repo_key,
     forked_from: state.forked_from,
@@ -231,6 +260,7 @@ const state_summary = state => ( {
     workspace: state.workspace,
     epoch: state.epoch,
     modifiers: state.modifiers,
+    launch: state.launch,
     name: state.name,
     revision: state.revision,
     session_id: state.session_id,
@@ -254,6 +284,8 @@ const normalize_state = parsed => {
         // The monitor's own verdict (idle rule or repeat item); null from monitors before 2.18.2
         loop: typeof parsed.loop === `boolean` ? parsed.loop : null,
         plan: normalize_plan( parsed.plan ),
+        // When the plan last changed (2.36.0 monitors): a finished plan shows only on its own turn
+        plan_at: typeof parsed.plan_at === `string` ? parsed.plan_at.slice( 0, 40 ) : null,
         queue: normalize_queue( parsed.queue ),
         ready: typeof parsed.ready === `boolean` ? parsed.ready : null,
         stats: normalize_stats( parsed.stats ),
@@ -286,6 +318,8 @@ const normalize_state = parsed => {
         title: short_text( parsed.title ),
         unread: parsed.unread === true,
         modifiers: Array.isArray( parsed.modifiers ) ? parsed.modifiers.filter( value => typeof value === `string` ).slice( 0, 12 ) : [],
+        // Restart-sheet prefill; null from monitors before 2.38.0
+        launch: normalize_launch( parsed.launch ),
         name: typeof parsed.name === `string` ? parsed.name : parsed.session_id,
         protocol: 1,
         raw_screen: typeof parsed.raw_screen === `string` ? parsed.raw_screen : ``,
@@ -603,12 +637,12 @@ export class BridgeStore {
     }
 
     /**
-     * Read a global host file: fleet, prefs, asks, brief or results.
+     * Read a global host file: fleet, prefs, asks or results.
      * @param {string} name - File name without extension
      * @returns {Object|null} Document
      */
     host_file( name ) {
-        if( ![ `fleet`, `prefs`, `asks`, `brief`, `results` ].includes( name ) ) return null
+        if( !HOST_FILES.includes( name ) ) return null
         return this.read_published( join( this.state_dir, `host`, `${ name }.json` ) )
     }
 
@@ -755,10 +789,19 @@ export class BridgeStore {
     read_published( path ) {
         try {
             const details = lstatSync( path )
-            if( !details.isFile() || details.size > MAX_PUBLISHED_BYTES ) return null
+            if( !details.isFile() || details.size <= MAX_PUBLISHED_BYTES ) oversized_warned.delete( path )
+            if( !details.isFile() ) return null
+            if( details.size > MAX_PUBLISHED_BYTES ) {
+                // Read on every poll: say it once per file, again only after it was fine in between
+                if( !oversized_warned.has( path ) ) log.warn( `Ignoring ${ basename( path ) }: ${ details.size } bytes is over the ${ MAX_PUBLISHED_BYTES }-byte cap` )
+                oversized_warned.add( path )
+                return null
+            }
             const parsed = JSON.parse( readFileSync( path, `utf8` ) )
             return parsed?.protocol === PROTOCOL ? parsed : null
         } catch {
+            // Gone or unreadable: a later oversize is news again
+            oversized_warned.delete( path )
             return null
         }
     }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -8,7 +8,7 @@ import {
     render_dispatcher_launch_agent, render_dispatcher_unit, resolve_dispatcher_service,
 } from '../src/web_host/service.js'
 import { detect_scope } from '../src/web_host/spawn.js'
-import { build_asks, create_publisher } from '../src/web_host/publisher.js'
+import { build_asks, create_publisher, retire_brief } from '../src/web_host/publisher.js'
 import { append_journal, update_thread_meta } from '../src/threads/journal.js'
 import { apply_queue_op, mutate_queue } from '../src/threads/queue.js'
 import { archive_thread } from '../src/threads/archive.js'
@@ -113,6 +113,7 @@ describe( `publisher`, () => {
         const ingested = []
         const publisher = create_publisher( {
             threads_root, asks_root, prefs_path,
+            bridge_dir: join( base, `bridge` ),
             now: () => Date.parse( `2026-11-30T12:00:00.000Z` ),
             roots: () => [ `/code` ],
             sessions: () => sessions,
@@ -152,22 +153,37 @@ describe( `publisher`, () => {
         expect( world.files.fleet.history[0].queue.paused ).toBe( true )
     } )
 
-    it( `publishes fleet, prefs, asks and brief shapes, only on change`, async () => {
+    it( `drops the retired brief.json a host published before 2.39`, () => {
+        const base = make_directory()
+        const host = join( base, `state`, `host` )
+        mkdirSync( host, { recursive: true } )
+        writeFileSync( join( host, `brief.json` ), `{}` )
+        writeFileSync( join( host, `fleet.json` ), `{}` )
+
+        retire_brief( base )
+
+        expect( existsSync( join( host, `brief.json` ) ) ).toBe( false )
+        expect( existsSync( join( host, `fleet.json` ) ) ).toBe( true )
+
+        // Gone already, or unremovable: never throws (startup must not depend on it)
+        expect( () => retire_brief( base ) ).not.toThrow()
+        mkdirSync( join( host, `brief.json`, `nested` ), { recursive: true } )
+        expect( () => retire_brief( base ) ).not.toThrow()
+    } )
+
+    it( `publishes fleet, prefs and asks shapes, only on change`, async () => {
         const world = make_publisher()
-        append_journal( `live-1`, [
-            { kind: `reply`, text: `old reply`, at: `2026-11-29T10:00:00.000Z` },
-            { kind: `reply`, text: `Tests pass now`, at: `2026-11-30T10:00:00.000Z` },
-            { kind: `tldr`, text: `Fixed the flaky test`, at: `2026-11-30T10:01:00.000Z` },
-        ], { root: world.threads_root } )
         update_thread_meta( `done-1`, { summary: `Shipped the parser` }, { root: world.threads_root } )
         append_journal( `done-1`, [ { kind: `reply`, text: `All done`, at: `2026-11-29T11:00:00.000Z` } ], { root: world.threads_root } )
         add_ask( { repo: `/code/app`, thread_id: `live-1`, babysit_id: `live-2`, agent: `claude`, text: `Merge it?` }, { root: world.asks_root } )
-        patch_prefs( { brief_seen_at: `2026-11-30T00:00:00.000Z` }, { path: world.prefs_path } )
+        patch_prefs( { pins: [ `live-1` ] }, { path: world.prefs_path } )
 
-        expect( ( await world.publisher.publish_all() ).sort() ).toEqual( [ `asks`, `brief`, `fleet`, `prefs` ] )
+        expect( ( await world.publisher.publish_all() ).sort() ).toEqual( [ `asks`, `fleet`, `prefs` ] )
         await world.publisher.settled()
 
-        const { fleet, brief, asks, prefs } = world.files
+        const { fleet, asks, prefs } = world.files
+        // The brief is gone: no host file for it
+        expect( world.files.brief ).toBeUndefined()
         expect( fleet ).toMatchObject( {
             roots: [ `/code` ],
             repos: [ { key: `k1`, path: `/code/app`, name: `app`, recent_at: null } ],
@@ -185,14 +201,11 @@ describe( `publisher`, () => {
         expect( fleet.host_kinds ).toEqual( expect.arrayContaining( [ `archive`, `wake`, `unarchive` ] ) )
         expect( fleet.host_features ).toContain( `prompts` )
         expect( fleet.host_features ).toContain( `sections` )
-        expect( prefs.brief_seen_at ).toBe( `2026-11-30T00:00:00.000Z` )
+        expect( fleet.host_features ).toContain( `loop_countdown` )
+        expect( fleet.host_features ).toContain( `long_notes` )
+        expect( prefs.pins ).toEqual( [ `live-1` ] )
+        expect( prefs ).not.toHaveProperty( `brief_seen_at` )
         expect( asks.asks ).toMatchObject( [ { text: `Merge it?`, repo_name: `app`, status: `open` } ] )
-
-        expect( brief.since ).toBe( `2026-11-30T00:00:00.000Z` )
-        // The UI's shape: one finished row per thread, newest TL;DR first choice
-        expect( brief.finished ).toEqual( [ { thread_id: `live-1`, name: `Live one`, tldr: `Fixed the flaky test`, at: `2026-11-30T10:01:00.000Z`, turns: 1, tldrs: [ `Fixed the flaky test` ] } ] )
-        expect( brief.asks ).toHaveLength( 1 )
-        expect( brief.stuck ).toEqual( [ { thread_id: `live-1`, babysit_id: `live-2`, name: `Live one`, reason: `The agent marked itself stuck`, at: `2026-11-30T09:30:00.000Z` } ] )
 
         // Closed thread docs come from the full journal
         expect( world.threads[ `done-1` ] ).toMatchObject( { launches: [ `done-1` ], name: `Finished`, summary: `Shipped the parser`, entries: [ { text: `All done` } ] } )

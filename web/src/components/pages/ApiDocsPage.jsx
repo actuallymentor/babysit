@@ -45,13 +45,12 @@ curl -H "Authorization: Bearer $BABYSIT_KEY" ${ origin }/api/status
 | \`GET /api/threads/:thread_id\` | Thread doc: summary, plan, stats, timeline \`entries[]\`, \`tools[]\` |
 | \`GET /api/fleet\` | Launch roots, repos, presets, closed-thread \`history\`, recoverables |
 | \`GET /api/asks\` | \`{ asks[] }\`: agent notes per repo, open and recently closed |
-| \`GET /api/brief\` | Finished, open asks and stuck since the last seen brief |
 | \`GET /api/prefs\` | Synced view prefs: pins, labels, view, notify levels, status report prompt |
 | \`GET /api/results\` | Recent host request receipts |
 | \`GET /api/stream\` | Server-sent events, see below |
 | \`GET /api/me\` | \`{ role }\`, always \`read\` for API keys |
 
-Host files (\`fleet\`, \`asks\`, \`brief\`, \`prefs\`, \`results\`, threads) answer 404 until the host dispatcher publishes them.
+Host files (\`fleet\`, \`asks\`, \`prefs\`, \`results\`, threads) answer 404 until the host dispatcher publishes them.
 
 ## Live updates
 
@@ -68,7 +67,7 @@ curl -N -H "Authorization: Bearer $BABYSIT_KEY" ${ origin }/api/stream
 
 Heartbeat comments every 25 s. Proxies must not buffer (\`X-Accel-Buffering: no\` is sent).
 
-\`views\`: \`{ needs: [ { session_id, thread_id, need } ], badge, cost: { thread_id: { tokens, share, percent } } }\`, needs ranked ask › stuck › auth › done › dry › turn.
+\`views\`: \`{ needs: [ { session_id, thread_id, need } ], badge, cost: { thread_id: { tokens, share, percent } } }\`, needs ranked woke › question › ask › stuck › auth › done › dry › turn. \`woke\`: a snooze (prefs \`snooze: { thread_id: { until } }\`) ran out; it stays until the thread is opened. Snoozed threads are left out until then.
 
 ## Errors
 
@@ -86,7 +85,7 @@ Heartbeat comments every 25 s. Proxies must not buffer (\`X-Accel-Buffering: no\
   sessions: [ { session_id, babysit_id, thread_id, forked_from, name, agent, model, effort, account, modifiers,
                 directory, workspace, repo_key, activity, status, blocked, needs, ready, unread, parked, title,
                 summary, preview, attachment, started_at, last_activity_at, updated_at, container, last_opened,
-                actions, capabilities, queue: { count, paused, next_at, uncertain }, stats, versions } ],
+                actions, capabilities, queue: { count, paused, next_at, loop_at, loop_idle_s, uncertain }, stats, versions } ],
   views: { needs, badge, cost },
   containers: { sessions, sampled, cpu_percent, memory_bytes, host_cpus, host_memory_bytes },
   usage: { fetched_at, stale, agents: [ { agent, account, provider, status, message, limits[] } ] } | null

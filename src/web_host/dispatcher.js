@@ -14,7 +14,7 @@ import { apply_queue_op, edit_queue, mutate_queue } from '../threads/queue.js'
 import { ASKS_DIR, THREADS_DIR, WEB_HOST_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
 import { web_bridge_initialized } from '../web_bridge/bridge.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
-import { PROTOCOL, validate_host_request } from '../web_bridge/protocol.js'
+import { LAUNCH_SWITCHES, PROTOCOL, RESTART_SWITCHES, validate_host_request } from '../web_bridge/protocol.js'
 import { patch_prefs, set_notify_level } from './prefs.js'
 import { begin_receipt, finish_receipt, note_receipt, read_receipt, recent_receipts } from './receipts.js'
 import { authorize_workspace, NO_ROOTS_MESSAGE, read_web_roots } from './authorize.js'
@@ -44,6 +44,9 @@ const CATALOG_TTL_MS = 60_000
 const OP_FILE_TTL_MS = 7 * 24 * 60 * 60_000
 // Scheduled wakes need minute precision, not a meta scan every second
 const WAKE_SCAN_MS = 30_000
+
+// Defined keys of a request, in list order
+const pick = ( request, keys ) => Object.fromEntries( keys.filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
 
 const FENCED = [ `close`, `restart`, `account`, `freeze`, `archive` ]
 const LIFECYCLE = [ `launch`, `close`, `restart`, `account`, `freeze`, `resume`, `recover`, `dismiss`, `archive`, `wake` ]
@@ -222,7 +225,7 @@ export const create_dispatcher = ( {
             // (which can surface Babysit's own launch prompt as the "first" user turn)
             if( request.message && !request.name ) update_thread_meta( babysit_id, { first_message: request.message }, { root: threads_root } )
 
-            const flags = Object.fromEntries( [ `agent`, `mode`, `yolo`, `clone`, `loop`, `docker`, `name`, `account`, `dns` ].filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
+            const flags = Object.fromEntries( [ `agent`, `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns` ].filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
             return {
                 op: { kind: `launch`, workspace, babysit_id, ...flags, ...config_path ? { config_path } : {} },
                 message: `Starting ${ request.name || request.agent }…`,
@@ -238,8 +241,16 @@ export const create_dispatcher = ( {
             const session = load_exact( request.babysit_id, load )
             authorized( session_original_workspace( session ) )
             if( request.kind === `account` && !has_accounts( session.agent ) ) refuse( `${ session.agent } sessions have no subscription accounts` )
+            // Options picked in the restart sheet; absent keys keep the session's own
+            const options = request.kind === `restart` ? pick( request, [ `mode`, ...RESTART_SWITCHES, `ports`, `env_exclude`, `dns` ] ) : {}
             return {
-                op: { kind: `restart`, ...target, ...request.force ? { force: true } : {}, ...request.account ? { account: request.account } : {} },
+                op: {
+                    kind: `restart`, ...target,
+                    ...request.force ? { force: true } : {},
+                    ...request.account ? { account: request.account } : {},
+                    ...request.continue ? { continue: true } : {},
+                    ...Object.keys( options ).length ? { options } : {},
+                },
                 message: request.kind === `account` ? `Moving to ${ request.account }…` : `Restarting…`,
                 ref: target,
             }

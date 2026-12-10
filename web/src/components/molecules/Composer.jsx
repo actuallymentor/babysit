@@ -10,6 +10,7 @@ import { AGENT_NAMES, local_input_time, shortcut_hint } from '../../modules/form
 import { fresh_history, history_draft, history_step, message_history } from '../../modules/history.js'
 import { use_model } from '../../modules/triage.js'
 import { use_coarse } from '../../hooks/use_media.js'
+import { unsnooze } from '../../modules/actions.js'
 
 const MAX_BYTES = 16_384
 const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
@@ -204,12 +205,14 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         remember_own( sent_text, sent_at )
     }
 
-    const attempt = async ( operation, label ) => {
+    // `engage`: a message for now (or on idle) means you're back on the thread; one queued for later doesn't
+    const attempt = async ( operation, label, engage = true ) => {
         const sent = [ text, attachments, Date.now() ]
         set_sending( true )
         try {
             await submit( operation, { label } )
             reset( ...sent )
+            if( engage ) unsnooze( thread_id )
             clear_answer?.()
         } catch ( error ) {
             toast( `${ label }: ${ error.message }`, { error: true } )
@@ -241,7 +244,7 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         if( !valid ) return
         const item = { id: new_request_id(), text, trigger: when, ...when === `at` && { at: new Date( at ).toISOString(), busy: interrupt ? `interrupt` : `wait` } }
         const body = { op: `add`, item, request_id: request_id() }
-        attempt( live ? queue_op( session, body ) : host_op( `queue`, { thread_id, ...body } ), `Queue` )
+        attempt( live ? queue_op( session, body ) : host_op( `queue`, { thread_id, ...body } ), `Queue`, when !== `at` )
     }
 
     const recall = event => {
@@ -316,6 +319,7 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         try {
             await submit( operation, { label: prompt.name } )
             remember_own( body, sent_at )
+            unsnooze( thread_id )
             if( live ) refresh_detail( session.session_id )
         } catch ( error ) {
             toast( `${ prompt.name }: ${ error.message }`, { error: true } )
@@ -358,7 +362,7 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
             <Button $bare $icon aria-label="Stop answering" onClick={ clear_answer } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         </Answering> }
 
-        { attachments.length > 0 && <Chips>
+        { attachments.length > 0 && <Chips data-unsaved>
             { attachments.map( attachment => <span key={ attachment.key }>
                 <img alt="" src={ attachment.preview } />{ attachment.id ? attachment.name : `Uploading…` }
                 <Button $bare $icon aria-label={ `Remove ${ attachment.name }` } onClick={ () => set_attachments( current => current.filter( other => other.key !== attachment.key ) ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
