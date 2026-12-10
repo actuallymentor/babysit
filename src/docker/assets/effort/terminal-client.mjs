@@ -9,7 +9,7 @@ export const UNCONFIRMED_MESSAGE = unconfirmed_message( `threads` )
 const describe = record => {
     if( record.status === `failed` ) throw new Error( record.message )
     if( record.status === `applied` ) return record.message
-    return `Pending ${ record.operation } request (${ record.id }): ${ record.message } Timeout: 60s. Check: babysit ${ record.operation } --status ${ record.id }`
+    return `Pending ${ record.operation } request (${ record.id }): ${ record.message } Timeout: 60s. Check: babysit ${ record.operation === `artifact_answers` ? `artifact` : record.operation } --status ${ record.id }`
 }
 
 /**

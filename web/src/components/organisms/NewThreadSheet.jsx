@@ -441,6 +441,8 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
                 aria-controls="repo-list"
                 aria-expanded={ open }
                 aria-label="Search repos"
+                // Sheet focuses it right after showModal: the frame below can lose to a busy main thread
+                data-autofocus={ start_on_chip ? undefined : true }
                 onChange={ event => {
                     set_query( event.target.value )
                     set_active( 0 )
@@ -637,10 +639,15 @@ export function NewThreadSheet( { prefill } ) {
     const unsafe = UNSAFE_TEXT.test( message )
     const message_invalid = bytes > MAX_TEXT_BYTES || body_too_big || unsafe
     // Launch is off for the message or a bad port (Advanced may be folded): the footer says which
-    const invalid = message_invalid || options.ports_invalid
+    // Host runtime sends no ports: a bad draft there holds nothing
+    const ports_invalid = options.ports_invalid && !options.host
+    const invalid = message_invalid || ports_invalid
+    const size = `${ bytes.toLocaleString() } / 16,384 bytes${ body_too_big && bytes <= MAX_TEXT_BYTES ? ` · newlines and quotes count double` : `` }`
+    // Blocking reasons first; the near-cap count is only a heads-up
     const problem = unsafe ? `Unsupported control characters`
-        : bytes > MAX_TEXT_BYTES * 0.9 || body_too_big ? `${ bytes.toLocaleString() } / 16,384 bytes${ body_too_big && bytes <= MAX_TEXT_BYTES ? ` · newlines and quotes count double` : `` }`
-            : options.ports_invalid ? `Fix the ports under Advanced` : ``
+        : bytes > MAX_TEXT_BYTES || body_too_big ? size
+            : ports_invalid ? `Fix the ports under Advanced`
+                : bytes > MAX_TEXT_BYTES * 0.9 ? size : ``
 
     // Saved prompt control: the pill + ▾ once any exist, else a button to make one
     const prompt_control = can_prompt && ( current_prompt
@@ -731,7 +738,7 @@ export function NewThreadSheet( { prefill } ) {
             </MessageBox>
 
             { /* Switches as chips, always in view; name, preset and rarer flags behind Advanced */ }
-            <LaunchOptions accounts={ accounts } agent={ agent } change={ set_options } env_groups={ fleet.env_groups } lead={ lead } lead_summary={ lead_summary } no_clone={ workspace } options={ picked_options } rich={ rich } />
+            <LaunchOptions accounts={ accounts } agent={ agent } change={ set_options } env_groups={ fleet.env_groups } lead={ lead } lead_summary={ lead_summary } no_clone={ workspace } options={ options } rich={ rich } />
 
             <Footer>
                 { /* Only a problem with the message is announced (it wraps); the repo path is not a live region */ }

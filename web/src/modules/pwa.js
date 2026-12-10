@@ -74,6 +74,8 @@ const can_swap = () => {
     if( launches.length || Object.keys( follows ).length ) return false
     if( document.visibilityState === `hidden` ) return true
     if( activity.composing || activity.pressing ) return false
+    // Focus inside an artifact page: its sandboxed events never reach us, so it's not idle
+    if( document.activeElement?.tagName === `IFRAME` ) return false
     if( Date.now() - activity.at > IDLE_MS ) return true
     return Date.now() - activity.nav_at < NAV_WINDOW_MS && activity.typed_at <= activity.nav_at
 }

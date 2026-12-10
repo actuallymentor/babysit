@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.42.4 — 2026-12-10
+
+Model-council fixes for the 2.41 merge (artifacts, threads, new-thread sheet, web updates). Web 0.68.4.
+
+### Fixed
+- Web new-thread sheet: picking a workspace root no longer switches Clone off for good; a later repo (or preset) launches in a clone again
+- Web new-thread sheet: opening it from an open ⋯ menu (`c`) puts focus in the repo search, so Enter keeps the repo instead of closing the sheet
+- Web new-thread sheet: folding Advanced with a half-typed bad port drops it instead of holding Launch with nothing to fix; the footer names blocking reasons (over cap, ports) before the size heads-up
+- Web new-thread sheet: a bad port no longer holds Launch under Host runtime (ports aren't sent there)
+- Web Make public: the button is busy from the click, so a double-click can't publish twice (the second would revoke the first link)
+- Web: working inside an open artifact page counts as activity; an update no longer reloads it as idle
+- Web: an open artifact viewer comes back after an update reload; the Make public / Public link dialogs hold the update instead of closing; a viewer with saved, unsent answers still holds after its thread closes
+- Web: submitting `--ask` answers ends the thread's snooze, as sending a message does
+- Web: a message from another thread keeps its "From …" label (not shown as your bubble), also before a reply or above a muted one
+- `babysit artifact answers`: the pending hint names `babysit artifact --status <id>`
+
 ## 2.42.3 — 2026-12-10
 
 Elite-council fixes for 2.42.2. Web 0.68.3.

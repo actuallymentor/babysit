@@ -686,8 +686,9 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             const count = item.turns.length
             const expanded = Boolean( open[ key ] )
             return [
-                // What you (or the queue, or an answer) said is never muted: your messages stay
-                ...item.prompts.map( prompt => <Mine key={ key_of( prompt ) }>
+                // What you (or the queue, or an answer) said is never muted: your messages stay, in order.
+                // A message from another thread keeps its sender label, never a bubble of yours
+                ...item.prompts.map( prompt => prompt.source === `thread` ? <li key={ key_of( prompt ) }><Prompts prompts={ [ prompt ] } /></li> : <Mine key={ key_of( prompt ) }>
                     <BubbleText text={ prompt.text } />
                     <Delivery at={ prompt.at } drop={ drop } latest={ statuses.get( prompt.id )?.request_id === latest_send } resend={ resend } send={ statuses.get( prompt.id ) } />
                 </Mine> ),
@@ -770,7 +771,8 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
             { orphan_fallback && ( is_muted( fallback ) ? render( fallback_node ) : <Fallback><MarkdownMessage>{ fallback }</MarkdownMessage></Fallback> ) }
 
-            { bubbles.map( item => [ day_break( item.at ), <Mine key={ key_of( item ) }>
+            { /* A message from another thread keeps its sender label, never a bubble of yours */ }
+            { bubbles.map( item => [ day_break( item.at ), item.source === `thread` ? <li key={ key_of( item ) }><Prompts prompts={ [ item ] } /></li> : <Mine key={ key_of( item ) }>
                 <BubbleText text={ item.text } />
                 <Delivery at={ item.at } drop={ drop } latest={ statuses.get( item.id )?.request_id === latest_send } resend={ resend } send={ statuses.get( item.id ) } />
             </Mine> ] ) }

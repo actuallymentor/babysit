@@ -4,7 +4,7 @@
  * URLs, labels and the host requests the UI sends. Agent text (titles, file
  * names) is only ever rendered as text.
  */
-import { confirm } from './actions.js'
+import { confirm, unsnooze } from './actions.js'
 import { disk_size } from './format.js'
 import { host, toast } from './store.js'
 
@@ -106,6 +106,8 @@ export const submit_answers = async ( artifact, state ) => {
 
     try {
         await host( `artifact`, { artifact_id: artifact.id, op: `submit`, payload }, again ? `Update answers` : `Submit answers` )
+        // An answer that goes through ends a snooze, as a sent message does
+        unsnooze( artifact.thread_id )
         return true
     } catch ( error ) {
         report( error )

@@ -15,7 +15,7 @@ const MAX_AGE_MS = 24 * 60 * 60_000
 // typing (the terminal reopens read-only: live keys are switched on by the person),
 // rename (it saves on blur: updates wait while it is open, data-unsaved),
 // restart (its switches live in the sheet: updates wait while it is open, data-unsaved)
-const UI_KEYS = [ `palette`, `help`, `prompts`, `sheet`, `snooze`, `terminal`, `settings`, `labels`, `notify`, `account`, `menu`, `note_edit`, `answer`, `search`, `query`, `artifacts` ]
+const UI_KEYS = [ `palette`, `help`, `prompts`, `sheet`, `snooze`, `terminal`, `settings`, `labels`, `notify`, `account`, `menu`, `note_edit`, `answer`, `search`, `query`, `artifacts`, `artifact` ]
 
 const location_path = () => `${ window.location.pathname }${ window.location.search }`
 

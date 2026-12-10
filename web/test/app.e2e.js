@@ -90,17 +90,40 @@ const click_text = async ( page, selector, text ) => {
 
 // Menus open a frame after the click that opens them: wait for the item first
 const click_menu = async ( page, selector ) => {
-    await page.waitForSelector( selector, { visible: true } )
-    await page.click( selector )
+    for( let attempt = 0; ; attempt++ ) {
+        try {
+            await page.waitForSelector( selector, { visible: true } )
+            return await page.click( selector )
+        } catch ( error ) {
+            // A live update re-rendered the menu between the wait and the click: the item is back next frame
+            if( attempt >= 2 || !/detached|not clickable|No element found/.test( error.message ) ) throw error
+        }
+    }
+}
+
+// Right-click a card for its menu: a board re-render can swap the node mid-click, so try again
+const context_menu = async ( page, selector ) => {
+    for( let attempt = 0; ; attempt++ ) {
+        try {
+            // A retry after a node swap: the first click may have opened the menu already
+            if( !attempt || !await page.$( `[role=menu]` ) ) await page.click( selector, { button: `right` } )
+            return await page.waitForSelector( `[role=menu]`, { visible: true } )
+        } catch ( error ) {
+            // Only a node swapped mid-click is retried: a late menu must not get a second right-click
+            if( attempt >= 2 || !/detached|not clickable|No element found/.test( error.message ) ) throw error
+        }
+    }
 }
 
 // Where we're at lives in the thread page's ⋯ menu, ungrouped at the top
 const open_where = async page => {
     await page.click( `[aria-label="Thread actions"]` )
-    await page.click( `[role="menu"] [data-item="where"]` )
+    await click_menu( page, `[role="menu"] [data-item="where"]` )
 }
 
+// ONLY=<regex> runs just the matching steps (debugging a flaky one)
 const step = async ( name, run ) => {
+    if( process.env.ONLY && !new RegExp( process.env.ONLY ).test( name ) ) return
     fixture.reset()
     const started = Date.now()
     await run()
@@ -697,7 +720,8 @@ try {
 
     await step( `loop: runs are numbered cards`, async () => {
         await go( page, `/t/th-wait` )
-        await page.waitForSelector( `[data-turn]` )
+        // [data-turn] alone can still be the previous thread's: wait for this one's runs
+        await page.waitForFunction( () => document.querySelector( `[aria-label="Timeline"]` )?.textContent.includes( `Run 1` ) )
         const timeline = await text_of( page, `[aria-label="Timeline"]` )
         for( const run of [ `Run 1`, `Run 2`, `Run 3`, `Loop: Continue with LOOP.md`, `Loop run sent` ] ) assert.match( timeline, new RegExp( run ) )
         // The fourth run replied `idle`: muted by default (host prefs), folded into one quiet line
@@ -2378,7 +2402,7 @@ try {
         await page.waitForSelector( `[aria-label="Needs you"] [data-thread="th-question"]` )
 
         // Right-click a board card → Snooze ▸ → 1 hour
-        await page.click( `[aria-label="Needs you"] [data-thread="th-question"]`, { button: `right` } )
+        await context_menu( page, `[aria-label="Needs you"] [data-thread="th-question"]` )
         await click_menu( page, `[role=menu] [data-item="snooze"]` )
         await click_menu( page, `[role=menu] [data-item="snooze-1h"]` )
         const set = await posted( request => request.body?.kind === `prefs` && request.body.patch?.snooze?.[ `th-question` ] )
@@ -2388,7 +2412,7 @@ try {
         assert.ok( !await page.$( `#needs-heading + ul [data-thread="th-question"]` ), `left the sidebar's Needs you` )
 
         // Right-clicking a snoozed card still opens the full thread menu, not the chip's
-        await page.click( `[aria-label="Idle"] [data-thread="th-question"]`, { button: `right` } )
+        await context_menu( page, `[aria-label="Idle"] [data-thread="th-question"]` )
         await page.waitForSelector( `[role=menu] [data-item="snooze"]` )
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `[role=menu]` ) )
@@ -2399,7 +2423,7 @@ try {
         await page.waitForSelector( `[aria-label="Needs you"] [data-thread="th-question"]` )
 
         // Pick time…: typed text reads back live, Enter snoozes
-        await page.click( `[aria-label="Needs you"] [data-thread="th-question"]`, { button: `right` } )
+        await context_menu( page, `[aria-label="Needs you"] [data-thread="th-question"]` )
         await click_menu( page, `[role=menu] [data-item="snooze"]` )
         await click_menu( page, `[role=menu] [data-item="snooze-pick"]` )
         await page.type( `#snooze-when`, `3h` )

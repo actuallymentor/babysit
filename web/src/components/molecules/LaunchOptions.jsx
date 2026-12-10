@@ -289,7 +289,11 @@ export function LaunchOptions( { options, change, agent, restart = false, no_clo
         <div aria-live="polite">{ hint && <Hint><b>{ LABELS[ hint ] }</b> · { disabled[ hint ] || HINTS[ hint ] }</Hint> }</div>
 
         <Advanced>
-            <button aria-controls="launch-advanced" aria-expanded={ expanded } onClick={ () => set_expanded( !expanded ) } type="button">
+            <button aria-controls="launch-advanced" aria-expanded={ expanded } onClick={ () => {
+                // Folding drops an unparsed port draft (the field unmounts with it): it must not hold Launch unseen
+                if( expanded && options.ports_invalid ) set( { ports_invalid: false } )
+                set_expanded( !expanded )
+            } } type="button">
                 <b>Advanced</b><span>{ [ ...lead_summary, advanced_summary( options ) ].filter( Boolean ).join( ` · ` ) }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
             </button>
             { expanded && <div id="launch-advanced">

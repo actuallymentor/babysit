@@ -258,7 +258,7 @@ export function ArtifactViewer( { artifact_id } ) {
     return <Sheet close={ close } full title={ artifact.title }>
         { /* data-unsaved: an --ask page not yet submitted, or holding a new save, keeps its answers in its sandboxed frame, which no
              reload can bring back: an update waits until it is submitted or closed (pwa.js can_swap) */ }
-        <Frame data-unsaved={ write && artifact.ask_id && ( !submitted || saved ) ? true : undefined } ref={ wrap_ref }>
+        <Frame data-unsaved={ write && artifact.ask_id && ( saved || serving && !submitted ) ? true : undefined } ref={ wrap_ref }>
             <Bar>
                 <div>
                     <b>{ artifact.title }</b>
@@ -364,6 +364,8 @@ export function PublicDialog( { artifact_id } ) {
     const artifact = model.artifacts.find( candidate => candidate.id === artifact_id )
     const [ expiry, set_expiry ] = useState( `7d` )
     const [ request_id, set_request_id ] = useState( null )
+    // Busy from the click: a second publish would revoke the link the first one made
+    const [ sending, set_sending ] = useState( false )
     const close = () => set_ui( { publicize: null } )
 
     if( !artifact ) return <Sheet close={ close } title="Make public" width="32rem"><Empty>This artifact was deleted.</Empty></Sheet>
@@ -377,11 +379,15 @@ export function PublicDialog( { artifact_id } ) {
     const agent = session?.agent || artifact.agent
 
     const send = async () => {
+        if( sending ) return
+        set_sending( true )
         try {
             const reply = await publicize( artifact, expiry )
             set_request_id( reply?.request_id || `queued` )
         } catch ( error ) {
             toast( error.message, { error: true } )
+        } finally {
+            set_sending( false )
         }
     }
 
@@ -392,7 +398,8 @@ export function PublicDialog( { artifact_id } ) {
             <code data-public-link>{ public_url( link.public_id ) }</code>
             <Button $quiet onClick={ () => copy_link( public_url( link.public_id ) ) } type="button"><Copy aria-hidden="true" strokeWidth={ 1.5 } />Copy</Button>
         </LinkBox>
-        <Actions><Button $quiet onClick={ close } type="button">Done</Button></Actions>
+        { /* Just published: the link is about to be copied, an update waits until Done */ }
+        <Actions data-unsaved><Button $quiet onClick={ close } type="button">Done</Button></Actions>
     </Sheet>
 
     return <Sheet close={ close } title={ outdated ? `Update public copy` : `Make public` } width="32rem">
@@ -420,9 +427,10 @@ export function PublicDialog( { artifact_id } ) {
             <small data-expires>Until { day_time( expires_at( expiry ) ) }</small>
         </Field>
 
-        <Actions>
+        { /* data-unsaved: the expiry pick and a publish in flight live only here: an update waits (pwa.js can_swap) */ }
+        <Actions data-unsaved>
             <Button $quiet onClick={ close } type="button">Cancel</Button>
-            <Button data-autofocus data-make-public disabled={ working } onClick={ send } type="button"><Globe aria-hidden="true" strokeWidth={ 1.5 } />{ working ? `Publishing…` : outdated ? `Update public copy` : `Make public` }</Button>
+            <Button data-autofocus data-make-public disabled={ working || sending } onClick={ send } type="button"><Globe aria-hidden="true" strokeWidth={ 1.5 } />{ working ? `Publishing…` : outdated ? `Update public copy` : `Make public` }</Button>
         </Actions>
     </Sheet>
 }

@@ -45,7 +45,15 @@ const rollouts = () => {
         return []
     }
 }
-const records = () => rollouts().flatMap( name => readFileSync( join( codex_home, `sessions`, name ), `utf8` ).trim().split( `\n` ).filter( Boolean ).map( line => JSON.parse( line ) ) )
+const records = () => rollouts().flatMap( name => readFileSync( join( codex_home, `sessions`, name ), `utf8` ).trim().split( `\n` ).filter( Boolean ).flatMap( ( line, index, lines ) => {
+    // Codex may be mid-write: only a partial last line is skipped (read again on the next poll)
+    try {
+        return [ JSON.parse( line ) ]
+    } catch ( error ) {
+        if( index < lines.length - 1 ) throw error
+        return []
+    }
+} ) )
 const read_completion = () => {
     try {
         return JSON.parse( readFileSync( completion_file, `utf8` ) )
