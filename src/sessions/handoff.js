@@ -195,6 +195,7 @@ const quote = text => text.split( `\n` ).map( line => `> ${ line }` ).join( `\n`
  * @param {Object} [options.tree] - { branch, base, status, diff_stat, unpushed } at fork time
  * @param {string} [options.filesystem] - `share`, `clone`, or `none`
  * @param {string|null} [options.transcript_path] - Path the fork can open for lookups
+ * @param {boolean} [options.awaits_message=false] - The person's next message sets the task (web fork)
  * @param {number} [options.max_chars] - Hard size cap
  * @returns {string} Markdown handoff
  */
@@ -204,6 +205,7 @@ export const build_handoff_markdown = ( {
     tree = {},
     filesystem = `share`,
     transcript_path = null,
+    awaits_message = false,
     max_chars = HANDOFF_MAX_CHARS,
 } ) => {
 
@@ -219,7 +221,9 @@ export const build_handoff_markdown = ( {
     const header = [
         `# Babysit fork handoff`,
         ``,
-        `You continue work started in another coding-agent session. Babysit summarised that session's transcript below; treat it as context. The user's original requests are the task.`,
+        awaits_message
+            ? `You were forked from another coding-agent session. Babysit summarised that session's transcript below; treat it as context. The user's next message sets your task: wait for it.`
+            : `You continue work started in another coding-agent session. Babysit summarised that session's transcript below; treat it as context. The user's original requests are the task.`,
         ``,
         `- Parent: ${ parent.name ? `"${ parent.name }" ` : `` }${ parent.babysit_id } (${ parent.agent }, flags: ${ parent.modifiers?.length ? parent.modifiers.join( `,` ) : `none` })`,
         `- Your workspace: ${ workspace }`,

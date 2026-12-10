@@ -166,6 +166,13 @@ describe( `handoff markdown`, () => {
 
     } )
 
+    it( `a web fork with a first message waits for it instead of resuming the parent's task`, () => {
+        const waiting = build_handoff_markdown( { parent, awaits_message: true } )
+        expect( waiting ).toContain( `The user's next message sets your task: wait for it.` )
+        expect( waiting ).not.toContain( `original requests are the task` )
+        expect( build_handoff_markdown( { parent } ) ).toContain( `original requests are the task` )
+    } )
+
     it( `says when the transcript was unreadable`, () => {
 
         const markdown = build_handoff_markdown( { parent, transcript: null, filesystem: `share` } )

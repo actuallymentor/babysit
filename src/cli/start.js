@@ -1977,8 +1977,9 @@ export const start_tmux_and_prompt = async ( launch, seams = LAUNCH_SEAMS ) => {
         if( prompt_ready ) {
             log.info( `Sending initial prompt` )
             await seams.send_text( session_name, launch.initial_prompt )
-        } else if( mode.host ) {
-            // A startup dialog (trust defaults to "No, exit") holds the composer; the monitor sends it later
+        } else if( mode.host || launch.fork_launch ) {
+            // A startup dialog (trust defaults to "No, exit") holds the composer; the monitor sends it later.
+            // Forks too: their prompt points at the handoff, and a queued first message must not beat it
             seams.defer_initial_prompt( launch.babysit_id, launch.initial_prompt )
             const dialog = await seams.startup_dialog( session_name, agent )
             log.warn( deferred_prompt_warning( agent.name, dialog, session_agent_cwd( launch.base_session_data ) ) )

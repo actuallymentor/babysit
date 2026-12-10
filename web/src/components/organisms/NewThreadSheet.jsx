@@ -621,7 +621,8 @@ export function NewThreadSheet( { prefill } ) {
         if( !repo_key ) set_repo_key( likely )
     }, [ likely, repos.length ] )
 
-    const accounts = ( usage?.agents || [] ).filter( entry => entry.agent === agent && entry.status !== `unauthenticated` )
+    // A fork takes an account only where the host does (Claude): others would be refused
+    const accounts = ( usage?.agents || [] ).filter( entry => entry.agent === agent && entry.status !== `unauthenticated` && ( !forking || agent === `claude` && entry.account ) )
     // A same-agent fork keeps the parent's account (the host does that), listed or not;
     // otherwise most headroom
     const same_agent = forking && agent === parent?.agent

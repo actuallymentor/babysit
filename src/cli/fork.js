@@ -24,6 +24,7 @@ import { merge_resume_flags } from './resume.js'
 import { cmd_start } from './start.js'
 import { close_session, use_launch_environment } from './recover.js'
 import { host_fork_refusal } from '../modes/host.js'
+import { DOCKER_PROMPT_MARKER, HOST_PROMPT_MARKER } from '../system_prompt/index.js'
 
 // Container paths the fork reads its handoff and the parent's raw transcript from
 export const HANDOFF_CONTAINER_PATH = `/tmp/babysit-fork-handoff.md`
@@ -592,6 +593,7 @@ export const cmd_fork = async ( cmd, {
             tree: { ...tree, unpushed: tree.unpushed_log },
             filesystem,
             transcript_path,
+            awaits_message: Boolean( cmd.awaits_message ),
         } )
         const handoff_file = join( fork_dir, `handoff.md` )
         writeFileSync( handoff_file, markdown, { mode: 0o600 } )
@@ -643,8 +645,9 @@ export const cmd_fork = async ( cmd, {
             return {
                 agent_args: native ? agent.flags.fork( parent.agent_session_id ) : [],
                 mounts,
-                // A native fork already carries the launch prompt in its history
-                prompt: base => [ native ? `` : base, ...notes ].filter( Boolean ).join( `\n\n` ),
+                // A native fork already carries the launch prompt in its history; its notes
+                // still open with the Babysit marker, so readers never take them for the person's words
+                prompt: base => [ native ? notes.length ? host ? HOST_PROMPT_MARKER : DOCKER_PROMPT_MARKER : `` : base, ...notes ].filter( Boolean ).join( `\n\n` ),
             }
 
         },

@@ -428,8 +428,10 @@ describe( `cmd_fork`, () => {
         expect( cmd.fork.record ).toMatchObject( { forked_from: `p-1`, fork_filesystem: `clone`, fork_history: `native` } )
         expect( cmd.fork.claude_account ).toBe( `work` )
         expect( cmd.launch.agent_args ).toEqual( [ `--resume`, `native-1`, `--fork-session` ] )
-        // The native conversation already holds the launch prompt
+        // The native conversation already holds the launch prompt; the notes still carry the
+        // Babysit marker, so the timeline never shows them as the person's words
         expect( cmd.launch.prompt( `LAUNCH` ) ).not.toContain( `LAUNCH` )
+        expect( cmd.launch.prompt( `LAUNCH` ) ).toMatch( /^Running inside a Babysit container\./ )
         expect( cmd.launch.prompt( `LAUNCH` ) ).toContain( `snapshot clone` )
         expect( chdirs ).toEqual( [ workspace ] )
         expect( output ).toContain( `Forked #1 feature` )
