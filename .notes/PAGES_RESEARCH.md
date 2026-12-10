@@ -54,6 +54,44 @@ Strict cookie on an external link (e.g. clicking the link in Slack): first navig
 - Submit only in the viewer (write role). PDFs → attachment (Chrome's viewer refuses sandboxed docs). SameSite=Strict load-bearing (test + comment).
 
 
+## PUBLIC SHARING (2026-12-10, user-only)
+# Babysit artifacts — public sharing (delta over final v9)
+
+## Requirement
+The user can make an artifact public (no login needed). The agent must NOT be able to do it; it needs a manual action by the user in Babysit Web.
+
+## Who can flip it (the trust chain)
+- Only `POST /api/host { kind: 'artifact_publicize', id, expiry }` from a cookie session with the **write role** + the existing exact-Origin check (web/server/app.js:252/286). Read-only Bearer keys → 403.
+- No CLI command, no control op, no SDK message for it. The control-op allowlist (src/control/bridge.js) never gains it, so a container agent has no path: it can't reach the web cookie, the bridge `requests/` spool isn't mounted into sessions, and its pages run at an opaque origin (no cookie, `Origin: null` → rejected).
+- The host dispatcher is the only writer of public state.
+- Honest limits: an unrestricted `--host` agent runs as you and could write the spool or read the login secret; a `--docker` agent controls the host daemon. Those modes are already "trusted-equivalent"; the UI shows the session mode next to the toggle. Container (incl. mudbox/sandbox) and host mudbox/sandbox agents can't.
+
+## What gets published
+- **A frozen snapshot** of the version you were looking at, copied by the host into `state/artifacts/public/<public-id>/`. The agent republishing afterwards does NOT change the public copy (otherwise it could swap content after you approved). The viewer shows "Public copy is older · Update public copy" → same manual confirm.
+- `<public-id>` = new 128-bit random id, unrelated to the private id (revoking one never affects the other; the public URL leaks nothing about the thread).
+- Confirm dialog (trusted UI): file list with sizes, total size, a warning chip on secret-looking names (`.env*`, `*.pem`, `id_*`, `*.key`, `credentials*`), "Anyone with the link can view and download. Made by an AI agent; review it first." Expiry select. One click "Make public" (no typed confirmation).
+
+## Serving `/p/<public-id>/…` (no auth)
+- Same artifact header set (CSP sandbox, nosniff, no-referrer) + `X-Robots-Tag: noindex, nofollow` + `Cache-Control: public, max-age=300` (immutable snapshot; revocation visible within 5 min, or no-store if instant revocation matters).
+- HTML opens in a tiny static **public shell** by default: a slim "Shared via Babysit · made by an AI agent" bar + sandboxed iframe of the snapshot (`?raw` serves the raw page). Keeps strangers from mistaking an agent page for a babysit login. Read-only: no Submit; the SDK `save` is a no-op.
+- No view keys needed: everything under the public id is public.
+- Visitors logged in to babysit get the same sandbox, so no change to the app-takeover analysis.
+- Abuse: per-IP rate limit on `/p/` in the companion (e.g. 60 req/min, bursts), size caps already bound bandwidth; expiry bounds exposure.
+
+## Lifecycle
+- Expiry options: 24 h · 7 days (default) · 30 days · never. Revoke anytime (instant delete of the snapshot dir + index entry).
+- Independent of the thread: survives close/archive (it's a deliberate share). Thread delete/prune asks "also revoke N public links?" (default yes).
+- Settings → "Public links": every live public link, artifact, thread, created, expires, views count, Revoke. One place to audit.
+- The thread journal records "You made <title> public (expires …)" and revocations.
+
+### Public sharing — council fixes (personas 8–8.5, Fable 8, Opus 7.5, Astra 6)
+- Bind Make public to the reviewed version hash; host copies exactly that from host-owned store (no-follow), refuses on mismatch.
+- Public store is a sibling dir (not under private artifacts/), strict hex ids in both handlers, same containment code.
+- no-store (instant revoke), expiry checked by the companion at serve time. Public shell = static, textContent only (it's unsandboxed on the app origin → agent strings there = XSS → self-publish). Confirm dialog + Settings list render agent strings as text.
+- Cut: views count (unauth write path), secret-filename chips, ?raw, per-IP limiter (leave to proxy).
+- Public HTML only as iframe (Sec-Fetch-Dest) inside the shell; files download directly.
+- Open user decisions on the artifact (ids p-net, p-raw, p-expiry, p-thread).
+
 ## Previous direction (v7, superseded by the final design above)
 User picks: build ✓, freeform artifacts ✓ (not a fixed spec), answers = fixed pointer + JSON pull ✓. User wants arbitrary artifacts incl. downloadable files (CSV…), hosted on a SUBDIRECTORY of the same babysit domain, pragmatic security ("don't over-index, don't hamper function"). All picks answered (artifact db, collection answers).
 Spike (headless Chrome, real node server): CSP sandbox header on /a/ → origin null in iframe + top-level; cookie/localStorage throw; parent DOM blocked; fetch /api fails; own data.csv fetch works ('self'+ACAO *); cdnjs script loads; event.source check works.
