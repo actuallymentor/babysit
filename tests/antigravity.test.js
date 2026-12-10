@@ -156,6 +156,9 @@ describe( `antigravity credentials`, () => {
         expect( gate( { file: null, env: true } ) ).toBe( `usable` )
         expect( gate( { file: JSON.stringify( { access_token: `a`, refresh_token: `r` } ), env: false } ) ).toBe( `usable` )
         expect( gate( { file: JSON.stringify( { refresh_token: `r` } ), env: false } ) ).toBe( `refreshable` )
+        // agy's real file nests the OAuth fields under `token`
+        expect( gate( { file: JSON.stringify( { token: { access_token: `a`, refresh_token: `r` }, auth_method: `consumer` } ), env: false } ) ).toBe( `usable` )
+        expect( gate( { file: JSON.stringify( { token: { refresh_token: `r` } } ), env: false } ) ).toBe( `refreshable` )
         expect( gate( { file: `not json`, env: false } ) ).toBe( `unknown` )
     } )
 

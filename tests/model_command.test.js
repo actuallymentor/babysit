@@ -54,3 +54,41 @@ it( `keeps explicit benchmark output and errors separate from model control`, as
     } } ) ).rejects.toThrow( `No key` )
     expect( control_calls ).toBe( 0 )
 } )
+
+// Run with a clean session env; restore whatever the test runner had
+const without_session = async run => {
+    const saved = { control: process.env.BABYSIT_CONTROL_AGENT, effort: process.env.BABYSIT_EFFORT_AGENT }
+    delete process.env.BABYSIT_CONTROL_AGENT
+    delete process.env.BABYSIT_EFFORT_AGENT
+    try {
+        return await run()
+    } finally {
+        if( saved.control !== undefined ) process.env.BABYSIT_CONTROL_AGENT = saved.control
+        if( saved.effort !== undefined ) process.env.BABYSIT_EFFORT_AGENT = saved.effort
+    }
+}
+
+it( `on a bare host shell, prints the benchmark board instead of failing control`, async () => {
+    await without_session( async () => {
+        const calls = []
+        const output = await run_model( [], {
+            host: true,
+            control: async () => {
+                throw new Error( `Model control is unavailable` )
+            },
+            benchmarks: async ( args, options ) => {
+                calls.push( [ args, options ] ); return `Board`
+            },
+        } )
+        expect( output ).toBe( `Board` )
+        expect( calls ).toEqual( [ [ [ `--benchmarks`, `--limit`, `35` ], { host: true } ] ] )
+    } )
+} )
+
+it( `a --host session still lists its own models first`, async () => {
+    await without_session( async () => {
+        process.env.BABYSIT_CONTROL_AGENT = `claude`
+        const output = await run_model( [], { host: true, control: async () => `Available`, benchmarks: async () => `Board` } )
+        expect( output ).toBe( `Available\n\nBoard` )
+    } )
+} )

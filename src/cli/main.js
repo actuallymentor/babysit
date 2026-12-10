@@ -67,7 +67,7 @@ const DEP_CHECK_VERBS = new Set( COMMANDS.filter( command => command.deps ).map(
 
 // In-session helpers (registry `context: container`) keep the container helper's
 // argv and output; usage alone returns an exit code
-const IN_SESSION = { effort: run_effort, model: run_model, exit: run_exit, stuck: run_stuck, reset: run_reset, loop: run_loop, ask: run_ask }
+const IN_SESSION = { effort: run_effort, model: args => run_model( args, { host: detect_mode() === `host` } ), exit: run_exit, stuck: run_stuck, reset: run_reset, loop: run_loop, ask: run_ask }
 
 // Commands that report through the exit code
 const exit_code = run => async cmd => {

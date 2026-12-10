@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.35.0 — 2026-12-10
+
+### Added
+- Host `babysit model` (outside any session) prints the top-35 benchmark board for your logged-in CLIs instead of failing with "Model control is unavailable"
+
+### Fixed
+- `babysit model` / `--benchmarks` now list Google (Gemini) rows for an Antigravity login: agy nests its OAuth fields under `token`, which was read as logged out
+- Host `babysit model --benchmarks` no longer hides OpenAI/Google when `codex`/`agy` are not installed on the host; credentials alone count there
+- Antigravity launch gate reads the nested token as `usable`/`refreshable` instead of `unknown`
+
 ## 2.34.2 — 2026-12-09
 
 ### Fixed

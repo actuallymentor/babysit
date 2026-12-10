@@ -22,6 +22,7 @@ Examples:
 export const model_help = `Usage: babysit model [model-name]
 List models or switch within the current managed agent session.
 With no arguments, append the top 35 benchmarks, sorted by intelligence; missing metrics show as —.
+On the host (no session), a bare call prints that benchmark board for every logged-in CLI.
 Preserves compatible effort, otherwise uses the new model's default.
 Terminal controls queue for up to 60s; --status <request-id> reads the result.
 
@@ -183,13 +184,21 @@ const model_control = async args => {
     throw new Error( `Model control is unavailable. Run inside a newly started managed agent session.` )
 }
 
+// The bare listing's benchmark board: the hottest models you can run
+const TOP = [ `--benchmarks`, `--limit`, `35` ]
+
 /** Supplement bare model listings without making benchmarks a control dependency. */
-export const run_model = async ( args, { control = model_control, benchmarks = run_benchmarks } = {} ) => {
-    if( args.includes( `--benchmarks` ) ) return benchmarks( args )
+export const run_model = async ( args, { control = model_control, benchmarks = run_benchmarks, host = false } = {} ) => {
+    if( args.includes( `--benchmarks` ) ) return benchmarks( args, { host } )
+
+    // Host shell outside any session: nothing to list or switch, so the board is the whole answer
+    const in_session = process.env.BABYSIT_CONTROL_AGENT || process.env.BABYSIT_EFFORT_AGENT
+    if( host && !in_session && !args.length ) return benchmarks( TOP, { host } )
+
     const result = await control( args )
     if( args.length ) return result
     try {
-        return `${ result }\n\n${ await benchmarks( [ `--benchmarks`, `--limit`, `35` ] ) }`
+        return `${ result }\n\n${ await benchmarks( TOP ) }`
     } catch ( error ) {
         // A missing API key or offline endpoint must not hide available models.
         return `${ result }\n\n${ error.message }`

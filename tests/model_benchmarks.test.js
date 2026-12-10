@@ -77,6 +77,23 @@ it( `requires installed CLIs plus credentials; routers never imply every creator
     expect( [ ...await benchmark_providers( { discover, has_cli: async () => true } ) ].sort() ).toEqual( [ `Anthropic`, `Google`, `OpenAI` ] )
 } )
 
+it( `reads agy's nested token file as a Google login`, async () => {
+    const discover = async () => ( { env: {}, antigravity: { token: { access_token: `secret`, refresh_token: `r` }, auth_method: `consumer` } } )
+    expect( [ ...await benchmark_providers( { discover, has_cli: async () => true } ) ] ).toEqual( [ `Google` ] )
+} )
+
+it( `on the host, credentials alone count: containers ship every CLI`, async () => {
+    const discover = async () => ( { env: {}, codex: { tokens: { access_token: `secret` } }, claude: { claudeAiOauth: { accessToken: `secret` } },
+        antigravity: { token: { refresh_token: `r` } } } )
+    expect( [ ...await benchmark_providers( { discover, host: true } ) ].sort() ).toEqual( [ `Anthropic`, `Google`, `OpenAI` ] )
+    // run_benchmarks forwards the host flag to provider discovery
+    let received
+    await run_benchmarks( [ `--benchmarks` ], { host: true, load: async () => ( { fetched_at: Date.now(), models: [] } ), providers: async options => {
+        received = options; return new Set()
+    } } )
+    expect( received ).toEqual( { host: true } )
+} )
+
 it( `fetches all pages once, sanitizes fields, and reuses the shared snapshot`, async () => {
     const options = await fixture()
     const calls = []

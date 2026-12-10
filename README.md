@@ -290,9 +290,10 @@ babysit reset                 # Clear context, retype the initial prompt
 babysit model --benchmarks                         # Intelligence descending
 babysit model --benchmarks --sort cost --limit 20
 babysit model --benchmarks --json
+babysit model                                      # On the host (no session): top 35 board
 ```
 
-Sorts: `intelligence` (default), `cost`, `cost-per-point`, `name`. Needs `ARTIFICIAL_ANALYSIS_API_KEY` (free API) in `~/.babysitrc`; optional `ARTIFICIAL_ANALYSIS_TTL_MINUTES=15` (`0` = no cache). Cached in the shared Docker cache volume; failed refreshes use stale data. Only providers with installed CLIs/credentials are listed.
+Sorts: `intelligence` (default), `cost`, `cost-per-point`, `name`. Needs `ARTIFICIAL_ANALYSIS_API_KEY` (free API) in `~/.babysitrc`; optional `ARTIFICIAL_ANALYSIS_TTL_MINUTES=15` (`0` = no cache). Cached in the shared Docker cache volume; failed refreshes use stale data. Only logged-in providers are listed: in a session, installed CLI + credentials; on the host, credentials alone (containers ship every CLI). Antigravity login → Google/Gemini rows.
 
 ## Android devices (`--adb`)
 
