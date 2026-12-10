@@ -49,6 +49,14 @@ describe( `build_system_prompt`, () => {
         expect( prompt ).toContain( `Never add Co-Authored-By commit lines` )
     } )
 
+    it( `teaches babysit artifact, its sandbox and the answers flow`, () => {
+        const prompt = build_system_prompt( {} )
+        expect( prompt ).toContain( `\`babysit artifact <file|dir> [--title T] [--ask]\` publishes a page or files to the user in Babysit Web` )
+        expect( prompt ).toContain( `no cookies/localStorage, use relative URLs` )
+        expect( prompt ).toContain( `parent.postMessage({ type: 'babysit:save', state }, '*')` )
+        expect( prompt ).toContain( `babysit artifact answers <id>` )
+    } )
+
     it( `appends YOLO fragment when mode.yolo is set`, () => {
         const prompt = build_system_prompt( { yolo: true } )
         expect( prompt ).toContain( `YOLO mode:` )

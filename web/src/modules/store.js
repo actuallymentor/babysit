@@ -4,7 +4,7 @@
  * polling fallback), the offline cache, the outbox and host-result follow-up.
  */
 import { useSyncExternalStore } from 'react'
-import { host_op, load_host_files, load_session, load_snapshot, load_thread, normalize_prefs, normalize_status, send_op } from './data.js'
+import { host_op, load_host_files, load_session, load_snapshot, load_thread, normalize_artifacts, normalize_prefs, normalize_status, send_op } from './data.js'
 import { merge_sections } from './sections.js'
 
 const SNAPSHOT_KEY = `babysit-snapshot`
@@ -51,6 +51,8 @@ let state = {
     follows: {},
     // Launches sent but not yet live: optimistic sidebar/board rows (see launch())
     launches: [],
+    // Login role from /api/me: `write` may submit, publicize and delete; `read` only looks
+    role: null,
     ui: { palette: false, help: false, prompts: false, sheet: null, brief: false, confirm: null, terminal: null, typing: false, selection: [] },
 }
 
@@ -109,7 +111,7 @@ const pending_notes = ( host = {}, local = {} ) => Object.fromEntries( Object.en
 let save_timer = null
 
 const accept = partial => {
-    const snapshot = { status: null, fleet: null, asks: [], brief: null, prefs: normalize_prefs( null ), results: [], ...state.snapshot, ...partial }
+    const snapshot = { status: null, fleet: null, asks: [], brief: null, prefs: normalize_prefs( null ), results: [], artifacts: normalize_artifacts( null ), ...state.snapshot, ...partial }
     // Note edits the host now reflects are done: drop them, or a later edit on another device would be masked
     const notes = partial.prefs && state.prefs_patch.notes && pending_notes( partial.prefs.notes, state.prefs_patch.notes )
     const prefs_patch = notes ? { ...state.prefs_patch, notes } : state.prefs_patch
@@ -183,7 +185,7 @@ const start_stream = () => {
     // snapshot: sessions inline, host files by marker; host: names that moved
     on( `snapshot`, data => {
         accept_sessions( data )
-        accept_host( Object.keys( data.host || {} ).length ? Object.keys( data.host ) : [ `fleet`, `asks`, `brief`, `prefs`, `results` ] )
+        accept_host( Object.keys( data.host || {} ).length ? Object.keys( data.host ) : [ `fleet`, `asks`, `brief`, `prefs`, `results`, `artifacts` ] )
         Object.keys( state.threads ).forEach( refresh_thread )
     } )
     on( `sessions`, accept_sessions )

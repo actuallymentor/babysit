@@ -11,7 +11,7 @@ import { mutate_json_store, read_json_store } from '../web_host/json_store.js'
  * that wrote them. Host-only; never mounted into containers.
  *
  *   asks/<repo_key>.json  { rev, repo, asks: [ask] }
- *   ask: { id, thread_id, babysit_id, agent, text, created_at,
+ *   ask: { id, thread_id, babysit_id, agent, text, created_at, artifact_id?,
  *          status: open | resolved | dismissed, resolved_at?, response?,
  *          delivery?: { state: pending | queued | delivered | dropped, deliver: idle | now, gen?, thread_id?, claimed_at? } }
  *
@@ -62,19 +62,20 @@ const mutate_asks = ( repo_key, mutate, root ) => mutate_json_store( asks_path( 
 
 /**
  * Record a new ask.
- * @param {Object} ask - `{ repo, thread_id, babysit_id, agent, text }`
+ * @param {Object} ask - `{ repo, thread_id, babysit_id, agent, text, artifact_id? }`
+ *   `artifact_id`: the page published with `babysit artifact --ask` that answers it
  * @param {Object} [options]
  * @param {string} [options.root=ASKS_DIR] - Store root
  * @param {Function} [options.now=Date.now] - Clock seam
  * @returns {Object} The stored ask
  */
-export const add_ask = ( { repo, thread_id, babysit_id, agent, text }, { root = ASKS_DIR, now = Date.now } = {} ) => {
+export const add_ask = ( { repo, thread_id, babysit_id, agent, text, artifact_id }, { root = ASKS_DIR, now = Date.now } = {} ) => {
 
     const clean = String( text ?? `` ).trim()
     if( !clean ) throw new Error( `Ask is empty` )
     if( clean.length > MAX_ASK_CHARACTERS ) throw new Error( `Ask is longer than ${ MAX_ASK_CHARACTERS } characters` )
 
-    const ask = { id: randomUUID(), thread_id, babysit_id, agent, text: clean, created_at: new Date( now() ).toISOString(), status: `open` }
+    const ask = { id: randomUUID(), thread_id, babysit_id, agent, text: clean, created_at: new Date( now() ).toISOString(), status: `open`, ...artifact_id ? { artifact_id } : {} }
     mutate_asks( repo_key_for( repo ), document => {
         document.repo = repo
         document.asks.push( ask )
@@ -129,6 +130,33 @@ export const dismiss_ask = ( repo_key, ask_id, { root = ASKS_DIR, now = Date.now
         const ask = find_open( document, ask_id )
         ask.status = `dismissed`
         ask.resolved_at = new Date( now() ).toISOString()
+        updated = ask
+    }, root )
+
+    return updated
+
+}
+
+/**
+ * Answer an ask again (an artifact page resubmitted): resolves it if it is
+ * still open or was dismissed, and queues a fresh delivery unless one is
+ * already on its way. The gen survives, so the next claim fences old copies.
+ * @param {string} repo_key - Repository key
+ * @param {string} ask_id - Ask
+ * @param {string} text - The response
+ * @param {Object} [options] - `{ deliver, root, now }`
+ * @returns {Object|null} The updated ask, or null when it is gone
+ */
+export const redeliver_ask = ( repo_key, ask_id, text, { deliver = `idle`, root = ASKS_DIR, now = Date.now } = {} ) => {
+
+    let updated = null
+    mutate_asks( repo_key, document => {
+        const ask = document.asks.find( entry => entry.id === ask_id )
+        if( !ask ) return
+        if( ask.status !== `resolved` ) ask.resolved_at = new Date( now() ).toISOString()
+        ask.status = `resolved`
+        ask.response = text
+        if( ![ `pending`, `queued` ].includes( ask.delivery?.state ) ) ask.delivery = { state: `pending`, deliver, gen: ask.delivery?.gen || 0 }
         updated = ask
     }, root )
 

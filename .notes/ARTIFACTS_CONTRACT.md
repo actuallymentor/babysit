@@ -63,7 +63,9 @@ The companion authorises `/a/<id>/…` only if `artifacts[].id === id && serving
 - `/a/<id>/<path>`: cookie session required (read or write role). If authorised → 302 to `/a/<id>/~<viewkey>/<path or entry>`.
 - `/a/<id>/~<viewkey>/<path>`: viewkey valid → serve. HTML documents (`.html`) ALSO need the cookie. Expired/invalid key: HTML/navigation → 302 `/a/<id>/<path>`; else 401.
 - `?download` on any file → `Content-Disposition: attachment`.
-- viewkey = `<exp_base36>.<hmac_b64url>`, HMAC-SHA256(per-process random secret, `id|session family|access_id|exp`), 12 h. Valid only while the family isn't revoked and the access id is current.
+- viewkey = `<family>.<exp_base36>.<hmac_b64url>`, HMAC-SHA256(per-process random secret, `id|family|access_id|exp`), exp = min(12 h, session expiry). Valid only while the family isn't revoked and the access id is current. Top-level names starting with `~` are reserved (rejected at publish).
+- `GET /api/artifacts/<id>/view` → `{ url }` pre-minted key URL (cookie sessions only).
+- Bearer read keys: `/a/<id>/<path>` served directly as attachment.
 - `/p/<pid>/` → public shell (static, server-escaped text, no JS): bar "Shared via Babysit · made by an AI agent · view only · expires <date> · Open raw" + sandboxed iframe of `raw/<entry>`. File kinds: the shell shows a Download link instead of an iframe.
 - `/p/<pid>/raw/<path>` → no auth; artifact header set + `X-Robots-Tag: noindex, nofollow`.
 - Every `/a/` and `/p/raw/` response (all statuses incl. 30x/4xx/5xx/HEAD and thrown errors) carries ONLY the artifact header set, never `security_headers`. The `/p/<pid>/` shell + 401 interstitial use app headers (+ `frame-src 'self'` for the shell).
@@ -80,3 +82,14 @@ Viewer accepts only `event.source === iframe.contentWindow`, `type === 'babysit:
 - `/api/artifacts` host doc (new HOST_FILES name `artifacts`, already added to publish.js/bridge.js/app.js).
 - Thread journal card, header Artifacts pill + sheet, viewer sheet, ask card "Open page" (ask.artifact_id), Make public dialog, Settings → Public links.
 - Gate UI on `fleet.host_kinds.includes('artifact')`.
+
+## Host lane decisions (implemented)
+- Folder without top-level `index.html` → `kind: 'file'`, `entry` = first file by sorted path (never null); `files[]` lists every file. Single non-.html file → `file`; single `.html`/`.htm` → `page`.
+- Names: segments non-empty, no `.`/`..`, no control chars, ≤255 bytes, path ≤1024 chars, depth ≤32; a top-level segment starting with `~` is refused at publish. `files[]` is exact, sorted, `/`-separated, relative to the artifact root.
+- Container copy = `docker exec --user node <cid> tar --hard-dereference -C <dir> -cf - -- <name>` (not `docker cp`, which reads as root and would let an agent publish files it cannot read). Strict streaming reader (src/artifacts/tar_reader.js), 45 s bound.
+- Control ops: `artifact` { path (abs, ≤4096), text = title (one line ≤200, optional), value = `ask`|`plain` }; `artifact_answers` { value = id? }. CLI waits ≤62 s (`wait_ms`).
+- `--ask` only for page/site. Ask carries `artifact_id`; asks.json entries now have `artifact_id: string|null`.
+- Resubmit: answers overwritten; if the ask's delivery was already delivered/dropped it is re-queued (`redeliver_ask`), pending/queued is left alone.
+- Publicize re-hashes the copied snapshot and refuses if it no longer matches `version`. Replaces a previous link of the SAME artifact id only (a republished artifact has a new id, so its older public link stays until revoked/expired).
+- Prune: unserved artifacts (thread closed, or no launch records and not archived) older than 30 days, one y/N question in `babysit prune`, revalidated with fresh tmux/session state under the index lock.
+- Share events + artifact cards on a LIVE thread appear when its monitor next republishes (artifact publish marks it dirty; dispatcher shares do not).

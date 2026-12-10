@@ -3,8 +3,9 @@ import { createServer } from 'node:http'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { log } from 'mentie'
 import { AccessStore, ApiKeyStore, cookie_value, LoginLimiter, SessionStore } from './auth.js'
+import { artifact_prefixed, create_artifact_handler, is_artifact_target } from './artifacts.js'
 import { BridgeStore } from './bridge.js'
-import { REQUEST_ID, ATTACHMENT_MAX_BYTES } from './protocol.js'
+import { ARTIFACT_ID, REQUEST_ID, ATTACHMENT_MAX_BYTES } from './protocol.js'
 import { StreamHub } from './stream.js'
 import { security_headers } from './headers.js'
 
@@ -101,6 +102,9 @@ const client_address = ( request, config ) => {
     return forwarded_addresses?.at( -1 )?.trim() || request.socket.remoteAddress || `unknown`
 }
 
+// SameSite=Strict is load-bearing for artifacts: the cookie is the only thing
+// that opens an artifact page (/a/), and Strict keeps a cross-site link or
+// embed from carrying it. Never relax this to Lax.
 const session_cookie = ( token, request, config ) => [
     `${ COOKIE_NAME }=${ encodeURIComponent( token ) }`,
     `Path=/`,
@@ -156,7 +160,7 @@ const HOST_DOCUMENTS = { '/api/asks': `asks`, '/api/brief': `brief`, '/api/fleet
 const SESSION_ID = `([A-Za-z0-9-]+)`
 
 /** GET endpoints, shared by browser sessions and API keys. */
-const read_route = ( request, response, pathname, identity, { bridge, hub, revalidate } ) => {
+const read_route = ( request, response, pathname, identity, { artifacts, bridge, hub, revalidate } ) => {
 
     if( pathname === `/api/me` ) return json( response, 200, { role: identity.role } )
     if( pathname === `/api/sessions` ) return json( response, 200, bridge.overview() )
@@ -171,6 +175,15 @@ const read_route = ( request, response, pathname, identity, { bridge, hub, reval
     if( HOST_DOCUMENTS[ pathname ] ) {
         const document = bridge.host_file( HOST_DOCUMENTS[ pathname ] )
         return document ? json( response, 200, document ) : json( response, 404, { error: `Not published yet` } )
+    }
+
+    // A fresh view URL for one artifact (e.g. a file link opened in another
+    // cookie jar). Browser sessions only: a key is bound to a login family.
+    const view_match = pathname.match( /^\/api\/artifacts\/([^/]+)\/view$/ )
+    if( view_match ) {
+        if( !ARTIFACT_ID.test( view_match[ 1 ] ) ) return json( response, 404, { error: `Not found` } )
+        if( !identity.family ) return json( response, 403, { error: `View links need a browser session` } )
+        return json( response, 200, { url: `/a/${ view_match[ 1 ] }/~${ artifacts.mint( view_match[ 1 ], identity ) }/` } )
     }
 
     const thread_match = pathname.match( /^\/api\/threads\/([A-Za-z0-9-]+)$/ )
@@ -246,7 +259,7 @@ const api_route = async ( request, response, pathname, stores, config ) => {
     if( bearer ) {
         if( !api_keys.authenticate( bearer ) ) return json( response, 401, { error: `Invalid API key` } )
         if( request.method !== `GET` ) return json( response, 403, { error: `API keys are read-only` } )
-        return read_route( request, response, pathname, { role: `read` }, { bridge, hub, revalidate: () => api_keys.authenticate( bearer ) } )
+        return read_route( request, response, pathname, { role: `read` }, { artifacts: stores.artifacts, bridge, hub, revalidate: () => api_keys.authenticate( bearer ) } )
     }
 
     if( request.method === `POST` && !valid_unsafe_origin( request, config ) ) return json( response, 403, { error: `Origin is not allowed` } )
@@ -279,7 +292,7 @@ const api_route = async ( request, response, pathname, stores, config ) => {
     }
 
     if( request.method === `GET` ) {
-        return read_route( request, response, pathname, identity, { bridge, hub, revalidate: () => !!authenticated_session( request, sessions, access ) } )
+        return read_route( request, response, pathname, identity, { artifacts: stores.artifacts, bridge, hub, revalidate: () => !!authenticated_session( request, sessions, access ) } )
     }
 
     if( request.method === `POST` ) {
@@ -305,10 +318,30 @@ export const create_app = config => {
         limiter: new LoginLimiter( { limit: config.login_limit, window_ms: config.login_window_ms } ),
         sessions: new SessionStore( config.session_ttl_ms ),
     }
+    stores.artifacts = create_artifact_handler( {
+        access: stores.access,
+        api_keys: stores.api_keys,
+        bearer_of: bearer_token,
+        bridge,
+        origin_of: request => request_origin( request, config ),
+        session_of: request => authenticated_session( request, stores.sessions, stores.access ),
+        sessions: stores.sessions,
+        state_dir: config.state_dir,
+    } )
 
     const server = createServer( async ( request, response ) => {
+
+        // Artifacts first, outside the app's try: agent content must never
+        // meet security_headers or the app catch-all below. The handler has
+        // its own catch that only answers with artifact headers.
+        if( is_artifact_target( request.url ) ) return stores.artifacts.handle( request, response ).catch( () => response.destroy() )
+
         try {
             const url = new URL( request.url, `http://localhost` )
+
+            // Dot-segment tricks (`/x/../a/…`) normalise into /a/ here: still no app headers
+            if( artifact_prefixed( url.pathname ) ) return stores.artifacts.not_found( request, response )
+
             if( url.pathname === `/healthz` ) return text( response, 200, `ok\n` )
             if( url.pathname.startsWith( `/api/` ) ) return await api_route( request, response, url.pathname, stores, config )
             if( ![ `GET`, `HEAD` ].includes( request.method ) ) return text( response, 405, `Method not allowed` )

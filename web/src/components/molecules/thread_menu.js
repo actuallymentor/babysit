@@ -1,4 +1,4 @@
-import { Archive, Bell, ExternalLink, Info, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Route, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
+import { Archive, Bell, ExternalLink, Files, Info, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Route, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
 import { archive, close, mark_read, restart, toggle_freeze, toggle_pin } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { note_of } from '../../modules/notes.js'
@@ -18,10 +18,11 @@ import { select_model } from '../../modules/triage.js'
  * @param {boolean} [options.inline=in_thread] - Mark read and Pin live outside the menu
  * @param {Function} [options.info] - Thread page: opens the thread info sheet
  * @param {Function} [options.where] - Thread page: opens the where-we're-at sheet (top, ungrouped)
+ * @param {Function} [options.artifacts] - Thread page: opens the thread's artifacts list
  * @param {boolean} [options.terminal=true] - Offer Terminal…; the thread page has it as a header icon
  * @returns {Object[]} `{ id, label, icon, run, group, danger?, disabled?, hint? }`
  */
-export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thread, info = null, where = null, terminal = true } ) => {
+export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thread, info = null, where = null, artifacts = null, terminal = true } ) => {
 
     const { session } = row
     const live = Boolean( session?.live )
@@ -38,6 +39,8 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
 
         // Catch-up first and ungrouped, so nested menus never bury it
         where && { id: `where`, label: `Where we're at…`, icon: Route, run: where },
+        // Its own one-item group: shown up front too (nested menus fold only groups of two or more)
+        artifacts && { id: `artifacts`, group: `Artifacts`, label: `Artifacts…`, icon: Files, run: artifacts },
 
         // Organise: the everyday actions
         !in_thread && { id: `open`, group: `Organise`, label: `Open`, icon: ExternalLink, run: () => navigate( `/t/${ row.thread_id }` ) },

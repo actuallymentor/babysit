@@ -87,6 +87,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         bridge_dir, roots, sessions, live_tmux, catalog,
         run_op: ( op, { log_path } ) => spawn_owned( [ ...command, `__web-op`, JSON.stringify( op ) ], { scope, log_path } ),
         publish_results: body => publisher.publish_results( body ),
+        publish_artifacts: () => publisher.publish_artifacts(),
     } )
 
     let stopping = false

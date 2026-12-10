@@ -601,6 +601,8 @@ export const create_thread_runtime = ( {
 
         /** The question this tick's pane shows (what the web card fingerprinted), or null */
         current_question: () => frozen ? null : question,
+        /** Something outside the ingester journaled (an artifact): republish soon */
+        touch: () => mark_dirty(),
         /**
          * A web status report request: starts in the background, answers at once.
          * @param {Object} request - Validated monitor request `{ request_id, question?, context? }`

@@ -3,18 +3,20 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } fr
 import { join } from 'path'
 
 import { has_accounts } from '../agents/index.js'
-import { dismiss_ask, read_asks, respond_ask } from '../asks/store.js'
+import { dismiss_ask, read_asks, redeliver_ask, respond_ask } from '../asks/store.js'
+import { answers_pointer, mutate_artifact_index, new_artifact_id, read_artifact_index, remove_answers, remove_tree, stage_tree, write_answers } from '../artifacts/store.js'
+import { copy_tree } from '../artifacts/tree.js'
 import { acquire_session_lock } from '../sessions/lock.js'
 import { generate_session_id, list_stored_sessions, load_session, session_original_workspace, update_session } from '../sessions/store.js'
 import { list_sessions } from '../tmux/session.js'
 import { claim_due_wakes, read_archived, schedule_wake, unarchive_thread } from '../threads/archive.js'
 import { thread_id_of } from '../threads/identity.js'
-import { thread_dir, update_thread_meta } from '../threads/journal.js'
+import { append_journal, thread_dir, update_thread_meta } from '../threads/journal.js'
 import { apply_queue_op, edit_queue, mutate_queue } from '../threads/queue.js'
-import { ASKS_DIR, THREADS_DIR, WEB_HOST_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
+import { ARTIFACTS_DIR, ASKS_DIR, THREADS_DIR, WEB_HOST_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
 import { web_bridge_initialized } from '../web_bridge/bridge.js'
-import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
-import { PROTOCOL, validate_host_request } from '../web_bridge/protocol.js'
+import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
+import { PROTOCOL, PUBLIC_EXPIRY_MS, validate_host_request } from '../web_bridge/protocol.js'
 import { patch_prefs, set_notify_level } from './prefs.js'
 import { begin_receipt, finish_receipt, note_receipt, read_receipt, recent_receipts } from './receipts.js'
 import { authorize_workspace, NO_ROOTS_MESSAGE, read_web_roots } from './authorize.js'
@@ -30,7 +32,8 @@ import { log } from '../utils/log.js'
  * `claimed` one is never re-run) and publishes `state/host/results.json`.
  *
  * Quick kinds run in-process (prefs, notify, ask, queue, rename, unarchive,
- * a scheduled-only wake). Lifecycle kinds run as owned children (`babysit
+ * a scheduled-only wake, artifact, public_link). Artifact kinds republish
+ * the artifacts doc at once, so the web sees a delete or a new link quickly. Lifecycle kinds run as owned children (`babysit
  * __web-op`, see op.js) that outlive the dispatcher; their outcome lands in a
  * host-only result file, so a dispatcher restart finishes the receipt from
  * that file instead of losing it. Archive = close + keep (an `archive` op);
@@ -89,6 +92,7 @@ export const create_dispatcher = ( {
     host_root = WEB_HOST_DIR,
     asks_root = ASKS_DIR,
     threads_root = THREADS_DIR,
+    artifacts_root = ARTIFACTS_DIR,
     prefs_path = WEB_PREFS_PATH,
     now = Date.now,
     roots = () => read_web_roots().roots,
@@ -103,6 +107,7 @@ export const create_dispatcher = ( {
     lock = key => acquire_session_lock( key ),
     initialized = () => web_bridge_initialized( bridge_dir ),
     publish_results = () => {},
+    publish_artifacts = async () => {},
 } = {} ) => {
 
     const ops_dir = join( host_root, `ops` )
@@ -183,6 +188,125 @@ export const create_dispatcher = ( {
             if( read_asks( repo_key, { root: asks_root } ).asks?.some( ask => ask.id === ask_id ) ) return repo_key
         }
         return refuse( `Ask not found` )
+    }
+
+    // ── Artifacts ───────────────────────────────────────────────────
+
+    const artifact_store = { root: artifacts_root }
+    const bridge_paths = web_bridge_paths( bridge_dir )
+    const find_artifact = id => read_artifact_index( artifact_store ).artifacts.find( artifact => artifact.id === id ) || refuse( `That artifact no longer exists` )
+    const date_text = iso => `${ iso.slice( 0, 16 ).replace( `T`, ` ` ) } UTC`
+
+    // Shares are journaled on the artifact's thread; a missing thread only loses the line
+    const journal_share = ( thread_id, text ) => {
+        try {
+            append_journal( thread_id, [ { kind: `event`, text, meta: { type: `share` } } ], { root: threads_root } )
+        } catch ( error ) {
+            log.debug( `Could not journal share on ${ thread_id }: ${ error.message }` )
+        }
+    }
+
+    const close_ask = artifact => {
+        if( !artifact.ask_id || !artifact.repo_key ) return
+        try {
+            dismiss_ask( artifact.repo_key, artifact.ask_id, { root: asks_root, now } )
+        } catch {
+            // Already answered or dismissed
+        }
+    }
+
+    /**
+     * Submit: store the frozen payload, then answer the page's ask with the
+     * fixed pointer, so the existing ask pipeline types it on idle. A
+     * resubmit overwrites the answers and re-delivers unless one is pending.
+     */
+    const submit_artifact = request => {
+        const artifact = find_artifact( request.artifact_id )
+        if( !artifact.ask_id ) refuse( `That artifact does not collect answers` )
+        write_answers( artifact.id, { status: `submitted`, payload: request.payload, submitted_at: new Date( now() ).toISOString() }, artifact_store )
+        const pointer = answers_pointer( artifact.id )
+        const ask = read_asks( artifact.repo_key, { root: asks_root } ).asks?.find( entry => entry.id === artifact.ask_id )
+        if( ask?.status === `open` ) respond_ask( artifact.repo_key, artifact.ask_id, pointer, { deliver: `idle`, root: asks_root, now } )
+        else if( ask ) redeliver_ask( artifact.repo_key, artifact.ask_id, pointer, { deliver: `idle`, root: asks_root, now } )
+        return { message: `Answers sent`, ref: { artifact_id: artifact.id } }
+    }
+
+    // Delete: index first (the web stops serving), then files, answers and ask. Public links stay
+    const delete_artifact = request => {
+        let removed = null
+        mutate_artifact_index( document => {
+            removed = document.artifacts.find( artifact => artifact.id === request.artifact_id ) || null
+            document.artifacts = document.artifacts.filter( artifact => artifact !== removed )
+        }, artifact_store )
+        if( !removed ) refuse( `That artifact no longer exists` )
+        remove_tree( bridge_paths.artifacts, removed.id )
+        remove_answers( removed.id, artifact_store )
+        close_ask( removed )
+        return { message: `Deleted`, ref: { artifact_id: removed.id } }
+    }
+
+    /**
+     * Make public: a frozen copy of exactly the version the person reviewed,
+     * copied from the host-owned private tree (no-follow) into a new public
+     * id. A previous link of the same artifact is replaced (revoked).
+     */
+    const publicize_artifact = async request => {
+        const artifact = find_artifact( request.artifact_id )
+        const stale = () => refuse( `The artifact changed since you reviewed it. Reopen it and try again.` )
+        if( artifact.version !== request.version ) stale()
+
+        const public_id = new_artifact_id()
+        const copy = await stage_tree( bridge_paths.public, public_id, writer => copy_tree( join( bridge_paths.artifacts, artifact.id ), writer ) )
+        if( copy.version !== request.version ) {
+            remove_tree( bridge_paths.public, public_id )
+            stale()
+        }
+
+        const expires_at = new Date( now() + PUBLIC_EXPIRY_MS[ request.expiry ] ).toISOString()
+        let replaced = []
+        let current = null
+        mutate_artifact_index( document => {
+            // Deleted or republished while copying: publish nothing
+            current = document.artifacts.find( item => item.id === artifact.id && item.version === request.version ) || null
+            if( !current ) return
+            replaced = document.public.filter( link => link.artifact_id === artifact.id )
+            document.public = [ ...document.public.filter( link => !replaced.includes( link ) ), {
+                public_id, artifact_id: artifact.id, thread_id: artifact.thread_id,
+                title: artifact.title, kind: artifact.kind, entry: artifact.entry, files: artifact.files,
+                bytes: artifact.bytes, version: artifact.version,
+                created_at: new Date( now() ).toISOString(), expires_at,
+            } ]
+        }, artifact_store )
+        if( !current ) {
+            remove_tree( bridge_paths.public, public_id )
+            stale()
+        }
+        replaced.forEach( link => remove_tree( bridge_paths.public, link.public_id ) )
+
+        journal_share( artifact.thread_id, `Made "${ artifact.title }" public until ${ date_text( expires_at ) }` )
+        return { message: `Public until ${ date_text( expires_at ) }`, ref: { artifact_id: artifact.id, public_id } }
+    }
+
+    const revoke_public = request => {
+        let removed = null
+        mutate_artifact_index( document => {
+            removed = document.public.find( link => link.public_id === request.public_id ) || null
+            document.public = document.public.filter( link => link !== removed )
+        }, artifact_store )
+        if( !removed ) refuse( `That public link no longer exists` )
+        remove_tree( bridge_paths.public, removed.public_id )
+        journal_share( removed.thread_id, `Revoked public link for "${ removed.title }"` )
+        return { message: `Link revoked`, ref: { public_id: removed.public_id } }
+    }
+
+    // The web should not wait a publish pass for what it just asked
+    const then_publish = async outcome => {
+        try {
+            await publish_artifacts()
+        } catch ( error ) {
+            log.debug( `Artifacts doc not republished: ${ error.message }` )
+        }
+        return outcome
     }
 
     // ── Kinds ───────────────────────────────────────────────────────
@@ -321,6 +445,15 @@ export const create_dispatcher = ( {
             edit_queue( request.thread_id, body, { source: `web`, now, root: threads_root, asks_root } )
             return { message: `Queue updated`, ref: { thread_id: request.thread_id } }
         }
+
+        case `artifact`: {
+            const run = { submit: submit_artifact, delete: delete_artifact, publicize: publicize_artifact }[ request.op ]
+            if( !run ) refuse( `Unsupported artifact operation` )
+            return then_publish( await run( request ) )
+        }
+
+        case `public_link`:
+            return then_publish( revoke_public( request ) )
 
         default:
             return refuse( `Unsupported request kind` )

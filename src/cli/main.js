@@ -42,7 +42,7 @@ import { cmd_mac, cmd_windows } from './remote.js'
 import { check_dependencies, runtime_hint } from '../deps/check.js'
 import { time_phase_sync } from '../utils/timing.js'
 import { detect_mode } from '../utils/platform.js'
-import { run_effort, run_model, run_exit, run_stuck, run_loop, run_reset, run_ask } from '../docker/assets/effort/command.mjs'
+import { run_effort, run_model, run_exit, run_stuck, run_loop, run_reset, run_ask, run_artifact } from '../docker/assets/effort/command.mjs'
 import { run_usage } from './usage.js'
 import { cmd_shell_init } from './shell_init.js'
 import { COMMANDS, command_named } from './registry.js'
@@ -67,7 +67,7 @@ const DEP_CHECK_VERBS = new Set( COMMANDS.filter( command => command.deps ).map(
 
 // In-session helpers (registry `context: container`) keep the container helper's
 // argv and output; usage alone returns an exit code
-const IN_SESSION = { effort: run_effort, model: run_model, exit: run_exit, stuck: run_stuck, reset: run_reset, loop: run_loop, ask: run_ask }
+const IN_SESSION = { effort: run_effort, model: run_model, exit: run_exit, stuck: run_stuck, reset: run_reset, loop: run_loop, ask: run_ask, artifact: run_artifact }
 
 // Commands that report through the exit code
 const exit_code = run => async cmd => {

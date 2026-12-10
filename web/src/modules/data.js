@@ -216,14 +216,63 @@ export const normalize_fleet = raw => raw ? {
     recover: list( raw.recover ),
 } : null
 
-/** Asks (Babysit-owned HUMAN notes) across every repo. */
+// Artifact and public link ids: 128-bit random hex (never reused)
+const HEX_ID = /^[0-9a-f]{32}$/
+const hex_id = value => typeof value === `string` && HEX_ID.test( value ) ? value : null
+const bytes = value => Number.isFinite( value ) && value >= 0 ? value : 0
+
+/** Asks (Babysit-owned HUMAN notes) across every repo; `artifact_id` when the ask is a page to answer. */
 export const normalize_asks = raw => list( raw?.asks ?? raw ).map( ask => ( {
     ...ask,
     id: text( ask.id ),
     text: text( ask.text ),
     status: [ `open`, `resolved`, `dismissed` ].includes( ask.status ) ? ask.status : `open`,
     created_at: time( ask.created_at ),
+    artifact_id: hex_id( ask.artifact_id ),
 } ) )
+
+// A published file tree: `{ path, size }`, malformed rows dropped
+const normalize_files = files => list( files )
+    .filter( file => text( file?.path ) && Number.isFinite( file?.size ) )
+    .map( file => ( { path: file.path, size: bytes( file.size ) } ) )
+
+/**
+ * artifacts.json: what agents published (newest first) and the live public
+ * links. Titles are agent text: render as text only. Malformed entries drop.
+ */
+export const normalize_artifacts = raw => ( {
+    artifacts: list( raw?.artifacts ).filter( item => hex_id( item?.id ) && text( item?.thread_id ) ).map( item => ( {
+        id: item.id,
+        thread_id: item.thread_id,
+        babysit_id: text( item.babysit_id ),
+        agent: text( item.agent ),
+        title: text( item.title ).trim() || `Untitled`,
+        kind: [ `page`, `site`, `file` ].includes( item.kind ) ? item.kind : `file`,
+        entry: text( item.entry ),
+        files: normalize_files( item.files ),
+        bytes: bytes( item.bytes ),
+        version: text( item.version ),
+        created_at: time( item.created_at ),
+        ask_id: text( item.ask_id ) || null,
+        answers: [ `waiting`, `submitted` ].includes( item.answers ) ? item.answers : `none`,
+        // Fail closed: only a thread the host says is live or archived serves its artifacts
+        serving: item.serving === true,
+        public_id: hex_id( item.public_id ),
+    } ) ),
+    public: list( raw?.public ).filter( link => hex_id( link?.public_id ) && hex_id( link?.artifact_id ) ).map( link => ( {
+        public_id: link.public_id,
+        artifact_id: link.artifact_id,
+        thread_id: text( link.thread_id ),
+        title: text( link.title ).trim() || `Untitled`,
+        kind: [ `page`, `site`, `file` ].includes( link.kind ) ? link.kind : `file`,
+        entry: text( link.entry ),
+        files: normalize_files( link.files ),
+        bytes: bytes( link.bytes ),
+        version: text( link.version ),
+        created_at: time( link.created_at ),
+        expires_at: time( link.expires_at ),
+    } ) ),
+} )
 
 /** Synced view preferences; defaults for anything the host has not stored yet. */
 export const normalize_prefs = raw => {
@@ -290,6 +339,7 @@ export const HOST_FILES = {
     brief: [ `/api/brief`, normalize_brief ],
     prefs: [ `/api/prefs`, normalize_prefs ],
     results: [ `/api/results`, normalize_results ],
+    artifacts: [ `/api/artifacts`, normalize_artifacts ],
 }
 
 /**

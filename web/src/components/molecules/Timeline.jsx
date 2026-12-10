@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { ArrowDown, Check, ChevronDown, CircleAlert, Clock3, Dot, FileText, ListOrdered, MessageCircleQuestion, Repeat, RotateCw, ServerCog, SquareTerminal, Trash2 } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
+import { ArtifactCard } from './ArtifactCard.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
 import { card_weight, line_count, lines_label, shows_length, window_size } from '../../modules/cards.js'
 import { duration } from '../../modules/format.js'
@@ -385,7 +386,7 @@ export const timeline_items = entries => {
             if( reply ) claimed.add( reply.id )
             return [ { ...entry, reply } ]
         }
-        if( [ `event`, `user`, `ask` ].includes( entry.kind ) ) return [ entry ]
+        if( [ `event`, `user`, `ask`, `artifact` ].includes( entry.kind ) ) return [ entry ]
         return []
     } )
 
@@ -455,6 +456,9 @@ export const turn_cards = ( items, { hidden_asks = new Set() } = {} ) => {
             if( !hidden_asks.has( item.meta?.ask_id ) ) flow.push( item )
             return
         }
+
+        // A published page or file: its own card where it happened
+        if( item.kind === `artifact` ) return flow.push( item )
 
         // An agent turn: TL;DR (with or without its reply) or a reply no TL;DR covers
         const run = prompts.some( prompt => prompt.source === `loop` ) ? ++runs : null
@@ -713,6 +717,8 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
                 expanded && <Events key={ `${ key }-list` }><ul>{ item.events.map( event => <li key={ key_of( event ) }><time>{ hm( event.at ) }</time>{ event.text }</li> ) }</ul></Events>,
             ]
         }
+
+        if( item.kind === `artifact` ) return <ArtifactCard entry={ item } key={ key } />
 
         if( item.kind === `ask` ) return <Note key={ key }><MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } /><time>{ hm( item.at ) }</time> Asked: { item.text }</Note>
 

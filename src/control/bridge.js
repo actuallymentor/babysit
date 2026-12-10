@@ -1,6 +1,6 @@
 import { get_agent } from '../agents/index.js'
 import { docker_command_prefix } from '../docker/run.js'
-import { control_store, valid_settings } from '../docker/assets/effort/control-store.mjs'
+import { artifact_payload_error, control_store, valid_settings } from '../docker/assets/effort/control-store.mjs'
 import { run } from '../utils/exec.js'
 import { capture_pane } from '../tmux/capture.js'
 import { send_text, send_keys } from '../tmux/send.js'
@@ -81,8 +81,10 @@ export const create_control_bridge = ( session, {
             failures = 0
             if( !request ) return
             if( ![ `model`, `effort`, `settings`, ...Object.keys( handlers ) ].includes( request.operation ) || request.value !== undefined && ( typeof request.value !== `string` || !/^[^\x00-\x1f\x7f-\x9f]{1,160}$/.test( request.value ) ) ) throw new Error( `Invalid control request` )
-            // Only `ask` carries free text (≤4000 chars, newlines allowed); `value` stays short
-            if( request.text !== undefined && ( request.operation !== `ask` || typeof request.text !== `string` || request.text.length > 4_000 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test( request.text ) ) ) throw new Error( `Invalid control request` )
+            // Only `ask` carries free text (≤4000 chars, newlines allowed); `value` stays short.
+            // `artifact` carries a one-line title in `text` and an absolute `path` (its own rules)
+            if( request.text !== undefined && request.operation !== `artifact` && ( request.operation !== `ask` || typeof request.text !== `string` || request.text.length > 4_000 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test( request.text ) ) ) throw new Error( `Invalid control request` )
+            if( artifact_payload_error( request ) ) throw new Error( `Invalid control request` )
             if( request.target && ( request.target.id !== request.value || typeof request.target.name !== `string` || request.target.name.length > 200 || /[\x00-\x1f\x7f-\x9f]/.test( request.target.name ) ) ) throw new Error( `Invalid model picker target` )
             const remaining = Math.min( 60_000, request.remaining_ms ) - ( now() - started )
             if( !Number.isFinite( remaining ) ) throw new Error( `Invalid control deadline` )

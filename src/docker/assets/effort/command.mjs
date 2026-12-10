@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { effort as codex_effort } from './codex.mjs'
 import { effort as opencode_effort } from './opencode.mjs'
@@ -131,6 +133,64 @@ export const run_ask = async ( args, { request = terminal_request } = {} ) => {
     if( !text ) throw new Error( ask_help )
     if( text.length > 4_000 ) throw new Error( `babysit ask takes at most 4000 characters` )
     return request( `ask`, { text } )
+}
+
+export const artifact_help = `Usage: babysit artifact <file|dir> [--title "Title"] [--ask]
+       babysit artifact answers [id]
+Publishes a page or files to your person in Babysit Web (thread → Artifacts).
+An .html file is a page; a folder with index.html is a site; anything else downloads.
+Pages run sandboxed: no cookies or localStorage, use relative URLs; https CDNs work.
+Publishing the same path again replaces the previous version.
+Up to 50 MB and 2000 files.
+
+--ask  The page collects answers. It saves them with
+         parent.postMessage( { type: 'babysit:save', state }, '*' )
+       and your person submits; you are then told to run
+         babysit artifact answers <id>
+       which prints { id, title, status, payload, submitted_at } as JSON.
+       Without an id: the newest --ask page of this thread.
+
+Examples:
+  babysit artifact report.html --title "Benchmark report"
+  babysit artifact ./site --ask
+  babysit artifact answers`
+
+/** Publish a file or folder to the web companion; the host copies and serves it. */
+export const run_artifact = async ( args, { request = terminal_request, cwd = process.cwd(), exists = existsSync } = {} ) => {
+    if( args.includes( `--help` ) || args.includes( `-h` ) ) return artifact_help
+    if( !process.env.BABYSIT_CONTROL_ID ) throw new Error( `babysit artifact runs inside a managed session` )
+
+    const status_index = args.indexOf( `--status` )
+    if( status_index >= 0 ) {
+        if( !args[ status_index + 1 ] ) throw new Error( artifact_help )
+        return request( `artifact`, { status_id: args[ status_index + 1 ] } )
+    }
+
+    // `answers [id]`: read what the person submitted
+    if( args[0] === `answers` ) {
+        if( args.length > 2 || args[1] !== undefined && !/^[0-9a-f]{32}$/.test( args[1] ) ) throw new Error( artifact_help )
+        return request( `artifact_answers`, { ...args[1] ? { value: args[1] } : {}, wait_ms: 10_000 } )
+    }
+
+    let title
+    let ask = false
+    const paths = []
+    for( let index = 0; index < args.length; index++ ) {
+        const arg = args[ index ]
+        if( arg === `--ask` ) ask = true
+        else if( arg === `--title` ) title = args[ ++index ]
+        else if( arg.startsWith( `--title=` ) ) title = arg.slice( `--title=`.length )
+        else if( arg.startsWith( `-` ) && arg !== `-` ) throw new Error( artifact_help )
+        else paths.push( arg )
+    }
+    if( paths.length !== 1 || title !== undefined && !title.trim() ) throw new Error( artifact_help )
+    if( title !== undefined && ( title.length > 200 || /[\x00-\x1f\x7f-\x9f]/.test( title ) ) ) throw new Error( `The title must be one line of at most 200 characters` )
+
+    const path = resolve( cwd, paths[0] )
+    if( !exists( path ) ) throw new Error( `No such file or directory: ${ path }` )
+
+    // Copying can take a while: wait up to the request's lifetime for the link
+    return request( `artifact`, { path, value: ask ? `ask` : `plain`, ...title !== undefined ? { text: title.trim() } : {}, wait_ms: 62_000 } )
 }
 
 export const loop_help = `Usage: babysit loop [--status <request-id>]

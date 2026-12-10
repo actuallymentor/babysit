@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.35.0 — 2026-12-10
+
+### Added
+- `babysit artifact <file|dir> [--title T] [--ask]`: agents (and subagents) publish pages, sites and files to Babysit Web; `babysit artifact answers [id]` reads what you submitted
+- Web: artifact cards in the thread, a per-thread Artifacts list, and a viewer (full screen, new tab, download, delete, Submit for `--ask` pages; those rank in Needs you via the ask)
+- Web serves artifacts at `/a/<id>/` in a CSP sandbox (opaque origin), login-only, with short-lived view keys for the page's own files
+- Make public (web, write role only): frozen snapshot of the reviewed version at `/p/<id>/` for 24 h / 7 d / 30 d; Settings → Public links lists and revokes them
+- `babysit prune` offers closed-thread artifacts older than 30 days
+
 ## 2.34.2 — 2026-12-09
 
 ### Fixed

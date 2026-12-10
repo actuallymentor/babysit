@@ -112,7 +112,7 @@ describe( `publisher`, () => {
         ]
         const ingested = []
         const publisher = create_publisher( {
-            threads_root, asks_root, prefs_path,
+            threads_root, asks_root, prefs_path, artifacts_root: join( base, `artifacts` ),
             now: () => Date.parse( `2026-11-30T12:00:00.000Z` ),
             roots: () => [ `/code` ],
             sessions: () => sessions,
@@ -164,7 +164,7 @@ describe( `publisher`, () => {
         add_ask( { repo: `/code/app`, thread_id: `live-1`, babysit_id: `live-2`, agent: `claude`, text: `Merge it?` }, { root: world.asks_root } )
         patch_prefs( { brief_seen_at: `2026-11-30T00:00:00.000Z` }, { path: world.prefs_path } )
 
-        expect( ( await world.publisher.publish_all() ).sort() ).toEqual( [ `asks`, `brief`, `fleet`, `prefs` ] )
+        expect( ( await world.publisher.publish_all() ).sort() ).toEqual( [ `artifacts`, `asks`, `brief`, `fleet`, `prefs` ] )
         await world.publisher.settled()
 
         const { fleet, brief, asks, prefs } = world.files

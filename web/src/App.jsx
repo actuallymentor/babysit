@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { BrowserRouter } from 'react-router-dom'
 import { api } from './modules/api.js'
+import { set_state } from './modules/store.js'
 import { activate_update, force_update, register_pwa } from './modules/pwa.js'
 import { use_install } from './hooks/use_install.js'
 import { Shell } from './components/organisms/Shell.jsx'
@@ -16,6 +17,9 @@ export function App() {
     const [ unreachable, set_unreachable ] = useState( null )
     const [ has_update, set_has_update ] = useState( false )
     const { can_install, install } = use_install()
+
+    // The role gates write-only controls (artifact Submit, Make public, Delete)
+    useEffect( () => set_state( { role: identity?.role || null } ), [ identity ] )
     const reading = use_reading_preferences()
 
     useEffect( () => {

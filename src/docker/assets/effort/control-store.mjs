@@ -6,9 +6,33 @@ const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 export const CONTROL_TIMEOUT_MS = 60_000
 const MAX_BYTES = 128 * 1_024
 // Operations the host monitor applies; `ask` carries a separate `text` payload,
-// `settings` reports a switch the agent made itself (Codex RPC, OpenCode metadata)
-export const CONTROL_OPERATIONS = [ `model`, `effort`, `exit`, `stuck`, `loop`, `reset`, `ask`, `settings` ]
+// `settings` reports a switch the agent made itself (Codex RPC, OpenCode metadata),
+// `artifact` carries a `path` (+ optional title in `text`, `ask`/`plain` in `value`)
+export const CONTROL_OPERATIONS = [ `model`, `effort`, `exit`, `stuck`, `loop`, `reset`, `ask`, `settings`, `artifact`, `artifact_answers` ]
 export const MAX_ASK_CHARACTERS = 4_000
+export const MAX_ARTIFACT_TITLE = 200
+export const MAX_ARTIFACT_PATH = 4_096
+const CONTROL_CHARACTERS = /[\x00-\x1f\x7f-\x9f]/
+
+/**
+ * The artifact operations' payload rules, shared by this store and the host
+ * bridge: `artifact` needs an absolute `path`, may carry a one-line title in
+ * `text`, and says `ask` or `plain` in `value`; `artifact_answers` may name
+ * an artifact id in `value`. Nothing else may carry a path.
+ * @param {Object} record - Control request
+ * @returns {string|null} Why it is invalid, or null
+ */
+export const artifact_payload_error = record => {
+    if( record.operation === `artifact` !== ( record.path !== undefined ) ) return `Only artifact carries a path`
+    if( record.operation === `artifact` ) {
+        const { path, text, value } = record
+        if( typeof path !== `string` || !path.startsWith( `/` ) || path.length > MAX_ARTIFACT_PATH || CONTROL_CHARACTERS.test( path ) ) return `Artifact path must be absolute, at most ${ MAX_ARTIFACT_PATH } characters, without control characters`
+        if( text !== undefined && ( typeof text !== `string` || !text.trim() || text.length > MAX_ARTIFACT_TITLE || CONTROL_CHARACTERS.test( text ) ) ) return `Artifact title must be one line of 1-${ MAX_ARTIFACT_TITLE } characters`
+        if( ![ `ask`, `plain` ].includes( value ) ) return `Invalid artifact mode`
+    }
+    if( record.operation === `artifact_answers` && record.value !== undefined && !/^[0-9a-f]{32}$/.test( record.value ) ) return `Invalid artifact id`
+    return null
+}
 // A reported `{ model?, effort? }`: the live values the web header shows
 export const valid_settings = settings => Boolean( settings ) && typeof settings === `object` && !Array.isArray( settings )
     && Object.keys( settings ).length > 0
@@ -80,12 +104,14 @@ export function control_store( input, env = process.env ) {
     if( input.action === `enqueue` ) {
         if( !CONTROL_OPERATIONS.includes( input.operation ) ) throw new Error( `Invalid control operation` )
         if( input.value !== undefined && ( typeof input.value !== `string` || !/^[^\x00-\x1f\x7f-\x9f]{1,160}$/.test( input.value ) ) ) throw new Error( `Invalid control value` )
-        if(  input.operation === `ask`  !== ( input.text !== undefined ) ) throw new Error( `Only ask carries text` )
-        if( input.text !== undefined && !valid_text( input.text ) ) throw new Error( `Ask text must be 1-${ MAX_ASK_CHARACTERS } characters without control characters` )
+        if( input.operation === `ask` && input.text === undefined || input.text !== undefined && ![ `ask`, `artifact` ].includes( input.operation ) ) throw new Error( `Only ask carries text` )
+        if( input.operation === `ask` && !valid_text( input.text ) ) throw new Error( `Ask text must be 1-${ MAX_ASK_CHARACTERS } characters without control characters` )
+        const artifact_error = artifact_payload_error( input )
+        if( artifact_error ) throw new Error( artifact_error )
         if(  input.operation === `settings`  !== ( input.settings !== undefined ) ) throw new Error( `Only settings carries settings` )
         if( input.settings !== undefined && !valid_settings( input.settings ) ) throw new Error( `Invalid settings report` )
         const record = {
-            id: input.id, launch_id, operation: input.operation, value: input.value, text: input.text, settings: input.settings,
+            id: input.id, launch_id, operation: input.operation, value: input.value, text: input.text, settings: input.settings, path: input.path,
             target: input.target, session_id: input.session_id, created_at: Date.now(), expires_at: Date.now() + CONTROL_TIMEOUT_MS,
             status: `pending`, message: `Waiting for a safe terminal state.`,
         }

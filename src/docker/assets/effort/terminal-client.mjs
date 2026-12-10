@@ -23,15 +23,19 @@ export const report_settings = ( settings, env = process.env ) => {
     }
 }
 
-/** Queue native terminal controls without waiting on the calling agent's turn. */
-export async function terminal_request( operation, { value, target, status_id, text } = {} ) {
+/**
+ * Queue native terminal controls without waiting on the calling agent's turn.
+ * `wait_ms` overrides the default wait for work the host does itself and
+ * that takes a while (copying an artifact), never longer than the record lives.
+ */
+export async function terminal_request( operation, { value, target, status_id, text, path, wait_ms } = {} ) {
     const launch_id = process.env.BABYSIT_CONTROL_ID
     if( status_id ) return describe( control_store( { action: `status`, launch_id, id: status_id } ) )
     const id = randomUUID()
-    control_store( { action: `enqueue`, launch_id, id, operation, value, target, text, session_id: process.env.BABYSIT_EFFORT_SESSION_ID } )
+    control_store( { action: `enqueue`, launch_id, id, operation, value, target, text, path, session_id: process.env.BABYSIT_EFFORT_SESSION_ID } )
     // Return promptly to a tool caller. The host can finish an owned dialog
     // independently after this shell returns, including mid-turn requests.
-    const deadline = Date.now() + ( value === undefined ? 8_000 : 2_000 )
+    const deadline = Date.now() + ( wait_ms ?? ( value === undefined ? 8_000 : 2_000 ) )
     let record
     do {
         await delay( 100 )

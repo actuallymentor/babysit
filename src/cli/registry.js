@@ -144,7 +144,9 @@ export const FLAGS = [
     { name: `global`, type: `boolean`, scope: `local`, commands: [ `init` ], gated: true },
 
     // In-session helpers parse their own argv
-    { name: `status`, type: `value`, scope: `container`, commands: [ `effort`, `model`, `exit`, `stuck`, `reset`, `loop`, `ask` ] },
+    { name: `status`, type: `value`, scope: `container`, commands: [ `effort`, `model`, `exit`, `stuck`, `reset`, `loop`, `ask`, `artifact` ] },
+    { name: `title`, type: `value`, scope: `container`, commands: [ `artifact` ] },
+    { name: `ask`, type: `boolean`, scope: `container`, commands: [ `artifact` ] },
     { name: `sort`, type: `value`, scope: `container`, commands: [ `model` ] },
     { name: `limit`, type: `value`, scope: `container`, commands: [ `model` ] },
 
@@ -299,6 +301,10 @@ export const COMMANDS = [
     { name: `exit`, context: `container`, usage: [ [ `babysit exit [--yes]`, `End the session gracefully after the current turn (asks first)` ] ] },
     { name: `stuck`, context: `container`, usage: [ [ `babysit stuck`, `Show "stuck" in babysit list until the user types` ] ] },
     { name: `ask`, context: `container`, usage: [ [ `babysit ask "note"`, `Leave a note for your person; non-blocking, answered later` ] ] },
+    { name: `artifact`, context: `container`, usage: [
+        [ `babysit artifact <file|dir> [--ask]`, `Publish a page or files to your person in Babysit Web` ],
+        [ `babysit artifact answers [id]`, `Print the answers submitted on an --ask page (JSON)` ],
+    ] },
     { name: `loop`, context: `container`, usage: [ [ `babysit loop`, `Toggle --loop (list flags and tmux bar follow)` ] ] },
     { name: `reset`, context: `container`, usage: [ [ `babysit reset`, `Clear context and resend the initial prompt` ] ] },
     { name: `usage`, context: `container`, usage: [ [ `babysit usage [--json]`, `Account usage and limits, on host or in container` ] ] },

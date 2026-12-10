@@ -12,6 +12,8 @@ const TEMPORARY_FILE_PATTERN = /^\.babysit-web-[0-9a-f-]+\.tmp$/
 const MAX_STATE_BYTES = 1_048_576
 // Thread documents are capped at 1 MiB of entries plus their envelope
 const MAX_PUBLISHED_BYTES = 2 * 1_048_576
+// state/host/artifacts.json: up to ARTIFACT_MAX_FILES paths per artifact
+const MAX_ARTIFACTS_INDEX_BYTES = 16 * 1_048_576
 const MAX_MESSAGE_BYTES = 16_384
 const MAX_QUEUED_REQUESTS = 64
 // Thread docs the SSE hub watches: live ones plus the dispatcher's closed history (≤ 200)
@@ -603,13 +605,16 @@ export class BridgeStore {
     }
 
     /**
-     * Read a global host file: fleet, prefs, asks, brief or results.
+     * Read a global host file: fleet, prefs, asks, brief, results or artifacts.
      * @param {string} name - File name without extension
      * @returns {Object|null} Document
      */
     host_file( name ) {
-        if( ![ `fleet`, `prefs`, `asks`, `brief`, `results` ].includes( name ) ) return null
-        return this.read_published( join( this.state_dir, `host`, `${ name }.json` ) )
+        if( !HOST_FILES.includes( name ) ) return null
+
+        // The artifacts index lists every file of every artifact, so it gets more room
+        const maximum_bytes = name === `artifacts` ? MAX_ARTIFACTS_INDEX_BYTES : MAX_PUBLISHED_BYTES
+        return this.read_published( join( this.state_dir, `host`, `${ name }.json` ), maximum_bytes )
     }
 
     // ── Change markers (cheap polling for the SSE hub) ───────────────
@@ -752,10 +757,10 @@ export class BridgeStore {
         }
     }
 
-    read_published( path ) {
+    read_published( path, maximum_bytes=MAX_PUBLISHED_BYTES ) {
         try {
             const details = lstatSync( path )
-            if( !details.isFile() || details.size > MAX_PUBLISHED_BYTES ) return null
+            if( !details.isFile() || details.size > maximum_bytes ) return null
             const parsed = JSON.parse( readFileSync( path, `utf8` ) )
             return parsed?.protocol === PROTOCOL ? parsed : null
         } catch {

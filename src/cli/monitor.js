@@ -30,6 +30,7 @@ import { create_stuck_controller } from '../control/stuck.js'
 import { create_loop_controller } from '../control/loop.js'
 import { create_reset_controller } from '../control/reset.js'
 import { create_ask_handler } from '../control/ask.js'
+import { create_artifact_answers_handler, create_artifact_handler } from '../control/artifact.js'
 import { create_thread_runtime } from '../threads/runtime.js'
 import { send_keys, send_text } from '../tmux/send.js'
 import { has_session, kill_session } from '../tmux/session.js'
@@ -583,6 +584,11 @@ export const cmd_monitor = async ( cmd ) => {
             reset: () => reset_controller.request(),
             // `babysit ask`: filed per repository, answered later through the queue
             ...thread ? { ask: create_ask_handler( session, { thread_id: thread.thread_id } ) } : {},
+            // `babysit artifact`: copied into the web bridge; its journal card republishes the thread
+            ...thread ? {
+                artifact: create_artifact_handler( session, { thread_id: thread.thread_id, on_publish: () => thread.touch() } ),
+                artifact_answers: create_artifact_answers_handler( session, { thread_id: thread.thread_id } ),
+            } : {},
         } } )
 
         await start_monitor( {

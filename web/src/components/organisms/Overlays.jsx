@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, CornerDownLeft, Delete, Keyboard, Plus, TextCursorInput, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
@@ -7,6 +7,7 @@ import { Notice } from '../atoms/Notice.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { MenuItems } from '../molecules/Popover.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
+import { ArtifactViewer, ArtifactsSheet, PublicDialog } from './Artifacts.jsx'
 import { BriefPanel } from './BriefPanel.jsx'
 import { NewThreadSheet } from './NewThreadSheet.jsx'
 import { Palette } from './Palette.jsx'
@@ -73,8 +74,24 @@ const NoteField = styled.label`
     textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); outline: none; }
 `
 
+// The exact payload a confirm sends (artifact answers): text, scrollable
+const Code = styled.pre`
+    background: var(--background);
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    font-size: 0.8125rem;
+    margin: 0;
+    max-height: 16rem;
+    overflow: auto;
+    padding: 0.625rem 0.75rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+`
+
 /**
- * Yes/no sheet. With `confirm.note` (a string, maybe empty) it also offers a
+ * Yes/no sheet. `confirm.code` shows a preformatted block (what gets sent).
+ * With `confirm.note` (a string, maybe empty) it also offers a
  * "Note to self" field and resolves `{ note }` on confirm instead of `true`.
  */
 function Confirm( { confirm } ) {
@@ -87,6 +104,7 @@ function Confirm( { confirm } ) {
     const Primary = confirm.danger ? DangerButton : Button
     return <Sheet close={ () => finish( false ) } title={ confirm.title } width="26rem">
         { confirm.body && <p style={ { margin: 0 } }>{ confirm.body }</p> }
+        { confirm.code && <Code aria-label="Exact payload" data-code>{ confirm.code }</Code> }
         { with_note && <NoteField>
             <span>Note to self (optional, only you see it)</span>
             <textarea data-note maxLength={ 500 } onChange={ event => set_note( event.target.value ) } onKeyDown={ event => {
@@ -434,12 +452,33 @@ function Help() {
 
 // ── Mount point ─────────────────────────────────────────────────────
 
+// Links into the viewer: `?artifact=<id>` (any route) or `#artifact/<id>` (the server's login page)
+const ARTIFACT_LINK = /^[0-9a-f]{32}$/
+
+const use_artifact_links = () => {
+    const location = useLocation()
+    const navigate = useNavigate()
+    useEffect( () => {
+        const query = new URLSearchParams( location.search )
+        const id = query.get( `artifact` ) || location.hash.match( /^#artifact\/(.+)$/ )?.[ 1 ]
+        if( !id ) return
+        if( ARTIFACT_LINK.test( id ) ) set_ui( { artifact: id } )
+        // Opened once: the address drops the link, so a reload or Back doesn't reopen it
+        query.delete( `artifact` )
+        const search = query.toString()
+        navigate( { pathname: location.pathname, search: search ? `?${ search }` : ``, hash: `` }, { replace: true } )
+    }, [ location.search, location.hash ] )
+}
+
 /** Every global overlay, driven by the store's UI slice. */
 export function Overlays() {
     const ui = use_store( state => state.ui )
     const model = use_model()
     const session_of = id => model.sessions.find( session => session.session_id === id )
     const row_of = id => model.rows.find( row => row.thread_id === id )
+    use_artifact_links()
+    // Artifacts need a dispatcher that runs them
+    const artifacts = model.fleet?.host_kinds?.includes( `artifact` )
 
     return <>
         { ui.sheet && <NewThreadSheet prefill={ ui.sheet } /> }
@@ -452,6 +491,9 @@ export function Overlays() {
         { ui.account && session_of( ui.account ) && <Account session={ session_of( ui.account ) } /> }
         { ui.terminal && session_of( ui.terminal ) && <Terminal session={ session_of( ui.terminal ) } typing={ ui.typing } /> }
         { ui.menu && row_of( ui.menu ) && <RowMenu row={ row_of( ui.menu ) } /> }
+        { artifacts && ui.artifacts && <ArtifactsSheet thread_id={ ui.artifacts } /> }
+        { artifacts && ui.artifact && <ArtifactViewer artifact_id={ ui.artifact } key={ `viewer-${ ui.artifact }` } /> }
+        { artifacts && ui.publicize && <PublicDialog artifact_id={ ui.publicize } key={ `public-${ ui.publicize }` } /> }
         { ui.confirm && <Confirm confirm={ ui.confirm } /> }
         <Toasts />
     </>
