@@ -506,7 +506,7 @@ export function ThreadView( { thread_id } ) {
     // Per thread and kept across an update reload (use_draft), like Thread info and the queue
     const [ modal, set_modal ] = use_draft( `modal:${ thread_id }`, null )
     // The status report modal's gear: edit the prompt instead of reading the report
-    const [ prompt_open, set_prompt_open ] = useState( false )
+    const [ prompt_open, set_prompt_open ] = use_draft( `report-prompt-open:${ thread_id }`, false )
     // Thread info (name, account, uptime, tokens, tags): ⋯ → Thread info…
     const [ info, set_info ] = use_draft( `info:${ thread_id }`, false )
     const [ queue_open, set_queue_open ] = use_draft( `queue:${ thread_id }`, false )
@@ -516,7 +516,11 @@ export function ThreadView( { thread_id } ) {
     useEffect( () => session_id ? watch_session( session_id ) : undefined, [ session_id ] )
     useEffect( () => set_ui( { cursor: thread_id } ), [ thread_id ] )
     // Every report modal opens on the report; an unsaved prompt draft waits behind the gear
-    useEffect( () => set_prompt_open( false ), [ modal ] )
+    const modal_ref = useRef( modal )
+    useEffect( () => {
+        if( modal_ref.current !== modal ) set_prompt_open( false )
+        modal_ref.current = modal
+    }, [ modal ] )
 
     // The detail has the queue items, plan and last reply; the summary is fresher for state
     const session = summary_session && merge_session( summary_session, detail?.session )
@@ -663,7 +667,8 @@ export function ThreadView( { thread_id } ) {
     const unread = Boolean( session?.live && ( session.unread || row?.needs ) )
     // No live session: the dispatcher-published host queue of the dormant thread
     const queue = session ? session.queue : doc?.queue || { paused: false, items: [] }
-    const queue_known = !session || session.queue.detailed || !session.capabilities.includes( `queue` )
+    // A dormant thread's queue is known once its document loaded (an update reload must not close an open panel early)
+    const queue_known = session ? session.queue.detailed || !session.capabilities.includes( `queue` ) : Boolean( doc )
     const queued = queue_known && waiting_items( queue ).length > 0
     // An emptied queue closes its panel, so the next queued item doesn't pop it open again
     if( queue_open && queue_known && !queued ) set_queue_open( false )

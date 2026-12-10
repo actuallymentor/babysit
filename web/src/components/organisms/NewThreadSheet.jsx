@@ -301,7 +301,7 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
     const [ editing, set_editing ] = useState( !start_on_chip )
     // Open from the start: a preselect landing before focus must highlight, not collapse to the chip
     const [ open, set_open ] = useState( !start_on_chip )
-    const [ query, set_query ] = useState( `` )
+    const [ query, set_query ] = use_draft( `new-thread:query`, `` )
     const [ active, set_active ] = useState( 0 )
     const ref = useRef( null )
     const input_ref = useRef( null )

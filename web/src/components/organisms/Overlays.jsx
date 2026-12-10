@@ -286,7 +286,7 @@ function Terminal( { session, typing: start_typing } ) {
     const screen = detail?.raw_screen || session.raw_screen
     const screen_ref = useRef( null )
     const [ live, set_live ] = useState( false )
-    const [ text, set_text ] = useState( `` )
+    const [ text, set_text ] = use_draft( `terminal-text:${ session.session_id }`, `` )
     const [ keys_open, set_keys_open ] = use_remembered_open( `terminal_keys`, false )
     const keys_on = can( session, `keys` )
     const typing_on = can( session, `typing` )

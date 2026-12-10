@@ -63,19 +63,34 @@ export const use_draft = ( key, initial ) => {
     const [ state, set_state ] = useState( () => ( { key, value: read( key, initial ) } ) )
     const initial_ref = useRef( initial )
     initial_ref.current = initial
+    // The latest value, set synchronously: storage is current the moment set() returns,
+    // so an update reload right after (a send that just finished) never sees a stale draft
+    const latest_ref = useRef( state )
+    const mounted_ref = useRef( true )
 
     // Stable per key, like a useState setter
-    const set = useCallback( next => set_state( current => {
-        const value = typeof next === `function` ? next( current.value ) : next
+    const set = useCallback( next => {
+        // Landed after unmount (an upload or report finishing late): plain state would drop it too
+        if( !mounted_ref.current ) return
+        const current = latest_ref.current.key === key ? latest_ref.current.value : read( key, initial_ref.current )
+        const value = typeof next === `function` ? next( current ) : next
         write( key, value, initial_ref.current )
-        return { key, value }
-    } ), [ key ] )
+        latest_ref.current = { key, value }
+        set_state( latest_ref.current )
+    }, [ key ] )
 
     // Unmounted (closed, left): forget it. A reload never gets here.
-    useEffect( () => () => write( key, initial_ref.current, initial_ref.current ), [ key ] )
+    useEffect( () => {
+        mounted_ref.current = true
+        return () => {
+            mounted_ref.current = false
+            write( key, initial_ref.current, initial_ref.current )
+        }
+    }, [ key ] )
 
     if( state.key !== key ) {
         const fresh = { key, value: read( key, initial ) }
+        latest_ref.current = fresh
         set_state( fresh )
         return [ fresh.value, set ]
     }

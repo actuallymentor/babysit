@@ -199,6 +199,8 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
             const draft = history_draft( browse_ref.current, `` )
             browse_ref.current = fresh_history()
             set_text( draft )
+            // Now, not in the effect a render later: an update reload in between would bring the sent text back
+            write_draft( thread_id, draft )
         }
         set_attachments( current => current.filter( attachment => !sent_attachments.includes( attachment ) ) )
         set_queueing( false )
