@@ -71,3 +71,8 @@ Web e2e: workspace row first, Clone hidden, group label. Live (chonki host): `cd
 - Loop guard: 1 send per target per 30 s. Children are repo sessions without the helper, so only nested workspaces could ping-pong.
 - Thread name in the prefix sanitized (quotes, brackets, newlines stripped, ≤60 chars).
 - `list` takes name/tldr/activity from thread meta, not journal tails; measure with 50 threads.
+
+## Shipped (2026-12-10, v2.35.0, commits 2955e08 → 8d91796 + polish)
+Persona council (5) + model council (Sol 6.2/6.1, Terra, Sonnet, Haiku; elites Astra, Neon, Fable) applied. Final elite ratings 8 / 9.5 / 9.
+Known, accepted gaps: conflicting Codex approval flags on one launch (`--yolo -a on-request`) count as yolo; unconfirmed `threads send` points at `babysit threads`, which can't confirm one request; resume from another folder after the original vanished; control results via docker exec argv (pre-existing).
+Unverified live: queue DELIVERY of a thread message (local Codex readiness never went ready, on main too). Verify on chonki: workspace session → `babysit threads send` → child types it on idle.

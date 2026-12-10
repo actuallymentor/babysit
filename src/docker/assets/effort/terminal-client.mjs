@@ -55,6 +55,6 @@ export async function terminal_request( operation, { value, target, status_id, t
         if( [ `applied`, `failed` ].includes( record.status ) ) break
     } while( now() < deadline )
     // An unconfirmed message: say so instead of a pending note the agent may resend over
-    if( ![ `applied`, `failed` ].includes( record.status ) && carries_text( operation, value ) ) throw new Error( unconfirmed_message( operation, id ) )
+    if( ![ `applied`, `failed` ].includes( record.status ) && carries_text( operation, value ) ) throw new Error( unconfirmed_message( operation ) )
     return describe( record )
 }

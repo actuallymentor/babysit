@@ -15,28 +15,27 @@ export const MAX_ASK_CHARACTERS = 4_000
 export const THREADS_VALUE = /^(list|list-all|read|send)(:[0-9a-f-]{4,64})?(@[0-9]{1,15})?$/
 
 /**
+ * What to tell the agent when a message it sent was never confirmed: it may be
+ * queued already, so point at where to check instead of inviting a resend.
+ * @param {string} operation - `ask` or `threads`
+ * @returns {string}
+ */
+export const unconfirmed_message = operation => operation === `ask`
+    ? `No confirmation (the note may already be filed): do not ask again unless your person says it never arrived`
+    : `No confirmation (the message may already be queued): run babysit threads before sending again`
+
+// A message request that ran out of time may still have landed: never say it failed plainly
+const expired_message = record => carries_text( record.operation, record.value )
+    ? unconfirmed_message( record.operation )
+    : `Timed out awaiting confirmation. Inspect the current setting before retrying.`
+
+/**
  * Whether a request may (and must) carry `text`: `ask` always, `threads` only
  * for `send`. The one rule shared by the store, the bridge and the CLI.
  * @param {string} operation - Control operation
  * @param {string} [value] - Control value
  * @returns {boolean}
  */
-/**
- * What to tell the agent when a message it sent was never confirmed: it may be
- * queued already, so point at where to check instead of inviting a resend.
- * @param {string} operation - `ask` or `threads`
- * @param {string} id - Control request id
- * @returns {string}
- */
-export const unconfirmed_message = ( operation, id ) => operation === `ask`
-    ? `No confirmation (the note may already be filed): check with babysit ask --status ${ id } before asking again`
-    : `No confirmation (the message may already be queued): run babysit threads before sending again`
-
-// A message request that ran out of time may still have landed: never say it failed plainly
-const expired_message = record => carries_text( record.operation, record.value )
-    ? unconfirmed_message( record.operation, record.id )
-    : `Timed out awaiting confirmation. Inspect the current setting before retrying.`
-
 export const carries_text = ( operation, value ) => operation === `ask` || operation === `threads` && typeof value === `string` && value.startsWith( `send:` )
 
 /**

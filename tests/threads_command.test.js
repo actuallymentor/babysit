@@ -50,7 +50,7 @@ test( `a threads send or ask that times out says it may already be queued`, asyn
         const error = await terminal_request( operation, request, { store, ...clock(), make_id: () => `id-1` } ).catch( error => error )
         // Each points at its own check: threads lists the queue, ask has --status
         expect( error.message ).toBe( operation === `ask`
-            ? `No confirmation (the note may already be filed): check with babysit ask --status id-1 before asking again`
+            ? `No confirmation (the note may already be filed): do not ask again unless your person says it never arrived`
             : UNCONFIRMED_MESSAGE )
         expect( UNCONFIRMED_MESSAGE ).toBe( `No confirmation (the message may already be queued): run babysit threads before sending again` )
     }
