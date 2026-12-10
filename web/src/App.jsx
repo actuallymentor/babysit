@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BrowserRouter, useLocation } from 'react-router-dom'
 import { api } from './modules/api.js'
 import { force_update, navigated, register_pwa } from './modules/pwa.js'
@@ -10,10 +10,16 @@ import { Notice } from './components/atoms/Notice.jsx'
 import { LoginPage } from './components/pages/LoginPage.jsx'
 import { Routes } from './routes/Routes.jsx'
 
-// Tells the PWA when the person moves to another page: a pending update reloads then
+// Tells the PWA when the person moves to another page: a pending update reloads
+// then. Layout effect: the reload starts before the new page paints, so it reads
+// as one page load. The first run is boot, not a move, and is skipped.
 function NavigationSignal() {
     const { pathname } = useLocation()
-    useEffect( navigated, [ pathname ] )
+    const booted = useRef( false )
+    useLayoutEffect( () => {
+        if( booted.current ) navigated()
+        booted.current = true
+    }, [ pathname ] )
     return null
 }
 

@@ -139,7 +139,7 @@ const fill = ( field, value ) => {
  *   the restore, so nothing lands in another thread's fields.
  * - Focus waits for SETTLE_MS of DOM quiet (a sheet's showModal moves focus
  *   on open) but no more than FOCUS_CAP_MS, so streaming can't starve it.
- * - Work runs once per frame; everything stops GUARD_MS after the last piece
+ * - Work runs once per frame (a timer tick while hidden); everything stops GUARD_MS after the last piece
  *   is back, or after RESTORE_MS.
  */
 export const restore_fields = () => {
@@ -160,24 +160,22 @@ export const restore_fields = () => {
     // Set once the watchers start (bottom of this function)
     const watch = { observer: null, deadline: 0 }
 
-    // The first real action anywhere hands every field back: from then on a
-    // cleared field (Send, a button-driven reset) is the person's doing, not a
-    // mount effect's. Mount resets land in the first frames, long before that.
-    const release = event => {
-        if( !event.isTrusted ) return
-        filled.clear()
-        panes.clear()
-        unplaced.clear()
-    }
+    // The first real action anywhere ends the restore: from then on a cleared
+    // field (Send, a button-driven reset) or a moved pane is the person's doing,
+    // not a mount effect's, and a field mounting later stays as the app made it.
+    // Mount resets land in the first frames, long before a person acts.
     const OWN = [ `pointerdown`, `keydown`, `paste`, `input`, `submit` ]
-    OWN.forEach( type => document.addEventListener( type, release, true ) )
+    const listeners = { release: null }
 
     const stop = () => {
         watch.observer.disconnect()
-        OWN.forEach( type => document.removeEventListener( type, release, true ) )
+        OWN.forEach( type => document.removeEventListener( type, listeners.release, true ) )
         cancelAnimationFrame( frame )
-        ;[ settle, finish, watch.deadline ].forEach( clearTimeout )
+        ;[ frame, settle, finish, watch.deadline ].forEach( clearTimeout )
     }
+
+    listeners.release = event => event.isTrusted && stop()
+    OWN.forEach( type => document.addEventListener( type, listeners.release, true ) )
 
     // All back: keep guarding filled fields a little longer, then let go
     const finish_when_done = () => {
@@ -231,7 +229,9 @@ export const restore_fields = () => {
 
     }
 
-    watch.observer = new MutationObserver( () => frame ||= requestAnimationFrame( apply ) )
+    // Hidden tabs (an update swaps those first) get no animation frames: use a timer there
+    const next_frame = () => document.hidden ? setTimeout( apply, 50 ) : requestAnimationFrame( apply )
+    watch.observer = new MutationObserver( () => frame ||= next_frame() )
     watch.observer.observe( document.body, { childList: true, subtree: true } )
     watch.deadline = setTimeout( stop, RESTORE_MS )
     apply()

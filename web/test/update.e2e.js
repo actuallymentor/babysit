@@ -193,7 +193,7 @@ try {
     // Once it is backgrounded it follows, text intact
     await hide( other )
     await reloaded( other )
-    await other.waitForFunction( selector => document.querySelector( selector )?.value === `typed through the update`, { timeout: 5_000 }, COMPOSER )
+    await other.waitForFunction( selector => document.querySelector( selector )?.value === `typed through the update`, { polling: 100, timeout: 5_000 }, COMPOSER )
 
     // A restored draft is the person's once they act: Send clears it for good
     const send = await other.evaluateHandle( selector => document.querySelector( selector ).closest( `form` ).querySelector( `button[type="submit"]` ), COMPOSER )
