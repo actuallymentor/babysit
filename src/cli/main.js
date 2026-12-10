@@ -33,7 +33,7 @@ import { cmd_monitor } from './monitor.js'
 import { cmd_update, maybe_auto_update } from './update.js'
 import { cmd_config } from './config.js'
 import { cmd_doctor } from './doctor.js'
-import { cmd_auth } from './auth.js'
+import { cmd_auth, has_host_credentials } from './auth.js'
 import { cmd_prune } from './prune.js'
 import { cmd_web } from './web.js'
 import { cmd_rename } from './rename.js'
@@ -44,6 +44,7 @@ import { time_phase_sync } from '../utils/timing.js'
 import { detect_mode } from '../utils/platform.js'
 import { run_effort, run_model, run_exit, run_stuck, run_loop, run_reset, run_ask } from '../docker/assets/effort/command.mjs'
 import { run_usage } from './usage.js'
+import { get_agent } from '../agents/index.js'
 import { cmd_shell_init } from './shell_init.js'
 import { COMMANDS, command_named } from './registry.js'
 
@@ -67,7 +68,15 @@ const DEP_CHECK_VERBS = new Set( COMMANDS.filter( command => command.deps ).map(
 
 // In-session helpers (registry `context: container`) keep the container helper's
 // argv and output; usage alone returns an exit code
-const IN_SESSION = { effort: run_effort, model: args => run_model( args, { host: detect_mode() === `host` } ), exit: run_exit, stuck: run_stuck, reset: run_reset, loop: run_loop, ask: run_ask }
+const IN_SESSION = {
+    effort: run_effort,
+    // Host shells pass what only the host knows: no session, and whether a Claude launch would authenticate
+    model: args => {
+        const host = detect_mode() === `host`
+        return run_model( args, { host, claude_login: host ? has_host_credentials( get_agent( `claude` ) ) : undefined } )
+    },
+    exit: run_exit, stuck: run_stuck, reset: run_reset, loop: run_loop, ask: run_ask,
+}
 
 // Commands that report through the exit code
 const exit_code = run => async cmd => {

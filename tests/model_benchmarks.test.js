@@ -110,7 +110,17 @@ it( `on the host, credentials alone count: containers ship every CLI`, async () 
     await run_benchmarks( [ `--benchmarks` ], { host: true, load: async () => ( { fetched_at: Date.now(), models: [] } ), providers: async options => {
         received = options; return new Set()
     } } )
-    expect( received ).toEqual( { host: true } )
+    expect( received ).toEqual( { host: true, claude_login: undefined } )
+} )
+
+it( `counts refresh-only Codex, ANTHROPIC_AUTH_TOKEN, and defers Claude to the host launch verdict`, async () => {
+    const providers = async ( auth, options = {} ) => [ ...await benchmark_providers( { discover: async () => ( { env: {}, ...auth } ), host: true, ...options } ) ]
+    expect( await providers( { codex: { tokens: { refresh_token: `r` } } } ) ).toEqual( [ `OpenAI` ] )
+    expect( await providers( { env: { ANTHROPIC_AUTH_TOKEN: `t` } } ) ).toEqual( [ `Anthropic` ] )
+    expect( await providers( {}, { claude_login: true } ) ).toEqual( [ `Anthropic` ] )
+    // A host /login alone does not launch babysit claude, so the verdict wins over it
+    expect( await providers( { claude: { claudeAiOauth: { accessToken: `a` } } }, { claude_login: false } ) ).toEqual( [] )
+    expect( await providers( {} ) ).toEqual( [] )
 } )
 
 it( `fetches all pages once, sanitizes fields, and reuses the shared snapshot`, async () => {

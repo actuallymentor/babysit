@@ -68,27 +68,37 @@ const no_control = async () => {
 
 it( `on a bare host shell, prints the hinted board instead of failing control`, async () => {
     const { calls, benchmarks } = recorder()
-    const output = await run_model( [], { host: true, session: undefined, control: no_control, benchmarks } )
+    const output = await run_model( [], { host: true, session: null, control: no_control, benchmarks } )
     expect( output ).toStartWith( `No agent session` )
     expect( output ).toEndWith( `\n\nBoard` )
-    expect( calls ).toEqual( [ [ [ `--benchmarks`, `--limit`, `35` ], { host: true } ] ] )
+    expect( calls ).toEqual( [ [ [ `--benchmarks`, `--limit`, `35` ], { host: true, claude_login: undefined } ] ] )
 } )
 
 it( `on a bare host, board flags reach the board and --json stays parseable`, async () => {
     const { calls, benchmarks } = recorder()
-    expect( await run_model( [ `--sort`, `cost`, `--json` ], { host: true, session: undefined, control: no_control, benchmarks } ) ).toBe( `Board` )
-    expect( calls[0] ).toEqual( [ [ `--benchmarks`, `--sort`, `cost`, `--json` ], { host: true } ] )
+    expect( await run_model( [ `--sort`, `cost`, `--json` ], { host: true, session: null, control: no_control, benchmarks } ) ).toBe( `Board` )
+    expect( calls[0] ).toEqual( [ [ `--benchmarks`, `--sort`, `cost`, `--json` ], { host: true, claude_login: undefined } ] )
+    // Unknown flags go to the board, whose parser rejects them; they never become a model name
+    await run_model( [ `--limt`, `5` ], { host: true, session: null, control: no_control, benchmarks } )
+    expect( calls[1][0] ).toEqual( [ `--benchmarks`, `--limt`, `5` ] )
 } )
 
 it( `on a bare host, a model name points at launching with it; help still reaches control`, async () => {
     const { benchmarks } = recorder()
-    await expect( run_model( [ `sonnet` ], { host: true, session: undefined, control: no_control, benchmarks } ) ).rejects.toThrow( `babysit <agent> --model sonnet` )
-    expect( await run_model( [ `--help` ], { host: true, session: undefined, control: async () => `Help`, benchmarks } ) ).toBe( `Help` )
+    await expect( run_model( [ `sonnet` ], { host: true, session: null, control: no_control, benchmarks } ) ).rejects.toThrow( `babysit <agent> --model <id> (babysit model inside it lists ids)` )
+    expect( await run_model( [ `--help` ], { host: true, session: null, control: async () => `Help`, benchmarks } ) ).toBe( `Help` )
 } )
 
 it( `a --host session lists its own models and keeps the real CLI check`, async () => {
     const { calls, benchmarks } = recorder()
     expect( await run_model( [], { host: true, session: `claude`, control: async () => `Available`, benchmarks } ) ).toBe( `Available\n\nBoard` )
     await run_model( [ `--benchmarks` ], { host: true, session: `claude`, control: no_control, benchmarks } )
-    expect( calls.map( ( [ , options ] ) => options ) ).toEqual( [ { host: false }, { host: false } ] )
+    expect( calls.map( ( [ , options ] ) => options ) ).toEqual( [ { host: false, claude_login: undefined }, { host: false, claude_login: undefined } ] )
+} )
+
+it( `the host's Claude launch verdict applies only on a bare host board`, async () => {
+    const { calls, benchmarks } = recorder()
+    await run_model( [ `--benchmarks` ], { host: true, session: null, claude_login: false, control: no_control, benchmarks } )
+    await run_model( [ `--benchmarks` ], { host: true, session: `codex`, claude_login: false, control: no_control, benchmarks } )
+    expect( calls.map( ( [ , options ] ) => options.claude_login ) ).toEqual( [ false, undefined ] )
 } )

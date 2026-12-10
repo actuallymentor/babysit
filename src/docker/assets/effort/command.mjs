@@ -186,16 +186,19 @@ const model_control = async args => {
 
 // The bare listing's benchmark board: the hottest models you can run
 const TOP = [ `--benchmarks`, `--limit`, `35` ]
-const BOARD_FLAGS = new Set( [ `--sort`, `--limit`, `--json`, `--all` ] )
-const HOST_HINT = `No agent session · top models for your logged-in CLIs · babysit <agent> --model <name> to use one`
+const HOST_HINT = `No agent session · top models for your logged-in CLIs · babysit <agent> --model <id> to use one`
 
 /** Host shell outside any session: nothing to list or switch, so the board is the whole answer. */
-const host_board = async ( args, benchmarks ) => {
-    if( args.length && !BOARD_FLAGS.has( args[0] ) ) {
-        throw new Error( `No agent session here; launch with babysit <agent> --model ${ args[0] }, or run inside a session` )
+const host_board = async ( args, benchmarks, options ) => {
+
+    // A positional is a model to switch to; flags belong to the board, whose parser rejects typos
+    if( args.length && !args[0].startsWith( `-` ) ) {
+        throw new Error( `No agent session here; launch with babysit <agent> --model <id> (babysit model inside it lists ids)` )
     }
-    const board = await benchmarks( args.length ? [ `--benchmarks`, ...args ] : TOP, { host: true } )
+
+    const board = await benchmarks( args.length ? [ `--benchmarks`, ...args ] : TOP, options )
     return args.includes( `--json` ) ? board : `${ HOST_HINT }\n\n${ board }`
+
 }
 
 /** Supplement bare model listings without making benchmarks a control dependency. */
@@ -203,21 +206,24 @@ export const run_model = async ( args, {
     control = model_control,
     benchmarks = run_benchmarks,
     host = false,
+    claude_login,
     session = process.env.BABYSIT_CONTROL_AGENT || process.env.BABYSIT_EFFORT_AGENT,
 } = {} ) => {
 
-    // Host credentials count alone only outside sessions: --host sessions run agent CLIs natively
+    // Host credentials count alone only outside sessions: --host sessions run agent CLIs natively,
+    // and the host's Claude launch verdict means nothing inside a session
     const bare_host = host && !session
-    if( args.includes( `--benchmarks` ) ) return benchmarks( args, { host: bare_host } )
+    const options = { host: bare_host, claude_login: bare_host ? claude_login : undefined }
+    if( args.includes( `--benchmarks` ) ) return benchmarks( args, options )
 
-    // Help and queued-status reads stay with control everywhere
+    // Help and queued-status reads stay with control (its parser wants them first)
     const meta = [ `--help`, `-h`, `--status` ].includes( args[0] )
-    if( bare_host && !meta ) return host_board( args, benchmarks )
+    if( bare_host && !meta ) return host_board( args, benchmarks, options )
 
     const result = await control( args )
     if( args.length ) return result
     try {
-        return `${ result }\n\n${ await benchmarks( TOP, { host: bare_host } ) }`
+        return `${ result }\n\n${ await benchmarks( TOP, options ) }`
     } catch ( error ) {
         // A missing API key or offline endpoint must not hide available models.
         return `${ result }\n\n${ error.message }`

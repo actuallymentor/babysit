@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
 import { antigravity } from '../src/agents/antigravity.js'
+import { agy_oauth } from '../src/docker/assets/usage/credentials.mjs'
 import { composer_text, effort_labels } from '../src/agents/screens/antigravity.js'
 import { agent_activity } from '../src/babysit/activity.js'
 import { model_from_screen } from '../src/agents/model_screen.js'
@@ -160,6 +161,18 @@ describe( `antigravity credentials`, () => {
         expect( gate( { file: JSON.stringify( { token: { access_token: `a`, refresh_token: `r` }, auth_method: `consumer` } ), env: false } ) ).toBe( `usable` )
         expect( gate( { file: JSON.stringify( { token: { refresh_token: `r` } } ), env: false } ) ).toBe( `refreshable` )
         expect( gate( { file: `not json`, env: false } ) ).toBe( `unknown` )
+    } )
+
+    // The gate keeps its own copy of agy_oauth (host agents don't import container assets): pin them together
+    it( `gate and agy_oauth agree on every token shape`, () => {
+        const { gate } = antigravity.credentials
+        const shapes = [ { access_token: `a` }, { refresh_token: `r` }, { token: { access_token: `a` } },
+            { token: { refresh_token: `r` } }, { token: `opaque`, refresh_token: `r` }, {} ]
+        for( const shape of shapes ) {
+            const login = agy_oauth( shape )
+            const expected = login.access_token ? `usable` : login.refresh_token ? `refreshable` : `unknown`
+            expect( gate( { file: JSON.stringify( shape ), env: false } ) ).toBe( expected )
+        }
     } )
 
     it( `decodes go-keyring envelopes and rejects malformed ones`, () => {

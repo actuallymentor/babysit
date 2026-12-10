@@ -65,11 +65,11 @@ export const format_benchmarks = report => {
 }
 
 /** Benchmark listing does not require an active model-control session. */
-export const run_benchmarks = async ( args, { load = load_benchmarks, providers = benchmark_providers, host = false } = {} ) => {
+export const run_benchmarks = async ( args, { load = load_benchmarks, providers = benchmark_providers, host = false, claude_login } = {} ) => {
     const options = parse_benchmarks( args )
     if( options.help ) return benchmarks_help
     const snapshot = await load()
-    const allowed = await providers( { host } )
+    const allowed = await providers( { host, claude_login } )
     const selected = select_benchmarks( snapshot.models, allowed, { ...options, limit: Infinity } )
     const report = {
         fetched_at: new Date( snapshot.fetched_at ).toISOString(),
