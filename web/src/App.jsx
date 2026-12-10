@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { BrowserRouter, useLocation } from 'react-router-dom'
 import { api } from './modules/api.js'
 import { reset_ui } from './modules/store.js'
@@ -23,7 +23,8 @@ const forget_open_state = () => {
 function NavigationSignal() {
     const { pathname } = useLocation()
     const booted = useRef( false )
-    useLayoutEffect( () => {
+    // A passive effect: the page just left has run its cleanups (use_draft forgets) by now
+    useEffect( () => {
         if( booted.current ) navigated()
         booted.current = true
     }, [ pathname ] )

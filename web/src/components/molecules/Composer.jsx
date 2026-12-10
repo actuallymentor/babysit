@@ -10,6 +10,7 @@ import { AGENT_NAMES, local_input_time, shortcut_hint } from '../../modules/form
 import { fresh_history, history_draft, history_step, message_history } from '../../modules/history.js'
 import { use_model } from '../../modules/triage.js'
 import { use_draft } from '../../hooks/use_draft.js'
+import { hold_updates } from '../../modules/api.js'
 import { use_coarse } from '../../hooks/use_media.js'
 
 const MAX_BYTES = 16_384
@@ -147,6 +148,8 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
     const [ text, set_text ] = useState( () => read_draft( thread_id ) )
     // Uploaded images and an open Queue-at menu are kept across an update reload (use_draft)
     const [ attachments, set_attachments ] = use_draft( `attachments:${ thread_id }`, [] )
+    // An upload cut off by a forced reload never finishes: drop its chip
+    useEffect( () => set_attachments( current => current.some( attachment => !attachment.id ) ? current.filter( attachment => attachment.id ) : current ), [] )
     const [ queueing, set_queueing ] = use_draft( `queue-at:${ thread_id }`, false )
     const [ at, set_at ] = use_draft( `queue-at-time:${ thread_id }`, local_input_time( Date.now() + 30 * 60_000 ) )
     const [ interrupt, set_interrupt ] = use_draft( `queue-at-interrupt:${ thread_id }`, false )
@@ -285,12 +288,16 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
             const key = `${ file.name }-${ Date.now() }`
             const preview = URL.createObjectURL( file )
             set_attachments( current => [ ...current, { key, name: file.name, preview, id: null } ] )
+            // Held like any write: an update reload can't carry a half-done upload
+            const release = hold_updates()
             try {
                 const id = await upload_image( file )
                 set_attachments( current => current.map( attachment => attachment.key === key ? { ...attachment, id } : attachment ) )
             } catch ( error ) {
                 set_attachments( current => current.filter( attachment => attachment.key !== key ) )
                 toast( `${ file.name }: ${ error.message }`, { error: true } )
+            } finally {
+                release()
             }
         }
     }

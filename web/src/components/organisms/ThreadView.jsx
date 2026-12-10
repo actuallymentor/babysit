@@ -496,8 +496,8 @@ export function ThreadView( { thread_id } ) {
     const thread = use_store( state => state.threads[ thread_id ] )
     const answer_id = use_store( state => state.ui.answer?.thread_id === thread_id ? state.ui.answer.ask_id : null )
     const composer_ref = useRef( null )
-    // After an update reload: where this transcript was being read (distance
-    // from the bottom), held until the person scrolls or taps it themselves
+    // After an update reload: where this transcript was being read (scrollTop: new
+    // replies land below, so the top offset stays put), held until reached or touched
     const [ resume_at ] = useState( () => take_resume_scroll( thread_id ) )
     const resuming_ref = useRef( resume_at !== null )
     // Follow new messages while you are at the bottom, as a messenger does
@@ -599,9 +599,11 @@ export function ThreadView( { thread_id } ) {
     const [ scroll_element, set_scroll_element ] = useState( null )
     const pin = () => {
         if( !scroll_element ) return
-        // Back where they were reading; refined as the timeline loads
-        if( resuming_ref.current ) scroll_element.scrollTop = Math.max( 0, scroll_element.scrollHeight - scroll_element.clientHeight - resume_at )
-        else if( stick_ref.current ) scroll_element.scrollTop = scroll_element.scrollHeight
+        // Back where they were reading, refined as the timeline loads until it fits
+        if( resuming_ref.current ) {
+            scroll_element.scrollTop = resume_at
+            if( Math.abs( scroll_element.scrollTop - resume_at ) <= 1 ) resuming_ref.current = false
+        } else if( stick_ref.current ) scroll_element.scrollTop = scroll_element.scrollHeight
     }
     // The person's own scroll or tap ends that hold
     const let_go = () => resuming_ref.current = false
@@ -615,6 +617,8 @@ export function ThreadView( { thread_id } ) {
         sends_ref.current = sends.length
     }, [ sends.length ] )
     useLayoutEffect( pin, [ scroll_element, entries?.length, sends.length, working ] )
+    // An update reload asks where this transcript is read right then (null while following the latest reply)
+    useEffect( () => scroll_element ? remember_scroll( thread_id, () => stick_ref.current ? null : scroll_element.scrollTop ) : undefined, [ scroll_element, thread_id ] )
     useEffect( () => {
         if( !scroll_element ) return
         const observer = new ResizeObserver( pin )
@@ -631,8 +635,6 @@ export function ThreadView( { thread_id } ) {
         else if( scrollHeight - scrollTop - clientHeight < 96 ) stick_ref.current = true
         else if( scrollTop < last_top_ref.current - 1 ) stick_ref.current = false
         last_top_ref.current = scrollTop
-        // Kept for an update reload (resume.js): null while following the latest reply
-        remember_scroll( thread_id, stick_ref.current ? null : scrollHeight - scrollTop - clientHeight )
     }
     // Opening an entry is reading back: stop following until you scroll down again
     const release_follow = event => {

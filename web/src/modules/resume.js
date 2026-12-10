@@ -18,12 +18,17 @@ const UI_KEYS = [ `palette`, `help`, `prompts`, `sheet`, `brief`, `terminal`, `s
 
 const location_path = () => `${ window.location.pathname }${ window.location.search }`
 
-// Where each thread transcript is being read, as distance from the bottom
-// (null = following the latest reply); ThreadView keeps it current
+// Open transcripts: thread id → where it is read right now (scrollTop, null = following the latest reply)
 const reading = new Map()
 
-/** ThreadView: the transcript of `thread_id` is read this far from the bottom (null when following). */
-export const remember_scroll = ( thread_id, from_bottom ) => reading.set( thread_id, from_bottom )
+/**
+ * ThreadView: report where this transcript is read, asked at capture time.
+ * @returns {Function} Unregister (on unmount)
+ */
+export const remember_scroll = ( thread_id, position ) => {
+    reading.set( thread_id, position )
+    return () => reading.get( thread_id ) === position && reading.delete( thread_id )
+}
 
 // The snapshot from before this page's reload, read once
 let pending
@@ -54,7 +59,7 @@ const take = () => {
 export const capture_resume = ui => {
 
     const kept = Object.fromEntries( UI_KEYS.filter( key => ui[ key ] !== undefined ).map( key => [ key, ui[ key ] ] ) )
-    const scroll = Object.fromEntries( [ ...reading ].filter( ( [ , from_bottom ] ) => from_bottom !== null ) )
+    const scroll = Object.fromEntries( [ ...reading ].map( ( [ id, position ] ) => [ id, position() ] ).filter( ( [ , top ] ) => top !== null ) )
 
     try {
         sessionStorage.setItem( RESUME_KEY, JSON.stringify( { at: Date.now(), path: location_path(), ui: kept, scroll, focus: caret() } ) )
@@ -69,7 +74,7 @@ export const capture_resume = ui => {
 
 // A text field is found again by its accessible name (every field here has one)
 const FIELD = `input, textarea`
-const name_of = field => field.id ? `#${ CSS.escape( field.id ) }` : field.getAttribute( `aria-label` ) && `[aria-label="${ CSS.escape( field.getAttribute( `aria-label` ) ) }"]`
+const name_of = field => field.id ? `#${ CSS.escape( field.id ) }` : field.getAttribute( `aria-label` ) && `${ field.localName }[aria-label="${ CSS.escape( field.getAttribute( `aria-label` ) ) }"]`
 
 const caret = () => {
     const field = document.activeElement
@@ -123,11 +128,11 @@ export const restore_caret = () => {
 /** The overlays open before the update reload, or null (the store merges them at boot). */
 export const take_resume_ui = () => take()?.ui || null
 
-/** Where the transcript of `thread_id` was read before the update reload, once; null when it followed the bottom. */
+/** Where the transcript of `thread_id` was read before the update reload (scrollTop), once; null when it followed the bottom. */
 export const take_resume_scroll = thread_id => {
-    const from_bottom = take()?.scroll?.[ thread_id ] ?? null
+    const top = take()?.scroll?.[ thread_id ] ?? null
     if( pending?.scroll ) delete pending.scroll[ thread_id ]
-    return from_bottom
+    return top
 }
 
 /** Signed out: nothing from before carries to the next person. */

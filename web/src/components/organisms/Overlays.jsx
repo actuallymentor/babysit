@@ -292,7 +292,7 @@ function Terminal( { session, typing: start_typing } ) {
     const typing_on = can( session, `typing` )
     const allowed = keys => accepts_keys( session.capabilities, keys )
     // Typing live shows the tray: its hint says where keys go
-    const tray = keys_open || live
+    const tray = keys_open || live || Boolean( text )
 
     useEffect( () => watch_session( session.session_id ), [ session.session_id ] )
     useEffect( () => () => drop_typing( session.session_id ), [ session.session_id ] )

@@ -566,7 +566,8 @@ export function NewThreadSheet( { prefill } ) {
 
     // The fleet can land after the sheet opened: preselect then, once.
     // Focus stays on the repo search, where Enter/Tab confirm the preselect
-    const seeded_ref = useRef( false )
+    // Restored from an update reload with another pick (or none, cleared on purpose): keep it
+    const seeded_ref = useRef( repo_key !== likely )
     useEffect( () => {
         if( seeded_ref.current || !likely || !repos.length ) return
         seeded_ref.current = true
