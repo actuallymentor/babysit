@@ -815,7 +815,7 @@ export function ThreadView( { thread_id } ) {
             <section style={ { height: `min(36rem, 70dvh)` } }>
                 { prompt_open && <ReportPrompt custom={ model.prefs.report_prompt } done={ () => set_prompt_open( false ) } supported={ can( session, `report_prompt` ) } /> }
                 { /* Hidden, not unmounted: a half-typed follow-up survives the gear */ }
-                <div hidden={ prompt_open } style={ { height: `100%` } }><StatusReport agent={ agent_name } report={ report } /></div>
+                <div hidden={ prompt_open } style={ { height: `100%` } }><StatusReport agent={ agent_name } autofocus={ desktop } report={ report } /></div>
             </section>
         </Sheet> }
 

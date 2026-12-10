@@ -579,7 +579,11 @@ describe( `status report`, () => {
         expect( runtime.state().report ).toBeUndefined()
 
         expect( parse_report( `{"answer":"  "}`, { follow_up: true } ) ).toBe( null )
-        expect( build_report_prompt( { question: `Why?`, context: [] } ) ).toMatch( /The person asks: Why\?/ )
+        // A first question gets a direct answer, not the sections
+        const first = build_report_prompt( { question: `Why?`, context: [] } )
+        expect( first ).toMatch( /Person: Why\?/ )
+        expect( first ).not.toMatch( /Conversation so far|"done"/ )
+        expect( build_report_prompt( { context: [] } ) ).toMatch( /"done"/ )
     } )
 
     it( `custom instructions replace the default; records and the answer format stay`, async () => {

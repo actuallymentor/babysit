@@ -374,6 +374,8 @@ try {
         // The default question waits, focused and editable; sent as is it is a plain report
         assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.value ), `What's going on in this thread?` )
         assert.equal( await page.evaluate( () => document.activeElement?.getAttribute( `aria-label` ) ), `Side chat question` )
+        // Selected, so typing replaces it
+        assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.selectionEnd - element.selectionStart ), `What's going on in this thread?`.length )
         await page.click( `[aria-label="Send to side chat"]` )
         const first = await posted( request => request.path === `/api/sessions/bs-ask/report` )
         assert.equal( first.body.question, undefined )
@@ -425,9 +427,9 @@ try {
         await page.waitForFunction( () => !document.querySelector( `[aria-label="Side chat messages"]` ).textContent.trim() )
         assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.value ), `What's going on in this thread?` )
         assert.equal( fixture.requests.filter( request => request.path === `/api/sessions/bs-ask/report` ).length, count )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Side chat question` )
 
-        // An edited opener is the question, with no chat context yet
-        await page.$eval( `[aria-label="Side chat question"]`, element => element.select() )
+        // An edited opener is the question, with no chat context yet (typing replaces the selected default)
         await page.keyboard.type( `Is CI green?` )
         await page.click( `[aria-label="Send to side chat"]` )
         const opener = await posted( request => request.path === `/api/sessions/bs-ask/report` && request.body.question === `Is CI green?` )

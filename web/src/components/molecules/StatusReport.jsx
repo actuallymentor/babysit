@@ -72,9 +72,10 @@ export function use_report( session, progress = ``, prompt = `` ) {
             if( report.status === `failed` ) return set_status( { status: `failed`, error: report.error || `The report failed` } )
             set_messages( current => [ ...current, { role: `assistant`, report } ] )
             set_status( { status: `idle`, error: null } )
-            // Follow-ups answer questions; only a fresh report says where things stand
-            // The prompt the monitor says it used wins over ours: a save the host has not applied yet stays Outdated
-            if( !question ) set_stamp( `${ asked_at }|${ typeof report.prompt === `string` ? report.prompt : asked_prompt }` )
+            // Questions get answers; only a fresh sectioned report says where things stand
+            // (older monitors also section an edited opener). The prompt the monitor says
+            // it used wins over ours: a save the host has not applied yet stays Outdated
+            if( !base.length && report.sections ) set_stamp( `${ asked_at }|${ typeof report.prompt === `string` ? report.prompt : asked_prompt }` )
         } catch ( failure ) {
             if( !controller.signal.aborted ) set_status( { status: `failed`, error: failure.message } )
         } finally {
@@ -238,12 +239,14 @@ const seconds = ms => ms === null ? `` : ` · ${ Math.max( 1, Math.round( ms / 1
  * @param {Object} props
  * @param {Object} props.report - From use_report
  * @param {string} props.agent - Agent's display name, e.g. `Claude`
+ * @param {boolean} [props.autofocus=false] - Focus the input on open and New chat (desktop: no phone keyboard pop)
  */
-export function StatusReport( { report, agent } ) {
+export function StatusReport( { report, agent, autofocus = false } ) {
 
     // A fresh chat starts on the editable default; nothing is sent until you do
     const [ question, set_question ] = useState( () => report.started ? `` : FIRST_QUESTION )
     const chat_ref = useRef( null )
+    const input_ref = useRef( null )
     const { messages, status, error } = report
     const answers = messages.filter( message => message.role === `assistant` )
     const latest = answers[ answers.length - 1 ]?.report
@@ -255,9 +258,25 @@ export function StatusReport( { report, agent } ) {
         if( element ) element.scrollTop = element.scrollHeight
     }, [ messages.length, status ] )
 
+    // The opener comes selected: type to replace it, Enter to send it as is.
+    // Only on our own focus (open, New chat): a click places the caret as usual
+    const select_opener = () => {
+        const input = input_ref.current
+        if( input?.value === FIRST_QUESTION ) input.select()
+    }
+    // Runs before the Sheet's autofocus; focus() keeps the selection
+    useEffect( () => {
+        if( autofocus ) select_opener()
+    }, [] )
+
+    // Desktop goes straight back into the opener; phones wait for a tap (no keyboard pop)
     const new_chat = () => {
         report.reset()
         set_question( FIRST_QUESTION )
+        if( autofocus ) requestAnimationFrame( () => {
+            input_ref.current?.focus()
+            select_opener()
+        } )
     }
 
     const send = event => {
@@ -299,7 +318,7 @@ export function StatusReport( { report, agent } ) {
         </Chat>
 
         <Ask onSubmit={ send }>
-            <input aria-label="Side chat question" data-autofocus maxLength={ 2_000 } onChange={ event => set_question( event.target.value ) } placeholder={ report.started ? `Ask a follow-up…` : `Ask about this thread…` } value={ question } />
+            <input aria-label="Side chat question" data-autofocus={ autofocus || undefined } maxLength={ 2_000 } onChange={ event => set_question( event.target.value ) } placeholder={ report.started ? `Ask a follow-up…` : `Ask about this thread…` } ref={ input_ref } value={ question } />
             <Button $bare $icon aria-label="Send to side chat" disabled={ !question.trim() || status === `pending` } type="submit"><Send aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         </Ask>
 
