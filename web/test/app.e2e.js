@@ -417,9 +417,12 @@ try {
         assert.match( await text_of( page, `button[aria-label="Side chat (outdated)"]` ), /Outdated/ )
         await page.click( report_button )
         await click_text( page, `dialog[open] button`, `Outdated · New report` )
-        await posted( request => request.path === `/api/sessions/bs-ask/report` && request.body.question === undefined && request.body.request_id !== first.body.request_id )
+        const fresh = await posted( request => request.path === `/api/sessions/bs-ask/report` && request.body.question === undefined && request.body.request_id !== first.body.request_id )
+        assert.equal( fresh.body.context?.length || 0, 0 )
         await page.waitForSelector( `[aria-label="Suggested follow-ups"]`, { timeout: 8_000 } )
         await page.waitForFunction( () => ![ ...document.querySelectorAll( `dialog[open] button` ) ].some( button => button.textContent.includes( `Outdated` ) ) )
+        // The fresh report lands under the conversation; it doesn't wipe it
+        assert.match( await text_of( page, `[aria-label="Side chat messages"]` ), /390px/ )
 
         // New chat clears the conversation and refills the default without asking
         const count = fixture.requests.filter( request => request.path === `/api/sessions/bs-ask/report` ).length

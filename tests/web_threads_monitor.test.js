@@ -540,6 +540,15 @@ describe( `status report`, () => {
         expect( prompts[1] ).toMatch( /No JSON/ )
         expect( runtime.state().report ).toMatchObject( { request_id: ID( 3 ), status: `done`, answer: `The API needs a token.` } )
 
+        // A first question (no chat yet) gets a direct answer too, not the sections
+        runtime.report( { request_id: ID( 4 ), question: `Is CI green?` } )
+        await Promise.resolve()
+        release()
+        await runtime.reporter.settled()
+        expect( prompts[2] ).toMatch( /Person: Is CI green\?/ )
+        expect( prompts[2] ).not.toMatch( /Conversation so far|"done"/ )
+        expect( runtime.state().report ).toMatchObject( { request_id: ID( 4 ), status: `done`, answer: `The API needs a token.` } )
+
         // Never typed into the pane
         expect( sent ).toEqual( [] )
     } )

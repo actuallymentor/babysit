@@ -47,15 +47,16 @@ export function use_report( session, progress = ``, prompt = `` ) {
     // Leaving the thread stops polling
     useEffect( () => () => controller_ref.current?.abort(), [] )
 
-    // A fresh report starts a fresh chat; a follow-up sends the chat so far
-    const run = async ( question, base ) => {
+    // `base` is the context the model gets, `shown` the chat it lands under: a plain
+    // report reads fresh (no context) but keeps the conversation on screen
+    const run = async ( question, base, shown = base ) => {
         // A ref, not state: two clicks in one render both see status `idle`
         if( !session || pending_ref.current ) return
         pending_ref.current = true
 
         const context = base.map( message => ( { role: message.role, text: message.role === `user` ? message.text : report_text( message.report ) } ) ).filter( message => message.text )
         last_ref.current = question || null
-        set_messages( [ ...base, { role: `user`, text: question || FIRST_QUESTION } ] )
+        set_messages( [ ...shown, { role: `user`, text: question || FIRST_QUESTION } ] )
         set_status( { status: `pending`, error: null } )
 
         // What the report will describe: progress as of the ask, so a change
@@ -83,14 +84,19 @@ export function use_report( session, progress = ``, prompt = `` ) {
         }
     }
 
-    // The unchanged default opener is a plain report: sections, and the Outdated stamp
     const ask = question => {
-        const plain = !question || !messages.length && question === FIRST_QUESTION
-        return plain ? run( undefined, [] ) : run( question, messages )
+        // A failed ask's unanswered bubble is not part of the conversation
+        const settled = status === `failed` ? messages.slice( 0, -1 ) : messages
+        if( question && ( settled.length || question !== FIRST_QUESTION ) ) return run( question, settled )
+        // No question, or the unchanged opener: a plain report (sections, the Outdated stamp)
+        return run( undefined, [], settled )
     }
 
     // Retry drops the unanswered bubble and asks the same thing again
-    const retry = () => run( last_ref.current, last_ref.current ? messages.slice( 0, -1 ) : [] )
+    const retry = () => {
+        const settled = messages.slice( 0, -1 )
+        return run( last_ref.current, last_ref.current ? settled : [], settled )
+    }
 
     // New chat: drop the conversation (the button waits out a pending answer,
     // since the monitor writes one at a time)
@@ -259,24 +265,15 @@ export function StatusReport( { report, agent, autofocus = false } ) {
     }, [ messages.length, status ] )
 
     // The opener comes selected: type to replace it, Enter to send it as is.
-    // Only on our own focus (open, New chat): a click places the caret as usual
-    const select_opener = () => {
-        const input = input_ref.current
-        if( input?.value === FIRST_QUESTION ) input.select()
-    }
-    // Runs before the Sheet's autofocus; focus() keeps the selection
-    useEffect( () => {
-        if( autofocus ) select_opener()
-    }, [] )
+    // The untouched opener comes selected (on focus and on a click or tap, which
+    // would otherwise drop the selection): type to replace it, Enter to send it as is
+    const select_opener = ( { target } ) => target.value === FIRST_QUESTION && target.select()
 
     // Desktop goes straight back into the opener; phones wait for a tap (no keyboard pop)
     const new_chat = () => {
         report.reset()
         set_question( FIRST_QUESTION )
-        if( autofocus ) requestAnimationFrame( () => {
-            input_ref.current?.focus()
-            select_opener()
-        } )
+        if( autofocus ) requestAnimationFrame( () => input_ref.current?.focus() )
     }
 
     const send = event => {
@@ -318,7 +315,7 @@ export function StatusReport( { report, agent, autofocus = false } ) {
         </Chat>
 
         <Ask onSubmit={ send }>
-            <input aria-label="Side chat question" data-autofocus={ autofocus || undefined } maxLength={ 2_000 } onChange={ event => set_question( event.target.value ) } placeholder={ report.started ? `Ask a follow-up…` : `Ask about this thread…` } ref={ input_ref } value={ question } />
+            <input aria-label="Side chat question" data-autofocus={ autofocus || undefined } maxLength={ 2_000 } onChange={ event => set_question( event.target.value ) } onClick={ select_opener } onFocus={ select_opener } placeholder={ report.started ? `Ask a follow-up…` : `Ask about this thread…` } ref={ input_ref } value={ question } />
             <Button $bare $icon aria-label="Send to side chat" disabled={ !question.trim() || status === `pending` } type="submit"><Send aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         </Ask>
 
