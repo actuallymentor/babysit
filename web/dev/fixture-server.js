@@ -309,6 +309,8 @@ const build_session = ( seed, now ) => {
         session_id: seed.id, babysit_id: seed.id, thread_id: seed.thread, forked_from: seed.forked_from || null,
         epoch: `ep-${ seed.id }`, name: seed.name, title: seed.title,
         agent: seed.agent, model: seed.model, effort: seed.effort, account: seed.account, modifiers: seed.modifiers,
+        // Restart-sheet prefill; legacy monitors publish none
+        launch: seed.legacy ? null : seed.launch || { ports: [], dns: `cf-malware`, env_exclude: null },
         // The monitor's loop verdict: idle rule or repeat item
         loop: Boolean( seed.loop || seed.modifiers.includes( `loop` ) ),
         directory: compact_directory( repo.path ), workspace: repo.key, repo_key: repo.key,
@@ -502,7 +504,12 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
         fleet: {
             version: `2.9.0`,
             host_kinds: [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `prefs`, `notify`, `ask`, `queue`, `account` ],
-            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options` ],
+            env_groups: [
+                { title: `GitHub`, keys: [ `GH_TOKEN`, `GITHUB_USER` ], default: true },
+                { title: `Cloudflare`, keys: [ `CF_API_TOKEN` ], default: true },
+                { title: `Stripe live`, keys: [ `STRIPE_SECRET_KEY` ], default: false },
+            ],
             roots: no_roots ? [] : [ `~/` ],
             repos: no_roots ? [] : REPOS.map( ( { key, path, name, recent } ) => ( { key, path, name, recent_at: recent ? iso( now, recent / MINUTE ) : null } ) ),
             presets: no_roots ? [] : [
@@ -544,7 +551,7 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
 const SUMMARY_KEYS = [
     `activity`, `actions`, `last_opened`, `parked`, `status`, `title`, `unread`,
     `babysit_id`, `blocked`, `capabilities`, `needs`, `loop`, `question`, `ready`, `stats`, `summary`, `thread_id`, `versions`,
-    `agent`, `attachment`, `container`, `directory`, `workspace`, `epoch`, `modifiers`, `name`, `revision`, `session_id`,
+    `agent`, `attachment`, `container`, `directory`, `workspace`, `epoch`, `modifiers`, `launch`, `name`, `revision`, `session_id`,
     `model`, `effort`, `account`, `repo_key`, `forked_from`, `preview`, `started_at`, `last_activity_at`,
 ]
 
@@ -824,6 +831,13 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         if( body.kind === `restart` ) {
             const session = by_babysit()
             Object.assign( session, { activity: `running`, status: null, needs: null, epoch: `ep-${ randomUUID().slice( 0, 8 ) }` } )
+            // Restart-sheet picks replace the switches (clone and host stay)
+            if( body.mode !== undefined ) {
+                const kept = session.modifiers.filter( modifier => [ `clone`, `host` ].includes( modifier ) )
+                const kinds = [ `adb`, `ios`, `mac`, `windows` ].filter( kind => body[ kind ] )
+                session.modifiers = [ ...kept, body.mode !== `regular` && body.mode, body.yolo && `yolo`, body.loop && `loop`, body.docker && `docker`, ...kinds, body.ignore_host_agents_md && `ignore-host-agents-md` ].filter( Boolean )
+                session.launch = { ports: ( body.ports || [] ).map( port => port.includes( `:` ) ? port : `${ port }:${ port }` ), dns: body.dns || null, env_exclude: body.env_exclude ?? null }
+            }
             add_entry( session.thread_id, `event`, `Restarted from the web`, { type: `restart` } )
             return { message: `Restarted ${ session.name }`, sessions: true, threads: [ session.thread_id ] }
         }

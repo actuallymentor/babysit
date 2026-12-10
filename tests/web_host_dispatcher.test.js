@@ -7,7 +7,7 @@ import { authorize_workspace, AuthorizationError, NO_ROOTS_MESSAGE, read_web_roo
 import { build_catalog, discover_repos, resolve_preset_path } from '../src/web_host/catalog.js'
 import { create_dispatcher } from '../src/web_host/dispatcher.js'
 import { REPLACED_MESSAGE } from '../src/web_host/fence.js'
-import { launch_argv, run_web_op } from '../src/web_host/op.js'
+import { launch_argv, restart_options_modes, run_web_op } from '../src/web_host/op.js'
 import { owned_argv } from '../src/web_host/spawn.js'
 import { begin_receipt, finish_receipt, read_receipt } from '../src/web_host/receipts.js'
 import { read_prefs, read_report_prompt } from '../src/web_host/prefs.js'
@@ -237,6 +237,16 @@ describe( `dispatcher`, () => {
         expect( world.ops ).toEqual( [] )
         expect( world.updates ).toEqual( [] )
         for( const id of [ ID( 3 ), ID( 4 ), ID( 5 ) ] ) expect( read_receipt( id, { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: REPLACED_MESSAGE } )
+    } )
+
+    it( `forwards restart-sheet options and continue to the restart op`, async () => {
+        const world = make_world()
+        world.sessions.push( { babysit_id: `b1`, agent: `claude`, original_pwd: world.repo, tmux_session: `babysit-b1` } )
+        world.live_state( `b1`, `e1` )
+        world.store.host_request( { kind: `restart`, babysit_id: `b1`, epoch: `e1`, mode: `regular`, docker: true, mac: true, ports: [ `3000` ], continue: true }, { request_id: ID( 40 ) } )
+        await world.settle()
+        const { result, ...op } = world.ops[0]
+        expect( op ).toEqual( { kind: `restart`, babysit_id: `b1`, epoch: `e1`, continue: true, options: { mode: `regular`, docker: true, mac: true, ports: [ `3000` ] } } )
     } )
 
     it( `turns each lifecycle kind into its operation`, async () => {
@@ -627,6 +637,43 @@ describe( `__web-op`, () => {
             flags: { force: false, detach: true, account: `work`, continue_prompt: false, no_continue: true },
             selected: `b1`, asked: false, menu: undefined, closed: `b1`,
         } )
+    } )
+
+    it( `restarts with the sheet's options: modes replace the stored switches, continue nudges`, async () => {
+        const { bridge, sessions, fence } = make_child()
+        Object.assign( sessions[0], { modifiers: [ `yolo`, `clone` ], ports: [ `3000:3000` ], dns: `google`, launch_spec: { args: [ `--model`, `opus` ] } } )
+        const seen = {}
+        await run_web_op( { kind: `restart`, babysit_id: `b1`, epoch: `e1`, continue: true, options: { mode: `regular`, yolo: false, docker: true, adb: true, ios: false, mac: true, windows: false, ports: [ `8080:80` ] } }, {
+            bridge_dir: bridge, fence,
+            close: async () => {},
+            restart: async ( cmd, seams ) => {
+                seen.flags = cmd.flags
+                seen.chosen = seams.choose()
+            },
+        } )
+        expect( seen.flags ).toMatchObject( { continue_prompt: true, no_continue: false } )
+        expect( seen.chosen.modes ).toMatchObject( {
+            yolo: false, docker: true, adb: true, ios: false, mac: true, windows: false,
+            // Fixed or untouched facts stay the session's
+            clone: true, host: false, sandbox: false, mudbox: false, ports: [ `8080:80` ], dns: `google`,
+        } )
+    } )
+
+    it( `builds restart modes from the session plus picks (devices alone, mode, env)`, () => {
+        const session = { agent: `codex`, modifiers: [ `yolo`, `docker`, `adb` ], ports: [ `3000:3000` ], env_exclude: [ `A` ], name: `api`, launch_spec: { log: `` } }
+        // Untouched: the session as it runs
+        expect( restart_options_modes( session, {} ) ).toMatchObject( { yolo: true, docker: true, adb: true, mac: false, ports: [ `3000:3000` ], env_exclude: [ `A` ], name: `api`, log: `` } )
+        // Devices alone grants or drops every kind
+        expect( restart_options_modes( session, { devices: true } ) ).toMatchObject( { adb: true, ios: true, mac: true, windows: true } )
+        expect( restart_options_modes( session, { devices: false } ) ).toMatchObject( { adb: false, ios: false, mac: false, windows: false } )
+        // Mudbox, an empty exclusion list (pass everything), new DNS
+        expect( restart_options_modes( session, { mode: `mudbox`, env_exclude: [], dns: `cf-general` } ) ).toMatchObject( { mudbox: true, sandbox: false, env_exclude: [], dns: `cf-general` } )
+    } )
+
+    it( `renders device, host-context, port and env flags for a web launch`, () => {
+        expect( launch_argv( { agent: `claude`, devices: true, mac: true, ignore_host_agents_md: true, ports: [ `3000`, `8080:80` ], env_exclude: [ `GH_TOKEN`, `CF_API_TOKEN` ] } ) )
+            .toEqual( [ `claude`, `--devices`, `--mac`, `--ignore-host-agents-md`, `--port=3000`, `--port=8080:80`, `--env-exclude=GH_TOKEN,CF_API_TOKEN` ] )
+        expect( launch_argv( { agent: `codex`, host: true, env_exclude: [] } ) ).toEqual( [ `codex`, `--host`, `--env-exclude=` ] )
     } )
 
     it( `launches detached with the pre-generated id, after re-authorizing`, async () => {

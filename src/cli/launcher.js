@@ -488,6 +488,19 @@ export const fork_from_menu = async ( {
 const RESTART_KEYS = [ ...Object.keys( flags_from_modifiers() ), `devices`, `name`, `ports`, `log`, `env_exclude`, `dns` ]
 
 /**
+ * The modes a restart resumes with: every switch the menu (or the web's
+ * restart sheet) produced, unchecked included.
+ * @param {Object} session - Stored session
+ * @param {Object} flags - parse_args flags of the chosen launch
+ * @returns {Object} Modes for cmd_resume
+ */
+export const restart_modes = ( session, flags ) => ( {
+    ...Object.fromEntries( RESTART_KEYS.map( key => [ key, flags[ key ] ] ) ),
+    // Clone cannot change, so the stored value stands (legacy clones lack the modifier)
+    clone: flags_from_modifiers( session.modifiers ).clone,
+} )
+
+/**
  * Launch menu for `babysit restart`, prefilled with the session as it runs.
  * The agent, the clone workspace and the runtime (host) are fixed, and Sandbox is refused (no
  * conversation storage); everything else may change.
@@ -527,8 +540,7 @@ export const restart_from_menu = async ( session, { account = false, menu = laun
     if( !chosen ) return null
 
     return {
-        // Clone cannot change, so the stored value stands (legacy clones lack the modifier)
-        modes: { ...Object.fromEntries( RESTART_KEYS.map( key => [ key, chosen.flags[ key ] ] ) ), clone: flags.clone },
+        modes: restart_modes( session, chosen.flags ),
         passthrough: chosen.passthrough,
         account: chosen.flags.account || false,
     }

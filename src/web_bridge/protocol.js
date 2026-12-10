@@ -79,6 +79,14 @@ export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 // Container DNS presets (src/docker/dns.js)
 export const DNS = [ `cf-malware`, `cf-general`, `host`, `google` ]
+// Device kinds a launch can grant one by one (src/devices/kinds.js); `devices` grants all
+export const DEVICE_KINDS = [ `adb`, `ios`, `mac`, `windows` ]
+// Switches a web launch or restart may set (fleet `host_features` has `launch_options`)
+export const LAUNCH_SWITCHES = [ `yolo`, `clone`, `loop`, `docker`, `devices`, ...DEVICE_KINDS, `ignore_host_agents_md`, `host` ]
+// A restart keeps agent, clone and runtime; the rest may change
+export const RESTART_SWITCHES = LAUNCH_SWITCHES.filter( key => ![ `clone`, `host` ].includes( key ) )
+const PORT = /^\d{1,5}(?::\d{1,5})?$/
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 export const NOTIFY_LEVELS = [ `needs`, `turn`, `mute` ]
 export const ASK_OPS = [ `respond`, `dismiss` ]
 export const DELIVER = [ `idle`, `now` ]
@@ -458,12 +466,12 @@ export const validate_monitor_request = request => {
 // ── Host requests ───────────────────────────────────────────────────
 
 const HOST_SHAPES = {
-    launch: [ [ `repo_key`, `agent` ], [ `mode`, `yolo`, `clone`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `preset_id` ] ],
+    launch: [ [ `repo_key`, `agent` ], [ `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns`, `message`, `preset_id` ] ],
     close: [ [ `babysit_id`, `epoch` ], [] ],
     resume: [ [ `thread_id` ], [] ],
     recover: [ [ `babysit_id` ], [] ],
     dismiss: [ [ `babysit_id` ], [] ],
-    restart: [ [ `babysit_id`, `epoch` ], [ `force` ] ],
+    restart: [ [ `babysit_id`, `epoch` ], [ `force`, `mode`, ...RESTART_SWITCHES, `ports`, `env_exclude`, `account`, `dns`, `continue` ] ],
     freeze: [ [ `babysit_id`, `epoch` ], [ `unfreeze` ] ],
     archive: [ [ `babysit_id`, `epoch` ], [] ],
     wake: [ [ `thread_id` ], [ `text`, `wake_at` ] ],
@@ -474,6 +482,19 @@ const HOST_SHAPES = {
     notify: [ [ `thread_id`, `level` ], [] ],
     ask: [ [ `ask_id`, `op` ], [ `text`, `deliver` ] ],
     queue: [ [ `thread_id`, `op` ], [ `item`, `item_id`, `to`, `resolution` ] ],
+}
+
+/**
+ * Values shared by launch and restart: mode, account, DNS, ports, env exclusions.
+ * @param {Object} request - Host request
+ */
+const checked_launch_options = request => {
+    if( request.mode !== undefined && !is_one_of( request.mode, MODES ) ) fail( `Unsupported mode` )
+    if( request.account !== undefined ) checked_name( request.account, `Account` )
+    if( request.dns !== undefined && !is_one_of( request.dns, DNS ) ) fail( `Unsupported DNS preset` )
+    const { ports, env_exclude } = request
+    if( ports !== undefined && ( !Array.isArray( ports ) || ports.length > 32 || !ports.every( port => typeof port === `string` && PORT.test( port ) ) ) ) fail( `Invalid ports` )
+    if( env_exclude !== undefined && ( !Array.isArray( env_exclude ) || env_exclude.length > 256 || !env_exclude.every( key => typeof key === `string` && ENV_NAME.test( key ) ) ) ) fail( `Invalid env exclusions` )
 }
 
 /**
@@ -496,19 +517,19 @@ export const validate_host_request = request => {
     for( const key of [ `babysit_id`, `epoch`, `thread_id`, `repo_key`, `preset_id`, `ask_id` ] ) {
         if( request[ key ] !== undefined && !is_identifier( request[ key ] ) ) fail( `Invalid ${ key.replace( `_`, ` ` ) }` )
     }
-    for( const key of [ `yolo`, `clone`, `loop`, `docker`, `force`, `unfreeze` ] ) {
-        if( request[ key ] !== undefined && typeof request[ key ] !== `boolean` ) fail( `Invalid ${ key }` )
+    for( const key of [ ...LAUNCH_SWITCHES, `force`, `unfreeze`, `continue` ] ) {
+        if( request[ key ] !== undefined && typeof request[ key ] !== `boolean` ) fail( `Invalid ${ key.replaceAll( `_`, ` ` ) }` )
     }
+    if( kind === `launch` || kind === `restart` ) checked_launch_options( request )
 
     if( kind === `launch` ) {
         if( !is_one_of( request.agent, AGENTS ) ) fail( `Unsupported agent` )
-        if( request.mode !== undefined && !is_one_of( request.mode, MODES ) ) fail( `Unsupported mode` )
         if( request.clone && request.mode && request.mode !== `regular` ) fail( `Clone needs regular mode` )
         if( request.name !== undefined ) checked_name( request.name )
-        if( request.account !== undefined ) checked_name( request.account, `Account` )
-        if( request.dns !== undefined && !is_one_of( request.dns, DNS ) ) fail( `Unsupported DNS preset` )
         if( request.message !== undefined ) checked_text( request.message )
     }
+    // Sandbox mounts no conversation storage: the resumed agent would start blank
+    if( kind === `restart` && request.mode === `sandbox` ) fail( `Sandbox has no conversation storage; a restart would lose the conversation` )
     if( kind === `wake` ) {
         if( request.text !== undefined ) checked_text( request.text, { what: `Message` } )
         // null clears a scheduled wake; a time sets one

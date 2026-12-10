@@ -538,6 +538,12 @@ export const create_web_bridge = ( {
         model: launch_flag( session.launch_spec?.args, `model` ),
         effort: launch_flag( session.launch_spec?.args, `effort` ),
         started_at: typeof session.started_at === `string` ? session.started_at : null,
+        // What the web's restart sheet prefills beyond the modifiers (2.38.0)
+        launch: {
+            ports: Array.isArray( session.ports ) ? session.ports.filter( port => typeof port === `string` ).slice( 0, 32 ) : [],
+            dns: typeof session.dns === `string` ? session.dns : null,
+            env_exclude: Array.isArray( session.env_exclude ) ? session.env_exclude.filter( key => typeof key === `string` ).slice( 0, 256 ) : null,
+        },
         // The parent's thread, so the web can nest forks under it
         forked_from: ( () => {
             if( !session.forked_from ) return null

@@ -3,12 +3,12 @@ import { useLocation } from 'react-router-dom'
 import { Check, ChevronDown, FolderGit2, Rocket, Search, Sparkles, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
-import { Meter } from '../atoms/Meter.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
-import { Switch } from '../atoms/Switch.jsx'
+import { LaunchOptions } from '../molecules/LaunchOptions.jsx'
 import { launch, set_ui, toast } from '../../modules/store.js'
+import { HOST_AGENTS, launch_defaults, legacy_fields, request_fields } from '../../modules/launch_options.js'
 import { use_model } from '../../modules/triage.js'
 import { AGENT_NAMES, ago, shortcut_hint } from '../../modules/format.js'
 
@@ -144,90 +144,6 @@ const PresetMenu = styled.div`
     > div button small { color: var(--muted); font-size: 0.75rem; margin-left: auto; padding-left: 0.75rem; }
 `
 
-// One line saying what will launch; expands in place to every option
-const Options = styled.div`
-    border: 1px solid var(--line);
-    border-radius: 0.5rem;
-
-    > button {
-        align-items: center;
-        background: none;
-        border: 0;
-        border-radius: 0.5rem;
-        color: var(--text);
-        cursor: pointer;
-        display: flex;
-        font: inherit;
-        gap: 0.75rem;
-        min-height: 2.75rem;
-        padding: 0 0.75rem;
-        text-align: left;
-        width: 100%;
-    }
-    > button:hover { background: var(--hover); }
-    > button b { font-size: 0.875rem; }
-    > button span { color: var(--muted); flex: 1; font-size: 0.875rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    > button svg { color: var(--muted); flex-shrink: 0; height: 1rem; transition: transform 160ms ease; width: 1rem; }
-    > button[aria-expanded='true'] svg { transform: rotate(180deg); }
-    > div { border-top: 1px solid var(--line); display: grid; gap: 1rem; padding: 0.75rem; }
-`
-
-const Switches = styled.div`
-    display: grid;
-    gap: 0 1.5rem;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-`
-
-const Accounts = styled.div`
-    display: grid;
-    gap: 0.375rem;
-
-    button {
-        align-items: center;
-        background: var(--surface);
-        border: 1px solid var(--line);
-        border-radius: 0.5rem;
-        color: var(--text);
-        cursor: pointer;
-        display: grid;
-        gap: 0.25rem 0.75rem;
-        grid-template-columns: minmax(5rem, auto) minmax(3rem, 1fr) auto;
-        padding: 0.5rem 0.75rem;
-        text-align: left;
-    }
-    button[aria-checked='true'] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--halo); }
-    button small { color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
-`
-
-// DNS presets: label, servers; a 2×2 grid
-const DnsChoices = styled.div`
-    display: grid;
-    gap: 0.375rem;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-
-    button {
-        background: var(--surface);
-        border: 1px solid var(--line);
-        border-radius: 0.5rem;
-        color: var(--text);
-        cursor: pointer;
-        display: grid;
-        gap: 0.125rem;
-        padding: 0.5rem 0.75rem;
-        text-align: left;
-    }
-    button[aria-checked='true'] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--halo); }
-    button small { color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
-`
-
-// Container resolvers (src/docker/dns.js); the first is the default
-const DNS = [
-    [ `cf-malware`, `CF Malware Blocked`, `1.1.1.2, 1.0.0.2` ],
-    [ `cf-general`, `CF General`, `1.1.1.1, 1.0.0.1` ],
-    [ `host`, `Host default`, `Host network's DNS` ],
-    [ `google`, `Google DNS`, `8.8.8.8, 8.8.4.4` ],
-]
-
 // Launch stays in view however long the sheet gets
 const Footer = styled.div`
     align-items: center;
@@ -258,11 +174,6 @@ const Code = styled.pre`
     margin: 0;
     padding: 0.75rem;
 `
-
-const MODES = [ [ `regular`, `Regular` ], [ `sandbox`, `Sandbox` ], [ `mudbox`, `Mudbox` ] ]
-
-// Busiest window decides headroom: a 90%-used weekly limit blocks a fresh 5-hour one
-const used_of = entry => Math.max( 0, ...( entry.limits || [] ).map( limit => limit.used_percent ?? ( limit.remaining_percent !== null && limit.remaining_percent !== undefined ? 100 - limit.remaining_percent : 0 ) ) )
 
 // Recents first, then alphabetical
 const by_recency = ( first, second ) => ( second.recent_at || 0 ) - ( first.recent_at || 0 ) || first.name.localeCompare( second.name )
@@ -519,8 +430,8 @@ function Presets( { presets, value, change } ) {
 
 /**
  * New thread: repo (preselected from the open thread or the most recent one),
- * first message, agent, then everything rarer behind one Options line: mode,
- * YOLO/Clone/Loop/Docker, the account with most headroom and DNS. Launch sits
+ * first message, agent, then mode and switch chips (YOLO, Clone, Loop, Docker,
+ * Devices) in view; Advanced holds AGENTS.md, host, ports, env, account, DNS. Launch sits
  * in a sticky footer; ⌘/Ctrl+Enter or ⌘/Ctrl+S launches from anywhere. One `launch` request;
  * the page stays put and the thread appears in the sidebar and board right away.
  * @param {Object} props
@@ -540,13 +451,9 @@ export function NewThreadSheet( { prefill } ) {
     const [ repo_key, set_repo_key ] = useState( likely )
     const [ agent, set_agent ] = useState( `claude` )
     const [ message, set_message ] = useState( `` )
-    const [ mode, set_mode ] = useState( `regular` )
-    const [ flags, set_flags ] = useState( { yolo: true, clone: true, loop: false, docker: false } )
+    const [ options, set_options ] = useState( launch_defaults )
     const [ name, set_name ] = useState( `` )
     const [ preset_id, set_preset_id ] = useState( null )
-    const [ account, set_account ] = useState( null )
-    const [ dns, set_dns ] = useState( DNS[ 0 ][ 0 ] )
-    const [ expanded, set_expanded ] = useState( false )
     const [ busy, set_busy ] = useState( false )
 
     const close = () => set_ui( { sheet: null } )
@@ -572,24 +479,12 @@ export function NewThreadSheet( { prefill } ) {
     }, [ likely, repos.length ] )
 
     const accounts = ( usage?.agents || [] ).filter( entry => entry.agent === agent && entry.status !== `unauthenticated` )
-    const auto = [ ...accounts ].sort( ( first, second ) => used_of( first ) - used_of( second ) )[ 0 ]
-    const chosen = accounts.find( entry => entry.account === account ) || auto
+    // Dispatchers before 2.38.0 refuse devices, host, ports and env keys
+    const rich = Boolean( fleet?.host_features?.includes( `launch_options` ) )
     // Every preset: this repo's first, others labelled with their repo (picking one switches repo)
     const presets = ( fleet?.presets || [] )
         .map( preset => ( { ...preset, repo_label: preset.repo_key === known_repo?.key ? null : repos.find( repo => repo.key === preset.repo_key )?.name } ) )
         .sort( ( first, second ) => Boolean( first.repo_label ) - Boolean( second.repo_label ) )
-    const clone = mode === `regular` && flags.clone
-
-    const summary = [
-        MODES.find( ( [ value ] ) => value === mode )[ 1 ],
-        flags.yolo && `YOLO`,
-        clone && `Clone`,
-        flags.loop && `Loop`,
-        flags.docker && `Docker`,
-        chosen?.account && `${ chosen.account }${ account ? `` : ` (auto)` }`,
-        // Only a non-default resolver is worth a word
-        dns !== DNS[ 0 ][ 0 ] && DNS.find( ( [ value ] ) => value === dns )[ 1 ],
-    ].filter( Boolean ).join( ` · ` )
 
     const submit = async event => {
         event.preventDefault()
@@ -598,17 +493,10 @@ export function NewThreadSheet( { prefill } ) {
         const fields = {
             repo_key: known_repo.key,
             agent,
-            mode,
-            yolo: flags.yolo,
-            clone,
-            loop: flags.loop,
-            docker: flags.docker,
+            ...rich ? request_fields( options ) : legacy_fields( options ),
             ...name.trim() && { name: name.trim() },
             ...message.trim() && { message },
             ...preset_id && { preset_id },
-            ...account && chosen?.account && { account: chosen.account },
-            // The default is the host's own; an older dispatcher would refuse the key
-            ...dns !== DNS[ 0 ][ 0 ] && { dns },
         }
         try {
             // Stays on this page: the thread shows up in the sidebar and board as Starting…
@@ -671,7 +559,7 @@ export function NewThreadSheet( { prefill } ) {
             <Row>
                 <Field><span>Agent</span><Segmented change={ value => {
                     set_agent( value )
-                    set_account( null )
+                    set_options( { ...options, account: null, ...!HOST_AGENTS.includes( value ) && { host: false } } )
                 } } label="Agent" options={ [ [ `claude`, `Claude` ], [ `codex`, `Codex` ], [ `opencode`, `OpenCode` ], [ `antigravity`, `Antigravity` ] ] } value={ agent }
                 /></Field>
                 { presets.length > 0 && <Presets change={ preset => {
@@ -681,48 +569,8 @@ export function NewThreadSheet( { prefill } ) {
                 /> }
             </Row>
 
-            { /* Everything rarer, summarised on one line */ }
-            <Options>
-                <button aria-controls="launch-options" aria-expanded={ expanded } onClick={ () => set_expanded( !expanded ) } type="button">
-                    <b>Options</b><span>{ summary }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
-                </button>
-                { expanded && <div id="launch-options">
-                    <Field><span>Mode</span><Segmented change={ set_mode } label="Mode" options={ MODES } value={ mode } /></Field>
-
-                    <Switches>
-                        <Switch change={ yolo => set_flags( { ...flags, yolo } ) } checked={ flags.yolo } hint="Skip permission prompts" label="YOLO" />
-                        <Switch change={ clone => set_flags( { ...flags, clone } ) } checked={ clone } disabled={ mode !== `regular` } hint={ mode === `regular` ? `Work in a fresh clone` : `Regular mode only` } label="Clone" />
-                        <Switch change={ loop => set_flags( { ...flags, loop } ) } checked={ flags.loop } hint="Seed a repeat-on-idle item" label="Loop" />
-                        <Switch change={ docker => set_flags( { ...flags, docker } ) } checked={ flags.docker } hint="Docker access inside" label="Docker" />
-                    </Switches>
-
-                    { /* Account: most headroom wins unless overridden */ }
-                    { accounts.length > 0 && <Field>
-                        <span id="account-label">Account { !account && <small style={ { color: `var(--muted)`, fontWeight: 400 } }>· auto-picked, tap to override</small> }</span>
-                        <Accounts aria-labelledby="account-label" role="radiogroup">
-                            { accounts.map( entry => {
-                                const used = used_of( entry )
-                                return <button aria-checked={ entry === chosen } key={ `${ entry.account }-${ entry.provider }` } onClick={ () => set_account( entry.account ) } role="radio" type="button">
-                                    <span>{ entry.account || AGENT_NAMES[ agent ] }</span>
-                                    <Meter label={ `${ entry.account } used` } percent={ used } />
-                                    <small>{ Math.round( used ) }% used</small>
-                                </button>
-                            } ) }
-                        </Accounts>
-                    </Field> }
-
-                    { /* DNS: malware-blocking Cloudflare unless picked otherwise */ }
-                    <Field>
-                        <span id="dns-label">DNS</span>
-                        <DnsChoices aria-labelledby="dns-label" role="radiogroup">
-                            { DNS.map( ( [ value, label, servers ] ) => <button aria-checked={ dns === value } key={ value } onClick={ () => set_dns( value ) } role="radio" type="button">
-                                <span>{ label }</span>
-                                <small>{ servers }</small>
-                            </button> ) }
-                        </DnsChoices>
-                    </Field>
-                </div> }
-            </Options>
+            { /* Switches as chips, always in view; rarer flags behind Advanced */ }
+            <LaunchOptions accounts={ accounts } agent={ agent } change={ set_options } env_groups={ fleet.env_groups } options={ options } rich={ rich } />
 
             <Footer>
                 <span>{ known_repo ? <>In { known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span>

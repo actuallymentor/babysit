@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.38.0 — 2026-12-10
+
+### Added
+- Web (0.64.0): Restart opens a restart sheet prefilled with the session's switches: mode (no Sandbox), YOLO, Loop, Docker, Devices, AGENTS.md, ports, env groups, DNS, account, plus "Continue after restart". Agent, clone and runtime show as fixed; Enter restarts. Restart all keeps each session's own switches
+- Web: New thread and restart share chip switches in view (YOLO, Clone, Loop, Docker, Devices); Devices turns on every kind, kind chips (Android, iOS, Mac, Windows) show while not all are on, with an n/4 count. Advanced holds No host AGENTS.md, Host runtime (Claude/Codex), ports (chip input, validated), `~/.babysitrc` env groups (names only), account and DNS
+- Host requests: `launch` takes `devices`/`adb`/`ios`/`mac`/`windows`, `ignore_host_agents_md`, `host`, `ports`, `env_exclude`; `restart` takes the same switches (not clone/host/sandbox) plus `ports`, `env_exclude`, `dns`, `account`, `continue`. The dispatcher advertises `host_features: launch_options` and publishes `env_groups`; against an older host the web keeps the old four switches and an instant restart
+- Monitors publish `launch: { ports, dns, env_exclude }` for the restart sheet; sessions from older monitors keep those unless you change them
+
 ## 2.37.0 — 2026-12-10
 
 ### Added

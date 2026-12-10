@@ -9,6 +9,7 @@ import { log } from '../utils/log.js'
 import { read_web_roots } from './authorize.js'
 import { build_catalog } from './catalog.js'
 import { cached_catalog, create_dispatcher } from './dispatcher.js'
+import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { create_publisher } from './publisher.js'
 import { prune_receipts } from './receipts.js'
 import { detect_scope, spawn_owned } from './spawn.js'
@@ -81,6 +82,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
 
     const publisher = create_publisher( {
         bridge_dir, roots, sessions, live_tmux, catalog,
+        env_groups: () => read_babysitrc_groups().map( ( { title, keys, default: on } ) => ( { title, keys, default: on } ) ),
         recover_candidates: () => capture_json( [ ...command, `recover`, `--dry-run`, `--json` ] ),
     } )
     const dispatcher = create_dispatcher( {

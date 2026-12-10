@@ -747,12 +747,12 @@ try {
         assert.match( await text_of( page, `[aria-label="Running turn"]` ), /Working[\s\S]*You: Add retry logging/ )
     } )
 
-    await step( `new thread sheet: DNS under Options, malware-blocked by default`, async () => {
+    await step( `new thread sheet: DNS under Advanced, malware-blocked by default`, async () => {
         await go( page, `/` )
         await page.waitForSelector( `#needs-heading` )
         await page.keyboard.press( `c` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
-        await page.click( `dialog [aria-controls="launch-options"]` )
+        await page.$eval( `dialog [aria-controls="launch-advanced"]`, button => button.click() )
         await page.waitForSelector( `dialog [aria-labelledby="dns-label"] [role="radio"]` )
         const checked = await page.$eval( `dialog [aria-labelledby="dns-label"] [aria-checked="true"]`, element => element.innerText )
         assert.match( checked, /CF Malware Blocked\s+1\.1\.1\.2, 1\.0\.0\.2/ )
@@ -760,10 +760,119 @@ try {
         assert.deepEqual( labels, [ `CF Malware Blocked`, `CF General`, `Host default`, `Google DNS` ] )
         await click_text( page, `dialog [aria-labelledby="dns-label"] [role="radio"]`, `Google DNS` )
         // A non-default pick shows in the Options summary
-        await page.waitForFunction( () => document.querySelector( `dialog [aria-controls="launch-options"]` ).textContent.includes( `Google DNS` ) )
+        await page.waitForFunction( () => document.querySelector( `dialog [aria-controls="launch-advanced"]` ).textContent.includes( `Google DNS` ) )
         await click_text( page, `dialog button`, `Launch` )
         const launch = await posted( request => request.body?.kind === `launch` && request.body.dns )
         assert.equal( launch.body.dns, `google` )
+    } )
+
+    // Switch chips in the open; Devices = every kind, kinds show while it is not all
+    const switches = tab => tab.$$eval( `dialog [aria-label="Switches"] button`, buttons => buttons.map( button => button.textContent.trim() + ( button.getAttribute( `aria-pressed` ) === `true` ? `*` : `` ) ) )
+    const press_chip = ( tab, label ) => tab.$$eval( `dialog [role="group"] button`, ( buttons, wanted ) => buttons.find( button => button.textContent.trim().replace( /\d\/4$/, `` ) === wanted ).click(), label )
+
+    await step( `new thread sheet: switch chips, Devices folds its kinds, Advanced carries AGENTS.md, ports and env`, async () => {
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading` )
+        await page.keyboard.press( `c` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
+        await page.keyboard.press( `Enter` )
+        assert.deepEqual( await switches( page ), [ `YOLO*`, `Clone*`, `Loop`, `Docker`, `Devices`, `Android`, `iOS`, `Mac`, `Windows` ] )
+
+        // Two kinds: Devices counts them; all four fold into Devices; Devices again clears
+        await press_chip( page, `Android` )
+        await press_chip( page, `Mac` )
+        assert.deepEqual( ( await switches( page ) ).slice( 4 ), [ `Devices2/4`, `Android*`, `iOS`, `Mac*`, `Windows` ] )
+        await press_chip( page, `iOS` )
+        await press_chip( page, `Windows` )
+        assert.deepEqual( ( await switches( page ) ).slice( 4 ), [ `Devices*` ] )
+        await press_chip( page, `Devices` )
+        assert.deepEqual( ( await switches( page ) ).slice( 4 ), [ `Devices`, `Android`, `iOS`, `Mac`, `Windows` ] )
+        await press_chip( page, `Devices` )
+        // The hint line names the chip last touched
+        assert.match( await text_of( page, `dialog [aria-live="polite"]` ), /Devices · Every device kind/ )
+
+        // Advanced: AGENTS.md chip, a port (bad one refused inline), env group off
+        await page.$eval( `dialog [aria-controls="launch-advanced"]`, button => button.click() )
+        await press_chip( page, `No host AGENTS.md` )
+        // Ignoring host setup drops ~/.babysitrc too: no env chips; back on for the env pick
+        assert.equal( await page.$( `dialog #env-label` ), null )
+        await press_chip( page, `No host AGENTS.md` )
+        await page.type( `dialog [aria-label="Add port"]`, `70000` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForFunction( () => document.querySelector( `dialog [role="alert"]` )?.textContent.includes( `1–65535` ) )
+        await page.$eval( `dialog [aria-label="Add port"]`, input => input.select() )
+        await page.keyboard.type( `8080:80` )
+        // Enter adds the port; it never launches
+        await page.keyboard.press( `Enter` )
+        await page.waitForFunction( () => document.querySelector( `dialog [aria-label="Remove port 8080:80"]` ) )
+        assert.equal( host_posts( `launch` ).filter( request => request.body.ports ).length, 0 )
+        await press_chip( page, `Cloudflare` )
+        assert.match( await text_of( page, `dialog [aria-controls="launch-advanced"]` ), /ports 8080:80 · 2 env excluded/ )
+
+        // Host runtime turns off what a container brings
+        await press_chip( page, `Host runtime` )
+        assert.equal( await page.$eval( `dialog [aria-label="Switches"] button[title="Not with Host runtime"]`, button => button.disabled ), true )
+        await press_chip( page, `Host runtime` )
+
+        await click_text( page, `dialog button`, `Launch` )
+        const launch = await posted( request => request.body?.kind === `launch` && request.body.ports )
+        assert.deepEqual( launch.body.ports, [ `8080:80` ] )
+        assert.deepEqual( launch.body.env_exclude, [ `STRIPE_SECRET_KEY`, `CF_API_TOKEN` ] )
+        assert.equal( launch.body.adb, true )
+        assert.equal( launch.body.windows, true )
+        assert.equal( launch.body.ignore_host_agents_md, false )
+        assert.equal( launch.body.host, false )
+    } )
+
+    await step( `restart opens a sheet prefilled with the session; Enter restarts with the picks`, async () => {
+        await go( page, `/t/th-question` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        await page.keyboard.down( COMMAND )
+        await page.keyboard.press( `k` )
+        await page.keyboard.up( COMMAND )
+        await page.keyboard.type( `Restart` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForSelector( `dialog[open] [aria-label="Switches"]` )
+        assert.match( await text_of( page, `dialog[open] h2` ), /Restart · alibterize-deepseek/ )
+        // Clone and runtime are fixed: no Clone chip, no Sandbox
+        assert.deepEqual( await switches( page ), [ `YOLO*`, `Loop`, `Docker`, `Devices`, `Android`, `iOS`, `Mac`, `Windows` ] )
+        assert.doesNotMatch( await text_of( page, `dialog[open] [aria-label="Mode"]` ), /Sandbox/ )
+        await page.waitForFunction( () => document.activeElement?.textContent.trim() === `Restart` )
+
+        await press_chip( page, `Docker` )
+        await press_chip( page, `Mac` )
+        await page.$eval( `dialog[open] input[role="switch"]`, input => input.click() )
+        await page.$eval( `dialog[open] button[type="submit"]`, button => button.focus() )
+        await page.keyboard.press( `Enter` )
+        const restart = await posted( request => request.body?.kind === `restart` && request.body.mac )
+        assert.equal( restart.body.babysit_id, `bs-question` )
+        assert.equal( restart.body.docker, true )
+        assert.equal( restart.body.yolo, true )
+        assert.equal( restart.body.adb, false )
+        assert.equal( restart.body.continue, true )
+        // Known launch facts go back as they were; clone and host never travel on a restart
+        assert.deepEqual( restart.body.ports, [] )
+        assert.equal( restart.body.dns, `cf-malware` )
+        assert.equal( `clone` in restart.body, false )
+        assert.equal( `host` in restart.body, false )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+    } )
+
+    await step( `restart on an older dispatcher (no launch_options) restarts at once, no sheet`, async () => {
+        fixture.set_fleet( { host_features: [ `prompts`, `sections`, `loop_countdown`, `muted` ] } )
+        await go( page, `/t/th-question` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        const before = host_posts( `restart` ).length
+        await page.keyboard.down( COMMAND )
+        await page.keyboard.press( `k` )
+        await page.keyboard.up( COMMAND )
+        await page.keyboard.type( `Restart` )
+        await page.keyboard.press( `Enter` )
+        const sent = await posted( request => request.body?.kind === `restart` && !( `mode` in request.body ) )
+        assert.equal( host_posts( `restart` ).length, before + 1 )
+        assert.equal( await page.$( `dialog[open] [aria-label="Switches"]` ), null )
+        assert.deepEqual( Object.keys( sent.body ).filter( key => ![ `protocol`, `request_id`, `created_at` ].includes( key ) ).sort(), [ `babysit_id`, `epoch`, `kind` ] )
+        fixture.set_fleet( { host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options` ] } )
     } )
 
     await step( `new thread sheet: a long repo name truncates, never widens the sheet (desktop and phone)`, async () => {

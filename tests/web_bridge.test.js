@@ -580,7 +580,7 @@ describe( `per-session web bridge`, () => {
             `actions`, `activity`, `agent`, `attachment`, `container`, `directory`, `epoch`, `last_message`, `workspace`,
             `modifiers`, `name`, `protocol`, `raw_screen`, `results`, `revision`, `session_id`, `updated_at`,
             `last_opened`, `unread`, `parked`, `status`, `title`, `capabilities`, `thread_id`, `babysit_id`,
-            `repo_key`, `model`, `effort`, `account`, `started_at`, `forked_from`, `preview`, `last_activity_at`,
+            `repo_key`, `model`, `effort`, `account`, `started_at`, `forked_from`, `preview`, `last_activity_at`, `launch`,
         ].sort() )
         expect( state ).toMatchObject( {
             protocol: 1,
@@ -595,6 +595,8 @@ describe( `per-session web bridge`, () => {
             raw_screen: `# Result\n\nDone`,
             revision: 1,
         } )
+        // Restart-sheet prefill: ports, DNS and env exclusions, never paths or values
+        expect( state.launch ).toEqual( { ports: [], dns: null, env_exclude: null } )
         expect( state.tmux_session ).toBeUndefined()
         expect( state.pwd ).toBeUndefined()
 

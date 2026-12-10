@@ -27,6 +27,21 @@ const HOST_FILES = [ `fleet`, `prefs`, `asks`, `brief`, `results` ]
 const BLOCKED_REASONS = [ `dialog`, `auth`, `limit`, `continuation`, `background`, `unknown` ]
 const NEEDS = [ `question`, `ask`, `stuck`, `auth`, `done`, `dry` ]
 // Keys every monitor since the key pad accepts; anything else needs `typing`
+/**
+ * Launch facts a monitor publishes for the restart sheet.
+ * @param {*} raw - Published `launch`
+ * @returns {{ ports: string[], dns: string|null, env_exclude: string[]|null }|null}
+ */
+const normalize_launch = raw => {
+    if( !raw || typeof raw !== `object` ) return null
+    const strings = ( value, max, pattern ) => Array.isArray( value ) ? value.filter( item => typeof item === `string` && pattern.test( item ) ).slice( 0, max ) : null
+    return {
+        ports: strings( raw.ports, 32, /^\d{1,5}:\d{1,5}$/ ) || [],
+        dns: typeof raw.dns === `string` && /^[a-z-]{1,20}$/.test( raw.dns ) ? raw.dns : null,
+        env_exclude: strings( raw.env_exclude, 256, /^[A-Za-z_][A-Za-z0-9_]{0,127}$/ ),
+    }
+}
+
 const LEGACY_KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c` ]
 const QUEUE_ITEM_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
 const PLAN_STATUSES = [ `pending`, `active`, `done` ]
@@ -239,6 +254,7 @@ const state_summary = state => ( {
     workspace: state.workspace,
     epoch: state.epoch,
     modifiers: state.modifiers,
+    launch: state.launch,
     name: state.name,
     revision: state.revision,
     session_id: state.session_id,
@@ -296,6 +312,8 @@ const normalize_state = parsed => {
         title: short_text( parsed.title ),
         unread: parsed.unread === true,
         modifiers: Array.isArray( parsed.modifiers ) ? parsed.modifiers.filter( value => typeof value === `string` ).slice( 0, 12 ) : [],
+        // Restart-sheet prefill; null from monitors before 2.38.0
+        launch: normalize_launch( parsed.launch ),
         name: typeof parsed.name === `string` ? parsed.name : parsed.session_id,
         protocol: 1,
         raw_screen: typeof parsed.raw_screen === `string` ? parsed.raw_screen : ``,

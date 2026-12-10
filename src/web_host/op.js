@@ -1,6 +1,8 @@
 import { isAbsolute } from 'path'
 
+import { restart_modes } from '../cli/launcher.js'
 import { parse_args } from '../cli/parse.js'
+import { flags_from_modifiers } from '../cli/registry.js'
 import { cmd_start } from '../cli/start.js'
 import { close_session, cmd_recover } from '../cli/recover.js'
 import { cmd_restart } from '../cli/restart.js'
@@ -12,7 +14,7 @@ import { archive_thread, unarchive_thread } from '../threads/archive.js'
 import { THREADS_DIR } from '../utils/paths.js'
 import { write_atomic_json } from '../web_bridge/files.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
-import { IDENTIFIER } from '../web_bridge/protocol.js'
+import { DEVICE_KINDS, IDENTIFIER, LAUNCH_SWITCHES } from '../web_bridge/protocol.js'
 import { authorize_workspace, read_web_roots } from './authorize.js'
 import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
 
@@ -27,7 +29,7 @@ import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
  *   launch   { workspace, agent, mode, yolo, clone, loop, docker, name?, account?, dns?, config_path?, babysit_id }
  *   close    { babysit_id, epoch }
  *   archive  { babysit_id, epoch, thread_id }          close + keep (clone, transcript, queue)
- *   restart  { babysit_id, epoch, force?, account? }   (`account` requests land here)
+ *   restart  { babysit_id, epoch, force?, account?, continue?, options? }   (`account` requests land here)
  *   freeze   { babysit_id, epoch, unfreeze? }
  *   resume   { babysit_id }                              latest launch of a dormant thread
  *   recover  { babysit_id }
@@ -70,12 +72,50 @@ export const closed_anyway = async ( babysit_id, { load = load_exact, inspect = 
 export const launch_argv = op => [
     op.agent,
     ...op.mode === `sandbox` ? [ `--sandbox` ] : op.mode === `mudbox` ? [ `--mudbox` ] : [],
-    ...[ `yolo`, `clone`, `loop`, `docker` ].filter( flag => op[ flag ] ).map( flag => `--${ flag }` ),
+    ...LAUNCH_SWITCHES.filter( flag => op[ flag ] ).map( flag => `--${ flag.replaceAll( `_`, `-` ) }` ),
+    ...( op.ports || [] ).map( port => `--port=${ port }` ),
+    // An empty list is meaningful: pass every ~/.babysitrc variable
+    ...Array.isArray( op.env_exclude ) ? [ `--env-exclude=${ op.env_exclude.join( `,` ) }` ] : [],
+    ...typeof op.log === `string` ? [ `--log=${ op.log }` ] : [],
     ...op.name ? [ `--name=${ op.name }` ] : [],
     ...op.account ? [ `--account=${ op.account }` ] : [],
     ...op.dns ? [ `--dns=${ op.dns }` ] : [],
     ...op.config_path ? [ `--config=${ op.config_path }` ] : [],
 ]
+
+/**
+ * Restart modes for a web restart sheet: the session as it runs, with the
+ * picked options on top, parsed like a menu choice so the CLI path is shared.
+ * @param {Object} session - Stored session
+ * @param {Object} options - Validated restart options (mode, switches, ports, env_exclude, dns)
+ * @returns {Object} Modes for cmd_resume
+ */
+export const restart_options_modes = ( session, options ) => {
+
+    const current = flags_from_modifiers( session.modifiers )
+    const base = {
+        agent: session.agent,
+        mode: current.sandbox ? `sandbox` : current.mudbox ? `mudbox` : `regular`,
+        ...Object.fromEntries( LAUNCH_SWITCHES.map( flag => [ flag, Boolean( current[ flag ] ) ] ) ),
+        ports: Array.isArray( session.ports ) ? session.ports : [],
+        ...Array.isArray( session.env_exclude ) && { env_exclude: session.env_exclude },
+        ...session.dns && { dns: session.dns },
+        ...session.name && { name: session.name },
+        ...typeof session.launch_spec?.log === `string` && { log: session.launch_spec.log },
+    }
+
+    // Devices alone (no kind picked) means all kinds or none
+    const kinds_picked = DEVICE_KINDS.some( kind => options[ kind ] !== undefined )
+    const devices = options.devices !== undefined && !kinds_picked ? Object.fromEntries( DEVICE_KINDS.map( kind => [ kind, options.devices ] ) ) : {}
+    const merged = { ...base, ...options, ...devices }
+    if( merged.devices ) DEVICE_KINDS.forEach( kind => merged[ kind ] = true )
+    delete merged.devices
+
+    // Clone and the runtime are fixed per conversation; regular mode only carries the clone
+    merged.clone = merged.mode === `regular` && current.clone
+    return restart_modes( session, parse_args( launch_argv( merged ) ).flags )
+
+}
 
 /**
  * Run one operation.
@@ -159,11 +199,12 @@ export const run_web_op = async ( op, {
         await restart( {
             session_id: op.babysit_id,
             session_ids: [ op.babysit_id ],
-            flags: { force: Boolean( op.force ), detach: true, account: op.account || false, continue_prompt: false, no_continue: true },
+            flags: { force: Boolean( op.force ), detach: true, account: op.account || false, continue_prompt: Boolean( op.continue ), no_continue: !op.continue },
         }, {
             // The exact launch the web saw; never a successor found by alias
             select: async () => session,
-            choose: () => undefined,
+            // The restart sheet's picks replace the stored switches; none keeps them
+            choose: () => op.options ? { modes: restart_options_modes( session, op.options ) } : undefined,
             ask: async () => false,
             // The fence is re-checked under the lock right before the close
             close: fenced_close,
