@@ -17,6 +17,9 @@ const COUNTER_FROM = MAX_REPORT_PROMPT_CHARACTERS * 0.8
 // prompt it started from changes elsewhere (another device), so it never overwrites that
 let kept = null
 
+/** An edited prompt is waiting (✕ keeps it in memory): an update reload would lose it. */
+export const has_kept_prompt = () => Boolean( kept )
+
 const Form = styled.form`
     display: grid;
     gap: 0.625rem;

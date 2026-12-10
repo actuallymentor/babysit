@@ -365,8 +365,10 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
             </span> ) }
         </Chips> }
 
+        { /* Drafts persist per thread on their own (drafts.js): an update restore must not race them */ }
         <textarea
             aria-describedby="composer-help"
+            data-no-resume
             aria-invalid={ unsafe || bytes > MAX_BYTES }
             aria-label={ answer ? `Answer` : `Message` }
             onChange={ event => {

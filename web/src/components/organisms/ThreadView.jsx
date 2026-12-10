@@ -14,7 +14,7 @@ import { NoteSticky } from '../molecules/NoteSticky.jsx'
 import { Popover } from '../molecules/Popover.jsx'
 import { QueueChip, QueuePanel, waiting_items } from '../molecules/QueuePanel.jsx'
 import { OutdatedPill, StatusReport, use_report } from '../molecules/StatusReport.jsx'
-import { ReportPrompt } from '../molecules/ReportPrompt.jsx'
+import { has_kept_prompt, ReportPrompt } from '../molecules/ReportPrompt.jsx'
 import { effective_report_prompt } from '../../modules/report_prompt.js'
 import { Timeline, sending } from '../molecules/Timeline.jsx'
 import { turn_start } from '../../modules/cards.js'
@@ -687,7 +687,7 @@ export function ThreadView( { thread_id } ) {
 
     // Where we're at, Thread info and the report chat are component state: updates wait while they are in use
     // (a first report is two messages and can simply be asked again; a follow-up chat cannot)
-    const unsaved = Boolean( modal || info || report.status === `pending` || report.messages.length > 2 )
+    const unsaved = Boolean( modal || info || report.status === `pending` || report.messages.length > 2 || has_kept_prompt() )
     return <Page data-unsaved={ unsaved || undefined }>
         <Column>
 
