@@ -402,7 +402,7 @@ export const print_reclaimable = ( { docker_plan, clones, trash_bytes, filesyste
         [ `Clones unused ${ DEFAULT_UNUSED_DAYS }+ days`, policy_summary( clones, { mode: `days`, days: DEFAULT_UNUSED_DAYS }, now ) ],
         [ `Clones not in use`, policy_summary( clones, { mode: `all` }, now ) ],
         ...trash_bytes > 0 ? [ [ `Interrupted prune leftovers`, format_bytes( trash_bytes ) ] ] : [],
-        ...artifacts.length ? [ [ `Closed-thread artifacts ${ DEFAULT_UNUSED_DAYS }+ days`, artifact_summary( artifacts ) ] ] : [],
+        ...artifacts.length ? [ [ `Closed-thread artifacts, published ${ DEFAULT_UNUSED_DAYS }+ days ago`, artifact_summary( artifacts ) ] ] : [],
     ]
     const table = format_table( [ `RECLAIMABLE`, `ESTIMATE` ], rows )
 
@@ -602,7 +602,7 @@ export const cmd_prune = async ( cmd, {
         }
 
         if( stale_artifacts.length && /^(?:y|yes)$/i.test( ( await question(
-            `Delete ${ artifact_summary( stale_artifacts ) } of threads closed ${ DEFAULT_UNUSED_DAYS }+ days ago (archived threads keep theirs)? [y/N] `
+            `Delete ${ artifact_summary( stale_artifacts ) } published ${ DEFAULT_UNUSED_DAYS }+ days ago by threads now closed (archived threads keep theirs)? [y/N] `
         ) ).trim() ) ) {
             try {
                 const removed = await artifacts.prune( stale_artifacts.map( artifact => artifact.id ) )

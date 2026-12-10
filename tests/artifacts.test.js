@@ -214,7 +214,7 @@ describe( `host copy`, () => {
                 symlinkSync( outside, join( tree, `sub` ) )
             }
         }
-        expect( () => copy_tree( tree, writer ) ).toThrow( /sub\/secret.txt changed while it was being published/ )
+        expect( () => copy_tree( tree, writer ) ).toThrow( /sub changed while it was being published/ )
         expect( existsSync( join( staging, `sub`, `secret.txt` ) ) ).toBe( false )
     } )
 
@@ -392,6 +392,16 @@ describe( `publish guards`, () => {
         await expect( publish( { path: join( workspace, `site` ), value: `ask` } ) ).rejects.toThrow( /storage is full/ )
         expect( readdirSync( world.paths.artifacts ).filter( name => !name.startsWith( `.` ) ) ).toEqual( [] )
         expect( read_asks( repo_key_for( workspace ), world.stores.asks ).asks.every( ask => ask.status === `dismissed` ) ).toBe( true )
+    } )
+
+    it( `refuses when the published index would outgrow its budget`, async () => {
+        const { world, workspace, publish } = host_world()
+        // Few artifacts, but long file lists: the serialized size is what the companion caps
+        const long = Array.from( { length: 1_000 }, ( _, index ) => ( { path: `${ `x`.repeat( 1_000 ) }/${ index }`, size: 0 } ) )
+        mutate_artifact_index( document => {
+            document.artifacts = Array.from( { length: 9 }, ( _, index ) => artifact_entry( index.toString( 16 ).padStart( 32, `0` ), `t-other`, { files: long } ) )
+        }, world.stores.artifacts )
+        await expect( publish( { path: join( workspace, `site` ), value: `plain` } ) ).rejects.toThrow( /storage is full/ )
     } )
 
     it( `keeps a page's answers on its own thread`, async () => {

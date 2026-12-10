@@ -1,10 +1,10 @@
 import { randomUUID } from 'crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, realpathSync } from 'fs'
 import { join } from 'path'
 
 import { has_accounts } from '../agents/index.js'
 import { dismiss_ask, read_asks, redeliver_ask, respond_ask } from '../asks/store.js'
-import { answers_pointer, mutate_artifact_index, new_artifact_id, read_artifact_index, remove_answers, remove_tree, stage_tree, write_answers } from '../artifacts/store.js'
+import { answers_pointer, index_fits, mutate_artifact_index, new_artifact_id, read_artifact_index, remove_answers, remove_tree, stage_tree, write_answers } from '../artifacts/store.js'
 import { copy_tree } from '../artifacts/tree.js'
 import { acquire_session_lock } from '../sessions/lock.js'
 import { generate_session_id, list_stored_sessions, load_session, session_original_workspace, update_session } from '../sessions/store.js'
@@ -262,7 +262,7 @@ export const create_dispatcher = ( {
         if( artifact.version !== request.version ) stale()
 
         const public_id = new_artifact_id()
-        const copy = await stage_tree( bridge_paths.public, public_id, writer => copy_tree( join( bridge_paths.artifacts, artifact.id ), writer ) )
+        const copy = await stage_tree( bridge_paths.public, public_id, writer => copy_tree( realpathSync( join( bridge_paths.artifacts, artifact.id ) ), writer ) )
         if( copy.version !== request.version ) {
             remove_tree( bridge_paths.public, public_id )
             stale()
@@ -271,18 +271,25 @@ export const create_dispatcher = ( {
         const expires_at = new Date( now() + PUBLIC_EXPIRY_MS[ request.expiry ] ).toISOString()
         let replaced = []
         let current = null
-        mutate_artifact_index( document => {
-            // Deleted or republished while copying: publish nothing
-            current = document.artifacts.find( item => item.id === artifact.id && item.version === request.version ) || null
-            if( !current ) return
-            replaced = document.public.filter( link => link.artifact_id === artifact.id )
-            document.public = [ ...document.public.filter( link => !replaced.includes( link ) ), {
-                public_id, artifact_id: artifact.id, thread_id: artifact.thread_id,
-                title: artifact.title, kind: artifact.kind, entry: artifact.entry, files: artifact.files,
-                bytes: artifact.bytes, version: artifact.version,
-                created_at: new Date( now() ).toISOString(), expires_at,
-            } ]
-        }, artifact_store )
+        try {
+            mutate_artifact_index( document => {
+                // Deleted or republished while copying: publish nothing
+                current = document.artifacts.find( item => item.id === artifact.id && item.version === request.version ) || null
+                if( !current ) return
+                replaced = document.public.filter( link => link.artifact_id === artifact.id )
+                const links = [ ...document.public.filter( link => !replaced.includes( link ) ), {
+                    public_id, artifact_id: artifact.id, thread_id: artifact.thread_id,
+                    title: artifact.title, kind: artifact.kind, entry: artifact.entry, files: artifact.files,
+                    bytes: artifact.bytes, version: artifact.version,
+                    created_at: new Date( now() ).toISOString(), expires_at,
+                } ]
+                if( !index_fits( document.artifacts, links ) ) refuse( `Too many public links to add another; revoke some in Settings → Public links` )
+                document.public = links
+            }, artifact_store )
+        } catch ( error ) {
+            remove_tree( bridge_paths.public, public_id )
+            throw error
+        }
         if( !current ) {
             remove_tree( bridge_paths.public, public_id )
             stale()

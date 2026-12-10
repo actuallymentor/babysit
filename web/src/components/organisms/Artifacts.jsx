@@ -241,7 +241,8 @@ export function ArtifactViewer( { artifact_id } ) {
     }
     // Sent: the bar waits for the page's next save. Cancelled or refused: kept for a retry
     const submit = async () => {
-        if( await submit_answers( artifact, saved ) ) set_saved( null )
+        // A newer save that arrived during the confirm stays
+        if( await submit_answers( artifact, saved ) ) set_saved( current => current === saved ? null : current )
     }
 
     if( !artifact ) return <Sheet close={ close } full title="Artifact">
@@ -275,7 +276,6 @@ export function ArtifactViewer( { artifact_id } ) {
 
             { !serving && <Missing><p>This thread is closed. Resume it to view.</p></Missing> }
             { serving && preview && <iframe
-                allow="fullscreen"
                 ref={ frame_ref }
                 referrerPolicy="no-referrer"
                 sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"

@@ -1,6 +1,6 @@
 import { createHash } from 'crypto'
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, writeSync } from 'fs'
-import { basename, dirname, join } from 'path'
+import { basename, join } from 'path'
 
 import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES } from '../web_bridge/protocol.js'
 
@@ -39,6 +39,7 @@ export const valid_relative_path = path => {
     for( const segment of segments ) {
         if( !segment || segment === `.` || segment === `..` ) refuse( `Unsafe path: ${ path }` )
         if( /[\x00-\x1f\x7f]/.test( segment ) ) refuse( `File names may not contain control characters: ${ JSON.stringify( path ) }` )
+        if( segment.includes( `\\` ) ) refuse( `File names may not contain a backslash: ${ path }` )
         if( Buffer.byteLength( segment ) > MAX_SEGMENT_BYTES ) refuse( `File name too long: ${ segment.slice( 0, 80 ) }…` )
     }
     if( segments[0].startsWith( `~` ) ) refuse( `Top-level names may not start with "~": ${ path }` )
@@ -184,9 +185,11 @@ const kind_of = stat => stat.isSymbolicLink() ? `a symlink`
  */
 export const copy_tree = ( given, writer ) => {
 
-    // Walk from the real path so every built path can be checked against its realpath
+    // The caller passes a real path (host_source resolves and authorises it).
+    // Never re-resolve here: a parent swapped since then would move the walk.
     const top = lstatSync( given )
-    const source = top.isSymbolicLink() ? given : join( realpathSync( dirname( given ) ), basename( given ) )
+    const source = given
+    if( !top.isSymbolicLink() && realpathSync( given ) !== given ) refuse( `${ basename( given ) } changed while it was being published` )
     if( top.isFile() ) {
         copy_file( source, valid_relative_path( basename( source ) ), top, writer )
         return `file`
@@ -194,6 +197,8 @@ export const copy_tree = ( given, writer ) => {
     if( !top.isDirectory() ) refuse( `Refusing to publish ${ source }: it is ${ kind_of( top ) }` )
 
     const walk = ( directory, prefix ) => {
+        // A directory swapped for a link since lstat would list someone else's names
+        if( realpathSync( directory ) !== directory ) refuse( `${ prefix || basename( directory ) } changed while it was being published` )
         for( const name of readdirSync( directory ).sort() ) {
             const path = prefix ? `${ prefix }/${ name }` : name
             const full = join( directory, name )

@@ -31,6 +31,20 @@ const index_path = root => join( root, `index.json` )
 const answers_path = ( id, root ) => join( root, `answers`, `${ id }.json` )
 
 /** The fixed text the agent hears when answers arrive. Never page-controlled. */
+// Host-wide quota. Every artifact's file list rides in the one published
+// index the companion reads, so unbounded publishing would push it past its
+// size cap and take every artifact (and public link) offline. Refuse instead.
+export const ARTIFACT_QUOTA = { artifacts: 300, files: 20_000, bytes: 2 * 1_024 ** 3, index_bytes: 8 * 1_024 ** 2 }
+
+/**
+ * Serialized size of what the publisher will ship (file lists dominate;
+ * public links repeat theirs). Half the companion's 16 MiB cap, for headroom.
+ * @param {Object[]} artifacts - Index artifacts
+ * @param {Object[]} links - Index public links
+ * @returns {boolean} Within budget
+ */
+export const index_fits = ( artifacts, links ) => Buffer.byteLength( JSON.stringify( { artifacts, public: links } ) ) <= ARTIFACT_QUOTA.index_bytes
+
 export const answers_pointer = id => `Decisions answered. Run: babysit artifact answers ${ id }`
 
 /** @returns {string} A fresh 128-bit hex id (artifact or public link) */

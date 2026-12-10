@@ -28,6 +28,7 @@ const SITE_FILES = {
     'notes.md': `# notes`,
     'report.pdf': `%PDF-1.4`,
     'page.htm': `<p>htm</p>`,
+    'logo.svg': `<svg xmlns="http://www.w3.org/2000/svg"/>`,
     'blob': `raw bytes`,
     'thing.xyz': `unknown`,
     'digits.txt': `0123456789`,
@@ -277,6 +278,10 @@ test( `view keys: valid, tampered, expired, wrong id, logout, rotation`, async (
         assert.equal( framed.status, 200 )
         assert.match( framed.headers[ `content-security-policy` ], /^sandbox .*; frame-ancestors http:\/\/127\.0\.0\.1:\d+$/ )
         assert.equal( ( await server.get( `${ base }index.html`, { headers: { 'Sec-Fetch-Dest': `document` } } ) ).status, 302 )
+
+        // SVG is a scriptable document: a key alone doesn't open it top-level either
+        assert.equal( ( await server.get( `${ base }logo.svg`, { headers: { 'Sec-Fetch-Dest': `document` } } ) ).status, 302 )
+        assert.equal( ( await server.get( `${ base }logo.svg`, { headers: { Cookie: cookie } } ) ).status, 200 )
         const page = await server.get( `${ base }index.html`, { headers: { Cookie: cookie } } )
         assert.equal( page.status, 200 )
         assert.equal( page.body, SITE_FILES[ `index.html` ] )
@@ -442,6 +447,10 @@ test( `public raw files: no auth, noindex, CORS, query download`, async () => {
 
         const entry = await server.get( `/p/${ PUBLIC_SITE }/raw/` )
         assert.equal( entry.body, `<p>public</p>` )
+        const bare = await server.get( `/p/${ PUBLIC_SITE }/raw` )
+        assert.equal( bare.status, 301 )
+        assert.equal( bare.headers.location, `./raw/` )
+        assert_artifact_headers( bare, `public raw redirect` )
 
         const download = await server.get( `/p/${ PUBLIC_FILES }/raw/data.csv?download` )
         assert.match( download.headers[ `content-disposition` ], /^attachment; filename="data.csv"/ )

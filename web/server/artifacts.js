@@ -210,7 +210,8 @@ const file_type = ( path, force_download ) => {
     const type = inline || ATTACHMENT_TYPES[ extension ] || `application/octet-stream`
 
     // A "page" is an HTML document rendered in place: those always need the cookie
-    return { attachment, page: extension === `.html` && !attachment, type }
+    // SVG is a scriptable document too: same cookie / framed-only gate as HTML
+    return { attachment, page: [ `.html`, `.svg` ].includes( extension ) && !attachment, type }
 }
 
 /**
@@ -550,6 +551,8 @@ ${ body }
         if( rest.length === 1 && rest[ 0 ] === `` ) return public_shell( request, response, link )
 
         if( rest[ 0 ] !== `raw` ) return send( request, response, 404, `Not found`, headers )
+        // `raw` without its slash would resolve the page's relative URLs one level up
+        if( rest.length === 1 ) return redirect( request, response, 301, `./raw/${ query }`, headers )
 
         const target = decode_segments( rest.slice( 1 ) )
         const relative = target.path === `` && target.directory ? link.entry : file_path( target )

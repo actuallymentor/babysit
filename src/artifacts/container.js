@@ -74,6 +74,7 @@ export const copy_from_container = ( { container_id, path, writer, spawn_fn = sp
         clearTimeout( timer )
         if( failure ) return reject( failure )
         if( code !== 0 ) {
+            extractor.abort()
             const reason = stderr.split( `\n` ).map( line => line.trim() ).find( line => line && !/^tar: Exiting/.test( line ) )
             return reject( new Error( `Could not read ${ path }${ reason ? `: ${ reason.replace( /^tar: /, `` ) }` : ` (exit ${ code })` }` ) )
         }

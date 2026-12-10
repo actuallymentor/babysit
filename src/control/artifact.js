@@ -3,7 +3,7 @@ import { basename, isAbsolute, sep } from 'path'
 
 import { add_ask, dismiss_ask, repo_key_for } from '../asks/store.js'
 import { copy_from_container } from '../artifacts/container.js'
-import { classify, mutate_artifact_index, new_artifact_id, read_answers, read_artifact_index, remove_answers, remove_tree, stage_tree } from '../artifacts/store.js'
+import { ARTIFACT_QUOTA, classify, index_fits, mutate_artifact_index, new_artifact_id, read_answers, read_artifact_index, remove_answers, remove_tree, stage_tree } from '../artifacts/store.js'
 import { copy_tree } from '../artifacts/tree.js'
 import { format_bytes } from '../disk.js'
 import { control_dir } from '../runtime/host/layout.js'
@@ -26,11 +26,6 @@ import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
  */
 
 const MAX_ANSWERS_CHARACTERS = 32_000
-
-// Host-wide quota. Every artifact's file list rides in the one published
-// index the companion reads, so unbounded publishing would push it past its
-// size cap and take every artifact (and public link) offline. Refuse instead.
-export const ARTIFACT_QUOTA = { artifacts: 300, files: 20_000, bytes: 2 * 1_024 ** 3 }
 
 const plural = ( count, noun ) => `${ count } ${ noun }${ count === 1 ? `` : `s` }`
 
@@ -157,7 +152,7 @@ export const create_artifact_handler = ( session, { thread_id, on_publish = () =
             const kept = [ artifact, ...document.artifacts.filter( item => !replaced.includes( item ) ) ]
             const files = kept.reduce( ( total, item ) => total + item.files.length, 0 )
             const bytes = kept.reduce( ( total, item ) => total + item.bytes, 0 )
-            if( kept.length > ARTIFACT_QUOTA.artifacts || files > ARTIFACT_QUOTA.files || bytes > ARTIFACT_QUOTA.bytes ) {
+            if( kept.length > ARTIFACT_QUOTA.artifacts || files > ARTIFACT_QUOTA.files || bytes > ARTIFACT_QUOTA.bytes || !index_fits( kept, document.public ) ) {
                 throw new Error( `Artifact storage is full (${ kept.length - 1 } artifacts, ${ format_bytes( bytes - artifact.bytes ) }). Ask the user to delete old ones in Babysit Web, or run babysit prune` )
             }
             document.artifacts = kept
