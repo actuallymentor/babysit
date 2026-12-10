@@ -1,5 +1,6 @@
 import { registerSW } from 'virtual:pwa-register'
 import { writes_in_flight } from './api.js'
+import { has_kept_prompt } from './report_prompt.js'
 import { capture_resume, is_restoring } from './resume.js'
 import { get_state } from './store.js'
 
@@ -75,6 +76,8 @@ const can_swap = () => {
     if( ui.confirm || document.querySelector( `[data-unsaved]` ) || writes_in_flight() || is_restoring() ) return false
     // Launches and host results are awaited in memory: a reload would drop their outcome
     if( launches.length || Object.keys( follows ).length ) return false
+    // A report prompt edit kept in memory outlives its dialog and thread page
+    if( has_kept_prompt() ) return false
     if( activity.composing || activity.pressing ) return false
     if( document.visibilityState === `hidden` ) return true
     const just_moved = Date.now() - activity.nav_at < NAV_WINDOW_MS && activity.typed_at <= activity.nav_at

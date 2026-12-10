@@ -28,3 +28,12 @@ export const stored_report_prompt = text => {
     const trimmed = text.trim()
     return !trimmed || trimmed === DEFAULT_REPORT_PROMPT ? null : trimmed
 }
+
+/**
+ * A prompt edit the report gear's ✕ kept (`{ base, text }`), in memory for the
+ * page's life. Module-level so the PWA can hold updates while one waits.
+ */
+export const kept_prompt = { current: null }
+
+/** An edited report prompt is waiting: an update reload would lose it. */
+export const has_kept_prompt = () => Boolean( kept_prompt.current )

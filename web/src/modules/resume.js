@@ -26,9 +26,11 @@ const GUARD_MS = 1_000
 // typing (the terminal reopens read-only: live keys must be switched on by the person)
 const UI_KEYS = [ `palette`, `help`, `prompts`, `sheet`, `brief`, `terminal`, `settings`, `labels`, `notify`, `account`, `menu`, `rename`, `note_edit`, `answer`, `search`, `query` ]
 
-// Typed text only; `data-no-resume` keeps a field (a secret) out of storage
+// Typed text only. `data-no-resume` keeps a field's text out of storage (a
+// secret, or a field persisting itself like the composer); its focus still counts
 const TEXT_TYPES = [ `text`, `search`, `url`, `email`, `number`, `date`, `time`, `datetime-local` ]
-const FIELDS = `textarea:not([data-no-resume]), ${ TEXT_TYPES.map( type => `input[type="${ type }"]:not([data-no-resume])` ).join( `, ` ) }, input:not([type]):not([data-no-resume])`
+const FIELDS = `textarea, ${ TEXT_TYPES.map( type => `input[type="${ type }"]` ).join( `, ` ) }, input:not([type])`
+const keeps_text = field => !field.hasAttribute( `data-no-resume` )
 
 const location_path = () => `${ window.location.pathname }${ window.location.search }${ window.location.hash }`
 
@@ -112,7 +114,7 @@ export const capture_resume = ( ui, { panes: with_panes = true } = {} ) => {
     named_fields().forEach( ( field, key ) => {
         if( !field ) return
         // Empty counts: a cleared prefilled field (a note being emptied) must stay cleared
-        fields[ key ] = field.value
+        if( keeps_text( field ) ) fields[ key ] = field.value
         if( field === document.activeElement ) focus = { key, start: field.selectionStart ?? null, end: field.selectionEnd ?? null }
     } )
 
@@ -216,7 +218,6 @@ export const restore_fields = () => {
         focus = null
         finish_when_done()
     }
-
 
     const apply = () => {
 
