@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { BrowserRouter } from 'react-router-dom'
 import { api } from './modules/api.js'
 import { force_update, register_pwa } from './modules/pwa.js'
-import { restore_fields } from './modules/resume.js'
+import { discard_resume, restore_fields } from './modules/resume.js'
 import { use_install } from './hooks/use_install.js'
 import { Shell } from './components/organisms/Shell.jsx'
 import { use_reading_preferences } from './hooks/use_reading_preferences.js'
@@ -19,7 +19,11 @@ export function App() {
     const reading = use_reading_preferences()
 
     useEffect( () => {
-        const expire_authentication = () => set_identity( null )
+        // Signed out: an update snapshot must not refill the next sign-in's screen
+        const expire_authentication = () => {
+            discard_resume()
+            set_identity( null )
+        }
         let retry_timer = null
 
         // Only a real 401 means logged out. A redeploy (502), a cold proxy, or a
@@ -32,6 +36,7 @@ export function App() {
             } )
             .catch( failure => {
                 if( failure.status_code === 401 ) {
+                    discard_resume()
                     set_identity( null )
                     set_unreachable( null )
                     set_is_loading( false )
@@ -54,6 +59,7 @@ export function App() {
     const login = async token => set_identity( await api( `/api/login`, { body: JSON.stringify( { token } ), method: `POST` } ) )
     const logout = async () => {
         await api( `/api/logout`, { body: `{}`, method: `POST` } )
+        discard_resume()
         set_identity( null )
     }
 

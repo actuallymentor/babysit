@@ -4,7 +4,8 @@ import { get_state } from './store.js'
 
 const CHECK_EVERY_MS = 5 * 60 * 1_000
 const CHECK_GAP_MS = 30_000
-const IDLE_MS = 2_000
+const QUIET_MS = 2_000
+const IDLE_MS = 10 * 60 * 1_000
 const POLL_MS = 500
 
 let update_app = async () => undefined
@@ -32,15 +33,15 @@ const watch_for_updates = registration => {
 
 }
 
-// ── Applying updates ────────────────────────────────────────────────
+// ── When to swap ────────────────────────────────────────────────────
 
-// What the person is doing right now, so the reload never lands mid-gesture
-const activity = { at: 0, composing: false, pressing: false }
+// What the person is doing; programmatic scrolling (timeline pinning) is not them
+const activity = { at: Date.now(), composing: false, pressing: false }
 
 const track_activity = () => {
     const touch = () => activity.at = Date.now()
     const options = { capture: true, passive: true }
-    ;[ `keydown`, `input`, `wheel`, `scroll`, `touchmove` ].forEach( type => window.addEventListener( type, touch, options ) )
+    ;[ `keydown`, `input`, `wheel`, `touchmove` ].forEach( type => window.addEventListener( type, touch, options ) )
     window.addEventListener( `pointerdown`, () => Object.assign( activity, { pressing: true, at: Date.now() } ), options )
     window.addEventListener( `pointerup`, () => Object.assign( activity, { pressing: false, at: Date.now() } ), options )
     window.addEventListener( `pointercancel`, () => activity.pressing = false, options )
@@ -49,54 +50,86 @@ const track_activity = () => {
 }
 
 /**
- * A hidden page swaps at once. A visible one waits for a quiet moment: no
- * typing, scrolling, held pointer or IME composition for IDLE_MS, and no
- * yes/no question open (its answer is a live callback a reload would drop).
+ * One rule for every tab, whichever one started the update:
+ * - never with a yes/no question open (its answer is a live callback) or
+ *   unsent attachments on screen (`data-unsaved`), nor mid-IME or mid-press
+ * - a hidden page goes at once
+ * - a visible one goes at a natural break: it moved to another page and has
+ *   been still for QUIET_MS; or nothing happened for IDLE_MS. Reading never
+ *   counts as a break, so the page never reloads under someone's eyes.
  */
-const can_swap = () => {
+const can_swap = since_path => {
+    if( get_state().ui.confirm || document.querySelector( `[data-unsaved]` ) ) return false
     if( document.visibilityState === `hidden` ) return true
-    if( get_state().ui.confirm ) return false
-    return !activity.composing && !activity.pressing && Date.now() - activity.at >= IDLE_MS
+    if( activity.composing || activity.pressing ) return false
+    const still = Date.now() - activity.at
+    return still >= IDLE_MS || window.location.pathname !== since_path && still >= QUIET_MS
 }
 
-// A new shell is waiting: activate it when it won't interrupt anyone
-const apply_when_quiet = () => {
+// ── Applying updates ────────────────────────────────────────────────
 
-    let timer = null
-    const attempt = () => {
-        if( !can_swap() ) return
-        window.clearInterval( timer )
-        document.removeEventListener( `visibilitychange`, attempt )
+/*
+ * Two steps, one poller:
+ * - `activate`: a new worker is waiting; at a break, tell it to take over
+ * - `reload`: a new worker controls this page (this tab's activation or any
+ *   other tab's); at a break, save what is open and reload into it
+ * The old bundle keeps running fine until then: it is a single file, no lazy chunks.
+ */
+let wanted = null
+let since_path = null
+let poller = 0
+
+const attempt = () => {
+
+    if( !wanted || !can_swap( since_path ) ) return
+
+    if( wanted === `activate` ) {
+        // Activation fires controllerchange, which asks for the reload
+        wanted = `waiting`
         update_app( true )
+        return
     }
 
-    timer = window.setInterval( attempt, POLL_MS )
-    document.addEventListener( `visibilitychange`, attempt )
+    if( wanted === `reload` ) {
+        wanted = `done`
+        window.clearInterval( poller )
+        capture_resume( get_state().ui )
+        window.location.reload()
+    }
+
+}
+
+const want = step => {
+    if( wanted === `done` ) return
+    wanted = step
+    since_path ??= window.location.pathname
+    poller ||= window.setInterval( attempt, POLL_MS )
     attempt()
-
 }
 
-// The new worker controls the page: save what is open, then reload into it
-const reload_with_state = () => {
-    capture_resume( get_state().ui )
-    window.location.reload()
-}
-
-/** Registers the service worker; new versions install and reload themselves, keeping the open page. */
+/** Registers the service worker; new versions install and reload themselves at a quiet moment, keeping the open page. */
 export const register_pwa = () => {
 
     track_activity()
+    document.addEventListener( `visibilitychange`, attempt )
+
+    // Every tab hears the takeover, also ones that never saw the worker waiting.
+    // A first install has no previous controller: nothing to reload from.
+    if( `serviceWorker` in navigator && navigator.serviceWorker.controller ) {
+        navigator.serviceWorker.addEventListener( `controllerchange`, () => want( `reload` ) )
+    }
 
     update_app = registerSW( {
         immediate: true,
-        onNeedRefresh: apply_when_quiet,
-        onNeedReload: reload_with_state,
+        onNeedRefresh: () => wanted !== `reload` && want( `activate` ),
+        // Reloads go through our quiet gate, not the plugin's instant one
+        onNeedReload: () => undefined,
         onRegisteredSW: ( _, registration ) => registration && watch_for_updates( registration ),
     } )
 
 }
 
-/** Removes every old app worker/cache and reloads from the network. */
+/** Removes every old app worker/cache and reloads from the network, keeping what is open. */
 export const force_update = async () => {
 
     const registrations = `serviceWorker` in navigator ? await navigator.serviceWorker.getRegistrations() : []
@@ -105,6 +138,7 @@ export const force_update = async () => {
     const cache_names = `caches` in window ? await caches.keys() : []
     await Promise.all( cache_names.map( cache_name => caches.delete( cache_name ) ) )
 
+    wanted = `done`
     capture_resume( get_state().ui )
     window.location.reload()
 

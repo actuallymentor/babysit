@@ -1,11 +1,13 @@
 /**
- * PWA update e2e: a new service worker reaches an open page, which reloads
- * itself at a quiet moment and comes back on the same thread, with the open
- * sheet, typed text, focus and caret intact. Needs `npm run build` first.
+ * PWA update e2e: a new service worker reaches open pages, which reload
+ * themselves at a natural break (hidden, or a route change then quiet) and
+ * come back with the open sheet, typed text, focus and caret intact, even
+ * under a streaming DOM. A second tab keeps typing through another tab's
+ * swap and follows later. Needs `npm run build` first.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { appendFileSync, cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, cpSync, existsSync, mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
@@ -73,10 +75,34 @@ const COMPOSER = `textarea[aria-label="Message"]`
 const LABEL = `input[aria-label="New label"]`
 
 try {
-    const page = await browser.newPage()
     const browser_errors = []
-    page.on( `pageerror`, error => browser_errors.push( error.message ) )
-    await page.setViewport( { height: 900, width: 1280 } )
+    const open_page = async () => {
+        const page = await browser.newPage()
+        page.on( `pageerror`, error => browser_errors.push( error.message ) )
+        await page.setViewport( { height: 900, width: 1280 } )
+        return page
+    }
+
+    // Only the front tab is visible here; set visibility outright to drive each path
+    const set_visibility = ( page, state ) => page.evaluate( value => {
+        Object.defineProperty( document, `visibilityState`, { configurable: true, get: () => value } )
+        document.dispatchEvent( new Event( `visibilitychange` ) )
+    }, state )
+    const hide = page => set_visibility( page, `hidden` )
+
+    // Redeploy: any byte change to sw.js is a new version; the live-stream reconnect looks for it
+    let release = 0
+    const redeploy = async page => {
+        appendFileSync( join( static_dir, `sw.js` ), `\n// release ${ ++release }\n` )
+        await page.evaluate( () => window.dispatchEvent( new Event( `babysit-live-open` ) ) )
+        await page.waitForFunction( async () => Boolean( ( await navigator.serviceWorker.getRegistration() ).waiting ), { polling: 200, timeout: 10_000 } )
+    }
+    const mark_old = page => page.evaluate( () => window.old_shell = true )
+    const reloaded = page => page.waitForFunction( () => !window.old_shell, { polling: 200, timeout: 20_000 } )
+    const still_old = async page => assert.equal( await page.evaluate( () => window.old_shell ), true )
+    const pause = ms => new Promise( resolve_pause => setTimeout( resolve_pause, ms ) )
+
+    const page = await open_page()
     await page.goto( origin, { waitUntil: `networkidle2` } )
 
     // Sign in and wait for the first worker to own the page
@@ -87,7 +113,15 @@ try {
     await page.reload( { waitUntil: `networkidle2` } )
     await page.waitForFunction( () => Boolean( navigator.serviceWorker.controller ) )
 
-    // Half-written state: a composer draft on a thread, then the Labels sheet with a typed label
+    // The restore must hold up under a streaming timeline: churn the DOM every 50 ms from the next load on
+    await page.evaluateOnNewDocument( () => setInterval( () => {
+        const tick = document.createElement( `i` )
+        document.body?.append( tick )
+        setTimeout( () => tick.remove(), 40 )
+    }, 50 ) )
+
+    // ── 1. Hidden swap keeps route, sheet, text, focus and caret ──
+
     await page.goto( `${ origin }/t/update-session`, { waitUntil: `networkidle2` } )
     await page.waitForSelector( COMPOSER )
     await page.type( COMPOSER, `half-written reply` )
@@ -96,34 +130,66 @@ try {
     await page.waitForSelector( `[role="menu"] [data-item="labels"]` )
     await page.click( `[role="menu"] [data-item="labels"]` )
     await page.waitForSelector( LABEL )
-
-    // Redeploy mid-typing: any byte change to sw.js is a new version
-    appendFileSync( join( static_dir, `sw.js` ), `\n// next release\n` )
-    await page.evaluate( () => window.old_shell = true )
-    await page.evaluate( () => window.dispatchEvent( new Event( `babysit-live-open` ) ) )
-
-    // Steady typing holds the swap off (the new worker installs within this time)
-    await page.type( LABEL, `plan the migration`, { delay: 250 } )
-    assert.equal( await page.evaluate( async () => Boolean( ( await navigator.serviceWorker.getRegistration() ).waiting ) ), true )
-    assert.equal( await page.evaluate( () => window.old_shell ), true )
+    await page.type( LABEL, `plan the migration` )
     await page.$eval( LABEL, field => field.setSelectionRange( 4, 9 ) )
 
-    // The page reloads into the new worker by itself
-    await page.waitForFunction( () => !window.old_shell, { polling: 200, timeout: 20_000 } )
-    await page.waitForSelector( LABEL, { timeout: 10_000 } )
+    // A visible page with no natural break (reading, a pause in typing) is never swapped under the person
+    await mark_old( page )
+    await redeploy( page )
+    await pause( 3_000 )
+    await still_old( page )
 
-    // Same route, same sheet, same text, focus and caret
+    // Backgrounded: it swaps at once
+    await hide( page )
+    await reloaded( page )
+    await page.waitForSelector( LABEL, { timeout: 10_000 } )
     assert.equal( new URL( page.url() ).pathname, `/t/update-session` )
     await page.waitForFunction( selector => document.querySelector( selector )?.value === `plan the migration`, { timeout: 5_000 }, LABEL )
     await page.waitForFunction( selector => document.activeElement === document.querySelector( selector ), { timeout: 5_000 }, LABEL )
     assert.deepEqual( await page.$eval( LABEL, field => [ field.selectionStart, field.selectionEnd ] ), [ 4, 9 ] )
     assert.equal( await page.$eval( COMPOSER, field => field.value ), `half-written reply` )
 
-    // React state follows the restored value: the sheet sends what is shown
+    // React state follows the restored value: typing edits what is shown
     await page.type( LABEL, `!` )
     assert.equal( await page.$eval( LABEL, field => field.value ), `plan!migration` )
+    await page.keyboard.press( `Escape` )
+    await page.waitForFunction( selector => !document.querySelector( selector ), {}, LABEL )
+
+    // ── 2. A second tab types through the first tab's swap, then follows with its text ──
+
+    const other = await open_page()
+    await other.goto( `${ origin }/t/update-session`, { waitUntil: `networkidle2` } )
+    await other.waitForSelector( COMPOSER )
+    await other.$eval( COMPOSER, field => field.select() )
+    await other.keyboard.press( `Backspace` )
+    await page.bringToFront()
+    await page.goto( origin, { waitUntil: `networkidle2` } )
+    // Both on screen, like two windows side by side
+    await set_visibility( other, `visible` )
+    await mark_old( page )
+    await mark_old( other )
+    await redeploy( page )
+
+    // First tab: a route change plus a quiet moment is a natural break
+    const typing = other.type( COMPOSER, `typed through the update`, { delay: 200 } )
+    typing.catch( () => undefined )
+    await page.click( `[data-sidebar] [data-thread="update-session"]` )
+    await reloaded( page )
+    assert.equal( new URL( page.url() ).pathname, `/t/update-session` )
+
+    // The other tab now runs under the new worker but keeps its old page while typing
+    await typing
+    await still_old( other )
+    assert.equal( await other.$eval( COMPOSER, field => field.value ), `typed through the update` )
+
+    // Once it is backgrounded it follows, text intact
+    await hide( other )
+    await reloaded( other )
+    await other.waitForFunction( selector => document.querySelector( selector )?.value === `typed through the update`, { timeout: 5_000 }, COMPOSER )
+    await other.close()
 
     // The snapshot is single-use: a plain reload starts fresh
+    await page.click( `[aria-label="Thread actions"]` )
     await page.keyboard.press( `Escape` )
     await page.reload( { waitUntil: `networkidle2` } )
     await page.waitForSelector( COMPOSER )
