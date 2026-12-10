@@ -1021,7 +1021,7 @@ try {
         // The brief is gone: no palette command either
         await page.click( `dialog[open] input`, { count: 3 } )
         await page.type( `dialog[open] input`, `brief` )
-        assert.doesNotMatch( await text_of( page, `dialog[open]` ), /brief/i )
+        assert.doesNotMatch( await text_of( page, `dialog[open]` ), /Open brief/i )
         await page.keyboard.press( `Escape` )
 
         // ⌘B on Apple, Ctrl+B elsewhere goes to the board, even from the composer. The

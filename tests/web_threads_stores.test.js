@@ -193,17 +193,21 @@ describe( `receipts and prefs`, () => {
         expect( () => patch_prefs( { view: { density: `bogus` } }, { path } ) ).not.toThrow()
     } )
 
-    it( `sheds a stale brief_seen_at and rejects it from older clients`, () => {
+    it( `sheds the brief's brief_seen_at and last_active_at, and rejects them from older clients`, () => {
         const path = join( make_directory(), `prefs.json` )
-        writeFileSync( path, JSON.stringify( { brief_seen_at: `2026-11-30T00:00:00.000Z`, pins: [ `t1` ] } ) )
+        writeFileSync( path, JSON.stringify( { brief_seen_at: `2026-11-30T00:00:00.000Z`, last_active_at: `2026-11-30T00:00:00.000Z`, pins: [ `t1` ] } ) )
 
-        // The brief is gone: its marker never surfaces, other keys survive
+        // The brief is gone: its markers never surface, other keys survive
         expect( read_prefs( { path } ) ).not.toHaveProperty( `brief_seen_at` )
+        expect( read_prefs( { path } ) ).not.toHaveProperty( `last_active_at` )
         expect( read_prefs( { path } ).pins ).toEqual( [ `t1` ] )
 
-        // The next write drops it from the store; a stale tab's "Mark seen" is refused
-        expect( patch_prefs( { pins: [] }, { path } ) ).not.toHaveProperty( `brief_seen_at` )
+        // The next write drops them from the store; a stale tab's patches are refused
+        const written = patch_prefs( { pins: [] }, { path } )
+        expect( written ).not.toHaveProperty( `brief_seen_at` )
+        expect( written ).not.toHaveProperty( `last_active_at` )
         expect( () => patch_prefs( { brief_seen_at: `2026-12-01T00:00:00.000Z` }, { path } ) ).toThrow()
+        expect( () => patch_prefs( { last_active_at: `2026-12-01T00:00:00.000Z` }, { path } ) ).toThrow()
     } )
 
     it( `merges view prefs and stores notify levels`, () => {

@@ -4,7 +4,9 @@
 
 ### Removed
 - Web Brief: the board header button, the ⌘K "Open brief" command and the Brief sheet are gone
-- Host: the dispatcher no longer publishes `brief.json`; `GET /api/brief` is gone (404); `brief_seen_at` is dropped from stored prefs and refused in prefs patches
+- Host: the dispatcher no longer publishes `brief.json` and deletes the last one on start; `GET /api/brief` is gone (404)
+- Prefs: `brief_seen_at` and `last_active_at` (brief auto-open leftover) are dropped from stored prefs and refused in patches; a tab still open on an older version may toast an error on "Mark seen" until reloaded
+- Web fixture server: `--away` flag
 
 ## 2.34.2 — 2026-12-09
 

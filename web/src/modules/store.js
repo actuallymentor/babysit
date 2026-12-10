@@ -476,7 +476,7 @@ const settle_follows = results => {
  * Patch synced preferences: applied locally at once, then stored on the host.
  * Every top-level key replaces that key, as the host does; `notes` merges per
  * thread (null deletes), `sections` per section and field.
- * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, sections, last_active_at, report_prompt, prompts, last_prompt
+ * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, sections, report_prompt, prompts, last_prompt
  */
 export const patch_prefs = patch => {
     // Carry earlier local patches only while the host has not published them yet;
@@ -524,8 +524,7 @@ export const select_prefs = current => {
     if( !fresh ) return { ...base, notes: apply_notes( base.notes, unconfirmed ) }
     if( !Object.keys( patch ).length ) return base
     const notes = apply_notes( base.notes, unconfirmed )
-    const normalized = normalize_prefs( { ...base, ...patch, notes, view: { ...base.view, ...patch.view }, sections: merge_sections( base.sections, patch.sections ) } )
-    return { ...normalized, last_active_at: patch.last_active_at ? Date.parse( patch.last_active_at ) : base.last_active_at }
+    return normalize_prefs( { ...base, ...patch, notes, view: { ...base.view, ...patch.view }, sections: merge_sections( base.sections, patch.sections ) } )
 }
 
 const apply_notes = ( notes = {}, changes = {} ) => {

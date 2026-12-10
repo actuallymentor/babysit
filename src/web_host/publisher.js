@@ -1,5 +1,5 @@
 import { spawn } from 'child_process'
-import { existsSync, readdirSync, statSync } from 'fs'
+import { existsSync, readdirSync, rmSync, statSync } from 'fs'
 import { basename, join, sep } from 'path'
 
 import pkg from '../../package.json' with { type: 'json' }
@@ -11,7 +11,7 @@ import { ingest_thread } from '../threads/ingest.js'
 import { read_journal, read_thread_meta } from '../threads/journal.js'
 import { read_queue } from '../threads/queue.js'
 import { ASKS_DIR, THREADS_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
-import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
+import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
 import { HOST_KINDS, IDENTIFIER } from '../web_bridge/protocol.js'
 import { read_prefs } from './prefs.js'
@@ -198,6 +198,9 @@ export const create_publisher = ( {
     publish_thread_fn = publish_thread,
     measure = measure_disk,
 } = {} ) => {
+
+    // 2.35 retired the brief: drop its last copy so an older web server can't keep serving it
+    rmSync( join( web_bridge_paths( bridge_dir ).host, `brief.json` ), { force: true } )
 
     const published = new Map()
     const thread_signatures = new Map()

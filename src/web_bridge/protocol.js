@@ -263,12 +263,12 @@ const QUEUE_OP_KEYS = {
  * Validate a preferences patch. Every top-level key replaces that key.
  * `notes` is the exception: it merges per thread, and `null` deletes one.
  * `report_prompt`: custom status report instructions, `null` restores the default.
- * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, last_active_at, report_prompt, prompts, last_prompt }`
+ * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, report_prompt, prompts, last_prompt }`
  * @returns {Object} The patch
  */
 export const validate_prefs_patch = patch => {
 
-    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `last_active_at`, `report_prompt`, `prompts`, `last_prompt` ], `preferences` )
+    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `report_prompt`, `prompts`, `last_prompt` ], `preferences` )
     if( !Object.keys( patch ).length ) fail( `Empty preferences patch` )
 
     if( patch.pins !== undefined ) {
@@ -333,7 +333,6 @@ export const validate_prefs_patch = patch => {
         if( new Set( patch.prompts.map( prompt => prompt.id ) ).size !== patch.prompts.length ) fail( `Duplicate prompt id` )
     }
     if( patch.last_prompt !== undefined && patch.last_prompt !== null && !is_identifier( patch.last_prompt ) ) fail( `Invalid last prompt` )
-    if( patch.last_active_at !== undefined ) checked_time( patch.last_active_at )
     if( patch.report_prompt !== undefined && patch.report_prompt !== null ) checked_chars( patch.report_prompt, MAX_REPORT_PROMPT_CHARACTERS, `Report prompt` )
 
     return patch

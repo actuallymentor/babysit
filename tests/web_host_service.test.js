@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -113,6 +113,7 @@ describe( `publisher`, () => {
         const ingested = []
         const publisher = create_publisher( {
             threads_root, asks_root, prefs_path,
+            bridge_dir: join( base, `bridge` ),
             now: () => Date.parse( `2026-11-30T12:00:00.000Z` ),
             roots: () => [ `/code` ],
             sessions: () => sessions,
@@ -150,6 +151,19 @@ describe( `publisher`, () => {
         await world.publisher.publish_all()
         expect( world.threads[ `done-1` ]?.queue.paused ).toBe( true )
         expect( world.files.fleet.history[0].queue.paused ).toBe( true )
+    } )
+
+    it( `drops the retired brief.json a host published before 2.35`, () => {
+        const base = make_directory()
+        const host = join( base, `state`, `host` )
+        mkdirSync( host, { recursive: true } )
+        writeFileSync( join( host, `brief.json` ), `{}` )
+        writeFileSync( join( host, `fleet.json` ), `{}` )
+
+        create_publisher( { bridge_dir: base } )
+
+        expect( existsSync( join( host, `brief.json` ) ) ).toBe( false )
+        expect( existsSync( join( host, `fleet.json` ) ) ).toBe( true )
     } )
 
     it( `publishes fleet, prefs and asks shapes, only on change`, async () => {

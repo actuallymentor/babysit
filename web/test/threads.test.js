@@ -194,6 +194,10 @@ test( `published documents: cookie and bearer read, 404 until published, auth re
         for( const path of paths ) assert.equal( ( await env.call( path, { cookie } ) ).status, 404, `${ path } unpublished` )
 
         for( const name of [ `fleet`, `asks`, `prefs`, `results` ] ) write_json( join( env.state_dir, `host`, `${ name }.json` ), { name, protocol: 1 } )
+        // The brief is retired: a stale copy on disk is never served
+        write_json( join( env.state_dir, `host`, `brief.json` ), { name: `brief`, protocol: 1 } )
+        assert.equal( ( await env.call( `/api/brief`, { cookie } ) ).status, 404 )
+        assert.equal( ( await env.call( `/api/brief`, bearer ) ).status, 404 )
         write_json( join( env.state_dir, `threads`, `thread-1.json` ), { entries: [], protocol: 1, thread_id: `thread-1` } )
         // Wrong protocol is never served
         write_json( join( env.state_dir, `threads`, `thread-2.json` ), { protocol: 9 } )

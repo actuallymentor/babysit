@@ -194,9 +194,9 @@ export function BoardPage() {
                 <h1>Board</h1>
                 <p>{ count ? `${ count } ${ count === 1 ? `thread needs` : `threads need` } you · ${ live }` : `${ live }, nothing waiting` }</p>
             </div>
-            <div>
-                { desktop && <Button onClick={ () => set_ui( { sheet: {} } ) } type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } />New thread</Button> }
-            </div>
+            { desktop && <div>
+                <Button onClick={ () => set_ui( { sheet: {} } ) } type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } />New thread</Button>
+            </div> }
         </header>
 
         { desktop ? <BoardColumns /> : <SwipeDeck rows={ model.needs } /> }

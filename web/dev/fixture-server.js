@@ -449,9 +449,8 @@ const usage_limits = ( now, five, seven ) => [
  * Fresh fixture state, timestamps relative to now.
  * @param {Object} options
  * @param {boolean} [options.no_roots] - Publish no roots (web launch disabled)
- * @param {number} [options.away_ms] - How long ago the person was last active
  */
-const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
+const seed_state = ( { no_roots = false } = {} ) => {
     const now = Date.now()
     const sessions = SEEDS.map( seed => build_session( seed, now ) )
     const threads = Object.fromEntries( SEEDS.map( seed => [ seed.thread, build_thread( seed, now ) ] ) )
@@ -511,7 +510,6 @@ const seed_state = ( { no_roots = false, away_ms = 10 * MINUTE } = {} ) => {
             label_colors: { urgent: `#e07c5a`, infra: `#7ec0d0` },
             view: { sort: `recent`, group_repo: true, rail: false, board: false, include_loops: false, include_quiet: false },
             notify: { 'th-wait': `mute` },
-            last_active_at: new Date( now - away_ms ).toISOString(),
         },
         results: [],
         usage: {
@@ -647,13 +645,12 @@ const apply_queue_op = ( queue, body ) => {
  * @param {string|null} [options.static_dir=null] - Built app to serve for non-API GETs
  * @param {boolean} [options.sse=true] - Whether /api/stream answers
  * @param {boolean} [options.no_roots=false] - Publish no launch roots
- * @param {number} [options.away_ms] - Age of prefs.last_active_at
  * @returns {Promise<Object>} `{ server, origin, state, requests, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet }`
  */
-export async function start_fixture_server( { port = 0, static_dir = null, sse = true, no_roots = false, away_ms } = {} ) {
+export async function start_fixture_server( { port = 0, static_dir = null, sse = true, no_roots = false } = {} ) {
 
     // host_delay_ms: how long the fake dispatcher takes to answer (set_host_delay slows it for tests)
-    const fixture = { state: seed_state( { no_roots, away_ms } ), requests: [], sse_enabled: sse, verdicts: new Map(), host_delay_ms: HOST_DELAY_MS }
+    const fixture = { state: seed_state( { no_roots } ), requests: [], sse_enabled: sse, verdicts: new Map(), host_delay_ms: HOST_DELAY_MS }
     const streams = new Set()
     const host_receipts = new Map()
     const timers = new Set()
@@ -1126,7 +1123,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         // predicts the rev that will carry it, so a rewound rev would keep it "fresh".
         // The margin covers saves the last step left stacked in the fake dispatcher
         const prefs_rev = fixture.state.prefs.rev
-        fixture.state = seed_state( { no_roots, away_ms } )
+        fixture.state = seed_state( { no_roots } )
         fixture.state.prefs.rev = prefs_rev + 100
         // The last step's fake dispatcher work (host ops, reports) belongs to the old state
         timers.forEach( clearTimeout )
@@ -1208,7 +1205,6 @@ if( process.argv[ 1 ] && import.meta.url === pathToFileURL( process.argv[ 1 ] ).
         port: Number( process.env.BABYSIT_FIXTURE_PORT ) || 4318,
         static_dir: existsSync( dist ) ? dist : null,
         no_roots: process.argv.includes( `--no-roots` ) || process.env.BABYSIT_FIXTURE_NO_ROOTS === `1`,
-        away_ms: process.argv.includes( `--away` ) ? 3 * HOUR : undefined,
     } )
     console.log( `Babysit fixture server on ${ fixture.origin } (any access key works, except "wrong")${ existsSync( dist ) ? `` : ` — no web/dist, API only` }` )
 }

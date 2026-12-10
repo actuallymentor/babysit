@@ -608,7 +608,7 @@ export class BridgeStore {
      * @returns {Object|null} Document
      */
     host_file( name ) {
-        if( ![ `fleet`, `prefs`, `asks`, `results` ].includes( name ) ) return null
+        if( !HOST_FILES.includes( name ) ) return null
         return this.read_published( join( this.state_dir, `host`, `${ name }.json` ) )
     }
 
