@@ -87,6 +87,7 @@ export class SessionStore {
 
     // A family is one login; renewals keep it, so logout revokes every
     // cookie descended from that login, not just the one presented.
+    // Families are base64url, so they embed safely in artifact view keys.
     create( { access_id, family = randomBytes( 12 ).toString( `base64url` ), role } ) {
         const payload = Buffer.from( JSON.stringify( { expires_at: Date.now() + this.ttl_ms, family, role } ) ).toString( `base64url` )
         return `${ payload }.${ sign( payload, access_id ) }`
@@ -114,6 +115,16 @@ export class SessionStore {
     /** Sessions past half their lifetime are reissued, so active use never expires. */
     needs_renewal( session ) {
         return session.expires_at - Date.now() < this.ttl_ms / 2
+    }
+
+    /**
+     * Whether a login (family) was logged out. Artifact view keys carry the
+     * family and check it here, so logout kills them with the cookie.
+     * @param {string} family - Session family id
+     * @returns {boolean} True when revoked
+     */
+    family_revoked( family ) {
+        return this.revoked.has( family )
     }
 
     /** Revoke a verified session's whole family (see create). */

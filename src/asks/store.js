@@ -11,7 +11,7 @@ import { mutate_json_store, read_json_store } from '../web_host/json_store.js'
  * that wrote them. Host-only; never mounted into containers.
  *
  *   asks/<repo_key>.json  { rev, repo, asks: [ask] }
- *   ask: { id, thread_id, babysit_id, agent, text, created_at,
+ *   ask: { id, thread_id, babysit_id, agent, text, created_at, artifact_id?,
  *          status: open | resolved | dismissed, resolved_at?, response?,
  *          delivery?: { state: pending | queued | delivered | dropped, deliver: idle | now, gen?, thread_id?, claimed_at? } }
  *
@@ -62,19 +62,20 @@ const mutate_asks = ( repo_key, mutate, root ) => mutate_json_store( asks_path( 
 
 /**
  * Record a new ask.
- * @param {Object} ask - `{ repo, thread_id, babysit_id, agent, text }`
+ * @param {Object} ask - `{ repo, thread_id, babysit_id, agent, text, artifact_id? }`
+ *   `artifact_id`: the page published with `babysit artifact --ask` that answers it
  * @param {Object} [options]
  * @param {string} [options.root=ASKS_DIR] - Store root
  * @param {Function} [options.now=Date.now] - Clock seam
  * @returns {Object} The stored ask
  */
-export const add_ask = ( { repo, thread_id, babysit_id, agent, text }, { root = ASKS_DIR, now = Date.now } = {} ) => {
+export const add_ask = ( { repo, thread_id, babysit_id, agent, text, artifact_id }, { root = ASKS_DIR, now = Date.now } = {} ) => {
 
     const clean = String( text ?? `` ).trim()
     if( !clean ) throw new Error( `Ask is empty` )
     if( clean.length > MAX_ASK_CHARACTERS ) throw new Error( `Ask is longer than ${ MAX_ASK_CHARACTERS } characters` )
 
-    const ask = { id: randomUUID(), thread_id, babysit_id, agent, text: clean, created_at: new Date( now() ).toISOString(), status: `open` }
+    const ask = { id: randomUUID(), thread_id, babysit_id, agent, text: clean, created_at: new Date( now() ).toISOString(), status: `open`, ...artifact_id ? { artifact_id } : {} }
     mutate_asks( repo_key_for( repo ), document => {
         document.repo = repo
         document.asks.push( ask )
@@ -137,6 +138,33 @@ export const dismiss_ask = ( repo_key, ask_id, { root = ASKS_DIR, now = Date.now
 }
 
 /**
+ * Answer an ask again (an artifact page resubmitted): resolves it if it is
+ * still open or was dismissed, and queues a fresh delivery unless one is
+ * already on its way. The gen survives, so the next claim fences old copies.
+ * @param {string} repo_key - Repository key
+ * @param {string} ask_id - Ask
+ * @param {string} text - The response
+ * @param {Object} [options] - `{ deliver, root, now }`
+ * @returns {Object|null} The updated ask, or null when it is gone
+ */
+export const redeliver_ask = ( repo_key, ask_id, text, { deliver = `idle`, root = ASKS_DIR, now = Date.now } = {} ) => {
+
+    let updated = null
+    mutate_asks( repo_key, document => {
+        const ask = document.asks.find( entry => entry.id === ask_id )
+        if( !ask ) return
+        if( ask.status !== `resolved` ) ask.resolved_at = new Date( now() ).toISOString()
+        ask.status = `resolved`
+        ask.response = text
+        if( ![ `pending`, `queued` ].includes( ask.delivery?.state ) ) ask.delivery = { state: `pending`, deliver, gen: ask.delivery?.gen || 0 }
+        updated = ask
+    }, root )
+
+    return updated
+
+}
+
+/**
  * The text a delivered answer is typed as, so the agent knows what it answers.
  * @param {Object} ask - Resolved ask with a response
  * @returns {string} Message text
@@ -146,7 +174,7 @@ export const delivery_text = ask => `This is a response to your note: ${ ask.tex
 /**
  * Claim pending deliveries for one live thread. A thread takes its own
  * answers; answers whose asking thread is not live go to the first live
- * thread of the repo that asks. The claim and the caller's enqueue are two
+ * thread of the repo that asks (except page answers, which wait for theirs). The claim and the caller's enqueue are two
  * writes: the caller enqueues with the ask id as queue item id, so a crash
  * between them is repaired by `orphaned_claims` on the next start.
  * @param {string} repo_key - Repository key
@@ -160,8 +188,11 @@ export const claim_deliveries = ( repo_key, thread_id, { live_threads, root = AS
 
     let claimed = []
     mutate_asks( repo_key, document => {
+        // A page's answers stay with the thread that published it: only it can
+        // read them (`babysit artifact answers` is thread-scoped). It gets them
+        // when it is resumed or woken.
         claimed = document.asks.filter( ask => ask.delivery?.state === `pending`
-            && ( ask.thread_id === thread_id || !live_threads.has( ask.thread_id ) ) )
+            && ( ask.thread_id === thread_id || !ask.artifact_id && !live_threads.has( ask.thread_id ) ) )
         for( const ask of claimed ) ask.delivery = { ...ask.delivery, state: `queued`, thread_id, gen: ( ask.delivery.gen || 0 ) + 1, claimed_at: new Date( now() ).toISOString() }
     }, root )
 

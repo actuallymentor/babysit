@@ -7,7 +7,7 @@ import { mutate_json_store, read_json_store } from '../web_host/json_store.js'
 
 /**
  * A thread's durable story: user messages and final replies projected from
- * native transcripts, plus Babysit's own entries (events, TL;DRs, asks).
+ * native transcripts, plus Babysit's own entries (events, TL;DRs, asks, artifacts).
  *
  *   threads/<thread_id>/journal.jsonl   one entry per line, append-only
  *   threads/<thread_id>/cursor.json     per-source ingest positions
@@ -18,8 +18,10 @@ import { mutate_json_store, read_json_store } from '../web_host/json_store.js'
  * ingest never duplicates it.
  */
 
-export const ENTRY_KINDS = [ `user`, `reply`, `tldr`, `event`, `ask` ]
-export const EVENT_TYPES = [ `launch`, `close`, `recover`, `restart`, `account`, `queue`, `limit`, `freeze`, `unfreeze`, `rule`, `dialog`, `dropped` ]
+// `artifact`: a page or files the agent published (`babysit artifact`); meta { artifact_id, kind, entry, bytes }
+export const ENTRY_KINDS = [ `user`, `reply`, `tldr`, `event`, `ask`, `artifact` ]
+// `share`: the person made an artifact public or revoked its link
+export const EVENT_TYPES = [ `launch`, `close`, `recover`, `restart`, `account`, `queue`, `limit`, `freeze`, `unfreeze`, `rule`, `dialog`, `dropped`, `share` ]
 
 const MAX_ENTRY_TEXT = 64 * 1_024
 // Dedupe looks back this far; ingest cursors make older duplicates impossible

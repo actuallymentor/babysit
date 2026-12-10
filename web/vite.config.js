@@ -49,7 +49,10 @@ export default defineConfig( {
             workbox: {
                 cleanupOutdatedCaches: true,
                 navigateFallback: `/index.html`,
-                navigateFallbackDenylist: [ /^\/api\//, /^\/healthz$/ ],
+                // Artifacts (/a/) and public links (/p/) must always hit the
+                // server: its sandbox CSP is what isolates agent pages. Nothing
+                // there is precached and there is no runtimeCaching.
+                navigateFallbackDenylist: [ /^\/api\//, /^\/healthz$/, /^\/a\//, /^\/a$/, /^\/p\//, /^\/p$/ ],
             },
         } ),
     ],

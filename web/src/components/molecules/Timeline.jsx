@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { ArrowDown, Check, CheckCheck, ChevronDown, CircleAlert, Clock3, Dot, EyeOff, FileText, ListOrdered, MessageCircleQuestion, Repeat, RotateCw, ServerCog, SquareTerminal, Trash2 } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
+import { ArtifactCard } from './ArtifactCard.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
 import { PlanRail } from './WhereSteps.jsx'
 import { muted_for } from '../../modules/muted.js'
@@ -696,6 +697,8 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
                 expanded && <Events key={ `${ key }-list` }><ul>{ item.turns.map( turn => <li key={ key_of( turn ) }><time>{ hm( turn.at ) }</time>{ turn.run ? `Run ${ turn.run }: ` : `` }{ turn.reply?.text || turn.text }</li> ) }</ul></Events>,
             ]
         }
+
+        if( item.kind === `artifact` ) return <ArtifactCard entry={ item } key={ key } />
 
         if( item.kind === `ask` ) return <Note key={ key }><MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } /><time>{ hm( item.at ) }</time> Asked: { item.text }</Note>
 

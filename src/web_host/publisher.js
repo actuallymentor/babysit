@@ -4,13 +4,14 @@ import { basename, join, sep } from 'path'
 
 import pkg from '../../package.json' with { type: 'json' }
 import { read_asks, repo_key_for } from '../asks/store.js'
+import { mutate_artifact_index, read_answers, read_artifact_index, remove_tree } from '../artifacts/store.js'
 import { list_stored_sessions, session_original_workspace } from '../sessions/store.js'
 import { transcript_archive_root } from '../sessions/transcript_archive.js'
 import { thread_id_of } from '../threads/identity.js'
 import { ingest_thread } from '../threads/ingest.js'
 import { read_journal, read_thread_meta } from '../threads/journal.js'
 import { read_queue } from '../threads/queue.js'
-import { ASKS_DIR, THREADS_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
+import { ARTIFACTS_DIR, ASKS_DIR, THREADS_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
 import { HOST_KINDS, IDENTIFIER } from '../web_bridge/protocol.js'
@@ -26,6 +27,7 @@ import { session_workspace_kind } from '../utils/workspace_kind.js'
  *                           host_kinds (request kinds this dispatcher runs)
  *   state/host/prefs.json   web preferences
  *   state/host/asks.json    every repo's open asks + the last 50 closed
+ *   state/host/artifacts.json  every artifact (+ whether it is served) and live public links
  *   state/threads/<id>.json closed threads (monitors publish live ones)
  *
  * Each file is rewritten only when its body changes. Closed threads without a
@@ -141,6 +143,79 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
     .filter( ( thread, index ) => thread.archived || index < MAX_HISTORY )
 
 /**
+ * Lifecycle of each thread, for serving artifacts: `live` (latest launch has
+ * a tmux session), `archived` (thread meta or latest launch marked), else
+ * `closed`; a thread with no launch records and no archive mark is
+ * `unknown`. Callers fail closed on anything but live/archived.
+ * @param {Map<string, Object[]>} threads - From group_threads
+ * @param {Set<string>} live - Live tmux session names
+ * @param {string} threads_root - Thread store root
+ * @returns {Function} ( thread_id ) => 'live'|'archived'|'closed'|'unknown'
+ */
+export const thread_states = ( threads, live, threads_root ) => thread_id => {
+    const launches = threads.get( thread_id )
+    if( launches?.length && live.has( launches[0].tmux_session ) ) return `live`
+    const meta = IDENTIFIER.test( thread_id || `` ) ? read_thread_meta( thread_id, { root: threads_root } ) : {}
+    if( archived_mark( meta, launches?.[0] ) ) return `archived`
+    return launches?.length ? `closed` : `unknown`
+}
+
+/**
+ * The web's artifacts document (contract: .notes/ARTIFACTS_CONTRACT.md).
+ * @param {Object} index - Host artifact index
+ * @param {Function} state_of - From thread_states
+ * @param {Object} options - `{ now, root }` (answers store root)
+ * @returns {{ artifacts: Object[], public: Object[] }}
+ */
+export const build_artifacts = ( index, state_of, { now = Date.now(), root = ARTIFACTS_DIR } = {} ) => {
+
+    const links = index.public.filter( link => Date.parse( link.expires_at ) > now )
+    const artifacts = [ ...index.artifacts ]
+        .sort( ( a, b ) => b.created_at.localeCompare( a.created_at ) )
+        .map( artifact => ( {
+            id: artifact.id,
+            thread_id: artifact.thread_id,
+            babysit_id: artifact.babysit_id,
+            agent: artifact.agent || null,
+            title: artifact.title,
+            kind: artifact.kind,
+            entry: artifact.entry,
+            files: artifact.files,
+            bytes: artifact.bytes,
+            version: artifact.version,
+            created_at: artifact.created_at,
+            ask_id: artifact.ask_id || null,
+            answers: !artifact.ask_id ? `none` : read_answers( artifact.id, { root } )?.status === `submitted` ? `submitted` : `waiting`,
+            serving: [ `live`, `archived` ].includes( state_of( artifact.thread_id ) ),
+            public_id: links.find( link => link.artifact_id === artifact.id )?.public_id || null,
+        } ) )
+
+    return {
+        artifacts,
+        public: links.map( ( { public_id, artifact_id, thread_id, title, kind, entry, files, bytes, version, created_at, expires_at } ) => ( { public_id, artifact_id, thread_id, title, kind, entry, files, bytes, version, created_at, expires_at } ) ),
+    }
+
+}
+
+/**
+ * Drop expired public links: index entries first (under its lock), then
+ * their snapshot dirs. The companion also checks expiry at serve time.
+ * @param {Object} options - `{ root, bridge_dir, now }`
+ * @returns {number} Links removed
+ */
+export const prune_expired_public = ( { root = ARTIFACTS_DIR, bridge_dir = WEB_BRIDGE_DIR, now = Date.now() } = {} ) => {
+    const expired = link => !( Date.parse( link.expires_at ) > now )
+    if( !read_artifact_index( { root } ).public.some( expired ) ) return 0
+    let removed = []
+    mutate_artifact_index( document => {
+        removed = document.public.filter( expired )
+        document.public = document.public.filter( link => !removed.includes( link ) )
+    }, { root } )
+    removed.forEach( link => remove_tree( web_bridge_paths( bridge_dir ).public, link.public_id ) )
+    return removed.length
+}
+
+/**
  * Every repo's asks for the web: open ones, then the newest closed.
  * @param {string} asks_root - Ask store root
  * @returns {Object[]}
@@ -165,6 +240,8 @@ export const build_asks = asks_root => {
             resolved_at: ask.resolved_at || null,
             response: ask.response ?? null,
             delivery: ask.delivery ? { state: ask.delivery.state, deliver: ask.delivery.deliver || `idle` } : null,
+            // Answered by a page (`babysit artifact --ask`): the web offers "Open page"
+            artifact_id: ask.artifact_id || null,
         } ) )
     } )
 
@@ -200,6 +277,7 @@ export const create_publisher = ( {
     bridge_dir = WEB_BRIDGE_DIR,
     asks_root = ASKS_DIR,
     threads_root = THREADS_DIR,
+    artifacts_root = ARTIFACTS_DIR,
     prefs_path = WEB_PREFS_PATH,
     now = Date.now,
     roots = () => [],
@@ -312,6 +390,17 @@ export const create_publisher = ( {
             .finally( () => backfilling = null )
     }
 
+    // Expired links go first, so the doc never lists a link whose files are gone
+    const offer_artifacts = ( threads, live ) => {
+        try {
+            prune_expired_public( { root: artifacts_root, bridge_dir, now: now() } )
+        } catch ( error ) {
+            log.debug( `Expired public links not pruned: ${ error.message }` )
+        }
+        const index = read_artifact_index( { root: artifacts_root } )
+        return publish_if_changed( `artifacts`, build_artifacts( index, thread_states( threads, live, threads_root ), { now: now(), root: artifacts_root } ) )
+    }
+
     return {
 
         /**
@@ -358,10 +447,19 @@ export const create_publisher = ( {
             // Top-level fields: the web server reads `notify`, `pins`, … directly
             offer( `prefs`, prefs )
             offer( `asks`, { asks } )
+            if( offer_artifacts( threads, live ) ) written.push( `artifacts` )
 
             publish_closed_threads( history, threads )
             return written
 
+        },
+
+        /**
+         * Republish only the artifacts doc (after a dispatcher artifact request).
+         * @returns {Promise<boolean>} Whether it changed
+         */
+        async publish_artifacts() {
+            return offer_artifacts( group_threads( sessions() ), await live_tmux() )
         },
 
         /** @param {Object} body - From results_body */

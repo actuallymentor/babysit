@@ -7,6 +7,11 @@
 - Web: workspace roots pinned first in the new-thread repo search (`~/dev · all repos · N`); picking one hides Clone. Their threads group as `<name> · all repos`
 - `babysit threads` in workspace sessions (regular mode): list the threads in repos below the folder, `read <id>` their last messages/replies/TL;DRs (framed as data), `send <id> "…"` to queue a message for a live one. Sends are marked `[From thread …, not the user]`, one per target per 30 s, ≤3 waiting, a target with more access (host, `--docker`, YOLO or approval-bypass flags, device access) only from a sender with that access, checked again at delivery. Web shows them as "from <thread>". A folder holding Babysit's own state (e.g. `~`) is never a workspace
 - Web new-thread sheet: saved prompts in the first-message box: ⚡ pill (last used) + ▾ (all, Edit prompts…), same prompts as the thread composer. A pick fills the message (appended below typed text); Launch starts it
+- `babysit artifact <file|dir> [--title T] [--ask]`: agents (and subagents) publish pages, sites and files to Babysit Web; `babysit artifact answers [id]` reads what you submitted
+- Web: artifact cards in the thread, a per-thread Artifacts list, and a viewer (full screen, new tab, download, delete, Submit for `--ask` pages; those rank in Needs you via the ask)
+- Web serves artifacts at `/a/<id>/` in a CSP sandbox (opaque origin), login-only, with short-lived view keys for the page's own files
+- Make public (web, write role only): frozen snapshot of the reviewed version at `/p/<id>/` for 24 h / 7 d / 30 d; Settings → Public links lists and revokes them
+- `babysit prune` offers closed-thread artifacts older than 30 days
 
 ### Changed
 - Web new-thread sheet: first message is a composer box with Agent ▾ in its bar; Name and Preset moved under Advanced (threads name themselves); the Advanced line also shows a set name or preset

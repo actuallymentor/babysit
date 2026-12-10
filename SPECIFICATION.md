@@ -99,7 +99,7 @@ Browser automation: Puppeteer and Playwright are installed; Playwright: `{ chann
 
 Subagents in their own git worktree: brief each to run everything from its starting directory (its worktree; `git rev-parse --show-toplevel` gives the path), never `cd` to or `git -C` the main checkout (/workspace), which some harnesses refuse.
 
-Use `babysit model` and `babysit effort` to inspect or change session settings. Run `babysit exit` only when the user explicitly tells you to end the session, never because your work is done, and `babysit stuck` when you are blocked and need the user. To leave the user a note (question, decision, heads-up) without stopping, run `babysit ask "…"` and keep working.
+Use `babysit model` and `babysit effort` to inspect or change session settings. Run `babysit exit` only when the user explicitly tells you to end the session, never because your work is done, and `babysit stuck` when you are blocked and need the user. To leave the user a note (question, decision, heads-up) without stopping, run `babysit ask "…"` and keep working. `babysit artifact <file|dir> [--title T] [--ask]` publishes a page or files to the user in Babysit Web; pages run sandboxed (no cookies/localStorage, use relative URLs); with --ask the page calls `parent.postMessage({ type: 'babysit:save', state }, '*')` and you read answers with `babysit artifact answers <id>` when told.
 ```
 
 In sandbox mode this is APPENDED:
@@ -153,7 +153,7 @@ Nothing isolates you: files, processes, credentials and the network are the user
 
 Subagents in their own git worktree: brief each to run everything from its starting directory (its worktree; `git rev-parse --show-toplevel` gives the path), never `cd` to or `git -C` the main checkout (<workspace>), which some harnesses refuse.
 
-Use `babysit model` and `babysit effort` to inspect or change session settings. Run `babysit exit` only when the user explicitly tells you to end the session, never because your work is done, and `babysit stuck` when you are blocked and need the user. To leave the user a note (question, decision, heads-up) without stopping, run `babysit ask "…"` and keep working.
+Use `babysit model` and `babysit effort` to inspect or change session settings. Run `babysit exit` only when the user explicitly tells you to end the session, never because your work is done, and `babysit stuck` when you are blocked and need the user. To leave the user a note (question, decision, heads-up) without stopping, run `babysit ask "…"` and keep working. `babysit artifact <file|dir> [--title T] [--ask]` publishes a page or files to the user in Babysit Web; pages run sandboxed (no cookies/localStorage, use relative URLs); with --ask the page calls `parent.postMessage({ type: 'babysit:save', state }, '*')` and you read answers with `babysit artifact answers <id>` when told.
 ```
 
 In host clone mode this is APPENDED (with the same guarantee as the Docker clone text), `<original>` being the source directory:

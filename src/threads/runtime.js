@@ -310,6 +310,8 @@ export const create_thread_runtime = ( {
         mutate_queue( thread_id, document => {
             for( const ask of asks ) {
                 if( document.items.some( item => item.id === ask.id ) ) continue
+                // Re-delivered (a page's updated answers): an old "dropped" mark must not eat it
+                if( document.dropped?.includes( ask.id ) ) document.dropped = document.dropped.filter( id => id !== ask.id )
                 const now_ms = now()
                 const urgent = ask.delivery?.deliver === `now`
                 document.items.push( {
@@ -695,6 +697,8 @@ export const create_thread_runtime = ( {
 
         /** The question this tick's pane shows (what the web card fingerprinted), or null */
         current_question: () => frozen ? null : question,
+        /** Something outside the ingester journaled (an artifact): republish soon */
+        touch: () => mark_dirty(),
         /**
          * A web status report request: starts in the background, answers at once.
          * @param {Object} request - Validated monitor request `{ request_id, question?, context? }`

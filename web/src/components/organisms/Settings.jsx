@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { BookOpen, Download, EyeOff, Gauge, Keyboard, LayoutList, LogOut, Minus, Palette as PaletteIcon, Plus, RefreshCw, TriangleAlert, UserRound, X } from 'lucide-react'
+import { BookOpen, Download, EyeOff, Gauge, Keyboard, LayoutList, Link2, LogOut, Minus, Palette as PaletteIcon, Plus, RefreshCw, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
@@ -8,7 +8,9 @@ import { Notice } from '../atoms/Notice.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
 import { Switch } from '../atoms/Switch.jsx'
 import { Overview } from '../molecules/Overview.jsx'
+import { PublicLinksPane } from './Artifacts.jsx'
 import { SHORTCUTS } from './Overlays.jsx'
+import { artifacts_on } from '../../modules/artifacts.js'
 import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
 import { MAX_PATTERNS, clean_patterns, pattern_error } from '../../modules/muted.js'
 import { use_model } from '../../modules/triage.js'
@@ -20,6 +22,8 @@ export const SETTINGS_SECTIONS = [
     [ `lists`, `Lists`, LayoutList ],
     [ `muted`, `Muted replies`, EyeOff ],
     [ `system`, `System`, Gauge ],
+    // Only on dispatchers that publish artifacts (see Settings)
+    [ `public`, `Public links`, Link2 ],
     [ `shortcuts`, `Shortcuts`, Keyboard ],
     [ `account`, `Account`, UserRound ],
 ]
@@ -366,7 +370,9 @@ export function Settings( props ) {
     const desktop = use_desktop()
     const dialog = useRef( null )
     const open = Boolean( section )
-    const current = SETTINGS_SECTIONS.find( ( [ id ] ) => id === section ) || SETTINGS_SECTIONS[ 0 ]
+    const { fleet } = use_model()
+    const sections = SETTINGS_SECTIONS.filter( ( [ id ] ) => id !== `public` || artifacts_on( fleet ) )
+    const current = sections.find( ( [ id ] ) => id === section ) || sections[ 0 ]
     const close = () => set_ui( { settings: null } )
 
     // Native modal: traps focus, keeps the app inert, Escape fires cancel
@@ -403,7 +409,7 @@ export function Settings( props ) {
         { !desktop && <Top><h2 id="settings-title">Settings</h2>{ close_button }</Top> }
         <Side $desktop={ desktop } aria-label="Settings sections">
             { desktop && <h2 id="settings-title">Settings</h2> }
-            { SETTINGS_SECTIONS.map( ( [ key, name, Icon ] ) => <button aria-current={ key === id } key={ key } onClick={ () => set_ui( { settings: key } ) } type="button">
+            { sections.map( ( [ key, name, Icon ] ) => <button aria-current={ key === id } key={ key } onClick={ () => set_ui( { settings: key } ) } type="button">
                 <Icon aria-hidden="true" strokeWidth={ 1.5 } />{ name }
             </button> ) }
         </Side>
@@ -413,6 +419,7 @@ export function Settings( props ) {
             { id === `lists` && <ListsPane /> }
             { id === `muted` && <MutedPane /> }
             { id === `system` && <SystemPane /> }
+            { id === `public` && <PublicLinksPane /> }
             { id === `shortcuts` && <ShortcutsPane /> }
             { id === `account` && <AccountPane { ...props } /> }
         </Pane>

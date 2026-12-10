@@ -43,7 +43,7 @@ import { check_dependencies, runtime_hint } from '../deps/check.js'
 import { time_phase_sync } from '../utils/timing.js'
 import { detect_mode } from '../utils/platform.js'
 import { STAGED_AGENTS } from '../docker/assets/effort/benchmark-providers.mjs'
-import { run_effort, run_model, run_exit, run_stuck, run_loop, run_reset, run_ask, run_threads } from '../docker/assets/effort/command.mjs'
+import { run_effort, run_model, run_exit, run_stuck, run_loop, run_reset, run_ask, run_threads, run_artifact } from '../docker/assets/effort/command.mjs'
 import { run_usage } from './usage.js'
 import { get_agent } from '../agents/index.js'
 import { cmd_shell_init } from './shell_init.js'
@@ -76,7 +76,7 @@ const IN_SESSION = {
         host: detect_mode() === `host`,
         staged_logins: () => Object.fromEntries( STAGED_AGENTS.map( name => [ name, would_launch_logged_in( get_agent( name ) ) ] ) ),
     } ),
-    exit: run_exit, stuck: run_stuck, reset: run_reset, loop: run_loop, ask: run_ask, threads: run_threads,
+    exit: run_exit, stuck: run_stuck, reset: run_reset, loop: run_loop, ask: run_ask, threads: run_threads, artifact: run_artifact,
 }
 
 // Commands that report through the exit code

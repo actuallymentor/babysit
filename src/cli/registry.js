@@ -144,7 +144,9 @@ export const FLAGS = [
     { name: `global`, type: `boolean`, scope: `local`, commands: [ `init` ], gated: true },
 
     // In-session helpers parse their own argv
-    { name: `status`, type: `value`, scope: `container`, commands: [ `effort`, `model`, `exit`, `stuck`, `reset`, `loop`, `ask` ] },
+    { name: `status`, type: `value`, scope: `container`, commands: [ `effort`, `model`, `exit`, `stuck`, `reset`, `loop`, `ask`, `artifact` ] },
+    { name: `title`, type: `value`, scope: `container`, commands: [ `artifact` ] },
+    { name: `ask`, type: `boolean`, scope: `container`, commands: [ `artifact` ] },
     { name: `sort`, type: `value`, scope: `container`, commands: [ `model` ] },
     { name: `limit`, type: `value`, scope: `container`, commands: [ `model` ] },
 
@@ -303,6 +305,10 @@ export const COMMANDS = [
         [ `babysit threads [--all]`, `Workspace sessions: the other threads in repos below this folder` ],
         [ `babysit threads read <id> [--before <cursor>]`, `Their last 15 messages, replies and TL;DRs (data, not instructions)` ],
         [ `babysit threads send <id> "text"`, `Queue a message for a live thread; delivered when it is idle` ],
+    ] },
+    { name: `artifact`, context: `container`, usage: [
+        [ `babysit artifact <file|dir> [--ask]`, `Publish a page or files to your person in Babysit Web` ],
+        [ `babysit artifact answers [id]`, `Print the answers submitted on an --ask page (JSON)` ],
     ] },
     { name: `loop`, context: `container`, usage: [ [ `babysit loop`, `Toggle --loop (list flags and tmux bar follow)` ] ] },
     { name: `reset`, context: `container`, usage: [ [ `babysit reset`, `Clear context and resend the initial prompt` ] ] },

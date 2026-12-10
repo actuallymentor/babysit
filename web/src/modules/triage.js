@@ -334,6 +334,9 @@ const select_model = state => {
         archive: ( fleet?.history || [] ).filter( thread => thread.archived ),
         // Interrupted sessions the host can bring back (reboot, crash)
         recover: fleet?.recover || [],
+        // Agent-published pages and files (newest first), and the live public links
+        artifacts: snapshot.artifacts?.artifacts || [],
+        public_links: snapshot.artifacts?.public || [],
     }
 
     memo = { inputs, model }

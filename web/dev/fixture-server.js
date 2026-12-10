@@ -8,7 +8,7 @@
  * `npm run dev:fixture --prefix web` beside it (vite proxies /api here).
  */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
@@ -63,9 +63,93 @@ const HOST_REQUIRED = {
     // Archived threads (round 5): wake now / with text / schedule, or drop the archived state
     wake: [ `thread_id` ],
     unarchive: [ `thread_id` ],
+    // Artifacts: submit answers, delete, make public; revoke a public link
+    artifact: [ `artifact_id`, `op` ],
+    public_link: [ `public_id`, `op` ],
 }
 
 // ── Seed data ───────────────────────────────────────────────────────
+
+// ── Artifacts ───────────────────────────────────────────────────────
+// A page that collects answers (th-ask's ask) and a CSV, the CSV shared publicly
+
+const PAGE_ID = `0a7e5d1c3b9f4e2d8c6a1b0f9e8d7c6b`
+const CSV_ID = `c5f0a1b2c3d4e5f60718293a4b5c6d7e`
+const FOLDER_ID = `f01de2a3b4c5d6e7f8091a2b3c4d5e6f`
+const PUBLIC_ID = `9b8a7f6e5d4c3b2a1908f7e6d5c4b3a2`
+
+// The page's whole SDK is one postMessage; the button saves a pick
+const FIXTURE_PAGE = `<!doctype html>
+<html><head><meta charset="utf-8"><title>Density options</title>
+<style>body { font: 16px system-ui, sans-serif; margin: 2rem; color: #222; } button { font: inherit; padding: 0.5rem 1rem; margin-right: 0.5rem; }</style></head>
+<body>
+<h1>Density options</h1>
+<p>Pick the default density for desktop.</p>
+<button id="pick-a" type="button">A · Compact</button><button id="pick-b" type="button">B · Comfortable</button>
+<p id="said"></p>
+<script>
+const babysit = { save: state => parent.postMessage( { type: 'babysit:save', state }, '*' ) }
+for( const [ id, pick ] of [ [ 'pick-a', 'A' ], [ 'pick-b', 'B' ] ] ) document.getElementById( id ).addEventListener( 'click', () => {
+    babysit.save( { pick } )
+    document.getElementById( 'said' ).textContent = 'Saved: ' + pick
+} )
+</script>
+</body></html>
+`
+
+const FIXTURE_CSV = `repo,threads,tokens\nbabysit,12,1840000\ncouchcaster,4,420000\ndolist,7,960000\n`
+
+const ARTIFACT_FILES = {
+    [ PAGE_ID ]: { 'index.html': FIXTURE_PAGE },
+    [ CSV_ID ]: { 'usage.csv': FIXTURE_CSV },
+    // A folder without index.html: kind file, entry = first path
+    [ FOLDER_ID ]: { 'logs/run #1.txt': `run 1: ok\n`, 'logs/summary.txt': `1 run, 0 failures\n` },
+}
+
+const folder_files = Object.entries( ARTIFACT_FILES[ FOLDER_ID ] ).map( ( [ path, body ] ) => ( { path, size: body.length } ) )
+
+const version_of = id => createHash( `sha256` ).update( `${ id }:v1` ).digest( `hex` )
+
+const seed_artifacts = now => [
+    {
+        id: PAGE_ID, thread_id: `th-ask`, babysit_id: `bs-ask`, agent: `claude`, title: `Density options`, kind: `page`, entry: `index.html`,
+        files: [ { path: `index.html`, size: FIXTURE_PAGE.length } ], bytes: FIXTURE_PAGE.length, version: version_of( PAGE_ID ),
+        created_at: iso( now, 7 ), ask_id: `ask-density`, answers: `waiting`, serving: true,
+    },
+    {
+        id: CSV_ID, thread_id: `th-ask`, babysit_id: `bs-ask`, agent: `claude`, title: `Token usage by repo`, kind: `file`, entry: `usage.csv`,
+        files: [ { path: `usage.csv`, size: FIXTURE_CSV.length } ], bytes: FIXTURE_CSV.length, version: version_of( CSV_ID ),
+        created_at: iso( now, 20 ), ask_id: null, answers: `none`, serving: true,
+    },
+    {
+        id: FOLDER_ID, thread_id: `th-ask`, babysit_id: `bs-ask`, agent: `claude`, title: `Run logs`, kind: `file`, entry: folder_files[ 0 ].path,
+        files: folder_files, bytes: folder_files.reduce( ( sum, { size } ) => sum + size, 0 ), version: version_of( FOLDER_ID ),
+        created_at: iso( now, 30 ), ask_id: null, answers: `none`, serving: true,
+    },
+]
+
+const seed_public = ( now, artifacts ) => {
+    const csv = artifacts.find( ( { id } ) => id === CSV_ID )
+    const { id, thread_id, title, kind, entry, files, bytes, version } = csv
+    return [ { public_id: PUBLIC_ID, artifact_id: id, thread_id, title, kind, entry, files, bytes, version, created_at: iso( now, 15 ), expires_at: iso( now, -6 * 24 * 60 ) } ]
+}
+
+const PUBLIC_EXPIRY_MS = { '24h': 24 * HOUR, '7d': 7 * 24 * HOUR, '30d': 30 * 24 * HOUR }
+
+// The host's artifacts.json: each artifact carries its live public id
+const artifacts_doc = state => ( {
+    protocol: 1, kind: `artifacts`, published_at: new Date().toISOString(),
+    artifacts: state.artifacts.map( artifact => ( { ...artifact, public_id: state.public.find( link => link.artifact_id === artifact.id )?.public_id || null } ) ),
+    public: state.public,
+} )
+
+// The companion's artifact header set: an opaque-origin sandbox, whatever the status
+const ARTIFACT_HEADERS = {
+    'Content-Security-Policy': `sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https:; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: blob: https:; base-uri 'none'`,
+    'X-Content-Type-Options': `nosniff`,
+    'Referrer-Policy': `no-referrer`,
+    'Cache-Control': `no-store`,
+}
 
 // Real keys are 16-hex hashes of the path (= the `workspace` monitors publish);
 // readable keys keep the fixture legible. Paths are full host paths, as fleet.json has them.
@@ -390,6 +474,11 @@ const build_thread = ( seed, now ) => {
     )
 
     if( seed.needs === `ask` ) entries.push( entry( 11, `ask`, `Should compact density be the default on desktop, or comfortable?`, { ask_id: `ask-density` } ) )
+    // Published artifacts: the CSV earlier, the answer page with the ask
+    if( seed.thread === `th-ask` ) entries.push(
+        entry( 9.5, `artifact`, `Token usage by repo`, { artifact_id: CSV_ID, kind: `file`, entry: `usage.csv`, bytes: FIXTURE_CSV.length } ),
+        entry( 10.8, `artifact`, `Density options`, { artifact_id: PAGE_ID, kind: `page`, entry: `index.html`, bytes: FIXTURE_PAGE.length } ),
+    )
     if( seed.needs === `auth` ) entries.push( entry( 11, `event`, `Usage limit hit on ${ seed.account }`, { type: `limit` } ) )
     if( seed.status === `frozen` ) entries.push( entry( 11, `event`, `Frozen`, { type: `freeze` } ) )
     if( seed.status === `stuck` ) entries.push( entry( 11, `event`, `Restarted after a hang`, { type: `restart` } ) )
@@ -493,18 +582,22 @@ const seed_state = ( { no_roots = false } = {} ) => {
     apply_loop_timers( sessions, now )
 
     const asks = [
-        { id: `ask-density`, repo_key: `babysit`, repo_name: `babysit`, thread_id: `th-ask`, babysit_id: `bs-ask`, agent: `claude`, text: `Should compact density be the default on desktop, or comfortable?`, created_at: iso( now, 6 ), status: `open` },
+        { id: `ask-density`, repo_key: `babysit`, repo_name: `babysit`, thread_id: `th-ask`, babysit_id: `bs-ask`, agent: `claude`, text: `Should compact density be the default on desktop, or comfortable?`, created_at: iso( now, 6 ), status: `open`, artifact_id: PAGE_ID },
         { id: `ask-tokens`, repo_key: `dolist`, repo_name: `dolist`, thread_id: `th-wait`, babysit_id: `bs-wait`, agent: `codex`, text: `The nightly loop wants to bump React to 20 (major). OK to include majors, or patch/minor only?`, created_at: iso( now, 50 ), status: `open` },
         { id: `ask-old`, repo_key: `couchcaster`, repo_name: `couchcaster`, thread_id: `th-stuck`, babysit_id: `bs-stuck`, agent: `codex`, text: `Use NTP or the cast device clock as the source of truth?`, created_at: iso( now, 8 * 60 ), status: `resolved`, response: `Device clock.`, delivery: { state: `delivered` } },
     ]
+
+    const artifacts = seed_artifacts( now )
 
     return {
         now,
         sessions,
         threads,
+        artifacts,
+        public: seed_public( now, artifacts ),
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `prefs`, `notify`, `ask`, `queue`, `account` ],
+            host_kinds: [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link` ],
             host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `long_notes`, `snooze` ],
             env_groups: [
                 { title: `GitHub`, keys: [ `GH_TOKEN`, `GITHUB_USER` ], default: true },
@@ -580,7 +673,7 @@ const status_doc = state => {
     }
 }
 
-const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `results` ]
+const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts` ]
 
 // A request error whose message is safe to show
 const failure = ( status_code, message ) => Object.assign( new Error( message ), { status_code } )
@@ -918,7 +1011,102 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             return { ...outcome, message: `Woke ${ archived.name }` }
         }
 
+        if( body.kind === `artifact` ) {
+            const artifact = state.artifacts.find( ( { id } ) => id === body.artifact_id ) || ( () => {
+                throw failure( 404, `Artifact not found` )
+            } )()
+            const ask = state.asks.find( ( { id } ) => id === artifact.ask_id )
+
+            if( body.op === `delete` ) {
+                state.artifacts = state.artifacts.filter( other => other !== artifact )
+                state.public = state.public.filter( link => link.artifact_id !== artifact.id )
+                if( ask?.status === `open` ) ask.status = `dismissed`
+                return { message: `Deleted ${ artifact.title }`, host: [ `artifacts`, `asks` ], threads: [ artifact.thread_id ] }
+            }
+
+            if( body.op === `submit` ) {
+                // Like the host: a resubmit overwrites the answers and tells the agent again
+                if( !artifact.ask_id ) throw failure( 409, `This page doesn't take answers` )
+                Object.assign( artifact, { answers: `submitted` } )
+                if( ask ) Object.assign( ask, { status: `resolved`, response: `Decisions answered`, delivery: { state: `queued`, thread_id: ask.thread_id } } )
+                add_entry( artifact.thread_id, `event`, `Answers to "${ artifact.title }" queued for idle`, { type: `queue` } )
+                return { message: `Answers submitted`, host: [ `artifacts`, `asks` ], threads: [ artifact.thread_id ] }
+            }
+
+            if( body.op === `publicize` ) {
+                if( body.version !== artifact.version ) throw failure( 409, `The agent republished it; review the new version first` )
+                if( !PUBLIC_EXPIRY_MS[ body.expiry ] ) throw failure( 400, `Unsupported expiry` )
+                state.public = state.public.filter( link => link.artifact_id !== artifact.id )
+                const { id, thread_id, title, kind, entry, files, bytes, version } = artifact
+                const expires = new Date( Date.now() + PUBLIC_EXPIRY_MS[ body.expiry ] ).toISOString()
+                state.public.unshift( { public_id: randomBytes( 16 ).toString( `hex` ), artifact_id: id, thread_id, title, kind, entry, files, bytes, version, created_at: new Date().toISOString(), expires_at: expires } )
+                add_entry( thread_id, `event`, `Made "${ title }" public until ${ expires.slice( 0, 10 ) }`, { type: `share` } )
+                return { message: `${ title } is public`, host: [ `artifacts` ], threads: [ thread_id ] }
+            }
+
+            throw failure( 400, `Unsupported artifact operation` )
+        }
+
+        if( body.kind === `public_link` ) {
+            const link = state.public.find( ( { public_id } ) => public_id === body.public_id ) || ( () => {
+                throw failure( 404, `Public link not found` )
+            } )()
+            state.public = state.public.filter( other => other !== link )
+            add_entry( link.thread_id, `event`, `Revoked public link for "${ link.title }"`, { type: `share` } )
+            return { message: `Revoked the public link`, host: [ `artifacts` ], threads: [ link.thread_id ] }
+        }
+
         throw failure( 400, `Unsupported request kind` )
+    }
+
+    // ── Artifact serving (a stand-in for web/server/artifacts.js) ───
+
+    const artifact_file = ( id, path ) => ARTIFACT_FILES[ id ]?.[ path ]
+
+    const send_artifact = ( response, status_code, body, path, download ) => {
+        response.writeHead( status_code, {
+            ...ARTIFACT_HEADERS,
+            'Content-Type': path.endsWith( `.html` ) ? `text/html; charset=utf-8` : `text/plain; charset=utf-8`,
+            ...download && { 'Content-Disposition': `attachment; filename="${ path.split( `/` ).pop() }"` },
+        } )
+        response.end( body )
+    }
+
+    // /a/<id>/… → 302 to a "viewkey" URL, which serves the file (cookie required throughout)
+    const serve_artifact = ( url, authed, response ) => {
+        const [ , id, rest = `` ] = url.pathname.match( /^\/a\/([0-9a-f]{32})(?:\/(.*))?$/ ) || []
+        const artifact = id && fixture.state.artifacts.find( candidate => candidate.id === id )
+        if( !authed ) return send_artifact( response, 401, `Log in to Babysit to view this`, `401.txt` )
+        if( !artifact ) return send_artifact( response, 404, `Not found`, `404.txt` )
+        if( !artifact.serving ) return send_artifact( response, 410, `This thread is closed. Resume it to view.`, `410.txt` )
+        if( !rest.startsWith( `~fixture/` ) ) {
+            response.writeHead( 302, { ...ARTIFACT_HEADERS, Location: `/a/${ id }/~fixture/${ rest || artifact.entry.split( `/` ).map( encodeURIComponent ).join( `/` ) }${ url.search }` } )
+            return response.end()
+        }
+        const path = decodeURIComponent( rest.slice( `~fixture/`.length ) )
+        const body = artifact_file( id, path )
+        if( body === undefined ) return send_artifact( response, 404, `Not found`, `404.txt` )
+        return send_artifact( response, 200, body, path, url.searchParams.has( `download` ) )
+    }
+
+    // /p/<pid>/ → a static shell around the sandboxed raw copy; /p/<pid>/raw/<path> → the file
+    const serve_public = ( url, response ) => {
+        const [ , public_id, rest = `` ] = url.pathname.match( /^\/p\/([0-9a-f]{32})(?:\/(.*))?$/ ) || []
+        const link = public_id && fixture.state.public.find( candidate => candidate.public_id === public_id && Date.parse( candidate.expires_at ) > Date.now() )
+        if( !link ) return text( response, 404, `Not found` )
+        if( rest.startsWith( `raw/` ) ) {
+            const path = decodeURIComponent( rest.slice( 4 ) )
+            const body = artifact_file( link.artifact_id, path )
+            if( body === undefined ) return send_artifact( response, 404, `Not found`, `404.txt` )
+            return send_artifact( response, 200, body, path, url.searchParams.has( `download` ) )
+        }
+        const escape = value => value.replace( /[&<>"']/g, character => `&#${ character.charCodeAt( 0 ) };` )
+        const raw = `raw/${ link.entry.split( `/` ).map( encodeURIComponent ).join( `/` ) }`
+        response.writeHead( 200, { ...security_headers, 'Content-Security-Policy': `default-src 'self'; style-src 'unsafe-inline'; frame-src 'self'`, 'Content-Type': `text/html; charset=utf-8`, 'X-Frame-Options': `SAMEORIGIN` } )
+        response.end( `<!doctype html><meta charset="utf-8"><title>${ escape( link.title ) }</title>
+<style>body { display: flex; flex-direction: column; font: 14px system-ui, sans-serif; height: 100vh; margin: 0; } header { padding: 0.5rem 1rem; border-bottom: 1px solid #ddd; } iframe { border: 0; flex: 1; }</style>
+<header>Shared via Babysit · made by an AI agent · view only · expires ${ escape( link.expires_at.slice( 0, 10 ) ) } · <a href="${ raw }">Open raw</a></header>
+${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?download">Download ${ escape( link.entry ) }</a></p>` : `<iframe sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads" src="${ raw }"></iframe>` }` )
     }
 
     // ── Routes ──────────────────────────────────────────────────────
@@ -929,6 +1117,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         '/api/asks': () => ( { asks: fixture.state.asks } ),
         '/api/prefs': () => fixture.state.prefs,
         '/api/results': () => ( { results: fixture.state.results } ),
+        '/api/artifacts': () => artifacts_doc( fixture.state ),
         '/api/sessions': () => overview_doc( fixture.state ),
     }
 
@@ -1138,6 +1327,10 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
                 return json( response, 200, { ok: true } )
             }
 
+            // Artifacts: handled before the app, with their own sandbox headers
+            if( pathname.startsWith( `/a/` ) ) return serve_artifact( new URL( request.url, `http://localhost` ), authed, response )
+            if( pathname.startsWith( `/p/` ) ) return serve_public( new URL( request.url, `http://localhost` ), response )
+
             if( pathname.startsWith( `/api/` ) ) {
                 if( pathname === `/api/login` && request.method === `POST` ) {
                     const { token } = parse_json( await read_raw( request ) )
@@ -1179,7 +1372,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         fixture.verdicts.clear()
         fixture.host_delay_ms = HOST_DELAY_MS
         markers.sessions.clear()
-        changed( { sessions: true, host: [ `fleet`, `asks`, `prefs`, `results` ] } )
+        changed( { sessions: true, host: [ `fleet`, `asks`, `prefs`, `results`, `artifacts` ] } )
     }
 
     const set_sse = enabled => {

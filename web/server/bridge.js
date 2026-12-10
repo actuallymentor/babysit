@@ -12,6 +12,8 @@ const TEMPORARY_FILE_PATTERN = /^\.babysit-web-[0-9a-f-]+\.tmp$/
 const MAX_STATE_BYTES = 1_048_576
 // Thread documents are capped at 1 MiB of entries plus their envelope
 const MAX_PUBLISHED_BYTES = 2 * 1_048_576
+// state/host/artifacts.json: up to ARTIFACT_MAX_FILES paths per artifact
+const MAX_ARTIFACTS_INDEX_BYTES = 16 * 1_048_576
 const MAX_MESSAGE_BYTES = 16_384
 
 // Published files already warned about for size (cleared once a file fits again)
@@ -26,7 +28,7 @@ const ACCOUNT_USAGE_MAX_AGE_MS = 24 * 60 * 60_000
 const USAGE_STATUSES = [ `ok`, `unavailable`, `unauthenticated`, `error` ]
 const OUTDATED_MONITOR = `This session runs an older babysit that cannot take web actions. Restart it on the host to enable them.`
 
-const HOST_FILES = [ `fleet`, `prefs`, `asks`, `results` ]
+const HOST_FILES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts` ]
 const BLOCKED_REASONS = [ `dialog`, `auth`, `limit`, `continuation`, `background`, `unknown` ]
 const NEEDS = [ `question`, `ask`, `stuck`, `auth`, `done`, `dry` ]
 // Keys every monitor since the key pad accepts; anything else needs `typing`
@@ -654,13 +656,16 @@ export class BridgeStore {
     }
 
     /**
-     * Read a global host file: fleet, prefs, asks or results.
+     * Read a global host file: fleet, prefs, asks, results or artifacts.
      * @param {string} name - File name without extension
      * @returns {Object|null} Document
      */
     host_file( name ) {
         if( !HOST_FILES.includes( name ) ) return null
-        return this.read_published( join( this.state_dir, `host`, `${ name }.json` ) )
+
+        // The artifacts index lists every file of every artifact, so it gets more room
+        const maximum_bytes = name === `artifacts` ? MAX_ARTIFACTS_INDEX_BYTES : MAX_PUBLISHED_BYTES
+        return this.read_published( join( this.state_dir, `host`, `${ name }.json` ), maximum_bytes )
     }
 
     // ── Change markers (cheap polling for the SSE hub) ───────────────
@@ -803,14 +808,14 @@ export class BridgeStore {
         }
     }
 
-    read_published( path ) {
+    read_published( path, maximum_bytes=MAX_PUBLISHED_BYTES ) {
         try {
             const details = lstatSync( path )
-            if( !details.isFile() || details.size <= MAX_PUBLISHED_BYTES ) oversized_warned.delete( path )
+            if( !details.isFile() || details.size <= maximum_bytes ) oversized_warned.delete( path )
             if( !details.isFile() ) return null
-            if( details.size > MAX_PUBLISHED_BYTES ) {
+            if( details.size > maximum_bytes ) {
                 // Read on every poll: say it once per file, again only after it was fine in between
-                if( !oversized_warned.has( path ) ) log.warn( `Ignoring ${ basename( path ) }: ${ details.size } bytes is over the ${ MAX_PUBLISHED_BYTES }-byte cap` )
+                if( !oversized_warned.has( path ) ) log.warn( `Ignoring ${ basename( path ) }: ${ details.size } bytes is over the ${ maximum_bytes }-byte cap` )
                 oversized_warned.add( path )
                 return null
             }

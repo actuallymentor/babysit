@@ -3,7 +3,7 @@ import { BrowserRouter, useLocation } from 'react-router-dom'
 import { api } from './modules/api.js'
 import { force_update, navigated, register_pwa } from './modules/pwa.js'
 import { discard_resume, restore_fields } from './modules/resume.js'
-import { reset_ui } from './modules/store.js'
+import { reset_ui, set_state } from './modules/store.js'
 import { use_install } from './hooks/use_install.js'
 import { Shell } from './components/organisms/Shell.jsx'
 import { use_reading_preferences } from './hooks/use_reading_preferences.js'
@@ -30,6 +30,9 @@ export function App() {
     const [ is_loading, set_is_loading ] = useState( true )
     const [ unreachable, set_unreachable ] = useState( null )
     const { can_install, install } = use_install()
+
+    // The role gates write-only controls (artifact Submit, Make public, Delete)
+    useEffect( () => set_state( { role: identity?.role || null } ), [ identity ] )
     const reading = use_reading_preferences()
 
     useEffect( () => {

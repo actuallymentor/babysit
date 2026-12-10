@@ -23,7 +23,7 @@ export const timeline_items = entries => {
             if( reply ) claimed.add( reply.id )
             return [ { ...entry, reply } ]
         }
-        if( [ `event`, `user`, `ask` ].includes( entry.kind ) ) return [ entry ]
+        if( [ `event`, `user`, `ask`, `artifact` ].includes( entry.kind ) ) return [ entry ]
         return []
     } )
 
@@ -95,7 +95,7 @@ const drop_deliveries = ( flow, deliveries ) => {
  * @param {Object} [options]
  * @param {Set<string>} [options.hidden_asks] - Ask ids the view shows as cards already
  * @param {Function} [options.muted] - Reply text → true when the reply folds away (prefs `muted`)
- * @returns {{ flow: Object[], open: Object[] }} Flow nodes (`turn`, `events`, `ask`, `muted`) and unanswered prompts
+ * @returns {{ flow: Object[], open: Object[] }} Flow nodes (`turn`, `events`, `ask`, `artifact`, `muted`) and unanswered prompts
  */
 export const turn_cards = ( items, { hidden_asks = new Set(), muted = () => false } = {} ) => {
 
@@ -121,6 +121,9 @@ export const turn_cards = ( items, { hidden_asks = new Set(), muted = () => fals
             if( !hidden_asks.has( item.meta?.ask_id ) ) flow.push( item )
             return
         }
+
+        // A published page or file: its own card where it happened
+        if( item.kind === `artifact` ) return flow.push( item )
 
         // An agent turn: TL;DR (with or without its reply) or a reply no TL;DR covers.
         // Every loop run counts, muted or not: Run N is a fact, not a view of it

@@ -4,7 +4,7 @@
  * polling fallback), the offline cache, the outbox and host-result follow-up.
  */
 import { useSyncExternalStore } from 'react'
-import { host_op, load_host_files, load_session, load_snapshot, load_thread, normalize_prefs, normalize_status, send_op } from './data.js'
+import { host_op, load_host_files, load_session, load_snapshot, load_thread, normalize_artifacts, normalize_prefs, normalize_status, send_op } from './data.js'
 import { merge_sections } from './sections.js'
 import { take_resume_ui } from './resume.js'
 
@@ -45,7 +45,7 @@ if( stored?.brief !== undefined ) {
 const cached = stored && { ...stored, prefs: { ...normalize_prefs( null ), ...stored.prefs } }
 
 // Overlays closed: the boot state, and what signing out returns to
-const ui_defaults = () => ( { palette: false, help: false, prompts: false, sheet: null, restart: null, confirm: null, terminal: null, typing: false, selection: [] } )
+const ui_defaults = () => ( { palette: false, help: false, prompts: false, sheet: null, restart: null, confirm: null, terminal: null, typing: false, selection: [], artifacts: null, artifact: null, publicize: null } )
 
 let state = {
     snapshot: cached,
@@ -64,6 +64,8 @@ let state = {
     launches: [],
     // Bumped when a snooze wakes, so the model re-derives with no new snapshot
     wake_tick: 0,
+    // Login role from /api/me: `write` may submit, publicize and delete; `read` only looks
+    role: null,
     // An update reload puts back the overlays that were open (see resume.js)
     ui: { ...ui_defaults(), ...take_resume_ui() },
 }
@@ -130,7 +132,7 @@ const pending_notes = ( host = {}, local = {} ) => Object.fromEntries( Object.en
 let save_timer = null
 
 const accept = partial => {
-    const snapshot = { status: null, fleet: null, asks: [], prefs: normalize_prefs( null ), results: [], ...state.snapshot, ...partial }
+    const snapshot = { status: null, fleet: null, asks: [], prefs: normalize_prefs( null ), results: [], artifacts: normalize_artifacts( null ), ...state.snapshot, ...partial }
     // Note edits the host now reflects are done: drop them, or a later edit on another device would be masked
     const notes = partial.prefs && state.prefs_patch.notes && pending_notes( partial.prefs.notes, state.prefs_patch.notes )
     const prefs_patch = notes ? { ...state.prefs_patch, notes } : state.prefs_patch
@@ -204,7 +206,7 @@ const start_stream = () => {
     // snapshot: sessions inline, host files by marker; host: names that moved
     on( `snapshot`, data => {
         accept_sessions( data )
-        accept_host( Object.keys( data.host || {} ).length ? Object.keys( data.host ) : [ `fleet`, `asks`, `prefs`, `results` ] )
+        accept_host( Object.keys( data.host || {} ).length ? Object.keys( data.host ) : [ `fleet`, `asks`, `prefs`, `results`, `artifacts` ] )
         Object.keys( state.threads ).forEach( refresh_thread )
     } )
     on( `sessions`, accept_sessions )

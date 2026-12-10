@@ -100,8 +100,8 @@ export const turn_start = entries => {
 
 // ── New since you left ──────────────────────────────────────────────
 
-// Nodes a person reads: agent turns and its asks, not Babysit's events
-const readable = node => node.kind === `turn` || node.kind === `ask`
+// Nodes a person reads: agent turns, its asks and what it published, not Babysit's events
+const readable = node => [ `turn`, `ask`, `artifact` ].includes( node.kind )
 
 /**
  * Where the unseen part of the stream starts.

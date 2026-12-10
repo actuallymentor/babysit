@@ -29,12 +29,14 @@ export const report_settings = ( settings, env = process.env ) => {
 
 /**
  * Queue native terminal controls without waiting on the calling agent's turn.
+ * `wait_ms` overrides the default wait for work the host answers itself and
+ * that takes a while (threads reads, copying an artifact), never longer than the record lives.
  * @param {string} operation - Control operation
- * @param {Object} [request] - value, target, status_id, text, wait_ms
+ * @param {Object} [request] - value, target, status_id, text, path, wait_ms
  * @param {Object} [seams] - store, sleep, now, make_id (tests)
  * @returns {Promise<string>} The host's answer, or a pending note
  */
-export async function terminal_request( operation, { value, target, status_id, text, wait_ms } = {}, {
+export async function terminal_request( operation, { value, target, status_id, text, path, wait_ms } = {}, {
     store = control_store,
     sleep = delay,
     now = Date.now,
@@ -43,7 +45,7 @@ export async function terminal_request( operation, { value, target, status_id, t
     const launch_id = process.env.BABYSIT_CONTROL_ID
     if( status_id ) return describe( store( { action: `status`, launch_id, id: status_id } ) )
     const id = make_id()
-    store( { action: `enqueue`, launch_id, id, operation, value, target, text, session_id: process.env.BABYSIT_EFFORT_SESSION_ID } )
+    store( { action: `enqueue`, launch_id, id, operation, value, target, text, path, session_id: process.env.BABYSIT_EFFORT_SESSION_ID } )
     // Return promptly to a tool caller. The host can finish an owned dialog
     // independently after this shell returns, including mid-turn requests.
     // `wait_ms`: requests the host answers by reading (threads) wait out one poll

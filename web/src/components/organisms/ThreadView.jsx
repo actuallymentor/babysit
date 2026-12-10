@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowRight, BellOff, Bot, Check, ChevronLeft, ClipboardList, Clock, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
+import { AppWindow, ArrowRight, BellOff, Bot, Check, ChevronLeft, ClipboardList, Clock, Files, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
@@ -22,6 +22,7 @@ import { WhereSteps } from '../molecules/WhereSteps.jsx'
 import { RefreshButton, UpdatedAt, use_where_refresh } from '../molecules/WhereRefresh.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { effective_muted } from '../../modules/muted.js'
+import { artifacts_on } from '../../modules/artifacts.js'
 import { display_name, glyph_state, use_model } from '../../modules/triage.js'
 import { forget_send, get_state, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
 import { snooze_state } from '../../modules/snooze.js'
@@ -205,6 +206,15 @@ const WhereFoot = styled.footer`
 `
 
 // The report's pill rides on its header icon, so "Outdated" shows without opening it
+// Artifacts pill: icon + how many this thread published
+const Counted = styled.span`
+    align-items: center;
+    display: inline-flex;
+    gap: 0.25rem;
+
+    > b { font-size: 0.8125rem; font-variant-numeric: tabular-nums; font-weight: 600; }
+`
+
 const ReportIcon = styled.span`
     display: inline-flex;
     position: relative;
@@ -705,6 +715,10 @@ export function ThreadView( { thread_id } ) {
     const can_report = Boolean( session?.live ) && can( session, `report` )
     const report_label = report.outdated ? `Status report (outdated)` : `Status report`
     const where_shown = Boolean( where || summary || plan.length || refresh.available )
+    // What this thread published (pages, files): header pill + ⋯ item, on dispatchers that serve them
+    const artifacts_shown = artifacts_on( model.fleet )
+    const artifact_count = artifacts_shown ? model.artifacts.filter( artifact => artifact.thread_id === thread_id ).length : 0
+    const open_artifacts = artifacts_shown ? () => set_ui( { artifacts: thread_id } ) : null
     const open_report = () => {
         set_modal( `report` )
         if( !report.started ) report.ask()
@@ -737,10 +751,14 @@ export function ThreadView( { thread_id } ) {
                         { can_report && <Pill $bare aria-label={ report_label } onClick={ open_report } title={ report_label } type="button">
                             <ReportIcon><ClipboardList aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true">Outdated</OutdatedPill> }</ReportIcon>
                         </Pill> }
+                        { /* Phones keep the title readable: Artifacts stays in ⋯ there */ }
+                        { artifact_count > 0 && desktop && <Pill $bare aria-label={ `Artifacts (${ artifact_count })` } onClick={ open_artifacts } title="Artifacts" type="button">
+                            <Counted><Files aria-hidden="true" strokeWidth={ 1.5 } /><b>{ artifact_count }</b></Counted>
+                        </Pill> }
                         { unread && <Pill $bare aria-label="Mark read" onClick={ () => mark_read( session ) } title="Mark read" type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { /* Phones keep the title readable: Archive and Close stay in ⋯ there */ }
                         { session?.live && desktop && <Pill $bare $danger aria-label="Close" onClick={ () => close( session ) } title="Close" type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
-                        <Popover button={ { title: `Thread actions` } } items={ thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), where: where_shown ? () => set_modal( `where` ) : null, terminal: false } ) } label="Thread actions" nested />
+                        <Popover button={ { title: `Thread actions` } } items={ thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, terminal: false } ) } label="Thread actions" nested />
                     </Actions>
                 </TitleRow>
                 <Meta>
@@ -810,7 +828,9 @@ export function ThreadView( { thread_id } ) {
                             <div><small>{ agent_name } asks · { ago( ask.created_at ) === `now` ? `just now` : `${ ago( ask.created_at ) } ago` }</small><p>{ ask.text }</p></div>
                         </div>
                         <div>
-                            <Button onClick={ () => respond( ask ) } type="button">Respond</Button>
+                            { /* An ask made with a page: answer it in the viewer */ }
+                            { ask.artifact_id && artifacts_shown && <Button onClick={ () => set_ui( { artifact: ask.artifact_id } ) } type="button"><AppWindow aria-hidden="true" strokeWidth={ 1.5 } />Open page</Button> }
+                            <Button $quiet={ Boolean( ask.artifact_id && artifacts_shown ) } onClick={ () => respond( ask ) } type="button">Respond</Button>
                             <Button $quiet onClick={ () => dismiss( ask ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } />Dismiss</Button>
                         </div>
                     </Ask> ) }

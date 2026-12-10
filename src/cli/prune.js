@@ -19,6 +19,7 @@ import { inspect_stored_sessions, update_session } from '../sessions/store.js'
 import { list_sessions } from '../tmux/session.js'
 import { CLONES_DIR, SESSIONS_DIR } from '../utils/paths.js'
 import { sweep_stale_host_sessions } from '../runtime/host/index.js'
+import { closed_artifacts, prune_closed_artifacts } from '../artifacts/prune.js'
 import { is_monitor_alive } from './monitor_process.js'
 import { format_table } from './list.js'
 
@@ -349,6 +350,9 @@ const print_clone_table = ( clones, output, now = Date.now() ) => {
 
 }
 
+// `2 artifacts, 4.1 MB`
+const artifact_summary = artifacts => `${ artifacts.length } artifact${ artifacts.length === 1 ? `` : `s` }, ${ format_bytes( artifacts.reduce( ( total, { bytes } ) => total + ( bytes || 0 ), 0 ) ) }`
+
 const clone_total = clones => clones.reduce( ( total, { size_bytes } ) => total + ( size_bytes ?? 0 ), 0 )
 
 // `3 clones, 84 GB` for one retention policy
@@ -391,13 +395,14 @@ const docker_rows = plan => {
  * @param {Object} report - `{ docker_plan, clones, trash_bytes, filesystems, now }`
  * @param {NodeJS.WritableStream} output
  */
-export const print_reclaimable = ( { docker_plan, clones, trash_bytes, filesystems, now }, output ) => {
+export const print_reclaimable = ( { docker_plan, clones, trash_bytes, filesystems, now, artifacts = [] }, output ) => {
 
     const rows = [
         ...docker_plan ? docker_rows( docker_plan ) : [],
         [ `Clones unused ${ DEFAULT_UNUSED_DAYS }+ days`, policy_summary( clones, { mode: `days`, days: DEFAULT_UNUSED_DAYS }, now ) ],
         [ `Clones not in use`, policy_summary( clones, { mode: `all` }, now ) ],
         ...trash_bytes > 0 ? [ [ `Interrupted prune leftovers`, format_bytes( trash_bytes ) ] ] : [],
+        ...artifacts.length ? [ [ `Closed-thread artifacts, published ${ DEFAULT_UNUSED_DAYS }+ days ago`, artifact_summary( artifacts ) ] ] : [],
     ]
     const table = format_table( [ `RECLAIMABLE`, `ESTIMATE` ], rows )
 
@@ -489,6 +494,7 @@ const session_marker = sessions_dir => async ( session_ids, pruned_at ) => {
  * @param {Object} [dependencies.disk_seams] - statfs/stat seams for free space
  * @param {Function} [dependencies.now] - Epoch millisecond reader
  * @param {Function} [dependencies.sweep_host] - Dead host launch file cleanup
+ * @param {Object} [dependencies.artifacts] - Closed-thread artifacts `{ list( policy, { now } ), prune( ids ) }`
  * @returns {Promise<void>}
  */
 export const cmd_prune = async ( cmd, {
@@ -509,6 +515,7 @@ export const cmd_prune = async ( cmd, {
     ask = null,
     now = Date.now,
     sweep_host = sweep_stale_host_sessions,
+    artifacts = { list: closed_artifacts, prune: prune_closed_artifacts },
 } = {} ) => {
 
     if( !cmd.flags.list && !input.isTTY ) {
@@ -553,9 +560,12 @@ export const cmd_prune = async ( cmd, {
         // An empty quarantine still has a directory's few kB; only journals mean leftovers
         initial.pending_prunes.length ? measure_directory( join( initial.clone_root, STATE_DIR_NAME, `trash` ) ).catch( () => null ) : 0,
     ] )
-    print_reclaimable( { docker_plan, clones: initial.clones, trash_bytes, filesystems: filesystems_before, now: now() }, output )
+    // Unserved pages and files of threads closed long ago; unknown liveness offers none
+    const stale_artifacts = await artifacts.list( { mode: `days`, days: DEFAULT_UNUSED_DAYS }, { now: now() } ).catch( () => [] )
+    print_reclaimable( { docker_plan, clones: initial.clones, trash_bytes, filesystems: filesystems_before, now: now(), artifacts: stale_artifacts }, output )
 
     if( cmd.flags.list ) {
+        stale_artifacts.forEach( artifact => write_line( output, `  Artifact ${ artifact.id } "${ artifact.title }" (${ format_bytes( artifact.bytes ) }, ${ artifact.created_at.slice( 0, 10 ) })` ) )
         if( !initial.clones.length ) write_line( output, `No clone workspaces found.` )
         else print_clone_table( initial.clones, output, now() )
         return
@@ -588,6 +598,18 @@ export const cmd_prune = async ( cmd, {
                 } catch ( error ) {
                     write_line( output, `Could not prune Docker: ${ error.message }` )
                 }
+            }
+        }
+
+        if( stale_artifacts.length && /^(?:y|yes)$/i.test( ( await question(
+            `Delete ${ artifact_summary( stale_artifacts ) } published ${ DEFAULT_UNUSED_DAYS }+ days ago by threads now closed (archived threads keep theirs)? [y/N] `
+        ) ).trim() ) ) {
+            try {
+                const removed = await artifacts.prune( stale_artifacts.map( artifact => artifact.id ) )
+                deleted ||= removed > 0
+                write_line( output, `Deleted ${ removed } of ${ stale_artifacts.length } artifacts.` )
+            } catch ( error ) {
+                write_line( output, `Could not prune artifacts: ${ error.message }` )
             }
         }
 

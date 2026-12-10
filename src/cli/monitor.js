@@ -32,6 +32,7 @@ import { create_reset_controller } from '../control/reset.js'
 import { create_ask_handler } from '../control/ask.js'
 import { create_threads_handler } from '../control/threads.js'
 import { checked_workspace_kind, workspace_repo_names } from '../utils/workspace_kind.js'
+import { create_artifact_answers_handler, create_artifact_handler } from '../control/artifact.js'
 import { create_thread_runtime } from '../threads/runtime.js'
 import { send_keys, send_text } from '../tmux/send.js'
 import { has_session, kill_session } from '../tmux/session.js'
@@ -629,6 +630,11 @@ export const cmd_monitor = async ( cmd ) => {
             // `babysit threads`: workspace sessions in regular mode only; without
             // it the bridge answers that the helper does not work here
             ...threads_helper_allowed( session, thread ) ? { threads: create_threads_handler( session, { thread_id: thread.thread_id } ) } : {},
+            // `babysit artifact`: copied into the web bridge; its journal card republishes the thread
+            ...thread ? {
+                artifact: create_artifact_handler( session, { thread_id: thread.thread_id, on_publish: () => thread.touch() } ),
+                artifact_answers: create_artifact_answers_handler( session, { thread_id: thread.thread_id } ),
+            } : {},
         } } )
 
         await start_monitor( {

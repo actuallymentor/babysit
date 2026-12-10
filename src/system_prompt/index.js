@@ -13,7 +13,7 @@ export const BABYSIT_PROMPT_MARKERS = [ DOCKER_PROMPT_MARKER, HOST_PROMPT_MARKER
 // always kept by transcript readers, even when it quotes a marker above.
 export const THREAD_MESSAGE_PREFIX = `[From thread `
 
-const babysit_commands = `Use \`babysit model\` and \`babysit effort\` to inspect or change session settings. Run \`babysit exit\` only when the user explicitly tells you to end the session, never because your work is done, and \`babysit stuck\` when you are blocked and need the user. To leave the user a note (question, decision, heads-up) without stopping, run \`babysit ask "…"\` and keep working.`
+const babysit_commands = `Use \`babysit model\` and \`babysit effort\` to inspect or change session settings. Run \`babysit exit\` only when the user explicitly tells you to end the session, never because your work is done, and \`babysit stuck\` when you are blocked and need the user. To leave the user a note (question, decision, heads-up) without stopping, run \`babysit ask "…"\` and keep working. \`babysit artifact <file|dir> [--title T] [--ask]\` publishes a page or files to the user in Babysit Web; pages run sandboxed (no cookies/localStorage, use relative URLs); with --ask the page calls \`parent.postMessage({ type: 'babysit:save', state }, '*')\` and you read answers with \`babysit artifact answers <id>\` when told.`
 
 /**
  * Subagents in their own git worktree must be briefed to stay there: the
