@@ -468,7 +468,7 @@ export function Overlays() {
         { ui.prompts && <PromptsSheet /> }
         { ui.labels && <Labels thread_id={ ui.labels } /> }
         { ui.notify && <Notify thread_id={ ui.notify } /> }
-        { ui.restart && session_of( ui.restart ) && <RestartSheet session={ session_of( ui.restart ) } /> }
+        { ui.restart && session_of( ui.restart ) && <RestartSheet key={ session_of( ui.restart ).epoch } session={ session_of( ui.restart ) } /> }
         { ui.account && session_of( ui.account ) && <Account session={ session_of( ui.account ) } /> }
         { ui.terminal && session_of( ui.terminal ) && <Terminal session={ session_of( ui.terminal ) } typing={ ui.typing } /> }
         { ui.menu && row_of( ui.menu ) && <RowMenu row={ row_of( ui.menu ) } /> }

@@ -384,3 +384,4 @@
 - 2026-12-10: Restart options round 1 answered; round 2 (chip+advanced mix, ports/env inputs) published to same artifact.
 - 2026-12-10: Restart options round 2 answered; round 3 (Devices chip placement + partial state, live demo) published.
 - 2026-12-10: 2.38.0 (web 0.64.0) built on feat/restart-options: restart sheet with switch picks, chip switches + Advanced (devices, AGENTS.md, host, ports, env groups) for New thread; host_features launch_options.
+- 2026-12-10: PR #30 council-of-perspectives round: env only when touched (+env_known), clone/host refusals shared with CLI menu (restart_refusal), devices key dropped from protocol, ports range-checked, sandbox → New thread here, chip a11y/UX. Skipped (told user): web ports bound LAN-wide, no host allowlist for host/docker from web.

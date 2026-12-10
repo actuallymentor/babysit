@@ -811,13 +811,16 @@ try {
 
         // Host runtime turns off what a container brings
         await press_chip( page, `Host runtime` )
-        assert.equal( await page.$eval( `dialog [aria-label="Switches"] button[title="Not with Host runtime"]`, button => button.disabled ), true )
+        // Disabled chips stay tappable and say why in the hint line
+        await press_chip( page, `Docker` )
+        assert.match( await text_of( page, `dialog [aria-live="polite"]` ), /Docker · Not with Host runtime/ )
+        assert.equal( await page.$eval( `dialog [aria-label="Switches"] button[aria-disabled="true"]`, button => button.textContent.trim() ), `Docker` )
         await press_chip( page, `Host runtime` )
 
         await click_text( page, `dialog button`, `Launch` )
         const launch = await posted( request => request.body?.kind === `launch` && request.body.ports )
         assert.deepEqual( launch.body.ports, [ `8080:80` ] )
-        assert.deepEqual( launch.body.env_exclude, [ `STRIPE_SECRET_KEY`, `CF_API_TOKEN` ] )
+        assert.deepEqual( launch.body.env_exclude, [ `CF_API_TOKEN`, `STRIPE_SECRET_KEY` ] )
         assert.equal( launch.body.adb, true )
         assert.equal( launch.body.windows, true )
         assert.equal( launch.body.ignore_host_agents_md, false )
@@ -833,7 +836,7 @@ try {
         await page.keyboard.type( `Restart` )
         await page.keyboard.press( `Enter` )
         await page.waitForSelector( `dialog[open] [aria-label="Switches"]` )
-        assert.match( await text_of( page, `dialog[open] h2` ), /Restart · alibterize-deepseek/ )
+        assert.match( await text_of( page, `dialog[open] h2` ), /Restart · Pick a database/ )
         // Clone and runtime are fixed: no Clone chip, no Sandbox
         assert.deepEqual( await switches( page ), [ `YOLO*`, `Loop`, `Docker`, `Devices`, `Android`, `iOS`, `Mac`, `Windows` ] )
         assert.doesNotMatch( await text_of( page, `dialog[open] [aria-label="Mode"]` ), /Sandbox/ )
@@ -850,11 +853,28 @@ try {
         assert.equal( restart.body.yolo, true )
         assert.equal( restart.body.adb, false )
         assert.equal( restart.body.continue, true )
-        // Known launch facts go back as they were; clone and host never travel on a restart
+        // Known launch facts go back as they were; clone, host and untouched env never travel
         assert.deepEqual( restart.body.ports, [] )
         assert.equal( restart.body.dns, `cf-malware` )
+        assert.equal( `env_exclude` in restart.body, false )
         assert.equal( `clone` in restart.body, false )
         assert.equal( `host` in restart.body, false )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+    } )
+
+    await step( `restart on a sandbox thread explains and offers a new thread instead`, async () => {
+        await go( page, `/t/th-limit` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        await page.keyboard.down( COMMAND )
+        await page.keyboard.press( `k` )
+        await page.keyboard.up( COMMAND )
+        await page.keyboard.type( `Restart` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForFunction( () => document.querySelector( `dialog[open]` )?.textContent.includes( `keep no conversation` ) )
+        assert.equal( await page.$( `dialog[open] [aria-label="Switches"]` ), null )
+        await click_text( page, `dialog[open] button`, `New thread here` )
+        await page.waitForSelector( `dialog [aria-label="Repo: dolist, change"]` )
+        await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
     } )
 

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Box, ChevronDown, Copy, FileX, Laptop, Monitor, Repeat, Server, Smartphone, X, Zap } from 'lucide-react'
+import { Box, ChevronDown, Copy, FileX, Laptop, Monitor, MonitorSmartphone, Repeat, Server, Smartphone, X, Zap } from 'lucide-react'
 import styled from 'styled-components'
 import { Chip } from '../atoms/Chip.jsx'
 import { Meter } from '../atoms/Meter.jsx'
@@ -29,15 +29,15 @@ const Chips = styled.div`
     flex-wrap: wrap;
     gap: 0.5rem;
 
-    /* Kind chips follow Devices after a hairline */
-    > hr { align-self: stretch; border: 0; border-left: 1px solid var(--line); margin: 0.25rem 0.125rem; }
+    /* Kind chips follow Devices after a hairline, wrapping as one group */
+    > span { align-items: center; display: inline-flex; flex-wrap: wrap; gap: 0.5rem; }
+    > span > hr { align-self: stretch; border: 0; border-left: 1px solid var(--line); margin: 0.25rem 0.125rem; }
 `
 
 const Hint = styled.p`
     color: var(--muted);
     font-size: 0.8125rem;
     margin: -0.5rem 0 0;
-    min-height: 1.25rem;
     b { color: var(--text); font-weight: 600; }
 `
 
@@ -150,11 +150,12 @@ export const used_of = entry => Math.max( 0, ...( entry.limits || [] ).map( limi
 export const auto_account = accounts => [ ...accounts ].sort( ( first, second ) => used_of( first ) - used_of( second ) )[ 0 ]
 
 /**
- * Typed ports as chips: Enter, comma or blur adds; × removes.
+ * Typed ports as chips: Enter, comma or blur adds; × removes. A draft that
+ * doesn't parse holds the launch (`invalid`) until fixed or cleared.
  * @param {Object} props
  * @param {string[]|null} props.ports - null = the session's are unknown
- * @param {Function} props.change
- * @param {string} [props.disabled] - Reason
+ * @param {Function} props.change - Receives `( ports, invalid )`
+ * @param {string} [props.disabled] - Reason, shown under the field
  */
 function PortsInput( { ports, change, disabled } ) {
     const [ draft, set_draft ] = useState( `` )
@@ -165,17 +166,20 @@ function PortsInput( { ports, change, disabled } ) {
         const value = draft.trim().replace( /,$/, `` )
         if( !value ) return set_error( null )
         const problem = port_error( value )
-        if( problem ) return set_error( problem )
+        if( problem ) {
+            set_error( problem )
+            return change( list, true )
+        }
         const port = compact_port( value.includes( `:` ) ? value : `${ value }:${ value }` )
-        if( !list.includes( port ) ) change( [ ...list, port ] )
+        change( list.includes( port ) ? list : [ ...list, port ], false )
         set_draft( `` )
         set_error( null )
     }
 
     return <Field>
-        <span id="ports-label">Ports { ports === null && <small>· unknown for this session, kept unless you add some</small> }</span>
+        <span id="ports-label">Ports</span>
         <Ports $error={ Boolean( error ) } aria-labelledby="ports-label">
-            { list.map( port => <span key={ port }>{ port }<button aria-label={ `Remove port ${ port }` } disabled={ Boolean( disabled ) } onClick={ () => change( list.filter( item => item !== port ) ) } type="button"><X aria-hidden="true" /></button></span> ) }
+            { list.map( port => <span key={ port }>{ port }<button aria-label={ `Remove port ${ port }` } disabled={ Boolean( disabled ) } onClick={ () => change( list.filter( item => item !== port ), Boolean( error ) ) } type="button"><X aria-hidden="true" /></button></span> ) }
             <input
                 aria-invalid={ Boolean( error ) }
                 aria-label="Add port"
@@ -184,23 +188,29 @@ function PortsInput( { ports, change, disabled } ) {
                 onBlur={ add }
                 onChange={ event => {
                     set_draft( event.target.value )
-                    if( error ) set_error( null )
+                    // Cleared: nothing holds the launch any more
+                    if( error ) {
+                        set_error( null )
+                        change( list, false )
+                    }
                 } }
                 onKeyDown={ event => {
-                    if( event.key === `Enter` || event.key === `,` ) {
-                        // Enter adds the port; it must not also launch
+                    const commit = event.key === `,` || event.key === `Enter`
+                    // A draft is added first; an empty field lets ⌘/Ctrl+Enter launch
+                    if( commit && ( draft.trim() || !( event.metaKey || event.ctrlKey ) ) ) {
                         event.preventDefault()
                         event.stopPropagation()
                         add()
                     }
-                    if( event.key === `Backspace` && !draft && list.length ) change( list.slice( 0, -1 ) )
+                    if( event.key === `Backspace` && !draft && list.length ) change( list.slice( 0, -1 ), false )
                 } }
-                placeholder={ disabled || `3000 or 8080:80` }
+                placeholder={ disabled ? `` : `3000 or 8080:80` }
                 type="text"
                 value={ draft }
             />
         </Ports>
         { error && <ErrorText role="alert">{ error }</ErrorText> }
+        { disabled && <Muted>{ disabled }</Muted> }
     </Field>
 }
 
@@ -229,7 +239,7 @@ export function LaunchOptions( { options, change, agent, restart = false, rich =
         icon={ icon }
         key={ key }
         label={ LABELS[ key ] }
-        on={ Boolean( options[ key ] ) }
+        on={ options[ key ] }
         toggle={ () => {
             set( { [ key ]: !options[ key ] } )
             set_hint( key )
@@ -239,16 +249,15 @@ export function LaunchOptions( { options, change, agent, restart = false, rich =
 
     const all = all_devices( options )
     const count = device_count( options )
-    const show_host = !restart || options.host
     const show_env = env_groups.length > 0 && !options.ignore_host_agents_md
-    const auto = auto_account( accounts )
-    const chosen = accounts.find( entry => entry.account === options.account ) || auto
-    const account_label = chosen?.account && `${ chosen.account }${ options.account ? `` : ` (auto)` }`
+    const chosen = accounts.find( entry => entry.account === options.account ) || auto_account( accounts )
+    // A restart keeps a clone in regular mode and never offers Sandbox
     const modes = restart ? MODES.filter( ( [ value ] ) => value !== `sandbox` ) : MODES
+    const show_mode = !restart || !options.clone
 
     return <Wrap>
 
-        <Field><span>Mode</span><Segmented change={ mode => set( { mode } ) } label="Mode" options={ modes } value={ options.mode } /></Field>
+        { show_mode && <Field><span>Mode</span><Segmented change={ mode => set( { mode } ) } label="Mode" options={ modes } value={ options.mode } /></Field> }
 
         { /* Common: one tap each. Devices = every kind; kinds show while it isn't */ }
         <Chips aria-label="Switches" role="group">
@@ -260,7 +269,7 @@ export function LaunchOptions( { options, change, agent, restart = false, rich =
                 count={ count && !all ? `${ count }/4` : undefined }
                 disabled={ disabled.devices }
                 hint={ () => set_hint( `devices` ) }
-                icon={ Smartphone }
+                icon={ MonitorSmartphone }
                 label="Devices"
                 on={ all }
                 toggle={ () => {
@@ -268,35 +277,35 @@ export function LaunchOptions( { options, change, agent, restart = false, rich =
                     set_hint( `devices` )
                 } }
             /> }
-            { rich && !all && <>
+            { rich && !all && <span>
                 <hr aria-hidden="true" />
-                { DEVICE_KINDS.map( ( [ key ] ) => chip( key, KIND_ICONS[ key ], { disabled: disabled[ key ] } ) ) }
-            </> }
+                { DEVICE_KINDS.map( ( [ key ] ) => chip( key, KIND_ICONS[ key ] ) ) }
+            </span> }
         </Chips>
-        <Hint aria-live="polite">{ hint ? <><b>{ LABELS[ hint ] }</b> · { disabled[ hint ] || HINTS[ hint ] }</> : `\u00a0` }</Hint>
+        <div aria-live="polite">{ hint && <Hint><b>{ LABELS[ hint ] }</b> · { disabled[ hint ] || HINTS[ hint ] }</Hint> }</div>
 
         <Advanced>
             <button aria-controls="launch-advanced" aria-expanded={ expanded } onClick={ () => set_expanded( !expanded ) } type="button">
-                <b>Advanced</b><span>{ advanced_summary( options, { account_label } ) }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
+                <b>Advanced</b><span>{ advanced_summary( options ) }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
             </button>
             { expanded && <div id="launch-advanced">
 
                 { rich && <Chips aria-label="Advanced switches" role="group">
                     { chip( `ignore_host_agents_md`, FileX ) }
-                    { show_host && chip( `host`, Server ) }
+                    { !restart && chip( `host`, Server ) }
                 </Chips> }
 
-                { rich && <PortsInput change={ ports => set( { ports } ) } disabled={ disabled.ports } ports={ options.ports } /> }
+                { rich && <PortsInput change={ ( ports, ports_invalid ) => set( { ports: options.ports === null && !ports.length ? null : ports, ports_invalid } ) } disabled={ disabled.ports } ports={ options.ports } /> }
 
                 { rich && show_env && <Field>
-                    <span id="env-label">Env from ~/.babysitrc { !Array.isArray( options.env_exclude ) && <small>· { restart ? `as launched` : `group defaults` }</small> }</span>
+                    <span id="env-label">Env from ~/.babysitrc { !Array.isArray( options.env_exclude ) && <small>· { restart ? `unknown for this session, kept unless changed` : `group defaults` }</small> }</span>
                     <Chips aria-labelledby="env-label" role="group">
                         { env_groups.map( group => <Chip
                             key={ group.keys.join( `,` ) }
                             label={ group.title || group.keys.slice( 0, 2 ).join( `, ` ) + ( group.keys.length > 2 ? ` +${ group.keys.length - 2 }` : `` ) }
                             on={ group_on( group, options.env_exclude ) }
                             title={ group.keys.join( `, ` ) }
-                            toggle={ () => set( { env_exclude: toggle_group( group, options.env_exclude, env_groups ) } ) }
+                            toggle={ () => set( { env_exclude: toggle_group( group, options.env_exclude, env_groups ), env_dirty: true } ) }
                         /> ) }
                     </Chips>
                     <Muted>On = passed into the session. Names only; values never leave the host.</Muted>

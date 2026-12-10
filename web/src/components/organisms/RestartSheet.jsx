@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { RotateCcw } from 'lucide-react'
+import { RotateCcw, SquarePen } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
@@ -10,7 +10,7 @@ import { launch_ref } from '../../modules/data.js'
 import { AGENT_NAMES, shortcut_hint } from '../../modules/format.js'
 import { options_of_session, request_fields, summary_of } from '../../modules/launch_options.js'
 import { host, set_ui, toast } from '../../modules/store.js'
-import { use_model } from '../../modules/triage.js'
+import { display_name, use_model } from '../../modules/triage.js'
 
 // What a restart cannot change, as quiet tags
 const Fixed = styled.div`
@@ -54,7 +54,7 @@ export const busy_session = session => session.activity !== `idle` || Boolean( s
 export function RestartSheet( { session } ) {
 
     const { fleet, usage } = use_model()
-    const [ options, set_options ] = useState( () => options_of_session( session ) )
+    const [ options, set_options ] = useState( () => options_of_session( session, fleet?.env_groups || [] ) )
     const [ resume_work, set_resume_work ] = useState( false )
     const [ sending, set_sending ] = useState( false )
 
@@ -62,10 +62,13 @@ export function RestartSheet( { session } ) {
     const busy = busy_session( session )
     const accounts = ( usage?.agents || [] ).filter( entry => entry.agent === session.agent && entry.status !== `unauthenticated` )
     const host_runtime = session.modifiers.includes( `host` )
+    const name = display_name( session.name, session.title )
+    // Sandbox keeps no conversation: nothing to restart into
+    const sandbox = session.modifiers.includes( `sandbox` )
 
     const submit = async event => {
         event.preventDefault()
-        if( sending ) return
+        if( sending || sandbox || options.ports_invalid ) return
         set_sending( true )
         try {
             await host( `restart`, {
@@ -73,8 +76,8 @@ export function RestartSheet( { session } ) {
                 ...busy && { force: true },
                 ...request_fields( options, { restart: true } ),
                 ...resume_work && { continue: true },
-            }, `Restart ${ session.name }` )
-            toast( `Restarting ${ session.name }…` )
+            }, `Restart ${ name }` )
+            toast( `Restarting ${ name }…` )
             close()
         } catch ( error ) {
             toast( `Restart: ${ error.message }`, { error: true } )
@@ -90,7 +93,15 @@ export function RestartSheet( { session } ) {
         event.currentTarget.requestSubmit()
     }
 
-    return <Sheet close={ close } title={ `Restart · ${ session.name }` } width="38rem">
+    if( sandbox ) return <Sheet close={ close } title={ `Restart · ${ name }` } width="32rem">
+        <Notice>Sandbox threads keep no conversation, so there is nothing to restart into. Start a new thread in this repo instead.</Notice>
+        <Footer>
+            <span />
+            <Button data-autofocus onClick={ () => set_ui( { restart: null, sheet: { repo_key: session.repo_key } } ) } type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } />New thread here</Button>
+        </Footer>
+    </Sheet>
+
+    return <Sheet close={ close } title={ `Restart · ${ name }` } width="38rem">
         <form onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.25rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
 
             { busy && <Notice $warning>It is { session.status || session.activity }; restarting cuts off the current turn.</Notice> }
@@ -100,7 +111,7 @@ export function RestartSheet( { session } ) {
                 <div>
                     { session.directory && <span>{ session.directory }</span> }
                     <span>{ AGENT_NAMES[ session.agent ] || session.agent }</span>
-                    <span>{ options.clone ? `Clone` : `In place` }</span>
+                    <span>{ options.clone ? `Clone · regular mode` : `In place` }</span>
                     <span>{ host_runtime ? `Host runtime` : `Container` }</span>
                 </div>
             </Fixed>
@@ -111,7 +122,7 @@ export function RestartSheet( { session } ) {
 
             <Footer>
                 <span>{ summary_of( options, { restart: true } ) } <kbd>· { shortcut_hint( `Enter` ) }</kbd></span>
-                <Button data-autofocus disabled={ sending } type="submit"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />{ sending ? `Restarting…` : busy ? `Restart anyway` : `Restart` }</Button>
+                <Button data-autofocus disabled={ sending || options.ports_invalid } type="submit"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />{ sending ? `Restarting…` : busy ? `Restart anyway` : `Restart` }</Button>
             </Footer>
         </form>
     </Sheet>

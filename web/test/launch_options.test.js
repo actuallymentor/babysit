@@ -27,10 +27,21 @@ describe( `launch options`, () => {
         assert.match( port_error( `abc` ), /3000/ )
     } )
 
-    it( `env groups: defaults until picked; shell-only exclusions survive a toggle`, () => {
+    it( `env groups: defaults until picked; the list is rebuilt from every chip, shell-only keys survive`, () => {
         assert.equal( group_on( GROUPS[1], null ), false )
-        assert.deepEqual( toggle_group( GROUPS[0], null, GROUPS ), [ `STRIPE_KEY`, `GH_TOKEN` ] )
+        assert.deepEqual( toggle_group( GROUPS[0], null, GROUPS ), [ `GH_TOKEN`, `STRIPE_KEY` ] )
         assert.deepEqual( toggle_group( GROUPS[1], [ `SHELL_ONLY`, `STRIPE_KEY` ], GROUPS ), [ `SHELL_ONLY` ] )
+    } )
+
+    it( `restart env: a default-off group added since launch shows off and stays excluded when another chip moves`, () => {
+        const groups = [ ...GROUPS, { title: `Prod`, keys: [ `PROD_KEY` ], default: false } ]
+        const session = { modifiers: [], launch: { ports: [], dns: null, env_exclude: [ `STRIPE_KEY` ], env_known: [ `GH_TOKEN`, `STRIPE_KEY` ] } }
+        const options = options_of_session( session, groups )
+        assert.equal( group_on( groups[2], options.env_exclude ), false )
+        // Untouched: no list travels, the host resolves its own
+        assert.equal( `env_exclude` in request_fields( options, { restart: true } ), false )
+        const next = { ...options, env_exclude: toggle_group( groups[0], options.env_exclude, groups ), env_dirty: true }
+        assert.deepEqual( request_fields( next, { restart: true } ).env_exclude.sort(), [ `GH_TOKEN`, `PROD_KEY`, `STRIPE_KEY` ] )
     } )
 
     it( `host runtime disables container flags and drops them from the request`, () => {
@@ -43,14 +54,20 @@ describe( `launch options`, () => {
         assert.equal( `ports` in fields, false )
     } )
 
-    it( `restart: prefilled from the session; unknown facts and fixed switches never travel`, () => {
+    it( `restart: unknown facts, fixed switches and untouched env never travel`, () => {
         const legacy = options_of_session( { modifiers: [ `yolo`, `clone`, `mac` ], launch: null } )
         assert.equal( legacy.ports, null )
+        assert.match( disabled_reasons( legacy, { agent: `claude`, restart: true } ).ports, /Unknown/ )
         const fields = request_fields( legacy, { restart: true } )
         assert.deepEqual( Object.keys( fields ).filter( key => !RESTART_SWITCHES.includes( key ) && key !== `mode` ), [] )
         assert.equal( fields.mac, true )
-        const known = options_of_session( { modifiers: [], launch: { ports: [ `3000:3000` ], dns: null, env_exclude: [ `A` ] } } )
-        assert.deepEqual( request_fields( known, { restart: true } ), { ...request_fields( known, { restart: true } ), ports: [ `3000` ], env_exclude: [ `A` ], dns: `cf-malware` } )
+        const known = options_of_session( { modifiers: [], launch: { clone: true, ports: [ `3000:3000` ], dns: null, env_exclude: [ `A` ], env_known: null } } )
+        assert.equal( known.clone, true )
+        assert.deepEqual( request_fields( known, { restart: true } ), { ...request_fields( known, { restart: true } ), ports: [ `3000` ], dns: `cf-malware` } )
+        assert.equal( `env_exclude` in request_fields( known, { restart: true } ), false )
+        // Host runtime: no container keys worth sending
+        const host = options_of_session( { modifiers: [ `host` ], launch: { ports: [], dns: null, env_exclude: null } } )
+        assert.equal( `ports` in request_fields( host, { restart: true } ), false )
     } )
 
     it( `every request key is one the host protocol accepts`, () => {

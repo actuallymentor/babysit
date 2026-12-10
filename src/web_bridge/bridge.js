@@ -540,9 +540,13 @@ export const create_web_bridge = ( {
         started_at: typeof session.started_at === `string` ? session.started_at : null,
         // What the web's restart sheet prefills beyond the modifiers (2.38.0)
         launch: {
+            // Legacy clones carry a clone path but no modifier
+            clone: Boolean( session.clone_path || session.modifiers?.includes( `clone` ) ),
             ports: Array.isArray( session.ports ) ? session.ports.filter( port => typeof port === `string` ).slice( 0, 32 ) : [],
             dns: typeof session.dns === `string` ? session.dns : null,
             env_exclude: Array.isArray( session.env_exclude ) ? session.env_exclude.filter( key => typeof key === `string` ).slice( 0, 256 ) : null,
+            // Variables on offer at launch: a default-off group added since stays off
+            env_known: Array.isArray( session.env_known ) ? session.env_known.filter( key => typeof key === `string` ).slice( 0, 512 ) : null,
         },
         // The parent's thread, so the web can nest forks under it
         forked_from: ( () => {

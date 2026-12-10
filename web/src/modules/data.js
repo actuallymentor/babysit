@@ -101,9 +101,11 @@ export const normalize_session = raw => {
         modifiers: list( raw?.modifiers ).filter( value => typeof value === `string` ),
         // Restart-sheet prefill (ports, dns, env_exclude); null from monitors before 2.38.0
         launch: raw?.launch && typeof raw.launch === `object` ? {
+            clone: raw.launch.clone === true,
             ports: list( raw.launch.ports ).filter( port => typeof port === `string` ),
             dns: text( raw.launch.dns ) || null,
             env_exclude: Array.isArray( raw.launch.env_exclude ) ? raw.launch.env_exclude.filter( key => typeof key === `string` ) : null,
+            env_known: Array.isArray( raw.launch.env_known ) ? raw.launch.env_known.filter( key => typeof key === `string` ) : null,
         } : null,
         directory: text( raw?.directory ),
         // `workspace` is the repo hash (= repo_key), never a path; `directory` is the label

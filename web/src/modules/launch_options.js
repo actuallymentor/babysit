@@ -28,7 +28,7 @@ export const HINTS = {
     clone: `Work in a fresh durable copy; the original is read-only`,
     loop: `Repeat on idle: LOOP.md or "Keep going"`,
     docker: `Host Docker socket: sibling containers`,
-    devices: `Every device kind; tap a kind to narrow`,
+    devices: `Every device kind; tap again to pick kinds`,
     adb: `Android devices over network adb`,
     ios: `iOS 16 devices via WebDriverAgent`,
     mac: `Remote Macs added with babysit mac add`,
@@ -59,20 +59,26 @@ export const launch_defaults = () => ( {
 } )
 
 /**
- * A running session's options, for the restart sheet.
+ * A running session's options, for the restart sheet. A default-off env group
+ * added since launch counts as off, as the host would resolve it.
  * @param {Object} session - Normalized session (`modifiers`, `launch`)
+ * @param {Object[]} [groups] - ~/.babysitrc groups from the fleet
  * @returns {Object}
  */
-export const options_of_session = session => {
+export const options_of_session = ( session, groups = [] ) => {
     const has = modifier => session.modifiers.includes( modifier )
     const { launch } = session
+    const known = launch?.env_known
+    const added_off = Array.isArray( known ) ? groups.filter( group => !group.default && group.keys.every( key => !known.includes( key ) ) ).flatMap( group => group.keys ) : []
     return {
         mode: has( `sandbox` ) ? `sandbox` : has( `mudbox` ) ? `mudbox` : `regular`,
-        yolo: has( `yolo` ), clone: has( `clone` ), loop: has( `loop` ), docker: has( `docker` ),
+        yolo: has( `yolo` ), clone: has( `clone` ) || Boolean( launch?.clone ), loop: has( `loop` ), docker: has( `docker` ),
         ...Object.fromEntries( KIND_KEYS.map( key => [ key, has( key ) ] ) ),
         ignore_host_agents_md: has( `ignore-host-agents-md` ), host: has( `host` ),
         ports: launch ? launch.ports.map( compact_port ) : null,
-        env_exclude: launch ? launch.env_exclude : null,
+        env_exclude: launch?.env_exclude ? [ ...new Set( [ ...launch.env_exclude, ...added_off ] ) ] : null,
+        // Only a touched env chip sends a list; untouched, the host resolves its own
+        env_dirty: false,
         dns: launch ? launch.dns || DNS[ 0 ][ 0 ] : null,
         account: null,
     }
@@ -110,11 +116,15 @@ export const group_on = ( group, env_exclude ) => Array.isArray( env_exclude )
     ? !group.keys.some( key => env_exclude.includes( key ) )
     : group.default
 
-/** Flip one group; keys outside every group (shell-only) stay as they were. */
+/**
+ * Flip one group. The list is rebuilt from every group's chip state, so a
+ * group shown off stays excluded whole; keys outside every group (shell-only) stay.
+ */
 export const toggle_group = ( group, env_exclude, groups ) => {
     const current = Array.isArray( env_exclude ) ? env_exclude : groups.filter( item => !item.default ).flatMap( item => item.keys )
-    const on = group_on( group, env_exclude )
-    return on ? [ ...new Set( [ ...current, ...group.keys ] ) ] : current.filter( key => !group.keys.includes( key ) )
+    const grouped = groups.flatMap( item => item.keys )
+    const off = groups.filter( item => item === group ? group_on( item, env_exclude ) : !group_on( item, env_exclude ) )
+    return [ ...new Set( [ ...current.filter( key => !grouped.includes( key ) ), ...off.flatMap( item => item.keys ) ] ) ]
 }
 
 // ── Rules, summary, request ─────────────────────────────────────────
@@ -129,6 +139,8 @@ export const disabled_reasons = ( options, { agent, restart = false } ) => {
     const reasons = {}
     if( restart ) Object.assign( reasons, { clone: `Fixed for this conversation`, host: `Fixed for this conversation` } )
     else if( options.mode !== `regular` ) reasons.clone = `Regular mode only`
+    // An older monitor published no ports: adding one would replace ones nobody can see
+    if( restart && options.ports === null ) reasons.ports = `Unknown for this session (older Babysit): kept as launched`
     if( !restart && !HOST_AGENTS.includes( agent ) ) reasons.host = `Claude and Codex only`
     if( options.host ) {
         for( const key of [ `docker`, `devices`, ...KIND_KEYS, `ports` ] ) reasons[ key ] = `Not with Host runtime`
@@ -154,12 +166,12 @@ export const summary_of = ( options, { restart = false } = {} ) => {
 }
 
 /** Advanced, collapsed: only what differs from the defaults. */
-export const advanced_summary = ( options, { account_label = null } = {} ) => [
+export const advanced_summary = ( options ) => [
     options.ignore_host_agents_md && `No host AGENTS.md`,
     options.host && `Host runtime`,
     options.ports?.length && !options.host && `ports ${ options.ports.join( `, ` ) }`,
-    Array.isArray( options.env_exclude ) && options.env_exclude.length && `${ options.env_exclude.length } env excluded`,
-    account_label,
+    options.env_dirty && Array.isArray( options.env_exclude ) && `${ options.env_exclude.length } env excluded`,
+    options.account,
     options.dns && options.dns !== DNS[ 0 ][ 0 ] && DNS.find( ( [ value ] ) => value === options.dns )?.[ 1 ],
 ].filter( Boolean ).join( ` · ` ) || `Account auto · default DNS`
 
@@ -179,8 +191,8 @@ export const request_fields = ( options, { restart = false } = {} ) => {
         docker: !host_runtime && options.docker,
         ...Object.fromEntries( KIND_KEYS.map( key => [ key, !host_runtime && options[ key ] ] ) ),
         ignore_host_agents_md: options.ignore_host_agents_md,
-        ...options.ports && { ports: host_runtime ? [] : options.ports },
-        ...Array.isArray( options.env_exclude ) && { env_exclude: options.env_exclude },
+        ...options.ports && !host_runtime && { ports: options.ports },
+        ...Array.isArray( options.env_exclude ) && ( !restart || options.env_dirty ) && { env_exclude: options.env_exclude },
         ...options.dns && { dns: options.dns },
         ...options.account && { account: options.account },
     }

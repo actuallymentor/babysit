@@ -659,20 +659,28 @@ describe( `__web-op`, () => {
         } )
     } )
 
-    it( `builds restart modes from the session plus picks (devices alone, mode, env)`, () => {
-        const session = { agent: `codex`, modifiers: [ `yolo`, `docker`, `adb` ], ports: [ `3000:3000` ], env_exclude: [ `A` ], name: `api`, launch_spec: { log: `` } }
-        // Untouched: the session as it runs
-        expect( restart_options_modes( session, {} ) ).toMatchObject( { yolo: true, docker: true, adb: true, mac: false, ports: [ `3000:3000` ], env_exclude: [ `A` ], name: `api`, log: `` } )
-        // Devices alone grants or drops every kind
-        expect( restart_options_modes( session, { devices: true } ) ).toMatchObject( { adb: true, ios: true, mac: true, windows: true } )
-        expect( restart_options_modes( session, { devices: false } ) ).toMatchObject( { adb: false, ios: false, mac: false, windows: false } )
-        // Mudbox, an empty exclusion list (pass everything), new DNS
+    it( `builds restart modes from the session plus picks; an untouched sheet changes nothing`, () => {
+        const session = { agent: `codex`, modifiers: [ `yolo`, `docker`, `adb` ], ports: [ `3000:3000` ], env_exclude: [ `A` ], env_known: [ `A`, `B` ], name: `api`, launch_spec: { log: `` } }
+        // Untouched: the session as it runs; env left to resume (stored list + groups added since)
+        const untouched = restart_options_modes( session, {} )
+        expect( untouched ).toMatchObject( { yolo: true, docker: true, adb: true, mac: false, ports: [ `3000:3000` ], name: `api`, log: `` } )
+        expect( untouched.env_exclude ).toBeFalsy()
+        // Kinds one by one; mudbox, an explicit empty exclusion list (pass everything), new DNS
+        expect( restart_options_modes( session, { adb: false, mac: true } ) ).toMatchObject( { adb: false, mac: true } )
         expect( restart_options_modes( session, { mode: `mudbox`, env_exclude: [], dns: `cf-general` } ) ).toMatchObject( { mudbox: true, sandbox: false, env_exclude: [], dns: `cf-general` } )
     } )
 
+    it( `refuses impossible restarts before the close: clone to mudbox (legacy clones too), container picks on host runtime`, () => {
+        expect( () => restart_options_modes( { agent: `claude`, modifiers: [ `clone` ] }, { mode: `mudbox` } ) ).toThrow( /regular mode/ )
+        expect( () => restart_options_modes( { agent: `claude`, modifiers: [], clone_path: `/clones/x` }, { mode: `mudbox` } ) ).toThrow( /regular mode/ )
+        expect( () => restart_options_modes( { agent: `claude`, modifiers: [ `host` ] }, { ports: [ `3000` ] } ) ).toThrow( /host-runtime/ )
+        expect( () => restart_options_modes( { agent: `claude`, modifiers: [ `host` ] }, { docker: true } ) ).toThrow( /host-runtime/ )
+        expect( restart_options_modes( { agent: `claude`, modifiers: [ `host`, `yolo` ] }, { yolo: false } ) ).toMatchObject( { yolo: false, host: true } )
+    } )
+
     it( `renders device, host-context, port and env flags for a web launch`, () => {
-        expect( launch_argv( { agent: `claude`, devices: true, mac: true, ignore_host_agents_md: true, ports: [ `3000`, `8080:80` ], env_exclude: [ `GH_TOKEN`, `CF_API_TOKEN` ] } ) )
-            .toEqual( [ `claude`, `--devices`, `--mac`, `--ignore-host-agents-md`, `--port=3000`, `--port=8080:80`, `--env-exclude=GH_TOKEN,CF_API_TOKEN` ] )
+        expect( launch_argv( { agent: `claude`, adb: true, mac: true, ignore_host_agents_md: true, ports: [ `3000`, `8080:80` ], env_exclude: [ `GH_TOKEN`, `CF_API_TOKEN` ] } ) )
+            .toEqual( [ `claude`, `--adb`, `--mac`, `--ignore-host-agents-md`, `--port=3000`, `--port=8080:80`, `--env-exclude=GH_TOKEN,CF_API_TOKEN` ] )
         expect( launch_argv( { agent: `codex`, host: true, env_exclude: [] } ) ).toEqual( [ `codex`, `--host`, `--env-exclude=` ] )
     } )
 

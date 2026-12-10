@@ -596,7 +596,7 @@ describe( `per-session web bridge`, () => {
             revision: 1,
         } )
         // Restart-sheet prefill: ports, DNS and env exclusions, never paths or values
-        expect( state.launch ).toEqual( { ports: [], dns: null, env_exclude: null } )
+        expect( state.launch ).toEqual( { clone: false, ports: [], dns: null, env_exclude: null, env_known: null } )
         expect( state.tmux_session ).toBeUndefined()
         expect( state.pwd ).toBeUndefined()
 

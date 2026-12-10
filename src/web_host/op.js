@@ -1,6 +1,6 @@
 import { isAbsolute } from 'path'
 
-import { restart_modes } from '../cli/launcher.js'
+import { restart_modes, restart_refusal } from '../cli/launcher.js'
 import { parse_args } from '../cli/parse.js'
 import { flags_from_modifiers } from '../cli/registry.js'
 import { cmd_start } from '../cli/start.js'
@@ -93,27 +93,29 @@ export const launch_argv = op => [
 export const restart_options_modes = ( session, options ) => {
 
     const current = flags_from_modifiers( session.modifiers )
+    const host_runtime = Boolean( current.host )
     const base = {
         agent: session.agent,
         mode: current.sandbox ? `sandbox` : current.mudbox ? `mudbox` : `regular`,
         ...Object.fromEntries( LAUNCH_SWITCHES.map( flag => [ flag, Boolean( current[ flag ] ) ] ) ),
         ports: Array.isArray( session.ports ) ? session.ports : [],
-        ...Array.isArray( session.env_exclude ) && { env_exclude: session.env_exclude },
+        // No env_exclude: unless the sheet sends one, resume resolves the stored list
+        // plus groups added since launch (a new default-off key stays out)
         ...session.dns && { dns: session.dns },
         ...session.name && { name: session.name },
         ...typeof session.launch_spec?.log === `string` && { log: session.launch_spec.log },
     }
+    const merged = { ...base, ...options }
 
-    // Devices alone (no kind picked) means all kinds or none
-    const kinds_picked = DEVICE_KINDS.some( kind => options[ kind ] !== undefined )
-    const devices = options.devices !== undefined && !kinds_picked ? Object.fromEntries( DEVICE_KINDS.map( kind => [ kind, options.devices ] ) ) : {}
-    const merged = { ...base, ...options, ...devices }
-    if( merged.devices ) DEVICE_KINDS.forEach( kind => merged[ kind ] = true )
-    delete merged.devices
+    // Refused before the close, so a bad pick never leaves the session down
+    const asks_container = merged.docker || merged.ports.length || DEVICE_KINDS.some( kind => merged[ kind ] )
+    if( host_runtime && asks_container ) throw new Error( `A host-runtime session has no Docker, devices or ports` )
 
-    // Clone and the runtime are fixed per conversation; regular mode only carries the clone
-    merged.clone = merged.mode === `regular` && current.clone
-    return restart_modes( session, parse_args( launch_argv( merged ) ).flags )
+    // Clone and runtime are fixed: restart_modes keeps the stored ones
+    const { flags } = parse_args( launch_argv( { ...merged, clone: false } ) )
+    const refusal = restart_refusal( session, flags )
+    if( refusal ) throw new Error( refusal )
+    return restart_modes( session, flags )
 
 }
 

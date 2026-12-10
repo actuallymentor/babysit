@@ -22,10 +22,10 @@ const Pill = styled.button`
     svg { flex-shrink: 0; height: 0.875rem; width: 0.875rem; }
     em { background: var(--soft); border-radius: 999px; font-size: 0.6875rem; font-style: normal; font-variant-numeric: tabular-nums; padding: 0 0.375rem; }
 
-    &:hover:not(:disabled) { background: var(--hover); }
+    &:hover:not([aria-disabled='true']) { background: var(--hover); }
     &[aria-pressed='true'] { background: var(--soft); border-color: var(--primary); color: var(--text); font-weight: 600; }
     &[aria-pressed='true'] svg { color: var(--primary); }
-    &:disabled { cursor: not-allowed; opacity: 0.5; }
+    &[aria-disabled='true'] { cursor: not-allowed; opacity: 0.5; }
     &:focus-visible { box-shadow: 0 0 0 5px var(--halo); outline: 2px solid transparent; }
 `
 
@@ -37,11 +37,12 @@ const Pill = styled.button`
  * @param {Function} props.toggle
  * @param {Object} [props.icon] - Lucide component
  * @param {string} [props.count] - Badge text
- * @param {string} [props.disabled] - Reason; disables the chip and becomes its title
- * @param {Function} [props.hint] - Called on hover/focus, for the hint line
+ * @param {string} [props.disabled] - Reason: the chip stays focusable and a tap only explains it
+ * @param {Function} [props.hint] - Called on hover, focus and a disabled tap, for the hint line
  */
 export function Chip( { label, on, toggle, icon: Icon, count, disabled, hint, ...props } ) {
-    return <Pill aria-pressed={ on } disabled={ Boolean( disabled ) } onClick={ toggle } onFocus={ hint } onMouseEnter={ hint } title={ disabled || undefined } type="button" { ...props }>
+    // aria-disabled, not disabled: a disabled button gets no hover, focus or tap to explain itself
+    return <Pill aria-disabled={ Boolean( disabled ) } aria-pressed={ Boolean( on && !disabled ) } onClick={ disabled ? hint : toggle } onFocus={ hint } onMouseEnter={ hint } type="button" { ...props }>
         { Icon && <Icon aria-hidden="true" strokeWidth={ 1.5 } /> }
         { label }
         { count && <em>{ count }</em> }

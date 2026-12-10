@@ -488,7 +488,7 @@ export function NewThreadSheet( { prefill } ) {
 
     const submit = async event => {
         event.preventDefault()
-        if( !known_repo || busy ) return
+        if( !known_repo || busy || options.ports_invalid ) return
         set_busy( true )
         const fields = {
             repo_key: known_repo.key,
@@ -574,7 +574,7 @@ export function NewThreadSheet( { prefill } ) {
 
             <Footer>
                 <span>{ known_repo ? <>In { known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span>
-                <Button disabled={ !known_repo || busy } type="submit"><Rocket aria-hidden="true" strokeWidth={ 1.5 } />{ busy ? `Launching…` : `Launch` }</Button>
+                <Button disabled={ !known_repo || busy || options.ports_invalid } type="submit"><Rocket aria-hidden="true" strokeWidth={ 1.5 } />{ busy ? `Launching…` : `Launch` }</Button>
             </Footer>
 
         </form>

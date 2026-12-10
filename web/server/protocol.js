@@ -79,10 +79,10 @@ export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 // Container DNS presets (src/docker/dns.js)
 export const DNS = [ `cf-malware`, `cf-general`, `host`, `google` ]
-// Device kinds a launch can grant one by one (src/devices/kinds.js); `devices` grants all
+// Device kinds a launch can grant (src/devices/kinds.js); the web's Devices chip sends all four
 export const DEVICE_KINDS = [ `adb`, `ios`, `mac`, `windows` ]
 // Switches a web launch or restart may set (fleet `host_features` has `launch_options`)
-export const LAUNCH_SWITCHES = [ `yolo`, `clone`, `loop`, `docker`, `devices`, ...DEVICE_KINDS, `ignore_host_agents_md`, `host` ]
+export const LAUNCH_SWITCHES = [ `yolo`, `clone`, `loop`, `docker`, ...DEVICE_KINDS, `ignore_host_agents_md`, `host` ]
 // A restart keeps agent, clone and runtime; the rest may change
 export const RESTART_SWITCHES = LAUNCH_SWITCHES.filter( key => ![ `clone`, `host` ].includes( key ) )
 const PORT = /^\d{1,5}(?::\d{1,5})?$/
@@ -493,7 +493,8 @@ const checked_launch_options = request => {
     if( request.account !== undefined ) checked_name( request.account, `Account` )
     if( request.dns !== undefined && !is_one_of( request.dns, DNS ) ) fail( `Unsupported DNS preset` )
     const { ports, env_exclude } = request
-    if( ports !== undefined && ( !Array.isArray( ports ) || ports.length > 32 || !ports.every( port => typeof port === `string` && PORT.test( port ) ) ) ) fail( `Invalid ports` )
+    const in_range = port => port.split( `:` ).every( part => +part >= 1 && +part <= 65_535 )
+    if( ports !== undefined && ( !Array.isArray( ports ) || ports.length > 32 || !ports.every( port => typeof port === `string` && PORT.test( port ) && in_range( port ) ) ) ) fail( `Invalid ports` )
     if( env_exclude !== undefined && ( !Array.isArray( env_exclude ) || env_exclude.length > 256 || !env_exclude.every( key => typeof key === `string` && ENV_NAME.test( key ) ) ) ) fail( `Invalid env exclusions` )
 }
 
