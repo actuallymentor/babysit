@@ -10,3 +10,9 @@
 - layout **composer** (not ★ trim), prompts pill, tap fills, Name under Options, summary **as today** (label stays "Options", full summary)
 - Composer+as-today reconciled: Options summary line kept below the box (no in-box Advanced pill); summary also shows a set name/preset since both are now hidden
 - Menus inside the sheet are inline (`InlineMenu`), never Popover: portals land behind the modal <dialog>. Bar menus open upward (footer clips downward ones)
+
+## Councils (2026-12-10) → PR #38 commits db8e056, 43600b3, 76d1473, a1061db
+- Persona council (5) + model council (Opus/Haiku/Sol/Terra; elite Fable/Astra; Gemini 429 quota → Neon queued later)
+- Shared `use_menu_keys` (Popover.jsx) now drives Popover + InlineMenu: checked item focused, ↑/↓ (stopPropagation, else sidebar cursor moves), Tab, Escape capture+preventDefault (dialog cancel suppressed), focusin/pointerdown outside closes
+- Size check = raw ≤ MAX_TEXT_BYTES AND exact `host_op('launch', fields).body` JSON ≤ MAX_REQUEST_BYTES (17,408, web/server/app.js); UNSAFE_TEXT shared with Composer
+- Skipped: Composer escaped-body cap (pre-existing), dialog-bounds sizing of up-menus
