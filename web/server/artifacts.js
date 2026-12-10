@@ -484,7 +484,10 @@ ${ body }
             const keyed = artifact_headers( origin, { cors: true } )
             const target = decode_segments( rest.slice( 1 ) )
             const relative = file_path( target )
-            const { page } = file_type( relative, download )
+            const { page: document_type } = file_type( relative, download )
+            // SVG only scripts as a document: as <img> or CSS url() it is an
+            // image, which the sandboxed page loads with no cookie
+            const page = document_type && ( !/\.svg$/i.test( relative ) || is_document_request( request ) )
             const back = gate_url( id, target, query )
 
             if( !verify( id, rest[ 0 ] ) ) {

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { spawn, spawnSync } from 'child_process'
 import { randomUUID } from 'crypto'
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -25,7 +25,8 @@ import { create_publisher } from '../src/web_host/publisher.js'
 
 let dir
 beforeEach( () => {
-    dir = mkdtempSync( join( tmpdir(), `babysit-artifacts-` ) )
+    // Real path: copy_tree refuses paths that aren't (macOS tmpdir is a symlink)
+    dir = realpathSync( mkdtempSync( join( tmpdir(), `babysit-artifacts-` ) ) )
 } )
 afterEach( () => rmSync( dir, { recursive: true, force: true } ) )
 

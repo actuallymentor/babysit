@@ -282,6 +282,8 @@ test( `view keys: valid, tampered, expired, wrong id, logout, rotation`, async (
         // SVG is a scriptable document: a key alone doesn't open it top-level either
         assert.equal( ( await server.get( `${ base }logo.svg`, { headers: { 'Sec-Fetch-Dest': `document` } } ) ).status, 302 )
         assert.equal( ( await server.get( `${ base }logo.svg`, { headers: { Cookie: cookie } } ) ).status, 200 )
+        // …but as an image inside the page (no cookie from the sandbox) it loads with the key
+        assert.equal( ( await server.get( `${ base }logo.svg`, { headers: { 'Sec-Fetch-Dest': `image` } } ) ).status, 200 )
         const page = await server.get( `${ base }index.html`, { headers: { Cookie: cookie } } )
         assert.equal( page.status, 200 )
         assert.equal( page.body, SITE_FILES[ `index.html` ] )
