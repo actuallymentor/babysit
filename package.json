@@ -1,6 +1,6 @@
 {
   "name": "babysit",
-  "version": "2.40.1",
+  "version": "2.40.2",
   "description": "A CLI supervisor for LLM coding agent CLIs",
   "type": "module",
   "main": "src/index.js",

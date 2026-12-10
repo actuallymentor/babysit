@@ -530,7 +530,8 @@ export function NewThreadSheet( { prefill } ) {
     </Sheet>
 
     return <Sheet close={ close } title="New thread" width="38rem">
-        <form onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.25rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
+        { /* data-unsaved: its picks live only here, so an update reload waits until it closes (pwa.js can_swap) */ }
+        <form data-unsaved onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.25rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
 
             { /* Repo */ }
             <Field>

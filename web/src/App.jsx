@@ -3,6 +3,7 @@ import { BrowserRouter, useLocation } from 'react-router-dom'
 import { api } from './modules/api.js'
 import { force_update, navigated, register_pwa } from './modules/pwa.js'
 import { discard_resume, restore_fields } from './modules/resume.js'
+import { reset_ui } from './modules/store.js'
 import { use_install } from './hooks/use_install.js'
 import { Shell } from './components/organisms/Shell.jsx'
 import { use_reading_preferences } from './hooks/use_reading_preferences.js'
@@ -35,6 +36,7 @@ export function App() {
         // Signed out: an update snapshot must not refill the next sign-in's screen
         const expire_authentication = () => {
             discard_resume()
+            reset_ui()
             set_identity( null )
         }
         let retry_timer = null
@@ -50,6 +52,7 @@ export function App() {
             .catch( failure => {
                 if( failure.status_code === 401 ) {
                     discard_resume()
+                    reset_ui()
                     set_identity( null )
                     set_unreachable( null )
                     set_is_loading( false )
@@ -73,6 +76,7 @@ export function App() {
     const logout = async () => {
         await api( `/api/logout`, { body: `{}`, method: `POST` } )
         discard_resume()
+        reset_ui()
         set_identity( null )
     }
 

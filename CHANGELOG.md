@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.40.2 — 2026-12-10
+
+### Fixed
+- Web update reload waits while the New thread, Restart or Snooze sheet is open: their picks (repo, agent, switches, env groups, time) live only in the sheet and used to come back reset, so a launch or restart could go out with other options
+- Web: signing out (or an expired login) closes overlays an update reload had just reopened; a pending confirm settles as "no"
+- Web: snoozing toasts "Snoozed until …" (was "Moved to Idle", wrong for loops and phones)
+
 ## 2.40.1 — 2026-12-10
 
 ### Fixed
@@ -20,7 +27,7 @@ Combined release of PRs #35 (self-applying web updates), #36 (2.39.1 note fixes,
 - Host prefs store `snooze` per thread (sanitized on read, clamped to a year, capped at 200: woken first out); the dispatcher advertises `host_features: snooze` (older hosts show Snooze disabled). API `views.needs` gains `woke`
 
 ### Changed
-- Web app updates apply themselves and come back on the same page with open sheets/modals (restart and snooze sheets included), typed text, focus, caret and scroll intact. Every open tab swaps at a natural break: when hidden, right as you move to another page, or after 10 min untouched. Never while reading, typing, composing (IME), with a yes/no question open or with unsent attachments
+- Web app updates apply themselves and come back on the same page with open sheets/modals, typed text, focus, caret and scroll intact. Every open tab swaps at a natural break: when hidden, right as you move to another page, or after 10 min untouched. Never while reading, typing, composing (IME), with a yes/no question open or with unsent attachments
 - Web looks for a new version every 5 min and on wake (tab shown, back online, live stream reconnect after a redeploy), not hourly
 - Settings → "Update app" also keeps what was open
 

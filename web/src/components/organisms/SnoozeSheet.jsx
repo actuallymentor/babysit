@@ -73,14 +73,15 @@ export function SnoozeSheet( { row } ) {
                 : <>Can&apos;t read that yet</>
 
     return <Sheet close={ close } title={ `Snooze “${ row.title || row.name }”` } width="26rem">
-        <Form onSubmit={ event => {
+        { /* data-unsaved: an update reload waits until it closes (pwa.js can_swap) */ }
+        <Form data-unsaved onSubmit={ event => {
             event.preventDefault()
             commit( at )
         } }
         >
             <Field>
                 { picking
-                    ? <input aria-label="Snooze until" id="snooze-when" min={ local_input_time( now ) } onChange={ event => set_picked( Date.parse( event.target.value ) || null ) } ref={ input_ref } type="datetime-local" />
+                    ? <input aria-label="Snooze until" id="snooze-when-date" min={ local_input_time( now ) } onChange={ event => set_picked( Date.parse( event.target.value ) || null ) } ref={ input_ref } type="datetime-local" />
                     : <input aria-label="For how long, or until when" autoComplete="off" enterKeyHint="done" id="snooze-when" onChange={ event => set_text( event.target.value ) } placeholder="2h, tomorrow, fri 14:00" ref={ input_ref } spellCheck="false" value={ text } /> }
                 <Button $bare $icon aria-label={ picking ? `Type it instead` : `Pick on a calendar` } aria-pressed={ picking } onClick={ () => {
                     set_picking( !picking )

@@ -44,6 +44,9 @@ if( stored?.brief !== undefined ) {
 }
 const cached = stored && { ...stored, prefs: { ...normalize_prefs( null ), ...stored.prefs } }
 
+// Overlays closed: the boot state, and what signing out returns to
+const ui_defaults = () => ( { palette: false, help: false, prompts: false, sheet: null, restart: null, confirm: null, terminal: null, typing: false, selection: [] } )
+
 let state = {
     snapshot: cached,
     loaded: Boolean( cached ),
@@ -62,7 +65,7 @@ let state = {
     // Bumped when a snooze wakes, so the model re-derives with no new snapshot
     wake_tick: 0,
     // An update reload puts back the overlays that were open (see resume.js)
-    ui: { palette: false, help: false, prompts: false, sheet: null, restart: null, confirm: null, terminal: null, typing: false, selection: [], ...take_resume_ui() },
+    ui: { ...ui_defaults(), ...take_resume_ui() },
 }
 
 const listeners = new Set()
@@ -90,6 +93,13 @@ const subscribe = listener => {
  * @param {Function} selector - `state => slice`, must return stable references
  */
 export const use_store = selector => useSyncExternalStore( subscribe, () => selector( state ) )
+
+/** Signed out: close everything, overlays an update reload brought back included. */
+export const reset_ui = () => {
+    // A confirm still waiting answers "no", so the action awaiting it settles
+    state.ui.confirm?.resolve?.( false )
+    set_state( { ui: ui_defaults() } )
+}
 
 /** Merge into the UI slice (dialogs, palette, selection). */
 export const set_ui = patch => set_state( { ui: { ...state.ui, ...typeof patch === `function` ? patch( state.ui ) : patch } } )

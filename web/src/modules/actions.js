@@ -45,7 +45,7 @@ export const snooze = ( thread_id, at ) => {
     if( !Number.isFinite( at ) || at <= Date.now() ) return Promise.resolve( false )
     return patch_prefs( { snooze: { [ thread_id ]: { until: new Date( at ).toISOString() } } } )
         // Say where it went: the card just left the column you were looking at
-        .then( ok => ok && toast( `Moved to Idle until ${ until_label( at ) }` ) )
+        .then( ok => ok && toast( `Snoozed until ${ until_label( at ) }` ) )
 }
 
 /**

@@ -23,8 +23,9 @@ const FOCUS_CAP_MS = 1_000
 const GUARD_MS = 1_000
 
 // Overlays worth reopening. Not: confirm (a live callback), selection/cursor/order (stale ids),
-// typing (a reload while away must not aim the returning person's keys at the agent's terminal)
-const UI_KEYS = [ `palette`, `help`, `prompts`, `sheet`, `restart`, `snooze`, `terminal`, `settings`, `labels`, `notify`, `account`, `menu`, `rename`, `note_edit`, `answer`, `search`, `query` ]
+// typing (a reload while away must not aim the returning person's keys at the agent's terminal),
+// restart (its switches live in the sheet: it would reopen reset, and restart with other options)
+const UI_KEYS = [ `palette`, `help`, `prompts`, `sheet`, `snooze`, `terminal`, `settings`, `labels`, `notify`, `account`, `menu`, `rename`, `note_edit`, `answer`, `search`, `query` ]
 
 // Typed text only; `data-no-resume` keeps a field (a secret) out of storage
 const TEXT_TYPES = [ `text`, `search`, `url`, `email`, `number`, `date`, `time`, `datetime-local` ]
