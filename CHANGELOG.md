@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.35.0 — 2026-12-10
+
+### Changed
+- Web app updates apply themselves: a new version reloads at a quiet moment (tab hidden, or 2 s without typing/scrolling/pointer, never mid-IME or with a yes/no question open) and comes back on the same page with open sheets/modals, typed fields, focus and caret intact
+- Web looks for a new version every 5 min and on wake (tab shown, back online, live stream reconnect after a redeploy), not hourly
+- Settings → "Update app" also keeps what was open
+
+### Removed
+- Sidebar/top-bar "Update" button (no longer needed)
+
 ## 2.34.2 — 2026-12-09
 
 ### Fixed

@@ -195,7 +195,7 @@ function StaleBar() {
  * @param {Object} props
  * @param {Object} props.menu - Props for Settings (reading, install, logout, …)
  */
-export function Shell( { menu, has_update, update, children } ) {
+export function Shell( { menu, children } ) {
 
     use_app_signals()
     use_shortcuts()
@@ -209,7 +209,6 @@ export function Shell( { menu, has_update, update, children } ) {
     const needs = model.needs.length
     const new_thread = prefill => set_ui( { sheet: prefill || {} } )
     const open_settings = () => set_ui( { settings: `appearance` } )
-    const update_button = has_update && <Button onClick={ update } type="button"><RefreshCw aria-hidden="true" strokeWidth={ 1.5 } />Update</Button>
     const gear = <Button $bare $icon aria-label="Settings" onClick={ open_settings } title="Settings" type="button"><Gear aria-hidden="true" strokeWidth={ 1.5 } /></Button>
     const new_button = <Button $bare $icon aria-label="New thread (n)" onClick={ () => new_thread() } title="New thread (n)" type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></Button>
 
@@ -234,7 +233,6 @@ export function Shell( { menu, has_update, update, children } ) {
                         ? <SearchField />
                         : <>
                             <Brand aria-label={ needs ? `Babysit board, ${ needs } need you` : `Babysit board` } title="Board" to="/"><img alt="" src="/icon.svg" />Babysit{ needs > 0 && <Count>{ needs }</Count> }</Brand>
-                            { update_button }
                             <SearchButton />
                         </> }
                 { new_button }
@@ -265,7 +263,6 @@ export function Shell( { menu, has_update, update, children } ) {
         { in_thread ? <div /> : <TopBar>
             { /* Threads tab: search sits beside the gear and replaces the brand while open */ }
             { threads_tab && search_open ? <SearchField /> : <Brand to="/"><img alt="" src="/icon.svg" />Babysit</Brand> }
-            { update_button }
             <span style={ { display: `flex`, gap: `0.25rem` } }>{ threads_tab && !search_open && <SearchButton /> }{ gear }</span>
         </TopBar> }
         <StaleBar />

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { BrowserRouter } from 'react-router-dom'
 import { api } from './modules/api.js'
-import { activate_update, force_update, register_pwa } from './modules/pwa.js'
+import { force_update, register_pwa } from './modules/pwa.js'
+import { restore_fields } from './modules/resume.js'
 import { use_install } from './hooks/use_install.js'
 import { Shell } from './components/organisms/Shell.jsx'
 import { use_reading_preferences } from './hooks/use_reading_preferences.js'
@@ -9,12 +10,11 @@ import { Notice } from './components/atoms/Notice.jsx'
 import { LoginPage } from './components/pages/LoginPage.jsx'
 import { Routes } from './routes/Routes.jsx'
 
-/** Owns authentication and PWA lifecycle state. */
+/** Owns authentication and the PWA lifecycle (updates reload themselves, see pwa.js). */
 export function App() {
     const [ identity, set_identity ] = useState( null )
     const [ is_loading, set_is_loading ] = useState( true )
     const [ unreachable, set_unreachable ] = useState( null )
-    const [ has_update, set_has_update ] = useState( false )
     const { can_install, install } = use_install()
     const reading = use_reading_preferences()
 
@@ -43,7 +43,7 @@ export function App() {
             } )
 
         load_identity()
-        register_pwa( set_has_update )
+        register_pwa()
         window.addEventListener( `babysit-auth-expired`, expire_authentication )
         return () => {
             clearTimeout( retry_timer )
@@ -56,17 +56,19 @@ export function App() {
         await api( `/api/logout`, { body: `{}`, method: `POST` } )
         set_identity( null )
     }
-    const update = async () => {
-        await activate_update()
-        set_has_update( false )
-    }
+
+    // After an update reload, refill what was typed once the app is on screen
+    const signed_in = Boolean( identity )
+    useEffect( () => {
+        if( signed_in ) restore_fields()
+    }, [ signed_in ] )
 
     if( is_loading && unreachable ) return <Notice $error role="alert">{ unreachable }. Retrying…</Notice>
     if( is_loading ) return <Notice role="status">Opening Babysit…</Notice>
     if( !identity ) return <LoginPage login={ login } />
 
     return <BrowserRouter>
-        <Shell has_update={ has_update } menu={ { can_install, force_update, install, logout, reading } } update={ update }>
+        <Shell menu={ { can_install, force_update, install, logout, reading } }>
             <Routes />
         </Shell>
     </BrowserRouter>
