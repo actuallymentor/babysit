@@ -9,7 +9,7 @@ import { Segmented } from '../atoms/Segmented.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { Switch } from '../atoms/Switch.jsx'
 import { use_menu_keys } from '../molecules/Popover.jsx'
-import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT } from '../../modules/data.js'
+import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op } from '../../modules/data.js'
 import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
 import { AGENT_NAMES, ago, prompt_hint, shortcut_hint } from '../../modules/format.js'
@@ -128,6 +128,7 @@ const MenuBox = styled.div`
         /* One shrinkable column: long rows ellipsize instead of widening the list */
         grid-template-columns: minmax(0, 1fr);
         max-width: min(24rem, calc(100vw - 4rem));
+        width: max-content;
         min-width: 13rem;
         padding: 0.25rem;
         position: absolute;
@@ -644,7 +645,7 @@ export function NewThreadSheet( { prefill } ) {
     // A pick fills the message (appended below anything typed); Launch starts it
     const use_prompt = prompt => {
         // Trailing whitespace goes; leading indentation (a Markdown code block) stays
-        const body = prompt.body.replace( /\s+$/, `` )
+        const body = prompt.body.trimEnd()
         // Only trailing newlines go: two trailing spaces are a Markdown line break
         set_message( current => current.trim() ? `${ current.replace( /\n+$/, `` ) }\n\n${ body }` : body )
         // Always: another device may have moved the default since
@@ -691,10 +692,10 @@ export function NewThreadSheet( { prefill } ) {
 
     // The host refuses a first message over its cap or with control characters: say so before Launch does.
     // The web server also caps the whole request (17 KiB), where newlines and quotes count double once
-    // JSON-escaped; 256 bytes cover the envelope (kind, protocol, request id)
+    // JSON-escaped: measure the exact body Launch would send
     const encode = text => new TextEncoder().encode( text ).length
     const bytes = encode( message )
-    const body_too_big = Boolean( fields ) && encode( JSON.stringify( fields ) ) + 256 > MAX_REQUEST_BYTES
+    const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( `launch`, fields ).body ) ) > MAX_REQUEST_BYTES
     const unsafe = UNSAFE_TEXT.test( message )
     const invalid = bytes > MAX_TEXT_BYTES || body_too_big || unsafe
     const problem = unsafe ? `Unsupported control characters`

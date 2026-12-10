@@ -278,7 +278,12 @@ export function Popover( { label, items, children, button = {}, nested = false }
             { children || <Ellipsis aria-hidden="true" strokeWidth={ 1.5 } /> }
         </Button>
         { open && createPortal( <Menu aria-label={ label } onClick={ event => event.stopPropagation() } ref={ menu_ref } role="menu" style={ position || { visibility: `hidden` } }>
-            <MenuItems done={ () => set_open( false ) } items={ items } nested={ nested } />
+            { /* Focus back on the trigger before an item runs: the item unmounts, and a sheet it opens returns focus there */ }
+            <MenuItems done={ () => {
+                trigger_ref.current?.focus()
+                set_open( false )
+            } } items={ items } nested={ nested }
+            />
         </Menu>, document.body ) }
     </Anchor>
 }
