@@ -6,9 +6,16 @@
 - Workspace sessions: start in a folder of repos (e.g. `cd ~/dev && babysit`, or a web root). The agent is told it holds several repos (`git -C <repo>`); clone and clone-forks are refused there (they would copy every repo and drop their git)
 - Web: workspace roots pinned first in the new-thread repo search (`~/dev · all repos · N`); picking one hides Clone. Their threads group as `<name> · all repos`
 - `babysit threads` in workspace sessions (regular mode): list the threads in repos below the folder, `read <id>` their last messages/replies/TL;DRs (framed as data), `send <id> "…"` to queue a message for a live one. Sends are marked `[From thread …, not the user]`, one per target per 30 s, ≤3 waiting, a target with more access (host, `--docker`, YOLO or approval-bypass flags, device access) only from a sender with that access, checked again at delivery. Web shows them as "from <thread>". A folder holding Babysit's own state (e.g. `~`) is never a workspace
+- Web new-thread sheet: saved prompts in the first-message box: ⚡ pill (last used) + ▾ (all, Edit prompts…), same prompts as the thread composer. A pick fills the message (appended below typed text); Launch starts it
 
 ### Changed
+- Web new-thread sheet: first message is a composer box with Agent ▾ in its bar; Name and Preset moved under Advanced (threads name themselves); the Advanced line also shows a set name or preset
+- Web ▾ menus share one keyboard model (focus on the checked item, ↑/↓, Tab out, Escape closes only the menu and refocuses its trigger); a pick keeps ⌘/Ctrl+Enter working
 - In-session helpers answer faster: requests a host handler answers (`babysit threads`, ask) are taken back to back, up to 3, instead of one per 2 s; model/effort switches keep the 2 s pace
+
+### Fixed
+- ⋯ menus: ↑/↓ no longer also move the thread-list cursor; a menu closes when a shortcut opens a sheet over it, and focus returns to its trigger
+- New-thread sheet shows the byte count near the 16 KiB cap and won't launch a message the host or web server would refuse (size, escaped size, control characters)
 
 ## 2.40.3 — 2026-12-10
 

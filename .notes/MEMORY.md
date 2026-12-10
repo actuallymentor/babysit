@@ -37,3 +37,4 @@
 | [NOTE_VISIBILITY.md](NOTE_VISIBILITY.md) | Note-to-self visibility: findings, options artifact, picks location (picks/v2), recs | Before changing web notes UI |
 | [SNOOZE_OPTIONS.md](SNOOZE_OPTIONS.md) | Snooze picks, data shape (prefs snooze, woke derived at read time), what clears it | Before changing snooze |
 | [WORKSPACE_SESSIONS_PLAN.md](WORKSPACE_SESSIONS_PLAN.md) | Workspace (parent-folder) sessions + `babysit threads` list/read/send: decisions, lanes, tests | Before building or changing workspace sessions or the threads helper |
+| [NEW_THREAD_SHEET.md](NEW_THREAD_SHEET.md) | New-thread sheet saved-prompts + simplification options round; artifact URL, db doc, source in artifacts/new-thread-options/ | Before implementing new-thread sheet picks |

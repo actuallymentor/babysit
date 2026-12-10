@@ -226,8 +226,10 @@ function PortsInput( { ports, change, disabled } ) {
  * @param {boolean} [props.rich] - Dispatcher takes devices, host, ports, env (launch_options)
  * @param {Object[]} [props.accounts] - Usage entries for this agent
  * @param {Object[]} [props.env_groups] - ~/.babysitrc groups, names only
+ * @param {Object} [props.lead] - Fields that open the Advanced disclosure (New thread: name, preset)
+ * @param {string[]} [props.lead_summary] - Their words, ahead of the Advanced summary
  */
-export function LaunchOptions( { options, change, agent, restart = false, no_clone = false, rich = true, accounts = [], env_groups = [] } ) {
+export function LaunchOptions( { options, change, agent, restart = false, no_clone = false, rich = true, accounts = [], env_groups = [], lead = null, lead_summary = [] } ) {
 
     const [ hint, set_hint ] = useState( null )
     const [ expanded, set_expanded ] = useState( false )
@@ -287,9 +289,11 @@ export function LaunchOptions( { options, change, agent, restart = false, no_clo
 
         <Advanced>
             <button aria-controls="launch-advanced" aria-expanded={ expanded } onClick={ () => set_expanded( !expanded ) } type="button">
-                <b>Advanced</b><span>{ advanced_summary( options ) }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
+                <b>Advanced</b><span>{ [ ...lead_summary, advanced_summary( options ) ].filter( Boolean ).join( ` · ` ) }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
             </button>
             { expanded && <div id="launch-advanced">
+
+                { lead }
 
                 { rich && <Chips aria-label="Advanced switches" role="group">
                     { chip( `ignore_host_agents_md`, FileX ) }

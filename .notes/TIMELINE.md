@@ -404,3 +404,4 @@
 
 - 2026-12-10: Workspace (parent-folder) sessions + `babysit threads` list/read/send built (plan v3 in WORKSPACE_SESSIONS_PLAN.md, 2 council rounds). Decision page https://claude.ai/artifact/AiYFFvyibTuGsQVZJ4f1jX; user picked all ★ except send allowed. Live: list/read/send verified in local Codex --host sessions; delivery untested (local readiness gap).
 - 2026-12-10: Workspace sessions + `babysit threads` merged with origin/main (2.40.3) → 2.41.0 / web 0.67.0; thread sender ported into flow.js source_of; Clone hidden via LaunchOptions `no_clone`. PR opened.
+- 2026-12-10: 2.35.0: new-thread sheet = composer box (⚡ saved prompts fill the message, Agent ▾), Name + Preset under Options. Picks from options artifact (see NEW_THREAD_SHEET.md).

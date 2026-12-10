@@ -3,17 +3,15 @@ import { Check, ChevronDown, Clock, Hourglass, ImagePlus, ListPlus, MessageCircl
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Popover } from './Popover.jsx'
-import { can, host_op, message_op, new_request_id, queue_op, upload_image } from '../../modules/data.js'
+import { MAX_TEXT_BYTES, UNSAFE_TEXT, can, host_op, message_op, new_request_id, queue_op, upload_image } from '../../modules/data.js'
 import { patch_prefs, refresh_detail, remember_send, set_ui, submit, toast } from '../../modules/store.js'
 import { read_draft, write_draft } from '../../modules/drafts.js'
-import { AGENT_NAMES, local_input_time, shortcut_hint } from '../../modules/format.js'
+import { AGENT_NAMES, local_input_time, prompt_hint, shortcut_hint } from '../../modules/format.js'
 import { fresh_history, history_draft, history_step, message_history } from '../../modules/history.js'
 import { use_model } from '../../modules/triage.js'
 import { use_coarse } from '../../hooks/use_media.js'
 import { unsnooze } from '../../modules/actions.js'
 
-const MAX_BYTES = 16_384
-const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 
 const Form = styled.form`
     background: var(--surface);
@@ -182,9 +180,9 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
     }, [ text ] )
 
     const bytes = new TextEncoder().encode( text ).length
-    const unsafe = UNSAFE.test( text )
+    const unsafe = UNSAFE_TEXT.test( text )
     const uploading = attachments.some( attachment => !attachment.id && !attachment.error )
-    const valid = text.trim().length > 0 && bytes <= MAX_BYTES && !unsafe && !uploading && !sending
+    const valid = text.trim().length > 0 && bytes <= MAX_TEXT_BYTES && !unsafe && !uploading && !sending
     const live = Boolean( session?.live )
     const running = live && session.activity !== `idle`
     const can_queue = !live || can( session, `queue` )
@@ -331,10 +329,7 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
 
     // The default carries a ✓; the body's first line shows only when the name doesn't say it
     const prompt_options = [
-        ...prompts.map( prompt => {
-            const first = prompt.body.trim().split( `\n` )[0].slice( 0, 60 )
-            return { id: `prompt-${ prompt.id }`, label: prompt.name, hint: first !== prompt.name ? first : undefined, icon: prompt === current_prompt ? Check : Zap, run: () => quick_send( prompt ), group: `Send` }
-        } ),
+        ...prompts.map( prompt => ( { id: `prompt-${ prompt.id }`, label: prompt.name, hint: prompt_hint( prompt ), icon: prompt === current_prompt ? Check : Zap, run: () => quick_send( prompt ), group: `Send` } ) ),
         { id: `prompts-edit`, label: `Edit prompts…`, icon: Pencil, run: () => set_ui( { prompts: true } ), group: `end` },
     ]
 
@@ -371,7 +366,7 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
 
         <textarea
             aria-describedby="composer-help"
-            aria-invalid={ unsafe || bytes > MAX_BYTES }
+            aria-invalid={ unsafe || bytes > MAX_TEXT_BYTES }
             aria-label={ answer ? `Answer` : `Message` }
             onChange={ event => {
                 // New text is a new operation: a retry only reuses the id for the same text
@@ -398,7 +393,7 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         <Bar>
             { chip }
             <small id="composer-help" role="status">
-                { unsafe ? `Unsupported control characters` : bytes > MAX_BYTES * 0.9 ? `${ bytes.toLocaleString() } / 16,384 bytes` : running && !answer ? `${ AGENT_NAMES[ session.agent ] || `The agent` } is working. Your message goes into this turn.` : `` }
+                { unsafe ? `Unsupported control characters` : bytes > MAX_TEXT_BYTES * 0.9 ? `${ bytes.toLocaleString() } / 16,384 bytes` : running && !answer ? `${ AGENT_NAMES[ session.agent ] || `The agent` } is working. Your message goes into this turn.` : `` }
             </small>
             <div>
                 { can_quick && ( current_prompt

@@ -1,16 +1,17 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { Check, ChevronDown, FolderGit2, Folders, Rocket, Search, Sparkles, X } from 'lucide-react'
+import { Bot, Check, ChevronDown, FolderGit2, Folders, Pencil, Rocket, Search, Sparkles, X, Zap } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
-import { Segmented } from '../atoms/Segmented.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { LaunchOptions } from '../molecules/LaunchOptions.jsx'
-import { launch, set_ui, toast } from '../../modules/store.js'
+import { use_menu_keys } from '../molecules/Popover.jsx'
+import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op } from '../../modules/data.js'
+import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
 import { HOST_AGENTS, launch_defaults, legacy_fields, request_fields } from '../../modules/launch_options.js'
 import { use_model } from '../../modules/triage.js'
-import { AGENT_NAMES, ago, shortcut_hint } from '../../modules/format.js'
+import { AGENT_NAMES, ago, prompt_hint, shortcut_hint } from '../../modules/format.js'
 
 const Field = styled.div`
     display: grid;
@@ -112,36 +113,84 @@ const Chip = styled.div`
     > button:first-child small { color: var(--muted); flex: 1 1 0; font-size: 0.8125rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 `
 
-const Row = styled.div`
-    align-items: end;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem 1rem;
-    justify-content: space-between;
-`
-
-// Preset ▾: an inline menu (portals would land behind the modal <dialog>)
-const PresetMenu = styled.div`
+// ▾ menus: inline lists (portals would land behind the modal <dialog>)
+const MenuBox = styled.div`
+    flex-shrink: 0;
     position: relative;
 
-    > div {
+    > [role='menu'] {
         background: var(--surface);
         border: 1px solid var(--line);
         border-radius: 0.5rem;
         box-shadow: 0 10px 28px rgb(0 0 0 / 14%);
         display: grid;
+        /* One shrinkable column: long rows ellipsize instead of widening the list */
+        grid-template-columns: minmax(0, 1fr);
+        max-width: min(24rem, calc(100vw - 4rem));
+        width: max-content;
         min-width: 13rem;
         padding: 0.25rem;
         position: absolute;
-        right: 0;
-        top: calc(100% + 0.25rem);
+        ${ ( { $align } ) => $align === `left` ? `left: 0;` : `right: 0;` }
+        /* Menus in the message bar open upward: below them the sheet ends at the sticky footer */
+        ${ ( { $up } ) => $up ? `bottom: calc(100% + 0.25rem); max-height: 16rem; overflow-y: auto;` : `top: calc(100% + 0.25rem);` }
         z-index: 2;
     }
-    > div button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: flex; font: inherit; gap: 0.5rem; min-height: 2.5rem; padding: 0 0.5rem; text-align: left; }
-    > div button:hover, > div button:focus-visible { background: var(--hover); outline: none; }
-    > div button svg { color: var(--muted); height: 1rem; width: 1rem; }
-    > div button[aria-checked='true'] svg { color: var(--primary); }
-    > div button small { color: var(--muted); font-size: 0.75rem; margin-left: auto; padding-left: 0.75rem; }
+    /* Focusable (tabIndex -1): a click on the scrollbar or padding keeps focus inside the menu */
+    > [role='menu']:focus { outline: none; }
+    > [role='menu'] button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: flex; font: inherit; gap: 0.5rem; min-height: 2.5rem; padding: 0 0.5rem; text-align: left; white-space: nowrap; }
+    > [role='menu'] button:hover, > [role='menu'] button:focus-visible { background: var(--hover); outline: none; }
+    > [role='menu'] button svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
+    /* Long names (80 chars) truncate; the hint gives way first */
+    > [role='menu'] button span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    /* The hint only takes what the name leaves */
+    > [role='menu'] button small { flex: 1 1 0; min-width: 0; text-align: right; }
+    > [role='menu'] button[aria-checked='true'] svg { color: var(--primary); }
+    > [role='menu'] button small { color: var(--muted); font-size: 0.75rem; margin-left: auto; overflow: hidden; padding-left: 0.75rem; text-overflow: ellipsis; }
+    > [role='menu'] hr { border: 0; border-top: 1px solid var(--line); margin: 0.25rem 0; }
+    /* Forced colours drop the hover background: keep a visible focus ring */
+    @media (forced-colors: active) { > [role='menu'] button:focus-visible { outline: 2px solid Highlight; } }
+`
+
+// First message as a composer: the text, then a bar with prompts (left) and agent (right)
+const MessageBox = styled.div`
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    display: grid;
+    /* One shrinkable column: a long prompt name truncates in its pill, never widens the sheet */
+    grid-template-columns: minmax(0, 1fr);
+
+    &:focus-within { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); }
+    textarea {
+        background: transparent;
+        border: 0;
+        color: var(--text);
+        font: inherit;
+        line-height: 1.5;
+        min-height: 8.5rem;
+        outline: none;
+        padding: 0.5rem 0.75rem;
+        resize: vertical;
+        width: 100%;
+    }
+    /* The box draws the one focus halo */
+    textarea:focus-visible { box-shadow: none; }
+    > div { align-items: center; display: flex; gap: 0.5rem; padding: 0 0.375rem 0.375rem; }
+    /* Agent ▾ sits right, with or without prompts on the left */
+    > div > :last-child { margin-left: auto; }
+`
+
+// Saved prompt pill: the composer's ⚡ name + ▾, outline, the name gives way first
+const Quick = styled.div`
+    display: inline-flex;
+    min-width: 0;
+    /* The list hangs from the whole pill, not the ▾: it stays inside a phone's sheet */
+    position: relative;
+    > div { position: static; }
+
+    > button { border-radius: 999px 0 0 999px; flex-shrink: 1; max-width: 16rem; min-width: 0; padding-right: 0.625rem; }
+    > button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > div > button { border-left: 0; border-radius: 0 999px 999px 0; width: 2rem; }
 `
 
 // Launch stays in view however long the sheet gets
@@ -158,7 +207,10 @@ const Footer = styled.div`
     position: sticky;
     z-index: 1;
 
-    > span { color: var(--muted); font-size: 0.875rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > div { display: grid; min-width: 0; }
+    > div > span { color: var(--muted); font-size: 0.875rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* A message problem wraps on phones: it says why Launch is off */
+    > div > span[role='status'] { white-space: normal; }
     kbd { font: inherit; font-size: 0.75rem; }
     i { font-style: normal; }
 
@@ -174,6 +226,13 @@ const Code = styled.pre`
     margin: 0;
     padding: 0.75rem;
 `
+
+const AGENTS = Object.keys( AGENT_NAMES )
+
+// UTF-8 byte length; the size check measures with a request id of the real length
+const utf8 = new TextEncoder()
+const encode = text => utf8.encode( text ).length
+const REQUEST_ID_SIZED = `00000000-0000-0000-0000-000000000000`
 
 // Recents first, then alphabetical
 const by_recency = ( first, second ) => ( second.recent_at || 0 ) - ( first.recent_at || 0 ) || first.name.localeCompare( second.name )
@@ -418,46 +477,51 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
 }
 
 /**
- * Preset ▾ menu; picking the checked preset again clears it.
+ * ▾ menu kept inside the sheet, with the app's menu keys (use_menu_keys).
+ * Items with `checked` are radios; `divider` draws a hairline above an item.
+ * Pass the Check icon yourself to mark the picked one.
  * @param {Object} props
- * @param {Object[]} props.presets
- * @param {string} [props.value] - Chosen preset id
- * @param {Function} props.change - Receives a preset or null
+ * @param {string} props.label - Accessible name of the menu
+ * @param {Object[]} props.items - `{ id, label, icon, run, hint?, checked?, divider? }`
+ * @param {Object} [props.button] - Extra trigger props (`$quiet`, `aria-label`, `disabled`…)
+ * @param {string} [props.align='right'] - Edge the list hangs from: `left` or `right`
+ * @param {boolean} [props.up=false] - Open above the trigger (scrolls past 16rem)
+ * @param {Object} props.children - Trigger contents
  */
-function Presets( { presets, value, change } ) {
+function InlineMenu( { label, items, button = {}, align = `right`, up = false, children } ) {
 
     const [ open, set_open ] = useState( false )
-    const ref = useRef( null )
-    use_outside( open, ref, () => set_open( false ) )
-    const chosen = presets.find( preset => preset.id === value )
+    const anchor_ref = useRef( null )
+    const trigger_ref = useRef( null )
+    const menu_ref = useRef( null )
+    use_menu_keys( { open, close: () => set_open( false ), trigger_ref, menu_ref, anchor_ref, scroll: true } )
 
-    return <PresetMenu onKeyDown={ event => {
-        if( event.key !== `Escape` || !open ) return
-        event.preventDefault()
-        event.stopPropagation()
-        set_open( false )
-    } } ref={ ref }
-    >
-        <Button $quiet aria-expanded={ open } aria-haspopup="menu" onClick={ () => set_open( !open ) } type="button">
-            <Sparkles aria-hidden="true" strokeWidth={ 1.5 } />{ chosen ? chosen.label : `Preset` }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
-        </Button>
-        { open && <div aria-label="Presets" role="menu">
-            { presets.map( preset => <button aria-checked={ preset.id === value } key={ preset.id } onClick={ () => {
-                change( preset.id === value ? null : preset )
-                set_open( false )
-            } } role="menuitemradio" type="button"
-            >
-                { preset.id === value ? <Check aria-hidden="true" strokeWidth={ 1.5 } /> : <Sparkles aria-hidden="true" strokeWidth={ 1.5 } /> }{ preset.label }{ preset.repo_label && <small>{ preset.repo_label }</small> }
-            </button> ) }
+    return <MenuBox $align={ align } $up={ up } ref={ anchor_ref }>
+        <Button $quiet aria-expanded={ open } aria-haspopup="menu" onClick={ () => set_open( !open ) } ref={ trigger_ref } title={ label } type="button" { ...button }>{ children }</Button>
+        { open && <div aria-label={ label } ref={ menu_ref } role="menu" tabIndex={ -1 }>
+            { items.map( ( { id, label: text, icon: Icon, run, hint, checked, divider } ) => <Fragment key={ id }>
+                { divider && <hr /> }
+                <button aria-checked={ checked } onClick={ () => {
+                    // Focus back on the trigger first: the item unmounts, and focus on
+                    // <body> would miss the form's ⌘/Ctrl+Enter. A run that moves focus wins
+                    trigger_ref.current?.focus()
+                    set_open( false )
+                    run()
+                } } role={ checked === undefined ? `menuitem` : `menuitemradio` } type="button"
+                >
+                    <Icon aria-hidden="true" strokeWidth={ 1.5 } /><span>{ text }</span>{ hint && <small>{ hint }</small> }
+                </button>
+            </Fragment> ) }
         </div> }
-    </PresetMenu>
+    </MenuBox>
 
 }
 
 /**
  * New thread: repo (preselected from the open thread or the most recent one),
- * first message, agent, then mode and switch chips (YOLO, Clone, Loop, Docker,
- * Devices) in view; Advanced holds AGENTS.md, host, ports, env, account, DNS. Launch sits
+ * then the first message as a composer: ⚡ saved prompt pill (fills the message)
+ * and Agent ▾ in its bar. Mode and switch chips (YOLO, Clone, Loop, Docker, Devices)
+ * stay in view; Advanced holds name, preset, AGENTS.md, host, ports, env, account, DNS. Launch sits
  * in a sticky footer; ⌘/Ctrl+Enter or ⌘/Ctrl+S launches from anywhere. One `launch` request;
  * the page stays put and the thread appears in the sidebar and board right away.
  * @param {Object} props
@@ -465,7 +529,7 @@ function Presets( { presets, value, change } ) {
  */
 export function NewThreadSheet( { prefill } ) {
 
-    const { fleet, usage, rows, history } = use_model()
+    const { fleet, usage, rows, history, prefs } = use_model()
     const { pathname } = useLocation()
     const repos = fleet?.repos || []
 
@@ -514,19 +578,95 @@ export function NewThreadSheet( { prefill } ) {
     // Workspaces can't be cloned (it would copy every repo): no switch, never sent on
     const workspace = is_workspace( known_repo )
     const picked_options = workspace ? { ...options, clone: false } : options
+    const preset = presets.find( entry => entry.id === preset_id )
+
+    // Saved prompts, as in the thread composer. Older dispatchers lack the prefs keys
+    const prompts = prefs?.prompts || []
+    const can_prompt = fleet?.host_features?.includes( `prompts` )
+    const current_prompt = prompts.find( prompt => prompt.id === prefs?.last_prompt ) || prompts[ 0 ]
+
+    // A pick fills the message (appended below anything typed); Launch starts it
+    const use_prompt = prompt => {
+        // Trailing whitespace goes; leading indentation (a Markdown code block) stays
+        const body = prompt.body.trimEnd()
+        // Only trailing newlines go: two trailing spaces are a Markdown line break
+        set_message( current => current.trim() ? `${ current.replace( /\n+$/, `` ) }\n\n${ body }` : body )
+        // Always: another device may have moved the default since
+        patch_prefs( { last_prompt: prompt.id } )
+        requestAnimationFrame( () => {
+            const box = message_ref.current
+            box?.focus()
+            box?.setSelectionRange( box.value.length, box.value.length )
+        } )
+    }
+    const prompt_items = [
+        // Actions, not radios: a check only marks the pill's current prompt
+        ...prompts.map( prompt => ( { id: `prompt-${ prompt.id }`, label: prompt.name, hint: prompt_hint( prompt ), icon: prompt === current_prompt ? Check : Zap, run: () => use_prompt( prompt ) } ) ),
+        { id: `prompts-edit`, label: `Edit prompts…`, icon: Pencil, divider: prompts.length > 0, run: () => set_ui( { prompts: true } ) },
+    ]
+    const agent_items = AGENTS.map( value => ( { id: value, label: AGENT_NAMES[ value ], icon: value === agent ? Check : Bot, checked: value === agent, run: () => {
+        // Re-picking the same agent keeps an account override; host runtime is Claude/Codex only
+        if( value === agent ) return
+        set_agent( value )
+        set_options( { ...options, account: null, ...!HOST_AGENTS.includes( value ) && { host: false } } )
+    } } ) )
+    // Picking the checked preset again clears it; one from another repo switches repo
+    const preset_items = presets.map( entry => ( { id: entry.id, label: entry.label, hint: entry.repo_label || undefined, icon: entry.id === preset_id ? Check : Sparkles, checked: entry.id === preset_id, run: () => {
+        set_preset_id( entry.id === preset_id ? null : entry.id )
+        if( entry.id !== preset_id ) set_repo_key( entry.repo_key )
+    } } ) )
+
+    // The launch request, built once: the size check measures exactly what Launch sends
+    const fields = known_repo && {
+        repo_key: known_repo.key,
+        agent,
+        ...rich ? request_fields( picked_options ) : legacy_fields( picked_options ),
+        ...name.trim() && { name: name.trim() },
+        ...message.trim() && { message },
+        ...preset_id && { preset_id },
+    }
+
+    // The host refuses a first message over its cap or with control characters: say so before Launch does.
+    // The web server also caps the whole request (17 KiB), where newlines and quotes count double once
+    // JSON-escaped: measure the exact body Launch would send
+    const bytes = encode( message )
+    const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( `launch`, { ...fields, request_id: REQUEST_ID_SIZED } ).body ) ) > MAX_REQUEST_BYTES
+    const unsafe = UNSAFE_TEXT.test( message )
+    const invalid = bytes > MAX_TEXT_BYTES || body_too_big || unsafe || options.ports_invalid
+    const problem = unsafe ? `Unsupported control characters`
+        : bytes > MAX_TEXT_BYTES * 0.9 || body_too_big ? `${ bytes.toLocaleString() } / 16,384 bytes${ body_too_big && bytes <= MAX_TEXT_BYTES ? ` · newlines and quotes count double` : `` }` : ``
+
+    // Saved prompt control: the pill + ▾ once any exist, else a button to make one
+    const prompt_control = can_prompt && ( current_prompt
+        ? <Quick>
+            <Button $quiet onClick={ () => use_prompt( current_prompt ) } title={ `Use “${ current_prompt.name }”` } type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>{ current_prompt.name }</span></Button>
+            <InlineMenu align="left" button={ { $icon: true, 'aria-label': `Saved prompts` } } items={ prompt_items } label="Saved prompts" up><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></InlineMenu>
+        </Quick>
+        : <Button $quiet onClick={ () => set_ui( { prompts: true } ) } title="Saved prompts" type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } />Prompts</Button> )
+
+    // Name and preset are rare: they lead the Advanced disclosure, and its summary when set
+    const lead_summary = [ name.trim() && `“${ name.trim() }”`, preset?.label ].filter( Boolean )
+    const lead = <>
+        { /* Rarely typed: threads name themselves from the first message */ }
+        <Field>
+            <label htmlFor="thread-name">Name</label>
+            <input id="thread-name" maxLength={ 80 } onChange={ event => set_name( event.target.value ) } placeholder="Optional · named from your first message" type="text" value={ name } />
+        </Field>
+
+        { presets.length > 0 && <Field>
+            <span>Preset</span>
+            <div>
+                <InlineMenu align="left" button={ { 'aria-label': `Preset: ${ preset?.label || `None` }` } } items={ preset_items } label="Presets">
+                    <Sparkles aria-hidden="true" strokeWidth={ 1.5 } />{ preset ? preset.label : `None` }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
+                </InlineMenu>
+            </div>
+        </Field> }
+    </>
 
     const submit = async event => {
         event.preventDefault()
-        if( !known_repo || busy || options.ports_invalid ) return
+        if( !known_repo || busy || invalid ) return
         set_busy( true )
-        const fields = {
-            repo_key: known_repo.key,
-            agent,
-            ...rich ? request_fields( picked_options ) : legacy_fields( picked_options ),
-            ...name.trim() && { name: name.trim() },
-            ...message.trim() && { message },
-            ...preset_id && { preset_id },
-        }
         try {
             // Stays on this page: the thread shows up in the sidebar and board as Starting…
             const title = name.trim() || message.trim().split( `\n` )[ 0 ].slice( 0, 80 ) || `New ${ AGENT_NAMES[ agent ] } thread`
@@ -573,38 +713,27 @@ export function NewThreadSheet( { prefill } ) {
                 />
             </Field>
 
-            { /* First message: the actual work */ }
-            <Field>
-                <label htmlFor="first-message">First message</label>
-                <textarea id="first-message" onChange={ event => set_message( event.target.value ) } placeholder="What should it work on? (optional)" ref={ message_ref } value={ message } />
-            </Field>
+            { /* First message as a composer: the actual work, with prompts and agent in its bar */ }
+            <MessageBox>
+                <textarea aria-describedby="first-message-problem" aria-invalid={ invalid } aria-label="First message" id="first-message" onChange={ event => set_message( event.target.value ) } placeholder="What should it work on? (optional)" ref={ message_ref } value={ message } />
+                <div>
+                    { prompt_control }
+                    <InlineMenu button={ { 'aria-label': `Agent: ${ AGENT_NAMES[ agent ] }` } } items={ agent_items } label="Agent" up>
+                        { AGENT_NAMES[ agent ] }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
+                    </InlineMenu>
+                </div>
+            </MessageBox>
 
-            { /* Name: always visible, never tucked into Options */ }
-            <Field>
-                <label htmlFor="thread-name">Name</label>
-                <input id="thread-name" maxLength={ 80 } onChange={ event => set_name( event.target.value ) } placeholder="Optional · named from your first message" type="text" value={ name } />
-            </Field>
-
-            { /* Agent, and presets for this repo */ }
-            <Row>
-                <Field><span>Agent</span><Segmented change={ value => {
-                    set_agent( value )
-                    set_options( { ...options, account: null, ...!HOST_AGENTS.includes( value ) && { host: false } } )
-                } } label="Agent" options={ [ [ `claude`, `Claude` ], [ `codex`, `Codex` ], [ `opencode`, `OpenCode` ], [ `antigravity`, `Antigravity` ] ] } value={ agent }
-                /></Field>
-                { presets.length > 0 && <Presets change={ preset => {
-                    set_preset_id( preset?.id || null )
-                    if( preset ) set_repo_key( preset.repo_key )
-                } } presets={ presets } value={ preset_id }
-                /> }
-            </Row>
-
-            { /* Switches as chips, always in view; rarer flags behind Advanced */ }
-            <LaunchOptions accounts={ accounts } agent={ agent } change={ set_options } env_groups={ fleet.env_groups } no_clone={ workspace } options={ picked_options } rich={ rich } />
+            { /* Switches as chips, always in view; name, preset and rarer flags behind Advanced */ }
+            <LaunchOptions accounts={ accounts } agent={ agent } change={ set_options } env_groups={ fleet.env_groups } lead={ lead } lead_summary={ lead_summary } no_clone={ workspace } options={ picked_options } rich={ rich } />
 
             <Footer>
-                <span>{ known_repo ? <>In { known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span>
-                <Button disabled={ !known_repo || busy || options.ports_invalid } type="submit"><Rocket aria-hidden="true" strokeWidth={ 1.5 } />{ busy ? `Launching…` : `Launch` }</Button>
+                { /* Only a problem with the message is announced (it wraps); the repo path is not a live region */ }
+                <div>
+                    <span id="first-message-problem" role="status">{ problem }</span>
+                    { !problem && <span>{ known_repo ? <>In { known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span> }
+                </div>
+                <Button disabled={ !known_repo || busy || invalid } type="submit"><Rocket aria-hidden="true" strokeWidth={ 1.5 } />{ busy ? `Launching…` : `Launch` }</Button>
             </Footer>
 
         </form>

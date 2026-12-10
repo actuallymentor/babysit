@@ -77,7 +77,7 @@ const Line = styled.div`
 
     /* ⋯ shows on hover, keyboard focus, the open thread, and while its menu is open */
     > div:last-child { opacity: ${ ( { $active } ) => $active ? 1 : 0 }; transition: opacity 160ms ease; }
-    &:hover > div:last-child, &:focus-within > div:last-child, > div:last-child:has([aria-expanded='true']) { opacity: 1; }
+    &:hover > div:last-child, &:has(:focus-visible) > div:last-child, > div:last-child:has([aria-expanded='true']) { opacity: 1; }
     @media (pointer: coarse) { > div:last-child { display: none; } }
 `
 

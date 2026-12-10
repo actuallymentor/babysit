@@ -126,14 +126,20 @@ export function Sheet( { title, close, width = `34rem`, full = false, actions = 
 
     useEffect( () => {
         const dialog = ref.current
-        const previous = document.activeElement
+        // Opened from inside a ▾ menu (a shortcut): that menu closes, so return to its trigger
+        const in_menu = document.activeElement?.closest?.( `[role="menu"]` )
+        const previous = in_menu ? document.querySelector( `[aria-haspopup="menu"][aria-expanded="true"]` ) || document.activeElement : document.activeElement
         dialog.showModal()
         // showModal focuses the first control (×), undoing React's autoFocus:
         // a sheet's preferred control (a confirm's action) takes focus back
         dialog.querySelector( `[data-autofocus]` )?.focus()
         return () => {
             dialog.close()
-            previous?.focus?.()
+            // The opener can be gone (a pill that became a button once prompts were saved):
+            // stay inside the sheet underneath, if any, so its keyboard shortcuts still work
+            if( previous?.isConnected ) return previous.focus?.()
+            const below = [ ...document.querySelectorAll( `dialog[open]` ) ].at( -1 )
+            below?.querySelector( `textarea, input, button` )?.focus()
         }
     }, [] )
 
