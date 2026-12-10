@@ -213,7 +213,8 @@ const row_facts = ( row, { title, word } ) => {
         AGENT_NAMES[ session?.agent ] || session?.agent,
         ...row.labels,
         row.pinned && `Pinned`,
-        row.note && `Note: ${ row.note }`,
+        // The start only: a 2000-char note would drown the row's name
+        row.note && `Note: ${ row.note.length > 80 ? `${ row.note.slice( 0, 80 ).trimEnd() }…` : row.note }`,
         next && `Next loop ${ countdown( next ) }`,
         row.old_helpers && `Runs older Babysit helpers; restart to update`,
     ].filter( Boolean )
@@ -258,8 +259,6 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
         toggle_selected()
     }
 
-    const { bind: peek_bind, peek } = use_note_peek( row.note )
-
     const state = glyph_state( row )
     // Only a counting loop mounts the ticking glyph and chip (Settings › Lists can turn them off)
     const countdown_on = use_store( current => select_prefs( current ).view.loop_countdown )
@@ -271,6 +270,13 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
     // A loop's unread need is dropped from its glyph: the words follow the glyph
     const word = NEEDS_LABELS[ state ] || state_word( session )
     const facts = row_facts( row, { title, word } )
+
+    // A row with a note shows a post-it peek instead of the tooltip: title, facts, note.
+    // Not on the open thread's row: its post-it is already on screen
+    const { bind: peek_bind, peek } = use_note_peek( active ? `` : row.note, {
+        title,
+        facts: facts.slice( 1 ).filter( fact => !fact.startsWith( `Note: ` ) ),
+    } )
 
     // Right-click opens the row's own ⋯ menu where it is shown, else the touch
     // sheet; a touch long-press is the swipe hook's (it prevents the default).
@@ -293,7 +299,7 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
         </Behind> }
         <Line $active={ active } $cursor={ cursor && !active } $depth={ row.depth || 0 } $inactive={ row.inactive } $state={ state } style={ offset ? { transform: `translateX(${ offset }px)` } : undefined } { ...bind } onContextMenu={ context_menu }>
             { selecting && <Check aria-label={ `Select ${ row.name }` } checked={ selected } onChange={ toggle_selected } type="checkbox" /> }
-            <Row aria-current={ active ? `page` : undefined } aria-label={ facts.join( `, ` ) } onClick={ open } title={ row.note ? undefined : facts.join( ` · ` ) } to={ `/t/${ row.thread_id }` }>
+            <Row aria-current={ active ? `page` : undefined } aria-label={ facts.join( `, ` ) } onClick={ open } title={ row.note && !active ? undefined : facts.join( ` · ` ) } data-row-link to={ `/t/${ row.thread_id }` }>
                 { counting
                     ? <LoopGlyph hollow={ row.inactive && !row.needs } session={ session } state={ state } />
                     : <StatusGlyph hollow={ row.inactive && !row.needs } state={ state } /> }

@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { StickyNote } from 'lucide-react'
 import styled from 'styled-components'
-import { MAX_NOTE_CHARACTERS, note_of, note_parts, set_note } from '../../modules/notes.js'
+import { note_cap, note_of, set_note } from '../../modules/notes.js'
+import { NoteText } from './NoteText.jsx'
 import { set_ui, use_store } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
 import { ago } from '../../modules/format.js'
@@ -73,7 +74,7 @@ const Editor = styled.form`
 /**
  * The thread's note to self: a post-it under the header with Edit and Clear.
  * Shows two lines until expanded ("Show all", remembered per thread); links
- * are clickable. Hidden without a note unless the editor is open, which the
+ * are clickable. Mount it with `key={ thread_id }` so per-thread state resets. Hidden without a note unless the editor is open, which the
  * header's note icon, `n` and the ⋯ menu do through `ui.note_edit`. Notes live
  * in the host's web prefs only; the agent never sees them.
  * @param {Object} props
@@ -90,11 +91,13 @@ export function NoteSticky( { thread_id } ) {
     const [ open, set_open ] = useState( () => expanded_threads.has( thread_id ) )
     const [ overflows, set_overflows ] = useState( false )
 
-    // Expanded state follows the thread
-    useEffect( () => set_open( expanded_threads.has( thread_id ) ), [ thread_id ] )
-    const toggle = () => {
-        open ? expanded_threads.delete( thread_id ) : expanded_threads.add( thread_id )
-        set_open( !open )
+    // Typing stops at the host's cap; an existing longer note is never cut
+    const cap = Math.max( note_cap( model.fleet ), note?.text.length || 0 )
+
+    // Remembered per thread; the view keys this component by thread
+    const expand = next => {
+        next ? expanded_threads.add( thread_id ) : expanded_threads.delete( thread_id )
+        set_open( next )
     }
 
     // "Show all" only when the clamp actually hides something
@@ -139,7 +142,7 @@ export function NoteSticky( { thread_id } ) {
         </Head>
         { editing
             ? <Editor onSubmit={ save }>
-                <textarea aria-label="Note to self" data-note maxLength={ MAX_NOTE_CHARACTERS } onChange={ event => set_draft( event.target.value ) } onKeyDown={ event => {
+                <textarea aria-label="Note to self" data-note maxLength={ cap } onChange={ event => set_draft( event.target.value ) } onKeyDown={ event => {
                     // Keep Escape away from the global shortcuts
                     if( event.key === `Escape` ) {
                         event.stopPropagation()
@@ -148,17 +151,14 @@ export function NoteSticky( { thread_id } ) {
                     if( event.key === `Enter` && ( event.metaKey || event.ctrlKey ) ) save( event )
                 } } placeholder="What still needs doing? Only you see this." ref={ field } value={ draft } />
                 <div>
-                    <small>{ draft.length }/{ MAX_NOTE_CHARACTERS } · ⌘↵ saves</small>
+                    <small>{ draft.length }/{ cap } · ⌘↵ saves</small>
                     <Head as="div"><button onClick={ stop } type="button">Cancel</button><button type="submit">Save</button></Head>
                 </div>
             </Editor>
             : <>
-                <p data-clamped={ open ? undefined : `` } ref={ text }>
-                    { note_parts( note.text ).map( ( part, index ) => part.url
-                        ? <a href={ part.url } key={ index } rel="noreferrer noopener" target="_blank">{ part.text }</a>
-                        : part.text ) }
-                </p>
-                { ( open || overflows ) && <More aria-expanded={ open } onClick={ toggle } type="button">{ open ? `Show less` : `Show all` }</More> }
+                { /* A link reached by keyboard on a hidden line expands the note */ }
+                <p data-clamped={ open ? undefined : `` } onFocus={ () => !open && overflows && expand( true ) } ref={ text }><NoteText text={ note.text } /></p>
+                { ( open || overflows ) && <More aria-expanded={ open } onClick={ () => expand( !open ) } type="button">{ open ? `Show less` : `Show all` }</More> }
             </> }
     </Note>
 

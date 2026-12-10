@@ -503,7 +503,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
         fleet: {
             version: `2.9.0`,
             host_kinds: [ `launch`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `prefs`, `notify`, `ask`, `queue`, `account` ],
-            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `long_notes` ],
             env_groups: [
                 { title: `GitHub`, keys: [ `GH_TOKEN`, `GITHUB_USER` ], default: true },
                 { title: `Cloudflare`, keys: [ `CF_API_TOKEN` ], default: true },

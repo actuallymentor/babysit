@@ -13,6 +13,9 @@ const MAX_STATE_BYTES = 1_048_576
 // Thread documents are capped at 1 MiB of entries plus their envelope
 const MAX_PUBLISHED_BYTES = 2 * 1_048_576
 const MAX_MESSAGE_BYTES = 16_384
+
+// Published files already warned about for size (path:bytes)
+const oversized_warned = new Set()
 const MAX_QUEUED_REQUESTS = 64
 // Thread docs the SSE hub watches: live ones plus the dispatcher's closed history (≤ 200)
 const MAX_THREAD_DOCS = 1_000
@@ -786,7 +789,14 @@ export class BridgeStore {
     read_published( path ) {
         try {
             const details = lstatSync( path )
-            if( !details.isFile() || details.size > MAX_PUBLISHED_BYTES ) return null
+            if( !details.isFile() ) return null
+            if( details.size > MAX_PUBLISHED_BYTES ) {
+                // Read on every poll: say it once per file size, or the log floods
+                const key = `${ path }:${ details.size }`
+                if( !oversized_warned.has( key ) ) log.warn( `Ignoring ${ basename( path ) }: ${ details.size } bytes is over the ${ MAX_PUBLISHED_BYTES }-byte cap` )
+                oversized_warned.add( key )
+                return null
+            }
             const parsed = JSON.parse( readFileSync( path, `utf8` ) )
             return parsed?.protocol === PROTOCOL ? parsed : null
         } catch {

@@ -84,7 +84,10 @@ export const use_shortcuts = () => {
                 // Note to self on the open thread: the post-it editor lives in the thread view
                 n: () => {
                     const open_id = path_ref.current.match( /^\/t\/([^/]+)/ )?.[ 1 ]
-                    if( open_id ) set_ui( { note_edit: open_id } )
+                    if( !open_id ) return
+                    // Already open (e.g. after Escape blurred it): just focus the field
+                    if( ui.note_edit === open_id ) return document.querySelector( `textarea[data-note]` )?.focus()
+                    set_ui( { note_edit: open_id } )
                 },
                 // Search hides behind a magnifier: open the field (phone: on the Threads tab)
                 '/': () => {

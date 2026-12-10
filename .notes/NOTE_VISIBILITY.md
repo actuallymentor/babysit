@@ -13,3 +13,4 @@ Ask: per-thread notes so thoughts aren't forgotten. v1 explored tasks/reminders;
 - entry=icon (+ user: move Archive out of header into ⋯ to make room) · sidebar=glyph+hover · show=clamp · other=board only (2-line chip; NOT ⌘K note search) · size=2000
 - Sidebar peek = `use_note_peek` (NotePeek.jsx): pointer events, skips pointerType touch; `(hover: hover)` media check was false in headless Chrome, so don't gate on it
 - Rows with a note drop the native `title` tooltip (the peek replaces it; aria-label keeps all facts)
+- Council round (5 personas, plan 8.5–9): host `long_notes` feature gates the 2000 cap (`note_cap`, 500 fallback while loading); `set_note` never slices; peek carries title+facts (it replaces the row tooltip), skips the open row, hides on scroll/resize/Esc, focus only from `[data-row-link]`; shared `NoteText` for links; phone header hides the note icon once a note exists; `n` refocuses an open editor

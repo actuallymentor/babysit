@@ -6,6 +6,7 @@ import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { MenuItems } from '../molecules/Popover.jsx'
+import { NoteText } from '../molecules/NoteText.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { NewThreadSheet } from './NewThreadSheet.jsx'
 import { Palette } from './Palette.jsx'
@@ -13,6 +14,7 @@ import { PromptsSheet } from './PromptsSheet.jsx'
 import { RestartSheet } from './RestartSheet.jsx'
 import { LABEL_PALETTE, drop_typing, move_account, set_notify, toggle_label, type_keys } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
+import { note_cap } from '../../modules/notes.js'
 import { dismiss_toast, set_ui, use_store, watch_session } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
 import { accepts_keys, key_of, text_batches } from '../../modules/terminal_keys.js'
@@ -96,6 +98,8 @@ const Prompts = styled.ol`
 function Confirm( { confirm } ) {
     const with_note = typeof confirm.note === `string`
     const [ note, set_note ] = useState( confirm.note || `` )
+    // The host's cap, never below the note already there
+    const cap = Math.max( note_cap( use_model().fleet ), confirm.note?.length || 0 )
     const finish = answer => {
         set_ui( { confirm: null } )
         confirm.resolve( answer && with_note ? { note } : answer )
@@ -108,7 +112,7 @@ function Confirm( { confirm } ) {
         </Prompts> }
         { with_note && <NoteField>
             <span>Note to self (optional, only you see it)</span>
-            <textarea data-note maxLength={ 500 } onChange={ event => set_note( event.target.value ) } onKeyDown={ event => {
+            <textarea data-note maxLength={ cap } onChange={ event => set_note( event.target.value ) } onKeyDown={ event => {
                 if( event.key === `Enter` && ( event.metaKey || event.ctrlKey ) ) {
                     event.preventDefault()
                     finish( true )
@@ -409,7 +413,7 @@ function Terminal( { session, typing: start_typing } ) {
 // ── Phone long-press menu ───────────────────────────────────────────
 
 // Touch has no hover: the thread's note sits on top of its long-press menu
-const MenuNote = styled.p`
+const MenuNote = styled.section`
     background: var(--note);
     border-radius: 0.5rem;
     color: var(--note-text);
@@ -425,12 +429,14 @@ const MenuNote = styled.p`
 
     b { align-items: center; display: flex; font-size: 0.6875rem; gap: 0.375rem; letter-spacing: 0.04em; text-transform: uppercase; }
     svg { height: 0.875rem; width: 0.875rem; }
+    p { margin: 0; }
+    a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 `
 
 function RowMenu( { row } ) {
     const navigate = useNavigate()
     return <Sheet close={ () => set_ui( { menu: null } ) } title={ row.name } width="24rem">
-        { row.note && <MenuNote aria-label="Note to self"><b><StickyNote aria-hidden="true" strokeWidth={ 1.75 } />Note to self</b>{ row.note }</MenuNote> }
+        { row.note && <MenuNote aria-label="Note to self"><b><StickyNote aria-hidden="true" strokeWidth={ 1.75 } />Note to self</b><p><NoteText text={ row.note } /></p></MenuNote> }
         <div role="menu" aria-label={ `Actions for ${ row.name }` }>
             <MenuItems done={ () => set_ui( { menu: null } ) } items={ thread_menu( row, { navigate } ) } />
         </div>

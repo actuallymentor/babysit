@@ -13,8 +13,10 @@
 - Web: toasts (Launching…, errors, etc.) show top-center instead of bottom-center, clear of the composer and phone tab bar
 - Web thread: the note post-it shows two lines with Show all / Show less (remembered per thread while the tab is open)
 - Web board cards: the note chip shows up to two lines (was one)
-- Notes to self hold up to 2000 characters (was 500)
-- Web thread header: Archive moves into the ⋯ menu to make room
+- Notes to self hold up to 2000 characters (was 500) once the host runs 2.35+ (dispatcher advertises `long_notes`); older hosts and a still-loading page keep the 500 cap. An existing longer note is never cut
+- Web thread header: Archive moves into the ⋯ menu to make room. Phones show the note icon only while there is no note (the post-it's Edit takes over)
+- Sidebar row accessible names carry only the first 80 characters of a note
+- Web server logs once when it ignores an oversized published host file (was silent)
 
 ### Fixed
 - `babysit model` / `--benchmarks` now list Google (Gemini) rows for an Antigravity login: agy nests its OAuth fields under `token`, which was read as logged out

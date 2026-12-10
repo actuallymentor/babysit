@@ -718,7 +718,8 @@ export function ThreadView( { thread_id } ) {
                     <Name heading={ heading } thread_id={ thread_id } />
                     { muted && <BellOff aria-label="Notifications muted" role="img" strokeWidth={ 1.5 } /> }
                     <Actions>
-                        <NoteButton has_note={ has_note } open={ () => set_ui( { note_edit: thread_id } ) } />
+                        { /* Phones: once a note exists its post-it's Edit does this, the title keeps the room */ }
+                        { ( desktop || !has_note ) && <NoteButton has_note={ has_note } open={ () => set_ui( { note_edit: thread_id } ) } /> }
                         { session?.live && <Pill $bare aria-label="Terminal" onClick={ () => set_ui( { terminal: session.session_id, typing: can( session, `typing` ) } ) } title="Terminal" type="button"><SquareTerminal aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { can_report && <Pill $bare aria-label={ report_label } onClick={ open_report } title={ report_label } type="button">
                             <ReportIcon><ClipboardList aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true">Outdated</OutdatedPill> }</ReportIcon>
@@ -736,7 +737,7 @@ export function ThreadView( { thread_id } ) {
                     <span><StatusGlyph labelled state={ row ? glyph_state( row ) : closed?.archived ? `archived` : `closed` } /></span>
                 </Meta>
                 { /* Note to self: a post-it only you see, never sent to the agent */ }
-                <NoteSticky thread_id={ thread_id } />
+                <NoteSticky key={ thread_id } thread_id={ thread_id } />
             </Header>
             { info && <Sheet close={ () => set_info( false ) } title="Thread info" width="30rem">
                 <Facts>
