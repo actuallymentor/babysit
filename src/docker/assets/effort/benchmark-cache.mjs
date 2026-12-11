@@ -5,7 +5,15 @@ import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 
 const endpoint = `https://artificialanalysis.ai/api/v2/language/models/free`
-const safe_text = value => String( value ?? `` ).replace( /[\x00-\x1f\x7f-\x9f]/g, `` )
+
+/** Strip terminal escapes, C0/C1 control characters and BiDi overrides from untrusted text. */
+export const safe_text = value => String( value ?? `` )
+    .replace( /(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)?/g, `` )
+    .replace( /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, `` )
+    .replace( /(?:\x1b[PX^_]|[\x90\x98\x9e\x9f])[^\x1b\x9c]*(?:\x1b\\|\x9c)?/g, `` )
+    .replace( /\x1b[@-Z\\-_]/g, `` )
+    .replace( /[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, `` )
+
 const metric = value => Number.isFinite( value ) && value >= 0 ? value : null
 
 /** Keep only benchmark fields; never persist token pricing or credentials. */

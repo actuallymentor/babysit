@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.45.0 — 2026-12-11
+
+### Added
+- `babysit model` now starts with a per-provider overview (`Logged in`, `Top` max-intelligence, `Workhorse` 2nd distinct family, `Cheap` lowest `$/point` excluding top/workhorse) computed across all rows of locally authenticated providers before the 35-row limit, followed by session models and the top-35 table; bare host `babysit model` includes the same overview
+- `babysit model --benchmarks --json` now includes `overview: { top, workhorse, cheap }` alongside `logged_in` (invariant to `--sort` and `--limit`)
+
+### Fixed
+- `safe_text` in benchmark sanitization now strips 7/8-bit ANSI escape sequences and Unicode BiDi overrides cleanly across cache ingestion and terminal formatting
+
 ## 2.44.2 — 2026-12-11
 
 ### Fixed

@@ -270,7 +270,7 @@ babysit auth accounts remove personal
 Inside a managed session:
 
 ```bash
-babysit model                 # Available models + top 35 intelligence benchmarks
+babysit model                 # Per-provider overview + available models + top 35 intelligence benchmarks
 babysit model <name>          # Switch within this agent
 babysit effort [level]        # List / set effort
 babysit model --status <id>   # Result of a queued request (same for effort)
@@ -291,10 +291,10 @@ babysit reset                 # Clear context, retype the initial prompt
 babysit model --benchmarks                         # Intelligence descending
 babysit model --benchmarks --sort cost --limit 20
 babysit model --benchmarks --json
-babysit model                                      # On the host: top 35 for providers a new container logs in to
+babysit model                                      # On the host: overview + top 35 for providers a new container logs in to
 ```
 
-Sorts: `intelligence` (default), `cost`, `cost-per-point`, `name`. Needs `ARTIFICIAL_ANALYSIS_API_KEY` (free API) in `~/.babysitrc`; optional `ARTIFICIAL_ANALYSIS_TTL_MINUTES=15` (`0` = no cache). Cached in the shared Docker cache volume; failed refreshes use stale data. Every board starts with `Logged in: …` (JSON: `logged_in`). Only logged-in providers are listed: in a session, installed CLI + credentials; on the host, the logins a container launched now would get (same check as launch staging, e.g. Claude needs a setup-token account or API route). Antigravity login → Google/Gemini rows.
+Sorts: `intelligence` (default), `cost`, `cost-per-point`, `name`. Needs `ARTIFICIAL_ANALYSIS_API_KEY` (free API) in `~/.babysitrc`; optional `ARTIFICIAL_ANALYSIS_TTL_MINUTES=15` (`0` = no cache). Cached in the shared Docker cache volume; failed refreshes use stale data. Bare `babysit model` starts with a per-provider overview (`Logged in`, `Top`, `Workhorse`, `Cheap` from all rows before `--limit 35`); `--benchmarks` starts with `Logged in: …` and `--json` includes `logged_in` and `overview`. Only logged-in providers are listed: in a session, installed CLI + credentials; on the host, the logins a container launched now would get (same check as launch staging, e.g. Claude needs a setup-token account or API route). Antigravity login → Google/Gemini rows.
 
 ## Android devices (`--adb`)
 
