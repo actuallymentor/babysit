@@ -1,0 +1,12 @@
+
+  For millennia, human civilizations living along the world's coastlines have been governed by two distinct, yet intertwined, temporal rhythms: the solar day
+  and the lunar tide. While the rising and setting of the
+⢿  Loading...
+└ Tip: Use /feedback to share your experience with the team.
+▸ queued two (alt+m to send immediately)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ● [12:26:56] sleep 45 && echo done running
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Press up to edit queued messages                                                                           auto · Gemini 4 Hydrogen · low · 1 task(s) · /tasks

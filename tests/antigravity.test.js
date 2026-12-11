@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 
 import { antigravity } from '../src/agents/antigravity.js'
 import { composer_text, effort_labels } from '../src/agents/screens/antigravity.js'
-import { agent_activity, agent_status } from '../src/babysit/activity.js'
+import { agent_activity } from '../src/babysit/activity.js'
 import { model_from_screen } from '../src/agents/model_screen.js'
 import { decode_go_keyring, read_keychain_item } from '../src/credentials/keychain.js'
 import { add_antigravity_completion_hooks, antigravity_extra_mounts } from '../src/agents/setup.js'
@@ -15,6 +15,8 @@ import { agy_usage_rows, antigravity_usage } from '../src/docker/assets/usage/an
 import { SECRET_FILE } from '../src/sessions/archive_remote.js'
 import { extract_session_id } from '../src/sessions/extract.js'
 import { terminal_control } from '../src/control/terminal.js'
+
+const fixture = name => readFileSync( join( import.meta.dir, `fixtures/antigravity`, name ), `utf8` )
 
 // Screens captured from agy 1.5.26 in tmux (120 columns)
 const RULE = `─`.repeat( 120 )
@@ -74,7 +76,7 @@ describe( `antigravity screen`, () => {
         expect( antigravity.startup_dialog( IDLE ) ).toBeNull()
     } )
 
-    it( `stays running while a queued message hides the interrupt hint (agy 1.5.28)`, () => {
+    it( `stays running while a queued message hides the interrupt hint (agy 1.5.28+)`, () => {
         // Live capture: a turn mid-thought with one queued message
         const queued = [
             `● Ran 3 commands (node -e ' import { p... · python3 -c ' import ...) (ctrl+o to expand)`,
@@ -87,29 +89,38 @@ describe( `antigravity screen`, () => {
         ].join( `\n` )
         const spinner_only = [ `⣾  Generating...`, RULE, `>`, RULE, `STATUS` ].join( `\n` )
         const footer_only = [ RULE, `>`, RULE, `  Press up to edit queued messages`, `  auto · Gemini 4 Neon · high` ].join( `\n` )
+        const live = fixture( `queued-task-1.5.29.txt` )
 
-        for( const screen of [ queued, spinner_only, footer_only ] ) {
-            // No hard verdict: pane motion decides
-            expect( agent_activity( screen, `antigravity` ) ).toBeNull()
-            // A live spinner redraws every second → running
-            expect( agent_status( screen, `antigravity`, 0 ) ).toBe( `running` )
-            // Frozen after an Escape (no Stop hook) → idle, never stuck running
-            expect( agent_status( screen, `antigravity`, 5 ) ).toBe( `idle` )
+        for( const screen of [ queued, spinner_only, footer_only, live ] ) {
+            expect( agent_activity( screen, `antigravity` ) ).toBe( `running` )
+            // Never type a launch prompt / reset into a busy turn
+            expect( antigravity.initial_prompt_ready( screen ) ).toBe( false )
         }
 
-        // Never type a launch prompt / reset into a busy turn
-        for( const screen of [ queued, spinner_only, footer_only ] ) expect( antigravity.initial_prompt_ready( screen ) ).toBe( false )
-
         // The edit key follows keybindings
-        expect( agent_activity( footer_only.replace( `Press up`, `Press ctrl+e` ), `antigravity` ) ).toBeNull()
+        expect( agent_activity( footer_only.replace( `Press up`, `Press ctrl+e` ), `antigravity` ) ).toBe( `running` )
+    } )
 
-        // A finished reply with indented rows above the composer stays idle
+    it( `reads agy 1.5.29 panes with a background task panel below the composer`, () => {
+        // Escape: spinner + queue footer vanish, queued text returns as a draft
+        const escaped = fixture( `escaped-draft-task-1.5.29.txt` )
+        expect( composer_text( escaped ) ).toBe( `queued two` )
+        expect( agent_activity( escaped, `antigravity` ) ).toBeNull()
+        const idle = fixture( `idle-task-1.5.29.txt` )
+        expect( composer_text( idle ) ).toBe( `` )
+        expect( agent_activity( idle, `antigravity` ) ).toBe( `idle` )
+        expect( antigravity.initial_prompt_ready( idle ) ).toBe( true )
+    } )
+
+    it( `ignores look-alikes above the composer`, () => {
+        // A finished reply quoting the queue footer, indented rows, blank braille padding
+        const quoted = [ `  Press up to edit queued messages`, RULE, `>`, RULE, `? for shortcuts` ].join( `\n` )
         const replied = [ `● Ran 1 command`, `  indented reply line`, `    - nested item`, ``, RULE, `>`, RULE, `? for shortcuts` ].join( `\n` )
-        expect( agent_activity( replied, `antigravity` ) ).toBe( `idle` )
-
-        // Blank braille padding (U+2800) is not a spinner
-        expect( agent_activity( [ `\u2800 padding`, RULE, `>`, RULE, `STATUS` ].join( `\n` ), `antigravity` ) ).toBe( `idle` )
-        expect( agent_activity( IDLE, `antigravity` ) ).toBe( `idle` )
+        const padded = [ `\u2800 padding`, RULE, `>`, RULE, `STATUS` ].join( `\n` )
+        for( const screen of [ quoted, replied, padded, IDLE ] ) {
+            expect( agent_activity( screen, `antigravity` ) ).toBe( `idle` )
+            expect( antigravity.initial_prompt_ready( screen ) ).toBe( true )
+        }
     } )
 
     it( `types the launch prompt only into an empty, settled composer`, () => {
