@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'bun:test'
+import { readFileSync } from 'fs'
+import { join } from 'path'
 import { agent_activity, agent_status, OPEN_TURN_STALE_S } from '../src/babysit/activity.js'
 
 describe( `agent activity controls`, () => {
@@ -30,6 +32,10 @@ describe( `agent activity controls`, () => {
             // 2.1.302 dropped the agents hint
             `⏵⏵ bypass permissions on · 1 shell`,
             `  2 shells, 1 monitor`,
+            // 2.1.341: "↓ to manage", and mixed kinds fold into background tasks
+            `⏵⏵ bypass permissions on · 1 shell · ↓ to manage`,
+            `⏵⏵ bypass permissions on · 2 background tasks · ↓ to manage`,
+            `⏵⏵ bypass permissions on · 1 background task`,
         ] ) {
             const screen = `✻ Churned for 2m 4s · done 1:03 PM · 1 shell still running\n────\n❯ ok, keep going\n────\nyolo·docker workspace\n${ footer }`
             expect( agent_status( screen, `claude`, 0 ) ).toBe( `waiting` )
@@ -54,6 +60,11 @@ describe( `agent activity controls`, () => {
         expect( agent_status( `${ screen }\n${ rows }`, `claude`, 300 ) ).toBe( `waiting` )
     } )
 
+    it( `keeps a real 2.1.341 pane with a shell plus a scheduled wakeup waiting`, () => {
+        const pane = readFileSync( join( import.meta.dir, `fixtures`, `claude`, `background-tasks-2.1.341.txt` ), `utf8` )
+        expect( agent_status( pane, `claude`, 300 ) ).toBe( `waiting` )
+    } )
+
     it( `ignores shell counts in prose when no composer is visible`, () => {
         const prose = `The documentation says · 2 monitors · ← for agents\n? for shortcuts`
         expect( agent_status( prose, `claude`, 300 ) ).toBe( `idle` )
@@ -66,6 +77,7 @@ describe( `agent activity controls`, () => {
             `❯\n0 shells · ← for agents\n? for shortcuts`,
             `›\n0 shells, 0 monitors · ← for agents\n? for shortcuts`,
             `❯\n⏵⏵ bypass permissions on · 0 shells\n? for shortcuts`,
+            `❯\n⏵⏵ bypass permissions on · 0 background tasks\n? for shortcuts`,
             `❯\n⏵⏵ bypass permissions on · 1 feedback draft\n? for shortcuts`,
             `The task has 1 shell still running\n❯\n? for shortcuts`,
         ] ) expect( agent_status( screen, `claude`, 300 ) ).toBe( `idle` )

@@ -2,10 +2,13 @@
 
 ## 2.43.2 — 2026-12-11
 
-`babysit artifact` prints full links. Web 0.69.2.
+`babysit artifact` prints full links; Claude threads with mixed background work no longer show idle. Web 0.69.2.
 
 ### Changed
-- `babysit artifact` prints `Link: https://<your Babysit Web domain>/a/<id>/` instead of a bare path. Babysit Web writes its `BABYSIT_WEB_PUBLIC_ORIGIN` to `requests/origin.json` at startup and the host reads it from there; a host `BABYSIT_WEB_PUBLIC_ORIGIN` still wins. If neither is set, the link stays relative. Babysit Web announces only once it is listening and removes the note on shutdown. Needs the new Babysit Web image: run `babysit update` on the host (recreates the companion)
+- `babysit artifact` prints `Link: https://<your Babysit Web domain>/a/<id>/` instead of a bare path. Babysit Web writes its `BABYSIT_WEB_PUBLIC_ORIGIN` to `requests/origin.json` once it is listening and removes it when it stops; the host reads it from there. A host `BABYSIT_WEB_PUBLIC_ORIGIN` overrides it, and if that override is malformed links stay relative (never the companion's domain). Neither set → relative link. Needs the new Babysit Web image: run `babysit update` on the host
+
+### Fixed
+- Claude threads with a background shell plus a scheduled wakeup (Claude 2.1.34x footer `· 2 background tasks`) showed as idle instead of waiting. Running threads need `babysit restart`
 
 ## 2.43.1 — 2026-12-11
 

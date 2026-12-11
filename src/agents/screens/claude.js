@@ -24,8 +24,10 @@ const activity = ( { screen, footer } ) => {
     if( counts && /\b[1-9]\d* [a-z]+/.test( counts[ 1 ] ) ) return `waiting`
 
     // 2.1.30x drops the agents hint: "⏵⏵ bypass permissions on · 1 shell".
-    // Without that anchor, only shell and monitor counts qualify.
-    const bare = controls.match( /(?:^|[·•])\s*(\d+ (?:shells?|monitors?)(?:,\s*\d+ (?:shells?|monitors?))*)\s*(?:[·•].*)?$/m )
+    // Without that anchor, only background-work nouns qualify. 2.1.34x folds
+    // mixed kinds (a shell plus a scheduled wakeup) into "2 background tasks".
+    const work = `(?:shells?|monitors?|background tasks?)`
+    const bare = controls.match( new RegExp( `(?:^|[·•])\\s*(\\d+ ${ work }(?:,\\s*\\d+ ${ work })*)\\s*(?:[·•].*)?$`, `m` ) )
     if( bare && /\b[1-9]\d* [a-z]+/.test( bare[ 1 ] ) ) return `waiting`
 
     // Background subagents carry no count; each one gets a row under
