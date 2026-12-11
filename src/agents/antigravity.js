@@ -3,7 +3,7 @@
  * CLI docs: https://antigravity.google/docs/cli/reference/
  * Flags, hooks, screens and storage verified against agy 1.5.26 (.notes/RESEARCH.md).
  */
-import { antigravity_screen, composer_text } from './screens/antigravity.js'
+import { antigravity_screen, composer_text, turn_signal } from './screens/antigravity.js'
 
 // Native app data dir. Antigravity keeps Google's `.gemini` naming; nothing
 // here is Gemini CLI. Conversations (SQLite), brain/ transcripts, settings
@@ -42,9 +42,11 @@ export const startup_dialog = screen => {
 
 // Idle composer: empty `>` between rules, no picker or slash menu open,
 // no startup screen. The footer line is `? for shortcuts` unless a custom
-// statusLine replaces it, so the composer alone decides.
+// statusLine replaces it, so the composer alone decides. A queued message
+// hides `esc to cancel`: the queue footer / spinner row still mean busy.
 const is_initial_prompt_ready = output => composer_text( output ) === ``
     && !/esc to cancel/i.test( output.trimEnd().split( `\n` ).slice( -2 ).join( `\n` ) )
+    && !turn_signal( output )
     && !/Keyboard:|tab Complete/.test( output )
 
 /**

@@ -1,7 +1,7 @@
 /**
  * Antigravity screen knowledge: activity, owned pickers, composer drafts and
  * the native `/model <slug>` and `/effort <level>` commands. Strings observed
- * on agy 1.5.26; the shared loops live in src/babysit/activity.js and
+ * on agy 1.5.26–1.5.29; the shared loops live in src/babysit/activity.js and
  * src/control/terminal.js.
  */
 import { pane_tail, unsupported, wait_for } from '../../control/terminal_kit.js'
@@ -13,25 +13,83 @@ const RULE = /^\s*─{20,}\s*$/
 // Best-of-N). The pane arrives ANSI-free, so a lone hint row counts as empty
 const MODE_HINT = /^[\w-]+ mode: .+\(shift\+tab to cycle\)$/
 
-// The composer's text ('' when empty) or null: `> …` rows between the last two
-// rules at the bottom of the pane (at most 2 footer rows below the closing rule,
-// so a dialog opened underneath an earlier user turn never reads as a composer).
+// The composer box: the lowest pair of rules whose body opens with `>`.
+// Not simply the last two rules: a background task panel (`● … running`,
+// agy 1.5.29) draws its own ruled box between the composer and the footer
+const composer_box = rows => {
+    const rules = rows.flatMap( ( row, index ) => RULE.test( row ) ? [ index ] : [] )
+    for( let i = rules.length - 1; i > 0; i-- ) {
+        const [ top, bottom ] = [ rules[ i - 1 ], rules[ i ] ]
+        if( /^>/.test( rows[ top + 1 ] || `` ) && top + 1 < bottom ) return { top, bottom }
+    }
+    return null
+}
+
+// Task panel rows (`● [12:26:56] sleep 45 … running`) may sit below the composer
+const TASK_ROW = /^\s*●\s/
+
+// Bottom-anchored: under the composer only task panel rows and rules, then at
+// most 2 footer rows. A dialog opened under an earlier `> …` user turn fails this
+const anchored = ( rows, box ) => {
+    const last_rule = rows.findLastIndex( row => RULE.test( row ) )
+    if( rows.length - 1 - last_rule > 2 ) return false
+    return rows.slice( box.bottom + 1, last_rule ).every( row => RULE.test( row ) || TASK_ROW.test( row ) || !row.trim() )
+}
+
+// Pane tail wide enough for a few draft rows plus the task panel and footer
+const tail_rows = screen => screen.trimEnd().split( `\n` ).slice( -24 )
+
+// The composer's text ('' when empty) or null when no composer is visible
 const composer_text = screen => {
-    const rows = screen.trimEnd().split( `\n` ).slice( -24 )
-    const bottom = rows.findLastIndex( row => RULE.test( row ) )
-    if( bottom < 1 || rows.length - 1 - bottom > 2 ) return null
-    const top = rows.slice( 0, bottom ).findLastIndex( row => RULE.test( row ) )
-    if( top === -1 ) return null
-    const body = rows.slice( top + 1, bottom )
-    const first = body[ 0 ]?.match( /^>\s?(.*)$/ )
-    if( !first ) return null
-    const text = [ first[ 1 ], ...body.slice( 1 ) ].join( `\n` ).trim()
+    const rows = tail_rows( screen )
+    const box = composer_box( rows )
+    if( !box || !anchored( rows, box ) ) return null
+    const [ first, ...rest ] = rows.slice( box.top + 1, box.bottom )
+    const text = [ first.replace( /^>\s?/, `` ), ...rest ].join( `\n` ).trim()
     return MODE_HINT.test( text ) ? `` : text
 }
 
+// agy 1.5.28+: a message queued mid-turn swaps the `esc to cancel` footer for
+// `Press up to edit queued messages` (key name follows keybindings), so the
+// shared INTERRUPT scan misses the running turn
+const QUEUED_FOOTER = /^\s*Press \S+ to edit queued messages\b/
+
+// Braille spinner frame at column 0 leading the live working row, with or
+// without a timer (`⢿  Loading...`, `⢿  Validating… 29s`). U+2801+: U+2800
+// is the blank braille cell some TUIs pad with
+const SPINNER = /^[\u2801-\u28FF]\s/
+
+// Rows agy slots between the spinner and the composer: queued messages
+// (`▸ … (alt+m to send immediately)`), a `└ Tip: …` line, their indented
+// wrap continuations, blank padding
+const BELOW_SPINNER = /^\s*(?:▸|└)|^\s|^$/
+
+/**
+ * A live turn whose `esc to cancel` hint is hidden by a queued message: the
+ * queue footer below the composer, or the spinner row right above it.
+ * Live-checked on agy 1.5.29: Escape clears both at once (the queued text
+ * returns to the composer as a draft), so neither lingers on a dead turn.
+ */
+const turn_signal = screen => {
+    const rows = tail_rows( screen )
+    const box = composer_box( rows )
+    if( !box ) return false
+    const queued = rows.slice( box.bottom + 1 ).some( row => QUEUED_FOOTER.test( row ) )
+    const above = rows.slice( 0, box.top ).findLast( row => !BELOW_SPINNER.test( row ) )
+    return queued || SPINNER.test( above || `` )
+}
+
 // Footer below the composer: `? for shortcuts` when idle (or a custom
-// statusLine's text), `esc to cancel` while a turn runs (shared INTERRUPT scan)
-const activity = ( { screen } ) => composer_text( screen.join( `\n` ) ) === `` ? `idle` : null
+// statusLine's text), `esc to cancel` while a turn runs (shared INTERRUPT
+// scan). A queued message hides that hint; turn_signal covers it
+const activity = ( { screen } ) => {
+
+    const text = screen.join( `\n` )
+    if( turn_signal( text ) ) return `running`
+
+    return composer_text( text ) === `` ? `idle` : null
+
+}
 
 // The pickers Babysit may open: title plus the native `Keyboard:` footer
 const owned_dialog = screen => /(?:^|\n)\s*(?:Switch Model|Set Effort)\s*\n[\s\S]*?Keyboard:/i.test( pane_tail( screen.trimEnd() ) )
@@ -124,4 +182,4 @@ export const antigravity_screen = {
     control,
 }
 
-export { composer_text, effort_labels }
+export { composer_text, effort_labels, turn_signal }
