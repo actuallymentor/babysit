@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.44.1 — 2026-12-11
+
+### Fixed
+- Question detection: stop matching Antigravity's running-turn status bar (`esc to cancel`) and stale/cursor-less markdown numbered lists in transcripts as open questions or blocking dialogs; visible composers (empty or drafted) now also suppress question/dialog detection across agents
+- Antigravity: a running turn with a queued message no longer reads as idle (agy 1.5.28+ swaps `esc to cancel` for `Press up to edit queued messages`); the queue footer or spinner row marks it running
+- Antigravity: launch prompts and `babysit reset` no longer type into a turn that has a queued message
+- Antigravity: a background task panel (agy 1.5.29) no longer hides the composer, so idle and drafts read correctly
+
 ## 2.44.0 — 2026-12-11
 
 Notes save as you type; the thread's reading column is wider and resizable. Web 0.70.0.

@@ -13,11 +13,13 @@ const RULE = /^\s*─{20,}\s*$/
 // Best-of-N). The pane arrives ANSI-free, so a lone hint row counts as empty
 const MODE_HINT = /^[\w-]+ mode: .+\(shift\+tab to cycle\)$/
 
-// The composer's text ('' when empty) or null: `> …` rows between the last two rules
+// The composer's text ('' when empty) or null: `> …` rows between the last two
+// rules at the bottom of the pane (at most 2 footer rows below the closing rule,
+// so a dialog opened underneath an earlier user turn never reads as a composer).
 const composer_text = screen => {
-    const rows = screen.trimEnd().split( `\n` ).slice( -12 )
+    const rows = screen.trimEnd().split( `\n` ).slice( -24 )
     const bottom = rows.findLastIndex( row => RULE.test( row ) )
-    if( bottom < 1 ) return null
+    if( bottom < 1 || rows.length - 1 - bottom > 2 ) return null
     const top = rows.slice( 0, bottom ).findLastIndex( row => RULE.test( row ) )
     if( top === -1 ) return null
     const body = rows.slice( top + 1, bottom )
@@ -118,6 +120,7 @@ export const antigravity_screen = {
     owned_dialog,
     composer_draft,
     composer: screen => composer_draft( screen ) === null,
+    composer_visible: screen => composer_text( screen ) !== null,
     control,
 }
 

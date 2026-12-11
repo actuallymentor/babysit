@@ -63,6 +63,9 @@ const composer_draft = screen => {
     return null
 }
 
+const COMPOSER_BORDER = /^\s*[─╌]{10,}/
+const SOLID_BORDER = /^\s*─{10,}/
+
 // An empty composer, positively identified: the prompt line (not a dialog's
 // `❯ 1. Yes`) sits on its bottom border and holds nothing but Claude's own
 // `Try "…"` suggestion. Queue delivery waits on it (threads/readiness.js).
@@ -70,10 +73,24 @@ const composer = screen => {
     const lines = screen.trimEnd().split( `\n` ).slice( -12 )
     const prompt = lines.findLastIndex( line => /^\s*[❯›](?!\s*\d+\.)/.test( line ) )
     if( prompt < 0 ) return false
-    const border = lines.findIndex( ( line, index ) => index > prompt && /^\s*[─╌]{10,}/.test( line ) )
+    const border = lines.findIndex( ( line, index ) => index > prompt && COMPOSER_BORDER.test( line ) )
     if( border < 0 ) return false
     const text = lines.slice( prompt, border ).join( `\n` ).replace( /^\s*[❯›]/, `` ).trim()
     return !text || /^Try "[^"]+"$/.test( text )
+}
+
+// Any live Claude composer (empty, drafted, multiline, or numbered draft) sits at
+// the pane bottom between two solid `─` borders with only status rows underneath.
+// Solid-only excludes `╌` Bash permission boxes; bottom-anchoring (plus rejecting
+// dialog options/footers below the border) keeps an earlier prompt from hiding a live dialog.
+const composer_visible = screen => {
+    const lines = screen.trimEnd().split( `\n` ).slice( -24 )
+    const bottom = lines.findLastIndex( line => SOLID_BORDER.test( line ) )
+    if( bottom < 2 || lines.length - 1 - bottom > 3 ) return false
+    const below = lines.slice( bottom + 1 ).filter( line => line.trim() )
+    if( below.some( line => /^\s*[❯›]\s*\d+\.\s+\S/.test( line ) || /^\s*Esc to (?:cancel|exit|go back)\b|\bEnter to (?:select|confirm|submit)\b/i.test( line ) ) ) return false
+    const top = lines.slice( 0, bottom ).findLastIndex( line => SOLID_BORDER.test( line ) )
+    return top >= 0 && /^\s*[❯›]/.test( lines[ top + 1 ] || `` )
 }
 
 // ── Native /model and /effort pickers ──
@@ -408,6 +425,7 @@ export const claude_screen = {
     owned_dialog,
     composer_draft,
     composer,
+    composer_visible,
     control,
 
 }

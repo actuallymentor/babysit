@@ -47,6 +47,11 @@ describe( `antigravity screen`, () => {
         expect( composer_text( IDLE ) ).toBe( `` )
         expect( composer_text( pane( `half typed` ) ) ).toBe( `half typed` )
         expect( composer_text( TRUST ) ).toBeNull()
+        expect( antigravity.screen.composer_visible( IDLE ) ).toBe( true )
+        expect( antigravity.screen.composer_visible( pane( `half typed` ) ) ).toBe( true )
+        expect( antigravity.screen.composer_visible( WORKING ) ).toBe( true )
+        expect( antigravity.screen.composer_visible( TRUST ) ).toBe( false )
+        expect( antigravity.screen.composer_visible( TERMS ) ).toBe( false )
     } )
 
     it( `reads agy 1.5.27's mode hint as an empty composer`, () => {

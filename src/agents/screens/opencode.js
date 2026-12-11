@@ -97,6 +97,9 @@ const owned_dialog = screen => {
 const PLACEHOLDER = /^Ask anything(?:\.\.\.|…)(?:\s+"[^"\n]*")?$/
 // Row by row (`[ \t]`, never `\s`): a blank row above must not stand in for the gutter
 const COMPOSER = /^[ \t]*┃[ \t]*\n[ \t]*┃[ \t]{2}([^\n]+)\n[ \t]*┃[ \t]*\n[ \t]*┃[ \t]{2}(?:Build|Plan) · /m
+// Bottom chrome shared by empty, placeholder, single-line and multiline OpenCode composers
+const COMPOSER_CAP = /^[ \t]*┃[ \t]{2}(?:Build|Plan) · [^\n]*\n[ \t]*╹▀{10,}/m
+const composer_visible = screen => COMPOSER_CAP.test( pane_tail( screen.trimEnd(), 8 ) )
 const composer_draft = screen => {
     const composer = screen.match( COMPOSER )?.[ 1 ]?.trim()
     if( composer === undefined ) return `OpenCode's composer is not visible.`
@@ -187,5 +190,6 @@ export const opencode_screen = {
     composer_draft,
     // Only the empty placeholder counts as a composer ready for input
     composer: screen => composer_draft( screen ) === null,
+    composer_visible,
     control,
 }
