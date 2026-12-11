@@ -47,7 +47,7 @@ The companion authorises `/a/<id>/…` only if `artifacts[].id === id && serving
 
 ## CLI (in-session; works in container `bin.mjs` and host mode `src/cli/main.js`)
 - `babysit artifact <path> [--title T] [--ask]` → prints
-  `Published <title>: <public_origin or bridge-relative>/a/<id>/` — if no public origin is known, print `Open it in Babysit Web: thread <name> → Artifacts` + the `/a/<id>/` path.
+  `Published "<title>" (…). Open it in Babysit Web → this thread → Artifacts.` + `Link: <origin>/a/<id>/`. Origin = host env `BABYSIT_WEB_PUBLIC_ORIGIN`, else `requests/origin.json` `{ origin }` that the companion writes at startup from its own `BABYSIT_WEB_PUBLIC_ORIGIN` (removed when unset; host reads it only as a plain file ≤1 KiB that parses to an http(s) origin). Neither → relative `/a/<id>/`.
   - Republish of the same absolute `source` path in the same thread → new id, old artifact deleted (latest only), old ask dismissed.
   - `--ask`: creates an ask in the asks store (`text: "Answer the page: <title>"`, `artifact_id: <id>`), so Needs you + the ask card + idle delivery reuse the asks pipeline.
 - `babysit artifact answers [id]` → JSON `{ id, title, status: 'waiting'|'submitted'|'none', payload|null, submitted_at|null }`. No id = newest `--ask` artifact of this thread.

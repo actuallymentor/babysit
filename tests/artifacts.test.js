@@ -13,7 +13,7 @@ import { closed_artifacts, prune_closed_artifacts } from '../src/artifacts/prune
 import { classify, manifest_version, mutate_artifact_index, read_answers, read_artifact_index, stage_tree } from '../src/artifacts/store.js'
 import { create_tar_extractor } from '../src/artifacts/tar_reader.js'
 import { copy_tree, create_tree_writer } from '../src/artifacts/tree.js'
-import { create_artifact_answers_handler, create_artifact_handler, host_source } from '../src/control/artifact.js'
+import { create_artifact_answers_handler, create_artifact_handler, host_source, public_origin } from '../src/control/artifact.js'
 import { create_control_bridge } from '../src/control/bridge.js'
 import { run_artifact } from '../src/docker/assets/effort/command.mjs'
 import { control_store } from '../src/docker/assets/effort/control-store.mjs'
@@ -610,4 +610,36 @@ describe( `manifest version`, () => {
         expect( manifest_version( files ) ).toBe( manifest_version( [ ...files ].reverse() ) )
         expect( manifest_version( files ) ).not.toBe( manifest_version( [ files[0], { ...files[1], sha256: `z` } ] ) )
     } )
+} )
+
+describe( `artifact link origin`, () => {
+
+    // The companion writes requests/origin.json; the host turns /a/<id>/ into a full URL
+    const announce = ( bridge_dir, body ) => {
+        mkdirSync( join( bridge_dir, `requests` ), { recursive: true } )
+        writeFileSync( join( bridge_dir, `requests`, `origin.json` ), body )
+    }
+
+    it( `uses the companion's announced origin`, () => {
+        announce( dir, JSON.stringify( { origin: `https://babysit.example.com` } ) )
+        expect( public_origin( {}, dir ) ).toBe( `https://babysit.example.com` )
+    } )
+
+    it( `prefers the host env over the announcement`, () => {
+        announce( dir, JSON.stringify( { origin: `https://companion.example.com` } ) )
+        expect( public_origin( { BABYSIT_WEB_PUBLIC_ORIGIN: `https://host.example.com/` }, dir ) ).toBe( `https://host.example.com` )
+    } )
+
+    it( `ignores a missing, malformed, non-http or linked announcement`, () => {
+        expect( public_origin( {}, dir ) ).toBe( null )
+        announce( dir, `not json` )
+        expect( public_origin( {}, dir ) ).toBe( null )
+        announce( dir, JSON.stringify( { origin: `javascript:alert(1)` } ) )
+        expect( public_origin( {}, dir ) ).toBe( null )
+        rmSync( join( dir, `requests`, `origin.json` ) )
+        writeFileSync( join( dir, `elsewhere.json` ), JSON.stringify( { origin: `https://evil.example.com` } ) )
+        symlinkSync( join( dir, `elsewhere.json` ), join( dir, `requests`, `origin.json` ) )
+        expect( public_origin( {}, dir ) ).toBe( null )
+    } )
+
 } )

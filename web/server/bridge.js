@@ -54,6 +54,9 @@ const LEGACY_KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c` ]
 const QUEUE_ITEM_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
 const PLAN_STATUSES = [ `pending`, `active`, `done` ]
 const UPLOADS_DIR = `uploads`
+// Host-readable note of this app's public origin. Request scanners match
+// strict filename patterns, so this file is never taken for a request.
+const ORIGIN_FILE = `origin.json`
 // Magic bytes decide what an upload really is; the Content-Type must agree
 const IMAGE_SIGNATURES = [
     { extension: `png`, mime: `image/png`, matches: bytes => bytes.subarray( 0, 8 ).equals( Buffer.from( [ 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a ] ) ) },
@@ -888,4 +891,21 @@ export class BridgeStore {
     }
 }
 
-export { ACTIONS, HOST_FILES, MAX_MESSAGE_BYTES }
+/**
+ * Publish the public origin into the writable requests mount for the host.
+ * No origin configured → remove any stale note, so the host falls back to a
+ * relative link instead of a domain this app no longer serves.
+ * @param {string} request_dir - Requests mount (host reads it too)
+ * @param {string|null|undefined} origin - e.g. `https://babysit.example.com`
+ */
+export const announce_origin = ( request_dir, origin ) => {
+    const path = join( request_dir, ORIGIN_FILE )
+    try {
+        if( origin ) writeFileSync( path, `${ JSON.stringify( { origin } ) }\n`, { mode: 0o600 } )
+        else unlinkSync( path )
+    } catch ( error ) {
+        if( error.code !== `ENOENT` ) log.warn( `Could not record the public origin for the host:`, error.message )
+    }
+}
+
+export { ACTIONS, HOST_FILES, MAX_MESSAGE_BYTES, ORIGIN_FILE }

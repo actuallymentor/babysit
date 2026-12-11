@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync } from 'fs'
+import { lstatSync, readFileSync, realpathSync } from 'fs'
 import { basename, isAbsolute, sep } from 'path'
 
 import { add_ask, dismiss_ask, repo_key_for } from '../asks/store.js'
@@ -29,15 +29,36 @@ const MAX_ANSWERS_CHARACTERS = 32_000
 
 const plural = ( count, noun ) => `${ count } ${ noun }${ count === 1 ? `` : `s` }`
 
-// Where a public origin is known host-side (the compose env, when exported)
-const public_origin = ( env = process.env ) => {
+// Normalise to a bare http(s) origin, or null
+const as_origin = value => {
     try {
-        const url = new URL( env.BABYSIT_WEB_PUBLIC_ORIGIN || `` )
+        const url = new URL( value )
         return [ `https:`, `http:` ].includes( url.protocol ) ? url.origin : null
     } catch {
         return null
     }
 }
+
+// What the web companion reported in requests/origin.json. It is the less
+// trusted side: plain file only (no link), small, and must parse to an origin.
+const announced_origin = bridge_dir => {
+    try {
+        const path = web_bridge_paths( bridge_dir ).origin
+        const stat = lstatSync( path )
+        if( !stat.isFile() || stat.size > 1_024 ) return null
+        return as_origin( JSON.parse( readFileSync( path, `utf8` ) ).origin )
+    } catch {
+        return null
+    }
+}
+
+/**
+ * Where Babysit Web is reachable: host env first, else what the companion announced.
+ * @param {Object} env - Reads BABYSIT_WEB_PUBLIC_ORIGIN
+ * @param {string} bridge_dir - Web bridge root
+ * @returns {string|null} e.g. `https://babysit.example.com`
+ */
+export const public_origin = ( env, bridge_dir ) => as_origin( env.BABYSIT_WEB_PUBLIC_ORIGIN || `` ) || announced_origin( bridge_dir )
 
 const inside = ( path, root ) => path === root || path.startsWith( root.endsWith( sep ) ? root : `${ root }${ sep }` )
 
@@ -91,7 +112,7 @@ export const host_source = ( session, path ) => {
  * @param {Object} [options.stores] - `{ artifacts: { root }, asks: { root }, threads: { root } }` (tests)
  * @param {Function} [options.spawn_fn] - Process seam for the container copy (tests)
  * @param {Function} [options.now=Date.now] - Clock seam
- * @param {Object} [options.env=process.env] - Reads BABYSIT_WEB_PUBLIC_ORIGIN
+ * @param {Object} [options.env=process.env] - Reads BABYSIT_WEB_PUBLIC_ORIGIN (else the companion's requests/origin.json)
  * @returns {Function} Control handler: async ( request ) => message
  */
 export const create_artifact_handler = ( session, { thread_id, on_publish = () => {}, bridge_dir = WEB_BRIDGE_DIR, stores = {}, spawn_fn, now = Date.now, env = process.env } ) => async request => {
@@ -183,7 +204,8 @@ export const create_artifact_handler = ( session, { thread_id, on_publish = () =
     on_publish( artifact )
     log.info( `Artifact ${ id } published for ${ thread_id }: ${ plural( tree.files.length, `file` ) }, ${ tree.bytes } bytes` )
 
-    const origin = public_origin( env )
+    // Full URL when the domain is known; else a path relative to Babysit Web
+    const origin = public_origin( env, bridge_dir )
     return [
         `Published "${ title }" (${ plural( tree.files.length, `file` ) }, ${ format_bytes( tree.bytes ) }). Open it in Babysit Web → this thread → Artifacts.`,
         `Link: ${ origin || `` }/a/${ id }/`,

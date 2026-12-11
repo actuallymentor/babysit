@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { BridgeStore } from '../server/bridge.js'
+import { BridgeStore, announce_origin } from '../server/bridge.js'
 
 test( `queue cleanup tolerates the host claiming a request after directory enumeration`, () => {
     // The production server uses Node. Bun cannot replace named builtin exports
@@ -175,4 +175,19 @@ test( `a published summarize action survives normalization and queues for the mo
         clearInterval( store.cleanup_timer )
         fs.rmSync( directory, { recursive: true, force: true } )
     }
+} )
+
+test( `announce_origin writes the public origin for the host and clears it when unset`, () => {
+    const directory = fs.mkdtempSync( join( tmpdir(), `babysit-origin-` ) )
+    const path = join( directory, `origin.json` )
+
+    announce_origin( directory, `https://babysit.example.com` )
+    assert.deepEqual( JSON.parse( fs.readFileSync( path, `utf8` ) ), { origin: `https://babysit.example.com` } )
+
+    announce_origin( directory, null )
+    assert.equal( fs.existsSync( path ), false )
+
+    // Nothing to clear is fine
+    announce_origin( directory, undefined )
+    fs.rmSync( directory, { recursive: true } )
 } )
