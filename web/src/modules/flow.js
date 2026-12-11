@@ -46,7 +46,7 @@ export const is_loop_event = event => event.meta?.trigger === `repeat` || event.
  * of an exact text match or explicit meta is `guessed`: muting never hides it.
  * @param {Object} prompt - User entry
  * @param {Object[]} deliveries - Queue events since the last turn, unclaimed ones first
- * @returns {{ source: string, guessed: boolean, meta?: Object }} `you`, `queue`, `loop`, `ask` or `thread`; guessed = no text or meta proves it
+ * @returns {{ source: string, guessed: boolean, delivery?: string, meta?: Object }} `you`, `queue`, `loop`, `ask` or `thread`; guessed = no text or meta proves it; delivery = the queue event it claimed
  *   (a `thread` match also returns the prompt's meta with the sender, `from_thread`/`from_name`)
  */
 const source_of = ( prompt, deliveries ) => {
@@ -56,12 +56,13 @@ const source_of = ( prompt, deliveries ) => {
     const match = matched || deliveries.find( event => !event.claimed && is_loop_event( event ) )
     if( !match ) return { source: `you`, guessed: false }
     match.claimed = true
+    const delivery = match.id
     // Only the exact text proves it: `Check CI and explain the timeout` after a `Check CI` delivery is a person
     const guessed = !matched || normalise( match.text ) !== said
-    if( is_loop_event( match ) ) return { source: `loop`, guessed }
+    if( is_loop_event( match ) ) return { source: `loop`, guessed, delivery }
     // Another thread's message: the delivery names the sender
-    if( match.meta?.source === `thread` ) return { source: `thread`, guessed, meta: { ...prompt.meta, from_thread: match.meta.from_thread, from_name: match.meta.from_name } }
-    return { source: match.meta?.source === `ask` ? `ask` : `queue`, guessed }
+    if( match.meta?.source === `thread` ) return { source: `thread`, guessed, delivery, meta: { ...prompt.meta, from_thread: match.meta.from_thread, from_name: match.meta.from_name } }
+    return { source: match.meta?.source === `ask` ? `ask` : `queue`, guessed, delivery }
 }
 
 
@@ -130,17 +131,17 @@ export const turn_cards = ( items, { hidden_asks = new Set(), muted = () => fals
         // asked_at: when the turn started, even if every prompt folds away
         const turn = { ...item, kind: `turn`, entry_kind: item.kind, prompts, run, asked_at: prompts[ 0 ]?.at ?? null }
 
-        // Your own messages that match a pattern fold too, readable behind the line;
-        // so do their queue delivery lines. Loop prompts a muted turn hides anyway.
+        // Your own messages that match a pattern fold too, and so do their queue delivery lines.
+        // Never a prompt the loop provably sent (the loop's, not yours) or another thread's message.
         // Unanswered messages (`open`) always show: their delivery status matters
-        const said = prompts.filter( prompt => ( prompt.source !== `loop` || prompt.guessed ) && muted( prompt.text ) )
+        const said = prompts.filter( prompt => prompt.source !== `thread` && ( prompt.source !== `loop` || prompt.guessed ) && muted( prompt.text ) )
         const kept = prompts.filter( prompt => !said.includes( prompt ) )
-        const echoes = deliveries.filter( event => said.some( prompt => normalise( prompt.text ) === normalise( event.text ) ) )
+        const echoes = deliveries.filter( event => said.some( prompt => prompt.delivery === event.id ) )
 
-        // Muted reply: it folds into one quiet `muted` line, along with the prompts a loop
-        // provably sent and its delivery lines. Every other unmuted prompt (you, the queue,
-        // an answer, or a loop guess) is never hidden: the node carries it and it renders
-        // as your message above the line. A turn without such prompts joins the line before it
+        // Muted reply: it folds into one quiet `muted` line, along with your muted messages,
+        // the prompts a loop provably sent and its delivery lines. Every other prompt (you,
+        // the queue, an answer, or a loop guess) is never hidden: the node carries it and it
+        // renders as your message above the line. A turn without such prompts joins the line before it
         if( muted( item.reply?.text || item.text ) ) {
             drop_deliveries( flow, [ ...new Set( [ ...deliveries.filter( is_loop_event ), ...echoes ] ) ] )
             const mine = kept.filter( prompt => prompt.source !== `loop` || prompt.guessed )
@@ -150,15 +151,12 @@ export const turn_cards = ( items, { hidden_asks = new Set(), muted = () => fals
                 last.sent.push( ...said )
             } else {
                 // Dated by its first message, so a day break lands above what you said
-                flow.push( { kind: `muted`, id: `muted-${ item.id || item.at }`, at: mine[ 0 ]?.at || said[ 0 ]?.at || item.at, prompts: mine, turns: [ turn ], sent: said } )
+                flow.push( { kind: `muted`, id: `muted-${ item.id || item.at }`, at: prompts[ 0 ]?.at || item.at, prompts: mine, turns: [ turn ], sent: said } )
             }
         } else {
-            // A reply worth reading: your muted messages fold into their own line right above its card
-            if( said.length ) {
-                drop_deliveries( flow, echoes )
-                flow.push( { kind: `muted`, id: `muted-${ said[ 0 ].id || said[ 0 ].at }`, at: said[ 0 ].at, prompts: [], turns: [], sent: said } )
-            }
-            flow.push( { ...turn, prompts: kept } )
+            // A reply worth reading keeps its card, without your muted messages (`hushed`: kept for the card's kind)
+            drop_deliveries( flow, echoes )
+            flow.push( { ...turn, prompts: kept, hushed: said } )
         }
 
         prompts = []

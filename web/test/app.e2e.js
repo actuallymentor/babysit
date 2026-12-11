@@ -726,13 +726,10 @@ try {
         for( const run of [ `Run 1`, `Run 2`, `Run 3`, `Loop: Continue with LOOP.md`, `Loop run sent` ] ) assert.match( timeline, new RegExp( run ) )
         // The fourth run replied `idle`: muted by default (host prefs), folded into one quiet line
         assert.doesNotMatch( timeline, /Run 4/ )
-        // Your `continue` (muted) folds into its own line above the reply, which keeps its card
+        // Your `continue` (muted) leaves the reply's card; the reply stays
         assert.match( timeline, /1 muted reply/ )
-        assert.match( timeline, /1 muted message/ )
         assert.match( timeline, /React 20 still waits/ )
         assert.doesNotMatch( timeline, /You:\s*continue/ )
-        await click_text( page, `[aria-label="Timeline"] button`, `muted message` )
-        await page.waitForFunction( () => /You: continue/.test( document.querySelector( `[aria-label="Timeline"]` ).textContent ) )
     } )
 
     await step( `ask: respond from the thread, delivered on idle`, async () => {

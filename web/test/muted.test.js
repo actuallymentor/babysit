@@ -167,29 +167,29 @@ test( `your own message that matches folds too, behind the line; an unmuted repl
     assert.deepEqual( both[ 0 ].prompts, [] )
     assert.deepEqual( both[ 0 ].sent.map( said => said.text ), [ `continue` ] )
 
-    // A reply worth reading: your muted message folds into a line above its card
+    // A reply worth reading keeps its card; your muted message leaves it
     const reply = flow_of( [ entry( `user`, `continue` ), entry( `reply`, `Bumped vite` ) ], [ `continue` ] )
-    assert.deepEqual( kinds( reply ), [ `muted:0`, `turn:-` ] )
-    assert.deepEqual( reply[ 0 ].sent.map( said => said.text ), [ `continue` ] )
-    assert.deepEqual( reply[ 1 ].prompts, [] )
+    assert.deepEqual( kinds( reply ), [ `turn:-` ] )
+    assert.deepEqual( reply[ 0 ].prompts, [] )
+    assert.deepEqual( reply[ 0 ].hushed.map( said => said.text ), [ `continue` ] )
+    assert.equal( reply[ 0 ].asked_at, reply[ 0 ].hushed[ 0 ].at )
 
     // Only the matching message folds; the other stays on the card
     const mixed = flow_of( [ entry( `user`, `continue` ), entry( `user`, `and fix CI` ), entry( `reply`, `Fixed` ) ], [ `continue` ] )
-    assert.deepEqual( mixed[ 1 ].prompts.map( said => said.text ), [ `and fix CI` ] )
-
-    // A muted message after a muted line gets its own line, right above the card it started
-    const after = flow_of( [ entry( `user`, `status?` ), entry( `reply`, `idle` ), entry( `user`, `continue` ), entry( `reply`, `Bumped vite` ) ], [ `idle`, `continue` ] )
-    assert.deepEqual( kinds( after ), [ `muted:1`, `muted:0`, `turn:-` ] )
-    assert.equal( after[ 2 ].asked_at, after[ 1 ].sent[ 0 ].at )
+    assert.deepEqual( mixed[ 0 ].prompts.map( said => said.text ), [ `and fix CI` ] )
 
     // A prompt the loop provably sent stays on its card: muting is about what you say
     const loop = flow_of( loop_run( `Bumped vite` ), [ `Continue with LOOP.md` ] )
     assert.deepEqual( kinds( loop ), [ `events`, `turn:1` ] )
     assert.equal( loop[ 1 ].prompts.length, 1 )
 
-    // Its queue delivery line goes with it
+    // So does another thread's message
+    const thread = flow_of( [ entry( `user`, `continue`, { source: `thread` } ), entry( `reply`, `On it` ) ], [ `continue` ] )
+    assert.equal( thread[ 0 ].prompts.length, 1 )
+
+    // Its queue delivery line goes with it (the one it claimed, not any same-text line)
     const queued = flow_of( [ entry( `event`, `continue`, { type: `queue`, trigger: `idle`, source: `web` } ), entry( `user`, `continue` ), entry( `reply`, `Done` ) ], [ `continue` ] )
-    assert.deepEqual( kinds( queued ), [ `muted:0`, `turn:-` ] )
+    assert.deepEqual( kinds( queued ), [ `turn:-` ] )
 
 } )
 

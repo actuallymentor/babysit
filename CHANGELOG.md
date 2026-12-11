@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.43.1 — 2026-12-11
+
+Council fixes for 2.43.0. Web 0.69.1.
+
+### Changed
+- Web: a muted message you sent no longer gets its own "1 muted message" line above an unmuted reply; it simply leaves that reply's card (muted lines still list your messages next to muted replies)
+
+### Fixed
+- Web: a muted message only takes its own queue delivery line with it, never another line with the same text
+- Web: answering an ask with a muted text keeps the card's ask icon
+- Web: messages from another thread never fold: muting is about what you send
+
 ## 2.43.0 — 2026-12-11
 
 Muted patterns cover your own messages too. Web 0.69.0.

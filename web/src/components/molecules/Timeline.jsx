@@ -526,7 +526,7 @@ const KIND_ICONS = { report: FileText, ask: MessageCircleQuestion, loop: Repeat 
 
 /** A turn's kind: an answer to an ask, a loop run, or a reply worth reading. */
 const kind_of = item => {
-    if( item.prompts.some( prompt => prompt.source === `ask` ) ) return `ask`
+    if( [ ...item.prompts, ...item.hushed || [] ].some( prompt => prompt.source === `ask` ) ) return `ask`
     if( item.run ) return `loop`
     return `report`
 }
