@@ -98,7 +98,7 @@ export const DNS = [ `cf-malware`, `cf-general`, `host`, `google` ]
 // Device kinds a launch can grant (src/devices/kinds.js); the web's Devices chip sends all four
 export const DEVICE_KINDS = [ `adb`, `ios`, `mac`, `windows` ]
 // Switches a web launch or restart may set (fleet `host_features` has `launch_options`)
-export const LAUNCH_SWITCHES = [ `yolo`, `clone`, `loop`, `docker`, ...DEVICE_KINDS, `ignore_host_agents_md`, `host` ]
+export const LAUNCH_SWITCHES = [ `yolo`, `clone`, `loop`, `docker`, ...DEVICE_KINDS, `ignore_host_agents_md`, `read_transcripts`, `host` ]
 // A restart keeps agent, clone and runtime; the rest may change
 // Clone and runtime are fixed per conversation; looping follows the thread queue's repeat item
 export const RESTART_SWITCHES = LAUNCH_SWITCHES.filter( key => ![ `clone`, `host`, `loop` ].includes( key ) )

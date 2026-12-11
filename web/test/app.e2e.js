@@ -1073,7 +1073,7 @@ try {
     const switches = tab => tab.$$eval( `dialog [aria-label="Switches"] button`, buttons => buttons.map( button => button.textContent.trim() + ( button.getAttribute( `aria-pressed` ) === `true` ? `*` : `` ) ) )
     const press_chip = ( tab, label ) => tab.$$eval( `dialog [role="group"] button`, ( buttons, wanted ) => buttons.find( button => button.textContent.trim().replace( /\d\/4$/, `` ) === wanted ).click(), label )
 
-    await step( `new thread sheet: switch chips, Devices folds its kinds, Advanced carries AGENTS.md, ports and env`, async () => {
+    await step( `new thread sheet: switch chips, Devices folds its kinds, Advanced carries AGENTS.md, transcripts, ports and env`, async () => {
         await go( page, `/` )
         await page.waitForSelector( `#needs-heading` )
         await page.keyboard.press( `c` )
@@ -1100,6 +1100,8 @@ try {
         // Ignoring host setup drops ~/.babysitrc too: no env chips; back on for the env pick
         assert.equal( await page.$( `dialog #env-label` ), null )
         await press_chip( page, `No host AGENTS.md` )
+        await press_chip( page, `Read transcripts` )
+        assert.match( await text_of( page, `dialog [aria-live="polite"]` ), /Read transcripts · Past threads, local and archive/ )
         await page.type( `dialog [aria-label="Add port"]`, `70000` )
         await page.keyboard.press( `Enter` )
         await page.waitForFunction( () => document.querySelector( `dialog [role="alert"]` )?.textContent.includes( `1–65535` ) )
@@ -1110,7 +1112,7 @@ try {
         await page.waitForFunction( () => document.querySelector( `dialog [aria-label="Remove port 8080:80"]` ) )
         assert.equal( host_posts( `launch` ).filter( request => request.body.ports ).length, 0 )
         await press_chip( page, `Cloudflare` )
-        assert.match( await text_of( page, `dialog [aria-controls="launch-advanced"]` ), /ports 8080:80 · 2 env excluded/ )
+        assert.match( await text_of( page, `dialog [aria-controls="launch-advanced"]` ), /Read transcripts · ports 8080:80 · 2 env excluded/ )
 
         // Host runtime turns off what a container brings
         await press_chip( page, `Host runtime` )
@@ -1127,6 +1129,7 @@ try {
         assert.equal( launch.body.adb, true )
         assert.equal( launch.body.windows, true )
         assert.equal( launch.body.ignore_host_agents_md, false )
+        assert.equal( launch.body.read_transcripts, true )
         assert.equal( launch.body.host, false )
     } )
 

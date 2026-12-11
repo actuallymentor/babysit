@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Box, ChevronDown, Copy, FileX, Laptop, Monitor, MonitorSmartphone, Repeat, Server, Smartphone, X, Zap } from 'lucide-react'
+import { Box, ChevronDown, Copy, FileX, History, Laptop, Monitor, MonitorSmartphone, Repeat, Server, Smartphone, X, Zap } from 'lucide-react'
 import styled from 'styled-components'
 import { Chip } from '../atoms/Chip.jsx'
 import { Meter } from '../atoms/Meter.jsx'
@@ -140,7 +140,7 @@ const DnsChoices = styled.div`
     button small { color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 `
 
-const LABELS = { yolo: `YOLO`, clone: `Clone`, loop: `Loop`, docker: `Docker`, devices: `Devices`, ignore_host_agents_md: `No host AGENTS.md`, host: `Host runtime`, ...Object.fromEntries( DEVICE_KINDS ) }
+const LABELS = { yolo: `YOLO`, clone: `Clone`, loop: `Loop`, docker: `Docker`, devices: `Devices`, ignore_host_agents_md: `No host AGENTS.md`, read_transcripts: `Read transcripts`, host: `Host runtime`, ...Object.fromEntries( DEVICE_KINDS ) }
 const KIND_ICONS = { adb: Smartphone, ios: Smartphone, mac: Laptop, windows: Monitor }
 
 // Busiest window decides headroom: a 90%-used weekly limit blocks a fresh 5-hour one
@@ -302,6 +302,7 @@ export function LaunchOptions( { options, change, agent, restart = false, no_clo
 
                 { rich && <Chips aria-label="Advanced switches" role="group">
                     { chip( `ignore_host_agents_md`, FileX ) }
+                    { chip( `read_transcripts`, History ) }
                     { !restart && chip( `host`, Server ) }
                 </Chips> }
 

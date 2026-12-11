@@ -67,6 +67,8 @@ export const FLAGS = [
         summary: `Read-only workspace mount` },
     { name: `ignore-host-agents-md`, type: `boolean`, scope: `launch`, yaml: `ignore_host_agents_md`, modifier: `ignore-host-agents-md`, menu: { group: `advanced`, label: `Ignore host AGENTS.md` },
         summary: `Leave out host instructions, skills, preferences, and ~/.babysitrc setup; keep credentials` },
+    { name: `read-transcripts`, type: `boolean`, scope: `launch`, yaml: `read_transcripts`, modifier: `read-transcripts`, negatable: true, menu: { group: `advanced`, label: `Read transcripts` },
+        summary: `Mount every Babysit transcript, local archive and remote share, read-only at /transcripts` },
     { name: `host`, type: `boolean`, scope: `launch`, yaml: `host`, yaml_template: false, modifier: `host`, menu: { group: `advanced`, label: `Host (experimental)` },
         summary: `Experimental, Linux; Claude, Codex: run the agent on this machine, no container (no docker, devices or ports; sandbox/mudbox: guard rails, not isolation)` },
     { name: `yes`, type: `boolean`, scope: `launch`,

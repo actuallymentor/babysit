@@ -55,6 +55,33 @@ describe( `transcript archive`, () => {
         rmSync( root, { recursive: true, force: true } )
     } )
 
+    it( `stages a sandbox copy outside the archive root, and a failed pass keeps the last good copy`, async () => {
+        const root = mkdtempSync( join( tmpdir(), `babysit-archive-` ) )
+        const sandbox = { ...session, agent: `opencode`, modifiers: [ `sandbox` ] }
+        const landed = []
+        const copy_out = async ( docker, source, out ) => {
+            // --read-transcripts mounts the root: an unfiltered copy must never land in it
+            landed.push( out.startsWith( `${ root }/` ) )
+            writeFileSync( join( out, `auth.json` ), `{}` )
+            writeFileSync( join( out, `message.json` ), `{}` )
+        }
+        await archive_session_transcripts( sandbox, { root, copy_out } )
+        expect( landed ).toEqual( [ false ] )
+        const out = join( root, `sandbox`, `b1`, `opencode` )
+        expect( existsSync( join( out, `message.json` ) ) ).toBe( true )
+        expect( existsSync( join( out, `auth.json` ) ) ).toBe( false )
+
+        const gone = async () => {
+            throw new Error( `No such container` )
+        }
+        expect( await archive_session_transcripts( sandbox, { root, copy_out: gone } ) ).toBe( false )
+        expect( existsSync( join( out, `message.json` ) ) ).toBe( true )
+        expect( existsSync( `${ root }.staging/b1` ) ).toBe( false )
+        expect( existsSync( `${ root }.staging/b1.previous` ) ).toBe( false )
+        rmSync( root, { recursive: true, force: true } )
+        rmSync( `${ root }.staging`, { recursive: true, force: true } )
+    } )
+
     it( `the archiver never overlaps runs and stop awaits the one in flight`, async () => {
         let active = 0
         let peak = 0

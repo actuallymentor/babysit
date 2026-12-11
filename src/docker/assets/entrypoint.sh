@@ -30,11 +30,23 @@ WORKSPACE_UID=$(stat -c '%u' /workspace 2>/dev/null || echo "")
 WORKSPACE_GID=$(stat -c '%g' /workspace 2>/dev/null || echo "")
 HOST_UID="${WORKSPACE_UID:-1000}"
 HOST_GID="${WORKSPACE_GID:-1000}"
+# No workspace bind (sandbox): the launcher's own identity, passed for
+# --read-transcripts, owns the 0700 archives under /transcripts.
+if ! grep -q ' /workspace ' /proc/self/mountinfo && [ -n "${BABYSIT_HOST_UID:-}" ]; then
+    HOST_UID="$BABYSIT_HOST_UID"
+    HOST_GID="${BABYSIT_HOST_GID:-$HOST_UID}"
+    ADOPT_WORKSPACE=1
+fi
 # Sandbox / mudbox-without-host bind: /workspace was prepped in the Dockerfile
 # as node:node (uid 1000), so an apparent uid 0 just means "no host user to
 # match" — leave node alone.
+[ "$HOST_UID" = "0" ] && HOST_UID="${BABYSIT_HOST_UID:-1000}"
+[ "$HOST_GID" = "0" ] && HOST_GID="${BABYSIT_HOST_GID:-1000}"
+# A root launcher still never makes node root
 [ "$HOST_UID" = "0" ] && HOST_UID=1000
 [ "$HOST_GID" = "0" ] && HOST_GID=1000
+# The image-baked sandbox workspace follows, or the agent can't write its own files
+[ -n "${ADOPT_WORKSPACE:-}" ] && chown -R "$HOST_UID:$HOST_GID" /workspace 2>/dev/null || true
 
 CURRENT_UID=$(id -u node)
 CURRENT_GID=$(id -g node)
