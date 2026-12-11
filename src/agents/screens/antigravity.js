@@ -59,19 +59,18 @@ const QUEUED_FOOTER = /^\s*Press \S+ to edit queued messages\b/
 // is the blank braille cell some TUIs pad with
 const SPINNER = /^[\u2801-\u28FF]\s/
 
-// Rows agy slots between the spinner and the composer: a `└ Tip: …` line,
-// queued messages (`▸ … (alt+m to send immediately)`) and blank padding.
-// Indented rows count only as wrap continuations of a queued message
+// Rows agy slots between the spinner and the composer, all at column 0:
+// a `└ Tip: …` line, queued messages (`▸ … (alt+m to send immediately)`),
+// blank padding. Indented rows count only as wraps of a `▸`/`└` row above
 const spinner_above = rows => {
     let wrapped = false
     for( const row of rows.toReversed() ) {
         if( /^\s*$/.test( row ) ) continue
-        if( /^\s*▸/.test( row ) ) {
+        if( /^[▸└]/.test( row ) ) {
             wrapped = false
             continue
         }
-        if( /^\s*└/.test( row ) && !wrapped ) continue
-        if( /^\s/.test( row ) && !/^\s*└/.test( row ) ) {
+        if( /^\s/.test( row ) ) {
             wrapped = true
             continue
         }
@@ -119,7 +118,8 @@ const composer_draft = screen => {
 // Readback must be new, not history: the reply lands just above the composer,
 // and either the bottom changed since `before` or the line count grew (a repeat
 // of the same command scrolls the old one up, so the bottom alone can match)
-const bottom = screen => pane_tail( screen.trimEnd(), 8 )
+// 14 rows: a background task box (1.5.29) sits between the reply and the footer
+const bottom = screen => pane_tail( screen.trimEnd(), 14 )
 const count = ( screen, pattern ) => screen.match( new RegExp( pattern.source, `g` ) )?.length || 0
 const fresh = ( before, screen, needle ) => {
     const pattern = typeof needle === `string` ? new RegExp( needle.replace( /[.*+?^${}()|[\]\\]/g, `\\$&` ) ) : needle

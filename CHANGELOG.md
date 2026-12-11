@@ -13,7 +13,7 @@
 - Antigravity: a running turn with a queued message no longer reads as idle (agy 1.5.28+ swaps `esc to cancel` for `Press up to edit queued messages`); the queue footer or spinner row marks it running
 - Antigravity: launch prompts and `babysit reset` no longer type into a turn that has a queued message
 - Antigravity: a background task panel (agy 1.5.29) no longer hides the composer, so idle and drafts read correctly
-- Antigravity: `/model` readback accepts the footer's `· N task(s) · /tasks` suffix; picker hints in old transcript text no longer block launch prompts
+- Antigravity: `/model` readback accepts the footer's `· N task(s) · /tasks` suffix; picker hints in old transcript text no longer block launch prompts; the model name still reads from a task-suffixed footer, and `/model`/`/effort` confirmations are found above a task box
 
 ## 2.44.0 — 2026-12-11
 

@@ -24,9 +24,10 @@ const FROM_SCREEN = {
         .map( line => line.match( /^\s*(\S.*?)\s+(?:default|minimal|low|medium|high|xhigh)\s+·\s/ ) )
         .find( Boolean )?.[1] || null,
 
-    // Footer right edge: `? for shortcuts      Gemini 3.8 Flash · high`
+    // Footer right edge: `? for shortcuts      Gemini 3.8 Flash · high`;
+    // agy 1.5.29 appends `· N task(s) · /tasks` while background tasks run
     antigravity: screen => tail( screen )
-        .map( line => line.trim().split( /\s{2,}/ ).at( -1 ).match( /^(\S.*?)\s+·\s+(?:low|medium|high|xhigh|max)$/ ) )
+        .map( line => line.trim().split( /\s{2,}/ ).at( -1 ).match( /^(\S.*?)\s+·\s+(?:low|medium|high|xhigh|max)(?:\s+·\s+\d+ tasks?\(s\) · \/tasks)?$/ ) )
         .find( Boolean )?.[1] || null,
 
 }
