@@ -48,23 +48,14 @@ const unseen_ahead = ( list, scroller ) => {
 }
 
 /**
- * Whether an element is on screen right now: inside the viewport and every
- * scrolling ancestor's box. Measured on demand, for the moments an
- * IntersectionObserver stays silent (content grows while the end stays put).
- * @param {HTMLElement|null} element
+ * Whether the reader reached the end of the stream: the end marker sits above
+ * the visible bottom (in view, or already scrolled past, e.g. reading an ask
+ * below it). Measured on demand, never left to an IntersectionObserver alone:
+ * an end already in view when the view landed never reports again.
+ * @param {HTMLElement|null} end - The stream's end marker
  * @returns {boolean}
  */
-const in_view = element => {
-    if( !element?.isConnected ) return false
-    const { top, bottom } = element.getBoundingClientRect()
-    if( bottom < 0 || top > visible_bottom( null ) ) return false
-    for( let box = element.parentElement; box; box = box.parentElement ) {
-        if( !/auto|scroll/.test( getComputedStyle( box ).overflowY ) ) continue
-        const frame = box.getBoundingClientRect()
-        if( bottom < frame.top - 1 || top > frame.bottom + 1 ) return false
-    }
-    return true
-}
+const reached = end => end?.isConnected && end.getBoundingClientRect().top <= visible_bottom( scroller_of( end ) ) + 1
 
 /**
  * New since you left: where the last visit ended, the jump pill, and the
@@ -139,7 +130,10 @@ export function use_unseen( { thread_id, flow, newest, settled = true, hold } ) 
         hold?.()
         target.scrollIntoView( { block: `start` } )
         // A short tail lands at the end anyway: nothing to offer
-        if( in_view( end_ref.current ) ) return
+        if( reached( end_ref.current ) ) return
+        // Counting starts here: input before the landing (a swipe on the cached copy) is not reading these
+        reading.current = false
+        set_left( unseen.count )
         offered.current = true
         set_showing( true )
     }, [ unseen.key, unseen.count, flow.length ] )
@@ -161,32 +155,44 @@ export function use_unseen( { thread_id, flow, newest, settled = true, hold } ) 
     }
 
     // Where the reader is now: at the end (read, the pill retires), else how many
-    // unseen cards are still ahead. Geometry, not observer events, so it holds
-    // however the view got here: a landing, a pin, your scroll, a reload
-    const measure = () => {
-        at_end.current = in_view( end_ref.current )
+    // unseen cards are still ahead. Geometry, so it holds however the view got
+    // here: a landing, a pin, your scroll, a collapsed card, a reload.
+    // Only your own scrolling of the stream (`scrolled`) counts it down
+    const measure = ( { scrolled = false } = {} ) => {
+        at_end.current = reached( end_ref.current )
         remember()
         if( !offered.current ) return
         if( at_end.current ) return retire()
-        if( !reading.current ) return
-        const ahead = unseen_ahead( top_ref.current, scroller_of( end_ref.current ) )
+        if( !scrolled || !reading.current ) return
+        const list = top_ref.current
+        // Unseen cards not on screen (behind Show older entries, hidden artifacts) stay counted until the end
+        const unrendered = unseen.count - ( list?.querySelectorAll( `[data-unseen]` ).length || 0 )
+        const ahead = unseen_ahead( list, scroller_of( end_ref.current ) ) + Math.max( 0, unrendered )
         set_left( current => Math.min( current, ahead ) )
         if( !ahead ) retire()
     }
     const measure_ref = useRef( measure )
     measure_ref.current = measure
 
-    // Every scroll on the page (captured: scroll does not bubble, so no scroller to
-    // find), one measure per frame; keyboard and coming back to the page too
+    // Scrolls (captured: scroll does not bubble), size changes and coming back to
+    // the page, one measure per frame. Only the stream's own scroller, the window
+    // or an iOS visual viewport pan count as moving through it, not a sidebar
     useEffect( () => {
         if( !thread_id ) return
         let frame = null
-        const on_scroll = () => {
+        let moved = false
+        const schedule = () => {
             if( frame ) return
             frame = requestAnimationFrame( () => {
                 frame = null
-                measure_ref.current()
+                measure_ref.current( { scrolled: moved } )
+                moved = false
             } )
+        }
+        const on_scroll = event => {
+            const target = event?.target
+            if( !target || target === document || target === window.visualViewport || target === scroller_of( end_ref.current ) ) moved = true
+            schedule()
         }
         const on_visible = () => measure_ref.current()
         const on_input = () => {
@@ -196,22 +202,32 @@ export function use_unseen( { thread_id, flow, newest, settled = true, hold } ) 
         const inputs = [ `wheel`, `touchmove`, `keydown`, `pointerdown` ]
         document.addEventListener( `scroll`, on_scroll, listen )
         inputs.forEach( type => document.addEventListener( type, on_input, listen ) )
-        window.addEventListener( `resize`, on_scroll )
-        window.visualViewport?.addEventListener( `resize`, on_scroll )
+        window.addEventListener( `resize`, schedule )
+        window.visualViewport?.addEventListener( `resize`, schedule )
+        window.visualViewport?.addEventListener( `scroll`, on_scroll )
         document.addEventListener( `visibilitychange`, on_visible )
+        // A card collapsing or a panel closing can bring the end into view without a scroll
+        const resized = new ResizeObserver( schedule )
+        if( top_ref.current ) resized.observe( top_ref.current )
+        const scroller = scroller_of( end_ref.current )
+        if( scroller ) resized.observe( scroller )
         return () => {
             cancelAnimationFrame( frame )
+            resized.disconnect()
             document.removeEventListener( `scroll`, on_scroll, listen )
             inputs.forEach( type => document.removeEventListener( type, on_input, listen ) )
-            window.removeEventListener( `resize`, on_scroll )
-            window.visualViewport?.removeEventListener( `resize`, on_scroll )
+            window.removeEventListener( `resize`, schedule )
+            window.visualViewport?.removeEventListener( `resize`, schedule )
+            window.visualViewport?.removeEventListener( `scroll`, on_scroll )
             document.removeEventListener( `visibilitychange`, on_visible )
         }
     }, [ thread_id ] )
 
     // The stream changed (fresh copy, a landing, live arrivals): measure where
     // the end is now, after the view pinned or landed. Sitting at the end, you read what lands
-    useEffect( () => measure(), [ flow, newest, showing ] )
+    useEffect( () => {
+        measure()
+    }, [ flow, newest, showing ] )
 
 
     const jump = () => {
