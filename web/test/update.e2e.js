@@ -183,17 +183,26 @@ try {
 
     // ── 1b. A half-written note and an open thread dialog (component state) come back too ──
 
+    // A note still being typed (it saves as you type; leaving the field ends the edit)
     const NOTE = `textarea[aria-label="Note to self"]`
     await thread_action( page, `note` )
     await page.waitForSelector( NOTE )
     await page.type( NOTE, `check the flaky test` )
+    await mark_old( page )
+    await redeploy( page )
+    await hide( page )
+    await reloaded( page )
+    await page.waitForFunction( selector => document.querySelector( selector )?.value === `check the flaky test`, { polling: 100, timeout: 5_000 }, NOTE )
+    await set_visibility( page, `visible` )
+    await page.bringToFront()
+
+    // An open thread dialog, on the next update
     await thread_action( page, `info` )
     await page.waitForSelector( `dialog[open][aria-label="Thread info"], dialog[open] h2` )
     await mark_old( page )
     await redeploy( page )
     await hide( page )
     await reloaded( page )
-    await page.waitForFunction( selector => document.querySelector( selector )?.value === `check the flaky test`, { polling: 100, timeout: 5_000 }, NOTE )
     await page.waitForFunction( () => [ ...document.querySelectorAll( `dialog[open]` ) ].some( dialog => dialog.textContent.includes( `Thread info` ) ), { polling: 100, timeout: 5_000 } )
     await set_visibility( page, `visible` )
     await page.bringToFront()

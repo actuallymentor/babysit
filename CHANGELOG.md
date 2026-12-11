@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.44.0 — 2026-12-11
+
+Notes save as you type; the thread's reading column is wider and resizable. Web 0.70.0.
+
+### Added
+- Web thread: drag either edge of the reading column to resize it (desktop; arrow keys nudge, double-click or the faint ↺ in the left gutter resets, dragging back near the default resets too). Remembered per browser. A narrow window never overwrites a wider saved width
+
+### Changed
+- Web note to self saves as you type: no Edit/Save/Cancel. Click the note's text (or the note icon, `n`, ⋯ → Add note) to type in place; a pause, leaving the field or thread, or hiding the tab saves it. An emptied note is only deleted once you leave the field (a window or tab switch never deletes). Escape / ⌘↵ just leave the field. Over the host's cap it stays open with the reason; a refused save keeps your text
+- Web thread column a bit wider by default (52 → 54rem); replies fill their card instead of stopping at 65ch
+- Web: offline writes toast "queued" once per kind, not per write
+
 ## 2.43.2 — 2026-12-11
 
 `babysit artifact` prints full links; Claude threads with mixed background work no longer show idle. Web 0.69.2.

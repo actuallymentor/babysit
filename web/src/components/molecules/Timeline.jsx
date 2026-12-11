@@ -23,6 +23,9 @@ const List = styled.ol`
     list-style: none;
     margin: 0;
     padding: 0;
+
+    /* The reader sets the measure by dragging the column's edges: replies fill their card */
+    article { max-width: none; }
 `
 
 // One agent turn: TL;DR title, the prompt that started it, a one-line preview

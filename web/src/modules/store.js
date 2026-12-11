@@ -409,8 +409,10 @@ export const submit = async ( operation, { label = `Request`, follow: should_fol
         return result
     } catch ( error ) {
         if( !retryable( error ) ) throw error
+        // One toast per kind of write: autosaves while offline would otherwise stack them
+        const already = state.outbox.some( queued => queued.label === label )
         save_outbox( [ ...state.outbox, { ...operation, label, follow: should_follow } ] )
-        toast( `${ label } queued; sends when the connection is back` )
+        if( !already ) toast( `${ label } queued; sends when the connection is back` )
         return { queued: true }
     }
 }

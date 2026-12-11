@@ -81,6 +81,13 @@ const go = ( page, path ) => page.evaluate( target => {
     window.dispatchEvent( new PopStateEvent( `popstate` ) )
 }, path )
 
+// Leave the note field (it saves as you type), back to reading
+const leave_note = () => page_ref.current.$eval( `section[aria-label="Note to self"] textarea[data-note]`, field => {
+    field.focus()
+    field.blur()
+} )
+const page_ref = {}
+
 const text_of = ( page, selector = `body` ) => page.$eval( selector, element => element.textContent )
 
 const click_text = async ( page, selector, text ) => {
@@ -135,6 +142,7 @@ const step = async ( name, run ) => {
 try {
 
     const page = await open_page()
+    page_ref.current = page
 
     await step( `triage: needs-you ranking, open, e marks read and moves on`, async () => {
         await go( page, `/` )
@@ -2012,9 +2020,23 @@ try {
         await click_text( page, `[role="menuitem"]`, `Add note` )
         await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
         await page.type( `section[aria-label="Note to self"] textarea[data-note]`, `check the deploy` )
-        await click_text( page, `section[aria-label="Note to self"] button`, `Save` )
+
+        // No Save, Cancel or Edit: a pause in typing saves
+        assert.equal( await page.$$eval( `section[aria-label="Note to self"] button`, buttons => buttons.some( button => /^(Save|Cancel|Edit)$/.test( button.textContent.trim() ) ) ), false )
         await posted( request => request.body?.kind === `prefs` && request.body.patch.notes?.[ `th-stuck` ]?.text === `check the deploy` )
+
+        // Leaving the field goes back to reading; clicking the text types in it again
+        await leave_note()
         await page.waitForFunction( () => document.querySelector( `section[aria-label="Note to self"] p` )?.textContent === `check the deploy` )
+        // Near its start: toasts from earlier steps can sit over the middle
+        await page.click( `section[aria-label="Note to self"] p`, { offset: { x: 8, y: 8 } } )
+        await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
+        await page.waitForFunction( () => document.activeElement?.matches( `textarea[data-note]` ) )
+        await page.keyboard.press( `End` )
+        await page.keyboard.type( ` twice` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.notes?.[ `th-stuck` ]?.text === `check the deploy twice` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => document.querySelector( `section[aria-label="Note to self"] p` )?.textContent === `check the deploy twice` )
     } )
 
     await step( `header note icon and n open the editor; saved note lights the icon, clamps to two lines, links, sidebar mark + hover peek`, async () => {
@@ -2027,8 +2049,8 @@ try {
             Object.getOwnPropertyDescriptor( HTMLTextAreaElement.prototype, `value` ).set.call( field, value )
             field.dispatchEvent( new Event( `input`, { bubbles: true } ) )
         }, long )
-        await click_text( page, `section[aria-label="Note to self"] button`, `Save` )
         await posted( request => request.body?.kind === `prefs` && request.body.patch.notes?.[ `th-done` ]?.text === long )
+        await page.$eval( `section[aria-label="Note to self"] textarea[data-note]`, field => field.blur() )
         // The icon turns into "Edit note", the note shows two lines with Show all, and links click through
         await page.waitForSelector( `header button[aria-label="Edit note (n)"]` )
         await page.waitForSelector( `section[aria-label="Note to self"] p[data-clamped]` )
@@ -2065,7 +2087,7 @@ try {
         await page.keyboard.press( `n` )
         await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
         assert.equal( await page.$eval( `section[aria-label="Note to self"] textarea[data-note]`, field => field.value ), long )
-        await click_text( page, `section[aria-label="Note to self"] button`, `Cancel` )
+        await leave_note()
     } )
 
     await step( `notes on a host without long_notes cap at 500 (editor and archive dialog)`, async () => {
@@ -2076,11 +2098,105 @@ try {
         await page.click( `header button[aria-label="Add note (n)"]` )
         await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
         assert.equal( await page.$eval( `section[aria-label="Note to self"] textarea[data-note]`, field => field.maxLength ), 500 )
-        await click_text( page, `section[aria-label="Note to self"] button`, `Cancel` )
+        await leave_note()
+        await page.waitForFunction( () => !document.querySelector( `[data-note-sticky]` ) )
         fixture.set_fleet( { host_features: [ `prompts`, `sections`, `long_notes` ] } )
         await page.click( `header button[aria-label="Add note (n)"]` )
         await page.waitForFunction( () => document.querySelector( `section[aria-label="Note to self"] textarea[data-note]` )?.maxLength === 2_000 )
-        await click_text( page, `section[aria-label="Note to self"] button`, `Cancel` )
+        await leave_note()
+    } )
+
+    await step( `note: emptying it only deletes once you leave the field; Clear closes it`, async () => {
+        // Its own note: steps reset the fixture, so nothing from earlier steps is relied on
+        await page.goto( `${ fixture.origin }/t/th-stuck`, { waitUntil: `networkidle2` } )
+        await page.waitForSelector( `[aria-label="Thread actions"]` )
+        await page.click( `[aria-label="Thread actions"]` )
+        await page.click( `[role="menu"] [data-group="Organise"]` )
+        await click_text( page, `[role="menuitem"]`, `Add note` )
+        await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
+        await page.click( `section[aria-label="Note to self"] textarea[data-note]` )
+        await page.keyboard.type( `ship the fix` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.notes?.[ `th-stuck` ]?.text === `ship the fix` )
+
+        // Select all, delete, wait past the save pause: no delete, the post-it stays
+        await page.keyboard.down( `Control` )
+        await page.keyboard.press( `a` )
+        await page.keyboard.up( `Control` )
+        await page.keyboard.press( `Backspace` )
+        const before = fixture.requests.length
+        await wait( 900 )
+        const deleted = () => fixture.requests.slice( before ).some( request => request.body?.kind === `prefs` && request.body.patch.notes?.[ `th-stuck` ] === null )
+        assert.ok( !deleted() )
+        assert.ok( await page.$( `section[aria-label="Note to self"]` ) )
+
+        // Typing it back is no change at all: nothing to send
+        await page.keyboard.type( `ship the fix` )
+        await wait( 900 )
+        assert.ok( !fixture.requests.slice( before ).some( request => request.body?.kind === `prefs` && `th-stuck` in ( request.body.patch.notes || {} ) ) )
+
+        // Clear mid-edit: one delete, the post-it closes and lets go of focus
+        await click_text( page, `section[aria-label="Note to self"] button`, `Clear` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.notes?.[ `th-stuck` ] === null )
+        await page.waitForFunction( () => !document.querySelector( `section[aria-label="Note to self"]` ) )
+        assert.equal( fixture.requests.slice( before ).filter( request => request.body?.kind === `prefs` ).length, 1 )
+    } )
+
+    await step( `note: leaving the thread before the save pause still saves it`, async () => {
+        await go( page, `/t/th-stuck` )
+        await page.waitForSelector( `[aria-label="Thread actions"]` )
+        await page.click( `[aria-label="Thread actions"]` )
+        await page.click( `[role="menu"] [data-group="Organise"]` )
+        await click_text( page, `[role="menuitem"]`, `Add note` )
+        await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
+        await page.click( `section[aria-label="Note to self"] textarea[data-note]` )
+        await page.keyboard.type( `rotate the keys` )
+        // Straight away, well inside the 600 ms pause
+        await go( page, `/t/th-run` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.notes?.[ `th-stuck` ]?.text === `rotate the keys` )
+    } )
+
+    await step( `thread reading column: wider by default, drag to resize, remembered, reset icon`, async () => {
+        await page.evaluate( () => localStorage.removeItem( `babysit-reading-width` ) )
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `[aria-label="Resize reading width"]` )
+        const body_width = () => page.$eval( `[aria-label="Timeline"]`, list => list.parentElement.getBoundingClientRect().width )
+        const root = await page.evaluate( () => parseFloat( getComputedStyle( document.documentElement ).fontSize ) )
+        const initial = await body_width()
+        assert.equal( await page.$( `[aria-label="Reset reading width"]` ), null )
+
+        // Drag the right edge 80px in: both edges move, so the column shrinks ~160px (whole rem steps)
+        const edge = await page.$$eval( `[aria-label="Resize reading width"]`, edges => edges.map( edge => {
+            const box = edge.getBoundingClientRect()
+            return { x: box.left + box.width / 2, y: box.top + 40 }
+        } ) )
+        const right = edge[ 1 ]
+        await page.mouse.move( right.x, right.y )
+        await page.mouse.down()
+        await page.mouse.move( right.x - 80, right.y, { steps: 5 } )
+        await page.mouse.up()
+        await page.evaluate( () => new Promise( done => requestAnimationFrame( () => requestAnimationFrame( done ) ) ) )
+        const narrowed = await body_width()
+        assert.ok( initial - narrowed > 160 - 2 * root && initial - narrowed < 160 + 2 * root, `narrowed ${ initial } → ${ narrowed }` )
+        assert.ok( await page.$( `[aria-label="Reset reading width"]` ) )
+
+        // Arrow keys nudge from the width on screen: → on the right grip widens by 2rem
+        await page.focus( `[aria-label="Resize reading width"][data-side="right"]` )
+        await page.keyboard.press( `ArrowRight` )
+        await page.evaluate( () => new Promise( done => requestAnimationFrame( () => requestAnimationFrame( done ) ) ) )
+        assert.ok( Math.abs( await body_width() - narrowed - 2 * root ) <= 1 )
+        await page.keyboard.press( `ArrowLeft` )
+        await page.evaluate( () => new Promise( done => requestAnimationFrame( () => requestAnimationFrame( done ) ) ) )
+
+        // Remembered across reloads
+        await page.reload()
+        await page.waitForSelector( `[aria-label="Reset reading width"]` )
+        const reloaded = await body_width()
+        assert.ok( Math.abs( reloaded - narrowed ) <= 1, `reloaded ${ reloaded } vs ${ narrowed }, initial ${ initial }` )
+
+        // Reset returns to the default
+        await page.click( `[aria-label="Reset reading width"]` )
+        await page.waitForFunction( () => !document.querySelector( `[aria-label="Reset reading width"]` ) )
+        assert.ok( Math.abs( await body_width() - initial ) <= 1 )
     } )
 
     await step( `thread header: note + red close instead of ⓘ, pin and archive; menu leads with where we're at, nests groups, archive/close up front`, async () => {

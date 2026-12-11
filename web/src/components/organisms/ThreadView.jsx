@@ -11,6 +11,7 @@ import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { ArchivedBanner } from './ArchivedBanner.jsx'
 import { Composer } from '../molecules/Composer.jsx'
 import { NoteSticky } from '../molecules/NoteSticky.jsx'
+import { ReadingResize } from '../molecules/ReadingResize.jsx'
 import { Popover } from '../molecules/Popover.jsx'
 import { QueueChip, QueuePanel, waiting_items } from '../molecules/QueuePanel.jsx'
 import { OutdatedPill, StatusReport, use_report } from '../molecules/StatusReport.jsx'
@@ -35,6 +36,7 @@ import { key_label, next_keys, next_label, option_hint } from '../../modules/que
 import { ago, AGENT_NAMES, duration, compact_number, model_label } from '../../modules/format.js'
 import { use_draft } from '../../hooks/use_draft.js'
 import { use_desktop } from '../../hooks/use_media.js'
+import { READING_WIDTH, use_reading_width } from '../../hooks/use_reading_width.js'
 
 // The conversation column; where we're at (⋯ menu) and the side chat (header icon) open as modals
 const Page = styled.div`
@@ -185,6 +187,7 @@ const Diagnose = styled.div`
 // The bottom fades out under the composer, so cut-off content reads as scrollable
 const FADE = `1.5rem`
 const Scroll = styled.div`
+    grid-area: 2 / 1;
     mask-image: linear-gradient(to bottom, black calc(100% - ${ FADE }), transparent);
     min-height: 0;
     overflow-y: auto;
@@ -228,7 +231,7 @@ const Body = styled.div`
     gap: 1rem;
     grid-template-columns: minmax(0, 1fr);
     margin: 0 auto;
-    max-width: 52rem;
+    max-width: min(var(--reading-width, 54rem), 100% - var(--reading-gutter, 0rem));
     padding: 1rem 1rem 2rem;
 `
 
@@ -330,8 +333,9 @@ const Status = styled.span`
 
 const Dock = styled.div`
     background: linear-gradient(transparent, var(--background) 0.75rem);
+    grid-row: 3;
     margin: 0 auto;
-    max-width: 52rem;
+    max-width: min(var(--reading-width, 54rem), 100% - var(--reading-gutter, 0rem));
     padding: 0.5rem 1rem max(0.75rem, env(safe-area-inset-bottom));
     width: 100%;
 `
@@ -519,6 +523,7 @@ const progress_of = ( session, doc, row ) => {
 export function ThreadView( { thread_id } ) {
 
     const desktop = use_desktop()
+    const reading = use_reading_width()
     const navigate = useNavigate()
     const model = use_model()
     // A launch still on its way has no session to show yet
@@ -759,7 +764,9 @@ export function ThreadView( { thread_id } ) {
 
     // A report being written is polled by this page: updates wait for it to land
     return <Page data-unsaved={ report.status === `pending` || undefined }>
-        <Column>
+        { /* A custom width is a desktop thing: phones and narrow windows keep the default.
+            Desktop keeps a gutter each side for the resize grips, clear of the scrollbar */ }
+        <Column style={ { '--reading-width': `${ desktop ? reading.width : READING_WIDTH.initial }rem`, '--reading-gutter': desktop ? `3rem` : `0rem` } }>
 
             { /* Slim header: title, agent · model, repo, state; the rest under ⋯ → Thread info */ }
             <Header $accent={ AGENT_ACCENTS[ agent ] || `var(--line)` }>
@@ -860,6 +867,9 @@ export function ThreadView( { thread_id } ) {
 
                 </Body>
             </Scroll>
+
+            { /* Drag the column's edges to widen or narrow it (desktop); remembered per browser */ }
+            { desktop && <ReadingResize { ...reading } /> }
 
             { /* Composer */ }
             <Dock>
