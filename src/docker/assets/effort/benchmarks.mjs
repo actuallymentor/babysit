@@ -59,9 +59,9 @@ const strip_trailing_parens = name => {
 
 const family_from_base = ( stripped_lower, id ) => {
     if( !stripped_lower ) return `\0id:${ id }`
-    // Strip standalone version tokens (5.2, 6, v4.1) while keeping parameter-size tokens (35b, a3b)
+    // Strip standalone version & release-stage tokens (5.2, v4.1, preview, beta) while keeping size tokens (35b, a3b)
     const family = stripped_lower
-        .replace( /(^|[\s-])v?\d+(?:\.\d+)*(?=$|[\s-])/g, `$1` )
+        .replace( /(^|[\s-])(?:v?\d+(?:\.\d+)*|preview|exp|experimental|beta|latest)(?=$|[\s-])/g, `$1` )
         .replace( /[\s-]+/g, ` ` )
         .trim()
     return family || stripped_lower
@@ -317,8 +317,10 @@ export const load_benchmark_state = async (
         }
     }
 
-    const overview = build_overview( snapshot.models, logged_in )
-    const selected = select_benchmarks( snapshot.models, allowed, { sort, limit: Infinity } )
+    // Normalize once so both build_overview and select_benchmarks stay throw-safe on malformed rows
+    const rows = snapshot.models.filter( Boolean ).map( allowlisted_model )
+    const overview = build_overview( rows, logged_in )
+    const selected = select_benchmarks( rows, allowed, { sort, limit: Infinity } )
     const fetched_at = parse_timestamp( snapshot.fetched_at )?.toISOString() ?? null
 
     return {

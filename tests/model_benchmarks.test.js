@@ -280,8 +280,9 @@ it( `builds per-provider top, workhorse, and cheap picks with family dedup, cost
         named( `x1`, `Grok 4.7 (High)`, 35, 9.39, `SpaceXAI` ),
         named( `x2`, `Grok 4.7 (Low)`, 31, 3.72, `SpaceXAI` ),
         named( `x3`, `Grok 4.6 (Xhigh)`, 31, 6.26, `SpaceXAI` ),
-        // Two-family provider (Z AI): older Top version must NOT sneak into Cheap
+        // Two-family provider (Z AI): older Top version must NOT sneak into Cheap; bare stage words collapse into family
         named( `za1`, `GLM-5.4 (Max)`, 42, 5.08, `Z AI` ),
+        named( `za1p`, `GLM-5.4 Preview`, 39, 4.9, `Z AI` ),
         named( `za2`, `GLM-5.3-Flash (Max)`, 28, 0.58, `Z AI` ),
         named( `za3`, `GLM-5.3 (Low)`, 23, 1.57, `Z AI` ),
         // Null-cost tie-break must still fall through to name/id order (no Infinity - Infinity NaN)
