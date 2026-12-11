@@ -1395,7 +1395,8 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
 
     // Before the record, clone and credentials exist: a refusal leaves nothing behind
     const transcript_mounts = mode.read_transcripts
-        ? require_transcripts( await seams.transcript_mounts(), { resuming: cmd.verb === `resume` } )
+        // Only a session that already had it degrades; newly asking (restart sheet included) must get it
+        ? require_transcripts( await seams.transcript_mounts(), { resuming: cmd.verb === `resume` && Boolean( stored_resume_session?.modifiers?.includes( `read-transcripts` ) ) } )
         : []
 
     // A directory launch already showed this warning in its overview and was confirmed.

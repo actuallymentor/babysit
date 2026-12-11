@@ -559,7 +559,7 @@ babysit config --transcripts PATH|off|default
 - Files stay in each agent's own format (JSONL, SQLite); layout: `volumes/<volume>/`
 - Credential-looking files skipped; tool output may still hold secrets (archive `0700`, files `0600`)
 - Best effort: failed passes retry; sandboxes are removed even if the final copy fails
-- `--read-transcripts` (launch menu / web: Advanced) mounts this archive at `/transcripts/local` and the remote share (all hosts) at `/transcripts/remote`, both read-only; remote only while bound and mounted. Not with `--host`. Nothing to mount refuses a fresh launch
+- `--read-transcripts` (launch menu / web: Advanced) mounts this archive at `/transcripts/local` and the remote share (all hosts) at `/transcripts/remote`, both read-only; remote only while bound and mounted; the whole share is exposed, so dedicate it to Babysit. Not with `--host`. Nothing to mount refuses a fresh launch
 - Read-only stops writes, not reads: a session with network can send history anywhere, and old transcripts can carry prompt injection into it
 
 ### Remote archive (NAS / Samba)
@@ -572,7 +572,7 @@ babysit config --transcripts-remote /mnt/nas/babysit   # PATH|off
 
 - Binding writes `.babysit-archive` (an id) on the share, or adopts an existing one (multi-host). Refused unless PATH exists on a filesystem other than `/` and the local archive's
 - Ships only while that file is there with the bound id, re-checking the share's device per file: an unmounted share is an empty local dir, so nothing lands on local disk
-- Ships `volumes/`, `sandbox/`, `sessions/` only; credential-named files never
+- Ships `volumes/`, `sandbox/`, `host/`, `sessions/` only; credential-named files never
 - Layout `<share>/<hostname>/…`, incremental (size + mtime), temp file + rename
 - Sandbox copies idle 7 days and byte-identical on the share leave the local archive; volume mirrors stay
 - `babysit config` shows the last ship and any failure; failures also hit the monitor log

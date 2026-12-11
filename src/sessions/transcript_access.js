@@ -41,8 +41,12 @@ export const transcript_mounts = async ( {
     if( local ) {
 
         // Docker would create a missing source as root; the archive is 0700 like its mirror makes it
-        mkdirSync( local, { recursive: true, mode: 0o700 } )
-        mounts.push( { source: local, target: `${ TRANSCRIPTS_CONTAINER_ROOT }/local` } )
+        try {
+            mkdirSync( local, { recursive: true, mode: 0o700 } )
+            mounts.push( { source: local, target: `${ TRANSCRIPTS_CONTAINER_ROOT }/local` } )
+        } catch ( error ) {
+            log.warn( `--read-transcripts: local archive ${ local } left out: ${ error.message }` )
+        }
 
     }
 

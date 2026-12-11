@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
-import { chmodSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { chmodSync, cpSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
 
 import { get_agent } from '../agents/index.js'
 import { docker_command_prefix, get_agent_state_mounts } from '../docker/run.js'
@@ -337,16 +337,35 @@ export const archive_session_transcripts = async ( session, {
 
             // No volumes: the state only lives in the container, stopped or not
             if( !session.container_id ) return false
+            // docker cp takes everything: stage beside the root (never mounted by
+            // --read-transcripts), drop what looks like a credential, then swap in
             const destination = join( root, `sandbox`, session.babysit_id )
-            mkdirSync( destination, { recursive: true, mode: 0o700 } )
+            // resolve(): a trailing slash would put `.staging` inside the mounted root
+            const staging = join( `${ resolve( root ) }.staging`, session.babysit_id )
+            rmSync( staging, { recursive: true, force: true } )
+            mkdirSync( staging, { recursive: true, mode: 0o700 } )
+            let copied = true
             for( const { target } of mounts ) {
-                const out = join( destination, target.split( `/` ).at( -1 ) )
+                const out = join( staging, target.split( `/` ).at( -1 ) )
                 mkdirSync( out, { recursive: true, mode: 0o700 } )
-                await copy_out( [ command, ...prefix ], `${ session.container_id }:${ target }/.`, out )
-                    .catch( error => log.debug( `Transcript copy of ${ target } failed: ${ error.message }` ) )
+                const ok = await copy_out( [ command, ...prefix ], `${ session.container_id }:${ target }/.`, out )
+                    .then( () => true, error => log.debug( `Transcript copy of ${ target } failed: ${ error.message }` ) )
+                copied = copied && Boolean( ok )
             }
-            // docker cp takes everything; drop what looks like a credential
-            remove_secrets( destination )
+            remove_secrets( staging )
+            // A failed or partial pass (container gone) never replaces the last good copy
+            if( copied && mounts.length ) {
+                mkdirSync( join( root, `sandbox` ), { recursive: true, mode: 0o700 } )
+                rmSync( destination, { recursive: true, force: true } )
+                // The root may be its own mount: across filesystems, copy instead
+                try {
+                    renameSync( staging, destination )
+                } catch ( error ) {
+                    if( error.code !== `EXDEV` ) throw error
+                    cpSync( staging, destination, { recursive: true } )
+                }
+            }
+            rmSync( staging, { recursive: true, force: true } )
 
         } else {
 
