@@ -384,6 +384,6 @@ it( `keeps overview invariant across --limit and --sort, formats stale/empty/deg
     expect( format_overview( providers_only ) ).not.toContain( `Benchmarks unavailable` )
     expect( format_overview( providers_only ) ).not.toContain( `/root/.claude` )
 
-    // Sanitizer strips 7-bit & 8-bit CSI/OSC/DCS sequences and Unicode BiDi overrides
-    expect( safe_text( `\x1b[31mred\x1b[0m \x9b1mbold \x1b]0;title\x07 \x9d0;evil\x9c \u202espoof\u2066` ) ).toBe( `red bold   spoof` )
+    // Sanitizer strips 7-bit & 8-bit CSI/OSC/DCS/charset sequences and Unicode BiDi overrides
+    expect( safe_text( `\x1b[31mred\x1b[0m \x9b1mbold \x1b]0;title\x07 \x9d0;evil\x9c \x1b(B\u202espoof\u2066` ) ).toBe( `red bold   spoof` )
 } )

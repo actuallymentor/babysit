@@ -11,6 +11,7 @@ export const safe_text = value => String( value ?? `` )
     .replace( /(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)?/g, `` )
     .replace( /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, `` )
     .replace( /(?:\x1b[PX^_]|[\x90\x98\x9e\x9f])[^\x1b\x9c]*(?:\x1b\\|\x9c)?/g, `` )
+    .replace( /\x1b[()*+][ -~]/g, `` )
     .replace( /\x1b[@-Z\\-_]/g, `` )
     .replace( /[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, `` )
 

@@ -71,7 +71,7 @@ it( `keeps the model list when benchmarks fail, providers fail, or formatting th
     } )
     expect( thrown ).toBe( `Overview · benchmark picks for locally authenticated providers\nLogged in: unavailable\nBenchmarks unavailable\n\nAvailable: model-one` )
     expect( thrown ).not.toContain( `/secret/path` )
-    expect( warnings ).toEqual( [ `Warning: benchmark overview failed; showing session models only` ] )
+    expect( warnings ).toEqual( [ `Warning: benchmark overview failed; falling back to session models` ] )
 } )
 
 it( `fails fast outside a session without starting benchmark loading`, async () => {
@@ -140,6 +140,16 @@ it( `on a bare host shell, prints the hinted overview and board instead of faili
     expect( output ).toContain( `\n\nOverview\nLogged in: Anthropic` )
     expect( output ).toContain( `Artificial Analysis · sorted by intelligence · 1/1 rows` )
     expect( calls ).toEqual( [ [ { sort: `intelligence`, limit: 35 }, { staged_logins: undefined } ] ] )
+
+    // Bare host load failure preserves Logged in line and handles null error safely
+    await expect( run_model( [], {
+        host: true, session: null, control: no_control, benchmarks,
+        benchmark_state: async () => ( { logged_in: [ `Anthropic` ], report: null, error: new Error( `No key` ), error_source: `load` } ),
+    } ) ).rejects.toThrow( `Logged in: Anthropic\nNo key` )
+    await expect( run_model( [], {
+        host: true, session: null, control: no_control, benchmarks,
+        benchmark_state: async () => ( { logged_in: null, report: null, error: null, error_source: null } ),
+    } ) ).rejects.toThrow( `Benchmarks unavailable` )
 } )
 
 it( `on a bare host, board flags reach the board and --json stays parseable`, async () => {

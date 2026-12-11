@@ -364,11 +364,11 @@ export const run_model = async ( args, {
     if( args.length ) return result
     try {
         const { logged_in, report, error, error_source } = await benchmark_state( TOP_OPTIONS, options )
-        if( !report ) return [ format_overview( { logged_in, error, error_source } ), result ].join( `\n\n` )
+        if( !report ) return [ format_overview( { logged_in, error: error || new Error( `Benchmarks unavailable` ), error_source } ), result ].join( `\n\n` )
         return [ format_overview( report ), result, ...report.models.length ? [ format_table( report ) ] : [] ].join( `\n\n` )
     } catch {
         // A missing API key, offline endpoint, or formatter failure must never hide available models
-        warn( `Warning: benchmark overview failed; showing session models only` )
+        warn( `Warning: benchmark overview failed; falling back to session models` )
         return `${ FALLBACK_OVERVIEW }\n\n${ result }`
     }
 }
