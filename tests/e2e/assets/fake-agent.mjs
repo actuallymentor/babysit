@@ -419,10 +419,13 @@ if( composer_ready ) {
         // them in the visible pane. Clear the fake splash so blocker checks
         // exercise the same current-screen semantics.
         process.stdout.write( `\x1b[2J\x1b[H` )
-        console.log( composer_ready_by_agent[ agent_name ] )
         console.log( `${ agent_name } fake agent ready` )
         console.log( `session: ${ session_id }` )
         console.log( `FAKE_AGENT_READY` )
+
+        // Composer last: real TUIs keep it (and its footer) at the pane bottom,
+        // and composer detection is bottom-anchored
+        console.log( composer_ready_by_agent[ agent_name ] )
         record( `ready ${ session_id }` )
     }, 350 )
 }
