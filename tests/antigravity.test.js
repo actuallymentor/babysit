@@ -123,7 +123,11 @@ describe( `antigravity screen`, () => {
         const quoted = [ `  Press up to edit queued messages`, RULE, `>`, RULE, `? for shortcuts` ].join( `\n` )
         const replied = [ `● Ran 1 command`, `  indented reply line`, `    - nested item`, ``, RULE, `>`, RULE, `? for shortcuts` ].join( `\n` )
         const padded = [ `\u2800 padding`, RULE, `>`, RULE, `STATUS` ].join( `\n` )
-        for( const screen of [ quoted, replied, padded, IDLE ] ) {
+        // A braille line in old output above an indented reply is not a live spinner
+        const stale = [ `⣾  pasted log line`, `  indented reply line`, `  ⎿  Interrupted`, RULE, `>`, RULE, `? for shortcuts` ].join( `\n` )
+        // Picker hints in old transcript text do not block a launch prompt
+        const mentions = [ `Keyboard: ←/→ Effort  enter Select`, ...Array( 12 ).fill( `  reply` ), RULE, `>`, RULE, `? for shortcuts` ].join( `\n` )
+        for( const screen of [ quoted, replied, padded, stale, mentions, IDLE ] ) {
             expect( agent_activity( screen, `antigravity` ) ).toBe( `idle` )
             expect( antigravity.initial_prompt_ready( screen ) ).toBe( true )
         }
@@ -173,6 +177,15 @@ describe( `antigravity native controls`, () => {
         const result = await terminal_control( { agent: `antigravity`, operation: `model`, value: target.id, target, ...io, timeout_ms: 500 } )
         expect( result.applied ).toBe( `gemini-3.7-flash-low` )
         expect( io.sent ).toEqual( [ `/model gemini-3.7-flash-low` ] )
+    } )
+
+    it( `accepts the model footer while background tasks append to it (agy 1.5.29)`, async () => {
+        const io = fake( text => text === `/model gemini-3.7-flash-low`
+            ? pane( ``, `? for shortcuts                     Gemini 3.7 Flash · low · 1 task(s) · /tasks` ).replace( `> say hi`, `> /model\n  ⎿  Model set to Gemini 3.7 Flash (Low)` )
+            : IDLE )
+        const target = { id: `gemini-3.7-flash-low`, name: `Gemini 3.7 Flash (Low)`, effort: `low` }
+        const result = await terminal_control( { agent: `antigravity`, operation: `model`, value: target.id, target, ...io, timeout_ms: 500 } )
+        expect( result.applied ).toBe( `gemini-3.7-flash-low` )
     } )
 
     it( `sets effort, and reports the model's supported levels when refused`, async () => {

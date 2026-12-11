@@ -47,7 +47,8 @@ export const startup_dialog = screen => {
 const is_initial_prompt_ready = output => composer_text( output ) === ``
     && !/esc to cancel/i.test( output.trimEnd().split( `\n` ).slice( -2 ).join( `\n` ) )
     && !turn_signal( output )
-    && !/Keyboard:|tab Complete/.test( output )
+    // Pickers and the slash menu draw their key hints at the bottom; transcript text above must not block
+    && !/Keyboard:|tab Complete/.test( output.trimEnd().split( `\n` ).slice( -12 ).join( `\n` ) )
 
 /**
  * Launch gate (no model call). The token file is agy's native JSON; an
