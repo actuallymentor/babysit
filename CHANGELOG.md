@@ -4,6 +4,7 @@
 
 ### Added
 - `--read-transcripts` (launch menu + web New thread/restart: Advanced): mounts the local transcript archive at `/transcripts/local` and the remote share (every host) at `/transcripts/remote`, read-only (`:ro`, kernel-enforced); remote only while bound and mounted; `BABYSIT_TRANSCRIPTS` + system prompt name the layout; sticky on resume/fork; refused with `--host`; nothing to mount refuses a fresh launch (resume warns)
+- `--read-transcripts`: forks inherit it, terminal restart/fork menus keep it, live attach refuses adding it, threads without it can't message a session that has it; sandbox maps to the launcher's uid so 0700 archives are readable; web omits the key when off (older hosts)
 
 ## 2.44.3 — 2026-12-11
 

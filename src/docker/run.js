@@ -664,6 +664,8 @@ export const build_docker_command_args = ( options ) => {
         flags.push( `-v`, `${ resolve_workspace_mount_source( source ) }:${ target }:ro` )
     }
     if( transcript_mounts.length ) flags.push( `-e`, `${ TRANSCRIPTS_ENV }=${ TRANSCRIPTS_CONTAINER_ROOT }` )
+    // The archives are the launcher's, 0700: without a workspace bind the entrypoint has no other owner to match
+    if( transcript_mounts.length && process.getuid ) flags.push( `-e`, `BABYSIT_HOST_UID=${ process.getuid() }`, `-e`, `BABYSIT_HOST_GID=${ process.getgid() }` )
 
     // Mount ~/.agents read-write so agents can persist memories, skills, and
     // other state back to the host. The host directory is often owned by a uid

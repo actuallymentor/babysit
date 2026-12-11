@@ -86,6 +86,8 @@ export const options_of_session = ( session, groups = [] ) => {
         yolo: has( `yolo` ), clone: has( `clone` ) || Boolean( launch?.clone ), loop: has( `loop` ), docker: has( `docker` ),
         ...Object.fromEntries( KIND_KEYS.map( key => [ key, has( key ) ] ) ),
         ignore_host_agents_md: has( `ignore-host-agents-md` ), read_transcripts: has( `read-transcripts` ), host: has( `host` ),
+        // What it launched with: turning transcripts off must say so, but older hosts refuse the key
+        launched: { read_transcripts: has( `read-transcripts` ) },
         ports: launch?.ports?.map( compact_port ) ?? null,
         // Without the launch's known keys, a new default-off key can't be told apart: unknown, locked
         env_exclude: launch?.env_exclude && Array.isArray( known ) ? [ ...new Set( [ ...launch.env_exclude, ...added_off ] ) ] : null,
@@ -207,7 +209,8 @@ export const request_fields = ( options, { restart = false } = {} ) => {
         docker: !host_runtime && options.docker,
         ...Object.fromEntries( KIND_KEYS.map( key => [ key, !host_runtime && options[ key ] ] ) ),
         ignore_host_agents_md: !host_runtime && options.ignore_host_agents_md,
-        read_transcripts: !host_runtime && options.read_transcripts,
+        // Only when on or turned off: older dispatchers refuse the key
+        ...!host_runtime && ( options.read_transcripts || options.launched?.read_transcripts ) && { read_transcripts: Boolean( options.read_transcripts ) },
         ...options.ports && !host_runtime && { ports: options.ports },
         ...Array.isArray( options.env_exclude ) && ( !restart || options.env_dirty ) && { env_exclude: options.env_exclude },
         ...options.dns && !host_runtime && { dns: options.dns },

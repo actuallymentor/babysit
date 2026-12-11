@@ -128,9 +128,10 @@ export const merge_fork_flags = ( parent, flags = {}, taken = [] ) => {
 
     const inherited = merge_resume_flags( parent.modifiers, {}, parent )
     const unset = new Set( flags.unset || [] )
-    const switches = Object.fromEntries( FORK_NEGATABLE_FLAGS.map( flag => [
-        flag,
-        unset.has( flag ) ? false : Boolean( flags[ flag ] || inherited[ flag ] ),
+    // Unset holds flag names (`read-transcripts`), flags their keys (`read_transcripts`)
+    const switches = Object.fromEntries( FORK_NEGATABLE_FLAGS.map( flag => [ flag, flag.replaceAll( `-`, `_` ) ] ).map( ( [ flag, key ] ) => [
+        key,
+        unset.has( flag ) ? false : Boolean( flags[ key ] || inherited[ key ] ),
     ] ) )
 
     // One mode at a time: an explicit mode replaces the inherited one. A typed

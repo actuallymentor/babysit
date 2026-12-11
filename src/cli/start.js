@@ -1393,6 +1393,11 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
 
     const { docker_socket_path, docker_id, watchtower_check } = prepare_runtime( mode, seams )
 
+    // Before the record, clone and credentials exist: a refusal leaves nothing behind
+    const transcript_mounts = mode.read_transcripts
+        ? require_transcripts( await seams.transcript_mounts(), { resuming: cmd.verb === `resume` } )
+        : []
+
     // A directory launch already showed this warning in its overview and was confirmed.
     if( should_confirm_docker_restricted_mode( mode ) && !cmd.recovering && !cmd.batch ) {
         const confirmed = await confirm_docker_restricted_mode( mode )
@@ -1679,7 +1684,7 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     return {
         cmd, agent, flags, passthrough, mode,
         stored_resume_session, session_display_name,
-        docker_socket_path, watchtower_check, claude_login, seams,
+        docker_socket_path, watchtower_check, claude_login, seams, transcript_mounts,
         workspace, original_workspace, original_mount, config_path,
         fork_launch, modifiers, launch_env, restricted_launch,
         babysit_id, session_name, container_name, monitor_token,
@@ -1949,15 +1954,14 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
     // Remote machine secrets exist only for --mac / --windows / --devices sessions
     const remote_mounts = Object.values( REMOTE_KINDS ).filter( kind => mode[ kind.name ] ).flatMap( kind => setup_remote_credentials( kind ) )
     const all_creds_mounts = [ ...github_cli_mounts, ...rc_mounts, ...remote_mounts, ...launch.credentials.mounts, ...fork_launch?.mounts || [] ]
-    // Archives are bind mounts, not uploads: the session reads them live, read-only
-    const transcripts = mode.read_transcripts ? require_transcripts( await seams.transcript_mounts(), { resuming: cmd.verb === `resume` } ) : []
 
     launch.startup_status?.set( `preparing container` )
     const prepared_launch = await time_phase( `main container preparation`, () => seams.prepare_docker_launch( {
         agent, workspace, original_workspace: launch.original_mount, mode,
         agent_args,
         creds_mounts: all_creds_mounts,
-        transcript_mounts: transcripts,
+        // Archives are bind mounts, not uploads: the session reads them live, read-only
+        transcript_mounts: launch.transcript_mounts || [],
         config,
         extra_env: agent.extra_env ? agent.extra_env( mode ) : {},
         modifiers: launch.modifiers,

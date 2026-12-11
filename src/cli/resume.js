@@ -310,6 +310,11 @@ export const cmd_resume = async ( cmd, options = {} ) => {
                 )
             }
 
+            // Mounts are fixed at container start
+            if( merged_flags.read_transcripts && !session.modifiers?.includes( `read-transcripts` ) ) {
+                throw new Error( `--read-transcripts cannot be applied to an already-running session; use babysit restart ${ session.babysit_id } to add it.` )
+            }
+
             // The running container already sourced its ~/.babysitrc
             if( flags.env_exclude ) {
                 throw new Error( `--env-exclude cannot be applied to an already-running session; use babysit restart ${ session.babysit_id } to pick variables.` )

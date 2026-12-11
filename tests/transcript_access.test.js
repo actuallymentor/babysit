@@ -120,3 +120,21 @@ describe( `--read-transcripts`, () => {
     } )
 
 } )
+
+describe( `--read-transcripts across sessions`, () => {
+
+    it( `a fork inherits it; --no-read-transcripts drops it`, async () => {
+        const { merge_fork_flags } = await import( '../src/cli/fork.js' )
+        const parent = { babysit_id: `p`, name: `p`, agent: `claude`, modifiers: [ `read-transcripts` ] }
+        expect( merge_fork_flags( parent, {} ).read_transcripts ).toBe( true )
+        expect( merge_fork_flags( parent, { unset: [ `read-transcripts` ] } ).read_transcripts ).toBe( false )
+    } )
+
+    it( `only a host or read-transcripts session may message one that has it`, async () => {
+        const { message_refusal, privilege_of } = await import( '../src/threads/privilege.js' )
+        const target = { modifiers: [ `read-transcripts` ] }
+        expect( message_refusal( privilege_of( { modifiers: [] } ), target ) ).toBe( `transcripts` )
+        expect( message_refusal( privilege_of( { modifiers: [ `read-transcripts` ] } ), target ) ).toBe( null )
+    } )
+
+} )

@@ -30,6 +30,12 @@ WORKSPACE_UID=$(stat -c '%u' /workspace 2>/dev/null || echo "")
 WORKSPACE_GID=$(stat -c '%g' /workspace 2>/dev/null || echo "")
 HOST_UID="${WORKSPACE_UID:-1000}"
 HOST_GID="${WORKSPACE_GID:-1000}"
+# No workspace bind (sandbox): the launcher's own identity, passed for
+# --read-transcripts, owns the 0700 archives under /transcripts.
+if ! grep -q ' /workspace ' /proc/self/mountinfo && [ -n "${BABYSIT_HOST_UID:-}" ]; then
+    HOST_UID="$BABYSIT_HOST_UID"
+    HOST_GID="${BABYSIT_HOST_GID:-$HOST_UID}"
+fi
 # Sandbox / mudbox-without-host bind: /workspace was prepped in the Dockerfile
 # as node:node (uid 1000), so an apparent uid 0 just means "no host user to
 # match" — leave node alone.
