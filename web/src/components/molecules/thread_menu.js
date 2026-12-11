@@ -1,5 +1,5 @@
-import { AlarmClock, Archive, Bell, ExternalLink, Files, GitFork, Info, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Route, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
-import { archive, can_snooze, close, mark_read, restart, snooze, toggle_freeze, toggle_pin, unsnooze } from '../../modules/actions.js'
+import { AlarmClock, Archive, Bell, ExternalLink, Files, GitFork, Info, Layers2, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Route, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
+import { archive, can_snooze, close, mark_read, restart, set_group, snooze, toggle_freeze, toggle_pin, unsnooze } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { note_of } from '../../modules/notes.js'
 import { get_state, set_ui } from '../../modules/store.js'
@@ -101,6 +101,8 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
         { id: `notify`, group: `Organise`, label: `Notify level…`, icon: Bell, run: () => set_ui( { notify: row.thread_id } ) },
         info && { id: `info`, group: `Organise`, label: `Thread info…`, icon: Info, run: info },
         in_thread && { id: `rename`, group: `Organise`, label: `Rename`, icon: Pencil, run: () => set_ui( { rename: row.thread_id } ) },
+        // Pull just this thread out of its group; the other agents stay together
+        session?.group && fleet?.host_kinds?.includes( `group` ) && { id: `ungroup`, group: `Organise`, label: `Remove from group`, icon: Layers2, run: () => set_group( row.thread_id ) },
 
         // Session: what the container does
         // A copy with its own options: history and files carry over, agent and model are picked anew

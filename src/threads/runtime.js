@@ -783,6 +783,10 @@ export const create_thread_runtime = ( {
             return {
                 // `babysit rename` writes the thread meta; follow it without a restart
                 ...meta.name ? { name: String( meta.name ).replace( /[\u0000-\u001f\u007f-\u009f]/gu, `` ).slice( 0, 80 ) } : {},
+                // Thread group (web multi-agent launch, `group` op): meta, so it survives restarts
+                ...meta.group ? { group: meta.group } : {},
+                // The person's launch prompt: a group's "Add an agent" launches it again
+                ...typeof meta.first_message === `string` && meta.first_message ? { first_message: meta.first_message } : {},
                 ready,
                 blocked: frozen ? null : readiness.blocked,
                 needs: needs_of( { ready, blocked: readiness.blocked, question: Boolean( question ) && !frozen, ask: open_ask, stuck, unread, dry } ),

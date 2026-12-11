@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.45.0 — 2026-12-11
+
+Thread groups: one prompt in several agents, kept together. A calmer New thread. Web 0.71.0.
+
+### Added
+- Web: **thread groups**. New thread → **+ Agent** launches the same prompt in several agents (each with its own model and effort) as one group
+- Web sidebar: a group is a header with its agents nested below; the whole group joins Needs you while any agent needs you
+- Web board: a group is one card holding a small card per agent, in its most urgent agent's column
+- Web: group ⋯ menu: Message all agents, Add an agent (same repo + prompt), Ungroup, Close whole group; a thread's ⋯ → Remove from group takes out just that one
+- Host: launch takes `group`, `model` and `effort`; new `group` request (join / leave) stored in thread meta, so groups survive restarts and closed threads keep theirs
+
+### Changed
+- Web New thread: model and effort per agent (they show on the agent pill only once changed); Devices is a ▾ list instead of a second chip row; smaller switch chips
+- Web New thread, restart and fork: Mode moved under Advanced; a non-Regular mode shows as a chip and in the Advanced summary
+
 ## 2.44.3 — 2026-12-11
 
 ### Fixed

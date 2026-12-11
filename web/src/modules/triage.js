@@ -225,6 +225,81 @@ export const nest_forks = rows => {
     return rows.filter( row => !nested.has( row.thread_id ) ).flatMap( row => walk( row, 0 ) )
 }
 
+// ── Thread groups ───────────────────────────────────────────────────
+
+/** A row's thread group id (one prompt launched in several agents), or null. */
+export const group_of = row => row?.session?.group || null
+
+/**
+ * Cluster thread-group members at the place of the first one: each item is
+ * a row, or `{ key, group, rows }` when two or more members share the list.
+ * A lone member (its siblings closed or elsewhere) stays a plain row.
+ * @param {Object[]} rows - Ordered rows
+ * @returns {Object[]} Rows and group items, in order
+ */
+export const cluster_groups = rows => {
+    const members = new Map()
+    rows.forEach( row => group_of( row ) && members.set( group_of( row ), [ ...members.get( group_of( row ) ) || [], row ] ) )
+    const placed = new Set()
+    return rows.flatMap( row => {
+        const id = group_of( row )
+        if( !id || members.get( id ).length < 2 ) return [ row ]
+        if( placed.has( id ) ) return []
+        placed.add( id )
+        return [ { key: `group:${ id }`, group: id, rows: members.get( id ) } ]
+    } )
+}
+
+/**
+ * Cards per column, with thread groups as one card: it sits in the column of
+ * its most urgent agent (Needs you, then Working, then Idle), at the place of
+ * that column's first member, holding every member. A group with one member
+ * left on the board is a plain card.
+ * @param {Object} columns - Column → rows
+ * @param {string[]} order - Columns, most urgent first
+ * @returns {Object} Column → items (rows, or `{ key, group, rows }`)
+ */
+export const board_items = ( columns, order ) => {
+
+    // Every member once, in column order; the first column a group shows up in is its home
+    const members = new Map()
+    const home = new Map()
+    order.forEach( column => columns[ column ].forEach( row => {
+        const id = group_of( row )
+        if( !id ) return
+        if( !home.has( id ) ) home.set( id, column )
+        const list = members.get( id ) || []
+        if( !list.some( member => member.thread_id === row.thread_id ) ) members.set( id, [ ...list, row ] )
+    } ) )
+    const grouped = id => id && members.get( id ).length > 1
+
+    return Object.fromEntries( order.map( column => {
+        const placed = new Set()
+        const items = columns[ column ].flatMap( row => {
+            const id = group_of( row )
+            if( !grouped( id ) ) return [ row ]
+            if( home.get( id ) !== column || placed.has( id ) ) return []
+            placed.add( id )
+            return [ { key: `group:${ id }`, group: id, rows: members.get( id ) } ]
+        } )
+        return [ column, items ]
+    } ) )
+
+}
+
+/** Items back to rows: what j/k walk and what counts. */
+export const flat_items = items => items.flatMap( item => item.group ? item.rows : [ item ] )
+
+/**
+ * A group's live members, from every row (the board and menus act on all of them).
+ * @param {Object[]} rows - Every live row
+ * @param {string} id - Group id
+ */
+export const group_members = ( rows, id ) => rows.filter( row => group_of( row ) === id )
+
+/** The words a group goes by: its first member's title. */
+export const group_title = members => members[ 0 ]?.title || members[ 0 ]?.name || `Group`
+
 /**
  * Group rows per repo, keeping each group's internal order; groups ordered by
  * their first row. No Object.groupBy: iOS 16 lacks it.
@@ -274,6 +349,8 @@ const pending_rows = ( launches, prefs ) => launches.map( entry => {
             // A fork names no repo: the placeholder carries its parent's, and nests under it
             repo_key: fields.repo_key || entry.repo_key,
             forked_from: entry.forked_from,
+            // A group launch clusters with its siblings while still starting
+            group: fields.group,
             activity: `running`,
             loop: Boolean( fields.loop ),
             modifiers: [ `yolo`, `clone`, `loop`, `docker` ].filter( flag => fields[ flag ] ),

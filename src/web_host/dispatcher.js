@@ -32,7 +32,7 @@ import { assert_clone_allowed, workspace_kind } from '../utils/workspace_kind.js
  * (durable receipts: a repeated request id gets the stored outcome, a
  * `claimed` one is never re-run) and publishes `state/host/results.json`.
  *
- * Quick kinds run in-process (prefs, notify, ask, queue, rename, unarchive,
+ * Quick kinds run in-process (prefs, notify, ask, queue, rename, group, unarchive,
  * a scheduled-only wake, artifact, public_link). Artifact kinds republish
  * the artifacts doc at once, so the web sees a delete or a new link quickly. Lifecycle kinds run as owned children (`babysit
  * __web-op`, see op.js) that outlive the dispatcher; their outcome lands in a
@@ -369,10 +369,17 @@ export const create_dispatcher = ( {
             }, { source: `web`, now } ), { root: threads_root } )
 
             // An unnamed thread is titled from exactly this text, never from the transcript
-            // (which can surface Babysit's own launch prompt as the "first" user turn)
-            if( request.message && !request.name ) update_thread_meta( babysit_id, { first_message: request.message }, { root: threads_root } )
+            // (which can surface Babysit's own launch prompt as the "first" user turn).
+            // A multi-agent submit: every thread of it carries the same group id, and the
+            // prompt even when named (the group's "Add an agent" reuses it; the titler
+            // never titles a named thread)
+            const meta = {
+                ...request.message && ( !request.name || request.group ) ? { first_message: request.message } : {},
+                ...request.group ? { group: request.group } : {},
+            }
+            if( Object.keys( meta ).length ) update_thread_meta( babysit_id, meta, { root: threads_root } )
 
-            const flags = Object.fromEntries( [ `agent`, `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns` ].filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
+            const flags = pick( request, [ `agent`, `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns`, `model`, `effort` ] )
             return {
                 op: { kind: `launch`, workspace, babysit_id, ...flags, ...config_path ? { config_path } : {} },
                 message: `Starting ${ request.name || request.agent }…`,
@@ -493,6 +500,18 @@ export const create_dispatcher = ( {
         case `rename`: {
             const { babysit_id, name } = await rename( request.thread_id, request.name )
             return { message: `Renamed to ${ name }`, ref: { thread_id: request.thread_id, babysit_id } }
+        }
+
+        case `group`: {
+            // Metadata only, like rename: no lifecycle, so closed threads regroup too
+            const { thread_id, group } = request
+            if( !known_thread( thread_id ) ) refuse( `Unknown thread` )
+            // Ungrouping removes the key: one thread leaves, the rest stay grouped
+            update_thread_meta( thread_id, meta => {
+                delete meta.group
+                return group ? { ...meta, group } : meta
+            }, { root: threads_root } )
+            return { message: group ? `Grouped` : `Ungrouped`, ref: { thread_id } }
         }
 
         case `resume`: {

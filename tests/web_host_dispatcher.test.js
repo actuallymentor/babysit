@@ -489,6 +489,49 @@ describe( `dispatcher`, () => {
         expect( read_thread_meta( babysit_id, { root: world.threads_root } ).first_message ).toBe( `the login page loops forever` )
     }, 20_000 )
 
+    it( `a grouped launch writes the group to thread meta and carries model and effort to the op`, async () => {
+        const world = make_world()
+        world.store.host_request( { kind: `launch`, repo_key: repo_key_for( world.repo ), agent: `codex`, message: `find bugs`, group: `g-find`, model: `gpt-5.5`, effort: `high` }, { request_id: ID( 40 ) } )
+        await world.settle()
+        const { result, ...op } = world.ops.find( entry => entry.kind === `launch` )
+        expect( op ).toEqual( { kind: `launch`, workspace: world.repo, babysit_id: op.babysit_id, agent: `codex`, model: `gpt-5.5`, effort: `high` } )
+        expect( read_thread_meta( op.babysit_id, { root: world.threads_root } ) ).toMatchObject( { first_message: `find bugs`, group: `g-find` } )
+
+        // Named and grouped: the prompt is still kept for "Add an agent"
+        world.store.host_request( { kind: `launch`, repo_key: repo_key_for( world.repo ), agent: `claude`, name: `hunter`, message: `named prompt`, group: `g-find` }, { request_id: ID( 45 ) } )
+        await world.settle()
+        const named = world.ops.find( entry => entry.kind === `launch` && entry.name === `hunter` )
+        // (the world's id seam is fixed, so a distinct prompt proves this launch wrote it)
+        expect( read_thread_meta( named.babysit_id, { root: world.threads_root } ) ).toMatchObject( { first_message: `named prompt`, group: `g-find` } )
+
+        // The child hands model and effort to the agent's own flags (launch_spec.args)
+        const started = []
+        await run_web_op( op, { roots: () => [ world.root ], chdir: () => {}, start: async cmd => started.push( cmd ) && { babysit_id: op.babysit_id } } )
+        expect( started[0].passthrough ).toEqual( [ `--model`, `gpt-5.5`, `-c`, `model_reasoning_effort="high"` ] )
+        expect( started[0].agent ).toBe( `codex` )
+    }, 20_000 )
+
+    it( `groups and ungroups one thread through its meta, metadata only`, async () => {
+        const world = make_world( { records: [ { babysit_id: `b1`, agent: `claude`, original_pwd: `/x`, thread_id: `t1` }, { babysit_id: `b2`, agent: `codex`, original_pwd: `/x`, thread_id: `t2` } ] } )
+        update_thread_meta( `t1`, { name: `kept` }, { root: world.threads_root } )
+        world.store.host_request( { kind: `group`, thread_id: `t1`, group: `g1` }, { request_id: ID( 41 ) } )
+        world.store.host_request( { kind: `group`, thread_id: `t2`, group: `g1` }, { request_id: ID( 42 ) } )
+        world.store.host_request( { kind: `group`, thread_id: `nobody`, group: `g1` }, { request_id: ID( 43 ) } )
+        await world.settle()
+        expect( read_receipt( ID( 41 ), { root: world.host_root } ) ).toMatchObject( { state: `done`, message: `Grouped` } )
+        expect( read_receipt( ID( 43 ), { root: world.host_root } ) ).toMatchObject( { state: `failed`, message: `Unknown thread` } )
+        expect( read_thread_meta( `t1`, { root: world.threads_root } ) ).toMatchObject( { name: `kept`, group: `g1` } )
+
+        // Ungroup pulls one thread out; the other stays grouped
+        world.store.host_request( { kind: `group`, thread_id: `t1` }, { request_id: ID( 44 ) } )
+        await world.settle()
+        expect( read_receipt( ID( 44 ), { root: world.host_root } ) ).toMatchObject( { state: `done`, message: `Ungrouped` } )
+        expect( `group` in read_thread_meta( `t1`, { root: world.threads_root } ) ).toBe( false )
+        expect( read_thread_meta( `t1`, { root: world.threads_root } ).name ).toBe( `kept` )
+        expect( read_thread_meta( `t2`, { root: world.threads_root } ).group ).toBe( `g1` )
+        expect( world.ops ).toEqual( [] )
+    } )
+
     it( `refuses a clone launch in a workspace (live kind), but not without clone or in a repo`, async () => {
         // The web root itself holds the repos: a workspace
         const dev = make_directory()

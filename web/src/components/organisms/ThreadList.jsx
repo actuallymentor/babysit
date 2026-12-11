@@ -8,8 +8,9 @@ import { Segmented } from '../atoms/Segmented.jsx'
 import { Switch } from '../atoms/Switch.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { ClosedRow, ThreadRow } from '../molecules/ThreadRow.jsx'
+import { GroupRow } from '../molecules/GroupRow.jsx'
 import { NeedsToggles } from '../molecules/NeedsToggles.jsx'
-import { group_rows, is_loop, nest_forks, row_matcher, row_tier, sort_rows } from '../../modules/triage.js'
+import { cluster_groups, flat_items, group_of, group_rows, is_loop, nest_forks, row_matcher, row_tier, sort_rows } from '../../modules/triage.js'
 import { closed_facts, compile_query } from '../../modules/query.js'
 import { SECTION_VIEWS, group_closed, next_score, patch_section, repo_label, section_view, sort_archive, sort_keys, sort_loops, sort_needs } from '../../modules/sections.js'
 import { use_model } from '../../modules/triage.js'
@@ -351,10 +352,15 @@ export const section_lists = ( model, query = `` ) => {
     const live_match = row_matcher( query )
     const closed_test = compile_query( query )
     const closed_match = thread => closed_test( closed_facts( thread, prefs ) )
+    // A group moves as one: while any member needs you, its siblings join it in Needs you
+    const needy_groups = new Set( model.needs.map( group_of ).filter( Boolean ) )
     const needs_ids = new Set( model.needs.map( row => row.thread_id ) )
+    const siblings = model.active.filter( row => !needs_ids.has( row.thread_id ) && needy_groups.has( group_of( row ) ) )
+    siblings.forEach( row => needs_ids.add( row.thread_id ) )
     const visible = row => !needs_ids.has( row.thread_id ) && live_match( row )
     return {
-        needs: sort_needs( model.needs.filter( live_match ), section_view( prefs, `needs` ).sort ),
+        // Siblings ride after the ranked needs; clustering pulls them up to their group
+        needs: [ ...sort_needs( model.needs.filter( live_match ), section_view( prefs, `needs` ).sort ), ...siblings.filter( live_match ) ],
         threads: sort_rows( model.active.filter( row => visible( row ) && !is_loop( row.session ) ), prefs.view.sort ),
         loops: sort_loops( model.loops.filter( visible ), sort_rows, section_view( prefs, `loops` ).sort ),
         archive: sort_archive( model.archive.filter( closed_match ), section_view( prefs, `archive` ).sort ),
@@ -500,7 +506,8 @@ export function ThreadList( { new_thread } ) {
     // folded sections and folded repo groups are out of reach
     // While searching, folds step aside (kept for later) so no hit hides in a folded repo
     const folds = query ? NO_FOLDS : folded
-    const shown = ( section, groups ) => groups.filter( group => !views[ section ].group_repo || !folds.has( `${ section }:${ group.key }` ) ).flatMap( group => group.rows )
+    // Clustered as drawn: a group's members walk together
+    const shown = ( section, groups ) => groups.filter( group => !views[ section ].group_repo || !folds.has( `${ section }:${ group.key }` ) ).flatMap( group => flat_items( cluster_groups( group.rows ) ) )
     const order = [
         ...needs_open.open ? shown( `needs`, needs_groups ) : [],
         ...threads_open.open ? shown( `threads`, thread_groups ) : [],
@@ -524,8 +531,11 @@ export function ThreadList( { new_thread } ) {
         selected: selection.includes( row.thread_id ),
         selecting,
     } )
-    // Live rows of one section; grouped rows drop their repo chip
-    const live_rows = ( section, context ) => rows => <ul>{ rows.map( row => <ThreadRow key={ row.thread_id } { ...row_props( row, views[ section ].group_repo ? `grouped` : context ) } /> ) }</ul>
+    // Live rows of one section; grouped rows drop their repo chip. Thread groups
+    // cluster at their first member: a header with the agents nested under it
+    const live_rows = ( section, context ) => rows => <ul>{ cluster_groups( rows ).map( item => item.group
+        ? <GroupRow group={ item.group } key={ item.key } row_props={ row_props } rows={ item.rows } />
+        : <ThreadRow key={ item.thread_id } { ...row_props( item, views[ section ].group_repo ? `grouped` : context ) } /> ) }</ul>
     const groups_of = section => ( { section, grouped: views[ section ].group_repo, folded: folds, toggle_fold: query ? null : toggle_fold } )
     const tools = section => <SectionTools id={ section } prefs={ prefs } selecting={ selecting } toggle_selecting={ toggle_selecting } />
 
@@ -536,7 +546,7 @@ export function ThreadList( { new_thread } ) {
         { /* Needs you: only when something does; Priority = the server's rank (ask > stuck > auth > finished > dry) */ }
         { needs.length > 0 && <CornerSection aria-labelledby="needs-heading">
             <details { ...needs_open }>
-                <summary id="needs-heading">Needs you <Count>{ needs.length }</Count><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></summary>
+                <summary id="needs-heading">Needs you <Count>{ needs.filter( row => row.needs ).length || needs.length }</Count><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></summary>
                 <RepoGroups { ...groups_of( `needs` ) } groups={ needs_groups } render={ live_rows( `needs`, `needs` ) } />
             </details>
             <Corner><NeedsToggles />{ tools( `needs` ) }</Corner>

@@ -57,6 +57,8 @@ const HOST_REQUIRED = {
     recover: [ `babysit_id` ],
     dismiss: [ `babysit_id` ],
     rename: [ `thread_id`, `name` ],
+    // Thread groups: with `group` join it, without leave the current one
+    group: [ `thread_id` ],
     prefs: [ `patch` ],
     notify: [ `thread_id`, `level` ],
     ask: [ `ask_id`, `op` ],
@@ -363,6 +365,40 @@ SEEDS.push( {
     summary: `Loop that triages the issue inbox every hour.`, plan: [ [ `Triage new issues`, true ] ],
 } )
 
+// ── Thread groups ───────────────────────────────────────────────────
+// One multi-agent submit: the same prompt in three agents, one group id.
+// Claude asks, Codex works, Antigravity is done and read
+const GROUP_PROMPT = `Find bugs in this repository`
+const GROUP_ID = `g-find-bugs`
+const group_seed = fields => ( {
+    title: GROUP_PROMPT, repo: `babysit`, group: GROUP_ID, first_message: GROUP_PROMPT, account: `main`, modifiers: [ `yolo` ],
+    plan: [ [ `Read the code`, true ], [ `List suspects`, false ] ],
+    ...fields,
+} )
+SEEDS.push(
+    group_seed( {
+        id: `bs-grp-claude`, thread: `th-grp-claude`, name: `find-bugs-claude`, agent: `claude`, model: `opus`, effort: `high`, account: `work`,
+        activity: `idle`, needs: `ask`, ready: true, unread: true, opened: 35, active: 10,
+        last_message: `Two suspects so far: a race in the queue claim and an unchecked JSON parse. Fix them now, or keep looking and report first?`,
+        preview: `Asked whether to fix the two suspects now or report first`,
+        summary: `Hunting bugs; found two suspects and asked how to proceed.`,
+    } ),
+    group_seed( {
+        id: `bs-grp-codex`, thread: `th-grp-codex`, name: `find-bugs-codex`, agent: `codex`, model: `gpt-6.1`, effort: `high`,
+        activity: `running`, opened: 35, active: 1,
+        last_message: `Reading src/threads for unguarded state writes.`, preview: `Reading src/threads for unguarded state writes`,
+        summary: `Hunting bugs; scanning the thread runtime.`,
+    } ),
+    group_seed( {
+        id: `bs-grp-agy`, thread: `th-grp-agy`, name: `find-bugs-antigravity`, agent: `antigravity`, model: `gemini-3-pro`, effort: `medium`,
+        activity: `idle`, ready: true, opened: 35, active: 15,
+        last_message: `Done: one off-by-one in the history cap, with a failing test and a fix on a branch.`,
+        preview: `Found an off-by-one in the history cap`,
+        summary: `Finished: one bug found and fixed on a branch.`,
+        plan: [ [ `Read the code`, true ], [ `List suspects`, true ] ],
+    } ),
+)
+
 // Counting loops: minutes to the next run and the wait (queue.loop_at / loop_idle_s).
 // bs-wait waits on background work, so like a real monitor it publishes no countdown
 const LOOP_TIMERS = { 'bs-triage': { next: 56, wait_s: 3_600 } }
@@ -394,6 +430,8 @@ const build_session = ( seed, now ) => {
 
     return {
         session_id: seed.id, babysit_id: seed.id, thread_id: seed.thread, forked_from: seed.forked_from || null,
+        // Thread group + launch prompt (thread meta on the host)
+        group: seed.group || null, first_message: seed.first_message || null,
         epoch: `ep-${ seed.id }`, name: seed.name, title: seed.title,
         agent: seed.agent, model: seed.model, effort: seed.effort, account: seed.account, modifiers: seed.modifiers,
         // Restart-sheet prefill; legacy monitors publish none
@@ -588,6 +626,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
     const asks = [
         { id: `ask-density`, repo_key: `babysit`, repo_name: `babysit`, thread_id: `th-ask`, babysit_id: `bs-ask`, agent: `claude`, text: `Should compact density be the default on desktop, or comfortable?`, created_at: iso( now, 6 ), status: `open`, artifact_id: PAGE_ID },
         { id: `ask-tokens`, repo_key: `dolist`, repo_name: `dolist`, thread_id: `th-wait`, babysit_id: `bs-wait`, agent: `codex`, text: `The nightly loop wants to bump React to 20 (major). OK to include majors, or patch/minor only?`, created_at: iso( now, 50 ), status: `open` },
+        { id: `ask-group`, repo_key: `babysit`, repo_name: `babysit`, thread_id: `th-grp-claude`, babysit_id: `bs-grp-claude`, agent: `claude`, text: `Two suspects so far: a race in the queue claim and an unchecked JSON parse. Fix them now, or keep looking and report first?`, created_at: iso( now, 10 ), status: `open` },
         { id: `ask-old`, repo_key: `couchcaster`, repo_name: `couchcaster`, thread_id: `th-stuck`, babysit_id: `bs-stuck`, agent: `codex`, text: `Use NTP or the cast device clock as the source of truth?`, created_at: iso( now, 8 * 60 ), status: `resolved`, response: `Device clock.`, delivery: { state: `delivered` } },
     ]
 
@@ -601,8 +640,8 @@ const seed_state = ( { no_roots = false } = {} ) => {
         public: seed_public( now, artifacts ),
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link` ],
-            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `long_notes`, `snooze` ],
+            host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `long_notes`, `snooze`, `groups`, `launch_model` ],
             env_groups: [
                 { title: `GitHub`, keys: [ `GH_TOKEN`, `GITHUB_USER` ], default: true },
                 { title: `Cloudflare`, keys: [ `CF_API_TOKEN` ], default: true },
@@ -648,11 +687,13 @@ const SUMMARY_KEYS = [
     `activity`, `actions`, `last_opened`, `parked`, `status`, `title`, `unread`,
     `babysit_id`, `blocked`, `capabilities`, `needs`, `loop`, `question`, `ready`, `stats`, `summary`, `thread_id`, `versions`,
     `agent`, `attachment`, `container`, `directory`, `workspace`, `epoch`, `modifiers`, `launch`, `name`, `revision`, `session_id`,
-    `model`, `effort`, `account`, `repo_key`, `workspace_kind`, `forked_from`, `preview`, `started_at`, `last_activity_at`,
+    `model`, `effort`, `account`, `repo_key`, `workspace_kind`, `forked_from`, `group`, `preview`, `started_at`, `last_activity_at`,
 ]
 
 const summarize = session => ( {
     ...Object.fromEntries( SUMMARY_KEYS.map( key => [ key, session[ key ] ] ) ),
+    // As the server: list rows carry the launch prompt only for grouped threads
+    first_message: session.group ? session.first_message : null,
     queue: { count: session.queue.items.length, paused: session.queue.paused, next_at: session.queue.next_at, loop_at: session.queue.loop_at, loop_idle_s: session.queue.loop_idle_s, uncertain: session.queue.items.filter( item => item.state === `uncertain` ).length },
     updated_at: new Date().toISOString(),
 } )
@@ -861,8 +902,10 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             const name = body.name || `${ repo.name }-${ id.slice( 3, 7 ) }`
             const seed = {
                 id, thread: thread_id, name, title: body.message?.split( `\n` )[ 0 ].slice( 0, 60 ) || `New thread`, repo: repo.key,
-                agent: body.agent, model: body.agent === `claude` ? `opus` : body.agent === `codex` ? `gpt-6.1` : `kimi-k2`, effort: `medium`,
+                agent: body.agent, model: body.model || ( body.agent === `claude` ? `opus` : body.agent === `codex` ? `gpt-6.1` : `kimi-k2` ), effort: body.effort || `medium`,
                 account: body.account || ( body.agent === `codex` ? `main` : `personal` ),
+                // A multi-agent submit: each launch carries the same group id
+                group: body.group || null, first_message: body.message || null,
                 modifiers: [ body.mode !== `regular` && body.mode, body.yolo && `yolo`, body.clone && `clone`, body.loop && `loop`, body.docker === false && `no-docker` ].filter( Boolean ),
                 activity: `running`, opened: 0, active: 0, last_message: ``, preview: `Just launched`, summary: `Just launched.`, plan: [],
                 ...body.loop && { queue: [ { id: randomUUID(), text: `Continue with LOOP.md`, trigger: `repeat`, busy: `wait`, state: `pending`, source: `loop` } ] },
@@ -963,6 +1006,17 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             state.sessions.filter( ( { thread_id } ) => thread_id === body.thread_id ).forEach( session => session.name = body.name )
             if( state.threads[ body.thread_id ] ) state.threads[ body.thread_id ].name = body.name
             return { message: `Renamed to ${ body.name }`, sessions: true, threads: [ body.thread_id ] }
+        }
+
+        // Join a group, or (no `group`) leave it: live sessions, the thread doc and history alike
+        if( body.kind === `group` ) {
+            const group = body.group || null
+            const known = state.sessions.some( ( { thread_id } ) => thread_id === body.thread_id ) || state.threads[ body.thread_id ] || state.fleet.history.some( ( { thread_id } ) => thread_id === body.thread_id )
+            if( !known ) throw failure( 404, `Unknown thread` )
+            state.sessions.filter( ( { thread_id } ) => thread_id === body.thread_id ).forEach( session => session.group = group )
+            if( state.threads[ body.thread_id ] ) state.threads[ body.thread_id ].group = group
+            state.fleet.history.filter( ( { thread_id } ) => thread_id === body.thread_id ).forEach( closed => closed.group = group )
+            return { message: group ? `Grouped` : `Ungrouped`, sessions: true, host: [ `fleet` ], threads: [ body.thread_id ] }
         }
 
         if( body.kind === `prefs` ) {

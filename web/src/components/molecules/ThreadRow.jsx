@@ -16,7 +16,7 @@ import { use_swipe } from '../../hooks/use_swipe.js'
 
 // State edge: 3px in the row's state color, dashed while waiting. The glyph
 // and the state word carry the meaning; the edge only makes it scannable
-const EDGES = {
+export const EDGES = {
     ask: `var(--warning)`, auth: `var(--warning)`, dry: `var(--warning)`, waiting: `var(--warning)`,
     stuck: `var(--danger)`,
     done: `var(--success)`, turn: `var(--success)`,
@@ -237,7 +237,7 @@ const row_facts = ( row, { title, word } ) => {
  * @param {boolean} [props.cursor] - Keyboard cursor sits here
  * @param {boolean} [props.selecting] - Bulk selection mode
  * @param {boolean} [props.selected] - Part of the bulk selection
- * @param {string} [props.context=`list`] - `needs`, `list` or `grouped` (no repo)
+ * @param {string} [props.context=`list`] - `needs`, `list`, `grouped` (no repo) or `member` (of a thread group: agent name, no repo)
  */
 export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor = false, selecting = false, selected = false, context = `list` } ) {
 
@@ -268,7 +268,10 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
     // The colored edge says "look here": a snoozed row shouldn't, its glyph keeps the real state
     const edge = row.snoozed ? `idle` : state
     const title = row.title || row.name
-    const show_repo = context !== `grouped` && Boolean( row.repo )
+    // A group member goes by its agent: the group header above carries the shared title
+    const member = context === `member`
+    const label = member ? [ AGENT_NAMES[ session?.agent ] || session?.agent, session?.model ].filter( Boolean ).join( ` · ` ) : title
+    const show_repo = ![ `grouped`, `member` ].includes( context ) && Boolean( row.repo )
 
     // What the row no longer prints: the hover tooltip and the link's accessible name
     // A loop's unread need is dropped from its glyph: the words follow the glyph.
@@ -312,7 +315,7 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
                     : <StatusGlyph hollow={ Boolean( row.snoozed ) || row.inactive && !row.needs } state={ state } /> }
                 <Top $unread={ session?.unread }>
                     { row.depth > 0 && <CornerDownRight aria-hidden="true" strokeWidth={ 1.5 } /> }
-                    <strong>{ title }</strong>
+                    <strong>{ label }</strong>
                     { row.note && <NoteMark aria-hidden="true" data-note-mark><StickyNote strokeWidth={ 1.75 } /></NoteMark> }
                     { show_repo && <Repo>{ row.repo }</Repo> }
                     { /* Snoozed: the wake chip is the one clock; the ring keeps the loop's */ }

@@ -278,3 +278,15 @@ export const bulk = async ( kind, sessions ) => {
     const done = await runners[ kind ]()
     if( done !== false ) set_ui( { selection: [] } )
 }
+
+// ── Thread groups (host kind `group`) ──────────────────────────────
+
+/**
+ * Take one thread out of its group (or move it into one): the rest stay grouped.
+ * @param {string} thread_id
+ * @param {string|null} [group] - Group id to join; none = leave the group
+ */
+export const set_group = ( thread_id, group = null ) => host( `group`, { thread_id, ...group && { group } }, group ? `Add to group` : `Remove from group` ).catch( report )
+
+/** Dissolve a group: every member becomes a plain thread. */
+export const ungroup_all = members => members.forEach( row => set_group( row.thread_id ) )

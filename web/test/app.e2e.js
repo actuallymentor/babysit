@@ -113,7 +113,10 @@ const context_menu = async ( page, selector ) => {
     for( let attempt = 0; ; attempt++ ) {
         try {
             // A retry after a node swap: the first click may have opened the menu already
-            if( !attempt || !await page.$( `[role=menu]` ) ) await page.click( selector, { button: `right` } )
+            if( !attempt || !await page.$( `[role=menu]` ) ) {
+                await page.waitForSelector( selector, { visible: true } )
+                await page.click( selector, { button: `right` } )
+            }
             return await page.waitForSelector( `[role=menu]`, { visible: true } )
         } catch ( error ) {
             // Only a node swapped mid-click is retried: a late menu must not get a second right-click
@@ -124,7 +127,7 @@ const context_menu = async ( page, selector ) => {
 
 // Where we're at lives in the thread page's ⋯ menu, ungrouped at the top
 const open_where = async page => {
-    await page.click( `[aria-label="Thread actions"]` )
+    await click_menu( page, `[aria-label="Thread actions"]` )
     await click_menu( page, `[role="menu"] [data-item="where"]` )
 }
 
@@ -146,9 +149,10 @@ try {
 
     await step( `triage: needs-you ranking, open, e marks read and moves on`, async () => {
         await go( page, `/` )
-        await page.waitForFunction( () => document.title === `(6) Babysit` )
+        await page.waitForFunction( () => document.title === `(7) Babysit` )
         const needs = await page.$$eval( `#needs-heading + ul [data-thread]`, items => items.map( item => item.dataset.thread ) )
-        assert.deepEqual( needs, [ `th-question`, `th-ask`, `th-stuck`, `th-limit`, `th-done`, `th-dry` ] )
+        // A thread group moves as one: Claude asks, so Codex and Antigravity sit with it under its header
+        assert.deepEqual( needs, [ `th-question`, `th-ask`, `th-grp-claude`, `th-grp-codex`, `th-grp-agy`, `th-stuck`, `th-limit`, `th-done`, `th-dry` ] )
 
         // Unread is only bold on screen: the row's accessible name says it out loud
         const label_of = thread => page.$eval( `#needs-heading + ul [data-thread="${ thread }"] a`, link => link.getAttribute( `aria-label` ) )
@@ -187,7 +191,7 @@ try {
         assert.equal( await page.$eval( `header button[aria-label="Terminal"]`, button => button.getBoundingClientRect().width ), terminal.width, `pill grew on hover` )
 
         // ⋯ leads with Where we're at and no longer offers Terminal
-        await page.click( `[aria-label="Thread actions"]` )
+        await click_menu( page, `[aria-label="Thread actions"]` )
         assert.equal( await page.$eval( `[role="menu"] [role="menuitem"]`, item => item.dataset.item ), `where` )
         assert.equal( await page.$( `[role="menu"] [data-item="keys"]` ), null )
         await page.keyboard.press( `Escape` )
@@ -241,7 +245,7 @@ try {
 
         // Account, slug and tokens moved behind ⋯ → Organise → Thread info…
         assert.doesNotMatch( await text_of( page, `main header` ), /thread-view-phone/ )
-        await page.click( `[aria-label="Thread actions"]` )
+        await click_menu( page, `[aria-label="Thread actions"]` )
         await page.click( `[role="menu"] [data-group="Organise"]` )
         await page.click( `[role="menu"] [data-item="info"]` )
         await page.waitForFunction( () => document.querySelector( `dialog[open]` )?.textContent.includes( `thread-view-phone` ) )
@@ -827,7 +831,7 @@ try {
 
     await step( `artifacts: header pill + ⋯ list the thread's artifacts, newest first; Delete confirms and posts`, async () => {
         await go( page, `/t/th-ask` )
-        await page.click( `[aria-label="Thread actions"]` )
+        await click_menu( page, `[aria-label="Thread actions"]` )
         await page.waitForSelector( `[role="menu"] [data-item="artifacts"]` )
         await page.keyboard.press( `Escape` )
         await page.click( `[aria-label="Artifacts (3)"]` )
@@ -956,7 +960,7 @@ try {
         // By keyboard: focus lands on the checked agent, ↓ walks, Enter picks, focus returns to the trigger
         await page.focus( `dialog button[aria-label^="Agent"]` )
         await page.keyboard.press( `Enter` )
-        await page.waitForFunction( () => document.activeElement?.getAttribute( `role` ) === `menuitemradio` && document.activeElement.textContent.includes( `Claude` ) )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `role` ) === `radio` && document.activeElement.textContent.includes( `Claude` ) )
         await page.keyboard.press( `ArrowDown` )
         await page.keyboard.press( `Enter` )
         await page.waitForFunction( () => document.querySelector( `dialog button[aria-label^="Agent"]` ).textContent.includes( `Codex` ) )
@@ -1069,9 +1073,15 @@ try {
         assert.equal( launch.body.dns, `google` )
     } )
 
-    // Switch chips in the open; Devices = every kind, kinds show while it is not all
-    const switches = tab => tab.$$eval( `dialog [aria-label="Switches"] button`, buttons => buttons.map( button => button.textContent.trim() + ( button.getAttribute( `aria-pressed` ) === `true` ? `*` : `` ) ) )
+    // Switch chips in the open; Devices ▾ holds the kinds (its list's items are not chips)
+    const switches = tab => tab.$$eval( `dialog [aria-label="Switches"] button:not([role^="menuitem"])`, buttons => buttons.map( button => button.textContent.trim() + ( button.getAttribute( `aria-pressed` ) === `true` ? `*` : `` ) ) )
     const press_chip = ( tab, label ) => tab.$$eval( `dialog [role="group"] button`, ( buttons, wanted ) => buttons.find( button => button.textContent.trim().replace( /\d\/4$/, `` ) === wanted ).click(), label )
+    // A kind from Devices ▾ (opened first when shut); the list stays open while picking
+    const pick_kind = async ( tab, label ) => {
+        if( !await tab.$( `dialog[open] [role="menu"][aria-label="Devices"]` ) ) await press_chip( tab, `Devices` )
+        await tab.waitForSelector( `dialog[open] [role="menu"][aria-label="Devices"]` )
+        await tab.$$eval( `dialog[open] [role="menu"][aria-label="Devices"] button`, ( buttons, wanted ) => buttons.find( button => button.textContent.trim() === wanted ).click(), label )
+    }
 
     await step( `new thread sheet: switch chips, Devices folds its kinds, Advanced carries AGENTS.md, ports and env`, async () => {
         await go( page, `/` )
@@ -1079,23 +1089,35 @@ try {
         await page.keyboard.press( `c` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
         await page.keyboard.press( `Enter` )
-        assert.deepEqual( await switches( page ), [ `YOLO*`, `Clone*`, `Loop`, `Docker`, `Devices`, `Android`, `iOS`, `Mac`, `Windows` ] )
+        // Mode lives under Advanced: no Mode control up front while Regular
+        assert.deepEqual( await switches( page ), [ `YOLO*`, `Clone*`, `Loop`, `Docker`, `Devices` ] )
+        assert.equal( await page.$( `dialog [aria-label="Mode"]` ), null )
 
-        // Two kinds: Devices counts them; all four fold into Devices; Devices again clears
-        await press_chip( page, `Android` )
-        await press_chip( page, `Mac` )
-        assert.deepEqual( ( await switches( page ) ).slice( 4 ), [ `Devices2/4`, `Android*`, `iOS`, `Mac*`, `Windows` ] )
-        await press_chip( page, `iOS` )
-        await press_chip( page, `Windows` )
+        // Devices ▾: two kinds count on the chip; all four read as Devices; All clears, All again picks every kind
+        await pick_kind( page, `Android` )
+        await pick_kind( page, `Mac` )
+        assert.deepEqual( ( await switches( page ) ).slice( 4 ), [ `Devices2/4*` ] )
+        await pick_kind( page, `iOS` )
+        await pick_kind( page, `Windows` )
         assert.deepEqual( ( await switches( page ) ).slice( 4 ), [ `Devices*` ] )
-        await press_chip( page, `Devices` )
-        assert.deepEqual( ( await switches( page ) ).slice( 4 ), [ `Devices`, `Android`, `iOS`, `Mac`, `Windows` ] )
-        await press_chip( page, `Devices` )
+        await pick_kind( page, `All devices` )
+        assert.deepEqual( ( await switches( page ) ).slice( 4 ), [ `Devices` ] )
+        await pick_kind( page, `All devices` )
+        // Escape folds the list, not the sheet
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog [role="menu"][aria-label="Devices"]` ) )
+        assert.ok( await page.$( `dialog[open]` ) )
         // The hint line names the chip last touched
-        assert.match( await text_of( page, `dialog [aria-live="polite"]` ), /Devices · Every device kind/ )
+        assert.match( await text_of( page, `dialog [aria-live="polite"]` ), /Devices · Pick device kinds/ )
 
-        // Advanced: AGENTS.md chip, a port (bad one refused inline), env group off
+        // Advanced: Mode, AGENTS.md chip, a port (bad one refused inline), env group off
         await page.$eval( `dialog [aria-controls="launch-advanced"]`, button => button.click() )
+        // A mode other than Regular shows up front as a chip and in the Advanced summary
+        await click_text( page, `dialog [aria-label="Mode"] [role="radio"]`, `Mudbox` )
+        assert.deepEqual( ( await switches( page ) )[ 0 ], `Mudbox*` )
+        assert.match( await text_of( page, `dialog [aria-controls="launch-advanced"]` ), /Mudbox/ )
+        await click_text( page, `dialog [aria-label="Mode"] [role="radio"]`, `Regular` )
+        assert.deepEqual( ( await switches( page ) )[ 0 ], `YOLO*` )
         await press_chip( page, `No host AGENTS.md` )
         // Ignoring host setup drops ~/.babysitrc too: no env chips; back on for the env pick
         assert.equal( await page.$( `dialog #env-label` ), null )
@@ -1130,6 +1152,57 @@ try {
         assert.equal( launch.body.host, false )
     } )
 
+    await step( `thread groups: + Agent launches one group with per-agent model; sidebar and board cluster it; one member leaves`, async () => {
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading` )
+        // The seeded group: a sidebar header with its agents nested, one board card holding their cards
+        await page.waitForSelector( `aside li[data-group] ul li[data-thread]` )
+        assert.equal( await page.$$eval( `main [role="group"][data-group] [data-member]`, cards => cards.length ), 3 )
+
+        await page.keyboard.press( `c` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
+        await page.keyboard.press( `Enter` )
+        await page.type( `#first-message`, `Audit the CI config` )
+        await page.click( `dialog button[aria-label="Add an agent"]` )
+        // Model and effort show on the pill only once changed
+        await page.click( `dialog button[aria-label="Agent: Claude"]` )
+        await page.type( `dialog input[id^="model-"]`, `sonnet` )
+        await click_text( page, `dialog [role="dialog"] [aria-label="Effort"] [role="radio"]`, `high` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForSelector( `dialog button[aria-label="Agent: Claude, sonnet · high"]` )
+        assert.match( await text_of( page, `dialog button[type="submit"]` ), /Launch 2/ )
+        await click_text( page, `dialog button[type="submit"]`, `Launch 2` )
+
+        const claude = await posted( request => request.body?.kind === `launch` && request.body.message === `Audit the CI config` && request.body.agent === `claude` )
+        const codex = await posted( request => request.body?.kind === `launch` && request.body.message === `Audit the CI config` && request.body.agent === `codex` )
+        assert.ok( claude.body.group )
+        assert.equal( codex.body.group, claude.body.group )
+        assert.equal( claude.body.model, `sonnet` )
+        assert.equal( claude.body.effort, `high` )
+        assert.equal( codex.body.model, undefined )
+        const group = claude.body.group
+        await page.waitForFunction( id => document.querySelectorAll( `aside li[data-group="${ id }"] ul li[data-thread]` ).length === 2, { timeout: 8_000 }, group )
+        await page.waitForFunction( id => document.querySelectorAll( `main [role="group"][data-group="${ id }"] [data-member]` ).length === 2, { timeout: 8_000 }, group )
+
+        // Remove one member: the group of two dissolves into plain threads, nothing else changes.
+        // Once launched: a Starting… row offers no menu
+        await page.waitForFunction( id => {
+            const rows = [ ...document.querySelectorAll( `aside li[data-group="${ id }"] ul li[data-thread]` ) ]
+            return rows.length === 2 && rows.every( row => row.querySelector( `[data-thread-menu]` ) )
+        }, { timeout: 8_000 }, group )
+        // By selector, not handle: rows re-render as the launches settle
+        const thread_id = await page.$eval( `aside li[data-group="${ group }"] ul li[data-thread]`, node => node.dataset.thread )
+        // The ⋯ shows on hover; clicked directly (the sidebar may have it scrolled under the fold)
+        await page.$eval( `aside li[data-thread="${ thread_id }"] [data-thread-menu] [aria-haspopup="menu"]`, button => button.click() )
+        await click_text( page, `[role="menuitem"]`, `Organise` )
+        await click_text( page, `[role="menuitem"]`, `Remove from group` )
+        const removal = await posted( request => request.body?.kind === `group` && request.body.thread_id === thread_id )
+        assert.equal( removal.body.group, undefined )
+        await page.waitForFunction( id => !document.querySelector( `aside li[data-group="${ id }"]` ), { timeout: 8_000 }, group )
+        // The seeded group is untouched
+        assert.equal( await page.$$eval( `main [role="group"][data-group] [data-member]`, cards => cards.length ), 3 )
+    } )
+
     await step( `restart opens a sheet prefilled with the session; Enter restarts with the picks`, async () => {
         await go( page, `/t/th-question` )
         await page.waitForSelector( `[aria-label="Timeline"]` )
@@ -1141,12 +1214,14 @@ try {
         await page.waitForSelector( `dialog[open] [aria-label="Switches"]` )
         assert.match( await text_of( page, `dialog[open] h2` ), /Restart · Pick a database/ )
         // Clone and runtime are fixed: no Clone chip, no Sandbox
-        assert.deepEqual( await switches( page ), [ `YOLO*`, `Loop`, `Docker`, `Devices`, `Android`, `iOS`, `Mac`, `Windows` ] )
+        assert.deepEqual( await switches( page ), [ `YOLO*`, `Loop`, `Docker`, `Devices` ] )
+        await page.$eval( `dialog[open] [aria-controls="launch-advanced"]`, button => button.click() )
         assert.doesNotMatch( await text_of( page, `dialog[open] [aria-label="Mode"]` ), /Sandbox/ )
         await page.waitForFunction( () => document.activeElement?.textContent.trim() === `Restart` )
 
         await press_chip( page, `Docker` )
-        await press_chip( page, `Mac` )
+        await pick_kind( page, `Mac` )
+        await page.keyboard.press( `Escape` )
         await page.$eval( `dialog[open] input[role="switch"]`, input => input.click() )
         await page.$eval( `dialog[open] button[type="submit"]`, button => button.focus() )
         await page.keyboard.press( `Enter` )
@@ -1208,9 +1283,9 @@ try {
         assert.equal( host_posts( `launch` ).length, launches )
         // Escape with a menu open closes the menu only: the sheet and its text stay
         await page.click( `dialog button[aria-label^="Agent"]` )
-        await page.waitForSelector( `dialog [role="menu"][aria-label="Agent"]` )
+        await page.waitForSelector( `dialog [role="dialog"][aria-label="Claude settings"]` )
         await page.keyboard.press( `Escape` )
-        await page.waitForFunction( () => !document.querySelector( `dialog [role="menu"]` ) )
+        await page.waitForFunction( () => !document.querySelector( `dialog [role="dialog"]` ) )
         await wait( 200 )
         assert.ok( await page.$( `dialog[open]` ) )
         assert.match( await page.$eval( `#first-message`, box => box.value ), /^Context/ )
@@ -1244,7 +1319,7 @@ try {
     await step( `an open ⋯ menu closes when a shortcut opens the new-thread sheet: Escape then closes the sheet`, async () => {
         await go( page, `/t/th-run` )
         await page.waitForSelector( `[aria-label="Thread actions"]` )
-        await page.click( `[aria-label="Thread actions"]` )
+        await click_menu( page, `[aria-label="Thread actions"]` )
         await page.waitForFunction( () => document.activeElement?.closest( `[role="menu"]` ) )
         await page.keyboard.press( `c` )
         await page.waitForSelector( `dialog[open]` )
@@ -1589,7 +1664,7 @@ try {
 
     await step( `close always confirms (thread menu)`, async () => {
         const open_close = async () => {
-            await page.click( `[aria-label="Thread actions"]` )
+            await click_menu( page, `[aria-label="Thread actions"]` )
             await click_text( page, `[role="menuitem"]`, `Close` )
         }
         await go( page, `/t/th-done` )
@@ -1838,9 +1913,10 @@ try {
 
         // Needs you, Threads and Loops fold; the Loops icon matches the other headings
         for( const id of [ `needs-heading`, `threads-heading`, `loops-heading` ] ) {
-            await page.click( `#${ id }` )
+            // Near the heading's start: its corner tools sit over the right half (more so with a scrollbar)
+            await page.click( `#${ id }`, { offset: { x: 24, y: 12 } } )
             assert.equal( await page.$eval( `#${ id }`, summary => summary.parentElement.open ), false, `${ id } folds` )
-            await page.click( `#${ id }` )
+            await page.click( `#${ id }`, { offset: { x: 24, y: 12 } } )
             assert.equal( await page.$eval( `#${ id }`, summary => summary.parentElement.open ), true, `${ id } unfolds` )
         }
         assert.equal( await page.$eval( `#loops-heading svg`, icon => Math.round( icon.getBoundingClientRect().width ) ), 14 )
@@ -1984,7 +2060,7 @@ try {
     await step( `archive confirm says what is kept`, async () => {
         await go( page, `/t/th-run` )
         await page.waitForSelector( `[aria-label="Thread actions"]` )
-        await page.click( `[aria-label="Thread actions"]` )
+        await click_menu( page, `[aria-label="Thread actions"]` )
         await click_text( page, `[role="menuitem"]`, `Archive` )
         await page.waitForSelector( `dialog[open] [data-confirm]` )
         assert.match( await text_of( page, `dialog[open]` ), /Closes the session and frees its memory\. Keeps the clone, transcript, queue, pins and labels; wake it any time\./ )
@@ -2015,7 +2091,7 @@ try {
     await step( `⋯ → Add note… opens the editor`, async () => {
         await go( page, `/t/th-stuck` )
         await page.waitForSelector( `[aria-label="Thread actions"]` )
-        await page.click( `[aria-label="Thread actions"]` )
+        await click_menu( page, `[aria-label="Thread actions"]` )
         await page.click( `[role="menu"] [data-group="Organise"]` )
         await click_text( page, `[role="menuitem"]`, `Add note` )
         await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
@@ -2110,7 +2186,7 @@ try {
         // Its own note: steps reset the fixture, so nothing from earlier steps is relied on
         await page.goto( `${ fixture.origin }/t/th-stuck`, { waitUntil: `networkidle2` } )
         await page.waitForSelector( `[aria-label="Thread actions"]` )
-        await page.click( `[aria-label="Thread actions"]` )
+        await click_menu( page, `[aria-label="Thread actions"]` )
         await page.click( `[role="menu"] [data-group="Organise"]` )
         await click_text( page, `[role="menuitem"]`, `Add note` )
         await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
@@ -2144,7 +2220,7 @@ try {
     await step( `note: leaving the thread before the save pause still saves it`, async () => {
         await go( page, `/t/th-stuck` )
         await page.waitForSelector( `[aria-label="Thread actions"]` )
-        await page.click( `[aria-label="Thread actions"]` )
+        await click_menu( page, `[aria-label="Thread actions"]` )
         await page.click( `[role="menu"] [data-group="Organise"]` )
         await click_text( page, `[role="menuitem"]`, `Add note` )
         await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
@@ -2223,7 +2299,7 @@ try {
         } )
         assert.equal( colors.close, colors.danger )
         assert.notEqual( colors.note, colors.danger )
-        await page.click( `[aria-label="Thread actions"]` )
+        await click_menu( page, `[aria-label="Thread actions"]` )
         const top = await page.$$eval( `[role="menu"] > [role="menuitem"]`, items => items.map( item => item.dataset.item || item.dataset.group ) )
         // th-ask published artifacts: their list sits up front, right after where we're at
         assert.deepEqual( top, [ `where`, `artifacts`, `Organise`, `Session`, `archive`, `close` ] )
