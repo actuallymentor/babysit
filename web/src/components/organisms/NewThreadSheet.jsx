@@ -795,7 +795,9 @@ export function NewThreadSheet( { prefill } ) {
     // One request per agent; a group id ties them together (Add an agent reuses the group's).
     // Built once: the size check measures exactly what Launch sends
     const group_id = useMemo( () => group || new_request_id(), [ group ] )
-    const grouped = can_group && ( several || Boolean( group ) )
+    // Agents already launched from this sheet (a refusal mid-group): the rest still join their group
+    const [ launched, set_launched ] = useState( [] )
+    const grouped = can_group && ( several || Boolean( group ) || launched.length > 0 )
     const base = known_repo && {
         repo_key: known_repo.key,
         ...rich ? request_fields( picked_options ) : legacy_fields( picked_options ),
@@ -865,15 +867,18 @@ export function NewThreadSheet( { prefill } ) {
         set_busy( true )
         try {
             // Stays on this page: the threads show up in the sidebar and board as Starting…
-            // One at a time, so a refusal stops the rest instead of half a group failing silently
-            for( const request of requests ) {
+            // One at a time, so a refusal stops the rest instead of half a group failing silently.
+            // Each launched agent leaves the sheet: a retry sends only the rest, into the same group
+            for( const [ index, request ] of requests.entries() ) {
                 const title = name.trim() || message.trim().split( `\n` )[ 0 ].slice( 0, 80 ) || `New ${ AGENT_NAMES[ request.agent ] } thread`
                 await launch( request, { directory: known_repo.path, title }, `Launch ${ AGENT_NAMES[ request.agent ] } in ${ name.trim() || known_repo.name }` )
+                set_agents( current => current.filter( entry => entry !== agents[ index ] ) )
+                set_launched( current => [ ...current, request.agent ] )
             }
             toast( requests.length > 1 ? `Launching ${ requests.length } agents in ${ known_repo.name }…` : group ? `Adding ${ AGENT_NAMES[ requests[ 0 ].agent ] } to the group…` : `Launching in ${ known_repo.name }…` )
             close()
         } catch ( error ) {
-            toast( `Launch: ${ error.message }`, { error: true } )
+            toast( `Launch: ${ error.message }${ requests.length > 1 ? ` · the agents still here did not launch; launch again to retry them` : `` }`, { error: true } )
         } finally {
             set_busy( false )
         }

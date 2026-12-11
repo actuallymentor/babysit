@@ -1,4 +1,3 @@
-import { memo } from 'react'
 import { Layers } from 'lucide-react'
 import styled from 'styled-components'
 import { EDGES, ThreadRow } from './ThreadRow.jsx'
@@ -47,7 +46,7 @@ const Dots = styled.span`
  * @param {Object[]} props.rows - Member rows, in list order
  * @param {Function} props.row_props - Row → ThreadRow props
  */
-export const GroupRow = memo( ( { group, rows, row_props } ) => {
+export const GroupRow = ( { group, rows, row_props } ) => {
 
     const title = group_title( rows )
     const states = rows.map( glyph_state )
@@ -65,4 +64,4 @@ export const GroupRow = memo( ( { group, rows, row_props } ) => {
         <ul>{ rows.map( row => <ThreadRow key={ row.thread_id } { ...row_props( row ) } context="member" /> ) }</ul>
     </Wrap>
 
-} )
+}

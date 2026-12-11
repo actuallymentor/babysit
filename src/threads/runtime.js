@@ -7,7 +7,7 @@ import { expand_segments, split_segments } from '../babysit/segments.js'
 import { claim_current, claim_deliveries, delivery_text, mark_ask_delivered, mark_asks_dropped, orphaned_claims, read_asks, release_claim, repo_key_for } from '../asks/store.js'
 import { is_host_session, session_original_workspace } from '../sessions/store.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
-import { PROTOCOL, muted_reply } from '../web_bridge/protocol.js'
+import { IDENTIFIER, PROTOCOL, muted_reply } from '../web_bridge/protocol.js'
 import { publish_thread } from '../web_bridge/publish.js'
 import { create_queue_executor, repeat_wait_s, select_queue_item } from '../queue/executor.js'
 import { seed_thread_queue } from '../queue/seed.js'
@@ -784,7 +784,7 @@ export const create_thread_runtime = ( {
                 // `babysit rename` writes the thread meta; follow it without a restart
                 ...meta.name ? { name: String( meta.name ).replace( /[\u0000-\u001f\u007f-\u009f]/gu, `` ).slice( 0, 80 ) } : {},
                 // Thread group (web multi-agent launch, `group` op): meta, so it survives restarts
-                ...meta.group ? { group: meta.group } : {},
+                ...typeof meta.group === `string` && IDENTIFIER.test( meta.group ) ? { group: meta.group } : {},
                 // The person's launch prompt: a group's "Add an agent" launches it again
                 ...typeof meta.first_message === `string` && meta.first_message ? { first_message: meta.first_message } : {},
                 ready,

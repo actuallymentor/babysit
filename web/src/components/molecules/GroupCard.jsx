@@ -17,7 +17,7 @@ const Wrap = styled.div`
 
     > header { align-items: center; display: flex; gap: 0.5rem; min-height: 2rem; min-width: 0; }
     > header > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
-    > header > strong { flex: 1; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > header > strong { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; flex: 1; font-weight: 600; line-height: 1.3; min-width: 0; overflow: hidden; overflow-wrap: anywhere; }
     > header > small { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; }
     > footer { color: var(--muted); font-size: 0.75rem; padding: 0.125rem 0.125rem 0; }
 `

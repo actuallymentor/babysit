@@ -130,7 +130,7 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
             closed_at: latest.closed_at || latest.ended_at || latest.last_used_at || latest.started_at || null,
             summary: meta.summary || null,
             // Thread group (multi-agent launch); meta changes bump meta.rev, so the doc follows
-            group: meta.group || null,
+            group: typeof meta.group === `string` && IDENTIFIER.test( meta.group ) ? meta.group : null,
             launches: launches.map( launch => launch.babysit_id ).reverse(),
             // Counts for the outbox; the items ride on the closed thread doc
             queue: { count: waiting.length, paused: queue.paused === true, uncertain: waiting.filter( item => item.state === `uncertain` ).length, rev: queue.rev || 0 },

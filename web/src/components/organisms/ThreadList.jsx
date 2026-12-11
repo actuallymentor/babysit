@@ -546,7 +546,7 @@ export function ThreadList( { new_thread } ) {
         { /* Needs you: only when something does; Priority = the server's rank (ask > stuck > auth > finished > dry) */ }
         { needs.length > 0 && <CornerSection aria-labelledby="needs-heading">
             <details { ...needs_open }>
-                <summary id="needs-heading">Needs you <Count>{ needs.filter( row => row.needs ).length || needs.length }</Count><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></summary>
+                <summary id="needs-heading">Needs you <Count>{ /* Needy threads only: a group's calm siblings ride along uncounted (fallback: rows without a needs reason) */ needs.filter( row => row.needs ).length || needs.length }</Count><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></summary>
                 <RepoGroups { ...groups_of( `needs` ) } groups={ needs_groups } render={ live_rows( `needs`, `needs` ) } />
             </details>
             <Corner><NeedsToggles />{ tools( `needs` ) }</Corner>

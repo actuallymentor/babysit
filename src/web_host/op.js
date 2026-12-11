@@ -211,7 +211,8 @@ export const run_web_op = async ( op, {
         chdir( workspace )
         const cmd = parse_args( launch_argv( op ) )
         // Model and effort ride the agent's own flags (launch_spec.args), as on a fork
-        const session = await start( { ...cmd, passthrough: fork_agent_args( op ), detached: true, batch: true, babysit_id: op.babysit_id, flags: { ...cmd.flags, yes: true } } )
+        const tuning = fork_agent_args( op )
+        const session = await start( { ...cmd, ...tuning.length && { passthrough: [ ...cmd.passthrough || [], ...tuning ] }, detached: true, batch: true, babysit_id: op.babysit_id, flags: { ...cmd.flags, yes: true } } )
         const babysit_id = session?.babysit_id || op.babysit_id
         return { message: `Started ${ op.name || op.agent }`, ref: { babysit_id, thread_id: session?.thread_id || babysit_id } }
     }

@@ -43,8 +43,11 @@ const utf8 = new TextEncoder()
 export function GroupMessageSheet( { group } ) {
 
     const { rows } = use_model()
-    // Held from the first render: a member that finishes mid-typing still gets its chip
-    const [ members ] = useState( () => group_members( rows, group ).filter( row => !row.pending ) )
+    // The chips are held from the first render (a member that finishes mid-typing keeps its chip);
+    // sessions are read fresh, so a send uses each member's current epoch and live state
+    const [ ids ] = useState( () => group_members( rows, group ).filter( row => !row.pending ).map( row => row.thread_id ) )
+    const [ held ] = useState( () => new Map( group_members( rows, group ).map( row => [ row.thread_id, row ] ) ) )
+    const members = ids.map( id => rows.find( row => row.thread_id === id ) || held.get( id ) )
     const [ picked, set_picked ] = useState( () => new Set( members.map( row => row.thread_id ) ) )
     const [ text, set_text ] = useState( `` )
     const [ busy, set_busy ] = useState( false )
@@ -71,9 +74,12 @@ export function GroupMessageSheet( { group } ) {
             { label: `Message ${ AGENT_NAMES[ session.agent ] || session.agent }` },
         ) ) )
         const failed = results.filter( result => result.status === `rejected` )
+        // Offline: the outbox holds them until the connection is back
+        const queued = results.filter( result => result.value?.queued ).length
         set_busy( false )
         if( failed.length ) return toast( `Message: ${ failed.length } of ${ targets.length } failed · ${ failed[ 0 ].reason?.message || `` }`, { error: true } )
-        toast( `Sent to ${ targets.length } ${ targets.length === 1 ? `agent` : `agents` }` )
+        const count = `${ targets.length } ${ targets.length === 1 ? `agent` : `agents` }`
+        toast( queued ? `Queued for ${ count }: sends when you're back online` : `Sent to ${ count }` )
         close()
     }
 

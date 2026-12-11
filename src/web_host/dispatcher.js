@@ -507,10 +507,7 @@ export const create_dispatcher = ( {
             const { thread_id, group } = request
             if( !known_thread( thread_id ) ) refuse( `Unknown thread` )
             // Ungrouping removes the key: one thread leaves, the rest stay grouped
-            update_thread_meta( thread_id, meta => {
-                delete meta.group
-                return group ? { ...meta, group } : meta
-            }, { root: threads_root } )
+            update_thread_meta( thread_id, ( { group: _left, ...meta } ) => group ? { ...meta, group } : meta, { root: threads_root } )
             return { message: group ? `Grouped` : `Ungrouped`, ref: { thread_id } }
         }
 

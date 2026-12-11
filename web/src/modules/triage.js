@@ -239,7 +239,12 @@ export const group_of = row => row?.session?.group || null
  */
 export const cluster_groups = rows => {
     const members = new Map()
-    rows.forEach( row => group_of( row ) && members.set( group_of( row ), [ ...members.get( group_of( row ) ) || [], row ] ) )
+    rows.forEach( row => {
+        const id = group_of( row )
+        if( !id ) return
+        if( !members.has( id ) ) members.set( id, [] )
+        members.get( id ).push( row )
+    } )
     const placed = new Set()
     return rows.flatMap( row => {
         const id = group_of( row )

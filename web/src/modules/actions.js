@@ -288,5 +288,9 @@ export const bulk = async ( kind, sessions ) => {
  */
 export const set_group = ( thread_id, group = null ) => host( `group`, { thread_id, ...group && { group } }, group ? `Add to group` : `Remove from group` ).catch( report )
 
-/** Dissolve a group: every member becomes a plain thread. */
-export const ungroup_all = members => members.forEach( row => set_group( row.thread_id ) )
+/** Dissolve a group: every member becomes a plain thread. One toast, whatever the outcome. */
+export const ungroup_all = async members => {
+    const results = await Promise.allSettled( members.map( row => host( `group`, { thread_id: row.thread_id }, `Ungroup` ) ) )
+    const failed = results.filter( result => result.status === `rejected` )
+    if( failed.length ) return toast( `Ungroup: ${ failed.length } of ${ members.length } failed · ${ failed[ 0 ].reason?.message || `` }`, { error: true } )
+}
