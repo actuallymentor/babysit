@@ -79,12 +79,14 @@ const composer = screen => {
 
 // Any live Claude composer (empty, drafted, multiline, or numbered draft) sits at
 // the pane bottom between two solid `─` borders with only status rows underneath.
-// Solid-only excludes `╌` Bash permission boxes; bottom-anchoring keeps an earlier
-// framed prompt from hiding a live dialog below it.
+// Solid-only excludes `╌` Bash permission boxes; bottom-anchoring (plus rejecting
+// dialog options/footers below the border) keeps an earlier prompt from hiding a live dialog.
 const composer_visible = screen => {
     const lines = screen.trimEnd().split( `\n` ).slice( -24 )
     const bottom = lines.findLastIndex( line => SOLID_BORDER.test( line ) )
     if( bottom < 2 || lines.length - 1 - bottom > 3 ) return false
+    const below = lines.slice( bottom + 1 ).filter( line => line.trim() )
+    if( below.some( line => /^\s*[❯›]\s*\d+\.\s+\S/.test( line ) || /^\s*Esc to (?:cancel|exit|go back)\b|\bEnter to (?:select|confirm|submit)\b/i.test( line ) ) ) return false
     const top = lines.slice( 0, bottom ).findLastIndex( line => SOLID_BORDER.test( line ) )
     return top >= 0 && /^\s*[❯›]/.test( lines[ top + 1 ] || `` )
 }

@@ -556,7 +556,12 @@ describe( `parse_question: live 220x50 panes (Claude 2.1.333, Codex 0.172, OpenC
         expect( question_of( claude, claude_numbered ) ).toBeNull()
         expect( shows_dialog( claude, claude_numbered ) ).toBe( false )
 
-        // Earlier framed Claude prompt above a live dialog must NOT hide the live dialog
+        // Earlier framed Claude prompt above even a compact 3-line menu must NOT hide the live dialog
+        const claude_stale_compact = `${ rule }\n❯ previous message\n${ rule }\n❯ 1. Yes\n  2. No\nEsc to cancel`
+        expect( claude.screen.composer_visible( claude_stale_compact ) ).toBe( false )
+        expect( question_of( claude, claude_stale_compact ) ).not.toBeNull()
+        expect( shows_dialog( claude, claude_stale_compact ) ).toBe( true )
+
         const claude_stale_composer = `${ rule }\n❯ previous message\n${ rule }\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No\nEnter to confirm · Esc to cancel`
         expect( claude.screen.composer_visible( claude_stale_composer ) ).toBe( false )
         expect( question_of( claude, claude_stale_composer ) ).toMatchObject( { text: `Do you want to proceed?` } )
@@ -574,10 +579,11 @@ describe( `parse_question: live 220x50 panes (Claude 2.1.333, Codex 0.172, OpenC
         const agy_tall = [ rule, `> 1. first line`, ...Array.from( { length: 12 }, ( _, i ) => `line ${ i + 2 }` ), rule, `esc to cancel   auto · Gemini 4 Neon · high` ].join( `\n` )
         expect( antigravity.screen.composer_visible( agy_tall ) ).toBe( true )
 
-        // Codex: idle, drafted, and multiline drafts are composer_visible; dialogs are not
+        // Codex: idle, drafted, numbered draft, and multiline drafts are composer_visible; dialogs are not
         for( const path of [ `codex/idle-placeholder-0.171.txt`, `codex/draft-0.171.txt`, `codex/draft-multiline-blank-first-0.171.txt`, `codex/draft-multiline-placeholder-first-0.171.txt`, `codex/welcome-settled-0.172.txt` ] ) {
             expect( codex.screen.composer_visible( fixture( path ) ) ).toBe( true )
         }
+        expect( codex.screen.composer_visible( `› 1. Fix the parser\n\n  ? for shortcuts` ) ).toBe( true )
 
         // OpenCode: blank, placeholder, and multiline composers are visible; a quoted composer in scrollback above a real question panel never hides the panel
         for( const path of [ `opencode/ready.txt`, `opencode/ready-update-banner.txt`, `opencode/answered-sidebar-1.19.6.txt`, `opencode/composer-short-sidebar-1.19.6.txt` ] ) {

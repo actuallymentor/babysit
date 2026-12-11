@@ -76,15 +76,15 @@ const composer = screen => {
     return rows !== null && empty_composer( rows )
 }
 
-// Any live Codex composer (empty, placeholder, or single/multiline draft) sits
-// above Codex's own composer footer (`? for shortcuts`, `⏎ send`, `context left`),
+// Any live Codex composer (empty, placeholder, or single/multiline/numbered draft)
+// sits above Codex's own composer footer (`? for shortcuts`, `⏎ send`, `context left`),
 // which never appears under request_user_input or trust dialogs.
 const COMPOSER_FOOTER = /(?:\?\s+for shortcuts\b|⏎ send\b|\bcontext left\s*$)/
 const composer_visible = screen => {
     const lines = screen.trimEnd().split( `\n` ).slice( -16 )
     const non_blank = lines.filter( line => line.trim() )
     if( !non_blank.slice( -3 ).some( line => COMPOSER_FOOTER.test( line ) ) ) return false
-    return lines.some( line => /^\s*›(?!\s*\d+\.)/.test( line ) )
+    return lines.some( line => PROMPT.test( line ) )
 }
 
 export const codex_screen = {
