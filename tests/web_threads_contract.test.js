@@ -76,7 +76,7 @@ describe( `web threads protocol`, () => {
     it( `round-trips every host request kind`, () => {
         const { paths, store } = make_store()
         const bodies = [
-            { kind: `launch`, repo_key: `abc123`, agent: `claude`, mode: `regular`, yolo: true, loop: false, name: `api`, message: `start with tests`, preset_id: `p1` },
+            { kind: `launch`, repo_key: `abc123`, agent: `claude`, mode: `regular`, yolo: true, loop: false, name: `api`, message: `start with tests`, preset_id: `p1`, model: `sonnet`, effort: `high` },
             { kind: `close`, babysit_id: `b1`, epoch: `e1` },
             { kind: `resume`, thread_id: `t1` },
             { kind: `recover`, babysit_id: `b1` },
@@ -94,7 +94,7 @@ describe( `web threads protocol`, () => {
             { kind: `rename`, thread_id: `t1`, name: `New name` },
             { kind: `account`, babysit_id: `b1`, epoch: `e1`, account: `work` },
             { kind: `prefs`, patch: { pins: [ `t1` ], view: { sort: `state`, group_repo: true } } },
-            { kind: `prefs`, patch: { prompts: [ { id: `p1`, name: `Keep going`, body: `Keep going` } ], last_prompt: `p1` } },
+            { kind: `prefs`, patch: { prompts: [ { id: `p1`, name: `Keep going`, body: `Keep going` } ], last_prompt: `p1`, last_launch_prompt: `p1` } },
             { kind: `notify`, thread_id: `t1`, level: `mute` },
             { kind: `ask`, ask_id: `a1`, op: `respond`, text: `yes, ship it`, deliver: `now` },
             { kind: `ask`, ask_id: `a2`, op: `dismiss` },

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.45.0 — 2026-12-11
+
+New thread dialog picks model and effort, gets a bit more room, and tracks its saved prompt pill apart from running threads. Web 0.71.0.
+
+### Added
+- Web New thread: select starting model (searchable suggestions per agent or any custom model id) and effort level alongside the chosen agent (`launch` host requests accept `model` and `effort`, gated on `launch_model`)
+
+### Changed
+- Web New thread (and Fork): roomier desktop dialog (`44rem` wide, `60rem` max height, taller message box) so model and effort sit comfortably on one row without cramping
+- Web saved prompts: New thread tracks its own last-used prompt (`last_launch_prompt`, gated on `launch_prompt`) separately from running threads' composer (`last_prompt`)
+
 ## 2.44.2 — 2026-12-11
 
 ### Fixed

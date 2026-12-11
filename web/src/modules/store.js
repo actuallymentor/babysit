@@ -501,24 +501,32 @@ const settle_follows = results => {
 // ── Preferences (host-synced) ───────────────────────────────────────
 
 /**
- * A dispatcher before 2.35 refuses view keys it doesn't know, and every view
- * toggle sends the whole view: leave `loop_countdown` out until the host
- * advertises it, so Sort and Group keep working there.
+ * Strip prefs keys an older dispatcher would reject, based on its advertised
+ * `host_features`.
  * @param {Object} patch - Prefs patch
  * @returns {Object} The patch this host accepts
  */
 const for_host = patch => {
-    if( !patch.view || state.snapshot?.fleet?.host_features?.includes( `loop_countdown` ) ) return patch
-    const view = { ...patch.view }
-    delete view.loop_countdown
-    return { ...patch, view }
+    const features = state.snapshot?.fleet?.host_features || []
+    let next = patch
+    if( next.view && !features.includes( `loop_countdown` ) ) {
+        const view = { ...next.view }
+        delete view.loop_countdown
+        next = { ...next, view }
+    }
+    if( `last_launch_prompt` in next && !features.includes( `launch_prompt` ) ) {
+        const rest = { ...next }
+        delete rest.last_launch_prompt
+        next = rest
+    }
+    return next
 }
 
 /**
  * Patch synced preferences: applied locally at once, then stored on the host.
  * Every top-level key replaces that key, as the host does; `notes` merges per
  * thread (null deletes), `snooze` per thread, `sections` per section and field.
- * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, sections, snooze, report_prompt, prompts, last_prompt, muted
+ * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, sections, snooze, report_prompt, prompts, last_prompt, last_launch_prompt, muted
  */
 export const patch_prefs = patch => {
     // Carry earlier local patches only while the host has not published them yet;

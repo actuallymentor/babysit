@@ -372,7 +372,7 @@ export const create_dispatcher = ( {
             // (which can surface Babysit's own launch prompt as the "first" user turn)
             if( request.message && !request.name ) update_thread_meta( babysit_id, { first_message: request.message }, { root: threads_root } )
 
-            const flags = Object.fromEntries( [ `agent`, `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns` ].filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
+            const flags = Object.fromEntries( [ `agent`, `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns`, `model`, `effort` ].filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
             return {
                 op: { kind: `launch`, workspace, babysit_id, ...flags, ...config_path ? { config_path } : {} },
                 message: `Starting ${ request.name || request.agent }…`,

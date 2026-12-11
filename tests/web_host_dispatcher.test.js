@@ -472,13 +472,28 @@ describe( `dispatcher`, () => {
         expect( fork_agent_args( { agent: `claude`, model: `sonnet`, effort: `max` } ) ).toEqual( [ `--model`, `sonnet`, `--effort`, `max` ] )
     } )
 
-    it( `refuses fork settings that could be read as options, and efforts the agent does not take`, () => {
+    it( `refuses launch and fork settings that could be read as options, and efforts the agent does not take`, () => {
         const world = make_world()
         const fork = fields => world.store.host_request( { kind: `fork`, babysit_id: `b1`, epoch: `e1`, agent: `claude`, ...fields }, { request_id: ID( 310 ) } )
-        for( const model of [ `--dangerously-skip-permissions`, `two words`, `` ] ) expect( () => fork( { model } ) ).toThrow( `Invalid model` )
+        const launch = fields => world.store.host_request( { kind: `launch`, repo_key: repo_key_for( world.repo ), agent: `claude`, ...fields }, { request_id: ID( 311 ) } )
+        for( const model of [ `--dangerously-skip-permissions`, `two words`, `` ] ) {
+            expect( () => fork( { model } ) ).toThrow( `Invalid model` )
+            expect( () => launch( { model } ) ).toThrow( `Invalid model` )
+        }
         expect( () => fork( { effort: `banana` } ) ).toThrow( `Unsupported effort for claude` )
         expect( () => fork( { agent: `codex`, effort: `max` } ) ).toThrow( `Unsupported effort for codex` )
         expect( () => fork( { agent: `opencode`, effort: `high` } ) ).toThrow( `Unsupported effort for opencode` )
+        expect( () => launch( { effort: `banana` } ) ).toThrow( `Unsupported effort for claude` )
+        expect( () => launch( { agent: `codex`, effort: `max` } ) ).toThrow( `Unsupported effort for codex` )
+        expect( () => launch( { agent: `opencode`, effort: `high` } ) ).toThrow( `Unsupported effort for opencode` )
+    } )
+
+    it( `forwards model and effort on a web launch to the child op`, async () => {
+        const world = make_world()
+        world.store.host_request( { kind: `launch`, repo_key: repo_key_for( world.repo ), agent: `codex`, model: `gpt-6.2-astra`, effort: `high` }, { request_id: ID( 316 ) } )
+        await world.settle()
+        const op = world.ops.find( candidate => candidate.kind === `launch` )
+        expect( op ).toMatchObject( { kind: `launch`, agent: `codex`, model: `gpt-6.2-astra`, effort: `high` } )
     } )
 
     it( `an unnamed web launch keeps its first message as the title source`, async () => {
@@ -933,16 +948,23 @@ describe( `__web-op`, () => {
         const root = make_directory()
         const repo = make_repo( root, `app` )
         const started = []
-        const result = await run_web_op( { kind: `launch`, workspace: repo, agent: `claude`, yolo: true, name: `api`, babysit_id: `20261130-120000-aaaaaaaaaaaa` }, {
+        const result = await run_web_op( { kind: `launch`, workspace: repo, agent: `claude`, yolo: true, name: `api`, model: `sonnet`, effort: `high`, babysit_id: `20261130-120000-aaaaaaaaaaaa` }, {
             roots: () => [ root ],
             chdir: () => {},
             start: async cmd => ( started.push( cmd ), { babysit_id: cmd.babysit_id, thread_id: cmd.babysit_id } ),
         } )
-        expect( started[0] ).toMatchObject( { verb: `start`, agent: `claude`, detached: true, batch: true, babysit_id: `20261130-120000-aaaaaaaaaaaa`, flags: { yolo: true, yes: true, name: `api` } } )
+        expect( started[0] ).toMatchObject( { verb: `start`, agent: `claude`, detached: true, batch: true, babysit_id: `20261130-120000-aaaaaaaaaaaa`, passthrough: [ `--model`, `sonnet`, `--effort`, `high` ], flags: { yolo: true, yes: true, name: `api` } } )
         expect( result.ref ).toEqual( { babysit_id: `20261130-120000-aaaaaaaaaaaa`, thread_id: `20261130-120000-aaaaaaaaaaaa` } )
 
+        await run_web_op( { kind: `launch`, workspace: repo, agent: `codex`, model: `gpt-6.2-astra`, effort: `xhigh`, babysit_id: `20261130-120000-bbbbbbbbbbbb` }, {
+            roots: () => [ root ],
+            chdir: () => {},
+            start: async cmd => ( started.push( cmd ), { babysit_id: cmd.babysit_id, thread_id: cmd.babysit_id } ),
+        } )
+        expect( started[1].passthrough ).toEqual( [ `--model`, `gpt-6.2-astra`, `-c`, `model_reasoning_effort="xhigh"` ] )
+
         await expect( run_web_op( { kind: `launch`, workspace: repo, agent: `claude`, babysit_id: `x` }, { roots: () => [], start: async () => started.push( `no` ) } ) ).rejects.toThrow( NO_ROOTS_MESSAGE )
-        expect( started ).toHaveLength( 1 )
+        expect( started ).toHaveLength( 2 )
     } )
 
 } )

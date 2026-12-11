@@ -58,7 +58,7 @@ export const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 // or their own picker labels (`Opus 4.6`, `Opus (1M context)`). Host and server share it.
 export const SETTING_LABEL = /^[\w./:@[\]-][\w ./:@[\]()-]{0,63}$/
 export const setting_label = value => typeof value === `string` && SETTING_LABEL.test( value ) ? value : null
-// A model a fork launches with: one CLI argument, never an option (no leading dash, no spaces)
+// A model a launch or fork starts with: one CLI argument, never an option (no leading dash, no spaces)
 export const LAUNCH_SETTING = /^[\w.@[][\w./:@[\]-]{0,63}$/
 // Reasoning levels each agent's own flag takes (Claude/agy `--effort`, Codex
 // `model_reasoning_effort`); OpenCode has none. NewThreadSheet.jsx mirrors it
@@ -353,12 +353,12 @@ export const muted_reply = ( patterns, text ) => {
  * Validate a preferences patch. Every top-level key replaces that key.
  * `notes` is the exception: it merges per thread, and `null` deletes one.
  * `report_prompt`: custom status report instructions, `null` restores the default.
- * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, report_prompt, prompts, last_prompt, muted }`
+ * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, report_prompt, prompts, last_prompt, last_launch_prompt, muted }`
  * @returns {Object} The patch
  */
 export const validate_prefs_patch = patch => {
 
-    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `report_prompt`, `prompts`, `last_prompt`, `muted`, `snooze` ], `preferences` )
+    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `report_prompt`, `prompts`, `last_prompt`, `last_launch_prompt`, `muted`, `snooze` ], `preferences` )
     if( !Object.keys( patch ).length ) fail( `Empty preferences patch` )
 
     if( patch.pins !== undefined ) {
@@ -443,6 +443,7 @@ export const validate_prefs_patch = patch => {
         if( new Set( patch.muted ).size !== patch.muted.length ) fail( `Duplicate muted reply` )
     }
     if( patch.last_prompt !== undefined && patch.last_prompt !== null && !is_identifier( patch.last_prompt ) ) fail( `Invalid last prompt` )
+    if( patch.last_launch_prompt !== undefined && patch.last_launch_prompt !== null && !is_identifier( patch.last_launch_prompt ) ) fail( `Invalid last launch prompt` )
     if( patch.report_prompt !== undefined && patch.report_prompt !== null ) checked_chars( patch.report_prompt, MAX_REPORT_PROMPT_CHARACTERS, `Report prompt` )
 
     return patch
@@ -500,7 +501,7 @@ export const validate_monitor_request = request => {
 // ── Host requests ───────────────────────────────────────────────────
 
 const HOST_SHAPES = {
-    launch: [ [ `repo_key`, `agent` ], [ `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns`, `message`, `preset_id` ] ],
+    launch: [ [ `repo_key`, `agent` ], [ `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns`, `message`, `preset_id`, `model`, `effort` ] ],
     // Copies a live thread (history + files) into a new one with its own options
     fork: [ [ `babysit_id`, `epoch`, `agent` ], [ `mode`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `model`, `effort` ] ],
     close: [ [ `babysit_id`, `epoch` ], [] ],

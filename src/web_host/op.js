@@ -32,7 +32,7 @@ import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
  * normal CLI code paths non-interactively, and writes its outcome to
  * `op.result` (a host-only file) so a dispatcher restart loses nothing.
  *
- *   launch   { workspace, agent, mode, yolo, clone, loop, docker, name?, account?, dns?, config_path?, babysit_id }
+ *   launch   { workspace, agent, mode, yolo, clone, loop, docker, name?, account?, dns?, model?, effort?, config_path?, babysit_id }
  *   fork     { parent_id, parent_epoch, babysit_id, message_path?, agent, mode, clone, yolo?, loop?, docker?, name?, account?, dns?, model?, effort? }
  *   close    { babysit_id, epoch }
  *   archive  { babysit_id, epoch, thread_id }          close + keep (clone, transcript, queue)
@@ -148,19 +148,21 @@ export const fork_argv = op => [
 ]
 
 /**
- * Agent arguments for a web fork's model and effort, through the agent's own
- * flags. Set as passthrough directly: the CLI parser would mistake Codex's
- * `-c` for a Babysit flag.
- * @param {Object} op - Fork op
+ * Agent arguments for a web launch or fork's model and effort, through the
+ * agent's own flags. Set as passthrough directly: the CLI parser would mistake
+ * Codex's `-c` for a Babysit flag.
+ * @param {Object} op - Launch or fork op
  * @returns {string[]}
  */
-export const fork_agent_args = op => {
+export const agent_launch_args = op => {
     const { flags } = get_agent( op.agent )
     return [
         ...op.model ? flags.model( op.model ) : [],
         ...op.effort && flags.effort ? flags.effort( op.effort ) : [],
     ]
 }
+
+export const fork_agent_args = agent_launch_args
 
 /**
  * Run one operation.
@@ -210,7 +212,8 @@ export const run_web_op = async ( op, {
         const workspace = authorize_workspace( op.workspace, { roots: roots() } )
         chdir( workspace )
         const cmd = parse_args( launch_argv( op ) )
-        const session = await start( { ...cmd, detached: true, batch: true, babysit_id: op.babysit_id, flags: { ...cmd.flags, yes: true } } )
+        const passthrough = [ ...cmd.passthrough, ...agent_launch_args( op ) ]
+        const session = await start( { ...cmd, passthrough, detached: true, batch: true, babysit_id: op.babysit_id, flags: { ...cmd.flags, yes: true } } )
         const babysit_id = session?.babysit_id || op.babysit_id
         return { message: `Started ${ op.name || op.agent }`, ref: { babysit_id, thread_id: session?.thread_id || babysit_id } }
     }

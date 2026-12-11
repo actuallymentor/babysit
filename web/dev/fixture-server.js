@@ -602,7 +602,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
         fleet: {
             version: `2.9.0`,
             host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link` ],
-            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `long_notes`, `snooze` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze` ],
             env_groups: [
                 { title: `GitHub`, keys: [ `GH_TOKEN`, `GITHUB_USER` ], default: true },
                 { title: `Cloudflare`, keys: [ `CF_API_TOKEN` ], default: true },
@@ -861,7 +861,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             const name = body.name || `${ repo.name }-${ id.slice( 3, 7 ) }`
             const seed = {
                 id, thread: thread_id, name, title: body.message?.split( `\n` )[ 0 ].slice( 0, 60 ) || `New thread`, repo: repo.key,
-                agent: body.agent, model: body.agent === `claude` ? `opus` : body.agent === `codex` ? `gpt-6.1` : `kimi-k2`, effort: `medium`,
+                agent: body.agent, model: body.model || ( body.agent === `claude` ? `opus` : body.agent === `codex` ? `gpt-6.1` : `kimi-k2` ), effort: body.effort || `medium`,
                 account: body.account || ( body.agent === `codex` ? `main` : `personal` ),
                 modifiers: [ body.mode !== `regular` && body.mode, body.yolo && `yolo`, body.clone && `clone`, body.loop && `loop`, body.docker === false && `no-docker` ].filter( Boolean ),
                 activity: `running`, opened: 0, active: 0, last_message: ``, preview: `Just launched`, summary: `Just launched.`, plan: [],
