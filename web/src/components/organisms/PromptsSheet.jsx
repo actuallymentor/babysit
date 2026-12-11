@@ -89,9 +89,11 @@ export function PromptsSheet() {
     const save = async () => {
         if( error || saving ) return
         const clean = filled( prompts ).map( ( { id, name, body } ) => ( { id, name: name.trim(), body } ) )
-        // A deleted default falls back to the first prompt (thread and new-thread pills track separately)
+        // A deleted default falls back to the first prompt (thread and new-thread pills track separately;
+        // an unset new-thread pick stays null until the user picks one there)
         const last = clean.some( prompt => prompt.id === prefs.last_prompt ) ? prefs.last_prompt : clean[0]?.id || null
-        const last_launch = clean.some( prompt => prompt.id === prefs.last_launch_prompt ) ? prefs.last_launch_prompt : clean[0]?.id || null
+        const last_launch = prefs.last_launch_prompt === null ? null
+            : clean.some( prompt => prompt.id === prefs.last_launch_prompt ) ? prefs.last_launch_prompt : clean[0]?.id || null
         const separate_launch = Boolean( fleet?.host_features?.includes( `launch_prompt` ) )
         set_saving( true )
         const accepted = await patch_prefs( {

@@ -71,7 +71,7 @@ export const replayable_options = agent => new Map( [
  * Preserve supported execution options; unknown flags block automatic replay.
  * Never save positional prompts or arbitrary flags that may contain secrets.
  */
-const CODEX_EFFORT_CONFIG = /^model_reasoning_effort="?(\w+)"?$/
+const CODEX_EFFORT_CONFIG = /^\s*model_reasoning_effort\s*=\s*"?(\w+)"?\s*$/
 
 export const recovery_arguments = ( agent, args = [], mode = {} ) => {
 

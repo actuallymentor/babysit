@@ -644,16 +644,19 @@ function InlineMenu( { label, items, button = {}, align = `right`, up = false, c
 function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
 
     const [ open, set_open ] = useState( false )
+    // Clicking the chevron shows every suggestion even when a custom model id is typed
+    const [ show_all, set_show_all ] = useState( false )
     const [ active, set_active ] = useState( -1 )
     const ref = useRef( null )
     const input_ref = useRef( null )
     // Suppresses the focus handler when pick()/clear/toggle programmatically returns focus
     const suppress_focus = useRef( false )
-    // Only scroll the highlighted row into view on keyboard movement, not mouse hover
+    // Only scroll the highlighted row into view on keyboard movement
     const scroll_active = useRef( false )
 
     const close_list = () => {
         set_open( false )
+        set_show_all( false )
         set_active( -1 )
     }
     use_outside( open, ref, close_list )
@@ -661,13 +664,14 @@ function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
     // Switching agents clears any stale highlight index
     useEffect( () => {
         set_active( -1 )
+        set_show_all( false )
     }, [ agent ] )
 
     const suggestions = MODELS[ agent ] || []
     const trimmed = value.trim()
     const query = trimmed.toLowerCase()
-    // Picking an already-suggested value still shows the full list so switching is one tap
-    const filtering = Boolean( query ) && !suggestions.includes( trimmed )
+    // Picking an already-suggested value or toggling via the chevron still shows the full list
+    const filtering = !show_all && Boolean( query ) && !suggestions.includes( trimmed )
     const items = useMemo( () => {
         const list = []
         if( !filtering || placeholder.toLowerCase().includes( query ) || `default`.includes( query ) ) {
@@ -733,7 +737,7 @@ function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
         set_active( active < 0 ? delta > 0 ? 0 : items.length - 1 : ( active + delta + items.length ) % items.length )
     }
 
-    return <ModelCombo $invalid={ !valid } onBlur={ event => !ref.current?.contains( event.relatedTarget ) && close_list() } ref={ ref }>
+    return <ModelCombo $invalid={ !valid } onBlur={ event => !ref.current?.contains( event.relatedTarget ) && close_list() } onKeyDown={ keys } ref={ ref }>
         <div>
             <input
                 aria-activedescendant={ list_open && active >= 0 && items[ active ] ? `${ id }-opt-${ active }` : undefined }
@@ -747,13 +751,13 @@ function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
                 onChange={ event => {
                     change( event.target.value )
                     set_open( true )
+                    set_show_all( false )
                     set_active( -1 )
                 } }
                 onClick={ () => set_open( true ) }
                 onFocus={ () => {
                     if( !suppress_focus.current ) set_open( true )
                 } }
-                onKeyDown={ keys }
                 placeholder={ placeholder }
                 ref={ input_ref }
                 role="combobox"
@@ -763,9 +767,12 @@ function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
             />
             { value && <button aria-label="Clear model" onClick={ () => pick( `` ) } onMouseDown={ event => event.preventDefault() } tabIndex={ -1 } title="Use default" type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></button> }
             <button aria-expanded={ list_open } aria-label="Model suggestions" onClick={ () => {
-                const next = !open
-                if( next ) set_open( true )
-                else close_list()
+                if( list_open ) close_list()
+                else {
+                    set_show_all( true )
+                    set_open( true )
+                    set_active( -1 )
+                }
                 focus_silently()
             } } onMouseDown={ event => event.preventDefault() } tabIndex={ -1 } type="button"
             ><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></button>
@@ -781,7 +788,6 @@ function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
                         id={ `${ id }-opt-${ index }` }
                         onClick={ () => pick( item.value ) }
                         onMouseDown={ event => event.preventDefault() }
-                        onMouseEnter={ () => set_active( index ) }
                         role="option"
                         tabIndex={ -1 }
                         type="button"

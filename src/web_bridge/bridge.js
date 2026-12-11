@@ -92,7 +92,7 @@ export const launch_flag = ( args, name ) => {
         const [ flag, ...inline ] = argument.split( `=` )
         if( names.includes( flag ) ) value = inline.length ? inline.join( `=` ) : list[ index + 1 ] ?? value
         // Codex takes effort as a config override
-        const codex = name === `effort` && list[ index - 1 ] === `-c` && argument.match( /^model_reasoning_effort="?(\w+)"?$/ )
+        const codex = name === `effort` && ( list[ index - 1 ] === `-c` || list[ index - 1 ] === `--config` ) && argument.match( /^\s*model_reasoning_effort\s*=\s*"?(\w+)"?\s*$/ )
         if( codex ) [ , value ] = codex
     } )
 
