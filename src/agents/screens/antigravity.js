@@ -28,8 +28,9 @@ const composer_text = screen => {
 }
 
 // agy 1.5.28: a message queued mid-turn swaps the `esc to cancel` footer for
-// this hint, so the shared INTERRUPT scan misses the running turn
-const QUEUED_FOOTER = /^\s*Press up to edit queued messages\b/
+// `Press up to edit queued messages` (key name follows keybindings), so the
+// shared INTERRUPT scan misses the running turn
+const QUEUED_FOOTER = /^\s*Press \S+ to edit queued messages\b/
 
 // Braille spinner frame at column 0 leading the live working row
 // (U+2801+: U+2800 is the blank braille cell some TUIs pad with)
@@ -50,16 +51,24 @@ const spinning = screen => {
     return SPINNER.test( above || `` )
 }
 
+// A turn looks live without its `esc to cancel` hint: queue footer in the
+// bottom rows, or the spinner row above the composer
+const turn_signal = screen => {
+    const rows = screen.trimEnd().split( `\n` )
+    return rows.slice( -8 ).some( row => QUEUED_FOOTER.test( row ) ) || spinning( rows )
+}
+
 // Footer below the composer: `? for shortcuts` when idle (or a custom
 // statusLine's text), `esc to cancel` while a turn runs (shared INTERRUPT scan).
 // A queued message hides that hint. Spinner/queue footer hand off to pane
 // stability (null), never a hard `running`: a live spinner redraws every
 // second, while one frozen by an Escape (no Stop hook) must still go idle
-const activity = ( { screen, lines } ) => {
+const activity = ( { screen } ) => {
 
-    if( lines.some( line => QUEUED_FOOTER.test( line ) ) || spinning( screen ) ) return null
+    const text = screen.join( `\n` )
+    if( turn_signal( text ) ) return null
 
-    return composer_text( screen.join( `\n` ) ) === `` ? `idle` : null
+    return composer_text( text ) === `` ? `idle` : null
 
 }
 
@@ -153,4 +162,4 @@ export const antigravity_screen = {
     control,
 }
 
-export { composer_text, effort_labels }
+export { composer_text, effort_labels, turn_signal }

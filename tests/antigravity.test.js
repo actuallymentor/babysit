@@ -97,6 +97,16 @@ describe( `antigravity screen`, () => {
             expect( agent_status( screen, `antigravity`, 5 ) ).toBe( `idle` )
         }
 
+        // Never type a launch prompt / reset into a busy turn
+        for( const screen of [ queued, spinner_only, footer_only ] ) expect( antigravity.initial_prompt_ready( screen ) ).toBe( false )
+
+        // The edit key follows keybindings
+        expect( agent_activity( footer_only.replace( `Press up`, `Press ctrl+e` ), `antigravity` ) ).toBeNull()
+
+        // A finished reply with indented rows above the composer stays idle
+        const replied = [ `● Ran 1 command`, `  indented reply line`, `    - nested item`, ``, RULE, `>`, RULE, `? for shortcuts` ].join( `\n` )
+        expect( agent_activity( replied, `antigravity` ) ).toBe( `idle` )
+
         // Blank braille padding (U+2800) is not a spinner
         expect( agent_activity( [ `\u2800 padding`, RULE, `>`, RULE, `STATUS` ].join( `\n` ), `antigravity` ) ).toBe( `idle` )
         expect( agent_activity( IDLE, `antigravity` ) ).toBe( `idle` )

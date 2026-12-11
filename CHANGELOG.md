@@ -4,6 +4,7 @@
 
 ### Fixed
 - Antigravity: a running turn with a queued message no longer reads as idle (agy 1.5.28 swaps `esc to cancel` for `Press up to edit queued messages`); the spinner row or queue footer defer to pane motion, so a frozen screen after Escape still goes idle
+- Antigravity: launch prompts and `babysit reset` no longer type into a turn that has a queued message
 
 ## 2.34.2 — 2026-12-09
 
