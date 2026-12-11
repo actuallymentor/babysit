@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.44.3 — 2026-12-11
+
+### Fixed
+- Antigravity: a stale braille line above an indented reply no longer locks an idle session as running; a wrapped `└ Tip` no longer hides the live spinner
+- Antigravity: `/model` readback, the footer model name and `/model`/`/effort` confirmations work while background tasks run (`· N task(s) · /tasks` footer, task box rows)
+- Antigravity: picker hints in old transcript text no longer block launch prompts
+
 ## 2.44.2 — 2026-12-11
 
 ### Fixed

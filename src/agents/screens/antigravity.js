@@ -59,10 +59,25 @@ const QUEUED_FOOTER = /^\s*Press \S+ to edit queued messages\b/
 // is the blank braille cell some TUIs pad with
 const SPINNER = /^[\u2801-\u28FF]\s/
 
-// Rows agy slots between the spinner and the composer: queued messages
-// (`▸ … (alt+m to send immediately)`), a `└ Tip: …` line, their indented
-// wrap continuations, blank padding
-const BELOW_SPINNER = /^\s*(?:▸|└)|^\s|^$/
+// Rows agy slots between the spinner and the composer, all at column 0:
+// a `└ Tip: …` line, queued messages (`▸ … (alt+m to send immediately)`),
+// blank padding. Indented rows count only as wraps of a `▸`/`└` row above
+const spinner_above = rows => {
+    let wrapped = false
+    for( const row of rows.toReversed() ) {
+        if( /^\s*$/.test( row ) ) continue
+        if( /^[▸└]/.test( row ) ) {
+            wrapped = false
+            continue
+        }
+        if( /^\s/.test( row ) ) {
+            wrapped = true
+            continue
+        }
+        return !wrapped && SPINNER.test( row )
+    }
+    return false
+}
 
 /**
  * A live turn whose `esc to cancel` hint is hidden by a queued message: the
@@ -75,8 +90,7 @@ const turn_signal = screen => {
     const box = composer_box( rows )
     if( !box ) return false
     const queued = rows.slice( box.bottom + 1 ).some( row => QUEUED_FOOTER.test( row ) )
-    const above = rows.slice( 0, box.top ).findLast( row => !BELOW_SPINNER.test( row ) )
-    return queued || SPINNER.test( above || `` )
+    return queued || spinner_above( rows.slice( 0, box.top ) )
 }
 
 // Footer below the composer: `? for shortcuts` when idle (or a custom
@@ -104,18 +118,20 @@ const composer_draft = screen => {
 // Readback must be new, not history: the reply lands just above the composer,
 // and either the bottom changed since `before` or the line count grew (a repeat
 // of the same command scrolls the old one up, so the bottom alone can match)
-const bottom = screen => pane_tail( screen.trimEnd(), 8 )
+// 14 rows: a background task box (1.5.29) sits between the reply and the footer
+const bottom = screen => pane_tail( screen.trimEnd(), 14 )
 const count = ( screen, pattern ) => screen.match( new RegExp( pattern.source, `g` ) )?.length || 0
 const fresh = ( before, screen, needle ) => {
     const pattern = typeof needle === `string` ? new RegExp( needle.replace( /[.*+?^${}()|[\]\\]/g, `\\$&` ) ) : needle
     return pattern.test( bottom( screen ) ) && ( !pattern.test( bottom( before ) ) || count( screen, pattern ) > count( before, pattern ) )
 }
 
-// `<Family> · <effort>` at the footer's right edge (absent under a custom statusLine)
+// `<Family> · <effort>` at the footer's right edge (absent under a custom
+// statusLine); agy 1.5.29 appends `· N task(s) · /tasks` while tasks run
 const footer_reads = ( screen, family, effort ) => {
     const footer = screen.trimEnd().split( `\n` ).at( -1 ) || ``
     if( !footer.includes( `·` ) ) return null
-    return footer.includes( family ) && ( !effort || new RegExp( `·\\s*${ effort }\\s*$` ).test( footer ) )
+    return footer.includes( family ) && ( !effort || new RegExp( `·\\s*${ effort }\\s*(?:·|$)` ).test( footer ) )
 }
 
 // Effort labels under the Set Effort slider: `low   medium   high`
