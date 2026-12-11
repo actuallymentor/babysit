@@ -10,7 +10,7 @@ import { LaunchOptions } from '../molecules/LaunchOptions.jsx'
 import { use_menu_keys } from '../molecules/Popover.jsx'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref } from '../../modules/data.js'
 import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
-import { EFFORTS, HOST_AGENTS, MODEL_ID, launch_defaults, legacy_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
+import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, launch_defaults, legacy_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
 import { use_model } from '../../modules/triage.js'
 import { AGENT_NAMES, ago, prompt_hint, shortcut_hint } from '../../modules/format.js'
 
@@ -21,7 +21,7 @@ const Field = styled.div`
     grid-template-columns: minmax(0, 1fr);
 
     > label, > span { font-size: 0.875rem; font-weight: 600; }
-    input[type='text'], textarea {
+    > input[type='text'], > textarea {
         border: 1px solid var(--border);
         border-radius: 0.5rem;
         font: inherit;
@@ -29,8 +29,8 @@ const Field = styled.div`
         padding: 0.5rem 0.75rem;
         width: 100%;
     }
-    textarea { line-height: 1.5; min-height: 8.5rem; resize: vertical; }
-    input:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); outline: 2px solid transparent; }
+    > textarea { line-height: 1.5; min-height: 8.5rem; resize: vertical; }
+    > input:focus, > textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); outline: 2px solid transparent; }
 `
 
 // Closed: a search field (or the picked repo as a chip). Open: the list floats below it.
@@ -170,12 +170,13 @@ const MessageBox = styled.div`
         color: var(--text);
         font: inherit;
         line-height: 1.5;
-        min-height: 8.5rem;
+        min-height: 9.5rem;
         outline: none;
         padding: 0.5rem 0.75rem;
         resize: vertical;
         width: 100%;
     }
+    @media (max-width: 47.99rem) { textarea { min-height: 7.5rem; } }
     /* The box draws the one focus halo */
     textarea:focus-visible { box-shadow: none; }
     > div { align-items: center; display: flex; gap: 0.5rem; padding: 0 0.375rem 0.375rem; }
@@ -228,6 +229,113 @@ const Code = styled.pre`
     font-size: 0.8125rem;
     margin: 0;
     padding: 0.75rem;
+`
+
+// Model combobox: free-type any CLI model id or pick one of the agent's suggestions
+const ModelCombo = styled.div`
+    position: relative;
+
+    > div {
+        align-items: center;
+        border: 1px solid ${ ( { $invalid } ) => $invalid ? `var(--danger)` : `var(--border)` };
+        border-radius: 0.5rem;
+        display: flex;
+        min-height: 2.5rem;
+        padding: 0 0.25rem 0 0.75rem;
+    }
+    > div:focus-within {
+        border-color: ${ ( { $invalid } ) => $invalid ? `var(--danger)` : `var(--accent)` };
+        box-shadow: 0 0 0 5px var(--halo);
+    }
+    > div input {
+        background: transparent;
+        border: 0;
+        color: var(--text);
+        flex: 1;
+        font: inherit;
+        min-height: 2.375rem;
+        min-width: 0;
+        outline: none;
+        padding: 0;
+    }
+    > div input:focus, > div input:focus-visible { border: 0; box-shadow: none; outline: none; }
+    > div button {
+        align-items: center;
+        background: none;
+        border: 0;
+        border-radius: 0.375rem;
+        color: var(--muted);
+        cursor: pointer;
+        display: inline-flex;
+        flex-shrink: 0;
+        height: 2rem;
+        justify-content: center;
+        width: 2rem;
+    }
+    > div button:hover { background: var(--hover); color: var(--text); }
+    > div button svg { height: 1rem; transition: transform 160ms ease; width: 1rem; }
+    > div button[aria-expanded='true'] svg { transform: rotate(180deg); }
+
+    ul {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 0.5rem;
+        box-shadow: 0 10px 28px rgb(0 0 0 / 14%);
+        left: 0;
+        list-style: none;
+        margin: 0.25rem 0 0;
+        max-height: 16.5rem;
+        overflow-y: auto;
+        padding: 0.25rem;
+        position: absolute;
+        right: 0;
+        top: 100%;
+        z-index: 3;
+    }
+    @media (max-width: 47.99rem) {
+        ul { box-shadow: none; max-height: min(12rem, var(--visible, 100dvh) * 0.3); position: static; }
+    }
+    li button {
+        align-items: center;
+        background: none;
+        border: 0;
+        border-radius: 0.375rem;
+        color: var(--text);
+        cursor: pointer;
+        display: flex;
+        font: inherit;
+        gap: 0.5rem;
+        justify-content: space-between;
+        min-height: 2.375rem;
+        padding: 0.25rem 0.5rem;
+        text-align: left;
+        width: 100%;
+    }
+    li button:hover, li button[data-active='true'] { background: var(--hover); }
+    li button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    li button[data-default='true'] span { color: var(--muted); }
+    li button svg { color: var(--primary); flex-shrink: 0; height: 1rem; width: 1rem; }
+`
+
+// Effort: six levels stay one line on a phone, scrolling before they ever wrap
+const Levels = styled.div`
+    align-items: center;
+    display: flex;
+    max-width: 100%;
+    min-height: 2.5rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+
+    button { white-space: nowrap; }
+    @media (max-width: 47.99rem) { button { padding: 0 0.5rem; } }
+`
+
+// Model and effort side by side, wrapping on narrow viewports
+const Row = styled.div`
+    align-items: start;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
 `
 
 const AGENTS = Object.keys( AGENT_NAMES )
@@ -523,6 +631,178 @@ function InlineMenu( { label, items, button = {}, align = `right`, up = false, c
 }
 
 /**
+ * Searchable model combobox: pick from the agent's suggested models or type
+ * any CLI model id. Inline listbox keeps it inside the modal <dialog>.
+ * @param {Object} props
+ * @param {string} props.id - Input id (paired with its <label>)
+ * @param {string} props.agent - Current agent key
+ * @param {string} props.value - Current model value ('' = default)
+ * @param {Function} props.change - Receives the next model value
+ * @param {string} props.placeholder - Shown when empty (also the Default row label)
+ * @param {boolean} props.valid - False marks the input invalid
+ */
+function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
+
+    const [ open, set_open ] = useState( false )
+    // Clicking the chevron shows every suggestion even when a custom model id is typed
+    const [ show_all, set_show_all ] = useState( false )
+    const [ active, set_active ] = useState( -1 )
+    const ref = useRef( null )
+    const input_ref = useRef( null )
+    // Suppresses the focus handler when pick()/clear/toggle programmatically returns focus
+    const suppress_focus = useRef( false )
+    // Only scroll the highlighted row into view on keyboard movement
+    const scroll_active = useRef( false )
+
+    const close_list = () => {
+        set_open( false )
+        set_show_all( false )
+        set_active( -1 )
+    }
+    use_outside( open, ref, close_list )
+
+    // Switching agents clears any stale highlight index
+    useEffect( () => {
+        set_active( -1 )
+        set_show_all( false )
+    }, [ agent ] )
+
+    const suggestions = MODELS[ agent ] || []
+    const trimmed = value.trim()
+    const query = trimmed.toLowerCase()
+    // Picking an already-suggested value or toggling via the chevron still shows the full list
+    const filtering = !show_all && Boolean( query ) && !suggestions.includes( trimmed )
+    const items = useMemo( () => {
+        const list = []
+        if( !filtering || placeholder.toLowerCase().includes( query ) || `default`.includes( query ) ) {
+            list.push( { value: ``, label: placeholder, is_default: true } )
+        }
+        for( const model of suggestions ) {
+            if( !filtering || model.toLowerCase().includes( query ) ) list.push( { value: model, label: model, is_default: false } )
+        }
+        return list
+    }, [ agent, query, filtering, placeholder ] )
+
+    const list_open = open && items.length > 0
+
+    // Keep the keyboard-highlighted option visible inside the scrollable list
+    useEffect( () => {
+        if( !scroll_active.current ) return
+        scroll_active.current = false
+        const list = ref.current?.querySelector( `ul` )
+        const item = list?.querySelector( `[data-active='true']` )
+        if( !list_open || !item ) return
+        const top = item.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop
+        if( top < list.scrollTop ) list.scrollTop = top
+        else if( top + item.offsetHeight > list.scrollTop + list.clientHeight ) list.scrollTop = top + item.offsetHeight - list.clientHeight
+    }, [ active, list_open ] )
+
+    const focus_silently = () => {
+        suppress_focus.current = true
+        input_ref.current?.focus()
+        suppress_focus.current = false
+    }
+
+    const pick = next => {
+        change( next )
+        close_list()
+        focus_silently()
+    }
+
+    const keys = event => {
+        // ⌘/Ctrl+Enter and ⌘/Ctrl+S belong to the form
+        if( event.metaKey || event.ctrlKey ) return
+
+        if( event.key === `Escape` && list_open ) {
+            event.preventDefault()
+            event.stopPropagation()
+            return close_list()
+        }
+        // Bare Enter never submits the form (⌘/Ctrl+Enter launches): pick highlighted option or close the list
+        if( event.key === `Enter` ) {
+            event.preventDefault()
+            if( list_open && active >= 0 && items[ active ] ) return pick( items[ active ].value )
+            return close_list()
+        }
+        if( ![ `ArrowDown`, `ArrowUp` ].includes( event.key ) ) return
+        if( !items.length ) return
+        event.preventDefault()
+        scroll_active.current = true
+        if( !open ) {
+            set_open( true )
+            set_active( event.key === `ArrowDown` ? 0 : items.length - 1 )
+            return
+        }
+        const delta = event.key === `ArrowDown` ? 1 : -1
+        set_active( active < 0 ? delta > 0 ? 0 : items.length - 1 : ( active + delta + items.length ) % items.length )
+    }
+
+    return <ModelCombo $invalid={ !valid } onBlur={ event => !ref.current?.contains( event.relatedTarget ) && close_list() } onKeyDown={ keys } ref={ ref }>
+        <div>
+            <input
+                aria-activedescendant={ list_open && active >= 0 && items[ active ] ? `${ id }-opt-${ active }` : undefined }
+                aria-autocomplete="list"
+                aria-controls={ list_open ? `${ id }-list` : undefined }
+                aria-expanded={ list_open }
+                aria-invalid={ !valid }
+                autoComplete="off"
+                id={ id }
+                maxLength={ 64 }
+                onChange={ event => {
+                    change( event.target.value )
+                    set_open( true )
+                    set_show_all( false )
+                    set_active( -1 )
+                } }
+                onClick={ () => set_open( true ) }
+                onFocus={ () => {
+                    if( !suppress_focus.current ) set_open( true )
+                } }
+                placeholder={ placeholder }
+                ref={ input_ref }
+                role="combobox"
+                spellCheck={ false }
+                type="text"
+                value={ value }
+            />
+            { value && <button aria-label="Clear model" onClick={ () => pick( `` ) } onMouseDown={ event => event.preventDefault() } tabIndex={ -1 } title="Use default" type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></button> }
+            <button aria-expanded={ list_open } aria-label="Model suggestions" onClick={ () => {
+                if( list_open ) close_list()
+                else {
+                    set_show_all( true )
+                    set_open( true )
+                    set_active( -1 )
+                }
+                focus_silently()
+            } } onMouseDown={ event => event.preventDefault() } tabIndex={ -1 } type="button"
+            ><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></button>
+        </div>
+        { list_open && <ul aria-label="Model suggestions" id={ `${ id }-list` } role="listbox" tabIndex={ -1 }>
+            { items.map( ( item, index ) => {
+                const selected = trimmed === item.value
+                return <li key={ item.value || `__default` } role="presentation">
+                    <button
+                        aria-selected={ selected }
+                        data-active={ index === active }
+                        data-default={ item.is_default || undefined }
+                        id={ `${ id }-opt-${ index }` }
+                        onClick={ () => pick( item.value ) }
+                        onMouseDown={ event => event.preventDefault() }
+                        role="option"
+                        tabIndex={ -1 }
+                        type="button"
+                    >
+                        <span>{ item.label }</span>
+                        { selected && <Check aria-hidden="true" strokeWidth={ 1.5 } /> }
+                    </button>
+                </li>
+            } ) }
+        </ul> }
+    </ModelCombo>
+
+}
+
+/**
  * New thread: repo (preselected from the open thread or the most recent one),
  * then the first message as a composer: ⚡ saved prompt pill (fills the message)
  * and Agent ▾ in its bar. Mode and switch chips (YOLO, Clone, Loop, Docker, Devices)
@@ -545,6 +825,8 @@ export function NewThreadSheet( { prefill } ) {
 
     const [ repo_key, set_repo_key ] = useState( likely )
     const [ agent, set_agent ] = useState( `claude` )
+    const [ model, set_model ] = useState( `` )
+    const [ effort, set_effort ] = useState( `` )
     const [ message, set_message ] = useState( `` )
     const [ options, set_options ] = useState( launch_defaults )
     const [ name, set_name ] = useState( `` )
@@ -574,8 +856,11 @@ export function NewThreadSheet( { prefill } ) {
     }, [ likely, repos.length ] )
 
     const accounts = ( usage?.agents || [] ).filter( entry => entry.agent === agent && entry.status !== `unauthenticated` )
-    // Dispatchers before 2.38.0 refuse devices, host, ports and env keys
+    // Dispatchers before 2.38.0 refuse devices, host, ports and env keys; model/effort need `launch_model`
     const rich = Boolean( fleet?.host_features?.includes( `launch_options` ) )
+    const can_model = Boolean( fleet?.host_features?.includes( `launch_model` ) )
+    const efforts = EFFORTS[ agent ] || []
+    const model_ok = !can_model || !model.trim() || MODEL_ID.test( model.trim() )
     // Every preset: this repo's first, others labelled with their repo (picking one switches repo)
     const presets = ( fleet?.presets || [] )
         .map( preset => ( { ...preset, repo_label: preset.repo_key === known_repo?.key ? null : repos.find( repo => repo.key === preset.repo_key )?.name } ) )
@@ -585,10 +870,14 @@ export function NewThreadSheet( { prefill } ) {
     const picked_options = workspace ? { ...options, clone: false } : options
     const preset = presets.find( entry => entry.id === preset_id )
 
-    // Saved prompts, as in the thread composer. Older dispatchers lack the prefs keys
+    // Saved prompts, as in the thread composer — tracked separately via `last_launch_prompt`
+    // so picking a prompt in a running thread never moves the New thread pill (and vice versa).
+    // Older dispatchers without `launch_prompt` fall back to `last_prompt`.
     const prompts = prefs?.prompts || []
     const can_prompt = fleet?.host_features?.includes( `prompts` )
-    const current_prompt = prompts.find( prompt => prompt.id === prefs?.last_prompt ) || prompts[ 0 ]
+    const separate_prompt = Boolean( fleet?.host_features?.includes( `launch_prompt` ) )
+    const last_prompt_id = separate_prompt ? prefs?.last_launch_prompt : prefs?.last_prompt
+    const current_prompt = prompts.find( prompt => prompt.id === last_prompt_id ) || prompts[ 0 ]
 
     // A pick fills the message (appended below anything typed); Launch starts it
     const use_prompt = prompt => {
@@ -597,7 +886,7 @@ export function NewThreadSheet( { prefill } ) {
         // Only trailing newlines go: two trailing spaces are a Markdown line break
         set_message( current => current.trim() ? `${ current.replace( /\n+$/, `` ) }\n\n${ body }` : body )
         // Always: another device may have moved the default since
-        patch_prefs( { last_prompt: prompt.id } )
+        patch_prefs( separate_prompt ? { last_launch_prompt: prompt.id } : { last_prompt: prompt.id } )
         requestAnimationFrame( () => {
             const box = message_ref.current
             box?.focus()
@@ -610,9 +899,11 @@ export function NewThreadSheet( { prefill } ) {
         { id: `prompts-edit`, label: `Edit prompts…`, icon: Pencil, divider: prompts.length > 0, run: () => set_ui( { prompts: true } ) },
     ]
     const agent_items = AGENTS.map( value => ( { id: value, label: AGENT_NAMES[ value ], icon: value === agent ? Check : Bot, checked: value === agent, run: () => {
-        // Re-picking the same agent keeps an account override; host runtime is Claude/Codex only
+        // Re-picking the same agent keeps model, effort and account overrides; host runtime is Claude/Codex only
         if( value === agent ) return
         set_agent( value )
+        set_model( `` )
+        set_effort( `` )
         set_options( { ...options, account: null, ...!HOST_AGENTS.includes( value ) && { host: false } } )
     } } ) )
     // Picking the checked preset again clears it; one from another repo switches repo
@@ -626,6 +917,8 @@ export function NewThreadSheet( { prefill } ) {
         repo_key: known_repo.key,
         agent,
         ...rich ? request_fields( picked_options ) : legacy_fields( picked_options ),
+        ...can_model && model.trim() && { model: model.trim() },
+        ...can_model && effort && { effort },
         ...name.trim() && { name: name.trim() },
         ...message.trim() && { message },
         ...preset_id && { preset_id },
@@ -638,16 +931,17 @@ export function NewThreadSheet( { prefill } ) {
     const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( `launch`, { ...fields, request_id: REQUEST_ID_SIZED } ).body ) ) > MAX_REQUEST_BYTES
     const unsafe = UNSAFE_TEXT.test( message )
     const message_invalid = bytes > MAX_TEXT_BYTES || body_too_big || unsafe
-    // Launch is off for the message or a bad port (Advanced may be folded): the footer says which
+    // Launch is off for the message, a bad model id, or a bad port (Advanced may be folded): the footer says which
     // Host runtime sends no ports: a bad draft there holds nothing
     const ports_invalid = options.ports_invalid && !options.host
-    const invalid = message_invalid || ports_invalid
+    const invalid = message_invalid || !model_ok || ports_invalid
     const size = `${ bytes.toLocaleString() } / 16,384 bytes${ body_too_big && bytes <= MAX_TEXT_BYTES ? ` · newlines and quotes count double` : `` }`
     // Blocking reasons first; the near-cap count is only a heads-up
     const problem = unsafe ? `Unsupported control characters`
         : bytes > MAX_TEXT_BYTES || body_too_big ? size
-            : ports_invalid ? `Fix the ports under Advanced`
-                : bytes > MAX_TEXT_BYTES * 0.9 ? size : ``
+            : !model_ok ? `One model id, no spaces`
+                : ports_invalid ? `Fix the ports under Advanced`
+                    : bytes > MAX_TEXT_BYTES * 0.9 ? size : ``
 
     // Saved prompt control: the pill + ▾ once any exist, else a button to make one
     const prompt_control = can_prompt && ( current_prompt
@@ -711,9 +1005,9 @@ export function NewThreadSheet( { prefill } ) {
         <p style={ { color: `var(--muted)`, margin: 0 } }>Git repos under these folders appear here. Existing folders only; nothing outside them can launch.</p>
     </Sheet>
 
-    return <Sheet close={ close } title="New thread" width="38rem">
+    return <Sheet close={ close } max_height="60rem" title="New thread" width="44rem">
         { /* data-unsaved: its picks live only here, so an update reload waits until it closes (pwa.js can_swap) */ }
-        <form data-unsaved onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.25rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
+        <form data-unsaved onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.125rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
 
             { /* Repo */ }
             <Field>
@@ -737,6 +1031,22 @@ export function NewThreadSheet( { prefill } ) {
                 </div>
             </MessageBox>
 
+            { /* Model and effort for the selected agent; empty = agent's own default */ }
+            { can_model && <Row>
+                <Field style={ { flex: `1 1 13rem` } }>
+                    <label htmlFor="launch-model">Model</label>
+                    <ModelPicker
+                        agent={ agent }
+                        change={ set_model }
+                        id="launch-model"
+                        placeholder={ `${ AGENT_NAMES[ agent ] } default` }
+                        valid={ model_ok }
+                        value={ model }
+                    />
+                </Field>
+                { efforts.length > 0 && <Field><span>Effort</span><Levels><Segmented change={ set_effort } label="Effort" options={ [ [ ``, `Default` ], ...efforts.map( level => [ level, level ] ) ] } value={ effort } /></Levels></Field> }
+            </Row> }
+
             { /* Switches as chips, always in view; name, preset and rarer flags behind Advanced */ }
             <LaunchOptions accounts={ accounts } agent={ agent } change={ set_options } env_groups={ fleet.env_groups } lead={ lead } lead_summary={ lead_summary } no_clone={ workspace } options={ options } rich={ rich } />
 
@@ -756,29 +1066,8 @@ export function NewThreadSheet( { prefill } ) {
 
 // ── Fork ────────────────────────────────────────────────────────────
 
-// Fork effort: six levels stay one line on a phone, scrolling before they ever wrap
-const Levels = styled.div`
-    max-width: 100%;
-    overflow-x: auto;
-    scrollbar-width: none;
-
-    button { white-space: nowrap; }
-    @media (max-width: 47.99rem) { button { padding: 0 0.5rem; } }
-`
-
-// Model and effort side by side, wrapping on phones
-const Row = styled.div`
-    align-items: start;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 1rem;
-`
-
 // Agents without a native CLI fork: theirs is always a summary handoff
 const NO_NATIVE_FORK = [ `antigravity` ]
-
-// Model suggestions; any id the agent takes can be typed
-const MODELS = { claude: [ `opus`, `sonnet`, `haiku`, `fable`, `opus[1m]`, `sonnet[1m]` ] }
 
 /**
  * Fork a running thread: its history and files go along, the options start as
@@ -927,9 +1216,9 @@ export function ForkSheet( { fork } ) {
         <input id="thread-name" maxLength={ 80 } onChange={ event => set_name( event.target.value ) } placeholder={ `Optional · ${ parent.name }-fork` } type="text" value={ name } />
     </Field>
 
-    return <Sheet close={ close } title="Fork thread" width="38rem">
+    return <Sheet close={ close } max_height="60rem" title="Fork thread" width="44rem">
         { /* data-unsaved: its picks live only here, so an update reload waits until it closes */ }
-        <form data-unsaved onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.25rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
+        <form data-unsaved onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.125rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
 
             { /* What is copied, in place of the repo */ }
             <Field>
@@ -955,12 +1244,16 @@ export function ForkSheet( { fork } ) {
 
             { /* Model and effort: the reason most forks happen */ }
             <Row>
-                <Field style={ { flex: `1 1 12rem` } }>
+                <Field style={ { flex: `1 1 13rem` } }>
                     <label htmlFor="fork-model">Model</label>
-                    <input aria-invalid={ !model_ok } id="fork-model" list="fork-models" maxLength={ 64 } onChange={ event => set_model( event.target.value ) } placeholder={ same_agent ? `Same as parent's launch` : `${ AGENT_NAMES[ agent ] } default` } spellCheck={ false } type="text" value={ model } />
-                    <datalist id="fork-models">
-                        { ( MODELS[ agent ] || [] ).map( value => <option key={ value } value={ value } /> ) }
-                    </datalist>
+                    <ModelPicker
+                        agent={ agent }
+                        change={ set_model }
+                        id="fork-model"
+                        placeholder={ same_agent ? `Same as parent's launch` : `${ AGENT_NAMES[ agent ] } default` }
+                        valid={ model_ok }
+                        value={ model }
+                    />
                 </Field>
                 { efforts.length > 0 && <Field><span>Effort</span><Levels><Segmented change={ set_effort } label="Effort" options={ [ [ ``, same_agent ? `Parent's launch` : `Default` ], ...efforts.map( level => [ level, level ] ) ] } value={ effort } /></Levels></Field> }
             </Row>

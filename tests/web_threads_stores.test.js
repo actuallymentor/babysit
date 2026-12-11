@@ -365,14 +365,16 @@ describe( `receipts and prefs`, () => {
         expect( merge_notes( { a: { text: `x`, at: `2026-01-01T00:00:00.000Z` } }, { a: { text: `  ` } } ) ).toEqual( {} )
     } )
 
-    it( `stores saved prompts and the last used one`, () => {
+    it( `stores saved prompts and separate last-used defaults for threads and new-thread launches`, () => {
         const path = join( make_directory(), `prefs.json` )
-        expect( read_prefs( { path } ) ).toMatchObject( { prompts: [], last_prompt: null } )
+        expect( read_prefs( { path } ) ).toMatchObject( { prompts: [], last_prompt: null, last_launch_prompt: null } )
         const prompts = [ { id: `p1`, name: `Keep going`, body: `Keep going` }, { id: `p2`, name: `Review`, body: `Review\nthe diff` } ]
-        patch_prefs( { prompts, last_prompt: `p2` }, { path } )
-        expect( read_prefs( { path } ) ).toMatchObject( { prompts, last_prompt: `p2` } )
+        patch_prefs( { prompts, last_prompt: `p2`, last_launch_prompt: `p1` }, { path } )
+        expect( read_prefs( { path } ) ).toMatchObject( { prompts, last_prompt: `p2`, last_launch_prompt: `p1` } )
         patch_prefs( { last_prompt: null }, { path } )
-        expect( read_prefs( { path } ).last_prompt ).toBe( null )
+        expect( read_prefs( { path } ) ).toMatchObject( { last_prompt: null, last_launch_prompt: `p1` } )
+        patch_prefs( { last_launch_prompt: null }, { path } )
+        expect( read_prefs( { path } ).last_launch_prompt ).toBe( null )
         // Missing fields, bad ids, duplicates, extra keys and empty bodies are refused
         for( const bad of [
             [ { id: `p1`, name: `x` } ],
@@ -382,6 +384,7 @@ describe( `receipts and prefs`, () => {
             [ { id: `p1`, name: `x`, body: `  ` } ],
         ] ) expect( () => patch_prefs( { prompts: bad }, { path } ) ).toThrow()
         expect( () => patch_prefs( { last_prompt: `a/b` }, { path } ) ).toThrow()
+        expect( () => patch_prefs( { last_launch_prompt: `a/b` }, { path } ) ).toThrow()
     } )
 
 } )

@@ -1,18 +1,22 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-    EFFORTS, MODEL_ID, advanced_summary, all_devices, compact_port, device_count, disabled_reasons, group_on, launch_defaults,
+    EFFORTS, MODELS, MODEL_ID, advanced_summary, all_devices, compact_port, device_count, disabled_reasons, group_on, launch_defaults,
     legacy_fields, options_of_session, port_error, request_fields, summary_of, toggle_devices, toggle_group,
 } from '../src/modules/launch_options.js'
-import { EFFORTS as HOST_EFFORTS, LAUNCH_SETTING, LAUNCH_SWITCHES, RESTART_SWITCHES } from '../server/protocol.js'
+import { AGENTS, EFFORTS as HOST_EFFORTS, LAUNCH_SETTING, LAUNCH_SWITCHES, RESTART_SWITCHES } from '../server/protocol.js'
 
 const GROUPS = [ { title: `GitHub`, keys: [ `GH_TOKEN` ], default: true }, { title: `Stripe`, keys: [ `STRIPE_KEY` ], default: false } ]
 
 describe( `launch options`, () => {
 
-    it( `fork model and effort rules match the host's, so the sheet never offers what the dispatcher refuses`, () => {
+    it( `launch and fork model and effort rules match the host's, so the sheet never offers what the dispatcher refuses`, () => {
         assert.deepEqual( EFFORTS, HOST_EFFORTS )
         assert.equal( MODEL_ID.source, LAUNCH_SETTING.source )
+        for( const agent of AGENTS ) {
+            assert.ok( Array.isArray( MODELS[ agent ] ) && MODELS[ agent ].length > 0, `suggestions for ${ agent }` )
+            for( const model of MODELS[ agent ] ) assert.ok( LAUNCH_SETTING.test( model ), `${ agent } model ${ model } must pass protocol` )
+        }
     } )
 
     it( `Devices: all kinds or none; a partial set counts`, () => {

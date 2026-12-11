@@ -202,6 +202,8 @@ describe( `publisher`, () => {
         expect( fleet.host_features ).toContain( `prompts` )
         expect( fleet.host_features ).toContain( `sections` )
         expect( fleet.host_features ).toContain( `loop_countdown` )
+        expect( fleet.host_features ).toContain( `launch_model` )
+        expect( fleet.host_features ).toContain( `launch_prompt` )
         expect( fleet.host_features ).toContain( `long_notes` )
         expect( prefs.pins ).toEqual( [ `live-1` ] )
         expect( prefs ).not.toHaveProperty( `brief_seen_at` )

@@ -2,9 +2,16 @@
 
 ## 2.45.0 — 2026-12-11
 
+New thread dialog picks model and effort, gets a bit more room, and tracks its saved prompt pill apart from running threads. `babysit model` opens with a per-provider overview; Antigravity status fixes. Web 0.71.0.
+
 ### Added
 - `babysit model` now starts with a per-provider overview (`Logged in`, `Top` max-intelligence, `Workhorse` 2nd distinct family, `Cheap` lowest `$/point` excluding top/workhorse) computed across all rows of locally authenticated providers before the 35-row limit, followed by session models and the top-35 table; bare host `babysit model` includes the same overview
 - `babysit model --benchmarks --json` now includes `overview: { top, workhorse, cheap }` alongside `logged_in` (invariant to `--sort` and `--limit`)
+- Web New thread: select starting model (searchable suggestions per agent or any custom model id) and effort level alongside the chosen agent (`launch` host requests accept `model` and `effort`, gated on `launch_model`)
+
+### Changed
+- Web New thread (and Fork): roomier desktop dialog (`44rem` wide, `60rem` max height, taller message box) so model and effort sit comfortably on one row without cramping
+- Web saved prompts: New thread tracks its own last-used prompt (`last_launch_prompt`, gated on `launch_prompt`) separately from running threads' composer (`last_prompt`)
 
 ### Fixed
 - `safe_text` in benchmark sanitization now strips 7/8-bit ANSI escape sequences and Unicode BiDi overrides cleanly across cache ingestion and terminal formatting

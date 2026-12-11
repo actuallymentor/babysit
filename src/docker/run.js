@@ -902,24 +902,28 @@ export const build_agent_command = ( agent, mode, agent_args, options = {} ) => 
         else parts.push( flag )
     }
 
-    // Native CLIs may reject repeated model flags. Keep an explicit selection
+    // Native CLIs may reject repeated model or effort flags. Keep an explicit selection
     // intact instead of relying on a later flag overriding Babysit's default.
     const { value_options, model_short, model_short_attached } = agent.options || {}
     let explicit_model = false
+    let explicit_effort = false
     for( let index = 0; index < agent_args.length; index++ ) {
         const argument = agent_args[ index ]
         if( argument === `--` ) break
+        const [ name, ...rest ] = argument.split( `=` )
+        if( name === `--model`
+            || model_short && name === model_short
+            || model_short_attached && argument.startsWith( model_short )
+        ) explicit_model = true
+        if( name === `--effort` ) explicit_effort = true
         if( value_options?.has( argument ) ) {
             index++
             continue
         }
-        const [ name ] = argument.split( `=` )
-        if( name === `--model`
-            || model_short && name === model_short
-            || model_short_attached && argument.startsWith( model_short )
-        ) {
-            explicit_model = true
-            break
+        if( agent.name === `codex` && ( name === `-c` || name === `--config` ) ) {
+            const value = rest.length ? rest.join( `=` ) : agent_args[ index + 1 ]
+            if( /^\s*model_reasoning_effort\s*=/.test( value || `` ) ) explicit_effort = true
+            if( !rest.length ) index++
         }
     }
     const default_model = explicit_model ? null : typeof agent.defaults?.model === `function`
@@ -931,7 +935,7 @@ export const build_agent_command = ( agent, mode, agent_args, options = {} ) => 
         else parts.push( flag )
     }
 
-    if( agent.defaults?.effort && agent.flags.effort ) {
+    if( !explicit_effort && agent.defaults?.effort && agent.flags.effort ) {
         const flag = agent.flags.effort( agent.defaults.effort )
         if( Array.isArray( flag ) ) parts.push( ...flag )
         else parts.push( flag )

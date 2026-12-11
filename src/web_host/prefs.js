@@ -27,6 +27,7 @@ export const default_prefs = () => ( {
     report_prompt: null,
     prompts: [],
     last_prompt: null,
+    last_launch_prompt: null,
     // Agent replies hidden from the web timeline: plain text (whole reply) or /regex/flags
     muted: [ DEFAULT_MUTED ],
 } )

@@ -1055,7 +1055,7 @@ try {
         await page.waitForSelector( `#needs-heading` )
         await page.keyboard.press( `c` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
-        await page.$eval( `dialog [aria-controls="launch-advanced"]`, button => button.click() )
+        await page.click( `dialog [aria-controls="launch-advanced"]` )
         await page.waitForSelector( `dialog [aria-labelledby="dns-label"] [role="radio"]` )
         const checked = await page.$eval( `dialog [aria-labelledby="dns-label"] [aria-checked="true"]`, element => element.innerText )
         assert.match( checked, /CF Malware Blocked\s+1\.1\.1\.2, 1\.0\.0\.2/ )
@@ -1095,7 +1095,7 @@ try {
         assert.match( await text_of( page, `dialog [aria-live="polite"]` ), /Devices · Every device kind/ )
 
         // Advanced: AGENTS.md chip, a port (bad one refused inline), env group off
-        await page.$eval( `dialog [aria-controls="launch-advanced"]`, button => button.click() )
+        await page.click( `dialog [aria-controls="launch-advanced"]` )
         await press_chip( page, `No host AGENTS.md` )
         // Ignoring host setup drops ~/.babysitrc too: no env chips; back on for the env pick
         assert.equal( await page.$( `dialog #env-label` ), null )
@@ -1181,17 +1181,17 @@ try {
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
     } )
 
-    await step( `new thread sheet: saved prompts fill the message, never launch; Name and Preset under Advanced`, async () => {
+    await step( `new thread sheet: saved prompts track separately from threads, fill the message, never launch; Name and Preset under Advanced`, async () => {
         await go( page, `/` )
         await page.waitForSelector( `#needs-heading` )
-        fixture.remote_prefs( { prompts: [ { id: `p-review`, name: `Review`, body: `Review the diff` }, { id: `p-continue`, name: `Continue`, body: `Keep going` } ], last_prompt: `p-review` } )
+        fixture.remote_prefs( { prompts: [ { id: `p-review`, name: `Review`, body: `Review the diff` }, { id: `p-continue`, name: `Continue`, body: `Keep going` } ], last_prompt: `p-review`, last_launch_prompt: `p-review` } )
         const launches = host_posts( `launch` ).length
         await page.keyboard.press( `c` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
         await page.keyboard.press( `Enter` )
         await page.waitForFunction( () => document.activeElement?.id === `first-message` )
         await page.keyboard.type( `Context` )
-        // The pill holds the last used prompt; the ▾ lists them all plus Edit prompts…
+        // The pill holds the last used new-thread prompt; the ▾ lists them all plus Edit prompts…
         await page.waitForFunction( () => document.querySelector( `dialog button[title^="Use"]` )?.textContent === `Review` )
         await page.click( `dialog button[aria-label="Saved prompts"]` )
         await page.waitForSelector( `dialog [role="menu"][aria-label="Saved prompts"]` )
@@ -1200,7 +1200,7 @@ try {
         // Appended below what was typed, focus back in the box
         await page.waitForFunction( () => document.querySelector( `#first-message` ).value === `Context\n\nKeep going` )
         await page.waitForFunction( () => document.activeElement?.id === `first-message` )
-        await posted( request => request.body?.kind === `prefs` && request.body.patch.last_prompt === `p-continue` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.last_launch_prompt === `p-continue` && !( `last_prompt` in request.body.patch ) )
         // The pill now holds that prompt; tapping it appends it again
         await click_text( page, `dialog button[title^="Use"]`, `Continue` )
         await page.waitForFunction( () => document.querySelector( `#first-message` ).value === `Context\n\nKeep going\n\nKeep going` )
@@ -1222,6 +1222,90 @@ try {
         await page.waitForSelector( `dialog button[title="Presets"]` )
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        // A running thread's composer keeps its own last_prompt (`Review`), unaffected by New thread (`Continue`)
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `[aria-label="Composer"]` )
+        await page.waitForFunction( () => [ ...document.querySelectorAll( `[aria-label="Composer"] button` ) ].some( button => button.textContent === `Review` ) )
+        // Sending a prompt in the thread updates `last_prompt`, leaving New thread's pill on `Continue`
+        await page.evaluate( () => [ ...document.querySelectorAll( `[aria-label="Composer"] button` ) ].find( button => button.textContent === `Review` ).click() )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch.last_prompt === `p-review` && !( `last_launch_prompt` in request.body.patch ) )
+        await page.keyboard.press( `c` )
+        await page.waitForFunction( () => document.querySelector( `dialog button[title^="Use"]` )?.textContent === `Continue` )
+        await page.click( `dialog button[aria-label="Close"]` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+    } )
+
+    await step( `new thread sheet: model and effort pickers follow the agent, validate, and ride the launch request`, async () => {
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading` )
+        await page.keyboard.press( `c` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForFunction( () => document.activeElement?.id === `first-message` )
+
+        // Roomier desktop dialog: wider than the old 38rem (608px) so model + effort sit on one line
+        const box = await page.$eval( `dialog[open]`, dialog => {
+            const rect = dialog.getBoundingClientRect()
+            return { width: Math.round( rect.width ), overflow: dialog.scrollWidth > dialog.clientWidth }
+        } )
+        assert.ok( box.width >= 680, `Expected wider new thread dialog (>= 680px), got ${ box.width }px` )
+        assert.equal( box.overflow, false )
+
+        // Default Claude: suggestions list opens on focus, Escape closes only the list, re-click reopens it
+        assert.equal( await page.$eval( `#launch-model`, input => input.placeholder ), `Claude default` )
+        await page.focus( `#launch-model` )
+        await page.waitForSelector( `#launch-model-list` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `#launch-model-list` ) )
+        assert.ok( await page.$( `dialog[open]` ) )
+        await page.click( `#launch-model` )
+        await page.waitForSelector( `#launch-model-list` )
+        await click_text( page, `#launch-model-list [role="option"]`, `sonnet` )
+        assert.equal( await page.$eval( `#launch-model`, input => input.value ), `sonnet` )
+        // Bare Enter in the model box never submits the form
+        const launches_before = host_posts( `launch` ).length
+        await page.keyboard.press( `Enter` )
+        await wait( 150 )
+        assert.equal( host_posts( `launch` ).length, launches_before )
+        assert.ok( await page.$( `dialog[open]` ) )
+        await click_text( page, `dialog [aria-label="Effort"] [role="radio"]`, `high` )
+        assert.equal( await page.$eval( `dialog [aria-label="Effort"] [aria-checked="true"]`, button => button.textContent ), `high` )
+
+        // Switching agent to OpenCode resets model and hides Effort
+        await page.click( `dialog button[aria-label="Agent: Claude"]` )
+        await click_text( page, `dialog [role="menuitemradio"]`, `OpenCode` )
+        assert.equal( await page.$eval( `#launch-model`, input => input.value ), `` )
+        assert.equal( await page.$eval( `#launch-model`, input => input.placeholder ), `OpenCode default` )
+        assert.equal( await page.$( `dialog [aria-label="Effort"]` ), null )
+
+        // Switching to Codex shows Codex suggestions & effort levels; invalid model blocks Launch
+        await page.click( `dialog button[aria-label="Agent: OpenCode"]` )
+        await click_text( page, `dialog [role="menuitemradio"]`, `Codex` )
+        assert.equal( await page.$eval( `#launch-model`, input => input.placeholder ), `Codex default` )
+        assert.equal( await page.$eval( `dialog [aria-label="Effort"] [aria-checked="true"]`, button => button.textContent ), `Default` )
+        await page.type( `#launch-model`, `--yolo` )
+        await page.waitForFunction( () => document.querySelector( `dialog button[type="submit"]` ).disabled )
+        await page.$eval( `#launch-model`, input => input.select() )
+        await page.keyboard.type( `gpt-6.2-astra` )
+        await click_text( page, `dialog [aria-label="Effort"] [role="radio"]`, `xhigh` )
+        await page.waitForFunction( () => !document.querySelector( `dialog button[type="submit"]` ).disabled )
+        await click_text( page, `dialog button[type="submit"]`, `Launch` )
+
+        const sent = await posted( request => request.body?.kind === `launch` && request.body.model === `gpt-6.2-astra` )
+        assert.equal( sent.body.agent, `codex` )
+        assert.equal( sent.body.model, `gpt-6.2-astra` )
+        assert.equal( sent.body.effort, `xhigh` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        // Older dispatcher without launch_model hides model and effort
+        fixture.set_fleet( { host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options` ] } )
+        await page.keyboard.press( `c` )
+        await page.waitForSelector( `dialog[open]` )
+        await page.waitForFunction( () => !document.querySelector( `#launch-model` ) && !document.querySelector( `dialog [aria-label="Effort"]` ) )
+        await page.click( `dialog button[aria-label="Close"]` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        fixture.set_fleet( { host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze` ] } )
     } )
 
     await step( `restart on an older dispatcher (no launch_options) restarts at once, no sheet`, async () => {
@@ -1238,7 +1322,7 @@ try {
         assert.equal( host_posts( `restart` ).length, before + 1 )
         assert.equal( await page.$( `dialog[open] [aria-label="Switches"]` ), null )
         assert.deepEqual( Object.keys( sent.body ).filter( key => ![ `protocol`, `request_id`, `created_at` ].includes( key ) ).sort(), [ `babysit_id`, `epoch`, `kind` ] )
-        fixture.set_fleet( { host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options` ] } )
+        fixture.set_fleet( { host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze` ] } )
     } )
 
     await step( `an open ⋯ menu closes when a shortcut opens the new-thread sheet: Escape then closes the sheet`, async () => {

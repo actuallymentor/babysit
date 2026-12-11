@@ -19,7 +19,13 @@ import { update_thread_meta } from '../threads/journal.js'
 import { THREADS_DIR } from '../utils/paths.js'
 import { write_atomic_json } from '../web_bridge/files.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
-import { IDENTIFIER, LAUNCH_SWITCHES } from '../web_bridge/protocol.js'
+import {
+    AGENTS,
+    EFFORTS,
+    IDENTIFIER,
+    LAUNCH_SETTING,
+    LAUNCH_SWITCHES,
+} from '../web_bridge/protocol.js'
 import { authorize_workspace, read_web_roots } from './authorize.js'
 import { drop_snooze } from './prefs.js'
 import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
@@ -32,7 +38,7 @@ import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
  * normal CLI code paths non-interactively, and writes its outcome to
  * `op.result` (a host-only file) so a dispatcher restart loses nothing.
  *
- *   launch   { workspace, agent, mode, yolo, clone, loop, docker, name?, account?, dns?, config_path?, babysit_id }
+ *   launch   { workspace, agent, mode, yolo, clone, loop, docker, name?, account?, dns?, model?, effort?, config_path?, babysit_id }
  *   fork     { parent_id, parent_epoch, babysit_id, message_path?, agent, mode, clone, yolo?, loop?, docker?, name?, account?, dns?, model?, effort? }
  *   close    { babysit_id, epoch }
  *   archive  { babysit_id, epoch, thread_id }          close + keep (clone, transcript, queue)
@@ -148,19 +154,24 @@ export const fork_argv = op => [
 ]
 
 /**
- * Agent arguments for a web fork's model and effort, through the agent's own
- * flags. Set as passthrough directly: the CLI parser would mistake Codex's
- * `-c` for a Babysit flag.
- * @param {Object} op - Fork op
+ * Agent arguments for a web launch or fork's model and effort, through the
+ * agent's own flags. Set as passthrough directly: the CLI parser would mistake
+ * Codex's `-c` for a Babysit flag. Re-validates inputs as defense in depth.
+ * @param {Object} op - Launch or fork op
  * @returns {string[]}
  */
-export const fork_agent_args = op => {
+export const agent_launch_args = op => {
+    if( !AGENTS.includes( op.agent ) ) throw new Error( `Unsupported agent: ${ op.agent }` )
+    if( op.model !== undefined && ( typeof op.model !== `string` || !LAUNCH_SETTING.test( op.model ) ) ) throw new Error( `Invalid model` )
+    if( op.effort !== undefined && !( EFFORTS[ op.agent ] || [] ).includes( op.effort ) ) throw new Error( `Unsupported effort for ${ op.agent }` )
     const { flags } = get_agent( op.agent )
     return [
         ...op.model ? flags.model( op.model ) : [],
         ...op.effort && flags.effort ? flags.effort( op.effort ) : [],
     ]
 }
+
+export const fork_agent_args = agent_launch_args
 
 /**
  * Run one operation.
@@ -210,7 +221,8 @@ export const run_web_op = async ( op, {
         const workspace = authorize_workspace( op.workspace, { roots: roots() } )
         chdir( workspace )
         const cmd = parse_args( launch_argv( op ) )
-        const session = await start( { ...cmd, detached: true, batch: true, babysit_id: op.babysit_id, flags: { ...cmd.flags, yes: true } } )
+        const passthrough = [ ...cmd.passthrough, ...agent_launch_args( op ) ]
+        const session = await start( { ...cmd, passthrough, detached: true, batch: true, babysit_id: op.babysit_id, flags: { ...cmd.flags, yes: true } } )
         const babysit_id = session?.babysit_id || op.babysit_id
         return { message: `Started ${ op.name || op.agent }`, ref: { babysit_id, thread_id: session?.thread_id || babysit_id } }
     }

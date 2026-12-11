@@ -342,9 +342,10 @@ export const normalize_prefs = raw => {
             .filter( ( [ , entry ] ) => Number.isFinite( entry.until ) ) ),
         // Custom status report instructions; null = the default (report_prompt.js)
         report_prompt: typeof raw?.report_prompt === `string` && raw.report_prompt.trim() ? raw.report_prompt : null,
-        // Saved prompts for the composer's quicksend; last_prompt is the default
+        // Saved prompts for the composer's quicksend (`last_prompt`) and New thread (`last_launch_prompt`)
         prompts: list( raw?.prompts ).filter( prompt => prompt?.id && prompt?.body ).map( ( { id, name, body } ) => ( { id: text( id ), name: text( name ) || `Untitled`, body: text( body ) } ) ),
         last_prompt: text( raw?.last_prompt ) || null,
+        last_launch_prompt: text( raw?.last_launch_prompt ) || null,
         // Muted reply patterns. The host fills in its default (`idle`); hosts before 2.35 send none and mute nothing
         muted: list( raw?.muted ).filter( pattern => typeof pattern === `string` && pattern.trim() ),
     }
