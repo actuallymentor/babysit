@@ -62,7 +62,7 @@ const options_end = lines => {
 }
 const option_rows = lines => lines.slice( 0, options_end( lines ) ).filter( line => YOLO_DIALOG.option.test( line ) )
 const DIALOG_EXPECTATIONS = [
-    [ `footer "Esc to cancel" is the last line (dialog owns the bottom)`, lines => YOLO_DIALOG.footer.test( lines.at( -1 ) || `` ), `YOLO_DIALOG.footer` ],
+    [ `footer "Esc to cancel" is the last line (dialog owns the bottom)`, lines => YOLO_DIALOG.footer( lines.at( -1 ) ), `YOLO_DIALOG.footer` ],
     [ `numbered option rows stacked on the footer (≤ ${ YOLO_DIALOG.max_notices } notices between)`, lines => [ 1, 2 ].every( offset => YOLO_DIALOG.option.test( lines[ options_end( lines ) - offset ] || `` ) ), `YOLO_DIALOG.option / max_notices` ],
     [ `question ending in "?" directly above the options`, lines => YOLO_DIALOG.question.test( lines[ options_end( lines ) - 1 - option_rows( lines ).length ] || `` ), `YOLO_DIALOG.question` ],
     [ `default cursor "❯" on an approving answer`, lines => option_rows( lines ).some( line => /❯/.test( line ) && YOLO_DIALOG.approve.test( line.match( YOLO_DIALOG.option )[ 3 ] ) ), `YOLO_DIALOG.approve` ],

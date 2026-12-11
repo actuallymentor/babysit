@@ -5,6 +5,7 @@
 import { homedir } from 'os'
 import { join, resolve } from 'path'
 import { claude_screen } from './screens/claude.js'
+import { is_esc_footer } from './question.js'
 
 // A probe with this much access left uses the token as is, so it cannot
 // rotate a refresh token that a running session holds too
@@ -126,13 +127,14 @@ const is_initial_prompt_ready = output => {
 //    ❯ 1. Yes                 ← cursor already on an approving answer
 //      2. No
 //    Esc to cancel · …        ← last line: the dialog owns the pane bottom
+//                               (2.1.341+: `tab to amend · … · esc to cancel`)
 //
 // Never answered for the user: model swaps (fallback/usage-limit offers),
 // billing, and prompts raised by a person's own deny rule.
 //
 // tests/e2e/claude-dangerous-dialog.js reports when this layout drifts.
 export const YOLO_DIALOG = {
-    footer: /\bEsc to (?:cancel|exit)\b/,
+    footer: is_esc_footer,
     option: /^\s*(❯\s*)?(\d+)\.\s+(\S.*?)\s*$/,
     question: /\?\s*$/,
     approve: /^(?:Yes|Continue|Accept|Allow|Approve|Proceed|Confirm|OK|Trust)\b/i,
@@ -152,7 +154,7 @@ export const YOLO_DIALOG = {
 export const find_yolo_dialog = screen => {
 
     const lines = screen.split( `\n` ).filter( line => line.trim() ).slice( -40 )
-    if( !YOLO_DIALOG.footer.test( lines.at( -1 ) || `` ) ) return null
+    if( !YOLO_DIALOG.footer( lines.at( -1 ) ) ) return null
 
     // Claude may slot status notices between options and footer (2.1.309:
     // a right-aligned `+1 file edited before this session (show)`). Allow a

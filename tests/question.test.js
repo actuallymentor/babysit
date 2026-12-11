@@ -5,6 +5,7 @@ import { CUT_MARK, parse_question } from '../src/agents/question.js'
 import { assess_readiness, interruptible, needs_of, question_of, shows_dialog } from '../src/threads/readiness.js'
 import { agent_activity } from '../src/babysit/activity.js'
 import { get_agent } from '../src/agents/index.js'
+import { find_yolo_dialog } from '../src/agents/claude.js'
 import { screen_view } from '../src/agents/screen_view.js'
 import { is_key, normalize_question } from '../src/web_bridge/protocol.js'
 import { press_keys } from '../src/web_bridge/bridge.js'
@@ -504,6 +505,12 @@ describe( `parse_question: live 220x50 panes (Claude 2.1.333, Codex 0.172, OpenC
         const claude_esc_only = `Do you want to proceed?\n❯ 1. Yes\n  2. No\nEsc to cancel`
         expect( parse_question( claude_esc_only, claude ) ).toMatchObject( { text: `Do you want to proceed?` } )
         expect( shows_dialog( claude, claude_esc_only ) ).toBe( true )
+
+        // Claude 2.1.341 lowercases the footer into key hints (#39): still a dialog, and YOLO still answers it
+        const claude_341 = ` Bash command\n\n   rm -r foo\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n tab to amend · ctrl+x r to report unwanted prompt · esc to cancel`
+        expect( shows_dialog( claude, claude_341 ) ).toBe( true )
+        expect( find_yolo_dialog( claude_341 ) ).toMatchObject( { question: `Do you want to proceed?`, answer: `Yes` } )
+        expect( find_yolo_dialog( claude_auto_continue ) ).toBeNull()
 
         // A plain markdown numbered list without any selection cursor never parses outside OpenCode's panel
         expect( parse_question( `Open decisions:\n  1. Option A\n  2. Option B\nEnter to select · Esc to cancel`, `claude` ) ).toBeNull()

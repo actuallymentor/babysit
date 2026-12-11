@@ -1,5 +1,5 @@
 import { OPEN_TURN_STALE_S } from '../babysit/activity.js'
-import { STANDALONE_ESC_FOOTER, parse_question } from '../agents/question.js'
+import { is_esc_footer, parse_question } from '../agents/question.js'
 
 /**
  * Readiness: may Babysit type a queued message into the pane right now?
@@ -51,10 +51,10 @@ export const shows_dialog = ( agent, screen = `` ) => {
     if( parse_question( screen, agent ) ) return true
 
     // Any numbered menu with a cursor above a standalone Escape footer (Claude's
-    // generic dialog shape) is a dialog, approving or not. Shares STANDALONE_ESC_FOOTER
+    // generic dialog shape) is a dialog, approving or not. Shares is_esc_footer
     // so Antigravity's `esc to cancel` status bar and Claude's auto-continue notice never trip it.
     const tail = lines.filter( line => line.trim() )
-    const footer = STANDALONE_ESC_FOOTER.test( tail.at( -1 ) || `` )
+    const footer = is_esc_footer( tail.at( -1 ) )
     return footer && tail.some( line => /^\s*[❯›]\s*\d+\.\s+\S/.test( line ) )
 
 }

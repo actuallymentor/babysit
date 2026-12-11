@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.44.2 — 2026-12-11
+
+### Fixed
+- Claude 2.1.341+: YOLO auto-accepts bypass-immune dialogs again; the lowercase key-hint footer (`tab to amend · … · esc to cancel`) is recognised (#39)
+- Claude 2.1.341+: queued messages and thread replies wait while a permission dialog is open, instead of reading the lowercase footer as no dialog (regression in 2.44.1)
+
 ## 2.44.1 — 2026-12-11
 
 ### Fixed

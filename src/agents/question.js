@@ -34,7 +34,26 @@ const CHECKBOX = /^\[([ ✔✓x×])\]\s*/i
 export const STANDALONE_ESC_FOOTER = /^\s*Esc to (?:cancel|exit|go back)(?:\s*·.*)?$/
 // Dialog footers name a choice action (`enter …`, `↑↓ select`) or a standalone `Esc to …` footer.
 const FOOTER = /(?:\benter\b.*\b(?:select|submit|confirm|continue|toggle)\b|↑↓\s+select)/i
-const is_dialog_footer = line => FOOTER.test( line ) || STANDALONE_ESC_FOOTER.test( line )
+// Claude 2.1.341+ lowercases its footer into `·`-joined key hints
+// (`tab to amend · ctrl+x r to report unwanted prompt · esc to cancel`). Every
+// segment must be a key hint, so `Continuing automatically at 2:57pm · esc to cancel`
+// and Antigravity's `esc to cancel   auto · Gemini …` status bar never match
+const KEY_HINT = /^(?:esc|enter|tab|space|shift\+tab|ctrl\+\S+(?: \S)?|[↑↓←→]+)\s+to\s+\S/i
+const ESC_LAST = /^esc to (?:cancel|exit|go back)$/i
+
+/**
+ * Whether a line is a dialog's Escape footer: standalone `Esc to …`, or a row
+ * of key hints ending in `esc to …`.
+ * @param {string} [line]
+ * @returns {boolean}
+ */
+export const is_esc_footer = ( line = `` ) => {
+    if( STANDALONE_ESC_FOOTER.test( line ) ) return true
+    const segments = line.trim().split( /\s+·\s+/ )
+    return segments.length > 1 && ESC_LAST.test( segments.at( -1 ) ) && segments.every( segment => KEY_HINT.test( segment ) )
+}
+
+const is_dialog_footer = line => FOOTER.test( line ) || is_esc_footer( line )
 const RULE = /^[\s─━╌▔▁-]+$/
 // A dialog's solid top edge (Claude `────`, its tmux hint bar `▔▔▔ … ▔`); dashed `╌` rules sit inside
 const BORDER = /^\s*[─━▔▁]{3}/
