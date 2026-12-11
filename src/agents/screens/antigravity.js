@@ -1,7 +1,7 @@
 /**
  * Antigravity screen knowledge: activity, owned pickers, composer drafts and
  * the native `/model <slug>` and `/effort <level>` commands. Strings observed
- * on agy 1.5.26; the shared loops live in src/babysit/activity.js and
+ * on agy 1.5.26–1.5.28; the shared loops live in src/babysit/activity.js and
  * src/control/terminal.js.
  */
 import { pane_tail, unsupported, wait_for } from '../../control/terminal_kit.js'
@@ -31,12 +31,14 @@ const composer_text = screen => {
 // this hint, so the shared INTERRUPT scan misses the running turn
 const QUEUED_FOOTER = /^\s*Press up to edit queued messages\b/
 
-// Braille spinner frame (U+2800–U+28FF) leading the live working row
-const SPINNER = /^\s*[⠀-⣿]\s/
+// Braille spinner frame at column 0 leading the live working row
+// (U+2801+: U+2800 is the blank braille cell some TUIs pad with)
+const SPINNER = /^[⠁-⣿]\s/
 
 // Rows agy slots between the spinner and the composer: queued messages
-// (`▸ … (alt+m to send immediately)`), a `└ Tip: …` line, blank padding
-const BELOW_SPINNER = /^\s*(?:▸|└)|^\s*$/
+// (`▸ … (alt+m to send immediately)`), a `└ Tip: …` line, their indented
+// wrap continuations, blank padding
+const BELOW_SPINNER = /^\s*(?:▸|└)|^\s|^$/
 
 // The spinner row just above the composer (past queued/tip rows) means a turn runs
 const spinning = screen => {
@@ -50,10 +52,12 @@ const spinning = screen => {
 
 // Footer below the composer: `? for shortcuts` when idle (or a custom
 // statusLine's text), `esc to cancel` while a turn runs (shared INTERRUPT scan).
-// A queued message hides that hint, so the spinner row and queue footer decide
-const activity = ( { screen } ) => {
+// A queued message hides that hint. Spinner/queue footer hand off to pane
+// stability (null), never a hard `running`: a live spinner redraws every
+// second, while one frozen by an Escape (no Stop hook) must still go idle
+const activity = ( { screen, lines } ) => {
 
-    if( QUEUED_FOOTER.test( screen.at( -1 ) || `` ) || spinning( screen ) ) return `running`
+    if( lines.some( line => QUEUED_FOOTER.test( line ) ) || spinning( screen ) ) return null
 
     return composer_text( screen.join( `\n` ) ) === `` ? `idle` : null
 

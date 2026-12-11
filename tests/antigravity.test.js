@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 
 import { antigravity } from '../src/agents/antigravity.js'
 import { composer_text, effort_labels } from '../src/agents/screens/antigravity.js'
-import { agent_activity } from '../src/babysit/activity.js'
+import { agent_activity, agent_status } from '../src/babysit/activity.js'
 import { model_from_screen } from '../src/agents/model_screen.js'
 import { decode_go_keyring, read_keychain_item } from '../src/credentials/keychain.js'
 import { add_antigravity_completion_hooks, antigravity_extra_mounts } from '../src/agents/setup.js'
@@ -81,15 +81,24 @@ describe( `antigravity screen`, () => {
             `⢿  Validating against auxiliary action prompts like submission buttons... 29s`,
             `└ Tip: When reviewing a file edit, press f to see the full diff.`,
             `▸ here are the screenshots... (alt+m to send immediately)`,
+            `  wrapped tail of a long queued message`,
             RULE, `>`, RULE,
             `  Press up to edit queued messages                                                         auto · Gemini 4 Neon · high`,
         ].join( `\n` )
-        expect( agent_activity( queued, `antigravity` ) ).toBe( `running` )
-        // Spinner alone, under a custom statusLine
-        expect( agent_activity( [ `⣾  Generating...`, RULE, `>`, RULE, `STATUS` ].join( `\n` ), `antigravity` ) ).toBe( `running` )
-        // Queue footer alone, spinner scrolled out of the tail
-        expect( agent_activity( [ RULE, `>`, RULE, `  Press up to edit queued messages` ].join( `\n` ), `antigravity` ) ).toBe( `running` )
-        // A finished row above the composer stays idle
+        const spinner_only = [ `⣾  Generating...`, RULE, `>`, RULE, `STATUS` ].join( `\n` )
+        const footer_only = [ RULE, `>`, RULE, `  Press up to edit queued messages`, `  auto · Gemini 4 Neon · high` ].join( `\n` )
+
+        for( const screen of [ queued, spinner_only, footer_only ] ) {
+            // No hard verdict: pane motion decides
+            expect( agent_activity( screen, `antigravity` ) ).toBeNull()
+            // A live spinner redraws every second → running
+            expect( agent_status( screen, `antigravity`, 0 ) ).toBe( `running` )
+            // Frozen after an Escape (no Stop hook) → idle, never stuck running
+            expect( agent_status( screen, `antigravity`, 5 ) ).toBe( `idle` )
+        }
+
+        // Blank braille padding (U+2800) is not a spinner
+        expect( agent_activity( [ `\u2800 padding`, RULE, `>`, RULE, `STATUS` ].join( `\n` ), `antigravity` ) ).toBe( `idle` )
         expect( agent_activity( IDLE, `antigravity` ) ).toBe( `idle` )
     } )
 
