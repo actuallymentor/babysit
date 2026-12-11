@@ -280,6 +280,15 @@ it( `builds per-provider top, workhorse, and cheap picks with family dedup, cost
         named( `x1`, `Grok 4.7 (High)`, 35, 9.39, `SpaceXAI` ),
         named( `x2`, `Grok 4.7 (Low)`, 31, 3.72, `SpaceXAI` ),
         named( `x3`, `Grok 4.6 (Xhigh)`, 31, 6.26, `SpaceXAI` ),
+        // Two-family provider (Z AI): older Top version must NOT sneak into Cheap
+        named( `za1`, `GLM-5.4 (Max)`, 42, 5.08, `Z AI` ),
+        named( `za2`, `GLM-5.3-Flash (Max)`, 28, 0.58, `Z AI` ),
+        named( `za3`, `GLM-5.3 (Low)`, 23, 1.57, `Z AI` ),
+        // Null-cost tie-break must still fall through to name/id order (no Infinity - Infinity NaN)
+        // Also tests upfront normalization: negative cost rejected, trailing ANSI stripped before paren dedup
+        named( `n2`, `Beta (High)`, 50, null, `NullCo` ),
+        named( `n1`, `Alpha (High)\x1b[0m`, 50, null, `NullCo` ),
+        { id: `n3`, name: `Alpha (Low)`, provider: `NullCo`, intelligence: 50, cost: -5, cost_per_point: null },
         // Alibaba: glued versions stay distinct (known limitation); nested & adjacent parens strip cleanly
         named( `q1`, `Qwen4 Max (v2 (beta))`, 43, 3.27, `Alibaba` ),
         named( `q2`, `Qwen3.8 Max (Q4_K_M) (64K Context)`, 34, 10.03, `Alibaba` ),
@@ -296,14 +305,14 @@ it( `builds per-provider top, workhorse, and cheap picks with family dedup, cost
         named( `ext`, `Unlogged Top`, 99, 0.01, `Foreign` ),
     ]
 
-    const overview = build_overview( models, [ `OpenAI`, `Anthropic`, `OpenAI`, `SpaceXAI`, `Alibaba`, `Zed` ] )
+    const overview = build_overview( models, [ `OpenAI`, `Anthropic`, `OpenAI`, `SpaceXAI`, `Alibaba`, `Zed`, `Z AI`, `NullCo` ] )
     expect( overview.top.map( m => [ m.provider, m.id ] ) ).toEqual( [
-        [ `Alibaba`, `q1` ], [ `Anthropic`, `a1` ], [ `OpenAI`, `o2` ], [ `SpaceXAI`, `x1` ], [ `Zed`, `z1` ],
+        [ `Alibaba`, `q1` ], [ `Anthropic`, `a1` ], [ `NullCo`, `n1` ], [ `OpenAI`, `o2` ], [ `SpaceXAI`, `x1` ], [ `Z AI`, `za1` ], [ `Zed`, `z1` ],
     ] )
     expect( overview.workhorse.map( m => [ m.provider, m.id ] ) ).toEqual( [
-        [ `Alibaba`, `q2` ], [ `Anthropic`, `a3` ], [ `OpenAI`, `o4` ], [ `SpaceXAI`, `x3` ], [ `Zed`, `foo` ],
+        [ `Alibaba`, `q2` ], [ `Anthropic`, `a3` ], [ `NullCo`, `n2` ], [ `OpenAI`, `o4` ], [ `SpaceXAI`, `x3` ], [ `Z AI`, `za2` ], [ `Zed`, `foo` ],
     ] )
-    // SpaceXAI has only 2 distinct models -> omitted from Cheap; Zed picks Zero Bigger (cost 0, higher intel)
+    // SpaceXAI (1 family, 2 bases) and Z AI (2 families) omit Cheap rather than recycling Top's family
     expect( overview.cheap.map( m => [ m.provider, m.id ] ) ).toEqual( [
         [ `Alibaba`, `q3` ], [ `Anthropic`, `a4` ], [ `OpenAI`, `o5` ], [ `Zed`, `z4` ],
     ] )
@@ -333,10 +342,18 @@ it( `keeps overview invariant across --limit and --sort, formats stale/empty/deg
     expect( stale_text ).toContain( `Top        OpenAI` )
     expect( stale_text ).toContain( `Workhorse  OpenAI` )
     expect( stale_text ).toContain( `Cheap      OpenAI` )
-    expect( format_overview( { logged_in: [ `OpenAI` ], overview: { top: [], workhorse: [], cheap: [] }, stale: true, fetched_at: null } ) )
+    expect( format_overview( { logged_in: new Set( [ `OpenAI` ] ), overview: { top: [], workhorse: [], cheap: [] }, stale: true, fetched_at: null } ) )
         .toBe( `Overview · benchmark picks for locally authenticated providers · stale\nLogged in: OpenAI\nNo scored benchmarks for logged-in providers.` )
     expect( format_overview( { logged_in: [], overview: { top: [], workhorse: [], cheap: [] } } ) )
         .toBe( `Overview · benchmark picks for locally authenticated providers\nLogged in: none` )
+
+    // Bad snapshot or non-iterable providers return structured errors without throwing
+    const bad_snapshot = await load_benchmark_state( {}, { providers, load: async () => null } )
+    expect( bad_snapshot.error_source ).toBe( `load` )
+    expect( bad_snapshot.report ).toBeNull()
+    const bad_providers = await load_benchmark_state( {}, { providers: async () => 123, load } )
+    expect( bad_providers.error_source ).toBe( `providers` )
+    expect( bad_providers.logged_in ).toBeNull()
 
     // Partial tiers emit no trailing blank separator line
     const two_tier = format_overview( { logged_in: [ `OpenAI` ], overview: { top: [ models[0] ], workhorse: [], cheap: [] } } )

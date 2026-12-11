@@ -137,7 +137,7 @@ it( `on a bare host shell, prints the hinted overview and board instead of faili
     const { calls, benchmarks, benchmark_state } = recorder()
     const output = await run_model( [], { host: true, session: null, control: no_control, benchmarks, benchmark_state } )
     expect( output ).toStartWith( `No agent session · benchmarks for providers a new container logs in to` )
-    expect( output ).toContain( `Overview · benchmark picks for locally authenticated providers` )
+    expect( output ).toContain( `\n\nOverview\nLogged in: Anthropic` )
     expect( output ).toContain( `Artificial Analysis · sorted by intelligence · 1/1 rows` )
     expect( calls ).toEqual( [ [ { sort: `intelligence`, limit: 35 }, { staged_logins: undefined } ] ] )
 } )

@@ -8,7 +8,7 @@ import { opencode_catalog, resolve_opencode_model } from './catalog.mjs'
 import { terminal_request } from './terminal-client.mjs'
 import { MAX_ASK_CHARACTERS, valid_threads_value } from './control-store.mjs'
 import { agy_catalog, format_agy_catalog, resolve_agy_model } from './agy-catalog.mjs'
-import { run_benchmarks, benchmarks_help, load_benchmark_state, format_overview, format_table, logins_line } from './benchmarks.mjs'
+import { run_benchmarks, benchmarks_help, load_benchmark_state, format_overview, format_table, unwrap_benchmark_report, OVERVIEW_HEADER } from './benchmarks.mjs'
 
 export const effort_help = `Usage: babysit effort [level]
 Run inside a managed agent session. Omit level to list supported values.
@@ -315,7 +315,7 @@ const model_control = async args => {
 // The bare listing's benchmark board: the hottest models you can run
 const TOP_OPTIONS = { sort: `intelligence`, limit: 35 }
 const HOST_HINT = `No agent session · benchmarks for providers a new container logs in to · babysit <agent> --model <id>`
-const FALLBACK_OVERVIEW = `Overview · benchmark picks for locally authenticated providers\nLogged in: unavailable\nBenchmarks unavailable`
+const FALLBACK_OVERVIEW = `${ OVERVIEW_HEADER }\nLogged in: unavailable\nBenchmarks unavailable`
 
 /** Host shell outside any session: nothing to list or switch, so the overview + board is the whole answer. */
 const host_board = async ( args, benchmarks, benchmark_state, options ) => {
@@ -330,12 +330,9 @@ const host_board = async ( args, benchmarks, benchmark_state, options ) => {
         return args.includes( `--json` ) ? board : `${ HOST_HINT }\n\n${ board }`
     }
 
-    const { logged_in, report, error, error_source } = await benchmark_state( TOP_OPTIONS, options )
-    if( !report ) {
-        if( error_source === `load` && logged_in !== null ) throw new Error( `${ logins_line( logged_in ) }\n${ error.message }`, { cause: error } )
-        throw error
-    }
-    const sections = [ HOST_HINT, format_overview( report ), ...report.models.length ? [ format_table( report ) ] : [] ]
+    const report = unwrap_benchmark_report( await benchmark_state( TOP_OPTIONS, options ) )
+    const overview = format_overview( { ...report, header: `Overview` } )
+    const sections = [ HOST_HINT, overview, ...report.models.length ? [ format_table( report ) ] : [] ]
     return sections.join( `\n\n` )
 
 }
