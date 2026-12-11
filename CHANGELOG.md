@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.44.4 — 2026-12-11
+
+Web 0.70.1.
+
+### Fixed
+- Web thread: the "N new" jump pill now goes away when you scroll to the end, even when the end was already on screen when the thread opened or the browser skips IntersectionObserver callbacks (iOS)
+- Web thread: the pill counts the unseen cards still below the fold. It counts down as you scroll past them and never goes back up
+
 ## 2.44.3 — 2026-12-11
 
 ### Fixed

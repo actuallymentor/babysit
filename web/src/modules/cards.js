@@ -108,16 +108,16 @@ const readable = node => [ `turn`, `ask`, `artifact` ].includes( node.kind )
  * @param {Object[]} flow - Flow nodes from turn_cards, oldest first
  * @param {number|null} last_read - Newest entry time seen on the last visit
  * @param {number} [horizon=Infinity] - Newest entry time when this visit began: later arrivals are live, not unseen
- * @returns {{ key: string|null, count: number }} First unseen node's id and how many readable nodes are unseen
+ * @returns {{ key: string|null, count: number, ids: string[] }} First unseen node's id, how many readable nodes are unseen, and their ids
  */
 export const unseen_since = ( flow, last_read, horizon = Infinity ) => {
 
     // First visit on this device: nothing to compare against, mark nothing
-    if( !last_read ) return { key: null, count: 0 }
+    if( !last_read ) return { key: null, count: 0, ids: [] }
 
     const unseen = flow.filter( node => readable( node ) && ( node.at || 0 ) > last_read && ( node.at || 0 ) <= horizon )
 
-    return { key: unseen[ 0 ]?.id || null, count: unseen.length }
+    return { key: unseen[ 0 ]?.id || null, count: unseen.length, ids: unseen.map( node => node.id ) }
 
 }
 

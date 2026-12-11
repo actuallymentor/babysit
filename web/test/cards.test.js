@@ -100,14 +100,14 @@ test( `unseen_since: counts turns and asks after the last read, skips events`, (
         { kind: `ask`, id: `c`, at: 300 },
     ]
 
-    assert.deepEqual( unseen_since( flow, 120 ), { key: `b`, count: 2 } )
-    assert.deepEqual( unseen_since( flow, 300 ), { key: null, count: 0 } )
-    assert.deepEqual( unseen_since( flow, 140 ), { key: `b`, count: 2 } )
+    assert.deepEqual( unseen_since( flow, 120 ), { key: `b`, count: 2, ids: [ `b`, `c` ] } )
+    assert.deepEqual( unseen_since( flow, 300 ), { key: null, count: 0, ids: [] } )
+    assert.deepEqual( unseen_since( flow, 140 ), { key: `b`, count: 2, ids: [ `b`, `c` ] } )
 
 } )
 
 test( `unseen_since: a first visit marks nothing`, () => {
-    assert.deepEqual( unseen_since( [ { kind: `turn`, id: `a`, at: 1 } ], null ), { key: null, count: 0 } )
+    assert.deepEqual( unseen_since( [ { kind: `turn`, id: `a`, at: 1 } ], null ), { key: null, count: 0, ids: [] } )
 } )
 
 test( `unseen_since: arrivals after the horizon are live, not unseen`, () => {
@@ -117,9 +117,9 @@ test( `unseen_since: arrivals after the horizon are live, not unseen`, () => {
         { kind: `ask`, id: `c`, at: 300 },
         { kind: `turn`, id: `d`, at: 400 },
     ]
-    assert.deepEqual( unseen_since( flow, 150, 300 ), { key: `b`, count: 2 } )
+    assert.deepEqual( unseen_since( flow, 150, 300 ), { key: `b`, count: 2, ids: [ `b`, `c` ] } )
     // Nothing unseen when the visit began: a live arrival never draws a divider
-    assert.deepEqual( unseen_since( flow, 300, 300 ), { key: null, count: 0 } )
+    assert.deepEqual( unseen_since( flow, 300, 300 ), { key: null, count: 0, ids: [] } )
 } )
 
 // ── window_size ─────────────────────────────────────────────────────

@@ -1327,8 +1327,10 @@ try {
         assert.ok( divider_box.top >= scroll_box.top - 1 && divider_box.top < scroll_box.top + 160, `landed on the divider: ${ divider_box.top } vs ${ scroll_box.top }` )
 
         // The pill sits centered right above the composer, clear of the stream's text
+        // It counts the unseen cards still below the fold: the ones landed on are read
         const pill = await pill_of()
-        assert.equal( await pill.evaluate( button => button.textContent.trim() ), `6 new` )
+        const landed = Number( ( await pill.evaluate( button => button.textContent.trim() ) ).split( ` ` )[ 0 ] )
+        assert.ok( landed >= 1 && landed <= 6, `pill counts what is left of 6 new: ${ landed }` )
         const pill_box = await box( pill )
         const composer_box = await reader.$eval( `main textarea`, element => element.closest( `form` )?.getBoundingClientRect().toJSON() || element.getBoundingClientRect().toJSON() )
         assert.ok( pill_box.top >= scroll_box.bottom - 1, `pill below the stream: ${ pill_box.top } vs ${ scroll_box.bottom }` )
@@ -1363,9 +1365,47 @@ try {
         await reader.reload( { waitUntil: `networkidle2` } )
         const fresh = await divider_of()
         assert.match( await fresh.evaluate( item => item.nextElementSibling.textContent ), /Late turn one/ )
-        assert.equal( await ( await pill_of() ).evaluate( button => button.textContent.trim() ), `2 new` )
+        // Two new; the short one landed on is read, the long one below is still ahead
+        assert.equal( await ( await pill_of() ).evaluate( button => button.textContent.trim() ), `1 new` )
         await ( await pill_of() ).click()
         await pill_gone()
+        await reader.close()
+    } )
+
+    await step( `new since you left on a phone: the pill counts down as you scroll, and retires at the end`, async () => {
+        const reader = await open_page( { width: 390, height: 760, mobile: true, init: () => {
+            try {
+                if( sessionStorage.getItem( `seeded` ) ) return
+                localStorage.setItem( `babysit-read:th-done`, String( Date.now() - 77 * 60_000 ) )
+                sessionStorage.setItem( `seeded`, `1` )
+            } catch { /* about:blank has no storage */ }
+        } } )
+        const count = () => reader.evaluate( () => {
+            const pill = [ ...document.querySelectorAll( `button` ) ].find( button => /^\d+ new$/.test( button.textContent.trim() ) )
+            return pill ? Number( pill.textContent.trim().split( ` ` )[ 0 ] ) : 0
+        } )
+        const scroll_by = delta => reader.$eval( `[data-transcript]`, ( element, by ) => {
+            element.scrollTop += by
+        }, delta )
+
+        await go( reader, `/t/th-done` )
+        await reader.waitForFunction( () => [ ...document.querySelectorAll( `button` ) ].some( button => /^\d+ new$/.test( button.textContent.trim() ) ) )
+        const counts = [ await count() ]
+
+        // Scroll down a little at a time: the count only goes down, then the end retires it
+        for( let step = 0; step < 20 && counts.at( -1 ) > 0; step++ ) {
+            await scroll_by( 120 )
+            await wait( 120 )
+            counts.push( await count() )
+        }
+        assert.ok( counts.every( ( value, index ) => !index || value <= counts[ index - 1 ] ), `never counts up: ${ counts }` )
+        assert.ok( new Set( counts ).size > 2, `counted down on the way: ${ counts }` )
+        assert.equal( counts.at( -1 ), 0, `gone at the end: ${ counts }` )
+
+        // Scrolling back up never brings it back: it was read
+        await scroll_by( -400 )
+        await wait( 200 )
+        assert.equal( await count(), 0 )
         await reader.close()
     } )
 
@@ -1420,7 +1460,8 @@ try {
         await go( reader.tab, `/t/th-done` )
         await landed_on_divider( reader )
         assert.match( await reader.divider(), /Finished the first step/ )
-        await reader.tab.waitForFunction( () => [ ...document.querySelectorAll( `button` ) ].some( button => button.textContent.trim() === `6 new` ) )
+        // The pill counts what is still below the fold: some of the 6
+        await reader.tab.waitForFunction( () => [ ...document.querySelectorAll( `button` ) ].some( button => /^[1-6] new$/.test( button.textContent.trim() ) ) )
 
         // Reaching the end is what reads them
         await reader.scroll_to( `end` )
@@ -1484,7 +1525,9 @@ try {
         assert.match( await reader.divider(), /Bulk turn 1\./ )
         const offset = await reader.landing()
         assert.ok( offset >= -1 && offset < 160, `landed on the divider: ${ offset }` )
-        assert.equal( await reader.pill(), `40 new` )
+        // Those on screen are read; the rest are still ahead
+        const ahead = parseInt( await reader.pill() )
+        assert.ok( ahead >= 10 && ahead < 40, `counts the 40 still ahead: ${ ahead }` )
         // Older cards still wait behind the button
         assert.ok( await reader.tab.$$eval( `main button`, buttons => buttons.some( button => button.textContent === `Show older entries` ) ) )
         await shot( reader.tab, `unseen-beyond-window` )
@@ -1501,7 +1544,11 @@ try {
 
         const reader = await reader_at( mark )
         await go( reader.tab, `/t/th-done` )
-        await reader.tab.waitForFunction( () => [ ...document.querySelectorAll( `button` ) ].some( button => button.textContent.trim() === `250 new` ) )
+        // Counts the rendered cards still ahead: the 50 behind Show older entries are not below the fold
+        await reader.tab.waitForFunction( () => [ ...document.querySelectorAll( `button` ) ].some( button => {
+            const ahead = parseInt( button.textContent )
+            return / new$/.test( button.textContent.trim() ) && ahead >= 150 && ahead < 200
+        } ) )
         assert.equal( await reader.divider(), null, `the divider stays behind Show older entries` )
         assert.equal( await reader.tab.$$eval( `main [data-turn]`, cards => cards.length ), 200 )
 

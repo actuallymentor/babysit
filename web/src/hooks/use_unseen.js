@@ -2,7 +2,33 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { unseen_since } from '../modules/cards.js'
 import { read_last_read, write_last_read } from '../modules/last_read.js'
 
-const NOTHING = { key: null, count: 0 }
+const NOTHING = { key: null, count: 0, ids: [] }
+
+/**
+ * The nearest scrolling ancestor: where the reader's scrolls happen.
+ * @param {HTMLElement|null} element
+ * @returns {HTMLElement|null}
+ */
+const scroller_of = element => {
+    for( let box = element?.parentElement; box; box = box.parentElement ) {
+        if( /auto|scroll/.test( getComputedStyle( box ).overflowY ) ) return box
+    }
+    return null
+}
+
+/**
+ * How many unseen cards are still ahead: their bottom edge sits below the
+ * visible bottom of the scroller (or the window), so they were not yet read
+ * through. Cards marked `data-unseen` by the timeline.
+ * @param {HTMLElement|null} list - The timeline list
+ * @param {HTMLElement|null} scroller - Its scrolling ancestor
+ * @returns {number}
+ */
+const unseen_ahead = ( list, scroller ) => {
+    if( !list?.isConnected ) return 0
+    const floor = Math.min( window.innerHeight, scroller?.getBoundingClientRect().bottom ?? Infinity )
+    return [ ...list.querySelectorAll( `[data-unseen]` ) ].filter( card => card.getBoundingClientRect().bottom > floor + 1 ).length
+}
 
 /**
  * Whether an element is on screen right now: inside the viewport and every
@@ -38,25 +64,32 @@ const in_view = element => {
  *   unseen; entries rendering while you sit at the end are read.
  * - A first unseen card beyond the window's cap: land at the window's top,
  *   the pill still jumps to the newest.
+ * - The pill counts the unseen cards still ahead, and only ever counts down:
+ *   a card is read once its bottom edge scrolls into view. Measured on every
+ *   scroll, never left to an IntersectionObserver alone: an end that was
+ *   already in view when the view landed never reports again.
  * @param {Object} options
  * @param {string} [options.thread_id] - Thread whose reading position is remembered
  * @param {Object[]} options.flow - Flow nodes from turn_cards, oldest first
  * @param {number|null} options.newest - Newest entry time on screen
  * @param {boolean} [options.settled=true] - The document is fresh, not a copy cached from an earlier visit
  * @param {Function} [options.hold] - Tells the view's pin-to-bottom to let go
- * @returns {{ unseen: Object, pill: boolean, top_ref: Object, divider_ref: Object, end_ref: Object, jump: Function }}
+ * @returns {{ unseen: Object, pill: number, top_ref: Object, divider_ref: Object, end_ref: Object, jump: Function }} `pill`: unseen cards left to show on the jump pill, 0 hides it
  */
 export function use_unseen( { thread_id, flow, newest, settled = true, hold } ) {
 
     // Snapshot the last visit's position once, so the marker holds still while you read
     const [ mark ] = useState( () => read_last_read( thread_id ) )
-    const [ pill, set_pill ] = useState( false )
+    const [ showing, set_showing ] = useState( false )
+    // Unseen cards still below the fold: only ever counts down
+    const [ left, set_left ] = useState( Infinity )
 
     const top_ref = useRef( null )
     const divider_ref = useRef( null )
     const end_ref = useRef( null )
     const decided = useRef( false )
     const at_end = useRef( false )
+    const offered = useRef( false )
     const newest_ref = useRef( newest )
     newest_ref.current = newest
 
@@ -82,7 +115,8 @@ export function use_unseen( { thread_id, flow, newest, settled = true, hold } ) 
         if( unseen.count < 2 || !target ) return
         hold?.()
         target.scrollIntoView( { block: `start` } )
-        set_pill( true )
+        offered.current = true
+        set_showing( true )
     }, [ unseen.key, unseen.count, flow.length ] )
 
 
@@ -94,37 +128,62 @@ export function use_unseen( { thread_id, flow, newest, settled = true, hold } ) 
         write_last_read( thread_id, newest_ref.current )
     }
 
-    // Watch the end of the stream: scrolling to it records the read and retires the pill
+    const retire = () => {
+        offered.current = false
+        set_showing( false )
+    }
+
+    // Where the reader is now: at the end (read, the pill retires), else how many
+    // unseen cards are still ahead. Geometry, not observer events, so it holds
+    // however the view got here: a landing, a pin, your scroll, a reload
+    const measure = () => {
+        at_end.current = in_view( end_ref.current )
+        remember()
+        if( !offered.current ) return
+        if( at_end.current ) return retire()
+        const ahead = unseen_ahead( top_ref.current, scroller_of( end_ref.current ) )
+        set_left( current => Math.min( current, ahead ) )
+        if( !ahead ) retire()
+    }
+    const measure_ref = useRef( measure )
+    measure_ref.current = measure
+
+    // Every scroll of the stream (one measure per frame), and coming back to the page
     useEffect( () => {
         if( !thread_id || !end_ref.current ) return
-        const observer = new IntersectionObserver( ( [ entry ] ) => {
-            at_end.current = entry.isIntersecting
-            if( !entry.isIntersecting ) return
-            remember()
-            set_pill( false )
-        } )
-        observer.observe( end_ref.current )
-        document.addEventListener( `visibilitychange`, remember )
+        const scroller = scroller_of( end_ref.current ) || window
+        let frame = null
+        const on_scroll = () => {
+            if( frame ) return
+            frame = requestAnimationFrame( () => {
+                frame = null
+                measure_ref.current()
+            } )
+        }
+        const on_visible = () => measure_ref.current()
+        scroller.addEventListener( `scroll`, on_scroll, { passive: true } )
+        window.addEventListener( `resize`, on_scroll )
+        document.addEventListener( `visibilitychange`, on_visible )
         return () => {
-            observer.disconnect()
-            document.removeEventListener( `visibilitychange`, remember )
+            cancelAnimationFrame( frame )
+            scroller.removeEventListener( `scroll`, on_scroll )
+            window.removeEventListener( `resize`, on_scroll )
+            document.removeEventListener( `visibilitychange`, on_visible )
         }
     }, [ thread_id ] )
 
     // The stream changed (fresh copy, a landing, live arrivals): measure where
-    // the end is now, after the view pinned or landed, instead of trusting the
-    // observer's last word. Sitting at the end, you read what lands
-    useEffect( () => {
-        at_end.current = in_view( end_ref.current )
-        remember()
-    }, [ flow, newest ] )
+    // the end is now, after the view pinned or landed. Sitting at the end, you read what lands
+    useEffect( () => measure(), [ flow, newest, showing ] )
 
 
     const jump = () => {
         const smooth = !window.matchMedia( `(prefers-reduced-motion: reduce)` ).matches
         end_ref.current?.scrollIntoView( { block: `end`, behavior: smooth ? `smooth` : `auto` } )
-        set_pill( false )
+        retire()
     }
+
+    const pill = showing ? Math.min( left, unseen.count ) : 0
 
     return { unseen, pill, top_ref, divider_ref, end_ref, jump }
 
