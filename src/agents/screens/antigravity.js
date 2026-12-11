@@ -27,9 +27,37 @@ const composer_text = screen => {
     return MODE_HINT.test( text ) ? `` : text
 }
 
+// agy 1.5.28: a message queued mid-turn swaps the `esc to cancel` footer for
+// this hint, so the shared INTERRUPT scan misses the running turn
+const QUEUED_FOOTER = /^\s*Press up to edit queued messages\b/
+
+// Braille spinner frame (U+2800–U+28FF) leading the live working row
+const SPINNER = /^\s*[⠀-⣿]\s/
+
+// Rows agy slots between the spinner and the composer: queued messages
+// (`▸ … (alt+m to send immediately)`), a `└ Tip: …` line, blank padding
+const BELOW_SPINNER = /^\s*(?:▸|└)|^\s*$/
+
+// The spinner row just above the composer (past queued/tip rows) means a turn runs
+const spinning = screen => {
+    const rows = screen.slice( -30 )
+    const bottom = rows.findLastIndex( row => RULE.test( row ) )
+    const top = rows.slice( 0, bottom ).findLastIndex( row => RULE.test( row ) )
+    if( top < 1 ) return false
+    const above = rows.slice( 0, top ).findLast( row => !BELOW_SPINNER.test( row ) )
+    return SPINNER.test( above || `` )
+}
+
 // Footer below the composer: `? for shortcuts` when idle (or a custom
-// statusLine's text), `esc to cancel` while a turn runs (shared INTERRUPT scan)
-const activity = ( { screen } ) => composer_text( screen.join( `\n` ) ) === `` ? `idle` : null
+// statusLine's text), `esc to cancel` while a turn runs (shared INTERRUPT scan).
+// A queued message hides that hint, so the spinner row and queue footer decide
+const activity = ( { screen } ) => {
+
+    if( QUEUED_FOOTER.test( screen.at( -1 ) || `` ) || spinning( screen ) ) return `running`
+
+    return composer_text( screen.join( `\n` ) ) === `` ? `idle` : null
+
+}
 
 // The pickers Babysit may open: title plus the native `Keyboard:` footer
 const owned_dialog = screen => /(?:^|\n)\s*(?:Switch Model|Set Effort)\s*\n[\s\S]*?Keyboard:/i.test( pane_tail( screen.trimEnd() ) )

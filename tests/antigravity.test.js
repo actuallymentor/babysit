@@ -74,6 +74,25 @@ describe( `antigravity screen`, () => {
         expect( antigravity.startup_dialog( IDLE ) ).toBeNull()
     } )
 
+    it( `stays running while a queued message hides the interrupt hint (agy 1.5.28)`, () => {
+        // Live capture: a turn mid-thought with one queued message
+        const queued = [
+            `● Ran 3 commands (node -e ' import { p... · python3 -c ' import ...) (ctrl+o to expand)`,
+            `⢿  Validating against auxiliary action prompts like submission buttons... 29s`,
+            `└ Tip: When reviewing a file edit, press f to see the full diff.`,
+            `▸ here are the screenshots... (alt+m to send immediately)`,
+            RULE, `>`, RULE,
+            `  Press up to edit queued messages                                                         auto · Gemini 4 Neon · high`,
+        ].join( `\n` )
+        expect( agent_activity( queued, `antigravity` ) ).toBe( `running` )
+        // Spinner alone, under a custom statusLine
+        expect( agent_activity( [ `⣾  Generating...`, RULE, `>`, RULE, `STATUS` ].join( `\n` ), `antigravity` ) ).toBe( `running` )
+        // Queue footer alone, spinner scrolled out of the tail
+        expect( agent_activity( [ RULE, `>`, RULE, `  Press up to edit queued messages` ].join( `\n` ), `antigravity` ) ).toBe( `running` )
+        // A finished row above the composer stays idle
+        expect( agent_activity( IDLE, `antigravity` ) ).toBe( `idle` )
+    } )
+
     it( `types the launch prompt only into an empty, settled composer`, () => {
         expect( antigravity.initial_prompt_ready( IDLE ) ).toBe( true )
         expect( antigravity.initial_prompt_ready( WORKING ) ).toBe( false )
