@@ -630,6 +630,30 @@ describe( `artifact link origin`, () => {
         expect( public_origin( { BABYSIT_WEB_PUBLIC_ORIGIN: `https://host.example.com/` }, dir ) ).toBe( `https://host.example.com` )
     } )
 
+    it( `puts the full link in the publish message`, async () => {
+        const world = make_world()
+        announce( world.bridge_dir, JSON.stringify( { origin: `https://babysit.example.com` } ) )
+        const session = { babysit_id: `b1`, thread_id: `t1`, agent: `claude`, original_pwd: `/code/app`, container_id: `abcdef123456`, modifiers: [] }
+        site( join( world.container_root ) )
+        const publish = create_artifact_handler( session, { thread_id: `t1`, bridge_dir: world.bridge_dir, stores: world.stores, spawn_fn: world.spawn_fn, env: {} } )
+        const message = await publish( { path: `/site`, text: `Birds` } )
+        const [ artifact ] = read_artifact_index( world.stores.artifacts ).artifacts
+        expect( message ).toContain( `Link: https://babysit.example.com/a/${ artifact.id }/` )
+    } )
+
+    it( `never blocks or over-reads on a FIFO, device link or oversized note`, () => {
+        const path = join( dir, `requests`, `origin.json` )
+        mkdirSync( join( dir, `requests` ), { recursive: true } )
+        spawnSync( `mkfifo`, [ path ] )
+        expect( public_origin( {}, dir ) ).toBe( null )
+        rmSync( path )
+        symlinkSync( `/dev/zero`, path )
+        expect( public_origin( {}, dir ) ).toBe( null )
+        rmSync( path )
+        announce( dir, JSON.stringify( { origin: `https://babysit.example.com`, pad: `x`.repeat( 2_000 ) } ) )
+        expect( public_origin( {}, dir ) ).toBe( null )
+    } )
+
     it( `ignores a missing, malformed, non-http or linked announcement`, () => {
         expect( public_origin( {}, dir ) ).toBe( null )
         announce( dir, `not json` )

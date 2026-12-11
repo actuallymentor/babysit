@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { BridgeStore, announce_origin } from '../server/bridge.js'
+import { HOST_REQUEST_FILE } from '../server/protocol.js'
 
 test( `queue cleanup tolerates the host claiming a request after directory enumeration`, () => {
     // The production server uses Node. Bun cannot replace named builtin exports
@@ -183,11 +184,28 @@ test( `announce_origin writes the public origin for the host and clears it when 
 
     announce_origin( directory, `https://babysit.example.com` )
     assert.deepEqual( JSON.parse( fs.readFileSync( path, `utf8` ) ), { origin: `https://babysit.example.com` } )
+    // Written via temp + rename: nothing else left behind
+    assert.deepEqual( fs.readdirSync( directory ), [ `origin.json` ] )
+
+    // Rewrites replace it, never append
+    announce_origin( directory, `https://other.example.com` )
+    assert.deepEqual( JSON.parse( fs.readFileSync( path, `utf8` ) ), { origin: `https://other.example.com` } )
 
     announce_origin( directory, null )
     assert.equal( fs.existsSync( path ), false )
 
     // Nothing to clear is fine
     announce_origin( directory, undefined )
+    fs.rmSync( directory, { recursive: true } )
+} )
+
+test( `origin.json is never a request and never takes a queue slot`, () => {
+    assert.equal( HOST_REQUEST_FILE.test( `origin.json` ), false )
+    const directory = fs.mkdtempSync( join( tmpdir(), `babysit-origin-queue-` ) )
+    const store = new BridgeStore( { heartbeat_ttl_ms: 15_000, request_dir: directory, request_ttl_ms: 20_000, state_dir: directory } )
+    announce_origin( directory, `https://babysit.example.com` )
+    // Fill to one below the cap; origin.json must not tip it over
+    for( let i = 0; i < 63; i++ ) fs.writeFileSync( join( directory, `filler-${ i }` ), `` )
+    assert.doesNotThrow( () => store.ensure_capacity() )
     fs.rmSync( directory, { recursive: true } )
 } )

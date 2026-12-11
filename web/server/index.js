@@ -15,6 +15,8 @@ server.listen( config.port, `0.0.0.0`, () => log.info( `Babysit Web listening on
 
 const shutdown = signal => {
     log.info( `${ signal } received; stopping Babysit Web` )
+    // A stopped app should not keep handing agents links to its domain
+    announce_origin( config.request_dir, null )
     server.close( error => {
         if( error ) log.error( `Failed to stop cleanly:`, error )
         process.exitCode = error ? 1 : 0

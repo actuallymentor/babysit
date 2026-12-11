@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, realpathSync } from 'fs'
+import { lstatSync, realpathSync } from 'fs'
 import { basename, isAbsolute, sep } from 'path'
 
 import { add_ask, dismiss_ask, repo_key_for } from '../asks/store.js'
@@ -7,6 +7,7 @@ import { ARTIFACT_QUOTA, classify, index_fits, mutate_artifact_index, new_artifa
 import { copy_tree } from '../artifacts/tree.js'
 import { format_bytes } from '../disk.js'
 import { control_dir } from '../runtime/host/layout.js'
+import { read_private_file } from '../runtime/host/private_fs.js'
 import { is_host_session, session_original_workspace, session_workspace } from '../sessions/store.js'
 import { append_journal } from '../threads/journal.js'
 import { log } from '../utils/log.js'
@@ -40,20 +41,20 @@ const as_origin = value => {
 }
 
 // What the web companion reported in requests/origin.json. It is the less
-// trusted side: plain file only (no link), small, and must parse to an origin.
+// trusted side and owns that dir: read through one no-follow, non-blocking
+// descriptor (no link, FIFO or device swap after a check), ≤1 KiB, origin only.
 const announced_origin = bridge_dir => {
     try {
-        const path = web_bridge_paths( bridge_dir ).origin
-        const stat = lstatSync( path )
-        if( !stat.isFile() || stat.size > 1_024 ) return null
-        return as_origin( JSON.parse( readFileSync( path, `utf8` ) ).origin )
+        const content = read_private_file( web_bridge_paths( bridge_dir ).origin, { max_bytes: 1_024 } )
+        return content ? as_origin( JSON.parse( content ).origin ) : null
     } catch {
         return null
     }
 }
 
 /**
- * Where Babysit Web is reachable: host env first, else what the companion announced.
+ * Where Babysit Web is reachable: host env first (an explicit override),
+ * else what the companion announced.
  * @param {Object} env - Reads BABYSIT_WEB_PUBLIC_ORIGIN
  * @param {string} bridge_dir - Web bridge root
  * @returns {string|null} e.g. `https://babysit.example.com`

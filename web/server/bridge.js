@@ -586,7 +586,7 @@ export class BridgeStore {
     ensure_capacity() {
         this.cleanup_pending()
         // Every file counts against the cap; the uploads spool is a directory
-        const queued = readdirSync( this.request_dir, { withFileTypes: true } ).filter( entry => entry.isFile() ).length
+        const queued = readdirSync( this.request_dir, { withFileTypes: true } ).filter( entry => entry.isFile() && entry.name !== ORIGIN_FILE ).length
         if( queued >= MAX_QUEUED_REQUESTS ) {
             throw Object.assign( new Error( `Message queue is full. Try again shortly.` ), { status_code: 429 } )
         }
@@ -893,18 +893,27 @@ export class BridgeStore {
 
 /**
  * Publish the public origin into the writable requests mount for the host.
- * No origin configured → remove any stale note, so the host falls back to a
- * relative link instead of a domain this app no longer serves.
+ * No origin (unset, or shutting down) → remove the note, so the host falls
+ * back to a relative link instead of a domain this app no longer serves.
  * @param {string} request_dir - Requests mount (host reads it too)
  * @param {string|null|undefined} origin - e.g. `https://babysit.example.com`
  */
 export const announce_origin = ( request_dir, origin ) => {
     const path = join( request_dir, ORIGIN_FILE )
+    // Temp name matches the orphan sweep, so a crashed write gets cleaned up
+    const temporary = join( request_dir, `.babysit-web-${ randomUUID() }.tmp` )
     try {
-        if( origin ) writeFileSync( path, `${ JSON.stringify( { origin } ) }\n`, { mode: 0o600 } )
-        else unlinkSync( path )
+        if( !origin ) return unlinkSync( path )
+        // Write then rename: the host never reads a half-written note
+        writeFileSync( temporary, `${ JSON.stringify( { origin } ) }\n`, { mode: 0o600, flag: `wx` } )
+        renameSync( temporary, path )
     } catch ( error ) {
         if( error.code !== `ENOENT` ) log.warn( `Could not record the public origin for the host:`, error.message )
+        try {
+            unlinkSync( temporary )
+        } catch {
+            // Never created, or already renamed
+        }
     }
 }
 
