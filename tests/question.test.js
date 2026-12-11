@@ -430,6 +430,113 @@ describe( `parse_question: live 220x50 panes (Claude 2.1.333, Codex 0.172, OpenC
         expect( question.options[ 2 ].free_text ).toBe( true )
     } )
 
+    test( `cursor on an unnumbered Claude AUX row (Next / Submit / Chat about this) still parses`, () => {
+        const next_focused = fixture( `claude/ask-user-question-multi-next-2.1.333.txt` )
+            .replace( `❯ 1. [✔] Auth`, `  1. [✔] Auth` )
+            .replace( `     Next`, `  ❯  Next` )
+        expect( question_of( claude, next_focused ) ).toMatchObject( { text: `Which features?`, multi: true } )
+
+        const chat_focused = fixture( `claude/ask-user-question-preview-2.1.333.txt` )
+            .replace( `❯ 1. Grid`, `  1. Grid` )
+            .replace( `  Chat about this`, `❯ Chat about this` )
+        expect( question_of( claude, chat_focused ) ).toMatchObject( { text: `Which layout?`, preview: true } )
+    } )
+
+    test( `false positives: Antigravity running turn over a prior markdown list is neither a question nor a dialog`, () => {
+        const antigravity = get_agent( `antigravity` )
+        const rule = `─`.repeat( 120 )
+        const running = [
+            `Biggest plan upgrades from the councils:`,
+            ``,
+            `• Zero DB migrations / zero Suite CRUD bloat`,
+            `• Real loopholes closed`,
+            ``,
+            `Open Decisions Before Implementation`,
+            ``,
+            `  1. Suites in UI — Quick-pick chips vs second dropdown?`,
+            `    • (Recommended) 1-click Suite chips above the benchmark grid.`,
+            `    • Alternative: Two <select> dropdowns.`,
+            `  2. Generalized if_supported thinking / stripping:`,
+            `    • (Recommended) Allow thinking_mode: off | on.`,
+            `  3. Execution scope:`,
+            `    • (Recommended) Ship sequentially starting with Phase 1a.`,
+            ``,
+            `  Reply with your call on those (or "go ahead as recommended") to start implementation.`,
+            ``,
+            rule,
+            `> go ahead as recommended`,
+            rule,
+            `o Thought for 10.3s (Target workspace identified...)`,
+            `• Explored 4 files`,
+            `◰ 0/9 steps · Reading file...`,
+            `└ • Install deps and inspect style/test setup`,
+            rule,
+            `>`,
+            rule,
+            `esc to cancel                                                              auto · Gemini 4 Neon · high`,
+        ].join( `\n` )
+
+        expect( parse_question( running, antigravity ) ).toBeNull()
+        expect( question_of( antigravity, running ) ).toBeNull()
+        expect( shows_dialog( antigravity, running ) ).toBe( false )
+        const readiness = assess_readiness( { agent: antigravity, screen: running, activity: `running` } )
+        expect( readiness ).toEqual( { ready: false, blocked: null } )
+        expect( interruptible( readiness ) ).toBe( true )
+        expect( needs_of( { ...readiness, question: Boolean( question_of( antigravity, running ) ) } ) ).toBeNull()
+
+        // A drafted composer with a numbered prompt above `esc to cancel` is not a dialog either
+        const drafted = running.replace( `\n>\n`, `\n> 1. also check presets\n` )
+        expect( question_of( antigravity, drafted ) ).toBeNull()
+        expect( shows_dialog( antigravity, drafted ) ).toBe( false )
+    } )
+
+    test( `false positives: bare esc-to-cancel, cursor-less markdown lists, and stale transcript lists above a dialog footer`, () => {
+        // Bare `esc to cancel` is a running/auto-continue status bar, not a choice dialog footer
+        expect( parse_question( `Proceed?\n❯ 1. Yes\n  2. No\nesc to cancel   auto · Gemini 4 Neon · high` ) ).toBeNull()
+        expect( parse_question( `Proceed?\n❯ 1. Yes\n  2. No\nContinuing automatically at 2:57pm · esc to cancel` ) ).toBeNull()
+
+        // A plain markdown numbered list without any selection cursor never parses outside OpenCode's panel
+        expect( parse_question( `Open decisions:\n  1. Option A\n  2. Option B\nEnter to select · Esc to cancel`, `claude` ) ).toBeNull()
+        expect( parse_question( `Open decisions:\n  1. Option A\n  2. Option B\nEnter to select · Esc to cancel`, `antigravity` ) ).toBeNull()
+
+        // An earlier cursor-bearing list followed by dedented prose or a divider rule + text cannot swallow the pane
+        expect( parse_question( `Old?\n❯ 1. Yes\n  2. No\nUser replied already.\nEnter to select · Esc to cancel`, `claude` ) ).toBeNull()
+        expect( parse_question( `Old?\n❯ 1. Yes\n  2. No\n${ `─`.repeat( 40 ) }\n    indented text after rule\nEnter to select · Esc to cancel`, `claude` ) ).toBeNull()
+
+        // A flush-left markdown list in the transcript no longer shadows a real indented dialog below it
+        const shadowed = [
+            `Steps we took:`,
+            `1. Audited the parser`,
+            `2. Added tests`,
+            ``,
+            `Deploy now?`,
+            `❯ 1. Yes`,
+            `  2. No`,
+            `Enter to confirm · Esc to cancel`,
+        ].join( `\n` )
+        const parsed = parse_question( shadowed, `claude` )
+        expect( parsed ).toMatchObject( { text: `Deploy now?` } )
+        expect( labels( parsed ) ).toEqual( [ `Yes`, `No` ] )
+    } )
+
+    test( `visible composer (empty or drafted) suppresses question_of and shows_dialog`, () => {
+        const rule = `─`.repeat( 80 )
+        const claude_draft = [
+            `❯ 1. Yes`,
+            `  2. No`,
+            rule,
+            `❯ still typing a draft`,
+            rule,
+            `Enter to select · Esc to cancel`,
+        ].join( `\n` )
+        expect( claude.screen.composer_visible( claude_draft ) ).toBe( true )
+        expect( question_of( claude, claude_draft ) ).toBeNull()
+        expect( shows_dialog( claude, claude_draft ) ).toBe( false )
+        // Real Claude dialogs never match composer_visible
+        expect( claude.screen.composer_visible( fixture( `claude/ask-user-question-2.1.333.txt` ) ) ).toBe( false )
+        expect( claude.screen.composer_visible( fixture( `claude/trust-dialog-2.1.330.txt` ) ) ).toBe( false )
+    } )
+
 } )
 
 describe( `readiness`, () => {

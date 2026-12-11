@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.34.3 — 2026-12-11
+
+### Fixed
+- Question detection: stop matching Antigravity's running-turn status bar (`esc to cancel`) and stale/cursor-less markdown numbered lists in transcripts as open questions or blocking dialogs; visible composers (empty or drafted) now also suppress question/dialog detection across agents
+
 ## 2.34.2 — 2026-12-09
 
 ### Fixed

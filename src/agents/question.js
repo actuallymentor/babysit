@@ -28,7 +28,10 @@
 
 const OPTION = /^\s*(?:([❯›>●])\s*)?([1-9])\.\s+(.+?)\s*$/
 const CHECKBOX = /^\[([ ✔✓x×])\]\s*/i
-const FOOTER = /(?:\b(?:enter|esc)\b.*\b(?:select|submit|confirm|continue|cancel|dismiss|navigate|back)\b|↑↓\s+select)/i
+// Dialog footers name a choice action (`enter …`, `↑↓ select`) or Claude's
+// permission pair (`Esc to cancel · Tab to amend`). Bare `esc to cancel` is
+// Antigravity's running-turn bar (and Claude's auto-continue notice), never a dialog.
+const FOOTER = /(?:\benter\b.*\b(?:select|submit|confirm|continue|toggle)\b|\besc to cancel\s*·\s*tab to amend\b|↑↓\s+select)/i
 const RULE = /^[\s─━╌▔▁-]+$/
 // A dialog's solid top edge (Claude `────`, its tmux hint bar `▔▔▔ … ▔`); dashed `╌` rules sit inside
 const BORDER = /^\s*[─━▔▁]{3}/
@@ -59,8 +62,9 @@ const BOX = /\s{3}┌─/
 const SUBMIT = /\benter submit\b/i
 
 // Unnumbered rows inside the options: Claude's multi-choice `Submit`/`Next`,
-// and around a preview its `Chat about this` and `Notes: press n …`
-const AUX = /^\s*(?:Submit|Next|Chat about this|Notes: .*)$/
+// and around a preview its `Chat about this` and `Notes: press n …`. A cursor
+// can rest on one of these while the dialog is live.
+const AUX = /^\s*(?:([❯›>●])\s*)?(?:Submit|Next|Chat about this|Notes: .*)$/
 
 // Rows that open a text field instead of answering (Codex's `None of the
 // above` is not one: its digit submits it, notes are optional)
@@ -263,10 +267,13 @@ export const parse_question = ( screen = ``, agent = null ) => {
         if( first < 0 ) return null
         const options = []
         const option_rows = []
+        let aux_cursor = false
+        let after_rule = false
         for( const [ offset, line ] of body.slice( first ).entries() ) {
             const match = column( line ) === at && OPTION.exec( line )
             if( match && Number( match[ 2 ] ) === options.length + 1 ) {
                 option_rows.push( first + offset )
+                after_rule = false
                 const raw = match[ 3 ]
                 const box = CHECKBOX.exec( raw )
                 options.push( {
@@ -283,11 +290,28 @@ export const parse_question = ( screen = ``, agent = null ) => {
             }
             if( match ) return null
             options.at( -1 ).rows.push( line )
-            if( !line.trim() || RULE.test( line ) || AUX.test( line ) ) continue
+            if( !line.trim() ) continue
+            if( RULE.test( line ) ) {
+                after_rule = true
+                continue
+            }
+            const aux = AUX.exec( line )
+            if( aux ) {
+                aux_cursor ||= Boolean( aux[ 1 ] )
+                continue
+            }
+            // Outside OpenCode's bounded `┃` panel, a real option description sits
+            // indented past the option number and never follows a horizontal rule;
+            // anything else means this list ended earlier in the transcript.
+            if( !panel && ( after_rule || indent( line ) <= at ) ) return null
 
             const option = options.at( -1 )
             option.description = [ option.description, line.trim() ].filter( Boolean ).join( ` ` )
         }
+        // Only OpenCode's `┃` panel omits a selection cursor (ANSI highlight only).
+        // Elsewhere, a numbered list without any cursor is transcript prose, not a dialog.
+        const has_cursor = options.some( option => option.cursor ) || aux_cursor
+        if( !panel && !has_cursor ) return null
         return options.length >= 2 ? { at, first, options, option_rows } : null
     }
     let run = columns.map( read_run ).find( Boolean )

@@ -61,18 +61,32 @@ const composer_draft = screen => {
     return null
 }
 
+const COMPOSER_BORDER = /^\s*[─╌]{10,}/
+
+// The composer's body text ('' when empty) or null when not visible at the bottom.
+// A dialog's `❯ 1. Yes` is excluded so it never reads as a composer prompt.
+const composer_body = ( screen, { require_top = false } = {} ) => {
+    const lines = screen.trimEnd().split( `\n` ).slice( -12 )
+    const prompt = lines.findLastIndex( line => /^\s*[❯›](?!\s*\d+\.)/.test( line ) )
+    if( prompt < 0 ) return null
+    if( require_top && !( prompt > 0 && COMPOSER_BORDER.test( lines[ prompt - 1 ] ) ) ) return null
+    const border = lines.findIndex( ( line, index ) => index > prompt && COMPOSER_BORDER.test( line ) )
+    if( border < 0 ) return null
+    return lines.slice( prompt, border ).join( `\n` ).replace( /^\s*[❯›]/, `` ).trim()
+}
+
 // An empty composer, positively identified: the prompt line (not a dialog's
 // `❯ 1. Yes`) sits on its bottom border and holds nothing but Claude's own
 // `Try "…"` suggestion. Queue delivery waits on it (threads/readiness.js).
 const composer = screen => {
-    const lines = screen.trimEnd().split( `\n` ).slice( -12 )
-    const prompt = lines.findLastIndex( line => /^\s*[❯›](?!\s*\d+\.)/.test( line ) )
-    if( prompt < 0 ) return false
-    const border = lines.findIndex( ( line, index ) => index > prompt && /^\s*[─╌]{10,}/.test( line ) )
-    if( border < 0 ) return false
-    const text = lines.slice( prompt, border ).join( `\n` ).replace( /^\s*[❯›]/, `` ).trim()
-    return !text || /^Try "[^"]+"$/.test( text )
+    const text = composer_body( screen )
+    return text !== null && ( !text || /^Try "[^"]+"$/.test( text ) )
 }
+
+// Any Claude composer box (empty or drafted) is framed by borders above and below;
+// requiring the top border keeps an unnumbered dialog cursor (`❯ Next`) from
+// reading as a composer above the dialog's internal divider rule.
+const composer_visible = screen => composer_body( screen, { require_top: true } ) !== null
 
 // ── Native /model and /effort pickers ──
 
@@ -406,6 +420,7 @@ export const claude_screen = {
     owned_dialog,
     composer_draft,
     composer,
+    composer_visible,
     control,
 
 }

@@ -118,6 +118,7 @@ export const antigravity_screen = {
     owned_dialog,
     composer_draft,
     composer: screen => composer_draft( screen ) === null,
+    composer_visible: screen => composer_text( screen ) !== null,
     control,
 }
 

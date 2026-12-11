@@ -187,5 +187,6 @@ export const opencode_screen = {
     composer_draft,
     // Only the empty placeholder counts as a composer ready for input
     composer: screen => composer_draft( screen ) === null,
+    composer_visible: screen => COMPOSER.test( screen ),
     control,
 }
