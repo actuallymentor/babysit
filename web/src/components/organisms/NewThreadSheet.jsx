@@ -647,7 +647,21 @@ function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
     const [ active, set_active ] = useState( -1 )
     const ref = useRef( null )
     const input_ref = useRef( null )
-    use_outside( open, ref, () => set_open( false ) )
+    // Suppresses the focus handler when pick()/clear/toggle programmatically returns focus
+    const suppress_focus = useRef( false )
+    // Only scroll the highlighted row into view on keyboard movement, not mouse hover
+    const scroll_active = useRef( false )
+
+    const close_list = () => {
+        set_open( false )
+        set_active( -1 )
+    }
+    use_outside( open, ref, close_list )
+
+    // Switching agents clears any stale highlight index
+    useEffect( () => {
+        set_active( -1 )
+    }, [ agent ] )
 
     const suggestions = MODELS[ agent ] || []
     const trimmed = value.trim()
@@ -669,6 +683,8 @@ function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
 
     // Keep the keyboard-highlighted option visible inside the scrollable list
     useEffect( () => {
+        if( !scroll_active.current ) return
+        scroll_active.current = false
         const list = ref.current?.querySelector( `ul` )
         const item = list?.querySelector( `[data-active='true']` )
         if( !list_open || !item ) return
@@ -677,11 +693,16 @@ function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
         else if( top + item.offsetHeight > list.scrollTop + list.clientHeight ) list.scrollTop = top + item.offsetHeight - list.clientHeight
     }, [ active, list_open ] )
 
+    const focus_silently = () => {
+        suppress_focus.current = true
+        input_ref.current?.focus()
+        suppress_focus.current = false
+    }
+
     const pick = next => {
         change( next )
-        set_open( false )
-        set_active( -1 )
-        input_ref.current?.focus()
+        close_list()
+        focus_silently()
     }
 
     const keys = event => {
@@ -691,17 +712,18 @@ function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
         if( event.key === `Escape` && list_open ) {
             event.preventDefault()
             event.stopPropagation()
-            set_open( false )
-            set_active( -1 )
-            return
+            return close_list()
         }
-        if( event.key === `Enter` && list_open && active >= 0 && items[ active ] ) {
+        // Bare Enter never submits the form (⌘/Ctrl+Enter launches): pick highlighted option or close the list
+        if( event.key === `Enter` ) {
             event.preventDefault()
-            return pick( items[ active ].value )
+            if( list_open && active >= 0 && items[ active ] ) return pick( items[ active ].value )
+            return close_list()
         }
         if( ![ `ArrowDown`, `ArrowUp` ].includes( event.key ) ) return
         if( !items.length ) return
         event.preventDefault()
+        scroll_active.current = true
         if( !open ) {
             set_open( true )
             set_active( event.key === `ArrowDown` ? 0 : items.length - 1 )
@@ -711,7 +733,7 @@ function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
         set_active( active < 0 ? delta > 0 ? 0 : items.length - 1 : ( active + delta + items.length ) % items.length )
     }
 
-    return <ModelCombo $invalid={ !valid } onBlur={ event => !ref.current?.contains( event.relatedTarget ) && set_open( false ) } ref={ ref }>
+    return <ModelCombo $invalid={ !valid } onBlur={ event => !ref.current?.contains( event.relatedTarget ) && close_list() } ref={ ref }>
         <div>
             <input
                 aria-activedescendant={ list_open && active >= 0 && items[ active ] ? `${ id }-opt-${ active }` : undefined }
@@ -727,7 +749,10 @@ function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
                     set_open( true )
                     set_active( -1 )
                 } }
-                onFocus={ () => set_open( true ) }
+                onClick={ () => set_open( true ) }
+                onFocus={ () => {
+                    if( !suppress_focus.current ) set_open( true )
+                } }
                 onKeyDown={ keys }
                 placeholder={ placeholder }
                 ref={ input_ref }
@@ -738,13 +763,14 @@ function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
             />
             { value && <button aria-label="Clear model" onClick={ () => pick( `` ) } onMouseDown={ event => event.preventDefault() } tabIndex={ -1 } title="Use default" type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></button> }
             <button aria-expanded={ list_open } aria-label="Model suggestions" onClick={ () => {
-                set_open( current => !current )
-                set_active( -1 )
-                input_ref.current?.focus()
+                const next = !open
+                if( next ) set_open( true )
+                else close_list()
+                focus_silently()
             } } onMouseDown={ event => event.preventDefault() } tabIndex={ -1 } type="button"
             ><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></button>
         </div>
-        { list_open && <ul aria-label="Model suggestions" id={ `${ id }-list` } role="listbox">
+        { list_open && <ul aria-label="Model suggestions" id={ `${ id }-list` } role="listbox" tabIndex={ -1 }>
             { items.map( ( item, index ) => {
                 const selected = trimmed === item.value
                 return <li key={ item.value || `__default` } role="presentation">

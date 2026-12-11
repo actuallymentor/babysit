@@ -7,7 +7,12 @@ import { authorize_workspace, AuthorizationError, NO_ROOTS_MESSAGE, read_web_roo
 import { build_catalog, discover_repos, resolve_preset_path } from '../src/web_host/catalog.js'
 import { create_dispatcher } from '../src/web_host/dispatcher.js'
 import { REPLACED_MESSAGE } from '../src/web_host/fence.js'
-import { fork_agent_args, fork_argv, launch_argv, restart_options_modes, run_web_op } from '../src/web_host/op.js'
+import { agent_launch_args, fork_agent_args, fork_argv, launch_argv, restart_options_modes, run_web_op } from '../src/web_host/op.js'
+import { get_agent } from '../src/agents/index.js'
+import { merge_fork_passthrough } from '../src/cli/fork.js'
+import { build_agent_command } from '../src/docker/run.js'
+import { recovery_arguments } from '../src/sessions/recovery.js'
+import { launch_flag } from '../src/web_bridge/bridge.js'
 import { owned_argv } from '../src/web_host/spawn.js'
 import { begin_receipt, finish_receipt, read_receipt } from '../src/web_host/receipts.js'
 import { read_prefs, read_report_prompt } from '../src/web_host/prefs.js'
@@ -476,7 +481,7 @@ describe( `dispatcher`, () => {
         const world = make_world()
         const fork = fields => world.store.host_request( { kind: `fork`, babysit_id: `b1`, epoch: `e1`, agent: `claude`, ...fields }, { request_id: ID( 310 ) } )
         const launch = fields => world.store.host_request( { kind: `launch`, repo_key: repo_key_for( world.repo ), agent: `claude`, ...fields }, { request_id: ID( 311 ) } )
-        for( const model of [ `--dangerously-skip-permissions`, `two words`, `` ] ) {
+        for( const model of [ `--dangerously-skip-permissions`, `two words`, ``, `..`, `@file`, `[1m]` ] ) {
             expect( () => fork( { model } ) ).toThrow( `Invalid model` )
             expect( () => launch( { model } ) ).toThrow( `Invalid model` )
         }
@@ -965,6 +970,38 @@ describe( `__web-op`, () => {
 
         await expect( run_web_op( { kind: `launch`, workspace: repo, agent: `claude`, babysit_id: `x` }, { roots: () => [], start: async () => started.push( `no` ) } ) ).rejects.toThrow( NO_ROOTS_MESSAGE )
         expect( started ).toHaveLength( 2 )
+    } )
+
+    it( `validates agent_launch_args in depth, keeps Codex effort recoverable/forkable, avoids duplicate effort flags, and reports bracketed models`, () => {
+        // Defense in depth on malformed op payloads
+        expect( () => agent_launch_args( { agent: `bogus` } ) ).toThrow( /Unsupported agent/ )
+        expect( () => agent_launch_args( { agent: `claude`, model: `../etc` } ) ).toThrow( /Invalid model/ )
+        expect( () => agent_launch_args( { agent: `codex`, effort: `high" -c evil=1` } ) ).toThrow( /Unsupported effort/ )
+
+        // Codex launch with effort survives recovery_arguments without marking unsupported
+        const codex = get_agent( `codex` )
+        const codex_args = agent_launch_args( { agent: `codex`, model: `gpt-6.2-astra`, effort: `xhigh` } )
+        const replay = recovery_arguments( codex, codex_args )
+        expect( replay.unsupported ).toBe( false )
+        expect( replay.args ).toEqual( [ `--model`, `gpt-6.2-astra`, `-c`, `model_reasoning_effort="xhigh"` ] )
+        expect( launch_flag( replay.args, `effort` ) ).toBe( `xhigh` )
+        // Arbitrary -c keys still mark unsupported
+        expect( recovery_arguments( codex, [ `-c`, `sandbox_mode=danger-full-access` ] ).unsupported ).toBe( true )
+
+        // Fork overrides Codex saved effort instead of duplicating it
+        const merged = merge_fork_passthrough( { agent: `codex`, launch_spec: { args: replay.args } }, `codex`, [ `-c`, `model_reasoning_effort="low"` ] )
+        expect( merged ).toEqual( [ `--model`, `gpt-6.2-astra`, `-c`, `model_reasoning_effort="low"` ] )
+
+        // build_agent_command skips default effort when passthrough sets it
+        const codex_cmd = build_agent_command( codex, { yolo: true }, codex_args )
+        expect( codex_cmd.filter( arg => arg === `-c` ) ).toHaveLength( 1 )
+        const claude_cmd = build_agent_command( get_agent( `claude` ), { yolo: true }, agent_launch_args( { agent: `claude`, model: `opus[1m]`, effort: `high` } ) )
+        expect( claude_cmd.filter( arg => arg === `--effort` ) ).toHaveLength( 1 )
+        expect( claude_cmd.filter( arg => arg === `--model` ) ).toHaveLength( 1 )
+
+        // Bracketed Claude models round-trip through launch_flag
+        expect( launch_flag( [ `--model`, `opus[1m]` ], `model` ) ).toBe( `opus[1m]` )
+        expect( launch_flag( [ `--model`, `sonnet[1m]` ], `model` ) ).toBe( `sonnet[1m]` )
     } )
 
 } )

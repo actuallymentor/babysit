@@ -529,6 +529,9 @@ const for_host = patch => {
  * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, sections, snooze, report_prompt, prompts, last_prompt, last_launch_prompt, muted
  */
 export const patch_prefs = patch => {
+    // Strip keys this host doesn't advertise before applying or posting
+    const wire = for_host( patch )
+    if( !Object.keys( wire ).length ) return Promise.resolve( true )
     // Carry earlier local patches only while the host has not published them yet;
     // a confirmed one would otherwise revive over a newer change from another device.
     // Notes retire per entry instead (other writers bump rev without echoing ours)
@@ -537,18 +540,18 @@ export const patch_prefs = patch => {
     const in_flight = Date.now() - ( previous.at || 0 ) < 30_000 && host_rev < ( previous.rev || 0 )
     const carried = in_flight ? previous : {}
     const kept_notes = pending_notes( state.snapshot?.prefs?.notes, previous.notes )
-    const notes = patch.notes ? { ...kept_notes, ...patch.notes } : Object.keys( kept_notes ).length ? kept_notes : null
+    const notes = wire.notes ? { ...kept_notes, ...wire.notes } : Object.keys( kept_notes ).length ? kept_notes : null
     // Section patches carry one field each: pending ones stack per id and field, as on the host
-    const sections = patch.sections && merge_sections( carried.sections, patch.sections )
+    const sections = wire.sections && merge_sections( carried.sections, wire.sections )
     // Snoozes merge per thread on the host: pending ones stack the same way
-    const snooze = patch.snooze && { ...carried.snooze, ...patch.snooze }
+    const snooze = wire.snooze && { ...carried.snooze, ...wire.snooze }
     // The host rev that will carry this patch: one past the host's, or past our own
     // patches still on their way. Quick toggles then never drop each other: the echo
     // of the first no longer passes for the second
     const rev = Math.max( host_rev, in_flight ? previous.rev : 0 ) + 1
-    set_state( { prefs_patch: { ...carried, ...patch, ...notes && { notes }, ...sections && { sections }, ...snooze && { snooze }, at: Date.now(), rev } } )
+    set_state( { prefs_patch: { ...carried, ...wire, ...notes && { notes }, ...sections && { sections }, ...snooze && { snooze }, at: Date.now(), rev } } )
     // Resolves true once accepted (or queued offline), false after a refusal (toasted)
-    return submit( host_op( `prefs`, { patch: for_host( patch ) } ), { label: `Preferences` } ).then( () => true, error => {
+    return submit( host_op( `prefs`, { patch: wire } ), { label: `Preferences` } ).then( () => true, error => {
         // Refused by the web server (a bad value): drop the whole optimistic overlay and show the
         // host's copy. Patches stacked on this one carry its keys and its predicted rev, so they
         // can't be kept apart; still-unconfirmed notes stay. A dispatcher refusal arrives later as

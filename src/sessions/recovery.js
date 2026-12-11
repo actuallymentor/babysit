@@ -7,6 +7,7 @@ import { docker_command_prefix } from '../docker/run.js'
 import { cached_docker_id } from '../docker/facts.js'
 import { DEFAULT_PROMPTS } from '../babysit/prompts.js'
 import { retired_agent_message } from '../agents/index.js'
+import { EFFORTS } from '../web_bridge/protocol.js'
 import { load_session, list_stored_sessions, session_workspace } from './store.js'
 
 // Default text lives in prompts.js (babysit.yaml prompts.recovery)
@@ -70,6 +71,8 @@ export const replayable_options = agent => new Map( [
  * Preserve supported execution options; unknown flags block automatic replay.
  * Never save positional prompts or arbitrary flags that may contain secrets.
  */
+const CODEX_EFFORT_CONFIG = /^model_reasoning_effort="?(\w+)"?$/
+
 export const recovery_arguments = ( agent, args = [], mode = {} ) => {
 
     const allowed = replayable_options( agent )
@@ -78,6 +81,17 @@ export const recovery_arguments = ( agent, args = [], mode = {} ) => {
     for( let index = 0; index < args.length; index++ ) {
         const argument = args[ index ]
         const [ name, ...values ] = argument.split( `=` )
+        // Codex passes reasoning effort via `-c model_reasoning_effort="<level>"`
+        if( agent?.name === `codex` && ( name === `-c` || name === `--config` ) ) {
+            const value = values.length ? values.join( `=` ) : args[ ++index ]
+            const match = typeof value === `string` && value.match( CODEX_EFFORT_CONFIG )
+            if( match && EFFORTS.codex.includes( match[ 1 ] ) ) {
+                saved.push( `-c`, `model_reasoning_effort="${ match[ 1 ] }"` )
+                continue
+            }
+            unsupported = true
+            continue
+        }
         if( !allowed.has( name ) ) {
             unsupported = true
             continue

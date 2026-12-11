@@ -1055,7 +1055,7 @@ try {
         await page.waitForSelector( `#needs-heading` )
         await page.keyboard.press( `c` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
-        await page.$eval( `dialog [aria-controls="launch-advanced"]`, button => button.click() )
+        await page.click( `dialog [aria-controls="launch-advanced"]` )
         await page.waitForSelector( `dialog [aria-labelledby="dns-label"] [role="radio"]` )
         const checked = await page.$eval( `dialog [aria-labelledby="dns-label"] [aria-checked="true"]`, element => element.innerText )
         assert.match( checked, /CF Malware Blocked\s+1\.1\.1\.2, 1\.0\.0\.2/ )
@@ -1095,7 +1095,7 @@ try {
         assert.match( await text_of( page, `dialog [aria-live="polite"]` ), /Devices · Every device kind/ )
 
         // Advanced: AGENTS.md chip, a port (bad one refused inline), env group off
-        await page.$eval( `dialog [aria-controls="launch-advanced"]`, button => button.click() )
+        await page.click( `dialog [aria-controls="launch-advanced"]` )
         await press_chip( page, `No host AGENTS.md` )
         // Ignoring host setup drops ~/.babysitrc too: no env chips; back on for the env pick
         assert.equal( await page.$( `dialog #env-label` ), null )
@@ -1217,7 +1217,7 @@ try {
         // Name and Preset only show inside Advanced
         assert.equal( await page.$( `#thread-name` ), null )
         assert.equal( await page.$( `dialog button[title="Presets"]` ), null )
-        await page.$eval( `dialog [aria-controls="launch-advanced"]`, button => button.click() )
+        await page.click( `dialog [aria-controls="launch-advanced"]` )
         await page.waitForSelector( `#thread-name` )
         await page.waitForSelector( `dialog button[title="Presets"]` )
         await page.keyboard.press( `Escape` )
@@ -1252,12 +1252,23 @@ try {
         assert.ok( box.width >= 680, `Expected wider new thread dialog (>= 680px), got ${ box.width }px` )
         assert.equal( box.overflow, false )
 
-        // Default Claude: suggestions list opens on focus, Escape closes only the list
+        // Default Claude: suggestions list opens on focus, Escape closes only the list, re-click reopens it
         assert.equal( await page.$eval( `#launch-model`, input => input.placeholder ), `Claude default` )
         await page.focus( `#launch-model` )
         await page.waitForSelector( `#launch-model-list` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `#launch-model-list` ) )
+        assert.ok( await page.$( `dialog[open]` ) )
+        await page.click( `#launch-model` )
+        await page.waitForSelector( `#launch-model-list` )
         await click_text( page, `#launch-model-list [role="option"]`, `sonnet` )
         assert.equal( await page.$eval( `#launch-model`, input => input.value ), `sonnet` )
+        // Bare Enter in the model box never submits the form
+        const launches_before = host_posts( `launch` ).length
+        await page.keyboard.press( `Enter` )
+        await wait( 150 )
+        assert.equal( host_posts( `launch` ).length, launches_before )
+        assert.ok( await page.$( `dialog[open]` ) )
         await click_text( page, `dialog [aria-label="Effort"] [role="radio"]`, `high` )
         assert.equal( await page.$eval( `dialog [aria-label="Effort"] [aria-checked="true"]`, button => button.textContent ), `high` )
 

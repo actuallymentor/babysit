@@ -19,7 +19,13 @@ import { update_thread_meta } from '../threads/journal.js'
 import { THREADS_DIR } from '../utils/paths.js'
 import { write_atomic_json } from '../web_bridge/files.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
-import { IDENTIFIER, LAUNCH_SWITCHES } from '../web_bridge/protocol.js'
+import {
+    AGENTS,
+    EFFORTS,
+    IDENTIFIER,
+    LAUNCH_SETTING,
+    LAUNCH_SWITCHES,
+} from '../web_bridge/protocol.js'
 import { authorize_workspace, read_web_roots } from './authorize.js'
 import { drop_snooze } from './prefs.js'
 import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
@@ -150,11 +156,14 @@ export const fork_argv = op => [
 /**
  * Agent arguments for a web launch or fork's model and effort, through the
  * agent's own flags. Set as passthrough directly: the CLI parser would mistake
- * Codex's `-c` for a Babysit flag.
+ * Codex's `-c` for a Babysit flag. Re-validates inputs as defense in depth.
  * @param {Object} op - Launch or fork op
  * @returns {string[]}
  */
 export const agent_launch_args = op => {
+    if( !AGENTS.includes( op.agent ) ) throw new Error( `Unsupported agent: ${ op.agent }` )
+    if( op.model !== undefined && ( typeof op.model !== `string` || !LAUNCH_SETTING.test( op.model ) ) ) throw new Error( `Invalid model` )
+    if( op.effort !== undefined && !( EFFORTS[ op.agent ] || [] ).includes( op.effort ) ) throw new Error( `Unsupported effort for ${ op.agent }` )
     const { flags } = get_agent( op.agent )
     return [
         ...op.model ? flags.model( op.model ) : [],

@@ -54,7 +54,7 @@ export const MODELS = {
     antigravity: [ `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `claude-opus-5-5`, `claude-sonnet-5-5` ],
     opencode: [ `openai/gpt-5.6-sol`, `openrouter/openai/gpt-5.6-sol`, `opencode/glm-5.3-flash-free` ],
 }
-export const MODEL_ID = /^[\w.@[][\w./:@[\]-]{0,63}$/
+export const MODEL_ID = /^[A-Za-z0-9][\w./:@[\]-]{0,63}$/
 
 // ── Ports ───────────────────────────────────────────────────────────
 

@@ -28,7 +28,7 @@ import { run_babysit } from '../utils/run_babysit.js'
 import { WEB_BRIDGE_DIR, WEB_BRIDGE_PROTOCOL, web_bridge_paths } from './paths.js'
 import { create_launch_channel } from '../sessions/launch_channel.js'
 import { write_atomic_json } from './files.js'
-import { ProtocolError, setting_label, validate_monitor_request } from './protocol.js'
+import { LAUNCH_SETTING, ProtocolError, setting_label, validate_monitor_request } from './protocol.js'
 import { refresh_account_usage } from './account_usage.js'
 import { load_session, session_original_workspace } from '../sessions/store.js'
 import { AuthorizationError, authorize_workspace, read_web_roots } from '../web_host/authorize.js'
@@ -96,7 +96,7 @@ export const launch_flag = ( args, name ) => {
         if( codex ) [ , value ] = codex
     } )
 
-    return typeof value === `string` && /^[\w./:-]{1,64}$/.test( value ) ? value : null
+    return typeof value === `string` && LAUNCH_SETTING.test( value ) ? value : null
 
 }
 

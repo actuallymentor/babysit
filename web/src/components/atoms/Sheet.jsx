@@ -18,6 +18,9 @@ const Dialog = styled.dialog`
     max-width: calc(100vw - 2rem);
     overflow: auto;
     padding: 0;
+    /* Keep focused/scrolled controls clear of the sticky footer (and desktop header; phone RepoPicker sets its own scroll-margin-top) */
+    scroll-padding-bottom: 5rem;
+    @media (min-width: 48rem) { scroll-padding-top: 4rem; }
     width: ${ ( { $width } ) => $width };
 
     &[open] { animation: ${ rise } 500ms cubic-bezier(0.2, 0.8, 0.2, 1); }
@@ -33,7 +36,7 @@ const Dialog = styled.dialog`
         padding: 0.5rem 0.75rem 0.5rem 1.25rem;
         position: sticky;
         top: 0;
-        z-index: 1;
+        z-index: 4;
     }
     > header h2 { font-size: 1.125rem; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     > header > div { align-items: center; display: flex; flex-shrink: 0; gap: 0.25rem; }

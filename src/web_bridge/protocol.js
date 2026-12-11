@@ -58,8 +58,8 @@ export const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 // or their own picker labels (`Opus 4.6`, `Opus (1M context)`). Host and server share it.
 export const SETTING_LABEL = /^[\w./:@[\]-][\w ./:@[\]()-]{0,63}$/
 export const setting_label = value => typeof value === `string` && SETTING_LABEL.test( value ) ? value : null
-// A model a launch or fork starts with: one CLI argument, never an option (no leading dash, no spaces)
-export const LAUNCH_SETTING = /^[\w.@[][\w./:@[\]-]{0,63}$/
+// A model a launch or fork starts with: one CLI argument, never an option or path/file ref
+export const LAUNCH_SETTING = /^[A-Za-z0-9][\w./:@[\]-]{0,63}$/
 // Reasoning levels each agent's own flag takes (Claude/agy `--effort`, Codex
 // `model_reasoning_effort`); OpenCode has none. NewThreadSheet.jsx mirrors it
 export const EFFORTS = {
