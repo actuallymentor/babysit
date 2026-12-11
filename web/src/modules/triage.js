@@ -356,6 +356,8 @@ const pending_rows = ( launches, prefs ) => launches.map( entry => {
             forked_from: entry.forked_from,
             // A group launch clusters with its siblings while still starting
             group: fields.group,
+            // Its prompt too: "Add an agent" on a group still starting reuses it
+            ...fields.group && fields.message && { first_message: fields.message },
             activity: `running`,
             loop: Boolean( fields.loop ),
             modifiers: [ `yolo`, `clone`, `loop`, `docker` ].filter( flag => fields[ flag ] ),

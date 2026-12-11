@@ -1,19 +1,24 @@
 import { Layers2, MessagesSquare, Plus, Power } from 'lucide-react'
 import { close, ungroup_all } from '../../modules/actions.js'
 import { get_state, set_ui } from '../../modules/store.js'
-import { select_model } from '../../modules/triage.js'
+import { group_members, select_model } from '../../modules/triage.js'
 
 /**
  * The ⋯ menu of a thread group (sidebar header, board card): message every
  * agent, add one more agent to the same prompt, ungroup, close them all.
  * @param {string} group - Group id
- * @param {Object[]} members - The group's live rows
+ * @param {Object[]} shown - The group's rows as drawn (a search may hide some)
  * @returns {Object[]} `{ id, label, icon, run, group, danger? }`
  */
-export const group_menu = ( group, members ) => {
+export const group_menu = ( group, shown ) => {
 
-    const { fleet } = select_model( get_state() )
-    const live = members.filter( row => row.session?.live && !row.pending )
+    // Act on the whole group, never just what a search or section left in view
+    const { fleet, rows } = select_model( get_state() )
+    const members = group_members( rows, group )
+    if( !members.length ) members.push( ...shown )
+    // A Starting… row has no thread yet: nothing to ungroup or close
+    const started = members.filter( row => !row.pending )
+    const live = started.filter( row => row.session?.live )
     const first = members[ 0 ]?.session
     // The prompt from whichever member kept it (a Starting… row has none yet)
     const prompt = members.find( row => row.session?.first_message )?.session.first_message || ``
@@ -24,7 +29,8 @@ export const group_menu = ( group, members ) => {
         live.length > 0 && { id: `message-all`, group: `Group`, label: `Message all agents…`, icon: MessagesSquare, run: () => set_ui( { group_message: group } ) },
         // Same repo and prompt, one more agent: it joins this group
         can_group && first && { id: `add-agent`, group: `Group`, label: `Add an agent…`, icon: Plus, run: () => set_ui( { sheet: { repo_key: first.repo_key, group, message: prompt } } ) },
-        can_group && { id: `ungroup`, group: `Group`, label: `Ungroup`, icon: Layers2, run: () => ungroup_all( members ) },
+        // Not while an agent is still starting: it would land carrying the group id again
+        can_group && started.length > 0 && started.length === members.length && { id: `ungroup`, group: `Group`, label: `Ungroup`, icon: Layers2, run: () => ungroup_all( started ) },
 
         live.length > 0 && { id: `close-all`, group: `end`, label: `Close whole group…`, icon: Power, run: () => close( live.map( row => row.session ) ), danger: true },
 

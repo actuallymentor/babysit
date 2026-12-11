@@ -47,7 +47,8 @@ export function GroupMessageSheet( { group } ) {
     // sessions are read fresh, so a send uses each member's current epoch and live state
     const [ ids ] = useState( () => group_members( rows, group ).filter( row => !row.pending ).map( row => row.thread_id ) )
     const [ held ] = useState( () => new Map( group_members( rows, group ).map( row => [ row.thread_id, row ] ) ) )
-    const members = ids.map( id => rows.find( row => row.thread_id === id ) || held.get( id ) )
+    // A member that left the list (closed) queues instead: its old session is gone
+    const members = ids.map( id => rows.find( row => row.thread_id === id ) || { ...held.get( id ), session: { ...held.get( id ).session, live: false } } )
     const [ picked, set_picked ] = useState( () => new Set( members.map( row => row.thread_id ) ) )
     const [ text, set_text ] = useState( `` )
     const [ busy, set_busy ] = useState( false )
@@ -77,7 +78,11 @@ export function GroupMessageSheet( { group } ) {
         // Offline: the outbox holds them until the connection is back
         const queued = results.filter( result => result.value?.queued ).length
         set_busy( false )
-        if( failed.length ) return toast( `Message: ${ failed.length } of ${ targets.length } failed · ${ failed[ 0 ].reason?.message || `` }`, { error: true } )
+        if( failed.length ) {
+            // Only the failed stay picked: a retry never repeats a delivered message
+            set_picked( new Set( targets.filter( ( _, index ) => results[ index ].status === `rejected` ).map( row => row.thread_id ) ) )
+            return toast( `Message: ${ failed.length } of ${ targets.length } failed · ${ failed[ 0 ].reason?.message || `` }`, { error: true } )
+        }
         const count = `${ targets.length } ${ targets.length === 1 ? `agent` : `agents` }`
         toast( queued ? `Queued for ${ count }: sends when you're back online` : `Sent to ${ count }` )
         close()

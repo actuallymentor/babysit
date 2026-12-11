@@ -353,7 +353,8 @@ export const section_lists = ( model, query = `` ) => {
     const closed_test = compile_query( query )
     const closed_match = thread => closed_test( closed_facts( thread, prefs ) )
     // A group moves as one: while any member needs you, its siblings join it in Needs you
-    const needy_groups = new Set( model.needs.map( group_of ).filter( Boolean ) )
+    // (only needs the search shows: a hidden needy member must not pull its siblings out of Threads)
+    const needy_groups = new Set( model.needs.filter( live_match ).map( group_of ).filter( Boolean ) )
     const needs_ids = new Set( model.needs.map( row => row.thread_id ) )
     const siblings = model.active.filter( row => !needs_ids.has( row.thread_id ) && needy_groups.has( group_of( row ) ) )
     siblings.forEach( row => needs_ids.add( row.thread_id ) )

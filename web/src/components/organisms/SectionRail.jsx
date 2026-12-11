@@ -112,7 +112,7 @@ export function SectionRail() {
 
     // Sections that exist right now; Threads and History always do
     const sections = [
-        lists.needs.length > 0 && { id: `needs`, label: `Needs you`, icon: BellRing, count: lists.needs.length, body: () => rows( `needs` ) },
+        lists.needs.length > 0 && { id: `needs`, label: `Needs you`, icon: BellRing, count: lists.needs.filter( row => row.needs ).length || lists.needs.length, body: () => rows( `needs` ) },
         { id: `threads`, label: `Threads`, icon: MessagesSquare, body: () => lists.threads.length ? rows( `threads` ) : <p>No other live threads</p> },
         lists.loops.length > 0 && { id: `loops`, label: `Loops`, icon: Repeat, body: () => rows( `loops` ) },
         lists.recover.length > 0 && { id: `recover`, label: `Recover`, icon: LifeBuoy, body: () => <RecoverRows candidates={ lists.recover } /> },

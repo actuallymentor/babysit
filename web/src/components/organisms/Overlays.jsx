@@ -533,7 +533,7 @@ export function Overlays() {
 
     return <>
         { /* Keyed: one fork's sheet never carries over into another's */ }
-        { ui.sheet && ( ui.sheet.fork ? <ForkSheet fork={ ui.sheet.fork } key={ ui.sheet.fork } /> : <NewThreadSheet prefill={ ui.sheet } /> ) }
+        { ui.sheet && ( ui.sheet.fork ? <ForkSheet fork={ ui.sheet.fork } key={ ui.sheet.fork } /> : <NewThreadSheet key={ ui.sheet.group || `new` } prefill={ ui.sheet } /> ) }
         { ui.group_message && <GroupMessageSheet group={ ui.group_message } key={ ui.group_message } /> }
         { ui.palette && <Palette /> }
         { ui.help && <Help /> }

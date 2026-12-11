@@ -660,7 +660,12 @@ function AgentChip( { entry, change, remove, tune } ) {
             { tune && <div>
                 <Field>
                     <label htmlFor={ `model-${ entry.id }` }>Model</label>
-                    <input aria-invalid={ !model_ok } id={ `model-${ entry.id }` } list={ `models-${ entry.id }` } maxLength={ 64 } onChange={ event => change( { ...entry, model: event.target.value } ) } placeholder={ `${ name } default` } spellCheck={ false } type="text" value={ entry.model } />
+                    <input aria-invalid={ !model_ok } id={ `model-${ entry.id }` } onKeyDown={ event => {
+                        // Enter settles the model, it never launches from inside the panel
+                        if( event.key !== `Enter` || event.metaKey || event.ctrlKey ) return
+                        event.preventDefault()
+                        shut()
+                    } } list={ `models-${ entry.id }` } maxLength={ 64 } onChange={ event => change( { ...entry, model: event.target.value } ) } placeholder={ `${ name } default` } spellCheck={ false } type="text" value={ entry.model } />
                     <datalist id={ `models-${ entry.id }` }>{ ( MODELS[ entry.agent ] || [] ).map( value => <option key={ value } value={ value } /> ) }</datalist>
                     { !model_ok && <small>One model id, no spaces</small> }
                 </Field>
@@ -825,13 +830,16 @@ export function NewThreadSheet( { prefill } ) {
     // Launch is off for the message or a bad port (Advanced may be folded): the footer says which
     // Host runtime sends no ports: a bad draft there holds nothing
     const ports_invalid = options.ports_invalid && !options.host
-    const invalid = message_invalid || ports_invalid || !models_ok
+    // Fixed host ports bind once: a second container on the same port would fail to start
+    const ports_shared = ( several || Boolean( group ) ) && !options.host && ( options.ports || [] ).length > 0
+    const invalid = message_invalid || ports_invalid || !models_ok || ports_shared
     const size = `${ bytes.toLocaleString() } / 16,384 bytes${ body_too_big && bytes <= MAX_TEXT_BYTES ? ` · newlines and quotes count double` : `` }`
     // Blocking reasons first; the near-cap count is only a heads-up
     const problem = unsafe ? `Unsupported control characters`
         : bytes > MAX_TEXT_BYTES || body_too_big ? size
             : ports_invalid ? `Fix the ports under Advanced`
                 : !models_ok ? `One model id per agent, no spaces`
+                    : ports_shared ? `Ports bind once: a group's agents can't share them; clear the ports under Advanced`
                     : bytes > MAX_TEXT_BYTES * 0.9 ? size : ``
 
     // Saved prompt control: the pill + ▾ once any exist, else a button to make one

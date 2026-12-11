@@ -3,7 +3,7 @@
  * select. Each maps to exactly one request kind; consequential ones confirm.
  */
 import { hold_updates } from './api.js'
-import { action_op, can_act, keys_op, launch_ref, send_op } from './data.js'
+import { action_op, can_act, host_op, keys_op, launch_ref, send_op } from './data.js'
 import { get_state, host, override_session, patch_prefs, set_ui, submit, toast } from './store.js'
 import { select_model } from './triage.js'
 import { MAX_KEYS_PER_REQUEST } from './terminal_keys.js'
@@ -290,7 +290,9 @@ export const set_group = ( thread_id, group = null ) => host( `group`, { thread_
 
 /** Dissolve a group: every member becomes a plain thread. One toast, whatever the outcome. */
 export const ungroup_all = async members => {
-    const results = await Promise.allSettled( members.map( row => host( `group`, { thread_id: row.thread_id }, `Ungroup` ) ) )
+    // Unfollowed: one toast for the lot, not one receipt toast per member
+    const results = await Promise.allSettled( members.map( row => submit( host_op( `group`, { thread_id: row.thread_id } ), { label: `Ungroup` } ) ) )
     const failed = results.filter( result => result.status === `rejected` )
     if( failed.length ) return toast( `Ungroup: ${ failed.length } of ${ members.length } failed · ${ failed[ 0 ].reason?.message || `` }`, { error: true } )
+    toast( `Ungrouped ${ members.length } threads` )
 }

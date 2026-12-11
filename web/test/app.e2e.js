@@ -1201,6 +1201,17 @@ try {
         await page.waitForFunction( id => !document.querySelector( `aside li[data-group="${ id }"]` ), { timeout: 8_000 }, group )
         // The seeded group is untouched
         assert.equal( await page.$$eval( `main [role="group"][data-group] [data-member]`, cards => cards.length ), 3 )
+
+        // A search that hides the needy member (Claude asks) leaves its calm sibling where it lives: Threads
+        await page.keyboard.press( `/` )
+        await page.waitForFunction( () => document.activeElement?.matches( `[data-search]` ) )
+        await page.keyboard.type( `agent:codex` )
+        await page.waitForSelector( `section[aria-labelledby="threads-heading"] [data-thread="th-grp-codex"]` )
+        assert.equal( await page.$( `#needs-heading + ul [data-thread="th-grp-codex"]` ), null )
+        await page.click( `[data-search]`, { clickCount: 3 } )
+        await page.keyboard.press( `Backspace` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForSelector( `#needs-heading + ul [data-thread="th-grp-codex"]` )
     } )
 
     await step( `restart opens a sheet prefilled with the session; Enter restarts with the picks`, async () => {
