@@ -104,3 +104,32 @@ test( `a failed bind never announces and leaves no stale note`, async () => {
         fs.rmSync( root, { recursive: true, force: true } )
     }
 } )
+
+test( `a bad config still clears a stale note before exiting`, async () => {
+    const root = make_bridge()
+    const child = start( root, await free_port(), `not an origin` )
+    try {
+        await exited( child )
+        assert.notEqual( child.exitCode, 0 )
+        assert.equal( note( root ), null )
+    } finally {
+        fs.rmSync( root, { recursive: true, force: true } )
+    }
+} )
+
+test( `a companion without an origin leaves another's note alone on shutdown`, async () => {
+    const root = make_bridge()
+    const child = start( root, await free_port(), null )
+    try {
+        assert.ok( await until( () => note( root ) === null ), `stale note cleared at start` )
+        // Give it time to finish listening, then another companion announces
+        await new Promise( resolve => setTimeout( resolve, 300 ) )
+        fs.writeFileSync( join( root, `requests`, `origin.json` ), JSON.stringify( { origin: `https://public.example.com` } ) )
+        child.kill( `SIGTERM` )
+        await exited( child )
+        assert.equal( note( root ), `https://public.example.com` )
+    } finally {
+        child.kill( `SIGKILL` )
+        fs.rmSync( root, { recursive: true, force: true } )
+    }
+} )

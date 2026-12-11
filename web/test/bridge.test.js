@@ -209,3 +209,18 @@ test( `origin.json is never a request and never takes a queue slot`, () => {
     assert.doesNotThrow( () => store.ensure_capacity() )
     fs.rmSync( directory, { recursive: true } )
 } )
+
+test( `announce_origin never throws and reports whether the note was written`, () => {
+    const missing = join( tmpdir(), `babysit-origin-missing-${ process.pid }`, `requests` )
+    assert.equal( announce_origin( missing, `https://babysit.example.com` ), false )
+    assert.equal( announce_origin( missing, null ), true )
+
+    if( process.getuid?.() !== 0 ) {
+        const locked = fs.mkdtempSync( join( tmpdir(), `babysit-origin-locked-` ) )
+        fs.chmodSync( locked, 0o500 )
+        assert.equal( announce_origin( locked, `https://babysit.example.com` ), false )
+        assert.deepEqual( fs.readdirSync( locked ), [] )
+        fs.chmodSync( locked, 0o700 )
+        fs.rmSync( locked, { recursive: true } )
+    }
+} )

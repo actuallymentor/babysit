@@ -15,6 +15,14 @@ const configured_origin = value => {
 }
 
 /**
+ * Requests mount, resolvable before (and without) validating the rest of the
+ * config: startup clears the host's origin note here even if config fails.
+ * @param {NodeJS.ProcessEnv} environment - Environment variables to read
+ * @returns {string} Absolute request directory
+ */
+export const request_dir_of = ( environment=process.env ) => resolve( environment.BABYSIT_WEB_REQUEST_DIR || `/bridge/requests` )
+
+/**
  * Resolves and validates server configuration.
  * @param {NodeJS.ProcessEnv} environment - Environment variables to read
  * @returns {Object} Validated server configuration
@@ -29,7 +37,7 @@ export const read_config = ( environment=process.env ) => ( {
     login_window_ms: positive_integer( environment.BABYSIT_WEB_LOGIN_WINDOW_MS, 60_000 ),
     port: positive_integer( environment.PORT, 3_000 ),
     public_origin: configured_origin( environment.BABYSIT_WEB_PUBLIC_ORIGIN ),
-    request_dir: resolve( environment.BABYSIT_WEB_REQUEST_DIR || `/bridge/requests` ),
+    request_dir: request_dir_of( environment ),
     request_ttl_ms: positive_integer( environment.BABYSIT_WEB_REQUEST_TTL_MS, 20_000 ),
     // 30 days, renewed on use (see /api/me).
     session_ttl_ms: positive_integer( environment.BABYSIT_WEB_SESSION_TTL_MS, 2_592_000_000 ),

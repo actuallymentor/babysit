@@ -30,14 +30,16 @@ const MAX_ANSWERS_CHARACTERS = 32_000
 
 const plural = ( count, noun ) => `${ count } ${ noun }${ count === 1 ? `` : `s` }`
 
-// An http(s) origin, or null. `strict`: the value must already be a bare
-// origin (no path, query or credentials); else one trailing slash is fine.
+// An http(s) origin, or null. `strict` (the companion's note): the value must
+// already be the exact origin. Otherwise (the host env) URL normalizes case
+// and default ports, but nothing beyond the origin may follow: no
+// credentials, path, `?` or `#` (href catches even a bare one).
 const as_origin = ( value, { strict = false } = {} ) => {
     try {
-        const url = new URL( value )
+        const url = new URL( strict ? value : value.trim() )
         if( ![ `https:`, `http:` ].includes( url.protocol ) ) return null
-        const bare = strict ? value : value.replace( /\/$/, `` )
-        return url.origin === bare ? url.origin : null
+        if( strict ) return url.origin === value ? url.origin : null
+        return url.href === `${ url.origin }/` ? url.origin : null
     } catch {
         return null
     }
@@ -56,13 +58,26 @@ const announced_origin = bridge_dir => {
 }
 
 /**
- * Where Babysit Web is reachable: host env first (an explicit override),
- * else what the companion announced.
+ * Where Babysit Web is reachable: the host env when set (an explicit override
+ * that fails closed), else what the companion announced.
  * @param {Object} [env=process.env] - Reads BABYSIT_WEB_PUBLIC_ORIGIN
  * @param {string} [bridge_dir=WEB_BRIDGE_DIR] - Web bridge root
  * @returns {string|null} e.g. `https://babysit.example.com`
  */
-export const public_origin = ( env = process.env, bridge_dir = WEB_BRIDGE_DIR ) => as_origin( env.BABYSIT_WEB_PUBLIC_ORIGIN || `` ) || announced_origin( bridge_dir )
+export const public_origin = ( env = process.env, bridge_dir = WEB_BRIDGE_DIR ) => {
+
+    // A set override decides alone, even when malformed: falling back to the
+    // less trusted companion would defeat the point of pinning the domain
+    const override = env.BABYSIT_WEB_PUBLIC_ORIGIN
+    if( override ) {
+        const origin = as_origin( override )
+        if( !origin ) log.warn( `Ignoring BABYSIT_WEB_PUBLIC_ORIGIN (${ JSON.stringify( override ).slice( 0, 120 ) }): not a bare http(s) origin; printing relative artifact links` )
+        return origin
+    }
+
+    return announced_origin( bridge_dir )
+
+}
 
 const inside = ( path, root ) => path === root || path.startsWith( root.endsWith( sep ) ? root : `${ root }${ sep }` )
 

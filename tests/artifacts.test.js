@@ -625,6 +625,15 @@ describe( `artifact link origin`, () => {
         expect( public_origin( {}, dir ) ).toBe( `https://babysit.example.com` )
     } )
 
+    it( `normalizes a valid host override and fails closed on a malformed one`, () => {
+        announce( dir, JSON.stringify( { origin: `https://companion.example.com` } ) )
+        expect( public_origin( { BABYSIT_WEB_PUBLIC_ORIGIN: ` https://Babysit.Example.com:443/ ` }, dir ) ).toBe( `https://babysit.example.com` )
+        // Never falls back to the less trusted note when an override is set
+        for( const bad of [ `https://babysit.example.com/app`, `https://babysit.example.com?`, `https://babysit.example.com#`, `https://u:p@babysit.example.com`, `ftp://babysit.example.com`, `not a url` ] ) {
+            expect( public_origin( { BABYSIT_WEB_PUBLIC_ORIGIN: bad }, dir ) ).toBe( null )
+        }
+    } )
+
     it( `prefers the host env over the announcement`, () => {
         announce( dir, JSON.stringify( { origin: `https://companion.example.com` } ) )
         expect( public_origin( { BABYSIT_WEB_PUBLIC_ORIGIN: `https://host.example.com/` }, dir ) ).toBe( `https://host.example.com` )

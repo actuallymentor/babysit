@@ -895,22 +895,36 @@ export class BridgeStore {
  * Publish the public origin into the writable requests mount for the host.
  * No origin (unset, or shutting down) → remove the note, so the host falls
  * back to a relative link instead of a domain this app no longer serves.
+ * Never throws: without a note the host simply prints relative links.
  * @param {string} request_dir - Requests mount (host reads it too)
  * @param {string|null|undefined} origin - e.g. `https://babysit.example.com`
+ * @returns {boolean} True when the note now holds `origin` (or is gone, for none)
  */
 export const announce_origin = ( request_dir, origin ) => {
-    const path = join( request_dir, ORIGIN_FILE )
-    // Temp name matches the orphan sweep, so a crashed write gets cleaned up
-    const temporary = join( request_dir, `.babysit-web-${ randomUUID() }.tmp` )
+    let temporary = null
     try {
-        if( !origin ) return rmSync( path, { force: true } )
-        // Write then rename: the host never reads a half-written note
-        writeFileSync( temporary, `${ JSON.stringify( { origin } ) }\n`, { mode: 0o600, flag: `wx` } )
+        const path = join( request_dir, ORIGIN_FILE )
+        if( !origin ) {
+            rmSync( path, { force: true } )
+            return true
+        }
+
+        // Write then rename: the host never reads a half-written note. The temp
+        // name matches the orphan sweep, so a crashed write gets cleaned up.
+        const candidate = join( request_dir, `.babysit-web-${ randomUUID() }.tmp` )
+        writeFileSync( candidate, `${ JSON.stringify( { origin } ) }\n`, { mode: 0o600, flag: `wx` } )
+        temporary = candidate
         renameSync( temporary, path )
+        temporary = null
+        return true
     } catch ( error ) {
-        // Never fatal: without a note the host prints relative links
         log.warn( `Could not update the public origin note for the host:`, error.message )
-        rmSync( temporary, { force: true } )
+        try {
+            if( temporary ) rmSync( temporary, { force: true } )
+        } catch {
+            // The sweep removes it later
+        }
+        return false
     }
 }
 
