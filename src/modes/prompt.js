@@ -1,12 +1,12 @@
 import { DEVICE_KINDS } from '../devices/kinds.js'
 import {
     base, base_host, yolo, sandbox, mudbox, clone, clone_host, docker_mode, host_agent_context_ignored,
-    host_guard_rails, mudbox_host, sandbox_host, workspace_prompt,
+    host_guard_rails, mudbox_host, read_transcripts, sandbox_host, workspace_prompt,
 } from '../system_prompt/index.js'
 
 /**
  * Build the full system prompt based on active mode flags
- * @param {Object} mode - { yolo, sandbox, mudbox, clone, docker, host, ignore_host_agents_md }
+ * @param {Object} mode - { yolo, sandbox, mudbox, clone, docker, host, ignore_host_agents_md, read_transcripts }
  * @param {Object} [paths] - Real paths, required in host mode
  * @param {string} [paths.workspace] - The user's workspace (the project, or the clone)
  * @param {string} [paths.original] - Clone source directory
@@ -40,6 +40,7 @@ export const build_system_prompt = ( mode, { workspace, original, scratch, works
     if( mode.docker ) parts.push( docker_mode )
     DEVICE_KINDS.filter( kind => mode[ kind.name ] ).forEach( kind => parts.push( kind.prompt ) )
     if( mode.ignore_host_agents_md ) parts.push( host_agent_context_ignored )
+    if( mode.read_transcripts ) parts.push( read_transcripts )
     if( mode.yolo ) parts.push( yolo )
 
     return parts.join( `\n\n` )
@@ -48,15 +49,17 @@ export const build_system_prompt = ( mode, { workspace, original, scratch, works
 
 /**
  * The mode context a launch prompt must carry whatever the config says: clone
- * safety (the original stays writable for deliberate merge-back work) and the
- * host mudbox/sandbox guard rails (where to work, what is read-only).
+ * safety (the original stays writable for deliberate merge-back work), the
+ * --read-transcripts mount, and the host mudbox/sandbox guard rails (where to
+ * work, what is read-only).
  * @param {Object} mode - Active launch mode
  * @param {Object} paths - { workspace, original, scratch }
  * @returns {string[]} Fragments, in prompt order
  */
 const required_fragments = ( mode, { workspace, original, scratch } ) => {
 
-    if( !mode.host ) return mode.clone ? [ clone ] : []
+    // Without the transcripts line a custom prompt leaves the mount undiscoverable
+    if( !mode.host ) return [ mode.clone && clone, mode.read_transcripts && read_transcripts ].filter( Boolean )
 
     return [
         ( mode.mudbox || mode.sandbox ) && host_guard_rails( scratch ),

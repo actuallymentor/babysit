@@ -41,6 +41,7 @@
         "sandbox": false,
         "mudbox": false,
         "ignore_host_agents_md": false,
+        "read_transcripts": false,
         "host": false,
         "yes": false,
         "help": false,
@@ -89,6 +90,7 @@
         "sandbox": false,
         "mudbox": false,
         "ignore_host_agents_md": true,
+        "read_transcripts": false,
         "host": false,
         "yes": false,
         "help": false,
@@ -140,6 +142,7 @@
         "sandbox": true,
         "mudbox": false,
         "ignore_host_agents_md": false,
+        "read_transcripts": false,
         "host": false,
         "yes": false,
         "help": false,
@@ -191,6 +194,7 @@
         "sandbox": false,
         "mudbox": true,
         "ignore_host_agents_md": false,
+        "read_transcripts": false,
         "host": false,
         "yes": false,
         "help": false,
@@ -237,6 +241,7 @@
       "clone": false,
       "loop": false,
       "ignore_host_agents_md": false,
+      "read_transcripts": false,
       "host": false,
       "ports": [],
       "log": false,
@@ -255,6 +260,7 @@
       "clone": false,
       "loop": true,
       "ignore_host_agents_md": false,
+      "read_transcripts": false,
       "host": false,
       "ports": [
         "3000:3000"
@@ -278,6 +284,7 @@
       "clone": false,
       "loop": false,
       "ignore_host_agents_md": true,
+      "read_transcripts": false,
       "host": false,
       "ports": [],
       "log": "out.log",
@@ -297,6 +304,7 @@
       "clone": false,
       "loop": false,
       "ignore_host_agents_md": false,
+      "read_transcripts": false,
       "host": false,
       "ports": [],
       "log": false,
@@ -315,6 +323,7 @@
       "clone": true,
       "loop": false,
       "ignore_host_agents_md": false,
+      "read_transcripts": false,
       "host": false,
       "ports": [],
       "log": false,
@@ -322,10 +331,10 @@
     }
   ],
   "build_launch_yaml": [
-    "# How the session starts. `babysit --config DIR/` starts one session per yaml in\n# DIR and needs only agent; commented keys show their defaults. A bare\n# `babysit --config FILE` opens the launch menu with these values.\nlaunch:\n    # claude | codex | opencode | antigravity\n    agent: claude\n\n    # Directory launches default to the yaml path relative to DIR.\n    # name: my session\n\n    # regular | sandbox | mudbox; clone needs regular.\n    # mode: regular\n\n    # yolo: false\n    # Mounts the host Docker socket (sibling containers); agents always run in a container.\n    # docker: false\n    # Android device access (adb), iPhone access (ios, iOS 16 and older), remote Macs (mac), remote Windows PCs (windows); devices turns on every kind.\n    # adb: false\n    # ios: false\n    # mac: false\n    # windows: false\n    # devices: false\n    # clone: false\n    # loop: false\n    # ignore_host_agents_md: false\n\n    # PORT or HOST:CONTAINER entries.\n    # ports: []\n\n    # false, true for the default path, or a file path.\n    # log: false\n\n    # Passed to the agent CLI as-is, e.g. [\"--model\", \"opus\"].\n    # args: []\n",
-    "# How the session starts. `babysit --config DIR/` starts one session per yaml in\n# DIR and needs only agent; commented keys show their defaults. A bare\n# `babysit --config FILE` opens the launch menu with these values.\nlaunch:\n    # claude | codex | opencode | antigravity\n    agent: claude\n\n    # Directory launches default to the yaml path relative to DIR.\n    # name: my session\n\n    # regular | sandbox | mudbox; clone needs regular.\n    # mode: regular\n\n    yolo: true\n    # Mounts the host Docker socket (sibling containers); agents always run in a container.\n    docker: true\n    # Android device access (adb), iPhone access (ios, iOS 16 and older), remote Macs (mac), remote Windows PCs (windows); devices turns on every kind.\n    adb: true\n    ios: true\n    # mac: false\n    # windows: false\n    devices: true\n    clone: true\n    loop: true\n    ignore_host_agents_md: true\n\n    # PORT or HOST:CONTAINER entries.\n    ports: [\"3000\", \"8080:80\"]\n\n    # false, true for the default path, or a file path.\n    log: true\n\n    # Passed to the agent CLI as-is, e.g. [\"--model\", \"opus\"].\n    # args: []\n",
-    "# How the session starts. `babysit --config DIR/` starts one session per yaml in\n# DIR and needs only agent; commented keys show their defaults. A bare\n# `babysit --config FILE` opens the launch menu with these values.\nlaunch:\n    # claude | codex | opencode | antigravity\n    agent: codex\n\n    # Directory launches default to the yaml path relative to DIR.\n    # name: my session\n\n    # regular | sandbox | mudbox; clone needs regular.\n    mode: sandbox\n\n    # yolo: false\n    # Mounts the host Docker socket (sibling containers); agents always run in a container.\n    # docker: false\n    # Android device access (adb), iPhone access (ios, iOS 16 and older), remote Macs (mac), remote Windows PCs (windows); devices turns on every kind.\n    # adb: false\n    # ios: false\n    # mac: false\n    # windows: false\n    # devices: false\n    # clone: false\n    # loop: false\n    # ignore_host_agents_md: false\n\n    # PORT or HOST:CONTAINER entries.\n    # ports: []\n\n    # false, true for the default path, or a file path.\n    log: \"out.log\"\n\n    # Passed to the agent CLI as-is, e.g. [\"--model\", \"opus\"].\n    args: [\"--model\", \"o3\"]\n",
-    "# How the session starts. `babysit --config DIR/` starts one session per yaml in\n# DIR and needs only agent; commented keys show their defaults. A bare\n# `babysit --config FILE` opens the launch menu with these values.\nlaunch:\n    # claude | codex | opencode | antigravity\n    agent: claude\n\n    # Directory launches default to the yaml path relative to DIR.\n    name: \"x\"\n\n    # regular | sandbox | mudbox; clone needs regular.\n    mode: mudbox\n\n    # yolo: false\n    # Mounts the host Docker socket (sibling containers); agents always run in a container.\n    # docker: false\n    # Android device access (adb), iPhone access (ios, iOS 16 and older), remote Macs (mac), remote Windows PCs (windows); devices turns on every kind.\n    # adb: false\n    ios: true\n    # mac: false\n    # windows: false\n    # devices: false\n    # clone: false\n    # loop: false\n    # ignore_host_agents_md: false\n\n    # PORT or HOST:CONTAINER entries.\n    # ports: []\n\n    # false, true for the default path, or a file path.\n    # log: false\n\n    # Passed to the agent CLI as-is, e.g. [\"--model\", \"opus\"].\n    # args: []\n"
+    "# How the session starts. `babysit --config DIR/` starts one session per yaml in\n# DIR and needs only agent; commented keys show their defaults. A bare\n# `babysit --config FILE` opens the launch menu with these values.\nlaunch:\n    # claude | codex | opencode | antigravity\n    agent: claude\n\n    # Directory launches default to the yaml path relative to DIR.\n    # name: my session\n\n    # regular | sandbox | mudbox; clone needs regular.\n    # mode: regular\n\n    # yolo: false\n    # Mounts the host Docker socket (sibling containers); agents always run in a container.\n    # docker: false\n    # Android device access (adb), iPhone access (ios, iOS 16 and older), remote Macs (mac), remote Windows PCs (windows); devices turns on every kind.\n    # adb: false\n    # ios: false\n    # mac: false\n    # windows: false\n    # devices: false\n    # clone: false\n    # loop: false\n    # ignore_host_agents_md: false\n    # read_transcripts: false\n\n    # PORT or HOST:CONTAINER entries.\n    # ports: []\n\n    # false, true for the default path, or a file path.\n    # log: false\n\n    # Passed to the agent CLI as-is, e.g. [\"--model\", \"opus\"].\n    # args: []\n",
+    "# How the session starts. `babysit --config DIR/` starts one session per yaml in\n# DIR and needs only agent; commented keys show their defaults. A bare\n# `babysit --config FILE` opens the launch menu with these values.\nlaunch:\n    # claude | codex | opencode | antigravity\n    agent: claude\n\n    # Directory launches default to the yaml path relative to DIR.\n    # name: my session\n\n    # regular | sandbox | mudbox; clone needs regular.\n    # mode: regular\n\n    yolo: true\n    # Mounts the host Docker socket (sibling containers); agents always run in a container.\n    docker: true\n    # Android device access (adb), iPhone access (ios, iOS 16 and older), remote Macs (mac), remote Windows PCs (windows); devices turns on every kind.\n    adb: true\n    ios: true\n    # mac: false\n    # windows: false\n    devices: true\n    clone: true\n    loop: true\n    ignore_host_agents_md: true\n    # read_transcripts: false\n\n    # PORT or HOST:CONTAINER entries.\n    ports: [\"3000\", \"8080:80\"]\n\n    # false, true for the default path, or a file path.\n    log: true\n\n    # Passed to the agent CLI as-is, e.g. [\"--model\", \"opus\"].\n    # args: []\n",
+    "# How the session starts. `babysit --config DIR/` starts one session per yaml in\n# DIR and needs only agent; commented keys show their defaults. A bare\n# `babysit --config FILE` opens the launch menu with these values.\nlaunch:\n    # claude | codex | opencode | antigravity\n    agent: codex\n\n    # Directory launches default to the yaml path relative to DIR.\n    # name: my session\n\n    # regular | sandbox | mudbox; clone needs regular.\n    mode: sandbox\n\n    # yolo: false\n    # Mounts the host Docker socket (sibling containers); agents always run in a container.\n    # docker: false\n    # Android device access (adb), iPhone access (ios, iOS 16 and older), remote Macs (mac), remote Windows PCs (windows); devices turns on every kind.\n    # adb: false\n    # ios: false\n    # mac: false\n    # windows: false\n    # devices: false\n    # clone: false\n    # loop: false\n    # ignore_host_agents_md: false\n    # read_transcripts: false\n\n    # PORT or HOST:CONTAINER entries.\n    # ports: []\n\n    # false, true for the default path, or a file path.\n    log: \"out.log\"\n\n    # Passed to the agent CLI as-is, e.g. [\"--model\", \"opus\"].\n    args: [\"--model\", \"o3\"]\n",
+    "# How the session starts. `babysit --config DIR/` starts one session per yaml in\n# DIR and needs only agent; commented keys show their defaults. A bare\n# `babysit --config FILE` opens the launch menu with these values.\nlaunch:\n    # claude | codex | opencode | antigravity\n    agent: claude\n\n    # Directory launches default to the yaml path relative to DIR.\n    name: \"x\"\n\n    # regular | sandbox | mudbox; clone needs regular.\n    mode: mudbox\n\n    # yolo: false\n    # Mounts the host Docker socket (sibling containers); agents always run in a container.\n    # docker: false\n    # Android device access (adb), iPhone access (ios, iOS 16 and older), remote Macs (mac), remote Windows PCs (windows); devices turns on every kind.\n    # adb: false\n    ios: true\n    # mac: false\n    # windows: false\n    # devices: false\n    # clone: false\n    # loop: false\n    # ignore_host_agents_md: false\n    # read_transcripts: false\n\n    # PORT or HOST:CONTAINER entries.\n    # ports: []\n\n    # false, true for the default path, or a file path.\n    # log: false\n\n    # Passed to the agent CLI as-is, e.g. [\"--model\", \"opus\"].\n    # args: []\n"
   ],
   "mode_from_modifiers": [
     {
@@ -339,6 +348,7 @@
       "sandbox": false,
       "mudbox": false,
       "ignore_host_agents_md": false,
+      "read_transcripts": false,
       "host": false
     },
     {
@@ -352,6 +362,7 @@
       "sandbox": true,
       "mudbox": true,
       "ignore_host_agents_md": true,
+      "read_transcripts": false,
       "host": false
     },
     {
@@ -365,6 +376,7 @@
       "sandbox": false,
       "mudbox": false,
       "ignore_host_agents_md": false,
+      "read_transcripts": false,
       "host": false
     }
   ],
@@ -381,6 +393,7 @@
       "sandbox": false,
       "mudbox": false,
       "ignore_host_agents_md": false,
+      "read_transcripts": false,
       "host": false,
       "name": "stored",
       "log": false,
@@ -401,6 +414,7 @@
       "sandbox": false,
       "mudbox": false,
       "ignore_host_agents_md": false,
+      "read_transcripts": false,
       "host": false,
       "name": "n",
       "log": "",
@@ -421,6 +435,7 @@
       "sandbox": false,
       "mudbox": false,
       "ignore_host_agents_md": false,
+      "read_transcripts": false,
       "host": false,
       "name": "stored",
       "log": false,
@@ -442,6 +457,7 @@
       "sandbox": true,
       "mudbox": true,
       "ignore_host_agents_md": true,
+      "read_transcripts": false,
       "host": false,
       "name": "stored",
       "log": false,
@@ -462,6 +478,7 @@
       "sandbox": true,
       "mudbox": true,
       "ignore_host_agents_md": true,
+      "read_transcripts": false,
       "host": false,
       "name": "n",
       "log": "",
@@ -482,6 +499,7 @@
       "sandbox": true,
       "mudbox": true,
       "ignore_host_agents_md": true,
+      "read_transcripts": false,
       "host": false,
       "name": "stored",
       "log": false,
@@ -503,6 +521,7 @@
       "sandbox": false,
       "mudbox": false,
       "ignore_host_agents_md": false,
+      "read_transcripts": false,
       "host": false,
       "name": "stored",
       "log": false,
@@ -523,6 +542,7 @@
       "sandbox": false,
       "mudbox": false,
       "ignore_host_agents_md": false,
+      "read_transcripts": false,
       "host": false,
       "name": "n",
       "log": "",
@@ -543,6 +563,7 @@
       "sandbox": false,
       "mudbox": false,
       "ignore_host_agents_md": false,
+      "read_transcripts": false,
       "host": false,
       "name": "stored",
       "log": false,

@@ -86,6 +86,7 @@ import { cmd_monitor, refresh_session_auth_cache } from './monitor.js'
 import { is_monitor_alive } from './monitor_process.js'
 import { format_session_status_label } from './list.js'
 import { modifiers_from_flags } from './registry.js'
+import { transcript_mounts } from '../sessions/transcript_access.js'
 import { default_env_exclude, filter_babysitrc, read_babysitrc_groups } from '../utils/babysitrc.js'
 import { resolve_dns } from '../docker/dns.js'
 import { acquire_session_lock, get_boot_id, get_process_identity } from '../sessions/lock.js'
@@ -1017,6 +1018,7 @@ export const LAUNCH_SEAMS = {
     image_facts,
     docker_identity,
     prepare_docker_launch,
+    transcript_mounts,
     container_image,
     recover_clone_container,
     host_identity,
@@ -1346,6 +1348,7 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         ...pick_devices( flags ),
         clone: Boolean( flags.clone || stored_is_clone ),
         ignore_host_agents_md: should_ignore_host_agent_context( flags, sticky_session ),
+        read_transcripts: Boolean( flags.read_transcripts ),
         // Runtime is fixed per conversation: a host record resumes on the host
         host: Boolean( flags.host || stored_resume_session && session_runtime( stored_resume_session ) === `host` ),
     }
@@ -1946,12 +1949,15 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
     // Remote machine secrets exist only for --mac / --windows / --devices sessions
     const remote_mounts = Object.values( REMOTE_KINDS ).filter( kind => mode[ kind.name ] ).flatMap( kind => setup_remote_credentials( kind ) )
     const all_creds_mounts = [ ...github_cli_mounts, ...rc_mounts, ...remote_mounts, ...launch.credentials.mounts, ...fork_launch?.mounts || [] ]
+    // Archives are bind mounts, not uploads: the session reads them live, read-only
+    const transcripts = mode.read_transcripts ? await seams.transcript_mounts() : []
 
     launch.startup_status?.set( `preparing container` )
     const prepared_launch = await time_phase( `main container preparation`, () => seams.prepare_docker_launch( {
         agent, workspace, original_workspace: launch.original_mount, mode,
         agent_args,
         creds_mounts: all_creds_mounts,
+        transcript_mounts: transcripts,
         config,
         extra_env: agent.extra_env ? agent.extra_env( mode ) : {},
         modifiers: launch.modifiers,

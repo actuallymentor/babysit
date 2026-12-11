@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.45.0 — 2026-12-11
+
+### Added
+- `--read-transcripts` (launch menu + web New thread/restart: Advanced): mounts the local transcript archive at `/transcripts/local` and the remote share (every host) at `/transcripts/remote`, read-only (`:ro`, kernel-enforced); remote only while bound and mounted; `BABYSIT_TRANSCRIPTS` + system prompt name the layout; sticky on resume/fork; refused with `--host`
+
 ## 2.44.3 — 2026-12-11
 
 ### Fixed

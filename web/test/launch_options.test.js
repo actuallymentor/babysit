@@ -59,6 +59,15 @@ describe( `launch options`, () => {
         assert.equal( `ports` in fields, false )
     } )
 
+    it( `read transcripts: off by default, read from the session, sent explicitly, summarised under Advanced`, () => {
+        assert.equal( launch_defaults().read_transcripts, false )
+        const options = options_of_session( { modifiers: [ `read-transcripts` ], launch: { ports: [], dns: `cf-malware`, env_exclude: [], env_known: [] } } )
+        assert.equal( options.read_transcripts, true )
+        assert.equal( request_fields( options, { restart: true } ).read_transcripts, true )
+        assert.equal( request_fields( launch_defaults() ).read_transcripts, false )
+        assert.match( advanced_summary( options ), /Read transcripts/ )
+    } )
+
     it( `restart: a key new to a default-off group stays out; host runtime sends no DNS, AGENTS.md or loop`, () => {
         const groups = [ { title: `Stripe`, keys: [ `STRIPE_KEY`, `STRIPE_NEW` ], default: false } ]
         const session = { modifiers: [ `host` ], launch: { ports: [], dns: `cf-malware`, env_exclude: [], env_known: [ `STRIPE_KEY` ] } }
@@ -68,6 +77,8 @@ describe( `launch options`, () => {
         assert.equal( `dns` in fields, false )
         assert.equal( fields.ignore_host_agents_md, false )
         assert.equal( `loop` in fields, false )
+        assert.equal( request_fields( { ...options, read_transcripts: true }, { restart: true } ).read_transcripts, false )
+        assert.match( disabled_reasons( options, { agent: `claude`, restart: true } ).read_transcripts, /Host runtime/ )
         assert.match( disabled_reasons( options, { agent: `claude`, restart: true } ).loop, /queue/ )
         assert.match( disabled_reasons( { ...options, env_exclude: null }, { agent: `claude`, restart: true } ).env, /Unknown/ )
         // Lists too long to publish whole arrive as null: locked, no crash
