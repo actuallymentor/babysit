@@ -464,6 +464,9 @@ const build_thread = ( seed, now ) => {
         entry( 10.95, `event`, `Continue with LOOP.md`, { type: `queue`, trigger: `repeat`, source: `loop` } ),
         entry( 10.96, `user`, `Continue with LOOP.md` ),
         entry( 10.97, `reply`, `idle`, null, turn( 13 ) ),
+        // A nudge of yours that matches a pattern folds too; the reply keeps its card
+        entry( 10.98, `user`, `continue` ),
+        entry( 10.99, `reply`, `Checked again: React 20 still waits on your call.`, null, turn( 14 ) ),
     )
 
     // Mixed weights: short untitled updates (slim rows) between turns, and one long report
@@ -624,7 +627,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
             view: { sort: `recent`, group_repo: true, rail: false, board: false, include_loops: false, include_quiet: false },
             notify: { 'th-wait': `mute` },
             // The host's default (src/web_host/prefs.js DEFAULT_MUTED)
-            muted: [ `idle` ],
+            muted: [ `idle`, `continue` ],
         },
         results: [],
         usage: {

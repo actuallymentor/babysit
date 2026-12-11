@@ -501,6 +501,15 @@ const Prompts = ( { prompts } ) => prompts.map( prompt => {
     return <Quote key={ prompt.id || prompt.at } title={ text }><b>{ prompt.source === `thread` ? `From ${ thread_sender( prompt.meta ) }:` : SOURCE_LABELS[ prompt.source ] }</b> { text }</Quote>
 } )
 
+// A muted message's sender in the folded list: `You:` style labels, colon dropped
+const sender_of = prompt => prompt.source === `thread` ? `From ${ thread_sender( prompt.meta ) }` : ( SOURCE_LABELS[ prompt.source ] || `You:` ).replace( /:$/, `` )
+
+/** The folded line: "2 muted replies · 1 muted message". */
+const muted_words = ( { turns, sent } ) => [
+    turns.length && `${ turns.length } muted ${ turns.length === 1 ? `reply` : `replies` }`,
+    sent.length && `${ sent.length } muted ${ sent.length === 1 ? `message` : `messages` }`,
+].filter( Boolean ).join( ` · ` )
+
 /** Elapsed time that keeps counting while the card is on screen. */
 function Elapsed( { from } ) {
     const [ now, set_now ] = useState( Date.now() )
@@ -683,8 +692,9 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
         // Muted loop turns: one quiet line, the replies behind it (prefs `muted`)
         if( item.kind === `muted` ) {
-            const count = item.turns.length
             const expanded = Boolean( open[ key ] )
+            // Replies and your own muted messages, in the order they happened
+            const hidden = [ ...item.turns, ...item.sent ].sort( ( first, second ) => ( first.at || 0 ) - ( second.at || 0 ) )
             return [
                 // What you (or the queue, or an answer) said is never muted: your messages stay, in order.
                 // A message from another thread keeps its sender label, never a bubble of yours
@@ -693,9 +703,9 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
                     <Delivery at={ prompt.at } drop={ drop } latest={ statuses.get( prompt.id )?.request_id === latest_send } resend={ resend } send={ statuses.get( prompt.id ) } />
                 </Mine> ),
                 <Divider key={ key }>
-                    <button aria-expanded={ expanded } onClick={ () => flip( key ) } title="Hidden by Settings → Muted replies" type="button"><EyeOff aria-hidden="true" strokeWidth={ 1.5 } /><span>{ count } muted { count === 1 ? `reply` : `replies` }</span></button>
+                    <button aria-expanded={ expanded } onClick={ () => flip( key ) } title="Hidden by Settings → Muted" type="button"><EyeOff aria-hidden="true" strokeWidth={ 1.5 } /><span>{ muted_words( item ) }</span></button>
                 </Divider>,
-                expanded && <Events key={ `${ key }-list` }><ul>{ item.turns.map( turn => <li key={ key_of( turn ) }><time>{ hm( turn.at ) }</time>{ turn.run ? `Run ${ turn.run }: ` : `` }{ turn.reply?.text || turn.text }</li> ) }</ul></Events>,
+                expanded && <Events key={ `${ key }-list` }><ul>{ hidden.map( said => <li key={ key_of( said ) }><time>{ hm( said.at ) }</time>{ said.kind === `turn` ? `${ said.run ? `Run ${ said.run }: ` : `` }${ said.reply?.text || said.text }` : `${ sender_of( said ) }: ${ said.text }` }</li> ) }</ul></Events>,
             ]
         }
 

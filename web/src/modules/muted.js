@@ -1,5 +1,5 @@
 /**
- * Muted replies: loop turns the timeline folds away, synced through host
+ * Muted: replies (and your answered messages) the timeline folds away, synced through host
  * prefs `muted` (the host owns the default, `idle`). A pattern is either
  *   - plain text: a literal match, the reply IS exactly that text (only
  *     surrounding whitespace ignored): `idle` hides "idle", not "Idle.",

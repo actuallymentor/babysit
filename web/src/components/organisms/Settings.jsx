@@ -21,7 +21,7 @@ import { use_draft } from '../../hooks/use_draft.js'
 export const SETTINGS_SECTIONS = [
     [ `appearance`, `Appearance`, PaletteIcon ],
     [ `lists`, `Lists`, LayoutList ],
-    [ `muted`, `Muted replies`, EyeOff ],
+    [ `muted`, `Muted`, EyeOff ],
     [ `system`, `System`, Gauge ],
     // Only on dispatchers that publish artifacts (see Settings)
     [ `public`, `Public links`, Link2 ],
@@ -224,8 +224,8 @@ const AddPattern = styled.form`
 `
 
 /**
- * Muted replies: loop replies matching any pattern fold into one quiet
- * "N muted replies" line. Plain text = the whole reply; `/regex/flags`.
+ * Muted: agent replies and your own answered messages matching any pattern
+ * fold into one quiet "N muted …" line. Plain text = the whole text; `/regex/flags`.
  */
 function MutedPane() {
     const { prefs, fleet } = use_model()
@@ -261,18 +261,18 @@ function MutedPane() {
     }
 
     if( !fleet ) return <Hint>Waiting for the host…</Hint>
-    if( !editable ) return <Hint>Update the host (babysit update) to mute replies.</Hint>
+    if( !editable ) return <Hint>Update the host (babysit update) to mute replies and messages.</Hint>
 
     return <>
-        <Hint>Agent replies that say exactly this are folded into one quiet line you can open, and don't mark the thread unread. Exact match: case and punctuation count. Your own messages always show. Advanced: <code>/regex/i</code> with one repeat (<code>*</code> <code>+</code> <code>?</code> <code>{ `{}` }</code>), tested on replies up to 500 characters.</Hint>
+        <Hint>Agent replies and your own messages that say exactly this are folded into one quiet line you can open. Muted replies don't mark the thread unread; a message of yours shows until the agent answers it. Exact match: case and punctuation count. Advanced: <code>/regex/i</code> with one repeat (<code>*</code> <code>+</code> <code>?</code> <code>{ `{}` }</code>), tested on texts up to 500 characters.</Hint>
         { muted.length > 0
-            ? <Chips aria-label="Muted replies">{ muted.map( item => <li key={ item }>
+            ? <Chips aria-label="Muted">{ muted.map( item => <li key={ item }>
                 { item }
                 <Button $bare $icon aria-label={ `Unmute ${ item }` } disabled={ saving } onClick={ () => save( muted.filter( other => other !== item ) ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
             </li> ) }</Chips>
             : <Hint>Nothing muted.</Hint> }
         <AddPattern onSubmit={ add }>
-            <input aria-invalid={ !!error } aria-label="Mute replies that say" onChange={ event => set_draft( event.target.value ) } placeholder="idle" value={ draft } />
+            <input aria-invalid={ !!error } aria-label="Mute replies and messages that say" onChange={ event => set_draft( event.target.value ) } placeholder="idle" value={ draft } />
             <Button disabled={ !pattern || !!error || saving } type="submit">Mute</Button>
         </AddPattern>
         { error && <Hint role="alert">{ error }.</Hint> }

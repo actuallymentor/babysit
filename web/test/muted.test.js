@@ -159,6 +159,38 @@ test( `a delivery split from its muted turn by an ask is still removed`, () => {
 
 } )
 
+test( `your own message that matches folds too, behind the line; an unmuted reply keeps its card`, () => {
+
+    // A muted reply to a muted message: one line holding both, nothing above it
+    const both = flow_of( [ entry( `user`, `continue` ), entry( `reply`, `idle` ) ], [ `idle`, `continue` ] )
+    assert.deepEqual( kinds( both ), [ `muted:1` ] )
+    assert.deepEqual( both[ 0 ].prompts, [] )
+    assert.deepEqual( both[ 0 ].sent.map( said => said.text ), [ `continue` ] )
+
+    // A reply worth reading: your muted message folds into a line above its card
+    const reply = flow_of( [ entry( `user`, `continue` ), entry( `reply`, `Bumped vite` ) ], [ `continue` ] )
+    assert.deepEqual( kinds( reply ), [ `muted:0`, `turn:-` ] )
+    assert.deepEqual( reply[ 0 ].sent.map( said => said.text ), [ `continue` ] )
+    assert.deepEqual( reply[ 1 ].prompts, [] )
+
+    // Only the matching message folds; the other stays on the card
+    const mixed = flow_of( [ entry( `user`, `continue` ), entry( `user`, `and fix CI` ), entry( `reply`, `Fixed` ) ], [ `continue` ] )
+    assert.deepEqual( mixed[ 1 ].prompts.map( said => said.text ), [ `and fix CI` ] )
+
+    // Its queue delivery line goes with it
+    const queued = flow_of( [ entry( `event`, `continue`, { type: `queue`, trigger: `idle`, source: `web` } ), entry( `user`, `continue` ), entry( `reply`, `Done` ) ], [ `continue` ] )
+    assert.deepEqual( kinds( queued ), [ `muted:0`, `turn:-` ] )
+
+} )
+
+test( `an unanswered message always shows, muted or not`, () => {
+
+    const { flow, open } = turn_cards( timeline_items( [ entry( `user`, `continue` ) ] ), { muted: muted_by( [ `continue` ] ) } )
+    assert.deepEqual( flow, [] )
+    assert.deepEqual( open.map( said => said.text ), [ `continue` ] )
+
+} )
+
 test( `nothing muted: the flow is unchanged`, () => {
 
     const entries = [ ...loop_run( `idle` ) ]

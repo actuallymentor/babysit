@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.43.0 — 2026-12-11
+
+Muted patterns cover your own messages too. Web 0.69.0.
+
+### Changed
+- Web: Settings → Muted (was Muted replies) also mutes messages you send. An answered message matching a pattern folds into the muted line ("1 muted reply · 1 muted message"), its queue delivery line with it; open the line to read it. The agent's reply keeps its card unless it's muted too. Unanswered messages always show, so delivery status and Resend stay visible
+
 ## 2.42.4 — 2026-12-10
 
 Model-council fixes for the 2.41 merge (artifacts, threads, new-thread sheet, web updates). Web 0.68.4.
