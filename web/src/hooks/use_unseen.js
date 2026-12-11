@@ -4,6 +4,23 @@ import { read_last_read, write_last_read } from '../modules/last_read.js'
 
 const NOTHING = { key: null, count: 0, ids: [] }
 
+// The transcript's bottom fades out under the composer (ThreadView's FADE, 1.5rem): not yet seen
+const FADE_REM = 1.5
+
+/**
+ * The lowest visible y on screen: the visual viewport's bottom (above an iOS
+ * keyboard, which `innerHeight` reaches under), and inside the scroller, above its fade.
+ * @param {HTMLElement|null} scroller
+ * @returns {number}
+ */
+const visible_bottom = scroller => {
+    const view = window.visualViewport
+    const screen = view ? view.offsetTop + view.height : window.innerHeight
+    if( !scroller ) return screen
+    const fade = FADE_REM * parseFloat( getComputedStyle( document.documentElement ).fontSize )
+    return Math.min( screen, scroller.getBoundingClientRect().bottom - fade )
+}
+
 /**
  * The nearest scrolling ancestor: where the reader's scrolls happen.
  * @param {HTMLElement|null} element
@@ -18,7 +35,7 @@ const scroller_of = element => {
 
 /**
  * How many unseen cards are still ahead: their bottom edge sits below the
- * visible bottom of the scroller (or the window), so they were not yet read
+ * visible bottom of the scroller (or the screen), so they were not yet read
  * through. Cards marked `data-unseen` by the timeline.
  * @param {HTMLElement|null} list - The timeline list
  * @param {HTMLElement|null} scroller - Its scrolling ancestor
@@ -26,7 +43,7 @@ const scroller_of = element => {
  */
 const unseen_ahead = ( list, scroller ) => {
     if( !list?.isConnected ) return 0
-    const floor = Math.min( window.innerHeight, scroller?.getBoundingClientRect().bottom ?? Infinity )
+    const floor = visible_bottom( scroller )
     return [ ...list.querySelectorAll( `[data-unseen]` ) ].filter( card => card.getBoundingClientRect().bottom > floor + 1 ).length
 }
 
@@ -40,7 +57,7 @@ const unseen_ahead = ( list, scroller ) => {
 const in_view = element => {
     if( !element?.isConnected ) return false
     const { top, bottom } = element.getBoundingClientRect()
-    if( bottom < 0 || top > window.innerHeight ) return false
+    if( bottom < 0 || top > visible_bottom( null ) ) return false
     for( let box = element.parentElement; box; box = box.parentElement ) {
         if( !/auto|scroll/.test( getComputedStyle( box ).overflowY ) ) continue
         const frame = box.getBoundingClientRect()
@@ -64,10 +81,13 @@ const in_view = element => {
  *   unseen; entries rendering while you sit at the end are read.
  * - A first unseen card beyond the window's cap: land at the window's top,
  *   the pill still jumps to the newest.
- * - The pill counts the unseen cards still ahead, and only ever counts down:
- *   a card is read once its bottom edge scrolls into view. Measured on every
- *   scroll, never left to an IntersectionObserver alone: an end that was
- *   already in view when the view landed never reports again.
+ * - The pill starts at the unseen count (matching the divider), then counts
+ *   down as you scroll: a card is passed once its bottom edge scrolls into
+ *   view. Only your own scrolling lowers it, never the landing or layout
+ *   settling, and never back up. Per visit: the stored reading position
+ *   still moves only when the end is reached.
+ * - Measured on every scroll, never left to an IntersectionObserver alone:
+ *   an end already in view when the view landed never reports again.
  * @param {Object} options
  * @param {string} [options.thread_id] - Thread whose reading position is remembered
  * @param {Object[]} options.flow - Flow nodes from turn_cards, oldest first
@@ -90,6 +110,9 @@ export function use_unseen( { thread_id, flow, newest, settled = true, hold } ) 
     const decided = useRef( false )
     const at_end = useRef( false )
     const offered = useRef( false )
+    // The reader has scrolled, swiped or keyed since landing: only then may the count go down
+    const reading = useRef( false )
+    const written = useRef( 0 )
     const newest_ref = useRef( newest )
     newest_ref.current = newest
 
@@ -115,6 +138,8 @@ export function use_unseen( { thread_id, flow, newest, settled = true, hold } ) 
         if( unseen.count < 2 || !target ) return
         hold?.()
         target.scrollIntoView( { block: `start` } )
+        // A short tail lands at the end anyway: nothing to offer
+        if( in_view( end_ref.current ) ) return
         offered.current = true
         set_showing( true )
     }, [ unseen.key, unseen.count, flow.length ] )
@@ -125,6 +150,8 @@ export function use_unseen( { thread_id, flow, newest, settled = true, hold } ) 
     // Read means seen: the end of the stream is in view on a visible page
     const remember = () => {
         if( !at_end.current || document.visibilityState !== `visible` ) return
+        if( !newest_ref.current || newest_ref.current <= written.current ) return
+        written.current = newest_ref.current
         write_last_read( thread_id, newest_ref.current )
     }
 
@@ -141,6 +168,7 @@ export function use_unseen( { thread_id, flow, newest, settled = true, hold } ) 
         remember()
         if( !offered.current ) return
         if( at_end.current ) return retire()
+        if( !reading.current ) return
         const ahead = unseen_ahead( top_ref.current, scroller_of( end_ref.current ) )
         set_left( current => Math.min( current, ahead ) )
         if( !ahead ) retire()
@@ -148,10 +176,10 @@ export function use_unseen( { thread_id, flow, newest, settled = true, hold } ) 
     const measure_ref = useRef( measure )
     measure_ref.current = measure
 
-    // Every scroll of the stream (one measure per frame), and coming back to the page
+    // Every scroll on the page (captured: scroll does not bubble, so no scroller to
+    // find), one measure per frame; keyboard and coming back to the page too
     useEffect( () => {
-        if( !thread_id || !end_ref.current ) return
-        const scroller = scroller_of( end_ref.current ) || window
+        if( !thread_id ) return
         let frame = null
         const on_scroll = () => {
             if( frame ) return
@@ -161,13 +189,22 @@ export function use_unseen( { thread_id, flow, newest, settled = true, hold } ) 
             } )
         }
         const on_visible = () => measure_ref.current()
-        scroller.addEventListener( `scroll`, on_scroll, { passive: true } )
+        const on_input = () => {
+            reading.current = true
+        }
+        const listen = { capture: true, passive: true }
+        const inputs = [ `wheel`, `touchmove`, `keydown`, `pointerdown` ]
+        document.addEventListener( `scroll`, on_scroll, listen )
+        inputs.forEach( type => document.addEventListener( type, on_input, listen ) )
         window.addEventListener( `resize`, on_scroll )
+        window.visualViewport?.addEventListener( `resize`, on_scroll )
         document.addEventListener( `visibilitychange`, on_visible )
         return () => {
             cancelAnimationFrame( frame )
-            scroller.removeEventListener( `scroll`, on_scroll )
+            document.removeEventListener( `scroll`, on_scroll, listen )
+            inputs.forEach( type => document.removeEventListener( type, on_input, listen ) )
             window.removeEventListener( `resize`, on_scroll )
+            window.visualViewport?.removeEventListener( `resize`, on_scroll )
             document.removeEventListener( `visibilitychange`, on_visible )
         }
     }, [ thread_id ] )

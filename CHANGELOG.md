@@ -6,7 +6,7 @@ Web 0.70.1.
 
 ### Fixed
 - Web thread: the "N new" jump pill now goes away when you scroll to the end, even when the end was already on screen when the thread opened or the browser skips IntersectionObserver callbacks (iOS)
-- Web thread: the pill counts the unseen cards still below the fold. It counts down as you scroll past them and never goes back up
+- Web thread: the pill starts at the new-card count and counts down as you scroll past them. It never goes back up; cards under the bottom fade or the iOS keyboard don't count as passed
 
 ## 2.44.3 — 2026-12-11
 

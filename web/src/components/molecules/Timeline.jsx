@@ -609,7 +609,7 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
     // Unseen cards carry `data-unseen`: the jump pill counts the ones still below the fold
     const unseen_ids = useMemo( () => new Set( unseen.ids ), [ unseen.ids ] )
-    const fresh = item => unseen_ids.has( item.id ) || undefined
+    const fresh = item => item.id && unseen_ids.has( item.id ) || undefined
 
     // Length and weight per shown turn: measured when the flow or the page grows, not per render,
     // and never for the older cards still behind "Show older entries"

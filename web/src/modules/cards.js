@@ -117,7 +117,7 @@ export const unseen_since = ( flow, last_read, horizon = Infinity ) => {
 
     const unseen = flow.filter( node => readable( node ) && ( node.at || 0 ) > last_read && ( node.at || 0 ) <= horizon )
 
-    return { key: unseen[ 0 ]?.id || null, count: unseen.length, ids: unseen.map( node => node.id ) }
+    return { key: unseen[ 0 ]?.id || null, count: unseen.length, ids: unseen.map( node => node.id ).filter( Boolean ) }
 
 }
 
