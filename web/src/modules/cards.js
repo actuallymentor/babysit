@@ -115,7 +115,9 @@ export const unseen_since = ( flow, last_read, horizon = Infinity ) => {
     // First visit on this device: nothing to compare against, mark nothing
     if( !last_read ) return { key: null, count: 0, ids: [] }
 
-    const unseen = flow.filter( node => readable( node ) && ( node.at || 0 ) > last_read && ( node.at || 0 ) <= horizon )
+    // A turn's TL;DR can land after the visit began: its reply's time keeps the turn inside the horizon
+    const within = node => Math.min( node.at || 0, node.reply?.at ?? Infinity ) <= horizon
+    const unseen = flow.filter( node => readable( node ) && ( node.at || 0 ) > last_read && within( node ) )
 
     return { key: unseen[ 0 ]?.id || null, count: unseen.length, ids: unseen.map( node => node.id ).filter( Boolean ) }
 

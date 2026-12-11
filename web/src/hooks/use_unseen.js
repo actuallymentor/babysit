@@ -142,8 +142,9 @@ export function use_unseen( { thread_id, flow, newest, settled = true, hold } ) 
     // ── Reading position ────────────────────────────────────────────
 
     // Read means seen: the end of the stream is in view on a visible page
+    // Not before the fresh copy settled: a cached copy pinned to its bottom was not read
     const remember = () => {
-        if( !at_end.current || document.visibilityState !== `visible` ) return
+        if( horizon.current === null || !at_end.current || document.visibilityState !== `visible` ) return
         if( !newest_ref.current || newest_ref.current <= written.current ) return
         written.current = newest_ref.current
         write_last_read( thread_id, newest_ref.current )
@@ -209,6 +210,8 @@ export function use_unseen( { thread_id, flow, newest, settled = true, hold } ) 
         // A card collapsing or a panel closing can bring the end into view without a scroll
         const resized = new ResizeObserver( schedule )
         if( top_ref.current ) resized.observe( top_ref.current )
+        // The stream's column: a notice above it or an ask below it coming and going
+        if( end_ref.current?.parentElement ) resized.observe( end_ref.current.parentElement )
         const scroller = scroller_of( end_ref.current )
         if( scroller ) resized.observe( scroller )
         return () => {
@@ -233,6 +236,9 @@ export function use_unseen( { thread_id, flow, newest, settled = true, hold } ) 
     const jump = () => {
         const smooth = !window.matchMedia( `(prefers-reduced-motion: reduce)` ).matches
         end_ref.current?.scrollIntoView( { block: `end`, behavior: smooth ? `smooth` : `auto` } )
+        // Asking for the newest is reading it: no need to wait for the scroll to land
+        at_end.current = true
+        remember()
         retire()
     }
 
