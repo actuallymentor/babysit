@@ -8,7 +8,8 @@ Council fixes for 2.43.0. Web 0.69.1.
 - Web: a muted message you sent no longer gets its own "1 muted message" line above an unmuted reply; it simply leaves that reply's card (muted lines still list your messages next to muted replies)
 
 ### Fixed
-- Web: a muted message only takes its own queue delivery line with it, never another line with the same text
+- Web: a muted message only takes its own queue delivery line with it (a proven match), never the loop's or another item's line
+- Web: a muted line lists your messages above the replies they started, and dates itself by a message you can see
 - Web: answering an ask with a muted text keeps the card's ask icon
 - Web: messages from another thread never fold: muting is about what you send
 

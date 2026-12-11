@@ -193,6 +193,19 @@ test( `your own message that matches folds too, behind the line; an unmuted repl
 
 } )
 
+test( `muted messages: a guessed delivery stays, consecutive muted turns share one line`, () => {
+
+    // `continue` only prefix-matches the queued `continue reviewing`: the line is someone else's, it stays
+    const guessed = flow_of( [ entry( `event`, `continue reviewing`, { type: `queue`, trigger: `idle`, source: `web` } ), entry( `user`, `continue` ), entry( `reply`, `On it` ) ], [ `continue` ] )
+    assert.deepEqual( kinds( guessed ), [ `events`, `turn:-` ] )
+
+    // Muted message + muted reply, twice: one line, both messages listed behind it
+    const twice = flow_of( [ entry( `user`, `continue` ), entry( `reply`, `idle` ), entry( `user`, `continue` ), entry( `reply`, `idle` ) ], [ `idle`, `continue` ] )
+    assert.deepEqual( kinds( twice ), [ `muted:2` ] )
+    assert.equal( twice[ 0 ].sent.length, 2 )
+
+} )
+
 test( `an unanswered message always shows, muted or not`, () => {
 
     const { flow, open } = turn_cards( timeline_items( [ entry( `user`, `continue` ) ] ), { muted: muted_by( [ `continue` ] ) } )

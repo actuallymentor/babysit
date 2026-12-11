@@ -693,10 +693,10 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
         // Muted loop turns: one quiet line, the replies behind it (prefs `muted`)
         if( item.kind === `muted` ) {
             const expanded = Boolean( open[ key ] )
-            // Replies and your own muted messages, in the order they happened
-            const hidden = [ ...item.turns, ...item.sent || [] ].sort( ( first, second ) => ( first.at || 0 ) - ( second.at || 0 ) )
+            // Your muted messages and the replies, in the order they happened (a message first on a tie)
+            const hidden = [ ...item.sent || [], ...item.turns ].sort( ( first, second ) => ( first.at || 0 ) - ( second.at || 0 ) )
             return [
-                // What you (or the queue, or an answer) said is never muted: your messages stay, in order.
+                // What you (or the queue, or an answer) said stays unless a pattern matches it: in order.
                 // A message from another thread keeps its sender label, never a bubble of yours
                 ...item.prompts.map( prompt => prompt.source === `thread` ? <li key={ key_of( prompt ) }><Prompts prompts={ [ prompt ] } /></li> : <Mine key={ key_of( prompt ) }>
                     <BubbleText text={ prompt.text } />

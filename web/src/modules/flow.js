@@ -43,7 +43,8 @@ export const is_loop_event = event => event.meta?.trigger === `repeat` || event.
  * a `queue` event for each delivery; a prompt whose text matches one came
  * from the queue. Loop texts are split into steps, so an unmatched prompt
  * after a loop delivery counts as that loop run (best effort). Anything short
- * of an exact text match or explicit meta is `guessed`: muting never hides it.
+ * of an exact text match or explicit meta is `guessed`: a muted loop turn never
+ * hides it (only a pattern matching its own text does).
  * @param {Object} prompt - User entry
  * @param {Object[]} deliveries - Queue events since the last turn, unclaimed ones first
  * @returns {{ source: string, guessed: boolean, delivery?: string, meta?: Object }} `you`, `queue`, `loop`, `ask` or `thread`; guessed = no text or meta proves it; delivery = the queue event it claimed
@@ -136,7 +137,8 @@ export const turn_cards = ( items, { hidden_asks = new Set(), muted = () => fals
         // Unanswered messages (`open`) always show: their delivery status matters
         const said = prompts.filter( prompt => prompt.source !== `thread` && ( prompt.source !== `loop` || prompt.guessed ) && muted( prompt.text ) )
         const kept = prompts.filter( prompt => !said.includes( prompt ) )
-        const echoes = deliveries.filter( event => said.some( prompt => prompt.delivery === event.id ) )
+        // Only a proven claim: a guessed one may be the loop's or another item's line
+        const echoes = deliveries.filter( event => said.some( prompt => !prompt.guessed && prompt.delivery === event.id ) )
 
         // Muted reply: it folds into one quiet `muted` line, along with your muted messages,
         // the prompts a loop provably sent and its delivery lines. Every other prompt (you,
@@ -151,7 +153,7 @@ export const turn_cards = ( items, { hidden_asks = new Set(), muted = () => fals
                 last.sent.push( ...said )
             } else {
                 // Dated by its first message, so a day break lands above what you said
-                flow.push( { kind: `muted`, id: `muted-${ item.id || item.at }`, at: prompts[ 0 ]?.at || item.at, prompts: mine, turns: [ turn ], sent: said } )
+                flow.push( { kind: `muted`, id: `muted-${ item.id || item.at }`, at: prompts.find( prompt => mine.includes( prompt ) || said.includes( prompt ) )?.at || item.at, prompts: mine, turns: [ turn ], sent: said } )
             }
         } else {
             // A reply worth reading keeps its card, without your muted messages (`hushed`: kept for the card's kind)
