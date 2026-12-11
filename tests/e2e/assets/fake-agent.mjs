@@ -402,8 +402,19 @@ const redraw_composer = () => {
     if( agent_name === `antigravity` ) console.log( antigravity_composer )
 }
 
+// agy redraws its composer box in place instead of leaving stale ones in the
+// pane: wipe the old box (2 rules, `>` row, footer) plus the echoed input rows,
+// then keep the submitted text as a transcript row. Without this, rule matches
+// (last 10 lines) lose earlier markers under repeated 4-row boxes
+const erase_antigravity_composer = line => {
+    const echo_rows = Math.max( 1, Math.ceil( line.length / ( process.stdout.columns || 80 ) ) )
+    process.stdout.write( `\x1b[${ 4 + echo_rows }A\x1b[J` )
+    console.log( `> ${ line }` )
+}
+
 rl.on( `line`, line => {
     if( !composer_ready ) return record( `startup input ignored ${ JSON.stringify( line ) }` )
+    if( agent_name === `antigravity` ) erase_antigravity_composer( line )
     handle_prompt( line )
     redraw_composer()
 } )
