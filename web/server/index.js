@@ -8,10 +8,15 @@ import { read_config } from './config.js'
 const config = read_config()
 const server = create_app( config )
 
-// Tell the host where this app lives, so `babysit artifact` can print full links
-announce_origin( config.request_dir, config.public_origin?.origin )
+// Tell the host where this app lives, so `babysit artifact` can print full links.
+// Clear first (a hard-killed predecessor may have left one; a failed bind must
+// not keep it), announce only once this app actually serves.
+announce_origin( config.request_dir, null )
 
-server.listen( config.port, `0.0.0.0`, () => log.info( `Babysit Web listening on port ${ config.port }` ) )
+server.listen( config.port, `0.0.0.0`, () => {
+    log.info( `Babysit Web listening on port ${ config.port }` )
+    announce_origin( config.request_dir, config.public_origin?.origin )
+} )
 
 const shutdown = signal => {
     log.info( `${ signal } received; stopping Babysit Web` )

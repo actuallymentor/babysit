@@ -30,11 +30,14 @@ const MAX_ANSWERS_CHARACTERS = 32_000
 
 const plural = ( count, noun ) => `${ count } ${ noun }${ count === 1 ? `` : `s` }`
 
-// Normalise to a bare http(s) origin, or null
-const as_origin = value => {
+// An http(s) origin, or null. `strict`: the value must already be a bare
+// origin (no path, query or credentials); else one trailing slash is fine.
+const as_origin = ( value, { strict = false } = {} ) => {
     try {
         const url = new URL( value )
-        return [ `https:`, `http:` ].includes( url.protocol ) ? url.origin : null
+        if( ![ `https:`, `http:` ].includes( url.protocol ) ) return null
+        const bare = strict ? value : value.replace( /\/$/, `` )
+        return url.origin === bare ? url.origin : null
     } catch {
         return null
     }
@@ -46,7 +49,7 @@ const as_origin = value => {
 const announced_origin = bridge_dir => {
     try {
         const content = read_private_file( web_bridge_paths( bridge_dir ).origin, { max_bytes: 1_024 } )
-        return content ? as_origin( JSON.parse( content ).origin ) : null
+        return content ? as_origin( JSON.parse( content ).origin, { strict: true } ) : null
     } catch {
         return null
     }
@@ -55,11 +58,11 @@ const announced_origin = bridge_dir => {
 /**
  * Where Babysit Web is reachable: host env first (an explicit override),
  * else what the companion announced.
- * @param {Object} env - Reads BABYSIT_WEB_PUBLIC_ORIGIN
- * @param {string} bridge_dir - Web bridge root
+ * @param {Object} [env=process.env] - Reads BABYSIT_WEB_PUBLIC_ORIGIN
+ * @param {string} [bridge_dir=WEB_BRIDGE_DIR] - Web bridge root
  * @returns {string|null} e.g. `https://babysit.example.com`
  */
-export const public_origin = ( env, bridge_dir ) => as_origin( env.BABYSIT_WEB_PUBLIC_ORIGIN || `` ) || announced_origin( bridge_dir )
+export const public_origin = ( env = process.env, bridge_dir = WEB_BRIDGE_DIR ) => as_origin( env.BABYSIT_WEB_PUBLIC_ORIGIN || `` ) || announced_origin( bridge_dir )
 
 const inside = ( path, root ) => path === root || path.startsWith( root.endsWith( sep ) ? root : `${ root }${ sep }` )
 

@@ -1,4 +1,4 @@
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync, fsyncSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync, fsyncSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 // ACTIONS: monitor actions (watch shortcuts + summarize), one list shared with the monitor
@@ -903,17 +903,14 @@ export const announce_origin = ( request_dir, origin ) => {
     // Temp name matches the orphan sweep, so a crashed write gets cleaned up
     const temporary = join( request_dir, `.babysit-web-${ randomUUID() }.tmp` )
     try {
-        if( !origin ) return unlinkSync( path )
+        if( !origin ) return rmSync( path, { force: true } )
         // Write then rename: the host never reads a half-written note
         writeFileSync( temporary, `${ JSON.stringify( { origin } ) }\n`, { mode: 0o600, flag: `wx` } )
         renameSync( temporary, path )
     } catch ( error ) {
-        if( error.code !== `ENOENT` ) log.warn( `Could not record the public origin for the host:`, error.message )
-        try {
-            unlinkSync( temporary )
-        } catch {
-            // Never created, or already renamed
-        }
+        // Never fatal: without a note the host prints relative links
+        log.warn( `Could not update the public origin note for the host:`, error.message )
+        rmSync( temporary, { force: true } )
     }
 }
 

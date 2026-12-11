@@ -660,6 +660,11 @@ describe( `artifact link origin`, () => {
         expect( public_origin( {}, dir ) ).toBe( null )
         announce( dir, JSON.stringify( { origin: `javascript:alert(1)` } ) )
         expect( public_origin( {}, dir ) ).toBe( null )
+        // Only a bare http(s) origin: no path, credentials, trailing slash or ws:
+        for( const origin of [ `https://babysit.example.com/a/`, `https://user:pw@babysit.example.com`, `https://babysit.example.com/`, `wss://babysit.example.com` ] ) {
+            announce( dir, JSON.stringify( { origin } ) )
+            expect( public_origin( {}, dir ) ).toBe( null )
+        }
         rmSync( join( dir, `requests`, `origin.json` ) )
         writeFileSync( join( dir, `elsewhere.json` ), JSON.stringify( { origin: `https://evil.example.com` } ) )
         symlinkSync( join( dir, `elsewhere.json` ), join( dir, `requests`, `origin.json` ) )

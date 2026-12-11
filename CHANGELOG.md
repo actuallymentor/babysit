@@ -5,7 +5,7 @@
 `babysit artifact` prints full links. Web 0.69.2.
 
 ### Changed
-- `babysit artifact` prints `Link: https://<your Babysit Web domain>/a/<id>/` instead of a bare path. Babysit Web writes its `BABYSIT_WEB_PUBLIC_ORIGIN` to `requests/origin.json` at startup and the host reads it from there; a host `BABYSIT_WEB_PUBLIC_ORIGIN` still wins. If neither is set, the link stays relative. Takes effect once Babysit Web is updated and restarted
+- `babysit artifact` prints `Link: https://<your Babysit Web domain>/a/<id>/` instead of a bare path. Babysit Web writes its `BABYSIT_WEB_PUBLIC_ORIGIN` to `requests/origin.json` at startup and the host reads it from there; a host `BABYSIT_WEB_PUBLIC_ORIGIN` still wins. If neither is set, the link stays relative. Babysit Web announces only once it is listening and removes the note on shutdown. Needs the new Babysit Web image: run `babysit update` on the host (recreates the companion)
 
 ## 2.43.1 — 2026-12-11
 
