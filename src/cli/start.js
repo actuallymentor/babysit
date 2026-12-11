@@ -86,7 +86,7 @@ import { cmd_monitor, refresh_session_auth_cache } from './monitor.js'
 import { is_monitor_alive } from './monitor_process.js'
 import { format_session_status_label } from './list.js'
 import { modifiers_from_flags } from './registry.js'
-import { transcript_mounts } from '../sessions/transcript_access.js'
+import { require_transcripts, transcript_mounts } from '../sessions/transcript_access.js'
 import { default_env_exclude, filter_babysitrc, read_babysitrc_groups } from '../utils/babysitrc.js'
 import { resolve_dns } from '../docker/dns.js'
 import { acquire_session_lock, get_boot_id, get_process_identity } from '../sessions/lock.js'
@@ -1950,7 +1950,7 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
     const remote_mounts = Object.values( REMOTE_KINDS ).filter( kind => mode[ kind.name ] ).flatMap( kind => setup_remote_credentials( kind ) )
     const all_creds_mounts = [ ...github_cli_mounts, ...rc_mounts, ...remote_mounts, ...launch.credentials.mounts, ...fork_launch?.mounts || [] ]
     // Archives are bind mounts, not uploads: the session reads them live, read-only
-    const transcripts = mode.read_transcripts ? await seams.transcript_mounts() : []
+    const transcripts = mode.read_transcripts ? require_transcripts( await seams.transcript_mounts(), { resuming: cmd.verb === `resume` } ) : []
 
     launch.startup_status?.set( `preparing container` )
     const prepared_launch = await time_phase( `main container preparation`, () => seams.prepare_docker_launch( {

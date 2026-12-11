@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 
-import { read_babysit_config } from '../babysit/config.js'
+import { DEFAULT_TRANSCRIPT_ARCHIVE, read_babysit_config } from '../babysit/config.js'
 import { remote_problem } from './archive_remote.js'
 import { log } from '../utils/log.js'
 
@@ -25,11 +25,13 @@ const REMOTE_CHECK_MS = 5_000
  * @param {Object} [options]
  * @param {Object} [options.config] - Babysit host config (read_babysit_config)
  * @param {number} [options.timeout_ms] - Remote share check budget
+ * @param {Function} [options.check] - Why the remote can't be read, or null (remote_problem)
  * @returns {Promise<{ source: string, target: string }[]>}
  */
 export const transcript_mounts = async ( {
     config = read_babysit_config(),
     timeout_ms = REMOTE_CHECK_MS,
+    check = remote_problem,
 } = {} ) => {
 
     const mounts = []
@@ -47,8 +49,9 @@ export const transcript_mounts = async ( {
     if( remote ) {
 
         // Same gate as shipping: an unmounted share is an empty local dir, not the archive
+        // With local off the share still must not sit on the default archive's disk (never itself)
         const problem = await Promise.race( [
-            remote_problem( remote, local || remote.path ).catch( error => error.message ),
+            check( remote, local || DEFAULT_TRANSCRIPT_ARCHIVE ).catch( error => error.message ),
             new Promise( resolve => setTimeout( resolve, timeout_ms, `no answer in ${ timeout_ms / 1000 }s` ).unref?.() ),
         ] )
 
@@ -57,8 +60,26 @@ export const transcript_mounts = async ( {
 
     }
 
-    if( !mounts.length ) log.warn( `--read-transcripts: transcript archive is off (babysit config --transcripts); nothing to mount` )
+    return mounts
 
+}
+
+export const NOTHING_TO_MOUNT = `--read-transcripts: nothing to mount (transcript archive off, no reachable remote share). Turn it on with babysit config --transcripts default, or mount the share.`
+
+/**
+ * A fresh launch that asked for history it can't have fails; a resume
+ * degrades with a warning rather than strand the session.
+ * @param {Object[]} mounts - transcript_mounts result
+ * @param {Object} [options]
+ * @param {boolean} [options.resuming] - Resume, restart or recovery
+ * @returns {Object[]} The mounts
+ */
+export const require_transcripts = ( mounts, { resuming = false } = {} ) => {
+
+    if( mounts.length ) return mounts
+    if( !resuming ) throw new Error( NOTHING_TO_MOUNT )
+
+    log.warn( NOTHING_TO_MOUNT )
     return mounts
 
 }

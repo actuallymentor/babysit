@@ -34,7 +34,7 @@ export const HINTS = {
     mac: `Remote Macs added with babysit mac add`,
     windows: `Remote Windows PCs added with babysit windows add`,
     ignore_host_agents_md: `Leave out host instructions, skills and ~/.babysitrc; keep credentials`,
-    read_transcripts: `Every Babysit transcript, local and remote archive, read-only`,
+    read_transcripts: `Past threads, local and archive, read-only`,
     host: `Experimental: run on the machine, no container (Claude, Codex)`,
 }
 

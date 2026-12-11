@@ -1101,7 +1101,7 @@ try {
         assert.equal( await page.$( `dialog #env-label` ), null )
         await press_chip( page, `No host AGENTS.md` )
         await press_chip( page, `Read transcripts` )
-        assert.match( await text_of( page, `dialog [aria-live="polite"]` ), /Read transcripts · Every Babysit transcript/ )
+        assert.match( await text_of( page, `dialog [aria-live="polite"]` ), /Read transcripts · Past threads, local and archive/ )
         await page.type( `dialog [aria-label="Add port"]`, `70000` )
         await page.keyboard.press( `Enter` )
         await page.waitForFunction( () => document.querySelector( `dialog [role="alert"]` )?.textContent.includes( `1–65535` ) )

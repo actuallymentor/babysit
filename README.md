@@ -559,7 +559,8 @@ babysit config --transcripts PATH|off|default
 - Files stay in each agent's own format (JSONL, SQLite); layout: `volumes/<volume>/`
 - Credential-looking files skipped; tool output may still hold secrets (archive `0700`, files `0600`)
 - Best effort: failed passes retry; sandboxes are removed even if the final copy fails
-- `--read-transcripts` (launch menu / web: Advanced) mounts this archive at `/transcripts/local` and the remote share (all hosts) at `/transcripts/remote`, both read-only; remote only while bound and mounted. Not with `--host`
+- `--read-transcripts` (launch menu / web: Advanced) mounts this archive at `/transcripts/local` and the remote share (all hosts) at `/transcripts/remote`, both read-only; remote only while bound and mounted. Not with `--host`. Nothing to mount refuses a fresh launch
+- Read-only stops writes, not reads: a session with network can send history anywhere, and old transcripts can carry prompt injection into it
 
 ### Remote archive (NAS / Samba)
 

@@ -4,7 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { fileURLToPath } from 'url'
 
-import { transcript_mounts } from '../src/sessions/transcript_access.js'
+import { NOTHING_TO_MOUNT, require_transcripts, transcript_mounts } from '../src/sessions/transcript_access.js'
 import { SENTINEL } from '../src/sessions/archive_remote.js'
 import { build_docker_command_args } from '../src/docker/run.js'
 import { host_refusal } from '../src/modes/host.js'
@@ -70,6 +70,29 @@ describe( `--read-transcripts`, () => {
             { source: local, target: `/transcripts/local` },
             { source: share, target: `/transcripts/remote` },
         ] )
+    } )
+
+    it.skipIf( !has_second_fs )( `mounts the remote alone when the local archive is off`, async () => {
+        const share = temp( SHARE_PARENT )
+        bind( share )
+        const config = { transcript_archive: false, transcript_remote: { path: share, id: `a1` } }
+        expect( await transcript_mounts( { config } ) ).toEqual( [ { source: share, target: `/transcripts/remote` } ] )
+    } )
+
+    it( `refuses a fresh launch with nothing to mount; a resume only warns`, () => {
+        expect( () => require_transcripts( [] ) ).toThrow( NOTHING_TO_MOUNT )
+        expect( require_transcripts( [], { resuming: true } ) ).toEqual( [] )
+        const mounts = [ { source: `/a`, target: `/transcripts/local` } ]
+        expect( require_transcripts( mounts ) ).toBe( mounts )
+    } )
+
+    it( `leaves a hung share out instead of hanging the launch`, async () => {
+        const local = temp()
+        const config = { transcript_archive: local, transcript_remote: { path: `/mnt/dead`, id: `a1` } }
+        const started = Date.now()
+        const mounts = await transcript_mounts( { config, timeout_ms: 50, check: () => new Promise( () => {} ) } )
+        expect( Date.now() - started ).toBeLessThan( 1000 )
+        expect( mounts ).toEqual( [ { source: local, target: `/transcripts/local` } ] )
     } )
 
     it( `bind-mounts each archive read-only and names the root`, () => {
