@@ -6,10 +6,10 @@
  *
  *     ←  ☐ Database  ✔ Submit  →             ← tab bar (Claude), `Question 1/2` (Codex), `A   B   Confirm` (OpenCode)
  *     Which database should we use?        ← question (the `?` paragraph, wrapped lines joined)
- *     ❯ 1. Postgres                         ← option, cursor optional
+ *     ❯ 1. Postgres                         ← option, cursor required outside OpenCode's `┃` panel
  *          Relational, mature               ← description
  *       2. SQLite
- *     Enter to select · Esc to cancel       ← footer naming enter/esc
+ *     Enter to select · Esc to cancel       ← dialog footer (action or standalone `Esc to …`)
  *
  * Every agent answers a pressed digit directly (single choice submits, multi
  * choice toggles), so the web offers options as buttons. Each option carries
@@ -28,10 +28,13 @@
 
 const OPTION = /^\s*(?:([❯›>●])\s*)?([1-9])\.\s+(.+?)\s*$/
 const CHECKBOX = /^\[([ ✔✓x×])\]\s*/i
-// Dialog footers name a choice action (`enter …`, `↑↓ select`) or Claude's
-// permission pair (`Esc to cancel · Tab to amend`). Bare `esc to cancel` is
-// Antigravity's running-turn bar (and Claude's auto-continue notice), never a dialog.
-const FOOTER = /(?:\benter\b.*\b(?:select|submit|confirm|continue|toggle)\b|\besc to cancel\s*·\s*tab to amend\b|↑↓\s+select)/i
+// Standalone Escape-only dialog footer (Claude permission/generic menus):
+// capitalized and line-start anchored so Antigravity's lowercase `esc to cancel`
+// running-turn status bar and Claude's mid-line `… · esc to cancel` notice never match.
+export const STANDALONE_ESC_FOOTER = /^\s*Esc to (?:cancel|exit|go back)(?:\s*·.*)?$/
+// Dialog footers name a choice action (`enter …`, `↑↓ select`) or a standalone `Esc to …` footer.
+const FOOTER = /(?:\benter\b.*\b(?:select|submit|confirm|continue|toggle)\b|↑↓\s+select)/i
+const is_dialog_footer = line => FOOTER.test( line ) || STANDALONE_ESC_FOOTER.test( line )
 const RULE = /^[\s─━╌▔▁-]+$/
 // A dialog's solid top edge (Claude `────`, its tmux hint bar `▔▔▔ … ▔`); dashed `╌` rules sit inside
 const BORDER = /^\s*[─━▔▁]{3}/
@@ -251,7 +254,7 @@ export const parse_question = ( screen = ``, agent = null ) => {
 
     // Bottom anchor: a footer, or Claude's review tab (tab bar, options last)
     const footer_line = lines.at( -1 )
-    const footer = FOOTER.test( footer_line )
+    const footer = is_dialog_footer( footer_line )
     const claude_bar = lines.findLastIndex( line => TABS.test( line ) && MARKS.test( line ) )
     const review = !footer && claude_bar >= 0 && OPTION.test( footer_line )
     if( !footer && !review ) return null
@@ -269,21 +272,29 @@ export const parse_question = ( screen = ``, agent = null ) => {
         const option_rows = []
         let aux_cursor = false
         let after_rule = false
-        for( const [ offset, line ] of body.slice( first ).entries() ) {
+        let box_column = -1
+        for( const [ offset, raw_line ] of body.slice( first ).entries() ) {
+            // Once a preview box opens on an option row, everything from its column right
+            // belongs to the box (never option text, AUX matching, or indent boundaries)
+            const line = box_column >= 0 ? raw_line.slice( 0, box_column ).trimEnd() : raw_line
             const match = column( line ) === at && OPTION.exec( line )
             if( match && Number( match[ 2 ] ) === options.length + 1 ) {
+                if( box_column < 0 && BOX.test( line ) ) box_column = line.search( BOX ) + 3
+                const clean_line = box_column >= 0 ? line.slice( 0, box_column ).trimEnd() : line
+                const clean_match = OPTION.exec( clean_line )
+                if( !clean_match ) return null
                 option_rows.push( first + offset )
                 after_rule = false
-                const raw = match[ 3 ]
-                const box = CHECKBOX.exec( raw )
+                const [ , cursor_glyph, key, raw_label ] = clean_match
+                const box = CHECKBOX.exec( raw_label )
                 options.push( {
-                    key: match[ 2 ],
-                    label: raw.replace( CHECKBOX, `` ).trim(),
+                    key,
+                    label: raw_label.replace( CHECKBOX, `` ).trim(),
                     description: ``,
-                    cursor: Boolean( match[ 1 ] ),
+                    cursor: Boolean( cursor_glyph ),
                     checked: box ? box[ 1 ].trim() !== `` : null,
                     // Where the label starts, and every row below it (blanks too): the field shape
-                    label_column: line.length - line.replace( /^\s*(?:[❯›>●]\s*)?[1-9]\.\s+/, `` ).length,
+                    label_column: clean_line.length - clean_line.replace( /^\s*(?:[❯›>●]\s*)?[1-9]\.\s+/, `` ).length,
                     rows: [],
                 } )
                 continue
@@ -292,7 +303,8 @@ export const parse_question = ( screen = ``, agent = null ) => {
             options.at( -1 ).rows.push( line )
             if( !line.trim() ) continue
             if( RULE.test( line ) ) {
-                after_rule = true
+                // Only TUI box-drawing dividers end an option description; ASCII `---` in text does not
+                if( BORDER.test( line ) ) after_rule = true
                 continue
             }
             const aux = AUX.exec( line )
@@ -312,23 +324,16 @@ export const parse_question = ( screen = ``, agent = null ) => {
         // Elsewhere, a numbered list without any cursor is transcript prose, not a dialog.
         const has_cursor = options.some( option => option.cursor ) || aux_cursor
         if( !panel && !has_cursor ) return null
-        return options.length >= 2 ? { at, first, options, option_rows } : null
+        return options.length >= 2 ? { at, first, options, option_rows, preview: box_column >= 0 } : null
     }
-    let run = columns.map( read_run ).find( Boolean )
+    let run = null
+    for( const at of columns ) {
+        run = read_run( at )
+        if( run ) break
+    }
     if( !run ) return footer && opencode ? opencode_review( body, footer_line ) : null
 
-    // A preview box beside the live options (only their rows: a box drawn
-    // earlier in the transcript is not this dialog's): everything right of it
-    // is the box (and its `Notes:` line), never option text, never fingerprinted
-    const box_row = run.option_rows.find( index => BOX.test( body[ index ] ) ) ?? -1
-    const preview = box_row >= 0
-    if( preview ) {
-        const box_column = body[ box_row ].search( BOX ) + 3
-        body = body.map( ( line, index ) => index >= box_row ? line.slice( 0, box_column ).trimEnd() : line )
-        run = read_run( run.at )
-        if( !run ) return null
-    }
-    const { first, options } = run
+    const { first, options, preview } = run
     if( options.length < 2 || options.length > MAX_OPTIONS ) return null
 
     // OpenCode opens its text field right under `Type your own answer`, from

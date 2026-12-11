@@ -62,31 +62,32 @@ const composer_draft = screen => {
 }
 
 const COMPOSER_BORDER = /^\s*[─╌]{10,}/
-
-// The composer's body text ('' when empty) or null when not visible at the bottom.
-// A dialog's `❯ 1. Yes` is excluded so it never reads as a composer prompt.
-const composer_body = ( screen, { require_top = false } = {} ) => {
-    const lines = screen.trimEnd().split( `\n` ).slice( -12 )
-    const prompt = lines.findLastIndex( line => /^\s*[❯›](?!\s*\d+\.)/.test( line ) )
-    if( prompt < 0 ) return null
-    if( require_top && !( prompt > 0 && COMPOSER_BORDER.test( lines[ prompt - 1 ] ) ) ) return null
-    const border = lines.findIndex( ( line, index ) => index > prompt && COMPOSER_BORDER.test( line ) )
-    if( border < 0 ) return null
-    return lines.slice( prompt, border ).join( `\n` ).replace( /^\s*[❯›]/, `` ).trim()
-}
+const SOLID_BORDER = /^\s*─{10,}/
 
 // An empty composer, positively identified: the prompt line (not a dialog's
 // `❯ 1. Yes`) sits on its bottom border and holds nothing but Claude's own
 // `Try "…"` suggestion. Queue delivery waits on it (threads/readiness.js).
 const composer = screen => {
-    const text = composer_body( screen )
-    return text !== null && ( !text || /^Try "[^"]+"$/.test( text ) )
+    const lines = screen.trimEnd().split( `\n` ).slice( -12 )
+    const prompt = lines.findLastIndex( line => /^\s*[❯›](?!\s*\d+\.)/.test( line ) )
+    if( prompt < 0 ) return false
+    const border = lines.findIndex( ( line, index ) => index > prompt && COMPOSER_BORDER.test( line ) )
+    if( border < 0 ) return false
+    const text = lines.slice( prompt, border ).join( `\n` ).replace( /^\s*[❯›]/, `` ).trim()
+    return !text || /^Try "[^"]+"$/.test( text )
 }
 
-// Any Claude composer box (empty or drafted) is framed by borders above and below;
-// requiring the top border keeps an unnumbered dialog cursor (`❯ Next`) from
-// reading as a composer above the dialog's internal divider rule.
-const composer_visible = screen => composer_body( screen, { require_top: true } ) !== null
+// Any live Claude composer (empty, drafted, multiline, or numbered draft) sits at
+// the pane bottom between two solid `─` borders with only status rows underneath.
+// Solid-only excludes `╌` Bash permission boxes; bottom-anchoring keeps an earlier
+// framed prompt from hiding a live dialog below it.
+const composer_visible = screen => {
+    const lines = screen.trimEnd().split( `\n` ).slice( -24 )
+    const bottom = lines.findLastIndex( line => SOLID_BORDER.test( line ) )
+    if( bottom < 2 || lines.length - 1 - bottom > 3 ) return false
+    const top = lines.slice( 0, bottom ).findLastIndex( line => SOLID_BORDER.test( line ) )
+    return top >= 0 && /^\s*[❯›]/.test( lines[ top + 1 ] || `` )
+}
 
 // ── Native /model and /effort pickers ──
 

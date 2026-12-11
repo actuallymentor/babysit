@@ -1,5 +1,5 @@
 import { OPEN_TURN_STALE_S } from '../babysit/activity.js'
-import { parse_question } from '../agents/question.js'
+import { STANDALONE_ESC_FOOTER, parse_question } from '../agents/question.js'
 
 /**
  * Readiness: may Babysit type a queued message into the pane right now?
@@ -45,16 +45,17 @@ export const shows_dialog = ( agent, screen = `` ) => {
     if( rules.approval && lines.some( line => rules.approval.test( line ) ) ) return true
     if( agent?.yolo_dialog?.( screen ) ) return true
     if( rules.owned_dialog?.( screen ) ) return true
+    // Hard bottom-anchored question panels always win over composer heuristics
+    if( rules.question_panel?.( screen ) ) return true
     if( has_composer( agent, screen ) ) return false
     if( parse_question( screen, agent ) ) return true
-    // The agent's own question panel, even when the parse cannot read it whole
-    if( rules.question_panel?.( screen ) ) return true
 
-    // Any numbered menu with a cursor above an Escape footer (Claude's
-    // generic dialog shape) is a dialog, approving or not
+    // Any numbered menu with a cursor above a standalone Escape footer (Claude's
+    // generic dialog shape) is a dialog, approving or not. Shares STANDALONE_ESC_FOOTER
+    // so Antigravity's `esc to cancel` status bar and Claude's auto-continue notice never trip it.
     const tail = lines.filter( line => line.trim() )
-    const footer = /\bEsc to (?:cancel|exit|go back)\b/i.test( tail.at( -1 ) || `` )
-    return footer && tail.some( line => /^\s*[❯›>]\s*\d+\.\s+\S/.test( line ) )
+    const footer = STANDALONE_ESC_FOOTER.test( tail.at( -1 ) || `` )
+    return footer && tail.some( line => /^\s*[❯›]\s*\d+\.\s+\S/.test( line ) )
 
 }
 

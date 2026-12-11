@@ -491,17 +491,42 @@ describe( `parse_question: live 220x50 panes (Claude 2.1.333, Codex 0.172, OpenC
     } )
 
     test( `false positives: bare esc-to-cancel, cursor-less markdown lists, and stale transcript lists above a dialog footer`, () => {
-        // Bare `esc to cancel` is a running/auto-continue status bar, not a choice dialog footer
-        expect( parse_question( `Proceed?\n❯ 1. Yes\n  2. No\nesc to cancel   auto · Gemini 4 Neon · high` ) ).toBeNull()
-        expect( parse_question( `Proceed?\n❯ 1. Yes\n  2. No\nContinuing automatically at 2:57pm · esc to cancel` ) ).toBeNull()
+        const antigravity = get_agent( `antigravity` )
+        // Bare `esc to cancel` is a running/auto-continue status bar, not a choice dialog footer — in BOTH parse_question and shows_dialog
+        const agy_running_bare = `Proceed?\n> 1. Yes\n  2. No\nesc to cancel   auto · Gemini 4 Neon · high`
+        const claude_auto_continue = `Proceed?\n❯ 1. Yes\n  2. No\nContinuing automatically at 2:57pm · esc to cancel`
+        expect( parse_question( agy_running_bare, antigravity ) ).toBeNull()
+        expect( shows_dialog( antigravity, agy_running_bare ) ).toBe( false )
+        expect( parse_question( claude_auto_continue, claude ) ).toBeNull()
+        expect( shows_dialog( claude, claude_auto_continue ) ).toBe( false )
+
+        // Standalone capitalized `Esc to cancel` (Claude generic dialog) still parses in both
+        const claude_esc_only = `Do you want to proceed?\n❯ 1. Yes\n  2. No\nEsc to cancel`
+        expect( parse_question( claude_esc_only, claude ) ).toMatchObject( { text: `Do you want to proceed?` } )
+        expect( shows_dialog( claude, claude_esc_only ) ).toBe( true )
 
         // A plain markdown numbered list without any selection cursor never parses outside OpenCode's panel
         expect( parse_question( `Open decisions:\n  1. Option A\n  2. Option B\nEnter to select · Esc to cancel`, `claude` ) ).toBeNull()
         expect( parse_question( `Open decisions:\n  1. Option A\n  2. Option B\nEnter to select · Esc to cancel`, `antigravity` ) ).toBeNull()
 
-        // An earlier cursor-bearing list followed by dedented prose or a divider rule + text cannot swallow the pane
+        // An earlier cursor-bearing list followed by dedented prose or a TUI divider rule + text cannot swallow the pane
         expect( parse_question( `Old?\n❯ 1. Yes\n  2. No\nUser replied already.\nEnter to select · Esc to cancel`, `claude` ) ).toBeNull()
         expect( parse_question( `Old?\n❯ 1. Yes\n  2. No\n${ `─`.repeat( 40 ) }\n    indented text after rule\nEnter to select · Esc to cancel`, `claude` ) ).toBeNull()
+
+        // An ASCII `---` inside an option description does NOT count as a TUI divider rule
+        const ascii_dashes = `Pick one?\n❯ 1. First\n     before\n     ---\n     after\n  2. Second\nEnter to select · Esc to cancel`
+        expect( parse_question( ascii_dashes, `claude` ).options[ 0 ].description ).toContain( `after` )
+
+        // A tall preview box sharing rows with `❯ Chat about this` still strips the box before AUX/indent checks
+        const tall_preview = [
+            `Which layout?`,
+            `  1. Grid        ┌────────────┐`,
+            `  2. List        │ preview    │`,
+            `❯ Chat about this│ box line   │`,
+            `                 └────────────┘`,
+            `Enter to select · Esc to cancel`,
+        ].join( `\n` )
+        expect( parse_question( tall_preview, `claude` ) ).toMatchObject( { text: `Which layout?`, preview: true } )
 
         // A flush-left markdown list in the transcript no longer shadows a real indented dialog below it
         const shadowed = [
@@ -519,22 +544,74 @@ describe( `parse_question: live 220x50 panes (Claude 2.1.333, Codex 0.172, OpenC
         expect( labels( parsed ) ).toEqual( [ `Yes`, `No` ] )
     } )
 
-    test( `visible composer (empty or drafted) suppresses question_of and shows_dialog`, () => {
+    test( `composer_visible is bottom-anchored across all agents and never hides real dialogs`, () => {
+        const antigravity = get_agent( `antigravity` )
         const rule = `─`.repeat( 80 )
-        const claude_draft = [
-            `❯ 1. Yes`,
-            `  2. No`,
-            rule,
-            `❯ still typing a draft`,
-            rule,
-            `Enter to select · Esc to cancel`,
-        ].join( `\n` )
-        expect( claude.screen.composer_visible( claude_draft ) ).toBe( true )
-        expect( question_of( claude, claude_draft ) ).toBeNull()
-        expect( shows_dialog( claude, claude_draft ) ).toBe( false )
-        // Real Claude dialogs never match composer_visible
-        expect( claude.screen.composer_visible( fixture( `claude/ask-user-question-2.1.333.txt` ) ) ).toBe( false )
-        expect( claude.screen.composer_visible( fixture( `claude/trust-dialog-2.1.330.txt` ) ) ).toBe( false )
+
+        // Claude: empty, drafted, numbered draft, and multiline draft (>12 lines) all read as visible
+        const claude_numbered = `${ rule }\n❯ 1. fix the parser\n${ rule }\n  ? for shortcuts`
+        const claude_tall = [ rule, `❯ line 1`, ...Array.from( { length: 12 }, ( _, i ) => `  line ${ i + 2 }` ), rule, `  ? for shortcuts` ].join( `\n` )
+        expect( claude.screen.composer_visible( claude_numbered ) ).toBe( true )
+        expect( claude.screen.composer_visible( claude_tall ) ).toBe( true )
+        expect( question_of( claude, claude_numbered ) ).toBeNull()
+        expect( shows_dialog( claude, claude_numbered ) ).toBe( false )
+
+        // Earlier framed Claude prompt above a live dialog must NOT hide the live dialog
+        const claude_stale_composer = `${ rule }\n❯ previous message\n${ rule }\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No\nEnter to confirm · Esc to cancel`
+        expect( claude.screen.composer_visible( claude_stale_composer ) ).toBe( false )
+        expect( question_of( claude, claude_stale_composer ) ).toMatchObject( { text: `Do you want to proceed?` } )
+        expect( shows_dialog( claude, claude_stale_composer ) ).toBe( true )
+
+        // Claude Bash `╌` permission box containing a `❯` line must NOT read as a composer
+        const claude_dashed_box = `Bash command\n${ `╌`.repeat( 40 ) }\n❯ echo hi\n${ `╌`.repeat( 40 ) }\nDo you want to proceed?\n❯ 1. Yes\n  2. No\nEsc to cancel · Tab to amend`
+        expect( claude.screen.composer_visible( claude_dashed_box ) ).toBe( false )
+        expect( question_of( claude, claude_dashed_box ) ).toMatchObject( { text: `Do you want to proceed?` } )
+
+        // Antigravity: earlier user turn above a live dialog must NOT hide the dialog; tall draft stays visible
+        const agy_stale_turn = `${ rule }\n> go ahead\n${ rule }\nDo you want to proceed?\n> 1. Yes\n  2. No\nEnter to confirm · Esc to cancel`
+        expect( antigravity.screen.composer_visible( agy_stale_turn ) ).toBe( false )
+        expect( question_of( antigravity, agy_stale_turn ) ).toMatchObject( { text: `Do you want to proceed?` } )
+        const agy_tall = [ rule, `> 1. first line`, ...Array.from( { length: 12 }, ( _, i ) => `line ${ i + 2 }` ), rule, `esc to cancel   auto · Gemini 4 Neon · high` ].join( `\n` )
+        expect( antigravity.screen.composer_visible( agy_tall ) ).toBe( true )
+
+        // Codex: idle, drafted, and multiline drafts are composer_visible; dialogs are not
+        for( const path of [ `codex/idle-placeholder-0.171.txt`, `codex/draft-0.171.txt`, `codex/draft-multiline-blank-first-0.171.txt`, `codex/draft-multiline-placeholder-first-0.171.txt`, `codex/welcome-settled-0.172.txt` ] ) {
+            expect( codex.screen.composer_visible( fixture( path ) ) ).toBe( true )
+        }
+
+        // OpenCode: blank, placeholder, and multiline composers are visible; a quoted composer in scrollback above a real question panel never hides the panel
+        for( const path of [ `opencode/ready.txt`, `opencode/ready-update-banner.txt`, `opencode/answered-sidebar-1.19.6.txt`, `opencode/composer-short-sidebar-1.19.6.txt` ] ) {
+            expect( opencode.screen.composer_visible( viewed( opencode, path ) ) ).toBe( true )
+        }
+        const quoted_above_panel = `  ┃\n  ┃  Ask anything...\n  ┃\n  ┃  Build · GPT-5.6 Terra\n  ╹${ `▀`.repeat( 40 ) }\n\n${ viewed( opencode, `opencode/question-sidebar-1.19.6.txt` ) }`
+        expect( opencode.screen.composer_visible( quoted_above_panel ) ).toBe( false )
+        expect( question_of( opencode, quoted_above_panel ) ).toMatchObject( { text: `Which size?` } )
+        expect( shows_dialog( opencode, quoted_above_panel ) ).toBe( true )
+
+        // Every real dialog fixture across Claude, Codex and OpenCode: composer_visible is false and question_of succeeds
+        const dialogs = [
+            [ claude, `claude/ask-user-question-2.1.333.txt` ],
+            [ claude, `claude/ask-user-question-multi-next-2.1.333.txt` ],
+            [ claude, `claude/ask-user-question-preview-2.1.333.txt` ],
+            [ claude, `claude/ask-user-question-review-2.1.333.txt` ],
+            [ claude, `claude/dangerous-rm-glob-2.1.322.txt` ],
+            [ claude, `claude/dangerous-rm-glob-edited-notice.txt` ],
+            [ claude, `claude/exit-background-work-2.1.310.txt` ],
+            [ claude, `claude/trust-dialog-numbered.txt` ],
+            [ claude, `claude/usage-limit-opus-dialog.txt` ],
+            [ codex, `codex/request-user-input-0.172.txt` ],
+            [ codex, `codex/request-user-input-multi-0.172.txt` ],
+            [ codex, `codex/trust-dialog-0.171.txt` ],
+            [ opencode, `opencode/question-1.19.6.txt` ],
+            [ opencode, `opencode/question-sidebar-1.19.6.txt` ],
+            [ opencode, `opencode/question-confirm-sidebar-1.19.6.txt` ],
+        ]
+        for( const [ agent, path ] of dialogs ) {
+            const screen = viewed( agent, path )
+            expect( agent.screen.composer_visible( screen ) ).toBe( false )
+            expect( question_of( agent, screen ) ).not.toBeNull()
+            expect( shows_dialog( agent, screen ) ).toBe( true )
+        }
     } )
 
 } )
