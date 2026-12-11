@@ -10,6 +10,7 @@
 | [AUTO_LOGIN_DESIGN.md](AUTO_LOGIN_DESIGN.md) | Automated Claude re-login design (B built 1.36.0, removed 1.37.0; Cloudflare finding; D parked) | When touching `babysit auth relogin`, the relogin driver, or re-login automation |
 | [RECOVERY_RESEARCH.md](RECOVERY_RESEARCH.md) | Accepted recovery design, Ubuntu boot validation, reboot notice (logind delay lock) host facts and open assumptions | Before changing session recovery, boot services or the reboot notice |
 | [REASONING_CONTROL_PROOF.md](REASONING_CONTROL_PROOF.md) | Live Codex/OpenCode effort-switching evidence, transport requirements, and limits | Before changing agent-requested reasoning controls |
+| [THREAD_GROUPS.md](THREAD_GROUPS.md), [design/thread-groups-options.html](design/thread-groups-options.html) | Thread groups + calm New thread: options artifact id + source page, recs, findings | Before building thread groups or the New thread redesign |
 | [TIMELINE.md](TIMELINE.md) | Major recent decisions, changes, and release outcomes | When reviewing recent history |
 | [UX_ROUND_7.md](UX_ROUND_7.md) | UX round 7 options artifact URL, picks location, question-card + CI findings | Before implementing UX round 7 picks |
 | [REFACTOR_PLAN.md](REFACTOR_PLAN.md) | 2.0 refactor plan, its review constraints and track split (shipped) | When revisiting 2.0 design decisions |
