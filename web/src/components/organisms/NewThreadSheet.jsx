@@ -742,7 +742,7 @@ export function NewThreadSheet( { prefill } ) {
     const can_tune = Boolean( fleet?.host_features?.includes( `launch_model` ) )
     const several = agents.length > 1
     // Switch rules follow the strictest agent: host runtime is Claude/Codex only
-    const agent = agents.find( entry => !HOST_AGENTS.includes( entry.agent ) )?.agent || agents[ 0 ].agent
+    const agent = agents.find( entry => !HOST_AGENTS.includes( entry.agent ) )?.agent || agents[ 0 ]?.agent || `claude`
     // An account belongs to one agent: only a single-agent launch can pick one
     const accounts = several ? [] : ( usage?.agents || [] ).filter( entry => entry.agent === agent && entry.status !== `unauthenticated` )
     // Dispatchers before 2.38.0 refuse devices, host, ports and env keys
@@ -880,7 +880,7 @@ export function NewThreadSheet( { prefill } ) {
             for( const [ index, request ] of requests.entries() ) {
                 const title = name.trim() || message.trim().split( `\n` )[ 0 ].slice( 0, 80 ) || `New ${ AGENT_NAMES[ request.agent ] } thread`
                 await launch( request, { directory: known_repo.path, title }, `Launch ${ AGENT_NAMES[ request.agent ] } in ${ name.trim() || known_repo.name }` )
-                set_agents( current => current.filter( entry => entry !== agents[ index ] ) )
+                set_agents( current => current.length > 1 ? current.filter( entry => entry.id !== agents[ index ].id ) : current )
                 set_launched( current => [ ...current, request.agent ] )
             }
             toast( requests.length > 1 ? `Launching ${ requests.length } agents in ${ known_repo.name }…` : group ? `Adding ${ AGENT_NAMES[ requests[ 0 ].agent ] } to the group…` : `Launching in ${ known_repo.name }…` )
@@ -930,7 +930,7 @@ export function NewThreadSheet( { prefill } ) {
                 <textarea aria-describedby="first-message-problem" aria-invalid={ message_invalid } aria-label="First message" id="first-message" onChange={ event => set_message( event.target.value ) } placeholder="What should it work on? (optional)" ref={ message_ref } value={ message } />
                 <div>
                     { prompt_control }
-                    <Agents aria-label="Agents" role="group">
+                    <Agents aria-busy={ busy } aria-label="Agents" inert={ busy || undefined } role="group">
                         { agents.map( ( entry, index ) => <AgentChip change={ next => change_agent( index, next ) } entry={ entry } key={ entry.id } remove={ several ? () => set_agent_list( agents.filter( ( _, at ) => at !== index ) ) : undefined } tune={ can_tune } /> ) }
                         { /* A group needs a newer host; adding to an existing group stays at one more */ }
                         { can_group && !group && <Button $quiet aria-label="Add an agent" onClick={ add_agent } title="Same prompt in another agent: they launch as a group" type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } />Agent</Button> }

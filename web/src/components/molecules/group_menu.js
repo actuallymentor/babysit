@@ -13,12 +13,16 @@ import { group_members, select_model } from '../../modules/triage.js'
 export const group_menu = ( group, shown ) => {
 
     // Act on the whole group, never just what a search or section left in view
-    const { fleet, rows } = select_model( get_state() )
+    const { fleet, rows, history } = select_model( get_state() )
     const members = group_members( rows, group )
     if( !members.length ) members.push( ...shown )
     // A Starting… row has no thread yet: nothing to ungroup or close
     const started = members.filter( row => !row.pending )
     const live = started.filter( row => row.session?.live )
+    // Not while an agent is still starting: it would land after the action, grouped and running
+    const settled = started.length > 0 && started.length === members.length
+    // Closed members keep the id too: a resume would bring the group back
+    const closed = ( history || [] ).filter( thread => thread.group === group && !started.some( row => row.thread_id === thread.thread_id ) )
     const first = members[ 0 ]?.session
     // The prompt from whichever member kept it (a Starting… row has none yet)
     const prompt = members.find( row => row.session?.first_message )?.session.first_message || ``
@@ -29,10 +33,9 @@ export const group_menu = ( group, shown ) => {
         live.length > 0 && { id: `message-all`, group: `Group`, label: `Message all agents…`, icon: MessagesSquare, run: () => set_ui( { group_message: group } ) },
         // Same repo and prompt, one more agent: it joins this group
         can_group && first && { id: `add-agent`, group: `Group`, label: `Add an agent…`, icon: Plus, run: () => set_ui( { sheet: { repo_key: first.repo_key, group, message: prompt } } ) },
-        // Not while an agent is still starting: it would land carrying the group id again
-        can_group && started.length > 0 && started.length === members.length && { id: `ungroup`, group: `Group`, label: `Ungroup`, icon: Layers2, run: () => ungroup_all( started ) },
+        can_group && settled && { id: `ungroup`, group: `Group`, label: `Ungroup`, icon: Layers2, run: () => ungroup_all( [ ...started, ...closed ] ) },
 
-        live.length > 0 && { id: `close-all`, group: `end`, label: `Close whole group…`, icon: Power, run: () => close( live.map( row => row.session ) ), danger: true },
+        settled && live.length > 0 && { id: `close-all`, group: `end`, label: `Close whole group…`, icon: Power, run: () => close( live.map( row => row.session ) ), danger: true },
 
     ].filter( Boolean )
 

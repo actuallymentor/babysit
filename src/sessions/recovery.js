@@ -77,6 +77,11 @@ export const recovery_arguments = ( agent, args = [], mode = {} ) => {
     let unsupported = false
     for( let index = 0; index < args.length; index++ ) {
         const argument = args[ index ]
+        // Codex effort rides a config pair (web launch/fork): the only `-c` worth replaying
+        if( agent.name === `codex` && argument === `-c` && /^model_reasoning_effort=(?:"\w+"|\w+)$/.test( args[ index + 1 ] || `` ) ) {
+            saved.push( argument, args[ ++index ] )
+            continue
+        }
         const [ name, ...values ] = argument.split( `=` )
         if( !allowed.has( name ) ) {
             unsupported = true

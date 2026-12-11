@@ -5,7 +5,7 @@ import { Button } from '../atoms/Button.jsx'
 import { Chip } from '../atoms/Chip.jsx'
 import { Monogram } from '../atoms/Monogram.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
-import { MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, message_op, new_request_id } from '../../modules/data.js'
+import { MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, message_op, new_request_id, queue_op } from '../../modules/data.js'
 import { set_ui, submit, toast } from '../../modules/store.js'
 import { group_members, group_title, use_model } from '../../modules/triage.js'
 import { AGENT_NAMES, shortcut_hint } from '../../modules/format.js'
@@ -70,10 +70,13 @@ export function GroupMessageSheet( { group } ) {
         if( !ready ) return
         set_busy( true )
         // Each member on its own: one refusal never holds back the others
-        const results = await Promise.allSettled( targets.map( ( { session, thread_id } ) => submit(
-            session.live ? message_op( session, text, [] ) : host_op( `queue`, { thread_id, op: `add`, item: { id: new_request_id(), text, trigger: `idle` } } ),
-            { label: `Message ${ AGENT_NAMES[ session.agent ] || session.agent }` },
-        ) ) )
+        const results = await Promise.allSettled( targets.map( ( { session, thread_id } ) => {
+            const queued = { op: `add`, item: { id: new_request_id(), text, trigger: `idle` } }
+            const operation = !session.live ? host_op( `queue`, { thread_id, ...queued } )
+                : session.status === `frozen` ? queue_op( session, queued )
+                    : message_op( session, text, [] )
+            return submit( operation, { label: `Message ${ AGENT_NAMES[ session.agent ] || session.agent }` } )
+        } ) )
         const failed = results.filter( result => result.status === `rejected` )
         // Offline: the outbox holds them until the connection is back
         const queued = results.filter( result => result.value?.queued ).length

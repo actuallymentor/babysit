@@ -11,6 +11,9 @@ Thread groups: one prompt in several agents, kept together. A calmer New thread.
 - Web: group ⋯ menu: Message all agents, Add an agent (same repo + prompt), Ungroup, Close whole group; a thread's ⋯ → Remove from group takes out just that one
 - Host: launch takes `group`, `model` and `effort`; new `group` request (join / leave) stored in thread meta, so groups survive restarts and closed threads keep theirs
 
+### Fixed
+- Recover: a Codex thread started from the web with an effort (fork or launch) no longer counts as unrecoverable; the effort replays
+
 ### Changed
 - Web New thread: model and effort per agent (they show on the agent pill only once changed); Devices is a ▾ list instead of a second chip row; smaller switch chips
 - Web New thread, restart and fork: Mode moved under Advanced; a non-Regular mode shows as a chip and in the Advanced summary

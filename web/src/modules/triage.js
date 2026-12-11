@@ -303,7 +303,11 @@ export const flat_items = items => items.flatMap( item => item.group ? item.rows
 export const group_members = ( rows, id ) => rows.filter( row => group_of( row ) === id )
 
 /** The words a group goes by: its first member's title. */
-export const group_title = members => members[ 0 ]?.title || members[ 0 ]?.name || `Group`
+export const group_title = members => {
+    // Members title themselves apart and reorder as they work: the shared prompt stays put
+    const prompt = members.find( row => row.session?.first_message )?.session.first_message.trim().split( `\n` )[ 0 ].slice( 0, 80 )
+    return prompt || members[ 0 ]?.title || members[ 0 ]?.name || `Group`
+}
 
 /**
  * Group rows per repo, keeping each group's internal order; groups ordered by

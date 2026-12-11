@@ -35,6 +35,11 @@ describe( `recovery policy`, () => {
         expect( recovery_arguments( agent, [ `--model=chosen`, `--effort`, `high` ] ) ).toEqual( {
             args: [ `--model`, `chosen`, `--effort`, `high` ], unsupported: false,
         } )
+        // Codex effort from a web launch: a config pair, replayed as is; other config stays unsaved
+        expect( recovery_arguments( agent, [ `-c`, `model_reasoning_effort="high"` ] ) ).toEqual( {
+            args: [ `-c`, `model_reasoning_effort="high"`, `--model`, `default-model` ], unsupported: false,
+        } )
+        expect( recovery_arguments( agent, [ `-c`, `mcp_servers={}` ] ).unsupported ).toBe( true )
         const unsafe = recovery_arguments( agent, [ `--custom-token`, `secret`, `positional prompt` ] )
         expect( unsafe.unsupported ).toBe( true )
         expect( unsafe.args ).toEqual( [ `--model`, `default-model` ] )
