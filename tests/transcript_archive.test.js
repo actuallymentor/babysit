@@ -74,9 +74,10 @@ describe( `transcript archive`, () => {
         const gone = async () => {
             throw new Error( `No such container` )
         }
-        await archive_session_transcripts( sandbox, { root, copy_out: gone } )
+        expect( await archive_session_transcripts( sandbox, { root, copy_out: gone } ) ).toBe( false )
         expect( existsSync( join( out, `message.json` ) ) ).toBe( true )
         expect( existsSync( `${ root }.staging/b1` ) ).toBe( false )
+        expect( existsSync( `${ root }.staging/b1.previous` ) ).toBe( false )
         rmSync( root, { recursive: true, force: true } )
         rmSync( `${ root }.staging`, { recursive: true, force: true } )
     } )

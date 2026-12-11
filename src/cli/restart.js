@@ -148,7 +148,10 @@ const restart_session = async ( session, { force = false, detach = false, accoun
     assert_restartable( session, { force, account } )
 
     // Newly adding transcripts with nothing to mount refuses here, while the session still runs
-    if( modes?.read_transcripts && !session.modifiers?.includes( `read-transcripts` ) ) require_transcripts( await transcripts() )
+    if( modes?.read_transcripts && !session.modifiers?.includes( `read-transcripts` ) ) {
+        if( session_runtime( session ) === `host` ) throw new Error( `--read-transcripts needs a container; a host-runtime session cannot take it` )
+        require_transcripts( await transcripts() )
+    }
 
     // Slow Docker work first, so the pane check sits right before the close. Host has no image.
     const host = session_runtime( session ) === `host`

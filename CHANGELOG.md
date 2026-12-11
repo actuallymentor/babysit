@@ -11,7 +11,7 @@
 - Remote archive also ships `host/` (other machines' host-runtime transcripts)
 
 ### Fixed
-- Sandbox transcript copies stage outside the archive root, so credential files are never visible mid-copy; a failed or partial pass keeps the last good copy
+- Sandbox transcript copies stage outside the archive root, so credential files are never visible mid-copy; a failed or partial pass keeps the last good copy, reports failure and leaves the index alone
 
 ## 2.44.3 — 2026-12-11
 

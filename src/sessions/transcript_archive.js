@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { chmodSync, cpSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 
 import { get_agent } from '../agents/index.js'
@@ -239,6 +239,17 @@ const copy_out_of_container = ( [ command, ...prefix ], source, out ) => new Pro
  * Delete credential-looking files from a copied tree.
  * @param {string} directory - Copied state
  */
+// The root may be its own mount: across filesystems, copy then remove
+const cp_or_move = ( from, to ) => {
+    try {
+        renameSync( from, to )
+    } catch ( error ) {
+        if( error.code !== `EXDEV` ) throw error
+        cpSync( from, to, { recursive: true } )
+        rmSync( from, { recursive: true, force: true } )
+    }
+}
+
 const remove_secrets = directory => readdirSync( directory, { recursive: true } )
     .filter( path => SECRET_FILE.test( String( path ).split( `/` ).at( -1 ) ) )
     .forEach( path => rmSync( join( directory, String( path ) ), { force: true } ) )
@@ -342,30 +353,41 @@ export const archive_session_transcripts = async ( session, {
             const destination = join( root, `sandbox`, session.babysit_id )
             // resolve(): a trailing slash would put `.staging` inside the mounted root
             const staging = join( `${ resolve( root ) }.staging`, session.babysit_id )
-            rmSync( staging, { recursive: true, force: true } )
-            mkdirSync( staging, { recursive: true, mode: 0o700 } )
-            let copied = true
-            for( const { target } of mounts ) {
-                const out = join( staging, target.split( `/` ).at( -1 ) )
-                mkdirSync( out, { recursive: true, mode: 0o700 } )
-                const ok = await copy_out( [ command, ...prefix ], `${ session.container_id }:${ target }/.`, out )
-                    .then( () => true, error => log.debug( `Transcript copy of ${ target } failed: ${ error.message }` ) )
-                copied = copied && Boolean( ok )
-            }
-            remove_secrets( staging )
-            // A failed or partial pass (container gone) never replaces the last good copy
-            if( copied && mounts.length ) {
-                mkdirSync( join( root, `sandbox` ), { recursive: true, mode: 0o700 } )
-                rmSync( destination, { recursive: true, force: true } )
-                // The root may be its own mount: across filesystems, copy instead
-                try {
-                    renameSync( staging, destination )
-                } catch ( error ) {
-                    if( error.code !== `EXDEV` ) throw error
-                    cpSync( staging, destination, { recursive: true } )
+            const previous = `${ staging }.previous`
+            try {
+
+                rmSync( staging, { recursive: true, force: true } )
+                mkdirSync( staging, { recursive: true, mode: 0o700 } )
+                let copied = mounts.length > 0
+                for( const { target } of mounts ) {
+                    const out = join( staging, target.split( `/` ).at( -1 ) )
+                    mkdirSync( out, { recursive: true, mode: 0o700 } )
+                    const ok = await copy_out( [ command, ...prefix ], `${ session.container_id }:${ target }/.`, out )
+                        .then( () => true, error => log.debug( `Transcript copy of ${ target } failed: ${ error.message }` ) )
+                    copied = copied && Boolean( ok )
                 }
+
+                // A failed or partial pass (container gone) never replaces the last good copy
+                if( !copied ) return false
+                remove_secrets( staging )
+
+                // Old copy aside first, so a failed publish can put it back
+                mkdirSync( join( root, `sandbox` ), { recursive: true, mode: 0o700 } )
+                rmSync( previous, { recursive: true, force: true } )
+                if( existsSync( destination ) ) cp_or_move( destination, previous )
+                try {
+                    cp_or_move( staging, destination )
+                } catch ( error ) {
+                    rmSync( destination, { recursive: true, force: true } )
+                    if( existsSync( previous ) ) cp_or_move( previous, destination )
+                    throw error
+                }
+
+            } finally {
+                // Unfiltered state never outlives the pass
+                rmSync( staging, { recursive: true, force: true } )
+                rmSync( previous, { recursive: true, force: true } )
             }
-            rmSync( staging, { recursive: true, force: true } )
 
         } else {
 
