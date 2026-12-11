@@ -726,8 +726,9 @@ try {
         for( const run of [ `Run 1`, `Run 2`, `Run 3`, `Loop: Continue with LOOP.md`, `Loop run sent` ] ) assert.match( timeline, new RegExp( run ) )
         // The fourth run replied `idle`: muted by default (host prefs), folded into one quiet line
         assert.doesNotMatch( timeline, /Run 4/ )
-        // Your `continue` (muted) folds into the same line; the reply to it keeps its card
-        assert.match( timeline, /1 muted reply · 1 muted message/ )
+        // Your `continue` (muted) folds into its own line above the reply, which keeps its card
+        assert.match( timeline, /1 muted reply/ )
+        assert.match( timeline, /1 muted message/ )
         assert.match( timeline, /React 20 still waits/ )
         assert.doesNotMatch( timeline, /You:\s*continue/ )
         await click_text( page, `[aria-label="Timeline"] button`, `muted message` )
@@ -1987,8 +1988,7 @@ try {
 
     await step( `archive takes a note to self; the thread shows it as a post-it`, async () => {
         await go( page, `/t/th-wait` )
-        await page.waitForSelector( `[aria-label="Thread actions"]` )
-        await page.click( `[aria-label="Thread actions"]` )
+        await click_menu( page, `[aria-label="Thread actions"]` )
         await click_text( page, `[role="menuitem"]`, `Archive` )
         await page.waitForSelector( `dialog[open] textarea[data-note]` )
         await page.type( `dialog[open] textarea[data-note]`, `flip DNS, then delete the old worker` )

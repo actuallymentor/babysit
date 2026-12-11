@@ -177,6 +177,16 @@ test( `your own message that matches folds too, behind the line; an unmuted repl
     const mixed = flow_of( [ entry( `user`, `continue` ), entry( `user`, `and fix CI` ), entry( `reply`, `Fixed` ) ], [ `continue` ] )
     assert.deepEqual( mixed[ 1 ].prompts.map( said => said.text ), [ `and fix CI` ] )
 
+    // A muted message after a muted line gets its own line, right above the card it started
+    const after = flow_of( [ entry( `user`, `status?` ), entry( `reply`, `idle` ), entry( `user`, `continue` ), entry( `reply`, `Bumped vite` ) ], [ `idle`, `continue` ] )
+    assert.deepEqual( kinds( after ), [ `muted:1`, `muted:0`, `turn:-` ] )
+    assert.equal( after[ 2 ].asked_at, after[ 1 ].sent[ 0 ].at )
+
+    // A prompt the loop provably sent stays on its card: muting is about what you say
+    const loop = flow_of( loop_run( `Bumped vite` ), [ `Continue with LOOP.md` ] )
+    assert.deepEqual( kinds( loop ), [ `events`, `turn:1` ] )
+    assert.equal( loop[ 1 ].prompts.length, 1 )
+
     // Its queue delivery line goes with it
     const queued = flow_of( [ entry( `event`, `continue`, { type: `queue`, trigger: `idle`, source: `web` } ), entry( `user`, `continue` ), entry( `reply`, `Done` ) ], [ `continue` ] )
     assert.deepEqual( kinds( queued ), [ `muted:0`, `turn:-` ] )

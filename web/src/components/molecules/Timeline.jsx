@@ -505,7 +505,7 @@ const Prompts = ( { prompts } ) => prompts.map( prompt => {
 const sender_of = prompt => prompt.source === `thread` ? `From ${ thread_sender( prompt.meta ) }` : ( SOURCE_LABELS[ prompt.source ] || `You:` ).replace( /:$/, `` )
 
 /** The folded line: "2 muted replies · 1 muted message". */
-const muted_words = ( { turns, sent } ) => [
+const muted_words = ( { turns, sent = [] } ) => [
     turns.length && `${ turns.length } muted ${ turns.length === 1 ? `reply` : `replies` }`,
     sent.length && `${ sent.length } muted ${ sent.length === 1 ? `message` : `messages` }`,
 ].filter( Boolean ).join( ` · ` )
@@ -621,7 +621,7 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
     // No journaled reply yet (a fresh launch, an older monitor): show the last one we know
     const orphan_fallback = !empty && !flow.some( item => item.kind === `turn` || item.kind === `muted` ) && fallback
     // A muted last reply with nothing journaled still gets its quiet line, never silence
-    const fallback_node = fallback && { kind: `muted`, id: `muted-fallback`, prompts: [], turns: [ { kind: `turn`, text: fallback } ] }
+    const fallback_node = fallback && { kind: `muted`, id: `muted-fallback`, prompts: [], turns: [ { kind: `turn`, text: fallback } ], sent: [] }
     // The running turn holds the prompts it is answering; idle, they stay your bubbles
     const live_prompts = live ? unanswered : []
     const bubbles = live ? [] : unanswered
@@ -635,7 +635,7 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
     // A multi-step plan: a rail while steps are left, a chip on the turn that finished it
     // The turn that counts: the running one, else the latest card's (its first prompt, else after the card before it)
     const previous_at = flow.filter( item => item.kind === `turn` ).at( -2 )?.at ?? null
-    const since = live ? live_from : latest?.prompts?.[ 0 ]?.at ?? previous_at
+    const since = live ? live_from : latest?.asked_at ?? previous_at
     const { rail: railed, chip, host } = plan_view( { plan, plan_at, live: Boolean( live ), since } )
     const rail_id = useId()
     const plan_key = `plan-${ latest_key }`
@@ -694,7 +694,7 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
         if( item.kind === `muted` ) {
             const expanded = Boolean( open[ key ] )
             // Replies and your own muted messages, in the order they happened
-            const hidden = [ ...item.turns, ...item.sent ].sort( ( first, second ) => ( first.at || 0 ) - ( second.at || 0 ) )
+            const hidden = [ ...item.turns, ...item.sent || [] ].sort( ( first, second ) => ( first.at || 0 ) - ( second.at || 0 ) )
             return [
                 // What you (or the queue, or an answer) said is never muted: your messages stay, in order.
                 // A message from another thread keeps its sender label, never a bubble of yours

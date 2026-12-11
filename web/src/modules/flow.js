@@ -127,13 +127,13 @@ export const turn_cards = ( items, { hidden_asks = new Set(), muted = () => fals
         // An agent turn: TL;DR (with or without its reply) or a reply no TL;DR covers.
         // Every loop run counts, muted or not: Run N is a fact, not a view of it
         const run = prompts.some( prompt => prompt.source === `loop` ) ? ++runs : null
-        const turn = { ...item, kind: `turn`, entry_kind: item.kind, prompts, run }
+        // asked_at: when the turn started, even if every prompt folds away
+        const turn = { ...item, kind: `turn`, entry_kind: item.kind, prompts, run, asked_at: prompts[ 0 ]?.at ?? null }
 
         // Your own messages that match a pattern fold too, readable behind the line;
         // so do their queue delivery lines. Loop prompts a muted turn hides anyway.
         // Unanswered messages (`open`) always show: their delivery status matters
-        const said = prompts.filter( prompt => muted( prompt.text ) )
-        const sent = said.filter( prompt => prompt.source !== `loop` || prompt.guessed )
+        const said = prompts.filter( prompt => ( prompt.source !== `loop` || prompt.guessed ) && muted( prompt.text ) )
         const kept = prompts.filter( prompt => !said.includes( prompt ) )
         const echoes = deliveries.filter( event => said.some( prompt => normalise( prompt.text ) === normalise( event.text ) ) )
 
@@ -147,18 +147,16 @@ export const turn_cards = ( items, { hidden_asks = new Set(), muted = () => fals
             const last = flow[ flow.length - 1 ]
             if( !mine.length && last?.kind === `muted` ) {
                 last.turns.push( turn )
-                last.sent.push( ...sent )
+                last.sent.push( ...said )
             } else {
                 // Dated by its first message, so a day break lands above what you said
-                flow.push( { kind: `muted`, id: `muted-${ item.id || item.at }`, at: mine[ 0 ]?.at || sent[ 0 ]?.at || item.at, prompts: mine, turns: [ turn ], sent } )
+                flow.push( { kind: `muted`, id: `muted-${ item.id || item.at }`, at: mine[ 0 ]?.at || said[ 0 ]?.at || item.at, prompts: mine, turns: [ turn ], sent: said } )
             }
         } else {
-            // A reply worth reading: your muted messages fold into a line above its card
+            // A reply worth reading: your muted messages fold into their own line right above its card
             if( said.length ) {
                 drop_deliveries( flow, echoes )
-                const last = flow[ flow.length - 1 ]
-                if( last?.kind === `muted` ) last.sent.push( ...said )
-                else flow.push( { kind: `muted`, id: `muted-${ said[ 0 ].id || said[ 0 ].at }`, at: said[ 0 ].at, prompts: [], turns: [], sent: said } )
+                flow.push( { kind: `muted`, id: `muted-${ said[ 0 ].id || said[ 0 ].at }`, at: said[ 0 ].at, prompts: [], turns: [], sent: said } )
             }
             flow.push( { ...turn, prompts: kept } )
         }
