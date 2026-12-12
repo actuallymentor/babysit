@@ -10,7 +10,7 @@ import { glyph_state, use_model } from '../../modules/triage.js'
 import { effective_muted, muted_for } from '../../modules/muted.js'
 import { note_of } from '../../modules/notes.js'
 import { set_ui } from '../../modules/store.js'
-import { ago } from '../../modules/format.js'
+import { AGENT_NAMES, ago } from '../../modules/format.js'
 
 // The card is a link, so its ⋯ menu sits beside it in this wrapper, over the time corner
 const Wrap = styled.div`
@@ -21,6 +21,9 @@ const Wrap = styled.div`
     > div:last-child { opacity: 0; position: absolute; right: 0.375rem; top: 0.375rem; transition: opacity 160ms ease; }
     &:hover > div:last-child, &:has(:focus-visible) > div:last-child, > div:last-child:has([aria-expanded='true']) { opacity: 1; }
     &:hover time, &:has(:focus-visible) time, &:has([aria-expanded='true']) time { opacity: 0; }
+    /* A group member's state pill steps aside for the ⋯ the same way */
+    [data-member] > div > :last-child { transition: opacity 160ms ease; }
+    &:hover [data-member] > div > :last-child, &:has(:focus-visible) [data-member] > div > :last-child, &:has([aria-expanded='true']) [data-member] > div > :last-child { opacity: 0; }
 
     /* Snoozed: the wake chip sits in the bottom corner beside the repo, clear of the state words and the ⋯ */
     > [data-snooze] { bottom: 0.625rem; position: absolute; right: 0.875rem; }
@@ -29,6 +32,7 @@ const Wrap = styled.div`
     @media (pointer: coarse) {
         > div:last-child { opacity: 1; }
         && time { margin-right: 2rem; opacity: 1; }
+        && [data-member] > div > :last-child { margin-right: 2rem; opacity: 1; }
     }
 `
 
@@ -49,6 +53,10 @@ const Card = styled( Link )`
     time { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; margin-left: auto; transition: opacity 160ms ease; white-space: nowrap; }
     p { color: var(--muted); display: -webkit-box; font-size: 0.875rem; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: ${ ( { $lines } ) => $lines }; }
     small { color: var(--muted); font-size: 0.75rem; }
+
+    /* A group member: one header line (agent, state), one line of what it is doing */
+    &[data-member] { background: var(--background); border-radius: 0.5rem; gap: 0.25rem; padding: 0.5rem 0.625rem; }
+    &[data-member] > div > :last-child { flex-shrink: 0; margin-left: auto; }
 
     /* Room for the snooze chip at the repo line's end */
     ${ ( { $snoozed } ) => $snoozed && `> small { margin-right: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }` }
@@ -83,8 +91,9 @@ const NoteChip = styled.span`
  * @param {Object} props.row - Thread row
  * @param {number} [props.lines=2] - Preview lines
  * @param {boolean} [props.menu=true] - Offer the thread menu (decorative deck cards don't)
+ * @param {boolean} [props.member=false] - Inside a group card: agent and state on one line, one line of text, no repo
  */
-export function ThreadCard( { row, lines = 2, menu: with_menu = true, ...props } ) {
+export function ThreadCard( { row, lines = 2, menu: with_menu = true, member = false, ...props } ) {
 
     // A launch on its way is shown, never opened or acted on
     const menu = with_menu && !row.pending
@@ -107,7 +116,14 @@ export function ThreadCard( { row, lines = 2, menu: with_menu = true, ...props }
     }
 
     return <Wrap data-thread={ row.thread_id } onContextMenu={ context_menu }>
-        <Card $lines={ lines } $snoozed={ Boolean( row.snoozed ) } aria-disabled={ row.pending || undefined } to={ `/t/${ row.thread_id }` } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
+        { member ? <Card $lines={ 1 } aria-disabled={ row.pending || undefined } aria-label={ `${ AGENT_NAMES[ row.session?.agent ] || row.session?.agent }: ${ row.title || row.name }` } data-member="" to={ `/t/${ row.thread_id }` } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
+            <div>
+                { row.session && <Monogram agent={ row.session.agent } /> }
+                <strong title={ row.session?.model || undefined }>{ AGENT_NAMES[ row.session?.agent ] || row.session?.agent }</strong>
+                <StatusGlyph hollow={ Boolean( row.snoozed ) } labelled state={ glyph_state( row ) } />
+            </div>
+            { text && <p>{ text }</p> }
+        </Card> : <Card $lines={ lines } $snoozed={ Boolean( row.snoozed ) } aria-disabled={ row.pending || undefined } to={ `/t/${ row.thread_id }` } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
             <div>
                 { /* Snoozed: its real state, hollow, so it reads as resting rather than idle */ }
                 <StatusGlyph hollow={ Boolean( row.snoozed ) } labelled state={ glyph_state( row ) } />
@@ -120,8 +136,8 @@ export function ThreadCard( { row, lines = 2, menu: with_menu = true, ...props }
             { text && <p>{ text }</p> }
             { note && <NoteChip title={ note }><StickyNote aria-label="Note to self" strokeWidth={ 1.75 } /><span>{ note }</span></NoteChip> }
             <small>{ row.repo }</small>
-        </Card>
-        { menu && row.snoozed && <span data-snooze=""><SnoozeChip row={ row } /></span> }
+        </Card> }
+        { menu && !member && row.snoozed && <span data-snooze=""><SnoozeChip row={ row } /></span> }
         { menu && <div data-thread-menu=""><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } /></div> }
     </Wrap>
 

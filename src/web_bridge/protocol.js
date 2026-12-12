@@ -90,7 +90,7 @@ export const QUEUE_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
 // A repeat item's own wait after idle (seconds): 30s to a day
 export const LOOP_IDLE_RANGE = [ 30, 86_400 ]
 
-export const HOST_KINDS = [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link` ]
+export const HOST_KINDS = [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link` ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 // Container DNS presets (src/docker/dns.js)
@@ -501,7 +501,8 @@ export const validate_monitor_request = request => {
 // ── Host requests ───────────────────────────────────────────────────
 
 const HOST_SHAPES = {
-    launch: [ [ `repo_key`, `agent` ], [ `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns`, `message`, `preset_id`, `model`, `effort` ] ],
+    // `group` ties the threads of one multi-agent submit together (fleet `host_features` has `groups`)
+    launch: [ [ `repo_key`, `agent` ], [ `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns`, `message`, `preset_id`, `group`, `model`, `effort` ] ],
     // Copies a live thread (history + files) into a new one with its own options
     fork: [ [ `babysit_id`, `epoch`, `agent` ], [ `mode`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `model`, `effort` ] ],
     close: [ [ `babysit_id`, `epoch` ], [] ],
@@ -514,6 +515,8 @@ const HOST_SHAPES = {
     wake: [ [ `thread_id` ], [ `text`, `wake_at` ] ],
     unarchive: [ [ `thread_id` ], [] ],
     rename: [ [ `thread_id`, `name` ], [] ],
+    // With `group`: join that group. Without: leave the current one (the rest stay grouped)
+    group: [ [ `thread_id` ], [ `group` ] ],
     account: [ [ `babysit_id`, `epoch`, `account` ], [] ],
     prefs: [ [ `patch` ], [] ],
     notify: [ [ `thread_id`, `level` ], [] ],
@@ -589,7 +592,7 @@ export const validate_host_request = request => {
     if( !REQUEST_ID.test( request.request_id ) ) fail( `Invalid request id` )
     if( request.created_at !== undefined && typeof request.created_at !== `string` ) fail( `Invalid creation time` )
 
-    for( const key of [ `babysit_id`, `epoch`, `thread_id`, `repo_key`, `preset_id`, `ask_id` ] ) {
+    for( const key of [ `babysit_id`, `epoch`, `thread_id`, `repo_key`, `preset_id`, `ask_id`, `group` ] ) {
         if( request[ key ] !== undefined && !is_identifier( request[ key ] ) ) fail( `Invalid ${ key.replace( `_`, ` ` ) }` )
     }
     for( const key of [ ...LAUNCH_SWITCHES, `force`, `unfreeze`, `continue` ] ) {

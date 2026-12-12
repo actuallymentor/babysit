@@ -186,6 +186,21 @@ describe( `thread runtime state`, () => {
         expect( runtime.next_delivery() ).toBe( null )
     } )
 
+    it( `publishes the thread's group and launch prompt from meta, following changes without a restart`, () => {
+        const session = { babysit_id: `b-grp`, thread_id: `t-grp`, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers: [] }
+        const store = { root: join( dir, `threads` ) }
+        const { runtime } = runtime_for( session )
+        expect( runtime.state() ).not.toHaveProperty( `group` )
+        expect( runtime.state() ).not.toHaveProperty( `first_message` )
+        update_thread_meta( `t-grp`, { group: `g-1`, first_message: `Find bugs` }, store )
+        expect( runtime.state() ).toMatchObject( { group: `g-1`, first_message: `Find bugs` } )
+        update_thread_meta( `t-grp`, meta => {
+            delete meta.group
+            return meta
+        }, store )
+        expect( runtime.state() ).not.toHaveProperty( `group` )
+    } )
+
     it( `publishes loop: true for an on: idle rule (no loop modifier) and for a repeat item`, () => {
         const make = ( thread_id, { rules = [], modifiers = [] } = {} ) => create_thread_runtime( {
             session: { babysit_id: `b-${ thread_id }`, thread_id, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers },

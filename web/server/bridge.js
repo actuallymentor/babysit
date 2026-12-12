@@ -261,6 +261,9 @@ const state_summary = state => ( {
     ready: state.ready,
     repo_key: state.repo_key,
     forked_from: state.forked_from,
+    group: state.group,
+    // Up to 16 KiB: list rows carry it only for grouped threads ("Add an agent" reuses it)
+    first_message: state.group ? state.first_message : null,
     workspace_kind: state.workspace_kind,
     model: state.model,
     effort: state.effort,
@@ -323,6 +326,10 @@ const normalize_state = parsed => {
         // Row facts; monitors before the threads UI omit them
         repo_key: identifier( parsed.repo_key ) || identifier( parsed.workspace ),
         forked_from: identifier( parsed.forked_from ),
+        // Thread group (multi-agent launch); null when ungrouped or from older monitors
+        group: identifier( parsed.group ),
+        // The person's launch prompt (thread meta); the group's "Add an agent" reuses it
+        first_message: typeof parsed.first_message === `string` && parsed.first_message ? bounded_text( parsed.first_message, MAX_TEXT_BYTES ) : null,
         workspace_kind: [ `repo`, `workspace`, `folder` ].includes( parsed.workspace_kind ) ? parsed.workspace_kind : `folder`,
         // Live labels may carry parentheses (`Opus (1M context)`): the host's own validator
         model: setting_label( parsed.model ),

@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.47.0 — 2026-12-12
+
+Thread groups: one prompt in several agents, kept together. A calmer New thread. The "N new" pill counts down and goes away at the end. Web 0.73.0.
+
+### Added
+- Web: **thread groups**. New thread → **+ Agent** launches the same prompt in several agents (each with its own model and effort) as one group
+- Web sidebar: a group is a header with its agents nested below; the whole group joins Needs you while any agent needs you
+- Web board: a group is one card holding a small card per agent, in its most urgent agent's column
+- Web: group ⋯ menu: Message all agents, Add an agent (same repo + prompt), Ungroup, Close whole group; a thread's ⋯ → Remove from group takes out just that one
+- Host: launch takes `group`; new `group` request (join / leave) stored in thread meta, so groups survive restarts and closed threads keep theirs
+
+### Changed
+- Web New thread: model and effort live on each agent pill (searchable model list in its panel; they show on the pill only once changed); Devices is a ▾ list instead of a second chip row; smaller switch chips
+- Web New thread, restart and fork: Mode moved under Advanced; a non-Regular mode shows as a chip and in the Advanced summary
+
+### Fixed
+- Web thread: the "N new" jump pill now goes away when you scroll to the end, even when the end was already on screen when the thread opened or the browser skips IntersectionObserver callbacks (iOS)
+- Web thread: the pill starts at the new-card count and counts down as you scroll past them. It never goes back up; cards under the bottom fade or the iOS keyboard don't count as passed
+
 ## 2.46.0 — 2026-12-11
 
 Sessions can read every Babysit transcript, local and remote archive, read-only (`--read-transcripts`, Advanced). Web 0.72.0.

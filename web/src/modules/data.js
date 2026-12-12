@@ -100,6 +100,10 @@ export const normalize_session = raw => {
         babysit_id: text( raw?.babysit_id ) || session_id,
         thread_id: text( raw?.thread_id ) || session_id,
         forked_from: text( raw?.forked_from ) || null,
+        // Thread group: launched together (one prompt, several agents), shown clustered
+        group: text( raw?.group ) || null,
+        // The launch prompt: a group's "Add an agent" starts the next one on it
+        first_message: text( raw?.first_message ),
         epoch: text( raw?.epoch ),
         name: text( raw?.name ) || session_id,
         title: text( raw?.title ),

@@ -28,7 +28,7 @@ export const HINTS = {
     clone: `Work in a fresh durable copy; the original is read-only`,
     loop: `Repeat on idle: LOOP.md or "Keep going"`,
     docker: `Host Docker socket: sibling containers`,
-    devices: `Every device kind; tap again to pick kinds`,
+    devices: `Pick device kinds: Android, iOS, Mac, Windows`,
     adb: `Android devices over network adb`,
     ios: `iOS 16 devices via WebDriverAgent`,
     mac: `Remote Macs added with babysit mac add`,

@@ -129,6 +129,8 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
             workspace_kind: session_workspace_kind( latest ),
             closed_at: latest.closed_at || latest.ended_at || latest.last_used_at || latest.started_at || null,
             summary: meta.summary || null,
+            // Thread group (multi-agent launch); meta changes bump meta.rev, so the doc follows
+            group: typeof meta.group === `string` && IDENTIFIER.test( meta.group ) ? meta.group : null,
             launches: launches.map( launch => launch.babysit_id ).reverse(),
             // Counts for the outbox; the items ride on the closed thread doc
             queue: { count: waiting.length, paused: queue.paused === true, uncertain: waiting.filter( item => item.state === `uncertain` ).length, rev: queue.rev || 0 },
@@ -433,8 +435,9 @@ export const create_publisher = ( {
                 version,
                 // Request kinds this dispatcher runs: the web gates wake/unarchive on it
                 host_kinds: [ ...HOST_KINDS ],
-                // Prefs features this dispatcher validates: the web hides saved prompts / section views without them
-                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze` ],
+                // Prefs features this dispatcher validates: the web hides saved prompts / section views without them.
+                // `groups`: launch `group` + the `group` op; `launch_model`: launch `model`/`effort`
+                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups` ],
                 // ~/.babysitrc groups for the launch/restart env chips: variable names only, never values
                 env_groups: ( () => {
                     try {

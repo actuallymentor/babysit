@@ -1,0 +1,722 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thread groups and calm launch</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600&family=Nunito:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<style>
+/* ── Tokens: Babysit's own, light + dark ─────────────────────────── */
+:root {
+    color-scheme: light;
+    --background: #fafbfc; --surface: #ffffff; --sidebar: #f3f5f7; --text: #1a1a2e; --muted: #5f6672;
+    --line: #e6e9ed; --border: #8a949e; --hover: #f2f7f9; --accent: #7ec0d0; --primary: #376675;
+    --on-primary: #ffffff; --soft: #eaf4f7; --halo: rgb(126 192 208 / 27%);
+    --warn-bg: #fbf0c4; --warn-text: #7a5600; --ok-bg: #e3f2ea; --ok-text: #2f7a55; --run-bg: #e6f3f7; --run-text: #2f6f80;
+    --bad-bg: #fcebe7; --bad-text: #922e24; --idle-bg: #eceff2; --idle-text: #5f6672;
+    --claude: #d0603c; --codex: #6b6fd0; --agy: #3f7fb8; --opencode: #2f7a55; --column: #eef4f7; --scrim: rgb(26 26 46 / 34%);
+    --star: #c7951a;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --background: #002b36; --surface: #073642; --sidebar: #04313c; --text: #e6ecf0; --muted: #aab6c1;
+    --line: #134b58; --border: #5b8591; --hover: #0b3f4c; --accent: #7ec0d0; --primary: #7ec0d0;
+    --on-primary: #002b36; --soft: #0e4553; --halo: rgb(126 192 208 / 25%);
+    --warn-bg: #3d3412; --warn-text: #f0d68a; --ok-bg: #12392c; --ok-text: #8fd1ad; --run-bg: #0e4553; --run-text: #9fd6e3;
+    --bad-bg: #4a1f1a; --bad-text: #f3a99d; --idle-bg: #0e3f4b; --idle-text: #aab6c1; --column: #04323d; --scrim: rgb(0 0 0 / 45%);
+} }
+:root[data-theme='dark'] {
+    color-scheme: dark;
+    --background: #002b36; --surface: #073642; --sidebar: #04313c; --text: #e6ecf0; --muted: #aab6c1;
+    --line: #134b58; --border: #5b8591; --hover: #0b3f4c; --primary: #7ec0d0; --on-primary: #002b36; --soft: #0e4553;
+    --warn-bg: #3d3412; --warn-text: #f0d68a; --ok-bg: #12392c; --ok-text: #8fd1ad; --run-bg: #0e4553; --run-text: #9fd6e3;
+    --bad-bg: #4a1f1a; --bad-text: #f3a99d; --idle-bg: #0e3f4b; --idle-text: #aab6c1; --column: #04323d; --scrim: rgb(0 0 0 / 45%);
+}
+
+* { box-sizing: border-box; }
+body { background: var(--background); color: var(--text); font-family: 'Nunito', system-ui, sans-serif; margin: 0; line-height: 1.5; }
+h1, h2 { font-family: 'Montserrat', system-ui, sans-serif; font-weight: 400; }
+button { font: inherit; color: inherit; }
+svg.lucide { width: 1em; height: 1em; stroke-width: 1.5; flex-shrink: 0; }
+
+/* ── Page ────────────────────────────────────────────────────────── */
+.page { margin: 0 auto; max-width: 1240px; padding: 2rem 1rem 6rem; }
+.intro h1 { font-size: 1.75rem; margin: 0 0 0.25rem; }
+.intro p { color: var(--muted); margin: 0.25rem 0; max-width: 46rem; }
+.part { font-family: 'Montserrat', sans-serif; font-size: 0.8125rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 3rem 0 0; padding-top: 1rem; border-top: 1px solid var(--line); }
+
+.decision { margin-top: 2.5rem; }
+.decision h2 { font-size: 1.3rem; margin: 0; display: flex; align-items: baseline; gap: 0.5rem; }
+.decision h2 small { color: var(--muted); font-family: 'Nunito', sans-serif; font-size: 0.875rem; }
+.decision .why { color: var(--muted); margin: 0.25rem 0 0.75rem; max-width: 52rem; }
+.decision .why b { color: var(--text); font-weight: 600; }
+details.more { margin: 0 0 1rem; max-width: 52rem; }
+details.more summary { cursor: pointer; color: var(--primary); font-size: 0.9375rem; }
+details.more div { color: var(--muted); font-size: 0.9375rem; padding: 0.5rem 0 0 1rem; }
+
+.tabs { display: flex; gap: 0.25rem; flex-wrap: wrap; margin-bottom: 0.5rem; }
+.tabs button { background: none; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; font-size: 0.875rem; padding: 0.25rem 0.875rem; color: var(--muted); }
+.tabs button[aria-selected='true'] { background: var(--soft); border-color: var(--accent); color: var(--text); font-weight: 600; }
+.tabs button:hover { background: var(--hover); }
+
+.stage { border: 1px solid var(--line); border-radius: 0.75rem; overflow: hidden; position: relative; background: var(--background); }
+.stage .scaler { transform-origin: 0 0; width: 1200px; }
+.caption { color: var(--muted); font-size: 0.875rem; margin: 0.5rem 0 0; min-height: 1.3em; }
+
+.cards { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); margin-top: 1rem; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 0.75rem; cursor: pointer; padding: 0.75rem 0.875rem; position: relative; text-align: left; transition: border-color 120ms, box-shadow 120ms; }
+.card:hover { border-color: var(--border); }
+.card[aria-pressed='true'] { border-color: var(--primary); box-shadow: 0 0 0 4px var(--halo); }
+.card .head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; padding-right: 1.75rem; }
+.card .head b { font-weight: 700; }
+.card .rec { background: var(--warn-bg); color: var(--warn-text); border-radius: 999px; font-size: 0.75rem; padding: 0 0.5rem; white-space: nowrap; }
+.card .info { position: absolute; right: 0.5rem; top: 0.5rem; width: 1.5rem; height: 1.5rem; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); cursor: pointer; font-size: 0.75rem; font-weight: 700; color: var(--muted); display: grid; place-items: center; font-family: Georgia, serif; font-style: italic; }
+.card ul { list-style: none; margin: 0.375rem 0 0; padding: 0; font-size: 0.875rem; color: var(--muted); }
+.card li { display: flex; gap: 0.375rem; }
+.card li span:first-child { width: 0.75rem; flex-shrink: 0; font-weight: 700; }
+.card li.pro span:first-child { color: var(--ok-text); }
+.card li.con span:first-child { color: var(--bad-text); }
+.card .check { color: var(--primary); display: none; }
+.card[aria-pressed='true'] .check { display: inline-flex; }
+.card.skip { border-style: dashed; }
+
+.comment { margin-top: 0.75rem; }
+.comment textarea { width: 100%; min-height: 3rem; border: 1px solid var(--line); border-radius: 0.5rem; background: var(--surface); color: var(--text); font: inherit; font-size: 0.9375rem; padding: 0.5rem 0.75rem; resize: vertical; }
+.comment textarea:focus { outline: 2px solid transparent; border-color: var(--accent); box-shadow: 0 0 0 4px var(--halo); }
+
+.savebar { position: fixed; bottom: 0; left: 0; right: 0; background: var(--surface); border-top: 1px solid var(--line); padding: 0.625rem 1rem; display: flex; justify-content: center; gap: 1rem; align-items: center; font-size: 0.9375rem; z-index: 5; }
+.savebar span { color: var(--muted); }
+.savebar button { background: none; border: 1px solid var(--border); border-radius: 999px; cursor: pointer; padding: 0.25rem 0.875rem; }
+
+dialog.help { border: 1px solid var(--line); border-radius: 0.75rem; background: var(--surface); color: var(--text); max-width: 32rem; padding: 1.25rem; }
+dialog.help::backdrop { background: var(--scrim); }
+dialog.help h3 { font-family: 'Montserrat', sans-serif; font-weight: 500; margin: 0 0 0.5rem; }
+dialog.help p { color: var(--muted); margin: 0 0 1rem; }
+dialog.help button { background: var(--primary); color: var(--on-primary); border: 0; border-radius: 999px; padding: 0.375rem 1rem; cursor: pointer; }
+
+/* ── Mockup: the Babysit app at 1200 × 760 ───────────────────────── */
+.app { width: 1200px; height: 760px; display: grid; grid-template-columns: 300px 1fr; background: var(--background); position: relative; overflow: hidden; font-size: 15px; }
+.app .side { background: var(--sidebar); border-right: 1px solid var(--line); padding: 0.75rem 0.5rem; overflow: hidden; }
+.app .brand { display: flex; align-items: center; gap: 0.5rem; padding: 0 0.5rem 0.75rem; font-size: 1.125rem; }
+.app .brand .logo { background: var(--text); color: var(--surface); border-radius: 6px; width: 24px; height: 24px; display: grid; place-items: center; font-weight: 800; font-size: 0.875rem; }
+.app .brand .n { background: var(--primary); color: var(--on-primary); border-radius: 999px; font-size: 0.6875rem; padding: 0 0.375rem; }
+.app .brand .tools { margin-left: auto; display: flex; gap: 0.75rem; color: var(--muted); }
+.sec { color: var(--muted); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 600; padding: 0.75rem 0.5rem 0.25rem; display: flex; gap: 0.375rem; align-items: center; }
+.repo { color: var(--muted); font-size: 0.8125rem; padding: 0.375rem 0.5rem 0.125rem 0.75rem; display: flex; gap: 0.375rem; align-items: center; }
+.row { display: flex; align-items: center; gap: 0.625rem; border-radius: 0.5rem; padding: 0.375rem 0.5rem; min-height: 2.375rem; position: relative; }
+.row .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .r { color: var(--muted); font-size: 0.75rem; }
+.row.sel { background: var(--surface); }
+.row.need { border-left: 3px solid var(--star); padding-left: 0.375rem; }
+.row.bold .t { font-weight: 700; }
+.glyph { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; flex-shrink: 0; }
+.glyph.run { background: var(--run-bg); color: var(--run-text); }
+.glyph.wait { background: var(--warn-bg); color: var(--warn-text); }
+.glyph.done { background: var(--ok-bg); color: var(--ok-text); }
+.glyph.idle { background: var(--idle-bg); color: var(--idle-text); }
+.mono { width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid currentColor; display: inline-grid; place-items: center; font-size: 10px; font-weight: 800; flex-shrink: 0; }
+.mono.claude { color: var(--claude); } .mono.codex { color: var(--codex); } .mono.agy { color: var(--agy); } .mono.opencode { color: var(--opencode); }
+.dots { display: inline-flex; gap: 3px; }
+.dots i { width: 8px; height: 8px; border-radius: 50%; display: block; }
+.dots i.run { background: var(--run-text); } .dots i.wait { background: var(--star); } .dots i.done { background: var(--ok-text); } .dots i.idle { background: var(--border); }
+
+.main { padding: 1.25rem 1rem 0; overflow: hidden; }
+.main .top { display: flex; align-items: flex-start; justify-content: space-between; }
+.main h1 { font-size: 1.75rem; margin: 0; }
+.main .sub { color: var(--muted); font-size: 1.0625rem; }
+.btn { display: inline-flex; align-items: center; gap: 0.375rem; border-radius: 999px; padding: 0.375rem 0.875rem; border: 1px solid var(--border); background: var(--surface); font-size: 0.875rem; white-space: nowrap; }
+.btn.primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.btn.quiet { border-color: var(--line); }
+.btn.on { background: var(--soft); border-color: var(--primary); color: var(--text); font-weight: 600; }
+.btn.sm { padding: 0.125rem 0.625rem; font-size: 0.8125rem; }
+.cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin-top: 1.25rem; }
+.col { background: var(--column); border-radius: 0.75rem; padding: 0.625rem; min-height: 620px; }
+.col > h4 { margin: 0.125rem 0.25rem 0.625rem; color: var(--muted); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; }
+.tc { background: var(--surface); border: 1px solid var(--line); border-radius: 0.625rem; padding: 0.625rem 0.75rem; margin-bottom: 0.625rem; }
+.tc .meta { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 0.75rem; }
+.tc .ttl { display: flex; align-items: center; gap: 0.5rem; margin: 0.375rem 0 0.25rem; font-size: 1rem; font-weight: 500; }
+.tc p { color: var(--muted); font-size: 0.8125rem; margin: 0; }
+.tc .repo-name { color: var(--muted); font-size: 0.75rem; margin-top: 0.375rem; }
+.pill { display: inline-flex; align-items: center; gap: 0.25rem; border-radius: 999px; font-size: 0.75rem; padding: 0 0.5rem; }
+.pill.run { background: var(--run-bg); color: var(--run-text); } .pill.wait { background: var(--warn-bg); color: var(--warn-text); }
+.pill.done { background: var(--ok-bg); color: var(--ok-text); } .pill.idle { background: var(--idle-bg); color: var(--idle-text); }
+
+/* Group on the board */
+.gc { background: var(--surface); border: 1px solid var(--line); border-radius: 0.75rem; padding: 0.625rem; margin-bottom: 0.625rem; box-shadow: inset 3px 0 0 var(--accent); }
+.gc > .gh { display: flex; align-items: center; gap: 0.5rem; padding: 0 0.125rem 0.5rem 0.25rem; }
+.gc > .gh b { font-weight: 600; flex: 1; }
+.gc > .gh small { color: var(--muted); font-size: 0.75rem; }
+.mini { background: var(--background); border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.5rem 0.625rem; margin-top: 0.375rem; }
+.mini .mh { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; font-weight: 600; }
+.mini .mh .pill { margin-left: auto; font-weight: 400; }
+.mini p { color: var(--muted); font-size: 0.8125rem; margin: 0.25rem 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lane { background: var(--column); border-radius: 0.75rem; padding: 0.625rem; margin-top: 1.25rem; }
+.lane > h4 { margin: 0.125rem 0.25rem 0.5rem; color: var(--muted); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; }
+.lane .gc .members { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
+.lane .gc .mini { margin-top: 0; }
+.strip { display: flex; gap: 0.375rem; flex-wrap: wrap; }
+.strip span { display: inline-flex; align-items: center; gap: 0.375rem; border: 1px solid var(--line); background: var(--background); border-radius: 999px; padding: 0.125rem 0.5rem 0.125rem 0.25rem; font-size: 0.8125rem; }
+
+/* Sheet */
+.scrim { position: absolute; inset: 0; background: var(--scrim); }
+.sheet { position: absolute; left: 50%; top: 56px; transform: translateX(-50%); width: 620px; background: var(--surface); border-radius: 0.875rem; box-shadow: 0 24px 60px rgb(0 0 0 / 22%); display: grid; }
+.sheet > header { display: flex; align-items: center; justify-content: space-between; padding: 0.875rem 1.25rem; border-bottom: 1px solid var(--line); font-family: 'Montserrat', sans-serif; font-size: 1.1875rem; }
+.sheet > header .in { display: flex; align-items: center; gap: 0.5rem; }
+.sheet > header .repo-pick { display: inline-flex; align-items: center; gap: 0.375rem; font-family: 'Nunito', sans-serif; font-size: 1rem; font-weight: 600; border-radius: 0.5rem; padding: 0.125rem 0.5rem; background: var(--soft); }
+.sheet > header .repo-pick small { color: var(--muted); font-weight: 400; font-size: 0.8125rem; }
+.sheet .body { padding: 1.125rem 1.25rem; display: grid; gap: 1rem; }
+.lbl { font-size: 0.875rem; font-weight: 600; margin-bottom: 0.375rem; }
+.chipfield { display: flex; align-items: center; gap: 0.5rem; background: var(--soft); border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.5rem 0.75rem; }
+.chipfield small { color: var(--muted); }
+.chipfield .x { margin-left: auto; color: var(--muted); }
+.msg { border: 1px solid var(--accent); box-shadow: 0 0 0 5px var(--halo); border-radius: 0.5rem; }
+.msg .text { padding: 0.625rem 0.75rem; min-height: 120px; }
+.msg .bar { display: flex; align-items: center; gap: 0.5rem; padding: 0 0.375rem 0.375rem; flex-wrap: wrap; position: relative; }
+.msg .bar .right { margin-left: auto; display: flex; gap: 0.375rem; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.agent { display: inline-flex; align-items: center; gap: 0.375rem; border: 1px solid var(--border); border-radius: 999px; padding: 0.25rem 0.75rem; background: var(--surface); font-size: 0.875rem; white-space: nowrap; }
+.agent small { color: var(--muted); font-size: 0.75rem; }
+.agent .xx { color: var(--muted); margin-left: 0.125rem; }
+.agent.add { border-style: dashed; color: var(--muted); }
+.agent.off { border-color: var(--line); color: var(--muted); }
+.agent.picked { background: var(--soft); border-color: var(--primary); font-weight: 600; }
+.quiet { display: flex; align-items: center; gap: 0.25rem 0.875rem; color: var(--muted); font-size: 0.875rem; flex-wrap: wrap; }
+.quiet .tok { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--text); }
+.quiet .link { color: var(--primary); display: inline-flex; align-items: center; gap: 0.25rem; }
+.quiet .push { margin-left: auto; }
+.seg { display: inline-flex; background: var(--soft); border-radius: 999px; padding: 3px; font-size: 0.875rem; }
+.seg span { padding: 0.125rem 0.875rem; border-radius: 999px; color: var(--muted); }
+.seg span.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 12%); }
+.seg.wide { display: flex; } .seg.wide span { flex: 0 0 auto; }
+.chips { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.adv { border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.625rem 0.75rem; display: flex; align-items: center; gap: 0.625rem; font-size: 0.875rem; }
+.adv b { font-weight: 700; } .adv span { color: var(--muted); } .adv svg:last-child { margin-left: auto; color: var(--muted); }
+.adv-open { border: 1px solid var(--line); border-radius: 0.5rem; }
+.adv-open > .adv { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+.adv-open > div.in { padding: 0.75rem; display: grid; gap: 0.75rem; }
+.input { border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.4rem 0.75rem; color: var(--muted); font-size: 0.875rem; }
+.sheet footer { display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--line); padding: 0.75rem 1.25rem; color: var(--muted); font-size: 0.875rem; }
+.sheet footer kbd { font: inherit; font-size: 0.75rem; }
+.sentence { font-size: 1rem; line-height: 2; color: var(--muted); }
+.sentence u { color: var(--text); text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.icons { display: flex; gap: 0.375rem; align-items: center; }
+.icons .ib { width: 34px; height: 34px; border-radius: 0.5rem; border: 1px solid var(--line); display: grid; place-items: center; color: var(--muted); position: relative; font-size: 16px; }
+.icons .ib.on { background: var(--soft); border-color: var(--primary); color: var(--primary); }
+.tip { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); background: var(--text); color: var(--surface); border-radius: 0.375rem; font-size: 0.75rem; padding: 0.125rem 0.5rem; white-space: nowrap; }
+
+/* Popovers inside the sheet */
+.pop { position: absolute; background: var(--surface); border: 1px solid var(--line); border-radius: 0.625rem; box-shadow: 0 12px 32px rgb(0 0 0 / 18%); padding: 0.5rem; z-index: 3; font-size: 0.875rem; }
+.pop .mi { display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 0.5rem; border-radius: 0.375rem; }
+.pop .mi.on { background: var(--hover); }
+.pop .mi small { color: var(--muted); margin-left: auto; padding-left: 1rem; }
+.pop hr { border: 0; border-top: 1px solid var(--line); margin: 0.375rem 0; }
+.box { width: 16px; height: 16px; border-radius: 4px; border: 1.5px solid var(--border); display: grid; place-items: center; font-size: 11px; color: var(--on-primary); }
+.box.on { background: var(--primary); border-color: var(--primary); }
+.sw { width: 30px; height: 18px; border-radius: 999px; background: var(--line); position: relative; flex-shrink: 0; margin-left: auto; }
+.sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / 25%); }
+.sw.on { background: var(--primary); } .sw.on::after { left: 14px; }
+.swrow { display: flex; align-items: center; gap: 0.625rem; padding: 0.4rem 0.5rem; }
+.swrow div small { display: block; color: var(--muted); font-size: 0.75rem; line-height: 1.2; }
+.panel2 { display: grid; grid-template-columns: 150px 1fr; gap: 0.75rem; }
+.panel2 .agents { border-right: 1px solid var(--line); padding-right: 0.5rem; }
+.chiprow { display: flex; gap: 0.375rem; flex-wrap: wrap; }
+.chiprow span { border: 1px solid var(--line); border-radius: 999px; padding: 0 0.5rem; font-size: 0.8125rem; }
+.chiprow span.on { background: var(--soft); border-color: var(--primary); }
+.hl { outline: 2px dashed var(--star); outline-offset: 3px; border-radius: 0.5rem; }
+</style>
+</head>
+<body>
+<div class="page">
+
+    <header class="intro">
+        <h1>Thread groups and a calmer New thread</h1>
+        <p>Two topics. <b>Part 1</b>: send one prompt to several agents at once and keep the threads together as a group. <b>Part 2</b>: make the New thread window quieter while keeping what matters in view.</p>
+        <p>Each decision has a full-size preview: click the tabs to switch options. Pick with the cards; ★ is my recommendation, nothing is preselected. Pick "Skip" to leave a decision out. Your picks save as you click: press <b>Submit</b> in the bar above when done.</p>
+    </header>
+
+    <div id="decisions"></div>
+
+    <section class="decision">
+        <h2>Anything else?</h2>
+        <div class="comment"><textarea data-overall placeholder="General notes, things I missed, or combinations of options you want"></textarea></div>
+    </section>
+
+</div>
+
+<div class="savebar" role="status"><span id="saved">No picks yet</span><button id="copy" type="button">Copy all decisions</button></div>
+
+<dialog class="help" id="help"><h3></h3><p></p><button type="button" onclick="this.closest('dialog').close()">Got it</button></dialog>
+
+<script>
+// ── Tiny helpers ────────────────────────────────────────────────────
+const ic = name => `<i data-lucide="${ name }"></i>`
+const AGENT = {
+    claude: { name: `Claude`, letter: `C` },
+    codex: { name: `Codex`, letter: `X` },
+    agy: { name: `Antigravity`, letter: `A` },
+    opencode: { name: `OpenCode`, letter: `O` },
+}
+const mono = agent => `<span class="mono ${ agent }">${ AGENT[ agent ].letter }</span>`
+const STATUS = {
+    run: { icon: `activity`, label: `Running` },
+    wait: { icon: `message-circle-question`, label: `Asks you` },
+    done: { icon: `circle-check`, label: `Finished, unread` },
+    idle: { icon: `moon`, label: `Idle` },
+}
+const glyph = status => `<span class="glyph ${ status }">${ ic( STATUS[ status ].icon ) }</span>`
+const pill = status => `<span class="pill ${ status }">${ ic( STATUS[ status ].icon ) }${ STATUS[ status ].label }</span>`
+
+// The example group: one prompt, three agents
+const GROUP = {
+    title: `Find bugs in this repository`,
+    repo: `babysit`,
+    members: [
+        { agent: `claude`, status: `run`, text: `Reading src/threads/readiness.js…`, age: `2m` },
+        { agent: `codex`, status: `wait`, text: `Found 3 suspects. OK to run the e2e suite?`, age: `1m` },
+        { agent: `agy`, status: `done`, text: `Report ready: 5 bugs, 2 high severity`, age: `4m` },
+    ],
+}
+
+// ── Sidebar ─────────────────────────────────────────────────────────
+const sidebar_group = style => {
+    const { members } = GROUP
+    if( style === `A` ) return `
+        <div class="row bold" style="margin-top:2px">${ ic( `layers` ) }<span class="t">${ GROUP.title }</span><span class="dots">${ members.map( m => `<i class="${ m.status }"></i>` ).join( `` ) }</span></div>
+        <div style="margin-left:18px;border-left:2px solid var(--accent);padding-left:6px">
+            ${ members.map( m => `<div class="row ${ m.status === `wait` ? `bold` : `` }">${ mono( m.agent ) }<span class="t">${ AGENT[ m.agent ].name }</span>${ glyph( m.status ) }</div>` ).join( `` ) }
+        </div>`
+    if( style === `B` ) return `
+        <div class="row bold">${ ic( `layers` ) }<span class="t">${ GROUP.title }</span><span style="display:inline-flex;gap:2px">${ members.map( m => glyph( m.status ) ).join( `` ) }</span></div>`
+    if( style === `B-open` ) return `
+        <div class="row bold sel">${ ic( `layers` ) }<span class="t">${ GROUP.title }</span>${ ic( `chevron-up` ) }</div>
+        ${ members.map( m => `<div class="row" style="padding-left:34px">${ mono( m.agent ) }<span class="t">${ AGENT[ m.agent ].name }</span>${ glyph( m.status ) }</div>` ).join( `` ) }`
+    if( style === `C` ) return `
+        <div style="position:relative;margin:4px 0">
+            <div style="position:absolute;left:4px;top:8px;bottom:8px;width:8px;border:2px solid var(--accent);border-right:0;border-radius:6px 0 0 6px"></div>
+            ${ members.map( m => `<div class="row" style="margin-left:12px">${ mono( m.agent ) }<span class="t">${ GROUP.title }</span>${ glyph( m.status ) }</div>` ).join( `` ) }
+        </div>`
+    return ``
+}
+
+const sidebar = ( style = `none` ) => `
+    <aside class="side">
+        <div class="brand"><span class="logo">B</span>Babysit <span class="n">3</span><span class="tools">${ ic( `search` ) }${ ic( `square-pen` ) }</span></div>
+        <div class="sec">Needs you <span class="n" style="background:var(--primary);color:var(--on-primary);border-radius:999px;padding:0 6px;font-size:10px">3</span></div>
+        <div class="row need bold">${ glyph( `wait` ) }<span class="t">Pick a database</span><span class="r">babysit</span></div>
+        <div class="row need bold">${ glyph( `done` ) }<span class="t">PWA cache busting</span><span class="r">babysit</span></div>
+        ${ style === `none` ? `<div class="row need bold">${ glyph( `wait` ) }<span class="t">Find bugs in this repository</span><span class="r">babysit</span></div>` : `<div style="border-left:3px solid var(--star);border-radius:0.5rem;padding-left:2px">${ sidebar_group( style ) }</div>` }
+        <div class="sec">Threads</div>
+        <div class="repo">${ ic( `chevron-down` ) }${ ic( `folder-git-2` ) }babysit</div>
+        ${ style === `none` ? `
+            <div class="row">${ glyph( `run` ) }<span class="t">Find bugs in this repository</span></div>
+            <div class="row">${ glyph( `done` ) }<span class="t">Find bugs in this repository</span></div>` : `` }
+        <div class="row">${ glyph( `run` ) }<span class="t">Phone layout for thread view</span></div>
+        <div class="repo">${ ic( `chevron-down` ) }${ ic( `folder-git-2` ) }couchcaster</div>
+        <div class="row">${ glyph( `idle` ) }<span class="t">Host mode spike</span></div>
+        <div class="sec">${ ic( `repeat` ) }Loops</div>
+        <div class="row">${ glyph( `idle` ) }<span class="t">Nightly dependency loop</span></div>
+    </aside>`
+
+// ── Board ───────────────────────────────────────────────────────────
+const card = ( status, agent, title, text, repo, age ) => `
+    <div class="tc"><div class="meta">${ pill( status ) }<span>${ age }</span></div>
+    <div class="ttl">${ mono( agent ) }${ title }</div><p>${ text }</p><div class="repo-name">${ repo }</div></div>`
+
+const group_card = style => {
+    const { members } = GROUP
+    const head = extra => `<div class="gh">${ ic( `layers` ) }<b>${ GROUP.title }</b>${ extra || `<small>3 agents</small>` }</div>`
+    if( style === `A` ) return `<div class="gc">${ head() }
+        ${ members.map( m => `<div class="mini"><div class="mh">${ mono( m.agent ) }${ AGENT[ m.agent ].name }${ pill( m.status ) }</div><p>${ m.text }</p></div>` ).join( `` ) }
+        <div class="repo-name" style="color:var(--muted);font-size:12px;margin:6px 4px 0">${ GROUP.repo }</div></div>`
+    if( style === `B` ) return `<div class="gc">${ head( `<small>${ GROUP.repo } · 3 agents</small>` ) }
+        <div class="members">${ members.map( m => `<div class="mini"><div class="mh">${ mono( m.agent ) }${ AGENT[ m.agent ].name }${ pill( m.status ) }</div><p style="white-space:normal">${ m.text }</p></div>` ).join( `` ) }</div></div>`
+    if( style === `C` ) return `<div class="gc">${ head( `<small>${ ic( `chevron-down` ) }</small>` ) }
+        <div class="strip">${ members.map( m => `<span>${ mono( m.agent ) }${ AGENT[ m.agent ].name } ${ glyph( m.status ) }</span>` ).join( `` ) }</div>
+        <div class="repo-name" style="color:var(--muted);font-size:12px;margin:8px 4px 0">${ GROUP.repo } · Codex asks you</div></div>`
+    return ``
+}
+
+const board = ( style = `none` ) => {
+    const need = [
+        style === `A` || style === `C` ? group_card( style ) : ``,
+        style === `none` ? card( `wait`, `codex`, GROUP.title, GROUP.members[ 1 ].text, `babysit`, `1m` ) : ``,
+        card( `wait`, `claude`, `Pick a database`, `Scaffolding storage; blocked on a database choice.`, `babysit`, `2m` ),
+        card( `done`, `codex`, `PWA cache busting`, `Finished: sw.js, manifest and icons are no longer cached.`, `babysit`, `12m` ),
+    ].join( `` )
+    const working = [
+        style === `none` ? card( `run`, `claude`, GROUP.title, GROUP.members[ 0 ].text, `babysit`, `2m` ) : ``,
+        card( `run`, `claude`, `Phone layout for thread view`, `Bottom tabs done, swipe deck in progress.`, `babysit`, `3m` ),
+    ].join( `` )
+    const idle = [
+        style === `none` ? card( `done`, `agy`, GROUP.title, GROUP.members[ 2 ].text, `babysit`, `4m` ) : ``,
+        card( `idle`, `claude`, `Host mode spike`, `Exploratory spike for host mode; results written up.`, `couchcaster`, `1d` ),
+    ].join( `` )
+    const lane = style === `B` ? `<div class="lane"><h4>Groups · 1</h4>${ group_card( `B` ) }</div>` : ``
+    const tall = style === `B` ? `style="min-height:360px"` : ``
+    return `<main class="main">
+        <div class="top"><div><h1>Board</h1><div class="sub">3 threads need you · 5 live</div></div><span class="btn primary">${ ic( `plus` ) }New thread</span></div>
+        ${ lane }
+        <div class="cols">
+            <div class="col" ${ tall }><h4>Needs you · 3</h4>${ need }</div>
+            <div class="col" ${ tall }><h4>Working · ${ style === `none` ? 2 : 1 }</h4>${ working }</div>
+            <div class="col" ${ tall }><h4>Idle · ${ style === `none` ? 2 : 1 }</h4>${ idle }</div>
+        </div></main>`
+}
+
+// ── New thread sheet ────────────────────────────────────────────────
+// cfg: layout now|A|B|C · agents [ids] · agent_ui A|B|C · multi A|B|C · switches A|B|C · mode A|B|C
+//      panel null|agent|options|multi · mode_value regular|sandbox · adv_open bool · changed bool
+const MESSAGE = `Find bugs in this repository`
+
+const agent_control = cfg => {
+    const { agents = [ `claude` ], agent_ui = `A`, multi = null, changed = false } = cfg
+    // Several agents at once
+    if( agents.length > 1 || multi ) {
+        if( multi === `A` ) return `<span class="agent">${ agents.map( a => AGENT[ a ].name ).join( `, ` ) }${ ic( `chevron-down` ) }</span>`
+        if( multi === `B` ) return Object.keys( AGENT ).map( a => `<span class="agent ${ agents.includes( a ) ? `picked` : `off` }">${ agents.includes( a ) ? ic( `check` ) : `` }${ AGENT[ a ].name }</span>` ).join( `` )
+        if( multi === `C` ) return agents.map( a => `<span class="agent">${ AGENT[ a ].name } <small>${ a === `claude` ? `opus · high` : `default` }</small><span class="xx">${ ic( `x` ) }</span></span>` ).join( `` ) + `<span class="agent add">${ ic( `plus` ) }Agent</span>`
+    }
+    const hint = changed ? `opus · high` : `default · default`
+    if( agent_ui === `A` ) return `<span class="agent">${ mono( `claude` ) }Claude <small>${ changed ? `opus · high effort` : `default model · default effort` }</small>${ ic( `chevron-down` ) }</span>`
+    if( agent_ui === `B` ) return `<span class="agent">${ mono( `claude` ) }Claude${ changed ? ` <small>${ hint }</small>` : `` }${ ic( `chevron-down` ) }</span>`
+    if( agent_ui === `C` ) return `<span class="agent">Claude${ ic( `chevron-down` ) }</span><span class="agent off">Model &amp; effort: <b style="color:var(--text);font-weight:600">${ changed ? hint : `default` }</b>${ ic( `chevron-down` ) }</span>`
+    return `<span class="agent">Claude${ ic( `chevron-down` ) }</span>`
+}
+
+// Agent + model + effort panel (opens upward from the composer bar)
+const agent_panel = cfg => `
+    <div class="pop" style="right:6px;bottom:44px;width:440px">
+        <div class="panel2">
+            <div class="agents">
+                ${ Object.keys( AGENT ).map( a => `<div class="mi ${ a === `claude` ? `on` : `` }">${ mono( a ) }${ AGENT[ a ].name }</div>` ).join( `` ) }
+            </div>
+            <div style="display:grid;gap:10px;align-content:start">
+                <div><div class="lbl">Model</div><div class="chiprow"><span class="on">default</span><span>opus</span><span>sonnet</span><span>haiku</span><span>fable</span></div></div>
+                <div><div class="lbl">Effort</div><div class="chiprow"><span class="on">default</span><span>low</span><span>medium</span><span>high</span><span>xhigh</span><span>max</span></div></div>
+                <div style="color:var(--muted);font-size:12px">Default = what Claude would pick on its own</div>
+            </div>
+        </div>
+    </div>`
+
+const multi_menu = () => `
+    <div class="pop" style="right:6px;bottom:44px;width:260px">
+        ${ Object.keys( AGENT ).map( a => `<div class="mi"><span class="box ${ [ `claude`, `codex`, `agy` ].includes( a ) ? `on` : `` }">${ [ `claude`, `codex`, `agy` ].includes( a ) ? `✓` : `` }</span>${ mono( a ) }${ AGENT[ a ].name }</div>` ).join( `` ) }
+        <hr><div class="mi" style="color:var(--muted)">${ ic( `layers` ) }Two or more start a group</div>
+    </div>`
+
+const SWITCHES = [
+    [ `zap`, `YOLO`, true, `Skip permission prompts` ],
+    [ `copy`, `Clone`, true, `Work on a copy of the repo` ],
+    [ `repeat`, `Loop`, false, `Keep going on a timer` ],
+    [ `box`, `Docker`, false, `Docker inside the thread` ],
+    [ `monitor-smartphone`, `Devices`, false, `Android, iOS, Mac, Windows` ],
+]
+
+const switches_line = cfg => {
+    const { switches = `A`, mode = `A`, mode_value = `regular` } = cfg
+    const mode_tok = mode === `B` && mode_value !== `regular` ? `<span class="tok">${ ic( `shield` ) }Sandbox</span>` : ``
+    if( switches === `A` ) return `<div class="quiet" style="position:relative">
+        ${ mode_tok }${ SWITCHES.filter( s => s[ 2 ] ).map( ( [ i, l ] ) => `<span class="tok">${ ic( i ) }${ l }</span>` ).join( `` ) }
+        <span class="link">${ ic( `sliders-horizontal` ) }Options</span>
+        <span class="link push">Advanced${ ic( cfg.adv_open ? `chevron-up` : `chevron-down` ) }</span>
+        ${ cfg.panel === `options` ? `<div class="pop" style="left:0;top:28px;width:330px">${ SWITCHES.map( ( [ i, l, on, hint ] ) => `<div class="swrow">${ ic( i ) }<div>${ l }<small>${ hint }</small></div><span class="sw ${ on ? `on` : `` }"></span></div>` ).join( `` ) }</div>` : `` }
+    </div>`
+    if( switches === `B` ) return `<div class="quiet">
+        ${ mode_tok }<div class="icons">${ SWITCHES.map( ( [ i, l, on ], n ) => `<span class="ib ${ on ? `on` : `` }">${ ic( i ) }${ n === 2 ? `<span class="tip">Loop · off</span>` : `` }</span>` ).join( `` ) }</div>
+        <span class="link push">Advanced${ ic( cfg.adv_open ? `chevron-up` : `chevron-down` ) }</span>
+    </div>`
+    // C: today's chips, smaller, devices folded
+    return `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${ mode_tok ? `<span class="btn sm on">${ ic( `shield` ) }Sandbox</span>` : `` }
+        ${ SWITCHES.map( ( [ i, l, on ] ) => `<span class="btn sm ${ on ? `on` : `` }">${ ic( i ) }${ l }${ l === `Devices` ? ic( `chevron-down` ) : `` }</span>` ).join( `` ) }
+        <span class="quiet" style="margin-left:auto"><span class="link">Advanced${ ic( cfg.adv_open ? `chevron-up` : `chevron-down` ) }</span></span></div>`
+}
+
+const mode_seg = value => `<div class="seg">${ [ `Regular`, `Sandbox`, `Mudbox` ].map( m => `<span class="${ m.toLowerCase() === value ? `on` : `` }">${ m }</span>` ).join( `` ) }</div>`
+
+const advanced_open = cfg => `
+    <div class="adv-open">
+        <div class="in">
+            ${ cfg.mode !== `C` ? `<div><div class="lbl">Mode</div>${ mode_seg( cfg.mode_value || `regular` ) }</div>` : `` }
+            <div><div class="lbl">Name</div><div class="input">Optional · named from your first message</div></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap"><span class="btn sm quiet">${ ic( `sparkles` ) }Preset: None</span><span class="btn sm quiet">${ ic( `file-x` ) }No host AGENTS.md</span><span class="btn sm quiet">${ ic( `server` ) }Host runtime</span><span class="btn sm quiet">Account: auto</span><span class="btn sm quiet">DNS: default</span><span class="btn sm quiet">Ports</span><span class="btn sm quiet">Env</span></div>
+        </div>
+    </div>`
+
+const sheet = cfg => {
+    const n = ( cfg.agents || [ `claude` ] ).length
+    const launch = `<span class="btn primary">${ ic( n > 1 ? `layers` : `rocket` ) }${ n > 1 ? `Launch ${ n }` : `Launch` }</span>`
+    const footer = `<footer><span>In /home/me/babysit · <kbd>Ctrl Enter</kbd>${ n > 1 ? ` · one group, ${ n } threads` : `` }</span>${ launch }</footer>`
+
+    // Today's sheet, as it ships
+    if( cfg.layout === `now` ) return `<div class="sheet"><header>New thread ${ ic( `x` ) }</header><div class="body">
+        <div><div class="lbl">Repo</div><div class="chipfield">${ ic( `folder-git-2` ) }<b>babysit</b><small>/home/me/babysit</small><span class="x">${ ic( `x` ) }</span></div></div>
+        <div class="msg"><div class="text">${ MESSAGE }</div><div class="bar"><span class="agent">${ ic( `zap` ) }Prompts</span><div class="right"><span class="agent">Claude${ ic( `chevron-down` ) }</span></div></div></div>
+        <div><div class="lbl">Mode</div><div class="seg wide" style="width:100%">${ [ `Regular`, `Sandbox`, `Mudbox` ].map( ( m, i ) => `<span class="${ i ? `` : `on` }">${ m }</span>` ).join( `` ) }</div></div>
+        <div class="chips">${ SWITCHES.map( ( [ i, l, on ] ) => `<span class="btn ${ on ? `on` : `` }">${ ic( i ) }${ l }</span>` ).join( `` ) }</div>
+        <div class="chips" style="border-left:1px solid var(--line);padding-left:10px">${ [ [ `smartphone`, `Android` ], [ `smartphone`, `iOS` ], [ `laptop`, `Mac` ], [ `monitor`, `Windows` ] ].map( ( [ i, l ] ) => `<span class="btn">${ ic( i ) }${ l }</span>` ).join( `` ) }</div>
+        <div class="adv"><b>Advanced</b><span>Account auto · default DNS</span>${ ic( `chevron-down` ) }</div>
+    </div>${ footer }</div>`
+
+    const own_row = cfg.multi === `C` ? `style="margin-left:0;flex-basis:100%;justify-content:flex-start;order:-1"` : ``
+    const bar = `<div class="bar"><span class="agent">${ ic( `zap` ) }Prompts</span><div class="right" ${ own_row }>${ agent_control( cfg ) }</div>
+        ${ cfg.panel === `agent` ? agent_panel( cfg ) : `` }${ cfg.panel === `multi` ? multi_menu() : `` }</div>`
+    const msg = `<div class="msg"><div class="text">${ MESSAGE }</div>${ bar }</div>`
+    const mode_row = cfg.mode === `C` ? `<div>${ mode_seg( cfg.mode_value || `regular` ) }</div>` : ``
+    const adv = cfg.adv_open ? advanced_open( cfg ) : ``
+
+    // A: repo moves into the title, everything else is one quiet line
+    if( cfg.layout === `A` ) return `<div class="sheet">
+        <header><span class="in">New thread in <span class="repo-pick">${ ic( `folder-git-2` ) }babysit ${ ic( `chevron-down` ) }</span></span>${ ic( `x` ) }</header>
+        <div class="body">${ msg }${ mode_row }${ switches_line( cfg ) }${ adv }</div>${ footer }</div>`
+
+    // B: today's order, decluttered
+    if( cfg.layout === `B` ) return `<div class="sheet"><header>New thread ${ ic( `x` ) }</header><div class="body">
+        <div><div class="lbl">Repo</div><div class="chipfield">${ ic( `folder-git-2` ) }<b>babysit</b><small>/home/me/babysit</small><span class="x">${ ic( `x` ) }</span></div></div>
+        ${ msg }${ mode_row }${ switches_line( { ...cfg, switches: cfg.switches || `C` } ) }${ adv }</div>${ footer }</div>`
+
+    // C: a sentence; each underlined word opens its picker
+    return `<div class="sheet"><header>New thread ${ ic( `x` ) }</header><div class="body">
+        <div class="msg"><div class="text">${ MESSAGE }</div><div class="bar"><span class="agent">${ ic( `zap` ) }Prompts</span></div></div>
+        <div class="sentence">Run <u>Claude</u> on the <u>default model</u> at <u>default effort</u>, in <u>babysit</u>, <u>YOLO</u> on a <u>clone</u>. <span style="color:var(--primary);white-space:nowrap">+ more</span></div>
+        </div>${ footer }</div>`
+}
+
+const frame = ( side, main, overlay = `` ) => `<div class="app">${ side }${ main }${ overlay ? `<div class="scrim"></div>${ overlay }` : `` }</div>`
+const with_sheet = cfg => frame( sidebar(), board(), sheet( cfg ) )
+
+// ── Decisions ───────────────────────────────────────────────────────
+const DECISIONS = [
+    { part: `Part 1 · Thread groups` },
+    {
+        id: `launch`,
+        title: `Picking several agents`,
+        sub: `New thread window`,
+        why: `★ <b>C, add agents as chips</b>: one agent looks exactly like today, and each added agent carries its own model/effort hint, which you need when Claude runs Opus and Codex runs its default.`,
+        more: `Two or more agents turn the launch into a group: one prompt, one repo, the same switches, one thread per agent. Launch reads "Launch 3". Previews use the calm layout from Part 2 so the composer bar is easy to read.`,
+        options: [
+            { key: `A`, label: `Agent menu with checkboxes`, info: `The agent pill stays one pill. Its menu gets checkboxes; ticking a second agent makes it a group. The pill then lists the names.`, pros: [ `Smallest change`, `Bar stays one pill` ], cons: [ `No per-agent model/effort`, `Names get long` ], view: () => with_sheet( { layout: `A`, agents: [ `claude`, `codex`, `agy` ], multi: `A`, panel: `multi` } ) },
+            { key: `B`, label: `Agent toggle row`, info: `All agents are always visible as toggle chips in the composer bar. Tap to include or exclude.`, pros: [ `One tap per agent`, `Always visible` ], cons: [ `Four chips even for one agent`, `Busier bar` ], view: () => with_sheet( { layout: `A`, agents: [ `claude`, `codex`, `agy` ], multi: `B` } ) },
+            { key: `C`, star: true, label: `Add agents as chips`, info: `Starts with one agent chip, like today. "+ Agent" adds another chip; × removes it. Each chip shows its own model and effort and opens its own panel.`, pros: [ `One agent = today`, `Per-agent model/effort`, `Clear what will launch` ], cons: [ `Bar can wrap at 4 agents` ], view: () => with_sheet( { layout: `A`, agents: [ `claude`, `codex`, `agy` ], multi: `C` } ) },
+        ],
+    },
+    {
+        id: `sidebar`,
+        title: `Groups in the sidebar`,
+        why: `★ <b>A, header with nested agents</b>: the group reads as one item at a glance (title + status dots), and each agent stays one click away without expanding anything.`,
+        more: `Today the three threads would be scattered: one in Needs you, two under Threads with identical titles. In every option the group moves as one unit: into Needs you while any agent in it needs you (here Codex asks), back under Threads otherwise.`,
+        options: [
+            { key: `now`, label: `Now`, preview_only: true, view: () => frame( sidebar( `none` ), board( `none` ) ) },
+            { key: `A`, star: true, label: `Header with nested agents`, info: `A group header row (prompt as the title, one status dot per agent) with its agents indented below it, joined by a thin rail. Each agent row opens that thread.`, pros: [ `Glanceable and direct`, `Agent names, no repeated titles` ], cons: [ `Takes 4 rows` ], view: () => frame( sidebar( `A` ), board( `none` ) ) },
+            { key: `B`, label: `One row, expands`, info: `The group is a single row with a status glyph per agent. Click it to expand the agents below.`, pros: [ `Most compact` ], cons: [ `Extra click to reach a thread`, `Small glyphs are harder to read` ], view: () => frame( sidebar( `B` ), board( `none` ) ), alt: { label: `expanded`, view: () => frame( sidebar( `B-open` ), board( `none` ) ) } },
+            { key: `C`, label: `Bracket, no header`, info: `Member rows stay normal thread rows, tied together by a bracket on the left. No extra header row.`, pros: [ `Closest to today` ], cons: [ `Repeats the title 3×`, `Group is less obvious` ], view: () => frame( sidebar( `C` ), board( `none` ) ) },
+        ],
+    },
+    {
+        id: `board`,
+        title: `Groups on the board`,
+        why: `★ <b>A, card with agent cards inside</b>: cards-within-cards as you described, it sits in the column of its most urgent agent, and each mini card still shows status + a line of progress.`,
+        more: `Board columns sort by status (Needs you / Working / Idle). A group can't sit in three columns at once, so in A and C it lives where its most urgent agent belongs. B gives groups their own lane on top instead.`,
+        options: [
+            { key: `now`, label: `Now`, preview_only: true, view: () => frame( sidebar( `none` ), board( `none` ) ) },
+            { key: `A`, star: true, label: `Card with agent cards inside`, info: `One outer card per group, its agents stacked inside as mini cards: agent, status pill, one line of what it is doing. Placed in the column of its most urgent agent.`, pros: [ `Exactly "cards within cards"`, `Status per agent visible` ], cons: [ `Tall card in a narrow column` ], view: () => frame( sidebar( `A` ), board( `A` ) ) },
+            { key: `B`, label: `Group lane on top`, info: `Groups get their own full-width lane above the columns, agents side by side. Good for comparing answers.`, pros: [ `Side-by-side comparison`, `Always pinned on top` ], cons: [ `Pushes columns down`, `Leaves the status order` ], view: () => frame( sidebar( `A` ), board( `B` ) ) },
+            { key: `C`, label: `Compact card, agent strip`, info: `The group card shows the title and one small pill per agent with a status glyph; expand it for the full mini cards.`, pros: [ `Short`, `Calm` ], cons: [ `Progress text hidden`, `Extra click` ], view: () => frame( sidebar( `A` ), board( `C` ) ) },
+        ],
+    },
+    {
+        id: `extras`,
+        title: `Group actions`,
+        sub: `optional, pick any`,
+        multi: true,
+        why: `You didn't ask for these: pick none to keep groups display-only. If any, <b>Close whole group</b> is the one I'd add, since cleaning up 3 threads one by one gets old.`,
+        more: `These would live in the group header's ⋯ menu (sidebar and board).`,
+        options: [
+            { key: `message_all`, label: `Message all agents`, info: `A composer on the group that sends the same follow-up to every agent in it.`, pros: [ `Steer all at once` ], cons: [ `New UI surface` ], view: () => frame( sidebar( `A` ), board( `A` ) ) },
+            { key: `close_all`, label: `Close whole group`, star: true, info: `One action to close or archive every thread in the group.`, pros: [ `Fast cleanup` ], cons: [ `Needs a confirm` ], view: () => frame( sidebar( `A` ), board( `A` ) ) },
+            { key: `add_agent`, label: `Add an agent later`, info: `Start one more agent with the same prompt and repo, joining the existing group.`, pros: [ `Grow a comparison` ], cons: [ `More launch paths` ], view: () => frame( sidebar( `A` ), board( `A` ) ) },
+            { key: `ungroup`, label: `Ungroup`, info: `Dissolve the group; its threads become normal threads.`, pros: [ `Escape hatch` ], cons: [ `Rarely needed` ], view: () => frame( sidebar( `A` ), board( `A` ) ) },
+        ],
+    },
+    { part: `Part 2 · A calmer New thread` },
+    {
+        id: `layout`,
+        title: `Overall layout`,
+        why: `★ <b>A, composer first</b>: the repo moves into the title ("New thread in babysit ▾"), the message dominates, and every switch collapses into one quiet line that only names what's on.`,
+        more: `Today the window stacks repo field, message, a mode bar, five switch chips, four device chips and Advanced: 6 visual bands with outlines. A keeps 2 bands (message, one line). B keeps today's order with fewer outlines. C turns all settings into one sentence.`,
+        options: [
+            { key: `now`, label: `Now`, preview_only: true, view: () => with_sheet( { layout: `now` } ) },
+            { key: `A`, star: true, label: `Composer first`, info: `Title holds the repo picker. Below the message: a single line listing only active switches (YOLO · Clone), an Options link and an Advanced link.`, pros: [ `Calmest`, `Message is the hero`, `Active state still visible` ], cons: [ `Repo is less prominent` ], view: () => with_sheet( { layout: `A` } ) },
+            { key: `B`, label: `Today's order, decluttered`, info: `Repo field stays on top. Mode moves away, devices fold into Devices ▾, chips get smaller.`, pros: [ `Familiar`, `Repo stays prominent` ], cons: [ `Still 4 bands` ], view: () => with_sheet( { layout: `B`, switches: `C` } ) },
+            { key: `C`, label: `Sentence`, info: `Under the message one sentence: "Run Claude on the default model… in babysit, YOLO on a clone." Each underlined word opens its picker.`, pros: [ `Reads naturally`, `Very quiet` ], cons: [ `Harder to scan`, `New pattern to learn` ], view: () => with_sheet( { layout: `C` } ) },
+        ],
+    },
+    {
+        id: `agent`,
+        title: `Agent, model and effort`,
+        why: `★ <b>A, hint in the pill</b>: exactly your idea: "Claude · default model · default effort", and one click opens a panel with agent, model and effort.`,
+        more: `Today New thread has no model or effort at all (only Fork does). All options add them behind a click. Previews show the closed state; the second tab shows the panel open.`,
+        options: [
+            { key: `A`, star: true, label: `Hint in the pill`, info: `The agent pill always shows a muted "default model · default effort" (or the picked values). Click opens one panel: agents on the left, model and effort on the right.`, pros: [ `Always know what runs`, `One place for all three` ], cons: [ `Wider pill` ], view: () => with_sheet( { layout: `A` } ), alt: { label: `panel open`, view: () => with_sheet( { layout: `A`, panel: `agent` } ) } },
+            { key: `B`, label: `Hint only when changed`, info: `The pill says just "Claude" until you change model or effort; then it reads "Claude opus · high". Same panel.`, pros: [ `Quietest default` ], cons: [ `Defaults are invisible` ], view: () => with_sheet( { layout: `A`, agent_ui: `B` } ), alt: { label: `changed`, view: () => with_sheet( { layout: `A`, agent_ui: `B`, changed: true } ) } },
+            { key: `C`, label: `Two pills`, info: `Agent ▾ and a separate "Model & effort ▾" pill.`, pros: [ `Explicit` ], cons: [ `Two controls for one choice`, `Busier bar` ], view: () => with_sheet( { layout: `A`, agent_ui: `C` } ) },
+        ],
+    },
+    {
+        id: `switches`,
+        title: `YOLO, Clone, Loop, Docker, Devices`,
+        why: `★ <b>A, active-only line + Options</b>: you see what's on in plain words (YOLO · Clone); everything else lives in an Options popover with a one-line hint per switch.`,
+        more: `Devices' four kinds (Android, iOS, Mac, Windows) move inside the Devices row of the popover (or Devices ▾ in C) instead of a second chip row.`,
+        options: [
+            { key: `A`, star: true, label: `Active-only line + Options`, info: `Only switches that are on appear, as text with an icon. "Options" opens a popover with all switches as on/off rows with a short hint.`, pros: [ `Calmest`, `State still visible` ], cons: [ `Turning one on is 2 clicks` ], view: () => with_sheet( { layout: `A` } ), alt: { label: `Options open`, view: () => with_sheet( { layout: `A`, panel: `options` } ) } },
+            { key: `B`, label: `Icon toggles`, info: `Five small icon buttons; on = tinted. Name on hover or long-press.`, pros: [ `One click`, `Compact` ], cons: [ `Icons need learning`, `Hover-only labels` ], view: () => with_sheet( { layout: `A`, switches: `B` } ) },
+            { key: `C`, label: `Smaller chips`, info: `Today's chips at a smaller size; Devices becomes Devices ▾.`, pros: [ `Familiar`, `One click` ], cons: [ `Still a row of outlines` ], view: () => with_sheet( { layout: `A`, switches: `C` } ) },
+        ],
+    },
+    {
+        id: `mode`,
+        title: `Mode (Regular / Sandbox / Mudbox)`,
+        why: `★ <b>B, Advanced, but shown when not Regular</b>: out of the way as you asked, but a Sandbox thread still says so in the quiet line, so an odd mode is never hidden.`,
+        more: `Second tab of each option shows Sandbox picked.`,
+        options: [
+            { key: `A`, label: `Under Advanced`, info: `Mode moves to the top of Advanced. Nothing outside Advanced mentions it.`, pros: [ `Simplest` ], cons: [ `Sandbox can go unnoticed` ], view: () => with_sheet( { layout: `A`, mode: `A`, adv_open: true } ), alt: { label: `Sandbox picked`, view: () => with_sheet( { layout: `A`, mode: `A`, mode_value: `sandbox` } ) } },
+            { key: `B`, star: true, label: `Advanced, shown when not Regular`, info: `Mode lives under Advanced. If it is not Regular, a "Sandbox" token joins the quiet line and Advanced's summary.`, pros: [ `Out of the way`, `Odd modes stay visible` ], cons: [], view: () => with_sheet( { layout: `A`, mode: `B`, adv_open: true } ), alt: { label: `Sandbox picked`, view: () => with_sheet( { layout: `A`, mode: `B`, mode_value: `sandbox` } ) } },
+            { key: `C`, label: `Keep visible`, info: `A small segmented control above the switches, as today but compact.`, pros: [ `One click` ], cons: [ `Clutter you rarely use` ], view: () => with_sheet( { layout: `A`, mode: `C` } ) },
+        ],
+    },
+]
+
+// ── State, saved to Babysit on every change ─────────────────────────
+const state = { picks: {}, comments: {}, overall: `` }
+
+const save = () => {
+    parent.postMessage( { type: `babysit:save`, state }, `*` )
+    const n = Object.keys( state.picks ).filter( id => [].concat( state.picks[ id ] ).length ).length
+    const total = DECISIONS.filter( d => d.id ).length
+    document.getElementById( `saved` ).textContent = n ? `${ n } of ${ total } decided · saved, press Submit above when done` : `No picks yet`
+}
+
+const as_text = () => DECISIONS.filter( d => d.id ).map( d => {
+    const pick = [].concat( state.picks[ d.id ] || [] )
+    const names = pick.map( key => key === `skip` ? `Skip` : `${ key } (${ d.options.find( o => o.key === key )?.label })` )
+    return `${ d.title }: ${ names.join( `, ` ) || `—` }${ state.comments[ d.id ] ? `\n  note: ${ state.comments[ d.id ] }` : `` }`
+} ).join( `\n` ) + ( state.overall ? `\nOverall: ${ state.overall }` : `` )
+
+// ── Render ──────────────────────────────────────────────────────────
+const fit = stage => {
+    const scaler = stage.querySelector( `.scaler` )
+    const scale = stage.clientWidth / 1200
+    scaler.style.transform = `scale(${ scale })`
+    stage.style.height = `${ 760 * scale }px`
+}
+
+const help = ( title, text ) => {
+    const dialog = document.getElementById( `help` )
+    dialog.querySelector( `h3` ).textContent = title
+    dialog.querySelector( `p` ).textContent = text
+    dialog.showModal()
+}
+
+const root = document.getElementById( `decisions` )
+
+DECISIONS.forEach( d => {
+
+    if( d.part ) return root.insertAdjacentHTML( `beforeend`, `<div class="part">${ d.part }</div>` )
+
+    // Preview tabs: every option, plus alternate states
+    const tabs = d.options.flatMap( o => [ { o, label: o.preview_only ? o.label : `${ o.key }${ o.star ? ` ★` : `` } · ${ o.label }`, view: o.view } ]
+        .concat( o.alt ? [ { o, label: `${ o.key } · ${ o.alt.label }`, view: o.alt.view } ] : [] ) )
+    const pickable = d.options.filter( o => !o.preview_only )
+
+    const section = document.createElement( `section` )
+    section.className = `decision`
+    section.innerHTML = `
+        <h2>${ d.title }${ d.sub ? `<small>${ d.sub }</small>` : `` }</h2>
+        <p class="why">${ d.why }</p>
+        <details class="more"><summary>More detail</summary><div>${ d.more }</div></details>
+        ${ d.id === `extras` ? `` : `<div class="tabs" role="tablist">${ tabs.map( ( t, i ) => `<button role="tab" type="button" aria-selected="${ i === 0 }" data-tab="${ i }">${ t.label }</button>` ).join( `` ) }</div>
+        <div class="stage"><div class="scaler"></div></div>` }
+        <div class="cards">
+            ${ pickable.map( o => `<div class="card" role="button" tabindex="0" aria-pressed="false" data-key="${ o.key }">
+                <div class="head"><span class="check">${ ic( `check` ) }</span><b>${ d.multi ? `` : `${ o.key } · ` }${ o.label }</b>${ o.star ? `<span class="rec">★ recommended</span>` : `` }</div>
+                <button class="info" type="button" aria-label="About ${ o.label }">i</button>
+                <ul>${ o.pros.map( p => `<li class="pro"><span>+</span><span>${ p }</span></li>` ).join( `` ) }${ o.cons.map( c => `<li class="con"><span>−</span><span>${ c }</span></li>` ).join( `` ) }</ul>
+            </div>` ).join( `` ) }
+            ${ d.multi ? `` : `<div class="card skip" role="button" tabindex="0" aria-pressed="false" data-key="skip"><div class="head"><span class="check">${ ic( `check` ) }</span><b>Skip</b></div><ul><li><span></span><span>${ d.part === undefined && DECISIONS.indexOf( d ) < 6 ? `Don't build this part` : `Keep it as it is now` }</span></li></ul></div>` }
+        </div>
+        <div class="comment"><textarea placeholder="Comment (optional)"></textarea></div>`
+    root.append( section )
+
+    // Preview switching
+    const stage = section.querySelector( `.stage` )
+    const show = i => {
+        section.querySelectorAll( `[role=tab]` ).forEach( ( b, n ) => b.setAttribute( `aria-selected`, n === i ) )
+        stage.querySelector( `.scaler` ).innerHTML = tabs[ i ].view()
+        lucide.createIcons()
+    }
+    if( stage ) {
+        section.querySelectorAll( `[role=tab]` ).forEach( b => b.addEventListener( `click`, () => show( Number( b.dataset.tab ) ) ) )
+        show( 0 )
+        fit( stage )
+        new ResizeObserver( () => fit( stage ) ).observe( stage )
+    }
+
+    // Picking: single choice, or any number for multi; a card also shows its preview
+    section.querySelectorAll( `.card` ).forEach( el => {
+        const toggle = () => {
+            const key = el.dataset.key
+            if( d.multi ) {
+                const list = new Set( state.picks[ d.id ] || [] )
+                list.has( key ) ? list.delete( key ) : list.add( key )
+                state.picks[ d.id ] = [ ...list ]
+            } else state.picks[ d.id ] = state.picks[ d.id ] === key ? undefined : key
+            if( !state.picks[ d.id ] ) delete state.picks[ d.id ]
+            section.querySelectorAll( `.card` ).forEach( c => c.setAttribute( `aria-pressed`, [].concat( state.picks[ d.id ] || [] ).includes( c.dataset.key ) ) )
+            const tab = tabs.findIndex( t => t.o.key === key )
+            if( stage && tab >= 0 ) show( tab )
+            save()
+        }
+        el.addEventListener( `click`, event => {
+            if( event.target.closest( `.info` ) ) return
+            toggle()
+        } )
+        el.addEventListener( `keydown`, event => {
+            if( event.key !== `Enter` && event.key !== ` ` ) return
+            event.preventDefault()
+            toggle()
+        } )
+        const info = el.querySelector( `.info` )
+        if( info ) info.addEventListener( `click`, () => {
+            const option = pickable.find( o => o.key === el.dataset.key )
+            help( option.label, option.info )
+        } )
+    } )
+
+    section.querySelector( `.comment textarea` ).addEventListener( `input`, event => {
+        state.comments[ d.id ] = event.target.value
+        if( !event.target.value ) delete state.comments[ d.id ]
+        save()
+    } )
+
+} )
+
+document.querySelector( `[data-overall]` ).addEventListener( `input`, event => {
+    state.overall = event.target.value
+    save()
+} )
+
+document.getElementById( `copy` ).addEventListener( `click`, async () => {
+    const button = document.getElementById( `copy` )
+    try {
+        await navigator.clipboard.writeText( as_text() )
+        button.textContent = `Copied`
+    } catch {
+        // Sandboxed frames may refuse the clipboard: show the text to copy by hand
+        help( `Your decisions`, as_text() )
+    }
+} )
+
+lucide.createIcons()
+</script>
+</body>
+</html>

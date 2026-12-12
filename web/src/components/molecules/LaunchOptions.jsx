@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Box, ChevronDown, Copy, FileX, History, Laptop, Monitor, MonitorSmartphone, Repeat, Server, Smartphone, X, Zap } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Box, Check, ChevronDown, Copy, FileX, History, Laptop, Monitor, MonitorSmartphone, Repeat, Server, Shield, Smartphone, X, Zap } from 'lucide-react'
 import styled from 'styled-components'
 import { Chip } from '../atoms/Chip.jsx'
 import { Meter } from '../atoms/Meter.jsx'
@@ -29,9 +29,36 @@ const Chips = styled.div`
     flex-wrap: wrap;
     gap: 0.5rem;
 
-    /* Kind chips follow Devices after a hairline, wrapping as one group */
-    > span { align-items: center; display: inline-flex; flex-wrap: wrap; gap: 0.5rem; }
-    > span > hr { align-self: stretch; border: 0; border-left: 1px solid var(--line); margin: 0.25rem 0.125rem; }
+    /* Quiet, compact pills: the message is the hero of the sheet */
+    > button, > div > button { min-height: 1.75rem; padding: 0 0.625rem; }
+`
+
+// Devices ▾: the kinds live in a small list under the chip, not a second chip row
+const DeviceBox = styled.div`
+    position: relative;
+
+    > button svg:last-child { margin-left: -0.125rem; }
+    > [role='menu'] {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 0.5rem;
+        box-shadow: 0 10px 28px rgb(0 0 0 / 14%);
+        display: grid;
+        left: 0;
+        min-width: 12rem;
+        padding: 0.25rem;
+        position: absolute;
+        top: calc(100% + 0.25rem);
+        z-index: 3;
+    }
+    > [role='menu'] button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: flex; font: inherit; font-size: 0.875rem; gap: 0.5rem; min-height: 2.25rem; padding: 0 0.5rem; text-align: left; }
+    > [role='menu'] button:hover, > [role='menu'] button:focus-visible { background: var(--hover); outline: none; }
+    > [role='menu'] button svg { color: var(--muted); height: 1rem; width: 1rem; }
+    > [role='menu'] button[aria-checked='true'] > span:first-child { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+    > [role='menu'] hr { border: 0; border-top: 1px solid var(--line); margin: 0.25rem 0; }
+    /* Checkbox: empty off, filled on */
+    > [role='menu'] button > span:first-child { align-items: center; border: 1.5px solid var(--border); border-radius: 0.25rem; display: inline-flex; height: 1rem; justify-content: center; width: 1rem; }
+    > [role='menu'] button > span:first-child svg { color: inherit; height: 0.75rem; width: 0.75rem; }
 `
 
 const Hint = styled.p`
@@ -215,6 +242,77 @@ function PortsInput( { ports, change, disabled } ) {
 }
 
 /**
+ * Devices ▾: one pill (on while any kind is), its list holds every kind plus
+ * All. The list stays open while picking; outside tap or Escape closes it.
+ * @param {Object} props
+ * @param {Object} props.options
+ * @param {Function} props.change - Receives the next options
+ * @param {string} [props.disabled] - Reason, shown by the hint line instead of opening
+ * @param {Function} props.hint - Shows the Devices hint
+ */
+function DevicesMenu( { options, change, disabled, hint } ) {
+
+    const [ open, set_open ] = useState( false )
+    const ref = useRef( null )
+    const trigger_ref = useRef( null )
+    const all = all_devices( options )
+    const count = device_count( options )
+
+    // Outside pointer-down closes. Escape closes the list without closing the sheet, wherever
+    // focus is (captured before the dialog sees it: a tapped item may not hold focus)
+    useEffect( () => {
+        if( !open ) return
+        const outside = event => !ref.current?.contains( event.target ) && set_open( false )
+        const escape = event => {
+            if( event.key !== `Escape` ) return
+            event.preventDefault()
+            event.stopPropagation()
+            set_open( false )
+            trigger_ref.current?.focus()
+        }
+        document.addEventListener( `pointerdown`, outside )
+        document.addEventListener( `keydown`, escape, true )
+        return () => {
+            document.removeEventListener( `pointerdown`, outside )
+            document.removeEventListener( `keydown`, escape, true )
+        }
+    }, [ open ] )
+
+    const flip = key => change( { ...options, [ key ]: !options[ key ] } )
+
+    return <DeviceBox ref={ ref }>
+        <Chip
+            aria-expanded={ open }
+            aria-haspopup="menu"
+            count={ count && !all ? `${ count }/4` : undefined }
+            disabled={ disabled }
+            hint={ hint }
+            icon={ MonitorSmartphone }
+            label={ <>Devices<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></> }
+            on={ count > 0 }
+            ref={ trigger_ref }
+            toggle={ () => {
+                set_open( !open )
+                hint()
+            } }
+        />
+        { open && <div aria-label="Devices" role="menu">
+            <button aria-checked={ all } onClick={ () => change( toggle_devices( options ) ) } role="menuitemcheckbox" type="button">
+                <span>{ all && <Check aria-hidden="true" strokeWidth={ 2 } /> }</span>All devices
+            </button>
+            <hr />
+            { DEVICE_KINDS.map( ( [ key, label ] ) => {
+                const Icon = KIND_ICONS[ key ]
+                return <button aria-checked={ options[ key ] } key={ key } onClick={ () => flip( key ) } role="menuitemcheckbox" type="button">
+                    <span>{ options[ key ] && <Check aria-hidden="true" strokeWidth={ 2 } /> }</span><Icon aria-hidden="true" strokeWidth={ 1.5 } />{ label }
+                </button>
+            } ) }
+        </div> }
+    </DeviceBox>
+
+}
+
+/**
  * Switch chips (common, always visible) and an Advanced disclosure (rarer
  * flags, ports, env groups, account, DNS). Shared by New thread and restart.
  * @param {Object} props
@@ -251,52 +349,40 @@ export function LaunchOptions( { options, change, agent, restart = false, no_clo
         { ...extra }
     />
 
-    const all = all_devices( options )
-    const count = device_count( options )
     const show_env = env_groups.length > 0 && !options.ignore_host_agents_md
     const chosen = accounts.find( entry => entry.account === options.account ) || auto_account( accounts )
     // A restart keeps a clone in regular mode and never offers Sandbox
     const modes = restart ? MODES.filter( ( [ value ] ) => value !== `sandbox` ) : MODES
     const show_mode = !no_mode && ( !restart || !options.clone )
+    // Mode is rare: it lives in Advanced, and only an unusual one shows up front
+    const mode_label = options.mode !== `regular` && MODES.find( ( [ value ] ) => value === options.mode )?.[ 1 ]
+
+    const toggle_advanced = () => {
+        // Folding drops an unparsed port draft (the field unmounts with it): it must not hold Launch unseen
+        if( expanded && options.ports_invalid ) set( { ports_invalid: false } )
+        set_expanded( !expanded )
+    }
 
     return <Wrap>
 
-        { show_mode && <Field><span>Mode</span><Segmented change={ mode => set( { mode } ) } label="Mode" options={ modes } value={ options.mode } /></Field> }
-
-        { /* Common: one tap each. Devices = every kind; kinds show while it isn't */ }
+        { /* Common: one tap each; Devices opens its kinds */ }
         <Chips aria-label="Switches" role="group">
+            { show_mode && mode_label && <Chip icon={ Shield } label={ mode_label } on title="Mode · change under Advanced" toggle={ () => set_expanded( true ) } /> }
             { chip( `yolo`, Zap ) }
             { !restart && !no_clone && chip( `clone`, Copy ) }
             { chip( `loop`, Repeat ) }
             { chip( `docker`, Box ) }
-            { rich && <Chip
-                count={ count && !all ? `${ count }/4` : undefined }
-                disabled={ disabled.devices }
-                hint={ () => set_hint( `devices` ) }
-                icon={ MonitorSmartphone }
-                label="Devices"
-                on={ all }
-                toggle={ () => {
-                    change( toggle_devices( options ) )
-                    set_hint( `devices` )
-                } }
-            /> }
-            { rich && !all && <span>
-                <hr aria-hidden="true" />
-                { DEVICE_KINDS.map( ( [ key ] ) => chip( key, KIND_ICONS[ key ] ) ) }
-            </span> }
+            { rich && <DevicesMenu change={ change } disabled={ disabled.devices } hint={ () => set_hint( `devices` ) } options={ options } /> }
         </Chips>
         <div aria-live="polite">{ hint && <Hint><b>{ LABELS[ hint ] }</b> · { disabled[ hint ] || HINTS[ hint ] }</Hint> }</div>
 
         <Advanced>
-            <button aria-controls="launch-advanced" aria-expanded={ expanded } onClick={ () => {
-                // Folding drops an unparsed port draft (the field unmounts with it): it must not hold Launch unseen
-                if( expanded && options.ports_invalid ) set( { ports_invalid: false } )
-                set_expanded( !expanded )
-            } } type="button">
-                <b>Advanced</b><span>{ [ ...lead_summary, advanced_summary( options ) ].filter( Boolean ).join( ` · ` ) }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
+            <button aria-controls="launch-advanced" aria-expanded={ expanded } onClick={ toggle_advanced } type="button">
+                <b>Advanced</b><span>{ [ show_mode && mode_label, ...lead_summary, advanced_summary( options ) ].filter( Boolean ).join( ` · ` ) }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
             </button>
             { expanded && <div id="launch-advanced">
+
+                { show_mode && <Field><span>Mode</span><Segmented change={ mode => set( { mode } ) } label="Mode" options={ modes } value={ options.mode } /></Field> }
 
                 { lead }
 

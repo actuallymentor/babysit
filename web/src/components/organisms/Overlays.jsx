@@ -10,6 +10,7 @@ import { NoteText } from '../molecules/NoteText.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { ArtifactViewer, ArtifactsSheet, PublicDialog } from './Artifacts.jsx'
 import { ForkSheet, NewThreadSheet } from './NewThreadSheet.jsx'
+import { GroupMessageSheet } from './GroupMessageSheet.jsx'
 import { Palette } from './Palette.jsx'
 import { PromptsSheet } from './PromptsSheet.jsx'
 import { RestartSheet } from './RestartSheet.jsx'
@@ -532,7 +533,8 @@ export function Overlays() {
 
     return <>
         { /* Keyed: one fork's sheet never carries over into another's */ }
-        { ui.sheet && ( ui.sheet.fork ? <ForkSheet fork={ ui.sheet.fork } key={ ui.sheet.fork } /> : <NewThreadSheet prefill={ ui.sheet } /> ) }
+        { ui.sheet && ( ui.sheet.fork ? <ForkSheet fork={ ui.sheet.fork } key={ ui.sheet.fork } /> : <NewThreadSheet key={ ui.sheet.group || `new` } prefill={ ui.sheet } /> ) }
+        { ui.group_message && <GroupMessageSheet group={ ui.group_message } key={ ui.group_message } /> }
         { ui.palette && <Palette /> }
         { ui.help && <Help /> }
         { ui.prompts && <PromptsSheet /> }

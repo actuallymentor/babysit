@@ -2,10 +2,11 @@ import { useState } from 'react'
 import { Archive, Check, CircleCheck, Plus } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
+import { GroupCard } from '../molecules/GroupCard.jsx'
 import { ThreadCard } from '../molecules/ThreadCard.jsx'
 import { archive, mark_read } from '../../modules/actions.js'
 import { set_ui } from '../../modules/store.js'
-import { column_of, use_model } from '../../modules/triage.js'
+import { board_items, column_of, use_model } from '../../modules/triage.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { use_swipe } from '../../hooks/use_swipe.js'
 
@@ -87,17 +88,20 @@ export const board_column = row => {
 /**
  * The status columns: needs / working / idle, read-only, no drag.
  * Loops join only when toggled in (+ Loops). An empty column stays empty.
+ * Thread groups show as one card holding their agents' cards.
  */
 export function BoardColumns() {
     const model = use_model()
+    const columns = Object.fromEntries( BOARD_COLUMNS.map( column => [ column, column === `needs` ? model.needs : model.board.filter( row => board_column( row ) === column ) ] ) )
+    const items = board_items( columns, BOARD_COLUMNS )
     return <Columns>
-        { BOARD_COLUMNS.map( column => {
-            const rows = column === `needs` ? model.needs : model.board.filter( row => board_column( row ) === column )
-            return <Column aria-label={ COLUMN_TITLES[ column ] } key={ column }>
-                <h2>{ COLUMN_TITLES[ column ] } · { rows.length }</h2>
-                { rows.map( row => <ThreadCard key={ row.thread_id } row={ row } /> ) }
-            </Column>
-        } ) }
+        { BOARD_COLUMNS.map( column => <Column aria-label={ COLUMN_TITLES[ column ] } key={ column }>
+            { /* Needs you counts what needs you; the others count the threads they show (a group's siblings sit with it) */ }
+            <h2>{ COLUMN_TITLES[ column ] } · { column === `needs` ? columns.needs.length : items[ column ].reduce( ( total, item ) => total + ( item.group ? item.rows.length : 1 ), 0 ) }</h2>
+            { items[ column ].map( item => item.group
+                ? <GroupCard group={ item.group } key={ item.key } rows={ item.rows } />
+                : <ThreadCard key={ item.thread_id } row={ item } /> ) }
+        </Column> ) }
     </Columns>
 }
 
