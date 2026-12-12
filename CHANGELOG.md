@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.50.0 — 2026-12-12
+
+Web 0.76.0.
+
+### Changed
+- Codex: no model pin; Codex picks its own newest default (`gpt-6.3-astra` today), or the `model` in `~/.codex/config.toml`. The old `gpt-6-astra` pin was the GPT-6.0 slug and skipped 6.2/6.3 Astra. Threads launched before 2.50 keep `gpt-6-astra` on restart/recover/fork
+- Codex containers skip the new-model intro for every model in the host's Codex catalog cache
+- Web thread header names the model the agent's footer shows when the launch had no model flag
+
+### Added
+- Web fork sheet: Codex model suggestions from the host's Codex catalog cache, in Codex's order (`fleet.models`)
+
 ## 2.49.3 — 2026-12-12
 
 Web 0.75.3.

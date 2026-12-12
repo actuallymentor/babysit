@@ -51,7 +51,8 @@ export const EFFORTS = {
 }
 export const MODELS = {
     claude: [ `opus`, `sonnet`, `haiku`, `fable`, `opus[1m]`, `sonnet[1m]` ],
-    codex: [ `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-astra`, `gpt-5.6-sol` ],
+    // Fallback only: hosts publish Codex's own catalog (fleet.models.codex)
+    codex: [ `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra` ],
     antigravity: [ `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `claude-opus-5-5`, `claude-sonnet-5-5` ],
     opencode: [ `openai/gpt-5.6-sol`, `openrouter/openai/gpt-5.6-sol`, `opencode/glm-5.3-flash-free` ],
 }

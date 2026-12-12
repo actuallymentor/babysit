@@ -820,7 +820,10 @@ function ModelPicker( { id, agent, value, change, placeholder, valid, inline = f
         set_show_all( false )
     }, [ agent ] )
 
-    const suggestions = MODELS[ agent ] || []
+    // The host's live catalog (Codex's own, newest first) beats the built-in list
+    const { fleet } = use_model()
+    const published = fleet?.models?.[ agent ]
+    const suggestions = published?.length ? published : MODELS[ agent ] || []
     const trimmed = value.trim()
     const query = trimmed.toLowerCase()
     // Picking an already-suggested value or toggling via the chevron still shows the full list

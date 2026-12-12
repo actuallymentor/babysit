@@ -50,7 +50,7 @@ docker compose -f examples/compose.web.local.yml up --build -d   # → http://12
 
 More: [Web app](#web-app) · [Flags](#flags) · [Supervision](#supervision) · [Configuration](#configuration--storage)
 
-Defaults: Codex `gpt-6-astra` / `medium`; Claude `default` / `medium` (`--model best` = Fable, smaller weekly cap). Unknown flags pass through to the agent (`babysit claude --model sonnet --effort high`); explicit flags win.
+Defaults: Codex picks its own newest model, or `model` from `~/.codex/config.toml` (no pin) / `medium`; Claude `default` / `medium` (`--model best` = Fable, smaller weekly cap). Unknown flags pass through to the agent (`babysit claude --model sonnet --effort high`); explicit flags win.
 
 ### Launcher
 

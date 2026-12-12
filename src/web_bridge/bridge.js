@@ -1,5 +1,6 @@
 import { get_agent } from '../agents/index.js'
 import { observe_pane, screen_view } from '../agents/screen_view.js'
+import { model_from_screen } from '../agents/model_screen.js'
 import { question_of } from '../threads/readiness.js'
 import { createHash, randomBytes } from 'crypto'
 import {
@@ -467,6 +468,8 @@ export const create_web_bridge = ( {
     let revision = 0
     let detail_seen = null
     let current_activity = `running`
+    // The model the agent's own footer names: covers launches without a model flag (Codex 2.45+)
+    let screen_model = null
     let request_directory = null
     let container = null
     let container_read_at = -Infinity
@@ -593,7 +596,8 @@ export const create_web_bridge = ( {
         // repo | workspace | folder, as stored at launch (the web groups workspace threads apart)
         workspace_kind: session_workspace_kind( session ),
         ...launch_facts,
-        // A mid-session `babysit model` / `babysit effort` switch beats the launch flag
+        // What the screen says beats the launch flag; a `babysit model` / `babysit effort` switch beats both
+        ...screen_model && { model: screen_model },
         ...live_settings(),
         account: listing.account,
         container,
@@ -841,6 +845,7 @@ export const create_web_bridge = ( {
                 revision += 1
             }
             current_activity = [ `idle`, `waiting` ].includes( activity ) ? activity : `running`
+            screen_model = setting_label( model_from_screen( session.agent, output ) ) || screen_model
             read_container()
             await read_listing()
             offer_account_usage()
