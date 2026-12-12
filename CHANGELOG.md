@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.48.0 — 2026-12-12
+
+Web 0.74.0.
+
+### Changed
+- Web: new app icon, a pram with a `>_` prompt on its side (favicon, home-screen and PWA icons)
+
 ## 2.47.2 — 2026-12-12
 
 Web 0.73.2.
