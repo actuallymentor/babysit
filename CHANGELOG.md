@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.49.1 — 2026-12-12
+
+Web 0.75.1.
+
+### Fixed
+- Thread search: hits on messages queued while a turn runs, and on messages in front of an older muted fold, land instead of doing nothing
+- Thread search: a reply hit lands in the reply, not on the same word in the prompt; hits sort strictly newest first; "type more" shows only when results were cut; link URLs no longer match
+- Thread search: a thread with history only on the host says search covers the loaded history
+
 ## 2.49.0 — 2026-12-12
 
 Thread-wide search. Web 0.75.0.

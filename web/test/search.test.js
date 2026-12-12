@@ -1,53 +1,81 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { SEARCH_LIMIT, search_flow } from '../src/modules/search.js'
+import { SEARCH_LIMIT, index_flow, search_index } from '../src/modules/search.js'
 import { timeline_items, turn_cards } from '../src/modules/flow.js'
 
 const key_of = item => item.id || `${ item.kind }-${ item.at }`
 
 const entries = [
     { id: `u1`, kind: `user`, at: 1, text: `Find the flaky test` },
-    { id: `r1`, kind: `reply`, at: 2, text: `The **flaky** test was a race in the bridge sweep.` },
+    { id: `r1`, kind: `reply`, at: 2, text: `The **flaky** test was a race in the [bridge sweep](https://example.com/sweep).` },
     { id: `e1`, kind: `event`, at: 3, text: `Session restarted` },
     { id: `a1`, kind: `ask`, at: 4, text: `Should I bump the timeout?`, meta: { ask_id: `x` } },
     { id: `u2`, kind: `user`, at: 5, text: `Not answered yet: check the timeout` },
 ]
 
-const nodes = () => {
-    const { flow, open } = turn_cards( timeline_items( entries ) )
-    return [ ...flow, ...open ]
+const index = ( muted = () => false, source = entries ) => {
+    const { flow, open } = turn_cards( timeline_items( source ), { muted } )
+    return index_flow( [ ...flow, ...open ], key_of )
 }
+const find = ( query, built = index() ) => search_index( built, query ).hits
 
 
 test( `hits point at the node that renders the text, newest first`, () => {
 
-    const hits = search_flow( nodes(), `timeout`, key_of )
-    assert.deepEqual( hits.map( hit => [ hit.key, hit.kind ] ), [ [ `u2`, `prompt` ], [ `a1`, `ask` ] ] )
+    assert.deepEqual( find( `timeout` ).map( hit => [ hit.key, hit.kind ] ), [ [ `u2`, `prompt` ], [ `a1`, `ask` ] ] )
 
-    // A prompt lives on the turn card that answered it
-    const flaky = search_flow( nodes(), `FLAKY`, key_of )
-    assert.deepEqual( flaky.map( hit => [ hit.key, hit.kind ] ), [ [ `r1`, `prompt` ], [ `r1`, `reply` ] ] )
+    // A prompt lives on the turn card that answered it, below its (newer) reply
+    assert.deepEqual( find( `FLAKY` ).map( hit => [ hit.node, hit.key, hit.kind ] ), [ [ `r1`, `r1`, `reply` ], [ `r1`, `r1`, `prompt` ] ] )
 
-    assert.deepEqual( search_flow( nodes(), `restarted`, key_of ).map( hit => hit.key ), [ `events-e1` ] )
+    assert.deepEqual( find( `restarted` ).map( hit => hit.key ), [ `events-e1` ] )
 
 } )
 
-test( `snippets read as plain words around the match`, () => {
+test( `a prompt in front of a muted fold lands on its bubble but pages by the fold`, () => {
 
-    const [ , reply ] = search_flow( nodes(), `flaky`, key_of )
+    const source = [
+        { id: `u1`, kind: `user`, at: 1, text: `idle check please` },
+        { id: `r1`, kind: `reply`, at: 2, text: `idle` },
+    ]
+    const [ hit ] = find( `check please`, index( text => text === `idle`, source ) )
+    assert.equal( hit.key, `u1` )
+    assert.notEqual( hit.node, hit.key )
+
+} )
+
+test( `missing or equal times keep the stream's order, newest first`, () => {
+
+    const nodes = [
+        { id: `a`, kind: `ask`, text: `same word` },
+        { id: `b`, kind: `ask`, text: `same word` },
+        { id: `c`, kind: `ask`, at: 5, text: `same word` },
+        { id: `d`, kind: `ask`, at: 5, text: `same word` },
+    ]
+    const { hits } = search_index( index_flow( nodes, key_of ), `same` )
+    assert.deepEqual( hits.map( hit => hit.key ), [ `d`, `c`, `b`, `a` ] )
+
+} )
+
+test( `snippets read as plain words around the match, links as their text`, () => {
+
+    const [ reply ] = find( `flaky` )
     assert.deepEqual( reply.snippet, { before: `The `, match: `flaky`, after: ` test was a race in the bridge sweep.` } )
+    assert.deepEqual( find( `example.com` ), [] )
 
     const long = [ { id: `r`, kind: `turn`, at: 1, prompts: [], reply: { text: `${ `a`.repeat( 100 ) } needle ${ `b`.repeat( 100 ) }` } } ]
-    const [ hit ] = search_flow( long, `needle`, key_of )
+    const [ hit ] = search_index( index_flow( long, key_of ), `needle` ).hits
     assert.ok( hit.snippet.before.startsWith( `…` ) && hit.snippet.after.endsWith( `…` ) )
 
 } )
 
-test( `short queries find nothing and long result lists stop at the limit`, () => {
+test( `short queries find nothing; capped only when results were cut`, () => {
 
-    assert.deepEqual( search_flow( nodes(), ` t `, key_of ), [] )
+    assert.deepEqual( search_index( index(), ` t ` ), { hits: [], capped: false } )
 
-    const many = Array.from( { length: SEARCH_LIMIT + 10 }, ( _, index ) => ( { id: `r${ index }`, kind: `turn`, at: index, prompts: [], reply: { text: `same words` } } ) )
-    assert.equal( search_flow( many, `words`, key_of ).length, SEARCH_LIMIT )
+    const turns = count => index_flow( Array.from( { length: count }, ( _, at ) => ( { id: `r${ at }`, kind: `turn`, at, prompts: [], reply: { text: `same words` } } ) ), key_of )
+    assert.equal( search_index( turns( SEARCH_LIMIT ), `words` ).capped, false )
+    const many = search_index( turns( SEARCH_LIMIT + 10 ), `words` )
+    assert.equal( many.hits.length, SEARCH_LIMIT )
+    assert.equal( many.capped, true )
 
 } )

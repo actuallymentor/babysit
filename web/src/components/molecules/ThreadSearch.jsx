@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Bot, FileText, MessageCircleQuestion, Search, ServerCog, UserRound } from 'lucide-react'
 import styled from 'styled-components'
 import { Sheet } from '../atoms/Sheet.jsx'
-import { SEARCH_LIMIT, search_flow } from '../../modules/search.js'
+import { SEARCH_LIMIT, index_flow, search_index } from '../../modules/search.js'
 import { clock } from '../../modules/format.js'
 
 const Field = styled.label`
@@ -65,19 +65,22 @@ const KIND_ICONS = { reply: Bot, prompt: UserRound, event: ServerCog, ask: Messa
  * @param {Object} props
  * @param {Object[]} props.nodes - Flow nodes, then unanswered prompts, oldest first
  * @param {Function} props.key_of - Node → the key the timeline renders it under
- * @param {Function} props.pick - `( key, query )`: open and scroll to that node
+ * @param {Function} props.pick - `( hit, query )`: open and scroll to that hit
+ * @param {boolean} [props.truncated] - Older entries live only on the host: say what search covers
  * @param {Function} props.close - Closes the sheet
  */
-export function ThreadSearch( { nodes, key_of, pick, close } ) {
+export function ThreadSearch( { nodes, key_of, pick, close, truncated = false } ) {
 
     const [ query, set_query ] = useState( `` )
-    const hits = useMemo( () => search_flow( nodes, query, key_of ), [ nodes, query, key_of ] )
+    // Built once per stream change: a keystroke only scans
+    const index = useMemo( () => index_flow( nodes, key_of ), [ nodes, key_of ] )
+    const { hits, capped } = useMemo( () => search_index( index, query ), [ index, query ] )
     const typed = query.trim().length >= 2
 
     // Enter takes the newest hit
     const submit = event => {
         event.preventDefault()
-        if( hits[ 0 ] ) pick( hits[ 0 ].key, query )
+        if( hits[ 0 ] ) pick( hits[ 0 ], query )
     }
 
     return <Sheet close={ close } title="Search thread" width="40rem">
@@ -88,14 +91,15 @@ export function ThreadSearch( { nodes, key_of, pick, close } ) {
             </Field>
         </form>
 
-        { typed && !hits.length && <Quiet role="status">Nothing in this thread matches.</Quiet> }
-        { hits.length >= SEARCH_LIMIT && <Quiet>Newest { SEARCH_LIMIT } matches: type more to narrow.</Quiet> }
+        { typed && !hits.length && <Quiet role="status">{ truncated ? `Nothing in the loaded history matches.` : `Nothing in this thread matches.` }</Quiet> }
+        { truncated && !typed && <Quiet>Searches the loaded history; older entries live on the host.</Quiet> }
+        { capped && <Quiet>Newest { SEARCH_LIMIT } matches: type more to narrow.</Quiet> }
 
         { hits.length > 0 && <Hits aria-label="Search results">
             { hits.map( ( hit, index ) => {
                 const Icon = KIND_ICONS[ hit.kind ] || Bot
                 return <li key={ `${ hit.key }-${ index }` }>
-                    <button onClick={ () => pick( hit.key, query ) } type="button">
+                    <button onClick={ () => pick( hit, query ) } type="button">
                         <Icon aria-label={ hit.kind } strokeWidth={ 1.5 } />
                         <span>{ hit.snippet.before }<mark>{ hit.snippet.match }</mark>{ hit.snippet.after }</span>
                         <time>{ clock( hit.at ) }</time>

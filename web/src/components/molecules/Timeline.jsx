@@ -36,7 +36,7 @@ const List = styled.ol`
     article { max-width: none; }
 
     /* A search hit: clamped text lets go so the match shows, the node flashes once */
-    li[data-found] p { -webkit-line-clamp: unset !important; display: block !important; }
+    li[data-found] p, p[data-found] { -webkit-line-clamp: unset !important; display: block !important; }
     li[data-found] { animation: ${ found_flash } 2.4s ease-out; border-radius: 0.75rem; }
 `
 
@@ -517,10 +517,12 @@ function Delivery( { at, send, resend, drop, latest } ) {
 }
 
 /** Prompt lines on a card: who sent it, then what. */
-const Prompts = ( { prompts } ) => prompts.map( prompt => {
+// `landing`: each prompt is a search target of its own (the running card's prompts are no flow node)
+const Prompts = ( { prompts, landing = false, found = null } ) => prompts.map( prompt => {
     // A thread message shows its sender in the label, not the host's prefix
     const text = thread_message_text( prompt.text, prompt.source )
-    return <Quote key={ prompt.id || prompt.at } title={ text }><b>{ prompt.source === `thread` ? `From ${ thread_sender( prompt.meta ) }:` : SOURCE_LABELS[ prompt.source ] }</b> { text }</Quote>
+    const node = landing ? key_of( prompt ) : undefined
+    return <Quote data-found={ node && node === found || undefined } data-node={ node } key={ prompt.id || prompt.at } title={ text }><b>{ prompt.source === `thread` ? `From ${ thread_sender( prompt.meta ) }:` : SOURCE_LABELS[ prompt.source ] }</b> { text }</Quote>
 } )
 
 // A muted message's sender in the folded list: `You:` style labels, colon dropped
@@ -649,13 +651,14 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
     const search_nodes = useMemo( () => [ ...flow, ...unanswered ], [ flow, unanswered ] )
     const [ found, set_found ] = useState( null )
 
-    // A hit: page back far enough to render it, open it, stop following, close the sheet
-    const pick = ( key, query ) => {
-        const index = flow.findIndex( node => key_of( node ) === key )
+    // A hit: page back far enough to render its node, open it, stop following, close the sheet.
+    // Unanswered prompts are no flow node: they always render, nothing to page
+    const pick = ( { node, key, kind }, query ) => {
+        const index = flow.findIndex( item => key_of( item ) === node )
         if( index >= 0 && flow.length - index > size ) set_limit( flow.length - index )
-        set_open( current => ( { ...current, [ key ]: true } ) )
+        set_open( current => ( { ...current, [ node ]: true } ) )
         hold?.()
-        set_found( { key, query, at: Date.now() } )
+        set_found( { key, kind, query, at: Date.now() } )
         end_search?.()
     }
 
@@ -666,7 +669,9 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             const nodes = [ ...document.querySelectorAll( `[data-node="${ CSS.escape( found.key ) }"]` ) ]
             const ranges = nodes.flatMap( node => match_ranges( node, found.query ) )
             if( globalThis.CSS?.highlights && globalThis.Highlight ) CSS.highlights.set( `thread-search`, new Highlight( ...ranges ) )
-            const target = ranges[ 0 ]?.startContainer.parentElement || nodes[ 0 ]
+            // A reply hit lands in the reply, not on the same word in the prompt above it
+            const in_reply = found.kind === `reply` && ranges.find( range => range.startContainer.parentElement.closest( `[data-testid="markdown-message"]` ) )
+            const target = ( in_reply || ranges[ 0 ] )?.startContainer.parentElement || nodes[ 0 ]
             // Opening the card grew the stream at the bottom: scroll anchoring may have re-pinned it
             // since the pick, so let go again. Instant: a smooth scroll's first steps read as "at the bottom"
             hold?.()
@@ -856,12 +861,12 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             { /* A turn with no card yet (fresh thread, or new prompts): a small live card */ }
             { /* With a rail, prompts and plan come first so the working line closes the card */ }
             { live && !live_key && <Card aria-label="Running turn" data-live="true">
-                { railed && <><Prompts prompts={ live_prompts } />{ rail }</> }
+                { railed && <><Prompts found={ found?.key } landing prompts={ live_prompts } />{ rail }</> }
                 <Row>
                     <WorkingLine from={ live_from } live={ live } railed={ railed } />
                     <Terminal live={ live } />
                 </Row>
-                { !railed && <Prompts prompts={ live_prompts } /> }
+                { !railed && <Prompts found={ found?.key } landing prompts={ live_prompts } /> }
             </Card> }
 
             { /* Always mounted so screen readers hear the turn start */ }
@@ -872,7 +877,7 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
         { /* The stream's end: the jump pill retires once this is in view */ }
         <div aria-hidden="true" ref={ end_ref } />
 
-        { searching && <ThreadSearch close={ () => end_search?.() } key_of={ key_of } nodes={ search_nodes } pick={ pick } /> }
+        { searching && <ThreadSearch close={ () => end_search?.() } key_of={ key_of } nodes={ search_nodes } pick={ pick } truncated={ truncated } /> }
 
         { pill > 0 && jump_slot && createPortal( <Jump>
             <Button onClick={ jump } type="button">{ pill } new<ArrowDown aria-hidden="true" strokeWidth={ 1.5 } /></Button>

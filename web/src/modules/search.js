@@ -13,9 +13,11 @@ export const SEARCH_LIMIT = 50
 
 // Markdown punctuation a person never reads: the snippet shows the words
 const MARKUP = /(```|~~~|\*\*|__|`|^#{1,6}\s|^\s*[-*+>]\s)/gm
+// Links read as their text: a URL is never on screen to land on
+const LINK = /!?\[([^\]]*)\]\([^)]*\)/g
 
 /** Markdown → one line of plain words. */
-const plain = text => ( text || `` ).replace( MARKUP, `` ).replace( /\s+/g, ` ` ).trim()
+const plain = text => ( text || `` ).replace( LINK, `$1` ).replace( MARKUP, `` ).replace( /\s+/g, ` ` ).trim()
 
 /**
  * A row's worth of text around the first match.
@@ -35,69 +37,83 @@ const snippet_of = ( text, index, length ) => {
 }
 
 /**
- * Every searchable text of one flow node, with the node it opens.
- * Muted nodes keep their own key for the replies they fold, while the
- * prompts in front of them are bubbles of their own.
- * @param {Object} node - Flow node from turn_cards
+ * Every searchable text of one flow node. `node` is the flow node to page
+ * back to and open; `key` the rendered element to land on. They differ only
+ * for the prompts in front of a muted fold, which are bubbles of their own.
+ * @param {Object} node - Flow node from turn_cards, or an unanswered prompt
  * @param {Function} key_of - Node → the key the timeline renders it under
- * @returns {{ key: string, kind: string, at: number|null, text: string }[]}
+ * @returns {{ node: string, key: string, kind: string, at: number|null, text: string }[]}
  */
 const texts_of = ( node, key_of ) => {
 
     const key = key_of( node )
     const at = node.at ?? null
+    const text_at = ( kind, item, target = key ) => ( { node: key, key: target, kind, at: item.at ?? at, text: item.text } )
 
     if( node.kind === `turn` ) return [
-        { key, kind: `reply`, at, text: node.entry_kind === `tldr` ? `${ node.text }\n${ node.reply?.text || `` }` : node.reply?.text || `` },
-        ...node.prompts.map( prompt => ( { key, kind: `prompt`, at: prompt.at ?? at, text: prompt.text } ) ),
+        { node: key, key, kind: `reply`, at, text: node.entry_kind === `tldr` ? `${ node.text }\n${ node.reply?.text || `` }` : node.reply?.text || `` },
+        ...node.prompts.map( prompt => text_at( `prompt`, prompt ) ),
     ]
 
-    if( node.kind === `events` ) return node.events.map( event => ( { key, kind: `event`, at: event.at ?? at, text: event.text } ) )
+    if( node.kind === `events` ) return node.events.map( event => text_at( `event`, event ) )
 
     if( node.kind === `muted` ) return [
-        ...node.prompts.map( prompt => ( { key: key_of( prompt ), kind: `prompt`, at: prompt.at ?? null, text: prompt.text } ) ),
-        ...( node.sent || [] ).map( said => ( { key, kind: `prompt`, at: said.at ?? null, text: said.text } ) ),
-        ...node.turns.map( turn => ( { key, kind: `reply`, at: turn.at ?? null, text: turn.reply?.text || turn.text } ) ),
+        ...node.prompts.map( prompt => text_at( `prompt`, prompt, key_of( prompt ) ) ),
+        ...( node.sent || [] ).map( said => text_at( `prompt`, said ) ),
+        ...node.turns.map( turn => text_at( `reply`, { at: turn.at, text: turn.reply?.text || turn.text } ) ),
     ]
 
-    if( node.kind === `ask` ) return [ { key, kind: `ask`, at, text: node.text } ]
-
-    if( node.kind === `artifact` ) return [ { key, kind: `artifact`, at, text: node.text } ]
+    if( node.kind === `ask` ) return [ text_at( `ask`, node ) ]
+    if( node.kind === `artifact` ) return [ text_at( `artifact`, node ) ]
 
     // Unanswered prompts arrive as bare user entries
-    if( node.kind === `user` ) return [ { key, kind: `prompt`, at, text: node.text } ]
+    if( node.kind === `user` ) return [ text_at( `prompt`, node ) ]
 
     return []
 
 }
 
 /**
- * Search the thread, newest hit first: one hit per text that holds the
- * query (case ignored), so a long reply counts once.
+ * The thread as searchable rows, newest first, markdown already reduced to
+ * words: built once per stream change, so a keystroke only scans.
  * @param {Object[]} nodes - Flow nodes, then unanswered prompts, oldest first
- * @param {string} query - What was typed; under 2 characters finds nothing
  * @param {Function} key_of - Node → the key the timeline renders it under
- * @returns {{ key: string, kind: string, at: number|null, snippet: Object }[]} At most SEARCH_LIMIT hits
+ * @returns {Object[]} Rows `{ node, key, kind, at, text, lower }`
  */
-export const search_flow = ( nodes, query, key_of ) => {
+export const index_flow = ( nodes, key_of ) => nodes
+    .flatMap( node => texts_of( node, key_of ) )
+    .map( row => {
+        const text = plain( row.text )
+        return { ...row, text, lower: text.toLowerCase() }
+    } )
+    .filter( row => row.text )
+    // Newest first: the reader is usually after something recent. Reversed before
+    // the (stable) sort, so equal or missing times keep the stream's order, newest first
+    .reverse()
+    .sort( ( first, second ) => ( second.at || 0 ) - ( first.at || 0 ) )
+
+/**
+ * Search the index: one hit per text that holds the query (case ignored),
+ * so a long reply counts once.
+ * @param {Object[]} index - From index_flow
+ * @param {string} query - What was typed; under 2 characters finds nothing
+ * @returns {{ hits: Object[], capped: boolean }} At most SEARCH_LIMIT hits `{ node, key, kind, at, snippet }`; capped when more matched
+ */
+export const search_index = ( index, query ) => {
 
     const needle = query.trim().toLowerCase()
-    if( needle.length < 2 ) return []
+    if( needle.length < 2 ) return { hits: [], capped: false }
 
     const hits = []
 
-    // Newest first: the reader is usually after something recent
-    for( const node of [ ...nodes ].reverse() ) {
-        for( const { text: raw, ...hit } of texts_of( node, key_of ).reverse() ) {
-            const text = plain( raw )
-            const index = text.toLowerCase().indexOf( needle )
-            if( index < 0 ) continue
-            hits.push( { ...hit, snippet: snippet_of( text, index, needle.length ) } )
-            if( hits.length >= SEARCH_LIMIT ) return hits
-        }
+    for( const { text, lower, ...row } of index ) {
+        const at = lower.indexOf( needle )
+        if( at < 0 ) continue
+        if( hits.length === SEARCH_LIMIT ) return { hits, capped: true }
+        hits.push( { ...row, snippet: snippet_of( text, at, needle.length ) } )
     }
 
-    return hits
+    return { hits, capped: false }
 
 }
 
