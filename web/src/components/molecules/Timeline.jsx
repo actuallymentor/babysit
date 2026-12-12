@@ -5,6 +5,7 @@ import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { ArtifactCard } from './ArtifactCard.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
+import { ThreadSearch } from './ThreadSearch.jsx'
 import { PlanRail } from './WhereSteps.jsx'
 import { muted_for } from '../../modules/muted.js'
 import { is_loop_event, normalise, timeline_items, turn_cards } from '../../modules/flow.js'
@@ -12,9 +13,16 @@ import { card_weight, line_count, lines_label, plan_view, shows_length, window_s
 import { duration, thread_message_text, thread_sender } from '../../modules/format.js'
 import { set_ui } from '../../modules/store.js'
 import { use_unseen } from '../../hooks/use_unseen.js'
+import { match_ranges } from '../../modules/search.js'
 
 // Moved to modules/flow.js; importers of the timeline keep working
 export { timeline_items, turn_cards }
+
+// Landing on a search hit: a halo that fades
+const found_flash = keyframes`
+    from { box-shadow: 0 0 0 3px var(--accent); }
+    to { box-shadow: 0 0 0 3px transparent; }
+`
 
 const List = styled.ol`
     display: grid;
@@ -26,6 +34,10 @@ const List = styled.ol`
 
     /* The reader sets the measure by dragging the column's edges: replies fill their card */
     article { max-width: none; }
+
+    /* A search hit: clamped text lets go so the match shows, the node flashes once */
+    li[data-found] p { -webkit-line-clamp: unset !important; display: block !important; }
+    li[data-found] { animation: ${ found_flash } 2.4s ease-out; border-radius: 0.75rem; }
 `
 
 // One agent turn: TL;DR title, the prompt that started it, a one-line preview
@@ -282,8 +294,12 @@ const Mine = styled.li`
 `
 
 /** Bubble text: long messages clamp to 8 lines with Show more / Show less. */
-function BubbleText( { text } ) {
+function BubbleText( { text, found = false } ) {
     const [ clamped, set_clamped ] = useState( true )
+    // A search hit inside a long bubble shows the whole message
+    useEffect( () => {
+        if( found ) set_clamped( false )
+    }, [ found ] )
     const [ long, set_long ] = useState( false )
     const ref = useRef( null )
     // Measure on text, toggle and width changes: a narrower pane can push a bubble past 8 lines
@@ -435,6 +451,9 @@ const day_of = at => {
     return date.toLocaleDateString( [], { weekday: `short`, day: `numeric`, month: `short`, ...date.getFullYear() === today.getFullYear() ? {} : { year: `numeric` } } )
 }
 
+/** The key a node renders under: its id, else kind and time. */
+const key_of = item => item.id || `${ item.kind }-${ item.at }`
+
 // How an event reads in the folded line
 const event_words = event => {
     if( event.meta?.type !== `queue` ) return event.text
@@ -584,8 +603,10 @@ const Terminal = ( { live } ) => {
  * @param {boolean} [props.settled=true] - Entries are fresh, not a copy cached from an earlier visit (unseen waits for it)
  * @param {HTMLElement|null} [props.jump_slot] - Where the "N new" pill renders, right above the composer
  * @param {string[]} [props.muted] - Muted reply patterns (prefs `muted`): matching turns are hidden
+ * @param {boolean} [props.searching] - The thread search sheet is open
+ * @param {Function} [props.end_search] - Closes the search sheet
  */
-export function Timeline( { thread_id, entries, truncated, sends = [], fallback = ``, live = null, plan = [], plan_at = null, now = ``, hidden_asks, resend, drop, hold, settled = true, jump_slot = null, muted = [] } ) {
+export function Timeline( { thread_id, entries, truncated, sends = [], fallback = ``, live = null, plan = [], plan_at = null, now = ``, hidden_asks, resend, drop, hold, settled = true, jump_slot = null, muted = [], searching = false, end_search } ) {
 
     const [ open, set_open ] = useState( {} )
     const [ limit, set_limit ] = useState( 30 )
@@ -605,8 +626,6 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
     const size = window_size( flow, unseen.key, limit )
     const shown = useMemo( () => flow.slice( -size ), [ flow, size ] )
 
-    const key_of = item => item.id || `${ item.kind }-${ item.at }`
-
     // Unseen cards carry `data-unseen`: the jump pill counts the ones still below the fold
     const unseen_ids = useMemo( () => new Set( unseen.ids ), [ unseen.ids ] )
     const fresh = item => item.id && unseen_ids.has( item.id ) || undefined
@@ -623,6 +642,41 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
     const latest_key = latest ? key_of( latest ) : null
     const is_open = ( state, key ) => key in state ? state[ key ] : key === latest_key
     const flip = key => set_open( current => ( { ...current, [ key ]: !is_open( current, key ) } ) )
+
+    // ── Search ──────────────────────────────────────────────────────
+
+    // Everything a search can land on: the flow, then the prompts no turn answered yet
+    const search_nodes = useMemo( () => [ ...flow, ...unanswered ], [ flow, unanswered ] )
+    const [ found, set_found ] = useState( null )
+
+    // A hit: page back far enough to render it, open it, stop following, close the sheet
+    const pick = ( key, query ) => {
+        const index = flow.findIndex( node => key_of( node ) === key )
+        if( index >= 0 && flow.length - index > size ) set_limit( flow.length - index )
+        set_open( current => ( { ...current, [ key ]: true } ) )
+        hold?.()
+        set_found( { key, query, at: Date.now() } )
+        end_search?.()
+    }
+
+    // Once it rendered open: mark every match, scroll the first one to the middle
+    useEffect( () => {
+        if( !found ) return
+        const frame = requestAnimationFrame( () => {
+            const nodes = [ ...document.querySelectorAll( `[data-node="${ CSS.escape( found.key ) }"]` ) ]
+            const ranges = nodes.flatMap( node => match_ranges( node, found.query ) )
+            if( globalThis.CSS?.highlights && globalThis.Highlight ) CSS.highlights.set( `thread-search`, new Highlight( ...ranges ) )
+            const target = ranges[ 0 ]?.startContainer.parentElement || nodes[ 0 ]
+            // Opening the card grew the stream at the bottom: scroll anchoring may have re-pinned it
+            // since the pick, so let go again. Instant: a smooth scroll's first steps read as "at the bottom"
+            hold?.()
+            target?.scrollIntoView( { behavior: `instant`, block: `center` } )
+        } )
+        return () => cancelAnimationFrame( frame )
+    }, [ found ] )
+    // The marks go with the visit
+    useEffect( () => () => globalThis.CSS?.highlights?.delete( `thread-search` ), [] )
+    const found_on = key => found?.key === key || undefined
 
     const empty = !items.length && !pending.length
     // No journaled reply yet (a fresh launch, an older monitor): show the last one we know
@@ -690,10 +744,10 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             const Icon = loop ? Repeat : item.events.some( event => event.meta?.type === `queue` ) ? ListOrdered : ServerCog
             const expanded = Boolean( open[ key ] )
             return [
-                <Divider key={ key }>
+                <Divider data-found={ found_on( key ) } data-node={ key } key={ key }>
                     <button aria-expanded={ expanded } onClick={ () => flip( key ) } title={ words } type="button"><Icon aria-hidden="true" strokeWidth={ 1.5 } /><span>{ words }</span></button>
                 </Divider>,
-                expanded && <Events key={ `${ key }-list` }><ul>{ item.events.map( event => <li key={ key_of( event ) }><time>{ hm( event.at ) }</time>{ event.text }</li> ) }</ul></Events>,
+                expanded && <Events data-node={ key } key={ `${ key }-list` }><ul>{ item.events.map( event => <li key={ key_of( event ) }><time>{ hm( event.at ) }</time>{ event.text }</li> ) }</ul></Events>,
             ]
         }
 
@@ -705,20 +759,20 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             return [
                 // What you (or the queue, or an answer) said stays unless a pattern matches it: in order.
                 // A message from another thread keeps its sender label, never a bubble of yours
-                ...item.prompts.map( prompt => prompt.source === `thread` ? <li key={ key_of( prompt ) }><Prompts prompts={ [ prompt ] } /></li> : <Mine key={ key_of( prompt ) }>
-                    <BubbleText text={ prompt.text } />
+                ...item.prompts.map( prompt => prompt.source === `thread` ? <li data-found={ found_on( key_of( prompt ) ) } data-node={ key_of( prompt ) } key={ key_of( prompt ) }><Prompts prompts={ [ prompt ] } /></li> : <Mine data-found={ found_on( key_of( prompt ) ) } data-node={ key_of( prompt ) } key={ key_of( prompt ) }>
+                    <BubbleText found={ Boolean( found_on( key_of( prompt ) ) ) } text={ prompt.text } />
                     <Delivery at={ prompt.at } drop={ drop } latest={ statuses.get( prompt.id )?.request_id === latest_send } resend={ resend } send={ statuses.get( prompt.id ) } />
                 </Mine> ),
-                <Divider key={ key }>
+                <Divider data-found={ found_on( key ) } data-node={ key } key={ key }>
                     <button aria-expanded={ expanded } onClick={ () => flip( key ) } title="Hidden by Settings → Muted" type="button"><EyeOff aria-hidden="true" strokeWidth={ 1.5 } /><span>{ muted_words( item ) }</span></button>
                 </Divider>,
-                expanded && <Events key={ `${ key }-list` }><ul>{ hidden.map( said => <li key={ key_of( said ) }><time>{ hm( said.at ) }</time>{ said.kind === `turn` ? `${ said.run ? `Run ${ said.run }: ` : `` }${ said.reply?.text || said.text }` : `${ sender_of( said ) }: ${ said.text }` }</li> ) }</ul></Events>,
+                expanded && <Events data-node={ key } key={ `${ key }-list` }><ul>{ hidden.map( said => <li key={ key_of( said ) }><time>{ hm( said.at ) }</time>{ said.kind === `turn` ? `${ said.run ? `Run ${ said.run }: ` : `` }${ said.reply?.text || said.text }` : `${ sender_of( said ) }: ${ said.text }` }</li> ) }</ul></Events>,
             ]
         }
 
-        if( item.kind === `artifact` ) return <ArtifactCard entry={ item } key={ key } unseen={ fresh( item ) } />
+        if( item.kind === `artifact` ) return <ArtifactCard entry={ item } key={ key } node={ key } unseen={ fresh( item ) } />
 
-        if( item.kind === `ask` ) return <Note data-unseen={ fresh( item ) } key={ key }><MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } /><time>{ hm( item.at ) }</time> Asked: { item.text }</Note>
+        if( item.kind === `ask` ) return <Note data-found={ found_on( key ) } data-node={ key } data-unseen={ fresh( item ) } key={ key }><MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } /><time>{ hm( item.at ) }</time> Asked: { item.text }</Note>
 
         // Agent turn
         const reply = item.reply?.text || ``
@@ -730,7 +784,7 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
         const length = shows_length( lines ) && <Lines title="Rendered lines in the reply">{ lines_label( lines ) }</Lines>
 
         // A passing update: a slim row, unless it is the turn still running
-        if( weight === `update` && !running ) return <Slim data-turn={ key } data-unseen={ fresh( item ) } data-weight="update" key={ key }>
+        if( weight === `update` && !running ) return <Slim data-found={ found_on( key ) } data-node={ key } data-turn={ key } data-unseen={ fresh( item ) } data-weight="update" key={ key }>
             <Head aria-expanded={ expanded } as="button" onClick={ () => flip( key ) } type="button">
                 <Dot aria-hidden="true" strokeWidth={ 1.5 } />
                 <h3>{ title }</h3>
@@ -756,7 +810,7 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             <h3>{ title }</h3>
             <Meta>{ length }<time>{ hm( item.at ) }</time></Meta>
         </>
-        return <Card aria-label={ running ? `Running turn` : undefined } data-live={ running || undefined } data-turn={ key } data-unseen={ fresh( item ) } data-weight="report" key={ key }>
+        return <Card aria-label={ running ? `Running turn` : undefined } data-found={ found_on( key ) } data-live={ running || undefined } data-node={ key } data-turn={ key } data-unseen={ fresh( item ) } data-weight="report" key={ key }>
             <Row>
                 { reply
                     ? <Head aria-expanded={ expanded } as="button" onClick={ () => flip( key ) } type="button">{ head }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Head>
@@ -789,8 +843,8 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             { orphan_fallback && ( is_muted( fallback ) ? render( fallback_node ) : <Fallback><MarkdownMessage>{ fallback }</MarkdownMessage></Fallback> ) }
 
             { /* A message from another thread keeps its sender label, never a bubble of yours */ }
-            { bubbles.map( item => [ day_break( item.at ), item.source === `thread` ? <li key={ key_of( item ) }><Prompts prompts={ [ item ] } /></li> : <Mine key={ key_of( item ) }>
-                <BubbleText text={ item.text } />
+            { bubbles.map( item => [ day_break( item.at ), item.source === `thread` ? <li data-found={ found_on( key_of( item ) ) } data-node={ key_of( item ) } key={ key_of( item ) }><Prompts prompts={ [ item ] } /></li> : <Mine data-found={ found_on( key_of( item ) ) } data-node={ key_of( item ) } key={ key_of( item ) }>
+                <BubbleText found={ Boolean( found_on( key_of( item ) ) ) } text={ item.text } />
                 <Delivery at={ item.at } drop={ drop } latest={ statuses.get( item.id )?.request_id === latest_send } resend={ resend } send={ statuses.get( item.id ) } />
             </Mine> ] ) }
 
@@ -817,6 +871,8 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
         { /* The stream's end: the jump pill retires once this is in view */ }
         <div aria-hidden="true" ref={ end_ref } />
+
+        { searching && <ThreadSearch close={ () => end_search?.() } key_of={ key_of } nodes={ search_nodes } pick={ pick } /> }
 
         { pill > 0 && jump_slot && createPortal( <Jump>
             <Button onClick={ jump } type="button">{ pill } new<ArrowDown aria-hidden="true" strokeWidth={ 1.5 } /></Button>

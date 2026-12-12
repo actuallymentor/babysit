@@ -39,6 +39,9 @@ const dark_colors = `
 const GlobalStyle = createGlobalStyle`
     *, *::before, *::after { box-sizing: border-box; }
 
+    /* Thread search: every match in the card it landed on */
+    ::highlight(thread-search) { background-color: var(--note); color: var(--note-text); }
+
     html {
         color-scheme: light;
         --background: #fafbfc;

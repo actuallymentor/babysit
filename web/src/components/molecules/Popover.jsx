@@ -187,8 +187,8 @@ export function MenuItems( { items, done, nested = false } ) {
     return groups.map( group => {
         const members = items.filter( item => ( item.group || `` ) === group )
         if( group === `end` ) return <Fragment key="end"><Rule />{ members.map( item => <Item done={ done } item={ item } key={ item.id } /> ) }</Fragment>
-        // A lone item needs no group to hide in
-        if( members.length < 2 ) return members.map( item => <Item done={ done } item={ item } key={ item.id } /> )
+        // Ungrouped items stay up front; a lone item needs no group to hide in
+        if( !group || members.length < 2 ) return members.map( item => <Item done={ done } item={ item } key={ item.id } /> )
 
         const open = open_group === group
         const Icon = GROUP_ICONS[ group ] || FolderCog

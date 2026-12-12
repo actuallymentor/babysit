@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.49.0 — 2026-12-12
+
+Thread-wide search. Web 0.75.0.
+
+### Added
+- Web thread: search the whole thread from the header magnifier (phones: ⋯ → Search thread…). Hits list newest first with the match marked; picking one opens its card (paging back if needed), highlights every match and scrolls to the first
+
+### Fixed
+- Web thread menu (phones): ungrouped items no longer fold into a blank group once there are two of them
+
 ## 2.48.0 — 2026-12-12
 
 Web 0.74.0.

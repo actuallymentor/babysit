@@ -266,6 +266,42 @@ try {
         assert.ok( await page.$( `button::-p-text(Resend)` ) )
     } )
 
+    await step( `thread search: header pill, hits newest first, a pick opens the collapsed card and lands on the match`, async () => {
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
+
+        await page.click( `header button[aria-label="Search thread"]` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search this thread` )
+        await page.keyboard.type( `transitionEND` )
+        const hit = await page.waitForSelector( `[aria-label="Search results"] button` )
+        assert.equal( await hit.$eval( `mark`, mark => mark.textContent ), `transitionend` )
+
+        // The card it lives in starts collapsed
+        const key = await page.$$eval( `[data-turn]`, cards => cards.find( card => card.textContent.includes( `Full suite passed` ) ).dataset.node )
+        assert.equal( await page.$eval( `[data-node="${ key }"] button[aria-expanded]`, button => button.getAttribute( `aria-expanded` ) ), `false` )
+
+        await hit.click()
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        await page.waitForSelector( `[data-node="${ key }"][data-found] [data-testid="markdown-message"]` )
+
+        // The match is marked and scrolled to the middle of the transcript
+        await page.waitForFunction( () => CSS.highlights?.get( `thread-search` )?.size === 1 )
+        await page.waitForFunction( () => {
+            const range = [ ...CSS.highlights.get( `thread-search` ) ][ 0 ]
+            const pane = document.querySelector( `[data-transcript]` ).getBoundingClientRect()
+            const { top, bottom } = range.getBoundingClientRect()
+            return top >= pane.top && bottom <= pane.bottom && Math.abs( ( top + bottom ) / 2 - ( pane.top + pane.bottom ) / 2 ) < pane.height / 4
+        }, { timeout: 3_000 } )
+
+        // Enter takes the newest hit; nothing found says so
+        await page.click( `header button[aria-label="Search thread"]` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search this thread` )
+        await page.keyboard.type( `zzqq nothing` )
+        await page.waitForFunction( () => /Nothing in this thread matches/.test( document.querySelector( `dialog[open]` )?.textContent ) )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+    } )
+
     await step( `queue: add, reorder, remove, resolve uncertain`, async () => {
         await go( page, `/t/th-run` )
         await page.waitForFunction( () => document.querySelectorAll( `[aria-label="Queued messages"] li` ).length === 3 )

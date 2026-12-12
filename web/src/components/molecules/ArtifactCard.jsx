@@ -86,7 +86,7 @@ const Item = styled.li`
  * @param {Object} props.entry - Journal entry `{ kind: 'artifact', text, at, meta: { artifact_id, kind, entry, bytes } }`
  * @param {boolean} [props.unseen] - New since the last visit: counted by the jump pill
  */
-export function ArtifactCard( { entry, unseen } ) {
+export function ArtifactCard( { entry, unseen, node } ) {
     const model = use_model()
     if( !artifacts_on( model.fleet ) ) return null
 
@@ -95,7 +95,7 @@ export function ArtifactCard( { entry, unseen } ) {
     const shown = artifact || { title: entry.text || `Untitled`, kind: entry.meta?.kind, bytes: entry.meta?.bytes }
     const state = !artifact ? `deleted` : !artifact.serving ? `closed` : `live`
 
-    return <Item aria-label={ `Artifact: ${ shown.title }` } data-artifact={ entry.meta?.artifact_id } data-state={ state } data-unseen={ unseen }>
+    return <Item aria-label={ `Artifact: ${ shown.title }` } data-artifact={ entry.meta?.artifact_id } data-node={ node } data-state={ state } data-unseen={ unseen }>
         <span aria-hidden="true"><ArtifactIcon kind={ shown.kind } /></span>
         <div>
             <h3>{ shown.title }</h3>
