@@ -13,6 +13,7 @@ import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { create_publisher, retire_brief } from './publisher.js'
 import { prune_receipts } from './receipts.js'
 import { detect_scope, spawn_owned } from './spawn.js'
+import { codex_models } from '../agents/codex_models.js'
 
 
 // Group titles are free-form ~/.babysitrc comments: publish only short prose,
@@ -89,6 +90,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
     const publisher = create_publisher( {
         bridge_dir, roots, sessions, live_tmux, catalog,
         env_groups: () => read_babysitrc_groups().map( ( { title, keys, default: on } ) => ( { title: safe_title( title ), keys, default: on } ) ),
+        models: () => ( { codex: codex_models() } ),
         recover_candidates: () => capture_json( [ ...command, `recover`, `--dry-run`, `--json` ] ),
     } )
     const dispatcher = create_dispatcher( {

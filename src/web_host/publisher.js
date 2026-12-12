@@ -287,6 +287,7 @@ export const create_publisher = ( {
     live_tmux = async () => new Set(),
     catalog = () => ( { repos: [], presets: [] } ),
     env_groups = () => [],
+    models = () => ( {} ),
     recover_candidates = async () => [],
     archive_root = () => transcript_archive_root(),
     ingest = ingest_thread,
@@ -444,6 +445,14 @@ export const create_publisher = ( {
                         return env_groups()
                     } catch {
                         return []
+                    }
+                } )(),
+                // Model suggestions per agent for the fork sheet (Codex's own catalog)
+                models: ( () => {
+                    try {
+                        return models()
+                    } catch {
+                        return {}
                     }
                 } )(),
             } )

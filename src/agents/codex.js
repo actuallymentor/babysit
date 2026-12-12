@@ -272,9 +272,10 @@ export const codex = {
     },
 
     defaults: {
-        // Pin the audited frontier model with balanced reasoning.
-        // Users can override either setting through agent passthrough flags.
-        model: `gpt-6-astra`,
+        // No model pin: Codex picks its newest default itself (or the
+        // `model` in the user's config.toml), so a model that drops needs no
+        // Babysit release. A pinned slug is versioned (`gpt-6-astra` is 6.0
+        // forever) and goes stale silently. `--model`/`--effort` override.
         effort: `medium`,
     },
 

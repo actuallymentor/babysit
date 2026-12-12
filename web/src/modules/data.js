@@ -5,6 +5,7 @@
 import { api } from './api.js'
 import { normalize_question } from './question.js'
 import { SECTION_IDS, normalize_section } from './sections.js'
+import { MODEL_ID } from './launch_options.js'
 
 // Host cap on one message (src/web_bridge/protocol.js MAX_TEXT_BYTES): composer and launch
 export const MAX_TEXT_BYTES = 16_384
@@ -240,6 +241,9 @@ export const normalize_fleet = raw => raw ? {
         keys: group.keys.filter( key => typeof key === `string` ),
         default: group.default !== false,
     } ) ),
+    // Model suggestions per agent (2.50+): Codex's own catalog, newest first
+    models: Object.fromEntries( Object.entries( object( raw.models ) )
+        .map( ( [ agent, slugs ] ) => [ agent, [ ...new Set( list( slugs ).filter( slug => typeof slug === `string` && MODEL_ID.test( slug ) ) ) ] ] ) ),
     roots: list( raw.roots ),
     repos: list( raw.repos ).map( repo => ( { key: text( repo.key ), path: text( repo.path ), name: text( repo.name ) || text( repo.path ), recent_at: time( repo.recent_at ), kind: repo.kind === `workspace` ? `workspace` : `repo`, repo_count: Number.isFinite( repo.repo_count ) ? repo.repo_count : 0 } ) ),
     presets: list( raw.presets ),

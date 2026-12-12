@@ -130,6 +130,18 @@ describe( `publisher`, () => {
         return { base, threads_root, asks_root, prefs_path, files, threads, publisher, ingested }
     }
 
+    it( `fleet carries model suggestions; a failing source publishes none`, async () => {
+        const world = make_publisher( { models: () => ( { codex: [ `gpt-6.3-astra` ] } ) } )
+        await world.publisher.publish_all()
+        expect( world.files.fleet.models ).toEqual( { codex: [ `gpt-6.3-astra` ] } )
+
+        const broken = make_publisher( { models: () => {
+            throw new Error( `unreadable` )
+        } } )
+        await broken.publisher.publish_all()
+        expect( broken.files.fleet.models ).toEqual( {} )
+    } )
+
     it( `closed thread docs carry the dormant queue and republish when it is edited`, async () => {
         const world = make_publisher()
         mutate_queue( `done-1`, queue => apply_queue_op( queue, { op: `add`, item: { id: `q1`, text: `pick it up tomorrow`, trigger: `idle` } }, { source: `web` } ), { root: world.threads_root } )

@@ -10,6 +10,7 @@ import {
 } from '../utils/tmpfile.js'
 import { expand_home_path } from '../credentials/paths.js'
 import { get_host_codex_home } from './codex.js'
+import { codex_models } from './codex_models.js'
 import { OPENCODE_AUTH_AGENT } from './opencode.js'
 import { resolve_opencode_route_config } from './opencode_config.js'
 import { add_completion_hooks, COMPLETION_HELPER_PATH, completion_capture_mounts } from './completion_capture.js'
@@ -204,8 +205,8 @@ export const build_claude_json_tmpfile = ( host_claude_json_path, {
 // available" intro for. Fresh containers re-trigger these every session
 // because their state lives in config.toml, which we mount in a tmpdir
 // snapshot. We pre-mark each one as "seen" (count >= 1) so the dialog
-// never appears. New versions can be appended here as codex ships them.
-export const CODEX_KNOWN_MODELS_FOR_NUX = [ `gpt-5`, `gpt-5.1`, `gpt-5.2`, `gpt-5.3`, `gpt-5.3-codex`, `gpt-5.4`, `gpt-5.5`, `gpt-5.5-codex`, `gpt-5.6`, `gpt-5.6-sol`, `gpt-6-astra` ]
+// never appears. A floor: launches add the host's cached catalog on top.
+export const CODEX_KNOWN_MODELS_FOR_NUX = [ `gpt-5`, `gpt-5.1`, `gpt-5.2`, `gpt-5.3`, `gpt-5.3-codex`, `gpt-5.4`, `gpt-5.5`, `gpt-5.5-codex`, `gpt-5.6`, `gpt-5.6-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.3-astra` ]
 
 /**
  * Parse a host config.toml, keeping integer types (large ints included).
@@ -239,7 +240,7 @@ export const parse_codex_config = raw => {
  * feature outright via `[features] apps = false` (equivalent to passing
  * `--disable apps` to codex). Run `codex features list` to see all flags.
  */
-const inject_codex_first_run_bypass = ( raw ) => {
+const inject_codex_first_run_bypass = ( raw, known_models = CODEX_KNOWN_MODELS_FOR_NUX ) => {
 
     const config = parse_codex_config( raw )
 
@@ -257,7 +258,7 @@ const inject_codex_first_run_bypass = ( raw ) => {
     const projects = table( config, `projects` )
     projects[`/workspace`] ??= { trust_level: `trusted` }
     const nux = table( table( config, `tui` ), `model_availability_nux` )
-    CODEX_KNOWN_MODELS_FOR_NUX.forEach( model => {
+    known_models.forEach( model => {
         nux[model] ??= 2n
     } )
 
@@ -315,16 +316,18 @@ export const codex_host_overrides = ( raw_config = ``, { workspaces = [] } = {} 
  * @param {string} [options.user_globals_path] - Host ~/.agents/AGENTS.md path
  * @param {boolean} [options.include_host_preferences=true] - Copy host config and globals
  * @param {boolean} [options.include_user_globals=true] - Copy global instructions
+ * @param {string[]} [options.known_models] - Models to mark as seen in the new-model intro
  * @returns {{ tmpdir: string|null, provides_user_globals: boolean }}
  */
 export const build_codex_config_tmpdir = ( raw_config, {
     user_globals_path = join( AGENTS_DIR, `AGENTS.md` ),
     include_host_preferences = true,
     include_user_globals = true,
+    known_models = CODEX_KNOWN_MODELS_FOR_NUX,
 } = {} ) => {
 
     const files = {
-        [`config.toml`]: inject_codex_first_run_bypass( include_host_preferences ? raw_config : `` ),
+        [`config.toml`]: inject_codex_first_run_bypass( include_host_preferences ? raw_config : ``, known_models ),
     }
 
     const provides_user_globals = include_host_preferences
@@ -369,9 +372,15 @@ export const codex_extra_mounts = ( {
     const raw = include_host_preferences && existsSync( host_config )
         ? readFileSync( host_config, `utf-8` )
         : ``
+    // Plus every model the host's Codex catalog lists, so a model that drops
+    // after this release skips its intro once host Codex has seen it. Probes
+    // (`codex exec`, no TUI) and isolated launches leave the host cache alone.
+    const cached = include_host_preferences && !auth_probe ? codex_models() : []
+    const known_models = [ ...new Set( [ ...CODEX_KNOWN_MODELS_FOR_NUX, ...cached ] ) ]
     const { tmpdir, provides_user_globals } = build_codex_config_tmpdir( raw, {
         include_host_preferences,
         include_user_globals: !auth_probe,
+        known_models,
     } )
 
     const mounts = []

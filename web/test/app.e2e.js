@@ -1907,6 +1907,14 @@ try {
         await click_text( page, `dialog [role="menuitemradio"]`, `Codex` )
         assert.match( await text_of( page, `dialog` ), /Summary only \(another agent\) and a copy of its files/ )
         assert.equal( await page.$eval( `#fork-model`, input => input.placeholder ), `Codex default` )
+        // Codex suggestions come from the host's catalog, newest first
+        const toggle = `dialog button[aria-label="Model suggestions"]`
+        await page.click( toggle )
+        await page.waitForSelector( `#fork-model-list [role="option"]` )
+        const listed = await page.$$eval( `#fork-model-list [role="option"]`, options => options.map( option => option.textContent.trim() ) )
+        assert.deepEqual( listed.filter( label => label.startsWith( `gpt-` ) ), [ `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra` ] )
+        await page.click( toggle )
+        await page.waitForFunction( () => !document.querySelector( `#fork-model-list` ) )
         assert.equal( await page.$eval( `dialog [aria-label="Effort"] [aria-checked="true"]`, button => button.textContent ), `Default` )
         await page.type( `#fork-model`, `--yolo` )
         await page.waitForFunction( () => document.querySelector( `dialog button[type="submit"]` ).disabled )
