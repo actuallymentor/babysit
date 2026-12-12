@@ -114,3 +114,15 @@ test( `identifiers markdown would eat stay findable; thread messages read withou
     assert.equal( search_index( built, `ping the` ).hits[ 0 ]?.probe, `ping the other repo` )
 
 } )
+
+test( `a link URL is findable where it shows (your message), not where markdown hides it (a reply)`, () => {
+
+    const nodes = [
+        { id: `u`, kind: `user`, at: 2, text: `see [log](https://ci.example/123)` },
+        { id: `r`, kind: `turn`, at: 1, prompts: [], reply: { text: `see [log](https://docs.example/9)` } },
+    ]
+    const built = index_flow( nodes, key_of )
+    assert.equal( search_index( built, `ci.example` ).hits.length, 1 )
+    assert.equal( search_index( built, `docs.example` ).hits.length, 0 )
+
+} )

@@ -24,8 +24,11 @@ export const squash = text => ( text || `` ).replace( /\s+/g, ` ` ).trim()
 /** Markdown → one line of plain words. */
 const plain = text => squash( ( text || `` ).replace( LINK, `$1` ).replace( MARKUP, `` ) )
 
-/** One line of what was written, links as their text: `__init__` and `**kwargs` stay findable. */
-const literal = text => squash( ( text || `` ).replace( LINK, `$1` ) )
+/**
+ * One line of what was written: `__init__` and `**kwargs` stay findable. Replies render
+ * markdown, so their links read as their text; everything else shows its text verbatim.
+ */
+const literal = ( text, kind ) => squash( kind === `reply` ? ( text || `` ).replace( LINK, `$1` ) : text )
 
 // Characters a regex reads as syntax: a query is always literal text
 const SYNTAX = /[.*+?^${}()|[\]\\]/g
@@ -113,7 +116,7 @@ const texts_of = ( node, key_of ) => {
  */
 export const index_flow = ( nodes, key_of ) => nodes
     .flatMap( node => texts_of( node, key_of ) )
-    .map( row => ( { ...row, text: literal( row.text ), words: plain( row.text ), probe: squash( row.text ).slice( 0, PROBE ) } ) )
+    .map( row => ( { ...row, text: literal( row.text, row.kind ), words: plain( row.text ), probe: squash( row.text ).slice( 0, PROBE ) } ) )
     .filter( row => row.text )
     // Newest first: the reader is usually after something recent. Reversed before
     // the (stable) sort, so equal or missing times keep the stream's order, newest first

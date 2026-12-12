@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.49.3 — 2026-12-12
+
+Web 0.75.3.
+
+### Fixed
+- Thread search: a reply hit lands in the reply even when it opens with the prompt's words; a long bubble opens before the landing measures it; link URLs in your messages are findable (they show verbatim)
+
 ## 2.49.2 — 2026-12-12
 
 Web 0.75.2.

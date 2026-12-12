@@ -296,8 +296,9 @@ const Mine = styled.li`
 /** Bubble text: long messages clamp to 8 lines with Show more / Show less. */
 function BubbleText( { text, found = false } ) {
     const [ clamped, set_clamped ] = useState( true )
-    // A search hit inside a long bubble shows the whole message (again, on every pick: `found` is its time)
-    useEffect( () => {
+    // A search hit inside a long bubble shows the whole message (again, on every pick: `found` is its time).
+    // Before paint: the landing measures the match in the next frame
+    useLayoutEffect( () => {
         if( found ) set_clamped( false )
     }, [ found ] )
     const [ long, set_long ] = useState( false )
@@ -682,7 +683,8 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             }
             const own = found.probe && pool.find( range => block( range ).includes( found.probe ) )
             const in_reply = found.kind === `reply` && pool.find( range => range.startContainer.parentElement.closest( `[data-testid="markdown-message"]` ) )
-            const target = own || in_reply || pool[ 0 ]
+            // A reply hit trusts the reply first: its opening words may echo the prompt above it
+            const target = ( found.kind === `reply` ? in_reply || own : own || in_reply ) || pool[ 0 ]
             // Opening the card grew the stream at the bottom: scroll anchoring may have re-pinned it
             // since the pick, so let go again. Instant: a smooth scroll's first steps read as "at the bottom"
             hold?.( { seek: true } )
