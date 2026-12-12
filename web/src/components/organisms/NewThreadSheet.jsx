@@ -653,13 +653,12 @@ const AgentPill = styled.div`
     &[data-removable] > button:nth-child(2) { border-left: 0; border-radius: 0 999px 999px 0; padding: 0 0.5rem 0 0.375rem; }
 
     /* Opens downward, into space the sheet can scroll to (upward it overflowed past the
-       sheet top on phones); scroll-margin keeps it clear of the sticky footer */
+       sheet top on phones). The sheet's scroll-padding clears footer and desktop header */
     > [role='dialog'] {
         background: var(--surface);
         border: 1px solid var(--line);
         border-radius: 0.625rem;
         top: calc(100% + 0.375rem);
-        scroll-margin-bottom: 5rem;
         box-shadow: 0 12px 32px rgb(0 0 0 / 16%);
         display: grid;
         gap: 0.75rem;
@@ -670,8 +669,8 @@ const AgentPill = styled.div`
         width: min(35rem, calc(100vw - 3rem));
         z-index: 3;
     }
-    /* The model list grows the panel instead of hanging out of it */
-    > [role='dialog'] [role='listbox'] { box-shadow: none; max-height: min(12rem, var(--visible, 100dvh) * 0.3); position: static; }
+    /* Suggestions always in view at a fixed height: nothing folds or resizes under a tap */
+    > [role='dialog'] [role='listbox'] { box-shadow: none; height: 8.5rem; max-height: none; position: static; }
     > [role='dialog']:not([data-tune]) { grid-template-columns: minmax(0, 1fr); width: 12rem; }
     > [role='dialog'] > div:first-child { border-right: 1px solid var(--line); display: grid; align-content: start; padding-right: 0.5rem; }
     > [role='dialog']:not([data-tune]) > div:first-child { border-right: 0; padding-right: 0; }
@@ -682,7 +681,8 @@ const AgentPill = styled.div`
     > [role='dialog'] small { color: var(--muted); font-size: 0.75rem; }
 
     @media (max-width: 47.99rem) {
-        > [role='dialog'] { grid-template-columns: minmax(0, 1fr); }
+        /* The sheet pads its header only on desktop */
+        > [role='dialog'] { grid-template-columns: minmax(0, 1fr); scroll-margin-top: 4rem; }
         > [role='dialog'] > div:first-child { border-right: 0; border-bottom: 1px solid var(--line); padding: 0 0 0.5rem; }
     }
 `
@@ -713,24 +713,19 @@ function AgentChip( { entry, change, remove, tune } ) {
         ref.current?.querySelector( `[role='radio'][aria-checked='true']` )?.focus()
         const escape = event => {
             if( event.key !== `Escape` ) return
-            // An open model list folds first (ModelPicker handles that Escape)
-            if( ref.current?.querySelector( `[role='listbox']` ) ) return
             event.preventDefault()
             event.stopPropagation()
             shut()
         }
         // Focus moving elsewhere (Tab-out, another pill) folds it; taps outside are use_outside's
         const away = event => !ref.current?.contains( event.target ) && set_open( false )
-        // Keep the whole panel on screen as it opens and as the model list grows it
-        const panel = ref.current?.querySelector( `[role='dialog']` )
-        const reveal = new ResizeObserver( () => panel?.scrollIntoView( { block: `nearest` } ) )
-        if( panel ) reveal.observe( panel )
+        // Bring the whole panel on screen once; its size never changes while open
+        ref.current?.querySelector( `[role='dialog']` )?.scrollIntoView( { block: `nearest` } )
         document.addEventListener( `keydown`, escape, true )
         document.addEventListener( `focusin`, away )
         return () => {
             document.removeEventListener( `keydown`, escape, true )
             document.removeEventListener( `focusin`, away )
-            reveal.disconnect()
         }
     }, [ open ] )
 
@@ -773,11 +768,11 @@ function AgentChip( { entry, change, remove, tune } ) {
             { tune && <div>
                 <Field>
                     <label htmlFor={ `model-${ entry.id }` }>Model</label>
-                    <ModelPicker agent={ entry.agent } change={ model => change( { ...entry, model } ) } id={ `model-${ entry.id }` } placeholder={ `${ name } default` } valid={ model_ok } value={ entry.model } />
-                    { !model_ok && <small>One model id, no spaces</small> }
+                    <ModelPicker agent={ entry.agent } change={ model => change( { ...entry, model } ) } id={ `model-${ entry.id }` } inline placeholder={ `${ name } default` } valid={ model_ok } value={ entry.model } />
                 </Field>
                 { efforts.length > 0 && <Field><span>Effort</span><Levels><Segmented change={ effort => change( { ...entry, effort } ) } label="Effort" options={ [ [ ``, `Default` ], ...efforts.map( level => [ level, level ] ) ] } value={ entry.effort } /></Levels></Field> }
-                <small>Default = what { name } picks on its own</small>
+                { /* The bottom line carries the model error: nothing above it moves under a tap */ }
+                <small role={ model_ok ? undefined : `alert` } style={ model_ok ? undefined : { color: `var(--danger)` } }>{ model_ok ? `Default = what ${ name } picks on its own` : `One model id, no spaces` }</small>
             </div> }
         </div> }
     </AgentPill>
@@ -797,8 +792,9 @@ const agent_entry = agent => ( { id: new_request_id(), agent, model: ``, effort:
  * @param {Function} props.change - Receives the next model value
  * @param {string} props.placeholder - Shown when empty (also the Default row label)
  * @param {boolean} props.valid - False marks the input invalid
+ * @param {boolean} [props.inline] - Suggestions always shown (inside a panel), never a dropdown
  */
-function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
+function ModelPicker( { id, agent, value, change, placeholder, valid, inline = false } ) {
 
     const [ open, set_open ] = useState( false )
     // Clicking the chevron shows every suggestion even when a custom model id is typed
@@ -840,7 +836,8 @@ function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
         return list
     }, [ agent, query, filtering, placeholder ] )
 
-    const list_open = open && items.length > 0
+    // Inline: always mounted at its fixed height, even with no match, so nothing below it moves
+    const list_open = inline || ( open && items.length > 0 )
 
     // Keep the keyboard-highlighted option visible inside the scrollable list
     useEffect( () => {
@@ -861,16 +858,18 @@ function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
     }
 
     const pick = next => {
+        // Inline: a tap on a suggestion never focuses the box (that raises a phone's keyboard)
+        const refocus = !inline || document.activeElement === input_ref.current
         change( next )
         close_list()
-        focus_silently()
+        if( refocus ) focus_silently()
     }
 
     const keys = event => {
         // ⌘/Ctrl+Enter and ⌘/Ctrl+S belong to the form
         if( event.metaKey || event.ctrlKey ) return
 
-        if( event.key === `Escape` && list_open ) {
+        if( event.key === `Escape` && list_open && !inline ) {
             event.preventDefault()
             event.stopPropagation()
             return close_list()
@@ -923,7 +922,7 @@ function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
                 value={ value }
             />
             { value && <button aria-label="Clear model" onClick={ () => pick( `` ) } onMouseDown={ event => event.preventDefault() } tabIndex={ -1 } title="Use default" type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></button> }
-            <button aria-expanded={ list_open } aria-label="Model suggestions" onClick={ () => {
+            { !inline && <button aria-expanded={ list_open } aria-label="Model suggestions" onClick={ () => {
                 if( list_open ) close_list()
                 else {
                     set_show_all( true )
@@ -932,7 +931,7 @@ function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
                 }
                 focus_silently()
             } } onMouseDown={ event => event.preventDefault() } tabIndex={ -1 } type="button"
-            ><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></button>
+            ><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></button> }
         </div>
         { list_open && <ul aria-label="Model suggestions" id={ `${ id }-list` } role="listbox" tabIndex={ -1 }>
             { items.map( ( item, index ) => {
@@ -954,6 +953,7 @@ function ModelPicker( { id, agent, value, change, placeholder, valid } ) {
                     </button>
                 </li>
             } ) }
+            { !items.length && <li role="presentation"><small>No matching suggestions · any model id works</small></li> }
         </ul> }
     </ModelCombo>
 

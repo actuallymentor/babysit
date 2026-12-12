@@ -1170,8 +1170,8 @@ try {
         // Model and effort show on the pill only once changed
         await page.click( `dialog button[aria-label="Agent: Claude"]` )
         await page.type( `dialog input[id^="model-"]`, `sonnet` )
-        // Enter settles the model and folds its suggestion list (it never launches)
-        await page.keyboard.press( `Enter` )
+        // Effort clicked straight from the open model list: the list folding must not move it
+        await page.waitForSelector( `dialog [role="dialog"] [role="listbox"]` )
         await click_text( page, `dialog [role="dialog"] [aria-label="Effort"] [role="radio"]`, `high` )
         await page.keyboard.press( `Escape` )
         await page.waitForSelector( `dialog button[aria-label="Agent: Claude, sonnet · high"]` )
@@ -1355,17 +1355,18 @@ try {
             await page.waitForFunction( () => !document.querySelector( `dialog [role="dialog"] input[id^="model-"]` ) )
         }
 
-        // Default Claude: suggestions list opens on focus, Escape closes only the list (not panel or sheet), re-click reopens it
+        // Default Claude: suggestions always in view inside the panel; typing filters them; Escape in the box folds the panel, never the sheet
         await open_panel( `Claude` )
         assert.equal( await page.$eval( MODEL, input => input.placeholder ), `Claude default` )
-        await page.focus( MODEL )
         await page.waitForSelector( LIST )
+        await page.type( MODEL, `son` )
+        await page.waitForFunction( list => [ ...document.querySelectorAll( `${ list } [role="option"]` ) ].every( option => /son|default/i.test( option.textContent ) ), {}, LIST )
         await page.keyboard.press( `Escape` )
-        await page.waitForFunction( list => !document.querySelector( list ), {}, LIST )
-        assert.ok( await page.$( MODEL ) )
+        await page.waitForFunction( () => !document.querySelector( `dialog [role="dialog"]` ) )
         assert.ok( await page.$( `dialog[open]` ) )
-        await page.click( MODEL )
-        await page.waitForSelector( LIST )
+        await open_panel( `Claude, son` )
+        await page.$eval( MODEL, input => input.select() )
+        await page.keyboard.press( `Backspace` )
         await click_text( page, `${ LIST } [role="option"]`, `sonnet` )
         assert.equal( await page.$eval( MODEL, input => input.value ), `sonnet` )
         // Bare Enter in the model box never submits the form
@@ -1461,6 +1462,25 @@ try {
             return { input_top: input.top, top: scroller.top, options: options.length }
         } )
         assert.ok( reach.input_top >= reach.top, `model input above the sheet: ${ JSON.stringify( reach ) }` )
+        // Typing filters with the suggestions still showing; a raw touch tap on Effort (no scroll-into-view first) lands where aimed
+        await phone.type( `dialog [role="dialog"] input[id^="model-"]`, `son` )
+        await phone.waitForFunction( () => [ ...document.querySelectorAll( `dialog [role="dialog"] [role="option"]` ) ].some( option => option.textContent.trim() === `sonnet` ) )
+        const target = await phone.$$eval( `dialog [role="dialog"] [aria-label="Effort"] [role="radio"]`, radios => {
+            const rect = radios.find( radio => radio.textContent === `high` ).getBoundingClientRect()
+            return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+        } )
+        await phone.touchscreen.tap( target.x, target.y )
+        await phone.waitForFunction( () => document.querySelector( `dialog [role="dialog"] [aria-label="Effort"] [aria-checked="true"]` )?.textContent === `high` )
+        assert.equal( await phone.$eval( `dialog [role="dialog"] input[id^="model-"]`, input => input.value ), `son` )
+        // No match keeps the list's box (nothing below moves); clearing brings the suggestions back
+        const effort_y = async () => phone.$eval( `dialog [role="dialog"] [aria-label="Effort"]`, node => Math.round( node.getBoundingClientRect().y ) )
+        const before = await effort_y()
+        await phone.type( `dialog [role="dialog"] input[id^="model-"]`, `zz` )
+        await phone.waitForFunction( () => !document.querySelector( `dialog [role="dialog"] [role="option"]` ) )
+        assert.equal( await effort_y(), before )
+        await phone.$eval( `dialog [role="dialog"] input[id^="model-"]`, input => input.select() )
+        await phone.keyboard.press( `Backspace` )
+        await phone.waitForSelector( `dialog [role="dialog"] [role="option"]` )
         const last = await phone.$$eval( `dialog [role="dialog"] [role="option"]`, options => options.at( -1 ).textContent.trim() )
         await phone.$$eval( `dialog [role="dialog"] [role="option"]`, options => options.at( -1 ).scrollIntoView( { block: `nearest` } ) )
         const options = await phone.$$( `dialog [role="dialog"] [role="option"]` )

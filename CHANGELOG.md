@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.47.2 — 2026-12-12
+
+Web 0.73.2.
+
+### Fixed
+- Web New thread: an Effort tap right after typing a model no longer misses. The agent panel shows its model suggestions as a fixed list (no dropdown folding under your tap), keeps its size with no match, and tapping a suggestion doesn't raise the phone keyboard
+- Web New thread: Escape in the agent panel always folds the panel, never the sheet
+
 ## 2.47.1 — 2026-12-12
 
 Web 0.73.1.
