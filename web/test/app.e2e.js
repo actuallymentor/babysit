@@ -1414,6 +1414,7 @@ try {
         assert.ok( divider_box.top >= scroll_box.top - 1 && divider_box.top < scroll_box.top + 160, `landed on the divider: ${ divider_box.top } vs ${ scroll_box.top }` )
 
         // The pill sits centered right above the composer, clear of the stream's text
+        // Landing counts everything new, like the divider: only your scrolling counts it down
         const pill = await pill_of()
         assert.equal( await pill.evaluate( button => button.textContent.trim() ), `6 new` )
         const pill_box = await box( pill )
@@ -1453,6 +1454,50 @@ try {
         assert.equal( await ( await pill_of() ).evaluate( button => button.textContent.trim() ), `2 new` )
         await ( await pill_of() ).click()
         await pill_gone()
+        await reader.close()
+    } )
+
+    await step( `new since you left on a phone: the pill counts down as you scroll, and retires at the end`, async () => {
+        const reader = await open_page( { width: 390, height: 760, mobile: true, init: () => {
+            try {
+                if( sessionStorage.getItem( `seeded` ) ) return
+                localStorage.setItem( `babysit-read:th-done`, String( Date.now() - 77 * 60_000 ) )
+                sessionStorage.setItem( `seeded`, `1` )
+            } catch { /* about:blank has no storage */ }
+        } } )
+        const count = () => reader.evaluate( () => {
+            const pill = [ ...document.querySelectorAll( `button` ) ].find( button => /^\d+ new$/.test( button.textContent.trim() ) )
+            return pill ? Number( pill.textContent.trim().split( ` ` )[ 0 ] ) : 0
+        } )
+        // Real input: only the reader's own scrolling counts the pill down
+        const scroll_by = async delta => {
+            await reader.mouse.move( 195, 300 )
+            await reader.mouse.wheel( { deltaY: delta } )
+        }
+
+        await go( reader, `/t/th-done` )
+        await reader.waitForFunction( () => [ ...document.querySelectorAll( `button` ) ].some( button => /^\d+ new$/.test( button.textContent.trim() ) ) )
+        const counts = [ await count() ]
+        assert.equal( counts[ 0 ], 6, `landing counts all 6, like the divider` )
+
+        // Layout settling never counts it down: only scrolling does
+        await wait( 400 )
+        assert.equal( await count(), 6 )
+
+        // Scroll down a little at a time: the count only goes down, then the end retires it
+        for( let step = 0; step < 20 && counts.at( -1 ) > 0; step++ ) {
+            await scroll_by( 120 )
+            await wait( 120 )
+            counts.push( await count() )
+        }
+        assert.ok( counts.every( ( value, index ) => !index || value <= counts[ index - 1 ] ), `never counts up: ${ counts }` )
+        assert.ok( new Set( counts ).size > 2, `counted down on the way: ${ counts }` )
+        assert.equal( counts.at( -1 ), 0, `gone at the end: ${ counts }` )
+
+        // Scrolling back up never brings it back: it was read
+        await scroll_by( -400 )
+        await wait( 200 )
+        assert.equal( await count(), 0 )
         await reader.close()
     } )
 

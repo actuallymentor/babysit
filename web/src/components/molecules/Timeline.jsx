@@ -607,6 +607,10 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
     const key_of = item => item.id || `${ item.kind }-${ item.at }`
 
+    // Unseen cards carry `data-unseen`: the jump pill counts the ones still below the fold
+    const unseen_ids = useMemo( () => new Set( unseen.ids ), [ unseen.ids ] )
+    const fresh = item => item.id && unseen_ids.has( item.id ) || undefined
+
     // Length and weight per shown turn: measured when the flow or the page grows, not per render,
     // and never for the older cards still behind "Show older entries"
     const facts = useMemo( () => new Map( shown.filter( item => item.kind === `turn` ).map( item => {
@@ -712,9 +716,9 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             ]
         }
 
-        if( item.kind === `artifact` ) return <ArtifactCard entry={ item } key={ key } />
+        if( item.kind === `artifact` ) return <ArtifactCard entry={ item } key={ key } unseen={ fresh( item ) } />
 
-        if( item.kind === `ask` ) return <Note key={ key }><MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } /><time>{ hm( item.at ) }</time> Asked: { item.text }</Note>
+        if( item.kind === `ask` ) return <Note data-unseen={ fresh( item ) } key={ key }><MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } /><time>{ hm( item.at ) }</time> Asked: { item.text }</Note>
 
         // Agent turn
         const reply = item.reply?.text || ``
@@ -726,7 +730,7 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
         const length = shows_length( lines ) && <Lines title="Rendered lines in the reply">{ lines_label( lines ) }</Lines>
 
         // A passing update: a slim row, unless it is the turn still running
-        if( weight === `update` && !running ) return <Slim data-turn={ key } data-weight="update" key={ key }>
+        if( weight === `update` && !running ) return <Slim data-turn={ key } data-unseen={ fresh( item ) } data-weight="update" key={ key }>
             <Head aria-expanded={ expanded } as="button" onClick={ () => flip( key ) } type="button">
                 <Dot aria-hidden="true" strokeWidth={ 1.5 } />
                 <h3>{ title }</h3>
@@ -752,7 +756,7 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             <h3>{ title }</h3>
             <Meta>{ length }<time>{ hm( item.at ) }</time></Meta>
         </>
-        return <Card aria-label={ running ? `Running turn` : undefined } data-live={ running || undefined } data-turn={ key } data-weight="report" key={ key }>
+        return <Card aria-label={ running ? `Running turn` : undefined } data-live={ running || undefined } data-turn={ key } data-unseen={ fresh( item ) } data-weight="report" key={ key }>
             <Row>
                 { reply
                     ? <Head aria-expanded={ expanded } as="button" onClick={ () => flip( key ) } type="button">{ head }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Head>
@@ -811,11 +815,11 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
         </List>
 
-        { /* The stream's end: the jump pill retires once this scrolls into view */ }
+        { /* The stream's end: the jump pill retires once this is in view */ }
         <div aria-hidden="true" ref={ end_ref } />
 
-        { pill && jump_slot && createPortal( <Jump>
-            <Button onClick={ jump } type="button">{ unseen.count } new<ArrowDown aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+        { pill > 0 && jump_slot && createPortal( <Jump>
+            <Button onClick={ jump } type="button">{ pill } new<ArrowDown aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         </Jump>, jump_slot ) }
     </>
 
