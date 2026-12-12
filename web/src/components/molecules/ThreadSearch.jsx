@@ -25,7 +25,8 @@ const Hits = styled.ol`
     gap: 0.125rem;
     list-style: none;
     margin: 0.75rem 0 0;
-    max-height: min(28rem, calc(100dvh - 14rem));
+    /* --visible: the viewport above the phone keyboard (Sheet measures it) */
+    max-height: min(28rem, max(8rem, calc(var(--visible, 100dvh) - 14rem)));
     overflow-y: auto;
     overscroll-behavior-y: contain;
     padding: 0;

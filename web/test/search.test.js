@@ -79,3 +79,38 @@ test( `short queries find nothing; capped only when results were cut`, () => {
     assert.equal( many.capped, true )
 
 } )
+
+test( `queries are literal, whitespace-squashed and safe with characters that change length when lowercased`, () => {
+
+    const nodes = [ { id: `a`, kind: `ask`, at: 1, text: `İstanbul build (v2.1) took   too long` } ]
+    const built = index_flow( nodes, key_of )
+
+    const [ hit ] = search_index( built, `build` ).hits
+    assert.equal( hit.snippet.match, `build` )
+    assert.equal( search_index( built, `(v2.1)` ).hits.length, 1 )
+    assert.equal( search_index( built, `took too` ).hits.length, 1 )
+    assert.equal( search_index( built, `v2_1` ).hits.length, 0 )
+
+} )
+
+test( `every hit carries the start of its own text, to find its block on landing`, () => {
+
+    const [ hit ] = find( `restarted` )
+    assert.equal( hit.probe, `Session restarted` )
+
+} )
+
+test( `identifiers markdown would eat stay findable; thread messages read without the host header`, () => {
+
+    const nodes = [
+        { id: `a`, kind: `ask`, at: 1, text: `Inspect __init__ and **kwargs` },
+        { id: `u`, kind: `user`, at: 2, source: `thread`, text: `[From thread "x" (a1b2) via babysit threads, not the user] ping the other repo` },
+    ]
+    const built = index_flow( nodes, key_of )
+
+    assert.equal( search_index( built, `__init__` ).hits[ 0 ]?.snippet.match, `__init__` )
+    assert.equal( search_index( built, `**kwargs` ).hits.length, 1 )
+    assert.equal( search_index( built, `via babysit` ).hits.length, 0 )
+    assert.equal( search_index( built, `ping the` ).hits[ 0 ]?.probe, `ping the other repo` )
+
+} )

@@ -293,6 +293,21 @@ try {
             return top >= pane.top && bottom <= pane.bottom && Math.abs( ( top + bottom ) / 2 - ( pane.top + pane.bottom ) / 2 ) < pane.height / 4
         }, { timeout: 3_000 } )
 
+        // A folded event lands in the opened list, not on the folded line's label
+        await page.click( `header button[aria-label="Search thread"]` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search this thread` )
+        await page.keyboard.type( `trust folder` )
+        await ( await page.waitForSelector( `[aria-label="Search results"] button` ) ).click()
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        await page.waitForFunction( () => {
+            const pane = document.querySelector( `[data-transcript]` ).getBoundingClientRect()
+            const marks = [ ...CSS.highlights?.get( `thread-search` ) || [] ]
+            const listed = marks.find( range => !range.startContainer.parentElement.closest( `button` ) )
+            if( !listed ) return false
+            const { top, bottom } = listed.getBoundingClientRect()
+            return top >= pane.top && bottom <= pane.bottom
+        }, { timeout: 3_000 } )
+
         // Enter takes the newest hit; nothing found says so
         await page.click( `header button[aria-label="Search thread"]` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search this thread` )

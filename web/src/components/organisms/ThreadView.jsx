@@ -698,9 +698,11 @@ export function ThreadView( { thread_id } ) {
     const release_follow = event => {
         if( event.target.closest( `[aria-expanded]` ) ) stick_ref.current = false
     }
-    // The timeline landed you on its "New since you left" divider: stay there
-    const hold_follow = () => {
+    // The timeline landed you on its "New since you left" divider, or on a search hit: stay there.
+    // A search hit also wins over the reading position an update reload is restoring
+    const hold_follow = ( { seek = false } = {} ) => {
         stick_ref.current = false
+        if( seek ) resuming_ref.current = false
     }
     // The "N new" jump pill renders here, right above the composer
     const [ jump_slot, set_jump_slot ] = useState( null )

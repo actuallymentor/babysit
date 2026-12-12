@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.49.2 — 2026-12-12
+
+Web 0.75.2.
+
+### Fixed
+- Thread search: a landed card no longer pages out when new messages arrive; the match itself is centred (tall code blocks, long messages)
+- Thread search: two prompts or events in one card land on the one picked, not the first; folded-line labels and Copy buttons no longer take the match
+- Thread search: `__init__`, `**kwargs` and other text markdown would eat are findable; queries match across line breaks; `İ`-style text no longer breaks landing; thread messages match without their host header
+- Thread search: picking a hit cancels a post-update scroll restore; a re-picked long bubble opens again; results stay visible above a phone keyboard
+
 ## 2.49.1 — 2026-12-12
 
 Web 0.75.1.

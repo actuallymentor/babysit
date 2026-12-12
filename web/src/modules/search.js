@@ -5,6 +5,8 @@
  * opens the node a hit points at.
  */
 
+import { thread_message_text } from './format.js'
+
 // Enough context either side to tell hits apart, short enough for one row
 const CONTEXT = 48
 
@@ -16,8 +18,35 @@ const MARKUP = /(```|~~~|\*\*|__|`|^#{1,6}\s|^\s*[-*+>]\s)/gm
 // Links read as their text: a URL is never on screen to land on
 const LINK = /!?\[([^\]]*)\]\([^)]*\)/g
 
+/** Whitespace runs → one space: how the index and the landing compare text. */
+export const squash = text => ( text || `` ).replace( /\s+/g, ` ` ).trim()
+
 /** Markdown → one line of plain words. */
-const plain = text => ( text || `` ).replace( LINK, `$1` ).replace( MARKUP, `` ).replace( /\s+/g, ` ` ).trim()
+const plain = text => squash( ( text || `` ).replace( LINK, `$1` ).replace( MARKUP, `` ) )
+
+/** One line of what was written, links as their text: `__init__` and `**kwargs` stay findable. */
+const literal = text => squash( ( text || `` ).replace( LINK, `$1` ) )
+
+// Characters a regex reads as syntax: a query is always literal text
+const SYNTAX = /[.*+?^${}()|[\]\\]/g
+
+/**
+ * The query as a case-insensitive pattern, any whitespace run between its
+ * words (rendered text keeps newlines and runs). Matching the original text,
+ * never a lowercased copy: `İ` lowercases to two characters and would shift offsets.
+ * @param {string} query - What was typed
+ * @param {string} [flags] - Extra flags (`g` to walk every match)
+ * @returns {RegExp|null} Null under 2 characters
+ */
+export const query_pattern = ( query, flags = `` ) => {
+    const needle = squash( query )
+    if( needle.length < 2 ) return null
+    const source = needle.split( ` ` ).map( word => word.replace( SYNTAX, `\\$&` ) ).join( `\\s+` )
+    return new RegExp( source, `iu${ flags }` )
+}
+
+// How much of a text tells its block apart from its neighbours in one card
+const PROBE = 40
 
 /**
  * A row's worth of text around the first match.
@@ -48,10 +77,11 @@ const texts_of = ( node, key_of ) => {
 
     const key = key_of( node )
     const at = node.at ?? null
-    const text_at = ( kind, item, target = key ) => ( { node: key, key: target, kind, at: item.at ?? at, text: item.text } )
+    // A thread message reads without the host's provenance header, as the timeline shows it
+    const text_at = ( kind, item, target = key ) => ( { node: key, key: target, kind, at: item.at ?? at, text: thread_message_text( item.text, item.source ) } )
 
     if( node.kind === `turn` ) return [
-        { node: key, key, kind: `reply`, at, text: node.entry_kind === `tldr` ? `${ node.text }\n${ node.reply?.text || `` }` : node.reply?.text || `` },
+        { node: key, key, kind: `reply`, at, text: node.entry_kind === `tldr` ? `${ node.text }\n\n${ node.reply?.text || `` }` : node.reply?.text || `` },
         ...node.prompts.map( prompt => text_at( `prompt`, prompt ) ),
     ]
 
@@ -78,14 +108,12 @@ const texts_of = ( node, key_of ) => {
  * words: built once per stream change, so a keystroke only scans.
  * @param {Object[]} nodes - Flow nodes, then unanswered prompts, oldest first
  * @param {Function} key_of - Node → the key the timeline renders it under
- * @returns {Object[]} Rows `{ node, key, kind, at, text, lower }`
+ * @returns {Object[]} Rows `{ node, key, kind, at, text, words, probe }`: `text` as written, `words` with
+ *   markdown dropped (a query across `**bold**` still finds it), `probe` = its start, to find its own block on landing
  */
 export const index_flow = ( nodes, key_of ) => nodes
     .flatMap( node => texts_of( node, key_of ) )
-    .map( row => {
-        const text = plain( row.text )
-        return { ...row, text, lower: text.toLowerCase() }
-    } )
+    .map( row => ( { ...row, text: literal( row.text ), words: plain( row.text ), probe: squash( row.text ).slice( 0, PROBE ) } ) )
     .filter( row => row.text )
     // Newest first: the reader is usually after something recent. Reversed before
     // the (stable) sort, so equal or missing times keep the stream's order, newest first
@@ -97,20 +125,22 @@ export const index_flow = ( nodes, key_of ) => nodes
  * so a long reply counts once.
  * @param {Object[]} index - From index_flow
  * @param {string} query - What was typed; under 2 characters finds nothing
- * @returns {{ hits: Object[], capped: boolean }} At most SEARCH_LIMIT hits `{ node, key, kind, at, snippet }`; capped when more matched
+ * @returns {{ hits: Object[], capped: boolean }} At most SEARCH_LIMIT hits `{ node, key, kind, at, probe, snippet }`; capped when more matched
  */
 export const search_index = ( index, query ) => {
 
-    const needle = query.trim().toLowerCase()
-    if( needle.length < 2 ) return { hits: [], capped: false }
+    const pattern = query_pattern( query )
+    if( !pattern ) return { hits: [], capped: false }
 
     const hits = []
 
-    for( const { text, lower, ...row } of index ) {
-        const at = lower.indexOf( needle )
-        if( at < 0 ) continue
+    for( const { text, words, ...row } of index ) {
+        // As read (a clean snippet), else as written: `__init__` or `**kwargs` only match there
+        const source = pattern.test( words ) ? words : pattern.test( text ) ? text : null
+        if( !source ) continue
         if( hits.length === SEARCH_LIMIT ) return { hits, capped: true }
-        hits.push( { ...row, snippet: snippet_of( text, at, needle.length ) } )
+        const match = pattern.exec( source )
+        hits.push( { ...row, snippet: snippet_of( source, match.index, match[ 0 ].length ) } )
     }
 
     return { hits, capped: false }
@@ -127,18 +157,19 @@ export const search_index = ( index, query ) => {
  */
 export const match_ranges = ( root, query ) => {
 
-    const needle = query.trim().toLowerCase()
-    if( !root || !needle ) return []
+    const pattern = query_pattern( query, `g` )
+    if( !root || !pattern ) return []
 
     const ranges = []
     const walker = document.createTreeWalker( root, NodeFilter.SHOW_TEXT )
 
     for( let text = walker.nextNode(); text; text = walker.nextNode() ) {
-        const haystack = text.data.toLowerCase()
-        for( let index = haystack.indexOf( needle ); index >= 0; index = haystack.indexOf( needle, index + needle.length ) ) {
+        // A reply's own buttons (a code block's Copy) are chrome, not what it said
+        if( text.parentElement?.closest( `[data-testid="markdown-message"] button` ) ) continue
+        for( const match of text.data.matchAll( pattern ) ) {
             const range = document.createRange()
-            range.setStart( text, index )
-            range.setEnd( text, index + needle.length )
+            range.setStart( text, match.index )
+            range.setEnd( text, match.index + match[ 0 ].length )
             ranges.push( range )
         }
     }

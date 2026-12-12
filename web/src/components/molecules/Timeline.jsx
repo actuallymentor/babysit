@@ -13,7 +13,7 @@ import { card_weight, line_count, lines_label, plan_view, shows_length, window_s
 import { duration, thread_message_text, thread_sender } from '../../modules/format.js'
 import { set_ui } from '../../modules/store.js'
 import { use_unseen } from '../../hooks/use_unseen.js'
-import { match_ranges } from '../../modules/search.js'
+import { match_ranges, squash } from '../../modules/search.js'
 
 // Moved to modules/flow.js; importers of the timeline keep working
 export { timeline_items, turn_cards }
@@ -36,7 +36,7 @@ const List = styled.ol`
     article { max-width: none; }
 
     /* A search hit: clamped text lets go so the match shows, the node flashes once */
-    li[data-found] p, p[data-found] { -webkit-line-clamp: unset !important; display: block !important; }
+    li[data-found] p:not([data-clamped]), p[data-found] { -webkit-line-clamp: unset !important; display: block !important; }
     li[data-found] { animation: ${ found_flash } 2.4s ease-out; border-radius: 0.75rem; }
 `
 
@@ -296,7 +296,7 @@ const Mine = styled.li`
 /** Bubble text: long messages clamp to 8 lines with Show more / Show less. */
 function BubbleText( { text, found = false } ) {
     const [ clamped, set_clamped ] = useState( true )
-    // A search hit inside a long bubble shows the whole message
+    // A search hit inside a long bubble shows the whole message (again, on every pick: `found` is its time)
     useEffect( () => {
         if( found ) set_clamped( false )
     }, [ found ] )
@@ -624,8 +624,13 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
     const newest = items.at( -1 )?.at || null
     const { unseen, pill, top_ref, divider_ref, end_ref, jump } = use_unseen( { thread_id, flow, newest, settled, hold } )
 
-    // The page you asked for, stretched back (up to a cap) to the first unseen card so landing works
-    const size = window_size( flow, unseen.key, limit )
+    // The last search hit you landed on: `{ node, key, kind, probe, query, at }`
+    const [ found, set_found ] = useState( null )
+
+    // The page you asked for, stretched back (up to a cap) to the first unseen card so landing works,
+    // and always back to the search hit: new messages below never page it out while you read it
+    const found_index = found ? flow.findIndex( item => key_of( item ) === found.node ) : -1
+    const size = Math.max( window_size( flow, unseen.key, limit ), found_index < 0 ? 0 : flow.length - found_index )
     const shown = useMemo( () => flow.slice( -size ), [ flow, size ] )
 
     // Unseen cards carry `data-unseen`: the jump pill counts the ones still below the fold
@@ -649,16 +654,12 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
     // Everything a search can land on: the flow, then the prompts no turn answered yet
     const search_nodes = useMemo( () => [ ...flow, ...unanswered ], [ flow, unanswered ] )
-    const [ found, set_found ] = useState( null )
 
-    // A hit: page back far enough to render its node, open it, stop following, close the sheet.
-    // Unanswered prompts are no flow node: they always render, nothing to page
-    const pick = ( { node, key, kind }, query ) => {
-        const index = flow.findIndex( item => key_of( item ) === node )
-        if( index >= 0 && flow.length - index > size ) set_limit( flow.length - index )
+    // A hit: open its node (the window reaches back to it via `found`), stop following, close the sheet
+    const pick = ( { node, key, kind, probe }, query ) => {
         set_open( current => ( { ...current, [ node ]: true } ) )
-        hold?.()
-        set_found( { key, kind, query, at: Date.now() } )
+        hold?.( { seek: true } )
+        set_found( { node, key, kind, probe, query, at: Date.now() } )
         end_search?.()
     }
 
@@ -669,13 +670,28 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             const nodes = [ ...document.querySelectorAll( `[data-node="${ CSS.escape( found.key ) }"]` ) ]
             const ranges = nodes.flatMap( node => match_ranges( node, found.query ) )
             if( globalThis.CSS?.highlights && globalThis.Highlight ) CSS.highlights.set( `thread-search`, new Highlight( ...ranges ) )
-            // A reply hit lands in the reply, not on the same word in the prompt above it
-            const in_reply = found.kind === `reply` && ranges.find( range => range.startContainer.parentElement.closest( `[data-testid="markdown-message"]` ) )
-            const target = ( in_reply || ranges[ 0 ] )?.startContainer.parentElement || nodes[ 0 ]
+            // Land on the hit's own block: its prompt or event among the card's others (the block
+            // holds the start of its text), a reply hit in the reply, else the first match
+            // Text over chrome: a folded line's label or a card's title button repeats what the list or reply says
+            const readable = ranges.filter( range => !range.startContainer.parentElement.closest( `button` ) )
+            const pool = readable.length ? readable : ranges
+            // The text's own block; the card itself (an li holding every prompt) is none
+            const block = range => {
+                const element = range.startContainer.parentElement.closest( `p, li, blockquote, pre, td, th, h1, h2, h3, h4, h5, h6` )
+                return element && !element.hasAttribute( `data-node` ) ? squash( element.textContent ) : ``
+            }
+            const own = found.probe && pool.find( range => block( range ).includes( found.probe ) )
+            const in_reply = found.kind === `reply` && pool.find( range => range.startContainer.parentElement.closest( `[data-testid="markdown-message"]` ) )
+            const target = own || in_reply || pool[ 0 ]
             // Opening the card grew the stream at the bottom: scroll anchoring may have re-pinned it
             // since the pick, so let go again. Instant: a smooth scroll's first steps read as "at the bottom"
-            hold?.()
-            target?.scrollIntoView( { behavior: `instant`, block: `center` } )
+            hold?.( { seek: true } )
+            // The match itself to the middle (a tall code block's middle may be far from it); no match: the card's top
+            const pane = nodes[ 0 ]?.closest( `[data-transcript]` )
+            if( !target || !pane ) return nodes[ 0 ]?.scrollIntoView( { behavior: `instant`, block: `start` } )
+            const { top, bottom } = target.getBoundingClientRect()
+            const view = pane.getBoundingClientRect()
+            pane.scrollTop += ( top + bottom ) / 2 - ( view.top + view.bottom ) / 2
         } )
         return () => cancelAnimationFrame( frame )
     }, [ found ] )
@@ -765,7 +781,7 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
                 // What you (or the queue, or an answer) said stays unless a pattern matches it: in order.
                 // A message from another thread keeps its sender label, never a bubble of yours
                 ...item.prompts.map( prompt => prompt.source === `thread` ? <li data-found={ found_on( key_of( prompt ) ) } data-node={ key_of( prompt ) } key={ key_of( prompt ) }><Prompts prompts={ [ prompt ] } /></li> : <Mine data-found={ found_on( key_of( prompt ) ) } data-node={ key_of( prompt ) } key={ key_of( prompt ) }>
-                    <BubbleText found={ Boolean( found_on( key_of( prompt ) ) ) } text={ prompt.text } />
+                    <BubbleText found={ found_on( key_of( prompt ) ) && found.at } text={ prompt.text } />
                     <Delivery at={ prompt.at } drop={ drop } latest={ statuses.get( prompt.id )?.request_id === latest_send } resend={ resend } send={ statuses.get( prompt.id ) } />
                 </Mine> ),
                 <Divider data-found={ found_on( key ) } data-node={ key } key={ key }>
@@ -849,7 +865,7 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
             { /* A message from another thread keeps its sender label, never a bubble of yours */ }
             { bubbles.map( item => [ day_break( item.at ), item.source === `thread` ? <li data-found={ found_on( key_of( item ) ) } data-node={ key_of( item ) } key={ key_of( item ) }><Prompts prompts={ [ item ] } /></li> : <Mine data-found={ found_on( key_of( item ) ) } data-node={ key_of( item ) } key={ key_of( item ) }>
-                <BubbleText found={ Boolean( found_on( key_of( item ) ) ) } text={ item.text } />
+                <BubbleText found={ found_on( key_of( item ) ) && found.at } text={ item.text } />
                 <Delivery at={ item.at } drop={ drop } latest={ statuses.get( item.id )?.request_id === latest_send } resend={ resend } send={ statuses.get( item.id ) } />
             </Mine> ] ) }
 
