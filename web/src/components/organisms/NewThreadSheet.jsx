@@ -652,12 +652,14 @@ const AgentPill = styled.div`
     &[data-removable] > button:first-child { border-radius: 999px 0 0 999px; padding-right: 0.5rem; }
     &[data-removable] > button:nth-child(2) { border-left: 0; border-radius: 0 999px 999px 0; padding: 0 0.5rem 0 0.375rem; }
 
-    /* Opens upward: below the bar the sheet ends at its sticky footer */
+    /* Opens downward, into space the sheet can scroll to (upward it overflowed past the
+       sheet top on phones); scroll-margin keeps it clear of the sticky footer */
     > [role='dialog'] {
         background: var(--surface);
         border: 1px solid var(--line);
         border-radius: 0.625rem;
-        bottom: calc(100% + 0.375rem);
+        top: calc(100% + 0.375rem);
+        scroll-margin-bottom: 5rem;
         box-shadow: 0 12px 32px rgb(0 0 0 / 16%);
         display: grid;
         gap: 0.75rem;
@@ -665,9 +667,11 @@ const AgentPill = styled.div`
         padding: 0.5rem;
         position: absolute;
         right: 0;
-        width: min(31rem, calc(100vw - 3rem));
+        width: min(35rem, calc(100vw - 3rem));
         z-index: 3;
     }
+    /* The model list grows the panel instead of hanging out of it */
+    > [role='dialog'] [role='listbox'] { box-shadow: none; max-height: min(12rem, var(--visible, 100dvh) * 0.3); position: static; }
     > [role='dialog']:not([data-tune]) { grid-template-columns: minmax(0, 1fr); width: 12rem; }
     > [role='dialog'] > div:first-child { border-right: 1px solid var(--line); display: grid; align-content: start; padding-right: 0.5rem; }
     > [role='dialog']:not([data-tune]) > div:first-child { border-right: 0; padding-right: 0; }
@@ -715,8 +719,19 @@ function AgentChip( { entry, change, remove, tune } ) {
             event.stopPropagation()
             shut()
         }
+        // Focus moving elsewhere (Tab-out, another pill) folds it; taps outside are use_outside's
+        const away = event => !ref.current?.contains( event.target ) && set_open( false )
+        // Keep the whole panel on screen as it opens and as the model list grows it
+        const panel = ref.current?.querySelector( `[role='dialog']` )
+        const reveal = new ResizeObserver( () => panel?.scrollIntoView( { block: `nearest` } ) )
+        if( panel ) reveal.observe( panel )
         document.addEventListener( `keydown`, escape, true )
-        return () => document.removeEventListener( `keydown`, escape, true )
+        document.addEventListener( `focusin`, away )
+        return () => {
+            document.removeEventListener( `keydown`, escape, true )
+            document.removeEventListener( `focusin`, away )
+            reveal.disconnect()
+        }
     }, [ open ] )
 
     const shut = () => {
@@ -727,7 +742,7 @@ function AgentChip( { entry, change, remove, tune } ) {
     // ↑/↓ walk the agents
     const keys = event => {
         if( !open ) return
-        const radios = [ ...ref.current.querySelectorAll( `[role='radio']` ) ]
+        const radios = [ ...ref.current.querySelectorAll( `[aria-label='Agent'] [role='radio']` ) ]
         const at = radios.indexOf( document.activeElement )
         if( at < 0 || ![ `ArrowDown`, `ArrowUp` ].includes( event.key ) ) return
         event.preventDefault()

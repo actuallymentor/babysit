@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.47.1 — 2026-12-12
+
+Web 0.73.1.
+
+### Fixed
+- Web New thread on phones: the agent panel opens downward and keeps its model list inside, so the agent list, model box and every suggestion stay reachable (it overflowed past the sheet top)
+- Web New thread: the agent panel scrolls into view as it opens or grows, is wide enough for all six effort levels, folds when focus moves out of it, and ↑/↓ walk only the agents
+
 ## 2.47.0 — 2026-12-12
 
 Thread groups: one prompt in several agents, kept together. A calmer New thread. The "N new" pill counts down and goes away at the end. Web 0.73.0.

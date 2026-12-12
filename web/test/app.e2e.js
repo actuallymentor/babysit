@@ -1377,7 +1377,25 @@ try {
         await click_text( page, `dialog [role="dialog"] [aria-label="Effort"] [role="radio"]`, `high` )
         assert.equal( await page.$eval( `dialog [role="dialog"] [aria-label="Effort"] [aria-checked="true"]`, button => button.textContent ), `high` )
 
+        // Escape with the list closed folds the panel and hands focus back to the pill
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog [role="dialog"]` ) )
+        assert.match( await page.evaluate( () => document.activeElement?.getAttribute( `aria-label` ) || `` ), /^Agent: Claude/ )
+        assert.ok( await page.$( `dialog[open]` ) )
+        // Tab out of an open panel folds it
+        await open_panel( `Claude` )
+        await page.focus( `#first-message` )
+        await page.waitForFunction( () => !document.querySelector( `dialog [role="dialog"]` ) )
+        // ↑/↓ walk only the agents, never into the Effort levels
+        await page.click( `dialog button[aria-label^="Agent: Claude"]` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `role` ) === `radio` )
+        for( let step = 0; step < 6; step++ ) await page.keyboard.press( `ArrowDown` )
+        assert.ok( await page.evaluate( () => Boolean( document.activeElement?.closest( `[aria-label="Agent"]` ) ) ) )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog [role="dialog"]` ) )
+
         // Switching agent to OpenCode resets model and hides Effort
+        await open_panel( `Claude` )
         await pick_agent( `OpenCode` )
         await page.waitForSelector( `dialog button[aria-label="Agent: OpenCode"]` )
         await open_panel( `OpenCode` )
@@ -1421,6 +1439,39 @@ try {
         await page.click( `dialog button[aria-label="Close"]` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
         fixture.set_fleet( { host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups` ] } )
+    } )
+
+    await step( `new thread on a phone: the agent panel and its model list stay reachable; a second pill folds the first`, async () => {
+        const phone = await open_page( { width: 390, height: 780, mobile: true } )
+        await phone.keyboard.press( `c` )
+        await phone.waitForSelector( `dialog[open]` )
+        await phone.keyboard.press( `Enter` )
+        await phone.waitForFunction( () => document.activeElement?.id === `first-message` )
+        await phone.click( `dialog button[aria-label="Add an agent"]` )
+        await phone.click( `dialog button[aria-label^="Agent: Claude"]` )
+        await phone.focus( `dialog [role="dialog"] input[id^="model-"]` )
+        await phone.waitForSelector( `dialog [role="dialog"] [role="listbox"]` )
+        await wait( 300 )
+        // Input and every option sit inside the sheet's visible area
+        const reach = await phone.evaluate( () => {
+            const scroller = document.querySelector( `dialog[open] [role="dialog"]` ).closest( `dialog` ).getBoundingClientRect()
+            const box = el => el.getBoundingClientRect()
+            const input = box( document.querySelector( `dialog [role="dialog"] input[id^="model-"]` ) )
+            const options = [ ...document.querySelectorAll( `dialog [role="dialog"] [role="option"]` ) ]
+            return { input_top: input.top, top: scroller.top, options: options.length }
+        } )
+        assert.ok( reach.input_top >= reach.top, `model input above the sheet: ${ JSON.stringify( reach ) }` )
+        const last = await phone.$$eval( `dialog [role="dialog"] [role="option"]`, options => options.at( -1 ).textContent.trim() )
+        await phone.$$eval( `dialog [role="dialog"] [role="option"]`, options => options.at( -1 ).scrollIntoView( { block: `nearest` } ) )
+        const options = await phone.$$( `dialog [role="dialog"] [role="option"]` )
+        await options.at( -1 ).click()
+        assert.equal( await phone.$eval( `dialog [role="dialog"] input[id^="model-"]`, input => input.value ), last )
+        // Focus on the second pill (keyboard / switch control) folds the first: one panel at a time
+        await phone.focus( `dialog button[aria-label^="Agent: Codex"]` )
+        await phone.waitForFunction( () => !document.querySelector( `dialog [role="dialog"]` ) )
+        await phone.keyboard.press( `Enter` )
+        await phone.waitForFunction( () => document.querySelectorAll( `dialog [role="dialog"]` ).length === 1 && document.querySelector( `dialog [role="dialog"]` ).getAttribute( `aria-label` ) === `Codex settings` )
+        await phone.close()
     } )
 
     await step( `restart on an older dispatcher (no launch_options) restarts at once, no sheet`, async () => {
