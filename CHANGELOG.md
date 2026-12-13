@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.51.0 — 2026-12-13
+
+Web 0.77.0.
+
+### Changed
+- Web: an artifact card's **Open** now opens the page in a new tab; the new **Open here** icon keeps the in-app viewer (use it to Submit `--ask` answers)
+
 ## 2.50.0 — 2026-12-12
 
 Web 0.76.0.

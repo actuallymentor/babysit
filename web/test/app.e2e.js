@@ -828,7 +828,16 @@ try {
         // The ask made with the page offers it
         assert.match( await text_of( page, `[aria-label="Note from the agent"]` ), /Open page/ )
 
-        await click_text( page, `${ card } button`, `Open` )
+        // Open is a new tab by default; Open here is the in-app viewer
+        const tab = await page.$eval( `${ card } a[target="_blank"]`, link => [ link.textContent, link.getAttribute( `href` ), link.rel ] )
+        assert.deepEqual( tab, [ `Open`, `/a/${ PAGE }/`, `noopener` ] )
+        const opened = new Promise( resolve => browser.once( `targetcreated`, resolve ) )
+        await page.click( `${ card } a[target="_blank"]` )
+        const target = await opened
+        assert.match( target.url(), new RegExp( `/a/${ PAGE }/` ) )
+        await ( await target.page() )?.close()
+        assert.ok( !await page.$( `dialog[open][aria-label="Density options"]` ), `Open leaves the in-app viewer shut` )
+        await page.click( `${ card } [aria-label="Open here"]` )
         const frame_element = await page.waitForSelector( `dialog[open][aria-label="Density options"] iframe` )
         const sandbox = await frame_element.evaluate( frame => frame.getAttribute( `sandbox` ) )
         assert.match( sandbox, /allow-scripts/ )
