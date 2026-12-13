@@ -142,6 +142,18 @@ describe( `publisher`, () => {
         expect( broken.files.fleet.models ).toEqual( {} )
     } )
 
+    it( `fleet names each agent's default model; unknown ones and a failing source publish none`, async () => {
+        const world = make_publisher( { default_models: () => ( { claude: `opus`, codex: null } ) } )
+        await world.publisher.publish_all()
+        expect( world.files.fleet.default_models ).toEqual( { claude: `opus` } )
+
+        const broken = make_publisher( { default_models: () => {
+            throw new Error( `unreadable` )
+        } } )
+        await broken.publisher.publish_all()
+        expect( broken.files.fleet.default_models ).toEqual( {} )
+    } )
+
     it( `closed thread docs carry the dormant queue and republish when it is edited`, async () => {
         const world = make_publisher()
         mutate_queue( `done-1`, queue => apply_queue_op( queue, { op: `add`, item: { id: `q1`, text: `pick it up tomorrow`, trigger: `idle` } }, { source: `web` } ), { root: world.threads_root } )

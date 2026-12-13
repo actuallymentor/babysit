@@ -56,6 +56,29 @@ export const MODELS = {
     antigravity: [ `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `claude-opus-5-5`, `claude-sonnet-5-5` ],
     opencode: [ `openai/gpt-5.6-sol`, `openrouter/openai/gpt-5.6-sol`, `opencode/glm-5.3-flash-free` ],
 }
+
+// The effort a launch runs without a pick: each agent's own `defaults.effort` (src/agents/*.js,
+// tests/launch_defaults.test.js). Agents not listed have no fixed default level
+export const DEFAULT_EFFORTS = { claude: `medium`, codex: `medium` }
+
+/**
+ * Effort segments that name the default: its level reads `medium (default)` and stands
+ * for "no pick" (``), never a bare "Default" beside a second `medium`.
+ * @param {string} agent - Agent key
+ * @param {string} effort - Current pick (`` = default)
+ * @param {string} [inherit] - Label for `` when it means something else (a fork's "Parent's launch")
+ * @returns {{ options: Array[], value: string }} Segmented options and the checked value
+ */
+export const effort_segments = ( agent, effort, inherit = null ) => {
+    const levels = EFFORTS[ agent ] || []
+    const fallback = DEFAULT_EFFORTS[ agent ]
+    if( inherit || !fallback ) return { options: [ [ ``, inherit || `Default` ], ...levels.map( level => [ level, level ] ) ], value: effort }
+    return {
+        options: levels.map( level => level === fallback ? [ ``, `${ level } (default)` ] : [ level, level ] ),
+        value: effort === fallback ? `` : effort,
+    }
+}
+
 export const MODEL_ID = /^[A-Za-z0-9][\w./:@[\]-]{0,63}$/
 
 // ── Ports ───────────────────────────────────────────────────────────

@@ -46,6 +46,16 @@ const DISK_TIMEOUT_MS = 60_000
 // Same label monitors publish as `directory`: the last two path levels
 const compact_directory = path => path ? path.split( sep ).filter( Boolean ).slice( -2 ).join( `/` ) || null : null
 
+// A fleet field from a host source that may throw: an object, else {}
+const safely = source => {
+    try {
+        const value = source()
+        return value && typeof value === `object` ? value : {}
+    } catch {
+        return {}
+    }
+}
+
 const file_signature = path => {
     try {
         const { size, mtimeMs } = statSync( path )
@@ -288,6 +298,7 @@ export const create_publisher = ( {
     catalog = () => ( { repos: [], presets: [] } ),
     env_groups = () => [],
     models = () => ( {} ),
+    default_models = () => ( {} ),
     recover_candidates = async () => [],
     archive_root = () => transcript_archive_root(),
     ingest = ingest_thread,
@@ -447,14 +458,10 @@ export const create_publisher = ( {
                         return []
                     }
                 } )(),
-                // Model suggestions per agent for the fork sheet (Codex's own catalog)
-                models: ( () => {
-                    try {
-                        return models()
-                    } catch {
-                        return {}
-                    }
-                } )(),
+                // Model suggestions per agent for the pickers (Codex's own catalog), and the
+                // model each agent's "default" runs; a failing source publishes none
+                models: safely( models ),
+                default_models: Object.fromEntries( Object.entries( safely( default_models ) ).filter( ( [ , slug ] ) => typeof slug === `string` ) ),
             } )
             // Top-level fields: the web server reads `notify`, `pins`, … directly
             offer( `prefs`, prefs )
