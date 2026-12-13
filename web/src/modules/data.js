@@ -244,6 +244,9 @@ export const normalize_fleet = raw => raw ? {
     // Model suggestions per agent (2.50+): Codex's own catalog, newest first
     models: Object.fromEntries( Object.entries( object( raw.models ) )
         .map( ( [ agent, slugs ] ) => [ agent, [ ...new Set( list( slugs ).filter( slug => typeof slug === `string` && MODEL_ID.test( slug ) ) ) ] ] ) ),
+    // What "default" runs per agent (2.50.1+): `{ codex: 'gpt-6.3-astra' }`, absent when unknown
+    default_models: Object.fromEntries( Object.entries( object( raw.default_models ) )
+        .filter( ( [ , slug ] ) => typeof slug === `string` && MODEL_ID.test( slug ) ) ),
     roots: list( raw.roots ),
     repos: list( raw.repos ).map( repo => ( { key: text( repo.key ), path: text( repo.path ), name: text( repo.name ) || text( repo.path ), recent_at: time( repo.recent_at ), kind: repo.kind === `workspace` ? `workspace` : `repo`, repo_count: Number.isFinite( repo.repo_count ) ? repo.repo_count : 0 } ) ),
     presets: list( raw.presets ),

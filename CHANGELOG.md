@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.50.1 — 2026-12-13
+
+Web 0.76.1.
+
+### Fixed
+- Web agent panel and Fork sheet name the default model instead of a bare "Codex default": `gpt-6.3-astra (default)` (Codex's priority-1 model or the host `config.toml` `model`; Claude `opus`), listed once at the top
+- Web effort picker marks the default level (`medium (default)`) instead of a separate "Default" segment
+
+### Added
+- Host publishes each agent's default model in the fleet (`default_models`)
+
 ## 2.50.0 — 2026-12-12
 
 Web 0.76.0.

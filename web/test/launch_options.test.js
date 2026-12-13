@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-    EFFORTS, MODELS, MODEL_ID, advanced_summary, all_devices, compact_port, device_count, disabled_reasons, group_on, launch_defaults,
+    EFFORTS, MODELS, MODEL_ID, advanced_summary, effort_segments, all_devices, compact_port, device_count, disabled_reasons, group_on, launch_defaults,
     legacy_fields, options_of_session, port_error, request_fields, summary_of, toggle_devices, toggle_group,
 } from '../src/modules/launch_options.js'
 import { AGENTS, EFFORTS as HOST_EFFORTS, LAUNCH_SETTING, LAUNCH_SWITCHES, RESTART_SWITCHES } from '../server/protocol.js'
@@ -9,6 +9,19 @@ import { AGENTS, EFFORTS as HOST_EFFORTS, LAUNCH_SETTING, LAUNCH_SWITCHES, RESTA
 const GROUPS = [ { title: `GitHub`, keys: [ `GH_TOKEN` ], default: true }, { title: `Stripe`, keys: [ `STRIPE_KEY` ], default: false } ]
 
 describe( `launch options`, () => {
+
+    it( `effort segments name the default level instead of a bare Default`, () => {
+        assert.deepEqual( effort_segments( `codex`, `` ), {
+            options: [ [ `minimal`, `minimal` ], [ `low`, `low` ], [ ``, `medium (default)` ], [ `high`, `high` ], [ `xhigh`, `xhigh` ] ],
+            value: ``,
+        } )
+        // An explicit default level checks the default segment; another pick stays as is
+        assert.equal( effort_segments( `claude`, `medium` ).value, `` )
+        assert.equal( effort_segments( `claude`, `high` ).value, `high` )
+        // No fixed default (Antigravity), or `` meaning the parent's launch: a labelled `` segment
+        assert.deepEqual( effort_segments( `antigravity`, `` ).options[ 0 ], [ ``, `Default` ] )
+        assert.deepEqual( effort_segments( `codex`, `medium`, `Parent's launch` ), { options: [ [ ``, `Parent's launch` ], ...EFFORTS.codex.map( level => [ level, level ] ) ], value: `medium` } )
+    } )
 
     it( `launch and fork model and effort rules match the host's, so the sheet never offers what the dispatcher refuses`, () => {
         assert.deepEqual( EFFORTS, HOST_EFFORTS )

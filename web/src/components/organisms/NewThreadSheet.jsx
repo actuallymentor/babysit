@@ -10,7 +10,7 @@ import { LaunchOptions } from '../molecules/LaunchOptions.jsx'
 import { use_menu_keys } from '../molecules/Popover.jsx'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, new_request_id } from '../../modules/data.js'
 import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
-import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, launch_defaults, legacy_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
+import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, effort_segments, launch_defaults, legacy_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
 import { group_members, group_title, use_model } from '../../modules/triage.js'
 import { AGENT_NAMES, ago, prompt_hint, shortcut_hint } from '../../modules/format.js'
 
@@ -745,9 +745,12 @@ function AgentChip( { entry, change, remove, tune } ) {
     }
 
     const efforts = EFFORTS[ entry.agent ] || []
+    const effort_pick = effort_segments( entry.agent, entry.effort )
     const model_ok = !entry.model.trim() || MODEL_ID.test( entry.model.trim() )
     const hint = tuning( entry )
     const name = AGENT_NAMES[ entry.agent ]
+    // The model "default" runs, as the host knows it, so the picker can name it
+    const default_model = use_model().fleet?.default_models?.[ entry.agent ] || null
     // Another agent's model and effort mean nothing here. A pick closes the panel, back on the pill
     const pick = agent => {
         change( agent === entry.agent ? entry : { ...entry, agent, model: ``, effort: `` } )
@@ -768,9 +771,9 @@ function AgentChip( { entry, change, remove, tune } ) {
             { tune && <div>
                 <Field>
                     <label htmlFor={ `model-${ entry.id }` }>Model</label>
-                    <ModelPicker agent={ entry.agent } change={ model => change( { ...entry, model } ) } id={ `model-${ entry.id }` } inline placeholder={ `${ name } default` } valid={ model_ok } value={ entry.model } />
+                    <ModelPicker agent={ entry.agent } change={ model => change( { ...entry, model } ) } default_model={ default_model } id={ `model-${ entry.id }` } inline placeholder={ `${ name } default` } valid={ model_ok } value={ entry.model } />
                 </Field>
-                { efforts.length > 0 && <Field><span>Effort</span><Levels><Segmented change={ effort => change( { ...entry, effort } ) } label="Effort" options={ [ [ ``, `Default` ], ...efforts.map( level => [ level, level ] ) ] } value={ entry.effort } /></Levels></Field> }
+                { efforts.length > 0 && <Field><span>Effort</span><Levels><Segmented change={ effort => change( { ...entry, effort } ) } label="Effort" options={ effort_pick.options } value={ effort_pick.value } /></Levels></Field> }
                 { /* The bottom line carries the model error: nothing above it moves under a tap */ }
                 <small role={ model_ok ? undefined : `alert` } style={ model_ok ? undefined : { color: `var(--danger)` } }>{ model_ok ? `Default = what ${ name } picks on its own` : `One model id, no spaces` }</small>
             </div> }
@@ -791,10 +794,11 @@ const agent_entry = agent => ( { id: new_request_id(), agent, model: ``, effort:
  * @param {string} props.value - Current model value ('' = default)
  * @param {Function} props.change - Receives the next model value
  * @param {string} props.placeholder - Shown when empty (also the Default row label)
+ * @param {string} [props.default_model] - The model "default" runs: names the Default row, not listed twice
  * @param {boolean} props.valid - False marks the input invalid
  * @param {boolean} [props.inline] - Suggestions always shown (inside a panel), never a dropdown
  */
-function ModelPicker( { id, agent, value, change, placeholder, valid, inline = false } ) {
+function ModelPicker( { id, agent, value, change, placeholder, default_model = null, valid, inline = false } ) {
 
     const [ open, set_open ] = useState( false )
     // Clicking the chevron shows every suggestion even when a custom model id is typed
@@ -823,21 +827,23 @@ function ModelPicker( { id, agent, value, change, placeholder, valid, inline = f
     // The host's live catalog (Codex's own, newest first) beats the built-in list
     const { fleet } = use_model()
     const published = fleet?.models?.[ agent ]
-    const suggestions = published?.length ? published : MODELS[ agent ] || []
+    const suggestions = ( published?.length ? published : MODELS[ agent ] || [] ).filter( model => model !== default_model )
+    // "default" by name: `gpt-6.3-astra (default)`, so the default model is never anonymous
+    const default_label = default_model ? `${ default_model } (default)` : placeholder
     const trimmed = value.trim()
     const query = trimmed.toLowerCase()
     // Picking an already-suggested value or toggling via the chevron still shows the full list
     const filtering = !show_all && Boolean( query ) && !suggestions.includes( trimmed )
     const items = useMemo( () => {
         const list = []
-        if( !filtering || placeholder.toLowerCase().includes( query ) || `default`.includes( query ) ) {
-            list.push( { value: ``, label: placeholder, is_default: true } )
+        if( !filtering || default_label.toLowerCase().includes( query ) || `default`.includes( query ) ) {
+            list.push( { value: ``, label: default_label, is_default: true } )
         }
         for( const model of suggestions ) {
             if( !filtering || model.toLowerCase().includes( query ) ) list.push( { value: model, label: model, is_default: false } )
         }
         return list
-    }, [ agent, query, filtering, placeholder ] )
+    }, [ agent, query, filtering, default_label, suggestions.join( ` ` ) ] )
 
     // Inline: always mounted at its fixed height, even with no match, so nothing below it moves
     const list_open = inline || ( open && items.length > 0 )
@@ -917,7 +923,7 @@ function ModelPicker( { id, agent, value, change, placeholder, valid, inline = f
                 onFocus={ () => {
                     if( !suppress_focus.current ) set_open( true )
                 } }
-                placeholder={ placeholder }
+                placeholder={ default_label }
                 ref={ input_ref }
                 role="combobox"
                 spellCheck={ false }
@@ -1258,7 +1264,7 @@ const NO_NATIVE_FORK = [ `antigravity` ]
  */
 export function ForkSheet( { fork } ) {
 
-    const { usage, rows } = use_model()
+    const { usage, rows, fleet } = use_model()
 
     // Held from the first render, so a parent that goes away mid-edit still names the sheet
     const [ parent ] = useState( () => ( rows || [] ).find( row => row.session?.session_id === fork && !row.pending )?.session || null )
@@ -1299,6 +1305,9 @@ export function ForkSheet( { fork } ) {
     const same_agent = agent === parent?.agent
     const accounts = ( usage?.agents || [] ).filter( entry => entry.agent === agent && entry.status !== `unauthenticated` )
     const efforts = EFFORTS[ agent ] || []
+    // Another agent's "default" is named; the same agent's empty pick means the parent's launch
+    const effort_pick = effort_segments( agent, effort, same_agent ? `Parent's launch` : null )
+    const default_model = same_agent ? null : fleet?.default_models?.[ agent ] || null
     const model_ok = !model.trim() || MODEL_ID.test( model.trim() )
 
     // A model, effort or account of another agent means nothing here
@@ -1426,13 +1435,14 @@ export function ForkSheet( { fork } ) {
                     <ModelPicker
                         agent={ agent }
                         change={ set_model }
+                        default_model={ default_model }
                         id="fork-model"
                         placeholder={ same_agent ? `Same as parent's launch` : `${ AGENT_NAMES[ agent ] } default` }
                         valid={ model_ok }
                         value={ model }
                     />
                 </Field>
-                { efforts.length > 0 && <Field><span>Effort</span><Levels><Segmented change={ set_effort } label="Effort" options={ [ [ ``, same_agent ? `Parent's launch` : `Default` ], ...efforts.map( level => [ level, level ] ) ] } value={ effort } /></Levels></Field> }
+                { efforts.length > 0 && <Field><span>Effort</span><Levels><Segmented change={ set_effort } label="Effort" options={ effort_pick.options } value={ effort_pick.value } /></Levels></Field> }
             </Row>
 
             <LaunchOptions accounts={ host_parent ? [] : accounts } agent={ agent } change={ set_options } lead={ lead } lead_summary={ name.trim() ? [ `“${ name.trim() }”` ] : [] } no_clone no_mode={ host_parent } options={ options } rich={ false } />

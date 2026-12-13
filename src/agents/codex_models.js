@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { parse as parse_toml } from 'smol-toml'
 import { expand_home_path } from '../credentials/paths.js'
 import { LAUNCH_SETTING } from '../web_bridge/protocol.js'
 import { get_host_codex_home } from './codex.js'
@@ -43,6 +44,31 @@ export const codex_models = ( { path = host_cache_path() } = {} ) => {
 let memo = { key: null, value: [] }
 
 const host_cache_path = () => join( expand_home_path( get_host_codex_home() ), `models_cache.json` )
+const host_config_path = () => join( expand_home_path( get_host_codex_home() ), `config.toml` )
+
+/**
+ * The model a Babysit Codex launch without `--model` runs: the host
+ * `config.toml` `model` (containers get a copy), else Codex's own default,
+ * the catalog's priority-1 model. Lets pickers name "default" (`gpt-6.3-astra`).
+ * @param {Object} [options]
+ * @param {string} [options.config] - config.toml path (tests)
+ * @param {string} [options.path] - Cache file (tests)
+ * @returns {string|null} Slug; null when neither file says
+ */
+export const codex_default_model = ( { config = host_config_path(), path } = {} ) => {
+
+    // An unreadable or invalid config is the launch's problem to report, not ours
+    let pinned = null
+    try {
+        if( statSync( config ).size <= MAX_CACHE_BYTES ) ( { model: pinned } = parse_toml( readFileSync( config, `utf8` ) ) )
+    } catch {
+        pinned = null
+    }
+    if( typeof pinned === `string` && LAUNCH_SETTING.test( pinned ) ) return pinned
+
+    return codex_models( path ? { path } : undefined )[ 0 ] || null
+
+}
 
 /** Listed, launchable slugs from one cache file, deduplicated and capped; null when unreadable. */
 const parse_cache = path => {
