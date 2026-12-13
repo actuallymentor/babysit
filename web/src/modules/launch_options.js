@@ -57,22 +57,31 @@ export const MODELS = {
     opencode: [ `openai/gpt-5.6-sol`, `openrouter/openai/gpt-5.6-sol`, `opencode/glm-5.3-flash-free` ],
 }
 
-// The effort a launch runs without a pick: each agent's own `defaults.effort` (src/agents/*.js,
-// tests/launch_defaults.test.js). Agents not listed have no fixed default level
-export const DEFAULT_EFFORTS = { claude: `medium`, codex: `medium` }
+/**
+ * What "default" runs for one agent, as the host publishes it (fleet.defaults).
+ * @param {Object} fleet - Normalized fleet
+ * @param {string} agent - Agent key
+ * @param {boolean} [isolated] - The launch ignores host preferences (its own default model)
+ * @returns {{ model: string|null, effort: string|null }}
+ */
+export const default_of = ( fleet, agent, isolated = false ) => {
+    const entry = fleet?.defaults?.[ agent ] || {}
+    return { model: ( isolated ? entry.isolated_model : entry.model ) || null, effort: entry.effort || null }
+}
 
 /**
  * Effort segments that name the default: its level reads `medium (default)` and stands
  * for "no pick" (``), never a bare "Default" beside a second `medium`.
  * @param {string} agent - Agent key
  * @param {string} effort - Current pick (`` = default)
- * @param {string} [inherit] - Label for `` when it means something else (a fork's "Parent's launch")
+ * @param {Object} [options]
+ * @param {string} [options.fallback] - The level "default" runs (fleet.defaults); unknown → a bare Default
+ * @param {string} [options.inherit] - Label for `` when it means something else (a fork's "Parent's launch")
  * @returns {{ options: Array[], value: string }} Segmented options and the checked value
  */
-export const effort_segments = ( agent, effort, inherit = null ) => {
+export const effort_segments = ( agent, effort, { fallback = null, inherit = null } = {} ) => {
     const levels = EFFORTS[ agent ] || []
-    const fallback = DEFAULT_EFFORTS[ agent ]
-    if( inherit || !fallback ) return { options: [ [ ``, inherit || `Default` ], ...levels.map( level => [ level, level ] ) ], value: effort }
+    if( inherit || !levels.includes( fallback ) ) return { options: [ [ ``, inherit || `Default` ], ...levels.map( level => [ level, level ] ) ], value: effort }
     return {
         options: levels.map( level => level === fallback ? [ ``, `${ level } (default)` ] : [ level, level ] ),
         value: effort === fallback ? `` : effort,

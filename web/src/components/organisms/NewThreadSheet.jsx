@@ -10,7 +10,7 @@ import { LaunchOptions } from '../molecules/LaunchOptions.jsx'
 import { use_menu_keys } from '../molecules/Popover.jsx'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, new_request_id } from '../../modules/data.js'
 import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
-import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, effort_segments, launch_defaults, legacy_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
+import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, default_of, effort_segments, launch_defaults, legacy_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
 import { group_members, group_title, use_model } from '../../modules/triage.js'
 import { AGENT_NAMES, ago, prompt_hint, shortcut_hint } from '../../modules/format.js'
 
@@ -698,8 +698,9 @@ const tuning = ( { model, effort } ) => [ model.trim(), effort ].filter( Boolean
  * @param {Function} props.change - Receives the next entry
  * @param {Function} [props.remove] - Drop this agent (shown when there are several)
  * @param {boolean} props.tune - The host takes model/effort on launch
+ * @param {boolean} [props.isolated] - The launch ignores host preferences (its own default model)
  */
-function AgentChip( { entry, change, remove, tune } ) {
+function AgentChip( { entry, change, remove, tune, isolated = false } ) {
 
     const [ open, set_open ] = useState( false )
     const ref = useRef( null )
@@ -744,13 +745,14 @@ function AgentChip( { entry, change, remove, tune } ) {
         radios[ ( at + ( event.key === `ArrowDown` ? 1 : -1 ) + radios.length ) % radios.length ].focus()
     }
 
+    // What "default" runs, as the host knows it, so the pickers can name it
+    const fallback = default_of( use_model().fleet, entry.agent, isolated )
     const efforts = EFFORTS[ entry.agent ] || []
-    const effort_pick = effort_segments( entry.agent, entry.effort )
+    const effort_pick = effort_segments( entry.agent, entry.effort, { fallback: fallback.effort } )
     const model_ok = !entry.model.trim() || MODEL_ID.test( entry.model.trim() )
-    const hint = tuning( entry )
+    // The pill says what the segments say: an explicit default level reads as the default
+    const hint = tuning( { model: entry.model, effort: effort_pick.value } )
     const name = AGENT_NAMES[ entry.agent ]
-    // The model "default" runs, as the host knows it, so the picker can name it
-    const default_model = use_model().fleet?.default_models?.[ entry.agent ] || null
     // Another agent's model and effort mean nothing here. A pick closes the panel, back on the pill
     const pick = agent => {
         change( agent === entry.agent ? entry : { ...entry, agent, model: ``, effort: `` } )
@@ -771,11 +773,11 @@ function AgentChip( { entry, change, remove, tune } ) {
             { tune && <div>
                 <Field>
                     <label htmlFor={ `model-${ entry.id }` }>Model</label>
-                    <ModelPicker agent={ entry.agent } change={ model => change( { ...entry, model } ) } default_model={ default_model } id={ `model-${ entry.id }` } inline placeholder={ `${ name } default` } valid={ model_ok } value={ entry.model } />
+                    <ModelPicker agent={ entry.agent } change={ model => change( { ...entry, model } ) } default_model={ fallback.model } id={ `model-${ entry.id }` } inline placeholder={ `${ name } default` } valid={ model_ok } value={ entry.model } />
                 </Field>
                 { efforts.length > 0 && <Field><span>Effort</span><Levels><Segmented change={ effort => change( { ...entry, effort } ) } label="Effort" options={ effort_pick.options } value={ effort_pick.value } /></Levels></Field> }
                 { /* The bottom line carries the model error: nothing above it moves under a tap */ }
-                <small role={ model_ok ? undefined : `alert` } style={ model_ok ? undefined : { color: `var(--danger)` } }>{ model_ok ? `Default = what ${ name } picks on its own` : `One model id, no spaces` }</small>
+                <small role={ model_ok ? undefined : `alert` } style={ model_ok ? undefined : { color: `var(--danger)` } }>{ !model_ok ? `One model id, no spaces` : fallback.model ? `Default tracks the current default; a picked model is pinned` : `Default = what ${ name } picks on its own` }</small>
             </div> }
         </div> }
     </AgentPill>
@@ -794,7 +796,7 @@ const agent_entry = agent => ( { id: new_request_id(), agent, model: ``, effort:
  * @param {string} props.value - Current model value ('' = default)
  * @param {Function} props.change - Receives the next model value
  * @param {string} props.placeholder - Shown when empty (also the Default row label)
- * @param {string} [props.default_model] - The model "default" runs: names the Default row, not listed twice
+ * @param {string} [props.default_model] - The model "default" runs today: named on the Default row
  * @param {boolean} props.valid - False marks the input invalid
  * @param {boolean} [props.inline] - Suggestions always shown (inside a panel), never a dropdown
  */
@@ -827,23 +829,25 @@ function ModelPicker( { id, agent, value, change, placeholder, default_model = n
     // The host's live catalog (Codex's own, newest first) beats the built-in list
     const { fleet } = use_model()
     const published = fleet?.models?.[ agent ]
-    const suggestions = ( published?.length ? published : MODELS[ agent ] || [] ).filter( model => model !== default_model )
-    // "default" by name: `gpt-6.3-astra (default)`, so the default model is never anonymous
-    const default_label = default_model ? `${ default_model } (default)` : placeholder
+    // The default slug is always pinnable, even when the catalog doesn't list it (a config.toml pick)
+    const listed = published?.length ? published : MODELS[ agent ] || []
+    const suggestions = default_model && !listed.includes( default_model ) ? [ default_model, ...listed ] : listed
+    // "default" by name (`Codex default · gpt-6.3-astra`): it follows the default, while the
+    // same slug listed below pins it
+    const default_label = default_model ? `${ placeholder } · ${ default_model }` : placeholder
     const trimmed = value.trim()
     const query = trimmed.toLowerCase()
     // Picking an already-suggested value or toggling via the chevron still shows the full list
     const filtering = !show_all && Boolean( query ) && !suggestions.includes( trimmed )
-    const items = useMemo( () => {
-        const list = []
-        if( !filtering || default_label.toLowerCase().includes( query ) || `default`.includes( query ) ) {
-            list.push( { value: ``, label: default_label, is_default: true } )
-        }
-        for( const model of suggestions ) {
-            if( !filtering || model.toLowerCase().includes( query ) ) list.push( { value: model, label: model, is_default: false } )
-        }
-        return list
-    }, [ agent, query, filtering, default_label, suggestions.join( ` ` ) ] )
+    // The default row matches on its words, never the slug: typing `astra` finds the pinnable row first
+    const default_matches = !filtering || placeholder.toLowerCase().includes( query ) || `default`.includes( query )
+    const items = [
+        ...default_matches ? [ { value: ``, label: default_label, is_default: true } ] : [],
+        ...suggestions.filter( model => !filtering || model.toLowerCase().includes( query ) ).map( model => ( { value: model, label: model, is_default: false } ) ),
+    ]
+    // A list that changes under the highlight (fleet refresh, agent switch) drops it: Enter never picks a moved row
+    const items_key = items.map( item => `${ item.value }\0${ item.label }` ).join( `\n` )
+    useEffect( () => set_active( -1 ), [ items_key ] )
 
     // Inline: always mounted at its fixed height, even with no match, so nothing below it moves
     const list_open = inline || ( open && items.length > 0 )
@@ -1103,11 +1107,14 @@ export function NewThreadSheet( { prefill } ) {
         ...preset_id && { preset_id },
         ...grouped && { group: group_id },
     }
+    // Host runtime always reads host preferences (request_fields drops the switch there)
+    const isolated = !picked_options.host && picked_options.ignore_host_agents_md
     const requests = base ? agents.map( entry => ( {
         ...base,
         agent: entry.agent,
         ...can_tune && entry.model.trim() && { model: entry.model.trim() },
-        ...can_tune && entry.effort && { effort: entry.effort },
+        // The default level goes as no pick, as the segments show it
+        ...can_tune && entry.effort && entry.effort !== default_of( fleet, entry.agent, isolated ).effort && { effort: entry.effort },
     } ) ) : []
     // The largest request stands in for all of them
     const fields = requests.reduce( ( largest, request ) => !largest || JSON.stringify( request ).length > JSON.stringify( largest ).length ? request : largest, null )
@@ -1223,7 +1230,7 @@ export function NewThreadSheet( { prefill } ) {
                 <div>
                     { prompt_control }
                     <Agents aria-busy={ busy } aria-label="Agents" inert={ busy || undefined } role="group">
-                        { agents.map( ( entry, index ) => <AgentChip change={ next => change_agent( index, next ) } entry={ entry } key={ entry.id } remove={ several ? () => set_agent_list( agents.filter( ( _, at ) => at !== index ) ) : undefined } tune={ can_tune } /> ) }
+                        { agents.map( ( entry, index ) => <AgentChip change={ next => change_agent( index, next ) } entry={ entry } isolated={ isolated } key={ entry.id } remove={ several ? () => set_agent_list( agents.filter( ( _, at ) => at !== index ) ) : undefined } tune={ can_tune } /> ) }
                         { /* A group needs a newer host; adding to an existing group stays at one more */ }
                         { can_group && !group && <Button $quiet aria-label="Add an agent" onClick={ add_agent } title="Same prompt in another agent: they launch as a group" type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } />Agent</Button> }
                     </Agents>
@@ -1306,8 +1313,9 @@ export function ForkSheet( { fork } ) {
     const accounts = ( usage?.agents || [] ).filter( entry => entry.agent === agent && entry.status !== `unauthenticated` )
     const efforts = EFFORTS[ agent ] || []
     // Another agent's "default" is named; the same agent's empty pick means the parent's launch
-    const effort_pick = effort_segments( agent, effort, same_agent ? `Parent's launch` : null )
-    const default_model = same_agent ? null : fleet?.default_models?.[ agent ] || null
+    const fallback = default_of( fleet, agent, !options.host && options.ignore_host_agents_md )
+    const effort_pick = effort_segments( agent, effort, same_agent ? { inherit: `Parent's launch` } : { fallback: fallback.effort } )
+    const default_model = same_agent ? null : fallback.model
     const model_ok = !model.trim() || MODEL_ID.test( model.trim() )
 
     // A model, effort or account of another agent means nothing here
@@ -1349,7 +1357,8 @@ export function ForkSheet( { fork } ) {
         ...name.trim() && { name: name.trim() },
         ...message.trim() && { message },
         ...model.trim() && { model: model.trim() },
-        ...effort && { effort },
+        // Another agent's default level goes as no pick, as its segments show it
+        ...effort && ( same_agent || effort !== fallback.effort ) && { effort },
     }
 
     // The host refuses an oversized or control-character message: say so before Fork does

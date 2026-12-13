@@ -1409,7 +1409,7 @@ try {
         // Default Claude: suggestions always in view inside the panel; typing filters them; Escape in the box folds the panel, never the sheet
         await open_panel( `Claude` )
         // The default is named, never a bare "default"
-        assert.equal( await page.$eval( MODEL, input => input.placeholder ), `opus (default)` )
+        assert.equal( await page.$eval( MODEL, input => input.placeholder ), `Claude default · opus` )
         await page.waitForSelector( LIST )
         await page.type( MODEL, `son` )
         await page.waitForFunction( list => [ ...document.querySelectorAll( `${ list } [role="option"]` ) ].every( option => /son|default/i.test( option.textContent ) ), {}, LIST )
@@ -1459,11 +1459,19 @@ try {
         // Switching to Codex shows Codex suggestions & effort levels; invalid model blocks Launch
         await pick_agent( `Codex` )
         await open_panel( `Codex` )
-        // Codex's own default by name (the host publishes it), listed once, first; the default level likewise
-        assert.equal( await page.$eval( MODEL, input => input.placeholder ), `gpt-6.3-astra (default)` )
+        // Codex's own default by name (the host publishes it); the default level likewise
+        assert.equal( await page.$eval( MODEL, input => input.placeholder ), `Codex default · gpt-6.3-astra` )
+        // The default row follows the default; the same slug below pins it
         const codex_rows = await page.$$eval( `${ LIST } [role="option"]`, options => options.map( option => option.textContent.trim() ) )
-        assert.deepEqual( codex_rows.slice( 0, 2 ), [ `gpt-6.3-astra (default)`, `gpt-6.2-sol` ] )
-        assert.equal( codex_rows.filter( row => row.startsWith( `gpt-6.3-astra` ) ).length, 1 )
+        assert.deepEqual( codex_rows.slice( 0, 3 ), [ `Codex default · gpt-6.3-astra`, `gpt-6.3-astra`, `gpt-6.2-sol` ] )
+        await page.type( MODEL, `gpt-6.3-astra` )
+        await page.waitForFunction( list => document.querySelector( `${ list } [aria-selected="true"]` )?.textContent.trim() === `gpt-6.3-astra`, {}, LIST )
+        // A slug search finds the pinnable row first, never the default row that names it
+        await page.$eval( MODEL, input => input.select() )
+        await page.keyboard.type( `astra` )
+        await page.waitForFunction( list => document.querySelector( `${ list } [role="option"]` )?.textContent.trim() === `gpt-6.3-astra`, {}, LIST )
+        await page.$eval( MODEL, input => input.select() )
+        await page.keyboard.press( `Backspace` )
         assert.equal( await page.$eval( `dialog [role="dialog"] [aria-label="Effort"] [aria-checked="true"]`, button => button.textContent ), `medium (default)` )
         assert.equal( await page.$$eval( `dialog [role="dialog"] [aria-label="Effort"] [role="radio"]`, buttons => buttons.filter( button => button.textContent === `Default` ).length ), 0 )
         await page.type( MODEL, `--yolo` )
@@ -1912,13 +1920,13 @@ try {
         await page.click( `dialog button[aria-label="Agent: Claude"]` )
         await click_text( page, `dialog [role="menuitemradio"]`, `Codex` )
         assert.match( await text_of( page, `dialog` ), /Summary only \(another agent\) and a copy of its files/ )
-        assert.equal( await page.$eval( `#fork-model`, input => input.placeholder ), `gpt-6.3-astra (default)` )
+        assert.equal( await page.$eval( `#fork-model`, input => input.placeholder ), `Codex default · gpt-6.3-astra` )
         // Codex suggestions come from the host's catalog, newest first
         const toggle = `dialog button[aria-label="Model suggestions"]`
         await page.click( toggle )
         await page.waitForSelector( `#fork-model-list [role="option"]` )
         const listed = await page.$$eval( `#fork-model-list [role="option"]`, options => options.map( option => option.textContent.trim() ) )
-        assert.deepEqual( listed.filter( label => label.startsWith( `gpt-` ) ), [ `gpt-6.3-astra (default)`, `gpt-6.2-sol`, `gpt-6.1-terra` ] )
+        assert.deepEqual( listed.filter( label => label.startsWith( `gpt-` ) ), [ `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra` ] )
         await page.click( toggle )
         await page.waitForFunction( () => !document.querySelector( `#fork-model-list` ) )
         assert.equal( await page.$eval( `dialog [aria-label="Effort"] [aria-checked="true"]`, button => button.textContent ), `medium (default)` )

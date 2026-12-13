@@ -92,8 +92,16 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         bridge_dir, roots, sessions, live_tmux, catalog,
         env_groups: () => read_babysitrc_groups().map( ( { title, keys, default: on } ) => ( { title: safe_title( title ), keys, default: on } ) ),
         models: () => ( { codex: codex_models() } ),
-        // What "default" runs per agent, so pickers can name it; agents that pick their own are left out
-        default_models: () => ( { claude: get_agent( `claude` ).defaults.model, codex: codex_default_model() } ),
+        // What "default" runs per agent, so pickers can name it: `isolated_model` for launches
+        // without host preferences. Agents that pick their own (Antigravity, OpenCode) are left out
+        // Claude's is Babysit's own `--model opus`, isolated or not; a function default is dropped
+        defaults: () => {
+            const claude = get_agent( `claude` ).defaults
+            return {
+                claude: { model: claude.model, isolated_model: claude.model, effort: claude.effort },
+                codex: { model: codex_default_model(), isolated_model: codex_default_model( { isolated: true } ), effort: get_agent( `codex` ).defaults.effort },
+            }
+        },
         recover_candidates: () => capture_json( [ ...command, `recover`, `--dry-run`, `--json` ] ),
     } )
     const dispatcher = create_dispatcher( {

@@ -14,7 +14,7 @@ import { read_queue } from '../threads/queue.js'
 import { ARTIFACTS_DIR, ASKS_DIR, THREADS_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
-import { HOST_KINDS, IDENTIFIER } from '../web_bridge/protocol.js'
+import { HOST_KINDS, IDENTIFIER, LAUNCH_SETTING } from '../web_bridge/protocol.js'
 import { read_prefs } from './prefs.js'
 import { log } from '../utils/log.js'
 import { session_workspace_kind } from '../utils/workspace_kind.js'
@@ -46,15 +46,20 @@ const DISK_TIMEOUT_MS = 60_000
 // Same label monitors publish as `directory`: the last two path levels
 const compact_directory = path => path ? path.split( sep ).filter( Boolean ).slice( -2 ).join( `/` ) || null : null
 
-// A fleet field from a host source that may throw: an object, else {}
+// A fleet field from a host source that may throw: a plain object, else {}
 const safely = source => {
     try {
         const value = source()
-        return value && typeof value === `object` ? value : {}
+        return value && typeof value === `object` && !Array.isArray( value ) ? value : {}
     } catch {
         return {}
     }
 }
+
+// Per agent `{ model, isolated_model, effort }`: only launchable values, unknown ones left out
+const launch_defaults_of = raw => Object.fromEntries( Object.entries( raw ).map( ( [ agent, entry ] ) => [ agent, Object.fromEntries(
+    [ `model`, `isolated_model`, `effort` ].map( key => [ key, entry?.[ key ] ] ).filter( ( [ , value ] ) => typeof value === `string` && LAUNCH_SETTING.test( value ) ),
+) ] ).filter( ( [ , entry ] ) => Object.keys( entry ).length ) )
 
 const file_signature = path => {
     try {
@@ -298,7 +303,7 @@ export const create_publisher = ( {
     catalog = () => ( { repos: [], presets: [] } ),
     env_groups = () => [],
     models = () => ( {} ),
-    default_models = () => ( {} ),
+    defaults = () => ( {} ),
     recover_candidates = async () => [],
     archive_root = () => transcript_archive_root(),
     ingest = ingest_thread,
@@ -461,7 +466,7 @@ export const create_publisher = ( {
                 // Model suggestions per agent for the pickers (Codex's own catalog), and the
                 // model each agent's "default" runs; a failing source publishes none
                 models: safely( models ),
-                default_models: Object.fromEntries( Object.entries( safely( default_models ) ).filter( ( [ , slug ] ) => typeof slug === `string` ) ),
+                defaults: launch_defaults_of( safely( defaults ) ),
             } )
             // Top-level fields: the web server reads `notify`, `pins`, … directly
             offer( `prefs`, prefs )

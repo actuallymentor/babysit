@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.50.2 — 2026-12-13
+
+Web 0.76.2.
+
+### Fixed
+- Model pickers keep the default model as a pinnable row: `Codex default · gpt-6.3-astra` follows the default, `gpt-6.3-astra` pins it; a typed default slug is checked again
+- Codex default respects the host `config.toml` active `profile`, and launches with "ignore host AGENTS.md" name Codex's own default
+- Effort `(default)` level comes from the host (`fleet.defaults`), so web and host never disagree; the pill hides an explicit default level
+- Typing a slug (`astra`) finds its pinnable row before the default row; a `config.toml` default missing from the catalog stays pinnable; Claude keeps `opus` named with "ignore host AGENTS.md" on
+
+### Changed
+- Fleet `default_models` (2.50.1) is now `defaults: { agent: { model, isolated_model, effort } }`
+
 ## 2.50.1 — 2026-12-13
 
 Web 0.76.1.

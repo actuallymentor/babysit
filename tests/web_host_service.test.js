@@ -142,16 +142,22 @@ describe( `publisher`, () => {
         expect( broken.files.fleet.models ).toEqual( {} )
     } )
 
-    it( `fleet names each agent's default model; unknown ones and a failing source publish none`, async () => {
-        const world = make_publisher( { default_models: () => ( { claude: `opus`, codex: null } ) } )
+    it( `fleet names each agent's defaults; unknown or unlaunchable values and a failing source publish none`, async () => {
+        const world = make_publisher( { defaults: () => ( {
+            claude: { model: `opus`, effort: `medium` },
+            codex: { model: null, isolated_model: `--yolo`, effort: `medium` },
+            opencode: { model: `` },
+        } ) } )
         await world.publisher.publish_all()
-        expect( world.files.fleet.default_models ).toEqual( { claude: `opus` } )
+        expect( world.files.fleet.defaults ).toEqual( { claude: { model: `opus`, effort: `medium` }, codex: { effort: `medium` } } )
 
-        const broken = make_publisher( { default_models: () => {
+        for( const defaults of [ () => {
             throw new Error( `unreadable` )
-        } } )
-        await broken.publisher.publish_all()
-        expect( broken.files.fleet.default_models ).toEqual( {} )
+        }, () => [ `not`, `an`, `object` ] ] ) {
+            const broken = make_publisher( { defaults } )
+            await broken.publisher.publish_all()
+            expect( broken.files.fleet.defaults ).toEqual( {} )
+        }
     } )
 
     it( `closed thread docs carry the dormant queue and republish when it is edited`, async () => {
