@@ -94,10 +94,14 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         models: () => ( { codex: codex_models() } ),
         // What "default" runs per agent, so pickers can name it: `isolated_model` for launches
         // without host preferences. Agents that pick their own (Antigravity, OpenCode) are left out
-        defaults: () => ( {
-            claude: { model: get_agent( `claude` ).defaults.model, effort: get_agent( `claude` ).defaults.effort },
-            codex: { model: codex_default_model(), isolated_model: codex_default_model( { isolated: true } ), effort: get_agent( `codex` ).defaults.effort },
-        } ),
+        // Claude's is Babysit's own `--model opus`, isolated or not; a function default is dropped
+        defaults: () => {
+            const claude = get_agent( `claude` ).defaults
+            return {
+                claude: { model: claude.model, isolated_model: claude.model, effort: claude.effort },
+                codex: { model: codex_default_model(), isolated_model: codex_default_model( { isolated: true } ), effort: get_agent( `codex` ).defaults.effort },
+            }
+        },
         recover_candidates: () => capture_json( [ ...command, `recover`, `--dry-run`, `--json` ] ),
     } )
     const dispatcher = create_dispatcher( {

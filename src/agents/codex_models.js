@@ -82,16 +82,18 @@ const config_model = path => {
     const key = `${ path }:${ stat.ino }:${ stat.mtimeMs }:${ stat.size }`
     if( config_memo.key === key ) return config_memo.value
 
-    // Parsed as launches parse it (big integers too). Invalid is the launch's error to report
-    let value = null
+    // Parsed as launches parse it (big integers too). Invalid is the launch's error to report;
+    // a failed read is not remembered (a half-written file gets another try)
+    let config
     try {
-        const config = parse_toml( readFileSync( path, `utf8` ), { integersAsBigInt: true } )
-        const profile = typeof config.profile === `string` ? config.profiles?.[ config.profile ] : null
-        const model = profile?.model ?? config.model
-        value = typeof model === `string` && LAUNCH_SETTING.test( model ) ? model : null
+        config = parse_toml( readFileSync( path, `utf8` ), { integersAsBigInt: true } )
     } catch {
-        value = null
+        return null
     }
+    const launchable = model => typeof model === `string` && LAUNCH_SETTING.test( model ) ? model : null
+    const profiles = config.profiles && typeof config.profiles === `object` ? config.profiles : {}
+    const profile = typeof config.profile === `string` && Object.hasOwn( profiles, config.profile ) ? profiles[ config.profile ] : null
+    const value = launchable( profile?.model ) || launchable( config.model )
     config_memo = { key, value }
     return value
 

@@ -1459,13 +1459,17 @@ try {
         // Switching to Codex shows Codex suggestions & effort levels; invalid model blocks Launch
         await pick_agent( `Codex` )
         await open_panel( `Codex` )
-        // Codex's own default by name (the host publishes it), listed once, first; the default level likewise
+        // Codex's own default by name (the host publishes it); the default level likewise
         assert.equal( await page.$eval( MODEL, input => input.placeholder ), `Codex default · gpt-6.3-astra` )
         // The default row follows the default; the same slug below pins it
         const codex_rows = await page.$$eval( `${ LIST } [role="option"]`, options => options.map( option => option.textContent.trim() ) )
         assert.deepEqual( codex_rows.slice( 0, 3 ), [ `Codex default · gpt-6.3-astra`, `gpt-6.3-astra`, `gpt-6.2-sol` ] )
         await page.type( MODEL, `gpt-6.3-astra` )
         await page.waitForFunction( list => document.querySelector( `${ list } [aria-selected="true"]` )?.textContent.trim() === `gpt-6.3-astra`, {}, LIST )
+        // A slug search finds the pinnable row first, never the default row that names it
+        await page.$eval( MODEL, input => input.select() )
+        await page.keyboard.type( `astra` )
+        await page.waitForFunction( list => document.querySelector( `${ list } [role="option"]` )?.textContent.trim() === `gpt-6.3-astra`, {}, LIST )
         await page.$eval( MODEL, input => input.select() )
         await page.keyboard.press( `Backspace` )
         assert.equal( await page.$eval( `dialog [role="dialog"] [aria-label="Effort"] [aria-checked="true"]`, button => button.textContent ), `medium (default)` )
