@@ -643,7 +643,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
             host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link` ],
             host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups` ],
             models: { codex: [ `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra` ] },
-            default_models: { claude: `opus`, codex: `gpt-6.3-astra` },
+            defaults: { claude: { model: `opus`, isolated_model: `opus`, effort: `medium` }, codex: { model: `gpt-6.3-astra`, isolated_model: `gpt-6.3-astra`, effort: `medium` } },
             env_groups: [
                 { title: `GitHub`, keys: [ `GH_TOKEN`, `GITHUB_USER` ], default: true },
                 { title: `Cloudflare`, keys: [ `CF_API_TOKEN` ], default: true },

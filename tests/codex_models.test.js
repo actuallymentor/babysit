@@ -69,8 +69,17 @@ describe( `codex_default_model`, () => {
         expect( codex_default_model( { config: config( `[projects]\n` ), path: catalog() } ) ).toBe( `gpt-6.3-astra` )
     } )
 
-    it( `is the host config.toml model when one is set (containers get a copy)`, () => {
+    it( `is the host config.toml model when one is set (containers get a copy), its active profile first`, () => {
         expect( codex_default_model( { config: config( `model = "gpt-6.2-sol"\n` ), path: catalog() } ) ).toBe( `gpt-6.2-sol` )
+        const profiled = config( `model = "gpt-6.2-sol"\nprofile = "fast"\n\n[profiles.fast]\nmodel = "gpt-6.1-terra"\n` )
+        expect( codex_default_model( { config: profiled, path: catalog() } ) ).toBe( `gpt-6.1-terra` )
+        // Big integers parse as launches parse them, never failing over to the catalog
+        expect( codex_default_model( { config: config( `model = "gpt-6.2-sol"\nlimit = 9223372036854775807\n` ), path: catalog() } ) ).toBe( `gpt-6.2-sol` )
+    } )
+
+    it( `ignores host config for isolated launches (they get none) and non-regular files`, () => {
+        expect( codex_default_model( { isolated: true, config: config( `model = "gpt-6.2-sol"\n` ), path: catalog() } ) ).toBe( `gpt-6.3-astra` )
+        expect( codex_default_model( { config: root, path: catalog() } ) ).toBe( `gpt-6.3-astra` )
     } )
 
     it( `ignores a broken config or option-looking model, and is null with nothing to go on`, () => {

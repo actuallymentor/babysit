@@ -10,17 +10,18 @@ const GROUPS = [ { title: `GitHub`, keys: [ `GH_TOKEN` ], default: true }, { tit
 
 describe( `launch options`, () => {
 
-    it( `effort segments name the default level instead of a bare Default`, () => {
-        assert.deepEqual( effort_segments( `codex`, `` ), {
+    it( `effort segments name the host's default level instead of a bare Default`, () => {
+        assert.deepEqual( effort_segments( `codex`, ``, { fallback: `medium` } ), {
             options: [ [ `minimal`, `minimal` ], [ `low`, `low` ], [ ``, `medium (default)` ], [ `high`, `high` ], [ `xhigh`, `xhigh` ] ],
             value: ``,
         } )
         // An explicit default level checks the default segment; another pick stays as is
-        assert.equal( effort_segments( `claude`, `medium` ).value, `` )
-        assert.equal( effort_segments( `claude`, `high` ).value, `high` )
-        // No fixed default (Antigravity), or `` meaning the parent's launch: a labelled `` segment
-        assert.deepEqual( effort_segments( `antigravity`, `` ).options[ 0 ], [ ``, `Default` ] )
-        assert.deepEqual( effort_segments( `codex`, `medium`, `Parent's launch` ), { options: [ [ ``, `Parent's launch` ], ...EFFORTS.codex.map( level => [ level, level ] ) ], value: `medium` } )
+        assert.equal( effort_segments( `claude`, `medium`, { fallback: `medium` } ).value, `` )
+        assert.equal( effort_segments( `claude`, `high`, { fallback: `medium` } ).value, `high` )
+        // No known default (older host, Antigravity), or `` meaning the parent's launch: a labelled `` segment
+        assert.deepEqual( effort_segments( `codex`, `` ).options[ 0 ], [ ``, `Default` ] )
+        assert.deepEqual( effort_segments( `codex`, ``, { fallback: `bogus` } ).options[ 0 ], [ ``, `Default` ] )
+        assert.deepEqual( effort_segments( `codex`, `medium`, { inherit: `Parent's launch`, fallback: `medium` } ), { options: [ [ ``, `Parent's launch` ], ...EFFORTS.codex.map( level => [ level, level ] ) ], value: `medium` } )
     } )
 
     it( `launch and fork model and effort rules match the host's, so the sheet never offers what the dispatcher refuses`, () => {
