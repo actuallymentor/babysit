@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.44.4 — 2026-12-13
+
+### Fixed
+- Web Fork sheet names each agent's default model (`Codex default · gpt-6-astra`) and lists it first in the suggestions, so it can be picked explicitly; Codex now has model suggestions too
+- Web Fork sheet: another agent starts on its default effort, shown as `medium (default)` instead of a bare `Default`
+
 ## 2.44.3 — 2026-12-11
 
 ### Fixed

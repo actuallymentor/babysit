@@ -10,7 +10,7 @@ import { LaunchOptions } from '../molecules/LaunchOptions.jsx'
 import { use_menu_keys } from '../molecules/Popover.jsx'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref } from '../../modules/data.js'
 import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
-import { EFFORTS, HOST_AGENTS, MODEL_ID, launch_defaults, legacy_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
+import { DEFAULT_EFFORTS, DEFAULT_MODELS, EFFORTS, HOST_AGENTS, MODEL_ID, launch_defaults, legacy_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
 import { use_model } from '../../modules/triage.js'
 import { AGENT_NAMES, ago, prompt_hint, shortcut_hint } from '../../modules/format.js'
 
@@ -778,7 +778,13 @@ const Row = styled.div`
 const NO_NATIVE_FORK = [ `antigravity` ]
 
 // Model suggestions; any id the agent takes can be typed
-const MODELS = { claude: [ `opus`, `sonnet`, `haiku`, `fable`, `opus[1m]`, `sonnet[1m]` ] }
+const MODELS = {
+    claude: [ `opus`, `sonnet`, `haiku`, `fable`, `opus[1m]`, `sonnet[1m]` ],
+    codex: [ `gpt-6-astra`, `gpt-5.6-sol`, `gpt-5.5` ],
+}
+
+/** `Codex default · gpt-6-astra`: the default by name, never a bare "default". */
+const default_label = ( agent, value ) => [ `${ AGENT_NAMES[ agent ] } default`, value ].filter( Boolean ).join( ` · ` )
 
 /**
  * Fork a running thread: its history and files go along, the options start as
@@ -808,7 +814,9 @@ export function ForkSheet( { fork } ) {
     // Empty = what the host would use anyway (the parent's settings for the same agent, else
     // the agent's default). Never prefilled: the published model can be a picker label, no CLI id
     const [ model, set_model ] = useState( `` )
-    const [ effort, set_effort ] = useState( `` )
+    // Another agent starts on its default level, picked by name; the parent's agent on its launch
+    const effort_for = value => value === parent?.agent ? `` : DEFAULT_EFFORTS[ value ] || ``
+    const [ effort, set_effort ] = useState( () => effort_for( agent ) )
     // As the parent runs; its account sticks for the same agent
     // The parent's account only for a Claude container parent: records carry the nested Claude
     // login on every agent, and the host refuses accounts for agents without them (host: fixed)
@@ -833,6 +841,14 @@ export function ForkSheet( { fork } ) {
     const same_agent = agent === parent?.agent
     const accounts = ( usage?.agents || [] ).filter( entry => entry.agent === agent && entry.status !== `unauthenticated` )
     const efforts = EFFORTS[ agent ] || []
+    // The default leads the suggestions, labelled, so it can be picked by name too
+    const default_model = DEFAULT_MODELS[ agent ]
+    const suggestions = [ ...new Set( [ default_model, ...MODELS[ agent ] || [] ].filter( Boolean ) ) ]
+    // Levels by name, the default one marked; `` means the parent's launch, or the agent's own pick
+    const effort_options = [
+        ...same_agent || !DEFAULT_EFFORTS[ agent ] ? [ [ ``, same_agent ? `Parent's launch` : `Default` ] ] : [],
+        ...efforts.map( level => [ level, !same_agent && level === DEFAULT_EFFORTS[ agent ] ? `${ level } (default)` : level ] ),
+    ]
     const model_ok = !model.trim() || MODEL_ID.test( model.trim() )
 
     // A model, effort or account of another agent means nothing here
@@ -840,7 +856,7 @@ export function ForkSheet( { fork } ) {
         if( value === agent ) return
         set_agent( value )
         set_model( `` )
-        set_effort( `` )
+        set_effort( effort_for( value ) )
         set_options( { ...options, account: value === parent?.agent ? initial_account : null } )
     }
     const agent_items = ( host_parent ? [ agent ] : AGENTS ).map( value => ( { id: value, label: AGENT_NAMES[ value ], icon: value === agent ? Check : Bot, checked: value === agent, run: () => pick_agent( value ) } ) )
@@ -957,12 +973,12 @@ export function ForkSheet( { fork } ) {
             <Row>
                 <Field style={ { flex: `1 1 12rem` } }>
                     <label htmlFor="fork-model">Model</label>
-                    <input aria-invalid={ !model_ok } id="fork-model" list="fork-models" maxLength={ 64 } onChange={ event => set_model( event.target.value ) } placeholder={ same_agent ? `Same as parent's launch` : `${ AGENT_NAMES[ agent ] } default` } spellCheck={ false } type="text" value={ model } />
+                    <input aria-invalid={ !model_ok } id="fork-model" list="fork-models" maxLength={ 64 } onChange={ event => set_model( event.target.value ) } placeholder={ same_agent ? `Same as parent's launch` : default_label( agent, default_model ) } spellCheck={ false } type="text" value={ model } />
                     <datalist id="fork-models">
-                        { ( MODELS[ agent ] || [] ).map( value => <option key={ value } value={ value } /> ) }
+                        { suggestions.map( value => <option key={ value } label={ value === default_model ? `${ value } (default)` : value } value={ value } /> ) }
                     </datalist>
                 </Field>
-                { efforts.length > 0 && <Field><span>Effort</span><Levels><Segmented change={ set_effort } label="Effort" options={ [ [ ``, same_agent ? `Parent's launch` : `Default` ], ...efforts.map( level => [ level, level ] ) ] } value={ effort } /></Levels></Field> }
+                { efforts.length > 0 && <Field><span>Effort</span><Levels><Segmented change={ set_effort } label="Effort" options={ effort_options } value={ effort } /></Levels></Field> }
             </Row>
 
             <LaunchOptions accounts={ host_parent ? [] : accounts } agent={ agent } change={ set_options } lead={ lead } lead_summary={ name.trim() ? [ `“${ name.trim() }”` ] : [] } no_clone no_mode={ host_parent } options={ options } rich={ false } />

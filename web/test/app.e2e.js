@@ -1540,8 +1540,10 @@ try {
         await page.click( `dialog button[aria-label="Agent: Claude"]` )
         await click_text( page, `dialog [role="menuitemradio"]`, `Codex` )
         assert.match( await text_of( page, `dialog` ), /Summary only \(another agent\) and a copy of its files/ )
-        assert.equal( await page.$eval( `#fork-model`, input => input.placeholder ), `Codex default` )
-        assert.equal( await page.$eval( `dialog [aria-label="Effort"] [aria-checked="true"]`, button => button.textContent ), `Default` )
+        // The default is named, never a bare "default", and leads the suggestions so it can be picked
+        assert.equal( await page.$eval( `#fork-model`, input => input.placeholder ), `Codex default · gpt-6-astra` )
+        assert.deepEqual( await page.$$eval( `#fork-models option`, options => options.slice( 0, 1 ).map( option => [ option.value, option.label ] ) ), [ [ `gpt-6-astra`, `gpt-6-astra (default)` ] ] )
+        assert.equal( await page.$eval( `dialog [aria-label="Effort"] [aria-checked="true"]`, button => button.textContent ), `medium (default)` )
         await page.type( `#fork-model`, `--yolo` )
         await page.waitForFunction( () => document.querySelector( `dialog button[type="submit"]` ).disabled )
         await page.$eval( `#fork-model`, input => input.select() )

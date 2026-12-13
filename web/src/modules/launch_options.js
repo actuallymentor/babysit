@@ -47,6 +47,11 @@ export const EFFORTS = {
     codex: [ `minimal`, `low`, `medium`, `high`, `xhigh` ],
     antigravity: [ `low`, `medium`, `high`, `xhigh`, `max` ],
 }
+// What a launch gets when no model or effort is picked: the agent's own `defaults`
+// (src/agents/*.js; launch_defaults.test.js keeps them equal). Antigravity picks its own,
+// OpenCode resolves per login: neither has one fixed id to name
+export const DEFAULT_MODELS = { claude: `opus`, codex: `gpt-6-astra` }
+export const DEFAULT_EFFORTS = { claude: `medium`, codex: `medium` }
 export const MODEL_ID = /^[\w.@[][\w./:@[\]-]{0,63}$/
 
 // ── Ports ───────────────────────────────────────────────────────────
