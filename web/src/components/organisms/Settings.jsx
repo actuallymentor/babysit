@@ -14,6 +14,8 @@ import { artifacts_on } from '../../modules/artifacts.js'
 import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
 import { MAX_PATTERNS, clean_patterns, pattern_error } from '../../modules/muted.js'
 import { use_model } from '../../modules/triage.js'
+import { is_system_stale, server_load_summary } from '../../modules/usage.js'
+import { use_clock } from '../../hooks/use_clock.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { use_draft } from '../../hooks/use_draft.js'
 
@@ -85,6 +87,15 @@ const Side = styled.nav`
     button[aria-current='true'] { background: var(--soft); color: var(--primary); }
     button:focus-visible { box-shadow: inset 0 0 0 3px var(--halo); outline: none; }
     svg { flex-shrink: 0; height: 1rem; width: 1rem; }
+`
+
+const NavDot = styled.span`
+    background: ${ ( { $level } ) => $level === `critical` ? `var(--critical-text)` : `var(--warning-text)` };
+    border-radius: 50%;
+    flex-shrink: 0;
+    height: 0.4375rem;
+    margin-left: auto;
+    width: 0.4375rem;
 `
 
 const Top = styled.header`
@@ -372,7 +383,9 @@ export function Settings( props ) {
     const desktop = use_desktop()
     const dialog = useRef( null )
     const open = Boolean( section )
-    const { fleet } = use_model()
+    const { fleet, system } = use_model()
+    const system_stale = use_clock( at => is_system_stale( system, at ) )
+    const server_load = server_load_summary( system, system_stale ? Infinity : 0 )
     const sections = SETTINGS_SECTIONS.filter( ( [ id ] ) => id !== `public` || artifacts_on( fleet ) )
     const current = sections.find( ( [ id ] ) => id === section ) || sections[ 0 ]
     const close = () => set_ui( { settings: null } )
@@ -413,6 +426,7 @@ export function Settings( props ) {
             { desktop && <h2 id="settings-title">Settings</h2> }
             { sections.map( ( [ key, name, Icon ] ) => <button aria-current={ key === id } key={ key } onClick={ () => set_ui( { settings: key } ) } type="button">
                 <Icon aria-hidden="true" strokeWidth={ 1.5 } />{ name }
+                { key === `system` && server_load?.loaded && <NavDot $level={ server_load.level } aria-hidden="true" /> }
             </button> ) }
         </Side>
         <Pane aria-label={ label } role="region">

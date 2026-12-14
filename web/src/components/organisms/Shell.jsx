@@ -12,8 +12,9 @@ import { SectionRail } from './SectionRail.jsx'
 import { Settings } from './Settings.jsx'
 import { ThreadList } from './ThreadList.jsx'
 import { use_model } from '../../modules/triage.js'
-import { server_load_summary } from '../../modules/usage.js'
+import { is_system_stale, server_load_summary } from '../../modules/usage.js'
 import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
+import { use_clock } from '../../hooks/use_clock.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { use_app_signals, use_shortcuts, use_snooze_wake } from '../../hooks/use_shell.js'
 
@@ -72,13 +73,13 @@ const SideTop = styled.div`
     padding: 0.5rem 0.75rem;
 `
 
-// Bottom-left: usage meter, server load pill, and the settings gear
+// Bottom-left: usage meter, server load pill, and the settings gear (0.5rem keeps Button::before hit areas apart)
 const SideFoot = styled.div`
     align-items: center;
     border-top: 1px solid var(--line);
     display: flex;
     flex-direction: ${ ( { $rail } ) => $rail ? `column` : `row` };
-    gap: 0.25rem;
+    gap: 0.5rem;
     justify-content: ${ ( { $rail } ) => $rail ? `center` : `flex-end` };
     padding: 0.375rem 0.5rem;
     position: relative;
@@ -91,7 +92,7 @@ const GearWrap = styled.span`
 `
 
 const LoadDot = styled.span`
-    background: ${ ( { $level } ) => $level === `critical` ? `var(--critical)` : `var(--warning)` };
+    background: ${ ( { $level } ) => $level === `critical` ? `var(--critical-text)` : `var(--warning-text)` };
     border: 1.5px solid var(--background);
     border-radius: 50%;
     height: 0.5rem;
@@ -230,16 +231,20 @@ export function Shell( { menu, children } ) {
     const threads_tab = Boolean( useMatch( `/threads` ) )
     const { rail } = model.prefs.view
     const needs = model.needs.length
-    const server_load = server_load_summary( model.system )
+    const system_stale = use_clock( at => is_system_stale( model.system, at ) )
+    const server_load = server_load_summary( model.system, system_stale ? Infinity : 0 )
     const new_thread = prefill => set_ui( { sheet: prefill || {} } )
     const open_settings = () => set_ui( { settings: `appearance` } )
-    const gear_title = !desktop && server_load?.loaded
-        ? `Settings · Server ${ server_load.tightest.label } ${ Math.round( server_load.tightest.percent ) }%`
-        : `Settings`
-    const gear = <Button $bare $icon aria-label="Settings" onClick={ open_settings } title={ gear_title } type="button"><Gear aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+    const phone_alert = !desktop && server_load?.loaded
+        ? `Server load ${ server_load.level }: ${ server_load.tightest.label } ${ Math.round( server_load.tightest.percent ) }%`
+        : null
+    const gear = <Button $bare $icon aria-describedby={ phone_alert ? `phone-load-status` : undefined } aria-label="Settings" onClick={ open_settings } title={ phone_alert ? `Settings · ${ phone_alert }` : `Settings` } type="button"><Gear aria-hidden="true" strokeWidth={ 1.5 } /></Button>
     const phone_gear = <GearWrap>
         { gear }
-        { server_load?.loaded && <LoadDot $level={ server_load.level } aria-hidden="true" data-phone-load-dot /> }
+        { phone_alert && <>
+            <LoadDot $level={ server_load.level } aria-hidden="true" data-phone-load-dot />
+            <span className="visually-hidden" id="phone-load-status">{ phone_alert }</span>
+        </> }
     </GearWrap>
     const new_button = <Button $bare $icon aria-label="New thread (c)" onClick={ () => new_thread() } title="New thread (c)" type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></Button>
 
@@ -294,7 +299,7 @@ export function Shell( { menu, children } ) {
         { in_thread ? <div /> : <TopBar>
             { /* Threads tab: search sits beside the gear and replaces the brand while open */ }
             { threads_tab && search_open ? <SearchField /> : <Brand to="/"><img alt="" src="/icon.svg" />Babysit</Brand> }
-            <span style={ { display: `flex`, gap: `0.25rem` } }>{ threads_tab && !search_open && <SearchButton /> }{ phone_gear }</span>
+            <span style={ { display: `flex`, gap: `0.5rem` } }>{ threads_tab && !search_open && <SearchButton /> }{ phone_gear }</span>
         </TopBar> }
         <StaleBar />
         <PhoneMain $thread={ in_thread }>{ children }</PhoneMain>

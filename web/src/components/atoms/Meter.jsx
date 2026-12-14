@@ -25,7 +25,8 @@ const Fill = styled.div`
  * @param {'calm'|'warning'|'critical'} [props.level] - Explicit severity override
  */
 export function Meter( { percent, label, level } ) {
-    const clamped = Math.min( 100, Math.max( 0, percent ) )
+    const safe = Number.isFinite( percent ) ? percent : 0
+    const clamped = Math.min( 100, Math.max( 0, safe ) )
 
     return <Track aria-label={ label } aria-valuemax={ 100 } aria-valuemin={ 0 } aria-valuenow={ Math.round( clamped ) } aria-valuetext={ format_percent( clamped ) } role="meter">
         <Fill $level={ level || load_level( clamped / 100 ) } style={ { width: `${ clamped }%` } } />

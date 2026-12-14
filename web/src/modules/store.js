@@ -206,11 +206,21 @@ const start_stream = () => {
     // snapshot: sessions inline, host files by marker; host: names that moved
     on( `snapshot`, data => {
         accept_sessions( data )
-        accept_host( Object.keys( data.host || {} ).length ? Object.keys( data.host ) : [ `fleet`, `asks`, `prefs`, `results`, `artifacts`, `system` ] )
+        const host = data.host && Object.keys( data.host ).length ? data.host : null
+        // Skip null-marker host docs (e.g. older host without system.json) instead of causing 404s
+        const present = host ? Object.keys( host ).filter( name => host[ name ] !== null ) : [ `fleet`, `asks`, `prefs`, `results`, `artifacts`, `system` ]
+        const absent = host ? Object.keys( host ).filter( name => host[ name ] === null && name === `system` ) : []
+        if( absent.length ) accept( { system: null } )
+        if( present.length ) accept_host( present )
         Object.keys( state.threads ).forEach( refresh_thread )
     } )
     on( `sessions`, accept_sessions )
-    on( `host`, data => accept_host( Object.keys( data.changed || {} ) ) )
+    on( `host`, data => {
+        const changed = data.changed || {}
+        const present = Object.keys( changed ).filter( name => changed[ name ] !== null )
+        if( changed.system === null ) accept( { system: null } )
+        if( present.length ) accept_host( present )
+    } )
 
     source.addEventListener( `open`, () => {
         opened = true

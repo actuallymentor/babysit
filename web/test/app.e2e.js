@@ -2995,19 +2995,25 @@ try {
         } )
         await page.waitForSelector( `[data-server-load-rail][data-level="critical"]` )
 
-        // Expand sidebar again: pill names the hottest metric and click opens Settings → System
+        // Expand sidebar again: pill names the hottest metric, popover link opens Settings → System
         await page.click( `[aria-label="Expand sidebar"]` )
         await page.waitForFunction( () => document.querySelector( `[data-server-load]` )?.textContent.trim() === `CPU 94%` )
         assert.equal( await page.$eval( `[data-server-load]`, el => el.dataset.level ), `critical` )
-        await page.click( `[data-server-load]` )
+        await page.hover( `[data-server-load]` )
+        await page.waitForSelector( `[data-server-load-popover]` )
+        await page.click( `[data-server-load-popover] button` )
         await page.waitForSelector( `dialog#settings[open]` )
         const sys_text = await page.$eval( `dialog#settings`, el => el.textContent )
-        assert.ok( sys_text.includes( `Host · chonki` ) && sys_text.includes( `94%` ) && sys_text.includes( `Disk` ) && sys_text.includes( `swap 64%` ), `Settings → System shows whole-host stats: ${ sys_text }` )
+        assert.ok( sys_text.includes( `Host · chonki` ) && sys_text.includes( `94%` ) && sys_text.includes( `Disk` ) && sys_text.includes( `Swap` ) && sys_text.includes( `64%` ), `Settings → System shows whole-host stats: ${ sys_text }` )
         await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog#settings[open]` ) )
+        // Closing Settings returns focus to the pill without spontaneously reopening the popover
+        assert.equal( await page.$( `[data-server-load-popover]` ), null )
 
-        // Phone top bar shows the quiet alert dot only when loaded
+        // Phone top bar shows the quiet alert dot and accessible description when loaded
         await page.setViewport( { width: 390, height: 844 } )
         await page.waitForSelector( `[data-phone-load-dot]` )
+        assert.ok( ( await page.$eval( `#phone-load-status`, el => el.textContent ) ).includes( `CPU 94%` ) )
 
         // Older host without /api/system: indicator disappears cleanly
         fixture.set_system( null )

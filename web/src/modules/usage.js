@@ -106,6 +106,20 @@ const SYSTEM_THRESHOLDS = {
 
 const LEVEL_RANK = { calm: 0, warning: 1, critical: 2 }
 
+/** Age past which whole-host metrics stop raising warm/hot alerts. */
+export const SYSTEM_STALE_MS = 5 * 60_000
+
+/**
+ * Whether a `/api/system` snapshot is stale relative to `now`.
+ * @param {Object|null} system - Normalized `/api/system` document
+ * @param {number} [now=Date.now()] - Epoch ms
+ * @returns {boolean}
+ */
+export const is_system_stale = ( system, now = Date.now() ) => {
+    const parsed = system?.sampled_at ? Date.parse( system.sampled_at ) : NaN
+    return Number.isFinite( parsed ) && now - parsed > SYSTEM_STALE_MS
+}
+
 /**
  * Load severity (`calm` | `warning` | `critical`) for one whole-host metric.
  * @param {'cpu'|'memory'|'disk'|'swap'} key - Metric kind
@@ -122,10 +136,13 @@ export const system_metric_level = ( key, percent ) => {
  * Summarize whole-host load for the sidebar's single-line auto-hide pill:
  * calm while every metric sits below its warning threshold (`loaded: false`),
  * otherwise reports the most urgent metric by severity then percentage.
+ * Stale snapshots (> 5 min old) suppress `loaded` so a stopped dispatcher
+ * never leaves a critical alert lit indefinitely.
  * @param {Object|null} system - Normalized `/api/system` document
- * @returns {{ level: 'calm'|'warning'|'critical', loaded: boolean, tightest: { key: string, label: string, percent: number, level: string } }|null}
+ * @param {number} [now=Date.now()] - Epoch ms
+ * @returns {{ level: 'calm'|'warning'|'critical', loaded: boolean, stale: boolean, tightest: { key: string, label: string, percent: number, level: string } }|null}
  */
-export const server_load_summary = system => {
+export const server_load_summary = ( system, now = Date.now() ) => {
     if( !system ) return null
 
     const entries = [
@@ -133,7 +150,7 @@ export const server_load_summary = system => {
         { key: `memory`, label: `RAM`, percent: system.memory?.percent },
         { key: `disk`, label: `Disk`, percent: system.disk?.percent },
         // Swap only competes for the pill once it actually warms up (idle 0% stays out)
-        ...system.swap && system.swap.percent >= SYSTEM_THRESHOLDS.swap.warning
+        ...system.swap && Number.isFinite( system.swap.percent ) && system.swap.percent >= SYSTEM_THRESHOLDS.swap.warning
             ? [ { key: `swap`, label: `Swp`, percent: system.swap.percent } ]
             : [],
     ]
@@ -145,9 +162,11 @@ export const server_load_summary = system => {
     const [ tightest ] = [ ...entries ].sort( ( first, second ) =>
         LEVEL_RANK[ second.level ] - LEVEL_RANK[ first.level ] || second.percent - first.percent )
 
+    const stale = is_system_stale( system, now )
     return {
-        level: tightest.level,
-        loaded: tightest.level !== `calm`,
+        level: stale ? `calm` : tightest.level,
+        loaded: !stale && tightest.level !== `calm`,
+        stale,
         tightest,
     }
 }
