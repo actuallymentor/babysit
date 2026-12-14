@@ -25,10 +25,12 @@ const ACCOUNT_USAGE_FILE = `account-usage.json`
 // Monitors refresh every 5 minutes; older figures are flagged, a day-old file is dropped.
 const ACCOUNT_USAGE_STALE_MS = 15 * 60_000
 const ACCOUNT_USAGE_MAX_AGE_MS = 24 * 60 * 60_000
+// Whole-host system metrics refresh at least every minute; drop if dispatcher died for > 10 min
+const SYSTEM_MAX_AGE_MS = 10 * 60_000
 const USAGE_STATUSES = [ `ok`, `unavailable`, `unauthenticated`, `error` ]
 const OUTDATED_MONITOR = `This session runs an older babysit that cannot take web actions. Restart it on the host to enable them.`
 
-const HOST_FILES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts` ]
+const HOST_FILES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system` ]
 const BLOCKED_REASONS = [ `dialog`, `auth`, `limit`, `continuation`, `background`, `unknown` ]
 const NEEDS = [ `question`, `ask`, `stuck`, `auth`, `done`, `dry` ]
 // Keys every monitor since the key pad accepts; anything else needs `typing`
@@ -673,9 +675,18 @@ export class BridgeStore {
     host_file( name ) {
         if( !HOST_FILES.includes( name ) ) return null
 
+        const path = join( this.state_dir, `host`, `${ name }.json` )
+        if( name === `system` ) {
+            try {
+                if( Date.now() - lstatSync( path ).mtimeMs > SYSTEM_MAX_AGE_MS ) return null
+            } catch {
+                return null
+            }
+        }
+
         // The artifacts index lists every file of every artifact, so it gets more room
         const maximum_bytes = name === `artifacts` ? MAX_ARTIFACTS_INDEX_BYTES : MAX_PUBLISHED_BYTES
-        return this.read_published( join( this.state_dir, `host`, `${ name }.json` ), maximum_bytes )
+        return this.read_published( path, maximum_bytes )
     }
 
     // ── Change markers (cheap polling for the SSE hub) ───────────────
@@ -708,7 +719,10 @@ export class BridgeStore {
     }
 
     host_marker( name ) {
-        return this.file_marker( join( this.state_dir, `host`, `${ name }.json` ) )
+        const path = join( this.state_dir, `host`, `${ name }.json` )
+        const marker = this.file_marker( path )
+        if( name === `system` && marker && Date.now() - Number.parseFloat( marker ) > SYSTEM_MAX_AGE_MS ) return null
+        return marker
     }
 
     host_markers() {

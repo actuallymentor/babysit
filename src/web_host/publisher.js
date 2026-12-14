@@ -28,6 +28,7 @@ import { session_workspace_kind } from '../utils/workspace_kind.js'
  *   state/host/prefs.json   web preferences
  *   state/host/asks.json    every repo's open asks + the last 50 closed
  *   state/host/artifacts.json  every artifact (+ whether it is served) and live public links
+ *   state/host/system.json     whole-host CPU, memory, swap and disk usage
  *   state/threads/<id>.json closed threads (monitors publish live ones)
  *
  * Each file is rewritten only when its body changes. Closed threads without a
@@ -42,6 +43,10 @@ const RECOVER_REFRESH_MS = 60_000
 // Clone sizes for the archive drawer: measured in the background, one at a time
 const DISK_TTL_MS = 10 * 60_000
 const DISK_TIMEOUT_MS = 60_000
+// Host load metrics: cheap procfs/statfs reads, sampled every 10s; unchanged idle
+// figures republish at most once per minute so freshness stays alive without SSE churn
+const SYSTEM_REFRESH_MS = 10_000
+const SYSTEM_HEARTBEAT_MS = 60_000
 
 // Same label monitors publish as `directory`: the last two path levels
 const compact_directory = path => path ? path.split( sep ).filter( Boolean ).slice( -2 ).join( `/` ) || null : null
@@ -311,6 +316,7 @@ export const create_publisher = ( {
     publish = publish_host_file,
     publish_thread_fn = publish_thread,
     measure = measure_disk,
+    sample_system = () => null,
 } = {} ) => {
 
     const published = new Map()
@@ -320,6 +326,10 @@ export const create_publisher = ( {
     let recover = []
     let recover_at = -Infinity
     let recovering = null
+    let system_sample = null
+    let system_signature = null
+    let system_at = -Infinity
+    let system_published_at = -Infinity
     const disk_cache = new Map()
     let measuring = null
 
@@ -472,6 +482,30 @@ export const create_publisher = ( {
             offer( `prefs`, prefs )
             offer( `asks`, { asks } )
             if( offer_artifacts( threads, live ) ) written.push( `artifacts` )
+
+            // Whole-host CPU, RAM, swap and disk usage (sampled every 10s; republished on change or every 60s)
+            if( now() - system_at >= SYSTEM_REFRESH_MS ) {
+                system_at = now()
+                try {
+                    const sampled = sample_system()
+                    if( sampled && typeof sampled === `object` && !Array.isArray( sampled ) ) {
+                        const metrics = { ...sampled }
+                        delete metrics.sampled_at
+                        const signature = JSON.stringify( metrics )
+                        if( signature !== system_signature || now() - system_published_at >= SYSTEM_HEARTBEAT_MS ) {
+                            system_sample = sampled
+                            system_signature = signature
+                            system_published_at = now()
+                        }
+                    } else {
+                        system_sample = null
+                        system_signature = null
+                    }
+                } catch ( error ) {
+                    log.debug( `Host system sample unavailable: ${ error.message }` )
+                }
+            }
+            if( system_sample ) offer( `system`, system_sample )
 
             publish_closed_threads( history, threads )
             return written

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.51.0 — 2026-12-14
+
+Web 0.77.0.
+
+### Added
+- Host dispatcher publishes whole-host CPU, load average, RAM, swap and disk usage to `state/host/system.json` (served at `GET /api/system`, refreshed every 10 s)
+- Web sidebar footer shows a single-line server load pill: quiet `OK` when calm, naming the tightest stressed metric (`CPU`, `RAM`, `Disk`, `Swp`) when warm/hot, with an upward hover popover for full details and click to `Settings → System`
+- Collapsed sidebar rail shows three vertical micro-bars above Settings when the server is loaded; phone top bar adds a subtle dot on Settings only when loaded
+- `Settings → System` displays whole-host CPU, memory/swap, and disk usage alongside container totals and account limits
+
 ## 2.50.2 — 2026-12-13
 
 Web 0.76.2.

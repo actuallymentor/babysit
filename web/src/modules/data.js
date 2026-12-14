@@ -366,6 +366,87 @@ export const normalize_prefs = raw => {
 
 export const normalize_results = raw => list( raw?.results ?? raw )
 
+const finite_number = value => typeof value === `number` && Number.isFinite( value ) ? value : null
+const non_negative = value => typeof value === `number` && Number.isFinite( value ) && value >= 0 ? value : null
+const percent_value = value => {
+    const num = finite_number( value )
+    return num === null ? null : Math.min( 100, Math.max( 0, num ) )
+}
+const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu
+const clean_hostname = value => typeof value === `string` ? value.replace( INVISIBLE, `` ).trim().slice( 0, 64 ) || null : null
+const valid_iso = value => typeof value === `string` && value.length <= 40 && Number.isFinite( Date.parse( value ) ) ? value : null
+
+/**
+ * system.json: whole-host CPU, memory, swap and disk usage published by the
+ * host dispatcher. Returns null when absent or lacking all valid metric groups.
+ * @param {Object|null} raw - Document from `/api/system`
+ * @returns {Object|null}
+ */
+export const normalize_system = raw => {
+    if( !raw || typeof raw !== `object` || Array.isArray( raw ) ) return null
+
+    const raw_cpu = object( raw.cpu )
+    const load_avg = Array.isArray( raw_cpu.load_avg ) && raw_cpu.load_avg.length >= 3 && raw_cpu.load_avg.slice( 0, 3 ).every( value => non_negative( value ) !== null )
+        ? raw_cpu.load_avg.slice( 0, 3 )
+        : null
+    const cores = non_negative( raw_cpu.cores ) > 0 ? Math.floor( raw_cpu.cores ) : null
+    const cpu = percent_value( raw_cpu.percent ) !== null || cores !== null || load_avg
+        ? { percent: percent_value( raw_cpu.percent ), cores, load_avg }
+        : null
+
+    const raw_memory = object( raw.memory )
+    const mem_used = non_negative( raw_memory.used_bytes )
+    const mem_pct = percent_value( raw_memory.percent )
+    const memory = non_negative( raw_memory.total_bytes ) > 0 && ( mem_used !== null || mem_pct !== null )
+        ? {
+            used_bytes: mem_used ?? Math.round( mem_pct / 100 * raw_memory.total_bytes ),
+            total_bytes: raw_memory.total_bytes,
+            percent: mem_pct ?? percent_value( Math.round( mem_used / raw_memory.total_bytes * 100 ) ),
+        }
+        : null
+
+    const raw_swap = object( raw.swap )
+    const swap_used = non_negative( raw_swap.used_bytes )
+    const swap_pct = percent_value( raw_swap.percent )
+    const swap = non_negative( raw_swap.total_bytes ) > 0 && ( swap_used !== null || swap_pct !== null )
+        ? {
+            used_bytes: swap_used ?? Math.round( swap_pct / 100 * raw_swap.total_bytes ),
+            total_bytes: raw_swap.total_bytes,
+            percent: swap_pct ?? percent_value( Math.round( swap_used / raw_swap.total_bytes * 100 ) ),
+        }
+        : null
+
+    const raw_disk = object( raw.disk )
+    const disk_used = non_negative( raw_disk.used_bytes )
+    const disk_free = non_negative( raw_disk.free_bytes )
+    const disk_pct = percent_value( raw_disk.percent )
+    const disk = non_negative( raw_disk.total_bytes ) > 0 && ( disk_used !== null || disk_free !== null || disk_pct !== null )
+        ? ( () => {
+            const used = disk_used ?? ( disk_free !== null ? Math.max( 0, raw_disk.total_bytes - disk_free ) : Math.round( disk_pct / 100 * raw_disk.total_bytes ) )
+            const free = disk_free ?? Math.max( 0, raw_disk.total_bytes - used )
+            return {
+                used_bytes: used,
+                total_bytes: raw_disk.total_bytes,
+                free_bytes: free,
+                percent: disk_pct ?? percent_value( Math.round( used / raw_disk.total_bytes * 100 ) ),
+                clones_bytes: non_negative( raw_disk.clones_bytes ),
+                build_cache_bytes: non_negative( raw_disk.build_cache_bytes ),
+            }
+        } )()
+        : null
+
+    if( !cpu && !memory && !disk ) return null
+
+    return {
+        hostname: clean_hostname( raw.hostname ),
+        sampled_at: valid_iso( raw.sampled_at ) || valid_iso( raw.published_at ),
+        cpu,
+        memory,
+        swap,
+        disk,
+    }
+}
+
 // ── Reads ───────────────────────────────────────────────────────────
 
 // Host files answer 404 until the dispatcher publishes them: that is "none"
@@ -384,6 +465,7 @@ export const HOST_FILES = {
     prefs: [ `/api/prefs`, normalize_prefs ],
     results: [ `/api/results`, normalize_results ],
     artifacts: [ `/api/artifacts`, normalize_artifacts ],
+    system: [ `/api/system`, normalize_system ],
 }
 
 /**

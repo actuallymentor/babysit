@@ -407,6 +407,7 @@ const select_model = state => {
         fleet,
         usage: snapshot.status?.usage || null,
         containers: snapshot.status?.containers || null,
+        system: snapshot.system || null,
         results: snapshot.results || [],
         sessions,
         rows,
