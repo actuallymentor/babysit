@@ -13,6 +13,7 @@ import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { create_publisher, retire_brief } from './publisher.js'
 import { prune_receipts } from './receipts.js'
 import { detect_scope, spawn_owned } from './spawn.js'
+import { create_system_sampler } from './system.js'
 import { codex_default_model, codex_models } from '../agents/codex_models.js'
 import { get_agent } from '../agents/index.js'
 
@@ -103,6 +104,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
             }
         },
         recover_candidates: () => capture_json( [ ...command, `recover`, `--dry-run`, `--json` ] ),
+        sample_system: create_system_sampler(),
     } )
     const dispatcher = create_dispatcher( {
         bridge_dir, roots, sessions, live_tmux, catalog,

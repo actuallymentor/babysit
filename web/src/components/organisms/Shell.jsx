@@ -5,12 +5,14 @@ import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Count } from '../atoms/Badge.jsx'
 import { SearchButton, SearchField, use_search_open } from '../molecules/SidebarSearch.jsx'
+import { ServerLoadFooter, ServerLoadRail } from '../molecules/ServerLoadFooter.jsx'
 import { UsageFooter } from '../molecules/UsageFooter.jsx'
 import { Overlays } from './Overlays.jsx'
 import { SectionRail } from './SectionRail.jsx'
 import { Settings } from './Settings.jsx'
 import { ThreadList } from './ThreadList.jsx'
 import { use_model } from '../../modules/triage.js'
+import { server_load_summary } from '../../modules/usage.js'
 import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { use_app_signals, use_shortcuts, use_snooze_wake } from '../../hooks/use_shell.js'
@@ -70,14 +72,34 @@ const SideTop = styled.div`
     padding: 0.5rem 0.75rem;
 `
 
-// Bottom-left: usage meter and the settings gear
+// Bottom-left: usage meter, server load pill, and the settings gear
 const SideFoot = styled.div`
     align-items: center;
     border-top: 1px solid var(--line);
     display: flex;
     flex-direction: ${ ( { $rail } ) => $rail ? `column` : `row` };
     gap: 0.25rem;
+    justify-content: ${ ( { $rail } ) => $rail ? `center` : `flex-end` };
     padding: 0.375rem 0.5rem;
+    position: relative;
+`
+
+// Phone header: quiet dot on the gear only when server load is warm or hot
+const GearWrap = styled.span`
+    display: inline-flex;
+    position: relative;
+`
+
+const LoadDot = styled.span`
+    background: ${ ( { $level } ) => $level === `critical` ? `var(--critical)` : `var(--warning)` };
+    border: 1.5px solid var(--background);
+    border-radius: 50%;
+    height: 0.5rem;
+    pointer-events: none;
+    position: absolute;
+    right: 0.375rem;
+    top: 0.375rem;
+    width: 0.5rem;
 `
 
 const Brand = styled( Link )`
@@ -206,11 +228,19 @@ export function Shell( { menu, children } ) {
     const search_open = use_search_open()
     const thread_match = useMatch( `/t/:thread_id` )
     const threads_tab = Boolean( useMatch( `/threads` ) )
-    const rail = model.prefs.view.rail
+    const { rail } = model.prefs.view
     const needs = model.needs.length
+    const server_load = server_load_summary( model.system )
     const new_thread = prefill => set_ui( { sheet: prefill || {} } )
     const open_settings = () => set_ui( { settings: `appearance` } )
-    const gear = <Button $bare $icon aria-label="Settings" onClick={ open_settings } title="Settings" type="button"><Gear aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+    const gear_title = !desktop && server_load?.loaded
+        ? `Settings · Server ${ server_load.tightest.label } ${ Math.round( server_load.tightest.percent ) }%`
+        : `Settings`
+    const gear = <Button $bare $icon aria-label="Settings" onClick={ open_settings } title={ gear_title } type="button"><Gear aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+    const phone_gear = <GearWrap>
+        { gear }
+        { server_load?.loaded && <LoadDot $level={ server_load.level } aria-hidden="true" data-phone-load-dot /> }
+    </GearWrap>
     const new_button = <Button $bare $icon aria-label="New thread (c)" onClick={ () => new_thread() } title="New thread (c)" type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></Button>
 
     // Only the edge handle folds or unfolds the sidebar
@@ -242,7 +272,7 @@ export function Shell( { menu, children } ) {
                 { rail ? <SectionRail /> : <ThreadList new_thread={ new_thread } /> }
             </SideScroll>
             <SideFoot $rail={ rail }>
-                { !rail && <UsageFooter /> }
+                { rail ? <ServerLoadRail /> : <><UsageFooter /><ServerLoadFooter /></> }
                 { gear }
             </SideFoot>
         </Sidebar>
@@ -264,7 +294,7 @@ export function Shell( { menu, children } ) {
         { in_thread ? <div /> : <TopBar>
             { /* Threads tab: search sits beside the gear and replaces the brand while open */ }
             { threads_tab && search_open ? <SearchField /> : <Brand to="/"><img alt="" src="/icon.svg" />Babysit</Brand> }
-            <span style={ { display: `flex`, gap: `0.25rem` } }>{ threads_tab && !search_open && <SearchButton /> }{ gear }</span>
+            <span style={ { display: `flex`, gap: `0.25rem` } }>{ threads_tab && !search_open && <SearchButton /> }{ phone_gear }</span>
         </TopBar> }
         <StaleBar />
         <PhoneMain $thread={ in_thread }>{ children }</PhoneMain>

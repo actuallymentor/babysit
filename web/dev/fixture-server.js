@@ -671,6 +671,18 @@ const seed_state = ( { no_roots = false } = {} ) => {
             muted: [ `idle`, `continue` ],
         },
         results: [],
+        system: {
+            hostname: `chonki`,
+            sampled_at: new Date( now ).toISOString(),
+            cpu: { percent: 18, cores: 16, load_avg: [ 1.4, 1.2, 0.9 ] },
+            memory: { used_bytes: Math.round( 26.8 * 1024 ** 3 ), total_bytes: 64 * 1024 ** 3, percent: 42 },
+            swap: { used_bytes: 0, total_bytes: 8 * 1024 ** 3, percent: 0 },
+            disk: {
+                path: `~/.babysit/clones`,
+                used_bytes: 245e9, total_bytes: 480e9, free_bytes: 235e9, percent: 51,
+                clones_bytes: 18e9, build_cache_bytes: 24e9,
+            },
+        },
         usage: {
             fetched_at: iso( now, 2 ), stale: false,
             agents: [
@@ -720,7 +732,7 @@ const status_doc = state => {
     }
 }
 
-const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts` ]
+const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system` ]
 
 // A request error whose message is safe to show
 const failure = ( status_code, message ) => Object.assign( new Error( message ), { status_code } )
@@ -1198,10 +1210,12 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         '/api/prefs': () => fixture.state.prefs,
         '/api/results': () => ( { results: fixture.state.results } ),
         '/api/artifacts': () => artifacts_doc( fixture.state ),
+        '/api/system': () => fixture.state.system,
         '/api/sessions': () => overview_doc( fixture.state ),
     }
 
     const handle_get = ( pathname, response ) => {
+        if( pathname === `/api/system` && !fixture.state.system ) return json( response, 404, { error: `Not published yet` } )
         if( read_routes[ pathname ] ) return json( response, 200, read_routes[ pathname ]() )
 
         const session_match = pathname.match( /^\/api\/sessions\/([A-Za-z0-9-]+)$/ )
@@ -1352,7 +1366,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
                 const step = session.question_step
                 const next = body.keys.includes( `esc` ) || step === 3 ? null
                     : step === 0 ? 1
-                    : body.keys.includes( `right` ) ? 3 : 2
+                        : body.keys.includes( `right` ) ? 3 : 2
                 if( next === null ) Object.assign( session, { question: null, needs: null, blocked: null, activity: `running`, raw_screen: RAW_SCREEN } )
                 else Object.assign( session, { question_step: next, question: parse_question( QUESTION_PANES[ next ] ), raw_screen: QUESTION_PANES[ next ] } )
                 session.revision += 1
@@ -1452,7 +1466,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         fixture.verdicts.clear()
         fixture.host_delay_ms = HOST_DELAY_MS
         markers.sessions.clear()
-        changed( { sessions: true, host: [ `fleet`, `asks`, `prefs`, `results`, `artifacts` ] } )
+        changed( { sessions: true, host: [ `fleet`, `asks`, `prefs`, `results`, `artifacts`, `system` ] } )
     }
 
     const set_sse = enabled => {
@@ -1500,13 +1514,19 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         changed( { sessions: true, host: [ `prefs` ] } )
     }
 
+    // Test hook: update whole-host system metrics (null hides the indicator, like an older host)
+    const set_system = next => {
+        fixture.state.system = next === null ? null : { ...fixture.state.system, ...next, sampled_at: new Date().toISOString() }
+        changed( { host: [ `system` ] } )
+    }
+
     // Test hook: slow the fake dispatcher down (reset restores the default)
     const set_host_delay = ms => {
         fixture.host_delay_ms = ms
     }
 
     return {
-        server, origin, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet,
+        server, origin, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet, set_system,
         get state() {
             return fixture.state
         },

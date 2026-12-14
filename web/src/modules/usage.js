@@ -95,3 +95,59 @@ export const tightest_limit = usage => ( usage?.agents || [] )
 
 /** Meter color: brand, amber above 80%, red at the limit. */
 export const usage_tone = percent => percent >= 100 ? `var(--critical)` : percent > 80 ? `var(--warning)` : `var(--primary)`
+
+// Whole-host thresholds: swap pressures earlier than CPU/RAM/disk because swapping stalls sessions
+const SYSTEM_THRESHOLDS = {
+    cpu: { warning: 60, critical: 80 },
+    memory: { warning: 60, critical: 80 },
+    disk: { warning: 60, critical: 80 },
+    swap: { warning: 25, critical: 50 },
+}
+
+const LEVEL_RANK = { calm: 0, warning: 1, critical: 2 }
+
+/**
+ * Load severity (`calm` | `warning` | `critical`) for one whole-host metric.
+ * @param {'cpu'|'memory'|'disk'|'swap'} key - Metric kind
+ * @param {number|null} percent - Percent used, 0–100
+ * @returns {'calm'|'warning'|'critical'}
+ */
+export const system_metric_level = ( key, percent ) => {
+    if( !Number.isFinite( percent ) ) return `calm`
+    const { warning, critical } = SYSTEM_THRESHOLDS[ key ] || SYSTEM_THRESHOLDS.cpu
+    return percent >= critical ? `critical` : percent >= warning ? `warning` : `calm`
+}
+
+/**
+ * Summarize whole-host load for the sidebar's single-line auto-hide pill:
+ * calm while every metric sits below its warning threshold (`loaded: false`),
+ * otherwise reports the most urgent metric by severity then percentage.
+ * @param {Object|null} system - Normalized `/api/system` document
+ * @returns {{ level: 'calm'|'warning'|'critical', loaded: boolean, tightest: { key: string, label: string, percent: number, level: string } }|null}
+ */
+export const server_load_summary = system => {
+    if( !system ) return null
+
+    const entries = [
+        { key: `cpu`, label: `CPU`, percent: system.cpu?.percent },
+        { key: `memory`, label: `RAM`, percent: system.memory?.percent },
+        { key: `disk`, label: `Disk`, percent: system.disk?.percent },
+        // Swap only competes for the pill once it actually warms up (idle 0% stays out)
+        ...system.swap && system.swap.percent >= SYSTEM_THRESHOLDS.swap.warning
+            ? [ { key: `swap`, label: `Swp`, percent: system.swap.percent } ]
+            : [],
+    ]
+        .filter( entry => Number.isFinite( entry.percent ) )
+        .map( entry => ( { ...entry, level: system_metric_level( entry.key, entry.percent ) } ) )
+
+    if( !entries.length ) return null
+
+    const [ tightest ] = [ ...entries ].sort( ( first, second ) =>
+        LEVEL_RANK[ second.level ] - LEVEL_RANK[ first.level ] || second.percent - first.percent )
+
+    return {
+        level: tightest.level,
+        loaded: tightest.level !== `calm`,
+        tightest,
+    }
+}

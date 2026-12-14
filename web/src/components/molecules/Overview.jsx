@@ -1,14 +1,15 @@
-import { ChevronDown, Cpu, MemoryStick, Server } from 'lucide-react'
+import { ChevronDown, Cpu, HardDrive, MemoryStick, Server } from 'lucide-react'
 import styled from 'styled-components'
 import { Meter } from '../atoms/Meter.jsx'
 import { Section, SectionHeading, Surface } from '../atoms/Layout.jsx'
-import { amount_label, format_memory, format_percent, limit_name, reset_label, used_percent } from '../../modules/usage.js'
+import { amount_label, format_memory, format_percent, limit_name, reset_label, system_metric_level, used_percent } from '../../modules/usage.js'
+import { disk_size } from '../../modules/format.js'
 import { age_label } from '../../modules/freshness.js'
 
 const Stats = styled( Surface ).attrs( { as: `dl` } )`
     display: grid;
     gap: 1rem;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
     margin: 0;
     padding: 1rem;
 
@@ -82,8 +83,58 @@ const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode`, an
 
 const host_cpu_label = cores => cores ? `of ${ cores } ${ cores === 1 ? `core` : `cores` }` : `of host`
 
-/** Totals across every live session's container. */
-function Host( { containers } ) {
+/** Whole-host CPU, memory, swap, disk and container totals. */
+function Host( { containers, system } ) {
+
+    if( system ) {
+        const age = system.sampled_at && age_label( system.sampled_at )
+        const load_parts = [
+            system.cpu?.load_avg && `load ${ system.cpu.load_avg.map( value => value.toFixed( 1 ) ).join( ` · ` ) }`,
+            system.cpu?.cores && `${ system.cpu.cores } ${ system.cpu.cores === 1 ? `core` : `cores` }`,
+        ].filter( Boolean )
+        const disk_parts = [
+            system.disk && `${ disk_size( system.disk.free_bytes ) } free of ${ disk_size( system.disk.total_bytes ) }`,
+            system.disk?.clones_bytes !== null && system.disk?.clones_bytes !== undefined && `clones ${ disk_size( system.disk.clones_bytes ) }`,
+            system.disk?.build_cache_bytes !== null && system.disk?.build_cache_bytes !== undefined && `cache ${ disk_size( system.disk.build_cache_bytes ) }`,
+        ].filter( Boolean )
+        const container_summary = containers && [
+            containers.cpu_percent !== null && `${ format_percent( containers.cpu_percent ) } CPU`,
+            containers.memory_bytes !== null && format_memory( containers.memory_bytes ),
+        ].filter( Boolean ).join( ` · ` )
+
+        return <Section aria-labelledby="host-heading">
+            <SectionHeading>
+                <h2 id="host-heading">{ system.hostname ? `Host · ${ system.hostname }` : `Host` }</h2>
+                { age && <span>Updated { age }</span> }
+            </SectionHeading>
+            <Stats>
+                { system.cpu && <div>
+                    <dt><Cpu aria-hidden="true" strokeWidth={ 1.5 } />CPU</dt>
+                    <dd>{ system.cpu.percent === null ? `–` : format_percent( system.cpu.percent ) }</dd>
+                    { system.cpu.percent !== null && <Meter label="Host CPU" level={ system_metric_level( `cpu`, system.cpu.percent ) } percent={ system.cpu.percent } /> }
+                    { load_parts.length > 0 && <small>{ load_parts.join( ` · ` ) }</small> }
+                </div> }
+                { system.memory && <div>
+                    <dt><MemoryStick aria-hidden="true" strokeWidth={ 1.5 } />Memory</dt>
+                    <dd>{ format_memory( system.memory.used_bytes ) }</dd>
+                    <Meter label="Host memory" level={ system_metric_level( `memory`, system.memory.percent ) } percent={ system.memory.percent } />
+                    <small>of { format_memory( system.memory.total_bytes ) }{ system.swap ? ` · swap ${ format_percent( system.swap.percent ) }` : `` }</small>
+                </div> }
+                { system.disk && <div>
+                    <dt><HardDrive aria-hidden="true" strokeWidth={ 1.5 } />Disk</dt>
+                    <dd>{ format_percent( system.disk.percent ) }</dd>
+                    <Meter label="Host disk" level={ system_metric_level( `disk`, system.disk.percent ) } percent={ system.disk.percent } />
+                    <small>{ disk_parts.join( ` · ` ) }</small>
+                </div> }
+                { containers && <div>
+                    <dt><Server aria-hidden="true" strokeWidth={ 1.5 } />Containers</dt>
+                    <dd>{ containers.sessions }</dd>
+                    <small>{ container_summary || ( containers.sampled === containers.sessions ? `All sampled` : `${ containers.sampled } sampled` ) }</small>
+                </div> }
+            </Stats>
+        </Section>
+    }
+
     const { cpu_percent, host_cpus, host_memory_bytes, memory_bytes, sampled, sessions } = containers
     const memory_share = memory_bytes !== null && host_memory_bytes ? memory_bytes / host_memory_bytes * 100 : null
 
@@ -154,10 +205,10 @@ function AccountUsage( { usage } ) {
     </Section>
 }
 
-/** Host totals (when containers are reported) and account limits. */
+/** Host totals (whole-host system metrics or container totals) and account limits. */
 export function Overview( { status } ) {
     return <>
-        { status.containers && <Host containers={ status.containers } /> }
+        { ( status.system || status.containers ) && <Host containers={ status.containers } system={ status.system } /> }
         <AccountUsage usage={ status.usage } />
     </>
 }

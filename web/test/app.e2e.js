@@ -1236,7 +1236,7 @@ try {
         assert.equal( claude.body.model, `sonnet` )
         assert.equal( claude.body.effort, `high` )
         assert.equal( codex.body.model, undefined )
-        const group = claude.body.group
+        const { group } = claude.body
         await page.waitForFunction( id => document.querySelectorAll( `aside li[data-group="${ id }"] ul li[data-thread]` ).length === 2, { timeout: 8_000 }, group )
         await page.waitForFunction( id => document.querySelectorAll( `main [role="group"][data-group="${ id }"] [data-member]` ).length === 2, { timeout: 8_000 }, group )
 
@@ -2127,7 +2127,7 @@ try {
         await page.keyboard.press( `Escape` )
         // Its view validator predates loop_countdown: view patches leave the key out
         await page.$eval( `button[aria-label="Group Threads by repo"]`, button => button.click() )
-        const view = ( await posted( request => request.body?.kind === `prefs` && request.body.patch.view ) ).body.patch.view
+        const { view } = ( await posted( request => request.body?.kind === `prefs` && request.body.patch.view ) ).body.patch
         assert.equal( `loop_countdown` in view, false )
         await page.$eval( `button[aria-label="Group Threads by repo"]`, button => button.click() )
         await posted( request => request.body?.kind === `prefs` && request.body.patch.view?.group_repo === true )
@@ -2148,7 +2148,7 @@ try {
         // Loops group by repo out of the box; the one-click toggle sends only `sections`
         assert.ok( ( await loop_groups() ).length > 0, `loops grouped by default` )
         await press( `button[aria-label="Group Loops by repo"]` )
-        const patch = ( await posted( request => request.body?.kind === `prefs` && request.body.patch.sections ) ).body.patch
+        const { patch } = ( await posted( request => request.body?.kind === `prefs` && request.body.patch.sections ) ).body
         assert.equal( patch.view, undefined )
         assert.deepEqual( patch.sections, { loops: { group_repo: false } } )
         await page.waitForFunction( () => !document.querySelector( `section[aria-labelledby="loops-heading"] h3` ) )
@@ -2961,6 +2961,57 @@ try {
         await woke( `th-ask` )
         await woke( `th-stuck` )
         await page.setOfflineMode( false )
+        await page.close()
+    } )
+
+    await step( `sidebar server load: quiet OK pill when calm, hover popover details, live hot pill, rail micro-bars, click to System`, async () => {
+        const page = await open_page( { width: 1400 } )
+        await go( page, `/` )
+
+        // Calm default: quiet single-line OK pill in sidebar footer
+        await page.waitForSelector( `[data-server-load]` )
+        assert.equal( await page.$eval( `[data-server-load]`, el => el.textContent.trim() ), `OK` )
+        assert.equal( await page.$eval( `[data-server-load]`, el => el.dataset.level ), `calm` )
+
+        // Hover reveals upward popover with whole-host CPU, RAM, Swap, Disk and heavy threads
+        await page.hover( `[data-server-load]` )
+        await page.waitForSelector( `[data-server-load-popover]` )
+        const pop_text = await page.$eval( `[data-server-load-popover]`, el => el.textContent )
+        assert.ok( pop_text.includes( `chonki` ) && pop_text.includes( `load 1.4` ) && pop_text.includes( `Swap` ) && pop_text.includes( `free` ), `popover details: ${ pop_text }` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `[data-server-load-popover]` ) )
+
+        // Collapsed rail stays clean while calm (auto-hide)
+        await page.click( `[aria-label="Collapse sidebar"]` )
+        await page.waitForSelector( `[data-rail]` )
+        assert.equal( await page.$( `[data-server-load-rail]` ), null )
+
+        // Server heats up over SSE: rail shows 3 vertical micro-bars, expanded sidebar shows CPU 94%
+        fixture.set_system( {
+            cpu: { percent: 94, cores: 16, load_avg: [ 11.2, 9.4, 7.1 ] },
+            memory: { used_bytes: Math.round( 58.2 * 1024 ** 3 ), total_bytes: 64 * 1024 ** 3, percent: 91 },
+            swap: { used_bytes: Math.round( 5.1 * 1024 ** 3 ), total_bytes: 8 * 1024 ** 3, percent: 64 },
+            disk: { path: `~/.babysit/clones`, used_bytes: 427e9, total_bytes: 480e9, free_bytes: 53e9, percent: 89, clones_bytes: 94e9, build_cache_bytes: 138e9 },
+        } )
+        await page.waitForSelector( `[data-server-load-rail][data-level="critical"]` )
+
+        // Expand sidebar again: pill names the hottest metric and click opens Settings → System
+        await page.click( `[aria-label="Expand sidebar"]` )
+        await page.waitForFunction( () => document.querySelector( `[data-server-load]` )?.textContent.trim() === `CPU 94%` )
+        assert.equal( await page.$eval( `[data-server-load]`, el => el.dataset.level ), `critical` )
+        await page.click( `[data-server-load]` )
+        await page.waitForSelector( `dialog#settings[open]` )
+        const sys_text = await page.$eval( `dialog#settings`, el => el.textContent )
+        assert.ok( sys_text.includes( `Host · chonki` ) && sys_text.includes( `94%` ) && sys_text.includes( `Disk` ) && sys_text.includes( `swap 64%` ), `Settings → System shows whole-host stats: ${ sys_text }` )
+        await page.keyboard.press( `Escape` )
+
+        // Phone top bar shows the quiet alert dot only when loaded
+        await page.setViewport( { width: 390, height: 844 } )
+        await page.waitForSelector( `[data-phone-load-dot]` )
+
+        // Older host without /api/system: indicator disappears cleanly
+        fixture.set_system( null )
+        await page.waitForFunction( () => !document.querySelector( `[data-phone-load-dot]` ) )
         await page.close()
     } )
 

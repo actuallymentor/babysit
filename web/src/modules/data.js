@@ -366,6 +366,73 @@ export const normalize_prefs = raw => {
 
 export const normalize_results = raw => list( raw?.results ?? raw )
 
+const finite_number = value => typeof value === `number` && Number.isFinite( value ) ? value : null
+const non_negative = value => typeof value === `number` && Number.isFinite( value ) && value >= 0 ? value : null
+const percent_value = value => {
+    const num = finite_number( value )
+    return num === null ? null : Math.min( 100, Math.max( 0, num ) )
+}
+
+/**
+ * system.json: whole-host CPU, memory, swap and disk usage published by the
+ * host dispatcher. Returns null when absent or lacking all metric groups.
+ * @param {Object|null} raw - Document from `/api/system`
+ * @returns {Object|null}
+ */
+export const normalize_system = raw => {
+    if( !raw || typeof raw !== `object` ) return null
+
+    const raw_cpu = object( raw.cpu )
+    const load_avg = Array.isArray( raw_cpu.load_avg ) && raw_cpu.load_avg.length >= 3 && raw_cpu.load_avg.slice( 0, 3 ).every( value => finite_number( value ) !== null )
+        ? raw_cpu.load_avg.slice( 0, 3 )
+        : null
+    const cpu = percent_value( raw_cpu.percent ) !== null || non_negative( raw_cpu.cores ) !== null || load_avg
+        ? { percent: percent_value( raw_cpu.percent ), cores: non_negative( raw_cpu.cores ), load_avg }
+        : null
+
+    const raw_memory = object( raw.memory )
+    const memory = non_negative( raw_memory.total_bytes ) > 0
+        ? {
+            used_bytes: non_negative( raw_memory.used_bytes ) ?? 0,
+            total_bytes: raw_memory.total_bytes,
+            percent: percent_value( raw_memory.percent ) ?? Math.round( ( non_negative( raw_memory.used_bytes ) ?? 0 ) / raw_memory.total_bytes * 100 ),
+        }
+        : null
+
+    const raw_swap = object( raw.swap )
+    const swap = non_negative( raw_swap.total_bytes ) > 0
+        ? {
+            used_bytes: non_negative( raw_swap.used_bytes ) ?? 0,
+            total_bytes: raw_swap.total_bytes,
+            percent: percent_value( raw_swap.percent ) ?? Math.round( ( non_negative( raw_swap.used_bytes ) ?? 0 ) / raw_swap.total_bytes * 100 ),
+        }
+        : null
+
+    const raw_disk = object( raw.disk )
+    const disk = non_negative( raw_disk.total_bytes ) > 0
+        ? {
+            path: text( raw_disk.path ) || null,
+            used_bytes: non_negative( raw_disk.used_bytes ) ?? 0,
+            total_bytes: raw_disk.total_bytes,
+            free_bytes: non_negative( raw_disk.free_bytes ) ?? Math.max( 0, raw_disk.total_bytes - ( non_negative( raw_disk.used_bytes ) ?? 0 ) ),
+            percent: percent_value( raw_disk.percent ) ?? Math.round( ( non_negative( raw_disk.used_bytes ) ?? 0 ) / raw_disk.total_bytes * 100 ),
+            clones_bytes: non_negative( raw_disk.clones_bytes ),
+            build_cache_bytes: non_negative( raw_disk.build_cache_bytes ),
+        }
+        : null
+
+    if( !cpu && !memory && !disk ) return null
+
+    return {
+        hostname: text( raw.hostname ).trim() || null,
+        sampled_at: raw.sampled_at || raw.published_at || null,
+        cpu,
+        memory,
+        swap,
+        disk,
+    }
+}
+
 // ── Reads ───────────────────────────────────────────────────────────
 
 // Host files answer 404 until the dispatcher publishes them: that is "none"
@@ -384,6 +451,7 @@ export const HOST_FILES = {
     prefs: [ `/api/prefs`, normalize_prefs ],
     results: [ `/api/results`, normalize_results ],
     artifacts: [ `/api/artifacts`, normalize_artifacts ],
+    system: [ `/api/system`, normalize_system ],
 }
 
 /**
