@@ -68,6 +68,16 @@ const Glyph = styled.span`
         color: var(--muted);
         svg { animation: none; }
     ` }
+
+    /* Quiet label (board cards): no pill, plain words; the icon alone carries the colour.
+       Hollow (snoozed) keeps it all muted, and needs no outline ring */
+    ${ ( { $quiet, $hollow, $text } ) => $quiet && css`
+        background: transparent;
+        box-shadow: none;
+        color: ${ $hollow ? `var(--muted)` : `var(--text)` };
+        padding: 0;
+        svg { color: ${ $hollow ? `var(--muted)` : $text }; height: 1rem; width: 1rem; }
+    ` }
 `
 
 /**
@@ -77,13 +87,14 @@ const Glyph = styled.span`
  * @param {string} props.state - Key of GLYPHS
  * @param {boolean} [props.labelled] - Show the words
  * @param {boolean} [props.hollow] - Inactive thread: outline ring instead of the tint
+ * @param {boolean} [props.quiet] - With `labelled`: plain words, coloured icon, no pill (the board card draws the colour as a stripe)
  * @param {number} [props.ring] - 0–1 of a countdown left, drawn as a ring (round glyph only)
  */
-export function StatusGlyph( { state, labelled = false, hollow = false, ring } ) {
+export function StatusGlyph( { state, labelled = false, hollow = false, quiet = false, ring } ) {
     const { icon: Icon, label, color, text } = GLYPHS[ state ] || GLYPHS.unknown
     const ringed = Number.isFinite( ring ) && !labelled
 
-    return <Glyph $color={ color } $hollow={ hollow } $labelled={ labelled } $pulse={ [ `running`, `starting` ].includes( state ) && !hollow } $ring={ ringed } $text={ text } data-state={ state } title={ labelled ? undefined : label }>
+    return <Glyph $color={ color } $hollow={ hollow } $labelled={ labelled } $pulse={ [ `running`, `starting` ].includes( state ) && !hollow } $quiet={ quiet && labelled } $ring={ ringed } $text={ text } data-state={ state } title={ labelled ? undefined : label }>
         <Icon aria-hidden="true" strokeWidth={ 1.75 } />
         { labelled ? <span>{ label }</span> : <span className="visually-hidden">{ label }</span> }
         { ringed && <Ring left={ ring } /> }

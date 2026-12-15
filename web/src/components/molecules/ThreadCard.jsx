@@ -3,7 +3,7 @@ import { StickyNote } from 'lucide-react'
 import styled from 'styled-components'
 import { Monogram } from '../atoms/Monogram.jsx'
 import { RepoPill } from '../atoms/RepoPill.jsx'
-import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
+import { GLYPHS, StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
 import { SnoozeChip } from './SnoozeChip.jsx'
 import { thread_menu } from './thread_menu.js'
@@ -41,6 +41,8 @@ const Card = styled( Link )`
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 0.75rem;
+    /* The status colour as a stripe down the left edge, like the sidebar rows */
+    box-shadow: inset 4px 0 0 ${ ( { $stripe } ) => $stripe };
     color: inherit;
     display: grid;
     gap: 0.5rem;
@@ -49,7 +51,7 @@ const Card = styled( Link )`
     text-decoration: none;
     transition: transform 160ms ease, box-shadow 160ms ease;
 
-    &:hover { box-shadow: 0 4px 14px rgb(0 0 0 / 8%); transform: translateY(-1px); }
+    &:hover { box-shadow: inset 4px 0 0 ${ ( { $stripe } ) => $stripe }, 0 4px 14px rgb(0 0 0 / 8%); transform: translateY(-1px); }
     > div { align-items: center; display: flex; gap: 0.5rem; min-width: 0; }
     strong { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     time { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; margin-left: auto; transition: opacity 160ms ease; white-space: nowrap; }
@@ -101,6 +103,11 @@ export function ThreadCard( { row, lines = 2, menu: with_menu = true, member = f
     const menu = with_menu && !row.pending
 
     const navigate = useNavigate()
+
+    // Snoozed cards rest: the stripe takes the border's colour
+    const state = glyph_state( row )
+    const stripe = row.snoozed ? `var(--line)` : ( GLYPHS[ state ] || GLYPHS.unknown ).color
+
     const { prefs, fleet } = use_model()
     const note = row.note ?? note_of( prefs, row.thread_id )?.text
     // A muted reply (Settings → Muted) never stands in as the card's text
@@ -118,17 +125,18 @@ export function ThreadCard( { row, lines = 2, menu: with_menu = true, member = f
     }
 
     return <Wrap data-thread={ row.thread_id } onContextMenu={ context_menu }>
-        { member ? <Card $lines={ 1 } aria-disabled={ row.pending || undefined } aria-label={ `${ AGENT_NAMES[ row.session?.agent ] || row.session?.agent }: ${ row.title || row.name }` } data-member="" to={ `/t/${ row.thread_id }` } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
+        { member ? <Card $lines={ 1 } $stripe={ stripe } aria-disabled={ row.pending || undefined } aria-label={ `${ AGENT_NAMES[ row.session?.agent ] || row.session?.agent }: ${ row.title || row.name }` } data-member="" to={ `/t/${ row.thread_id }` } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
             <div>
                 { row.session && <Monogram agent={ row.session.agent } /> }
                 <strong title={ row.session?.model || undefined }>{ AGENT_NAMES[ row.session?.agent ] || row.session?.agent }</strong>
-                <StatusGlyph hollow={ Boolean( row.snoozed ) } labelled state={ glyph_state( row ) } />
+                <StatusGlyph hollow={ Boolean( row.snoozed ) } labelled quiet state={ state } />
             </div>
             { text && <p>{ text }</p> }
-        </Card> : <Card $lines={ lines } $chip_row={ Boolean( menu && row.snoozed && !row.repo ) } $snoozed={ Boolean( menu && row.snoozed ) } aria-disabled={ row.pending || undefined } to={ `/t/${ row.thread_id }` } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
+        </Card> : <Card $lines={ lines } $chip_row={ Boolean( menu && row.snoozed && !row.repo ) } $snoozed={ Boolean( menu && row.snoozed ) } $stripe={ stripe } aria-disabled={ row.pending || undefined } to={ `/t/${ row.thread_id }` } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
             <div>
-                { /* Snoozed: its real state, hollow, so it reads as resting rather than idle */ }
-                <StatusGlyph hollow={ Boolean( row.snoozed ) } labelled state={ glyph_state( row ) } />
+                { /* Plain words beside a coloured icon; the colour itself is the stripe.
+                     Snoozed: its real state, muted, so it reads as resting rather than idle */ }
+                <StatusGlyph hollow={ Boolean( row.snoozed ) } labelled quiet state={ state } />
                 <time>{ ago( row.recent_at ) }</time>
             </div>
             <div>

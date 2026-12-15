@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.56.0 — 2026-12-15
+
+Readable card status. Web 0.82.0.
+
+### Changed
+- Web board cards (and group-card members): status is plain words beside a coloured icon, with the status colour as a stripe down the card's left edge (was a tinted pill that was hard to read); snoozed cards stay muted with a plain stripe. Thread header unchanged
+
 ## 2.55.0 — 2026-12-15
 
 Repo pills on cards. Web 0.81.0.
