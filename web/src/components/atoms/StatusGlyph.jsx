@@ -69,7 +69,7 @@ const Glyph = styled.span`
         svg { animation: none; }
     ` }
 
-    /* Quiet label (board cards): no pill, plain words; the icon alone carries the colour.
+    /* Quiet label (board cards): no pill, plain words; the icon alone carries the color.
        Hollow (snoozed) keeps it all muted, and needs no outline ring */
     ${ ( { $quiet, $hollow, $text } ) => $quiet && css`
         background: transparent;
@@ -81,13 +81,13 @@ const Glyph = styled.span`
 `
 
 /**
- * Thread state as a tinted round glyph; `labelled` adds the words beside it.
+ * Thread state as a tinted round glyph; `labelled` adds the words beside it, `quiet` drops their tint.
  * Without the label the words stay available to screen readers and as a tooltip.
  * @param {Object} props
  * @param {string} props.state - Key of GLYPHS
  * @param {boolean} [props.labelled] - Show the words
  * @param {boolean} [props.hollow] - Inactive thread: outline ring instead of the tint
- * @param {boolean} [props.quiet] - With `labelled`: plain words, coloured icon, no pill (the board card draws the colour as a stripe)
+ * @param {boolean} [props.quiet] - With `labelled`: plain words, colored icon, no pill (the board card draws the color as a stripe)
  * @param {number} [props.ring] - 0–1 of a countdown left, drawn as a ring (round glyph only)
  */
 export function StatusGlyph( { state, labelled = false, hollow = false, quiet = false, ring } ) {
