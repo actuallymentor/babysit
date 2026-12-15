@@ -6,7 +6,7 @@ Move a loop's next run to a time you pick; Snooze takes a typed time only. Web 0
 
 ### Added
 - Web: move a loop's next run. The queue badge (`next in 4m ▾`) and thread ⋯ → Organise → *Move next loop run…* open a typed time (`45m`, `14:00`, `tomorrow`, up to a week); *Usual wait* undoes it
-- Loops: a moved run goes at that time, or the first settled idle after (never mid-turn), once; then the usual wait. Run now or new loop text clears it; a pause holds it
+- Loops: a moved run goes at that time, or the first settled idle after (never mid-turn), once; then the usual wait. Run now, new loop text or archiving clears it; a pause holds it. Monitor refusals show as a toast
 - Protocol: queue op `move_loop` (`at` ISO or null), repeat item `next_at`, monitor capability `loop_move`; session summaries carry `queue.repeat` and `queue.moved_to`
 
 ### Changed
@@ -14,6 +14,7 @@ Move a loop's next run to a time you pick; Snooze takes a typed time only. Web 0
 
 ### Fixed
 - Web: the server load popover no longer scrolls sideways and up/down at full size (its hover bridge added scroll room)
+- Web: a badge's popover stays on-screen at phone width (its left edge is clamped)
 
 ## 2.51.2 — 2026-12-15
 

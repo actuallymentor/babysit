@@ -225,6 +225,9 @@ describe( `queue selection (fake clock)`, () => {
         expect( pick( loop( { next_at: earlier } ), { readiness: busy, ready_for_s: 0 } ) ).toBe( null )
         // Run now wins over a moved time
         expect( pick( loop( { next_at: later, run_now: true } ), { ready_for_s: IDLE_SETTLE_S } ).item.id ).toBe( `loop` )
+        // A later === step keeps its settle; a hand-edited time past the op's reach is junk
+        expect( pick( loop( { next_at: later, segment: 1 } ), { ready_for_s: IDLE_SETTLE_S } ).item.id ).toBe( `loop` )
+        expect( pick( loop( { next_at: new Date( NOW + 30 * 86_400_000 ).toISOString() } ), { ready_for_s: 60 } ).item.id ).toBe( `loop` )
     } )
 
     it( `move_loop sets or clears the time; Run now, new text and delivery clear it`, () => {
@@ -240,6 +243,12 @@ describe( `queue selection (fake clock)`, () => {
         expect( () => apply_queue_op( queue, { op: `move_loop`, at: new Date( NOW - 120_000 ).toISOString() }, { now } ) ).toThrow( `passed` )
         expect( () => apply_queue_op( queue, { op: `move_loop`, at: new Date( NOW + 8 * 86_400_000 ).toISOString() }, { now } ) ).toThrow( `week` )
         expect( () => apply_queue_op( queue, { op: `move_loop`, at: `soon` }, { now } ) ).toThrow( `Invalid time` )
+        // The same minute of clock slack at both ends: a `7d` from a browser running ahead lands
+        apply_queue_op( queue, { op: `move_loop`, at: new Date( NOW + 7 * 86_400_000 + 30_000 ).toISOString() }, { now } )
+        // An unsure send is named as such
+        queue.items[ 0 ].state = `uncertain`
+        expect( () => apply_queue_op( queue, { op: `move_loop`, at }, { now } ) ).toThrow( `last send` )
+        queue.items[ 0 ].state = `pending`
 
         apply_queue_op( queue, { op: `move_loop`, at }, { now } )
         apply_queue_op( queue, { op: `pause` }, { now } )

@@ -36,10 +36,11 @@ const EDGE = 8
  * as a last resort, when the window is shorter than the menu.
  * @param {DOMRect} trigger - Trigger bounds
  * @param {number} height - Menu height
+ * @param {number} [width=0] - Menu width: keeps a wide menu off the left edge
  * @returns {{ top: number, right: number, maxHeight?: number, overflowY?: string }} Style
  */
-export const place = ( trigger, height ) => {
-    const right = Math.max( EDGE, window.innerWidth - trigger.right )
+export const place = ( trigger, height, width = 0 ) => {
+    const right = Math.max( EDGE, Math.min( window.innerWidth - trigger.right, window.innerWidth - width - EDGE ) )
     const below = trigger.bottom + GAP
     const above = trigger.top - GAP - height
     if( below + height <= window.innerHeight - EDGE ) return { right, top: below }
@@ -364,7 +365,7 @@ export function PanelPopover( { label, icon, children, trigger: Trigger = Button
 
     useLayoutEffect( () => {
         if( !open ) return set_position( null )
-        const update = () => trigger_ref.current && panel_ref.current && set_position( place( trigger_ref.current.getBoundingClientRect(), panel_ref.current.scrollHeight ) )
+        const update = () => trigger_ref.current && panel_ref.current && set_position( place( trigger_ref.current.getBoundingClientRect(), panel_ref.current.scrollHeight, panel_ref.current.offsetWidth ) )
         update()
         window.addEventListener( `resize`, update )
         return () => window.removeEventListener( `resize`, update )
@@ -386,6 +387,11 @@ export function PanelPopover( { label, icon, children, trigger: Trigger = Button
             document.removeEventListener( `keydown`, escape, true )
         }
     }, [ open ] )
+
+    // Placed means visible: only now can a field marked data-autofocus take focus
+    useEffect( () => {
+        if( position ) panel_ref.current?.querySelector( `[data-autofocus]` )?.focus()
+    }, [ Boolean( position ) ] )
 
     const close = () => {
         set_open( false )

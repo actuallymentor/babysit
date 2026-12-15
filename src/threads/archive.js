@@ -44,8 +44,13 @@ export const archive_thread = ( thread_id, { root = THREADS_DIR, now = Date.now 
             queue_paused: !paused_already || meta.archived?.queue_paused === true,
         },
     } ), { root } )
-    // The same pause the queue op does: it also cancels a pending Run now
-    mutate_queue( thread_id, queue => apply_queue_op( queue, { op: `pause` } ), { root } )
+    // The same pause the queue op does: it also cancels a pending Run now.
+    // A moved loop time is for now, not for whenever it wakes: back to the usual wait
+    mutate_queue( thread_id, queue => {
+        apply_queue_op( queue, { op: `pause` } )
+        queue.items?.forEach( item => delete item.next_at )
+        return queue
+    }, { root } )
     return written
 }
 

@@ -531,7 +531,7 @@ export const create_thread_runtime = ( {
         const counting = !queue.paused && !frozen && readiness.ready && ready_since !== null && ( !next_up || next_up.item.id === repeat.id )
 
         // Moved: its time (never before the settle), the wait = all of this idle stretch up to it
-        const moved = repeat.run_now ? null : moved_to( repeat )
+        const moved = repeat.run_now ? null : moved_to( repeat, now() )
         if( moved !== null && counting ) {
             const at = Math.max( moved, ready_since + IDLE_SETTLE_S * 1_000 )
             return { loop_at: new Date( at ).toISOString(), loop_idle_s: Math.max( IDLE_SETTLE_S, Math.round( ( at - ready_since ) / 1_000 ) ) }

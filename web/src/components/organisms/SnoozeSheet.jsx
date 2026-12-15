@@ -4,7 +4,7 @@ import { Sheet } from '../atoms/Sheet.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { WhenField } from '../molecules/WhenField.jsx'
 import { snooze, unsnooze } from '../../modules/actions.js'
-import { set_ui } from '../../modules/store.js'
+import { set_ui, toast } from '../../modules/store.js'
 
 const Form = styled.form`
     display: grid;
@@ -33,7 +33,7 @@ export function SnoozeSheet( { row } ) {
 
     const commit = () => {
         const when = read( Date.now() )
-        if( !when ) return
+        if( !when ) return toast( `That time has passed`, { error: true } )
         snooze( row.thread_id, when )
         close()
     }

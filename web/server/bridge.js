@@ -262,7 +262,7 @@ const state_summary = state => ( {
     question: state.question,
     loop: state.loop,
     // `repeat`: a loop item to move (row menu); `moved_to`: its chosen next run, if any
-    queue: { count: state.queue.items.length, paused: state.queue.paused, next_at: state.queue.next_at, loop_at: state.queue.loop_at, loop_idle_s: state.queue.loop_idle_s, uncertain: state.queue.items.filter( item => item.state === `uncertain` ).length, repeat: state.queue.items.some( item => item.trigger === `repeat` ), moved_to: state.queue.items.find( item => item.trigger === `repeat` )?.next_at || null },
+    queue: { count: state.queue.items.length, paused: state.queue.paused, next_at: state.queue.next_at, loop_at: state.queue.loop_at, loop_idle_s: state.queue.loop_idle_s, uncertain: state.queue.items.filter( item => item.state === `uncertain` ).length, repeat: state.queue.items.some( item => item.trigger === `repeat` && item.state === `pending` ), moved_to: state.queue.items.find( item => item.trigger === `repeat` )?.next_at || null },
     ready: state.ready,
     repo_key: state.repo_key,
     forked_from: state.forked_from,

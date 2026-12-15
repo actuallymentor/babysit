@@ -67,6 +67,7 @@ export function WhenField( { id, verb, set_read, max_ms = MAX_SNOOZE_MS, too_far
     }
 
     const reads = at && <>{ verb } <strong>{ until_label( at, now ) }</strong> · { until_in( at, now ) }</>
+    const picked_preview = reads || picked && ( picked <= now ? `Already past` : too_far )
     const preview = !text.trim() ? <>Try <strong>45m</strong>, <strong>2h</strong>, <strong>tomorrow</strong>, <strong>fri 14:00</strong></>
         : at ? reads
             : typed.past ? <>Already past: try <strong>tonight</strong>, <strong>18:00</strong> or <strong>tomorrow</strong></>
@@ -76,13 +77,13 @@ export function WhenField( { id, verb, set_read, max_ms = MAX_SNOOZE_MS, too_far
     return <Wrap>
         <Field>
             { picking
-                ? <input aria-label={ verb } id={ `${ id }-date` } max={ local_input_time( now + max_ms ) } min={ local_input_time( now ) } onChange={ event => edit( text, true, Date.parse( event.target.value ) || null ) } ref={ input_ref } type="datetime-local" />
-                : <input aria-label="For how long, or until when" autoComplete="off" enterKeyHint="done" id={ id } onChange={ event => edit( event.target.value, false, null ) } placeholder="2h, tomorrow, fri 14:00" ref={ input_ref } spellCheck="false" value={ text } /> }
+                ? <input aria-label={ verb } data-autofocus id={ `${ id }-date` } key="date" max={ local_input_time( now + max_ms ) } min={ local_input_time( now ) } onChange={ event => edit( text, true, Date.parse( event.target.value ) || null ) } ref={ input_ref } type="datetime-local" />
+                : <input aria-label="For how long, or until when" autoComplete="off" data-autofocus key="text" enterKeyHint="done" id={ id } onChange={ event => edit( event.target.value, false, null ) } placeholder="2h, tomorrow, fri 14:00" ref={ input_ref } spellCheck="false" value={ text } /> }
             <Button $bare $icon aria-label={ picking ? `Type it instead` : `Pick on a calendar` } aria-pressed={ picking } onClick={ () => edit( text, !picking, null ) } title={ picking ? `Type it instead` : `Pick on a calendar` } type="button"
             >
                 <CalendarDays aria-hidden="true" strokeWidth={ 1.5 } />
             </Button>
         </Field>
-        <Preview aria-live="polite">{ picking ? reads : preview }</Preview>
+        <Preview aria-live="polite">{ picking ? picked_preview : preview }</Preview>
     </Wrap>
 }

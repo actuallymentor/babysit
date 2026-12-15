@@ -1,6 +1,7 @@
 import { log } from '../utils/log.js'
 import { mark_delivered, mark_sending, mutate_queue, read_queue } from '../threads/queue.js'
 import { forceable, interruptible } from '../threads/readiness.js'
+import { MAX_LOOP_MOVE_MS } from '../web_bridge/protocol.js'
 
 /**
  * Queue executor: picks the item a ready (or interruptible) thread should get
@@ -36,12 +37,16 @@ export const repeat_wait_s = ( repeat, loop_idle_s ) => repeat.run_now || repeat
 
 /**
  * When a moved loop runs next (`move_loop`), or null when it keeps its wait.
+ * A later === step keeps its settle (the move applies from the first step);
+ * a hand-edited time past the op's reach counts as junk.
  * @param {Object} repeat - The repeat item
+ * @param {number} [now=Date.now()] - Epoch ms
  * @returns {number|null} Epoch ms
  */
-export const moved_to = repeat => {
+export const moved_to = ( repeat, now = Date.now() ) => {
     const at = Date.parse( repeat?.next_at )
-    return Number.isFinite( at ) ? at : null
+    if( !Number.isFinite( at ) || repeat.segment || at > now + MAX_LOOP_MOVE_MS + 60_000 ) return null
+    return at
 }
 
 /**
@@ -85,7 +90,7 @@ export const select_queue_item = ( queue, { readiness, ready_for_s, loop_idle_s,
     if( !repeat || !readiness.ready ) return null
 
     // Moved: at that time, or the first settled idle after it (Run now still wins)
-    const moved = moved_to( repeat )
+    const moved = moved_to( repeat, now )
     if( moved !== null && !repeat.run_now ) return moved <= now && settled ? { item: repeat, interrupt: false } : null
 
     if( ready_for_s >= repeat_wait_s( repeat, loop_idle_s ) ) return { item: repeat, interrupt: false }

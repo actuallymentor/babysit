@@ -3,7 +3,7 @@ import styled from 'styled-components'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { WhenField } from '../molecules/WhenField.jsx'
-import { queue_op } from '../../modules/data.js'
+import { await_request, queue_op } from '../../modules/data.js'
 import { set_ui, submit, toast } from '../../modules/store.js'
 import { until_label } from '../../modules/snooze.js'
 
@@ -29,10 +29,18 @@ const Footer = styled.div`
  * @param {Object} session - Live session
  * @param {number|null} at - Epoch ms, or null for the usual wait
  */
-export const move_loop = ( session, at ) => {
+export const move_loop = async ( session, at ) => {
     const label = at === null ? `Loop back to usual wait` : `Move loop`
-    return submit( queue_op( session, { op: `move_loop`, at: at === null ? null : new Date( at ).toISOString() } ), { label } )
-        .catch( error => toast( `${ label }: ${ error.message }`, { error: true } ) )
+    const operation = queue_op( session, { op: `move_loop`, at: at === null ? null : new Date( at ).toISOString() } )
+    try {
+        const sent = await submit( operation, { label } )
+        if( sent?.queued ) return
+        // Filed is not done: the monitor may still refuse (the loop started sending, say)
+        const result = await await_request( session.session_id, operation.body.request_id )
+        if( [ `rejected`, `failed` ].includes( result.status ) ) toast( `${ label }: ${ result.message || result.status }`, { error: true } )
+    } catch ( error ) {
+        toast( `${ label }: ${ error.message }`, { error: true } )
+    }
 }
 
 /**
@@ -51,7 +59,8 @@ export function LoopMoveForm( { session, moved_to, done } ) {
     return <Form data-unsaved onSubmit={ event => {
         event.preventDefault()
         const when = read( Date.now() )
-        if( !when ) return
+        // A clock time can pass while the form sits open
+        if( !when ) return toast( `That time has passed`, { error: true } )
         move_loop( session, when )
         done()
     } }

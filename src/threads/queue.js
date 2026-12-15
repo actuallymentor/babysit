@@ -33,6 +33,9 @@ import { read_thread_meta, thread_dir } from './journal.js'
 // `thread`: another thread's `babysit threads send` (meta.from_thread names it)
 export const QUEUE_SOURCES = [ `web`, `cli`, `yaml`, `loop`, `ask`, `thread` ]
 
+// Browser and host clocks may disagree this much on a moved loop's time
+const CLOCK_SLACK_MS = 60_000
+
 const empty_queue = () => ( { seeded: false, paused: false, items: [] } )
 
 // Tombstones of answers already dropped in the ask store (newest kept);
@@ -125,11 +128,13 @@ export const apply_queue_op = ( queue, body, { source = `web`, now = Date.now } 
         if( next.idle_s && next.trigger !== `repeat` ) throw new Error( `Only the loop has its own wait` )
         // null resets the loop's wait to the launch default
         if( !next.idle_s ) delete next.idle_s
-        // New words or a new trigger is a new plan: a pending Run now is off (a new wait keeps it)
-        if( fields.text !== undefined || fields.trigger !== undefined ) delete next.run_now
-        if( fields.text !== undefined || fields.trigger !== undefined ) delete next.next_at
-        // New text, new steps: start again from the first (a new wait keeps the step)
-        if( fields.text !== undefined || fields.trigger !== undefined ) delete next.segment
+        // New words or a new trigger is a new plan: a pending Run now or moved time is off,
+        // and new steps start again from the first (a new wait keeps all three)
+        if( fields.text !== undefined || fields.trigger !== undefined ) {
+            delete next.run_now
+            delete next.next_at
+            delete next.segment
+        }
         validate_queue_item( { id, text: next.text, trigger: next.trigger, ...next.at ? { at: next.at } : {}, busy: next.busy, ...next.idle_s ? { idle_s: next.idle_s } : {} } )
         if( next.trigger === `repeat` && queue.items.some( ( item, i ) => i !== index && item.trigger === `repeat` ) ) throw new Error( `A thread has one repeating item; edit it instead` )
         queue.items[ index ] = next
@@ -166,15 +171,16 @@ export const apply_queue_op = ( queue, body, { source = `web`, now = Date.now } 
     case `move_loop`: {
         const item = queue.items.find( entry => entry.trigger === `repeat` )
         if( !item ) throw new Error( `This thread has no loop` )
+        if( item.state === `uncertain` ) throw new Error( `Resend or drop the loop's last send first` )
         if( item.state !== `pending` ) throw new Error( `The loop is already being sent` )
         if( body.at === null ) {
             delete item.next_at
             break
         }
         const at = Date.parse( body.at )
-        // A minute of slack for clock drift between browser and host
-        if( at < now() - 60_000 ) throw new Error( `That time has passed` )
-        if( at > now() + MAX_LOOP_MOVE_MS ) throw new Error( `Move it at most a week ahead` )
+        // A minute of slack either way for clock drift between browser and host
+        if( at < now() - CLOCK_SLACK_MS ) throw new Error( `That time has passed` )
+        if( at > now() + MAX_LOOP_MOVE_MS + CLOCK_SLACK_MS ) throw new Error( `Move it at most a week ahead` )
         item.next_at = new Date( at ).toISOString()
         delete item.run_now
         break

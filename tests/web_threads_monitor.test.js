@@ -581,8 +581,11 @@ describe( `archived thread launched again`, () => {
 
     it( `drops the archive mark and lifts archive's queue pause on start (terminal resume)`, () => {
         const store = { root: join( dir, `threads` ) }
+        mutate_queue( `t9`, () => ( { items: [ { id: `loop`, text: `Go on`, trigger: `repeat`, source: `loop`, state: `pending`, next_at: new Date( Date.now() + 3_600_000 ).toISOString() } ] } ), store )
         archive_thread( `t9`, store )
         expect( read_queue( `t9`, store ).paused ).toBe( true )
+        // A moved loop time doesn't outlive the archive: back to the usual wait
+        expect( read_queue( `t9`, store ).items[ 0 ].next_at ).toBeUndefined()
         const { runtime } = runtime_for( { babysit_id: `b9`, thread_id: `t9`, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers: [] } )
         runtime.start()
         expect( read_thread_meta( `t9`, store ).archived ).toBeUndefined()

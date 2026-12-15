@@ -710,7 +710,7 @@ const summarize = session => ( {
     ...Object.fromEntries( SUMMARY_KEYS.map( key => [ key, session[ key ] ] ) ),
     // As the server: list rows carry the launch prompt only for grouped threads
     first_message: session.group ? session.first_message : null,
-    queue: { count: session.queue.items.length, paused: session.queue.paused, next_at: session.queue.next_at, loop_at: session.queue.loop_at, loop_idle_s: session.queue.loop_idle_s, uncertain: session.queue.items.filter( item => item.state === `uncertain` ).length, repeat: session.queue.items.some( item => item.trigger === `repeat` ), moved_to: session.queue.items.find( item => item.trigger === `repeat` )?.next_at || null },
+    queue: { count: session.queue.items.length, paused: session.queue.paused, next_at: session.queue.next_at, loop_at: session.queue.loop_at, loop_idle_s: session.queue.loop_idle_s, uncertain: session.queue.items.filter( item => item.state === `uncertain` ).length, repeat: session.queue.items.some( item => item.trigger === `repeat` && item.state === `pending` ), moved_to: session.queue.items.find( item => item.trigger === `repeat` )?.next_at || null },
     updated_at: new Date().toISOString(),
 } )
 
@@ -819,8 +819,11 @@ const apply_queue_op = ( queue, body ) => {
         if( index === -1 ) throw failure( 400, `This thread has no loop` )
         const item = { ...queue.items[ index ] }
         delete item.next_at
-        delete item.run_now
-        if( body.at !== null && !( Date.parse( body.at ) > Date.now() - 60_000 ) ) throw failure( 400, `That time has passed` )
+        // Same refusals as the host, so e2e can't pass on what it would refuse
+        const at = Date.parse( body.at )
+        if( body.at !== null && !( at > Date.now() - 60_000 ) ) throw failure( 400, `That time has passed` )
+        if( body.at !== null && at > Date.now() + 7 * 86_400_000 + 60_000 ) throw failure( 400, `Move it at most a week ahead` )
+        if( body.at !== null ) delete item.run_now
         queue.items[ index ] = body.at === null ? item : { ...item, next_at: new Date( Date.parse( body.at ) ).toISOString() }
         // The countdown follows: the chosen time, or a fresh usual wait
         if( `loop_at` in queue ) queue.loop_at = queue.items[ index ].next_at || new Date( Date.now() + ( queue.loop_idle_s || 300 ) * 1_000 ).toISOString()

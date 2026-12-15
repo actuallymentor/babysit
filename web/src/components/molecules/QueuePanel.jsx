@@ -166,8 +166,12 @@ function LoopNext( { item, loop_at, session } ) {
     const now = use_clock()
     if( item.run_now ) return <Badge $color="var(--loop)"><FastForward aria-hidden="true" strokeWidth={ 1.5 } />runs at next idle</Badge>
     // Busy: no countdown; a moved run still says when it's due
-    const text = loop_at ? `next ${ countdown( loop_at, now ) }` : item.next_at ? `next at ${ until_label( Date.parse( item.next_at ), now ) }` : null
-    if( !can( session, `loop_move` ) ) return text && <Badge $color="var(--loop)">{ text }</Badge>
+    const due = Date.parse( item.next_at )
+    const text = loop_at ? `next ${ countdown( loop_at, now ) }`
+        : due > now ? `next at ${ until_label( due, now ) }`
+            : due ? `runs at next idle` : null
+    // Only a waiting loop moves: the host refuses one that's sending or unsure
+    if( !can( session, `loop_move` ) || item.state !== `pending` ) return text && <Badge $color="var(--loop)">{ text }</Badge>
     return <PanelPopover button={ { $color: `var(--loop)`, 'data-loop-next': `` } } icon={ <>{ text || `next run` }<ChevronDown aria-hidden="true" strokeWidth={ 2 } /></> } label={ text ? `${ text }: move` : `Move next loop run` } trigger={ BadgeButton }>
         { close => <LoopMoveForm done={ close } moved_to={ item.next_at } session={ session } /> }
     </PanelPopover>

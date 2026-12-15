@@ -431,8 +431,9 @@ try {
         await click_menu( page, `[role="menu"] [data-group="Organise"]` )
         await click_menu( page, `[role=menu] [data-item="loop-move"]` )
         await page.waitForSelector( `dialog[open] #loop-move-when` )
-        // Past the week's reach: no Move
-        await page.type( `#loop-move-when`, `2 weeks` )
+        // Focus lands in the field: type straight away. Past the week's reach: no Move
+        await page.waitForFunction( () => document.activeElement?.id === `loop-move-when` )
+        await page.keyboard.type( `2 weeks` )
         await page.waitForFunction( () => document.querySelector( `dialog[open] p[aria-live]` )?.textContent.includes( `A week ahead at most` ) )
         assert.ok( await page.$eval( `dialog[open] button[type="submit"]`, button => button.disabled ) )
         for( let left = `2 weeks`.length; left > 0; left-- ) await page.keyboard.press( `Backspace` )
@@ -448,6 +449,7 @@ try {
         await page.waitForFunction( () => /next in (1h|2h)/.test( document.querySelector( `#queue-panel [data-loop-next]` )?.textContent ) )
         await page.click( `#queue-panel [data-loop-next]` )
         await page.waitForSelector( `[role="dialog"] #loop-move-when` )
+        await page.waitForFunction( () => document.activeElement?.id === `loop-move-when` )
         await page.evaluate( () => [ ...document.querySelectorAll( `[role="dialog"] button` ) ].find( button => button.textContent === `Usual wait` ).click() )
         await posted( request => request.body?.op === `move_loop` && request.body.at === null )
         assert.equal( await page.$( `[role="dialog"] #loop-move-when` ), null )
