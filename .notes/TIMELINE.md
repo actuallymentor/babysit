@@ -460,3 +460,4 @@
 - 2026-12-15: 2.53.1 — YOLO missed Claude 2.1.346 dialog (new chord footer hint); KEY_HINT rewritten as grammar; live stuck dialog in 'reasoning for benchmarks' session accepted by hand.
 - 2026-12-15: 2.53.2 — council round 1 (avg 7): KEY_HINT needs a leading named/modified key; Claude approval/composer use is_esc_footer (dialogs read running since 2.1.341).
 - 2026-12-15: 2.53.3 — council round 2 (avg ~7.5, max rounds): weak bare-char hints, ctrl+/, composer lowercase guard, contract case-insensitive.
+- 2026-12-15: 2.54.0 web board drag-to-Idle snoozes 24h (web 0.80.0)
