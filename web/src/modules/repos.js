@@ -1,6 +1,6 @@
 /**
  * Repo identity on cards: a stable tint per repo, and one repo order shared
- * by the board columns so a repo's cards come in the same relative order.
+ * by Working and Idle so a repo's cards come in the same relative order.
  */
 
 /**
@@ -28,35 +28,18 @@ export const repo_hue = name => {
 
 }
 
-/** The key a card's repo is known by; a group card goes by its first member's. */
+/** The name a card's repo goes by; a group card goes by its first member's. */
 export const repo_of = item => {
     const row = item.group ? item.rows[ 0 ] : item
-    return row?.repo_key || row?.repo || ``
+    return row?.repo || row?.repo_key || ``
 }
-
-/** Display name of a card's repo, for the alphabetical tail of the order. */
-const name_of = item => ( item.group ? item.rows[ 0 ] : item )?.repo || ``
 
 /**
- * Order the following columns by the lead column's repos.
- * The lead column (Needs you) keeps its priority order untouched. Its repos,
- * in order of first appearance, come first in every other column; repos with
- * nothing in the lead follow alphabetically, so they don't reshuffle when
- * recency changes. Inside a repo, cards keep their column's own order.
- * @param {Object[]} lead - The ranked lead column (rows or group items)
- * @param {Object[][]} rest - The other columns, each already in its own order
- * @returns {Object[][]} The other columns, repo-ordered
+ * Order a column's cards by repo name, so Working and Idle share one steady
+ * repo order (Needs you keeps its priority ranking and is never passed here).
+ * Alphabetical on purpose: blocks only move when repos come or go, not when
+ * another column changes. Inside a repo, cards keep the column's own order.
+ * @param {Object[]} items - Rows or group items, already in the column's order
+ * @returns {Object[]} A sorted copy
  */
-export const order_by_repo = ( lead, rest ) => {
-
-    const place = new Map()
-    for( const item of lead ) if( !place.has( repo_of( item ) ) ) place.set( repo_of( item ), place.size )
-
-    const others = rest.flat().filter( item => !place.has( repo_of( item ) ) )
-    others.sort( ( first, second ) => name_of( first ).localeCompare( name_of( second ) ) || repo_of( first ).localeCompare( repo_of( second ) ) )
-    for( const item of others ) if( !place.has( repo_of( item ) ) ) place.set( repo_of( item ), place.size )
-
-    // Array sort is stable, so ties keep the column's order
-    return rest.map( items => [ ...items ].sort( ( first, second ) => place.get( repo_of( first ) ) - place.get( repo_of( second ) ) ) )
-
-}
+export const order_by_repo = items => [ ...items ].sort( ( first, second ) => repo_of( first ).localeCompare( repo_of( second ) ) )

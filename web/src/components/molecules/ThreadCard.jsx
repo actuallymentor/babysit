@@ -59,8 +59,9 @@ const Card = styled( Link )`
     &[data-member] { background: var(--background); border-radius: 0.5rem; gap: 0.25rem; padding: 0.5rem 0.625rem; }
     &[data-member] > div > :last-child { flex-shrink: 0; margin-left: auto; }
 
-    /* Room for the snooze chip at the repo pill's end */
+    /* Room for the snooze chip at the repo pill's end; with no pill, room below the content */
     ${ ( { $snoozed } ) => $snoozed && `> [data-repo-pill] { max-width: calc(100% - 9rem); }` }
+    ${ ( { $chip_row } ) => $chip_row && `padding-bottom: 2.5rem;` }
 `
 
 // Note to self as a post-it chip: up to two lines, the full text in the tooltip
@@ -124,7 +125,7 @@ export function ThreadCard( { row, lines = 2, menu: with_menu = true, member = f
                 <StatusGlyph hollow={ Boolean( row.snoozed ) } labelled state={ glyph_state( row ) } />
             </div>
             { text && <p>{ text }</p> }
-        </Card> : <Card $lines={ lines } $snoozed={ Boolean( menu && row.snoozed ) } aria-disabled={ row.pending || undefined } to={ `/t/${ row.thread_id }` } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
+        </Card> : <Card $lines={ lines } $chip_row={ Boolean( menu && row.snoozed && !row.repo ) } $snoozed={ Boolean( menu && row.snoozed ) } aria-disabled={ row.pending || undefined } to={ `/t/${ row.thread_id }` } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
             <div>
                 { /* Snoozed: its real state, hollow, so it reads as resting rather than idle */ }
                 <StatusGlyph hollow={ Boolean( row.snoozed ) } labelled state={ glyph_state( row ) } />
