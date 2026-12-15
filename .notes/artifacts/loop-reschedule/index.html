@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Move a loop's next run</title>
-<meta name="claude:search" content="Decision page with full-size mockups of a chat app's loop queue. Compare ways to move a repeating loop's next run to a chosen time: a menu on the countdown badge, a time field, or the sidebar row menu, plus what a moved run means and how it shows. Pick an option per decision and add a comment; picks are saved for the agent.">
+<meta name="claude:search" content="Decision page with full-size mockups of a chat app's loop queue. Compare ways to move a repeating loop's next run to a chosen time: a menu on the countdown badge, a time field, or the sidebar row menu, plus what a moved run means and how it shows. Pick an option per decision and add a comment, then submit.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -94,7 +94,7 @@ header.band p{color:var(--muted);max-width:72ch;margin:.5rem 0 0}
 <header class="band">
   <h1>Move a loop's next run</h1>
   <p>Today a loop runs after the agent has been idle for its wait (30 min here). These options let you push the next run to a time you choose, or pull it in, and then the loop goes back to its usual wait. The previews are drawn on top of today's queue panel at full size. Nothing is picked for you: ★ marks my recommendation.</p>
-  <div class="bar"><button class="btn" id="copy" type="button">Copy all decisions</button><span id="status" aria-live="polite">Connecting…</span></div>
+  <div class="bar"><button class="btn" id="copy" type="button">Copy all decisions</button><span id="status" aria-live="polite"></span></div>
 </header>
 <main id="decs"></main>
 
@@ -236,9 +236,9 @@ const D = [
   },
 ]
 
-let picks = {}, ref = null, timer
+let picks = {}, timer
 const status = document.getElementById( 'status' )
-const save = () => { if( !ref ) return; status.textContent = 'Saving…'; ref.set( picks ).then( () => status.textContent = 'Saved' ).catch( () => status.textContent = 'Not saved, use Copy' ) }
+const save = () => { try { parent.postMessage( { type: 'babysit:save', state: picks }, '*' ); status.textContent = 'Saved, submit when done' } catch { status.textContent = 'Not saved, use Copy' } }
 const dec_html = d => `<section class="band dec" id="d-${ d.id }"><h2>${ d.title } <small>${ d.ask }</small></h2>
   <details class="why"><summary>Detail</summary><p>${ d.why }</p></details>
   <div class="grid"><div class="stage"><div class="tabs" role="tablist">${ d.opts.map( o => `<button role="tab" data-v="${ o.id }">${ o.label }${ o.rec ? ' ★' : '' }</button>` ).join( '' ) }</div><div class="view"></div><p class="cap"></p></div>
@@ -281,14 +281,8 @@ document.getElementById( 'copy' ).addEventListener( 'click', () => {
   navigator.clipboard.writeText( text ).then( () => status.textContent = 'Copied' ).catch( () => status.textContent = 'Copy blocked' )
 } )
 
-// db: live picks the agent reads (picks/main)
-const fail = setTimeout( () => { if( !ref ) status.textContent = 'Not saving here, use Copy' }, 10000 )
-if( window.claude?.use ) window.claude.use( 'db' ).then( db => {
-  if( !db ) { status.textContent = 'Not saving here, use Copy'; return }
-  ref = db.doc( 'picks/main' ); clearTimeout( fail ); status.textContent = 'Picks save automatically'
-  ref.onSnapshot( snap => { if( snap.exists ) { picks = { ...snap.data() }; paint() } } )
-} ).catch( () => status.textContent = 'Not saving here, use Copy' )
-else status.textContent = 'Not saving here, use Copy'
+// Babysit Web: each change goes to the host page, which submits it to the agent
+status.textContent = 'Pick, then submit in Babysit'
 }
 </script>
 </body>
