@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.55.0 — 2026-12-15
+
+Repo pills on cards. Web 0.81.0.
+
+### Added
+- Web cards (board, group cards, inbox deck): the repo is a soft-tinted pill; one of 8 hues picked from the repo name, so a repo has the same color on every card and device (warm hues stay with status and notes)
+- Web board: each column groups its cards by repo, in one repo order for all columns (a repo ranks where its first card appears, reading left to right)
+
 ## 2.54.0 — 2026-12-15
 
 Drag board cards to Idle to snooze them. Web 0.80.0.

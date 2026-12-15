@@ -1,5 +1,6 @@
 import { Layers } from 'lucide-react'
 import styled from 'styled-components'
+import { RepoPill } from '../atoms/RepoPill.jsx'
 import { Popover } from './Popover.jsx'
 import { ThreadCard } from './ThreadCard.jsx'
 import { group_menu } from './group_menu.js'
@@ -19,7 +20,7 @@ const Wrap = styled.div`
     > header > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
     > header > strong { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; flex: 1; font-weight: 600; line-height: 1.3; min-width: 0; overflow: hidden; overflow-wrap: anywhere; }
     > header > small { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; }
-    > footer { color: var(--muted); font-size: 0.75rem; padding: 0.125rem 0.125rem 0; }
+    > footer { display: flex; padding: 0.125rem 0.125rem 0; }
 `
 
 /**
@@ -40,6 +41,6 @@ export function GroupCard( { group, rows } ) {
             <Popover items={ group_menu( group, rows ) } label={ `Actions for group ${ title }` } />
         </header>
         { rows.map( row => <ThreadCard key={ row.thread_id } member row={ row } /> ) }
-        <footer>{ rows[ 0 ]?.repo }</footer>
+        { rows[ 0 ]?.repo && <footer><RepoPill row={ rows[ 0 ] } /></footer> }
     </Wrap>
 }

@@ -5,6 +5,7 @@ import { Button } from '../atoms/Button.jsx'
 import { GroupCard } from '../molecules/GroupCard.jsx'
 import { ThreadCard } from '../molecules/ThreadCard.jsx'
 import { archive, can_snooze, mark_read, snooze } from '../../modules/actions.js'
+import { order_by_repo } from '../../modules/repos.js'
 import { set_ui } from '../../modules/store.js'
 import { board_items, column_of, use_model } from '../../modules/triage.js'
 import { use_desktop } from '../../hooks/use_media.js'
@@ -111,7 +112,11 @@ const DRAG_TYPE = `application/x-babysit-thread`
 export function BoardColumns() {
     const model = use_model()
     const columns = Object.fromEntries( BOARD_COLUMNS.map( column => [ column, column === `needs` ? model.needs : model.board.filter( row => board_column( row ) === column ) ] ) )
-    const items = board_items( columns, BOARD_COLUMNS )
+
+    // Groups first, then one repo order across columns, so a repo's cards sit at the same height everywhere
+    const grouped = board_items( columns, BOARD_COLUMNS )
+    const ordered = order_by_repo( BOARD_COLUMNS.map( column => grouped[ column ] ) )
+    const items = Object.fromEntries( BOARD_COLUMNS.map( ( column, index ) => [ column, ordered[ index ] ] ) )
 
     // What can go to Idle: lone cards in Needs you or Working that Idle will then show
     // (an escalated loop sits in Needs you with + Loops off, and would vanish instead).

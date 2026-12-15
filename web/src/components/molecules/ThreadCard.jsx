@@ -2,6 +2,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { StickyNote } from 'lucide-react'
 import styled from 'styled-components'
 import { Monogram } from '../atoms/Monogram.jsx'
+import { RepoPill } from '../atoms/RepoPill.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
 import { SnoozeChip } from './SnoozeChip.jsx'
@@ -52,14 +53,13 @@ const Card = styled( Link )`
     strong { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     time { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; margin-left: auto; transition: opacity 160ms ease; white-space: nowrap; }
     p { color: var(--muted); display: -webkit-box; font-size: 0.875rem; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: ${ ( { $lines } ) => $lines }; }
-    small { color: var(--muted); font-size: 0.75rem; }
 
     /* A group member: one header line (agent, state), one line of what it is doing */
     &[data-member] { background: var(--background); border-radius: 0.5rem; gap: 0.25rem; padding: 0.5rem 0.625rem; }
     &[data-member] > div > :last-child { flex-shrink: 0; margin-left: auto; }
 
-    /* Room for the snooze chip at the repo line's end */
-    ${ ( { $snoozed } ) => $snoozed && `> small { margin-right: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }` }
+    /* Room for the snooze chip at the repo pill's end */
+    ${ ( { $snoozed } ) => $snoozed && `> small { max-width: calc(100% - 9rem); }` }
 `
 
 // Note to self as a post-it chip: up to two lines, the full text in the tooltip
@@ -83,7 +83,7 @@ const NoteChip = styled.span`
 
 /**
  * A thread as a card (board columns, inbox deck): glyph with words, agent,
- * title (the slug is the tooltip), repo, and the most useful line (open ask, else summary, else preview),
+ * title (the slug is the tooltip), repo as a tinted pill, and the most useful line (open ask, else summary, else preview),
  * plus the note to self as a chip when there is one.
  * Like a sidebar row it has the thread's ⋯ menu: on hover, and on right-click.
  * Snoozed cards show when they wake in a chip at the bottom corner.
@@ -135,7 +135,7 @@ export function ThreadCard( { row, lines = 2, menu: with_menu = true, member = f
             </div>
             { text && <p>{ text }</p> }
             { note && <NoteChip title={ note }><StickyNote aria-label="Note to self" strokeWidth={ 1.75 } /><span>{ note }</span></NoteChip> }
-            <small>{ row.repo }</small>
+            <RepoPill row={ row } />
         </Card> }
         { menu && !member && row.snoozed && <span data-snooze=""><SnoozeChip row={ row } /></span> }
         { menu && <div data-thread-menu=""><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } /></div> }
