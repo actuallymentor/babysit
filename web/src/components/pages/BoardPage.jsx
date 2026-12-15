@@ -72,8 +72,11 @@ const Column = styled.section`
         letter-spacing: 0.04em;
         margin: 0;
         padding: 0.75rem 0 0.25rem;
+        overflow: hidden;
         position: sticky;
+        text-overflow: ellipsis;
         text-transform: uppercase;
+        white-space: nowrap;
         top: 0;
         z-index: 1;
     }
@@ -111,26 +114,32 @@ export function BoardColumns() {
     const items = board_items( columns, BOARD_COLUMNS )
 
     // What can go to Idle: lone cards in Needs you or Working that Idle will then show
-    // (an escalated loop sits in Needs you with + Loops off, and would vanish instead)
+    // (an escalated loop sits in Needs you with + Loops off, and would vanish instead).
+    // Keyed by column too: a card that changes column mid-drag is a new card
     const on_board = new Set( model.board.map( row => row.thread_id ) )
-    const movable = can_snooze() ? new Set( [ ...items.needs, ...items.working ]
+    const spot = ( column, thread_id ) => `${ column }:${ thread_id }`
+    const movable = new Set( !can_snooze() ? [] : [ `needs`, `working` ].flatMap( column => items[ column ]
         .filter( item => !item.group && !item.pending && on_board.has( item.thread_id ) )
-        .map( item => item.thread_id ) ) : new Set()
+        .map( item => spot( column, item.thread_id ) ) ) )
 
-    // The thread being dragged from this page, and whether it hovers over Idle
+    // The card being dragged from this page (`column:thread_id`), and whether it hovers over Idle
     const [ dragged, set_dragged ] = useState( null )
     const [ over, set_over ] = useState( false )
     const armed = movable.has( dragged )
 
     // A drag ends wherever it lands. A live update can also move or remove the
-    // card mid-drag: its dragend then fires on a detached node React never hears
+    // card mid-drag: its dragend then fires on a detached node React never hears,
+    // so the gesture ends as soon as the card leaves its spot
     useEffect( () => {
         if( !dragged ) return
         const end = () => {
             set_dragged( null )
             set_over( false )
         }
-        if( !armed ) return end()
+        if( !armed ) {
+            end()
+            return
+        }
         window.addEventListener( `dragend`, end )
         window.addEventListener( `drop`, end )
         return () => {
@@ -139,15 +148,17 @@ export function BoardColumns() {
         }
     }, [ dragged, armed ] )
 
-    const start = row => event => {
-        if( !movable.has( row.thread_id ) ) return
+    const start = ( row, column ) => event => {
+        // A text selection dragged out of the card stays a text drag
+        if( event.target !== event.currentTarget ) return
         event.dataTransfer.setData( DRAG_TYPE, row.thread_id )
         // Still a link: dropping it on the tab strip keeps opening the thread
         event.dataTransfer.effectAllowed = `all`
         // The whole card follows the pointer (Safari would show the link's URL)
         const box = event.currentTarget.getBoundingClientRect()
         event.dataTransfer.setDragImage( event.currentTarget, event.clientX - box.left, event.clientY - box.top )
-        set_dragged( row.thread_id )
+        set_dragged( spot( column, row.thread_id ) )
+        set_over( false )
     }
 
     // Idle takes this page's own drag only; dragenter and dragover must cancel for a drop to fire
@@ -162,15 +173,19 @@ export function BoardColumns() {
         onDragOver: accept,
         // Crossing onto a card inside is not leaving (Safari sends no relatedTarget, so ask the box)
         onDragLeave: event => {
+            if( !armed ) return
+            if( event.relatedTarget ) return !event.currentTarget.contains( event.relatedTarget ) && set_over( false )
             const box = event.currentTarget.getBoundingClientRect()
             const inside = event.clientX > box.left && event.clientX < box.right && event.clientY > box.top && event.clientY < box.bottom
             if( !inside ) set_over( false )
         },
         onDrop: event => {
-            // Another tab's card, or one that changed under the pointer: not ours to snooze
-            if( !armed || event.dataTransfer.getData( DRAG_TYPE ) !== dragged ) return
+            if( !event.dataTransfer.types.includes( DRAG_TYPE ) ) return
+            // Ours either way: a refused card link must not navigate (Firefox opens dropped links)
             event.preventDefault()
-            snooze( dragged, Date.now() + IDLE_SNOOZE_MS )
+            // Another tab's card, or one that changed under the pointer: not ours to snooze
+            const thread_id = event.dataTransfer.getData( DRAG_TYPE )
+            if( armed && dragged.endsWith( `:${ thread_id }` ) ) snooze( thread_id, Date.now() + IDLE_SNOOZE_MS )
         },
     }
 
@@ -187,7 +202,7 @@ export function BoardColumns() {
                 <h2>{ COLUMN_TITLES[ column ] } · { target ? `drop to snooze 24h` : column === `needs` ? columns.needs.length : items[ column ].reduce( ( total, item ) => total + ( item.group ? item.rows.length : 1 ), 0 ) }</h2>
                 { items[ column ].map( item => item.group
                     ? <GroupCard group={ item.group } key={ item.key } rows={ item.rows } />
-                    : <ThreadCard key={ item.thread_id } onDragStart={ start( item ) } row={ item } /> ) }
+                    : <ThreadCard key={ item.thread_id } onDragStart={ movable.has( spot( column, item.thread_id ) ) ? start( item, column ) : undefined } row={ item } /> ) }
             </Column>
         } ) }
     </Columns>

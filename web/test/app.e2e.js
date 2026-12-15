@@ -2129,7 +2129,7 @@ try {
             return events.map( kind => {
                 // A tampered payload: the same type, another thread
                 if( kind === `drop` && data !== thread ) window.__drag.setData( `application/x-babysit-thread`, data )
-                const target = kind === `dragstart` ? card : kind === `dragend` ? window : idle
+                const target = kind === `dragstart` || kind === `dragend` ? card : idle
                 const event = new DragEvent( kind, { bubbles: true, cancelable: true, dataTransfer: window.__drag } )
                 target.dispatchEvent( event )
                 if( kind === `dragend` || kind === `drop` ) delete window.__drag
@@ -2158,16 +2158,15 @@ try {
         await page.waitForFunction( () => !document.querySelector( `main section[aria-label="Idle"]` ).dataset.drop )
         assert.match( await idle_heading(), /Idle · \d+/ )
 
-        // A payload that isn't the card picked up here (another tab's card) is refused
+        // A payload that isn't the card picked up here (another tab's card) is
+        // refused, yet still cancelled so the dropped link never navigates
         await drag( `th-question`, [ `dragstart` ] )
-        await drag( `th-question`, [ `dragover`, `drop`, `dragend` ], `th-ask` )
-        await wait( 300 )
-        assert.equal( snoozes().length, 0 )
+        assert.deepEqual( await drag( `th-question`, [ `dragover`, `drop`, `dragend` ], `th-ask` ), [ true, true, false ] )
 
-        // Dropped: one snooze, 24 hours out, and the card rests in Idle
+        // Dropped: 24 hours out, and the card rests in Idle (the only snooze: the refused one sent nothing)
         const before = Date.now()
         await drag( `th-question`, [ `dragstart` ] )
-        await drag( `th-question`, [ `dragover`, `drop` ] )
+        assert.deepEqual( await drag( `th-question`, [ `dragover`, `drop` ] ), [ true, true ] )
         const saved = await posted( request => request.body?.kind === `prefs` && request.body.patch?.snooze?.[ `th-question` ] )
         const until = Date.parse( saved.body.patch.snooze[ `th-question` ].until )
         assert.ok( Math.abs( until - before - 24 * 60 * 60_000 ) < 60_000, `snoozed ~24h out, got ${ new Date( until ).toISOString() }` )
@@ -2177,9 +2176,20 @@ try {
         await page.waitForFunction( () => !document.querySelector( `main section[aria-label="Idle"]` ).dataset.drop )
         assert.equal( snoozes().length, 1 )
 
+        // A card that changes column mid-drag (Working → Needs you as its agent asks)
+        // fires its dragend on a detached node: Idle disarms anyway
+        await drag( `th-run`, [ `dragstart` ] )
+        await page.waitForFunction( () => document.querySelector( `main section[aria-label="Idle"]` ).dataset.drop === `ready` )
+        fixture.show_question( `bs-run`, readFileSync( new URL( `../../tests/fixtures/claude/ask-user-question-preview-2.1.333.txt`, import.meta.url ), `utf8` ) )
+        await page.waitForSelector( `main section[aria-label="Needs you"] [data-thread="th-run"]` )
+        await page.waitForFunction( () => !document.querySelector( `main section[aria-label="Idle"]` ).dataset.drop )
+        await page.evaluate( () => delete window.__drag )
+        fixture.reset()
+        await page.waitForSelector( `main section[aria-label="Working"] [data-thread="th-run"]` )
+
         // Working cards go too
         await drag( `th-run`, [ `dragstart` ] )
-        await drag( `th-run`, [ `dragover`, `drop` ] )
+        assert.deepEqual( await drag( `th-run`, [ `dragover`, `drop` ] ), [ true, true ] )
         await posted( request => request.body?.kind === `prefs` && request.body.patch?.snooze?.[ `th-run` ] )
         await page.waitForSelector( `main section[aria-label="Idle"] [data-thread="th-run"]` )
     } )
