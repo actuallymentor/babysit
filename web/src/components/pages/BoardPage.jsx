@@ -4,7 +4,7 @@ import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { GroupCard } from '../molecules/GroupCard.jsx'
 import { ThreadCard } from '../molecules/ThreadCard.jsx'
-import { archive, mark_read } from '../../modules/actions.js'
+import { archive, mark_read, snooze } from '../../modules/actions.js'
 import { set_ui } from '../../modules/store.js'
 import { board_items, column_of, use_model } from '../../modules/triage.js'
 import { use_desktop } from '../../hooks/use_media.js'
@@ -55,6 +55,13 @@ const Column = styled.section`
 
     @media (max-width: 64rem) { overflow-y: visible; }
 
+    /* Idle as a drop target while a card is dragged: dashed, solid once the card is over it */
+    outline: 2px dashed transparent;
+    outline-offset: -2px;
+    transition: outline-color 160ms ease;
+    &[data-drop='ready'] { outline-color: var(--line); }
+    &[data-drop='over'] { outline-color: var(--primary); outline-style: solid; }
+
     /* The heading stays put while its column scrolls */
     h2 {
         background: var(--soft);
@@ -85,23 +92,70 @@ export const board_column = row => {
     return column === `running` || column === `waiting` ? `working` : column
 }
 
+// Dropping a card on Idle snoozes it this long
+const IDLE_SNOOZE_MS = 24 * 60 * 60_000
+
+// The drag payload: a thread id under our own type, so links and files dragged in are ignored
+const DRAG_TYPE = `application/x-babysit-thread`
+
 /**
- * The status columns: needs / working / idle, read-only, no drag.
- * Loops join only when toggled in (+ Loops). An empty column stays empty.
+ * The status columns: needs / working / idle. Loops join only when toggled
+ * in (+ Loops). An empty column stays empty.
  * Thread groups show as one card holding their agents' cards.
+ * Drag a Needs you or Working thread card onto Idle to snooze it for 24 hours
+ * (when the host stores snoozes); its ⋯ menu offers the same and more.
  */
 export function BoardColumns() {
     const model = use_model()
+    const [ drag, set_drag ] = useState( null )
+    const snoozable = Boolean( model.fleet?.host_features?.includes( `snooze` ) )
     const columns = Object.fromEntries( BOARD_COLUMNS.map( column => [ column, column === `needs` ? model.needs : model.board.filter( row => board_column( row ) === column ) ] ) )
     const items = board_items( columns, BOARD_COLUMNS )
+
+    // Only cards that are not already resting in Idle can be put there
+    const start = ( row, column ) => event => {
+        if( !snoozable || column === `idle` || row.pending ) return
+        event.dataTransfer.setData( DRAG_TYPE, row.thread_id )
+        event.dataTransfer.effectAllowed = `move`
+        set_drag( { over: false } )
+    }
+    const end = () => set_drag( null )
+
+    // Idle accepts our cards only; dragover must cancel for a drop to fire
+    const accepts = event => event.dataTransfer.types.includes( DRAG_TYPE )
+    const drop_zone = {
+        onDragOver: event => {
+            if( !accepts( event ) ) return
+            event.preventDefault()
+            event.dataTransfer.dropEffect = `move`
+            if( !drag?.over ) set_drag( { over: true } )
+        },
+        // Leaving for a card inside the column is not leaving the column
+        onDragLeave: event => !event.currentTarget.contains( event.relatedTarget ) && set_drag( drag && { over: false } ),
+        onDrop: event => {
+            if( !accepts( event ) ) return
+            event.preventDefault()
+            set_drag( null )
+            snooze( event.dataTransfer.getData( DRAG_TYPE ), Date.now() + IDLE_SNOOZE_MS )
+        },
+    }
+
     return <Columns>
-        { BOARD_COLUMNS.map( column => <Column aria-label={ COLUMN_TITLES[ column ] } key={ column }>
-            { /* Needs you counts what needs you; the others count the threads they show (a group's siblings sit with it) */ }
-            <h2>{ COLUMN_TITLES[ column ] } · { column === `needs` ? columns.needs.length : items[ column ].reduce( ( total, item ) => total + ( item.group ? item.rows.length : 1 ), 0 ) }</h2>
-            { items[ column ].map( item => item.group
-                ? <GroupCard group={ item.group } key={ item.key } rows={ item.rows } />
-                : <ThreadCard key={ item.thread_id } row={ item } /> ) }
-        </Column> ) }
+        { BOARD_COLUMNS.map( column => {
+            const target = column === `idle` && snoozable
+            return <Column
+                aria-label={ COLUMN_TITLES[ column ] }
+                data-drop={ target && drag ? drag.over ? `over` : `ready` : undefined }
+                key={ column }
+                { ...target && drop_zone }
+            >
+                { /* Needs you counts what needs you; the others count the threads they show (a group's siblings sit with it) */ }
+                <h2>{ COLUMN_TITLES[ column ] } · { column === `needs` ? columns.needs.length : items[ column ].reduce( ( total, item ) => total + ( item.group ? item.rows.length : 1 ), 0 ) }</h2>
+                { items[ column ].map( item => item.group
+                    ? <GroupCard group={ item.group } key={ item.key } rows={ item.rows } />
+                    : <ThreadCard key={ item.thread_id } onDragEnd={ end } onDragStart={ start( item, column ) } row={ item } /> ) }
+            </Column>
+        } ) }
     </Columns>
 }
 

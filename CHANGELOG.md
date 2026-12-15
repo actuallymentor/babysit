@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.54.0 — 2026-12-15
+
+Drag board cards to Idle to snooze them. Web 0.80.0.
+
+### Added
+- Web board: drag a Needs you or Working card onto Idle to snooze it for 24 hours (Idle outlines as a drop target; toast says when it wakes). Group cards don't drag yet
+
 ## 2.53.3 — 2026-12-15
 
 ### Fixed

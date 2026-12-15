@@ -2114,6 +2114,46 @@ try {
         }
     } )
 
+    await step( `board: drag a card onto Idle snoozes it for 24 hours`, async () => {
+        await go( page, `/` )
+        await page.waitForSelector( `main section[aria-label="Needs you"] [data-thread="th-question"]` )
+
+        // Headless Chrome fires no dragover for CDP mouse moves: dispatch the
+        // drag's own events with one shared DataTransfer, as the browser would
+        const drag = ( id, events ) => page.evaluate( ( thread, kinds ) => {
+            window.__drag ??= new DataTransfer()
+            const card = document.querySelector( `main [data-thread="${ thread }"] a` )
+            const idle = document.querySelector( `main section[aria-label="Idle"] h2` )
+            for( const kind of kinds ) {
+                const target = kind === `dragstart` || kind === `dragend` ? card : idle
+                target.dispatchEvent( new DragEvent( kind, { bubbles: true, cancelable: true, dataTransfer: window.__drag } ) )
+            }
+            if( kinds.includes( `dragend` ) ) delete window.__drag
+        }, id, events )
+        const drop_state = () => page.$eval( `main section[aria-label="Idle"]`, column => column.dataset.drop ?? null )
+
+        // A card already in Idle can't be put there again: the column never arms
+        await drag( `th-parked`, [ `dragstart`, `dragover` ] )
+        assert.equal( await drop_state(), null )
+        await drag( `th-parked`, [ `dragend` ] )
+
+        // Picked up, Idle shows it takes the card; over it, it says so louder
+        await drag( `th-question`, [ `dragstart` ] )
+        await page.waitForFunction( () => document.querySelector( `main section[aria-label="Idle"]` ).dataset.drop === `ready` )
+        await drag( `th-question`, [ `dragover` ] )
+        await page.waitForFunction( () => document.querySelector( `main section[aria-label="Idle"]` ).dataset.drop === `over` )
+
+        // Dropped: one snooze, 24 hours out, and the card rests in Idle
+        const before = Date.now()
+        await drag( `th-question`, [ `drop`, `dragend` ] )
+        const saved = await posted( request => request.body?.kind === `prefs` && request.body.patch?.snooze?.[ `th-question` ] )
+        const until = Date.parse( saved.body.patch.snooze[ `th-question` ].until )
+        assert.ok( Math.abs( until - before - 24 * 60 * 60_000 ) < 60_000, `snoozed ~24h out, got ${ new Date( until ).toISOString() }` )
+        await page.waitForSelector( `main section[aria-label="Idle"] [data-thread="th-question"]` )
+        assert.equal( await page.$( `main section[aria-label="Needs you"] [data-thread="th-question"]` ), null )
+        assert.equal( await drop_state(), null )
+    } )
+
     await step( `prefs: view toggles are host requests`, async () => {
         await go( page, `/` )
         // Grouped by default; the toggle lives in the View options popover
