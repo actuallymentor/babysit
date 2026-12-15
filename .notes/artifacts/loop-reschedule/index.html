@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Move a loop's next run</title>
+<meta name="claude:search" content="Decision page with full-size mockups of a chat app's loop queue. Compare ways to move a repeating loop's next run to a chosen time: a menu on the countdown badge, a time field, or the sidebar row menu, plus what a moved run means and how it shows. Pick an option per decision and add a comment; picks are saved for the agent.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#fafbfc,#002b36);--surface:light-dark(#fff,#073642);--text:light-dark(#1a1a2e,#e6ecf0);
+  --muted:light-dark(#5f6672,#aab6c1);--line:light-dark(#e6e9ed,#134b58);--border:light-dark(#8a949e,#5b8591);
+  --primary:light-dark(#376675,#7ec0d0);--on-primary:light-dark(#fff,#002b36);--soft:light-dark(#eaf4f7,#0e4553);
+  --halo:rgb(126 192 208 / 27%);--hover:light-dark(#f2f7f9,#0b3f4c);--scrim:light-dark(#8a9aa3,#00161c);--star:light-dark(#b07d0a,#f0c040);
+  --loop:light-dark(#6b4fc0,#c3aef0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 Nunito,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Montserrat,system-ui,sans-serif;font-weight:400;margin:0;text-wrap:balance}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.1}h2{font-size:24px;line-height:1.2}
+svg.i{width:1rem;height:1rem;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.band{padding:clamp(24px,4vw,48px) max(4vw,16px);max-width:1320px;margin:0 auto}
+header.band p{color:var(--muted);max-width:72ch;margin:.5rem 0 0}
+.bar{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;margin-top:1rem}
+.btn{display:inline-flex;align-items:center;gap:.5rem;min-height:44px;padding:0 1.1rem;border-radius:999px;border:1px solid var(--primary);background:var(--primary);color:var(--on-primary);font:inherit;font-weight:600;cursor:pointer}
+#status{color:var(--muted);font-size:.875rem}
+.dec{border-top:1px solid var(--line)}
+.dec>h2{display:flex;gap:.75rem;align-items:baseline;flex-wrap:wrap}.dec>h2 small{font:600 .875rem Nunito;color:var(--muted)}
+.why{margin:.5rem 0 1.25rem;color:var(--muted)}.why summary{cursor:pointer;color:var(--text);font-weight:600}.why p{max-width:78ch}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:1.5rem;align-items:start}
+@media(max-width:1100px){.grid{grid-template-columns:minmax(0,1fr)}}
+.stage{background:var(--scrim);border-radius:1rem;padding:clamp(10px,2vw,24px);display:grid;grid-template-columns:minmax(0,1fr);overflow:hidden}
+.tabs{display:flex;flex-wrap:wrap;gap:.25rem;background:var(--soft);border-radius:999px;padding:.25rem;margin-bottom:1rem;justify-self:start}
+.tabs button{border:0;background:none;color:var(--text);font:inherit;padding:.4rem .9rem;border-radius:999px;cursor:pointer;min-height:36px}
+.tabs button[aria-selected=true]{background:var(--surface);box-shadow:0 1px 3px rgb(0 0 0/.15);font-weight:700}
+.cap{color:light-dark(#1a1a2e,#e6ecf0);font-size:.9rem;margin:.75rem 0 0}
+.cards{display:grid;gap:.75rem}
+.card{border:1px solid var(--line);border-radius:.75rem;background:var(--surface);padding:.875rem 1rem;cursor:pointer;display:grid;gap:.35rem}
+.card:hover{background:var(--hover)}.card:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.card[aria-checked=true]{border-color:var(--primary);box-shadow:0 0 0 4px var(--halo)}
+.card .t{display:flex;align-items:center;gap:.5rem;font-weight:700}
+.card .t .rec{margin-left:auto;font-size:.75rem;color:var(--star);font-weight:800;white-space:nowrap}
+.card .t .inf{border:0;background:none;color:var(--muted);cursor:pointer;padding:.25rem;display:inline-flex;border-radius:50%;min-width:28px;min-height:28px;align-items:center;justify-content:center}
+.card .more{display:none;color:var(--muted);font-size:.875rem;margin:0}.card.open .more{display:block}
+.card ul{margin:0;padding:0;list-style:none;font-size:.875rem;display:grid;gap:.15rem}
+.card li.p::before{content:"+ ";color:var(--primary);font-weight:800}.card li.m::before{content:"− ";color:#c0563a;font-weight:800}
+.cmt{width:100%;min-height:80px;border:1px solid var(--border);border-radius:.5rem;padding:.5rem .75rem;font:inherit;font-size:16px;background:var(--surface);color:var(--text);resize:vertical}
+.cmt:focus{outline:2px solid var(--primary)}
+
+/* ---------- The app frame: real 1280×800 screenshot, mock overlays at true px ---------- */
+.fit{position:relative;width:100%;overflow:hidden;border-radius:.6rem;box-shadow:0 20px 50px rgb(0 0 0/.35)}
+.frame{position:absolute;left:0;top:0;width:1280px;height:800px;transform-origin:0 0;color:#e6ecf0;font:16px/1.4 Nunito,system-ui,sans-serif;--line:#134b58;--muted:#aab6c1;--loop:#c3aef0;--accent:#7ec0d0}
+.frame>img{display:block;width:1280px;height:800px}
+.frame .o{position:absolute}
+.badge{display:inline-flex;align-items:center;gap:.25rem;border-radius:999px;font-size:12px;font-weight:600;line-height:1.4;padding:0 .45rem;height:20px;background:#2a4a61;color:#e6ecf0;white-space:nowrap}
+.badge svg{width:12px;height:12px}
+.hot{box-shadow:0 0 0 2px #7ec0d0}
+.pop{background:#073642;border:1px solid #134b58;border-radius:.6rem;box-shadow:0 14px 36px rgb(0 0 0/.5);padding:.35rem;width:270px;font-size:15px}
+.pop .h{color:#aab6c1;font-size:12px;font-weight:700;padding:.35rem .6rem .2rem}
+.pop .it{display:flex;align-items:center;gap:.6rem;padding:.45rem .6rem;border-radius:.4rem}
+.pop .it svg{width:16px;height:16px;color:#aab6c1}
+.pop .it .a{margin-left:auto;color:#aab6c1;font-size:13px}
+.pop .it.on{background:#0e4553}
+.pop .sep{height:1px;background:#134b58;margin:.3rem .2rem}
+.pop .fld{margin:.3rem .3rem .2rem;border:1px solid #7ec0d0;box-shadow:0 0 0 3px rgb(126 192 208/27%);border-radius:.4rem;padding:.35rem .55rem;color:#e6ecf0;display:flex;gap:.4rem}
+.pop .fld span{color:#aab6c1}
+.pop .pv{color:#aab6c1;font-size:13px;padding:.15rem .6rem .35rem}.pop .pv b{color:#e6ecf0}
+.cover{background:#002b36}
+.tin{display:inline-flex;align-items:center;gap:.4rem;font-size:13px;color:#aab6c1}
+.tin i{font-style:normal;border:1px solid #7ec0d0;box-shadow:0 0 0 3px rgb(126 192 208/27%);border-radius:.375rem;padding:.12rem .45rem;color:#e6ecf0;font-size:16px;display:inline-flex;gap:.5rem;align-items:center;background:#002b36}
+.chip{font-size:12px;font-weight:700;color:#c3aef0;background:#0d4552;padding:0 4px;line-height:18px;font-variant-numeric:tabular-nums}
+
+/* ---------- Timeline diagram (decision 2) ---------- */
+.tl{background:var(--surface);color:var(--text);border-radius:.6rem;padding:1.25rem clamp(12px,2vw,24px);display:grid;gap:1rem}
+.tl .ax{position:relative;height:18px;font-size:12px;color:var(--muted);margin-left:7.5rem}
+.tl .ax span{position:absolute;transform:translateX(-50%)}
+.tl .ln{display:grid;grid-template-columns:7rem minmax(0,1fr);gap:.5rem;align-items:center}
+.tl .ln>b{font-size:.875rem}
+.tl .tr{position:relative;height:34px;background:var(--soft);border-radius:.4rem}
+.tl .busy{position:absolute;top:6px;bottom:6px;background:repeating-linear-gradient(135deg,var(--border) 0 4px,transparent 4px 8px);border-radius:.3rem;opacity:.7}
+.tl .wait{position:absolute;top:13px;height:8px;background:var(--loop);opacity:.35;border-radius:4px}
+.tl .pin{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--primary)}
+.tl .run{position:absolute;top:3px;width:28px;height:28px;margin-left:-14px;border-radius:50%;background:var(--loop);color:#002b36;display:grid;place-items:center;font-weight:800;font-size:12px}
+.tl .run.bad{background:#c0563a;color:#fff}
+.tl .nt{font-size:.875rem;color:var(--muted);margin:0 0 0 7.5rem}
+.tl .key{display:flex;flex-wrap:wrap;gap:1rem;font-size:.8125rem;color:var(--muted);margin-left:7.5rem}
+.tl .key span{display:inline-flex;align-items:center;gap:.35rem}
+.tl .key i{display:inline-block;width:18px;height:10px;border-radius:3px}
+@media(max-width:600px){.tl .ln{grid-template-columns:minmax(0,1fr)}.tl .ax,.tl .nt,.tl .key{margin-left:0}}
+</style>
+</head>
+<body>
+<header class="band">
+  <h1>Move a loop's next run</h1>
+  <p>Today a loop runs after the agent has been idle for its wait (30 min here). These options let you push the next run to a time you choose, or pull it in, and then the loop goes back to its usual wait. The previews are drawn on top of today's queue panel at full size. Nothing is picked for you: ★ marks my recommendation.</p>
+  <div class="bar"><button class="btn" id="copy" type="button">Copy all decisions</button><span id="status" aria-live="polite">Connecting…</span></div>
+</header>
+<main id="decs"></main>
+
+<script>
+{
+const ICONS = {
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  right: '<path d="m9 6 6 6-6 6"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
+  folder: '<path d="M4 6h5l2 2h9v10H4z"/>',
+  server: '<rect x="4" y="4" width="16" height="7" rx="1"/><rect x="4" y="13" width="16" height="7" rx="1"/>',
+  term: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 10 3 2-3 2M12 15h4"/>',
+  box: '<path d="M4 7h16v13H4zM3 4h18v3H3zM10 11h4"/>',
+  power: '<path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/>',
+  cal: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>',
+}
+const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ ICONS[ n ] }</svg>`
+
+// Frame helpers: positions are true 1280×800 screenshot pixels
+const frame = ( parts, alt ) => `<div class="fit" style="aspect-ratio:1280/800"><div class="frame"><img src="before.jpg" alt="${ alt }">${ parts }</div></div>`
+const at = ( x, y, html, extra = '' ) => `<div class="o" style="left:${ x }px;top:${ y }px;${ extra }">${ html }</div>`
+// Covers today's "next in 22m" badge and "23m" row chip before drawing over them
+const badge_cover = `<div class="o cover" style="left:614px;top:599px;width:100px;height:26px"></div>`
+const chip_cover = `<div class="o" style="left:244px;top:683px;width:46px;height:22px;background:#0d4552"></div>`
+const badge = ( text, hot ) => at( 618, 602, `<span class="badge${ hot ? ' hot' : '' }">${ text }</span>` )
+const chip = text => at( 250, 684, `<span class="chip">${ text }</span>` )
+
+const item = ( icon, label, aside = '', on = false ) => `<div class="it${ on ? ' on' : '' }">${ ic( icon ) }${ label }${ aside ? `<span class="a">${ aside }</span>` : '' }</div>`
+const field = ( text, preview ) => `<div class="fld">${ text || '<span>2h, 14:00, tomorrow</span>' }</div>${ preview ? `<div class="pv">${ preview }</div>` : '' }`
+
+// Presets per decision 3 option
+const PRESETS = {
+  loop: [ [ 'In 30 min', '10:00 AM' ], [ 'In 1 hour', '10:30 AM' ], [ 'In 3 hours', '12:30 PM' ], [ 'Tomorrow', '9:00 AM' ] ],
+  snooze: [ [ '1 hour', '10:30 AM' ], [ '3 hours', '12:30 PM' ], [ 'Tomorrow', '9:00 AM' ], [ 'Monday', '9:00 AM' ] ],
+}
+const popover = ( set = 'loop', typed = '' ) => `<div class="pop"><div class="h">Next run</div>${
+  set === 'field' ? '' : PRESETS[ set ].map( ( [ l, a ], i ) => item( 'clock', l, a, i === 1 && !typed ) ).join( '' ) + '<div class="sep"></div>'
+}${ field( typed, typed ? 'Next run <b>12:30 PM</b> · in 3h' : '' ) }<div class="sep"></div>${ item( 'undo', 'Usual wait', 'in 22m' ) }</div>`
+
+const badge_pop = ( set, typed ) => badge_cover + badge( `next in 22m ${ ic( 'down' ) }`, true ) + at( 600, set === 'field' ? 452 : 300, popover( set, typed ) )
+
+const row_menu = `<div class="pop" style="width:230px">${ item( 'folder', 'Organise', ic( 'right' ) ) }${ item( 'server', 'Session', ic( 'right' ) ) }${ item( 'clock', 'Next loop run', ic( 'down' ), true ) }${
+  PRESETS.loop.map( ( [ l, a ] ) => `<div class="it" style="padding-left:2.2rem">${ l }<span class="a">${ a }</span></div>` ).join( '' )
+}<div class="it" style="padding-left:2.2rem">Pick time…</div><div class="sep"></div>${ item( 'term', 'Terminal…' ) }<div class="sep"></div>${ item( 'box', 'Archive' ) }${ item( 'power', 'Close…' ) }</div>`
+
+// Decision 2: timelines, 12:00–13:30 axis; usual wait 30 min, moved to 12:30, busy 12:20–12:41
+const pct = m => `${ ( m / 90 * 100 ).toFixed( 2 ) }%`
+const lane = ( label, bits, note ) => `<div class="ln"><b>${ label }</b><div class="tr"><div class="busy" style="left:${ pct( 20 ) };width:${ pct( 21 ) }"></div><div class="pin" style="left:${ pct( 30 ) }"></div>${ bits }</div></div><p class="nt">${ note }</p>`
+const run = ( m, n = '', bad ) => `<div class="run${ bad ? ' bad' : '' }" style="left:${ pct( m ) }">${ n }</div>`
+const wait = ( a, b ) => `<div class="wait" style="left:${ pct( a ) };width:${ pct( b - a ) }"></div>`
+const timeline = which => `<div class="tl">
+  <div class="ax">${ [ 0, 15, 30, 45, 60, 75, 90 ].map( m => `<span style="left:${ pct( m ) }">${ 12 + Math.floor( m / 60 ) }:${ String( m % 60 ).padStart( 2, '0' ) }</span>` ).join( '' ) }</div>
+  ${ {
+    soon: lane( 'Then, or next idle', run( 41, '▶' ) + wait( 41, 90 ), 'You moved it to 12:30. You chatted with the agent 12:20–12:41, so it runs the moment that turn ends (12:41). Then the usual 30 min wait: next at 13:11.' ),
+    pause: lane( 'Hold, then wait', wait( 41, 71 ) + run( 71, '▶' ), 'Nothing runs before 12:30. From then the usual idle wait starts again, so with the 12:41 turn it first runs at 13:11.' ),
+    exact: lane( 'Exactly then', run( 30, '!', true ) + wait( 41, 90 ), 'Types at 12:30 sharp, even mid-turn (it interrupts like Send now). The turn you were having gets cut into.' ),
+  }[ which ] }
+  <div class="key"><span><i style="background:repeating-linear-gradient(135deg,var(--border) 0 4px,transparent 4px 8px)"></i>agent busy (your own turn)</span><span><i style="background:var(--primary);width:3px"></i>12:30, the time you picked</span><span><i style="background:var(--loop);opacity:.35"></i>usual wait counting</span></div>
+</div>`
+
+const D = [
+  {
+    id: 'where', title: 'Where you move it', ask: 'How do you reach "move the next run"?',
+    why: 'Today the loop\'s timing lives in the queue panel: a "next in 22m" badge, the "After idle __ min" field and Run now (⏩). The sidebar chip (23m) already opens that panel. The move should sit next to the countdown it changes. Presets and the typed field reuse Snooze\'s code (same smart parser: "2h", "14:00", "tomorrow"), so this is mostly plumbing, not new UI language. "Usual wait" undoes a move. Run now still works and clears a move.',
+    opts: [
+      { id: 'badge', label: 'Menu on the badge', rec: true, html: () => frame( badge_pop( 'loop' ), 'Queue panel with a menu open on the next-run badge' ),
+        cap: 'The "next in 22m" badge turns into a button (chevron). Its menu: presets, a typed time, and Usual wait to undo.',
+        more: 'Click the countdown badge in the queue panel. A small menu opens with times to pick, a field to type one, and Usual wait. From the sidebar: click the row\'s time chip (opens the queue), then the badge.',
+        pros: [ 'Right on the countdown it changes', 'No new rows or fields in the panel', 'Same presets + parser as Snooze' ],
+        cons: [ 'A badge that is also a button is less obvious (chevron helps)', 'Two taps from the sidebar' ] },
+      { id: 'field', label: 'Time field', html: () => frame( at( 600, 628, `<span class="tin">· &nbsp;Next run at <i>10:30 AM ${ ic( 'clock' ) }</i></span>` ), 'Queue panel with a next-run time field beside the wait field' ),
+        cap: 'A "Next run at" time field sits beside "After idle __ min". Clearing it goes back to the usual wait.',
+        more: 'A native time input next to the wait field, always visible. Shows the next run time; edit it to move the run.',
+        pros: [ 'Always visible, nothing to discover', 'One control, no menu' ],
+        cons: [ 'Two time fields side by side read alike (wait vs time)', 'Native time inputs are fiddly on phones', 'Today only: no "tomorrow"' ] },
+      { id: 'menu', label: 'Sidebar row menu', html: () => frame( at( 110, 248, row_menu ), 'Sidebar row menu with a Next loop run submenu open' ),
+        cap: 'The row\'s ⋯ menu gets "Next loop run ▸", built like Snooze ▸ (inline submenu, Pick time… opens the same sheet).',
+        more: 'Right-click or ⋯ on a loop\'s sidebar row. Works without opening the thread; also shows up in the command palette.',
+        pros: [ 'From the sidebar in two taps, no thread open', 'Same shape as Snooze ▸', 'Palette command for free' ],
+        cons: [ 'Far from the countdown it changes', 'One more item in a busy menu' ] },
+      { id: 'both', label: 'Badge + row menu', html: () => frame( badge_pop( 'loop' ) + at( 110, 248, row_menu ), 'Both the badge menu and the row menu' ),
+        cap: 'Both entries, one shared list of times (shown open together here only to compare; one opens at a time).',
+        more: 'The badge menu in the queue panel and the Next loop run submenu on the sidebar row, both driving the same list and op.',
+        pros: [ 'Reachable wherever you are', 'Shared code, so little extra' ],
+        cons: [ 'Two places to keep in step', 'More surface than you asked for' ] },
+    ],
+  },
+  {
+    id: 'meaning', title: 'What a moved run means', ask: 'If the agent is busy at the time you picked?',
+    why: 'Loops are idle-based: the wait counts only while the agent sits idle, and restarts after every turn. A picked time is a wall-clock time, so the two must be squared. Either way the move is one-off: after that run, the usual wait applies. It survives your own messages in between; Run now or Usual wait clears it. Under the hood: the loop item gets a "next_at" time, the host uses it in place of the idle wait, and publishes it as the countdown (loop_at).',
+    opts: [
+      { id: 'soon', label: 'Then, or next idle', rec: true, html: () => timeline( 'soon' ),
+        more: 'Runs at the picked time if the agent is idle; if it is busy, it runs as soon as that turn ends (after the usual 5 s settle). Never interrupts.',
+        pros: [ 'Runs as close to your time as is safe', 'Never cuts into a turn', 'Same rule as a timed queue message' ],
+        cons: [ 'Can run a little later than picked' ] },
+      { id: 'pause', label: 'Hold, then wait', html: () => timeline( 'pause' ),
+        more: 'The picked time is a "not before": the loop sleeps until then, then needs its usual idle wait before running.',
+        pros: [ 'Simple: just a pause on the loop', 'Never interrupts' ],
+        cons: [ 'Runs a full wait after the time you picked', 'The countdown resets each time you chat' ] },
+      { id: 'exact', label: 'Exactly then', html: () => timeline( 'exact' ),
+        more: 'Types at the picked time no matter what, interrupting a turn in progress.',
+        pros: [ 'Precisely on time' ],
+        cons: [ 'Cuts into your own conversation', 'Can clash with dialogs and question cards' ] },
+    ],
+  },
+  {
+    id: 'presets', title: 'Times in the menu', ask: 'Which quick picks?',
+    why: 'Loops usually wait minutes to an hour, so Snooze\'s "Monday" is rarely useful here, while "in 30 min" is. Every option keeps the typed field (Snooze\'s parser: "2h", "14:00", "tomorrow 9", "fri 14:00") and a calendar fallback behind it. Sent times are fresh at click, like Snooze.',
+    opts: [
+      { id: 'loop', label: 'Loop-sized', rec: true, html: () => frame( badge_pop( 'loop' ), 'Menu with 30 min, 1 hour, 3 hours, Tomorrow' ),
+        more: 'In 30 min · In 1 hour · In 3 hours · Tomorrow 9:00, then the typed field.',
+        pros: [ 'Fits how often loops run', 'Still one tap for tomorrow' ],
+        cons: [ 'A second preset list next to Snooze\'s' ] },
+      { id: 'snooze', label: 'Same as Snooze', html: () => frame( badge_pop( 'snooze' ), 'Menu with Snooze presets' ),
+        more: '1 hour · 3 hours · Tomorrow · Monday, exactly Snooze\'s list.',
+        pros: [ 'One list to learn across the app' ],
+        cons: [ 'No short pick; Monday rarely fits a loop' ] },
+      { id: 'typed', label: 'Field only', html: () => frame( badge_pop( 'field', '3h' ), 'Menu with only a typed time field' ),
+        more: 'Just the typed field with a live preview of the resolved time, plus Usual wait.',
+        pros: [ 'Smallest menu', 'Any time in one line' ],
+        cons: [ 'Always typing, even for "in an hour"' ] },
+    ],
+  },
+  {
+    id: 'shows', title: 'How a moved run shows', ask: 'Sidebar chip and queue badge once moved',
+    why: 'The sidebar row already shows a ring and a time chip (23m) while a loop counts down; the queue badge says "next in 22m". With a move, the host publishes the picked time as the countdown, so both keep working unchanged. The question is only whether a moved run should look different. Previews show the loop moved to 12:30 PM (3 hours away).',
+    opts: [
+      { id: 'same', label: 'As today', rec: true, html: () => frame( chip_cover + badge_cover + chip( '3h' ) + badge( `next in 3h ${ ic( 'down' ) }` ), 'Chip shows 3h, badge next in 3h' ),
+        more: 'Ring and chip count down to the picked time ("3h"), the badge says "next in 3h". Nothing new on screen.',
+        pros: [ 'No new visuals', 'Reads like every other loop' ],
+        cons: [ 'You can\'t tell a moved run from a long wait at a glance' ] },
+      { id: 'clock', label: 'Clock time', html: () => frame( chip_cover + badge_cover + chip( '12:30' ) + badge( `next at 12:30 PM ${ ic( 'down' ) }` ), 'Chip shows 12:30, badge next at 12:30 PM' ),
+        more: 'While moved, the chip shows the clock time (12:30) and the badge "next at 12:30 PM". Back to a countdown after it runs.',
+        pros: [ 'Matches how you set it (a time)', 'A moved run stands out a little' ],
+        cons: [ 'Mixed chip styles in the sidebar', 'Wider chip on narrow rows' ] },
+    ],
+  },
+]
+
+let picks = {}, ref = null, timer
+const status = document.getElementById( 'status' )
+const save = () => { if( !ref ) return; status.textContent = 'Saving…'; ref.set( picks ).then( () => status.textContent = 'Saved' ).catch( () => status.textContent = 'Not saved, use Copy' ) }
+const dec_html = d => `<section class="band dec" id="d-${ d.id }"><h2>${ d.title } <small>${ d.ask }</small></h2>
+  <details class="why"><summary>Detail</summary><p>${ d.why }</p></details>
+  <div class="grid"><div class="stage"><div class="tabs" role="tablist">${ d.opts.map( o => `<button role="tab" data-v="${ o.id }">${ o.label }${ o.rec ? ' ★' : '' }</button>` ).join( '' ) }</div><div class="view"></div><p class="cap"></p></div>
+  <div class="cards" role="radiogroup" aria-label="${ d.title }">${ d.opts.map( o => `<div class="card" role="radio" tabindex="0" aria-checked="false" data-o="${ o.id }"><div class="t">${ o.label }<button class="inf" type="button" aria-label="More about ${ o.label }">${ ic( 'info' ) }</button>${ o.rec ? '<span class="rec">★ Recommended</span>' : '' }</div><p class="more">${ o.more }</p><ul>${ o.pros.map( x => `<li class="p">${ x }</li>` ).join( '' ) }${ o.cons.map( x => `<li class="m">${ x }</li>` ).join( '' ) }</ul></div>` ).join( '' ) }
+  <textarea class="cmt" placeholder="Comment (optional)" aria-label="${ d.title } comment"></textarea></div></div></section>`
+document.getElementById( 'decs' ).innerHTML = D.map( dec_html ).join( '' )
+
+// Scale each 1280px frame to its stage width
+const fit = () => document.querySelectorAll( '.fit' ).forEach( f => { f.firstElementChild.style.transform = `scale(${ f.clientWidth / 1280 })` } )
+const resizer = new ResizeObserver( fit )
+resizer.observe( document.body )
+
+const show = ( d, id ) => {
+  const sec = document.getElementById( `d-${ d.id }` ), o = d.opts.find( x => x.id === id )
+  sec.querySelectorAll( '[role=tab]' ).forEach( t => t.setAttribute( 'aria-selected', t.dataset.v === id ) )
+  sec.querySelector( '.view' ).innerHTML = o.html()
+  sec.querySelector( '.cap' ).textContent = o.cap || ''
+  fit()
+}
+const paint = () => D.forEach( d => {
+  const sec = document.getElementById( `d-${ d.id }` ), p = picks[ d.id ] || {}
+  sec.querySelectorAll( '.card' ).forEach( c => c.setAttribute( 'aria-checked', c.dataset.o === p.pick ) )
+  const cmt = sec.querySelector( '.cmt' ); if( document.activeElement !== cmt ) cmt.value = p.comment || ''
+} )
+
+D.forEach( d => {
+  const sec = document.getElementById( `d-${ d.id }` )
+  show( d, d.opts.find( o => o.rec ).id )
+  sec.querySelectorAll( '[role=tab]' ).forEach( t => t.addEventListener( 'click', () => show( d, t.dataset.v ) ) )
+  sec.querySelectorAll( '.card' ).forEach( c => {
+    const pick = () => { picks[ d.id ] = { ...picks[ d.id ], pick: c.dataset.o }; show( d, c.dataset.o ); paint(); save() }
+    c.addEventListener( 'click', e => { if( e.target.closest( '.inf' ) ) { c.classList.toggle( 'open' ); return } pick() } )
+    c.addEventListener( 'keydown', e => { if( e.key === 'Enter' || e.key === ' ' ) { e.preventDefault(); pick() } } )
+  } )
+  sec.querySelector( '.cmt' ).addEventListener( 'input', e => { picks[ d.id ] = { ...picks[ d.id ], comment: e.target.value }; clearTimeout( timer ); timer = setTimeout( save, 600 ) } )
+} )
+
+document.getElementById( 'copy' ).addEventListener( 'click', () => {
+  const text = 'Loop reschedule decisions\n' + D.map( d => { const p = picks[ d.id ] || {}; return `${ d.title }: ${ p.pick || '(none)' }${ p.comment ? ` — ${ p.comment }` : '' }` } ).join( '\n' )
+  navigator.clipboard.writeText( text ).then( () => status.textContent = 'Copied' ).catch( () => status.textContent = 'Copy blocked' )
+} )
+
+// db: live picks the agent reads (picks/main)
+const fail = setTimeout( () => { if( !ref ) status.textContent = 'Not saving here, use Copy' }, 10000 )
+if( window.claude?.use ) window.claude.use( 'db' ).then( db => {
+  if( !db ) { status.textContent = 'Not saving here, use Copy'; return }
+  ref = db.doc( 'picks/main' ); clearTimeout( fail ); status.textContent = 'Picks save automatically'
+  ref.onSnapshot( snap => { if( snap.exists ) { picks = { ...snap.data() }; paint() } } )
+} ).catch( () => status.textContent = 'Not saving here, use Copy' )
+else status.textContent = 'Not saving here, use Copy'
+}
+</script>
+</body>
+</html>
