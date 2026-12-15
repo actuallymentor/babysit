@@ -25,10 +25,10 @@ describe( `parse_question: Claude 2.1.346 question dialog`, () => {
         const question = read( `tabs` )
         expect( question.text ).toBe( `Which database should we use for the new service, considering long-term maintenance and the team experience?` )
         expect( question.context ).toEqual( [] )
-        expect( tab_state( question ) ).toEqual( [ `Database`, `Color`, `Submit (submit)` ] )
+        expect( tab_state( question ) ).toEqual( [ `Database`, `Color`, `Submit ✔ (submit)` ] )
         expect( labels( question ) ).toEqual( [ `Postgres`, `SQLite`, `Type something else` ] )
         expect( question.options.map( option => option.free_text ) ).toEqual( [ false, false, true ] )
-        expect( tab_state( read( `tabs-answered` ) ) ).toEqual( [ `Database ✔`, `Color`, `Submit (submit)` ] )
+        expect( tab_state( read( `tabs-answered` ) ) ).toEqual( [ `Database ✔`, `Color`, `Submit ✔ (submit)` ] )
     } )
 
     test( `wrapped \`│\` question joins; multi-select footer without enter still anchors`, () => {
@@ -49,6 +49,36 @@ describe( `parse_question: Claude 2.1.346 question dialog`, () => {
         expect( question ).toMatchObject( { text: `Review your answers`, review: true, multi: false } )
         expect( question.context.map( line => line.trim() ) ).toEqual( [ `Database:  Postgres`, `Color:     Red` ] )
         expect( labels( question ) ).toEqual( [ `Submit answers`, `Cancel` ] )
+    } )
+
+    test( `tab bar and header count only right under the dialog's top border`, () => {
+        const pane = fixture( `claude/ask-user-question-single-multi-header-2.1.346.txt` )
+        // The same `Ask · X` row with transcript text above it is not a header
+        const moved = pane.replace( /─{20,}\n(\s*Ask · )/, `  some transcript line\n$1` )
+        expect( question_of( claude, screen_view( claude, moved ) ).tabs ).toEqual( [] )
+        // OpenCode never reads Claude's shapes
+        expect( parse_question( pane, `opencode` )?.tabs ?? [] ).toEqual( [] )
+    } )
+
+    test( `only the exact Submit answers / Cancel pair is the Submit tab`, () => {
+        const pane = fixture( `claude/ask-user-question-tabs-2.1.346.txt` ).replace( `1. Postgres`, `1. Submit answers` )
+        const question = question_of( claude, screen_view( claude, pane ) )
+        expect( question.review ).toBe( false )
+        expect( question.text ).toStartWith( `Which database` )
+    } )
+
+    test( `fingerprint holds across toggles, the cursor and the footer change`, () => {
+        expect( read( `single-multi-submit-row` ).fingerprint ).toBe( read( `single-multi-header` ).fingerprint )
+    } )
+
+    test( `YOLO never answers an AskUserQuestion, even one whose default is Yes`, () => {
+        const yes_no = fixture( `claude/ask-user-question-tabs-2.1.346.txt` )
+            .replace( `1. Postgres`, `1. Yes` ).replace( `2. SQLite`, `2. No` )
+            .replace( /\n\s+Relational, mature/, `` ).replace( /\n\s+Embedded/, `` )
+        expect( find_yolo_dialog( yes_no ) ).toBeNull()
+        // A lone header and no free-text row: the title alone vetoes it
+        const lone = yes_no.replace( `Ask  Database   Color   Submit`, `Ask · Deploy` ).replace( /\n\s+3\. Type something else/, `` )
+        expect( find_yolo_dialog( lone ) ).toBeNull()
     } )
 
     test( `every 2.1.346 shape blocks the queue as a dialog (the multi-select footer has no enter)`, () => {
@@ -729,7 +759,8 @@ describe( `keys`, () => {
         expect( calls ).toEqual( [ [ `%1`, `-H`, `c3`, `a9` ] ] )
         calls.length = 0
         await press_keys( async ( ...args ) => calls.push( args ), `%1`, [ `down`, `down`, `enter` ] )
-        expect( calls ).toEqual( [ [ `%1`, `Down`, `Down`, `Enter` ] ] )
+        // Enter waits for the settle pause after the keys that moved focus
+        expect( calls ).toEqual( [ [ `%1`, `Down`, `Down` ], [ `%1`, `Enter` ] ] )
     } )
 
 } )
