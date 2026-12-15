@@ -510,3 +510,4 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 - Never push a time computed from `Date.now()` up via a `useEffect([at])`: a duration (`2h`) re-resolves every render → effect/render loop and a stale parent value. WhenField hands up a reader (`now => at`) from input handlers; read it again at submit.
 - PanelPopover/Badge: Badge's `$color` dot is `::before`; extra hit areas on badge buttons go on `::after`.
 - Before numbering a release, `git fetch` and read origin/main's version: babysit branches can sit on a base 50+ commits behind (2026-12-15: built as 2.45.0, main was at 2.51.0). Also search origin/main, not just the local tree, when a user names UI you can't find.
+- **Session clones can start on a stale base** (this one began at 2.44.3 while main was 2.52.0): fetch and branch from `origin/main` before merging PRs; old PRs carry already-used version numbers and must be renumbered.

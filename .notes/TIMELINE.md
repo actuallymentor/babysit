@@ -456,3 +456,4 @@
 - 2026-12-15: Loop move-next-run (picks: badge+row menu, then-or-next-idle, typed field only, display as today) + Snooze field-only built on a stale base (2.44.3), rebased onto main 2.51.0 → 2.52.0 / web 0.78.0.
 - 2026-12-15: v2.52.0 released (PR #59 merged as c46ad3b): loop move-next-run, field-only Snooze, server load popover fix.
 - 2026-12-13: PR #54 (shipped as 2.53.0 / web 0.79.0 via monstermerge 2026-12-15): thread artifact card Open → new tab by default; Open here icon = in-app viewer (needed for --ask Submit). Ask card's Open page still uses the viewer.
+- 2026-12-15: Monstermerge of PRs #53 (server-load design study, notes only) + #54 (artifact Open → new tab) onto main 2.52.0; #54 renumbered 2.53.0 / web 0.79.0 (it carried 2.51.0). Pushed as 6c0a8fa. No open issues closed (none resolved by these PRs).
