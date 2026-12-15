@@ -38,7 +38,8 @@ const FOOTER = /(?:\benter\b.*\b(?:select|submit|confirm|continue|toggle)\b|↑�
 // (`tab to amend · ctrl+x r to report unwanted prompt · esc to cancel`). Every
 // segment must be a key hint, so `Continuing automatically at 2:57pm · esc to cancel`
 // and Antigravity's `esc to cancel   auto · Gemini …` status bar never match
-const KEY_HINT = /^(?:esc|enter|tab|space|shift\+tab|ctrl\+\S+(?: \S)?|[↑↓←→]+)\s+to\s+\S/i
+// (2.1.346 writes its arrows `↑/↓`, `←/→` and drops `enter` from multi-select footers)
+const KEY_HINT = /^(?:esc|enter|tab|space|shift\+tab|ctrl\+\S+(?: \S)?|[↑↓←→]+(?:\/[↑↓←→]+)?)\s+to\s+\S/i
 const ESC_LAST = /^esc to (?:cancel|exit|go back)$/i
 
 /**
@@ -70,6 +71,13 @@ const TABS = /^\s*←\s+(.+?)\s+→\s*$/
 const MARKS = /[☐☒✔]/
 // Claude's lone header above a single question: ` ☐ Color`
 const HEADER = /^\s{0,2}([☐☒✔])\s+(\S.*)$/
+// Claude 2.1.346+: `Ask  Database ✔   Color   Submit` (the active tab is only
+// reverse video) and, for one question, `Ask · Color`
+const ASK_TABS = /^\s{0,2}Ask\s{2,}(\S.*\S)\s{2,}Submit$/
+const ASK_HEADER = /^\s{0,2}Ask · (\S.*)$/
+const DONE = /\s+✔$/
+// Claude 2.1.346's Submit tab: a normal footer over these two options
+const SUBMIT_ANSWERS = /^Submit answers$/
 // OpenCode's plain tab row: `Color   Toppings   Confirm`
 const OPENCODE_TABS = /^\s*(\S.*?)\s{2,}Confirm$/
 // Codex: `Question 1/2 (2 unanswered)`
@@ -90,7 +98,7 @@ const AUX = /^\s*(?:([❯›>●])\s*)?(?:Submit|Next|Chat about this|Notes: .*)
 
 // Rows that open a text field instead of answering (Codex's `None of the
 // above` is not one: its digit submits it, notes are optional)
-const FREE_TEXT = /^(?:type something|type your own answer|chat about this|other(?:\s*\(.*\))?)$/i
+const FREE_TEXT = /^(?:type something(?: else)?|type your own answer|chat about this|other(?:\s*\(.*\))?)$/i
 const RECOMMENDED = /\s*\(Recommended\)$/i
 
 const MAX_OPTIONS = 9
@@ -143,6 +151,16 @@ const bar_above = ( body, before, opencode = false, scan = CONTEXT_SCAN ) => {
                 .map( ( [ , mark, label ] ) => ( { label: label.trim(), done: mark !== `☐`, submit: mark === `✔` } ) )
             return { at, kind: `claude`, tabs, progress: `` }
         }
+
+        // Claude 2.1.346+: `Ask  A ✔   B   Submit`
+        const asked = ASK_TABS.exec( line )
+        if( asked ) {
+            const tabs = asked[ 1 ].split( /\s{2,}/ )
+                .map( label => ( { label: label.replace( DONE, `` ), done: DONE.test( label ), submit: false } ) )
+            return { at, kind: `claude`, tabs: [ ...tabs, { label: `Submit`, done: false, submit: true } ], progress: `` }
+        }
+        const ask_header = ASK_HEADER.exec( line )
+        if( ask_header ) return { at, kind: `ask`, tabs: [ { label: ask_header[ 1 ].replace( DONE, `` ), done: DONE.test( ask_header[ 1 ] ), submit: false } ], progress: `` }
 
         // Claude, one question: ` ☐ Color` is its header, not context
         const header = HEADER.exec( line )
@@ -204,8 +222,9 @@ const answer_semantics = ( options, { preview = false, review = false, editing =
     ...options.map( option => `keys:${ option.keys.join( `+` ) }` ),
 ]
 
-// The keys that move a multi-select on: Claude walks its tabs with →, OpenCode with Tab
-const NEXT_KEYS = { claude: [ `right` ], opencode: [ `tab` ] }
+// The keys that move a multi-select on: Claude walks its tabs with →, OpenCode with Tab.
+// Claude 2.1.346's lone question (`Ask · X`) has no Submit tab: → lands on its Submit row
+const NEXT_KEYS = { claude: [ `right` ], ask: [ `right`, `enter` ], opencode: [ `tab` ] }
 
 /**
  * OpenCode's Confirm tab: `Review`, one `Header: answer` line per question,
@@ -275,7 +294,7 @@ export const parse_question = ( screen = ``, agent = null ) => {
     const footer_line = lines.at( -1 )
     const footer = is_dialog_footer( footer_line )
     const claude_bar = lines.findLastIndex( line => TABS.test( line ) && MARKS.test( line ) )
-    const review = !footer && claude_bar >= 0 && OPTION.test( footer_line )
+    let review = !footer && claude_bar >= 0 && OPTION.test( footer_line )
     if( !footer && !review ) return null
     let editing = footer && EDITING.test( footer_line )
     let body = footer ? lines.slice( 0, -1 ) : lines
@@ -375,6 +394,10 @@ export const parse_question = ( screen = ``, agent = null ) => {
     // Which question this is: a tab bar, a lone header, Codex's progress row
     const bar = bar_above( body, first, opencode )
 
+    // Claude 2.1.346's Submit tab keeps the footer: its answers sit above `Submit answers`
+    const submit_tab = footer && bar.kind === `claude` && SUBMIT_ANSWERS.test( options[ 0 ].label )
+    review ||= submit_tab
+
     // Question: the nearest line above asking something, else the nearest line
     const above = body.slice( Math.max( bar.at + 1, first - 8 ), first ).filter( line => line.trim() && !RULE.test( line ) )
     const asking = above.findLast( line => line.includes( `?` ) )
@@ -390,7 +413,7 @@ export const parse_question = ( screen = ``, agent = null ) => {
             && indent( line ) === indent( asking ) && line.trim().length >= WRAPPED_MIN
         while( start - 1 > bar.at && asked_at - start < QUESTION_LINES - 1 && fits( body[ start - 1 ] ) ) start--
     }
-    const heading = review ? above[ 0 ]
+    const heading = submit_tab ? `Review your answers` : review ? above[ 0 ]
         : asking ? [ ...body.slice( start, asked_at ).map( line => line.trim() ), asking.slice( 0, asking.lastIndexOf( `?` ) + 1 ).trim() ].join( ` ` )
             : above.at( -1 )
     const text = ( heading || `` ).trim()

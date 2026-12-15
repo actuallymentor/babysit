@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.51.1 — 2026-12-15
+
+### Fixed
+- Claude 2.1.346 questions: multi-select questions show as a card and hold back queued messages again (their footer `↑/↓ to navigate · space to toggle · esc to cancel` was not read as a dialog)
+- Claude 2.1.346 questions: the new tab bar (`Ask  Database ✔   Color   Submit`) and lone-question header (`Ask · Color`) are read, so cards carry the full wrapped question and its tabs instead of only the question's last line with the tab bar as context
+- Claude 2.1.346 questions: the Submit tab reads as "Review your answers", `Type something else` is marked free text, and a lone multi-select's continue button submits it (→ then Enter)
+
 ## 2.51.0 — 2026-12-14
 
 Web 0.77.0.

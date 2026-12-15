@@ -15,6 +15,52 @@ const labels = question => question.options.map( option => option.label )
 // A pane as the monitor observes it: captured, then through the agent's screen view
 const viewed = ( agent, path ) => screen_view( agent, fixture( path ) )
 
+describe( `parse_question: Claude 2.1.346 question dialog`, () => {
+
+    const claude = get_agent( `claude` )
+    const read = name => question_of( claude, viewed( claude, `claude/ask-user-question-${ name }-2.1.346.txt` ) )
+    const tab_state = question => question.tabs.map( ( { label, done, submit } ) => `${ label }${ done ? ` ✔` : `` }${ submit ? ` (submit)` : `` }` )
+
+    test( `\`Ask  A   B   Submit\` is the tab bar: full question, no bar in context, free text marked`, () => {
+        const question = read( `tabs` )
+        expect( question.text ).toBe( `Which database should we use for the new service, considering long-term maintenance and the team experience?` )
+        expect( question.context ).toEqual( [] )
+        expect( tab_state( question ) ).toEqual( [ `Database`, `Color`, `Submit (submit)` ] )
+        expect( labels( question ) ).toEqual( [ `Postgres`, `SQLite`, `Type something else` ] )
+        expect( question.options.map( option => option.free_text ) ).toEqual( [ false, false, true ] )
+        expect( tab_state( read( `tabs-answered` ) ) ).toEqual( [ `Database ✔`, `Color`, `Submit (submit)` ] )
+    } )
+
+    test( `wrapped \`│\` question joins; multi-select footer without enter still anchors`, () => {
+        const question = read( `multi-wrapped` )
+        expect( question ).toMatchObject( { multi: true, next: [ `right` ], context: [] } )
+        expect( question.text ).toBe( `Which toppings should go on the pizza we order tonight for the whole team, keeping vegetarians and the budget in mind?` )
+    } )
+
+    test( `\`Ask · X\` lone multi-select: → lands on its Submit row, Enter submits (verified live)`, () => {
+        const question = read( `single-multi-header` )
+        expect( question ).toMatchObject( { multi: true, next: [ `right`, `enter` ] } )
+        expect( tab_state( question ) ).toEqual( [ `Toppings` ] )
+        expect( read( `single-multi-submit-row` ).options[ 0 ].checked ).toBe( true )
+    } )
+
+    test( `Submit tab keeps its footer and reads as review`, () => {
+        const question = read( `submit-tab` )
+        expect( question ).toMatchObject( { text: `Review your answers`, review: true, multi: false } )
+        expect( question.context.map( line => line.trim() ) ).toEqual( [ `Database:  Postgres`, `Color:     Red` ] )
+        expect( labels( question ) ).toEqual( [ `Submit answers`, `Cancel` ] )
+    } )
+
+    test( `every 2.1.346 shape blocks the queue as a dialog (the multi-select footer has no enter)`, () => {
+        for( const name of [ `tabs`, `multi-wrapped`, `single-multi-header`, `single-multi-submit-row`, `submit-tab` ] ) {
+            const screen = viewed( claude, `claude/ask-user-question-${ name }-2.1.346.txt` )
+            expect( shows_dialog( claude, screen ) ).toBe( true )
+            expect( assess_readiness( { agent: claude, screen, activity: agent_activity( screen, `claude` ), idle_seconds: 600 } ).blocked ).toBe( `dialog` )
+        }
+    } )
+
+} )
+
 describe( `parse_question: real panes`, () => {
 
     test( `Claude AskUserQuestion: question, options, descriptions, tabs, cursor`, () => {
@@ -229,7 +275,7 @@ describe( `parse_question: live 220x50 panes (Claude 2.1.333, Codex 0.172, OpenC
 
     test( `OpenCode editing needs the real field row, not any row under the free-text option`, () => {
         const open = fixture( `opencode/question-field-open-sidebar-1.19.6.txt` )
-        const field = /\n  ┃     Type your own answer\n/
+        const field = /\n {2}┃ {5}Type your own answer\n/
         expect( open ).toMatch( field )
         // A stray hint at the option column; the field row with no gap row before the footer
         for( const stray of [ `\n  ┃  press tab to type your own answer\n`, `\n  ┃     Type your own answer\n  ┃     Type your own answer\n  ┃  ↑↓ select  enter submit  esc dismiss\n` ] ) {
@@ -357,7 +403,7 @@ describe( `parse_question: live 220x50 panes (Claude 2.1.333, Codex 0.172, OpenC
         expect( editing( closed ) ).toBe( false )
         // Closed with the saved answer picked: OpenCode marks it ✓ (single) or [✓] (multi)
         expect( editing( typed.replace( `4. Type your own answer\n`, `4. Type your own answer ✓\n` ) ) ).toBe( false )
-        const multi = typed.replace( /  ([1-4])\. (\S)/g, `  $1. [ ] $2` ).replace( `4. [ ] Type your own answer`, `4. [✓] Type your own answer` )
+        const multi = typed.replace( / {2}([1-4])\. (\S)/g, `  $1. [ ] $2` ).replace( `4. [ ] Type your own answer`, `4. [✓] Type your own answer` )
         expect( question_of( opencode, screen_view( opencode, multi ) ) ).toMatchObject( { multi: true, editing: false } )
     } )
 
