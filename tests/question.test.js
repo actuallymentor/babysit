@@ -589,16 +589,28 @@ describe( `parse_question: live 220x50 panes (Claude 2.1.333, Codex 0.172, OpenC
         expect( find_yolo_dialog( claude_auto_continue ) ).toBeNull()
 
         // Hints are a key-stroke grammar, not a list: 2.1.346's `ctrl+x ctrl+k twice to …` stalled a YOLO session
-        // for an hour. Chord sequences of any length parse; prose before `esc to cancel` still never does
+        // for an hour. A hint starts with a named or modified key; bare letters only continue a chord
         const twice = fixture( `claude/dangerous-rm-shell-c-twice-hint-2.1.346.txt` )
         expect( find_yolo_dialog( twice ) ).toMatchObject( { question: `Do you want to proceed?`, answer: `Yes` } )
-        expect( shows_dialog( claude, twice ) ).toBe( true )
-        for( const hints of [ `ctrl+x ctrl+k twice to stop background agents`, `shift+tab to cycle`, `alt+enter to newline`, `↑/↓ to navigate`, `ctrl+x r to report unwanted prompt` ] ) {
-            expect( is_esc_footer( `${ hints } · esc to cancel` ) ).toBe( true )
-        }
-        for( const prose of [ `Usage limit reached · continuing automatically at 3pm · esc to cancel`, `Press 2 twice for more · esc to cancel` ] ) {
-            expect( is_esc_footer( prose ) ).toBe( false )
-        }
+        expect( question_of( claude, twice ) ).toMatchObject( { text: `Do you want to proceed?` } )
+        expect( agent_activity( twice, `claude` ) ).toBe( `idle` )
+
+        // A non-approving default: YOLO leaves it, readiness still holds queued text back (no yolo shortcut)
+        const declined = twice.replace( ` ❯ 1. Yes\n   2. No`, `   1. Yes\n ❯ 2. No` )
+        expect( find_yolo_dialog( declined ) ).toBeNull()
+        expect( shows_dialog( claude, declined ) ).toBe( true )
+
+        const hints = [
+            `ctrl+x ctrl+k twice to stop background agents`, `ctrl+x ctrl+k 3 times to stop`, `ctrl+x r to report unwanted prompt`,
+            `shift+tab to cycle`, `tab/shift+tab to cycle`, `ctrl+shift+x to clear`, `ctrl++ to zoom`, `ctrl+f1 to help`, `↑/↓ to navigate`,
+        ]
+        for( const hint of hints ) expect( is_esc_footer( `${ hint } · esc to cancel` ) ).toBe( true )
+
+        const prose = [
+            `Usage limit reached · continuing automatically at 3pm`, `1 to 5 minutes remaining`, `A to Z`, `I to my surprise`,
+            `end to end tests running`, `Return to dashboard`, `2 twice to continue`, `• to do`,
+        ]
+        for( const text of prose ) expect( is_esc_footer( `${ text } · esc to cancel` ) ).toBe( false )
 
         // A plain markdown numbered list without any selection cursor never parses outside OpenCode's panel
         expect( parse_question( `Open decisions:\n  1. Option A\n  2. Option B\nEnter to select · Esc to cancel`, `claude` ) ).toBeNull()

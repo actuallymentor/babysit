@@ -40,13 +40,19 @@ const FOOTER = /(?:\benter\b.*\b(?:select|submit|confirm|continue|toggle)\b|↑�
 // and Antigravity's `esc to cancel   auto · Gemini …` status bar never match
 // (2.1.346 writes its arrows `↑/↓`, `←/→` and drops `enter` from multi-select footers)
 //
-// A hint is a grammar, not a list of known hints: one or more key strokes, an
-// optional repeat word, then `to <action>`. Claude keeps adding hints
-// (`ctrl+x r`, `ctrl+x ctrl+k twice`); any chord sequence parses without a code
-// change, while prose (`Continuing automatically at 2:57pm`) has no key stroke to start
-const KEY_NAME = `(?:esc|enter|return|tab|space|backspace|delete|home|end|pgup|pgdn|[↑↓←→]+(?:/[↑↓←→]+)*|[^\\s+])`
-const KEY_STROKE = `(?:(?:ctrl|shift|alt|opt|option|meta|cmd)\\+)*${ KEY_NAME }`
-const KEY_HINT = new RegExp( `^${ KEY_STROKE }(?:\\s+${ KEY_STROKE })*(?:\\s+(?:twice|again))?\\s+to\\s+\\S`, `i` )
+// A hint is a grammar, not a list of known hints: a chord, then an optional
+// repeat (`twice`, `3 times`), then `to <action>`. Claude keeps adding hints
+// (`ctrl+x r`, `ctrl+x ctrl+k twice`); new chord sequences parse without a code change.
+//
+// The chord must START with a named or modified key: bare letters only continue
+// one (`ctrl+x r`). So prose never parses: `Continuing automatically at 2:57pm`,
+// `1 to 5 minutes`, `A to Z`, `end to end tests` all lack a leading key
+const MODIFIED = `(?:(?:ctrl|shift|alt|opt|option|meta|cmd)\\+)+[^\\s/]+`
+const NAMED = `(?:esc|enter|tab|space|[↑↓←→]+)`
+const LEAD = `(?:${ MODIFIED }|${ NAMED })(?:/(?:${ MODIFIED }|${ NAMED }))*`
+const FOLLOW = `(?:${ LEAD }|[a-z])`
+const REPEAT = `(?:twice|again|\\d+ times)`
+const KEY_HINT = new RegExp( `^${ LEAD }(?:\\s+${ FOLLOW })*(?:\\s+${ REPEAT })?\\s+to\\s+\\S`, `i` )
 const ESC_LAST = /^esc to (?:cancel|exit|go back)$/i
 
 /**

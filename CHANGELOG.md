@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.53.2 — 2026-12-15
+
+### Fixed
+- Claude 2.1.341+ permission dialogs (`tab to amend · … · esc to cancel`) read as waiting for you, not `running`, so the watchdog stops nudging into them
+- Footer key hints must start with a named or modified key (`1 to 5 minutes · esc to cancel` is not a dialog); also accept `ctrl++`, `ctrl+f1`, `tab/shift+tab`, `3 times`
+
 ## 2.53.1 — 2026-12-15
 
 ### Fixed
