@@ -1,10 +1,13 @@
 import styled from 'styled-components'
 import { repo_hue } from '../../modules/repos.js'
 
-// Soft tint in the repo's hue; the theme sets lightness and chroma (--repo-fill, --repo-ink)
+// Soft tint in the repo's hue; the theme sets lightness and chroma (--repo-fill, --repo-ink).
+// The plain fill first: browsers that refuse the oklch() line keep it
 const Pill = styled.small`
+    background: var(--soft);
     background: oklch(var(--repo-fill) ${ ( { $hue } ) => $hue });
     border-radius: 999px;
+    color: var(--muted);
     color: oklch(var(--repo-ink) ${ ( { $hue } ) => $hue });
     font-size: 0.75rem;
     font-weight: 600;
@@ -24,5 +27,5 @@ const Pill = styled.small`
  */
 export function RepoPill( { row, ...props } ) {
     if( !row?.repo ) return null
-    return <Pill $hue={ repo_hue( row.repo_key || row.repo ) } { ...props }>{ row.repo }</Pill>
+    return <Pill $hue={ repo_hue( row.repo ) } data-repo-pill="" { ...props }>{ row.repo }</Pill>
 }

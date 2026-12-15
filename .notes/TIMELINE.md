@@ -463,4 +463,4 @@
 - 2026-12-15: 2.54.0 web board drag-to-Idle snoozes 24h (web 0.80.0)
 - 2026-12-15: v2.54.0 released (PR #62 merged); chonki update pending human `babysit update`
 - 2026-12-15: Repo pill options page published (babysit artifact 2cd2077faa2b238bbff6f6a3086bd097). Picks: soft tint, name→palette of 8, every card.
-- 2026-12-15: 2.55.0 (web 0.81.0): RepoPill atom on ThreadCard + GroupCard footer; board items (after grouping) ordered by one shared repo order (my call: repo ranks by first appearance needs→working→idle so the top need stays on top; alternative was alphabetical). First built on stale 2.44.3 base, rebased onto 2.54.0 (group cards + drag-to-snooze).
+- 2026-12-15: 2.55.0 (web 0.81.0): RepoPill atom on ThreadCard + GroupCard footer; board items (after grouping) ordered by repo. Council r1 (Linus 5, Prime 7, Theo 6): repo-sorting Needs you broke its priority → Needs stays ranked, Working/Idle follow its repo order, no-need repos alphabetical; hue by repo NAME (two checkouts = one color); oklch lightness in % (iOS 16.0–16.1). First built on stale 2.44.3 base, rebased onto 2.54.0 (group cards + drag-to-snooze).

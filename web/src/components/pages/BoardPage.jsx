@@ -113,10 +113,11 @@ export function BoardColumns() {
     const model = use_model()
     const columns = Object.fromEntries( BOARD_COLUMNS.map( column => [ column, column === `needs` ? model.needs : model.board.filter( row => board_column( row ) === column ) ] ) )
 
-    // Groups first, then one repo order across columns, so a repo's cards sit at the same height everywhere
+    // Thread groups become one card, then Working and Idle follow Needs you's repo order
+    // (Needs you keeps its priority ranking), so a repo's cards come in the same relative order
     const grouped = board_items( columns, BOARD_COLUMNS )
-    const ordered = order_by_repo( BOARD_COLUMNS.map( column => grouped[ column ] ) )
-    const items = Object.fromEntries( BOARD_COLUMNS.map( ( column, index ) => [ column, ordered[ index ] ] ) )
+    const [ working, idle ] = order_by_repo( grouped.needs, [ grouped.working, grouped.idle ] )
+    const items = { ...grouped, working, idle }
 
     // What can go to Idle: lone cards in Needs you or Working that Idle will then show
     // (an escalated loop sits in Needs you with + Loops off, and would vanish instead).

@@ -14,13 +14,14 @@ const Wrap = styled.div`
     box-shadow: inset 3px 0 0 var(--accent);
     display: grid;
     gap: 0.375rem;
+    grid-template-columns: minmax(0, 1fr);
     padding: 0.625rem 0.625rem 0.75rem 0.75rem;
 
     > header { align-items: center; display: flex; gap: 0.5rem; min-height: 2rem; min-width: 0; }
     > header > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
     > header > strong { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; flex: 1; font-weight: 600; line-height: 1.3; min-width: 0; overflow: hidden; overflow-wrap: anywhere; }
     > header > small { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; }
-    > footer { display: flex; padding: 0.125rem 0.125rem 0; }
+    > footer { display: flex; min-width: 0; padding: 0.125rem 0.125rem 0; }
 `
 
 /**
@@ -41,6 +42,7 @@ export function GroupCard( { group, rows } ) {
             <Popover items={ group_menu( group, rows ) } label={ `Actions for group ${ title }` } />
         </header>
         { rows.map( row => <ThreadCard key={ row.thread_id } member row={ row } /> ) }
+        { /* No repo, no footer: an empty one would still take a row */ }
         { rows[ 0 ]?.repo && <footer><RepoPill row={ rows[ 0 ] } /></footer> }
     </Wrap>
 }
