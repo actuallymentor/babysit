@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.53.0 — 2026-12-15
+
+Web 0.79.0.
+
+### Changed
+- Web: an artifact card's **Open** now opens the page in a new tab; the new **Open here** icon keeps the in-app viewer (use it to Submit `--ask` answers)
+
 ## 2.52.0 — 2026-12-15
 
 Move a loop's next run to a time you pick; Snooze takes a typed time only. Web 0.78.0.
