@@ -39,7 +39,14 @@ const FOOTER = /(?:\benter\b.*\b(?:select|submit|confirm|continue|toggle)\b|↑�
 // segment must be a key hint, so `Continuing automatically at 2:57pm · esc to cancel`
 // and Antigravity's `esc to cancel   auto · Gemini …` status bar never match
 // (2.1.346 writes its arrows `↑/↓`, `←/→` and drops `enter` from multi-select footers)
-const KEY_HINT = /^(?:esc|enter|tab|space|shift\+tab|ctrl\+\S+(?: \S)?|[↑↓←→]+(?:\/[↑↓←→]+)*)\s+to\s+\S/i
+//
+// A hint is a grammar, not a list of known hints: one or more key strokes, an
+// optional repeat word, then `to <action>`. Claude keeps adding hints
+// (`ctrl+x r`, `ctrl+x ctrl+k twice`); any chord sequence parses without a code
+// change, while prose (`Continuing automatically at 2:57pm`) has no key stroke to start
+const KEY_NAME = `(?:esc|enter|return|tab|space|backspace|delete|home|end|pgup|pgdn|[↑↓←→]+(?:/[↑↓←→]+)*|[^\\s+])`
+const KEY_STROKE = `(?:(?:ctrl|shift|alt|opt|option|meta|cmd)\\+)*${ KEY_NAME }`
+const KEY_HINT = new RegExp( `^${ KEY_STROKE }(?:\\s+${ KEY_STROKE })*(?:\\s+(?:twice|again))?\\s+to\\s+\\S`, `i` )
 const ESC_LAST = /^esc to (?:cancel|exit|go back)$/i
 
 /**

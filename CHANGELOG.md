@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.53.1 — 2026-12-15
+
+### Fixed
+- YOLO answers Claude 2.1.346 dialogs whose footer reads `… · ctrl+x ctrl+k twice to stop background agents · esc to cancel` (the prompt stalled sessions; web question cards missed it too). Footer key hints now parse as a key-stroke grammar, so new chord hints need no code change
+
 ## 2.53.0 — 2026-12-15
 
 Web 0.79.0.

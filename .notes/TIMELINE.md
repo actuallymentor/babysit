@@ -457,3 +457,4 @@
 - 2026-12-15: v2.52.0 released (PR #59 merged as c46ad3b): loop move-next-run, field-only Snooze, server load popover fix.
 - 2026-12-13: PR #54 (shipped as 2.53.0 / web 0.79.0 via monstermerge 2026-12-15): thread artifact card Open → new tab by default; Open here icon = in-app viewer (needed for --ask Submit). Ask card's Open page still uses the viewer.
 - 2026-12-15: Monstermerge of PRs #53 (server-load design study, notes only) + #54 (artifact Open → new tab) onto main 2.52.0; #54 renumbered 2.53.0 / web 0.79.0 (it carried 2.51.0). Pushed as 6c0a8fa. No open issues closed (none resolved by these PRs).
+- 2026-12-15: 2.53.1 — YOLO missed Claude 2.1.346 dialog (new chord footer hint); KEY_HINT rewritten as grammar; live stuck dialog in 'reasoning for benchmarks' session accepted by hand.

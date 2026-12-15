@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 
-import { CUT_MARK, parse_question } from '../src/agents/question.js'
+import { CUT_MARK, is_esc_footer, parse_question } from '../src/agents/question.js'
 import { assess_readiness, interruptible, needs_of, question_of, shows_dialog } from '../src/threads/readiness.js'
 import { agent_activity } from '../src/babysit/activity.js'
 import { get_agent } from '../src/agents/index.js'
@@ -587,6 +587,18 @@ describe( `parse_question: live 220x50 panes (Claude 2.1.333, Codex 0.172, OpenC
         expect( shows_dialog( claude, claude_341 ) ).toBe( true )
         expect( find_yolo_dialog( claude_341 ) ).toMatchObject( { question: `Do you want to proceed?`, answer: `Yes` } )
         expect( find_yolo_dialog( claude_auto_continue ) ).toBeNull()
+
+        // Hints are a key-stroke grammar, not a list: 2.1.346's `ctrl+x ctrl+k twice to …` stalled a YOLO session
+        // for an hour. Chord sequences of any length parse; prose before `esc to cancel` still never does
+        const twice = fixture( `claude/dangerous-rm-shell-c-twice-hint-2.1.346.txt` )
+        expect( find_yolo_dialog( twice ) ).toMatchObject( { question: `Do you want to proceed?`, answer: `Yes` } )
+        expect( shows_dialog( claude, twice ) ).toBe( true )
+        for( const hints of [ `ctrl+x ctrl+k twice to stop background agents`, `shift+tab to cycle`, `alt+enter to newline`, `↑/↓ to navigate`, `ctrl+x r to report unwanted prompt` ] ) {
+            expect( is_esc_footer( `${ hints } · esc to cancel` ) ).toBe( true )
+        }
+        for( const prose of [ `Usage limit reached · continuing automatically at 3pm · esc to cancel`, `Press 2 twice for more · esc to cancel` ] ) {
+            expect( is_esc_footer( prose ) ).toBe( false )
+        }
 
         // A plain markdown numbered list without any selection cursor never parses outside OpenCode's panel
         expect( parse_question( `Open decisions:\n  1. Option A\n  2. Option B\nEnter to select · Esc to cancel`, `claude` ) ).toBeNull()
