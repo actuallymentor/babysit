@@ -550,7 +550,7 @@ export const create_dispatcher = ( {
         case `queue`: {
             // Never create a queue for a thread nobody knows
             if( !known_thread( request.thread_id ) ) refuse( `Unknown thread` )
-            const body = Object.fromEntries( [ `op`, `item`, `item_id`, `to`, `resolution` ].filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
+            const body = Object.fromEntries( [ `op`, `item`, `item_id`, `to`, `resolution`, `at` ].filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
             edit_queue( request.thread_id, body, { source: `web`, now, root: threads_root, asks_root } )
             return { message: `Queue updated`, ref: { thread_id: request.thread_id } }
         }

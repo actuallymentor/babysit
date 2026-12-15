@@ -82,13 +82,17 @@ export const KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c`, `left`, `ri
 export const is_key = key => is_one_of( key, KEYS ) || is_char_key( key )
 export const is_char_key = key => typeof key === `string` && [ ...key ].length === 1 && !UNSAFE_INPUT_TEXT.test( key ) && !/[\t\n]/.test( key )
 
-export const QUEUE_OPS = [ `add`, `update`, `remove`, `move`, `pause`, `resume`, `clear`, `ack_uncertain`, `run_loop` ]
+export const QUEUE_OPS = [ `add`, `update`, `remove`, `move`, `pause`, `resume`, `clear`, `ack_uncertain`, `run_loop`, `move_loop` ]
 export const QUEUE_TRIGGERS = [ `idle`, `at`, `repeat` ]
 // now = a person's Send now: skips the idle settle and unreadable screens, never a dialog
 export const QUEUE_BUSY = [ `wait`, `interrupt`, `now` ]
 export const QUEUE_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
 // A repeat item's own wait after idle (seconds): 30s to a day
 export const LOOP_IDLE_RANGE = [ 30, 86_400 ]
+// The furthest a loop's next run can be moved (`move_loop`)
+export const MAX_LOOP_MOVE_MS = 7 * 86_400_000
+// Browser and host clocks may disagree this much on a moved loop's time
+export const CLOCK_SLACK_MS = 60_000
 
 export const HOST_KINDS = [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link` ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
@@ -282,6 +286,8 @@ export const validate_queue_op = body => {
     if( [ `remove`, `move`, `ack_uncertain`, `run_loop` ].includes( body.op ) && !is_identifier( body.item_id ) ) fail( `Invalid queue item id` )
     if( body.op === `move` && ( !Number.isInteger( body.to ) || body.to < 0 || body.to >= MAX_QUEUE_ITEMS ) ) fail( `Invalid queue position` )
     if( body.op === `ack_uncertain` && !is_one_of( body.resolution, [ `resend`, `drop` ] ) ) fail( `Choose resend or drop` )
+    // The loop's next run at a time of your choosing; null goes back to its usual wait
+    if( body.op === `move_loop` && body.at !== null ) checked_time( body.at )
 
     return body
 
@@ -297,6 +303,7 @@ const QUEUE_OP_KEYS = {
     clear: [ [ `op` ], [] ],
     ack_uncertain: [ [ `op`, `item_id`, `resolution` ], [] ],
     run_loop: [ [ `op`, `item_id` ], [] ],
+    move_loop: [ [ `op`, `at` ], [] ],
 }
 
 // ── Prefs ───────────────────────────────────────────────────────────
@@ -521,7 +528,7 @@ const HOST_SHAPES = {
     prefs: [ [ `patch` ], [] ],
     notify: [ [ `thread_id`, `level` ], [] ],
     ask: [ [ `ask_id`, `op` ], [ `text`, `deliver` ] ],
-    queue: [ [ `thread_id`, `op` ], [ `item`, `item_id`, `to`, `resolution` ] ],
+    queue: [ [ `thread_id`, `op` ], [ `item`, `item_id`, `to`, `resolution`, `at` ] ],
     artifact: [ [ `artifact_id`, `op` ], [ `payload`, `version`, `expiry` ] ],
     public_link: [ [ `public_id`, `op` ], [] ],
 }

@@ -12,7 +12,7 @@ const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
-/** The hour presets and date-only input land on. */
+/** The hour date-only input (`tomorrow`, `fri`) lands on. */
 export const MORNING = 9
 
 /** The furthest a snooze can reach; the host clamps to the same. */
@@ -47,18 +47,6 @@ const at_day = ( now, offset, hour = MORNING, minute = 0 ) => {
 
 // Days until the next given weekday, strictly after today (Monday on a Monday = next week)
 const days_until = ( now, weekday ) => ( weekday - new Date( now ).getDay() + 6 ) % 7 + 1
-
-/**
- * The quick choices: two durations, two mornings.
- * @param {number} [now=Date.now()] - Epoch ms
- * @returns {{ id: string, label: string, at: number }[]}
- */
-export const presets = ( now = Date.now() ) => [
-    { id: `1h`, label: `1 hour`, at: now + HOUR },
-    { id: `3h`, label: `3 hours`, at: now + 3 * HOUR },
-    { id: `tomorrow`, label: `Tomorrow`, at: at_day( now, 1 ) },
-    { id: `monday`, label: `Monday`, at: at_day( now, days_until( now, 1 ) ) },
-]
 
 /** Hours and minutes in the viewer's own format: `14:00`, or `2:00 PM` (no leading zero). */
 export const clock = at => new Date( at ).toLocaleTimeString( [], { hour: `numeric`, minute: `2-digit` } )
@@ -158,19 +146,22 @@ const resolve = ( text, now ) => {
 }
 
 /**
- * Read what someone typed as a snooze end: a duration (`2h`, `in 3 days`) or
- * a moment (`tomorrow`, `fri 14:00`, `18:30`, `tonight`). A bare time already
- * past today means tomorrow; a named day that has passed (`today 8:00` at
- * noon, `tonight` at 21:00) is `past`, not quietly moved.
+ * Read what someone typed as a time ahead (a snooze end, a loop's next run):
+ * a duration (`2h`, `in 3 days`) or a moment (`tomorrow`, `fri 14:00`,
+ * `18:30`, `tonight`). A bare time already past today means tomorrow; a named
+ * day that has passed (`today 8:00` at noon, `tonight` at 21:00) is `past`,
+ * not quietly moved.
  * @param {string} input - What was typed
  * @param {number} [now=Date.now()] - Epoch ms
- * @returns {{ at: number|null, past: boolean }} `at` only when it reads, is ahead and within MAX_SNOOZE_MS
+ * @param {number} [max_ms=MAX_SNOOZE_MS] - The furthest ahead it may land
+ * @returns {{ at: number|null, past: boolean, far: boolean }} `at` only when it reads, is ahead and within max_ms
  */
-export const read_until = ( input, now = Date.now() ) => {
+export const read_until = ( input, now = Date.now(), max_ms = MAX_SNOOZE_MS ) => {
     const at = resolve( String( input || `` ).trim().toLowerCase().replace( /^(in|for|until|till|til)\s+/, `` ).replace( /\s+at\s+/, ` ` ), now )
-    if( at === null || !Number.isFinite( at ) ) return { at: null, past: false }
-    if( at <= now ) return { at: null, past: true }
-    return { at: at - now <= MAX_SNOOZE_MS ? at : null, past: false }
+    if( at === null || !Number.isFinite( at ) ) return { at: null, past: false, far: false }
+    if( at <= now ) return { at: null, past: true, far: false }
+    const far = at - now > max_ms
+    return { at: far ? null : at, past: false, far }
 }
 
 /** read_until's time alone: epoch ms, or null. */

@@ -44,6 +44,8 @@ export const normalize_queue_item = item => ( {
     // The loop's own wait after idle (null: the launch default) and a pending Run now
     idle_s: item?.trigger === `repeat` && Number.isInteger( item?.idle_s ) ? item.idle_s : null,
     run_now: item?.trigger === `repeat` && item?.run_now === true,
+    // The loop's next run, moved to a chosen time (null: its usual wait)
+    next_at: item?.trigger === `repeat` && Number.isFinite( Date.parse( item?.next_at ) ) ? item.next_at : null,
     // Next === step of a multi-step item (0 = the first)
     segment: Number.isInteger( item?.segment ) && item.segment > 0 ? item.segment : 0,
 } )
@@ -165,6 +167,10 @@ export const normalize_session = raw => {
             loop_at: Number.isFinite( Date.parse( queue.loop_at ) ) ? queue.loop_at : null,
             loop_idle_s: Number.isInteger( queue.loop_idle_s ) && queue.loop_idle_s > 0 ? queue.loop_idle_s : null,
             items: list( queue.items ).map( normalize_queue_item ),
+            // A loop item to move, and its moved time (summaries; detail derives both from items)
+            // Only a pending loop moves: the host refuses one that's sending or unsure
+            repeat: queue.repeat === true || list( queue.items ).some( item => item?.trigger === `repeat` && item.state === `pending` ),
+            moved_to: [ queue.moved_to, list( queue.items ).find( item => item?.trigger === `repeat` )?.next_at ].find( value => Number.isFinite( Date.parse( value ) ) ) || null,
             count: Number.isFinite( queue.count ) ? queue.count : list( queue.items ).length,
             uncertain: Number.isFinite( queue.uncertain ) ? queue.uncertain : list( queue.items ).filter( item => item?.state === `uncertain` ).length,
             detailed: Array.isArray( queue.items ),

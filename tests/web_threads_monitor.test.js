@@ -267,6 +267,34 @@ describe( `thread runtime row facts`, () => {
         expect( runtime.state().queue.loop_at ).toBe( null )
     } )
 
+    it( `a moved loop counts down to its time, and to nothing while busy`, () => {
+        let now = Date.parse( `2026-11-30T12:00:00Z` )
+        const store = { root: join( dir, `threads` ) }
+        mutate_queue( `t-moved`, queue => ( { ...queue, items: [
+            { id: `loop`, text: `Keep going`, trigger: `repeat`, busy: `wait`, state: `pending`, source: `loop` },
+        ] } ), store )
+        const runtime = create_thread_runtime( {
+            session: { babysit_id: `b-moved`, thread_id: `t-moved`, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers: [ `loop` ] },
+            agent: get_agent( `claude` ), config: { idle_timeout_s: 300 }, rules: [], workspace: join( dir, `repo` ),
+            deps: { now: () => now, store, asks_store: { root: join( dir, `asks` ) }, bridge_directory: join( dir, `bridge` ), run_python: null, model: null, settings: { enabled: false } },
+        } )
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        now += 60_000
+
+        // Three hours out: the ring spans the whole idle stretch up to it
+        expect( runtime.queue( { op: `move_loop`, at: `2026-11-30T15:00:00.000Z` } ) ).toBe( `Loop moved` )
+        expect( runtime.state().queue ).toMatchObject( { loop_at: `2026-11-30T15:00:00.000Z`, loop_idle_s: 3 * 3_600 } )
+
+        // Busy: no countdown, the usual wait for the field's placeholder
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `running` } )
+        expect( runtime.state().queue ).toMatchObject( { loop_at: null, loop_idle_s: 300 } )
+
+        // Back to the usual wait
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        expect( runtime.queue( { op: `move_loop`, at: null } ) ).toBe( `Loop back to its usual wait` )
+        expect( runtime.state().queue ).toMatchObject( { loop_at: `2026-11-30T12:06:00.000Z`, loop_idle_s: 300 } )
+    } )
+
     it( `a multi-step loop's later step counts down only the settle`, () => {
         const store = { root: join( dir, `threads` ) }
         mutate_queue( `t-steps`, queue => ( { ...queue, items: [
@@ -553,8 +581,11 @@ describe( `archived thread launched again`, () => {
 
     it( `drops the archive mark and lifts archive's queue pause on start (terminal resume)`, () => {
         const store = { root: join( dir, `threads` ) }
+        mutate_queue( `t9`, () => ( { items: [ { id: `loop`, text: `Go on`, trigger: `repeat`, source: `loop`, state: `pending`, next_at: new Date( Date.now() + 3_600_000 ).toISOString() } ] } ), store )
         archive_thread( `t9`, store )
         expect( read_queue( `t9`, store ).paused ).toBe( true )
+        // A moved loop time doesn't outlive the archive: back to the usual wait
+        expect( read_queue( `t9`, store ).items[ 0 ].next_at ).toBeUndefined()
         const { runtime } = runtime_for( { babysit_id: `b9`, thread_id: `t9`, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers: [] } )
         runtime.start()
         expect( read_thread_meta( `t9`, store ).archived ).toBeUndefined()

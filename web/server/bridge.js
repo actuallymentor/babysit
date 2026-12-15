@@ -148,6 +148,8 @@ const normalize_queue = queue => {
             ...thread_meta( item ),
             ...item.trigger === `repeat` && Number.isInteger( item.idle_s ) && item.idle_s > 0 && item.idle_s <= 86_400 ? { idle_s: item.idle_s } : {},
             ...item.trigger === `repeat` && item.run_now === true ? { run_now: true } : {},
+            // The loop's next run, moved to a time of your choosing
+            ...item.trigger === `repeat` && iso_time( item.next_at ) ? { next_at: iso_time( item.next_at ) } : {},
             // The next === step, so Run now can preview the right one
             ...Number.isSafeInteger( item.segment ) && item.segment > 0 ? { segment: item.segment } : {},
         } ) ),
@@ -259,7 +261,8 @@ const state_summary = state => ( {
     needs: state.needs,
     question: state.question,
     loop: state.loop,
-    queue: { count: state.queue.items.length, paused: state.queue.paused, next_at: state.queue.next_at, loop_at: state.queue.loop_at, loop_idle_s: state.queue.loop_idle_s, uncertain: state.queue.items.filter( item => item.state === `uncertain` ).length },
+    // `repeat`: a loop item to move (row menu); `moved_to`: its chosen next run, if any
+    queue: { count: state.queue.items.length, paused: state.queue.paused, next_at: state.queue.next_at, loop_at: state.queue.loop_at, loop_idle_s: state.queue.loop_idle_s, uncertain: state.queue.items.filter( item => item.state === `uncertain` ).length, repeat: state.queue.items.some( item => item.trigger === `repeat` && item.state === `pending` ), moved_to: state.queue.items.find( item => item.trigger === `repeat` )?.next_at || null },
     ready: state.ready,
     repo_key: state.repo_key,
     forked_from: state.forked_from,
@@ -501,7 +504,7 @@ export class BridgeStore {
      * @param {string} capability - Capability name, e.g. `keys`
      */
     require_capability( session, capability ) {
-        const what = { queue: `the message queue`, keys: `key presses`, typing: `typing into the terminal`, report: `status reports` }[ capability ] || `attachments`
+        const what = { queue: `the message queue`, keys: `key presses`, typing: `typing into the terminal`, report: `status reports`, loop_move: `moving the loop's next run` }[ capability ] || `attachments`
         if( !session.capabilities.includes( capability ) ) throw http_error( restart_notice( what ), 409 )
     }
 
@@ -526,13 +529,15 @@ export class BridgeStore {
      * Run one queue operation on a live launch.
      * @param {Object} options
      * @param {Object} options.session - Normalized session state
-     * @param {Object} options.operation - `{ op, item?, item_id?, to?, resolution? }`
+     * @param {Object} options.operation - `{ op, item?, item_id?, to?, resolution?, at? }`
      * @param {string} [options.request_id] - Client operation id
      */
     queue_op( { session, operation, request_id } ) {
         this.require_capability( session, `queue` )
-        const { op, item, item_id, to, resolution } = operation || {}
-        const fields = Object.fromEntries( Object.entries( { op, item, item_id, to, resolution } ).filter( ( [ , value ] ) => value !== undefined ) )
+        const { op, item, item_id, to, resolution, at } = operation || {}
+        // Moving the loop's next run needs a monitor that knows next_at
+        if( op === `move_loop` ) this.require_capability( session, `loop_move` )
+        const fields = Object.fromEntries( Object.entries( { op, item, item_id, to, resolution, at } ).filter( ( [ , value ] ) => value !== undefined ) )
 
         return this.queue( session, { kind: `queue`, ...fields }, { request_id } )
     }

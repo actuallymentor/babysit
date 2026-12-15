@@ -123,14 +123,8 @@ const Card = styled.div`
     box-shadow: 0 10px 28px rgb(0 0 0 / 18%);
     bottom: ${ ( { $rail } ) => $rail ? `0.5rem` : `calc(100% + 0.375rem)` };
     color: var(--text);
-    display: grid;
     font-size: 0.8125rem;
-    gap: 0.625rem;
     left: ${ ( { $rail } ) => $rail ? `calc(100% + 0.5rem)` : `0.5rem` };
-    max-height: calc(100dvh - 1rem);
-    overflow-y: auto;
-    overscroll-behavior-y: contain;
-    padding: 0.75rem 0.875rem;
     position: absolute;
     right: ${ ( { $rail } ) => $rail ? `auto` : `0.5rem` };
     width: ${ ( { $rail } ) => $rail ? `17.5rem` : `auto` };
@@ -147,6 +141,19 @@ const Card = styled.div`
         top: ${ ( { $rail } ) => $rail ? `0` : `100%` };
         width: ${ ( { $rail } ) => $rail ? `1rem` : `auto` };
     }
+`
+
+// The card's content scrolls here, never the card itself: the hover bridge
+// above sits outside the card and would otherwise add a scroll in both axes
+const CardBody = styled.div`
+    border-radius: inherit;
+    display: grid;
+    gap: 0.625rem;
+    max-height: calc(100dvh - 1rem);
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding: 0.75rem 0.875rem;
 `
 
 const CardHead = styled.div`
@@ -294,57 +301,59 @@ function DetailsPopover( { id, system, rows, rail = false, open_system, cancel_c
         role="dialog"
         tabIndex={ -1 }
     >
-        <CardHead>
-            <strong>{ system.hostname ? `Server · ${ system.hostname }` : `Server` }</strong>
-            { age && <small>{ stale ? `Stale · ${ age }` : `Updated ${ age }` }</small> }
-        </CardHead>
+        <CardBody>
+            <CardHead>
+                <strong>{ system.hostname ? `Server · ${ system.hostname }` : `Server` }</strong>
+                { age && <small>{ stale ? `Stale · ${ age }` : `Updated ${ age }` }</small> }
+            </CardHead>
 
-        <Metrics>
-            { system.cpu && <Metric>
-                <MetricHead>
-                    <span><Cpu aria-hidden="true" strokeWidth={ 1.5 } />CPU</span>
-                    <span>{ [ Number.isFinite( system.cpu.percent ) && format_percent( system.cpu.percent ), load_text ].filter( Boolean ).join( ` · ` ) }</span>
-                </MetricHead>
-                { Number.isFinite( system.cpu.percent ) && <Track $level={ system_metric_level( `cpu`, system.cpu.percent ) } $percent={ system.cpu.percent }><i /></Track> }
-            </Metric> }
+            <Metrics>
+                { system.cpu && <Metric>
+                    <MetricHead>
+                        <span><Cpu aria-hidden="true" strokeWidth={ 1.5 } />CPU</span>
+                        <span>{ [ Number.isFinite( system.cpu.percent ) && format_percent( system.cpu.percent ), load_text ].filter( Boolean ).join( ` · ` ) }</span>
+                    </MetricHead>
+                    { Number.isFinite( system.cpu.percent ) && <Track $level={ system_metric_level( `cpu`, system.cpu.percent ) } $percent={ system.cpu.percent }><i /></Track> }
+                </Metric> }
 
-            { system.memory && Number.isFinite( system.memory.percent ) && <Metric>
-                <MetricHead>
-                    <span><MemoryStick aria-hidden="true" strokeWidth={ 1.5 } />RAM</span>
-                    <span>{ format_percent( system.memory.percent ) } · { format_memory( system.memory.used_bytes ) } / { format_memory( system.memory.total_bytes ) }</span>
-                </MetricHead>
-                <Track $level={ system_metric_level( `memory`, system.memory.percent ) } $percent={ system.memory.percent }><i /></Track>
-            </Metric> }
+                { system.memory && Number.isFinite( system.memory.percent ) && <Metric>
+                    <MetricHead>
+                        <span><MemoryStick aria-hidden="true" strokeWidth={ 1.5 } />RAM</span>
+                        <span>{ format_percent( system.memory.percent ) } · { format_memory( system.memory.used_bytes ) } / { format_memory( system.memory.total_bytes ) }</span>
+                    </MetricHead>
+                    <Track $level={ system_metric_level( `memory`, system.memory.percent ) } $percent={ system.memory.percent }><i /></Track>
+                </Metric> }
 
-            { system.swap && Number.isFinite( system.swap.percent ) && <Metric>
-                <MetricHead>
-                    <span><Server aria-hidden="true" strokeWidth={ 1.5 } />Swap</span>
-                    <span>{ format_percent( system.swap.percent ) } · { format_memory( system.swap.used_bytes ) } / { format_memory( system.swap.total_bytes ) }</span>
-                </MetricHead>
-                <Track $level={ system_metric_level( `swap`, system.swap.percent ) } $percent={ system.swap.percent }><i /></Track>
-            </Metric> }
+                { system.swap && Number.isFinite( system.swap.percent ) && <Metric>
+                    <MetricHead>
+                        <span><Server aria-hidden="true" strokeWidth={ 1.5 } />Swap</span>
+                        <span>{ format_percent( system.swap.percent ) } · { format_memory( system.swap.used_bytes ) } / { format_memory( system.swap.total_bytes ) }</span>
+                    </MetricHead>
+                    <Track $level={ system_metric_level( `swap`, system.swap.percent ) } $percent={ system.swap.percent }><i /></Track>
+                </Metric> }
 
-            { system.disk && Number.isFinite( system.disk.percent ) && <Metric>
-                <MetricHead>
-                    <span><HardDrive aria-hidden="true" strokeWidth={ 1.5 } />Disk</span>
-                    <span>{ format_percent( system.disk.percent ) } · { disk_size( system.disk.free_bytes ) } free</span>
-                </MetricHead>
-                <Track $level={ system_metric_level( `disk`, system.disk.percent ) } $percent={ system.disk.percent }><i /></Track>
-            </Metric> }
-        </Metrics>
+                { system.disk && Number.isFinite( system.disk.percent ) && <Metric>
+                    <MetricHead>
+                        <span><HardDrive aria-hidden="true" strokeWidth={ 1.5 } />Disk</span>
+                        <span>{ format_percent( system.disk.percent ) } · { disk_size( system.disk.free_bytes ) } free</span>
+                    </MetricHead>
+                    <Track $level={ system_metric_level( `disk`, system.disk.percent ) } $percent={ system.disk.percent }><i /></Track>
+                </Metric> }
+            </Metrics>
 
-        { ( storage_parts.length > 0 || top.length > 0 ) && <SubList>
-            { storage_parts.length > 0 && <p>{ storage_parts.join( ` · ` ) }</p> }
-            { top.map( row => <div key={ row.thread_id }>
-                <span>{ row.title || row.name }</span>
-                <span>{ container_label( row.session.container ) }</span>
-            </div> ) }
-        </SubList> }
+            { ( storage_parts.length > 0 || top.length > 0 ) && <SubList>
+                { storage_parts.length > 0 && <p>{ storage_parts.join( ` · ` ) }</p> }
+                { top.map( row => <div key={ row.thread_id }>
+                    <span>{ row.title || row.name }</span>
+                    <span>{ container_label( row.session.container ) }</span>
+                </div> ) }
+            </SubList> }
 
-        <CardFoot>
-            { !touch && <small>{ rail ? `Click for full view` : `Click pill for full view` }</small> }
-            <SystemLink onClick={ open_system } type="button">Settings → System<ArrowRight aria-hidden="true" strokeWidth={ 1.5 } /></SystemLink>
-        </CardFoot>
+            <CardFoot>
+                { !touch && <small>{ rail ? `Click for full view` : `Click pill for full view` }</small> }
+                <SystemLink onClick={ open_system } type="button">Settings → System<ArrowRight aria-hidden="true" strokeWidth={ 1.5 } /></SystemLink>
+            </CardFoot>
+        </CardBody>
     </Card>
 
 }

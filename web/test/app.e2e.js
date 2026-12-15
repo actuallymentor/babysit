@@ -423,6 +423,38 @@ try {
         assert.equal( await page.$( `#queue-panel button[aria-label="Run loop now"]` ), null )
     } )
 
+    await step( `move the loop's next run: thread menu → typed time, then the badge → Usual wait`, async () => {
+        await go( page, `/t/th-wait` )
+        // Thread menu: Move next loop run… opens the typed field (a pending Run now gives way)
+        await page.waitForSelector( `[aria-label="Thread actions"]` )
+        await page.click( `[aria-label="Thread actions"]` )
+        await click_menu( page, `[role="menu"] [data-group="Organise"]` )
+        await click_menu( page, `[role=menu] [data-item="loop-move"]` )
+        await page.waitForSelector( `dialog[open] #loop-move-when` )
+        // Focus lands in the field: type straight away. Past the week's reach: no Move
+        await page.waitForFunction( () => document.activeElement?.id === `loop-move-when` )
+        await page.keyboard.type( `2 weeks` )
+        await page.waitForFunction( () => document.querySelector( `dialog[open] p[aria-live]` )?.textContent.includes( `A week ahead at most` ) )
+        assert.ok( await page.$eval( `dialog[open] button[type="submit"]`, button => button.disabled ) )
+        for( let left = `2 weeks`.length; left > 0; left-- ) await page.keyboard.press( `Backspace` )
+        await page.type( `#loop-move-when`, `2h` )
+        await page.waitForFunction( () => document.querySelector( `dialog[open] p[aria-live]` )?.textContent.includes( `Next run` ) )
+        await page.keyboard.press( `Enter` )
+        const moved = await posted( request => request.body?.op === `move_loop` && request.body.at )
+        assert.ok( Math.abs( Date.parse( moved.body.at ) - Date.now() - 2 * 3_600_000 ) < 60_000, `2 hours from now` )
+
+        // The queue badge counts down to it and opens the same field, with Usual wait
+        if( !await page.$( `#queue-panel` ) ) await page.click( `button[aria-controls="queue-panel"]` )
+        await page.waitForSelector( `#queue-panel [data-loop-next]` )
+        await page.waitForFunction( () => /next in (1h|2h)/.test( document.querySelector( `#queue-panel [data-loop-next]` )?.textContent ) )
+        await page.click( `#queue-panel [data-loop-next]` )
+        await page.waitForSelector( `[role="dialog"] #loop-move-when` )
+        await page.waitForFunction( () => document.activeElement?.id === `loop-move-when` )
+        await page.evaluate( () => [ ...document.querySelectorAll( `[role="dialog"] button` ) ].find( button => button.textContent === `Usual wait` ).click() )
+        await posted( request => request.body?.op === `move_loop` && request.body.at === null )
+        assert.equal( await page.$( `[role="dialog"] #loop-move-when` ), null )
+    } )
+
     await step( `composer history: ↑/↓ walk sent messages and restore the draft`, async () => {
         // Fresh composer: earlier steps' sends from this page would be recallable too
         await go( page, `/` )
@@ -2903,15 +2935,17 @@ try {
         await fallback.close()
     } )
 
-    await step( `snooze: right-click → Snooze ▸ → Idle with a chip, chip unsnoozes, Pick time… parses, wakes on top, opening clears`, async () => {
+    await step( `snooze: right-click → Snooze… → typed time → Idle with a chip, chip unsnoozes, wakes on top, opening clears`, async () => {
         const page = await open_page( { width: 1400 } )
         await go( page, `/` )
         await page.waitForSelector( `[aria-label="Needs you"] [data-thread="th-question"]` )
 
-        // Right-click a board card → Snooze ▸ → 1 hour
+        // Right-click a board card → Snooze… → a typed hour (no presets: the field is the menu)
         await context_menu( page, `[aria-label="Needs you"] [data-thread="th-question"]` )
         await click_menu( page, `[role=menu] [data-item="snooze"]` )
-        await click_menu( page, `[role=menu] [data-item="snooze-1h"]` )
+        await page.waitForSelector( `#snooze-when` )
+        await page.type( `#snooze-when`, `1h` )
+        await page.keyboard.press( `Enter` )
         const set = await posted( request => request.body?.kind === `prefs` && request.body.patch?.snooze?.[ `th-question` ] )
         const until = Date.parse( set.body.patch.snooze[ `th-question` ].until )
         assert.ok( Math.abs( until - Date.now() - 3_600_000 ) < 60_000, `1 hour from now` )
@@ -2929,10 +2963,10 @@ try {
         await click_menu( page, `[role=menu] [data-item="unsnooze"]` )
         await page.waitForSelector( `[aria-label="Needs you"] [data-thread="th-question"]` )
 
-        // Pick time…: typed text reads back live, Enter snoozes
+        // Typed text reads back live, Enter snoozes
         await context_menu( page, `[aria-label="Needs you"] [data-thread="th-question"]` )
         await click_menu( page, `[role=menu] [data-item="snooze"]` )
-        await click_menu( page, `[role=menu] [data-item="snooze-pick"]` )
+        await page.waitForSelector( `#snooze-when` )
         await page.type( `#snooze-when`, `3h` )
         await page.waitForFunction( () => document.querySelector( `dialog[open] p[aria-live]` )?.textContent.includes( `in 3h` ) )
         await page.keyboard.press( `Enter` )
@@ -2978,6 +3012,11 @@ try {
         await page.waitForSelector( `[data-server-load-popover]` )
         const pop_text = await page.$eval( `[data-server-load-popover]`, el => el.textContent )
         assert.ok( pop_text.includes( `chonki` ) && pop_text.includes( `load 1.4` ) && pop_text.includes( `Swap` ) && pop_text.includes( `free` ), `popover details: ${ pop_text }` )
+        // Fits without scrolling either way: the hover bridge outside the card must not add scroll room
+        const overflow = await page.$$eval( `[data-server-load-popover], [data-server-load-popover] *`, nodes => nodes
+            .filter( node => /auto|scroll/.test( getComputedStyle( node ).overflowX + getComputedStyle( node ).overflowY ) )
+            .filter( node => node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth ).length )
+        assert.equal( overflow, 0, `server load card scrolls` )
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `[data-server-load-popover]` ) )
 

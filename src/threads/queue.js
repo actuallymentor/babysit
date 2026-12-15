@@ -3,7 +3,7 @@ import { join } from 'path'
 
 import { mark_asks_dropped, read_asks } from '../asks/store.js'
 import { ASKS_DIR, THREADS_DIR } from '../utils/paths.js'
-import { MAX_QUEUE_ITEMS, validate_queue_item, validate_queue_op } from '../web_bridge/protocol.js'
+import { CLOCK_SLACK_MS, MAX_LOOP_MOVE_MS, MAX_QUEUE_ITEMS, validate_queue_item, validate_queue_op } from '../web_bridge/protocol.js'
 import { mutate_json_store, read_json_store } from '../web_host/json_store.js'
 import { read_thread_meta, thread_dir } from './journal.js'
 
@@ -11,11 +11,14 @@ import { read_thread_meta, thread_dir } from './journal.js'
  * A thread's message queue. One document per thread, shared by the monitor
  * (delivery), the dispatcher (dormant threads), the CLI and asks.
  *
- *   { rev, seeded, paused, dropped?, items: [{ id, text, trigger, at?, busy, state, source, created_at, sent_at?, segment?, idle_s?, run_now?, meta? }] }
+ *   { rev, seeded, paused, dropped?, items: [{ id, text, trigger, at?, busy, state, source, created_at, sent_at?, segment?, idle_s?, run_now?, next_at?, meta? }] }
  *
  * A repeat item may carry its own `idle_s` (else the launch's loop timeout);
  * `run_now` (the web's Run now, op `run_loop`) lets it go at the next settled
- * idle, once; a pause, new text or a new trigger cancels it.
+ * idle, once; a pause, new text or a new trigger cancels it. `next_at` (op
+ * `move_loop`) moves its next run to a time: it goes then, or at the first
+ * settled idle after, once; then the usual wait again. Run now, new text or a
+ * new trigger cancels it; a pause only holds it.
  *
  * States: pending → sending (persisted before typing) → removed on delivery
  * (repeat items return to pending). A LOOP.md / yaml text with `===` steps
@@ -122,10 +125,13 @@ export const apply_queue_op = ( queue, body, { source = `web`, now = Date.now } 
         if( next.idle_s && next.trigger !== `repeat` ) throw new Error( `Only the loop has its own wait` )
         // null resets the loop's wait to the launch default
         if( !next.idle_s ) delete next.idle_s
-        // New words or a new trigger is a new plan: a pending Run now is off (a new wait keeps it)
-        if( fields.text !== undefined || fields.trigger !== undefined ) delete next.run_now
-        // New text, new steps: start again from the first (a new wait keeps the step)
-        if( fields.text !== undefined || fields.trigger !== undefined ) delete next.segment
+        // New words or a new trigger is a new plan: a pending Run now or moved time is off,
+        // and new steps start again from the first (a new wait keeps all three)
+        if( fields.text !== undefined || fields.trigger !== undefined ) {
+            delete next.run_now
+            delete next.next_at
+            delete next.segment
+        }
         validate_queue_item( { id, text: next.text, trigger: next.trigger, ...next.at ? { at: next.at } : {}, busy: next.busy, ...next.idle_s ? { idle_s: next.idle_s } : {} } )
         if( next.trigger === `repeat` && queue.items.some( ( item, i ) => i !== index && item.trigger === `repeat` ) ) throw new Error( `A thread has one repeating item; edit it instead` )
         queue.items[ index ] = next
@@ -153,6 +159,27 @@ export const apply_queue_op = ( queue, body, { source = `web`, now = Date.now } 
         if( item.state !== `pending` ) throw new Error( `The loop is already being sent` )
         if( queue.paused ) throw new Error( `The queue is paused; resume it first` )
         item.run_now = true
+        // Now beats a moved time
+        delete item.next_at
+        break
+    }
+
+    // The loop's next run at a chosen time, or (null) back to its usual wait
+    case `move_loop`: {
+        const item = queue.items.find( entry => entry.trigger === `repeat` )
+        if( !item ) throw new Error( `This thread has no loop` )
+        if( item.state === `uncertain` ) throw new Error( `Resend or drop the loop's last send first` )
+        if( item.state !== `pending` ) throw new Error( `The loop is already being sent` )
+        if( body.at === null ) {
+            delete item.next_at
+            break
+        }
+        const at = Date.parse( body.at )
+        // A minute of slack either way for clock drift between browser and host
+        if( at < now() - CLOCK_SLACK_MS ) throw new Error( `That time has passed` )
+        if( at > now() + MAX_LOOP_MOVE_MS + CLOCK_SLACK_MS ) throw new Error( `Move it at most a week ahead` )
+        item.next_at = new Date( at ).toISOString()
+        delete item.run_now
         break
     }
 
@@ -304,8 +331,11 @@ export const mark_delivered = ( thread_id, item_id, { segments = 1, root = THREA
         const index = queue.items.findIndex( item => item.id === item_id )
         if( index === -1 ) return queue
         const item = queue.items[ index ]
-        // Run now is spent on the first step it sends
+        // Run now is spent on the step it sends. A moved time only on the first
+        // step it held back, once due: a move between === steps (or one that lands
+        // while a send is under way) waits for the next cycle's first step
         delete item.run_now
+        if( !item.segment && Date.parse( item.next_at ) <= Date.now() ) delete item.next_at
         const next = ( item.segment || 0 ) + 1
         finished = next >= segments
         if( !finished ) Object.assign( item, { state: `pending`, segment: next } )
