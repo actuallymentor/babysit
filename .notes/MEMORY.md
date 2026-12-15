@@ -3,6 +3,7 @@
 | File | Relevance | When to load |
 |------|-----------|-------------|
 | [MEMORY.md](MEMORY.md) | Index of persistent notes and load guidance | Read on every run |
+| [Server load options](artifacts/server-load.html) | Before designing sidebar host metrics, check the selected design and comment in Babysit artifact answers for this thread |
 | [GOTCHAS.md](GOTCHAS.md) | Active implementation pitfalls and invariants | Always on implementation changes |
 | [HUMAN.md](HUMAN.md) | Decisions or blockers that require human review | Before releases or when work is blocked |
 | [DEPLOYMENTS.md](DEPLOYMENTS.md) | Release distribution targets and deployment workflow | Before publishing or checking deployed releases |

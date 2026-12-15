@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Server load · Babysit sidebar</title>
+<style>
+* { box-sizing:border-box }
+:root {
+    color-scheme:light; --page:#fafbfc; --surface:white; --side:#f3f5f7; --ink:#1a1a2e;
+    --quiet:#5f6672; --line:#dde3e8; --accent:#376675; --soft:#eaf4f7; --warn:#906000; --hot:#a4431f;
+}
+:root.dark {
+    color-scheme:dark; --page:#002b36; --surface:#073642; --side:#01313d; --ink:#e6ecf0;
+    --quiet:#aab6c1; --line:#134b58; --accent:#7ec0d0; --soft:#0e4553; --warn:#f0c040; --hot:#f2a487;
+}
+body { margin:auto; padding:clamp(12px,4vw,36px); max-width:1060px; background:var(--page); color:var(--ink); font:1rem/1.5 Nunito,system-ui,sans-serif }
+h1,h2,p { margin:0 }
+h1,h2 { font-family:Montserrat,system-ui,sans-serif; font-weight:500; line-height:1.25 }
+h1 { font-size:clamp(1.45rem,4vw,2rem); margin:.3rem 0 .6rem }
+h2 { font-size:1.2rem }
+p { max-width:65ch; color:var(--quiet) }
+button,textarea { font:inherit; color:inherit; background:none; border:none }
+button,summary,label { cursor:pointer }
+button { padding:0 }
+button:hover,summary:hover { color:var(--accent) }
+:focus-visible { outline:3px solid var(--accent); outline-offset:2px }
+.row,.tools,.account,.thread,.meters,.title { display:flex; align-items:center; justify-content:space-between; gap:.5rem }
+.tools { flex-wrap:wrap; margin:1.4rem 0 1rem }
+small,.eyebrow { color:var(--quiet); font-size:.8rem }
+.eyebrow { color:var(--accent); letter-spacing:.13em; text-transform:uppercase; font-weight:650; font-size:.71rem }
+#theme,fieldset { border:1px solid var(--line); background:var(--surface); border-radius:1.5rem; font-size:.83rem }
+#theme { padding:.35rem .8rem }
+fieldset { padding:3px; margin:0; display:flex; min-width:0 }
+fieldset button { padding:.38rem .8rem; border-radius:inherit }
+[aria-pressed=true],dialog button { background:var(--accent); color:var(--page) }
+[aria-pressed=true]:hover,dialog button:hover { color:var(--page) }
+.stage { display:flex; flex-wrap:wrap; gap:1.2rem; justify-content:center; padding:1.4rem .7rem; border-block:1px solid var(--line); background:radial-gradient(var(--line) .85px,transparent 1px) 0 0/12px 12px }
+figure { margin:0; width:min(100%,20rem); display:flex; flex-direction:column }
+figcaption { margin-bottom:.45rem; font-size:.84rem; font-weight:600 }
+aside { border-radius:.8rem; border:1px solid var(--line); background:var(--side); box-shadow:0 6px 18px #001c3010; flex:1; display:flex; flex-direction:column; justify-content:flex-end; overflow:hidden; font-size:.82rem }
+.thread { padding:.55rem 1rem; color:var(--quiet); justify-content:flex-start }
+.thread svg { width:1rem }
+.thread:first-child { margin-bottom:auto; color:var(--ink); padding-top:1rem }
+.thread small { margin-left:auto }
+.dot { height:7px; width:7px; background:var(--accent); border-radius:50% }
+footer { border-top:1px solid var(--line); padding:.38rem .5rem; font-size:.75rem; color:var(--quiet); font-variant-numeric:tabular-nums }
+.account { justify-content:flex-start; min-height:2rem; padding:0 .5rem }
+.account svg { margin-left:auto }
+svg { width:1.15rem; stroke:currentColor; stroke-width:1.6; fill:none; stroke-linecap:round; stroke-linejoin:round }
+.track { display:block; height:4px; background:var(--line); overflow:hidden; border-radius:1rem; width:100% }
+.track i { display:block; background:var(--tone); height:100%; border-radius:inherit }
+.account .track { width:4rem; --tone:var(--accent) }
+.meters { width:100%; padding:.35rem .5rem; border-radius:.5rem; font-size:.75rem; font-variant-numeric:tabular-nums; color:var(--quiet) }
+#inspect:hover .meters { background:var(--soft) }
+.meters:not(.rings) { gap:1rem }
+.metric { flex:1; color:var(--tone); text-align:left }
+.metric .row { gap:.2rem; margin-bottom:.25rem }
+.metric b { font-weight:550 }
+.rings .metric { display:flex; align-items:center; gap:.32rem }
+.ring { width:1rem; height:1rem; border-radius:50%; background:conic-gradient(currentColor var(--fill),var(--line) 0); mask:radial-gradient(transparent 46%,black 50%) }
+.summary { justify-content:flex-start; gap:.5rem }
+.summary b { font-weight:500; margin-left:auto; color:var(--tone) }
+#hint { display:block; text-align:center; margin:.6rem 0 1.65rem }
+#options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap:.8rem; margin:1rem 0 }
+article { position:relative; border:1px solid var(--line); border-radius:.9rem; background:var(--surface) }
+article:has(:checked) { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) }
+label { display:block; padding:1rem }
+.title { justify-content:flex-start; padding-right:1.3rem; font-weight:600; flex-wrap:wrap }
+input { accent-color:var(--accent); margin:0; width:1rem; height:1rem }
+em { color:var(--accent); font-style:normal; font-size:.73rem }
+.info { position:absolute; right:0; top:.4rem; height:44px; width:44px; color:var(--quiet) }
+.sample { display:flex; min-height:3.6rem; align-items:center; background:var(--side); margin:.9rem -.4rem; border-radius:.55rem }
+.trade { display:flex; gap:.5rem; color:var(--quiet); font-size:.88rem; margin-top:.4rem }
+.trade::before { content:'+'; color:var(--accent); font-weight:bold }
+.trade:last-child::before { content:'−'; color:var(--hot) }
+details { margin:1.25rem 0; font-size:.93rem }
+details p,dialog p { margin-top:.6rem }
+textarea { width:100%; display:block; border:1px solid var(--line); border-radius:.7rem; background:var(--surface); padding:.75rem; margin:.4rem 0; resize:vertical }
+dialog { background:var(--surface); color:var(--ink); width:min(90%,25rem); padding:1.5rem; border:1px solid var(--line); border-radius:1rem }
+dialog::backdrop { background:#001b2880 }
+dialog button { margin-top:1rem; padding:.45rem 1rem; border-radius:2rem }
+@media(max-width:420px) {
+    fieldset button { padding:.38rem .56rem }
+    .stage { padding:.8rem 0 }
+    .meters,.meters:not(.rings) { gap:.45rem }
+}
+</style>
+<div class="row"><span class="eyebrow">Babysit / Sidebar</span><button id="theme"></button></div>
+<h1>How busy is the server?</h1>
+<p>I’d put three small meters above the account limit. You can spot a busy CPU or a nearly full disk in one glance, and the gear stays where it is.</p>
+<div class="tools">
+    <small>Preview with sample data</small>
+    <fieldset aria-label="Sample server load"></fieldset>
+</div>
+<div class="stage">
+    <figure><figcaption>Today</figcaption><aside></aside></figure>
+    <figure><figcaption id="caption" aria-live="polite"></figcaption><aside></aside></figure>
+</div>
+<small id="hint">Tap the server row in the preview for a breakdown.</small>
+<h2>Which would you keep?</h2>
+<div id="options"></div>
+<details>
+    <summary>What do the readings mean?</summary>
+    <p>CPU is the average across all cores over the last minute. RAM shows memory in use, excluding what the OS can readily reclaim. Disk shows space used on the workspace volume. It can stay full even when the server is idle.</p>
+    <p>These examples cover the whole host, including other workloads. I’d leave container usage and disk I/O in the detailed view. The account meter below still shows your tightest provider limit.</p>
+    <p>Amber starts at 80% and coral at 95% in this preview. In the live version I’d wait for sustained CPU pressure before highlighting it and show a dash if readings go stale.</p>
+</details>
+<label for="comment" style="padding:0">Anything you’d change? <small>Optional</small></label>
+<textarea id="comment" rows="2" maxlength="1600" placeholder="For example, show free GB instead of disk %"></textarea>
+<small id="status" role="status">Choose a design, then use Submit below the page in Babysit.</small>
+<dialog aria-labelledby="heading"><h2 id="heading"></h2><div id="body"></div><form method="dialog"><button>Close</button></form></dialog>
+<script>
+const find = selector => document.querySelector( selector )
+const designs = [
+    [ 'Meters', 'All three values stay visible.', 'Adds about 36 px to the footer.', 'Three equal tracks repeat the account meter’s shape. Each label stays in the same position as usage changes. This is the easiest way to compare all three readings.' ],
+    [ 'Rings', 'Takes one short line.', 'Small differences are hard to read.', 'Each ring fills clockwise from the top. Labels stay visible, and a high reading reveals its percentage. Tap the row for exact values at any time.' ],
+    [ 'Status', 'Quietest when things are fine.', 'Hides the other readings.', 'A short sentence names the most urgent issue. Disk space takes priority at the same alert level, then memory, then CPU. Tap for all three readings.' ],
+]
+const scenarios = {
+    Typical: [ 26, 54, 68, 'Plenty of room' ],
+    Busy: [ 92, 83, 68, 'CPU busy · 92%' ],
+    'Disk 98%': [ 12, 41, 98, 'Disk low · 2% free' ],
+}
+let scenario = 'Typical'
+let preview = 0
+const names = [ 'CPU', 'RAM', 'Disk' ]
+const tone = value => value >= 95 ? 'var(--hot)' : value >= 80 ? 'var(--warn)' : 'var(--accent)'
+const bar = value => `<span class="track"><i style="width:${ value }%"></i></span>`
+const icon = path => `<svg aria-hidden="true" viewBox="0 0 24 24">${ path }</svg>`
+const gear = icon( '<path d="M10 2h4l1 3 2 1 3-.5 2 3.5-2 2v2l2 2-2 3.5-3-.5-2 1-1 3h-4l-1-3-2-1-3 .5L2 15l2-2v-2L2 9l2-3.5 3 .5 2-1z"/><circle cx="12" cy="12" r="3"/>' )
+const server = icon( '<rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h1M6 17.5h1"/>' )
+const archive = icon( '<path d="M4 8v12h16V8M2 4h20v4H2zM10 12h4"/>' )
+
+function reading( index ) {
+    const values = scenarios[ scenario ]
+    if( index === 2 ) return `<span class="meters summary" style="--tone:${ tone( Math.max( ...values.slice( 0, 3 ) ) ) }">${ server }Server<b>${ values[ 3 ] }</b></span>`
+
+    const metrics = names.map( ( name, i ) => {
+        const value = values[ i ]
+        const content = index === 0
+            ? `<span class="row">${ name } <b>${ value }%</b></span>${ bar( value ) }`
+            : `<span class="ring"></span>${ name }${ value >= 80 ? ` ${ value }%` : '' }`
+        return `<span class="metric" style="--tone:${ tone( value ) };--fill:${ value }%">${ content }</span>`
+    } )
+    return `<span class="meters ${ index ? 'rings' : '' }">${ metrics.join( '' ) }</span>`
+}
+
+const sidebar = extra => `
+    <div class="thread"><span class="dot"></span>Sidebar polish<small>4m</small></div>
+    <div class="thread">${ archive } Archive · 12 <small>⌄</small></div>
+    <footer>${ extra }<div class="account">Claude ${ bar( 42 ) } 42% ${ gear }</div></footer>`
+find( 'aside' ).innerHTML = sidebar( '' )
+const after = find( 'figure:last-child aside' )
+after.innerHTML = sidebar( '<button id="inspect" aria-label="View server breakdown" style="display:block;width:100%"></button>' )
+
+function explain( title, ...lines ) {
+    find( '#heading' ).textContent = title
+    find( '#body' ).innerHTML = lines.map( line => `<p>${ line }</p>` ).join( '' )
+    find( 'dialog' ).showModal()
+}
+
+find( '#inspect' ).onclick = () => {
+    const [ cpu, ram, disk ] = scenarios[ scenario ]
+    explain( 'Server · sample data', `CPU · ${ cpu }% across 16 cores over 1 min`, `RAM · ${ ( ram * .64 ).toFixed( 1 ) } of 64 GB used`, `Disk · ${ 1000 - disk * 10 } GB free of 1 TB` )
+}
+
+function render() {
+    find( '#caption' ).textContent = `Preview · ${ designs[ preview ][ 0 ] }`
+    find( '#inspect' ).innerHTML = reading( preview )
+    document.querySelectorAll( '.sample' ).forEach( ( sample, i ) => sample.innerHTML = reading( i ) )
+    document.querySelectorAll( 'fieldset button' ).forEach( button => button.setAttribute( 'aria-pressed', button.textContent === scenario ) )
+}
+
+function save() {
+    if( !find( 'input:checked' ) ) return
+    const state = { design: designs[ preview ][ 0 ], comment: find( '#comment' ).value }
+    parent.postMessage( { type: 'babysit:save', state }, '*' )
+    find( '#status' ).textContent = `${ state.design } selected. Use Submit below the page in Babysit to send your choice.`
+}
+
+Object.keys( scenarios ).forEach( name => {
+    const button = document.createElement( 'button' )
+    button.textContent = name
+    button.onclick = () => {
+        scenario = name
+        render()
+    }
+    find( 'fieldset' ).append( button )
+} )
+
+designs.forEach( ( [ title, plus, minus, info ], index ) => {
+    const option = document.createElement( 'article' )
+    option.innerHTML = `
+        <label>
+            <span class="title"><input type="radio" name="design" aria-label="${ title }">${ title } ${ index ? '' : '<em>Recommended</em>' }</span>
+            <span class="sample"></span>
+            <span class="trade">${ plus }</span><span class="trade">${ minus }</span>
+        </label>
+        <button class="info" aria-label="About ${ title }">${ icon( '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/>' ) }</button>`
+    option.querySelector( 'button' ).onclick = () => explain( title, info )
+    option.querySelector( 'input' ).onchange = () => {
+        preview = index
+        render()
+        save()
+    }
+    find( '#options' ).append( option )
+} )
+
+function theme( dark ) {
+    document.documentElement.classList.toggle( 'dark', dark )
+    find( '#theme' ).textContent = dark ? 'Light mode' : 'Dark mode'
+}
+find( '#theme' ).onclick = () => theme( !document.documentElement.classList.contains( 'dark' ) )
+find( '#comment' ).oninput = save
+theme( matchMedia( '(prefers-color-scheme: dark)' ).matches )
+render()
+</script>
+</html>
