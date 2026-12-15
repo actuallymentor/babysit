@@ -39,7 +39,7 @@ const CONTENT_TYPES = {
 }
 
 const ALL_ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
-const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `queue_now`, `loop_timer` ]
+const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `queue_now`, `loop_timer`, `loop_move` ]
 
 // A real Claude AskUserQuestion walk-through, one pane per answered step
 const QUESTION_PANES = [ `ask-user-question-2.1.333`, `ask-user-question-multi-2.1.333`, `ask-user-question-multi-checked-2.1.333`, `ask-user-question-review-2.1.333` ]
@@ -405,7 +405,9 @@ const LOOP_TIMERS = { 'bs-triage': { next: 56, wait_s: 3_600 } }
 
 const apply_loop_timers = ( sessions, now ) => sessions.forEach( session => {
     const timer = LOOP_TIMERS[ session.session_id ]
-    session.queue.loop_at = timer ? new Date( now + timer.next * MINUTE ).toISOString() : null
+    // A moved loop counts down to its chosen time, as the host publishes it
+    const moved = session.queue.items.find( item => item.trigger === `repeat` )?.next_at
+    session.queue.loop_at = moved || ( timer ? new Date( now + timer.next * MINUTE ).toISOString() : null )
     session.queue.loop_idle_s = timer?.wait_s || ( session.queue.items.some( item => item.trigger === `repeat` ) ? 300 : null )
 } )
 
@@ -708,7 +710,7 @@ const summarize = session => ( {
     ...Object.fromEntries( SUMMARY_KEYS.map( key => [ key, session[ key ] ] ) ),
     // As the server: list rows carry the launch prompt only for grouped threads
     first_message: session.group ? session.first_message : null,
-    queue: { count: session.queue.items.length, paused: session.queue.paused, next_at: session.queue.next_at, loop_at: session.queue.loop_at, loop_idle_s: session.queue.loop_idle_s, uncertain: session.queue.items.filter( item => item.state === `uncertain` ).length },
+    queue: { count: session.queue.items.length, paused: session.queue.paused, next_at: session.queue.next_at, loop_at: session.queue.loop_at, loop_idle_s: session.queue.loop_idle_s, uncertain: session.queue.items.filter( item => item.state === `uncertain` ).length, repeat: session.queue.items.some( item => item.trigger === `repeat` ), moved_to: session.queue.items.find( item => item.trigger === `repeat` )?.next_at || null },
     updated_at: new Date().toISOString(),
 } )
 
@@ -809,7 +811,19 @@ const apply_queue_op = ( queue, body ) => {
     } else if( body.op === `run_loop` ) {
         const index = index_of( body.item_id )
         if( queue.items[ index ].trigger !== `repeat` ) throw failure( 400, `Only the loop can run now` )
-        queue.items[ index ] = { ...queue.items[ index ], run_now: true }
+        const item = { ...queue.items[ index ], run_now: true }
+        delete item.next_at
+        queue.items[ index ] = item
+    } else if( body.op === `move_loop` ) {
+        const index = queue.items.findIndex( item => item.trigger === `repeat` )
+        if( index === -1 ) throw failure( 400, `This thread has no loop` )
+        const item = { ...queue.items[ index ] }
+        delete item.next_at
+        delete item.run_now
+        if( body.at !== null && !( Date.parse( body.at ) > Date.now() - 60_000 ) ) throw failure( 400, `That time has passed` )
+        queue.items[ index ] = body.at === null ? item : { ...item, next_at: new Date( Date.parse( body.at ) ).toISOString() }
+        // The countdown follows: the chosen time, or a fresh usual wait
+        if( `loop_at` in queue ) queue.loop_at = queue.items[ index ].next_at || new Date( Date.now() + ( queue.loop_idle_s || 300 ) * 1_000 ).toISOString()
     } else throw failure( 400, `Unsupported queue operation` )
 
     queue.next_at = queue.items.find( item => item.trigger === `at` )?.at || null

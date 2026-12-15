@@ -267,6 +267,34 @@ describe( `thread runtime row facts`, () => {
         expect( runtime.state().queue.loop_at ).toBe( null )
     } )
 
+    it( `a moved loop counts down to its time, and to nothing while busy`, () => {
+        let now = Date.parse( `2026-11-30T12:00:00Z` )
+        const store = { root: join( dir, `threads` ) }
+        mutate_queue( `t-moved`, queue => ( { ...queue, items: [
+            { id: `loop`, text: `Keep going`, trigger: `repeat`, busy: `wait`, state: `pending`, source: `loop` },
+        ] } ), store )
+        const runtime = create_thread_runtime( {
+            session: { babysit_id: `b-moved`, thread_id: `t-moved`, agent: `claude`, original_pwd: join( dir, `repo` ), modifiers: [ `loop` ] },
+            agent: get_agent( `claude` ), config: { idle_timeout_s: 300 }, rules: [], workspace: join( dir, `repo` ),
+            deps: { now: () => now, store, asks_store: { root: join( dir, `asks` ) }, bridge_directory: join( dir, `bridge` ), run_python: null, model: null, settings: { enabled: false } },
+        } )
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        now += 60_000
+
+        // Three hours out: the ring spans the whole idle stretch up to it
+        expect( runtime.queue( { op: `move_loop`, at: `2026-11-30T15:00:00.000Z` } ) ).toBe( `Loop moved` )
+        expect( runtime.state().queue ).toMatchObject( { loop_at: `2026-11-30T15:00:00.000Z`, loop_idle_s: 3 * 3_600 } )
+
+        // Busy: no countdown, the usual wait for the field's placeholder
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `running` } )
+        expect( runtime.state().queue ).toMatchObject( { loop_at: null, loop_idle_s: 300 } )
+
+        // Back to the usual wait
+        runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
+        expect( runtime.queue( { op: `move_loop`, at: null } ) ).toBe( `Loop back to its usual wait` )
+        expect( runtime.state().queue ).toMatchObject( { loop_at: `2026-11-30T12:06:00.000Z`, loop_idle_s: 300 } )
+    } )
+
     it( `a multi-step loop's later step counts down only the settle`, () => {
         const store = { root: join( dir, `threads` ) }
         mutate_queue( `t-steps`, queue => ( { ...queue, items: [

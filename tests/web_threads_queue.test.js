@@ -213,6 +213,52 @@ describe( `queue selection (fake clock)`, () => {
         expect( queue.items[ 0 ].run_now ).toBeUndefined()
     } )
 
+    it( `a moved loop goes at its time (or the first settled idle after), whatever its wait`, () => {
+        const loop = fields => [ item( `loop`, { trigger: `repeat`, source: `loop`, idle_s: 60, ...fields } ) ]
+        const later = new Date( NOW + 60_000 ).toISOString()
+        const earlier = new Date( NOW - 1_000 ).toISOString()
+        // Not yet: its own wait no longer counts
+        expect( pick( loop( { next_at: later } ), { ready_for_s: 600 } ) ).toBe( null )
+        // Due: only the settle, never into a turn
+        expect( pick( loop( { next_at: earlier } ), { ready_for_s: IDLE_SETTLE_S - 1 } ) ).toBe( null )
+        expect( pick( loop( { next_at: earlier } ), { ready_for_s: IDLE_SETTLE_S } ).item.id ).toBe( `loop` )
+        expect( pick( loop( { next_at: earlier } ), { readiness: busy, ready_for_s: 0 } ) ).toBe( null )
+        // Run now wins over a moved time
+        expect( pick( loop( { next_at: later, run_now: true } ), { ready_for_s: IDLE_SETTLE_S } ).item.id ).toBe( `loop` )
+    } )
+
+    it( `move_loop sets or clears the time; Run now, new text and delivery clear it`, () => {
+        const now = () => NOW
+        const queue = { items: [ item( `loop`, { trigger: `repeat`, source: `loop` } ), item( `one`, { trigger: `idle` } ) ] }
+        const at = new Date( NOW + 3_600_000 ).toISOString()
+        apply_queue_op( queue, { op: `move_loop`, at }, { now } )
+        expect( queue.items[ 0 ].next_at ).toBe( at )
+        apply_queue_op( queue, { op: `move_loop`, at: null }, { now } )
+        expect( queue.items[ 0 ].next_at ).toBeUndefined()
+
+        // Past, too far, or junk
+        expect( () => apply_queue_op( queue, { op: `move_loop`, at: new Date( NOW - 120_000 ).toISOString() }, { now } ) ).toThrow( `passed` )
+        expect( () => apply_queue_op( queue, { op: `move_loop`, at: new Date( NOW + 8 * 86_400_000 ).toISOString() }, { now } ) ).toThrow( `week` )
+        expect( () => apply_queue_op( queue, { op: `move_loop`, at: `soon` }, { now } ) ).toThrow( `Invalid time` )
+
+        apply_queue_op( queue, { op: `move_loop`, at }, { now } )
+        apply_queue_op( queue, { op: `pause` }, { now } )
+        // A pause only holds it
+        expect( queue.items[ 0 ].next_at ).toBe( at )
+        apply_queue_op( queue, { op: `resume` }, { now } )
+        apply_queue_op( queue, { op: `run_loop`, item_id: `loop` }, { now } )
+        expect( queue.items[ 0 ] ).toMatchObject( { run_now: true } )
+        expect( queue.items[ 0 ].next_at ).toBeUndefined()
+
+        apply_queue_op( queue, { op: `move_loop`, at }, { now } )
+        expect( queue.items[ 0 ].run_now ).toBeUndefined()
+        apply_queue_op( queue, { op: `update`, item: { id: `loop`, text: `Something else` } }, { now } )
+        expect( queue.items[ 0 ].next_at ).toBeUndefined()
+
+        // No loop, nothing to move
+        expect( () => apply_queue_op( { items: [] }, { op: `move_loop`, at }, { now } ) ).toThrow( `no loop` )
+    } )
+
     it( `a later === step of the loop waits only the settle`, () => {
         const loop = [ item( `loop`, { trigger: `repeat`, source: `loop`, segment: 1, idle_s: 600 } ) ]
         expect( pick( loop, { ready_for_s: IDLE_SETTLE_S - 1 } ) ).toBe( null )
@@ -283,6 +329,18 @@ describe( `queue delivery and seeding`, () => {
         const [ loop ] = read_queue( `t`, store ).items
         expect( loop ).toMatchObject( { state: `pending`, idle_s: 600 } )
         expect( loop.run_now ).toBeUndefined()
+    } )
+
+    it( `a moved time is spent on delivery; the loop goes back to its wait`, async () => {
+        mutate_queue( `t`, queue => {
+            queue.items.push( new_queue_item( { id: `loop`, text: `Keep going`, trigger: `repeat`, idle_s: 600 }, `loop` ) )
+            apply_queue_op( queue, { op: `move_loop`, at: new Date( Date.now() + 60_000 ).toISOString() } )
+        }, store )
+        const executor = create_queue_executor( { thread_id: `t`, store, send: async () => {} } )
+        await executor.deliver( read_queue( `t`, store ).items[ 0 ] )
+        const [ loop ] = read_queue( `t`, store ).items
+        expect( loop ).toMatchObject( { state: `pending`, idle_s: 600 } )
+        expect( loop.next_at ).toBeUndefined()
     } )
 
     it( `archiving cancels a pending Run now, as a pause does`, () => {

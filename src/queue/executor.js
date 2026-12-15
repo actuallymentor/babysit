@@ -14,7 +14,8 @@ import { forceable, interruptible } from '../threads/readiness.js'
  *              screens, still never a dialog, login or limit
  *   2. else the repeat item, once ready for repeat_wait_s: the settle for a
  *        later === step or after a Run now, else its own idle_s or the loop
- *        idle timeout
+ *        idle timeout. A moved loop (next_at) goes once that time has come
+ *        and it is settled, whatever its wait
  *   3. else nothing: the monitor's idle rules get their turn
  */
 
@@ -32,6 +33,16 @@ export const IDLE_SETTLE_S = 5
 export const repeat_wait_s = ( repeat, loop_idle_s ) => repeat.run_now || repeat.segment ? IDLE_SETTLE_S
     // A hand-edited store may hold junk: only a whole number of seconds counts
     : Number.isInteger( repeat.idle_s ) && repeat.idle_s > 0 ? repeat.idle_s : loop_idle_s
+
+/**
+ * When a moved loop runs next (`move_loop`), or null when it keeps its wait.
+ * @param {Object} repeat - The repeat item
+ * @returns {number|null} Epoch ms
+ */
+export const moved_to = repeat => {
+    const at = Date.parse( repeat?.next_at )
+    return Number.isFinite( at ) ? at : null
+}
 
 /**
  * @param {Object} queue - Queue document
@@ -71,7 +82,13 @@ export const select_queue_item = ( queue, { readiness, ready_for_s, loop_idle_s,
     }
 
     const repeat = pending.find( item => item.trigger === `repeat` )
-    if( repeat && readiness.ready && ready_for_s >= repeat_wait_s( repeat, loop_idle_s ) ) return { item: repeat, interrupt: false }
+    if( !repeat || !readiness.ready ) return null
+
+    // Moved: at that time, or the first settled idle after it (Run now still wins)
+    const moved = moved_to( repeat )
+    if( moved !== null && !repeat.run_now ) return moved <= now && settled ? { item: repeat, interrupt: false } : null
+
+    if( ready_for_s >= repeat_wait_s( repeat, loop_idle_s ) ) return { item: repeat, interrupt: false }
 
     return null
 

@@ -347,14 +347,16 @@ const Panel = styled( Menu )`
 `
 
 /**
- * Icon button with a small read-only panel (facts, not actions): outside
- * click and Escape close it. Same placement as the menu popover.
+ * Icon button with a small panel (facts, or a little form): outside click and
+ * Escape close it. Same placement as the menu popover.
  * @param {Object} props
  * @param {string} props.label - Accessible name of the trigger and panel
- * @param {Object} props.icon - Trigger icon element
- * @param {Object} props.children - Panel content
+ * @param {Object} props.icon - Trigger content (an icon, or a chip's text)
+ * @param {Object|Function} props.children - Panel content, or ( close ) => content
+ * @param {Object} [props.trigger=Button] - Trigger component (a badge instead of the round button)
+ * @param {Object} [props.button] - Trigger props, `{ $bare, $icon }` by default
  */
-export function PanelPopover( { label, icon, children } ) {
+export function PanelPopover( { label, icon, children, trigger: Trigger = Button, button = { $bare: true, $icon: true } } ) {
     const [ open, set_open ] = useState( false )
     const trigger_ref = useRef( null )
     const panel_ref = useRef( null )
@@ -385,8 +387,13 @@ export function PanelPopover( { label, icon, children } ) {
         }
     }, [ open ] )
 
+    const close = () => {
+        set_open( false )
+        trigger_ref.current?.focus()
+    }
+
     return <Anchor>
-        <Button $bare $icon aria-expanded={ open } aria-haspopup="dialog" aria-label={ label } onClick={ () => set_open( !open ) } ref={ trigger_ref } title={ label } type="button">{ icon }</Button>
-        { open && createPortal( <Panel aria-label={ label } ref={ panel_ref } role="dialog" style={ position || { visibility: `hidden` } }>{ children }</Panel>, document.body ) }
+        <Trigger { ...button } aria-expanded={ open } aria-haspopup="dialog" aria-label={ label } onClick={ () => set_open( !open ) } ref={ trigger_ref } title={ label } type="button">{ icon }</Trigger>
+        { open && createPortal( <Panel aria-label={ label } ref={ panel_ref } role="dialog" style={ position || { visibility: `hidden` } }>{ typeof children === `function` ? children( close ) : children }</Panel>, document.body ) }
     </Anchor>
 }
