@@ -42,15 +42,18 @@ const Card = styled( Link )`
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 0.75rem;
-    /* The status color as a stripe down the left edge, like the sidebar rows.
-       Hover and keyboard focus add their shadows beside it, never instead of it */
-    --stripe: inset 4px 0 0 ${ ( { $stripe } ) => $stripe };
+    /* The status color as a stripe down the left edge, like the sidebar rows
+       (solid even for waiting: a box-shadow can't dash). Resting cards draw it
+       transparent, so their edge is just the border. Hover and keyboard focus
+       add their shadows beside it, never instead of it */
+    --stripe-width: 4px;
+    --stripe: inset var(--stripe-width) 0 0 ${ ( { $stripe } ) => $stripe };
     box-shadow: var(--stripe);
     color: inherit;
     display: grid;
     gap: 0.5rem;
     grid-template-columns: minmax(0, 1fr);
-    padding: 0.75rem 0.875rem 0.75rem calc(0.875rem + 4px);
+    padding: 0.75rem 0.875rem 0.75rem calc(0.875rem + var(--stripe-width));
     text-decoration: none;
     transition: transform 160ms ease, box-shadow 160ms ease;
 
@@ -63,7 +66,8 @@ const Card = styled( Link )`
     p { color: var(--muted); display: -webkit-box; font-size: 0.875rem; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: ${ ( { $lines } ) => $lines }; }
 
     /* A group member: one header line (agent, state), one line of what it is doing */
-    &[data-member] { background: var(--background); border-radius: 0.5rem; gap: 0.25rem; padding: 0.5rem 0.625rem 0.5rem calc(0.625rem + 4px); }
+    /* Its stripe stays no heavier than the group card's own 3px one */
+    &[data-member] { --stripe-width: 3px; background: var(--background); border-radius: 0.5rem; gap: 0.25rem; padding: 0.5rem 0.625rem 0.5rem calc(0.625rem + var(--stripe-width)); }
     &[data-member] > div > :last-child { flex-shrink: 0; margin-left: auto; }
 
     /* Room for the snooze chip at the repo pill's end; with no pill, room below the content */
@@ -90,11 +94,11 @@ const NoteChip = styled.span`
     span { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 `
 
-// A numbered-choice question needs you as much as a plain ask does
-const CARD_EDGES = { ...EDGES, question: `var(--warning)` }
+// A numbered-choice question needs you as much as a plain ask does; a launch on its way is busy
+const CARD_EDGES = { ...EDGES, question: `var(--warning)`, starting: `var(--accent)` }
 
 /**
- * A thread as a card (board columns, inbox deck): glyph with words, agent,
+ * A thread as a card (board columns, inbox deck): state as plain words with a left-edge stripe in its color, agent,
  * title (the slug is the tooltip), repo as a tinted pill, and the most useful line (open ask, else summary, else preview),
  * plus the note to self as a chip when there is one.
  * Like a sidebar row it has the thread's ⋯ menu: on hover, and on right-click.
@@ -114,9 +118,9 @@ export function ThreadCard( { row, lines = 2, menu: with_menu = true, member = f
     const { prefs, fleet } = use_model()
 
     // The stripe uses the sidebar's edge colors: a color says "look here" or "busy",
-    // resting states (idle, frozen, snoozed) keep the plain line
+    // resting states (idle, frozen, snoozed) have none
     const state = glyph_state( row )
-    const stripe = row.snoozed ? `var(--line)` : CARD_EDGES[ state ] || `var(--line)`
+    const stripe = !row.snoozed && CARD_EDGES[ state ] || `transparent`
 
     const note = row.note ?? note_of( prefs, row.thread_id )?.text
     // A muted reply (Settings → Muted) never stands in as the card's text

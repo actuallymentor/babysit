@@ -5,7 +5,7 @@
 Readable card status. Web 0.82.0.
 
 ### Changed
-- Web board cards (and group-card members): status is plain words beside a coloured icon, with a left-edge stripe in the sidebar's edge colors (was a tinted pill that was hard to read); resting cards (idle, frozen, snoozed) keep a plain edge; keyboard focus keeps the stripe. Thread header unchanged
+- Web board cards (and group-card members): status is plain words beside a coloured icon, with a left-edge stripe in the sidebar's edge colors (was a tinted pill that was hard to read); resting cards (idle, frozen, snoozed) show only their border; group members get a 3px stripe; keyboard focus keeps the stripe. Thread header unchanged
 
 ## 2.55.0 — 2026-12-15
 
