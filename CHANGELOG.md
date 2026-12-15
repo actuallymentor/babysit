@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.53.3 — 2026-12-15
+
+### Fixed
+- Dialog footers keep bare-key hints (`n to add notes`) beside a real key hint, plus `ctrl+/` and `ctrl+x 1`
+- A lone lowercase `esc to cancel` under Claude's composer border still counts as a dialog, not a free composer
+
 ## 2.53.2 — 2026-12-15
 
 ### Fixed

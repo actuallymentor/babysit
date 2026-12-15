@@ -89,7 +89,7 @@ const composer_visible = screen => {
     const bottom = lines.findLastIndex( line => SOLID_BORDER.test( line ) )
     if( bottom < 2 || lines.length - 1 - bottom > 3 ) return false
     const below = lines.slice( bottom + 1 ).filter( line => line.trim() )
-    if( below.some( line => /^\s*[❯›]\s*\d+\.\s+\S/.test( line ) || is_esc_footer( line ) || /\bEnter to (?:select|confirm|submit)\b/i.test( line ) ) ) return false
+    if( below.some( line => /^\s*[❯›]\s*\d+\.\s+\S/.test( line ) || is_esc_footer( line ) || /^\s*Esc to (?:cancel|exit|go back)\b|\bEnter to (?:select|confirm|submit)\b/i.test( line ) ) ) return false
     const top = lines.slice( 0, bottom ).findLastIndex( line => SOLID_BORDER.test( line ) )
     return top >= 0 && /^\s*[❯›]/.test( lines[ top + 1 ] || `` )
 }

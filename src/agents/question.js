@@ -44,15 +44,18 @@ const FOOTER = /(?:\benter\b.*\b(?:select|submit|confirm|continue|toggle)\b|↑�
 // repeat (`twice`, `3 times`), then `to <action>`. Claude keeps adding hints
 // (`ctrl+x r`, `ctrl+x ctrl+k twice`); new chord sequences parse without a code change.
 //
-// The chord must START with a named or modified key: bare letters only continue
-// one (`ctrl+x r`). So prose never parses: `Continuing automatically at 2:57pm`,
-// `1 to 5 minutes`, `A to Z`, `end to end tests` all lack a leading key
-const MODIFIED = `(?:(?:ctrl|shift|alt|opt|option|meta|cmd)\\+)+[^\\s/]+`
+// A strong hint STARTS with a named or modified key; bare characters only continue
+// a chord (`ctrl+x r`). A weak hint is one bare character (`n to add notes`):
+// fine beside a strong hint, never alone. So prose never parses:
+// `Continuing automatically at 2:57pm`, `1 to 5 minutes`, `A to Z` lack a strong hint
+const MODIFIED = `(?:(?:ctrl|shift|alt|opt|option|meta|cmd)\\+)+(?:/|[^\\s/]+)`
 const NAMED = `(?:esc|enter|tab|space|[↑↓←→]+)`
 const LEAD = `(?:${ MODIFIED }|${ NAMED })(?:/(?:${ MODIFIED }|${ NAMED }))*`
-const FOLLOW = `(?:${ LEAD }|[a-z])`
+const FOLLOW = `(?:${ LEAD }|[^\\s/])`
 const REPEAT = `(?:twice|again|\\d+ times)`
-const KEY_HINT = new RegExp( `^${ LEAD }(?:\\s+${ FOLLOW })*(?:\\s+${ REPEAT })?\\s+to\\s+\\S`, `i` )
+const TAIL = `(?:\\s+${ FOLLOW })*(?:\\s+${ REPEAT })?\\s+to\\s+\\S`
+const KEY_HINT = new RegExp( `^${ LEAD }${ TAIL }`, `i` )
+const WEAK_HINT = /^[a-z0-9?]\s+to\s+\S/i
 const ESC_LAST = /^esc to (?:cancel|exit|go back)$/i
 
 /**
@@ -64,7 +67,9 @@ const ESC_LAST = /^esc to (?:cancel|exit|go back)$/i
 export const is_esc_footer = ( line = `` ) => {
     if( STANDALONE_ESC_FOOTER.test( line ) ) return true
     const segments = line.trim().split( /\s+·\s+/ )
-    return segments.length > 1 && ESC_LAST.test( segments.at( -1 ) ) && segments.every( segment => KEY_HINT.test( segment ) )
+    const hints = segments.slice( 0, -1 )
+    if( !hints.length || !ESC_LAST.test( segments.at( -1 ) ) ) return false
+    return hints.some( hint => KEY_HINT.test( hint ) ) && hints.every( hint => KEY_HINT.test( hint ) || WEAK_HINT.test( hint ) )
 }
 
 const is_dialog_footer = line => FOOTER.test( line ) || is_esc_footer( line )

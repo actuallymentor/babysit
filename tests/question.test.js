@@ -599,16 +599,22 @@ describe( `parse_question: live 220x50 panes (Claude 2.1.333, Codex 0.172, OpenC
         const declined = twice.replace( ` ❯ 1. Yes\n   2. No`, `   1. Yes\n ❯ 2. No` )
         expect( find_yolo_dialog( declined ) ).toBeNull()
         expect( shows_dialog( claude, declined ) ).toBe( true )
+        const unamended = declined.replace( `tab to amend · `, `` )
+        expect( shows_dialog( claude, unamended ) ).toBe( true )
+        expect( question_of( claude, unamended ) ).toMatchObject( { text: `Do you want to proceed?` } )
 
         const hints = [
             `ctrl+x ctrl+k twice to stop background agents`, `ctrl+x ctrl+k 3 times to stop`, `ctrl+x r to report unwanted prompt`,
             `shift+tab to cycle`, `tab/shift+tab to cycle`, `ctrl+shift+x to clear`, `ctrl++ to zoom`, `ctrl+f1 to help`, `↑/↓ to navigate`,
+            `ctrl+/ to toggle`, `ctrl+x 1 to select`, `esc again to exit`,
+            // A bare-character hint (real since 2.1.333) counts beside a strong one
+            `↑/↓ to navigate · n to add notes`,
         ]
         for( const hint of hints ) expect( is_esc_footer( `${ hint } · esc to cancel` ) ).toBe( true )
 
         const prose = [
             `Usage limit reached · continuing automatically at 3pm`, `1 to 5 minutes remaining`, `A to Z`, `I to my surprise`,
-            `end to end tests running`, `Return to dashboard`, `2 twice to continue`, `• to do`,
+            `end to end tests running`, `Return to dashboard`, `2 twice to continue`, `• to do`, `n to add notes`,
         ]
         for( const text of prose ) expect( is_esc_footer( `${ text } · esc to cancel` ) ).toBe( false )
 

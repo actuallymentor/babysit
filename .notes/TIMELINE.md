@@ -459,3 +459,4 @@
 - 2026-12-15: Monstermerge of PRs #53 (server-load design study, notes only) + #54 (artifact Open → new tab) onto main 2.52.0; #54 renumbered 2.53.0 / web 0.79.0 (it carried 2.51.0). Pushed as 6c0a8fa. No open issues closed (none resolved by these PRs).
 - 2026-12-15: 2.53.1 — YOLO missed Claude 2.1.346 dialog (new chord footer hint); KEY_HINT rewritten as grammar; live stuck dialog in 'reasoning for benchmarks' session accepted by hand.
 - 2026-12-15: 2.53.2 — council round 1 (avg 7): KEY_HINT needs a leading named/modified key; Claude approval/composer use is_esc_footer (dialogs read running since 2.1.341).
+- 2026-12-15: 2.53.3 — council round 2 (avg ~7.5, max rounds): weak bare-char hints, ctrl+/, composer lowercase guard, contract case-insensitive.
