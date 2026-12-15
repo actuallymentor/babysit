@@ -263,12 +263,14 @@ export const legacy_answer_keys = ( question, keys, agent ) => {
  */
 export const press_keys = async ( send, target, keys, { settle_ms = 150 } = {} ) => {
 
-    // Runs of the same kind share one tmux call: [ names… ] or `-l text`
+    // Runs of the same kind share one tmux call: [ names… ] or `-l text`.
+    // Enter always opens its own run, so it lands after the settle pause:
+    // Claude 2.1.346 drops an Enter that arrives with the → that moved focus
     const runs = []
     for( const key of keys ) {
         const named = Boolean( TMUX_KEYS[ key ] )
         const last = runs.at( -1 )
-        if( last?.named === named ) last.keys.push( key )
+        if( last?.named === named && key !== `enter` ) last.keys.push( key )
         else runs.push( { named, keys: [ key ] } )
     }
 

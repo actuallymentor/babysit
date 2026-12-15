@@ -5,7 +5,7 @@
 import { homedir } from 'os'
 import { join, resolve } from 'path'
 import { claude_screen } from './screens/claude.js'
-import { is_esc_footer } from './question.js'
+import { is_esc_footer, is_question_title } from './question.js'
 
 // A probe with this much access left uses the token as is, so it cannot
 // rotate a refresh token that a running session holds too
@@ -141,6 +141,7 @@ export const YOLO_DIALOG = {
     veto: /\b(?:models?|fallback|opus|sonnet|haiku|fable|downgrade|api key|billing|credits?|extra usage|purchase|upgrade|subscribe|pay)\b/i,
     denied: /A permission rule denies/,
     rule: /^\s*─{4,}\s*$/,
+    free_text: /^type something\b/i,
     max_notices: 2,
 }
 
@@ -182,6 +183,10 @@ export const find_yolo_dialog = screen => {
     const opened = lines.findLastIndex( ( line, index ) => index < top && YOLO_DIALOG.rule.test( line ) )
     const body = lines.slice( opened + 1, top - 1 )
     if( body.some( line => YOLO_DIALOG.denied.test( line ) ) ) return null
+
+    // An AskUserQuestion (titled by its tab bar or header, or offering free text) is the person's
+    // to answer, whatever its options say: its footer reads like a permission dialog's since 2.1.346
+    if( is_question_title( body[ 0 ] ) || options.some( option => YOLO_DIALOG.free_text.test( option[ 3 ] ) ) ) return null
 
     return { title: body[ 0 ]?.trim() || ``, question, answer }
 

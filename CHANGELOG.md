@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.51.2 — 2026-12-15
+
+Web 0.77.1.
+
+### Fixed
+- YOLO never auto-answers an AskUserQuestion: since 2.51.1 a Claude 2.1.346 question whose first option was "Yes" could be accepted with Enter
+- Claude 2.1.346 questions: the `Ask` tab bar and `Ask · X` header count only directly under the dialog's top border (a command or transcript line starting with `Ask` no longer cuts a permission card's context), never on OpenCode
+- Only the exact `Submit answers` / `Cancel` pair reads as the Submit tab, however many answer rows sit above it
+- Web answers: Enter is pressed after a short pause, never in the same burst as the arrow that moved focus; a lone multi-select's button reads "Submit"
+
 ## 2.51.1 — 2026-12-15
 
 ### Fixed

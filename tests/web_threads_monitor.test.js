@@ -745,7 +745,8 @@ describe( `keys and attachments`, () => {
         const { bridge, directory, calls } = setup( { stage_fn: null } )
         write( directory, request( { kind: `keys`, keys: [ `esc`, `down`, `enter`, `ctrl_c` ] } ) )
         expect( ( await bridge.process_requests() ).sent ).toBe( true )
-        expect( calls.keys ).toEqual( [ [ `Escape`, `Down`, `Enter`, `C-c` ] ] )
+        // Enter goes on its own, after the settle pause (press_keys)
+        expect( calls.keys ).toEqual( [ [ `Escape`, `Down` ], [ `Enter`, `C-c` ] ] )
     } )
 
     it( `a card answer for a changed question is refused, the current one pressed`, async () => {
