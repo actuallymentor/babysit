@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Archive, Check, CircleCheck, Plus } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { GroupCard } from '../molecules/GroupCard.jsx'
 import { ThreadCard } from '../molecules/ThreadCard.jsx'
-import { archive, mark_read, snooze } from '../../modules/actions.js'
+import { archive, can_snooze, mark_read, snooze } from '../../modules/actions.js'
 import { set_ui } from '../../modules/store.js'
 import { board_items, column_of, use_model } from '../../modules/triage.js'
 import { use_desktop } from '../../hooks/use_media.js'
@@ -59,7 +59,7 @@ const Column = styled.section`
     outline: 2px dashed transparent;
     outline-offset: -2px;
     transition: outline-color 160ms ease;
-    &[data-drop='ready'] { outline-color: var(--line); }
+    &[data-drop='ready'] { outline-color: var(--muted); }
     &[data-drop='over'] { outline-color: var(--primary); outline-style: solid; }
 
     /* The heading stays put while its column scrolls */
@@ -107,53 +107,87 @@ const DRAG_TYPE = `application/x-babysit-thread`
  */
 export function BoardColumns() {
     const model = use_model()
-    const [ drag, set_drag ] = useState( null )
-    const snoozable = Boolean( model.fleet?.host_features?.includes( `snooze` ) )
     const columns = Object.fromEntries( BOARD_COLUMNS.map( column => [ column, column === `needs` ? model.needs : model.board.filter( row => board_column( row ) === column ) ] ) )
     const items = board_items( columns, BOARD_COLUMNS )
 
-    // Only cards that are not already resting in Idle can be put there
-    const start = ( row, column ) => event => {
-        if( !snoozable || column === `idle` || row.pending ) return
-        event.dataTransfer.setData( DRAG_TYPE, row.thread_id )
-        event.dataTransfer.effectAllowed = `move`
-        set_drag( { over: false } )
-    }
-    const end = () => set_drag( null )
+    // What can go to Idle: lone cards in Needs you or Working that Idle will then show
+    // (an escalated loop sits in Needs you with + Loops off, and would vanish instead)
+    const on_board = new Set( model.board.map( row => row.thread_id ) )
+    const movable = can_snooze() ? new Set( [ ...items.needs, ...items.working ]
+        .filter( item => !item.group && !item.pending && on_board.has( item.thread_id ) )
+        .map( item => item.thread_id ) ) : new Set()
 
-    // Idle accepts our cards only; dragover must cancel for a drop to fire
-    const accepts = event => event.dataTransfer.types.includes( DRAG_TYPE )
+    // The thread being dragged from this page, and whether it hovers over Idle
+    const [ dragged, set_dragged ] = useState( null )
+    const [ over, set_over ] = useState( false )
+    const armed = movable.has( dragged )
+
+    // A drag ends wherever it lands. A live update can also move or remove the
+    // card mid-drag: its dragend then fires on a detached node React never hears
+    useEffect( () => {
+        if( !dragged ) return
+        const end = () => {
+            set_dragged( null )
+            set_over( false )
+        }
+        if( !armed ) return end()
+        window.addEventListener( `dragend`, end )
+        window.addEventListener( `drop`, end )
+        return () => {
+            window.removeEventListener( `dragend`, end )
+            window.removeEventListener( `drop`, end )
+        }
+    }, [ dragged, armed ] )
+
+    const start = row => event => {
+        if( !movable.has( row.thread_id ) ) return
+        event.dataTransfer.setData( DRAG_TYPE, row.thread_id )
+        // Still a link: dropping it on the tab strip keeps opening the thread
+        event.dataTransfer.effectAllowed = `all`
+        // The whole card follows the pointer (Safari would show the link's URL)
+        const box = event.currentTarget.getBoundingClientRect()
+        event.dataTransfer.setDragImage( event.currentTarget, event.clientX - box.left, event.clientY - box.top )
+        set_dragged( row.thread_id )
+    }
+
+    // Idle takes this page's own drag only; dragenter and dragover must cancel for a drop to fire
+    const accept = event => {
+        if( !armed || !event.dataTransfer.types.includes( DRAG_TYPE ) ) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = `move`
+        set_over( true )
+    }
     const drop_zone = {
-        onDragOver: event => {
-            if( !accepts( event ) ) return
-            event.preventDefault()
-            event.dataTransfer.dropEffect = `move`
-            if( !drag?.over ) set_drag( { over: true } )
+        onDragEnter: accept,
+        onDragOver: accept,
+        // Crossing onto a card inside is not leaving (Safari sends no relatedTarget, so ask the box)
+        onDragLeave: event => {
+            const box = event.currentTarget.getBoundingClientRect()
+            const inside = event.clientX > box.left && event.clientX < box.right && event.clientY > box.top && event.clientY < box.bottom
+            if( !inside ) set_over( false )
         },
-        // Leaving for a card inside the column is not leaving the column
-        onDragLeave: event => !event.currentTarget.contains( event.relatedTarget ) && set_drag( drag && { over: false } ),
         onDrop: event => {
-            if( !accepts( event ) ) return
+            // Another tab's card, or one that changed under the pointer: not ours to snooze
+            if( !armed || event.dataTransfer.getData( DRAG_TYPE ) !== dragged ) return
             event.preventDefault()
-            set_drag( null )
-            snooze( event.dataTransfer.getData( DRAG_TYPE ), Date.now() + IDLE_SNOOZE_MS )
+            snooze( dragged, Date.now() + IDLE_SNOOZE_MS )
         },
     }
 
     return <Columns>
         { BOARD_COLUMNS.map( column => {
-            const target = column === `idle` && snoozable
+            const target = column === `idle` && armed
             return <Column
                 aria-label={ COLUMN_TITLES[ column ] }
-                data-drop={ target && drag ? drag.over ? `over` : `ready` : undefined }
+                data-drop={ target ? over ? `over` : `ready` : undefined }
                 key={ column }
-                { ...target && drop_zone }
+                { ...column === `idle` && drop_zone }
             >
-                { /* Needs you counts what needs you; the others count the threads they show (a group's siblings sit with it) */ }
-                <h2>{ COLUMN_TITLES[ column ] } · { column === `needs` ? columns.needs.length : items[ column ].reduce( ( total, item ) => total + ( item.group ? item.rows.length : 1 ), 0 ) }</h2>
+                { /* Needs you counts what needs you; the others count the threads they show (a group's siblings sit with it). Armed, Idle says what a drop does */ }
+                <h2>{ COLUMN_TITLES[ column ] } · { target ? `drop to snooze 24h` : column === `needs` ? columns.needs.length : items[ column ].reduce( ( total, item ) => total + ( item.group ? item.rows.length : 1 ), 0 ) }</h2>
                 { items[ column ].map( item => item.group
                     ? <GroupCard group={ item.group } key={ item.key } rows={ item.rows } />
-                    : <ThreadCard key={ item.thread_id } onDragEnd={ end } onDragStart={ start( item, column ) } row={ item } /> ) }
+                    : <ThreadCard key={ item.thread_id } onDragStart={ start( item ) } row={ item } /> ) }
             </Column>
         } ) }
     </Columns>
