@@ -23,6 +23,10 @@ test( `only items that would go out now count as held`, () => {
     const now = Date.parse( `2026-12-01T12:00:00Z` )
     assert.equal( has_due_items( [ { state: `pending`, trigger: `idle` } ], now ), true )
     assert.equal( has_due_items( [ { state: `pending`, trigger: `at`, at: `2026-12-01T13:00:00Z` } ], now ), false )
+    // A loop moved to later waits; one that's due, or set to Run now, doesn't
+    assert.equal( has_due_items( [ { state: `pending`, trigger: `repeat`, next_at: `2026-12-01T13:00:00Z` } ], now ), false )
+    assert.equal( has_due_items( [ { state: `pending`, trigger: `repeat`, next_at: `2026-12-01T13:00:00Z`, run_now: true } ], now ), true )
+    assert.equal( has_due_items( [ { state: `pending`, trigger: `repeat`, next_at: `2026-11-01T13:00:00Z` } ], now ), true )
     assert.equal( has_due_items( [ { state: `pending`, trigger: `at`, at: `2026-12-01T11:00:00Z` } ], now ), true )
     assert.equal( has_due_items( [ { state: `sending`, trigger: `idle` } ], now ), false )
 } )

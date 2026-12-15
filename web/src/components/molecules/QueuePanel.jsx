@@ -152,7 +152,8 @@ const BadgeButton = styled( Badge ).attrs( { as: `button` } )`
     position: relative;
 
     /* Invisible hit area to ~44px, like the snooze chip (::before is the Badge's dot) */
-    &::after { content: ''; inset: -0.75rem -0.25rem; position: absolute; }
+    /* A taller hit area on touch only: on desktop it would cover the row's tools above */
+    @media (pointer: coarse) { &::after { content: ''; inset: -0.5rem -0.25rem; position: absolute; } }
     svg { height: 0.75rem; width: 0.75rem; }
     &:hover { background: color-mix(in srgb, var(--loop) 30%, transparent); }
     &:focus-visible { box-shadow: 0 0 0 3px var(--halo); outline: none; }
@@ -169,7 +170,8 @@ function LoopNext( { item, loop_at, session } ) {
     const due = Date.parse( item.next_at )
     const text = loop_at ? `next ${ countdown( loop_at, now ) }`
         : due > now ? `next at ${ until_label( due, now ) }`
-            : due ? `runs at next idle` : null
+            // Due but held back: by a turn it runs at the next idle; a pause holds it
+            : Number.isFinite( due ) && !session?.queue?.paused ? `runs at next idle` : null
     // Only a waiting loop moves: the host refuses one that's sending or unsure
     if( !can( session, `loop_move` ) || item.state !== `pending` ) return text && <Badge $color="var(--loop)">{ text }</Badge>
     return <PanelPopover button={ { $color: `var(--loop)`, 'data-loop-next': `` } } icon={ <>{ text || `next run` }<ChevronDown aria-hidden="true" strokeWidth={ 2 } /></> } label={ text ? `${ text }: move` : `Move next loop run` } trigger={ BadgeButton }>

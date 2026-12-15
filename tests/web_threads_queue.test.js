@@ -8,7 +8,7 @@ import { strip_ansi } from '../src/babysit/matcher.js'
 import { assess_readiness, interruptible, needs_of } from '../src/threads/readiness.js'
 import { IDLE_SETTLE_S, create_queue_executor, select_queue_item } from '../src/queue/executor.js'
 import { next_clock_time, seed_thread_queue } from '../src/queue/seed.js'
-import { apply_queue_op, mutate_queue, new_queue_item, read_queue, settle_after_restart } from '../src/threads/queue.js'
+import { apply_queue_op, mark_delivered, mutate_queue, new_queue_item, read_queue, settle_after_restart } from '../src/threads/queue.js'
 import { archive_thread } from '../src/threads/archive.js'
 
 const fixture = name => strip_ansi( readFileSync( new URL( `./fixtures/${ name }`, import.meta.url ), `utf8` ) )
@@ -343,13 +343,30 @@ describe( `queue delivery and seeding`, () => {
     it( `a moved time is spent on delivery; the loop goes back to its wait`, async () => {
         mutate_queue( `t`, queue => {
             queue.items.push( new_queue_item( { id: `loop`, text: `Keep going`, trigger: `repeat`, idle_s: 600 }, `loop` ) )
-            apply_queue_op( queue, { op: `move_loop`, at: new Date( Date.now() + 60_000 ).toISOString() } )
+            apply_queue_op( queue, { op: `move_loop`, at: new Date( Date.now() + 30_000 ).toISOString() } )
+            // As if it had come due
+            queue.items[ 0 ].next_at = new Date( Date.now() - 1_000 ).toISOString()
         }, store )
         const executor = create_queue_executor( { thread_id: `t`, store, send: async () => {} } )
         await executor.deliver( read_queue( `t`, store ).items[ 0 ] )
         const [ loop ] = read_queue( `t`, store ).items
         expect( loop ).toMatchObject( { state: `pending`, idle_s: 600 } )
         expect( loop.next_at ).toBeUndefined()
+    } )
+
+    it( `a move between === steps (or mid-send) waits for the next cycle's first step`, () => {
+        const later = new Date( Date.now() + 3_600_000 ).toISOString()
+        mutate_queue( `t`, queue => {
+            queue.items.push( { ...new_queue_item( { id: `loop`, text: `One\n===\nTwo`, trigger: `repeat` }, `loop` ), segment: 1 } )
+            apply_queue_op( queue, { op: `move_loop`, at: later } )
+        }, store )
+        // Step two goes out; the cycle ends and the move survives it
+        expect( mark_delivered( `t`, `loop`, { segments: 2, root: store.root } ) ).toBe( true )
+        expect( read_queue( `t`, store ).items[ 0 ] ).toMatchObject( { state: `pending`, next_at: later } )
+        expect( read_queue( `t`, store ).items[ 0 ].segment ).toBeUndefined()
+        // A first step sent before it came due (a move landing mid-send) keeps it too
+        mark_delivered( `t`, `loop`, { segments: 2, root: store.root } )
+        expect( read_queue( `t`, store ).items[ 0 ].next_at ).toBe( later )
     } )
 
     it( `archiving cancels a pending Run now, as a pause does`, () => {

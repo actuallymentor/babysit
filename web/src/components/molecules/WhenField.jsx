@@ -31,6 +31,23 @@ const Preview = styled.p`
 `
 
 /**
+ * How to read an input at any moment: a duration (`2h`) counts from when
+ * it's read; a clock or calendar time (`14:00`, `tomorrow`) stays the instant
+ * it showed, and lapses once past (never rolls on to tomorrow at submit).
+ * @returns {Function} ( now ) => epoch ms|null
+ */
+const make_reader = ( text, picking, picked, max_ms ) => {
+    const fits = ( at, now ) => at > now && at - now <= max_ms ? at : null
+    if( picking ) return now => fits( picked, now )
+    const then = Date.now()
+    const shown = read_until( text, then, max_ms ).at
+    if( shown === null ) return () => null
+    // Read a minute later: a duration moves with the clock, an instant doesn't
+    const duration = read_until( text, then + 60_000, Infinity ).at === shown + 60_000
+    return now => duration ? read_until( text, now, max_ms ).at : fits( shown, now )
+}
+
+/**
  * One field for a time ahead, shared by Snooze and the loop's next run: how
  * long (`45m`, `2h`, `3d`) or until when (`tomorrow`, `fri 14:00`, `18:30`),
  * with a live read-back and a calendar picker as the fallback. No presets:
@@ -49,28 +66,33 @@ export function WhenField( { id, verb, set_read, max_ms = MAX_SNOOZE_MS, too_far
     // Calendar fallback: a datetime-local value instead of typed text
     const [ picking, set_picking ] = useState( false )
     const [ picked, set_picked ] = useState( null )
+    const [ read, set_local_read ] = useState( () => () => null )
     const input_ref = useRef( null )
+    const toggled = useRef( false )
     const now = Date.now()
     const typed = read_until( text, now, max_ms )
-    const at = picking ? picked > now && picked - now <= max_ms ? picked : null : typed.at
+    const at = read( now )
 
-    useEffect( () => input_ref.current?.focus(), [ picking ] )
+    // Opening focuses [data-autofocus] (Sheet, PanelPopover); this follows a calendar toggle
+    useEffect( () => {
+        if( toggled.current ) input_ref.current?.focus()
+    }, [ picking ] )
 
     // Hand up how to read the input, on edits only (never from render)
     const edit = ( next_text, next_picking, next_picked ) => {
         set_text( next_text )
         set_picking( next_picking )
         set_picked( next_picked )
-        set_read( () => read_at => next_picking
-            ? next_picked > read_at && next_picked - read_at <= max_ms ? next_picked : null
-            : read_until( next_text, read_at, max_ms ).at )
+        const reader = make_reader( next_text, next_picking, next_picked, max_ms )
+        set_local_read( () => reader )
+        set_read( () => reader )
     }
 
     const reads = at && <>{ verb } <strong>{ until_label( at, now ) }</strong> · { until_in( at, now ) }</>
     const picked_preview = reads || picked && ( picked <= now ? `Already past` : too_far )
     const preview = !text.trim() ? <>Try <strong>45m</strong>, <strong>2h</strong>, <strong>tomorrow</strong>, <strong>fri 14:00</strong></>
         : at ? reads
-            : typed.past ? <>Already past: try <strong>tonight</strong>, <strong>18:00</strong> or <strong>tomorrow</strong></>
+            : typed.past || typed.at ? <>Already past: try <strong>tonight</strong>, <strong>18:00</strong> or <strong>tomorrow</strong></>
                 : typed.far ? too_far
                     : <>Can&apos;t read that yet</>
 
@@ -79,7 +101,10 @@ export function WhenField( { id, verb, set_read, max_ms = MAX_SNOOZE_MS, too_far
             { picking
                 ? <input aria-label={ verb } data-autofocus id={ `${ id }-date` } key="date" max={ local_input_time( now + max_ms ) } min={ local_input_time( now ) } onChange={ event => edit( text, true, Date.parse( event.target.value ) || null ) } ref={ input_ref } type="datetime-local" />
                 : <input aria-label="For how long, or until when" autoComplete="off" data-autofocus key="text" enterKeyHint="done" id={ id } onChange={ event => edit( event.target.value, false, null ) } placeholder="2h, tomorrow, fri 14:00" ref={ input_ref } spellCheck="false" value={ text } /> }
-            <Button $bare $icon aria-label={ picking ? `Type it instead` : `Pick on a calendar` } aria-pressed={ picking } onClick={ () => edit( text, !picking, null ) } title={ picking ? `Type it instead` : `Pick on a calendar` } type="button"
+            <Button $bare $icon aria-label={ picking ? `Type it instead` : `Pick on a calendar` } aria-pressed={ picking } onClick={ () => {
+                toggled.current = true
+                edit( text, !picking, null )
+            } } title={ picking ? `Type it instead` : `Pick on a calendar` } type="button"
             >
                 <CalendarDays aria-hidden="true" strokeWidth={ 1.5 } />
             </Button>

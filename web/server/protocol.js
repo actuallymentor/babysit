@@ -91,6 +91,8 @@ export const QUEUE_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
 export const LOOP_IDLE_RANGE = [ 30, 86_400 ]
 // The furthest a loop's next run can be moved (`move_loop`)
 export const MAX_LOOP_MOVE_MS = 7 * 86_400_000
+// Browser and host clocks may disagree this much on a moved loop's time
+export const CLOCK_SLACK_MS = 60_000
 
 export const HOST_KINDS = [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link` ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]

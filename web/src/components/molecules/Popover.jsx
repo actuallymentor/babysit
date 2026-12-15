@@ -40,6 +40,7 @@ const EDGE = 8
  * @returns {{ top: number, right: number, maxHeight?: number, overflowY?: string }} Style
  */
 export const place = ( trigger, height, width = 0 ) => {
+    // Right edge under the trigger's, pulled in so the left edge stays EDGE from the window's
     const right = Math.max( EDGE, Math.min( window.innerWidth - trigger.right, window.innerWidth - width - EDGE ) )
     const below = trigger.bottom + GAP
     const above = trigger.top - GAP - height
@@ -367,8 +368,20 @@ export function PanelPopover( { label, icon, children, trigger: Trigger = Button
         if( !open ) return set_position( null )
         const update = () => trigger_ref.current && panel_ref.current && set_position( place( trigger_ref.current.getBoundingClientRect(), panel_ref.current.scrollHeight, panel_ref.current.offsetWidth ) )
         update()
+        // As the menu: a scroll that moves the trigger closes it; a panel that grows is placed again
+        const close = event => {
+            const target = event.target === document ? document.documentElement : event.target
+            if( target.contains?.( trigger_ref.current ) ) set_open( false )
+        }
         window.addEventListener( `resize`, update )
-        return () => window.removeEventListener( `resize`, update )
+        window.addEventListener( `scroll`, close, true )
+        const observer = new ResizeObserver( update )
+        if( panel_ref.current ) observer.observe( panel_ref.current )
+        return () => {
+            observer.disconnect()
+            window.removeEventListener( `resize`, update )
+            window.removeEventListener( `scroll`, close, true )
+        }
     }, [ open ] )
 
     useEffect( () => {
@@ -389,9 +402,10 @@ export function PanelPopover( { label, icon, children, trigger: Trigger = Button
     }, [ open ] )
 
     // Placed means visible: only now can a field marked data-autofocus take focus
+    const placed = Boolean( position )
     useEffect( () => {
-        if( position ) panel_ref.current?.querySelector( `[data-autofocus]` )?.focus()
-    }, [ Boolean( position ) ] )
+        if( placed ) panel_ref.current?.querySelector( `[data-autofocus]` )?.focus()
+    }, [ placed ] )
 
     const close = () => {
         set_open( false )

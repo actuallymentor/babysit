@@ -3,7 +3,7 @@ import { join } from 'path'
 
 import { mark_asks_dropped, read_asks } from '../asks/store.js'
 import { ASKS_DIR, THREADS_DIR } from '../utils/paths.js'
-import { MAX_LOOP_MOVE_MS, MAX_QUEUE_ITEMS, validate_queue_item, validate_queue_op } from '../web_bridge/protocol.js'
+import { CLOCK_SLACK_MS, MAX_LOOP_MOVE_MS, MAX_QUEUE_ITEMS, validate_queue_item, validate_queue_op } from '../web_bridge/protocol.js'
 import { mutate_json_store, read_json_store } from '../web_host/json_store.js'
 import { read_thread_meta, thread_dir } from './journal.js'
 
@@ -32,9 +32,6 @@ import { read_thread_meta, thread_dir } from './journal.js'
 
 // `thread`: another thread's `babysit threads send` (meta.from_thread names it)
 export const QUEUE_SOURCES = [ `web`, `cli`, `yaml`, `loop`, `ask`, `thread` ]
-
-// Browser and host clocks may disagree this much on a moved loop's time
-const CLOCK_SLACK_MS = 60_000
 
 const empty_queue = () => ( { seeded: false, paused: false, items: [] } )
 
@@ -334,9 +331,11 @@ export const mark_delivered = ( thread_id, item_id, { segments = 1, root = THREA
         const index = queue.items.findIndex( item => item.id === item_id )
         if( index === -1 ) return queue
         const item = queue.items[ index ]
-        // Run now and a moved time are spent on the first step they send
+        // Run now is spent on the step it sends. A moved time only on the first
+        // step it held back, once due: a move between === steps (or one that lands
+        // while a send is under way) waits for the next cycle's first step
         delete item.run_now
-        delete item.next_at
+        if( !item.segment && Date.parse( item.next_at ) <= Date.now() ) delete item.next_at
         const next = ( item.segment || 0 ) + 1
         finished = next >= segments
         if( !finished ) Object.assign( item, { state: `pending`, segment: next } )

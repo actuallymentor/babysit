@@ -1,7 +1,7 @@
 import { log } from '../utils/log.js'
 import { mark_delivered, mark_sending, mutate_queue, read_queue } from '../threads/queue.js'
 import { forceable, interruptible } from '../threads/readiness.js'
-import { MAX_LOOP_MOVE_MS } from '../web_bridge/protocol.js'
+import { CLOCK_SLACK_MS, MAX_LOOP_MOVE_MS } from '../web_bridge/protocol.js'
 
 /**
  * Queue executor: picks the item a ready (or interruptible) thread should get
@@ -38,14 +38,15 @@ export const repeat_wait_s = ( repeat, loop_idle_s ) => repeat.run_now || repeat
 /**
  * When a moved loop runs next (`move_loop`), or null when it keeps its wait.
  * A later === step keeps its settle (the move applies from the first step);
- * a hand-edited time past the op's reach counts as junk.
+ * a hand-edited time far past the op's reach counts as junk (twice the reach,
+ * so a host clock stepping back never voids a move the op accepted).
  * @param {Object} repeat - The repeat item
  * @param {number} [now=Date.now()] - Epoch ms
  * @returns {number|null} Epoch ms
  */
 export const moved_to = ( repeat, now = Date.now() ) => {
     const at = Date.parse( repeat?.next_at )
-    if( !Number.isFinite( at ) || repeat.segment || at > now + MAX_LOOP_MOVE_MS + 60_000 ) return null
+    if( !Number.isFinite( at ) || repeat.segment || at > now + 2 * MAX_LOOP_MOVE_MS + CLOCK_SLACK_MS ) return null
     return at
 }
 

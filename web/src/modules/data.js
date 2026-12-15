@@ -168,7 +168,8 @@ export const normalize_session = raw => {
             loop_idle_s: Number.isInteger( queue.loop_idle_s ) && queue.loop_idle_s > 0 ? queue.loop_idle_s : null,
             items: list( queue.items ).map( normalize_queue_item ),
             // A loop item to move, and its moved time (summaries; detail derives both from items)
-            repeat: queue.repeat === true || list( queue.items ).some( item => item?.trigger === `repeat` ),
+            // Only a pending loop moves: the host refuses one that's sending or unsure
+            repeat: queue.repeat === true || list( queue.items ).some( item => item?.trigger === `repeat` && item.state === `pending` ),
             moved_to: [ queue.moved_to, list( queue.items ).find( item => item?.trigger === `repeat` )?.next_at ].find( value => Number.isFinite( Date.parse( value ) ) ) || null,
             count: Number.isFinite( queue.count ) ? queue.count : list( queue.items ).length,
             uncertain: Number.isFinite( queue.uncertain ) ? queue.uncertain : list( queue.items ).filter( item => item?.state === `uncertain` ).length,

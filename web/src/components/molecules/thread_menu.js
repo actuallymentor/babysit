@@ -25,7 +25,7 @@ export const snooze_choices = ( row, now = Date.now() ) => [
 export const snooze_item = row => {
     if( !can_snooze() ) return { id: `snooze`, group: `Organise`, label: `Snooze`, icon: AlarmClock, run: () => {}, disabled: true, hint: `Needs a newer babysit on the host` }
     if( row.snoozed ) return { id: `snooze`, group: `Organise`, label: `Snooze`, icon: AlarmClock, items: snooze_choices( row ) }
-    return { id: `snooze`, group: `Organise`, label: `Snooze…`, command: `Snooze until…`, icon: AlarmClock, run: () => set_ui( { snooze: row.thread_id } ) }
+    return { id: `snooze`, group: `Organise`, label: `Snooze…`, icon: AlarmClock, run: () => set_ui( { snooze: row.thread_id } ) }
 }
 
 /**
