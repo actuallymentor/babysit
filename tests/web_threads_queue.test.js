@@ -8,7 +8,7 @@ import { strip_ansi } from '../src/babysit/matcher.js'
 import { assess_readiness, interruptible, needs_of } from '../src/threads/readiness.js'
 import { IDLE_SETTLE_S, create_queue_executor, select_queue_item } from '../src/queue/executor.js'
 import { next_clock_time, seed_thread_queue } from '../src/queue/seed.js'
-import { apply_queue_op, mutate_queue, new_queue_item, read_queue, settle_after_restart } from '../src/threads/queue.js'
+import { apply_queue_op, mark_delivered, mutate_queue, new_queue_item, read_queue, settle_after_restart } from '../src/threads/queue.js'
 import { archive_thread } from '../src/threads/archive.js'
 
 const fixture = name => strip_ansi( readFileSync( new URL( `./fixtures/${ name }`, import.meta.url ), `utf8` ) )
@@ -213,6 +213,61 @@ describe( `queue selection (fake clock)`, () => {
         expect( queue.items[ 0 ].run_now ).toBeUndefined()
     } )
 
+    it( `a moved loop goes at its time (or the first settled idle after), whatever its wait`, () => {
+        const loop = fields => [ item( `loop`, { trigger: `repeat`, source: `loop`, idle_s: 60, ...fields } ) ]
+        const later = new Date( NOW + 60_000 ).toISOString()
+        const earlier = new Date( NOW - 1_000 ).toISOString()
+        // Not yet: its own wait no longer counts
+        expect( pick( loop( { next_at: later } ), { ready_for_s: 600 } ) ).toBe( null )
+        // Due: only the settle, never into a turn
+        expect( pick( loop( { next_at: earlier } ), { ready_for_s: IDLE_SETTLE_S - 1 } ) ).toBe( null )
+        expect( pick( loop( { next_at: earlier } ), { ready_for_s: IDLE_SETTLE_S } ).item.id ).toBe( `loop` )
+        expect( pick( loop( { next_at: earlier } ), { readiness: busy, ready_for_s: 0 } ) ).toBe( null )
+        // Run now wins over a moved time
+        expect( pick( loop( { next_at: later, run_now: true } ), { ready_for_s: IDLE_SETTLE_S } ).item.id ).toBe( `loop` )
+        // A later === step keeps its settle; a hand-edited time past the op's reach is junk
+        expect( pick( loop( { next_at: later, segment: 1 } ), { ready_for_s: IDLE_SETTLE_S } ).item.id ).toBe( `loop` )
+        expect( pick( loop( { next_at: new Date( NOW + 30 * 86_400_000 ).toISOString() } ), { ready_for_s: 60 } ).item.id ).toBe( `loop` )
+    } )
+
+    it( `move_loop sets or clears the time; Run now, new text and delivery clear it`, () => {
+        const now = () => NOW
+        const queue = { items: [ item( `loop`, { trigger: `repeat`, source: `loop` } ), item( `one`, { trigger: `idle` } ) ] }
+        const at = new Date( NOW + 3_600_000 ).toISOString()
+        apply_queue_op( queue, { op: `move_loop`, at }, { now } )
+        expect( queue.items[ 0 ].next_at ).toBe( at )
+        apply_queue_op( queue, { op: `move_loop`, at: null }, { now } )
+        expect( queue.items[ 0 ].next_at ).toBeUndefined()
+
+        // Past, too far, or junk
+        expect( () => apply_queue_op( queue, { op: `move_loop`, at: new Date( NOW - 120_000 ).toISOString() }, { now } ) ).toThrow( `passed` )
+        expect( () => apply_queue_op( queue, { op: `move_loop`, at: new Date( NOW + 8 * 86_400_000 ).toISOString() }, { now } ) ).toThrow( `week` )
+        expect( () => apply_queue_op( queue, { op: `move_loop`, at: `soon` }, { now } ) ).toThrow( `Invalid time` )
+        // The same minute of clock slack at both ends: a `7d` from a browser running ahead lands
+        apply_queue_op( queue, { op: `move_loop`, at: new Date( NOW + 7 * 86_400_000 + 30_000 ).toISOString() }, { now } )
+        // An unsure send is named as such
+        queue.items[ 0 ].state = `uncertain`
+        expect( () => apply_queue_op( queue, { op: `move_loop`, at }, { now } ) ).toThrow( `last send` )
+        queue.items[ 0 ].state = `pending`
+
+        apply_queue_op( queue, { op: `move_loop`, at }, { now } )
+        apply_queue_op( queue, { op: `pause` }, { now } )
+        // A pause only holds it
+        expect( queue.items[ 0 ].next_at ).toBe( at )
+        apply_queue_op( queue, { op: `resume` }, { now } )
+        apply_queue_op( queue, { op: `run_loop`, item_id: `loop` }, { now } )
+        expect( queue.items[ 0 ] ).toMatchObject( { run_now: true } )
+        expect( queue.items[ 0 ].next_at ).toBeUndefined()
+
+        apply_queue_op( queue, { op: `move_loop`, at }, { now } )
+        expect( queue.items[ 0 ].run_now ).toBeUndefined()
+        apply_queue_op( queue, { op: `update`, item: { id: `loop`, text: `Something else` } }, { now } )
+        expect( queue.items[ 0 ].next_at ).toBeUndefined()
+
+        // No loop, nothing to move
+        expect( () => apply_queue_op( { items: [] }, { op: `move_loop`, at }, { now } ) ).toThrow( `no loop` )
+    } )
+
     it( `a later === step of the loop waits only the settle`, () => {
         const loop = [ item( `loop`, { trigger: `repeat`, source: `loop`, segment: 1, idle_s: 600 } ) ]
         expect( pick( loop, { ready_for_s: IDLE_SETTLE_S - 1 } ) ).toBe( null )
@@ -283,6 +338,35 @@ describe( `queue delivery and seeding`, () => {
         const [ loop ] = read_queue( `t`, store ).items
         expect( loop ).toMatchObject( { state: `pending`, idle_s: 600 } )
         expect( loop.run_now ).toBeUndefined()
+    } )
+
+    it( `a moved time is spent on delivery; the loop goes back to its wait`, async () => {
+        mutate_queue( `t`, queue => {
+            queue.items.push( new_queue_item( { id: `loop`, text: `Keep going`, trigger: `repeat`, idle_s: 600 }, `loop` ) )
+            apply_queue_op( queue, { op: `move_loop`, at: new Date( Date.now() + 30_000 ).toISOString() } )
+            // As if it had come due
+            queue.items[ 0 ].next_at = new Date( Date.now() - 1_000 ).toISOString()
+        }, store )
+        const executor = create_queue_executor( { thread_id: `t`, store, send: async () => {} } )
+        await executor.deliver( read_queue( `t`, store ).items[ 0 ] )
+        const [ loop ] = read_queue( `t`, store ).items
+        expect( loop ).toMatchObject( { state: `pending`, idle_s: 600 } )
+        expect( loop.next_at ).toBeUndefined()
+    } )
+
+    it( `a move between === steps (or mid-send) waits for the next cycle's first step`, () => {
+        const later = new Date( Date.now() + 3_600_000 ).toISOString()
+        mutate_queue( `t`, queue => {
+            queue.items.push( { ...new_queue_item( { id: `loop`, text: `One\n===\nTwo`, trigger: `repeat` }, `loop` ), segment: 1 } )
+            apply_queue_op( queue, { op: `move_loop`, at: later } )
+        }, store )
+        // Step two goes out; the cycle ends and the move survives it
+        expect( mark_delivered( `t`, `loop`, { segments: 2, root: store.root } ) ).toBe( true )
+        expect( read_queue( `t`, store ).items[ 0 ] ).toMatchObject( { state: `pending`, next_at: later } )
+        expect( read_queue( `t`, store ).items[ 0 ].segment ).toBeUndefined()
+        // A first step sent before it came due (a move landing mid-send) keeps it too
+        mark_delivered( `t`, `loop`, { segments: 2, root: store.root } )
+        expect( read_queue( `t`, store ).items[ 0 ].next_at ).toBe( later )
     } )
 
     it( `archiving cancels a pending Run now, as a pause does`, () => {

@@ -5,13 +5,16 @@ import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Count } from '../atoms/Badge.jsx'
 import { SearchButton, SearchField, use_search_open } from '../molecules/SidebarSearch.jsx'
+import { ServerLoadFooter, ServerLoadRail } from '../molecules/ServerLoadFooter.jsx'
 import { UsageFooter } from '../molecules/UsageFooter.jsx'
 import { Overlays } from './Overlays.jsx'
 import { SectionRail } from './SectionRail.jsx'
 import { Settings } from './Settings.jsx'
 import { ThreadList } from './ThreadList.jsx'
 import { select_model } from '../../modules/triage.js'
+import { is_system_stale, server_load_summary } from '../../modules/usage.js'
 import { get_state, patch_prefs, select_prefs, set_ui, use_store } from '../../modules/store.js'
+import { use_clock } from '../../hooks/use_clock.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { use_app_signals, use_shortcuts, use_snooze_wake } from '../../hooks/use_shell.js'
 
@@ -70,14 +73,34 @@ const SideTop = styled.div`
     padding: 0.5rem 0.75rem;
 `
 
-// Bottom-left: usage meter and the settings gear
+// Bottom-left: usage meter, server load pill, and the settings gear (0.5rem keeps Button::before hit areas apart)
 const SideFoot = styled.div`
     align-items: center;
     border-top: 1px solid var(--line);
     display: flex;
     flex-direction: ${ ( { $rail } ) => $rail ? `column` : `row` };
-    gap: 0.25rem;
+    gap: 0.5rem;
+    justify-content: ${ ( { $rail } ) => $rail ? `center` : `flex-end` };
     padding: 0.375rem 0.5rem;
+    position: relative;
+`
+
+// Phone header: quiet dot on the gear only when server load is warm or hot
+const GearWrap = styled.span`
+    display: inline-flex;
+    position: relative;
+`
+
+const LoadDot = styled.span`
+    background: ${ ( { $level } ) => $level === `critical` ? `var(--critical-text)` : `var(--warning-text)` };
+    border: 1.5px solid var(--background);
+    border-radius: 50%;
+    height: 0.5rem;
+    pointer-events: none;
+    position: absolute;
+    right: 0.375rem;
+    top: 0.375rem;
+    width: 0.5rem;
 `
 
 const Brand = styled( Link )`
@@ -185,6 +208,23 @@ function StaleBar() {
     </Stale>
 }
 
+/** Phone settings gear with optional warm/hot host load dot (isolated from Shell re-renders). */
+function PhoneGear( { open_settings } ) {
+    const system = use_store( state => state.snapshot?.system || null )
+    const system_stale = use_clock( at => is_system_stale( system, at ) )
+    const server_load = server_load_summary( system, system_stale ? Infinity : 0 )
+    const phone_alert = server_load?.loaded
+        ? `Server load ${ server_load.level }: ${ server_load.tightest.label } ${ Math.round( server_load.tightest.percent ) }%`
+        : null
+    return <GearWrap>
+        <Button $bare $icon aria-describedby={ phone_alert ? `phone-load-status` : undefined } aria-label="Settings" onClick={ open_settings } title={ phone_alert ? `Settings · ${ phone_alert }` : `Settings` } type="button"><Gear aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+        { phone_alert && <>
+            <LoadDot $level={ server_load.level } aria-hidden="true" data-phone-load-dot />
+            <span className="visually-hidden" id="phone-load-status">{ phone_alert }</span>
+        </> }
+    </GearWrap>
+}
+
 /**
  * The app shell. Desktop: sidebar (one header row: logo · search · new; then
  * triage + threads; a footer with usage and the settings gear), collapsible
@@ -245,7 +285,7 @@ export function Shell( { menu, children } ) {
                 { rail ? <SectionRail /> : <ThreadList new_thread={ new_thread } /> }
             </SideScroll>
             <SideFoot $rail={ rail }>
-                { !rail && <UsageFooter /> }
+                { rail ? <ServerLoadRail /> : <><UsageFooter /><ServerLoadFooter /></> }
                 { gear }
             </SideFoot>
         </Sidebar>
@@ -267,7 +307,7 @@ export function Shell( { menu, children } ) {
         { in_thread ? <div /> : <TopBar>
             { /* Threads tab: search sits beside the gear and replaces the brand while open */ }
             { threads_tab && search_open ? <SearchField /> : <Brand to="/"><img alt="" src="/icon.svg" />Babysit</Brand> }
-            <span style={ { display: `flex`, gap: `0.25rem` } }>{ threads_tab && !search_open && <SearchButton /> }{ gear }</span>
+            <span style={ { display: `flex`, gap: `0.5rem` } }>{ threads_tab && !search_open && <SearchButton /> }<PhoneGear open_settings={ open_settings } /></span>
         </TopBar> }
         <StaleBar />
         <PhoneMain $thread={ in_thread }>{ children }</PhoneMain>

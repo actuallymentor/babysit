@@ -642,6 +642,22 @@ describe( `per-session web bridge`, () => {
         bridge.close()
     } )
 
+    it( `names the model the agent's footer shows when the launch had no model flag`, async () => {
+        const session = { ...make_session(), agent: `codex`, launch_spec: { args: [ `-c`, `model_reasoning_effort="medium"` ] } }
+        let applied = {}
+        const { bridge, directory } = setup( { session, settings_fn: () => applied } )
+        await bridge.publish( { output: `› Ask Codex\n\n  GPT-6.3-Astra medium · /workspace`, activity: `idle` } )
+        expect( read_state( directory, bridge ) ).toMatchObject( { model: `GPT-6.3-Astra`, effort: `medium` } )
+
+        // A screen without the footer keeps the last reading; a `babysit model` switch wins
+        await bridge.publish( { output: `working…`, activity: `running` } )
+        expect( read_state( directory, bridge ).model ).toBe( `GPT-6.3-Astra` )
+        applied = { model: `gpt-6.2-sol` }
+        await bridge.publish( { output: `working…`, activity: `running` } )
+        expect( read_state( directory, bridge ).model ).toBe( `gpt-6.2-sol` )
+        bridge.close()
+    } )
+
     it( `reads model and effort from replayable launch args`, () => {
         expect( launch_flag( [ `--model`, `opus`, `--effort`, `medium` ], `model` ) ).toBe( `opus` )
         expect( launch_flag( [ `--model=opus`, `--effort=max` ], `effort` ) ).toBe( `max` )

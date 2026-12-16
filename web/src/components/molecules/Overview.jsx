@@ -1,14 +1,16 @@
-import { ChevronDown, Cpu, MemoryStick, Server } from 'lucide-react'
+import { ChevronDown, Cpu, HardDrive, MemoryStick, Server } from 'lucide-react'
 import styled from 'styled-components'
 import { Meter } from '../atoms/Meter.jsx'
 import { Section, SectionHeading, Surface } from '../atoms/Layout.jsx'
-import { amount_label, format_memory, format_percent, limit_name, reset_label, used_percent } from '../../modules/usage.js'
+import { amount_label, format_memory, format_percent, is_system_stale, limit_name, reset_label, system_metric_level, used_percent } from '../../modules/usage.js'
+import { disk_size } from '../../modules/format.js'
 import { age_label } from '../../modules/freshness.js'
+import { use_clock } from '../../hooks/use_clock.js'
 
 const Stats = styled( Surface ).attrs( { as: `dl` } )`
     display: grid;
     gap: 1rem;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
     margin: 0;
     padding: 1rem;
 
@@ -82,8 +84,66 @@ const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode`, an
 
 const host_cpu_label = cores => cores ? `of ${ cores } ${ cores === 1 ? `core` : `cores` }` : `of host`
 
-/** Totals across every live session's container. */
-function Host( { containers } ) {
+/** Whole-host CPU, memory, swap, disk and container totals. */
+function Host( { containers, system } ) {
+
+    const age = use_clock( at => system?.sampled_at ? age_label( system.sampled_at, at ) : null )
+    const stale = use_clock( at => is_system_stale( system, at ) )
+
+    if( system ) {
+        const load_parts = [
+            system.cpu?.load_avg && `load ${ system.cpu.load_avg.map( value => value.toFixed( 1 ) ).join( ` · ` ) }`,
+            system.cpu?.cores && `${ system.cpu.cores } ${ system.cpu.cores === 1 ? `core` : `cores` }`,
+        ].filter( Boolean )
+        const disk_parts = [
+            system.disk && `${ disk_size( system.disk.free_bytes ) } free of ${ disk_size( system.disk.total_bytes ) }`,
+            Number.isFinite( system.disk?.clones_bytes ) && `clones ${ disk_size( system.disk.clones_bytes ) }`,
+            Number.isFinite( system.disk?.build_cache_bytes ) && `cache ${ disk_size( system.disk.build_cache_bytes ) }`,
+        ].filter( Boolean )
+        const container_summary = containers && [
+            Number.isFinite( containers.cpu_percent ) && `${ format_percent( containers.cpu_percent ) } CPU`,
+            Number.isFinite( containers.memory_bytes ) && format_memory( containers.memory_bytes ),
+        ].filter( Boolean ).join( ` · ` )
+
+        return <Section aria-labelledby="host-heading">
+            <SectionHeading>
+                <h2 id="host-heading">{ system.hostname ? `Host · ${ system.hostname }` : `Host` }</h2>
+                { age && <span>{ stale ? `Stale · ${ age }` : `Updated ${ age }` }</span> }
+            </SectionHeading>
+            <Stats>
+                { system.cpu && <div>
+                    <dt><Cpu aria-hidden="true" strokeWidth={ 1.5 } />CPU</dt>
+                    <dd>{ Number.isFinite( system.cpu.percent ) ? format_percent( system.cpu.percent ) : `–` }</dd>
+                    { Number.isFinite( system.cpu.percent ) && <Meter label="Host CPU" level={ system_metric_level( `cpu`, system.cpu.percent ) } percent={ system.cpu.percent } /> }
+                    { load_parts.length > 0 && <small>{ load_parts.join( ` · ` ) }</small> }
+                </div> }
+                { system.memory && Number.isFinite( system.memory.percent ) && <div>
+                    <dt><MemoryStick aria-hidden="true" strokeWidth={ 1.5 } />Memory</dt>
+                    <dd>{ format_memory( system.memory.used_bytes ) }</dd>
+                    <Meter label="Host memory" level={ system_metric_level( `memory`, system.memory.percent ) } percent={ system.memory.percent } />
+                    <small>of { format_memory( system.memory.total_bytes ) } · { format_percent( system.memory.percent ) }</small>
+                </div> }
+                { system.swap && Number.isFinite( system.swap.percent ) && <div>
+                    <dt><Server aria-hidden="true" strokeWidth={ 1.5 } />Swap</dt>
+                    <dd>{ format_percent( system.swap.percent ) }</dd>
+                    <Meter label="Host swap" level={ system_metric_level( `swap`, system.swap.percent ) } percent={ system.swap.percent } />
+                    <small>{ format_memory( system.swap.used_bytes ) } of { format_memory( system.swap.total_bytes ) }</small>
+                </div> }
+                { system.disk && Number.isFinite( system.disk.percent ) && <div>
+                    <dt><HardDrive aria-hidden="true" strokeWidth={ 1.5 } />Disk</dt>
+                    <dd>{ format_percent( system.disk.percent ) }</dd>
+                    <Meter label="Host disk" level={ system_metric_level( `disk`, system.disk.percent ) } percent={ system.disk.percent } />
+                    <small>{ disk_parts.join( ` · ` ) }</small>
+                </div> }
+                { containers && <div>
+                    <dt><Server aria-hidden="true" strokeWidth={ 1.5 } />Containers</dt>
+                    <dd>{ containers.sessions }</dd>
+                    <small>{ container_summary || ( containers.sampled === containers.sessions ? `All sampled` : `${ containers.sampled } sampled` ) }</small>
+                </div> }
+            </Stats>
+        </Section>
+    }
+
     const { cpu_percent, host_cpus, host_memory_bytes, memory_bytes, sampled, sessions } = containers
     const memory_share = memory_bytes !== null && host_memory_bytes ? memory_bytes / host_memory_bytes * 100 : null
 
@@ -154,10 +214,10 @@ function AccountUsage( { usage } ) {
     </Section>
 }
 
-/** Host totals (when containers are reported) and account limits. */
+/** Host totals (whole-host system metrics or container totals) and account limits. */
 export function Overview( { status } ) {
     return <>
-        { status.containers && <Host containers={ status.containers } /> }
+        { ( status.system || status.containers ) && <Host containers={ status.containers } system={ status.system } /> }
         <AccountUsage usage={ status.usage } />
     </>
 }

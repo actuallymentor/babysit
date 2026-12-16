@@ -24,6 +24,8 @@ export const host_conflicts = ( flags = {} ) => [
     ...DEVICE_NAMES.filter( name => flags[ name ] ).map( name => `--${ name }` ),
     flags.ports?.length && `--port`,
     flags.dns && `--dns`,
+    // Read-only is a bind-mount property; on the host nothing would enforce it
+    flags.read_transcripts && `--read-transcripts`,
 ].filter( Boolean )
 
 // OpenCode ships no OS sandbox to lean on

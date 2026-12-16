@@ -188,10 +188,11 @@ describe( `model defaults`, () => {
         } ) ).toBe( `openrouter/openai/gpt-5.6-sol` )
     } )
 
-    it( `claude and codex force their preferred frontier defaults`, () => {
+    it( `claude pins its preferred model; codex leaves the model to Codex`, () => {
         expect( get_agent( `claude` ).defaults.model ).toBe( `opus` )
         expect( get_agent( `claude` ).defaults.effort ).toBe( `medium` )
-        expect( get_agent( `codex` ).defaults.model ).toBe( `gpt-6-astra` )
+        // Codex picks its own newest default; a pinned slug goes stale
+        expect( get_agent( `codex` ).defaults.model ).toBeUndefined()
         expect( get_agent( `codex` ).defaults.effort ).toBe( `medium` )
     } )
 

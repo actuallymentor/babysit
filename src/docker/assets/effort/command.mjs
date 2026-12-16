@@ -8,7 +8,7 @@ import { opencode_catalog, resolve_opencode_model } from './catalog.mjs'
 import { terminal_request } from './terminal-client.mjs'
 import { MAX_ASK_CHARACTERS, valid_threads_value } from './control-store.mjs'
 import { agy_catalog, format_agy_catalog, resolve_agy_model } from './agy-catalog.mjs'
-import { run_benchmarks, benchmarks_help } from './benchmarks.mjs'
+import { run_benchmarks, benchmarks_help, load_benchmark_state, format_overview, format_table, unwrap_benchmark_report, OVERVIEW_HEADER } from './benchmarks.mjs'
 
 export const effort_help = `Usage: babysit effort [level]
 Run inside a managed agent session. Omit level to list supported values.
@@ -24,8 +24,8 @@ Examples:
 
 export const model_help = `Usage: babysit model [model-name]
 List models or switch within the current managed agent session.
-With no arguments, append the top 35 benchmarks, sorted by intelligence; missing metrics show as —.
-On the host (no session), a bare call prints that board for the providers a new container logs in to.
+With no arguments, start with a per-provider overview (top, workhorse, cheap), then session models, then the top 35 benchmarks sorted by intelligence; missing metrics show as —.
+On the host (no session), a bare call prints that overview and board for the providers a new container logs in to.
 Preserves compatible effort, otherwise uses the new model's default.
 Terminal controls queue for up to 60s; --status <request-id> reads the result.
 
@@ -313,26 +313,36 @@ const model_control = async args => {
 }
 
 // The bare listing's benchmark board: the hottest models you can run
-const TOP = [ `--benchmarks`, `--limit`, `35` ]
+const TOP_OPTIONS = { sort: `intelligence`, limit: 35 }
 const HOST_HINT = `No agent session · benchmarks for providers a new container logs in to · babysit <agent> --model <id>`
+const FALLBACK_OVERVIEW = `${ OVERVIEW_HEADER }\nLogged in: unavailable\nBenchmarks unavailable`
 
-/** Host shell outside any session: nothing to list or switch, so the board is the whole answer. */
-const host_board = async ( args, benchmarks, options ) => {
+/** Host shell outside any session: nothing to list or switch, so the overview + board is the whole answer. */
+const host_board = async ( args, benchmarks, benchmark_state, options ) => {
 
     // A positional is a model to switch to; flags belong to the board, whose parser rejects typos
     if( args.length && !args[0].startsWith( `-` ) ) {
         throw new Error( `No agent session here; launch with babysit <agent> --model <id> (babysit model inside it lists ids)` )
     }
 
-    const board = await benchmarks( args.length ? [ `--benchmarks`, ...args ] : TOP, options )
-    return args.includes( `--json` ) ? board : `${ HOST_HINT }\n\n${ board }`
+    if( args.length ) {
+        const board = await benchmarks( [ `--benchmarks`, ...args ], options )
+        return args.includes( `--json` ) ? board : `${ HOST_HINT }\n\n${ board }`
+    }
+
+    const report = unwrap_benchmark_report( await benchmark_state( TOP_OPTIONS, options ) )
+    const overview = format_overview( { ...report, header: `Overview` } )
+    const sections = [ HOST_HINT, overview, ...report.models.length ? [ format_table( report ) ] : [] ]
+    return sections.join( `\n\n` )
 
 }
 
-/** Supplement bare model listings without making benchmarks a control dependency. */
+/** Supplement bare model listings with a leading per-provider overview without making benchmarks a control dependency. */
 export const run_model = async ( args, {
     control = model_control,
     benchmarks = run_benchmarks,
+    benchmark_state = load_benchmark_state,
+    warn = message => process.stderr.write( `${ message }\n` ),
     host = false,
     // Bare host only, called lazily: { claude, codex, antigravity } logins a container launched now would get
     staged_logins,
@@ -348,14 +358,17 @@ export const run_model = async ( args, {
 
     // Help and queued-status reads stay with control (its parser wants them first)
     const meta = [ `--help`, `-h`, `--status` ].includes( args[0] )
-    if( bare_host && !meta ) return host_board( args, benchmarks, options )
+    if( bare_host && !meta ) return host_board( args, benchmarks, benchmark_state, options )
 
     const result = await control( args )
     if( args.length ) return result
     try {
-        return `${ result }\n\n${ await benchmarks( TOP, options ) }`
-    } catch ( error ) {
-        // A missing API key or offline endpoint must not hide available models.
-        return `${ result }\n\n${ error.message }`
+        const { logged_in, report, error, error_source } = await benchmark_state( TOP_OPTIONS, options )
+        if( !report ) return [ format_overview( { logged_in, error: error || new Error( `Benchmarks unavailable` ), error_source } ), result ].join( `\n\n` )
+        return [ format_overview( report ), result, ...report.models.length ? [ format_table( report ) ] : [] ].join( `\n\n` )
+    } catch {
+        // A missing API key, offline endpoint, or formatter failure must never hide available models
+        warn( `Warning: benchmark overview failed; falling back to session models` )
+        return `${ FALLBACK_OVERVIEW }\n\n${ result }`
     }
 }

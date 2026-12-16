@@ -45,7 +45,7 @@ if( stored?.brief !== undefined ) {
 const cached = stored && { ...stored, prefs: { ...normalize_prefs( null ), ...stored.prefs } }
 
 // Overlays closed: the boot state, and what signing out returns to
-const ui_defaults = () => ( { palette: false, help: false, prompts: false, sheet: null, restart: null, confirm: null, terminal: null, typing: false, selection: [], artifacts: null, artifact: null, publicize: null } )
+const ui_defaults = () => ( { palette: false, help: false, prompts: false, sheet: null, restart: null, confirm: null, terminal: null, typing: false, selection: [], artifacts: null, artifact: null, publicize: null, group_message: null } )
 
 let state = {
     snapshot: cached,
@@ -132,7 +132,7 @@ const pending_notes = ( host = {}, local = {} ) => Object.fromEntries( Object.en
 let save_timer = null
 
 const accept = partial => {
-    const snapshot = { status: null, fleet: null, asks: [], prefs: normalize_prefs( null ), results: [], artifacts: normalize_artifacts( null ), ...state.snapshot, ...partial }
+    const snapshot = { status: null, fleet: null, asks: [], prefs: normalize_prefs( null ), results: [], artifacts: normalize_artifacts( null ), system: null, ...state.snapshot, ...partial }
     // Note edits the host now reflects are done: drop them, or a later edit on another device would be masked
     const notes = partial.prefs && state.prefs_patch.notes && pending_notes( partial.prefs.notes, state.prefs_patch.notes )
     const prefs_patch = notes ? { ...state.prefs_patch, notes } : state.prefs_patch
@@ -238,30 +238,45 @@ const start_stream = () => {
     source = new EventSource( `/api/stream` )
     const on = ( type, handler ) => source.addEventListener( type, event => handler( JSON.parse( event.data || `{}` ) ) )
 
-    // Start host-file fetches immediately in parallel with opening the SSE stream
+    // Start core host-file fetches immediately in parallel with opening the SSE stream
     // so cold load doesn't wait a full round-trip for the first `snapshot` event.
-    accept_host( [ `fleet`, `asks`, `prefs`, `results`, `artifacts` ] ).then( ok => {
+    // `system` is omitted here and fetched only when `snapshot` advertises it (avoiding 404s on older hosts).
+    const EAGER_HOSTS = [ `fleet`, `asks`, `prefs`, `results`, `artifacts` ]
+    const eager_set = new Set( EAGER_HOSTS )
+    accept_host( EAGER_HOSTS ).then( ok => {
         eager_host_ok = ok
         eager_host_done = true
         // If snapshot already arrived while this eager fetch was in flight and failed, retry once now
-        if( !ok && initial_hosts ) accept_host( initial_hosts )
+        if( !ok && initial_hosts?.length ) accept_host( initial_hosts )
     } )
 
     // snapshot: sessions inline, host files by marker; host: names that moved
     on( `snapshot`, data => {
         snapshots_seen += 1
         accept_sessions( data )
-        const host_names = Object.keys( data.host || {} ).length ? Object.keys( data.host ) : [ `fleet`, `asks`, `prefs`, `results`, `artifacts` ]
-        if( snapshots_seen === 1 ) initial_hosts = host_names
-        // Skip refetch on the initial snapshot only if the eager boot fetch succeeded (or is still in flight);
-        // retry on transient failure or any subsequent SSE reconnect.
+        const host = data.host && Object.keys( data.host ).length ? data.host : null
+        // Skip null-marker host docs (e.g. older host without system.json) instead of causing 404s
+        const present = host ? Object.keys( host ).filter( name => host[ name ] !== null ) : [ `fleet`, `asks`, `prefs`, `results`, `artifacts`, `system` ]
+        const absent = host ? Object.keys( host ).filter( name => host[ name ] === null && name === `system` ) : []
+        if( absent.length ) accept( { system: null } )
+        if( snapshots_seen === 1 ) initial_hosts = present
+        // Skip refetching eager docs on the initial snapshot while the boot fetch succeeded or is in flight;
+        // still fetch any extra advertised docs (such as `system`) and refetch all on failure or SSE reconnect.
         if( snapshots_seen > 1 || eager_host_done && !eager_host_ok ) {
-            accept_host( host_names )
+            if( present.length ) accept_host( present )
+        } else {
+            const extra = present.filter( name => !eager_set.has( name ) )
+            if( extra.length ) accept_host( extra )
         }
         for( const thread_id of thread_watchers.keys() ) refresh_thread( thread_id )
     } )
     on( `sessions`, accept_sessions )
-    on( `host`, data => accept_host( Object.keys( data.changed || {} ) ) )
+    on( `host`, data => {
+        const changed = data.changed || {}
+        const present = Object.keys( changed ).filter( name => changed[ name ] !== null )
+        if( changed.system === null ) accept( { system: null } )
+        if( present.length ) accept_host( present )
+    } )
 
     source.addEventListener( `open`, () => {
         opened = true
@@ -578,26 +593,37 @@ const settle_follows = results => {
 // ── Preferences (host-synced) ───────────────────────────────────────
 
 /**
- * A dispatcher before 2.35 refuses view keys it doesn't know, and every view
- * toggle sends the whole view: leave `loop_countdown` out until the host
- * advertises it, so Sort and Group keep working there.
+ * Strip prefs keys an older dispatcher would reject, based on its advertised
+ * `host_features`.
  * @param {Object} patch - Prefs patch
  * @returns {Object} The patch this host accepts
  */
 const for_host = patch => {
-    if( !patch.view || state.snapshot?.fleet?.host_features?.includes( `loop_countdown` ) ) return patch
-    const view = { ...patch.view }
-    delete view.loop_countdown
-    return { ...patch, view }
+    const features = state.snapshot?.fleet?.host_features || []
+    let next = patch
+    if( next.view && !features.includes( `loop_countdown` ) ) {
+        const view = { ...next.view }
+        delete view.loop_countdown
+        next = { ...next, view }
+    }
+    if( `last_launch_prompt` in next && !features.includes( `launch_prompt` ) ) {
+        const rest = { ...next }
+        delete rest.last_launch_prompt
+        next = rest
+    }
+    return next
 }
 
 /**
  * Patch synced preferences: applied locally at once, then stored on the host.
  * Every top-level key replaces that key, as the host does; `notes` merges per
  * thread (null deletes), `snooze` per thread, `sections` per section and field.
- * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, sections, snooze, report_prompt, prompts, last_prompt, muted
+ * @param {Object} patch - Subset of pins, labels, label_colors, notes, view, sections, snooze, report_prompt, prompts, last_prompt, last_launch_prompt, muted
  */
 export const patch_prefs = patch => {
+    // Strip keys this host doesn't advertise before applying or posting
+    const wire = for_host( patch )
+    if( !Object.keys( wire ).length ) return Promise.resolve( true )
     // Carry earlier local patches only while the host has not published them yet;
     // a confirmed one would otherwise revive over a newer change from another device.
     // Notes retire per entry instead (other writers bump rev without echoing ours)
@@ -606,18 +632,18 @@ export const patch_prefs = patch => {
     const in_flight = Date.now() - ( previous.at || 0 ) < 30_000 && host_rev < ( previous.rev || 0 )
     const carried = in_flight ? previous : {}
     const kept_notes = pending_notes( state.snapshot?.prefs?.notes, previous.notes )
-    const notes = patch.notes ? { ...kept_notes, ...patch.notes } : Object.keys( kept_notes ).length ? kept_notes : null
+    const notes = wire.notes ? { ...kept_notes, ...wire.notes } : Object.keys( kept_notes ).length ? kept_notes : null
     // Section patches carry one field each: pending ones stack per id and field, as on the host
-    const sections = patch.sections && merge_sections( carried.sections, patch.sections )
+    const sections = wire.sections && merge_sections( carried.sections, wire.sections )
     // Snoozes merge per thread on the host: pending ones stack the same way
-    const snooze = patch.snooze && { ...carried.snooze, ...patch.snooze }
+    const snooze = wire.snooze && { ...carried.snooze, ...wire.snooze }
     // The host rev that will carry this patch: one past the host's, or past our own
     // patches still on their way. Quick toggles then never drop each other: the echo
     // of the first no longer passes for the second
     const rev = Math.max( host_rev, in_flight ? previous.rev : 0 ) + 1
-    set_state( { prefs_patch: { ...carried, ...patch, ...notes && { notes }, ...sections && { sections }, ...snooze && { snooze }, at: Date.now(), rev } } )
+    set_state( { prefs_patch: { ...carried, ...wire, ...notes && { notes }, ...sections && { sections }, ...snooze && { snooze }, at: Date.now(), rev } } )
     // Resolves true once accepted (or queued offline), false after a refusal (toasted)
-    return submit( host_op( `prefs`, { patch: for_host( patch ) } ), { label: `Preferences` } ).then( () => true, error => {
+    return submit( host_op( `prefs`, { patch: wire } ), { label: `Preferences` } ).then( () => true, error => {
         // Refused by the web server (a bad value): drop the whole optimistic overlay and show the
         // host's copy. Patches stacked on this one carry its keys and its predicted rev, so they
         // can't be kept apart; still-unconfirmed notes stay. A dispatcher refusal arrives later as

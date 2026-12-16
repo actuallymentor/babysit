@@ -1,0 +1,50 @@
+
+ ▐▛███▛█   Claude Code v2.1.346
+▝▜██████▀  Haiku 5.5 · Claude API
+ ▝▝   ▝▝   /workspace
+
+
+❯ Use the AskUserQuestion tool exactly once with TWO questions. Q1 header "Database", question "Which database should we use for the new service, considering long-term maintenance and the team experience?", options
+  Postgres (desc "Relational, mature"), SQLite (desc "Embedded"). Q2 header "Color", question "Which color?", options Red, Blue. Do nothing else.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Database   Color   Submit
+
+  │ Which database should we use for the new service, considering long-term maintenance and the team experience?
+  ❯ 1. Postgres
+       Relational, mature
+    2. SQLite
+       Embedded
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

@@ -10,10 +10,12 @@ import { NoteText } from '../molecules/NoteText.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { ArtifactViewer, ArtifactsSheet, PublicDialog } from './Artifacts.jsx'
 import { ForkSheet, NewThreadSheet } from './NewThreadSheet.jsx'
+import { GroupMessageSheet } from './GroupMessageSheet.jsx'
 import { Palette } from './Palette.jsx'
 import { PromptsSheet } from './PromptsSheet.jsx'
 import { RestartSheet } from './RestartSheet.jsx'
 import { SnoozeSheet } from './SnoozeSheet.jsx'
+import { LoopMoveSheet } from './LoopMove.jsx'
 import { LABEL_PALETTE, drop_typing, move_account, set_notify, toggle_label, type_keys } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { note_cap } from '../../modules/notes.js'
@@ -522,7 +524,7 @@ const use_artifact_links = () => {
 
 // Model-dependent overlays mount only when actually open, so Overlays itself
 // holds zero use_model() subscriptions at rest.
-function ActiveModelOverlays( { restart, snooze, account, terminal, typing, menu, artifacts_id, artifact_id, publicize_id } ) {
+function ActiveModelOverlays( { restart, snooze, loop_move, account, terminal, typing, menu, artifacts_id, artifact_id, publicize_id } ) {
     const model = use_model()
     const session_of = id => model.sessions.find( session => session.session_id === id )
     const row_of = id => model.rows.find( row => row.thread_id === id )
@@ -531,6 +533,7 @@ function ActiveModelOverlays( { restart, snooze, account, terminal, typing, menu
     return <>
         { restart && session_of( restart ) && <RestartSheet key={ session_of( restart ).epoch } session={ session_of( restart ) } /> }
         { snooze && row_of( snooze ) && <SnoozeSheet row={ row_of( snooze ) } /> }
+        { loop_move && row_of( loop_move )?.session?.live && <LoopMoveSheet row={ row_of( loop_move ) } /> }
         { account && session_of( account ) && <Account session={ session_of( account ) } /> }
         { terminal && session_of( terminal ) && <Terminal session={ session_of( terminal ) } typing={ typing } /> }
         { menu && row_of( menu ) && <RowMenu row={ row_of( menu ) } /> }
@@ -545,6 +548,7 @@ export function Overlays() {
     // Narrow selectors per overlay flag so unrelated UI updates (search query,
     // list cursor, order, selection, note_edit) never re-render Overlays.
     const sheet = use_store( state => state.ui.sheet )
+    const group_message = use_store( state => state.ui.group_message )
     const palette = use_store( state => state.ui.palette )
     const help = use_store( state => state.ui.help )
     const prompts = use_store( state => state.ui.prompts )
@@ -552,6 +556,7 @@ export function Overlays() {
     const notify = use_store( state => state.ui.notify )
     const restart = use_store( state => state.ui.restart )
     const snooze = use_store( state => state.ui.snooze )
+    const loop_move = use_store( state => state.ui.loop_move )
     const account = use_store( state => state.ui.account )
     const terminal = use_store( state => state.ui.terminal )
     const typing = use_store( state => state.ui.typing )
@@ -562,17 +567,18 @@ export function Overlays() {
     const confirm = use_store( state => state.ui.confirm )
     use_artifact_links()
 
-    const has_model_overlay = Boolean( restart || snooze || account || terminal || menu || artifacts_id || artifact_id || publicize_id )
+    const has_model_overlay = Boolean( restart || snooze || loop_move || account || terminal || menu || artifacts_id || artifact_id || publicize_id )
 
     return <>
         { /* Keyed: one fork's sheet never carries over into another's */ }
-        { sheet && ( sheet.fork ? <ForkSheet fork={ sheet.fork } key={ sheet.fork } /> : <NewThreadSheet prefill={ sheet } /> ) }
+        { sheet && ( sheet.fork ? <ForkSheet fork={ sheet.fork } key={ sheet.fork } /> : <NewThreadSheet key={ sheet.group || `new` } prefill={ sheet } /> ) }
+        { group_message && <GroupMessageSheet group={ group_message } key={ group_message } /> }
         { palette && <Palette /> }
         { help && <Help /> }
         { prompts && <PromptsSheet /> }
         { labels && <Labels thread_id={ labels } /> }
         { notify && <Notify thread_id={ notify } /> }
-        { has_model_overlay && <ActiveModelOverlays account={ account } artifact_id={ artifact_id } artifacts_id={ artifacts_id } menu={ menu } publicize_id={ publicize_id } restart={ restart } snooze={ snooze } terminal={ terminal } typing={ typing } /> }
+        { has_model_overlay && <ActiveModelOverlays account={ account } artifact_id={ artifact_id } artifacts_id={ artifacts_id } loop_move={ loop_move } menu={ menu } publicize_id={ publicize_id } restart={ restart } snooze={ snooze } terminal={ terminal } typing={ typing } /> }
         { confirm && <Confirm confirm={ confirm } /> }
         <Toasts />
     </>

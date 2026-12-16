@@ -7,9 +7,9 @@ import { expand_segments, split_segments } from '../babysit/segments.js'
 import { claim_current, claim_deliveries, delivery_text, mark_ask_delivered, mark_asks_dropped, orphaned_claims, read_asks, release_claim, repo_key_for } from '../asks/store.js'
 import { is_host_session, session_original_workspace } from '../sessions/store.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
-import { PROTOCOL, muted_reply } from '../web_bridge/protocol.js'
+import { IDENTIFIER, PROTOCOL, muted_reply } from '../web_bridge/protocol.js'
 import { publish_thread } from '../web_bridge/publish.js'
-import { create_queue_executor, repeat_wait_s, select_queue_item } from '../queue/executor.js'
+import { IDLE_SETTLE_S, create_queue_executor, moved_to, repeat_wait_s, select_queue_item } from '../queue/executor.js'
 import { seed_thread_queue } from '../queue/seed.js'
 import { loop_idle_timeout } from '../modes/loop.js'
 import { container_python, host_python, ingest_source, live_roots } from './ingest.js'
@@ -573,9 +573,17 @@ export const create_thread_runtime = ( {
         if( !repeat ) return rule_timer && !frozen && readiness.ready && !next_up
             ? { loop_at: new Date( rule_timer.at_s * 1_000 ).toISOString(), loop_idle_s: Math.round( rule_timer.wait_s ) }
             : { loop_at: null, loop_idle_s: null }
-        const loop_idle_s = Math.round( repeat_wait_s( repeat, loop_idle_timeout( rules, config ) ) )
         // Something queued goes first: the loop's turn comes after it, at no known time
         const counting = !queue.paused && !frozen && readiness.ready && ready_since !== null && ( !next_up || next_up.item.id === repeat.id )
+
+        // Moved: its time (never before the settle), the wait = all of this idle stretch up to it
+        const moved = repeat.run_now ? null : moved_to( repeat, now() )
+        if( moved !== null && counting ) {
+            const at = Math.max( moved, ready_since + IDLE_SETTLE_S * 1_000 )
+            return { loop_at: new Date( at ).toISOString(), loop_idle_s: Math.max( IDLE_SETTLE_S, Math.round( ( at - ready_since ) / 1_000 ) ) }
+        }
+
+        const loop_idle_s = Math.round( repeat_wait_s( repeat, loop_idle_timeout( rules, config ) ) )
         return { loop_at: counting ? new Date( ready_since + loop_idle_s * 1_000 ).toISOString() : null, loop_idle_s }
     }
 
@@ -732,13 +740,13 @@ export const create_thread_runtime = ( {
          * @returns {string} Result message
          */
         queue( request ) {
-            const { op, item, item_id, to, resolution } = request
+            const { op, item, item_id, to, resolution, at } = request
             // A removed answer is dropped for good, not re-claimed later
             edit_queue( thread_id, {
-                op, ...item ? { item } : {}, ...item_id ? { item_id } : {}, ...to !== undefined ? { to } : {}, ...resolution ? { resolution } : {},
+                op, ...item ? { item } : {}, ...item_id ? { item_id } : {}, ...to !== undefined ? { to } : {}, ...resolution ? { resolution } : {}, ...at !== undefined ? { at } : {},
             }, { source: `web`, now, repo_key, root: store.root, asks_root: asks_store.root } )
             read_queue_cached()
-            return { add: `Queued`, update: `Updated`, remove: `Removed`, move: `Moved`, pause: `Queue paused`, resume: `Queue resumed`, clear: `Queue cleared`, ack_uncertain: resolution === `drop` ? `Dropped` : `Will resend`, run_loop: `Loop runs at the next idle` }[ op ]
+            return { add: `Queued`, update: `Updated`, remove: `Removed`, move: `Moved`, pause: `Queue paused`, resume: `Queue resumed`, clear: `Queue cleared`, ack_uncertain: resolution === `drop` ? `Dropped` : `Will resend`, run_loop: `Loop runs at the next idle`, move_loop: at === null ? `Loop back to its usual wait` : `Loop moved` }[ op ]
         },
 
         /** The question this tick's pane shows (what the web card fingerprinted), or null */
@@ -829,6 +837,10 @@ export const create_thread_runtime = ( {
             return {
                 // `babysit rename` writes the thread meta; follow it without a restart
                 ...meta.name ? { name: String( meta.name ).replace( /[\u0000-\u001f\u007f-\u009f]/gu, `` ).slice( 0, 80 ) } : {},
+                // Thread group (web multi-agent launch, `group` op): meta, so it survives restarts
+                ...typeof meta.group === `string` && IDENTIFIER.test( meta.group ) ? { group: meta.group } : {},
+                // The person's launch prompt: a group's "Add an agent" launches it again
+                ...typeof meta.first_message === `string` && meta.first_message ? { first_message: meta.first_message } : {},
                 ready,
                 blocked: frozen ? null : readiness.blocked,
                 needs: needs_of( { ready, blocked: readiness.blocked, question: Boolean( question ) && !frozen, ask: open_ask, stuck, unread, dry } ),

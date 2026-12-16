@@ -131,7 +131,7 @@ Agent model defaults and container tool pins last verified against primary sourc
 - **Skip perms**: `--dangerously-bypass-approvals-and-sandbox` (alias `--yolo`). `--full-auto` only skips approvals — it leaves codex's `workspace-write` sandbox active, which blocks real edits inside our docker container.
 - **System prompt**: no CLI flag — Codex reads `AGENTS.override.md` then `AGENTS.md` from `${CODEX_HOME}` (default `~/.codex`). The legacy `instructions.md` filename is silently ignored. Babysit pins `CODEX_HOME=/home/node/.codex`, makes shared user globals available at `AGENTS.md`, and types the separate `config.initial_prompt` launch brief into the ready TUI.
 - **Resume**: `codex resume <id>` for interactive (what we use), `codex exec resume <id>` for non-interactive
-- **Model**: `--model gpt-6-astra`, verified 2026-09-07 against the live OpenAI resolver and [Codex model guidance](https://learn.chatgpt.com/docs/models). Astra is the current most capable coding model; availability depends on account and rollout.
+- **Model**: no pin since 2.45.0 (2026-12-12): Codex's own default is the catalog's priority-1 model (`gpt-6.3-astra` then; verified with a pin-free `codex exec`). Was `--model gpt-6-astra` from 2026-09-07. Codex slugs are versioned, not aliases: `gpt-6-astra` stays GPT-6.0 Astra forever. Check `codex debug models` (priority 1 = Codex's own default) when a model drops. Originally verified 2026-09-07 against the live OpenAI resolver and [Codex model guidance](https://learn.chatgpt.com/docs/models). Astra is the current most capable coding model; availability depends on account and rollout.
 - **Effort**: `-c model_reasoning_effort="medium"` follows the user’s explicit preference for balanced reasoning. See [Astra migration guidance](https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra.md#migration-quickstart). Keep the Codex configuration key, not the API reasoning parameter.
 - **Creds**: `${CODEX_HOME}/auth.json` for ChatGPT-OAuth login (default flow, `~/.codex/auth.json` only when `CODEX_HOME` is unset). `CODEX_API_KEY` / `OPENAI_API_KEY` env var as fallback for API-key auth. babysit forwards both — file first, env additively on top so users can override.
 - **Home env**: `CODEX_HOME` — default `~/.codex`, controls where global AGENTS.md / config / sessions / auth.json live
@@ -336,3 +336,13 @@ Fake Anthropic server + real CLIs in a private tmux socket (scratch: SSE text/to
 - Permission dialogs: numbered options kept (`❯ 1. Yes`), footer now lowercase: `tab to amend · ctrl+x r to report unwanted prompt · esc to cancel`. Case-sensitive `Esc to` misses it → YOLO stops answering (issue #39).
 - Folder trust: options unnumbered (`❯ No, exit` / `Yes, I trust this folder`), footer `enter to confirm · esc to cancel`.
 - Capture a live dialog without the host: run `claude` in a local `tmux new-session -d` inside the container and `tmux capture-pane -p`.
+
+## agy background work screens (2026-12-16, live agy 1.5.32 in tmux, lab = scratch git dir)
+- Footer: `? for shortcuts … Gemini 4 Hydrogen · medium · 1 subagent(s) · 1 task(s) · /tasks` (subagent before task). Finished counts disappear; `0 …(s)` never drawn.
+- Panel (ruled box under composer): `  ● Agent(self: Sleep Runner) · Gemini 4 Hydrogen  <status> · 6s`, `  ● [11:57:19] sleep 70 && echo finished running`. Finished rows vanish; panel gone when empty.
+- A finished subagent or task wakes the parent (brief `esc to cancel` turn), unlike Codex.
+- 80 cols: rows truncate mid-command (`echo aaaa... running`), never wrap; `running` suffix kept.
+- `/statusline <cmd>` is GLOBAL (all agy sessions of that HOME); undo with `/statusline delete`.
+- Replies are bullet-less indented text: `> prompt`, blank, `  idle`. Real CHECK_IN_NUDGE got `● Ran (ps …)`, `▸ Thought for 3s`, `  idle`.
+- Fresh HOME onboarding: theme → Terms (Enter toggles checkbox; Down ×4 + Right reaches Done) → trust folder.
+- Hooks (1.5.32): Stop fires per turn with `fullyIdle: false` while a background task runs (`terminationReason: NO_TOOL_CALL`); capture.py only maps `fullyIdle: true` to `turn_completed`. PreInvocation `invocationNum: 0` = turn start. Lab launch must mirror babysit: `python3 capture.py launch antigravity agy …` with `BABYSIT_COMPLETION_FILE` in a 0700 dir + `BABYSIT_COMPLETION_LAUNCH_ID`; hooks in `~/.gemini/config/hooks.json` reload per message.

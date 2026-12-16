@@ -224,3 +224,22 @@ test( `announce_origin never throws and reports whether the note was written`, (
         fs.rmSync( locked, { recursive: true } )
     }
 } )
+
+test( `thread group and launch prompt survive normalization; list rows carry the prompt only when grouped`, () => {
+    const directory = fs.mkdtempSync( join( tmpdir(), `babysit-group-` ) )
+    const store = new BridgeStore( { request_dir: directory, state_dir: directory, request_ttl_ms: 20_000, heartbeat_ttl_ms: 15_000 } )
+    try {
+        const write = ( id, fields ) => fs.writeFileSync( join( directory, `${ id }.json` ), JSON.stringify( { protocol: 1, session_id: id, epoch: `epoch`, activity: `idle`, ...fields } ) )
+        write( `a`, { group: `g-1`, first_message: `Find bugs` } )
+        write( `b`, { first_message: `Solo prompt` } )
+        write( `c`, { group: `../g`, first_message: 42 } )
+
+        assert.deepEqual( [ `a`, `b`, `c` ].map( id => [ store.session( id ).group, store.session( id ).first_message ] ), [ [ `g-1`, `Find bugs` ], [ null, `Solo prompt` ], [ null, null ] ] )
+        const rows = Object.fromEntries( store.summaries().map( row => [ row.session_id, row ] ) )
+        assert.deepEqual( [ rows.a.group, rows.a.first_message ], [ `g-1`, `Find bugs` ] )
+        assert.equal( rows.b.first_message, null )
+    } finally {
+        clearInterval( store.cleanup_timer )
+        fs.rmSync( directory, { recursive: true, force: true } )
+    }
+} )

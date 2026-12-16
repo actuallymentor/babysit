@@ -269,7 +269,7 @@ const serve_static = ( request, response, pathname, config ) => {
     response.end( payload )
 }
 
-const HOST_DOCUMENTS = { '/api/asks': `asks`, '/api/fleet': `fleet`, '/api/prefs': `prefs`, '/api/results': `results`, '/api/artifacts': `artifacts` }
+const HOST_DOCUMENTS = { '/api/asks': `asks`, '/api/fleet': `fleet`, '/api/prefs': `prefs`, '/api/results': `results`, '/api/artifacts': `artifacts`, '/api/system': `system` }
 const SESSION_ID = `([A-Za-z0-9-]+)`
 
 /** GET endpoints, shared by browser sessions and API keys. */

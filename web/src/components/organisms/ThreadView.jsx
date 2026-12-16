@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronLeft, Clock, Files, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
+import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronLeft, Clock, Files, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Search, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
@@ -708,10 +708,13 @@ export function ThreadView( { thread_id } ) {
     const release_follow = event => {
         if( event.target.closest( `[aria-expanded]` ) ) stick_ref.current = false
     }
-    // The timeline landed you on its "New since you left" divider: stay there
-    const hold_follow = useCallback( () => {
+    // The timeline landed you on its "New since you left" divider, or on a search hit: stay there.
+    // A search hit also wins over the reading position an update reload is restoring
+    const hold_follow = useCallback( ( { seek = false } = {} ) => {
         stick_ref.current = false
+        if( seek ) resuming_ref.current = false
     }, [] )
+    const end_search = useCallback( () => set_modal( null ), [ set_modal ] )
     // The "N new" jump pill renders here, right above the composer
     const [ jump_slot, set_jump_slot ] = useState( null )
 
@@ -797,6 +800,8 @@ export function ThreadView( { thread_id } ) {
                     <Actions>
                         { /* Phones: once a note exists its post-it's Edit does this, the title keeps the room */ }
                         { ( desktop || !has_note ) && <NoteButton has_note={ has_note } open={ () => get_state().ui.note_edit === thread_id ? document.querySelector( `textarea[data-note]` )?.focus() : set_ui( { note_edit: thread_id } ) } /> }
+                        { /* Phones keep the title readable: Search stays in ⋯ there */ }
+                        { desktop && <Pill $bare aria-label="Search thread" onClick={ () => set_modal( `search` ) } title="Search thread" type="button"><Search aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { session?.live && <Pill $bare aria-label="Terminal" onClick={ () => set_ui( { terminal: session.session_id, typing: can( session, `typing` ) } ) } title="Terminal" type="button"><SquareTerminal aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { can_report && <Pill $bare aria-label={ report_label } onClick={ open_report } title={ report_label } type="button">
                             <ReportIcon><BotMessageSquare aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true">Outdated</OutdatedPill> }</ReportIcon>
@@ -808,7 +813,7 @@ export function ThreadView( { thread_id } ) {
                         { unread && <Pill $bare aria-label="Mark read" onClick={ () => mark_read( session ) } title="Mark read" type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { /* Phones keep the title readable: Archive and Close stay in ⋯ there */ }
                         { session?.live && desktop && <Pill $bare $danger aria-label="Close" onClick={ () => close( session ) } title="Close" type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
-                        <Popover button={ { title: `Thread actions` } } items={ () => thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, terminal: false } ) } label="Thread actions" nested />
+                        <Popover button={ { title: `Thread actions` } } items={ () => thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, search: desktop ? null : () => set_modal( `search` ), terminal: false } ) } label="Thread actions" nested />
                     </Actions>
                 </TitleRow>
                 <Meta>
@@ -865,7 +870,7 @@ export function ThreadView( { thread_id } ) {
                     { /* The conversation: oldest first, latest reply last. Keyed by thread so a switch
                         starts a fresh visit (unseen marker, landing); open cards and paging reset with it */ }
                     { doc || last_reply || thread?.error
-                        ? <Timeline drop={ drop } entries={ doc_entries } fallback={ last_reply } hidden_asks={ hidden_asks } hold={ hold_follow } jump_slot={ jump_slot } key={ thread_id } live={ live } muted={ muted_patterns } now={ where?.now || `` } plan={ plan } plan_at={ plan_at } resend={ resend } sends={ sends } settled={ !thread?.stale } thread_id={ thread_id } truncated={ Boolean( doc?.truncated ) } />
+                        ? <Timeline drop={ drop } end_search={ end_search } entries={ doc_entries } fallback={ last_reply } hidden_asks={ hidden_asks } hold={ hold_follow } jump_slot={ jump_slot } key={ thread_id } live={ live } muted={ muted_patterns } now={ where?.now || `` } plan={ plan } plan_at={ plan_at } resend={ resend } searching={ modal === `search` } sends={ sends } settled={ !thread?.stale } thread_id={ thread_id } truncated={ Boolean( doc?.truncated ) } />
                         : <Skeleton $height="12rem" /> }
 
                     { /* A dialog on the pane: answer it right here */ }

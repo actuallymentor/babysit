@@ -14,7 +14,7 @@ import { read_queue } from '../threads/queue.js'
 import { ARTIFACTS_DIR, ASKS_DIR, THREADS_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
-import { HOST_KINDS, IDENTIFIER } from '../web_bridge/protocol.js'
+import { HOST_KINDS, IDENTIFIER, LAUNCH_SETTING } from '../web_bridge/protocol.js'
 import { read_prefs } from './prefs.js'
 import { log } from '../utils/log.js'
 import { session_workspace_kind } from '../utils/workspace_kind.js'
@@ -28,6 +28,7 @@ import { session_workspace_kind } from '../utils/workspace_kind.js'
  *   state/host/prefs.json   web preferences
  *   state/host/asks.json    every repo's open asks + the last 50 closed
  *   state/host/artifacts.json  every artifact (+ whether it is served) and live public links
+ *   state/host/system.json     whole-host CPU, memory, swap and disk usage
  *   state/threads/<id>.json closed threads (monitors publish live ones)
  *
  * Each file is rewritten only when its body changes. Closed threads without a
@@ -42,9 +43,28 @@ const RECOVER_REFRESH_MS = 60_000
 // Clone sizes for the archive drawer: measured in the background, one at a time
 const DISK_TTL_MS = 10 * 60_000
 const DISK_TIMEOUT_MS = 60_000
+// Host load metrics: cheap procfs/statfs reads, sampled every 10s; unchanged idle
+// figures republish at most once per minute so freshness stays alive without SSE churn
+const SYSTEM_REFRESH_MS = 10_000
+const SYSTEM_HEARTBEAT_MS = 60_000
 
 // Same label monitors publish as `directory`: the last two path levels
 const compact_directory = path => path ? path.split( sep ).filter( Boolean ).slice( -2 ).join( `/` ) || null : null
+
+// A fleet field from a host source that may throw: a plain object, else {}
+const safely = source => {
+    try {
+        const value = source()
+        return value && typeof value === `object` && !Array.isArray( value ) ? value : {}
+    } catch {
+        return {}
+    }
+}
+
+// Per agent `{ model, isolated_model, effort }`: only launchable values, unknown ones left out
+const launch_defaults_of = raw => Object.fromEntries( Object.entries( raw ).map( ( [ agent, entry ] ) => [ agent, Object.fromEntries(
+    [ `model`, `isolated_model`, `effort` ].map( key => [ key, entry?.[ key ] ] ).filter( ( [ , value ] ) => typeof value === `string` && LAUNCH_SETTING.test( value ) ),
+) ] ).filter( ( [ , entry ] ) => Object.keys( entry ).length ) )
 
 const file_signature = path => {
     try {
@@ -153,6 +173,8 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
             workspace_kind: session_workspace_kind( latest ),
             closed_at,
             summary: meta.summary || null,
+            // Thread group (multi-agent launch); meta changes bump meta.rev, so the doc follows
+            group: typeof meta.group === `string` && IDENTIFIER.test( meta.group ) ? meta.group : null,
             launches: launches.map( launch => launch.babysit_id ).reverse(),
             // Counts for the outbox; the items ride on the closed thread doc
             queue: { count: waiting.length, paused: queue.paused === true, uncertain: waiting.filter( item => item.state === `uncertain` ).length, rev: queue.rev || 0 },
@@ -315,6 +337,8 @@ export const create_publisher = ( {
     live_tmux = async () => new Set(),
     catalog = () => ( { repos: [], presets: [] } ),
     env_groups = () => [],
+    models = () => ( {} ),
+    defaults = () => ( {} ),
     recover_candidates = async () => [],
     archive_root = () => transcript_archive_root(),
     ingest = ingest_thread,
@@ -322,6 +346,7 @@ export const create_publisher = ( {
     publish = publish_host_file,
     publish_thread_fn = publish_thread,
     measure = measure_disk,
+    sample_system = () => null,
 } = {} ) => {
 
     const published = new Map()
@@ -331,6 +356,10 @@ export const create_publisher = ( {
     let recover = []
     let recover_at = -Infinity
     let recovering = null
+    let system_sample = null
+    let system_signature = null
+    let system_at = -Infinity
+    let system_published_at = -Infinity
     const disk_cache = new Map()
     let measuring = null
 
@@ -466,8 +495,9 @@ export const create_publisher = ( {
                 version,
                 // Request kinds this dispatcher runs: the web gates wake/unarchive on it
                 host_kinds: [ ...HOST_KINDS ],
-                // Prefs features this dispatcher validates: the web hides saved prompts / section views without them
-                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `long_notes`, `snooze` ],
+                // Prefs features this dispatcher validates: the web hides saved prompts / section views without them.
+                // `groups`: launch `group` + the `group` op; `launch_model`: launch `model`/`effort`
+                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups` ],
                 // ~/.babysitrc groups for the launch/restart env chips: variable names only, never values
                 env_groups: ( () => {
                     try {
@@ -476,11 +506,39 @@ export const create_publisher = ( {
                         return []
                     }
                 } )(),
+                // Model suggestions per agent for the pickers (Codex's own catalog), and the
+                // model each agent's "default" runs; a failing source publishes none
+                models: safely( models ),
+                defaults: launch_defaults_of( safely( defaults ) ),
             } )
             // Top-level fields: the web server reads `notify`, `pins`, … directly
             offer( `prefs`, prefs )
             offer( `asks`, { asks } )
             if( offer_artifacts( threads, live, pass_cache ) ) written.push( `artifacts` )
+
+            // Whole-host CPU, RAM, swap and disk usage (sampled every 10s; republished on change or every 60s)
+            if( now() - system_at >= SYSTEM_REFRESH_MS ) {
+                system_at = now()
+                try {
+                    const sampled = sample_system()
+                    if( sampled && typeof sampled === `object` && !Array.isArray( sampled ) ) {
+                        const metrics = { ...sampled }
+                        delete metrics.sampled_at
+                        const signature = JSON.stringify( metrics )
+                        if( signature !== system_signature || now() - system_published_at >= SYSTEM_HEARTBEAT_MS ) {
+                            system_sample = sampled
+                            system_signature = signature
+                            system_published_at = now()
+                        }
+                    } else {
+                        system_sample = null
+                        system_signature = null
+                    }
+                } catch ( error ) {
+                    log.debug( `Host system sample unavailable: ${ error.message }` )
+                }
+            }
+            if( system_sample ) offer( `system`, system_sample )
 
             publish_closed_threads( history, threads, pass_cache )
             return written

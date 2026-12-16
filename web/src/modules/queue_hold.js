@@ -33,4 +33,6 @@ export const hold_reason = session => {
  * @returns {boolean}
  */
 export const has_due_items = ( items, now = Date.now() ) => items.some( item => item.state === `pending`
-    && ( item.trigger !== `at` || ( Date.parse( item.at ) || 0 ) <= now ) )
+    && ( item.trigger !== `at` || ( Date.parse( item.at ) || 0 ) <= now )
+    // A loop moved to later isn't due yet either (Run now wins over the move)
+    && ( item.trigger !== `repeat` || item.run_now || !( Date.parse( item.next_at ) > now ) ) )

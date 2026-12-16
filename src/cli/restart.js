@@ -14,6 +14,7 @@ import { get_image_name } from '../docker/update.js'
 import { docker_command_prefix } from '../docker/run.js'
 import { run } from '../utils/exec.js'
 import { log } from '../utils/log.js'
+import { require_transcripts, transcript_mounts } from '../sessions/transcript_access.js'
 
 /**
  * Id of the image a fresh launch would use, for the "updated or not" report.
@@ -141,9 +142,16 @@ const restart_session = async ( session, { force = false, detach = false, accoun
     image_id = local_image_id,
     launch_environment = use_launch_environment,
     print = console.log,
+    transcripts = transcript_mounts,
 } = {} ) => {
 
     assert_restartable( session, { force, account } )
+
+    // Newly adding transcripts with nothing to mount refuses here, while the session still runs
+    if( modes?.read_transcripts && !session.modifiers?.includes( `read-transcripts` ) ) {
+        if( session_runtime( session ) === `host` ) throw new Error( `--read-transcripts needs a container; a host-runtime session cannot take it` )
+        require_transcripts( await transcripts() )
+    }
 
     // Slow Docker work first, so the pane check sits right before the close. Host has no image.
     const host = session_runtime( session ) === `host`

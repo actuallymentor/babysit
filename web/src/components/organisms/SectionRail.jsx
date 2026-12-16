@@ -3,10 +3,11 @@ import { useLocation, useMatch } from 'react-router-dom'
 import { Archive, BellRing, History, LifeBuoy, MessagesSquare, Repeat } from 'lucide-react'
 import styled from 'styled-components'
 import { Count } from '../atoms/Badge.jsx'
+import { GroupRow } from '../molecules/GroupRow.jsx'
 import { ThreadRow } from '../molecules/ThreadRow.jsx'
 import { ArchiveRows, HistoryRows, RecoverRows, RepoGroups, section_groups, section_lists } from './ThreadList.jsx'
 import { section_view } from '../../modules/sections.js'
-import { use_model } from '../../modules/triage.js'
+import { cluster_groups, use_model } from '../../modules/triage.js'
 import { use_store } from '../../modules/store.js'
 
 const Icons = styled.ul`
@@ -107,12 +108,15 @@ export function SectionRail() {
 
     // Flyouts group like their sidebar section (no folds: a flyout is a glance)
     const grouped = id => section_view( model.prefs, id ).group_repo
-    const row_list = id => list => <ul>{ list.map( row => <ThreadRow active={ row.thread_id === open_id } context={ grouped( id ) ? `grouped` : `list` } key={ row.thread_id } row={ row } /> ) }</ul>
+    const row_props = id => row => ( { active: row.thread_id === open_id, context: grouped( id ) ? `grouped` : `list`, row } )
+    const row_list = id => list => <ul>{ cluster_groups( list ).map( item => item.group
+        ? <GroupRow group={ item.group } key={ item.key } row_props={ row_props( id ) } rows={ item.rows } />
+        : <ThreadRow key={ item.thread_id } { ...row_props( id )( item ) } /> ) }</ul>
     const rows = id => <RepoGroups grouped={ grouped( id ) } groups={ section_groups( model.prefs, id, lists[ id ] ) } render={ row_list( id ) } section={ id } />
 
     // Sections that exist right now; Threads and History always do
     const sections = [
-        lists.needs.length > 0 && { id: `needs`, label: `Needs you`, icon: BellRing, count: lists.needs.length, body: () => rows( `needs` ) },
+        lists.needs.length > 0 && { id: `needs`, label: `Needs you`, icon: BellRing, count: lists.needs.filter( row => row.needs ).length || lists.needs.length, body: () => rows( `needs` ) },
         { id: `threads`, label: `Threads`, icon: MessagesSquare, body: () => lists.threads.length ? rows( `threads` ) : <p>No other live threads</p> },
         lists.loops.length > 0 && { id: `loops`, label: `Loops`, icon: Repeat, body: () => rows( `loops` ) },
         lists.recover.length > 0 && { id: `recover`, label: `Recover`, icon: LifeBuoy, body: () => <RecoverRows candidates={ lists.recover } /> },

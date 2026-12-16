@@ -128,9 +128,10 @@ export const merge_fork_flags = ( parent, flags = {}, taken = [] ) => {
 
     const inherited = merge_resume_flags( parent.modifiers, {}, parent )
     const unset = new Set( flags.unset || [] )
-    const switches = Object.fromEntries( FORK_NEGATABLE_FLAGS.map( flag => [
-        flag,
-        unset.has( flag ) ? false : Boolean( flags[ flag ] || inherited[ flag ] ),
+    // Unset holds flag names (`read-transcripts`), flags their keys (`read_transcripts`)
+    const switches = Object.fromEntries( FORK_NEGATABLE_FLAGS.map( flag => [ flag, flag.replaceAll( `-`, `_` ) ] ).map( ( [ flag, key ] ) => [
+        key,
+        unset.has( flag ) ? false : Boolean( flags[ key ] || inherited[ key ] ),
     ] ) )
 
     // One mode at a time: an explicit mode replaces the inherited one. A typed
@@ -168,14 +169,20 @@ export const merge_fork_passthrough = ( parent, agent_name, passthrough = [] ) =
 
     if( parent.agent !== agent_name ) return passthrough
 
-    // Compare canonical names, so a typed `-m` replaces a saved `--model`
+    // Compare canonical names, so a typed `-m` replaces a saved `--model` and
+    // Codex `-c model_reasoning_effort=...` replaces a saved effort override
     const options = replayable_options( get_agent( agent_name ) || {} )
-    const canonical = argument => options.get( argument.split( `=` )[0] )
+    const is_codex_effort = ( flag, value ) => agent_name === `codex` && ( flag === `-c` || flag === `--config` ) && /^\s*model_reasoning_effort\s*=/.test( value || `` )
+    const canonical = ( argument, next ) => {
+        const [ flag, ...rest ] = argument.split( `=` )
+        if( is_codex_effort( flag, rest.length ? rest.join( `=` ) : next ) ) return `--effort`
+        return options.get( flag )
+    }
     const saved = parent.launch_spec?.args || []
-    const typed = new Set( passthrough.map( canonical ).filter( Boolean ) )
+    const typed = new Set( passthrough.map( ( argument, index ) => canonical( argument, passthrough[ index + 1 ] ) ).filter( Boolean ) )
     const kept = saved.flatMap( ( argument, index ) => {
         if( index % 2 ) return []
-        return typed.has( canonical( argument ) ) ? [] : [ argument, saved[ index + 1 ] ]
+        return typed.has( canonical( argument, saved[ index + 1 ] ) ) ? [] : [ argument, saved[ index + 1 ] ]
     } )
 
     return [ ...kept, ...passthrough ]

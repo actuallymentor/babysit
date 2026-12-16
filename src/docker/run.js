@@ -15,6 +15,7 @@ import { dns_flags } from './dns.js'
 import { DEVICE_KINDS } from '../devices/kinds.js'
 import { REMOTE_KINDS } from '../remote/store.js'
 import { docker_endpoint_key } from './facts.js'
+import { TRANSCRIPTS_CONTAINER_ROOT, TRANSCRIPTS_ENV } from '../sessions/transcript_access.js'
 
 export const DEFAULT_DOCKER_SOCKET = `/var/run/docker.sock`
 export const DEFAULT_BABYSIT_RC_PATH = join( homedir(), `.babysitrc` )
@@ -530,6 +531,7 @@ export const prepare_nested_file_mountpoint = ( extra_mounts = [], target_path )
  * @param {boolean} [options.include_loop_deadline=true] - Whether to mount the statusline loop deadline file
  * @param {boolean} [options.include_agent_state=true] - Whether to mount persistent native resume state
  * @param {Object[]|null} [options.extra_mounts=null] - Precomputed agent config mounts
+ * @param {{ source: string, target: string }[]} [options.transcript_mounts=[]] - --read-transcripts archives, mounted read-only
  * @param {boolean} [options.auth_probe=false] - Build an auth-only agent config profile
  * @param {string|null} [options.container_name=null] - Stable launch-scoped container name
  * @param {string|null} [options.exit_sentinel=null] - Per-session exit marker token
@@ -563,6 +565,7 @@ export const build_docker_command_args = ( options ) => {
         include_loop_deadline = true,
         include_agent_state = true,
         extra_mounts: supplied_extra_mounts = null,
+        transcript_mounts = [],
         auth_probe = false,
         completion_capture = null,
         container_name = null,
@@ -655,6 +658,14 @@ export const build_docker_command_args = ( options ) => {
         const original_workspace_source = resolve_workspace_mount_source( original_workspace )
         flags.push( `-v`, `${ original_workspace_source }:/original` )
     }
+
+    // --read-transcripts: the kernel enforces read-only, whatever the agent tries
+    for( const { source, target } of transcript_mounts ) {
+        flags.push( `-v`, `${ resolve_workspace_mount_source( source ) }:${ target }:ro` )
+    }
+    if( transcript_mounts.length ) flags.push( `-e`, `${ TRANSCRIPTS_ENV }=${ TRANSCRIPTS_CONTAINER_ROOT }` )
+    // The archives are the launcher's, 0700: without a workspace bind the entrypoint has no other owner to match
+    if( transcript_mounts.length && process.getuid ) flags.push( `-e`, `BABYSIT_HOST_UID=${ process.getuid() }`, `-e`, `BABYSIT_HOST_GID=${ process.getgid() }` )
 
     // Mount ~/.agents read-write so agents can persist memories, skills, and
     // other state back to the host. The host directory is often owned by a uid
@@ -902,24 +913,28 @@ export const build_agent_command = ( agent, mode, agent_args, options = {} ) => 
         else parts.push( flag )
     }
 
-    // Native CLIs may reject repeated model flags. Keep an explicit selection
+    // Native CLIs may reject repeated model or effort flags. Keep an explicit selection
     // intact instead of relying on a later flag overriding Babysit's default.
     const { value_options, model_short, model_short_attached } = agent.options || {}
     let explicit_model = false
+    let explicit_effort = false
     for( let index = 0; index < agent_args.length; index++ ) {
         const argument = agent_args[ index ]
         if( argument === `--` ) break
+        const [ name, ...rest ] = argument.split( `=` )
+        if( name === `--model`
+            || model_short && name === model_short
+            || model_short_attached && argument.startsWith( model_short )
+        ) explicit_model = true
+        if( name === `--effort` ) explicit_effort = true
         if( value_options?.has( argument ) ) {
             index++
             continue
         }
-        const [ name ] = argument.split( `=` )
-        if( name === `--model`
-            || model_short && name === model_short
-            || model_short_attached && argument.startsWith( model_short )
-        ) {
-            explicit_model = true
-            break
+        if( agent.name === `codex` && ( name === `-c` || name === `--config` ) ) {
+            const value = rest.length ? rest.join( `=` ) : agent_args[ index + 1 ]
+            if( /^\s*model_reasoning_effort\s*=/.test( value || `` ) ) explicit_effort = true
+            if( !rest.length ) index++
         }
     }
     const default_model = explicit_model ? null : typeof agent.defaults?.model === `function`
@@ -931,7 +946,7 @@ export const build_agent_command = ( agent, mode, agent_args, options = {} ) => 
         else parts.push( flag )
     }
 
-    if( agent.defaults?.effort && agent.flags.effort ) {
+    if( !explicit_effort && agent.defaults?.effort && agent.flags.effort ) {
         const flag = agent.flags.effort( agent.defaults.effort )
         if( Array.isArray( flag ) ) parts.push( ...flag )
         else parts.push( flag )

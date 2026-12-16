@@ -24,7 +24,7 @@ const Line = styled.button`
     &:hover { background: var(--hover); color: var(--text); }
     &:focus-visible { box-shadow: inset 0 0 0 3px var(--halo); outline: none; }
     > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    > span:last-child { font-variant-numeric: tabular-nums; }
+    > span:last-child { flex-shrink: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
 `
 
 const Bar = styled.span`

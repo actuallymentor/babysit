@@ -14,10 +14,13 @@ const Dialog = styled.dialog`
     border-radius: 0.75rem;
     box-shadow: 0 18px 48px rgb(0 0 0 / 24%);
     color: var(--text);
-    max-height: min(52rem, calc(100dvh - 2rem));
+    max-height: min(${ ( { $max_height } ) => $max_height }, calc(100dvh - 2rem));
     max-width: calc(100vw - 2rem);
     overflow: auto;
     padding: 0;
+    /* Keep focused/scrolled controls clear of the sticky footer (and desktop header; phone RepoPicker sets its own scroll-margin-top) */
+    scroll-padding-bottom: 5rem;
+    @media (min-width: 48rem) { scroll-padding-top: 4rem; }
     width: ${ ( { $width } ) => $width };
 
     &[open] { animation: ${ rise } 500ms cubic-bezier(0.2, 0.8, 0.2, 1); }
@@ -33,7 +36,7 @@ const Dialog = styled.dialog`
         padding: 0.5rem 0.75rem 0.5rem 1.25rem;
         position: sticky;
         top: 0;
-        z-index: 1;
+        z-index: 4;
     }
     > header h2 { font-size: 1.125rem; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     > header > div { align-items: center; display: flex; flex-shrink: 0; gap: 0.25rem; }
@@ -115,10 +118,11 @@ const use_keyboard = ref => useEffect( () => {
  * @param {string} props.title - Heading and accessible name
  * @param {Function} props.close - Called on Escape, backdrop or ×
  * @param {string} [props.width='34rem']
+ * @param {string} [props.max_height='52rem']
  * @param {boolean} [props.full=false] - Near-fullscreen (whole screen on phones); the body fills it
  * @param {Object} [props.actions] - Extra header controls, left of ×
  */
-export function Sheet( { title, close, width = `34rem`, full = false, actions = null, children } ) {
+export function Sheet( { title, close, width = `34rem`, max_height = `52rem`, full = false, actions = null, children } ) {
     const ref = useRef( null )
     const close_ref = useRef( close )
     close_ref.current = close
@@ -155,7 +159,7 @@ export function Sheet( { title, close, width = `34rem`, full = false, actions = 
         close_ref.current()
     }
 
-    return <Dialog $full={ full } $width={ width } aria-label={ title } onCancel={ cancel } onClick={ dismiss } ref={ ref }>
+    return <Dialog $full={ full } $max_height={ max_height } $width={ width } aria-label={ title } onCancel={ cancel } onClick={ dismiss } ref={ ref }>
         <header>
             <h2 title={ title }>{ title }</h2>
             <div>
