@@ -336,3 +336,13 @@ Fake Anthropic server + real CLIs in a private tmux socket (scratch: SSE text/to
 - Permission dialogs: numbered options kept (`❯ 1. Yes`), footer now lowercase: `tab to amend · ctrl+x r to report unwanted prompt · esc to cancel`. Case-sensitive `Esc to` misses it → YOLO stops answering (issue #39).
 - Folder trust: options unnumbered (`❯ No, exit` / `Yes, I trust this folder`), footer `enter to confirm · esc to cancel`.
 - Capture a live dialog without the host: run `claude` in a local `tmux new-session -d` inside the container and `tmux capture-pane -p`.
+
+## agy background work screens (2026-12-16, live agy 1.5.32 in tmux, lab = scratch git dir)
+- Footer: `? for shortcuts … Gemini 4 Hydrogen · medium · 1 subagent(s) · 1 task(s) · /tasks` (subagent before task). Finished counts disappear; `0 …(s)` never drawn.
+- Panel (ruled box under composer): `  ● Agent(self: Sleep Runner) · Gemini 4 Hydrogen  <status> · 6s`, `  ● [11:57:19] sleep 70 && echo finished running`. Finished rows vanish; panel gone when empty.
+- A finished subagent or task wakes the parent (brief `esc to cancel` turn), unlike Codex.
+- 80 cols: rows truncate mid-command (`echo aaaa... running`), never wrap; `running` suffix kept.
+- `/statusline <cmd>` is GLOBAL (all agy sessions of that HOME); undo with `/statusline delete`.
+- Replies are bullet-less indented text: `> prompt`, blank, `  idle`. Real CHECK_IN_NUDGE got `● Ran (ps …)`, `▸ Thought for 3s`, `  idle`.
+- Fresh HOME onboarding: theme → Terms (Enter toggles checkbox; Down ×4 + Right reaches Done) → trust folder.
+- Hooks (1.5.32): Stop fires per turn with `fullyIdle: false` while a background task runs (`terminationReason: NO_TOOL_CALL`); capture.py only maps `fullyIdle: true` to `turn_completed`. PreInvocation `invocationNum: 0` = turn start. Lab launch must mirror babysit: `python3 capture.py launch antigravity agy …` with `BABYSIT_COMPLETION_FILE` in a 0700 dir + `BABYSIT_COMPLETION_LAUNCH_ID`; hooks in `~/.gemini/config/hooks.json` reload per message.

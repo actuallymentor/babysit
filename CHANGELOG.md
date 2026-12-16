@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.56.1 — 2026-12-16
+
+### Fixed
+- Antigravity: subagents or background tasks still running after the turn ends read `waiting`, not `idle` (`· N subagent(s)` / `· N task(s)` footer, `● Agent(…)` / `● […] running` panel rows)
+- Antigravity: model readback works while subagents run (`· N subagent(s)` footer)
+- Watchdog: check-in back-off works for Antigravity (bullet-less replies) and for Claude while subagents run (`● main` agent list below the composer no longer counts as the last reply)
+- Watchdog: a check-in answered between two polls still counts (launch turn events), and agy answers count while background work keeps its turn open
+
 ## 2.56.0 — 2026-12-15
 
 Readable card status. Web 0.82.0.
