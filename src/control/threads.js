@@ -50,6 +50,7 @@ const PREFIX_NAME_CHARACTERS = 60
 const REFUSALS = {
     host: `runs with host access; only a host session may message it`,
     docker: `can use the host Docker daemon; only a host or --docker session may message it`,
+    transcripts: `can read every Babysit transcript; only a host or --read-transcripts session may message it`,
     yolo: `runs in YOLO mode (or skips the agent's approvals); only a YOLO session may message it`,
     // One per device kind: real hardware or remote machines stay with sessions that hold them
     ...Object.fromEntries( DEVICE_KINDS.map( ( { name, label } ) => [

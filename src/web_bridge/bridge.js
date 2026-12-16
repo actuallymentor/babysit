@@ -1,5 +1,6 @@
 import { get_agent } from '../agents/index.js'
 import { observe_pane, screen_view } from '../agents/screen_view.js'
+import { model_from_screen } from '../agents/model_screen.js'
 import { question_of } from '../threads/readiness.js'
 import { createHash, randomBytes } from 'crypto'
 import {
@@ -28,7 +29,7 @@ import { run_babysit } from '../utils/run_babysit.js'
 import { WEB_BRIDGE_DIR, WEB_BRIDGE_PROTOCOL, web_bridge_paths } from './paths.js'
 import { create_launch_channel } from '../sessions/launch_channel.js'
 import { write_atomic_json } from './files.js'
-import { ProtocolError, setting_label, validate_monitor_request } from './protocol.js'
+import { LAUNCH_SETTING, ProtocolError, setting_label, validate_monitor_request } from './protocol.js'
 import { refresh_account_usage } from './account_usage.js'
 import { load_session, session_original_workspace } from '../sessions/store.js'
 import { AuthorizationError, authorize_workspace, read_web_roots } from '../web_host/authorize.js'
@@ -92,11 +93,11 @@ export const launch_flag = ( args, name ) => {
         const [ flag, ...inline ] = argument.split( `=` )
         if( names.includes( flag ) ) value = inline.length ? inline.join( `=` ) : list[ index + 1 ] ?? value
         // Codex takes effort as a config override
-        const codex = name === `effort` && list[ index - 1 ] === `-c` && argument.match( /^model_reasoning_effort="?(\w+)"?$/ )
+        const codex = name === `effort` && ( list[ index - 1 ] === `-c` || list[ index - 1 ] === `--config` ) && argument.match( /^\s*model_reasoning_effort\s*=\s*"?(\w+)"?\s*$/ )
         if( codex ) [ , value ] = codex
     } )
 
-    return typeof value === `string` && /^[\w./:-]{1,64}$/.test( value ) ? value : null
+    return typeof value === `string` && LAUNCH_SETTING.test( value ) ? value : null
 
 }
 
@@ -216,8 +217,9 @@ const read_claimed_request = ( path, now_ms ) => {
 // = keys may carry literal characters and the wider key set (2.22.0).
 // `report_prompt` = reports follow the custom prompt in web prefs (2.33.0).
 // `loop_timer` = the queue publishes loop_at/loop_idle_s and takes a repeat
-// item's idle_s and the `run_loop` op (Run now) (2.35.0).
-export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `report`, `report_prompt`, `queue_now`, `loop_timer` ]
+// item's idle_s and the `run_loop` op (Run now) (2.35.0). `loop_move` = the
+// `move_loop` op: the loop's next run at a chosen time (repeat item next_at) (2.52.0).
+export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `report`, `report_prompt`, `queue_now`, `loop_timer`, `loop_move` ]
 // Without a thread runtime (queue store, container) a bridge only types and presses keys
 const BASIC_CAPABILITIES = [ `text`, `action`, `keys`, `typing` ]
 
@@ -262,12 +264,14 @@ export const legacy_answer_keys = ( question, keys, agent ) => {
  */
 export const press_keys = async ( send, target, keys, { settle_ms = 150 } = {} ) => {
 
-    // Runs of the same kind share one tmux call: [ names… ] or `-l text`
+    // Runs of the same kind share one tmux call: [ names… ] or `-l text`.
+    // Enter always opens its own run, so it lands after the settle pause:
+    // Claude 2.1.346 drops an Enter that arrives with the → that moved focus
     const runs = []
     for( const key of keys ) {
         const named = Boolean( TMUX_KEYS[ key ] )
         const last = runs.at( -1 )
-        if( last?.named === named ) last.keys.push( key )
+        if( last?.named === named && key !== `enter` ) last.keys.push( key )
         else runs.push( { named, keys: [ key ] } )
     }
 
@@ -467,6 +471,8 @@ export const create_web_bridge = ( {
     let revision = 0
     let detail_seen = null
     let current_activity = `running`
+    // The model the agent's own footer names: covers launches without a model flag (Codex 2.45+)
+    let screen_model = null
     let request_directory = null
     let container = null
     let container_read_at = -Infinity
@@ -593,7 +599,8 @@ export const create_web_bridge = ( {
         // repo | workspace | folder, as stored at launch (the web groups workspace threads apart)
         workspace_kind: session_workspace_kind( session ),
         ...launch_facts,
-        // A mid-session `babysit model` / `babysit effort` switch beats the launch flag
+        // What the screen says beats the launch flag; a `babysit model` / `babysit effort` switch beats both
+        ...screen_model && { model: screen_model },
         ...live_settings(),
         account: listing.account,
         container,
@@ -841,6 +848,7 @@ export const create_web_bridge = ( {
                 revision += 1
             }
             current_activity = [ `idle`, `waiting` ].includes( activity ) ? activity : `running`
+            screen_model = setting_label( model_from_screen( session.agent, output ) ) || screen_model
             read_container()
             await read_listing()
             offer_account_usage()

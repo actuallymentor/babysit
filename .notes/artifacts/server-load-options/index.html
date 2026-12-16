@@ -1,0 +1,2611 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sidebar server load — design options</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600&family=Nunito:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+/*
+  Babysit Web tokens (web/src/index.jsx):
+  Light page #fafbfc / surface #ffffff / sidebar #f3f5f7
+  Dark Solarized deep-blue #002b36 / surface #073642 / sidebar #01313d
+*/
+:root {
+  color-scheme: light dark;
+  --background: #fafbfc;
+  --surface: #ffffff;
+  --sidebar: #f3f5f7;
+  --text: #1a1a2e;
+  --muted: #5f6672;
+  --line: #e6e9ed;
+  --border: #8a949e;
+  --hover: #f2f7f9;
+  --accent: #7ec0d0;
+  --primary: #376675;
+  --on-primary: #ffffff;
+  --soft: #eaf4f7;
+  --halo: rgb(126 192 208 / 27%);
+  --danger: #922e24;
+  --danger-bg: #fcebe7;
+  --warning: #c7951a;
+  --warning-text: #7a5600;
+  --critical: #d0603c;
+  --critical-text: #a4431f;
+  --success: #2f7a55;
+  --loop: #7a5fb8;
+  --cold: #3f7fb8;
+  --stage: #e9eff2;
+  --star: #9a6b00;
+  --star-bg: #fbf3d9;
+  --bar-calm: #98a9b3;
+  --shadow-lg: 0 18px 44px rgb(10 24 32 / 14%);
+  --shadow-md: 0 8px 24px rgb(10 24 32 / 12%);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #002b36;
+  --surface: #073642;
+  --sidebar: #01313d;
+  --text: #e6ecf0;
+  --muted: #aab6c1;
+  --line: #134b58;
+  --border: #5b8591;
+  --hover: #0b3f4c;
+  --accent: #7ec0d0;
+  --primary: #7ec0d0;
+  --on-primary: #002b36;
+  --soft: #0e4553;
+  --halo: rgb(126 192 208 / 25%);
+  --danger: #ffb8ac;
+  --danger-bg: #3d2a2c;
+  --warning: #f0c040;
+  --warning-text: #f0c040;
+  --critical: #e07c5a;
+  --critical-text: #f2a487;
+  --success: #8fcf9f;
+  --loop: #c3aef0;
+  --cold: #8ec2ef;
+  --stage: #002029;
+  --star: #f0c040;
+  --star-bg: rgb(240 192 64 / 14%);
+  --bar-calm: #5b8591;
+  --shadow-lg: 0 20px 48px rgb(0 0 0 / 45%);
+  --shadow-md: 0 10px 28px rgb(0 0 0 / 35%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --background: #002b36;
+    --surface: #073642;
+    --sidebar: #01313d;
+    --text: #e6ecf0;
+    --muted: #aab6c1;
+    --line: #134b58;
+    --border: #5b8591;
+    --hover: #0b3f4c;
+    --accent: #7ec0d0;
+    --primary: #7ec0d0;
+    --on-primary: #002b36;
+    --soft: #0e4553;
+    --halo: rgb(126 192 208 / 25%);
+    --danger: #ffb8ac;
+    --danger-bg: #3d2a2c;
+    --warning: #f0c040;
+    --warning-text: #f0c040;
+    --critical: #e07c5a;
+    --critical-text: #f2a487;
+    --success: #8fcf9f;
+    --loop: #c3aef0;
+    --cold: #8ec2ef;
+    --stage: #002029;
+    --star: #f0c040;
+    --star-bg: rgb(240 192 64 / 14%);
+    --bar-calm: #5b8591;
+    --shadow-lg: 0 20px 48px rgb(0 0 0 / 45%);
+    --shadow-md: 0 10px 28px rgb(0 0 0 / 35%);
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; min-width: 0; }
+
+html { font-size: 100%; }
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+  font: 400 1rem/1.55 'Nunito', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  overflow-x: clip;
+}
+
+h1, h2, h3 {
+  font-family: 'Montserrat', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-weight: 400;
+  margin: 0;
+  text-wrap: balance;
+}
+
+h1 { font-size: clamp(1.625rem, 3.2vw, 2.25rem); line-height: 1.15; }
+h2 { font-size: clamp(1.25rem, 2.2vw, 1.5rem); line-height: 1.25; }
+h3 { font-size: 1.0625rem; line-height: 1.3; }
+
+button, textarea, input { font: inherit; color: inherit; }
+
+:focus-visible {
+  box-shadow: 0 0 0 5px var(--halo);
+  outline: 2px solid transparent;
+}
+
+svg.ic {
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+}
+
+/* ── Page chrome ─────────────────────────────────────────────────── */
+
+.band {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: clamp(1.5rem, 3.5vw, 2.75rem) max(3.5vw, 1rem);
+}
+
+.intro p {
+  color: var(--muted);
+  margin: 0.5rem 0 0;
+  max-width: 65ch;
+}
+
+.toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: color-mix(in srgb, var(--background) 90%, transparent);
+  backdrop-filter: blur(10px);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.toolbar-inner {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 0.625rem max(3.5vw, 1rem);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem 1.25rem;
+}
+
+.ctrl-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ctrl-label {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.seg {
+  display: inline-flex;
+  background: var(--soft);
+  border-radius: 999px;
+  padding: 0.2rem;
+  gap: 0.125rem;
+}
+
+.seg button {
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  min-height: 2rem;
+  padding: 0.25rem 0.75rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  transition: background 160ms ease, color 160ms ease, box-shadow 160ms ease;
+}
+
+.seg button:hover { color: var(--text); }
+
+.seg button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 14%);
+}
+
+.dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.dot.calm { background: var(--primary); }
+.dot.busy { background: var(--warning); }
+.dot.hot { background: var(--critical); }
+
+.toolbar-right {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 2.375rem;
+  padding: 0 1rem;
+  border-radius: 999px;
+  border: 1px solid var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 160ms ease, background 160ms ease, border-color 160ms ease;
+}
+
+.btn:hover { transform: translateY(-1px); }
+.btn:active { transform: scale(0.985); }
+
+.btn.quiet {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--line);
+}
+
+.btn.quiet:hover {
+  background: var(--hover);
+  border-color: var(--border);
+}
+
+.status-pill {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.625rem;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.status-pill.ready {
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: var(--soft);
+}
+
+/* ── Decision sections ───────────────────────────────────────────── */
+
+.dec {
+  border-bottom: 1px solid var(--line);
+}
+
+.dec-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.375rem 0.875rem;
+}
+
+.dec-num {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--primary);
+  background: var(--soft);
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+}
+
+.dec-ask {
+  color: var(--muted);
+  font-size: 1rem;
+  font-weight: 500;
+}
+
+.why {
+  margin: 0.625rem 0 1.25rem;
+  max-width: 72ch;
+}
+
+.why summary {
+  cursor: pointer;
+  color: var(--primary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.4rem;
+  margin-left: -0.4rem;
+  border-radius: 0.375rem;
+}
+
+.why summary::-webkit-details-marker { display: none; }
+.why summary:hover { background: var(--hover); }
+.why summary svg { transition: transform 160ms ease; }
+.why[open] summary svg { transform: rotate(90deg); }
+
+.why-body {
+  margin: 0.5rem 0 0;
+  padding: 0.75rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0.625rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.why-body p { margin: 0; }
+.why-body strong { color: var(--text); font-weight: 600; }
+
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(320px, 420px);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+@media (max-width: 1020px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ── Visual stage ────────────────────────────────────────────────── */
+
+.stage {
+  background: var(--stage);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  padding: clamp(0.875rem, 2.2vw, 1.5rem);
+  display: grid;
+  gap: 1rem;
+}
+
+.stage-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  padding: 0.25rem;
+}
+
+.tabs button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  padding: 0.35rem 0.8rem;
+  border-radius: 999px;
+  cursor: pointer;
+  min-height: 2.125rem;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.tabs button:hover { color: var(--text); }
+
+.tabs button[aria-selected="true"] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 12%);
+}
+
+.stage-tag {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.view {
+  display: grid;
+  justify-items: center;
+  gap: 0.875rem;
+}
+
+.stage-caption {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
+  text-align: center;
+  max-width: 58ch;
+}
+
+/* ── Option cards ────────────────────────────────────────────────── */
+
+.cards {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.card {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--surface);
+  padding: 0.875rem 1rem;
+  cursor: pointer;
+  display: grid;
+  gap: 0.45rem;
+  text-align: left;
+  transition: background 160ms ease, border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+
+.card:hover {
+  background: var(--hover);
+  border-color: var(--border);
+}
+
+.card[aria-checked="true"] {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--soft) 45%, var(--surface));
+  box-shadow: 0 0 0 4px var(--halo);
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.radio-dot {
+  width: 1.0625rem;
+  height: 1.0625rem;
+  border-radius: 50%;
+  border: 1.5px solid var(--border);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.card[aria-checked="true"] .radio-dot {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+
+.card[aria-checked="true"] .radio-dot::after {
+  content: '';
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: var(--on-primary);
+}
+
+.card-title {
+  font-weight: 700;
+  font-size: 0.9375rem;
+  color: var(--text);
+}
+
+.rec-badge {
+  margin-left: auto;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--star);
+  background: var(--star-bg);
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.info-btn {
+  margin-left: auto;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 160ms ease, border-color 160ms ease, background 160ms ease;
+}
+
+.rec-badge + .info-btn { margin-left: 0.25rem; }
+
+.info-btn:hover {
+  color: var(--primary);
+  border-color: var(--primary);
+  background: var(--soft);
+}
+
+.rec-reason {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--primary);
+  background: var(--soft);
+  padding: 0.375rem 0.625rem;
+  border-radius: 0.5rem;
+  line-height: 1.4;
+}
+
+.pros-cons {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.pros-cons li {
+  display: flex;
+  gap: 0.4rem;
+  align-items: baseline;
+}
+
+.pros-cons li.p::before {
+  content: '+';
+  color: var(--success);
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.pros-cons li.m::before {
+  content: '−';
+  color: var(--critical);
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.cmt-wrap {
+  display: grid;
+  gap: 0.3rem;
+  margin-top: 0.25rem;
+}
+
+.cmt-wrap label {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.cmt {
+  width: 100%;
+  min-height: 4.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.625rem;
+  padding: 0.55rem 0.75rem;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.9375rem;
+  resize: vertical;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.cmt:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 4px var(--halo);
+  outline: none;
+}
+
+/* ── Authentic Babysit Web sidebar mockup ────────────────────────── */
+
+.app-frame {
+  width: 100%;
+  max-width: 560px;
+  background: var(--background);
+  border: 1px solid var(--line);
+  border-radius: 0.875rem;
+  box-shadow: var(--shadow-lg);
+  overflow: visible;
+  display: grid;
+  grid-template-columns: 316px minmax(0, 1fr);
+  min-height: 310px;
+  position: relative;
+}
+
+@media (max-width: 640px) {
+  .app-frame {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 340px;
+  }
+  .app-main { display: none !important; }
+}
+
+.app-sidebar {
+  background: var(--sidebar);
+  border-right: 1px solid var(--line);
+  border-radius: 0.875rem 0 0 0.875rem;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  position: relative;
+}
+
+@media (max-width: 640px) {
+  .app-sidebar {
+    border-right: 0;
+    border-radius: 0.875rem;
+  }
+}
+
+.side-top {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.5rem 0.75rem;
+  min-height: 3.1rem;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: var(--text);
+  margin-right: auto;
+}
+
+.brand-icon {
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 0.3rem;
+  flex-shrink: 0;
+}
+
+.count-pill {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-radius: 999px;
+  font-family: 'Nunito', sans-serif;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.05rem 0.42rem;
+  line-height: 1.3;
+}
+
+.icon-ghost {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  border: 0;
+  background: transparent;
+  cursor: default;
+}
+
+.icon-ghost.click { cursor: pointer; }
+.icon-ghost.click:hover { background: var(--hover); color: var(--text); }
+
+.side-list {
+  padding: 0 0.5rem 0.5rem;
+  display: grid;
+  align-content: start;
+  gap: 0.2rem;
+}
+
+.sec-h {
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 0.25rem 0.5rem 0.1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.trow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: 0 0.45rem 0.45rem 0;
+  border-left: 3px solid var(--accent);
+  font-size: 0.8125rem;
+}
+
+.trow.ask { border-left-color: var(--warning); }
+.trow.done { border-left-color: var(--success); }
+.trow.active { background: var(--soft); }
+.trow.zebra { background: color-mix(in srgb, var(--text) 2.5%, var(--sidebar)); }
+.trow.idle strong { color: var(--muted); font-weight: 500; }
+
+.trow strong {
+  display: block;
+  font-weight: 600;
+  font-size: 0.8125rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.trow small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.7rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.trow time {
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.glyph {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.glyph.ask { background: var(--warning); }
+.glyph.done { background: var(--success); }
+.glyph.idle { background: var(--muted); opacity: 0.5; }
+
+.app-main {
+  padding: 1rem 1.125rem;
+  display: grid;
+  align-content: start;
+  gap: 0.65rem;
+  border-radius: 0 0.875rem 0.875rem 0;
+  overflow: hidden;
+}
+
+.main-hd {
+  display: grid;
+  gap: 0.15rem;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 0.55rem;
+}
+
+.main-hd b {
+  font-family: 'Montserrat', sans-serif;
+  font-weight: 500;
+  font-size: 0.9rem;
+}
+
+.main-hd span {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.ghost-line {
+  height: 0.55rem;
+  border-radius: 999px;
+  background: var(--line);
+  opacity: 0.75;
+}
+
+.ghost-card {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 0.625rem;
+  padding: 0.75rem;
+  display: grid;
+  gap: 0.45rem;
+}
+
+/* ── Sidebar footer variants ─────────────────────────────────────── */
+
+.side-foot {
+  border-top: 1px solid var(--line);
+  padding: 0.375rem 0.5rem;
+  display: grid;
+  gap: 0.125rem;
+  position: relative;
+}
+
+.foot-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.usage-line {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 1.9rem;
+  padding: 0 0.45rem;
+  border-radius: 0.45rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.usage-line:hover { background: var(--hover); color: var(--text); }
+.usage-line .u-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage-line .u-pct { font-variant-numeric: tabular-nums; flex-shrink: 0; }
+
+.u-bar {
+  flex: 1;
+  min-width: 2rem;
+  max-width: 3.75rem;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.u-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width 300ms ease, background 220ms ease;
+}
+
+/* Highlight subtle focus frame on footer area */
+.side-foot.callout {
+  background: color-mix(in srgb, var(--surface) 45%, var(--sidebar));
+  border-radius: 0 0 0 0.875rem;
+}
+
+/* Tone helpers */
+.tone-calm { --t: var(--bar-calm); --tt: var(--muted); }
+.tone-brand { --t: var(--primary); --tt: var(--muted); }
+.tone-busy { --t: var(--warning); --tt: var(--warning-text); }
+.tone-hot  { --t: var(--critical); --tt: var(--critical-text); }
+
+/* Option 1: Mini triple bars (clean 3- or 4-col grid, label+% above full-width 4px track) */
+.srv-triple {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr));
+  gap: 0.5rem;
+  padding: 0.35rem 0.45rem;
+  border-radius: 0.45rem;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.72rem;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+  transition: background 160ms ease, color 160ms ease;
+}
+.srv-triple:hover { background: var(--hover); color: var(--text); }
+
+.tri-item {
+  min-width: 0;
+  display: grid;
+  gap: 0.2rem;
+}
+
+.tri-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem;
+}
+
+.tri-lbl {
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--tt, var(--muted));
+  flex-shrink: 0;
+}
+
+.tri-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.tri-track > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--t, var(--bar-calm));
+  transition: width 320ms ease, background 220ms ease;
+}
+
+.tri-val {
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--tt, var(--muted));
+  flex-shrink: 0;
+}
+
+/* Option 2: Micro-sparklines */
+.srv-spark {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.25rem 0.45rem;
+  min-height: 1.95rem;
+  border-radius: 0.45rem;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.72rem;
+  cursor: pointer;
+  width: 100%;
+  transition: background 160ms ease;
+}
+.srv-spark:hover { background: var(--hover); }
+
+.spark-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.spark-svg {
+  width: 30px;
+  height: 14px;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+/* Option 3: Single-line ambient dot + tightest metric */
+.srv-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.2rem 0.5rem;
+  min-height: 1.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--tt, var(--muted));
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 160ms ease, border-color 160ms ease;
+}
+.srv-pill:hover { background: var(--hover); border-color: var(--border); }
+.srv-pill.tone-hot { border-color: color-mix(in srgb, var(--critical) 55%, var(--line)); background: color-mix(in srgb, var(--critical) 10%, var(--surface)); }
+.srv-pill.tone-busy { border-color: color-mix(in srgb, var(--warning) 55%, var(--line)); background: color-mix(in srgb, var(--warning) 10%, var(--surface)); }
+
+.srv-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--t, var(--bar-calm));
+  flex-shrink: 0;
+}
+
+/* Option 4: Border heat strip */
+.heat-border {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  height: 3px;
+  margin: -0.375rem -0.5rem 0.25rem;
+  padding: 0 0.5rem;
+}
+
+.heat-seg {
+  background: var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+  position: relative;
+}
+
+.heat-seg > i {
+  display: block;
+  height: 100%;
+  background: var(--t, var(--bar-calm));
+  border-radius: inherit;
+  transition: width 320ms ease, background 220ms ease;
+}
+
+.heat-sub {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 0.45rem 0.1rem;
+  font-size: 0.67rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Option 5: Unified two-line card */
+.srv-card {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.4rem 0.55rem;
+  border-radius: 0.55rem;
+  background: color-mix(in srgb, var(--surface) 75%, transparent);
+  border: 1px solid var(--line);
+  flex: 1;
+  min-width: 0;
+}
+
+.srv-card-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.srv-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--tt, var(--muted));
+}
+
+.srv-metric svg { width: 0.8rem; height: 0.8rem; }
+
+.swap-chip {
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--critical-text);
+  background: color-mix(in srgb, var(--critical) 15%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--critical) 40%, var(--line));
+  border-radius: 999px;
+  padding: 0.02rem 0.35rem;
+  white-space: nowrap;
+}
+
+/* ── Popover & inline drawer mockups ─────────────────────────────── */
+
+.popover-mock {
+  position: absolute;
+  left: 0.5rem;
+  right: 0.5rem;
+  bottom: calc(100% + 0.5rem);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  box-shadow: var(--shadow-md);
+  padding: 0.75rem 0.875rem;
+  display: grid;
+  gap: 0.6rem;
+  z-index: 6;
+  font-size: 0.78rem;
+}
+
+.pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.pop-head b {
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.pop-head small {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.pop-rows {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.pop-row {
+  display: grid;
+  gap: 0.18rem;
+}
+
+.pop-row-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.pop-row-top span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.pop-row-top span:last-child {
+  color: var(--muted);
+  font-size: 0.73rem;
+}
+
+.pop-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--soft);
+  overflow: hidden;
+}
+
+.pop-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--t, var(--primary));
+  transition: width 320ms ease;
+}
+
+.pop-sub {
+  border-top: 1px solid var(--line);
+  padding-top: 0.5rem;
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.73rem;
+  color: var(--muted);
+}
+
+.pop-sub-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.pop-foot {
+  border-top: 1px solid var(--line);
+  padding-top: 0.45rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.74rem;
+}
+
+.pop-link {
+  color: var(--primary);
+  font-weight: 600;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.drawer-inline {
+  background: color-mix(in srgb, var(--surface) 80%, var(--sidebar));
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  padding: 0.6rem 0.65rem;
+  margin-bottom: 0.25rem;
+  display: grid;
+  gap: 0.45rem;
+  font-size: 0.74rem;
+}
+
+.tooltip-mock {
+  position: absolute;
+  left: 0.75rem;
+  bottom: calc(100% + 0.35rem);
+  background: var(--text);
+  color: var(--background);
+  border-radius: 0.45rem;
+  padding: 0.3rem 0.55rem;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: var(--shadow-md);
+  z-index: 6;
+}
+
+/* ── Decision 4 multi-context stage (Sidebar + Rail + Phone) ─────── */
+
+.multi-stage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: stretch;
+  justify-content: center;
+  width: 100%;
+}
+
+.mini-box {
+  background: var(--sidebar);
+  border: 1px solid var(--line);
+  border-radius: 0.875rem;
+  box-shadow: var(--shadow-md);
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  overflow: hidden;
+}
+
+.mini-box.wide { width: 296px; min-height: 220px; }
+.mini-box.rail { width: 64px; min-height: 220px; }
+.mini-box.phone { width: 220px; min-height: 220px; background: var(--background); grid-template-rows: auto auto 1fr; }
+
+.mini-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  text-align: center;
+  padding: 0.45rem 0.5rem 0.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.rail-icons {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: 0.35rem;
+  padding: 0.5rem 0;
+  color: var(--muted);
+}
+
+.rail-foot {
+  border-top: 1px solid var(--line);
+  padding: 0.45rem 0.25rem;
+  display: grid;
+  justify-items: center;
+  gap: 0.4rem;
+}
+
+.rail-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 18px;
+  padding: 2px 6px;
+  border-radius: 0.4rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.rail-bar {
+  width: 4px;
+  height: 100%;
+  background: var(--line);
+  border-radius: 999px;
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+
+.rail-bar > i {
+  display: block;
+  width: 100%;
+  border-radius: inherit;
+  background: var(--t, var(--bar-calm));
+  transition: height 320ms ease, background 220ms ease;
+}
+
+.phone-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.5rem 0.65rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.gear-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.gear-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--surface);
+  background: var(--t, var(--warning));
+}
+
+.quiet-note {
+  font-size: 0.72rem;
+  color: var(--muted);
+  text-align: center;
+  padding: 0.5rem;
+  font-style: italic;
+}
+
+/* ── Summary & submit footer ─────────────────────────────────────── */
+
+.summary-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0.875rem;
+  padding: 1.25rem 1.5rem;
+  display: grid;
+  gap: 1rem;
+}
+
+.summary-list {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.summary-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.625rem;
+  border-radius: 0.5rem;
+  background: var(--background);
+  border: 1px solid var(--line);
+  font-size: 0.9rem;
+}
+
+.summary-list b { font-weight: 600; }
+.summary-list span { color: var(--primary); font-weight: 600; }
+.summary-list span.none { color: var(--muted); font-weight: 400; font-style: italic; }
+
+.summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  justify-content: space-between;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 0.84rem;
+  margin: 0;
+}
+
+/* ── Centered Help Modal (<dialog>) ──────────────────────────────── */
+
+dialog.help-modal {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 0.875rem;
+  box-shadow: var(--shadow-lg);
+  max-width: min(32rem, calc(100vw - 2rem));
+  width: 100%;
+  padding: 0;
+  margin: auto;
+}
+
+dialog.help-modal::backdrop {
+  background: rgb(0 20 28 / 42%);
+}
+
+dialog.help-modal[open] {
+  animation: modal-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes modal-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+.modal-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.modal-bd {
+  padding: 1.125rem 1.25rem;
+  display: grid;
+  gap: 0.75rem;
+  font-size: 0.9375rem;
+  color: var(--muted);
+}
+
+.modal-bd p { margin: 0; }
+.modal-bd strong { color: var(--text); }
+
+.modal-ft {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0.75rem 1.25rem;
+  border-top: 1px solid var(--line);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+</style>
+</head>
+<body>
+
+<header class="band intro">
+  <h1>Sidebar server load — design options</h1>
+  <p>Four design decisions for an at-a-glance server load indicator beside the bottom-left usage meter. Flip the load simulator between <strong>Calm</strong>, <strong>Busy</strong>, and <strong>Hot</strong> to feel how subtle each option stays at rest versus under pressure. Tap a card to choose (★ = recommended, nothing preselected); click <strong>i</strong> on any option for detail.</p>
+</header>
+
+<div class="toolbar" role="region" aria-label="Preview controls">
+  <div class="toolbar-inner">
+    <div class="ctrl-group">
+      <span class="ctrl-label">Server state</span>
+      <div class="seg" role="group" aria-label="Simulated server load">
+        <button type="button" data-load="calm" aria-pressed="true"><span class="dot calm"></span>Calm</button>
+        <button type="button" data-load="busy" aria-pressed="false"><span class="dot busy"></span>Busy</button>
+        <button type="button" data-load="hot" aria-pressed="false"><span class="dot hot"></span>Hot</button>
+      </div>
+    </div>
+
+    <div class="ctrl-group">
+      <span class="ctrl-label">Theme</span>
+      <div class="seg" role="group" aria-label="Preview theme">
+        <button type="button" data-theme-pick="auto" aria-pressed="true">Device</button>
+        <button type="button" data-theme-pick="light" aria-pressed="false">Light</button>
+        <button type="button" data-theme-pick="dark" aria-pressed="false">Dark</button>
+      </div>
+    </div>
+
+    <div class="toolbar-right">
+      <button type="button" class="btn quiet" id="pick-recs">Pick all ★</button>
+      <button type="button" class="btn quiet" id="copy-top">Copy all decisions</button>
+      <span class="status-pill" id="status" role="status">0 of 4 picked</span>
+    </div>
+  </div>
+</div>
+
+<main id="decisions"></main>
+
+<section class="band" aria-labelledby="summary-heading">
+  <div class="summary-card">
+    <div class="dec-head">
+      <h2 id="summary-heading">Your picks</h2>
+      <span class="dec-ask" id="summary-sub">Select an option for each decision above.</span>
+    </div>
+    <ul class="summary-list" id="summary-list"></ul>
+    <div class="cmt-wrap">
+      <label for="general-comment">Anything else? (optional — e.g. thresholds, extra metrics like network/temp, or placement ideas)</label>
+      <textarea class="cmt" id="general-comment" placeholder="Optional overall notes…"></textarea>
+    </div>
+    <div class="summary-actions">
+      <p class="hint" id="submit-hint">In Babysit Web, your picks save automatically — click <strong>Submit</strong> in the bar right below this page when ready.</p>
+      <button type="button" class="btn" id="copy-bottom">Copy all decisions</button>
+    </div>
+  </div>
+</section>
+
+<dialog class="help-modal" id="help-modal" aria-labelledby="modal-title">
+  <div class="modal-hd">
+    <h3 id="modal-title">Option details</h3>
+    <button type="button" class="icon-ghost click" id="modal-x" aria-label="Close details"></button>
+  </div>
+  <div class="modal-bd" id="modal-body"></div>
+  <div class="modal-ft">
+    <button type="button" class="btn quiet" id="modal-ok">Got it</button>
+  </div>
+</dialog>
+
+<script>
+(() => {
+  // ── Fine Lucide icons (stroke-width 1.5) ──────────────────────────
+  const PATHS = {
+    search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+    pen: '<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/>',
+    gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+    cpu: '<rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/>',
+    ram: '<path d="M6 19v-3"/><path d="M10 19v-3"/><path d="M14 19v-3"/><path d="M18 19v-3"/><path d="M8 11V9"/><path d="M16 11V9"/><path d="M12 11V9"/><path d="M2 15h20"/><path d="M2 7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1.1a2 2 0 0 0 0 3.837V17a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5.1a2 2 0 0 0 0-3.837Z"/>',
+    disk: '<line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/>',
+    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+    chevR: '<path d="m9 18 6-6-6-6"/>',
+    chevU: '<path d="m18 15-6-6-6 6"/>',
+    chevD: '<path d="m6 9 6 6 6-6"/>',
+    arrowR: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+    x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+    msg: '<path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/>',
+    loop: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+    archive: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+    server: '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/>',
+  };
+
+  const ic = (name, cls = '') =>
+    `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${PATHS[name]}</svg>`;
+
+  const LOGO = `<svg class="brand-icon" viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="#15221f"/><path fill="#f5f3ee" d="M143 120h133c69 0 112 28 112 83 0 30-16 54-43 67 36 12 56 40 56 77 0 69-56 93-125 93H143V120Zm126 124c32 0 49-10 49-32 0-22-17-31-49-31h-55v63h55Zm10 135c34 0 51-12 51-37 0-24-17-36-51-36h-65v73h65Z"/><circle cx="408" cy="104" r="42" fill="#7ec0d0"/></svg>`;
+
+  // ── Simulated server states so the user can test quiet vs. stressed ─
+  const SCENARIOS = {
+    calm: {
+      label: 'Calm · 18% CPU · 42% RAM · 51% Disk',
+      cpu: 18, cpuHist: [12, 16, 14, 21, 19, 15, 17, 18],
+      ram: 42, ramHist: [38, 39, 40, 41, 41, 42, 42, 42], ramText: '13.4 / 32 GiB',
+      disk: 51, diskText: '245 / 480 GB · 235 GB free',
+      swap: 0, swapText: '0 MiB / 8 GiB',
+      load: '1.4 · 1.2 · 0.9', cores: 8,
+      containersCpu: 11, containersRam: 22, containersRamText: '7.1 / 32 GiB',
+      babysitDisk: 'Clones 18 GB · Docker cache 24 GB',
+      top: [
+        ['sidebar-load', '6.2% CPU · 1.4 GiB'],
+        ['host-mode-e2e', '3.1% CPU · 980 MiB'],
+        ['nightly-audit', '1.4% CPU · 620 MiB'],
+      ],
+    },
+    busy: {
+      label: 'Busy · 68% CPU · 74% RAM · 64% Disk',
+      cpu: 68, cpuHist: [28, 35, 52, 64, 71, 63, 66, 68],
+      ram: 74, ramHist: [56, 60, 64, 68, 70, 72, 73, 74], ramText: '23.7 / 32 GiB',
+      disk: 64, diskText: '307 / 480 GB · 173 GB free',
+      swap: 12, swapText: '980 MiB / 8 GiB',
+      load: '5.8 · 4.9 · 3.6', cores: 8,
+      containersCpu: 44, containersRam: 52, containersRamText: '16.6 / 32 GiB',
+      babysitDisk: 'Clones 42 GB · Docker cache 61 GB',
+      top: [
+        ['web-e2e-suite', '24.5% CPU · 6.2 GiB'],
+        ['rust-indexer', '18.1% CPU · 4.8 GiB'],
+        ['sidebar-load', '9.4% CPU · 2.1 GiB'],
+      ],
+    },
+    hot: {
+      label: 'Hot · 94% CPU · 91% RAM · 89% Disk · Swap 64%',
+      cpu: 94, cpuHist: [62, 78, 86, 91, 95, 92, 96, 94],
+      ram: 91, ramHist: [74, 79, 84, 87, 89, 90, 91, 91], ramText: '29.1 / 32 GiB',
+      disk: 89, diskText: '427 / 480 GB · 53 GB free',
+      swap: 64, swapText: '5.1 / 8 GiB (swapping)',
+      load: '11.2 · 9.4 · 7.1', cores: 8,
+      containersCpu: 58, containersRam: 63, containersRamText: '20.1 / 32 GiB',
+      babysitDisk: 'Clones 94 GB · Docker cache 138 GB',
+      top: [
+        ['docker-buildx', '38.2% CPU · 9.4 GiB'],
+        ['host-e2e-run', '29.4% CPU · 7.2 GiB'],
+        ['monorepo-tsc', '16.8% CPU · 4.6 GiB'],
+      ],
+    },
+  };
+
+  let state = {
+    load: 'calm',
+    theme: 'auto',
+    tabs: {},
+    picks: {},
+    general_comment: '',
+    drawerOpen: true,
+    dirty: false,
+  };
+
+  // Tone class based on percent & calm style
+  const toneClass = (pct, mode = 'muted') => {
+    if (pct >= 80) return 'tone-hot';
+    if (pct >= 60) return 'tone-busy';
+    return mode === 'brand' ? 'tone-brand' : 'tone-calm';
+  };
+
+  const maxMetric = (s, includeSwap = false) => {
+    const items = [
+      { key: 'CPU', pct: s.cpu },
+      { key: 'RAM', pct: s.ram },
+      { key: 'Disk', pct: s.disk },
+    ];
+    if (includeSwap && s.swap > 0) items.push({ key: 'Swap', pct: s.swap });
+    return items.sort((a, b) => b.pct - a.pct)[0];
+  };
+
+  const sparkSvg = (vals, toneCls) => {
+    const w = 30, h = 14;
+    const pts = vals.map((v, i) => {
+      const x = (i / (vals.length - 1)) * w;
+      const y = h - Math.max(1.5, (v / 100) * (h - 2));
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+    const area = `0,${h} ${pts} ${w},${h}`;
+    return `<svg class="spark-svg ${toneCls}" viewBox="0 0 ${w} ${h}" aria-hidden="true">
+      <polygon points="${area}" fill="var(--t)" opacity="0.18"/>
+      <polyline points="${pts}" fill="none" stroke="var(--t)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>`;
+  };
+
+  // ── Shared Babysit sidebar shell ──────────────────────────────────
+  const usageRow = (extraRight = '') => `
+    <div class="foot-row">
+      <button type="button" class="usage-line" tabindex="-1">
+        <span class="u-name">Claude · personal</span>
+        <span class="u-bar"><i style="width:64%"></i></span>
+        <span class="u-pct">64%</span>
+      </button>
+      ${extraRight}
+      <span class="icon-ghost" title="Settings">${ic('gear')}</span>
+    </div>`;
+
+  const tripleBarsRow = (s, { calmMode = 'muted', showSwap = false, containersOnly = false } = {}) => {
+    const cpu = containersOnly ? s.containersCpu : s.cpu;
+    const ram = containersOnly ? s.containersRam : s.ram;
+    const items = [
+      { lbl: 'CPU', pct: cpu },
+      { lbl: 'RAM', pct: ram },
+      { lbl: 'Disk', pct: s.disk },
+    ];
+    // Whole-host mode adds a 4th Swp column only when swap pressure is real (>= 25%); core-four always shows it
+    if (showSwap || (!containersOnly && s.swap >= 25)) {
+      items.splice(2, 0, { lbl: 'Swp', pct: s.swap });
+    }
+
+    return `<button type="button" class="srv-triple" style="--cols:${items.length}" tabindex="-1" aria-label="Server load">
+      ${items.map(it => `
+        <span class="tri-item ${toneClass(it.pct, calmMode)}">
+          <span class="tri-head"><span class="tri-lbl">${it.lbl}</span><span class="tri-val">${it.pct}%</span></span>
+          <span class="tri-track"><i style="width:${it.pct}%"></i></span>
+        </span>`).join('')}
+    </button>`;
+  };
+
+  const sidebarShell = (footHtml, { overlayHtml = '', mainHint = 'Babysit Web · 1:1 sidebar scale' } = {}) => `
+    <div class="app-frame">
+      <div class="app-sidebar">
+        <div class="side-top">
+          <span class="brand">${LOGO}Babysit <span class="count-pill">2</span></span>
+          <span class="icon-ghost">${ic('search')}</span>
+          <span class="icon-ghost">${ic('pen')}</span>
+        </div>
+        <div class="side-list">
+          <div class="sec-h">Needs you <span class="count-pill">2</span></div>
+          <div class="trow ask">
+            <span class="glyph ask"></span>
+            <span><strong>Sidebar server load</strong><small>Answer the page: options</small></span>
+            <time>now</time>
+          </div>
+          <div class="trow done zebra">
+            <span class="glyph done"></span>
+            <span><strong>Host mode P4 tests</strong><small>Finished · 42 passed</small></span>
+            <time>8m</time>
+          </div>
+          <div class="sec-h" style="margin-top:0.25rem">Threads · 2</div>
+          <div class="trow active">
+            <span class="glyph"></span>
+            <span><strong>Web thread redesign</strong><small>babysit · running</small></span>
+            <time>2m</time>
+          </div>
+          <div class="trow idle zebra">
+            <span class="glyph idle"></span>
+            <span><strong>Docs refresh</strong><small>babysit · idle</small></span>
+            <time>2h</time>
+          </div>
+        </div>
+        <div class="side-foot callout">
+          ${overlayHtml}
+          ${footHtml}
+        </div>
+      </div>
+      <div class="app-main" aria-hidden="true">
+        <div class="main-hd">
+          <b>Web thread redesign</b>
+          <span>${mainHint}</span>
+        </div>
+        <div class="ghost-card">
+          <div class="ghost-line" style="width:68%"></div>
+          <div class="ghost-line" style="width:92%"></div>
+          <div class="ghost-line" style="width:54%"></div>
+        </div>
+        <div class="ghost-card">
+          <div class="ghost-line" style="width:82%"></div>
+          <div class="ghost-line" style="width:45%"></div>
+        </div>
+      </div>
+    </div>`;
+
+  // ── Popover & drawer HTML builders ────────────────────────────────
+  const detailsRows = (s, { containersOnly = false } = {}) => {
+    const cpu = containersOnly ? s.containersCpu : s.cpu;
+    const ram = containersOnly ? s.containersRam : s.ram;
+    const ramTxt = containersOnly ? s.containersRamText : s.ramText;
+    return `
+      <div class="pop-rows">
+        <div class="pop-row ${toneClass(cpu)}">
+          <div class="pop-row-top">
+            <span>${ic('cpu')} CPU</span>
+            <span>${cpu}%${containersOnly ? ` · containers` : ` · load ${s.load} (${s.cores} cores)`}</span>
+          </div>
+          <div class="pop-bar"><i style="width:${cpu}%"></i></div>
+        </div>
+        <div class="pop-row ${toneClass(ram)}">
+          <div class="pop-row-top">
+            <span>${ic('ram')} RAM</span>
+            <span>${ram}% · ${ramTxt}</span>
+          </div>
+          <div class="pop-bar"><i style="width:${ram}%"></i></div>
+        </div>
+        ${containersOnly ? '' : `
+        <div class="pop-row ${toneClass(s.swap)}">
+          <div class="pop-row-top">
+            <span>${ic('server')} Swap</span>
+            <span>${s.swap}% · ${s.swapText}</span>
+          </div>
+          <div class="pop-bar"><i style="width:${s.swap}%"></i></div>
+        </div>`}
+        <div class="pop-row ${toneClass(s.disk)}">
+          <div class="pop-row-top">
+            <span>${ic('disk')} Disk</span>
+            <span>${s.disk}% · ${s.diskText}</span>
+          </div>
+          <div class="pop-bar"><i style="width:${s.disk}%"></i></div>
+        </div>
+      </div>`;
+  };
+
+  const popoverHtml = (s, { containersOnly = false } = {}) => `
+    <div class="popover-mock" role="dialog" aria-label="Server load details">
+      <div class="pop-head">
+        <b>${containersOnly ? 'Babysit containers & disk' : 'Server · chonki'}</b>
+        <small>Updated 4s ago</small>
+      </div>
+      ${detailsRows(s, { containersOnly })}
+      <div class="pop-sub">
+        <div class="pop-sub-row"><span>${s.babysitDisk}</span></div>
+        ${s.top.slice(0, 2).map(([n, stat]) => `<div class="pop-sub-row"><span>${n}</span><span>${stat}</span></div>`).join('')}
+      </div>
+      <div class="pop-foot">
+        <span style="color:var(--muted)">Click meter for full view</span>
+        <span class="pop-link">Settings → System ${ic('arrowR')}</span>
+      </div>
+    </div>`;
+
+  // ── Renderers per decision option ─────────────────────────────────
+  const renderPresentation = (opt, s) => {
+    if (opt === 'today') {
+      return {
+        html: sidebarShell(usageRow()),
+        caption: 'Today: bottom-left shows only the tightest AI account limit and the Settings gear. Host CPU, RAM, and disk require opening Settings → System (and only show Docker container totals).',
+      };
+    }
+    if (opt === 'triple-bars') {
+      return {
+        html: sidebarShell(tripleBarsRow(s) + usageRow()),
+        caption: 'Mini triple bars sit directly above the existing account limit line, sharing its 4px pill-bar grammar. Quiet neutral tone at rest; only stressed metrics pick up amber or coral.',
+      };
+    }
+    if (opt === 'sparklines') {
+      const cpuT = toneClass(s.cpu), ramT = toneClass(s.ram), dskT = toneClass(s.disk);
+      const row = `<button type="button" class="srv-spark" tabindex="-1">
+        <span class="spark-cell ${cpuT}">
+          <span class="tri-lbl">CPU</span>
+          ${sparkSvg(s.cpuHist, cpuT)}
+          <span class="tri-val">${s.cpu}%</span>
+        </span>
+        <span class="spark-cell ${ramT}">
+          <span class="tri-lbl">RAM</span>
+          ${sparkSvg(s.ramHist, ramT)}
+          <span class="tri-val">${s.ram}%</span>
+        </span>
+        <span class="spark-cell ${dskT}" style="flex:0 0 auto">
+          <span class="tri-lbl">Disk</span>
+          <span class="tri-val">${s.disk}%</span>
+        </span>
+      </button>`;
+      return {
+        html: sidebarShell(row + usageRow()),
+        caption: 'Micro-sparklines trace the last ~15 minutes of CPU and RAM so you can distinguish a quick spike from sustained saturation, paired with a compact Disk percentage.',
+      };
+    }
+    if (opt === 'single-pill') {
+      const top = maxMetric(s, true);
+      const pill = `<button type="button" class="srv-pill ${toneClass(top.pct)}" tabindex="-1">
+        <span class="srv-dot"></span>
+        <span>${top.pct >= 60 ? `${top.key} ${top.pct}%` : `${top.pct}%`}</span>
+      </button>`;
+      return {
+        html: sidebarShell(usageRow(pill)),
+        caption: 'Single-line footer: keeps the exact height of today’s sidebar by placing a subtle status pill beside the usage line showing the tightest server metric (full breakdown on hover/click).',
+      };
+    }
+    if (opt === 'heat-strip') {
+      const strip = `
+        <div class="heat-border" aria-hidden="true">
+          <span class="heat-seg ${toneClass(s.cpu)}"><i style="width:${s.cpu}%"></i></span>
+          <span class="heat-seg ${toneClass(s.ram)}"><i style="width:${s.ram}%"></i></span>
+          <span class="heat-seg ${toneClass(s.disk)}"><i style="width:${s.disk}%"></i></span>
+        </div>
+        <div class="heat-sub">
+          <span class="${toneClass(s.cpu)}" style="color:var(--tt)">CPU ${s.cpu}%</span>
+          <span class="${toneClass(s.ram)}" style="color:var(--tt)">RAM ${s.ram}%</span>
+          <span class="${toneClass(s.disk)}" style="color:var(--tt)">Disk ${s.disk}%</span>
+        </div>`;
+      return {
+        html: sidebarShell(strip + usageRow()),
+        caption: 'Turns the footer divider itself into a razor-thin 3-segment ambient bar (CPU · RAM · Disk) with whisper-quiet micro-labels right underneath so meaning never relies on color alone.',
+      };
+    }
+    // two-line-card
+    const card = `<div class="foot-row" style="align-items:center">
+      <div class="srv-card">
+        <div class="srv-card-row">
+          <span class="srv-metric ${toneClass(s.cpu)}">${ic('cpu')} ${s.cpu}%</span>
+          <span class="srv-metric ${toneClass(s.ram)}">${ic('ram')} ${s.ram}%</span>
+          <span class="srv-metric ${toneClass(s.disk)}">${ic('disk')} ${s.disk}%</span>
+          ${s.swap >= 25 ? `<span class="swap-chip">Swp ${s.swap}%</span>` : ''}
+        </div>
+        <div class="srv-card-row" style="border-top:1px solid var(--line);padding-top:0.25rem">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Claude · personal</span>
+          <span class="u-bar" style="max-width:3rem"><i style="width:64%"></i></span>
+          <span>64%</span>
+        </div>
+      </div>
+      <span class="icon-ghost" title="Settings">${ic('gear')}</span>
+    </div>`;
+    return {
+      html: sidebarShell(card),
+      caption: 'Unified two-line status block: fine Lucide icons for CPU, RAM, and Disk stacked cleanly above the account limit, with the Settings gear anchored to the right.',
+    };
+  };
+
+  const renderInteraction = (opt, s) => {
+    if (opt === 'popover') {
+      return {
+        html: sidebarShell(tripleBarsRow(s) + usageRow(), {
+          overlayHtml: popoverHtml(s),
+          mainHint: 'Hover (or tap) opens details above footer',
+        }),
+        caption: 'Hovering (or tapping on touch) lifts a clean upward popover with load average, exact GiB, Swap, Disk free space, and the heaviest threads — without leaving your open thread. Clicking jumps to Settings → System.',
+      };
+    }
+    if (opt === 'direct-settings') {
+      const tip = `<div class="tooltip-mock">CPU ${s.cpu}% · RAM ${s.ramText} · Disk ${s.disk}% · Open Settings → System</div>`;
+      return {
+        html: sidebarShell(tripleBarsRow(s) + usageRow(), {
+          overlayHtml: tip,
+          mainHint: 'Click opens Settings → System modal',
+        }),
+        caption: 'Zero floating cards: mirrors UsageFooter exactly. Hover shows a concise tooltip; clicking opens Settings → System (expanded with host CPU, RAM, swap, and disk).',
+      };
+    }
+    // inline-drawer
+    const drawer = `
+      <div class="drawer-inline">
+        <div class="pop-head">
+          <b>Host · chonki</b>
+          <small>load ${s.load}</small>
+        </div>
+        ${detailsRows(s)}
+        <div class="pop-foot" style="padding-top:0.35rem">
+          <span style="color:var(--muted)">${s.babysitDisk}</span>
+          <span class="pop-link">System ${ic('arrowR')}</span>
+        </div>
+      </div>`;
+    return {
+      html: sidebarShell(drawer + tripleBarsRow(s) + usageRow(), {
+        mainHint: 'Click toggles inline drawer open/closed',
+      }),
+      caption: 'Clicking expands the footer inline inside the sidebar so you can keep watching live CPU, RAM, Swap, and Disk numbers while working in a thread. Click again to fold it back down.',
+    };
+  };
+
+  const renderMetrics = (opt, s) => {
+    if (opt === 'whole-host') {
+      return {
+        html: sidebarShell(tripleBarsRow(s) + usageRow(), {
+          overlayHtml: popoverHtml(s),
+          mainHint: 'Whole host via /proc & statfs (~10s)',
+        }),
+        caption: 'Measures the actual host machine (Docker + host-mode sessions + OS). Footer stays crisp at 3 metrics (CPU · RAM · Disk) and only surfaces a compact Swap badge when swap exceeds 25%; full Swap + load avg live in details.',
+      };
+    }
+    if (opt === 'core-four') {
+      return {
+        html: sidebarShell(tripleBarsRow(s, { showSwap: true }) + usageRow(), {
+          mainHint: '4 always-visible metrics in footer',
+        }),
+        caption: 'Always shows all four metrics — CPU, RAM, Swap, and Disk — right in the footer row so swap pressure is visible at 1% without hovering.',
+      };
+    }
+    // containers-only
+    return {
+      html: sidebarShell(tripleBarsRow(s, { containersOnly: true }) + usageRow(), {
+        overlayHtml: popoverHtml(s, { containersOnly: true }),
+        mainHint: 'Reuses existing container stats + statfs',
+      }),
+      caption: 'Reuses existing Babysit Docker container totals plus disk free space. Notice in Busy/Hot states how host-mode sessions, swap, and non-Babysit load are omitted.',
+    };
+  };
+
+  const renderCalmRail = (opt, s) => {
+    const hot = Math.max(s.cpu, s.ram, s.disk) >= 60;
+    const maxTone = toneClass(Math.max(s.cpu, s.ram, s.disk));
+
+    const expandedFoot = opt === 'brand-hide'
+      ? tripleBarsRow(s, { calmMode: 'brand' }) + usageRow()
+      : opt === 'auto-hide' && !hot
+        ? usageRow(`<span class="srv-pill tone-calm" title="Server healthy"><span class="srv-dot"></span>OK</span>`)
+        : tripleBarsRow(s, { calmMode: 'muted' }) + usageRow();
+
+    const railFoot = opt === 'muted-rail'
+      ? `<div class="rail-bars" title="CPU ${s.cpu}% · RAM ${s.ram}% · Disk ${s.disk}%">
+          <span class="rail-bar ${toneClass(s.cpu)}"><i style="height:${s.cpu}%"></i></span>
+          <span class="rail-bar ${toneClass(s.ram)}"><i style="height:${s.ram}%"></i></span>
+          <span class="rail-bar ${toneClass(s.disk)}"><i style="height:${s.disk}%"></i></span>
+        </div>`
+      : opt === 'auto-hide' && hot
+        ? `<div class="rail-bars" title="Server loaded">
+            <span class="rail-bar ${toneClass(s.cpu)}"><i style="height:${s.cpu}%"></i></span>
+            <span class="rail-bar ${toneClass(s.ram)}"><i style="height:${s.ram}%"></i></span>
+            <span class="rail-bar ${toneClass(s.disk)}"><i style="height:${s.disk}%"></i></span>
+          </div>`
+        : `<span class="quiet-note" style="padding:0;font-size:0.64rem">—</span>`;
+
+    const phoneDot = (opt === 'muted-rail' || opt === 'auto-hide') && hot
+      ? `<span class="gear-badge ${maxTone}"></span>` : '';
+
+    const html = `
+      <div class="multi-stage">
+        <div class="mini-box wide">
+          <div class="mini-label">Expanded sidebar (${state.load})</div>
+          <div class="side-list" style="padding-top:0.5rem">
+            <div class="trow active"><span class="glyph"></span><span><strong>Web thread redesign</strong><small>running</small></span><time>2m</time></div>
+            <div class="trow zebra"><span class="glyph done"></span><span><strong>Host mode tests</strong><small>done</small></span><time>8m</time></div>
+          </div>
+          <div class="side-foot callout">${expandedFoot}</div>
+        </div>
+
+        <div class="mini-box rail">
+          <div class="mini-label">Rail</div>
+          <div class="rail-icons">
+            <span class="icon-ghost">${ic('bell')}</span>
+            <span class="icon-ghost">${ic('msg')}</span>
+            <span class="icon-ghost">${ic('loop')}</span>
+            <span class="icon-ghost">${ic('archive')}</span>
+          </div>
+          <div class="rail-foot">
+            ${railFoot}
+            <span class="icon-ghost">${ic('gear')}</span>
+          </div>
+        </div>
+
+        <div class="mini-box phone">
+          <div class="mini-label">Phone top bar</div>
+          <div class="phone-top">
+            <span class="brand" style="font-size:0.85rem">${LOGO}Babysit</span>
+            <span style="display:flex;gap:0.15rem">
+              <span class="icon-ghost">${ic('search')}</span>
+              <span class="gear-wrap">
+                <span class="icon-ghost">${ic('gear')}</span>
+                ${phoneDot}
+              </span>
+            </span>
+          </div>
+          <div class="quiet-note">Full host stats live in Settings → System.${phoneDot ? ' Subtle amber/coral dot alerts on the gear when warm or hot.' : ' No indicator on phone header.'}</div>
+        </div>
+      </div>`;
+
+    const captions = {
+      'muted-rail': 'Whisper-muted bars while calm (<60%), shifting to amber (60–79%) and coral (≥80%). Collapsed 64px rail keeps a tiny 3-bar vertical micro-meter above the gear; phone shows a quiet dot on the gear only when stressed.',
+      'brand-hide': 'Always tinted in Babysit’s brand blue below 80% (identical to UsageFooter), hidden completely in the collapsed rail and on phone.',
+      'auto-hide': 'Recedes to a tiny “OK” pill while healthy (try switching to Busy/Hot above to see the full bars appear!). Minimal chrome when idle, pops in when the machine works hard.',
+    };
+    return { html, caption: captions[opt] };
+  };
+
+  // ── Decision catalog ──────────────────────────────────────────────
+  const DECISIONS = [
+    {
+      id: 'presentation',
+      num: 'Decision 1',
+      title: 'Footer look & layout',
+      ask: 'How should server load sit in the bottom-left of the sidebar?',
+      why: [
+        'Today the bottom-left footer holds one quiet line (<code>UsageFooter</code>: tightest AI account limit + 4px bar + percentage) beside the Settings gear.',
+        'The goal is a matching glanceable read of <strong>CPU, RAM, and Disk</strong> that feels like part of the sidebar furniture when calm, yet immediately tells you which resource is under load when something spikes.',
+      ],
+      hasToday: true,
+      render: renderPresentation,
+      options: [
+        {
+          id: 'triple-bars',
+          rec: true,
+          label: 'Mini triple bars',
+          whyRec: 'Uses the exact 4px bar language of UsageFooter so CPU, RAM, and Disk all read cleanly in one subtle row.',
+          detail: 'Adds one thin row (~28px) directly above the account usage line with three compact meters: CPU, RAM, and Disk. Each has a crisp label, a 4px rounded pill track, and tabular percentage. When the machine is calm, bars stay in a soft muted tone; only the metric under load lights up in amber or coral.',
+          pros: [
+            'Exact visual match with the existing UsageFooter below it',
+            'Shows CPU, RAM, and Disk separately at a single glance',
+            'Never relies on color alone — every bar has a label and %',
+          ],
+          cons: [
+            'Adds ~28px height to the sidebar footer',
+            'Cozy fit at the narrowest sidebar width (288px)',
+          ],
+        },
+        {
+          id: 'sparklines',
+          rec: false,
+          label: 'Micro-sparklines',
+          detail: 'Replaces flat CPU and RAM bars with tiny 30×14px SVG trend lines covering the last ~15 minutes, paired with a compact Disk percentage. Lets you tell at a glance whether a spike just started or has been pegged for ten minutes.',
+          pros: [
+            'Shows trend (brief spike vs. sustained saturation)',
+            'Feels tactile and alive without loud colors',
+          ],
+          cons: [
+            'Requires keeping a short sample ring buffer on the host',
+            'Slightly busier visually than flat bars',
+          ],
+        },
+        {
+          id: 'single-pill',
+          rec: false,
+          label: 'Single-line pill',
+          detail: 'Keeps the footer to a single row (same exact height as today) by placing a compact rounded pill right next to the Settings gear. Shows a quiet status dot + the single highest percentage (and its name once warm, e.g. “Disk 89%”). Full breakdown opens on hover/click.',
+          pros: [
+            'Zero extra vertical height in the sidebar',
+            'Ultra-minimal when everything is healthy',
+          ],
+          cons: [
+            'Hides the other two metrics until you hover or click',
+            'Harder to spot two simultaneous pressures (e.g. RAM + Disk)',
+          ],
+        },
+        {
+          id: 'heat-strip',
+          rec: false,
+          label: 'Border heat strip',
+          detail: 'Embeds three hairline 3px progress segments (CPU | RAM | Disk) directly into the footer’s top divider border, with whisper-quiet micro-percentages beneath. Architectural and near-zero chrome.',
+          pros: [
+            'Almost invisible chrome — turns the existing border into telemetry',
+            'Very sleek in dark mode',
+          ],
+          cons: [
+            'Tiny micro-text is harder to read at arm’s length',
+            'Thin 3px strip is easier to miss than full labeled bars',
+          ],
+        },
+        {
+          id: 'two-line-card',
+          rec: false,
+          label: 'Unified two-line block',
+          detail: 'Groups server load (with fine Lucide Cpu, MemoryStick, and HardDrive icons) and the account limit into one subtly bordered two-line card, with the Settings gear anchored beside it.',
+          pros: [
+            'Crisp typographic hierarchy; handles 120%–150% text size gracefully',
+            'Icons make CPU / RAM / Disk unmistakable without reading labels',
+          ],
+          cons: [
+            'Slightly heavier card weight than bare sidebar lines',
+            'No visual proportion bars — relies on reading numbers',
+          ],
+        },
+      ],
+    },
+    {
+      id: 'interaction',
+      num: 'Decision 2',
+      title: 'Hover & click details',
+      ask: 'How do you inspect full numbers (load avg, swap, free GB, heavy threads)?',
+      why: [
+        'At-a-glance bars tell you <em>something</em> is loaded; the next question is always <em>“how many GB are free?”</em> or <em>“which thread is eating RAM?”</em>.',
+        'Right now <code>UsageFooter</code> opens the full <strong>Settings → System</strong> modal on click. We can keep that as the deep-dive home and decide whether a lightweight peek sits in front of it.',
+      ],
+      hasToday: false,
+      render: renderInteraction,
+      options: [
+        {
+          id: 'popover',
+          rec: true,
+          label: 'Hover popover + click to System',
+          whyRec: 'Gives instant answers (swap, load avg, free GB, top threads) without pulling you out of your current thread.',
+          detail: 'Hovering the server meter (or tapping on touch devices) opens a compact upward popover right above the footer showing full CPU + 1m/5m/15m load average, exact RAM and Swap GiB, Disk free space + Babysit clones/cache breakdown, and the top 2–3 heaviest threads. Clicking the meter or the footer link opens Settings → System.',
+          pros: [
+            'Answers “what’s eating RAM?” in half a second without a modal',
+            'Keeps the sidebar itself ultra-clean at rest',
+            'Still connects smoothly to Settings → System for full detail',
+          ],
+          cons: [
+            'Adds a small popover component to maintain',
+            'Touch screens need one tap to peek, second tap for Settings',
+          ],
+        },
+        {
+          id: 'direct-settings',
+          rec: false,
+          label: 'Click opens Settings → System',
+          detail: 'No floating popover at all. Hover shows a crisp native tooltip with raw numbers, and clicking opens Settings → System directly (upgraded with host CPU, RAM, swap, and disk cards alongside containers and account limits).',
+          pros: [
+            'Identical interaction model to UsageFooter right beside it',
+            'Zero floating popovers or hover timing to tune',
+            'Smallest and simplest implementation',
+          ],
+          cons: [
+            'Opens a full modal over your conversation just to check free GB',
+          ],
+        },
+        {
+          id: 'inline-drawer',
+          rec: false,
+          label: 'Inline expandable drawer',
+          detail: 'Clicking the server meter expands a compact stats panel directly inside the sidebar footer (pushing the thread list up ~130px) so you can keep watching live host metrics while a heavy build runs.',
+          pros: [
+            'Can stay pinned open while monitoring a build or test suite',
+            'Identical behavior on desktop and touch (no hover dependency)',
+          ],
+          cons: [
+            'Takes vertical space away from your thread list while open',
+            'Adds another expand/collapse state to remember',
+          ],
+        },
+      ],
+    },
+    {
+      id: 'metrics',
+      num: 'Decision 3',
+      title: 'Metrics & data scope',
+      ask: 'What should “server load” actually measure?',
+      why: [
+        'Right now <code>Settings → System</code> only reports <strong>Docker container totals</strong> (and disappears whenever no session monitor is running). It misses host-mode sessions, OS memory pressure, swap thrashing, and disk space.',
+        'Meanwhile, the host dispatcher already runs on the server and <code>disk_health.js</code> already checks live <code>statfs</code> free space. Sampling <code>/proc/stat</code>, <code>/proc/meminfo</code>, <code>os.loadavg()</code>, and <code>statfs</code> on the host every ~10–15s costs almost zero CPU.',
+      ],
+      hasToday: false,
+      render: renderMetrics,
+      options: [
+        {
+          id: 'whole-host',
+          rec: true,
+          label: 'Whole host (CPU · RAM · Disk, Swap in details)',
+          whyRec: 'Measures true server health (host-mode + Docker + OS), stays calm at 3 metrics, and surfaces a Swap badge automatically if swapping starts.',
+          detail: 'The host dispatcher samples whole-machine CPU %, RAM used/total, Swap used/total, 1m/5m/15m load average, and live disk usage on the workspace/clones filesystem every ~10–15s. The sidebar shows CPU, RAM, and Disk cleanly, automatically adds a compact Swap pill if swap exceeds 25%, and puts full Swap + load avg + Babysit’s share in the details view.',
+          pros: [
+            'Reflects real server load — covers host-mode sessions, builds, and OS',
+            'Works even when zero threads are running',
+            'Catches swap pressure before it freezes sessions, without idle clutter',
+          ],
+          cons: [
+            'Adds a small (~40-line) host metrics sampler to the host publisher',
+          ],
+        },
+        {
+          id: 'core-four',
+          rec: false,
+          label: 'Whole host with Swap always visible',
+          detail: 'Same whole-host sampler, but reserves a permanent 4th slot in the sidebar footer for Swap alongside CPU, RAM, and Disk at all times.',
+          pros: [
+            'Swap usage is visible from 1% onward without hovering',
+            'Great if swap spikes are a frequent concern on this box',
+          ],
+          cons: [
+            'Four meters squeeze tight in a 288px sidebar',
+            'Reads “Swp 0%” almost all day during normal use',
+          ],
+        },
+        {
+          id: 'containers-only',
+          rec: false,
+          label: 'Babysit containers + Disk only',
+          detail: 'Skips whole-host /proc sampling and instead surfaces the existing container CPU/RAM totals already collected by session monitors, paired with existing disk_health.js free space.',
+          pros: [
+            'Minimal backend changes — reuses existing container stats',
+            'Shows strictly what Babysit’s Docker containers consume',
+          ],
+          cons: [
+            'Blind to host-mode sessions, OS load, and swap freezes',
+            'Vanishes when no session monitor is active',
+          ],
+        },
+      ],
+    },
+    {
+      id: 'calm_rail',
+      num: 'Decision 4',
+      title: 'Resting calm, collapsed rail & phone',
+      ask: 'How quiet should it stay when healthy, and how should it adapt to narrow chrome?',
+      why: [
+        'A subtle meter should disappear into the background during normal coding, yet immediately draw your eye when a runaway build or full disk hits.',
+        'Babysit Desktop also collapses its sidebar into a <strong>64px icon rail</strong>, and phones use a compact top bar with the Settings gear. Decide whether server load follows you there.',
+      ],
+      hasToday: false,
+      render: renderCalmRail,
+      options: [
+        {
+          id: 'muted-rail',
+          rec: true,
+          label: 'Muted when calm + micro-bars in rail',
+          whyRec: 'Truly subtle at rest (neutral muted bars below 60%), unmistakable amber/coral when warm/hot, and stays glanceable in the collapsed rail.',
+          detail: 'Below 60%, bars use a quiet neutral-slate tone so they never compete with unread threads. At 60–79% a metric shifts to warm amber; at ≥80% (or low free disk) it shifts to coral. In the 64px collapsed rail, three tiny vertical micro-bars sit neatly above the Settings gear (opening the same details view). On phone, a subtle colored dot appears on the Settings gear only when a metric is warm or hot.',
+          pros: [
+            'Whisper-quiet during normal work; catches your eye only when needed',
+            'Collapsed-rail users still see server health at a glance',
+            'Phone stays clean unless the server actually needs attention',
+          ],
+          cons: [
+            'Slightly softer tone than UsageFooter’s always-blue bar below 60%',
+          ],
+        },
+        {
+          id: 'brand-hide',
+          rec: false,
+          label: 'Always brand-blue + hide in rail',
+          detail: 'Uses Babysit’s primary teal/blue for all bars below 80% (matching UsageFooter 1:1), shifting to amber above 80% and coral at 95%. Hidden completely when the sidebar is collapsed to the 64px rail and on phone.',
+          pros: [
+            '100% consistent palette and rail behavior with UsageFooter',
+            'Zero extra chrome in the collapsed rail or phone top bar',
+          ],
+          cons: [
+            'Visually louder when everything is calm',
+            'Invisible if you normally work with the sidebar collapsed',
+          ],
+        },
+        {
+          id: 'auto-hide',
+          rec: false,
+          label: 'Collapse to “OK” until loaded',
+          detail: 'While CPU < 60%, RAM < 60%, and Disk < 60%, the server meter folds into a tiny quiet “OK” badge beside UsageFooter. The moment any metric crosses 60%, the full triple bars expand automatically.',
+          pros: [
+            'Maximum minimalism during quiet sessions',
+            'Visual expansion itself acts as a clear signal of load',
+          ],
+          cons: [
+            'Can’t casually glance down to see if disk is at 35% vs. 58%',
+            'Footer height shifts when load crosses the threshold',
+          ],
+        },
+      ],
+    },
+  ];
+
+  // Initialize default preview tabs to the recommended option
+  DECISIONS.forEach(d => {
+    state.tabs[d.id] = d.options.find(o => o.rec).id;
+  });
+
+  // ── DOM rendering ─────────────────────────────────────────────────
+  const root = document.getElementById('decisions');
+
+  const renderPage = () => {
+    root.innerHTML = DECISIONS.map(d => `
+      <section class="band dec" id="dec-${d.id}" aria-labelledby="h-${d.id}">
+        <div class="dec-head">
+          <span class="dec-num">${d.num}</span>
+          <h2 id="h-${d.id}">${d.title}</h2>
+          <span class="dec-ask">${d.ask}</span>
+        </div>
+
+        <details class="why">
+          <summary>${ic('chevR')} Overview &amp; context</summary>
+          <div class="why-body">
+            ${d.why.map(p => `<p>${p}</p>`).join('')}
+          </div>
+        </details>
+
+        <div class="grid">
+          <div class="stage">
+            <div class="stage-top">
+              <div class="tabs" role="tablist" aria-label="${d.title} previews">
+                ${d.hasToday ? `<button type="button" role="tab" data-tab="today" aria-selected="false">Today</button>` : ''}
+                ${d.options.map(o => `<button type="button" role="tab" data-tab="${o.id}" aria-selected="${state.tabs[d.id] === o.id}">${o.label}${o.rec ? ' ★' : ''}</button>`).join('')}
+              </div>
+              <span class="stage-tag" data-scenario-tag>${SCENARIOS[state.load].label}</span>
+            </div>
+            <div class="view" data-view></div>
+          </div>
+
+          <div class="cards" role="radiogroup" aria-label="${d.title}">
+            ${d.options.map(o => `
+              <div class="card" role="radio" tabindex="0" aria-checked="false" data-opt="${o.id}">
+                <div class="card-head">
+                  <span class="radio-dot" aria-hidden="true"></span>
+                  <span class="card-title">${o.label}</span>
+                  ${o.rec ? '<span class="rec-badge">★ Recommended</span>' : ''}
+                  <button type="button" class="info-btn" data-info="${o.id}" aria-label="More about ${o.label}" title="More details">${ic('info')}</button>
+                </div>
+                ${o.whyRec ? `<p class="rec-reason"><strong>Why ★:</strong> ${o.whyRec}</p>` : ''}
+                <ul class="pros-cons">
+                  ${o.pros.map(p => `<li class="p">${p}</li>`).join('')}
+                  ${o.cons.map(c => `<li class="m">${c}</li>`).join('')}
+                </ul>
+              </div>
+            `).join('')}
+
+            <div class="cmt-wrap">
+              <label for="cmt-${d.id}">Comment on ${d.title.toLowerCase()} (optional)</label>
+              <textarea class="cmt" id="cmt-${d.id}" data-cmt="${d.id}" placeholder="Any tweaks, preferences, or ideas…"></textarea>
+            </div>
+          </div>
+        </div>
+      </section>
+    `).join('');
+
+    wireEvents();
+    paintAllStages();
+    paintPicks();
+  };
+
+  const paintStage = d => {
+    const sec = document.getElementById(`dec-${d.id}`);
+    const tab = state.tabs[d.id];
+    const s = SCENARIOS[state.load];
+    sec.querySelectorAll('[role="tab"]').forEach(btn => {
+      btn.setAttribute('aria-selected', String(btn.dataset.tab === tab));
+    });
+    sec.querySelector('[data-scenario-tag]').textContent = s.label;
+    const { html, caption } = d.render(tab, s);
+    sec.querySelector('[data-view]').innerHTML = `${html}<p class="stage-caption">${caption}</p>`;
+  };
+
+  const paintAllStages = () => DECISIONS.forEach(paintStage);
+
+  const paintPicks = () => {
+    let pickedCount = 0;
+    const summaryItems = [];
+
+    DECISIONS.forEach(d => {
+      const sec = document.getElementById(`dec-${d.id}`);
+      const p = state.picks[d.id] || {};
+      if (p.pick) pickedCount++;
+
+      sec.querySelectorAll('.card').forEach(card => {
+        card.setAttribute('aria-checked', String(card.dataset.opt === p.pick));
+      });
+
+      const opt = d.options.find(o => o.id === p.pick);
+      summaryItems.push(`<li>
+        <b>${d.title}</b>
+        <span class="${opt ? '' : 'none'}">${opt ? `${opt.label}${opt.rec ? ' ★' : ''}` : 'Not picked yet'}</span>
+      </li>`);
+    });
+
+    document.getElementById('summary-list').innerHTML = summaryItems.join('');
+    document.getElementById('summary-sub').textContent = pickedCount === DECISIONS.length
+      ? 'All 4 decisions picked — ready to submit.'
+      : `${pickedCount} of ${DECISIONS.length} picked.`;
+
+    const status = document.getElementById('status');
+    const inFrame = window.parent && window.parent !== window;
+    if (state.dirty) {
+      status.classList.add('ready');
+      status.textContent = inFrame
+        ? `${pickedCount}/${DECISIONS.length} picked · saved (click Submit below)`
+        : `${pickedCount}/${DECISIONS.length} picked · use Copy`;
+    } else {
+      status.classList.remove('ready');
+      status.textContent = `${pickedCount} of ${DECISIONS.length} picked`;
+    }
+  };
+
+  // ── Save to Babysit viewer via postMessage + Copy fallback ────────
+  const buildPayload = () => {
+    const decisions = {};
+    let pickedCount = 0;
+    DECISIONS.forEach(d => {
+      const p = state.picks[d.id] || {};
+      const opt = d.options.find(o => o.id === p.pick);
+      if (p.pick) pickedCount++;
+      decisions[d.id] = {
+        pick: p.pick || null,
+        label: opt ? opt.label : null,
+        comment: (p.comment || '').trim() || null,
+      };
+    });
+    return {
+      topic: 'sidebar-server-load',
+      decisions,
+      general_comment: state.general_comment.trim() || null,
+      picked_count: pickedCount,
+      total_decisions: DECISIONS.length,
+    };
+  };
+
+  let saveTimer = null;
+  const persist = (immediate = false) => {
+    state.dirty = true;
+    paintPicks();
+    const push = () => {
+      const payload = buildPayload();
+      try {
+        window.parent.postMessage({ type: 'babysit:save', state: payload }, '*');
+      } catch {
+        // Standalone tab: Copy button handles submission
+      }
+    };
+    clearTimeout(saveTimer);
+    if (immediate) push();
+    else saveTimer = setTimeout(push, 350);
+  };
+
+  const formatMarkdown = () => {
+    const lines = ['Sidebar server load — decisions:'];
+    DECISIONS.forEach(d => {
+      const p = state.picks[d.id] || {};
+      const opt = d.options.find(o => o.id === p.pick);
+      const choice = opt ? `${opt.label} (${opt.id})` : '(no pick)';
+      const note = (p.comment || '').trim();
+      lines.push(`- ${d.title}: ${choice}${note ? ` — ${note}` : ''}`);
+    });
+    if (state.general_comment.trim()) {
+      lines.push(`- General notes: ${state.general_comment.trim()}`);
+    }
+    return lines.join('\n');
+  };
+
+  const copyDecisions = async () => {
+    const status = document.getElementById('status');
+    const text = formatMarkdown();
+    try {
+      await navigator.clipboard.writeText(text);
+      status.classList.add('ready');
+      status.textContent = 'Copied to clipboard';
+    } catch {
+      window.prompt('Copy your decisions:', text);
+    }
+  };
+
+  // ── Centered help modal for (i) icons ─────────────────────────────
+  const modal = document.getElementById('help-modal');
+  const modalTitle = document.getElementById('modal-title');
+  const modalBody = document.getElementById('modal-body');
+  document.getElementById('modal-x').innerHTML = ic('x');
+  let modalReturnFocus = null;
+
+  const openHelp = (d, opt, triggerEl) => {
+    modalReturnFocus = triggerEl;
+    modalTitle.textContent = `${opt.label}${opt.rec ? ' ★' : ''}`;
+    modalBody.innerHTML = `
+      <p><strong>${d.title}</strong></p>
+      <p>${opt.detail}</p>
+      ${opt.whyRec ? `<p><strong>Why it’s recommended:</strong> ${opt.whyRec}</p>` : ''}
+      <p><strong>Tradeoffs:</strong></p>
+      <ul class="pros-cons">
+        ${opt.pros.map(p => `<li class="p">${p}</li>`).join('')}
+        ${opt.cons.map(c => `<li class="m">${c}</li>`).join('')}
+      </ul>`;
+    if (!modal.open) modal.showModal();
+  };
+
+  const closeHelp = () => {
+    if (modal.open) modal.close();
+    modalReturnFocus?.focus?.();
+  };
+
+  document.getElementById('modal-x').addEventListener('click', closeHelp);
+  document.getElementById('modal-ok').addEventListener('click', closeHelp);
+  modal.addEventListener('click', e => {
+    if (e.target === modal) closeHelp();
+  });
+  modal.addEventListener('close', () => modalReturnFocus?.focus?.());
+
+  // ── Event wiring ──────────────────────────────────────────────────
+  const wireEvents = () => {
+    DECISIONS.forEach(d => {
+      const sec = document.getElementById(`dec-${d.id}`);
+
+      sec.querySelectorAll('[role="tab"]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.tabs[d.id] = btn.dataset.tab;
+          paintStage(d);
+        });
+      });
+
+      sec.querySelectorAll('.card').forEach(card => {
+        const optId = card.dataset.opt;
+        const opt = d.options.find(o => o.id === optId);
+
+        const select = () => {
+          state.picks[d.id] = { ...state.picks[d.id], pick: optId };
+          state.tabs[d.id] = optId;
+          paintStage(d);
+          persist(true);
+        };
+
+        card.addEventListener('click', e => {
+          const infoBtn = e.target.closest('.info-btn');
+          if (infoBtn) {
+            e.stopPropagation();
+            openHelp(d, opt, infoBtn);
+            return;
+          }
+          select();
+        });
+
+        card.addEventListener('keydown', e => {
+          if (e.target.closest('.info-btn')) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            select();
+          }
+        });
+      });
+
+      sec.querySelector(`[data-cmt="${d.id}"]`).addEventListener('input', e => {
+        state.picks[d.id] = { ...state.picks[d.id], comment: e.target.value };
+        persist(false);
+      });
+    });
+  };
+
+  // Global controls
+  document.querySelectorAll('[data-load]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.load = btn.dataset.load;
+      document.querySelectorAll('[data-load]').forEach(b =>
+        b.setAttribute('aria-pressed', String(b === btn)));
+      paintAllStages();
+    });
+  });
+
+  document.querySelectorAll('[data-theme-pick]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.theme = btn.dataset.themePick;
+      if (state.theme === 'auto') document.documentElement.removeAttribute('data-theme');
+      else document.documentElement.setAttribute('data-theme', state.theme);
+      document.querySelectorAll('[data-theme-pick]').forEach(b =>
+        b.setAttribute('aria-pressed', String(b === btn)));
+    });
+  });
+
+  document.getElementById('pick-recs').addEventListener('click', () => {
+    DECISIONS.forEach(d => {
+      const rec = d.options.find(o => o.rec);
+      state.picks[d.id] = { ...state.picks[d.id], pick: rec.id };
+      state.tabs[d.id] = rec.id;
+    });
+    paintAllStages();
+    persist(true);
+  });
+
+  document.getElementById('general-comment').addEventListener('input', e => {
+    state.general_comment = e.target.value;
+    persist(false);
+  });
+
+  document.getElementById('copy-top').addEventListener('click', copyDecisions);
+  document.getElementById('copy-bottom').addEventListener('click', copyDecisions);
+
+  // Update footer hint if opened outside an iframe
+  if (window.parent === window) {
+    document.getElementById('submit-hint').innerHTML =
+      'Opened outside Babysit Web — click <strong>Copy all decisions</strong> and paste the summary back into the thread.';
+  }
+
+  renderPage();
+})();
+</script>
+</body>
+</html>

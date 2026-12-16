@@ -373,7 +373,7 @@ describe( `threads send`, () => {
         expect( item.source ).toBe( `thread` )
         expect( item.id ).toBe( `thread-00000001-2222-4222-8222-222222222222` )
         expect( item.text ).toBe( `[From thread "Lead" (00000000) via babysit threads, not the user] rebase please` )
-        expect( item.meta ).toEqual( { from_thread: OWN, from_name: `Lead`, from_priv: { host: false, docker: false, yolo: false, adb: false, ios: false, mac: false, windows: false } } )
+        expect( item.meta ).toEqual( { from_thread: OWN, from_name: `Lead`, from_priv: { host: false, docker: false, transcripts: false, yolo: false, adb: false, ios: false, mac: false, windows: false } } )
     } )
 
     it( `refuses closed and archived targets with the next step`, async () => {
@@ -392,7 +392,7 @@ describe( `threads send`, () => {
         expect( await privileged.call( `send:d4d4`, { text: `hi` } ) ).toContain( `queued for Hosted` )
         expect( await privileged.call( `send:e5e5`, { text: `hi` } ) ).toBe( `queued for Wild (running); delivers when it is idle` )
         // The sender's access is stamped on the item for the delivery-time check
-        expect( read_queue( id( `e5e5` ), { root: privileged.store } ).items[0].meta.from_priv ).toEqual( { host: true, docker: false, yolo: true, adb: false, ios: false, mac: false, windows: false } )
+        expect( read_queue( id( `e5e5` ), { root: privileged.store } ).items[0].meta.from_priv ).toEqual( { host: true, docker: false, transcripts: false, yolo: true, adb: false, ios: false, mac: false, windows: false } )
     } )
 
     it( `docker targets need a host or --docker sender`, async () => {

@@ -493,7 +493,7 @@ describe( `may_message`, () => {
         expect( may_message( undefined, { modifiers: [] } ) ).toBe( true )
         expect( may_message( undefined, { modifiers: [ `docker` ] } ) ).toBe( false )
         expect( may_message( { host: `yes`, docker: 1, yolo: `true` }, { runtime: `host` } ) ).toBe( false )
-        expect( privilege_of( { runtime: `host`, modifiers: [ `yolo` ] } ) ).toEqual( { host: true, docker: false, yolo: true, adb: false, ios: false, mac: false, windows: false } )
+        expect( privilege_of( { runtime: `host`, modifiers: [ `yolo` ] } ) ).toEqual( { host: true, docker: false, transcripts: false, yolo: true, adb: false, ios: false, mac: false, windows: false } )
     } )
 
     it( `a device target needs a host sender or one holding that same device`, () => {

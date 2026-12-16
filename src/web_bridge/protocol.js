@@ -58,8 +58,8 @@ export const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 // or their own picker labels (`Opus 4.6`, `Opus (1M context)`). Host and server share it.
 export const SETTING_LABEL = /^[\w./:@[\]-][\w ./:@[\]()-]{0,63}$/
 export const setting_label = value => typeof value === `string` && SETTING_LABEL.test( value ) ? value : null
-// A model a fork launches with: one CLI argument, never an option (no leading dash, no spaces)
-export const LAUNCH_SETTING = /^[\w.@[][\w./:@[\]-]{0,63}$/
+// A model a launch or fork starts with: one CLI argument, never an option or path/file ref
+export const LAUNCH_SETTING = /^[A-Za-z0-9][\w./:@[\]-]{0,63}$/
 // Reasoning levels each agent's own flag takes (Claude/agy `--effort`, Codex
 // `model_reasoning_effort`); OpenCode has none. NewThreadSheet.jsx mirrors it
 export const EFFORTS = {
@@ -82,15 +82,19 @@ export const KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c`, `left`, `ri
 export const is_key = key => is_one_of( key, KEYS ) || is_char_key( key )
 export const is_char_key = key => typeof key === `string` && [ ...key ].length === 1 && !UNSAFE_INPUT_TEXT.test( key ) && !/[\t\n]/.test( key )
 
-export const QUEUE_OPS = [ `add`, `update`, `remove`, `move`, `pause`, `resume`, `clear`, `ack_uncertain`, `run_loop` ]
+export const QUEUE_OPS = [ `add`, `update`, `remove`, `move`, `pause`, `resume`, `clear`, `ack_uncertain`, `run_loop`, `move_loop` ]
 export const QUEUE_TRIGGERS = [ `idle`, `at`, `repeat` ]
 // now = a person's Send now: skips the idle settle and unreadable screens, never a dialog
 export const QUEUE_BUSY = [ `wait`, `interrupt`, `now` ]
 export const QUEUE_STATES = [ `pending`, `sending`, `delivered`, `uncertain` ]
 // A repeat item's own wait after idle (seconds): 30s to a day
 export const LOOP_IDLE_RANGE = [ 30, 86_400 ]
+// The furthest a loop's next run can be moved (`move_loop`)
+export const MAX_LOOP_MOVE_MS = 7 * 86_400_000
+// Browser and host clocks may disagree this much on a moved loop's time
+export const CLOCK_SLACK_MS = 60_000
 
-export const HOST_KINDS = [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link` ]
+export const HOST_KINDS = [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link` ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 // Container DNS presets (src/docker/dns.js)
@@ -98,7 +102,7 @@ export const DNS = [ `cf-malware`, `cf-general`, `host`, `google` ]
 // Device kinds a launch can grant (src/devices/kinds.js); the web's Devices chip sends all four
 export const DEVICE_KINDS = [ `adb`, `ios`, `mac`, `windows` ]
 // Switches a web launch or restart may set (fleet `host_features` has `launch_options`)
-export const LAUNCH_SWITCHES = [ `yolo`, `clone`, `loop`, `docker`, ...DEVICE_KINDS, `ignore_host_agents_md`, `host` ]
+export const LAUNCH_SWITCHES = [ `yolo`, `clone`, `loop`, `docker`, ...DEVICE_KINDS, `ignore_host_agents_md`, `read_transcripts`, `host` ]
 // A restart keeps agent, clone and runtime; the rest may change
 // Clone and runtime are fixed per conversation; looping follows the thread queue's repeat item
 export const RESTART_SWITCHES = LAUNCH_SWITCHES.filter( key => ![ `clone`, `host`, `loop` ].includes( key ) )
@@ -282,6 +286,8 @@ export const validate_queue_op = body => {
     if( [ `remove`, `move`, `ack_uncertain`, `run_loop` ].includes( body.op ) && !is_identifier( body.item_id ) ) fail( `Invalid queue item id` )
     if( body.op === `move` && ( !Number.isInteger( body.to ) || body.to < 0 || body.to >= MAX_QUEUE_ITEMS ) ) fail( `Invalid queue position` )
     if( body.op === `ack_uncertain` && !is_one_of( body.resolution, [ `resend`, `drop` ] ) ) fail( `Choose resend or drop` )
+    // The loop's next run at a time of your choosing; null goes back to its usual wait
+    if( body.op === `move_loop` && body.at !== null ) checked_time( body.at )
 
     return body
 
@@ -297,6 +303,7 @@ const QUEUE_OP_KEYS = {
     clear: [ [ `op` ], [] ],
     ack_uncertain: [ [ `op`, `item_id`, `resolution` ], [] ],
     run_loop: [ [ `op`, `item_id` ], [] ],
+    move_loop: [ [ `op`, `at` ], [] ],
 }
 
 // ── Prefs ───────────────────────────────────────────────────────────
@@ -353,12 +360,12 @@ export const muted_reply = ( patterns, text ) => {
  * Validate a preferences patch. Every top-level key replaces that key.
  * `notes` is the exception: it merges per thread, and `null` deletes one.
  * `report_prompt`: custom status report instructions, `null` restores the default.
- * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, report_prompt, prompts, last_prompt, muted }`
+ * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, report_prompt, prompts, last_prompt, last_launch_prompt, muted }`
  * @returns {Object} The patch
  */
 export const validate_prefs_patch = patch => {
 
-    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `report_prompt`, `prompts`, `last_prompt`, `muted`, `snooze` ], `preferences` )
+    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `report_prompt`, `prompts`, `last_prompt`, `last_launch_prompt`, `muted`, `snooze` ], `preferences` )
     if( !Object.keys( patch ).length ) fail( `Empty preferences patch` )
 
     if( patch.pins !== undefined ) {
@@ -443,6 +450,7 @@ export const validate_prefs_patch = patch => {
         if( new Set( patch.muted ).size !== patch.muted.length ) fail( `Duplicate muted reply` )
     }
     if( patch.last_prompt !== undefined && patch.last_prompt !== null && !is_identifier( patch.last_prompt ) ) fail( `Invalid last prompt` )
+    if( patch.last_launch_prompt !== undefined && patch.last_launch_prompt !== null && !is_identifier( patch.last_launch_prompt ) ) fail( `Invalid last launch prompt` )
     if( patch.report_prompt !== undefined && patch.report_prompt !== null ) checked_chars( patch.report_prompt, MAX_REPORT_PROMPT_CHARACTERS, `Report prompt` )
 
     return patch
@@ -500,7 +508,8 @@ export const validate_monitor_request = request => {
 // ── Host requests ───────────────────────────────────────────────────
 
 const HOST_SHAPES = {
-    launch: [ [ `repo_key`, `agent` ], [ `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns`, `message`, `preset_id` ] ],
+    // `group` ties the threads of one multi-agent submit together (fleet `host_features` has `groups`)
+    launch: [ [ `repo_key`, `agent` ], [ `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns`, `message`, `preset_id`, `group`, `model`, `effort` ] ],
     // Copies a live thread (history + files) into a new one with its own options
     fork: [ [ `babysit_id`, `epoch`, `agent` ], [ `mode`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `model`, `effort` ] ],
     close: [ [ `babysit_id`, `epoch` ], [] ],
@@ -513,11 +522,13 @@ const HOST_SHAPES = {
     wake: [ [ `thread_id` ], [ `text`, `wake_at` ] ],
     unarchive: [ [ `thread_id` ], [] ],
     rename: [ [ `thread_id`, `name` ], [] ],
+    // With `group`: join that group. Without: leave the current one (the rest stay grouped)
+    group: [ [ `thread_id` ], [ `group` ] ],
     account: [ [ `babysit_id`, `epoch`, `account` ], [] ],
     prefs: [ [ `patch` ], [] ],
     notify: [ [ `thread_id`, `level` ], [] ],
     ask: [ [ `ask_id`, `op` ], [ `text`, `deliver` ] ],
-    queue: [ [ `thread_id`, `op` ], [ `item`, `item_id`, `to`, `resolution` ] ],
+    queue: [ [ `thread_id`, `op` ], [ `item`, `item_id`, `to`, `resolution`, `at` ] ],
     artifact: [ [ `artifact_id`, `op` ], [ `payload`, `version`, `expiry` ] ],
     public_link: [ [ `public_id`, `op` ], [] ],
 }
@@ -588,7 +599,7 @@ export const validate_host_request = request => {
     if( !REQUEST_ID.test( request.request_id ) ) fail( `Invalid request id` )
     if( request.created_at !== undefined && typeof request.created_at !== `string` ) fail( `Invalid creation time` )
 
-    for( const key of [ `babysit_id`, `epoch`, `thread_id`, `repo_key`, `preset_id`, `ask_id` ] ) {
+    for( const key of [ `babysit_id`, `epoch`, `thread_id`, `repo_key`, `preset_id`, `ask_id`, `group` ] ) {
         if( request[ key ] !== undefined && !is_identifier( request[ key ] ) ) fail( `Invalid ${ key.replace( `_`, ` ` ) }` )
     }
     for( const key of [ ...LAUNCH_SWITCHES, `force`, `unfreeze`, `continue` ] ) {

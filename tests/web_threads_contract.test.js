@@ -76,7 +76,7 @@ describe( `web threads protocol`, () => {
     it( `round-trips every host request kind`, () => {
         const { paths, store } = make_store()
         const bodies = [
-            { kind: `launch`, repo_key: `abc123`, agent: `claude`, mode: `regular`, yolo: true, loop: false, name: `api`, message: `start with tests`, preset_id: `p1` },
+            { kind: `launch`, repo_key: `abc123`, agent: `claude`, mode: `regular`, yolo: true, loop: false, name: `api`, message: `start with tests`, preset_id: `p1`, model: `sonnet`, effort: `high` },
             { kind: `close`, babysit_id: `b1`, epoch: `e1` },
             { kind: `resume`, thread_id: `t1` },
             { kind: `recover`, babysit_id: `b1` },
@@ -92,9 +92,14 @@ describe( `web threads protocol`, () => {
             { kind: `wake`, thread_id: `t1`, wake_at: null },
             { kind: `unarchive`, thread_id: `t1` },
             { kind: `rename`, thread_id: `t1`, name: `New name` },
+            // Thread groups: a multi-agent launch, join a group, leave it
+            { kind: `launch`, repo_key: `abc123`, agent: `codex`, message: `Find bugs`, group: `g-1a2b`, model: `gpt-5.5`, effort: `high` },
+            { kind: `launch`, repo_key: `abc123`, agent: `antigravity`, group: `g-1a2b`, effort: `max` },
+            { kind: `group`, thread_id: `t1`, group: `g-1a2b` },
+            { kind: `group`, thread_id: `t1` },
             { kind: `account`, babysit_id: `b1`, epoch: `e1`, account: `work` },
             { kind: `prefs`, patch: { pins: [ `t1` ], view: { sort: `state`, group_repo: true } } },
-            { kind: `prefs`, patch: { prompts: [ { id: `p1`, name: `Keep going`, body: `Keep going` } ], last_prompt: `p1` } },
+            { kind: `prefs`, patch: { prompts: [ { id: `p1`, name: `Keep going`, body: `Keep going` } ], last_prompt: `p1`, last_launch_prompt: `p1` } },
             { kind: `notify`, thread_id: `t1`, level: `mute` },
             { kind: `ask`, ask_id: `a1`, op: `respond`, text: `yes, ship it`, deliver: `now` },
             { kind: `ask`, ask_id: `a2`, op: `dismiss` },
@@ -132,6 +137,12 @@ describe( `web threads protocol`, () => {
             () => store.host_request( { kind: `wake`, thread_id: `t1`, wake_at: `soon` } ),
             () => store.host_request( { kind: `wake`, thread_id: `../t1` } ),
             () => store.host_request( { kind: `unarchive`, thread_id: `t1`, text: `x` } ),
+            () => store.host_request( { kind: `group`, thread_id: `t1`, group: `../g` } ),
+            () => store.host_request( { kind: `group`, group: `g1` } ),
+            () => store.host_request( { kind: `group`, thread_id: `t1`, group: `g1`, name: `x` } ),
+            () => store.host_request( { kind: `launch`, repo_key: `r`, agent: `claude`, group: `` } ),
+            () => store.host_request( { kind: `launch`, repo_key: `r`, agent: `opencode`, effort: `high` } ),
+            () => store.host_request( { kind: `launch`, repo_key: `r`, agent: `claude`, model: `--dangerous` } ),
             () => store.queue( session, { kind: `report`, question: `` } ),
             () => store.queue( session, { kind: `report`, context: [ { role: `user`, text: `x`, extra: 1 } ] } ),
         ]

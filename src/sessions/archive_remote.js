@@ -28,7 +28,7 @@ const STATUS = `.ship.json`
 const LOCK = `.ship.lock`
 
 // Only what the archive itself writes ships; anything else in the hot root stays put
-const SHIPPED = [ `volumes`, `sandbox`, `sessions` ]
+const SHIPPED = [ `volumes`, `sandbox`, `host`, `sessions` ]
 
 // Shared by every monitor on the host: the status file throttles, the lock serialises
 export const SHIP_INTERVAL_MS = 10 * 60_000

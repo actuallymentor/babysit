@@ -5,6 +5,7 @@ import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { ArtifactCard } from './ArtifactCard.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
+import { ThreadSearch } from './ThreadSearch.jsx'
 import { PlanRail } from './WhereSteps.jsx'
 import { muted_for } from '../../modules/muted.js'
 import { is_loop_event, normalise, timeline_items, turn_cards } from '../../modules/flow.js'
@@ -12,9 +13,16 @@ import { card_weight, line_count, lines_label, plan_view, shows_length, window_s
 import { duration, thread_message_text, thread_sender } from '../../modules/format.js'
 import { set_ui } from '../../modules/store.js'
 import { use_unseen } from '../../hooks/use_unseen.js'
+import { match_ranges, squash } from '../../modules/search.js'
 
 // Moved to modules/flow.js; importers of the timeline keep working
 export { timeline_items, turn_cards }
+
+// Landing on a search hit: a halo that fades
+const found_flash = keyframes`
+    from { box-shadow: 0 0 0 3px var(--accent); }
+    to { box-shadow: 0 0 0 3px transparent; }
+`
 
 const List = styled.ol`
     display: grid;
@@ -26,6 +34,10 @@ const List = styled.ol`
 
     /* The reader sets the measure by dragging the column's edges: replies fill their card */
     article { max-width: none; }
+
+    /* A search hit: clamped text lets go so the match shows, the node flashes once */
+    li[data-found] p:not([data-clamped]), p[data-found] { -webkit-line-clamp: unset !important; display: block !important; }
+    li[data-found] { animation: ${ found_flash } 2.4s ease-out; border-radius: 0.75rem; }
 `
 
 // One agent turn: TL;DR title, the prompt that started it, a one-line preview
@@ -282,8 +294,13 @@ const Mine = styled.li`
 `
 
 /** Bubble text: long messages clamp to 8 lines with Show more / Show less. */
-function BubbleText( { text } ) {
+function BubbleText( { text, found = false } ) {
     const [ clamped, set_clamped ] = useState( true )
+    // A search hit inside a long bubble shows the whole message (again, on every pick: `found` is its time).
+    // Before paint: the landing measures the match in the next frame
+    useLayoutEffect( () => {
+        if( found ) set_clamped( false )
+    }, [ found ] )
     const [ long, set_long ] = useState( false )
     const ref = useRef( null )
     // Measure on text, toggle and width changes: a narrower pane can push a bubble past 8 lines
@@ -435,6 +452,9 @@ const day_of = at => {
     return date.toLocaleDateString( [], { weekday: `short`, day: `numeric`, month: `short`, ...date.getFullYear() === today.getFullYear() ? {} : { year: `numeric` } } )
 }
 
+/** The key a node renders under: its id, else kind and time. */
+const key_of = item => item.id || `${ item.kind }-${ item.at }`
+
 // How an event reads in the folded line
 const event_words = event => {
     if( event.meta?.type !== `queue` ) return event.text
@@ -498,10 +518,12 @@ function Delivery( { at, send, resend, drop, latest } ) {
 }
 
 /** Prompt lines on a card: who sent it, then what. */
-const Prompts = ( { prompts } ) => prompts.map( prompt => {
+// `landing`: each prompt is a search target of its own (the running card's prompts are no flow node)
+const Prompts = ( { prompts, landing = false, found = null } ) => prompts.map( prompt => {
     // A thread message shows its sender in the label, not the host's prefix
     const text = thread_message_text( prompt.text, prompt.source )
-    return <Quote key={ prompt.id || prompt.at } title={ text }><b>{ prompt.source === `thread` ? `From ${ thread_sender( prompt.meta ) }:` : SOURCE_LABELS[ prompt.source ] }</b> { text }</Quote>
+    const node = landing ? key_of( prompt ) : undefined
+    return <Quote data-found={ node && node === found || undefined } data-node={ node } key={ prompt.id || prompt.at } title={ text }><b>{ prompt.source === `thread` ? `From ${ thread_sender( prompt.meta ) }:` : SOURCE_LABELS[ prompt.source ] }</b> { text }</Quote>
 } )
 
 // A muted message's sender in the folded list: `You:` style labels, colon dropped
@@ -584,8 +606,10 @@ const Terminal = ( { live } ) => {
  * @param {boolean} [props.settled=true] - Entries are fresh, not a copy cached from an earlier visit (unseen waits for it)
  * @param {HTMLElement|null} [props.jump_slot] - Where the "N new" pill renders, right above the composer
  * @param {string[]} [props.muted] - Muted reply patterns (prefs `muted`): matching turns are hidden
+ * @param {boolean} [props.searching] - The thread search sheet is open
+ * @param {Function} [props.end_search] - Closes the search sheet
  */
-export function Timeline( { thread_id, entries, truncated, sends = [], fallback = ``, live = null, plan = [], plan_at = null, now = ``, hidden_asks, resend, drop, hold, settled = true, jump_slot = null, muted = [] } ) {
+export function Timeline( { thread_id, entries, truncated, sends = [], fallback = ``, live = null, plan = [], plan_at = null, now = ``, hidden_asks, resend, drop, hold, settled = true, jump_slot = null, muted = [], searching = false, end_search } ) {
 
     const [ open, set_open ] = useState( {} )
     const [ limit, set_limit ] = useState( 30 )
@@ -601,11 +625,18 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
     const newest = items.at( -1 )?.at || null
     const { unseen, pill, top_ref, divider_ref, end_ref, jump } = use_unseen( { thread_id, flow, newest, settled, hold } )
 
-    // The page you asked for, stretched back (up to a cap) to the first unseen card so landing works
-    const size = window_size( flow, unseen.key, limit )
+    // The last search hit you landed on: `{ node, key, kind, probe, query, at }`
+    const [ found, set_found ] = useState( null )
+
+    // The page you asked for, stretched back (up to a cap) to the first unseen card so landing works,
+    // and always back to the search hit: new messages below never page it out while you read it
+    const found_index = found ? flow.findIndex( item => key_of( item ) === found.node ) : -1
+    const size = Math.max( window_size( flow, unseen.key, limit ), found_index < 0 ? 0 : flow.length - found_index )
     const shown = useMemo( () => flow.slice( -size ), [ flow, size ] )
 
-    const key_of = item => item.id || `${ item.kind }-${ item.at }`
+    // Unseen cards carry `data-unseen`: the jump pill counts the ones still below the fold
+    const unseen_ids = useMemo( () => new Set( unseen.ids ), [ unseen.ids ] )
+    const fresh = item => item.id && unseen_ids.has( item.id ) || undefined
 
     // Length and weight per shown turn: measured when the flow or the page grows, not per render,
     // and never for the older cards still behind "Show older entries"
@@ -619,6 +650,56 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
     const latest_key = latest ? key_of( latest ) : null
     const is_open = ( state, key ) => key in state ? state[ key ] : key === latest_key
     const flip = key => set_open( current => ( { ...current, [ key ]: !is_open( current, key ) } ) )
+
+    // ── Search ──────────────────────────────────────────────────────
+
+    // Everything a search can land on: the flow, then the prompts no turn answered yet
+    const search_nodes = useMemo( () => [ ...flow, ...unanswered ], [ flow, unanswered ] )
+
+    // A hit: open its node (the window reaches back to it via `found`), stop following, close the sheet
+    const pick = ( { node, key, kind, probe }, query ) => {
+        set_open( current => ( { ...current, [ node ]: true } ) )
+        hold?.( { seek: true } )
+        set_found( { node, key, kind, probe, query, at: Date.now() } )
+        end_search?.()
+    }
+
+    // Once it rendered open: mark every match, scroll the first one to the middle
+    useEffect( () => {
+        if( !found ) return
+        const frame = requestAnimationFrame( () => {
+            const nodes = [ ...document.querySelectorAll( `[data-node="${ CSS.escape( found.key ) }"]` ) ]
+            const ranges = nodes.flatMap( node => match_ranges( node, found.query ) )
+            if( globalThis.CSS?.highlights && globalThis.Highlight ) CSS.highlights.set( `thread-search`, new Highlight( ...ranges ) )
+            // Land on the hit's own block: its prompt or event among the card's others (the block
+            // holds the start of its text), a reply hit in the reply, else the first match
+            // Text over chrome: a folded line's label or a card's title button repeats what the list or reply says
+            const readable = ranges.filter( range => !range.startContainer.parentElement.closest( `button` ) )
+            const pool = readable.length ? readable : ranges
+            // The text's own block; the card itself (an li holding every prompt) is none
+            const block = range => {
+                const element = range.startContainer.parentElement.closest( `p, li, blockquote, pre, td, th, h1, h2, h3, h4, h5, h6` )
+                return element && !element.hasAttribute( `data-node` ) ? squash( element.textContent ) : ``
+            }
+            const own = found.probe && pool.find( range => block( range ).includes( found.probe ) )
+            const in_reply = found.kind === `reply` && pool.find( range => range.startContainer.parentElement.closest( `[data-testid="markdown-message"]` ) )
+            // A reply hit trusts the reply first: its opening words may echo the prompt above it
+            const target = ( found.kind === `reply` ? in_reply || own : own || in_reply ) || pool[ 0 ]
+            // Opening the card grew the stream at the bottom: scroll anchoring may have re-pinned it
+            // since the pick, so let go again. Instant: a smooth scroll's first steps read as "at the bottom"
+            hold?.( { seek: true } )
+            // The match itself to the middle (a tall code block's middle may be far from it); no match: the card's top
+            const pane = nodes[ 0 ]?.closest( `[data-transcript]` )
+            if( !target || !pane ) return nodes[ 0 ]?.scrollIntoView( { behavior: `instant`, block: `start` } )
+            const { top, bottom } = target.getBoundingClientRect()
+            const view = pane.getBoundingClientRect()
+            pane.scrollTop += ( top + bottom ) / 2 - ( view.top + view.bottom ) / 2
+        } )
+        return () => cancelAnimationFrame( frame )
+    }, [ found ] )
+    // The marks go with the visit
+    useEffect( () => () => globalThis.CSS?.highlights?.delete( `thread-search` ), [] )
+    const found_on = key => found?.key === key || undefined
 
     const empty = !items.length && !pending.length
     // No journaled reply yet (a fresh launch, an older monitor): show the last one we know
@@ -686,10 +767,10 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             const Icon = loop ? Repeat : item.events.some( event => event.meta?.type === `queue` ) ? ListOrdered : ServerCog
             const expanded = Boolean( open[ key ] )
             return [
-                <Divider key={ key }>
+                <Divider data-found={ found_on( key ) } data-node={ key } key={ key }>
                     <button aria-expanded={ expanded } onClick={ () => flip( key ) } title={ words } type="button"><Icon aria-hidden="true" strokeWidth={ 1.5 } /><span>{ words }</span></button>
                 </Divider>,
-                expanded && <Events key={ `${ key }-list` }><ul>{ item.events.map( event => <li key={ key_of( event ) }><time>{ hm( event.at ) }</time>{ event.text }</li> ) }</ul></Events>,
+                expanded && <Events data-node={ key } key={ `${ key }-list` }><ul>{ item.events.map( event => <li key={ key_of( event ) }><time>{ hm( event.at ) }</time>{ event.text }</li> ) }</ul></Events>,
             ]
         }
 
@@ -701,20 +782,20 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             return [
                 // What you (or the queue, or an answer) said stays unless a pattern matches it: in order.
                 // A message from another thread keeps its sender label, never a bubble of yours
-                ...item.prompts.map( prompt => prompt.source === `thread` ? <li key={ key_of( prompt ) }><Prompts prompts={ [ prompt ] } /></li> : <Mine key={ key_of( prompt ) }>
-                    <BubbleText text={ prompt.text } />
+                ...item.prompts.map( prompt => prompt.source === `thread` ? <li data-found={ found_on( key_of( prompt ) ) } data-node={ key_of( prompt ) } key={ key_of( prompt ) }><Prompts prompts={ [ prompt ] } /></li> : <Mine data-found={ found_on( key_of( prompt ) ) } data-node={ key_of( prompt ) } key={ key_of( prompt ) }>
+                    <BubbleText found={ found_on( key_of( prompt ) ) && found.at } text={ prompt.text } />
                     <Delivery at={ prompt.at } drop={ drop } latest={ statuses.get( prompt.id )?.request_id === latest_send } resend={ resend } send={ statuses.get( prompt.id ) } />
                 </Mine> ),
-                <Divider key={ key }>
+                <Divider data-found={ found_on( key ) } data-node={ key } key={ key }>
                     <button aria-expanded={ expanded } onClick={ () => flip( key ) } title="Hidden by Settings → Muted" type="button"><EyeOff aria-hidden="true" strokeWidth={ 1.5 } /><span>{ muted_words( item ) }</span></button>
                 </Divider>,
-                expanded && <Events key={ `${ key }-list` }><ul>{ hidden.map( said => <li key={ key_of( said ) }><time>{ hm( said.at ) }</time>{ said.kind === `turn` ? `${ said.run ? `Run ${ said.run }: ` : `` }${ said.reply?.text || said.text }` : `${ sender_of( said ) }: ${ said.text }` }</li> ) }</ul></Events>,
+                expanded && <Events data-node={ key } key={ `${ key }-list` }><ul>{ hidden.map( said => <li key={ key_of( said ) }><time>{ hm( said.at ) }</time>{ said.kind === `turn` ? `${ said.run ? `Run ${ said.run }: ` : `` }${ said.reply?.text || said.text }` : `${ sender_of( said ) }: ${ said.text }` }</li> ) }</ul></Events>,
             ]
         }
 
-        if( item.kind === `artifact` ) return <ArtifactCard entry={ item } key={ key } />
+        if( item.kind === `artifact` ) return <ArtifactCard entry={ item } key={ key } node={ key } unseen={ fresh( item ) } />
 
-        if( item.kind === `ask` ) return <Note key={ key }><MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } /><time>{ hm( item.at ) }</time> Asked: { item.text }</Note>
+        if( item.kind === `ask` ) return <Note data-found={ found_on( key ) } data-node={ key } data-unseen={ fresh( item ) } key={ key }><MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } /><time>{ hm( item.at ) }</time> Asked: { item.text }</Note>
 
         // Agent turn
         const reply = item.reply?.text || ``
@@ -726,7 +807,7 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
         const length = shows_length( lines ) && <Lines title="Rendered lines in the reply">{ lines_label( lines ) }</Lines>
 
         // A passing update: a slim row, unless it is the turn still running
-        if( weight === `update` && !running ) return <Slim data-turn={ key } data-weight="update" key={ key }>
+        if( weight === `update` && !running ) return <Slim data-found={ found_on( key ) } data-node={ key } data-turn={ key } data-unseen={ fresh( item ) } data-weight="update" key={ key }>
             <Head aria-expanded={ expanded } as="button" onClick={ () => flip( key ) } type="button">
                 <Dot aria-hidden="true" strokeWidth={ 1.5 } />
                 <h3>{ title }</h3>
@@ -752,7 +833,7 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             <h3>{ title }</h3>
             <Meta>{ length }<time>{ hm( item.at ) }</time></Meta>
         </>
-        return <Card aria-label={ running ? `Running turn` : undefined } data-live={ running || undefined } data-turn={ key } data-weight="report" key={ key }>
+        return <Card aria-label={ running ? `Running turn` : undefined } data-found={ found_on( key ) } data-live={ running || undefined } data-node={ key } data-turn={ key } data-unseen={ fresh( item ) } data-weight="report" key={ key }>
             <Row>
                 { reply
                     ? <Head aria-expanded={ expanded } as="button" onClick={ () => flip( key ) } type="button">{ head }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Head>
@@ -785,8 +866,8 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             { orphan_fallback && ( is_muted( fallback ) ? render( fallback_node ) : <Fallback><MarkdownMessage>{ fallback }</MarkdownMessage></Fallback> ) }
 
             { /* A message from another thread keeps its sender label, never a bubble of yours */ }
-            { bubbles.map( item => [ day_break( item.at ), item.source === `thread` ? <li key={ key_of( item ) }><Prompts prompts={ [ item ] } /></li> : <Mine key={ key_of( item ) }>
-                <BubbleText text={ item.text } />
+            { bubbles.map( item => [ day_break( item.at ), item.source === `thread` ? <li data-found={ found_on( key_of( item ) ) } data-node={ key_of( item ) } key={ key_of( item ) }><Prompts prompts={ [ item ] } /></li> : <Mine data-found={ found_on( key_of( item ) ) } data-node={ key_of( item ) } key={ key_of( item ) }>
+                <BubbleText found={ found_on( key_of( item ) ) && found.at } text={ item.text } />
                 <Delivery at={ item.at } drop={ drop } latest={ statuses.get( item.id )?.request_id === latest_send } resend={ resend } send={ statuses.get( item.id ) } />
             </Mine> ] ) }
 
@@ -798,12 +879,12 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
             { /* A turn with no card yet (fresh thread, or new prompts): a small live card */ }
             { /* With a rail, prompts and plan come first so the working line closes the card */ }
             { live && !live_key && <Card aria-label="Running turn" data-live="true">
-                { railed && <><Prompts prompts={ live_prompts } />{ rail }</> }
+                { railed && <><Prompts found={ found?.key } landing prompts={ live_prompts } />{ rail }</> }
                 <Row>
                     <WorkingLine from={ live_from } live={ live } railed={ railed } />
                     <Terminal live={ live } />
                 </Row>
-                { !railed && <Prompts prompts={ live_prompts } /> }
+                { !railed && <Prompts found={ found?.key } landing prompts={ live_prompts } /> }
             </Card> }
 
             { /* Always mounted so screen readers hear the turn start */ }
@@ -811,11 +892,13 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
         </List>
 
-        { /* The stream's end: the jump pill retires once this scrolls into view */ }
+        { /* The stream's end: the jump pill retires once this is in view */ }
         <div aria-hidden="true" ref={ end_ref } />
 
-        { pill && jump_slot && createPortal( <Jump>
-            <Button onClick={ jump } type="button">{ unseen.count } new<ArrowDown aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+        { searching && <ThreadSearch close={ () => end_search?.() } key_of={ key_of } nodes={ search_nodes } pick={ pick } truncated={ truncated } /> }
+
+        { pill > 0 && jump_slot && createPortal( <Jump>
+            <Button onClick={ jump } type="button">{ pill } new<ArrowDown aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         </Jump>, jump_slot ) }
     </>
 

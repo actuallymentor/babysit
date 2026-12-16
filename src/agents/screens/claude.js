@@ -3,6 +3,7 @@
  * the native /model and /effort pickers. The shared loops live in
  * src/babysit/activity.js and src/control/terminal.js.
  */
+import { is_esc_footer } from '../question.js'
 import { POLL_MS, clean, pane_tail, unsupported, wait_for } from '../../control/terminal_kit.js'
 
 /**
@@ -88,7 +89,7 @@ const composer_visible = screen => {
     const bottom = lines.findLastIndex( line => SOLID_BORDER.test( line ) )
     if( bottom < 2 || lines.length - 1 - bottom > 3 ) return false
     const below = lines.slice( bottom + 1 ).filter( line => line.trim() )
-    if( below.some( line => /^\s*[❯›]\s*\d+\.\s+\S/.test( line ) || /^\s*Esc to (?:cancel|exit|go back)\b|\bEnter to (?:select|confirm|submit)\b/i.test( line ) ) ) return false
+    if( below.some( line => /^\s*[❯›]\s*\d+\.\s+\S/.test( line ) || is_esc_footer( line ) || /^\s*Esc to (?:cancel|exit|go back)\b|\bEnter to (?:select|confirm|submit)\b/i.test( line ) ) ) return false
     const top = lines.slice( 0, bottom ).findLastIndex( line => SOLID_BORDER.test( line ) )
     return top >= 0 && /^\s*[❯›]/.test( lines[ top + 1 ] || `` )
 }
@@ -412,8 +413,10 @@ const control = async ( { operation, value, target, capture, send_text, send_key
 
 export const claude_screen = {
 
-    // Approval controls also say Escape, but await the user
-    approval: /^\s*Esc to cancel\s*·\s*Tab to amend\b/i,
+    // Approval controls also say Escape, but await the user. Matched through the
+    // shared footer grammar: 2.1.341+ lowercases it to `tab to amend · … · esc to cancel`,
+    // which the old literal missed (the dialog read as `running`)
+    approval: { test: line => /\btab to amend\b/i.test( line ) && is_esc_footer( line ) },
     activity,
 
     // Newer builds drop `? for shortcuts` under an idle composer, leaving only

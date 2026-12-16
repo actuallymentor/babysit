@@ -86,6 +86,7 @@ import { cmd_monitor, refresh_session_auth_cache } from './monitor.js'
 import { is_monitor_alive } from './monitor_process.js'
 import { format_session_status_label } from './list.js'
 import { modifiers_from_flags } from './registry.js'
+import { require_transcripts, transcript_mounts } from '../sessions/transcript_access.js'
 import { default_env_exclude, filter_babysitrc, read_babysitrc_groups } from '../utils/babysitrc.js'
 import { resolve_dns } from '../docker/dns.js'
 import { acquire_session_lock, get_boot_id, get_process_identity } from '../sessions/lock.js'
@@ -1017,6 +1018,7 @@ export const LAUNCH_SEAMS = {
     image_facts,
     docker_identity,
     prepare_docker_launch,
+    transcript_mounts,
     container_image,
     recover_clone_container,
     host_identity,
@@ -1346,6 +1348,7 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         ...pick_devices( flags ),
         clone: Boolean( flags.clone || stored_is_clone ),
         ignore_host_agents_md: should_ignore_host_agent_context( flags, sticky_session ),
+        read_transcripts: Boolean( flags.read_transcripts ),
         // Runtime is fixed per conversation: a host record resumes on the host
         host: Boolean( flags.host || stored_resume_session && session_runtime( stored_resume_session ) === `host` ),
     }
@@ -1389,6 +1392,12 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     }
 
     const { docker_socket_path, docker_id, watchtower_check } = prepare_runtime( mode, seams )
+
+    // Before the record, clone and credentials exist: a refusal leaves nothing behind
+    const transcript_mounts = mode.read_transcripts
+        // Only a session that already had it degrades; newly asking (restart sheet included) must get it
+        ? require_transcripts( await seams.transcript_mounts(), { resuming: cmd.verb === `resume` && Boolean( stored_resume_session?.modifiers?.includes( `read-transcripts` ) ) } )
+        : []
 
     // A directory launch already showed this warning in its overview and was confirmed.
     if( should_confirm_docker_restricted_mode( mode ) && !cmd.recovering && !cmd.batch ) {
@@ -1676,7 +1685,7 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     return {
         cmd, agent, flags, passthrough, mode,
         stored_resume_session, session_display_name,
-        docker_socket_path, watchtower_check, claude_login, seams,
+        docker_socket_path, watchtower_check, claude_login, seams, transcript_mounts,
         workspace, original_workspace, original_mount, config_path,
         fork_launch, modifiers, launch_env, restricted_launch,
         babysit_id, session_name, container_name, monitor_token,
@@ -1952,6 +1961,8 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
         agent, workspace, original_workspace: launch.original_mount, mode,
         agent_args,
         creds_mounts: all_creds_mounts,
+        // Archives are bind mounts, not uploads: the session reads them live, read-only
+        transcript_mounts: launch.transcript_mounts || [],
         config,
         extra_env: agent.extra_env ? agent.extra_env( mode ) : {},
         modifiers: launch.modifiers,

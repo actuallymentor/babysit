@@ -13,6 +13,9 @@ import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { create_publisher, retire_brief } from './publisher.js'
 import { prune_receipts } from './receipts.js'
 import { detect_scope, spawn_owned } from './spawn.js'
+import { create_system_sampler } from './system.js'
+import { codex_default_model, codex_models } from '../agents/codex_models.js'
+import { get_agent } from '../agents/index.js'
 
 
 // Group titles are free-form ~/.babysitrc comments: publish only short prose,
@@ -89,7 +92,19 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
     const publisher = create_publisher( {
         bridge_dir, roots, sessions, live_tmux, catalog,
         env_groups: () => read_babysitrc_groups().map( ( { title, keys, default: on } ) => ( { title: safe_title( title ), keys, default: on } ) ),
+        models: () => ( { codex: codex_models() } ),
+        // What "default" runs per agent, so pickers can name it: `isolated_model` for launches
+        // without host preferences. Agents that pick their own (Antigravity, OpenCode) are left out
+        // Claude's is Babysit's own `--model opus`, isolated or not; a function default is dropped
+        defaults: () => {
+            const claude = get_agent( `claude` ).defaults
+            return {
+                claude: { model: claude.model, isolated_model: claude.model, effort: claude.effort },
+                codex: { model: codex_default_model(), isolated_model: codex_default_model( { isolated: true } ), effort: get_agent( `codex` ).defaults.effort },
+            }
+        },
         recover_candidates: () => capture_json( [ ...command, `recover`, `--dry-run`, `--json` ] ),
+        sample_system: create_system_sampler(),
     } )
     const dispatcher = create_dispatcher( {
         bridge_dir, roots, sessions, live_tmux, catalog,

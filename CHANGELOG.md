@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.44.4 — 2026-12-16
+## 2.56.1 — 2026-12-16
 
 ### Fixed
 - Antigravity: subagents or background tasks still running after the turn ends read `waiting`, not `idle` (`· N subagent(s)` / `· N task(s)` footer, `● Agent(…)` / `● […] running` panel rows)
@@ -8,9 +8,240 @@
 - Watchdog: check-in back-off works for Antigravity (bullet-less replies) and for Claude while subagents run (`● main` agent list below the composer no longer counts as the last reply)
 - Watchdog: a check-in answered between two polls still counts (launch turn events), and agy answers count while background work keeps its turn open
 
-## 2.44.3 — 2026-12-11
+## 2.56.0 — 2026-12-15
+
+Readable card status. Web 0.82.0.
+
+### Changed
+- Web board cards (and group-card members): status is plain words beside a coloured icon, with a left-edge stripe in the sidebar's edge colors (was a tinted pill that was hard to read); resting cards (idle, frozen, snoozed) show only their border; group members get a 3px stripe; keyboard focus keeps the stripe. Thread header unchanged
+
+## 2.55.0 — 2026-12-15
+
+Repo pills on cards. Web 0.81.0.
+
+### Added
+- Web cards (board, group cards, inbox deck): the repo is a soft-tinted pill; one of 8 hues picked from the repo name, so a repo has the same color on every card and device (warm hues stay with status and notes)
+- Web board: Working and Idle order their cards by repo name, one steady order for both (Needs you keeps its priority ranking)
+
+## 2.54.0 — 2026-12-15
+
+Drag board cards to Idle to snooze them. Web 0.80.0.
+
+### Added
+- Web board: drag a Needs you or Working card onto Idle to snooze it for 24 hours (Idle outlines and reads *drop to snooze 24h* while armed; toast says when it wakes). Group cards and hidden loops don't drag
+
+## 2.53.3 — 2026-12-15
 
 ### Fixed
+- Dialog footers keep bare-key hints (`n to add notes`) beside a real key hint, plus `ctrl+/` and `ctrl+x 1`
+- A lone lowercase `esc to cancel` under Claude's composer border still counts as a dialog, not a free composer
+
+## 2.53.2 — 2026-12-15
+
+### Fixed
+- Claude 2.1.341+ permission dialogs (`tab to amend · … · esc to cancel`) read as waiting for you, not `running`, so the watchdog stops nudging into them
+- Footer key hints must start with a named or modified key (`1 to 5 minutes · esc to cancel` is not a dialog); also accept `ctrl++`, `ctrl+f1`, `tab/shift+tab`, `3 times`
+
+## 2.53.1 — 2026-12-15
+
+### Fixed
+- YOLO answers Claude 2.1.346 dialogs whose footer reads `… · ctrl+x ctrl+k twice to stop background agents · esc to cancel` (the prompt stalled sessions; web question cards missed it too). Footer key hints now parse as a key-stroke grammar, so new chord hints need no code change
+
+## 2.53.0 — 2026-12-15
+
+Web 0.79.0.
+
+### Changed
+- Web: an artifact card's **Open** now opens the page in a new tab; the new **Open here** icon keeps the in-app viewer (use it to Submit `--ask` answers)
+
+## 2.52.0 — 2026-12-15
+
+Move a loop's next run to a time you pick; Snooze takes a typed time only. Web 0.78.0.
+
+### Added
+- Web: move a loop's next run. The queue badge (`next in 4m ▾`) and thread ⋯ → Organise → *Move next loop run…* open a typed time (`45m`, `14:00`, `tomorrow`, up to a week); *Usual wait* undoes it
+- Loops: a moved run goes at that time, or the first settled idle after (never mid-turn), once; then the usual wait. Run now, new loop text or archiving clears it; a pause holds it; a move between `===` steps waits for the next cycle. Monitor refusals show as a toast
+- Protocol: queue op `move_loop` (`at` ISO or null), repeat item `next_at`, monitor capability `loop_move`; session summaries carry `queue.repeat` and `queue.moved_to`
+
+### Changed
+- Web: a typed clock time (`14:00`) lapses if it passes before you submit, instead of rolling to tomorrow (Snooze and loop move)
+- Web: Snooze has no presets. *Snooze…* opens the typed field (same one as the loop move); while snoozed, Snooze ▸ holds Unsnooze and Change time…
+
+### Fixed
+- Web: the server load popover no longer scrolls sideways and up/down at full size (its hover bridge added scroll room)
+- Web: a badge's popover stays on-screen at phone width (its left edge is clamped)
+
+## 2.51.2 — 2026-12-15
+
+Web 0.77.1.
+
+### Fixed
+- YOLO never auto-answers an AskUserQuestion: since 2.51.1 a Claude 2.1.346 question whose first option was "Yes" could be accepted with Enter
+- Claude 2.1.346 questions: the `Ask` tab bar and `Ask · X` header count only directly under the dialog's top border (a command or transcript line starting with `Ask` no longer cuts a permission card's context), never on OpenCode
+- Only the exact `Submit answers` / `Cancel` pair reads as the Submit tab, however many answer rows sit above it
+- Web answers: Enter is pressed after a short pause, never in the same burst as the arrow that moved focus; a lone multi-select's button reads "Submit"
+
+## 2.51.1 — 2026-12-15
+
+### Fixed
+- Claude 2.1.346 questions: multi-select questions show as a card and hold back queued messages again (their footer `↑/↓ to navigate · space to toggle · esc to cancel` was not read as a dialog)
+- Claude 2.1.346 questions: the new tab bar (`Ask  Database ✔   Color   Submit`) and lone-question header (`Ask · Color`) are read, so cards carry the full wrapped question and its tabs instead of only the question's last line with the tab bar as context
+- Claude 2.1.346 questions: the Submit tab reads as "Review your answers", `Type something else` is marked free text, and a lone multi-select's continue button submits it (→ then Enter)
+
+## 2.51.0 — 2026-12-14
+
+Web 0.77.0.
+
+### Added
+- Host dispatcher publishes whole-host CPU, load average, RAM, swap and disk usage to `state/host/system.json` (served at `GET /api/system`, refreshed every 10 s)
+- Web sidebar footer shows a single-line server load pill: quiet `OK` when calm, naming the tightest stressed metric (`CPU`, `RAM`, `Disk`, `Swp`) when warm/hot, with an upward hover popover for full details and click to `Settings → System`
+- Collapsed sidebar rail shows three vertical micro-bars above Settings when the server is loaded; phone top bar adds a subtle dot on Settings only when loaded
+- `Settings → System` displays whole-host CPU, memory/swap, and disk usage alongside container totals and account limits
+
+## 2.50.2 — 2026-12-13
+
+Web 0.76.2.
+
+### Fixed
+- Model pickers keep the default model as a pinnable row: `Codex default · gpt-6.3-astra` follows the default, `gpt-6.3-astra` pins it; a typed default slug is checked again
+- Codex default respects the host `config.toml` active `profile`, and launches with "ignore host AGENTS.md" name Codex's own default
+- Effort `(default)` level comes from the host (`fleet.defaults`), so web and host never disagree; the pill hides an explicit default level
+- Typing a slug (`astra`) finds its pinnable row before the default row; a `config.toml` default missing from the catalog stays pinnable; Claude keeps `opus` named with "ignore host AGENTS.md" on
+
+### Changed
+- Fleet `default_models` (2.50.1) is now `defaults: { agent: { model, isolated_model, effort } }`
+
+## 2.50.1 — 2026-12-13
+
+Web 0.76.1.
+
+### Fixed
+- Web agent panel and Fork sheet name the default model instead of a bare "Codex default": `gpt-6.3-astra (default)` (Codex's priority-1 model or the host `config.toml` `model`; Claude `opus`), listed once at the top
+- Web effort picker marks the default level (`medium (default)`) instead of a separate "Default" segment
+
+### Added
+- Host publishes each agent's default model in the fleet (`default_models`)
+
+## 2.50.0 — 2026-12-12
+
+Web 0.76.0.
+
+### Changed
+- Codex: no model pin; Codex picks its own newest default (`gpt-6.3-astra` today), or the `model` in `~/.codex/config.toml`. The old `gpt-6-astra` pin was the GPT-6.0 slug and skipped 6.2/6.3 Astra. Threads launched before 2.50 keep `gpt-6-astra` on restart/recover/fork
+- Codex containers skip the new-model intro for every model in the host's Codex catalog cache
+- Web thread header names the model the agent's footer shows when the launch had no model flag
+
+### Added
+- Web fork sheet: Codex model suggestions from the host's Codex catalog cache, in Codex's order (`fleet.models`)
+
+## 2.49.3 — 2026-12-12
+
+Web 0.75.3.
+
+### Fixed
+- Thread search: a reply hit lands in the reply even when it opens with the prompt's words; a long bubble opens before the landing measures it; link URLs in your messages are findable (they show verbatim)
+
+## 2.49.2 — 2026-12-12
+
+Web 0.75.2.
+
+### Fixed
+- Thread search: a landed card no longer pages out when new messages arrive; the match itself is centred (tall code blocks, long messages)
+- Thread search: two prompts or events in one card land on the one picked, not the first; folded-line labels and Copy buttons no longer take the match
+- Thread search: `__init__`, `**kwargs` and other text markdown would eat are findable; queries match across line breaks; `İ`-style text no longer breaks landing; thread messages match without their host header
+- Thread search: picking a hit cancels a post-update scroll restore; a re-picked long bubble opens again; results stay visible above a phone keyboard
+
+## 2.49.1 — 2026-12-12
+
+Web 0.75.1.
+
+### Fixed
+- Thread search: hits on messages queued while a turn runs, and on messages in front of an older muted fold, land instead of doing nothing
+- Thread search: a reply hit lands in the reply, not on the same word in the prompt; hits sort strictly newest first; "type more" shows only when results were cut; link URLs no longer match
+- Thread search: a thread with history only on the host says search covers the loaded history
+
+## 2.49.0 — 2026-12-12
+
+Thread-wide search. Web 0.75.0.
+
+### Added
+- Web thread: search the whole thread from the header magnifier (phones: ⋯ → Search thread…). Hits list newest first with the match marked; picking one opens its card (paging back if needed), highlights every match and scrolls to the first
+
+### Fixed
+- Web thread menu (phones): ungrouped items no longer fold into a blank group once there are two of them
+
+## 2.48.0 — 2026-12-12
+
+Web 0.74.0.
+
+### Changed
+- Web: new app icon, a pram with a `>_` prompt on its side (favicon, home-screen and PWA icons)
+
+## 2.47.2 — 2026-12-12
+
+Web 0.73.2.
+
+### Fixed
+- Web New thread: an Effort tap right after typing a model no longer misses. The agent panel shows its model suggestions as a fixed list (no dropdown folding under your tap), keeps its size with no match, and tapping a suggestion doesn't raise the phone keyboard
+- Web New thread: Escape in the agent panel always folds the panel, never the sheet
+
+## 2.47.1 — 2026-12-12
+
+Web 0.73.1.
+
+### Fixed
+- Web New thread on phones: the agent panel opens downward and keeps its model list inside, so the agent list, model box and every suggestion stay reachable (it overflowed past the sheet top)
+- Web New thread: the agent panel scrolls into view as it opens or grows, is wide enough for all six effort levels, folds when focus moves out of it, and ↑/↓ walk only the agents
+
+## 2.47.0 — 2026-12-12
+
+Thread groups: one prompt in several agents, kept together. A calmer New thread. The "N new" pill counts down and goes away at the end. Web 0.73.0.
+
+### Added
+- Web: **thread groups**. New thread → **+ Agent** launches the same prompt in several agents (each with its own model and effort) as one group
+- Web sidebar: a group is a header with its agents nested below; the whole group joins Needs you while any agent needs you
+- Web board: a group is one card holding a small card per agent, in its most urgent agent's column
+- Web: group ⋯ menu: Message all agents, Add an agent (same repo + prompt), Ungroup, Close whole group; a thread's ⋯ → Remove from group takes out just that one
+- Host: launch takes `group`; new `group` request (join / leave) stored in thread meta, so groups survive restarts and closed threads keep theirs
+
+### Changed
+- Web New thread: model and effort live on each agent pill (searchable model list in its panel; they show on the pill only once changed); Devices is a ▾ list instead of a second chip row; smaller switch chips
+- Web New thread, restart and fork: Mode moved under Advanced; a non-Regular mode shows as a chip and in the Advanced summary
+
+### Fixed
+- Web thread: the "N new" jump pill now goes away when you scroll to the end, even when the end was already on screen when the thread opened or the browser skips IntersectionObserver callbacks (iOS)
+- Web thread: the pill starts at the new-card count and counts down as you scroll past them. It never goes back up; cards under the bottom fade or the iOS keyboard don't count as passed
+
+## 2.46.0 — 2026-12-11
+
+Sessions can read every Babysit transcript, local and remote archive, read-only (`--read-transcripts`, Advanced). Web 0.72.0.
+
+### Added
+- `--read-transcripts` (launch menu + web New thread/restart: Advanced): mounts the local transcript archive at `/transcripts/local` and the remote share (every host) at `/transcripts/remote`, read-only (`:ro`, kernel-enforced); remote only while bound and mounted; `BABYSIT_TRANSCRIPTS` + system prompt name the layout; sticky on resume/fork; refused with `--host`; nothing to mount refuses a fresh launch (resume warns)
+- `--read-transcripts`: forks inherit it, terminal restart/fork menus keep it, live attach refuses adding it, threads without it can't message a session that has it; sandbox maps to the launcher's uid so 0700 archives are readable; web omits the key when off (older hosts)
+- `--read-transcripts`: a restart newly adding it with nothing to mount refuses before closing the session
+
+### Changed
+- Remote archive also ships `host/` (other machines' host-runtime transcripts)
+
+### Fixed
+- Sandbox transcript copies stage outside the archive root, so credential files are never visible mid-copy; a failed or partial pass keeps the last good copy, reports failure and leaves the index alone
+
+## 2.45.0 — 2026-12-11
+
+New thread dialog picks model and effort, gets a bit more room, and tracks its saved prompt pill apart from running threads. `babysit model` opens with a per-provider overview; Antigravity status fixes. Web 0.71.0.
+
+### Added
+- `babysit model` now starts with a per-provider overview (`Logged in`, `Top` max-intelligence, `Workhorse` 2nd distinct family, `Cheap` lowest `$/point` excluding top/workhorse) computed across all rows of locally authenticated providers before the 35-row limit, followed by session models and the top-35 table; bare host `babysit model` includes the same overview
+- `babysit model --benchmarks --json` now includes `overview: { top, workhorse, cheap }` alongside `logged_in` (invariant to `--sort` and `--limit`)
+- Web New thread: select starting model (searchable suggestions per agent or any custom model id) and effort level alongside the chosen agent (`launch` host requests accept `model` and `effort`, gated on `launch_model`)
+
+### Changed
+- Web New thread (and Fork): roomier desktop dialog (`44rem` wide, `60rem` max height, taller message box) so model and effort sit comfortably on one row without cramping
+- Web saved prompts: New thread tracks its own last-used prompt (`last_launch_prompt`, gated on `launch_prompt`) separately from running threads' composer (`last_prompt`)
+
+### Fixed
+- `safe_text` in benchmark sanitization now strips 7/8-bit ANSI escape sequences and Unicode BiDi overrides cleanly across cache ingestion and terminal formatting
 - Antigravity: a stale braille line above an indented reply no longer locks an idle session as running; a wrapped `└ Tip` no longer hides the live spinner
 - Antigravity: `/model` readback, the footer model name and `/model`/`/effort` confirmations work while background tasks run (`· N task(s) · /tasks` footer, task box rows)
 - Antigravity: picker hints in old transcript text no longer block launch prompts

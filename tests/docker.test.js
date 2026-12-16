@@ -301,8 +301,8 @@ describe( `codex adapter`, () => {
         expect( codex.flags.effort( `xhigh` ) ).toEqual( [ `-c`, `model_reasoning_effort="xhigh"` ] )
     } )
 
-    it( `defaults to the latest frontier model at medium effort`, () => {
-        expect( codex.defaults.model ).toBe( `gpt-6-astra` )
+    it( `leaves the model to Codex (its newest default) at medium effort`, () => {
+        expect( codex.defaults.model ).toBeUndefined()
         expect( codex.defaults.effort ).toBe( `medium` )
     } )
 
@@ -350,7 +350,7 @@ describe( `restricted host codex`, () => {
 
     it( `keeps an explicit model and the default effort after the profile`, () => {
         const args = restricted( {}, [ `-m`, `gpt-x` ] )
-        expect( args ).not.toContain( `gpt-6-astra` )
+        expect( args.filter( arg => arg === `-m` || arg === `--model` ) ).toEqual( [ `-m` ] )
         expect( args.indexOf( `model_reasoning_effort="medium"` ) ).toBeGreaterThan( args.indexOf( `default_permissions="babysit"` ) )
     } )
 
@@ -910,12 +910,12 @@ describe( `build_docker_command`, () => {
 
     } )
 
-    it( `auto-applies Codex medium-effort and latest-model defaults`, () => {
+    it( `auto-applies Codex medium effort and leaves the model to Codex`, () => {
 
         const cmd = build_docker_command( make_options( { agent: codex } ) )
 
-        // Babysit pins the current frontier model and preferred effort.
-        expect( cmd ).toContain( `--model gpt-6-astra` )
+        // No model pin: Codex picks its newest default itself
+        expect( cmd ).not.toContain( `--model` )
         // model_reasoning_effort is the real codex config key (not reasoning_effort).
         // The full-quoted form is shell_quote'd into a single arg by build_docker_command.
         expect( cmd ).toContain( `'model_reasoning_effort="medium"'` )
@@ -955,13 +955,16 @@ describe( `build_docker_command`, () => {
 
     } )
 
+    // Codex sets no default model: give it one to see whether Babysit adds it
+    const with_default_model = agent => ( { ...agent, defaults: { ...agent.defaults, model: `default-model` } } )
+
     it( `keeps native resume model overrides intact`, () => {
 
         const agent_args = [ `resume`, `thread-id`, `--model`, `chosen-model` ]
-        const args = build_docker_command_args( make_options( { agent: codex, agent_args } ) )
+        const args = build_docker_command_args( make_options( { agent: with_default_model( codex ), agent_args } ) )
         expect( args.slice( -agent_args.length ) ).toEqual( agent_args )
         expect( args.filter( argument => argument === `--model` ) ).toHaveLength( 1 )
-        expect( args ).not.toContain( codex.defaults.model )
+        expect( args ).not.toContain( `default-model` )
 
     } )
 
@@ -994,8 +997,8 @@ describe( `build_docker_command`, () => {
             expect( args.slice( -agent_args.length ) ).toEqual( agent_args )
         }
         const profile_args = [ `-p`, `work`, `--model`, `chosen-model` ]
-        const args = build_docker_command_args( make_options( { agent: codex, agent_args: profile_args } ) )
-        expect( args ).not.toContain( codex.defaults.model )
+        const args = build_docker_command_args( make_options( { agent: with_default_model( codex ), agent_args: profile_args } ) )
+        expect( args ).not.toContain( `default-model` )
         expect( args.slice( -profile_args.length ) ).toEqual( profile_args )
 
     } )
@@ -1003,8 +1006,8 @@ describe( `build_docker_command`, () => {
     it( `does not mistake model text or positional arguments after -- for model options`, () => {
 
         for( const agent_args of [ [ `--`, `--model=literal-prompt` ], [ `--`, `-mliteral-prompt` ], [ `Explain --model=chosen-model` ], [ `-c`, `developer_instructions="Discuss --model"` ] ] ) {
-            const args = build_docker_command_args( make_options( { agent: codex, agent_args } ) )
-            expect( args ).toContain( codex.defaults.model )
+            const args = build_docker_command_args( make_options( { agent: with_default_model( codex ), agent_args } ) )
+            expect( args ).toContain( `default-model` )
             expect( args.slice( -agent_args.length ) ).toEqual( agent_args )
         }
 
@@ -1018,7 +1021,7 @@ describe( `build_docker_command`, () => {
             modifiers: [],
         } ) )
 
-        expect( cmd ).toContain( ` codex --sandbox danger-full-access --model gpt-6-astra` )
+        expect( cmd ).toContain( ` codex --sandbox danger-full-access -c 'model_reasoning_effort="medium"'` )
         expect( cmd ).not.toContain( `--dangerously-bypass-approvals-and-sandbox` )
 
     } )
@@ -1035,7 +1038,7 @@ describe( `build_docker_command`, () => {
         expect( build_docker_command( make_options( {
             agent: codex,
             agent_args: codex.flags.resume( uuid ),
-        } ) ) ).toContain( ` codex --dangerously-bypass-approvals-and-sandbox --model gpt-6-astra -c 'model_reasoning_effort="medium"' resume ${ uuid }` )
+        } ) ) ).toContain( ` codex --dangerously-bypass-approvals-and-sandbox -c 'model_reasoning_effort="medium"' resume ${ uuid }` )
 
         const opencode_session_id = `ses_66a71b6f4ffeq796jvvOpJQ04m`
         const opencode_args = build_docker_command_args( make_options( {

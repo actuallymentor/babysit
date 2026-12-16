@@ -5,6 +5,7 @@
 import { api } from './api.js'
 import { normalize_question } from './question.js'
 import { SECTION_IDS, normalize_section } from './sections.js'
+import { MODEL_ID } from './launch_options.js'
 
 // Host cap on one message (src/web_bridge/protocol.js MAX_TEXT_BYTES): composer and launch
 export const MAX_TEXT_BYTES = 16_384
@@ -43,6 +44,8 @@ export const normalize_queue_item = item => ( {
     // The loop's own wait after idle (null: the launch default) and a pending Run now
     idle_s: item?.trigger === `repeat` && Number.isInteger( item?.idle_s ) ? item.idle_s : null,
     run_now: item?.trigger === `repeat` && item?.run_now === true,
+    // The loop's next run, moved to a chosen time (null: its usual wait)
+    next_at: item?.trigger === `repeat` && Number.isFinite( Date.parse( item?.next_at ) ) ? item.next_at : null,
     // Next === step of a multi-step item (0 = the first)
     segment: Number.isInteger( item?.segment ) && item.segment > 0 ? item.segment : 0,
 } )
@@ -100,6 +103,10 @@ export const normalize_session = raw => {
         babysit_id: text( raw?.babysit_id ) || session_id,
         thread_id: text( raw?.thread_id ) || session_id,
         forked_from: text( raw?.forked_from ) || null,
+        // Thread group: launched together (one prompt, several agents), shown clustered
+        group: text( raw?.group ) || null,
+        // The launch prompt: a group's "Add an agent" starts the next one on it
+        first_message: text( raw?.first_message ),
         epoch: text( raw?.epoch ),
         name: text( raw?.name ) || session_id,
         title: text( raw?.title ),
@@ -160,6 +167,10 @@ export const normalize_session = raw => {
             loop_at: Number.isFinite( Date.parse( queue.loop_at ) ) ? queue.loop_at : null,
             loop_idle_s: Number.isInteger( queue.loop_idle_s ) && queue.loop_idle_s > 0 ? queue.loop_idle_s : null,
             items: list( queue.items ).map( normalize_queue_item ),
+            // A loop item to move, and its moved time (summaries; detail derives both from items)
+            // Only a pending loop moves: the host refuses one that's sending or unsure
+            repeat: queue.repeat === true || list( queue.items ).some( item => item?.trigger === `repeat` && item.state === `pending` ),
+            moved_to: [ queue.moved_to, list( queue.items ).find( item => item?.trigger === `repeat` )?.next_at ].find( value => Number.isFinite( Date.parse( value ) ) ) || null,
             count: Number.isFinite( queue.count ) ? queue.count : list( queue.items ).length,
             uncertain: Number.isFinite( queue.uncertain ) ? queue.uncertain : list( queue.items ).filter( item => item?.state === `uncertain` ).length,
             detailed: Array.isArray( queue.items ),
@@ -236,6 +247,14 @@ export const normalize_fleet = raw => raw ? {
         keys: group.keys.filter( key => typeof key === `string` ),
         default: group.default !== false,
     } ) ),
+    // Model suggestions per agent (2.50+): Codex's own catalog, newest first
+    models: Object.fromEntries( Object.entries( object( raw.models ) )
+        .map( ( [ agent, slugs ] ) => [ agent, [ ...new Set( list( slugs ).filter( slug => typeof slug === `string` && MODEL_ID.test( slug ) ) ) ] ] ) ),
+    // What "default" runs per agent (2.50.2+): `{ codex: { model, isolated_model, effort } }`;
+    // isolated_model is for launches without host preferences. Unknown values are left out
+    defaults: Object.fromEntries( Object.entries( object( raw.defaults ) ).map( ( [ agent, entry ] ) => [ agent, Object.fromEntries(
+        [ `model`, `isolated_model`, `effort` ].map( key => [ key, object( entry )[ key ] ] ).filter( ( [ , value ] ) => typeof value === `string` && MODEL_ID.test( value ) ),
+    ) ] ) ),
     roots: list( raw.roots ),
     repos: list( raw.repos ).map( repo => ( { key: text( repo.key ), path: text( repo.path ), name: text( repo.name ) || text( repo.path ), recent_at: time( repo.recent_at ), kind: repo.kind === `workspace` ? `workspace` : `repo`, repo_count: Number.isFinite( repo.repo_count ) ? repo.repo_count : 0 } ) ),
     presets: list( raw.presets ),
@@ -342,15 +361,97 @@ export const normalize_prefs = raw => {
             .filter( ( [ , entry ] ) => Number.isFinite( entry.until ) ) ),
         // Custom status report instructions; null = the default (report_prompt.js)
         report_prompt: typeof raw?.report_prompt === `string` && raw.report_prompt.trim() ? raw.report_prompt : null,
-        // Saved prompts for the composer's quicksend; last_prompt is the default
+        // Saved prompts for the composer's quicksend (`last_prompt`) and New thread (`last_launch_prompt`)
         prompts: list( raw?.prompts ).filter( prompt => prompt?.id && prompt?.body ).map( ( { id, name, body } ) => ( { id: text( id ), name: text( name ) || `Untitled`, body: text( body ) } ) ),
         last_prompt: text( raw?.last_prompt ) || null,
+        last_launch_prompt: text( raw?.last_launch_prompt ) || null,
         // Muted reply patterns. The host fills in its default (`idle`); hosts before 2.35 send none and mute nothing
         muted: list( raw?.muted ).filter( pattern => typeof pattern === `string` && pattern.trim() ),
     }
 }
 
 export const normalize_results = raw => list( raw?.results ?? raw )
+
+const finite_number = value => typeof value === `number` && Number.isFinite( value ) ? value : null
+const non_negative = value => typeof value === `number` && Number.isFinite( value ) && value >= 0 ? value : null
+const percent_value = value => {
+    const num = finite_number( value )
+    return num === null ? null : Math.min( 100, Math.max( 0, num ) )
+}
+const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu
+const clean_hostname = value => typeof value === `string` ? value.replace( INVISIBLE, `` ).trim().slice( 0, 64 ) || null : null
+const valid_iso = value => typeof value === `string` && value.length <= 40 && Number.isFinite( Date.parse( value ) ) ? value : null
+
+/**
+ * system.json: whole-host CPU, memory, swap and disk usage published by the
+ * host dispatcher. Returns null when absent or lacking all valid metric groups.
+ * @param {Object|null} raw - Document from `/api/system`
+ * @returns {Object|null}
+ */
+export const normalize_system = raw => {
+    if( !raw || typeof raw !== `object` || Array.isArray( raw ) ) return null
+
+    const raw_cpu = object( raw.cpu )
+    const load_avg = Array.isArray( raw_cpu.load_avg ) && raw_cpu.load_avg.length >= 3 && raw_cpu.load_avg.slice( 0, 3 ).every( value => non_negative( value ) !== null )
+        ? raw_cpu.load_avg.slice( 0, 3 )
+        : null
+    const cores = non_negative( raw_cpu.cores ) > 0 ? Math.floor( raw_cpu.cores ) : null
+    const cpu = percent_value( raw_cpu.percent ) !== null || cores !== null || load_avg
+        ? { percent: percent_value( raw_cpu.percent ), cores, load_avg }
+        : null
+
+    const raw_memory = object( raw.memory )
+    const mem_used = non_negative( raw_memory.used_bytes )
+    const mem_pct = percent_value( raw_memory.percent )
+    const memory = non_negative( raw_memory.total_bytes ) > 0 && ( mem_used !== null || mem_pct !== null )
+        ? {
+            used_bytes: mem_used ?? Math.round( mem_pct / 100 * raw_memory.total_bytes ),
+            total_bytes: raw_memory.total_bytes,
+            percent: mem_pct ?? percent_value( Math.round( mem_used / raw_memory.total_bytes * 100 ) ),
+        }
+        : null
+
+    const raw_swap = object( raw.swap )
+    const swap_used = non_negative( raw_swap.used_bytes )
+    const swap_pct = percent_value( raw_swap.percent )
+    const swap = non_negative( raw_swap.total_bytes ) > 0 && ( swap_used !== null || swap_pct !== null )
+        ? {
+            used_bytes: swap_used ?? Math.round( swap_pct / 100 * raw_swap.total_bytes ),
+            total_bytes: raw_swap.total_bytes,
+            percent: swap_pct ?? percent_value( Math.round( swap_used / raw_swap.total_bytes * 100 ) ),
+        }
+        : null
+
+    const raw_disk = object( raw.disk )
+    const disk_used = non_negative( raw_disk.used_bytes )
+    const disk_free = non_negative( raw_disk.free_bytes )
+    const disk_pct = percent_value( raw_disk.percent )
+    const disk = non_negative( raw_disk.total_bytes ) > 0 && ( disk_used !== null || disk_free !== null || disk_pct !== null )
+        ? ( () => {
+            const used = disk_used ?? ( disk_free !== null ? Math.max( 0, raw_disk.total_bytes - disk_free ) : Math.round( disk_pct / 100 * raw_disk.total_bytes ) )
+            const free = disk_free ?? Math.max( 0, raw_disk.total_bytes - used )
+            return {
+                used_bytes: used,
+                total_bytes: raw_disk.total_bytes,
+                free_bytes: free,
+                percent: disk_pct ?? percent_value( Math.round( used / raw_disk.total_bytes * 100 ) ),
+                clones_bytes: non_negative( raw_disk.clones_bytes ),
+                build_cache_bytes: non_negative( raw_disk.build_cache_bytes ),
+            }
+        } )()
+        : null
+
+    if( !cpu && !memory && !disk ) return null
+
+    return {
+        hostname: clean_hostname( raw.hostname ),
+        sampled_at: valid_iso( raw.sampled_at ) || valid_iso( raw.published_at ),
+        cpu,
+        memory,
+        swap,
+        disk,
+    }
+}
 
 // ── Reads ───────────────────────────────────────────────────────────
 
@@ -370,6 +471,7 @@ export const HOST_FILES = {
     prefs: [ `/api/prefs`, normalize_prefs ],
     results: [ `/api/results`, normalize_results ],
     artifacts: [ `/api/artifacts`, normalize_artifacts ],
+    system: [ `/api/system`, normalize_system ],
 }
 
 /**

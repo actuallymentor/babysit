@@ -1,7 +1,7 @@
-import { Check, Download, FileText, Globe, MessageCircleQuestion } from 'lucide-react'
+import { AppWindow, Check, Download, FileText, Globe, MessageCircleQuestion } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
-import { artifact_status, artifacts_on, download_url, kind_size } from '../../modules/artifacts.js'
+import { artifact_status, artifact_url, artifacts_on, download_url, kind_size } from '../../modules/artifacts.js'
 import { clock } from '../../modules/format.js'
 import { set_ui } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
@@ -80,12 +80,13 @@ const Item = styled.li`
 
 /**
  * A published artifact in the thread's stream: title, kind and size, Open
- * (the viewer) and Download. Its live record decides the state: deleted
+ * (a new tab), Open here (the in-app viewer) and Download. Its live record decides the state: deleted
  * ones stay as a muted line, a closed thread's say how to get them back.
  * @param {Object} props
  * @param {Object} props.entry - Journal entry `{ kind: 'artifact', text, at, meta: { artifact_id, kind, entry, bytes } }`
+ * @param {boolean} [props.unseen] - New since the last visit: counted by the jump pill
  */
-export function ArtifactCard( { entry } ) {
+export function ArtifactCard( { entry, unseen, node } ) {
     const model = use_model()
     if( !artifacts_on( model.fleet ) ) return null
 
@@ -94,7 +95,7 @@ export function ArtifactCard( { entry } ) {
     const shown = artifact || { title: entry.text || `Untitled`, kind: entry.meta?.kind, bytes: entry.meta?.bytes }
     const state = !artifact ? `deleted` : !artifact.serving ? `closed` : `live`
 
-    return <Item aria-label={ `Artifact: ${ shown.title }` } data-artifact={ entry.meta?.artifact_id } data-state={ state }>
+    return <Item aria-label={ `Artifact: ${ shown.title }` } data-artifact={ entry.meta?.artifact_id } data-node={ node } data-state={ state } data-unseen={ unseen }>
         <span aria-hidden="true"><ArtifactIcon kind={ shown.kind } /></span>
         <div>
             <h3>{ shown.title }</h3>
@@ -106,7 +107,9 @@ export function ArtifactCard( { entry } ) {
             </small>
         </div>
         { state === `live` && <div>
-            <Button $quiet onClick={ () => set_ui( { artifact: artifact.id } ) } type="button">Open</Button>
+            { /* Open defaults to a new tab; the in-app viewer (and its Submit for asks) stays one tap away */ }
+            <Button $quiet as="a" href={ artifact_url( artifact ) } rel="noopener" target="_blank">Open</Button>
+            <Button $bare $icon aria-label="Open here" onClick={ () => set_ui( { artifact: artifact.id } ) } title="Open here" type="button"><AppWindow aria-hidden="true" strokeWidth={ 1.5 } /></Button>
             <Button $bare $icon aria-label="Download" as="a" download href={ download_url( artifact ) } title="Download"><Download aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         </div> }
     </Item>

@@ -34,10 +34,15 @@ const dark_colors = `
     --success: #8fcf9f;
     --loop: #c3aef0;
     --cold: #8ec2ef;
+    --repo-fill: 34% 0.045;
+    --repo-ink: 88% 0.06;
 `
 
 const GlobalStyle = createGlobalStyle`
     *, *::before, *::after { box-sizing: border-box; }
+
+    /* Thread search: every match in the card it landed on */
+    ::highlight(thread-search) { background-color: var(--note); color: var(--note-text); }
 
     html {
         color-scheme: light;
@@ -67,6 +72,9 @@ const GlobalStyle = createGlobalStyle`
         --success: #2f7a55;
         --loop: #7a5fb8;
         --cold: #3f7fb8;
+        /* Repo pills: oklch lightness + chroma, the hue comes per repo (lightness in %: iOS 16.0–16.1 refuse a bare number) */
+        --repo-fill: 95% 0.035;
+        --repo-ink: 42% 0.08;
         background: var(--background);
         color: var(--text);
         font-size: 100%;

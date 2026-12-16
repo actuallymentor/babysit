@@ -233,8 +233,8 @@ describe( `interactive launch menu`, () => {
         expect( menu.rendered() ).toContain( `Advanced ▸` )
         expect( menu.rendered() ).not.toContain( `Ports` )
 
-        // Open Advanced (row 8), then ADB, skip iOS, Mac, Windows, AGENTS.md and Host, type ports, log and args
-        menu.input.write( `${ down.repeat( 8 ) } ${ down } ${ down.repeat( 6 ) }5173, 3000:80${ down }on${ down }--model "opus 4"\r` )
+        // Open Advanced (row 8), then ADB, skip iOS, Mac, Windows, AGENTS.md, Read transcripts and Host, type ports, log and args
+        menu.input.write( `${ down.repeat( 8 ) } ${ down } ${ down.repeat( 7 ) }5173, 3000:80${ down }on${ down }--model "opus 4"\r` )
         const cmd = await menu.result
         expect( cmd.flags ).toMatchObject( { adb: true, ios: false, devices: false, log: `` } )
         expect( cmd.flags.ports ).toEqual( [ `5173:5173`, `3000:80` ] )
@@ -263,7 +263,7 @@ describe( `interactive launch menu`, () => {
         // Advanced, then the DNS row after Args
         const menu = await open_menu()
         expect( menu.rendered() ).not.toContain( `DNS` )
-        menu.input.write( `${ down.repeat( 8 ) } ${ down.repeat( 10 ) }` )
+        menu.input.write( `${ down.repeat( 8 ) } ${ down.repeat( 11 ) }` )
         await new Promise( resolve => setTimeout( resolve, 20 ) )
         expect( menu.rendered() ).toContain( `›   DNS     ‹ CF Malware Blocked ›  1.1.1.2, 1.0.0.2` )
         menu.input.write( `${ right }${ right }` )
@@ -294,7 +294,7 @@ describe( `interactive launch menu`, () => {
         // Advanced, then the Account row after Args and DNS; probe once, cached value first
         const menu = await open_menu( accounts )
         expect( menu.rendered() ).not.toContain( `Account` )
-        menu.input.write( `${ down.repeat( 8 ) } ${ down.repeat( 11 ) }` )
+        menu.input.write( `${ down.repeat( 8 ) } ${ down.repeat( 12 ) }` )
         await new Promise( resolve => setTimeout( resolve, 20 ) )
         expect( menu.rendered() ).toContain( `most headroom → default, 10% used` )
         expect( menu.rendered() ).toContain( `most headroom → default, 30% used` )
@@ -313,7 +313,7 @@ describe( `interactive launch menu`, () => {
 
         // A typo stays selected so the launch can reject it; a failed probe reads as unknown
         const typo = await open_menu( { ...accounts, initial: { account: `wrok` }, probe_usage: async () => [ { name: `default`, status: `error`, headroom: null } ] } )
-        typo.input.write( `${ down.repeat( 19 ) }${ right }` )
+        typo.input.write( `${ down.repeat( 20 ) }${ right }` )
         await new Promise( resolve => setTimeout( resolve, 20 ) )
         expect( typo.rendered() ).toContain( `most headroom` )
         expect( typo.rendered() ).not.toContain( `→ default` )
@@ -322,7 +322,7 @@ describe( `interactive launch menu`, () => {
 
         // A fork's auto keeps the parent's account, and says so
         const fork = await open_menu( { ...accounts, submit: `fork` } )
-        fork.input.write( `${ down.repeat( 8 ) } ${ down.repeat( 10 ) }` )
+        fork.input.write( `${ down.repeat( 8 ) } ${ down.repeat( 11 ) }` )
         await new Promise( resolve => setTimeout( resolve, 20 ) )
         expect( fork.rendered() ).toContain( `‹ inherit ›  parent's account` )
         fork.input.write( `\x03` )
@@ -340,7 +340,7 @@ describe( `interactive launch menu`, () => {
     it( `reports a bad port under the menu instead of launching`, async () => {
 
         const menu = await open_menu()
-        menu.input.write( `${ down.repeat( 8 ) } ${ down.repeat( 7 ) }nope\r` )
+        menu.input.write( `${ down.repeat( 8 ) } ${ down.repeat( 8 ) }nope\r` )
         await new Promise( resolve => setTimeout( resolve, 50 ) )
         expect( menu.rendered() ).toMatch( /Invalid --port/ )
         menu.input.write( `\x03` )

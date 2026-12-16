@@ -70,7 +70,7 @@ const problem = prompts => {
  */
 export function PromptsSheet() {
 
-    const { prefs } = use_model()
+    const { fleet, prefs } = use_model()
     // Unsaved edits are kept across an update reload (use_draft) and dropped when the sheet closes
     const [ prompts, set_prompts ] = use_draft( `prompts`, prefs.prompts )
     const [ saving, set_saving ] = useState( false )
@@ -89,10 +89,18 @@ export function PromptsSheet() {
     const save = async () => {
         if( error || saving ) return
         const clean = filled( prompts ).map( ( { id, name, body } ) => ( { id, name: name.trim(), body } ) )
-        // A deleted default falls back to the first prompt
+        // A deleted default falls back to the first prompt (thread and new-thread pills track separately;
+        // an unset new-thread pick stays null until the user picks one there)
         const last = clean.some( prompt => prompt.id === prefs.last_prompt ) ? prefs.last_prompt : clean[0]?.id || null
+        const last_launch = prefs.last_launch_prompt === null ? null
+            : clean.some( prompt => prompt.id === prefs.last_launch_prompt ) ? prefs.last_launch_prompt : clean[0]?.id || null
+        const separate_launch = Boolean( fleet?.host_features?.includes( `launch_prompt` ) )
         set_saving( true )
-        const accepted = await patch_prefs( { prompts: clean, ...last !== prefs.last_prompt && { last_prompt: last } } )
+        const accepted = await patch_prefs( {
+            prompts: clean,
+            ...last !== prefs.last_prompt && { last_prompt: last },
+            ...separate_launch && last_launch !== prefs.last_launch_prompt && { last_launch_prompt: last_launch },
+        } )
         set_saving( false )
         // Refused: stay open with the edits; the toast says why
         if( accepted ) close()

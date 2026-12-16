@@ -8,6 +8,7 @@ import { is_host_session } from '../sessions/store.js'
  *   target runs on the host           → sender runs on the host
  *   target has `docker` (host daemon) → sender runs on the host or has `docker`
  *   target holds a device (adb, ios…) → sender runs on the host or holds that device
+ *   target reads every transcript     → sender runs on the host or has `read-transcripts`
  *   target runs YOLO                  → sender runs YOLO
  *
  * YOLO is the `yolo` modifier or an approval bypass passed straight to the
@@ -50,11 +51,12 @@ const runs_yolo = ( record, legacy_fail_closed ) => Boolean( record?.modifiers?.
  * @param {Object|null} record - Stored session record
  * @param {Object} [options]
  * @param {boolean} [options.target=false] - Reading the receiving side (legacy records fail closed)
- * @returns {{ host: boolean, docker: boolean, yolo: boolean, adb: boolean, ios: boolean, mac: boolean, windows: boolean }}
+ * @returns {{ host: boolean, docker: boolean, transcripts: boolean, yolo: boolean, adb: boolean, ios: boolean, mac: boolean, windows: boolean }}
  */
 export const privilege_of = ( record, { target = false } = {} ) => ( {
     host: is_host_session( record ),
     docker: Boolean( record?.modifiers?.includes( `docker` ) ),
+    transcripts: Boolean( record?.modifiers?.includes( `read-transcripts` ) ),
     yolo: runs_yolo( record, target ),
     ...Object.fromEntries( DEVICE_NAMES.map( name => [ name, Boolean( record?.modifiers?.includes( name ) ) ] ) ),
 } )
@@ -63,7 +65,7 @@ export const privilege_of = ( record, { target = false } = {} ) => ( {
  * The first access the target has and the sender lacks.
  * @param {Object|undefined} sender_priv - privilege_of( sender ); missing (pre-stamp items) means none
  * @param {Object|null} target_record - Target session record
- * @returns {'host'|'docker'|'adb'|'ios'|'mac'|'windows'|'yolo'|null} null when the message may go
+ * @returns {'host'|'docker'|'adb'|'ios'|'mac'|'windows'|'transcripts'|'yolo'|null} null when the message may go
  */
 export const message_refusal = ( sender_priv, target_record ) => {
 
@@ -77,6 +79,9 @@ export const message_refusal = ( sender_priv, target_record ) => {
     // A device reaches real hardware or remote machines: the host or the same device only
     const device = DEVICE_NAMES.find( name => target[ name ] && !holds( `host` ) && !holds( name ) )
     if( device ) return device
+
+    // Every thread's history: a sender without it must not get it read on its behalf
+    if( target.transcripts && !holds( `host` ) && !holds( `transcripts` ) ) return `transcripts`
 
     if( target.yolo && !holds( `yolo` ) ) return `yolo`
     return null

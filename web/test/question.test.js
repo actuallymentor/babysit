@@ -82,6 +82,8 @@ test( `card helpers: key badges, the way on for every multi-select, the hint lin
     // `next: []` from a monitor that knows no key (Codex): no move-on button, never a guessed →
     assert.equal( next_keys( normalize_question( { ...QUESTION, multi: true, next: [] } ) ), null )
     assert.equal( next_label( { ...multi, tabs: [ { label: `A` }, { label: `B` }, { label: `Submit`, submit: true } ] } ), `Next question` )
+    // Claude 2.1.346's lone `Ask · X`: no Submit tab, → + Enter submits directly
+    assert.equal( next_label( { ...multi, tabs: [ { label: `Toppings` } ] } ), `Submit` )
 
     assert.equal( option_hint( { recommended: true, description: `Warm.` } ), `Recommended · Warm.` )
     assert.equal( option_hint( { recommended: false, description: `Warm.` } ), `Warm.` )
