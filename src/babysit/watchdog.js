@@ -11,6 +11,9 @@ export const CHECK_IN_NUDGE = DEFAULT_PROMPTS.check_in
 // to the next, up to this many extra (15 → 30 → 45 → 60 min at the default 15)
 const MAX_BACKOFF_STEPS = 3
 
+// Quiet polls (about a second each) after which a check-in's reply counts as over
+const SETTLED_TICKS = 3
+
 const BARE_IDLE = /^idle\.?$/i
 
 // Default reply reader: the last bullet (an assistant message or a tool call)
@@ -89,10 +92,24 @@ export const create_watchdog = ( {
     let nudge = null // Kind of the queued nudge: `watchdog` or `check_in`
     let judged_at = null
 
-    // Consecutive check-ins answered "idle"; a delivered check-in awaits its reply
+    // Consecutive check-ins answered "idle"; a delivered check-in awaits its reply.
+    // The reply began on a sampled `running` tick, or, from launch events, when
+    // a turn started after delivery (exact even if the turn fits between polls).
+    // It is over once that turn closed, or once the pane stayed non-running for
+    // SETTLED_TICKS polls: agy closes no turn while background work runs
+    // (Stop only says `fullyIdle` once the work is gone, live 1.5.32)
     let idle_streak = 0
     let awaiting_reply = false
     let reply_started = false
+    let quiet_ticks = 0
+    let last_turn = null
+    let delivered_seq = 0
+
+    const reply_over = turn => {
+        const fresh = turn?.reports_turns && ( turn.started_seq ?? 0 ) > delivered_seq
+        if( !reply_started && !fresh ) return false
+        return fresh && turn.state === `closed` || quiet_ticks >= SETTLED_TICKS
+    }
 
     const limit_s = status => status === `waiting` ? waiting_s * ( 1 + Math.min( idle_streak, MAX_BACKOFF_STEPS ) ) : idle_s
     const excluded = status => is_stuck() || status === `idle` && skips_idle()
@@ -156,16 +173,22 @@ export const create_watchdog = ( {
         /**
          * Feed each tick's activity; starts a judgment once a stretch is due.
          * @param {'idle'|'running'|'waiting'} status - Current activity
+         * @param {string} [screen] - Visible pane, ANSI stripped
+         * @param {Object|null} [turn] - Launch-channel turn state with `reports_turns`, or null
          */
-        observe( status, screen = `` ) {
+        observe( status, screen = ``, turn = null ) {
+
+            last_turn = turn
 
             if( status === `running` ) {
                 reply_started = awaiting_reply
+                quiet_ticks = 0
                 return restart()
             }
+            quiet_ticks++
 
             // The check-in's turn is over: was the answer a bare "idle"?
-            if( awaiting_reply && reply_started ) {
+            if( awaiting_reply && reply_over( turn ) ) {
                 idle_streak = replied_idle( screen, agent ) ? idle_streak + 1 : 0
                 awaiting_reply = reply_started = false
             }
@@ -220,6 +243,9 @@ export const create_watchdog = ( {
             if( kind === `check_in` ) {
                 awaiting_reply = true
                 reply_started = false
+                // Turns up to here predate the check-in; its own starts later
+                delivered_seq = last_turn?.seq ?? 0
+                quiet_ticks = 0
             }
 
             return prompts[ kind ]

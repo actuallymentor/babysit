@@ -448,7 +448,7 @@ export const start_monitor = async ( {
             // is static. Restart the idle timer once their footer disappears.
             if( agent_status === `waiting` ) idle_tracker.reset()
             if( on_status ) await on_status( agent_status, clean_output )
-            watchdog?.observe( agent_status, clean_output )
+            watchdog?.observe( agent_status, clean_output, turn )
 
             // Store activity with the tmux session itself. Only transitions issue
             // a command, keeping the one-second monitor poll cheap. Failed writes

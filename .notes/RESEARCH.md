@@ -345,3 +345,4 @@ Fake Anthropic server + real CLIs in a private tmux socket (scratch: SSE text/to
 - `/statusline <cmd>` is GLOBAL (all agy sessions of that HOME); undo with `/statusline delete`.
 - Replies are bullet-less indented text: `> prompt`, blank, `  idle`. Real CHECK_IN_NUDGE got `● Ran (ps …)`, `▸ Thought for 3s`, `  idle`.
 - Fresh HOME onboarding: theme → Terms (Enter toggles checkbox; Down ×4 + Right reaches Done) → trust folder.
+- Hooks (1.5.32): Stop fires per turn with `fullyIdle: false` while a background task runs (`terminationReason: NO_TOOL_CALL`); capture.py only maps `fullyIdle: true` to `turn_completed`. PreInvocation `invocationNum: 0` = turn start. Lab launch must mirror babysit: `python3 capture.py launch antigravity agy …` with `BABYSIT_COMPLETION_FILE` in a 0700 dir + `BABYSIT_COMPLETION_LAUNCH_ID`; hooks in `~/.gemini/config/hooks.json` reload per message.

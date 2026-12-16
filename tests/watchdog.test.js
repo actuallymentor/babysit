@@ -506,6 +506,74 @@ describe( `check-in back-off`, () => {
         expect( await check_in( harness, 900, busy ) ).toBe( CHECK_IN_NUDGE )
     } )
 
+    it( `counts a reply that started and ended between two polls, from turn events`, async () => {
+        const harness = make_watchdog()
+        const { watchdog, clock } = harness
+        const idle = `● idle\n❯ `
+        const closed = ( started_seq, seq ) => ( { reports_turns: true, state: `closed`, started_seq, seq } )
+
+        // Waiting since turn 1..2; the check-in goes out
+        watchdog.observe( `waiting`, `● Two jobs alive.\n❯ `, closed( 1, 2 ) )
+        clock.now += 900_000
+        watchdog.observe( `waiting`, `● Two jobs alive.\n❯ `, closed( 1, 2 ) )
+        await settle()
+        expect( await watchdog.take( `waiting` ) ).toBe( CHECK_IN_NUDGE )
+
+        // A stale idle with no newer turn is not an answer
+        watchdog.observe( `waiting`, idle, closed( 1, 2 ) )
+        // The pane never showed `running`: events say turn 3..4 answered
+        watchdog.observe( `waiting`, idle, closed( 3, 4 ) )
+
+        // Backed off: 15 more minutes are not enough
+        clock.now += 900_000
+        watchdog.observe( `waiting`, idle, closed( 3, 4 ) )
+        await settle()
+        expect( await watchdog.take( `waiting` ) ).toBeNull()
+    } )
+
+    it( `counts a reply whose turn stays open behind background work once the pane settles (agy)`, async () => {
+        const harness = make_watchdog( { agent: `antigravity` } )
+        const { watchdog, clock } = harness
+        const rule = `─`.repeat( 40 )
+        const screen = reply => [ `> check in`, ``, `  ${ reply }`, ``, rule, `>`, rule, `  ● [12:26:18] sleep 900 running`, rule, `? for shortcuts      Gemini 4 Hydrogen · low · 1 task(s) · /tasks` ].join( `\n` )
+        const open = ( started_seq, seq ) => ( { reports_turns: true, state: `open`, started_seq, seq } )
+
+        watchdog.observe( `waiting`, screen( `Timer running.` ), open( 2, 2 ) )
+        clock.now += 900_000
+        watchdog.observe( `waiting`, screen( `Timer running.` ), open( 2, 2 ) )
+        await settle()
+        expect( await watchdog.take( `waiting` ) ).toBe( CHECK_IN_NUDGE )
+
+        // agy's Stop is not fullyIdle while the task runs: turn 3 never closes, no running tick sampled
+        for( let tick = 0; tick < 3; tick++ ) watchdog.observe( `waiting`, screen( `idle` ), open( 3, 3 ) )
+
+        clock.now += 900_000
+        watchdog.observe( `waiting`, screen( `idle` ), open( 3, 3 ) )
+        await settle()
+        expect( await watchdog.take( `waiting` ) ).toBeNull()
+    } )
+
+    it( `waits for the check-in's turn to close when events report turns`, async () => {
+        const harness = make_watchdog()
+        const { watchdog, clock } = harness
+        const idle = `● idle\n❯ `
+        watchdog.observe( `waiting`, ``, { reports_turns: true, state: `closed`, started_seq: 1, seq: 2 } )
+        clock.now += 900_000
+        watchdog.observe( `waiting`, ``, { reports_turns: true, state: `closed`, started_seq: 1, seq: 2 } )
+        await settle()
+        await watchdog.take( `waiting` )
+
+        // A sampled running tick alone does not count while the turn is still open
+        watchdog.observe( `running`, ``, { reports_turns: true, state: `open`, started_seq: 3, seq: 3 } )
+        watchdog.observe( `waiting`, `● Checking…\n❯ `, { reports_turns: true, state: `open`, started_seq: 3, seq: 3 } )
+        watchdog.observe( `waiting`, idle, { reports_turns: true, state: `closed`, started_seq: 3, seq: 4 } )
+
+        clock.now += 900_000
+        watchdog.observe( `waiting`, idle, { reports_turns: true, state: `closed`, started_seq: 3, seq: 4 } )
+        await settle()
+        expect( await watchdog.take( `waiting` ) ).toBeNull()
+    } )
+
     it( `never waits more than 4x`, async () => {
         const harness = make_watchdog()
         const idle = `● idle\n❯ `
