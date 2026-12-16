@@ -13,14 +13,25 @@ const MAX_BACKOFF_STEPS = 3
 
 const BARE_IDLE = /^idle\.?$/i
 
-// Default reply reader: the last bullet line (an assistant message or a tool
-// call) above the composer (`❯`, `›`), bullet stripped. Rows under the composer
-// are controls, like Claude's `● main` agent list, never replies
+// Default reply reader: the last bullet (an assistant message or a tool call)
+// above the composer (`❯`, `›`; not a `❯ 1. Yes` dialog option), with the
+// indented rows that continue it, bullet stripped. `● idle` + `  except worker 2`
+// is no bare idle. Rows under the composer are controls, like Claude's `● main`
+// agent list, never replies. Blank padding is skipped before the 25-row window
 const last_bullet = screen => {
+
     const rows = screen.split( `\n` )
-    const composer = rows.findLastIndex( row => /^\s*[❯›]/.test( row ) )
-    const bullet = rows.slice( 0, composer < 0 ? rows.length : composer ).slice( -25 ).map( row => row.trim() ).findLast( row => /^[●•⏺]/.test( row ) )
-    return bullet?.replace( /^[●•⏺]\s*/, `` ) ?? null
+    const composer = rows.findLastIndex( row => /^\s*[❯›](?!\s*\d+\.)/.test( row ) )
+    const above = rows.slice( 0, composer < 0 ? undefined : composer ).filter( row => row.trim() ).slice( -25 )
+
+    const start = above.findLastIndex( row => /^\s*[●•⏺]/.test( row ) )
+    if( start < 0 ) return null
+
+    const rest = above.slice( start + 1 )
+    const own = rest.findIndex( row => !/^\s/.test( row ) )
+    const continued = own < 0 ? rest : rest.slice( 0, own )
+    return [ above[ start ], ...continued ].map( row => row.trim() ).join( `\n` ).replace( /^[●•⏺]\s*/, `` )
+
 }
 
 /**
@@ -32,7 +43,7 @@ const last_bullet = screen => {
  */
 export const replied_idle = ( screen, agent ) => {
     const read = get_agent( agent )?.screen?.last_reply ?? last_bullet
-    return BARE_IDLE.test( read( String( screen ) )?.trim() ?? `` )
+    return BARE_IDLE.test( read( String( screen ?? `` ) ) ?? `` )
 }
 
 /**

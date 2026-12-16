@@ -407,8 +407,15 @@ describe( `replied_idle`, () => {
         // Every paragraph since the turn's last step counts; a step row right above is fine
         expect( replied_idle( [ `● Ran (ps)`, ``, `  Killed a stale worker.`, ``, `  idle`, rule, `>`, rule, `?` ].join( `\n` ), `antigravity` ) ).toBe( false )
         expect( replied_idle( [ `● Ran (ps)`, `▸ Thought for 3s`, `  idle`, rule, `>`, rule, `?` ].join( `\n` ), `antigravity` ) ).toBe( true )
-        // A prompt's wrapped rows are not a reply
-        expect( replied_idle( [ `> say idle`, `  when done`, rule, `>`, rule, `?` ].join( `\n` ), `antigravity` ) ).toBe( false )
+        // A prompt's own rows: hugging its `>` row is wrap, not a reply; past a blank, the last paragraph is
+        expect( replied_idle( [ `> say`, `  idle`, rule, `>`, rule, `?` ].join( `\n` ), `antigravity` ) ).toBe( false )
+        expect( replied_idle( [ `> say`, `  it`, ``, `  idle`, rule, `>`, rule, `?` ].join( `\n` ), `antigravity` ) ).toBe( true )
+        // The real multi-paragraph check-in as agy draws it (live 1.5.32), answered without a tool call
+        const prompt = readFileSync( join( import.meta.dir, `fixtures/antigravity/check-in-prompt-1.5.32.txt` ), `utf8` ).trimEnd()
+        expect( replied_idle( [ prompt, ``, `  idle`, rule, `>`, rule, `?` ].join( `\n` ), `antigravity` ) ).toBe( true )
+        expect( replied_idle( [ prompt, rule, `>`, rule, `?` ].join( `\n` ), `antigravity` ) ).toBe( false )
+        // Turn boundary scrolled off: no verdict
+        expect( replied_idle( [ `  Fixed it.`, ``, `  idle`, rule, `>`, rule, `?` ].join( `\n` ), `antigravity` ) ).toBe( false )
         // Live: the real check-in prompt answered after a `ps` audit (agy 1.5.32, custom statusLine)
         const live = readFileSync( join( import.meta.dir, `fixtures/antigravity/check-in-idle-1.5.32.txt` ), `utf8` )
         expect( replied_idle( live, `antigravity` ) ).toBe( true )
@@ -419,6 +426,17 @@ describe( `replied_idle`, () => {
         const screen = [ `● idle`, `────`, `❯ `, `────`, `  ⏵⏵ bypass permissions on · ← for agents`, `  ● main`, `  ◯ general-purpose  Checking MTU   2m 59s` ].join( `\n` )
         expect( replied_idle( screen, `claude` ) ).toBe( true )
         expect( replied_idle( screen.replace( `● idle`, `● Two jobs alive.` ), `claude` ) ).toBe( false )
+    } )
+
+    it( `reads a whole Claude reply, skipping padding and status rows`, () => {
+        const rule = `────`
+        // Continuation rows belong to the bullet
+        expect( replied_idle( [ `● idle`, `  Actually, a worker is stuck.`, rule, `❯ `, rule ].join( `\n` ), `claude` ) ).toBe( false )
+        // Column-0 status and rule rows end it; blank padding never hides it
+        expect( replied_idle( [ `● idle`, ``, `✻ Cogitated for 29s`, ``, rule, `❯ `, rule ].join( `\n` ), `claude` ) ).toBe( true )
+        expect( replied_idle( [ `● idle`, ...Array( 40 ).fill( `` ), rule, `❯ `, rule ].join( `\n` ), `claude` ) ).toBe( true )
+        // A numbered dialog option is not the composer
+        expect( replied_idle( [ `● idle`, rule, `❯ `, rule, `Allow?`, `❯ 1. Yes`, `  2. No` ].join( `\n` ), `claude` ) ).toBe( true )
     } )
 
 } )

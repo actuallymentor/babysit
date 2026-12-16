@@ -147,22 +147,34 @@ const activity = ( { screen } ) => {
 /**
  * The agent's last reply above the composer, trimmed, or null. agy prints
  * replies as plain indented text (no `●` bullet), after the column-0 row that
- * ends the turn's last step: `> prompt`, `● Ran (…)`, `▸ Thought for 3s`.
- * Every paragraph since that row counts, so `Fixed it.` + `idle` is no bare idle.
- * A `> prompt`'s own wrapped rows hug it with no blank between: not a reply.
- * The panel below the composer (subagents, tasks) never counts.
+ * ends the turn's last step: `● Ran (…)`, `▸ Thought for 3s`, or the `> prompt`.
+ * After a tool or thought row every paragraph counts (`Fixed it.` + `idle` is
+ * no bare idle). After a `> prompt` only the last paragraph does: the prompt's
+ * own paragraphs are indented and blank-separated just like a reply (live
+ * 1.5.32), and rows that hug the prompt are its wrap. No step row in view
+ * (clipped capture) or no composer: null. The panel below never counts.
  * @param {string} screen - ANSI-free pane capture
  * @returns {string|null}
  */
 const last_reply = screen => {
+
     const view = layout( screen )
     if( !view?.anchored ) return null
+
     const above = view.rows.slice( 0, view.box.top )
     const step = above.findLastIndex( row => /^\S/.test( row ) )
-    let reply = above.slice( step + 1 )
-    if( /^>/.test( above[ step ] || `` ) ) reply = reply.slice( reply.findIndex( row => !row.trim() ) + 1 || reply.length )
-    const text = reply.map( row => row.trim() ).join( `\n` ).trim()
+    if( step < 0 ) return null
+
+    let body = above.slice( step + 1 )
+    body = body.slice( 0, body.findLastIndex( row => row.trim() ) + 1 )
+    if( /^>/.test( above[ step ] ) ) {
+        const blank = body.findLastIndex( row => !row.trim() )
+        body = blank < 0 ? [] : body.slice( blank + 1 )
+    }
+
+    const text = body.map( row => row.trim() ).join( `\n` ).trim()
     return text || null
+
 }
 
 // The pickers Babysit may open: title plus the native `Keyboard:` footer
