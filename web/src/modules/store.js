@@ -246,8 +246,8 @@ const start_stream = () => {
     accept_host( EAGER_HOSTS ).then( ok => {
         eager_host_ok = ok
         eager_host_done = true
-        // If snapshot already arrived while this eager fetch was in flight and failed, retry once now
-        if( !ok && initial_hosts?.length ) accept_host( initial_hosts )
+        // If the first snapshot arrived while this eager fetch was in flight and failed, retry once now
+        if( !ok && snapshots_seen === 1 && initial_hosts?.length ) accept_host( initial_hosts )
     } )
 
     // snapshot: sessions inline, host files by marker; host: names that moved

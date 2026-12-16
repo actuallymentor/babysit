@@ -504,6 +504,7 @@ function Name( { thread_id, heading } ) {
  * @returns {string} Fingerprint
  */
 const EMPTY_ENTRIES = []
+const EMPTY_QUEUE = { paused: false, items: [] }
 
 const progress_of = ( session, doc, row ) => {
     const plan = session?.plan?.length ? session.plan : doc?.plan || []
@@ -719,7 +720,7 @@ export function ThreadView( { thread_id } ) {
     const [ jump_slot, set_jump_slot ] = useState( null )
 
     // No live session: the dispatcher-published host queue of the dormant thread
-    const queue = session ? session.queue : doc?.queue || { paused: false, items: [] }
+    const queue = session ? session.queue : doc?.queue || EMPTY_QUEUE
     // A dormant thread's queue is known once its document loaded (an update reload must not close an open panel early)
     const queue_known = session ? session.queue.detailed || !session.capabilities.includes( `queue` ) : Boolean( doc )
     const queued = queue_known && waiting_items( queue ).length > 0

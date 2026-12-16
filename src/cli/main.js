@@ -4,7 +4,6 @@ import pkg from '../../package.json' with { type: 'json' }
 import { statSync } from 'fs'
 
 import { wants_help } from './help_topics.js'
-import { time_phase_sync } from '../utils/timing.js'
 import { detect_mode } from '../utils/platform.js'
 import { COMMANDS, command_named } from './registry.js'
 
@@ -195,7 +194,10 @@ const main = async () => {
     // `start` checks the runtime it resolves. Reading the durable session
     // registry is a local filesystem operation, so bare `babysit resume` skips it.
     if( DEP_CHECK_VERBS.has( cmd.verb ) && !is_resume_listing( cmd ) ) {
-        const { check_dependencies, runtime_hint } = await import( '../deps/check.js' )
+        const [ { check_dependencies, runtime_hint }, { time_phase_sync } ] = await Promise.all( [
+            import( '../deps/check.js' ),
+            import( '../utils/timing.js' ),
+        ] )
         const runtime = runtime_hint( cmd )
         if( !time_phase_sync( `dependencies`, () => check_dependencies( { runtime, agent: cmd.agent } ) ) ) {
             log.error( `Missing dependencies. Install them and try again.` )
