@@ -129,10 +129,23 @@ describe( `antigravity screen`, () => {
         expect( composer_text( live ) ).toBe( `` )
         expect( agent_activity( live, `antigravity` ) ).toBe( `waiting` )
 
-        // Footer count alone, panel alone (custom statusLine), and a finished task row
+        expect( model_from_screen( `antigravity`, live ) ).toBe( `Gemini 4 Neon` )
+
+        // The native footer count decides: 1+ waits, 0 or absent is idle even with a stale panel row
+        const native = ( count, row = `` ) => pane( ``, `${ row ? `${ row }\n${ RULE }\n` : `` }? for shortcuts      Gemini 4 Neon · high${ count }` )
+        expect( agent_activity( native( ` · 1 subagent(s)` ), `antigravity` ) ).toBe( `waiting` )
+        expect( agent_activity( native( ` · 3 task(s) · /tasks` ), `antigravity` ) ).toBe( `waiting` )
+        expect( agent_activity( native( ` · 0 subagent(s)` ), `antigravity` ) ).toBe( `idle` )
+        expect( agent_activity( native( ``, `  ● Agent(self: Gone) · Gemini 4 Neon  Done · 3m` ), `antigravity` ) ).toBe( `idle` )
+        // A panel command quoting a count is not the footer
+        expect( agent_activity( native( ``, `  ● [12:26:56] echo '· 2 task(s)' done` ), `antigravity` ) ).toBe( `idle` )
+
+        // A live turn outranks background work
+        const busy = [ `⣾  Generating...`, RULE, `>`, RULE, `  ● Agent(self: Worker) · Gemini 4 Neon  Working · 1m`, RULE, `esc to cancel      Gemini 4 Neon · high · 1 subagent(s)` ].join( `\n` )
+        expect( agent_activity( busy, `antigravity` ) ).toBe( `running` )
+
+        // A custom statusLine hides the count: panel rows decide (`done` row shape is assumed)
         const panel = row => pane( ``, `${ row }\n${ RULE }\nSTATUS` )
-        expect( agent_activity( pane( ``, `? for shortcuts      Gemini 4 Neon · high · 1 subagent(s)` ), `antigravity` ) ).toBe( `waiting` )
-        expect( agent_activity( pane( ``, `? for shortcuts      Gemini 4 Neon · high · 3 task(s) · /tasks` ), `antigravity` ) ).toBe( `waiting` )
         expect( agent_activity( panel( `  ● Agent(self: Worker) · Gemini 4 Neon  Reading file · 2m01s` ), `antigravity` ) ).toBe( `waiting` )
         expect( agent_activity( panel( `  ● [12:26:56] sleep 45 running` ), `antigravity` ) ).toBe( `waiting` )
         expect( agent_activity( panel( `  ● [12:26:56] sleep 45 done` ), `antigravity` ) ).toBe( `idle` )

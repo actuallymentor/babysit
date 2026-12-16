@@ -28,26 +28,34 @@ const composer_box = rows => {
 // Task panel rows (`● [12:26:56] sleep 45 … running`) may sit below the composer
 const TASK_ROW = /^\s*●\s/
 
-// Bottom-anchored: under the composer only task panel rows and rules, then at
-// most 2 footer rows. A dialog opened under an earlier `> …` user turn fails this
-const anchored = ( rows, box ) => {
-    const last_rule = rows.findLastIndex( row => RULE.test( row ) )
-    if( rows.length - 1 - last_rule > 2 ) return false
-    return rows.slice( box.bottom + 1, last_rule ).every( row => RULE.test( row ) || TASK_ROW.test( row ) || !row.trim() )
-}
+// Pane tail wide enough for a draft, a tall task panel and the footer
+const tail_rows = screen => screen.trimEnd().split( `\n` ).slice( -40 )
 
-// Pane tail wide enough for a few draft rows plus the task panel and footer
-const tail_rows = screen => screen.trimEnd().split( `\n` ).slice( -24 )
-
-// The composer's text ('' when empty) or null when no composer is visible
-const composer_text = screen => {
+/**
+ * One parse of the pane tail: the composer box, the panel rows between it and
+ * the last rule, and the footer rows after that rule. Bottom-anchored means
+ * only panel rows, rules or blanks under the composer, then at most 2 footer
+ * rows: a dialog opened under an earlier `> …` user turn fails this.
+ */
+const layout = screen => {
     const rows = tail_rows( screen )
     const box = composer_box( rows )
-    if( !box || !anchored( rows, box ) ) return null
-    const [ first, ...rest ] = rows.slice( box.top + 1, box.bottom )
+    if( !box ) return null
+    const last_rule = rows.findLastIndex( row => RULE.test( row ) )
+    const panel = rows.slice( box.bottom + 1, last_rule )
+    const footer = rows.slice( last_rule + 1 )
+    const anchored = footer.length <= 2 && panel.every( row => RULE.test( row ) || TASK_ROW.test( row ) || !row.trim() )
+    return { rows, box, panel, footer, anchored }
+}
+
+// The composer's text ('' when empty) or null when no composer is visible
+const read_composer = view => {
+    if( !view?.anchored ) return null
+    const [ first, ...rest ] = view.rows.slice( view.box.top + 1, view.box.bottom )
     const text = [ first.replace( /^>\s?/, `` ), ...rest ].join( `\n` ).trim()
     return MODE_HINT.test( text ) ? `` : text
 }
+const composer_text = screen => read_composer( layout( screen ) )
 
 // agy 1.5.28+: a message queued mid-turn swaps the `esc to cancel` footer for
 // `Press up to edit queued messages` (key name follows keybindings), so the
@@ -85,26 +93,26 @@ const spinner_above = rows => {
  * Live-checked on agy 1.5.29: Escape clears both at once (the queued text
  * returns to the composer as a draft), so neither lingers on a dead turn.
  */
-const turn_signal = screen => {
-    const rows = tail_rows( screen )
-    const box = composer_box( rows )
-    if( !box ) return false
-    const queued = rows.slice( box.bottom + 1 ).some( row => QUEUED_FOOTER.test( row ) )
-    return queued || spinner_above( rows.slice( 0, box.top ) )
+const live_turn = view => {
+    if( !view ) return false
+    const queued = [ ...view.panel, ...view.footer ].some( row => QUEUED_FOOTER.test( row ) )
+    return queued || spinner_above( view.rows.slice( 0, view.box.top ) )
 }
+const turn_signal = screen => live_turn( layout( screen ) )
 
-// Background work after the turn ends lives only below the composer (gotcha 169):
-// the footer counts it (`· 2 subagent(s)`, `· 1 task(s) · /tasks`), and the
-// panel lists it (`● Agent(self: X) · Gemini 4 Neon  Reading file · 14m26s`,
-// `● [12:26:56] sleep 45 running`). The panel alone covers a custom statusLine
-const WORK_COUNT = /·\s*[1-9]\d*\s+(?:subagent|task)\(s\)/
-const WORK_ROW = /^\s*●\s+(?:Agent\(|\[[\d:]+\].*\brunning\s*$)/
+// Background work after the turn ends lives only below the composer (gotcha 169).
+// The native footer counts it (`· 2 subagent(s)`, `· 1 task(s) · /tasks`) and
+// is the authority: finished rows leave the panel, but the count is exact. A
+// custom statusLine hides the count, so then the panel rows decide
+// (`● Agent(self: X) · Gemini 4 Neon  Reading file · 14m26s`, `● [12:26:56] sleep 45 running`)
+const NATIVE_FOOTER = /^\s*\? for shortcuts\b/
+const WORK_COUNT = /·\s*[1-9]\d*\s+(?:subagent|task)\(s\)\s*(?:·|$)/
+const WORK_ROW = /^\s*●\s+(?:Agent\(self: |\[\d{1,2}:\d{2}:\d{2}\]\s.*\brunning\s*$)/
 
-const background_work = screen => {
-    const rows = tail_rows( screen )
-    const box = composer_box( rows )
-    if( !box || !anchored( rows, box ) ) return false
-    return rows.slice( box.bottom + 1 ).some( row => WORK_COUNT.test( row ) || WORK_ROW.test( row ) )
+const background_work = view => {
+    if( !view?.anchored ) return false
+    if( view.footer.some( row => NATIVE_FOOTER.test( row ) ) ) return view.footer.some( row => WORK_COUNT.test( row ) )
+    return view.panel.some( row => WORK_ROW.test( row ) )
 }
 
 // Footer below the composer: `? for shortcuts` when idle (or a custom
@@ -113,11 +121,11 @@ const background_work = screen => {
 // or tasks still running after the turn mean waiting, like Claude's shells
 const activity = ( { screen } ) => {
 
-    const text = screen.join( `\n` )
-    if( turn_signal( text ) ) return `running`
-    if( background_work( text ) ) return `waiting`
+    const view = layout( screen.join( `\n` ) )
+    if( live_turn( view ) ) return `running`
+    if( background_work( view ) ) return `waiting`
 
-    return composer_text( text ) === `` ? `idle` : null
+    return read_composer( view ) === `` ? `idle` : null
 
 }
 

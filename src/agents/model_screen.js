@@ -25,9 +25,9 @@ const FROM_SCREEN = {
         .find( Boolean )?.[1] || null,
 
     // Footer right edge: `? for shortcuts      Gemini 3.8 Flash · high`;
-    // agy 1.5.29 appends `· N task(s) · /tasks` while background tasks run
+    // agy 1.5.29 appends `· N task(s) · /tasks` or `· N subagent(s)` while background work runs
     antigravity: screen => tail( screen )
-        .map( line => line.trim().split( /\s{2,}/ ).at( -1 ).match( /^(\S.*?)\s+·\s+(?:low|medium|high|xhigh|max)(?:\s+·\s+\d+ tasks?\(s\) · \/tasks)?$/ ) )
+        .map( line => line.trim().split( /\s{2,}/ ).at( -1 ).match( /^(\S.*?)\s+·\s+(?:low|medium|high|xhigh|max)(?:\s+·\s+\d+ (?:task|subagent)s?\(s\)(?: · \/tasks)?)*$/ ) )
         .find( Boolean )?.[1] || null,
 
 }
