@@ -4,27 +4,56 @@
  */
 
 /**
- * Eight oklch hues for repo pills. The warm sector (red → yellow) is left out
- * on purpose: it belongs to the status glyphs and the note chip.
+ * Nine oklch hues for repo pills, spread around the whole wheel (~40° apart)
+ * so no two read alike: pink, coral, olive, green, teal, sky, blue, violet, plum.
+ * Only two sit in the blue sector on purpose: blues are the hardest to tell apart.
  * Lightness and chroma come from the theme (`--repo-fill`, `--repo-ink`).
- * Eight is few on purpose (each tuned for contrast): several repos can share
- * a hue. The name on the pill is the identity, the tint is only a hint.
  */
-export const REPO_HUES = [ 335, 305, 275, 245, 215, 190, 165, 135 ]
+export const REPO_HUES = [ 350, 40, 100, 145, 185, 225, 265, 300, 325 ]
+
+// FNV-1a: tiny, and spreads short similar names well
+const hash_of = name => {
+    let hash = 2166136261
+    for( const char of name || `` ) hash = Math.imul( hash ^ char.codePointAt( 0 ), 16777619 )
+    return hash >>> 0
+}
 
 /**
- * The repo's hue: a hash of its name, so it is the same on every card,
- * every device and every reload (two checkouts of one repo included), with nothing stored.
+ * The repo's preferred hue: a hash of its name, so it is the same on every
+ * device and reload with nothing stored. Used alone when no repo list is known.
  * @param {string} [name] - Repo display name
  * @returns {number} oklch hue
  */
-export const repo_hue = name => {
+export const repo_hue = name => REPO_HUES[ hash_of( name ) % REPO_HUES.length ]
 
-    // FNV-1a: tiny, and spreads short similar names well
-    let hash = 2166136261
-    for( const char of name || `` ) hash = Math.imul( hash ^ char.codePointAt( 0 ), 16777619 )
+/**
+ * Hues for a set of repos, never sharing one until the palette runs out.
+ * Each repo (alphabetically) takes its hashed hue, or the next free one,
+ * so a repo keeps its color unless a newcomer claims it first.
+ * Past nine repos the palette starts over.
+ * @param {string[]} names - Repo display names (duplicates and blanks ignored)
+ * @returns {Map<string, number>} name → oklch hue
+ */
+export const repo_hues = names => {
 
-    return REPO_HUES[ ( hash >>> 0 ) % REPO_HUES.length ]
+    const hues = new Map()
+    let taken = new Set()
+
+    for( const name of [ ...new Set( names.filter( Boolean ) ) ].sort() ) {
+
+        // Palette used up: a new round, still avoiding the hash collisions within it
+        if( taken.size === REPO_HUES.length ) taken = new Set()
+
+        // Preferred slot, then probe forward to the first free one
+        let slot = hash_of( name ) % REPO_HUES.length
+        while( taken.has( slot ) ) slot = ( slot + 1 ) % REPO_HUES.length
+
+        taken.add( slot )
+        hues.set( name, REPO_HUES[ slot ] )
+
+    }
+
+    return hues
 
 }
 

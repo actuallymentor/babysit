@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { REPO_HUES, order_by_repo, repo_hue } from '../src/modules/repos.js'
+import { REPO_HUES, order_by_repo, repo_hue, repo_hues } from '../src/modules/repos.js'
 
 // Rows from `repo/id` strings (the repo name doubles as its key)
 const rows = ( ...ids ) => ids.map( id => ( { repo: id.split( `/` )[ 0 ], repo_key: id.split( `/` )[ 0 ], thread_id: id } ) )
@@ -32,4 +32,16 @@ test( `a group card goes by its first member's repo; the input stays untouched`,
     const working = [ ...rows( `b/4` ), group ]
     assert.deepEqual( ids( [ order_by_repo( working ) ] ), [ [ `group:g`, `b/4` ] ] )
     assert.deepEqual( ids( [ working ] ), [ [ `b/4`, `group:g` ] ] )
+} )
+
+test( `listed repos never share a hue while the palette lasts`, () => {
+    const names = [ `babysit`, `couchcaster`, `loopneus`, `dolist`, `olivia`, `yolo-factory`, `mentie`, `taofu`, `site` ]
+    const hues = repo_hues( names )
+    assert.equal( new Set( hues.values() ).size, REPO_HUES.length )
+    assert.deepEqual( repo_hues( [ ...names ].reverse() ), hues )
+} )
+
+test( `a lone repo keeps its hashed hue; blanks and duplicates are ignored`, () => {
+    assert.equal( repo_hues( [ `babysit`, `babysit`, ``, null ] ).get( `babysit` ), repo_hue( `babysit` ) )
+    assert.equal( repo_hues( [ `babysit`, `` ] ).size, 1 )
 } )
