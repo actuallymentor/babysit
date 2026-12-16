@@ -34,8 +34,8 @@ const dark_colors = `
     --success: #8fcf9f;
     --loop: #c3aef0;
     --cold: #8ec2ef;
-    --repo-fill: 34% 0.045;
-    --repo-ink: 88% 0.06;
+    --repo-fill: 38% 0.09;
+    --repo-ink: 90% 0.09;
 `
 
 const GlobalStyle = createGlobalStyle`
@@ -73,8 +73,8 @@ const GlobalStyle = createGlobalStyle`
         --loop: #7a5fb8;
         --cold: #3f7fb8;
         /* Repo pills: oklch lightness + chroma, the hue comes per repo (lightness in %: iOS 16.0–16.1 refuse a bare number) */
-        --repo-fill: 95% 0.035;
-        --repo-ink: 42% 0.08;
+        --repo-fill: 91% 0.07;
+        --repo-ink: 40% 0.13;
         background: var(--background);
         color: var(--text);
         font-size: 100%;

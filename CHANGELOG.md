@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.56.2 — 2026-12-16
+
+### Fixed
+- Web: repo pills are clearly colored (stronger tint and ink, light and dark) from nine hues spread around the wheel (only two blues)
+- Web: repos on screen never share a pill color until there are more than nine of them
+
 ## 2.56.1 — 2026-12-16
 
 ### Fixed
