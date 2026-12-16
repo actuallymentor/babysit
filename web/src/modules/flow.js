@@ -13,19 +13,40 @@
  */
 export const timeline_items = entries => {
 
-    const replies = entries.filter( entry => entry.kind === `reply` )
-    const claimed = new Set()
+    const replies = []
+    const reply_by_turn = new Map()
+    for( const entry of entries ) {
+        if( entry.kind !== `reply` ) continue
+        replies.push( entry )
+        const turn_id = entry.meta?.turn_id
+        // Preserve first-match semantics for turn_id lookups
+        if( turn_id && !reply_by_turn.has( turn_id ) ) reply_by_turn.set( turn_id, entry )
+    }
 
-    const items = entries.flatMap( entry => {
+    const claimed = new Set()
+    const items = []
+
+    for( const entry of entries ) {
         if( entry.kind === `tldr` ) {
-            const reply = replies.find( candidate => entry.meta.turn_id && candidate.meta.turn_id === entry.meta.turn_id )
-                || [ ...replies ].reverse().find( candidate => ( candidate.at || 0 ) <= ( entry.at || 0 ) && !claimed.has( candidate.id ) )
+            const turn_id = entry.meta?.turn_id
+            let reply = turn_id ? reply_by_turn.get( turn_id ) : undefined
+            if( !reply ) {
+                // Scan backwards without cloning/reversing the replies array (O(N) vs O(N^2))
+                const entry_at = entry.at || 0
+                for( let i = replies.length - 1; i >= 0; i-- ) {
+                    const candidate = replies[ i ]
+                    if( ( candidate.at || 0 ) <= entry_at && !claimed.has( candidate.id ) ) {
+                        reply = candidate
+                        break
+                    }
+                }
+            }
             if( reply ) claimed.add( reply.id )
-            return [ { ...entry, reply } ]
+            items.push( { ...entry, reply } )
+        } else if( entry.kind === `event` || entry.kind === `user` || entry.kind === `ask` || entry.kind === `artifact` ) {
+            items.push( entry )
         }
-        if( [ `event`, `user`, `ask`, `artifact` ].includes( entry.kind ) ) return [ entry ]
-        return []
-    } )
+    }
 
     const orphans = replies.filter( reply => !claimed.has( reply.id ) ).map( reply => ( { ...reply, reply } ) )
 

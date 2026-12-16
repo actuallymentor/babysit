@@ -122,7 +122,7 @@ export function ThreadCard( { row, lines = 2, menu: with_menu = true, ...props }
             <small>{ row.repo }</small>
         </Card>
         { menu && row.snoozed && <span data-snooze=""><SnoozeChip row={ row } /></span> }
-        { menu && <div data-thread-menu=""><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } /></div> }
+        { menu && <div data-thread-menu=""><Popover items={ () => thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } /></div> }
     </Wrap>
 
 }

@@ -10,8 +10,8 @@ import { Overlays } from './Overlays.jsx'
 import { SectionRail } from './SectionRail.jsx'
 import { Settings } from './Settings.jsx'
 import { ThreadList } from './ThreadList.jsx'
-import { use_model } from '../../modules/triage.js'
-import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
+import { select_model } from '../../modules/triage.js'
+import { get_state, patch_prefs, select_prefs, set_ui, use_store } from '../../modules/store.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { use_app_signals, use_shortcuts, use_snooze_wake } from '../../hooks/use_shell.js'
 
@@ -202,19 +202,22 @@ export function Shell( { menu, children } ) {
     use_snooze_wake()
 
     const desktop = use_desktop()
-    const model = use_model()
+    // Narrow primitive selectors keep Shell from re-rendering on every snapshot tick
+    const rail = use_store( state => select_prefs( state ).view.rail )
+    const needs = use_store( state => select_model( state ).needs.length )
     const search_open = use_search_open()
     const thread_match = useMatch( `/t/:thread_id` )
     const threads_tab = Boolean( useMatch( `/threads` ) )
-    const rail = model.prefs.view.rail
-    const needs = model.needs.length
     const new_thread = prefill => set_ui( { sheet: prefill || {} } )
     const open_settings = () => set_ui( { settings: `appearance` } )
     const gear = <Button $bare $icon aria-label="Settings" onClick={ open_settings } title="Settings" type="button"><Gear aria-hidden="true" strokeWidth={ 1.5 } /></Button>
     const new_button = <Button $bare $icon aria-label="New thread (c)" onClick={ () => new_thread() } title="New thread (c)" type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></Button>
 
     // Only the edge handle folds or unfolds the sidebar
-    const toggle_rail = () => patch_prefs( { view: { ...model.prefs.view, rail: !rail } } )
+    const toggle_rail = () => {
+        const { view } = select_prefs( get_state() )
+        patch_prefs( { view: { ...view, rail: !view.rail } } )
+    }
 
     // A filter nobody can see must not keep narrowing the rail's flyouts, however the rail was entered
     const rail_showing = desktop && rail

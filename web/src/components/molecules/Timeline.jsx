@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDown, Check, CheckCheck, ChevronDown, CircleAlert, Clock3, Dot, EyeOff, FileText, ListOrdered, MessageCircleQuestion, Repeat, RotateCw, ServerCog, SquareTerminal, Trash2 } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
@@ -286,8 +286,11 @@ function BubbleText( { text } ) {
     const [ clamped, set_clamped ] = useState( true )
     const [ long, set_long ] = useState( false )
     const ref = useRef( null )
+    // Short single-paragraph messages cannot overflow 8 lines: skip ResizeObserver + layout read
+    const maybe_long = Boolean( text && ( text.length >= 200 || text.includes( `\n` ) ) )
     // Measure on text, toggle and width changes: a narrower pane can push a bubble past 8 lines
     useLayoutEffect( () => {
+        if( !maybe_long ) return set_long( false )
         const element = ref.current
         if( !clamped || !element ) return
         const measure = () => set_long( element.scrollHeight > element.clientHeight + 1 )
@@ -295,7 +298,7 @@ function BubbleText( { text } ) {
         const observer = new ResizeObserver( measure )
         observer.observe( element )
         return () => observer.disconnect()
-    }, [ text, clamped ] )
+    }, [ text, clamped, maybe_long ] )
     return <div>
         <p data-clamped={ clamped } ref={ ref }>{ text }</p>
         { long && <button aria-expanded={ !clamped } onClick={ () => set_clamped( !clamped ) } type="button">{ clamped ? `Show more` : `Show less` }</button> }
@@ -423,16 +426,20 @@ export const preview_of = ( markdown, title = `` ) => {
     return fresh.map( line => /[.!?:;…]$/.test( line ) ? line : `${ line }.` ).join( ` ` ).slice( 0, 300 )
 }
 
-const hm = at => at ? new Date( at ).toLocaleTimeString( [], { hour: `2-digit`, minute: `2-digit` } ) : ``
+const TIMELINE_HM_FORMAT = new Intl.DateTimeFormat( undefined, { hour: `2-digit`, minute: `2-digit` } )
+const TIMELINE_DAY_FORMAT = new Intl.DateTimeFormat( undefined, { weekday: `short`, day: `numeric`, month: `short` } )
+const TIMELINE_DAY_YEAR_FORMAT = new Intl.DateTimeFormat( undefined, { weekday: `short`, day: `numeric`, month: `short`, year: `numeric` } )
+
+const hm = at => at ? TIMELINE_HM_FORMAT.format( new Date( at ) ) : ``
 
 /** Day separator words: Today, Yesterday, or the date. */
 const day_of = at => {
     const date = new Date( at )
     const today = new Date()
     const yesterday = new Date( today.getFullYear(), today.getMonth(), today.getDate() - 1 )
-    if( date.toDateString() === today.toDateString() ) return `Today`
-    if( date.toDateString() === yesterday.toDateString() ) return `Yesterday`
-    return date.toLocaleDateString( [], { weekday: `short`, day: `numeric`, month: `short`, ...date.getFullYear() === today.getFullYear() ? {} : { year: `numeric` } } )
+    if( date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth() && date.getDate() === today.getDate() ) return `Today`
+    if( date.getFullYear() === yesterday.getFullYear() && date.getMonth() === yesterday.getMonth() && date.getDate() === yesterday.getDate() ) return `Yesterday`
+    return ( date.getFullYear() === today.getFullYear() ? TIMELINE_DAY_FORMAT : TIMELINE_DAY_YEAR_FORMAT ).format( date )
 }
 
 // How an event reads in the folded line
@@ -585,7 +592,7 @@ const Terminal = ( { live } ) => {
  * @param {HTMLElement|null} [props.jump_slot] - Where the "N new" pill renders, right above the composer
  * @param {string[]} [props.muted] - Muted reply patterns (prefs `muted`): matching turns are hidden
  */
-export function Timeline( { thread_id, entries, truncated, sends = [], fallback = ``, live = null, plan = [], plan_at = null, now = ``, hidden_asks, resend, drop, hold, settled = true, jump_slot = null, muted = [] } ) {
+export const Timeline = memo( function Timeline( { thread_id, entries, truncated, sends = [], fallback = ``, live = null, plan = [], plan_at = null, now = ``, hidden_asks, resend, drop, hold, settled = true, jump_slot = null, muted = [] } ) {
 
     const [ open, set_open ] = useState( {} )
     const [ limit, set_limit ] = useState( 30 )
@@ -607,15 +614,18 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
     const key_of = item => item.id || `${ item.kind }-${ item.at }`
 
-    // Length and weight per shown turn: measured when the flow or the page grows, not per render,
-    // and never for the older cards still behind "Show older entries"
+    // Length, weight, title, and collapsed preview per shown turn: measured once
+    // when the flow or page grows, not per render.
     const facts = useMemo( () => new Map( shown.filter( item => item.kind === `turn` ).map( item => {
         const reply = item.reply?.text || ``
-        return [ key_of( item ), { lines: line_count( reply ), weight: card_weight( { tldr: item.entry_kind === `tldr`, reply } ) } ]
+        const title = item.entry_kind === `tldr` ? item.text : headline_of( reply )
+        const weight = card_weight( { tldr: item.entry_kind === `tldr`, reply } )
+        const preview = weight === `report` && reply ? preview_of( reply, title ) : ``
+        return [ key_of( item ), { lines: line_count( reply ), weight, title, preview } ]
     } ) ), [ shown ] )
 
     // The latest card opens by default; a toggle of yours wins over that
-    const latest = [ ...flow ].reverse().find( item => item.kind === `turn` )
+    const latest = flow.findLast( item => item.kind === `turn` )
     const latest_key = latest ? key_of( latest ) : null
     const is_open = ( state, key ) => key in state ? state[ key ] : key === latest_key
     const flip = key => set_open( current => ( { ...current, [ key ]: !is_open( current, key ) } ) )
@@ -718,8 +728,10 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
 
         // Agent turn
         const reply = item.reply?.text || ``
-        const title = item.entry_kind === `tldr` ? item.text : headline_of( reply )
-        const { lines, weight } = facts.get( key ) || { lines: 0, weight: `report` }
+        const fact = facts.get( key )
+        const title = fact?.title ?? ( item.entry_kind === `tldr` ? item.text : headline_of( reply ) )
+        const lines = fact?.lines ?? 0
+        const weight = fact?.weight ?? `report`
         const expanded = is_open( open, key ) && Boolean( reply )
         const running = key === live_key
         // Slim rows already read as short: the chip only speaks up from a few lines on
@@ -745,7 +757,7 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
         const kind = kind_of( item )
         const KindIcon = KIND_ICONS[ kind ]
         // The title is the TL;DR or the reply's own first line: never say it twice
-        const preview = reply && preview_of( reply, title )
+        const preview = fact?.preview || ``
         const head = <>
             <Kind $kind={ kind } aria-hidden="true"><KindIcon strokeWidth={ 1.5 } /></Kind>
             { item.run && <Run>Run { item.run }</Run> }
@@ -819,4 +831,4 @@ export function Timeline( { thread_id, entries, truncated, sends = [], fallback 
         </Jump>, jump_slot ) }
     </>
 
-}
+} )

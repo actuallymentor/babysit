@@ -16,8 +16,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 const PREFIX = `babysit-keep:`
 
-const same = ( first, second ) => JSON.stringify( first ) === JSON.stringify( second )
-
 const read = ( key, fallback ) => {
     try {
         const stored = sessionStorage.getItem( PREFIX + key )
@@ -29,8 +27,10 @@ const read = ( key, fallback ) => {
 
 const write = ( key, value, initial ) => {
     try {
-        if( same( value, initial ) ) sessionStorage.removeItem( PREFIX + key )
-        else sessionStorage.setItem( PREFIX + key, JSON.stringify( value ) )
+        if( value === initial ) return sessionStorage.removeItem( PREFIX + key )
+        const encoded = JSON.stringify( value )
+        if( encoded === JSON.stringify( initial ) ) sessionStorage.removeItem( PREFIX + key )
+        else sessionStorage.setItem( PREFIX + key, encoded )
     } catch { /* Quota or private mode: it still works as plain state */ }
 }
 

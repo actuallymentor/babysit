@@ -650,10 +650,18 @@ const missing_owner_bits = ( entry, directory ) => [
     directory && !( entry.mode & 0o100 ) ? `x` : ``,
 ].join( `` )
 
+const MY_UID = typeof process.getuid === `function` ? process.getuid() : null
+
 // Record why the current user cannot copy this entry, or null when it can.
 const access_problem = ( path, entry ) => {
 
     const directory = entry.isDirectory()
+    // Fast-path: when owned by the current non-root user and owner r/rx bits are
+    // set, skip the redundant `access(2)` syscall (saves thousands of syscalls per clone).
+    if( MY_UID !== null && MY_UID !== 0 && entry.uid === MY_UID ) {
+        const needed = directory ? 0o500 : 0o400
+        if( ( entry.mode & needed ) === needed ) return null
+    }
     try {
         accessSync( path, directory ? constants.R_OK | constants.X_OK : constants.R_OK )
         return null
@@ -661,7 +669,7 @@ const access_problem = ( path, entry ) => {
         if( error.code !== `EACCES` ) throw error
     }
 
-    const owned = typeof process.getuid === `function` && entry.uid === process.getuid()
+    const owned = MY_UID !== null && entry.uid === MY_UID
     const bits = owned ? missing_owner_bits( entry, directory ) : ``
     return { path, directory, mode: entry.mode & 0o777, uid: entry.uid, dev: entry.dev, ino: entry.ino, bits }
 
@@ -725,14 +733,58 @@ const audit_source_tree = ( source, excluded ) => {
 
 }
 
+// Fast post-copy scan for `.git` directories/pointers using `withFileTypes` so
+// regular files need zero `lstatSync`/`accessSync` calls and `.git` internals aren't walked.
+const find_copied_git_entries = ( root, directory, git_entries ) => {
+
+    let entries
+    try {
+        entries = readdirSync( directory, { withFileTypes: true } )
+    } catch ( error ) {
+        if( error.code === `EACCES` ) {
+            throw new Error( `Clone source changed while copying; copied metadata cannot be fully checked` )
+        }
+        throw error
+    }
+
+    for( const dirent of entries ) {
+        const { name } = dirent
+        const path = join( directory, name )
+
+        if( dirent.isSymbolicLink() ) {
+            if( name === `.git` ) throw new Error( `Nested .git symlinks are not safe to clone: ${ path }` )
+            continue
+        }
+
+        if( dirent.isDirectory() ) {
+            if( name === `.git` ) {
+                git_entries.push( path )
+                // Nested repos/worktrees never live inside `.git/` internals
+                continue
+            }
+            find_copied_git_entries( root, path, git_entries )
+            continue
+        }
+
+        if( dirent.isFile() ) {
+            if( name === `.git` && directory !== root ) git_entries.push( path )
+            continue
+        }
+
+        if( dirent.isSocket() || dirent.isFIFO() || dirent.isBlockDevice() || dirent.isCharacterDevice() ) {
+            const kind = dirent.isSocket() ? `socket` : dirent.isFIFO() ? `FIFO` : `special file`
+            throw new Error( `Clone source contains an unsupported ${ kind }: ${ path }` )
+        }
+    }
+
+}
+
 // The source may be live while cpSync runs. Recheck the finished snapshot so
 // a newly created worktree cannot retain an unplanned link to source metadata.
 const verify_copied_git_metadata = ( workspace, destination ) => {
 
     const git_entries = []
-    const blocked = []
-    walk_source_tree( workspace, workspace, blocked, git_entries )
-    if( blocked.length ) throw new Error( `Clone source changed while copying; copied metadata cannot be fully checked` )
+    find_copied_git_entries( workspace, workspace, git_entries )
     const git_dirs = new Set()
     for( const path of git_entries ) {
         const git_dir = lstatSync( path ).isDirectory()
@@ -1010,11 +1062,30 @@ const clone_repository_contents = ( source, destination, {
     // Dropping it also drops the source's branches it mirrored, so fetch every
     // local branch, remote-tracking ref, and tag from the source afterwards.
     run_git( [ `-C`, destination, `remote`, `remove`, `origin` ], { allow_failure: true } )
-    for( const name of run_git( [ `-C`, source, `remote` ] ).split( `\n` ).filter( Boolean ) ) {
-        const fetch_url = run_git( [ `-C`, source, `remote`, `get-url`, name ] )
-        const push_url = run_git( [ `-C`, source, `remote`, `get-url`, `--push`, name ] )
-        run_git( [ `-C`, destination, `remote`, `add`, name, fetch_url ] )
-        if( push_url !== fetch_url ) run_git( [ `-C`, destination, `remote`, `set-url`, `--push`, name, push_url ] )
+    // Read all remote urls/pushurls in one git config call instead of 3N spawns
+    const remote_config = run_git( [ `-C`, source, `config`, `--local`, `--null`, `--get-regexp`, `^remote\\..*\\.(url|pushurl)$` ], { allow_failure: true } )
+    const remotes = new Map()
+    for( const entry of ( remote_config || `` ).split( `\0` ).filter( Boolean ) ) {
+        const split = entry.indexOf( `\n` )
+        if( split < 0 ) continue
+        const key = entry.slice( 0, split )
+        const value = entry.slice( split + 1 )
+        const match = key.match( /^remote\.(.+)\.(url|pushurl)$/ )
+        if( !match ) continue
+        const [ , name, field ] = match
+        const record = remotes.get( name ) || { urls: [], pushurls: [] }
+        if( field === `url` ) record.urls.push( value )
+        else record.pushurls.push( value )
+        remotes.set( name, record )
+    }
+    for( const [ name, { urls, pushurls } ] of remotes ) {
+        if( !urls.length ) continue
+        run_git( [ `-C`, destination, `remote`, `add`, name, urls[ 0 ] ] )
+        for( const extra of urls.slice( 1 ) ) run_git( [ `-C`, destination, `remote`, `set-url`, `--add`, name, extra ] )
+        if( pushurls.length ) {
+            run_git( [ `-C`, destination, `remote`, `set-url`, `--push`, name, pushurls[ 0 ] ] )
+            for( const extra of pushurls.slice( 1 ) ) run_git( [ `-C`, destination, `remote`, `set-url`, `--push`, `--add`, name, extra ] )
+        }
     }
     run_git( [
         ...git_prefix, `-C`, destination, `fetch`, `--quiet`, `--update-head-ok`, `--no-tags`,

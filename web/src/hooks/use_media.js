@@ -3,19 +3,35 @@ import { useSyncExternalStore } from 'react'
 /** Desktop layout from this width up; phones and narrow windows below. */
 export const DESKTOP_QUERY = `(min-width: 48rem)`
 
+// Cache stable subscribe/getSnapshot pairs per query so useSyncExternalStore
+// does not tear down and re-attach matchMedia listeners on every render.
+const MEDIA_STORES = new Map()
+
+const media_store_for = query => {
+    let store = MEDIA_STORES.get( query )
+    if( !store ) {
+        const list = window.matchMedia( query )
+        store = {
+            subscribe: listener => {
+                list.addEventListener( `change`, listener )
+                return () => list.removeEventListener( `change`, listener )
+            },
+            getSnapshot: () => list.matches,
+        }
+        MEDIA_STORES.set( query, store )
+    }
+    return store
+}
+
 /**
  * Live media-query match.
  * @param {string} query - CSS media query
  * @returns {boolean}
  */
-export const use_media = query => useSyncExternalStore(
-    listener => {
-        const list = window.matchMedia( query )
-        list.addEventListener( `change`, listener )
-        return () => list.removeEventListener( `change`, listener )
-    },
-    () => window.matchMedia( query ).matches,
-)
+export const use_media = query => {
+    const store = media_store_for( query )
+    return useSyncExternalStore( store.subscribe, store.getSnapshot )
+}
 
 export const use_desktop = () => use_media( DESKTOP_QUERY )
 

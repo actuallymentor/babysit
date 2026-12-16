@@ -369,9 +369,15 @@ function AccountPane( { can_install, install, force_update, logout } ) {
  */
 export function Settings( props ) {
     const section = use_store( state => state.ui.settings || null )
+    // Gate before subscribing to use_model()/use_desktop() so closed settings never re-render
+    if( !section ) return null
+    return <SettingsModal { ...props } section={ section } />
+}
+
+function SettingsModal( { section, ...props } ) {
     const desktop = use_desktop()
     const dialog = useRef( null )
-    const open = Boolean( section )
+    const open = true
     const { fleet } = use_model()
     const sections = SETTINGS_SECTIONS.filter( ( [ id ] ) => id !== `public` || artifacts_on( fleet ) )
     const current = sections.find( ( [ id ] ) => id === section ) || sections[ 0 ]

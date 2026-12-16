@@ -582,17 +582,22 @@ export const create_dispatcher = ( {
     }
 
     // Results a previous dispatcher's children wrote while nobody watched
+    let results_dirty = true
+    let results_published_at = -Infinity
+    const RESULTS_REFRESH_MS = 30_000
+
     const adopt_results = () => {
         if( !existsSync( ops_dir ) ) return
         for( const name of readdirSync( ops_dir ) ) {
             const request_id = name.endsWith( `.result.json` ) && name.slice( 0, -`.result.json`.length )
-            if( request_id && !running.has( request_id ) ) settle( request_id )
+            if( request_id && !running.has( request_id ) && settle( request_id ) ) results_dirty = true
         }
     }
 
     const start_child = ( request_id, op ) => {
         mkdirSync( ops_dir, { recursive: true, mode: 0o700 } )
         const { result, log_path } = op_paths( request_id )
+        results_dirty = true
         const exit = Promise.resolve()
             .then( () => run_op( { ...op, result }, { log_path } ) )
             .catch( error => {
@@ -604,6 +609,7 @@ export const create_dispatcher = ( {
                 if( op.message_path ) rmSync( op.message_path, { force: true } )
                 settle( request_id, { code } )
                 running.delete( request_id )
+                results_dirty = true
             } )
         running.set( request_id, exit )
     }
@@ -646,7 +652,9 @@ export const create_dispatcher = ( {
         // A retry of a request we already took: the stored outcome stands
         if( !begin_receipt( request_id, request, receipt_options ).fresh ) return
 
+        results_dirty = true
         await run_request( request_id, request )
+        results_dirty = true
 
     }
 
@@ -662,7 +670,11 @@ export const create_dispatcher = ( {
         wakes_scanned_at = now()
         for( const thread_id of claim_due_wakes( { root: threads_root, now, limit: MAX_CHILDREN - running.size } ) ) {
             const request = { protocol: PROTOCOL, request_id: randomUUID(), kind: `wake`, thread_id }
-            if( begin_receipt( request.request_id, request, receipt_options ).fresh ) await run_request( request.request_id, request )
+            if( begin_receipt( request.request_id, request, receipt_options ).fresh ) {
+                results_dirty = true
+                await run_request( request.request_id, request )
+                results_dirty = true
+            }
         }
     }
 
@@ -684,9 +696,11 @@ export const create_dispatcher = ( {
                     const { result, log_path } = op_paths( claim.request_id )
                     if( !LIFECYCLE.includes( receipt.kind ) ) {
                         finish_receipt( claim.request_id, { status: `failed`, message: INTERRUPTED_MESSAGE }, receipt_options )
+                        results_dirty = true
                     } else if( !existsSync( result ) && !existsSync( log_path ) ) {
                         rmSync( join( ops_dir, `${ claim.request_id }.message.txt` ), { force: true } )
                         finish_receipt( claim.request_id, { status: `failed`, message: NOT_STARTED_MESSAGE }, receipt_options )
+                        results_dirty = true
                     }
                 }
             } finally {
@@ -729,7 +743,14 @@ export const create_dispatcher = ( {
                 log.info( `Scheduled wakes skipped: ${ error.message }` )
             }
 
-            publish_results( results_body( host_root, running ) )
+            // Rebuild results only when receipts/children changed (or on periodic refresh),
+            // avoiding 50+ receipt stat/read/parse calls every idle 1s tick.
+            const now_ms = now()
+            if( results_dirty || now_ms - results_published_at >= RESULTS_REFRESH_MS ) {
+                results_dirty = false
+                results_published_at = now_ms
+                publish_results( results_body( host_root, running ) )
+            }
             return claimed.length
 
         },

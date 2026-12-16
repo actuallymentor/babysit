@@ -111,6 +111,17 @@ const configure_mouse_copy = async ( run_command, clipboard ) => {
         ? [ `copy-pipe-and-cancel`, clipboard ]
         : [ `copy-selection-and-cancel` ]
 
+    if( run_command === run ) {
+        // Chain all 3 tmux commands into one process spawn in production
+        await run_command( `tmux`, [
+            `-L`, TMUX_SOCKET,
+            `set-option`, `-s`, `set-clipboard`, `on`,
+            `;`, `bind-key`, `-T`, `copy-mode`, `MouseDragEnd1Pane`, `send-keys`, `-X`, ...on_drag_end,
+            `;`, `bind-key`, `-T`, `copy-mode-vi`, `MouseDragEnd1Pane`, `send-keys`, `-X`, ...on_drag_end,
+        ] )
+        return
+    }
+
     await Promise.all( [
         run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-s`, `set-clipboard`, `on` ] ),
         run_command( `tmux`, [ `-L`, TMUX_SOCKET, `bind-key`, `-T`, `copy-mode`, `MouseDragEnd1Pane`, `send-keys`, `-X`, ...on_drag_end ] ),
@@ -146,12 +157,21 @@ export const create_session = async ( session_name, command, {
         ...session_command,
     ] )
 
-    // Configure session defaults
-    await Promise.all( [
-        run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-t`, session_name, `-g`, `history-limit`, `10000` ] ),
-        run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-t`, session_name, `-g`, `mouse`, `on` ] ),
-        run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-t`, session_name, AGENT_STATUS_OPTION, `running` ] ),
-    ] )
+    // Configure session defaults (chain into one tmux spawn when using real tmux)
+    if( run_command === run ) {
+        await run_command( `tmux`, [
+            `-L`, TMUX_SOCKET,
+            `set-option`, `-t`, session_name, `-g`, `history-limit`, `10000`,
+            `;`, `set-option`, `-t`, session_name, `-g`, `mouse`, `on`,
+            `;`, `set-option`, `-t`, session_name, AGENT_STATUS_OPTION, `running`,
+        ] )
+    } else {
+        await Promise.all( [
+            run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-t`, session_name, `-g`, `history-limit`, `10000` ] ),
+            run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-t`, session_name, `-g`, `mouse`, `on` ] ),
+            run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-t`, session_name, AGENT_STATUS_OPTION, `running` ] ),
+        ] )
+    }
 
     // Cosmetic: a failed binding must not stop the launch.
     try {
@@ -162,15 +182,28 @@ export const create_session = async ( session_name, command, {
 
     if( status_label ) {
         try {
-            await Promise.all( [
-                set_status_label( session_name, status_label, { run_command } ),
-                run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-t`, session_name, `status`, `on` ] ),
-                run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-t`, session_name, `status-position`, `bottom` ] ),
-                run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-t`, session_name, `status-left`, `#[bold]#{@babysit_status_label}#[default] ` ] ),
-                // The agent's model replaces tmux's host name and clock once the monitor sees it
-                run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-t`, session_name, `status-right`, STATUS_RIGHT ] ),
-                run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-t`, session_name, `status-right-length`, `40` ] ),
-            ] )
+            if( run_command === run ) {
+                await run_command( `tmux`, [
+                    `-L`, TMUX_SOCKET,
+                    `set-option`, `-t`, session_name, `@babysit_status_label`, status_label,
+                    `;`, `set-option`, `-t`, session_name, `status-left-length`, String( status_label.length * 2 + 1 ),
+                    `;`, `set-option`, `-t`, session_name, `status`, `on`,
+                    `;`, `set-option`, `-t`, session_name, `status-position`, `bottom`,
+                    `;`, `set-option`, `-t`, session_name, `status-left`, `#[bold]#{@babysit_status_label}#[default] `,
+                    `;`, `set-option`, `-t`, session_name, `status-right`, STATUS_RIGHT,
+                    `;`, `set-option`, `-t`, session_name, `status-right-length`, `40`,
+                ] )
+            } else {
+                await Promise.all( [
+                    set_status_label( session_name, status_label, { run_command } ),
+                    run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-t`, session_name, `status`, `on` ] ),
+                    run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-t`, session_name, `status-position`, `bottom` ] ),
+                    run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-t`, session_name, `status-left`, `#[bold]#{@babysit_status_label}#[default] ` ] ),
+                    // The agent's model replaces tmux's host name and clock once the monitor sees it
+                    run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-t`, session_name, `status-right`, STATUS_RIGHT ] ),
+                    run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-t`, session_name, `status-right-length`, `40` ] ),
+                ] )
+            }
         } catch ( error ) {
             log.warn( `Could not configure the tmux status bar: ${ error.message }` )
         }
@@ -419,6 +452,18 @@ export const mark_idle = async ( session_name, { finished = true, unread = true,
             return false
         }
 
+        if( run_command === run ) {
+            await run_command( `tmux`, [
+                `-L`, TMUX_SOCKET,
+                `set-option`, `-t`, target, IDLE_OPTION, stamp,
+                ...unread ? [
+                    `;`, `set-option`, `-t`, target, UNREAD_OPTION, stamp,
+                    `;`, `set-option`, `-t`, target, UNREAD_V2_OPTION, `1`,
+                ] : [],
+            ] )
+            return Boolean( unread )
+        }
+
         await set( `-t`, target, IDLE_OPTION, stamp )
         if( !unread ) return false
         await set( `-t`, target, UNREAD_OPTION, stamp )
@@ -494,6 +539,15 @@ export const set_session_model = async ( session_name, model, { run_command = ru
     const set = ( ...args ) => run_command( `tmux`, [ `-L`, TMUX_SOCKET, `set-option`, `-t`, target, ...args ] )
 
     try {
+        if( run_command === run ) {
+            await run_command( `tmux`, [
+                `-L`, TMUX_SOCKET,
+                `set-option`, `-t`, target, MODEL_OPTION, model,
+                `;`, `set-option`, `-t`, target, `status-right`, STATUS_RIGHT,
+                `;`, `set-option`, `-t`, target, `status-right-length`, `40`,
+            ] )
+            return true
+        }
         await set( MODEL_OPTION, model )
         await set( `status-right`, STATUS_RIGHT )
         await set( `status-right-length`, `40` )

@@ -1,6 +1,5 @@
 import styled from 'styled-components'
-import { set_ui } from '../../modules/store.js'
-import { use_model } from '../../modules/triage.js'
+import { set_ui, use_store } from '../../modules/store.js'
 import { format_percent, tightest_limit, usage_tone } from '../../modules/usage.js'
 
 // One quiet line: name, a 4px bar, the percent; the whole line opens Settings → System
@@ -43,7 +42,7 @@ const Bar = styled.span`
         content: '';
         display: block;
         height: 100%;
-        width: ${ ( { $percent } ) => Math.min( 100, Math.max( 0, $percent ) ) }%;
+        width: var(--pct, 0%);
     }
 `
 
@@ -52,14 +51,16 @@ const Bar = styled.span`
  * nothing without usage data. Click opens Settings → System.
  */
 export function UsageFooter() {
-    const { usage } = use_model()
+    // Narrow selector: re-renders only when usage data changes, not on session heartbeats
+    const usage = use_store( state => state.snapshot?.status?.usage || null )
     const tightest = tightest_limit( usage )
     if( !tightest ) return null
 
     const percent = format_percent( tightest.percent )
+    const width_pct = `${ Math.min( 100, Math.max( 0, tightest.percent ) ) }%`
     return <Line aria-label={ `${ tightest.name } ${ percent } used; open usage and host details` } onClick={ () => set_ui( { settings: `system` } ) } title="Usage and host" type="button">
         <span>{ tightest.name }</span>
-        <Bar $percent={ tightest.percent } $tone={ usage_tone( tightest.percent ) } aria-hidden="true" />
+        <Bar $tone={ usage_tone( tightest.percent ) } aria-hidden="true" style={ { '--pct': width_pct } } />
         <span>{ percent }</span>
     </Line>
 }

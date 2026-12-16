@@ -333,7 +333,7 @@ export function Popover( { label, items, children, button = {}, nested = false, 
             <MenuItems done={ () => {
                 trigger_ref.current?.focus()
                 set_open( false )
-            } } items={ items } nested={ nested }
+            } } items={ typeof items === `function` ? items() : items } nested={ nested }
             />
         </Menu>, document.body ) }
     </Anchor>

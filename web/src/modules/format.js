@@ -51,13 +51,19 @@ export const time_left = ms => {
     return `${ Math.floor( total / 60 ) }h${ total % 60 ? ` ${ total % 60 }m` : `` }`
 }
 
+// Cached Intl formatters avoid recreating locale formatters on every row/card render
+const HM_FORMAT = new Intl.DateTimeFormat( undefined, { hour: `2-digit`, minute: `2-digit` } )
+const DAY_MONTH_FORMAT = new Intl.DateTimeFormat( undefined, { day: `numeric`, month: `short` } )
+const WEEKDAY_DAY_MONTH_FORMAT = new Intl.DateTimeFormat( undefined, { weekday: `short`, day: `numeric`, month: `short` } )
+
 /** Clock time for timeline entries: `14:05`, with the day when not today. */
 export const clock = at => {
     if( !at ) return ``
     const date = new Date( at )
-    const today = new Date().toDateString() === date.toDateString()
-    const hm = date.toLocaleTimeString( [], { hour: `2-digit`, minute: `2-digit` } )
-    return today ? hm : `${ date.toLocaleDateString( [], { day: `numeric`, month: `short` } ) } ${ hm }`
+    const now = new Date()
+    const today = now.getFullYear() === date.getFullYear() && now.getMonth() === date.getMonth() && now.getDate() === date.getDate()
+    const hm = HM_FORMAT.format( date )
+    return today ? hm : `${ DAY_MONTH_FORMAT.format( date ) } ${ hm }`
 }
 
 /** 12.3k, 4.5M */
@@ -87,8 +93,8 @@ export const disk_size = bytes => {
 export const day_time = at => {
     if( !at ) return ``
     const date = new Date( at )
-    const day = date.toLocaleDateString( [], { weekday: `short`, day: `numeric`, month: `short` } ).replace( /,/g, `` )
-    return `${ day } ${ date.toLocaleTimeString( [], { hour: `2-digit`, minute: `2-digit` } ) }`
+    const day = WEEKDAY_DAY_MONTH_FORMAT.format( date ).replace( /,/g, `` )
+    return `${ day } ${ HM_FORMAT.format( date ) }`
 }
 
 /**

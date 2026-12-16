@@ -15,6 +15,30 @@ const SOURCE_SCRIPT = `set -a; source "$1" >/dev/null 2>&1 </dev/null; env -0`
 // Bash bookkeeping, not rc setup
 const SHELL_NOISE = new Set( [ `_`, `SHLVL`, `PWD`, `OLDPWD` ] )
 
+// Strictly conservative simple-assignment pattern: blank lines, comments, and
+// literal KEY=value or KEY='...' without shell syntax, quotes, escapes, or expansion.
+const SIMPLE_ASSIGNMENT = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(?:'([^']*)'|([A-Za-z0-9_./:@+-]*))\s*$/
+
+/**
+ * Try parsing a plain key-value ~/.babysitrc without spawning bash.
+ * Returns null if any line uses shell syntax, double quotes, variables, or commands.
+ * @param {string} text - Raw rc file contents
+ * @returns {Array<[string, string]>|null}
+ */
+const parse_simple_babysitrc = text => {
+
+    const pairs = []
+    for( const raw_line of text.split( /\r?\n/ ) ) {
+        const trimmed = raw_line.trim()
+        if( !trimmed || trimmed.startsWith( `#` ) ) continue
+        const match = raw_line.match( SIMPLE_ASSIGNMENT )
+        if( !match ) return null
+        pairs.push( [ match[ 1 ], match[ 2 ] ?? match[ 3 ] ?? `` ] )
+    }
+    return pairs
+
+}
+
 /**
  * Source ~/.babysitrc in bash and merge the resulting variables into env, so
  * host commands (the auth timer included) see the same setup as containers.
@@ -28,6 +52,20 @@ export const load_babysitrc = ( { env = process.env, path = join( homedir(), `.b
     env[ BABYSITRC_LOADED_ENV ] = `1`
 
     try {
+
+        // Fast-path plain KEY=VALUE files in JS to avoid spawning bash on every CLI run
+        if( exec === execFileSync ) {
+            const simple = parse_simple_babysitrc( readFileSync( path, `utf8` ) )
+            if( simple ) {
+                const changed = []
+                for( const [ key, value ] of simple ) {
+                    if( SHELL_NOISE.has( key ) || env[ key ] === value ) continue
+                    env[ key ] = value
+                    changed.push( key )
+                }
+                return changed
+            }
+        }
 
         const output = exec( `bash`, [ `-c`, SOURCE_SCRIPT, `babysitrc`, path ], {
             env, encoding: `utf8`, timeout: 5_000, stdio: [ `ignore`, `pipe`, `ignore` ],

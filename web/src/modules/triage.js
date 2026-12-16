@@ -287,7 +287,13 @@ const pending_rows = ( launches, prefs ) => launches.map( entry => {
 
 // ── Memoized model ──────────────────────────────────────────────────
 
-let memo = { inputs: [], model: null }
+let memo = { inputs: [], model: null, row_cache: new Map() }
+
+// Strip moving heartbeat timestamp so unchanged rows keep object identity
+// across active SSE ticks, letting React.memo(ThreadRow) skip untouched rows.
+const row_signature = row => JSON.stringify(
+    row.session ? { ...row, session: { ...row.session, updated_at: null } } : row
+)
 
 const select_model = state => {
 
@@ -304,7 +310,7 @@ const select_model = state => {
     const needs_map = server_needs && new Map( server_needs
         .filter( entry => !( state.overrides[ entry.session_id ]?.until > Date.now() && state.overrides[ entry.session_id ].needs === null ) )
         .map( entry => [ entry.session_id, entry.need ] ) )
-    const rows = [
+    const raw_rows = [
         ...build_rows( sessions, prefs, asks, needs_map ).map( row => ( {
             ...row,
             old_helpers: Boolean( fleet?.version && row.session.versions.babysit && row.session.versions.babysit !== fleet.version ),
@@ -312,6 +318,14 @@ const select_model = state => {
         // Launches on their way show in place right away (the sheet never navigates)
         ...pending_rows( state.launches || [], prefs ),
     ]
+    const next_row_cache = new Map()
+    const rows = raw_rows.map( row => {
+        const sig = row_signature( row )
+        const prev = memo.row_cache.get( row.thread_id )
+        const stable = prev && prev.sig === sig ? prev.row : row
+        next_row_cache.set( row.thread_id, { sig, row: stable } )
+        return stable
+    } )
 
     const model = {
         prefs,
@@ -341,7 +355,7 @@ const select_model = state => {
         public_links: snapshot.artifacts?.public || [],
     }
 
-    memo = { inputs, model }
+    memo = { inputs, model, row_cache: next_row_cache }
     return model
 
 }

@@ -100,13 +100,13 @@ export const acquire_session_lock = ( key, { directory = SESSIONS_DIR, namespace
     try {
         const owner_path = join( candidate, `${ token }.json` )
         writeFileSync( owner_path, JSON.stringify( owner ), { mode: 0o600 } )
+        // Flush owner JSON before publish so crashes never leave a 0-byte record
+        // that blocks reclaim_lock; ephemeral lock dirs do not need extra dir fsyncs
         sync_path( owner_path )
-        sync_path( candidate )
 
         while( true ) {
             try {
                 renameSync( candidate, path )
-                sync_path( locks )
                 break
             } catch ( error ) {
                 if( ![ `ENOTEMPTY`, `EEXIST` ].includes( error.code ) ) throw error
@@ -128,7 +128,6 @@ export const acquire_session_lock = ( key, { directory = SESSIONS_DIR, namespace
 
         if( released ) return
         remove_owner( path, token )
-        sync_path( locks )
         released = true
 
     }

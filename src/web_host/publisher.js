@@ -110,16 +110,40 @@ export const archived_mark = ( meta, latest ) => {
  * @param {Function} [disk_bytes] - ( clone_path ) => bytes | null (cached sizes)
  * @returns {Object[]} Newest closed first, ≤ 200
  */
-export const build_history = ( threads, live, threads_root, disk_bytes = () => null ) => [ ...threads ]
-    .filter( ( [ , launches ] ) => !live.has( launches[0].tmux_session ) )
-    .map( ( [ thread_id, launches ] ) => {
-        const latest = launches[0]
-        const known = IDENTIFIER.test( thread_id )
-        const meta = known ? read_thread_meta( thread_id, { root: threads_root } ) : {}
-        const queue = known ? read_queue( thread_id, { root: threads_root } ) : { items: [] }
+export const build_history = ( threads, live, threads_root, disk_bytes = () => null, cache = null ) => {
+    const get_meta = thread_id => {
+        if( cache?.meta.has( thread_id ) ) return cache.meta.get( thread_id )
+        const meta = read_thread_meta( thread_id, { root: threads_root } )
+        cache?.meta.set( thread_id, meta )
+        return meta
+    }
+    const get_queue = thread_id => {
+        if( cache?.queue.has( thread_id ) ) return cache.queue.get( thread_id )
+        const queue = read_queue( thread_id, { root: threads_root } )
+        cache?.queue.set( thread_id, queue )
+        return queue
+    }
+
+    // Sort closed threads by closed_at first and check archived status before
+    // reading queue.json, skipping queue I/O for non-archived rows past MAX_HISTORY.
+    const candidates = [ ...threads ]
+        .filter( ( [ , launches ] ) => !live.has( launches[0].tmux_session ) )
+        .map( ( [ thread_id, launches ] ) => {
+            const [ latest ] = launches
+            const known = IDENTIFIER.test( thread_id )
+            const meta = known ? get_meta( thread_id ) : {}
+            const archived = archived_mark( meta, latest )
+            const closed_at = latest.closed_at || latest.ended_at || latest.last_used_at || latest.started_at || null
+            return { thread_id, launches, latest, known, meta, archived, closed_at }
+        } )
+        .sort( ( a, b ) => ( b.closed_at || `` ).localeCompare( a.closed_at || `` ) )
+        // The cap is for History; archived threads always publish, or their wake controls vanish
+        .filter( ( item, index ) => item.archived || index < MAX_HISTORY )
+
+    return candidates.map( ( { thread_id, launches, latest, known, meta, archived, closed_at } ) => {
+        const queue = known ? get_queue( thread_id ) : { items: [] }
         const waiting = queue.items.filter( item => item.state !== `delivered` )
         const workspace = session_original_workspace( latest )
-        const archived = archived_mark( meta, latest )
         return {
             thread_id,
             name: meta.name || latest.name || null,
@@ -127,7 +151,7 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
             repo_key: workspace ? repo_key_for( workspace ) : null,
             directory: compact_directory( workspace ),
             workspace_kind: session_workspace_kind( latest ),
-            closed_at: latest.closed_at || latest.ended_at || latest.last_used_at || latest.started_at || null,
+            closed_at,
             summary: meta.summary || null,
             launches: launches.map( launch => launch.babysit_id ).reverse(),
             // Counts for the outbox; the items ride on the closed thread doc
@@ -138,9 +162,7 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
             disk_bytes: archived && typeof latest.clone_path === `string` ? disk_bytes( latest.clone_path ) : null,
         }
     } )
-    .sort( ( a, b ) => ( b.closed_at || `` ).localeCompare( a.closed_at || `` ) )
-    // The cap is for History; archived threads always publish, or their wake controls vanish
-    .filter( ( thread, index ) => thread.archived || index < MAX_HISTORY )
+}
 
 /**
  * Lifecycle of each thread, for serving artifacts: `live` (latest launch has
@@ -150,12 +172,20 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
  * @param {Map<string, Object[]>} threads - From group_threads
  * @param {Set<string>} live - Live tmux session names
  * @param {string} threads_root - Thread store root
+ * @param {Object|null} [cache] - Optional per-pass meta cache
  * @returns {Function} ( thread_id ) => 'live'|'archived'|'closed'|'unknown'
  */
-export const thread_states = ( threads, live, threads_root ) => thread_id => {
+export const thread_states = ( threads, live, threads_root, cache = null ) => thread_id => {
     const launches = threads.get( thread_id )
     if( launches?.length && live.has( launches[0].tmux_session ) ) return `live`
-    const meta = IDENTIFIER.test( thread_id || `` ) ? read_thread_meta( thread_id, { root: threads_root } ) : {}
+    let meta = {}
+    if( IDENTIFIER.test( thread_id || `` ) ) {
+        if( cache?.meta.has( thread_id ) ) meta = cache.meta.get( thread_id )
+        else {
+            meta = read_thread_meta( thread_id, { root: threads_root } )
+            cache?.meta.set( thread_id, meta )
+        }
+    }
     if( archived_mark( meta, launches?.[0] ) ) return `archived`
     return launches?.length ? `closed` : `unknown`
 }
@@ -343,14 +373,14 @@ export const create_publisher = ( {
         return cached?.bytes ?? null
     }
 
-    const publish_closed_threads = ( history, threads ) => {
+    const publish_closed_threads = ( history, threads, cache = null ) => {
         let written = 0
         for( const entry of history ) {
             if( written >= MAX_THREAD_DOCS_PER_PASS ) break
             if( !IDENTIFIER.test( entry.thread_id ) ) continue
             const directory = join( threads_root, entry.thread_id )
-            const meta = read_thread_meta( entry.thread_id, { root: threads_root } )
-            const queue = read_queue( entry.thread_id, { root: threads_root } )
+            const meta = cache?.meta.get( entry.thread_id ) ?? read_thread_meta( entry.thread_id, { root: threads_root } )
+            const queue = cache?.queue.get( entry.thread_id ) ?? read_queue( entry.thread_id, { root: threads_root } )
             // Queue edits on a dormant thread must republish its doc too
             const signature = `${ file_signature( join( directory, `journal.jsonl` ) ) }|${ meta.rev || 0 }|${ queue.rev || 0 }|${ entry.name }|${ JSON.stringify( entry.archived ) }`
             if( thread_signatures.get( entry.thread_id ) === signature ) continue
@@ -391,14 +421,14 @@ export const create_publisher = ( {
     }
 
     // Expired links go first, so the doc never lists a link whose files are gone
-    const offer_artifacts = ( threads, live ) => {
+    const offer_artifacts = ( threads, live, cache = null ) => {
         try {
             prune_expired_public( { root: artifacts_root, bridge_dir, now: now() } )
         } catch ( error ) {
             log.debug( `Expired public links not pruned: ${ error.message }` )
         }
         const index = read_artifact_index( { root: artifacts_root } )
-        return publish_if_changed( `artifacts`, build_artifacts( index, thread_states( threads, live, threads_root ), { now: now(), root: artifacts_root } ) )
+        return publish_if_changed( `artifacts`, build_artifacts( index, thread_states( threads, live, threads_root, cache ), { now: now(), root: artifacts_root } ) )
     }
 
     return {
@@ -412,7 +442,10 @@ export const create_publisher = ( {
             const records = sessions()
             const live = await live_tmux()
             const threads = group_threads( records )
-            const history = build_history( threads, live, threads_root, disk_bytes )
+            // Share one pass of meta.json / queue.json reads across build_history,
+            // publish_closed_threads, and artifact thread_states.
+            const pass_cache = { meta: new Map(), queue: new Map() }
+            const history = build_history( threads, live, threads_root, disk_bytes, pass_cache )
             const prefs = read_prefs( { path: prefs_path } )
             const asks = build_asks( asks_root )
             const current = catalog()
@@ -447,9 +480,9 @@ export const create_publisher = ( {
             // Top-level fields: the web server reads `notify`, `pins`, … directly
             offer( `prefs`, prefs )
             offer( `asks`, { asks } )
-            if( offer_artifacts( threads, live ) ) written.push( `artifacts` )
+            if( offer_artifacts( threads, live, pass_cache ) ) written.push( `artifacts` )
 
-            publish_closed_threads( history, threads )
+            publish_closed_threads( history, threads, pass_cache )
             return written
 
         },

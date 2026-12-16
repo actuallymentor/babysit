@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.45.0 — 2026-12-16
+
+Major performance improvements across `babysit` CLI, monitors, host dispatcher, and Babysit Web (50–99% faster hot paths, 72–98% smaller web transfers). Web 0.71.0.
+
+### Changed
+- CLI cold startup: lazy-load subcommand handlers, fast-path `--version`/`mode`, replace shell `command -v` with pure-JS PATH lookup, and fast-path simple `~/.babysitrc` assignments (78–89% faster)
+- Storage & journals: stat-cache `inspect_stored_sessions()` with 50 ms racy-mtime safety, cut redundant lock-directory `fsync` barriers (4→1), scan bounded `read_journal({ limit })` from the tail, skip dedupe scans on `source_id`-less `append_journal()`, and short-circuit/cache `poll_asks()` state scans (53–92% faster)
+- Monitor, list & host dispatcher: replace per-tick SHA-256 idle hashing with string comparison, skip pre-capture `tmux has-session` on live captures, deduplicate `strip_ansi`/`shows_logout`, throttle unchanged idle `state/<id>.json` rewrites, skip `babysit list`'s 1 s wait when panes show explicit controls, guard `dispatcher` receipt rebuilds with `results_dirty`, and share `meta`/`queue` reads per `publisher` pass
+- Launch, clone, prune & remote: chain `tmux` option commands in `create_session`/`mark_idle`/`set_session_model`, parallelize `handoff_to_monitor()` and `remote` / `docker prune` work, memoize batch `restart` lookups, and optimize `clone` tree audits, post-copy `.git` verification, and remote config reads
+- Babysit Web server: add stat-cached `BridgeStore` + O(1) `session(id)` lookup (up to 99.9% faster), raw-equality caching in `AccessStore`/`ApiKeyStore` + HMAC key memoization, suppress `updated_at`-only SSE `sessions` frames, and add brotli/gzip + ETag/304 static asset caching and gzip level-4 + WeakMap-cached API JSON responses (72–98% smaller transfers)
+- Babysit Web UI: fix `state.threads` unbounded refetch/memory leak with refcounted watchers + LRU cap, skip redundant `visibilitychange` polls when SSE is live, parallelize initial host-file loads with SSE, memoize `MarkdownMessage`/`Timeline`/`Composer`/`select_prefs` and unchanged `ThreadRow`s, switch `Shell`/`Settings`/`Overlays`/`UsageFooter`/`use_snooze_wake` to narrow selectors, make `Popover` menus lazy, cache `Intl.DateTimeFormat` singletons, and optimize `timeline_items`, `BubbleText`, `Palette`, `SidebarSearch`, and `use_draft` (72% lower SSE CPU)
+
 ## 2.44.3 — 2026-12-11
 
 ### Fixed

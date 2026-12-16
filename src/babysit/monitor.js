@@ -5,7 +5,7 @@ import { without_ghost_text } from '../tmux/ghost_text.js'
 import { send_keys } from '../tmux/send.js'
 import { has_session, kill_session, mark_idle, mark_read, set_agent_status, set_next_turn, set_session_model } from '../tmux/session.js'
 import { model_from_screen } from '../agents/model_screen.js'
-import { observe_pane, screen_view } from '../agents/screen_view.js'
+import { screen_view } from '../agents/screen_view.js'
 import { IdleTracker, evaluate_rule, idle_timeout_for, strip_ansi } from './matcher.js'
 import { execute_action } from './actions.js'
 import { extract_session_id } from '../sessions/extract.js'
@@ -79,6 +79,8 @@ export const shows_logout = ( screen = ``, agent = null ) => {
     return Boolean( pattern?.test( screen_tail( screen, LOGOUT_SCREEN_LINES ) ) )
 }
 
+const EXIT_SENTINEL_PATTERNS = new Map()
+
 /**
  * Read the supervised entrypoint's process exit marker from pane output.
  * @param {string} output - ANSI-normalised tmux pane output
@@ -89,11 +91,17 @@ export const agent_exit_status = ( output = ``, sentinel = null ) => {
 
     if( !sentinel ) return null
 
-    const escaped_sentinel = String( sentinel ).replace( /[.*+?^${}()|[\]\\]/g, `\\$&` )
-    const pattern = new RegExp(
-        `(?:^|\\n)${ AGENT_EXIT_SENTINEL }:${ escaped_sentinel }:(\\d{1,3})(?:\\n|$)`
-    )
-    const match = String( output ).replace( /\r/g, `` ).match( pattern )
+    const key = String( sentinel )
+    let pattern = EXIT_SENTINEL_PATTERNS.get( key )
+    if( !pattern ) {
+        const escaped_sentinel = key.replace( /[.*+?^${}()|[\]\\]/g, `\\$&` )
+        pattern = new RegExp( `(?:^|\\n)${ AGENT_EXIT_SENTINEL }:${ escaped_sentinel }:(\\d{1,3})(?:\\n|$)` )
+        if( EXIT_SENTINEL_PATTERNS.size >= 64 ) EXIT_SENTINEL_PATTERNS.clear()
+        EXIT_SENTINEL_PATTERNS.set( key, pattern )
+    }
+    const text = String( output )
+    const normalized = text.includes( `\r` ) ? text.replace( /\r/g, `` ) : text
+    const match = normalized.match( pattern )
     const status = match ? Number( match[1] ) : null
 
     return status !== null && status <= 255 ? status : null
@@ -400,8 +408,11 @@ export const start_monitor = async ( {
                 action_task = null
             }
 
-            // Check if session is still alive
-            if( await session_gone() ) {
+            // Real tmux `capture_pane` fails whenever the session is gone, so skip
+            // the pre-capture `tmux has-session` probe on the happy path. Keep it
+            // when a test injects custom `has_session_fn`/`capture_pane_fn` seams.
+            const live_tmux_capture = has_session_fn === has_session && capture_pane_fn === capture_pane
+            if( !live_tmux_capture && await session_gone() ) {
                 log.info( `Session ended: ${ session_name }` )
                 write_loop_deadline_fn( `idle` )
                 await finish_action()
@@ -409,20 +420,27 @@ export const start_monitor = async ( {
                 break
             }
 
-            // Capture pane output
             let raw_output
             try {
                 // Styled, so readiness can tell Claude's dim suggested prompt from a draft
                 raw_output = await capture_pane_fn( agent_target, 5_000, { escapes: true } )
             } catch {
+                if( live_tmux_capture && await session_gone() ) {
+                    log.info( `Session ended: ${ session_name }` )
+                    write_loop_deadline_fn( `idle` )
+                    await finish_action()
+                    if( on_exit ) await on_exit( { exit_status: null } )
+                    break
+                }
                 log.debug( `Failed to capture pane, session may be closing` )
                 await wait_fn( POLL_INTERVAL_MS )
                 continue
             }
 
-            // Clean ANSI sequences and read the pane the way the agent's rules do
-            // (OpenCode cuts its wide-pane sidebar): once, here, for every consumer
-            const clean_output = observe_pane( agent, raw_output )
+            // Strip ANSI once and reuse for both the viewed pane (OpenCode cuts its
+            // wide-pane sidebar) and the raw web peek (which keeps the sidebar).
+            const plain_output = strip_ansi( raw_output )
+            const clean_output = screen_view( agent, plain_output )
 
             // A startup dialog (trust defaults to "No, exit") or a launch prompt
             // still owed keeps every Babysit submission off the pane: rules, loop,
@@ -495,7 +513,8 @@ export const start_monitor = async ( {
 
             // The probe it starts decides the verdict. Re-asks while the
             // screen still shows it, so a check skipped for a busy lease retries.
-            if( on_logout_screen && Date.now() >= logout_check_ready_at && shows_logout( clean_output, agent ) ) {
+            const logout_shown = shows_logout( clean_output, agent )
+            if( on_logout_screen && Date.now() >= logout_check_ready_at && logout_shown ) {
                 log.info( `Pane shows a lost ${ agent.name } login; requesting an authentication check` )
                 logout_check_ready_at = Date.now() + LOGOUT_RECHECK_MS
                 on_logout_screen( agent.name )
@@ -524,7 +543,7 @@ export const start_monitor = async ( {
                         turn,
                         idle_seconds,
                         input_allowed: can_type,
-                        logout: shows_logout( clean_output, agent ),
+                        logout: logout_shown,
                         limit: limit_shown,
                         stuck: is_stuck(),
                         rule_timer,
@@ -598,7 +617,7 @@ export const start_monitor = async ( {
                     await web_bridge.publish( {
                         // The web peek shows the pane as it is (OpenCode's sidebar included);
                         // the bridge views it itself where it parses questions
-                        output: strip_ansi( raw_output ),
+                        output: plain_output,
                         activity: agent_status,
                     } )
                     // Polls reserve input briefly; leave web requests queued rather

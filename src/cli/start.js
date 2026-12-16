@@ -2080,34 +2080,40 @@ const handoff_to_monitor = async launch => {
     const { sync, states, tmpfiles } = launch.credentials
     transaction.context = `monitor handoff failure`
 
-    await stop_startup_diagnostics( session_name, {
-        uses_user_log: Boolean( launch.log_path ),
-        pipe_started: launch.pipe_started,
-        diagnostic_log_path: launch.diagnostic_log_path,
-    } )
-
     const auth_cache_contexts = launch.auth_cache_contexts || {}
+    const launch_channel = create_launch_channel( base_session_data )
+    let identity = null
+    let pane
+    try {
+        // Overlap independent teardown/inspection work before the durable handoff
+        // boundary (Gotchas 84 & 275: all of these still complete before record_launch_progress
+        // and spawn_monitor_daemon).
+        const [ , , refreshed_identity, session_pane ] = await Promise.all( [
+            stop_startup_diagnostics( session_name, {
+                uses_user_log: Boolean( launch.log_path ),
+                pipe_started: launch.pipe_started,
+                diagnostic_log_path: launch.diagnostic_log_path,
+            } ),
+            sync ? sync.stop() : null,
+            launch_channel.refresh(),
+            get_session_pane( session_name ),
+        ] )
+        identity = refreshed_identity
+        pane = session_pane
+    } finally {
+        launch_channel.close()
+    }
+
     if( sync ) {
-        await sync.stop()
         // Same re-stamp the monitor runs after each rotation it pulls back
         refresh_session_auth_cache( { auth_cache_contexts }, agent, sync, tmpfiles )
     }
 
-    // Save durable ownership metadata before spawning the monitor. The
-    // prepared launch keeps its signal/error cleanup until the detached
-    // monitor process has acknowledged that it spawned successfully.
-    const launch_channel = create_launch_channel( base_session_data )
-    try {
-        const identity = await launch_channel.refresh()
-        if( identity ) {
-            if( cmd.recovering && identity.session_id !== base_session_data.recovery_native_id ) throw new Error( `Agent resumed a different conversation` )
-            base_session_data.agent_session_id = identity.session_id
-            base_session_data.agent_session_id_source = `structured`
-        }
-    } finally {
-        launch_channel.close()
+    if( identity ) {
+        if( cmd.recovering && identity.session_id !== base_session_data.recovery_native_id ) throw new Error( `Agent resumed a different conversation` )
+        base_session_data.agent_session_id = identity.session_id
+        base_session_data.agent_session_id_source = `structured`
     }
-    const pane = await get_session_pane( session_name )
     const session_data = record_launch_progress( babysit_id, {
         ...base_session_data,
         pane_id: pane.pane_id,

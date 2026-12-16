@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'fs'
+import { lstatSync, readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 
 import { log } from '../utils/log.js'
@@ -53,6 +53,11 @@ const pkg_version = ( () => {
     }
 } )()
 
+// Stat-keyed cache for bridge state metadata read by threads_seen_in_repo().
+// Uses the same 50ms racy-mtime guard so rapid in-place test overwrites never collide.
+const SEEN_STATE_CACHE = new Map()
+const SEEN_RACY_WINDOW_MS = 50
+
 /**
  * When each thread of a repository last published monitor state on the bridge.
  * @param {string} repo_key - Repository key (= state `workspace`)
@@ -68,14 +73,42 @@ export const threads_seen_in_repo = ( repo_key, { directory = WEB_BRIDGE_DIR } =
     } catch {
         return seen
     }
-    for( const name of names ) {
-        try {
-            const value = JSON.parse( readFileSync( join( state, name ), `utf8` ) )
-            const at = Date.parse( value?.updated_at )
-            if( value?.workspace !== repo_key || !value.thread_id || Number.isNaN( at ) ) continue
-            seen.set( value.thread_id, Math.max( at, seen.get( value.thread_id ) ?? -Infinity ) )
-        } catch { /* half-written or foreign */ }
+    const now_ms = Date.now()
+    let dir_cache = SEEN_STATE_CACHE.get( state )
+    if( !dir_cache ) {
+        dir_cache = new Map()
+        SEEN_STATE_CACHE.set( state, dir_cache )
     }
+    const active_paths = new Set()
+    for( const name of names ) {
+        const file_path = join( state, name )
+        active_paths.add( file_path )
+        try {
+            const st = lstatSync( file_path, { bigint: true } )
+            const key = `${ st.ino }:${ st.size }:${ st.mtimeNs }`
+            const mtime_ms = Number( st.mtimeNs / 1_000_000n )
+            let meta = dir_cache.get( file_path )
+            if( !meta || meta.key !== key || now_ms - mtime_ms <= SEEN_RACY_WINDOW_MS ) {
+                const value = JSON.parse( readFileSync( file_path, `utf8` ) )
+                const at = Date.parse( value?.updated_at )
+                meta = {
+                    key,
+                    workspace: value?.workspace ?? null,
+                    thread_id: value?.thread_id ?? null,
+                    at: Number.isNaN( at ) ? NaN : at,
+                }
+                dir_cache.set( file_path, meta )
+            }
+            if( meta.workspace !== repo_key || !meta.thread_id || Number.isNaN( meta.at ) ) continue
+            seen.set( meta.thread_id, Math.max( meta.at, seen.get( meta.thread_id ) ?? -Infinity ) )
+        } catch {
+            dir_cache.delete( file_path )
+        }
+    }
+    for( const path of dir_cache.keys() ) {
+        if( !active_paths.has( path ) ) dir_cache.delete( path )
+    }
+    if( !dir_cache.size ) SEEN_STATE_CACHE.delete( state )
     return seen
 }
 
@@ -372,11 +405,22 @@ export const create_thread_runtime = ( {
         try {
             const asks = read_asks( repo_key, asks_store ).asks || []
             open_ask = asks.some( ask => ask.thread_id === thread_id && ask.status === `open` )
-            // Liveness comes from bridge state files: without a bridge every thread looks gone
+
+            // Short-circuit before scanning bridge state files when no asks need
+            // reclaim or delivery — avoids reading up to 500 state JSONs every 5s.
+            const has_other_queued = asks.some( ask => ask.delivery?.state === `queued` && ask.delivery?.thread_id && ask.delivery.thread_id !== thread_id )
+            const has_pending = asks.some( ask => ask.delivery?.state === `pending` )
+            if( !has_other_queued && !has_pending ) return
+
+            // Liveness comes from bridge state files: without a bridge every thread looks gone.
+            // Scan once and derive both stale-claim checks and live threads from `seen`.
             const seen = publishing() ? threads_seen_in_repo( repo_key, { directory: bridge_directory } ) : null
-            const returned = seen ? return_stale_claims( asks, seen ) : 0
-            if( !returned && !asks.some( ask => ask.delivery?.state === `pending` ) ) return
-            const live = live_threads_in_repo( repo_key, { directory: bridge_directory, now: now() } )
+            const returned = seen && has_other_queued ? return_stale_claims( asks, seen ) : 0
+            if( !returned && !has_pending ) return
+            const now_ms = now()
+            const live = seen
+                ? new Set( [ ...seen ].filter( ( [ , at ] ) => now_ms - at < LIVE_STATE_MS ).map( ( [ id ] ) => id ) )
+                : live_threads_in_repo( repo_key, { directory: bridge_directory, now: now_ms } )
             live.add( thread_id )
             enqueue_asks( claim_deliveries( repo_key, thread_id, { live_threads: live, now, ...asks_store } ) )
         } catch ( error ) {

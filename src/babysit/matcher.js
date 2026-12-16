@@ -1,17 +1,9 @@
-import { createHash } from 'crypto'
 import { log } from '../utils/log.js'
 
 // ANSI escape sequence patterns
 // Cursor-forward \e[nC → repeat N spaces BEFORE stripping (sir-claudius v0.8.1 fix)
 const CURSOR_FWD_RE = /\x1b\[(\d*)C/g
 const ANSI_RE = /\x1b\[\??[0-9;]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-Za-z]|\x1b[=>]/g
-
-/**
- * Synchronous SHA-256 hash for idle tracking
- * @param {string} str - Input string
- * @returns {string} Hex digest
- */
-const quick_hash = ( str ) => createHash( `sha256` ).update( str ).digest( `hex` )
 
 // Quiet time that counts as "first idle" for run_on_start rules. Matches the
 // idle wait between markdown segments, so a brief pause mid-work is not idle.
@@ -65,7 +57,7 @@ export const last_n_lines = ( text, n ) => {
 }
 
 /**
- * Manages idle state tracking via output hashing
+ * Manages idle state tracking via pane output comparison
  */
 export class IdleTracker {
 
@@ -82,11 +74,12 @@ export class IdleTracker {
      */
     update( output ) {
 
-        const current_hash = quick_hash( output )
         const now = this.now_fn()
 
-        if( current_hash !== this.last_hash ) {
-            this.last_hash = current_hash
+        // Direct string equality is O(1) on length mismatch or identical ref,
+        // avoiding a full SHA-256 hash allocation on every 1s monitor tick.
+        if( output !== this.last_hash ) {
+            this.last_hash = output
             this.unchanged_since = now
             return 0
         }
