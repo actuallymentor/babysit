@@ -437,7 +437,8 @@ export const start_monitor = async ( {
 
             // Launch events refine pane activity when this launch reports turn
             // starts. Poll the channel at its fast cadence while the agent looks busy.
-            launch_channel?.tick( { eager: last_agent_status === `running` } )
+            // Eager while running, and while a check-in reply is awaited: its close must not lag the pane
+            launch_channel?.tick( { eager: last_agent_status === `running` || Boolean( watchdog?.awaiting?.() ) } )
             const turn = launch_channel?.reports_turns() ? { ...launch_channel.turn(), reports_turns: true } : null
             const agent_status = detect_agent_status( clean_output, agent?.name, idle_seconds, turn )
 

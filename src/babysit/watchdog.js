@@ -70,7 +70,7 @@ export const replied_idle = ( screen, agent ) => {
  * @param {Function} [options.typed_at] - Last user keypress in epoch ms, or null
  * @param {Function} [options.now] - Millisecond clock
  * @param {Object} [options.prompts] - Nudge texts keyed `watchdog` and `check_in`; defaults to DEFAULT_PROMPTS
- * @returns {{ observe: Function, take: Function }}
+ * @returns {{ observe: Function, take: Function, restart: Function, awaiting: Function }}
  */
 export const create_watchdog = ( {
     session_name,
@@ -94,7 +94,7 @@ export const create_watchdog = ( {
 
     // Consecutive check-ins answered "idle"
     let idle_streak = 0
-    let last_turn = null
+    let last_seq = 0 // Newest launch-event seq seen; never moves back on a null tick
 
     /**
      * A delivered check-in awaiting its reply: null, or `{ seq, began, quiet_since }`.
@@ -103,9 +103,11 @@ export const create_watchdog = ( {
      * polls. It is over once that turn closes, or once the pane stayed
      * non-running for SETTLED_MS after it began: agy closes no turn while
      * background work runs (its Stop says `fullyIdle: false`, live 1.5.32).
-     * A permission-blocked turn never settles; an interrupted or failed one is
-     * over but no idle answer. Without turn events a reply that fits between two
-     * polls is still missed: the pane alone cannot tell it from the old one.
+     * A permission-blocked turn never settles (the next check-in replaces it);
+     * an interrupted or failed one is over but no idle answer. A close is read
+     * one poll after it is first seen, so the pane has caught up with the hook.
+     * Without turn events a reply that fits between two polls is still missed:
+     * the pane alone cannot tell it from the old one.
      */
     let pending = null
 
@@ -113,27 +115,39 @@ export const create_watchdog = ( {
 
         if( !pending ) return
 
-        const fresh = Boolean( turn?.reports_turns ) && ( turn.started_seq ?? 0 ) > pending.seq
+        const fresh = turn?.reports_turns === true && ( turn.started_seq ?? 0 ) > pending.seq
         pending.began ||= status === `running` || fresh
         if( !pending.began || status === `running` || turn?.state === `blocked` ) {
-            pending.quiet_since = null
+            pending.quiet_since = pending.closed_at = null
             return
         }
 
-        const closed = fresh && turn.state === `closed`
         pending.quiet_since ??= now()
+        const closed = fresh && turn.state === `closed`
+        if( closed && pending.closed_at === null ) {
+            pending.closed_at = now()
+            return
+        }
         if( !closed && now() - pending.quiet_since < SETTLED_MS ) return
 
-        const answered = ( !closed || turn.status === `completed` ) && replied_idle( screen, agent )
-        idle_streak = answered ? idle_streak + 1 : 0
+        if( closed && turn.status !== `completed` ) idle_streak = 0
+        else idle_streak = replied_idle( screen, agent ) ? idle_streak + 1 : 0
         pending = null
 
+    }
+
+    // Someone else took the session (typing, web input): the back-off and any
+    // awaited check-in reply no longer describe it
+    const forget = () => {
+        idle_streak = 0
+        pending = null
     }
 
     const limit_s = status => status === `waiting` ? waiting_s * ( 1 + Math.min( idle_streak, MAX_BACKOFF_STEPS ) ) : idle_s
     const excluded = status => is_stuck() || status === `idle` && skips_idle()
 
-    const restart = () => {
+    // A new quiet stretch: the agent ran, or input arrived
+    const reset_stretch = () => {
         stretch++
         quiet_since = null
         judged = false
@@ -151,8 +165,7 @@ export const create_watchdog = ( {
             const typed = await typed_at()
             if( stale() || !typed || typed <= quiet_since ) return stale()
             quiet_since = typed
-            idle_streak = 0
-            pending = null
+            forget()
             return true
         }
 
@@ -198,12 +211,12 @@ export const create_watchdog = ( {
          */
         observe( status, screen = ``, turn = null ) {
 
-            last_turn = turn
+            last_seq = turn?.seq ?? last_seq
 
             // The check-in's turn is over: was the answer a bare "idle"?
             track_reply( status, screen, turn )
 
-            if( status === `running` ) return restart()
+            if( status === `running` ) return reset_stretch()
 
             quiet_since ??= now()
 
@@ -215,13 +228,15 @@ export const create_watchdog = ( {
 
         },
 
+        /** Whether a delivered check-in still awaits its reply: poll launch events eagerly */
+        awaiting: () => pending !== null,
+
         /**
          * Input from outside tmux (the web companion) starts a fresh stretch.
          */
         restart: () => {
-            idle_streak = 0
-            pending = null
-            restart()
+            forget()
+            reset_stretch()
         },
 
         /**
@@ -247,13 +262,13 @@ export const create_watchdog = ( {
             // Delivery can wait behind other input owners; a draft started since stays untouched
             const typed = await typed_at()
             if( typed && typed > judged_at ) {
-                idle_streak = 0
-                restart()
+                forget()
+                reset_stretch()
                 return null
             }
 
             // Turns up to here predate the check-in; its own starts later
-            if( kind === `check_in` ) pending = { seq: last_turn?.seq ?? 0, began: false, quiet_since: null }
+            if( kind === `check_in` ) pending = { seq: last_seq, began: false, quiet_since: null, closed_at: null }
 
             return prompts[ kind ]
 

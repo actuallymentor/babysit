@@ -523,6 +523,43 @@ describe( `check-in back-off`, () => {
         expect( await due( harness, 900, `● Both jobs still needed.\n❯ `, turn( `closed`, 3, 4 ) ) ).toBe( CHECK_IN_NUDGE )
         watchdog.observe( `waiting`, `● idle\n❯ `, turn( `closed`, 5, 6 ) )
         expect( await due( harness, 1_799, `● idle\n❯ `, turn( `closed`, 5, 6 ) ) ).toBeNull()
+        expect( await due( harness, 1, `● idle\n❯ `, turn( `closed`, 5, 6 ) ) ).toBe( CHECK_IN_NUDGE )
+    } )
+
+    it( `reads a closed turn one poll after the close, once the pane caught up`, async () => {
+        const harness = make_watchdog()
+        const { watchdog } = harness
+        expect( await due( harness, 900, `● Two jobs alive.\n❯ `, turn( `closed`, 1, 2 ) ) ).toBe( CHECK_IN_NUDGE )
+        expect( watchdog.awaiting() ).toBe( true )
+        // The hook beat the pane: the old idle is still drawn when the close lands
+        watchdog.observe( `waiting`, `● idle\n❯ `, turn( `closed`, 3, 4 ) )
+        expect( watchdog.awaiting() ).toBe( true )
+        watchdog.observe( `waiting`, `● One job still needed.\n❯ `, turn( `closed`, 3, 4 ) )
+        expect( watchdog.awaiting() ).toBe( false )
+        // Not idle: due again after 15 min
+        expect( await due( harness, 900, `● One job still needed.\n❯ `, turn( `closed`, 3, 4 ) ) ).toBe( CHECK_IN_NUDGE )
+    } )
+
+    it( `forgets an awaited reply when someone else takes the session`, async () => {
+        // Web input
+        const web = make_watchdog()
+        expect( await due( web, 900 ) ).toBe( CHECK_IN_NUDGE )
+        web.watchdog.restart()
+        expect( web.watchdog.awaiting() ).toBe( false )
+        answer( web, `● idle\n❯ ` )
+        expect( await due( web, 897 ) ).toBe( CHECK_IN_NUDGE )
+
+        // A keypress between judging and delivery: no nudge, and an earlier awaited reply is dropped
+        let typed = null
+        const typing = make_watchdog( { typed_at: async () => typed } )
+        expect( await due( typing, 900 ) ).toBe( CHECK_IN_NUDGE )
+        typing.watchdog.observe( `waiting`, `` )
+        typing.clock.now += 900_000
+        typing.watchdog.observe( `waiting`, `` )
+        await settle()
+        typed = typing.clock.now + 1
+        expect( await typing.watchdog.take( `waiting` ) ).toBeNull()
+        expect( typing.watchdog.awaiting() ).toBe( false )
     } )
 
     it( `settles an agy reply whose turn stays open behind background work, counting from its start`, async () => {
@@ -554,10 +591,13 @@ describe( `check-in back-off`, () => {
         watchdog.observe( `waiting`, `● idle\n❯ `, turn( `blocked`, 3, 4 ) )
         clock.now += 60_000
         watchdog.observe( `waiting`, `● idle\n❯ `, turn( `blocked`, 3, 4 ) )
+        expect( watchdog.awaiting() ).toBe( true )
         // Interrupted with the old idle still on screen: over, no back-off
         watchdog.observe( `waiting`, `● idle\n❯ `, turn( `closed`, 3, 5, `interrupted` ) )
-        expect( await due( harness, 840, `● idle\n❯ `, turn( `closed`, 3, 5, `interrupted` ) ) ).toBe( CHECK_IN_NUDGE )
+        watchdog.observe( `waiting`, `● idle\n❯ `, turn( `closed`, 3, 5, `interrupted` ) )
+        expect( watchdog.awaiting() ).toBe( false )
+        expect( await due( harness, 839, `● idle\n❯ `, turn( `closed`, 3, 5, `interrupted` ) ) ).toBeNull()
+        expect( await due( harness, 1, `● idle\n❯ `, turn( `closed`, 3, 5, `interrupted` ) ) ).toBe( CHECK_IN_NUDGE )
     } )
 
 } )
-
