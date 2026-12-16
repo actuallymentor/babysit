@@ -111,14 +111,36 @@ describe( `antigravity screen`, () => {
     } )
 
     it( `reads agy 1.5.29 panes with a background task panel below the composer`, () => {
-        // Escape: spinner + queue footer vanish, queued text returns as a draft
+        // Escape: spinner + queue footer vanish, queued text returns as a draft; the task still runs
         const escaped = fixture( `escaped-draft-task-1.5.29.txt` )
         expect( composer_text( escaped ) ).toBe( `queued two` )
-        expect( agent_activity( escaped, `antigravity` ) ).toBeNull()
+        expect( agent_activity( escaped, `antigravity` ) ).toBe( `waiting` )
+        // Turn over, `sleep 45` still running in the panel: waiting, not idle
         const idle = fixture( `idle-task-1.5.29.txt` )
         expect( composer_text( idle ) ).toBe( `` )
-        expect( agent_activity( idle, `antigravity` ) ).toBe( `idle` )
+        expect( agent_activity( idle, `antigravity` ) ).toBe( `waiting` )
         expect( antigravity.initial_prompt_ready( idle ) ).toBe( true )
+    } )
+
+    it( `waits while subagents or tasks outlive the turn`, () => {
+
+        // Live 1.5.29 pane: parent turn done, two subagents still working below the composer
+        const live = fixture( `subagents-idle-composer-1.5.29.txt` )
+        expect( composer_text( live ) ).toBe( `` )
+        expect( agent_activity( live, `antigravity` ) ).toBe( `waiting` )
+
+        // Footer count alone, panel alone (custom statusLine), and a finished task row
+        const panel = row => pane( ``, `${ row }\n${ RULE }\nSTATUS` )
+        expect( agent_activity( pane( ``, `? for shortcuts      Gemini 4 Neon · high · 1 subagent(s)` ), `antigravity` ) ).toBe( `waiting` )
+        expect( agent_activity( pane( ``, `? for shortcuts      Gemini 4 Neon · high · 3 task(s) · /tasks` ), `antigravity` ) ).toBe( `waiting` )
+        expect( agent_activity( panel( `  ● Agent(self: Worker) · Gemini 4 Neon  Reading file · 2m01s` ), `antigravity` ) ).toBe( `waiting` )
+        expect( agent_activity( panel( `  ● [12:26:56] sleep 45 running` ), `antigravity` ) ).toBe( `waiting` )
+        expect( agent_activity( panel( `  ● [12:26:56] sleep 45 done` ), `antigravity` ) ).toBe( `idle` )
+
+        // Transcript above the composer never counts: only the controls below it
+        const quoted = [ `● Agent(self: Old) · Gemini 4 Neon  Done · 1m`, `  · 2 subagent(s)`, RULE, `>`, RULE, `? for shortcuts` ].join( `\n` )
+        expect( agent_activity( quoted, `antigravity` ) ).toBe( `idle` )
+
     } )
 
     it( `ignores look-alikes above the composer`, () => {

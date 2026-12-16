@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.44.4 — 2026-12-16
+
+### Fixed
+- Antigravity: subagents or background tasks still running after the turn ends read `waiting`, not `idle` (`· N subagent(s)` / `· N task(s)` footer, `● Agent(…)` / `● […] running` panel rows)
+
 ## 2.44.3 — 2026-12-11
 
 ### Fixed

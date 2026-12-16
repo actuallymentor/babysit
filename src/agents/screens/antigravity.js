@@ -93,13 +93,29 @@ const turn_signal = screen => {
     return queued || spinner_above( rows.slice( 0, box.top ) )
 }
 
+// Background work after the turn ends lives only below the composer (gotcha 169):
+// the footer counts it (`· 2 subagent(s)`, `· 1 task(s) · /tasks`), and the
+// panel lists it (`● Agent(self: X) · Gemini 4 Neon  Reading file · 14m26s`,
+// `● [12:26:56] sleep 45 running`). The panel alone covers a custom statusLine
+const WORK_COUNT = /·\s*[1-9]\d*\s+(?:subagent|task)\(s\)/
+const WORK_ROW = /^\s*●\s+(?:Agent\(|\[[\d:]+\].*\brunning\s*$)/
+
+const background_work = screen => {
+    const rows = tail_rows( screen )
+    const box = composer_box( rows )
+    if( !box || !anchored( rows, box ) ) return false
+    return rows.slice( box.bottom + 1 ).some( row => WORK_COUNT.test( row ) || WORK_ROW.test( row ) )
+}
+
 // Footer below the composer: `? for shortcuts` when idle (or a custom
 // statusLine's text), `esc to cancel` while a turn runs (shared INTERRUPT
-// scan). A queued message hides that hint; turn_signal covers it
+// scan). A queued message hides that hint; turn_signal covers it. Subagents
+// or tasks still running after the turn mean waiting, like Claude's shells
 const activity = ( { screen } ) => {
 
     const text = screen.join( `\n` )
     if( turn_signal( text ) ) return `running`
+    if( background_work( text ) ) return `waiting`
 
     return composer_text( text ) === `` ? `idle` : null
 
