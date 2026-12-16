@@ -6,6 +6,7 @@ import { RepoPill } from '../atoms/RepoPill.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
 import { SnoozeChip } from './SnoozeChip.jsx'
+import { EDGES } from './ThreadRow.jsx'
 import { thread_menu } from './thread_menu.js'
 import { glyph_state, use_model } from '../../modules/triage.js'
 import { effective_muted, muted_for } from '../../modules/muted.js'
@@ -22,7 +23,7 @@ const Wrap = styled.div`
     > div:last-child { opacity: 0; position: absolute; right: 0.375rem; top: 0.375rem; transition: opacity 160ms ease; }
     &:hover > div:last-child, &:has(:focus-visible) > div:last-child, > div:last-child:has([aria-expanded='true']) { opacity: 1; }
     &:hover time, &:has(:focus-visible) time, &:has([aria-expanded='true']) time { opacity: 0; }
-    /* A group member's state pill steps aside for the ⋯ the same way */
+    /* A group member's state words step aside for the ⋯ the same way */
     [data-member] > div > :last-child { transition: opacity 160ms ease; }
     &:hover [data-member] > div > :last-child, &:has(:focus-visible) [data-member] > div > :last-child, &:has([aria-expanded='true']) [data-member] > div > :last-child { opacity: 0; }
 
@@ -41,22 +42,32 @@ const Card = styled( Link )`
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 0.75rem;
+    /* The status color as a stripe down the left edge, like the sidebar rows
+       (solid even for waiting: a box-shadow can't dash). Resting cards draw it
+       transparent, so their edge is just the border. Hover and keyboard focus
+       add their shadows beside it, never instead of it */
+    --stripe-width: 4px;
+    --stripe: inset var(--stripe-width) 0 0 ${ ( { $stripe } ) => $stripe };
+    box-shadow: var(--stripe);
     color: inherit;
     display: grid;
     gap: 0.5rem;
     grid-template-columns: minmax(0, 1fr);
-    padding: 0.75rem 0.875rem;
+    padding: 0.75rem 0.875rem 0.75rem calc(0.875rem + var(--stripe-width));
     text-decoration: none;
     transition: transform 160ms ease, box-shadow 160ms ease;
 
-    &:hover { box-shadow: 0 4px 14px rgb(0 0 0 / 8%); transform: translateY(-1px); }
+    &:hover { box-shadow: var(--stripe), 0 4px 14px rgb(0 0 0 / 8%); transform: translateY(-1px); }
+    &:focus-visible { box-shadow: var(--stripe), 0 0 0 5px var(--halo); }
+    &:hover:focus-visible { box-shadow: var(--stripe), 0 0 0 5px var(--halo), 0 4px 14px rgb(0 0 0 / 8%); }
     > div { align-items: center; display: flex; gap: 0.5rem; min-width: 0; }
     strong { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     time { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; margin-left: auto; transition: opacity 160ms ease; white-space: nowrap; }
     p { color: var(--muted); display: -webkit-box; font-size: 0.875rem; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: ${ ( { $lines } ) => $lines }; }
 
     /* A group member: one header line (agent, state), one line of what it is doing */
-    &[data-member] { background: var(--background); border-radius: 0.5rem; gap: 0.25rem; padding: 0.5rem 0.625rem; }
+    /* Its stripe stays no heavier than the group card's own 3px one */
+    &[data-member] { --stripe-width: 3px; background: var(--background); border-radius: 0.5rem; gap: 0.25rem; padding: 0.5rem 0.625rem 0.5rem calc(0.625rem + var(--stripe-width)); }
     &[data-member] > div > :last-child { flex-shrink: 0; margin-left: auto; }
 
     /* Room for the snooze chip at the repo pill's end; with no pill, room below the content */
@@ -83,8 +94,11 @@ const NoteChip = styled.span`
     span { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 `
 
+// A numbered-choice question needs you as much as a plain ask does; a launch on its way is busy
+const CARD_EDGES = { ...EDGES, question: `var(--warning)`, starting: `var(--accent)` }
+
 /**
- * A thread as a card (board columns, inbox deck): glyph with words, agent,
+ * A thread as a card (board columns, inbox deck): state as plain words with a left-edge stripe in its color, agent,
  * title (the slug is the tooltip), repo as a tinted pill, and the most useful line (open ask, else summary, else preview),
  * plus the note to self as a chip when there is one.
  * Like a sidebar row it has the thread's ⋯ menu: on hover, and on right-click.
@@ -102,6 +116,12 @@ export function ThreadCard( { row, lines = 2, menu: with_menu = true, member = f
 
     const navigate = useNavigate()
     const { prefs, fleet } = use_model()
+
+    // The stripe uses the sidebar's edge colors: a color says "look here" or "busy",
+    // resting states (idle, frozen, snoozed) have none
+    const state = glyph_state( row )
+    const stripe = !row.snoozed && CARD_EDGES[ state ] || `transparent`
+
     const note = row.note ?? note_of( prefs, row.thread_id )?.text
     // A muted reply (Settings → Muted) never stands in as the card's text
     const muted = muted_for( effective_muted( prefs, fleet ) )
@@ -118,17 +138,18 @@ export function ThreadCard( { row, lines = 2, menu: with_menu = true, member = f
     }
 
     return <Wrap data-thread={ row.thread_id } onContextMenu={ context_menu }>
-        { member ? <Card $lines={ 1 } aria-disabled={ row.pending || undefined } aria-label={ `${ AGENT_NAMES[ row.session?.agent ] || row.session?.agent }: ${ row.title || row.name }` } data-member="" to={ `/t/${ row.thread_id }` } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
+        { member ? <Card $lines={ 1 } $stripe={ stripe } aria-disabled={ row.pending || undefined } aria-label={ `${ AGENT_NAMES[ row.session?.agent ] || row.session?.agent }: ${ row.title || row.name }` } data-member="" to={ `/t/${ row.thread_id }` } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
             <div>
                 { row.session && <Monogram agent={ row.session.agent } /> }
                 <strong title={ row.session?.model || undefined }>{ AGENT_NAMES[ row.session?.agent ] || row.session?.agent }</strong>
-                <StatusGlyph hollow={ Boolean( row.snoozed ) } labelled state={ glyph_state( row ) } />
+                <StatusGlyph hollow={ Boolean( row.snoozed ) } labelled quiet state={ state } />
             </div>
             { text && <p>{ text }</p> }
-        </Card> : <Card $lines={ lines } $chip_row={ Boolean( menu && row.snoozed && !row.repo ) } $snoozed={ Boolean( menu && row.snoozed ) } aria-disabled={ row.pending || undefined } to={ `/t/${ row.thread_id }` } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
+        </Card> : <Card $lines={ lines } $chip_row={ Boolean( menu && row.snoozed && !row.repo ) } $snoozed={ Boolean( menu && row.snoozed ) } $stripe={ stripe } aria-disabled={ row.pending || undefined } to={ `/t/${ row.thread_id }` } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
             <div>
-                { /* Snoozed: its real state, hollow, so it reads as resting rather than idle */ }
-                <StatusGlyph hollow={ Boolean( row.snoozed ) } labelled state={ glyph_state( row ) } />
+                { /* Plain words beside a colored icon; the color itself is the stripe.
+                     Snoozed: its real state, muted, so it reads as resting rather than idle */ }
+                <StatusGlyph hollow={ Boolean( row.snoozed ) } labelled quiet state={ state } />
                 <time>{ ago( row.recent_at ) }</time>
             </div>
             <div>
