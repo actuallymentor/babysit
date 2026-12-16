@@ -775,6 +775,20 @@ const find_copied_git_entries = ( root, directory, git_entries ) => {
             const kind = dirent.isSocket() ? `socket` : dirent.isFIFO() ? `FIFO` : `special file`
             throw new Error( `Clone source contains an unsupported ${ kind }: ${ path }` )
         }
+
+        // Fallback for filesystems returning DT_UNKNOWN (NFS, older XFS, some FUSE mounts)
+        const stat = lstatSync( path )
+        if( stat.isSymbolicLink() ) {
+            if( name === `.git` ) throw new Error( `Nested .git symlinks are not safe to clone: ${ path }` )
+        } else if( stat.isDirectory() ) {
+            if( name === `.git` ) git_entries.push( path )
+            else find_copied_git_entries( root, path, git_entries )
+        } else if( stat.isFile() ) {
+            if( name === `.git` && directory !== root ) git_entries.push( path )
+        } else {
+            const kind = stat.isSocket() ? `socket` : stat.isFIFO() ? `FIFO` : `special file`
+            throw new Error( `Clone source contains an unsupported ${ kind }: ${ path }` )
+        }
     }
 
 }

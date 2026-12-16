@@ -2086,9 +2086,9 @@ const handoff_to_monitor = async launch => {
     let pane
     try {
         // Overlap independent teardown/inspection work before the durable handoff
-        // boundary (Gotchas 84 & 275: all of these still complete before record_launch_progress
-        // and spawn_monitor_daemon).
-        const [ , , refreshed_identity, session_pane ] = await Promise.all( [
+        // boundary (Gotchas 84 & 275). Use allSettled so sync.stop() always finishes
+        // before any rejection triggers transaction.fail().
+        const settled = await Promise.allSettled( [
             stop_startup_diagnostics( session_name, {
                 uses_user_log: Boolean( launch.log_path ),
                 pipe_started: launch.pipe_started,
@@ -2098,8 +2098,10 @@ const handoff_to_monitor = async launch => {
             launch_channel.refresh(),
             get_session_pane( session_name ),
         ] )
-        identity = refreshed_identity
-        pane = session_pane
+        const failed = settled.find( item => item.status === `rejected` )
+        if( failed ) throw failed.reason
+        identity = settled[ 2 ].value
+        pane = settled[ 3 ].value
     } finally {
         launch_channel.close()
     }

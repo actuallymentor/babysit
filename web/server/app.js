@@ -33,7 +33,25 @@ const STATIC_CACHE = new Map()
 
 const accepts_encoding = ( request, name ) => {
     const header = request?.headers?.[ `accept-encoding` ]
-    return typeof header === `string` && new RegExp( `\\b${ name }\\b`, `i` ).test( header )
+    if( typeof header !== `string` ) return false
+    for( const part of header.split( `,` ) ) {
+        const [ token, ...params ] = part.trim().toLowerCase().split( `;` )
+        if( token !== name ) continue
+        const q_param = params.find( p => p.trim().startsWith( `q=` ) )
+        if( q_param && Number.parseFloat( q_param.trim().slice( 2 ) ) === 0 ) return false
+        return true
+    }
+    return false
+}
+
+const etag_matches = ( header, etag ) => {
+    if( typeof header !== `string` ) return false
+    const strip_weak = tag => tag.trim().replace( /^W\//, `` )
+    const target = strip_weak( etag )
+    return header.split( `,` ).some( candidate => {
+        const cleaned = candidate.trim()
+        return cleaned === `*` || strip_weak( cleaned ) === target
+    } )
 }
 
 // WeakMap caches serialized + gzipped buffers per immutable cached bridge object
@@ -162,26 +180,30 @@ const static_path = ( pathname, static_dir ) => {
     return path.startsWith( `${ static_dir }${ sep }` ) ? path : null
 }
 
-const read_static_asset = ( asset_path, is_mutable ) => {
+const read_static_asset = asset_path => {
     const details = statSync( asset_path, { bigint: true } )
     if( !details.isFile() ) return null
     const key = `${ details.ino }:${ details.size }:${ details.mtimeNs }`
     const mtime_ms = Number( details.mtimeNs / 1_000_000n )
     const cached = STATIC_CACHE.get( asset_path )
-    if( cached && cached.key === key && ( !is_mutable || Date.now() - mtime_ms > STATIC_RACY_WINDOW_MS ) ) {
-        return cached
-    }
+    if( cached && cached.key === key ) return cached
 
     const raw = readFileSync( asset_path )
     const entry = {
         key,
-        etag: `"${ details.size }-${ details.mtimeNs }"`,
+        // Weak ETag is valid across content-coding variants (RFC 9110 §8.8.3.3)
+        etag: `W/"${ details.size }-${ details.mtimeNs }"`,
         raw,
         br: null,
         gz: null,
     }
-    if( STATIC_CACHE.size >= 128 ) STATIC_CACHE.clear()
-    STATIC_CACHE.set( asset_path, entry )
+    // Gate cache insertion on the racy-mtime window for all static files (incl. index.html / sw.js)
+    if( Date.now() - mtime_ms > STATIC_RACY_WINDOW_MS ) {
+        if( STATIC_CACHE.size >= 128 ) STATIC_CACHE.clear()
+        STATIC_CACHE.set( asset_path, entry )
+    } else {
+        STATIC_CACHE.delete( asset_path )
+    }
     return entry
 }
 
@@ -199,24 +221,26 @@ const serve_static = ( request, response, pathname, config ) => {
     const extension = extname( asset_path )
     const is_html = extension === `.html`
     const is_mutable = MUTABLE_STATIC_FILES.has( basename( asset_path ) )
-    const asset = read_static_asset( asset_path, is_mutable )
+    const asset = read_static_asset( asset_path )
     if( !asset ) return text( response, 404, `Not found` )
 
+    const compressible = COMPRESSIBLE_EXTENSIONS.has( extension ) && asset.raw.length >= COMPRESS_MIN_BYTES
     const base_headers = {
         ...security_headers,
         'Cache-Control': is_html ? `no-store` : is_mutable ? `no-cache` : `public, max-age=31536000, immutable`,
         'Content-Type': MIME_TYPES[ extension ] || `application/octet-stream`,
         ...!is_html ? { ETag: asset.etag } : {},
+        ...compressible ? { Vary: `Accept-Encoding` } : {},
     }
 
-    if( !is_html && request.headers[ `if-none-match` ] === asset.etag ) {
+    if( !is_html && etag_matches( request.headers[ `if-none-match` ], asset.etag ) ) {
         response.writeHead( 304, base_headers )
         return response.end()
     }
 
     let payload = asset.raw
     let encoding = null
-    if( COMPRESSIBLE_EXTENSIONS.has( extension ) && asset.raw.length >= COMPRESS_MIN_BYTES ) {
+    if( compressible ) {
         if( accepts_encoding( request, `br` ) ) {
             asset.br ||= brotliCompressSync( asset.raw, { params: { [ zlib_constants.BROTLI_PARAM_QUALITY ]: 6 } } )
             payload = asset.br
@@ -231,7 +255,7 @@ const serve_static = ( request, response, pathname, config ) => {
     response.writeHead( 200, {
         ...base_headers,
         'Content-Length': payload.length,
-        ...encoding ? { 'Content-Encoding': encoding, Vary: `Accept-Encoding` } : {},
+        ...encoding ? { 'Content-Encoding': encoding } : {},
     } )
     if( request.method === `HEAD` ) return response.end()
     response.end( payload )

@@ -210,7 +210,9 @@ export const inspect_stored_sessions = ( { directory = SESSIONS_DIR } = {} ) => 
             const key = stat_key( entry )
             const mtime_ms = stat_mtime_ms( entry )
             const cached = dir_cache.get( path )
-            if( cached && cached.key === key && now_ms - mtime_ms > RACY_MTIME_WINDOW_MS ) {
+            // Only entries cached after the 50ms racy-mtime window are stored in dir_cache,
+            // guaranteeing back-to-back same-tick in-place overwrites can never poison the cache.
+            if( cached && cached.key === key ) {
                 items.push( {
                     session: structuredClone( cached.session ),
                     path,
@@ -230,7 +232,11 @@ export const inspect_stored_sessions = ( { directory = SESSIONS_DIR } = {} ) => 
 
             const updated_at = new Date( mtime_ms ).toISOString()
             const started_at_ms = session_started_at_ms( session )
-            dir_cache.set( path, { key, session: structuredClone( session ), updated_at, started_at_ms } )
+            if( now_ms - mtime_ms > RACY_MTIME_WINDOW_MS ) {
+                dir_cache.set( path, { key, session: structuredClone( session ), updated_at, started_at_ms } )
+            } else {
+                dir_cache.delete( path )
+            }
             items.push( { session, path, updated_at, started_at_ms } )
         } catch {
             dir_cache.delete( path )

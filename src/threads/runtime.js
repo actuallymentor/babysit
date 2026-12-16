@@ -88,7 +88,7 @@ export const threads_seen_in_repo = ( repo_key, { directory = WEB_BRIDGE_DIR } =
             const key = `${ st.ino }:${ st.size }:${ st.mtimeNs }`
             const mtime_ms = Number( st.mtimeNs / 1_000_000n )
             let meta = dir_cache.get( file_path )
-            if( !meta || meta.key !== key || now_ms - mtime_ms <= SEEN_RACY_WINDOW_MS ) {
+            if( !meta || meta.key !== key ) {
                 const value = JSON.parse( readFileSync( file_path, `utf8` ) )
                 const at = Date.parse( value?.updated_at )
                 meta = {
@@ -97,7 +97,9 @@ export const threads_seen_in_repo = ( repo_key, { directory = WEB_BRIDGE_DIR } =
                     thread_id: value?.thread_id ?? null,
                     at: Number.isNaN( at ) ? NaN : at,
                 }
-                dir_cache.set( file_path, meta )
+                // Gate cache insertion on the racy-mtime window so same-tick in-place writes never poison it
+                if( now_ms - mtime_ms > SEEN_RACY_WINDOW_MS ) dir_cache.set( file_path, meta )
+                else dir_cache.delete( file_path )
             }
             if( meta.workspace !== repo_key || !meta.thread_id || Number.isNaN( meta.at ) ) continue
             seen.set( meta.thread_id, Math.max( meta.at, seen.get( meta.thread_id ) ?? -Infinity ) )

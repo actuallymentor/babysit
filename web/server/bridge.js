@@ -414,11 +414,18 @@ export class BridgeStore {
 
         const key = stat_key( details )
         const cached = this.state_cache.get( filename )
-        if( cached && cached.key === key && now_ms - mtime_ms > RACY_MTIME_WINDOW_MS ) return cached
+        // Only entries cached after the 50ms racy-mtime window enter state_cache,
+        // preventing same-tick in-place test writes from poisoning future reads.
+        if( cached && cached.key === key ) return cached
 
         const state = normalize_state( JSON.parse( readFileSync( path, `utf8` ) ) )
+        if( !state ) {
+            this.state_cache.delete( filename )
+            return null
+        }
         const entry = { key, state, summary: state_summary( state ) }
-        this.state_cache.set( filename, entry )
+        if( now_ms - mtime_ms > RACY_MTIME_WINDOW_MS ) this.state_cache.set( filename, entry )
+        else this.state_cache.delete( filename )
         return entry
     }
 
@@ -472,10 +479,13 @@ export class BridgeStore {
             }
 
             const key = stat_key( details )
-            if( !this.usage_cache || this.usage_cache.key !== key || now_ms - mtime_ms <= RACY_MTIME_WINDOW_MS ) {
-                this.usage_cache = { key, raw: JSON.parse( readFileSync( path, `utf8` ) ) }
+            if( this.usage_cache && this.usage_cache.key === key ) {
+                return normalize_account_usage( this.usage_cache.raw, age_ms )
             }
-            return normalize_account_usage( this.usage_cache.raw, age_ms )
+            const raw = JSON.parse( readFileSync( path, `utf8` ) )
+            if( now_ms - mtime_ms > RACY_MTIME_WINDOW_MS ) this.usage_cache = { key, raw }
+            else this.usage_cache = null
+            return normalize_account_usage( raw, age_ms )
         } catch {
             this.usage_cache = null
             return null
@@ -882,12 +892,16 @@ export class BridgeStore {
             const key = stat_key( details )
             const mtime_ms = stat_mtime_ms( details )
             const cached = this.published_cache.get( path )
-            if( cached && cached.key === key && Date.now() - mtime_ms > RACY_MTIME_WINDOW_MS ) return cached.parsed
+            if( cached && cached.key === key ) return cached.parsed
 
             const parsed = JSON.parse( readFileSync( path, `utf8` ) )
             const valid = parsed?.protocol === PROTOCOL ? parsed : null
-            if( this.published_cache.size >= 256 ) this.published_cache.clear()
-            this.published_cache.set( path, { key, parsed: valid } )
+            if( Date.now() - mtime_ms > RACY_MTIME_WINDOW_MS ) {
+                if( this.published_cache.size >= 256 ) this.published_cache.clear()
+                this.published_cache.set( path, { key, parsed: valid } )
+            } else {
+                this.published_cache.delete( path )
+            }
             return valid
         } catch {
             // Gone or unreadable: a later oversize is news again

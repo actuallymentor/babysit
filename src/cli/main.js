@@ -3,7 +3,6 @@ import pkg from '../../package.json' with { type: 'json' }
 
 import { statSync } from 'fs'
 
-import { log } from '../utils/log.js'
 import { wants_help } from './help_topics.js'
 import { time_phase_sync } from '../utils/timing.js'
 import { detect_mode } from '../utils/platform.js'
@@ -17,9 +16,10 @@ const is_directory = path => {
     }
 }
 
-// Inline resume-listing predicate so main.js doesn't eagerly import resume.js + start.js
+// Inline resume-listing predicate matching src/cli/resume.js so main.js doesn't
+// eagerly import resume.js + start.js
 const is_resume_listing = cmd => Boolean(
-    cmd?.verb === `resume` && !cmd.agent && !cmd.resume_id && !cmd.flags?.last
+    cmd?.verb === `resume` && !cmd.agent && !cmd.session_id
 )
 
 // Registry `quiet`: machine-run (monitor, boot recovery, scripted `mode`) or
@@ -127,8 +127,10 @@ const main = async () => {
         return
     }
 
-    // Host commands share the container's ~/.babysitrc setup (API keys)
+    // Host commands share the container's ~/.babysitrc setup (API keys, BABYSIT_DEBUG).
+    // Import log.js AFTER boot_babysitrc so BABYSIT_DEBUG/LOG_LEVEL from ~/.babysitrc take effect.
     await import( '../boot_babysitrc.js' )
+    const { log } = await import( '../utils/log.js' )
 
     // Keep the container helper and full CLI's syntax identical for in-session commands
     const [ word, ...rest ] = process.argv.slice( 2 )
@@ -238,7 +240,8 @@ const main = async () => {
 }
 
 // Run
-main().catch( e => {
+main().catch( async e => {
+    const { log } = await import( '../utils/log.js' )
     log.error( e.message )
     process.exit( 1 )
 } )

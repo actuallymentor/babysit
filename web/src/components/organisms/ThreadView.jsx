@@ -581,8 +581,11 @@ export function ThreadView( { thread_id } ) {
         modal_ref.current = modal
     }, [ modal ] )
 
+    const has_status = use_store( state => Boolean( state.snapshot?.status ) )
     // The detail has the queue items, plan and last reply; the summary is fresher for state
-    const session = summary_session && merge_session( summary_session, detail?.session )
+    const detail_session = detail?.session || null
+    const session = useMemo( () => summary_session && merge_session( summary_session, detail_session ), [ summary_session, detail_session ] )
+    const clear_answer = useCallback( () => set_ui( { answer: null } ), [] )
     // Side chat: kept while the modal is closed, outdated once the thread
     // makes real progress (a plan step, a finished turn, needing you or getting stuck)
     // A saved prompt change counts too (on monitors that read it): Outdated offers a report with the new prompt
@@ -741,7 +744,8 @@ export function ThreadView( { thread_id } ) {
     const muted_patterns = useMemo( () => effective_muted( model.prefs, model.fleet ), [ model.prefs, model.fleet ] )
 
     if( !row && !closed && !doc ) {
-        if( thread?.error || model.rows.length || model.history.length ) return <Body>
+        // Wait for live session status before concluding a thread is missing (eager fleet may arrive first)
+        if( thread?.error || has_status && ( model.rows.length || model.history.length ) ) return <Body>
             { !desktop && <Back aria-label="Back to threads" to="/threads"><ChevronLeft aria-hidden="true" strokeWidth={ 1.5 } /></Back> }
             <Notice $error role="alert">This thread is not live and not in history. It may have been closed long ago.</Notice>
         </Body>
@@ -892,7 +896,7 @@ export function ThreadView( { thread_id } ) {
                 <Composer
                     answer={ answer }
                     chip={ queue_known && <QueueChip open={ queue_open && queued } queue={ queue } session={ session } toggle={ () => set_queue_open( !queue_open ) } /> }
-                    clear_answer={ () => set_ui( { answer: null } ) }
+                    clear_answer={ clear_answer }
                     history={ history }
                     key={ thread_id }
                     session={ session }

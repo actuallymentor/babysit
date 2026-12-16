@@ -300,7 +300,7 @@ function BubbleText( { text } ) {
         return () => observer.disconnect()
     }, [ text, clamped, maybe_long ] )
     return <div>
-        <p data-clamped={ clamped } ref={ ref }>{ text }</p>
+        <p data-clamped={ maybe_long && clamped } ref={ ref }>{ text }</p>
         { long && <button aria-expanded={ !clamped } onClick={ () => set_clamped( !clamped ) } type="button">{ clamped ? `Show more` : `Show less` }</button> }
     </div>
 }

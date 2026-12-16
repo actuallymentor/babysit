@@ -655,9 +655,11 @@ export const create_web_bridge = ( {
         if( !force && semantic === last_written_body && now_ms - last_written_at < STATE_HEARTBEAT_MS ) {
             return true
         }
+        const wrote = write_atomic_json( state_path, doc )
+        // Record last-written markers only after the atomic write succeeds
         last_written_body = semantic
         last_written_at = now_ms
-        return write_atomic_json( state_path, doc )
+        return wrote
     }
 
     const publish_result = ( request_id, status, message ) => {

@@ -219,8 +219,10 @@ const accept_sessions = data => {
 const accept_host = async names => {
     try {
         accept( await load_host_files( names ) )
+        return true
     } catch ( error ) {
         if( error.status_code !== 401 ) set_state( { stale: true } )
+        return false
     }
 }
 
@@ -230,19 +232,25 @@ const start_stream = () => {
 
     let opened = false
     let snapshots_seen = 0
+    let eager_host_ok = false
+    let eager_host_done = false
     source = new EventSource( `/api/stream` )
     const on = ( type, handler ) => source.addEventListener( type, event => handler( JSON.parse( event.data || `{}` ) ) )
 
     // Start host-file fetches immediately in parallel with opening the SSE stream
     // so cold load doesn't wait a full round-trip for the first `snapshot` event.
-    accept_host( [ `fleet`, `asks`, `prefs`, `results`, `artifacts` ] )
+    accept_host( [ `fleet`, `asks`, `prefs`, `results`, `artifacts` ] ).then( ok => {
+        eager_host_ok = ok
+        eager_host_done = true
+    } )
 
     // snapshot: sessions inline, host files by marker; host: names that moved
     on( `snapshot`, data => {
         snapshots_seen += 1
         accept_sessions( data )
-        // First snapshot's host files were already kicked off above; reconnects still refetch
-        if( snapshots_seen > 1 ) {
+        // Skip refetch on the initial snapshot only if the eager boot fetch succeeded (or is still in flight);
+        // retry on transient failure or any subsequent SSE reconnect.
+        if( snapshots_seen > 1 || eager_host_done && !eager_host_ok ) {
             accept_host( Object.keys( data.host || {} ).length ? Object.keys( data.host ) : [ `fleet`, `asks`, `prefs`, `results`, `artifacts` ] )
         }
         for( const thread_id of thread_watchers.keys() ) refresh_thread( thread_id )
@@ -294,12 +302,18 @@ export const start_live = () => {
         retry_outbox()
         poll()
     } )
-    // Only poll on tab focus when SSE isn't live (or is stale): avoids a burst of
-    // redundant HTTP requests on every Alt-Tab when EventSource is already pushing updates.
+    // Only poll on tab focus when SSE isn't live, is stale, or the tab was hidden
+    // long enough (>30s) that a laptop sleep / mobile suspend may have left a half-open socket.
+    let hidden_at = 0
     document.addEventListener( `visibilitychange`, () => {
-        if( document.visibilityState !== `visible` ) return
+        if( document.visibilityState !== `visible` ) {
+            hidden_at = Date.now()
+            return
+        }
+        const slept = hidden_at > 0 && Date.now() - hidden_at > 30_000
+        hidden_at = 0
         const sse_healthy = state.transport === `sse` && !state.stale && source?.readyState === EventSource.OPEN
-        if( !sse_healthy ) poll()
+        if( !sse_healthy || slept ) poll()
     } )
 
 }
@@ -311,8 +325,12 @@ const set_thread = ( thread_id, patch ) => set_state( { threads: { ...state.thre
 /** Fetch one thread document; keeps the old copy on failure. */
 export const refresh_thread = async thread_id => {
     try {
-        set_thread( thread_id, { doc: await load_thread( thread_id ), error: null, stale: false } )
+        const doc = await load_thread( thread_id )
+        // Don't resurrect an unwatched thread that was already LRU-evicted while in flight
+        if( !thread_watchers.has( thread_id ) && !thread_lru.includes( thread_id ) ) return
+        set_thread( thread_id, { doc, error: null, stale: false } )
     } catch ( error ) {
+        if( !thread_watchers.has( thread_id ) && !thread_lru.includes( thread_id ) ) return
         set_thread( thread_id, { error, stale: false } )
     }
 }
@@ -617,16 +635,17 @@ const apply_snooze = ( snooze = {}, changes = {} ) => {
 }
 
 const DEFAULT_PREFS = normalize_prefs( null )
-let prefs_memo = { base: null, patch: null, result: DEFAULT_PREFS }
+let prefs_memo = { base: null, patch: null, expires_at: Infinity, result: DEFAULT_PREFS }
 
 /** Effective preferences: host copy plus local patches the host has not echoed yet. */
 export const select_prefs = current => {
     const base = current.snapshot?.prefs || DEFAULT_PREFS
     const raw_patch = current.prefs_patch
-    if( prefs_memo.base === base && prefs_memo.patch === raw_patch ) return prefs_memo.result
+    const now_ms = Date.now()
+    if( prefs_memo.base === base && prefs_memo.patch === raw_patch && now_ms < prefs_memo.expires_at ) return prefs_memo.result
 
     const { at, rev, ...patch } = raw_patch
-    const recent = at && Date.now() - at < 30_000
+    const recent = Boolean( at && now_ms - at < 30_000 )
     // Ours until the host publishes the rev that carries it
     const fresh = recent && ( base.rev || 0 ) < ( rev || 0 )
     // Notes retire per entry (other writers bump rev without echoing ours); the rest by rev
@@ -640,7 +659,7 @@ export const select_prefs = current => {
         result = normalize_prefs( { ...base, ...patch, notes, view: { ...base.view, ...patch.view }, sections: merge_sections( base.sections, patch.sections ), snooze: apply_snooze( base.snooze, patch.snooze ) } )
     }
 
-    prefs_memo = { base, patch: raw_patch, result }
+    prefs_memo = { base, patch: raw_patch, expires_at: recent ? at + 30_000 : Infinity, result }
     return result
 }
 

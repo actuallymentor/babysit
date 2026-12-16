@@ -27,13 +27,14 @@ const SIMPLE_ASSIGNMENT = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(?:'([^']*
  */
 const parse_simple_babysitrc = text => {
 
-    const pairs = []
+    // Collapse repeated assignments (last wins) to match bash `env -0` semantics
+    const pairs = new Map()
     for( const raw_line of text.split( /\r?\n/ ) ) {
         const trimmed = raw_line.trim()
         if( !trimmed || trimmed.startsWith( `#` ) ) continue
         const match = raw_line.match( SIMPLE_ASSIGNMENT )
         if( !match ) return null
-        pairs.push( [ match[ 1 ], match[ 2 ] ?? match[ 3 ] ?? `` ] )
+        pairs.set( match[ 1 ], match[ 2 ] ?? match[ 3 ] ?? `` )
     }
     return pairs
 

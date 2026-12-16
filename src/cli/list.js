@@ -169,21 +169,16 @@ export const observe_session_activity = async ( sessions, stored_sessions, {
     const before = await Promise.all( sessions.map( sample ) )
 
     // Explicit pane controls (interrupt hint, approval dialog, known footer) are
-    // decisive on the first capture — only wait 1s when at least one live pane
-    // is ambiguous and needs motion-vs-stillness comparison.
-    const needs_second_sample = sessions.some( ( session, index ) => {
-        if( session.exited || before[ index ] === null ) return false
-        const agent = by_tmux.get( session.name )?.agent
-        return agent_activity( before[ index ], agent ) === null
+    // decisive on the first capture — compute once per pane and skip the 1s wait
+    // when every live pane already has a decisive status.
+    const first_status = sessions.map( ( session, index ) => {
+        if( session.exited ) return `exited`
+        if( before[ index ] === null ) return `unknown`
+        return agent_activity( before[ index ], by_tmux.get( session.name )?.agent )
     } )
 
-    if( !needs_second_sample ) {
-        return sessions.map( ( session, index ) => {
-            if( session.exited ) return { ...session, agent_status: `exited` }
-            if( before[ index ] === null ) return { ...session, agent_status: `unknown` }
-            const agent = by_tmux.get( session.name )?.agent
-            return { ...session, agent_status: agent_activity( before[ index ], agent ) }
-        } )
+    if( first_status.every( status => status !== null ) ) {
+        return sessions.map( ( session, index ) => ( { ...session, agent_status: first_status[ index ] } ) )
     }
 
     await wait( 1_000 )

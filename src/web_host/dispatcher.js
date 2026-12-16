@@ -645,6 +645,7 @@ export const create_dispatcher = ( {
             // Still answer, so the client sees why; never overwrite a real receipt
             if( begin_receipt( request_id, { kind: request?.kind || `invalid` }, receipt_options ).fresh ) {
                 finish_receipt( request_id, { status: `failed`, message: first_line( error ) }, receipt_options )
+                results_dirty = true
             }
             return
         }
