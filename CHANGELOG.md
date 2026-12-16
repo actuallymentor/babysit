@@ -5,7 +5,7 @@
 ### Fixed
 - Antigravity: subagents or background tasks still running after the turn ends read `waiting`, not `idle` (`· N subagent(s)` / `· N task(s)` footer, `● Agent(…)` / `● […] running` panel rows)
 - Antigravity: model readback works while subagents run (`· N subagent(s)` footer)
-- Watchdog: check-in back-off works for Antigravity; its bullet-less `idle` reply is read from above the composer, never from the subagent panel
+- Watchdog: check-in back-off works for Antigravity (bullet-less replies) and for Claude while subagents run (`● main` agent list below the composer no longer counts as the last reply)
 
 ## 2.44.3 — 2026-12-11
 

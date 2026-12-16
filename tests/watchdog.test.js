@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, it, expect } from 'bun:test'
 import { create_watchdog, replied_idle, CHECK_IN_NUDGE, WATCHDOG_NUDGE } from '../src/babysit/watchdog.js'
 import { build_judge_prompt, judge_session, parse_verdict } from '../src/babysit/judge.js'
@@ -402,8 +404,21 @@ describe( `replied_idle`, () => {
         expect( replied_idle( agy( [ `  Idle.` ] ), `antigravity` ) ).toBe( true )
         expect( replied_idle( agy( [ `  Two workers alive, idle otherwise.` ], [ worker ] ), `antigravity` ) ).toBe( false )
         expect( replied_idle( agy( [ `  Status:`, `  idle` ] ), `antigravity` ) ).toBe( false )
-        // The generic bullet rule would read the panel row; agy never matches it
-        expect( replied_idle( agy( [ `  idle` ], [ worker ] ) ) ).toBe( false )
+        // Every paragraph since the turn's last step counts; a step row right above is fine
+        expect( replied_idle( [ `● Ran (ps)`, ``, `  Killed a stale worker.`, ``, `  idle`, rule, `>`, rule, `?` ].join( `\n` ), `antigravity` ) ).toBe( false )
+        expect( replied_idle( [ `● Ran (ps)`, `▸ Thought for 3s`, `  idle`, rule, `>`, rule, `?` ].join( `\n` ), `antigravity` ) ).toBe( true )
+        // A prompt's wrapped rows are not a reply
+        expect( replied_idle( [ `> say idle`, `  when done`, rule, `>`, rule, `?` ].join( `\n` ), `antigravity` ) ).toBe( false )
+        // Live: the real check-in prompt answered after a `ps` audit (agy 1.5.32, custom statusLine)
+        const live = readFileSync( join( import.meta.dir, `fixtures/antigravity/check-in-idle-1.5.32.txt` ), `utf8` )
+        expect( replied_idle( live, `antigravity` ) ).toBe( true )
+        expect( replied_idle( live, `agy` ) ).toBe( true )
+    } )
+
+    it( `ignores Claude's agent list below the composer`, () => {
+        const screen = [ `● idle`, `────`, `❯ `, `────`, `  ⏵⏵ bypass permissions on · ← for agents`, `  ● main`, `  ◯ general-purpose  Checking MTU   2m 59s` ].join( `\n` )
+        expect( replied_idle( screen, `claude` ) ).toBe( true )
+        expect( replied_idle( screen.replace( `● idle`, `● Two jobs alive.` ), `claude` ) ).toBe( false )
     } )
 
 } )
@@ -454,13 +469,23 @@ describe( `check-in back-off`, () => {
         const harness = make_watchdog( { agent: `antigravity` } )
         const rule = `─`.repeat( 80 )
         const idle = [ `> check in`, ``, `  idle`, ``, rule, `>`, rule, `  ● Agent(self: Worker) · Gemini 4 Neon  Working · 20m`, rule, `? for shortcuts      Gemini 4 Neon · high · 1 subagent(s)` ].join( `\n` )
-        await check_in( harness, 900, idle )
-        // A second check-in needs 30 min now: 15 min is not enough
+        expect( await check_in( harness, 900, idle ) ).toBe( CHECK_IN_NUDGE )
+        // A second check-in needs 30 min now: 15 min is not enough, 30 is
         harness.watchdog.observe( `waiting`, idle )
         harness.clock.now += 900_000
         harness.watchdog.observe( `waiting`, idle )
         await settle()
         expect( await harness.watchdog.take( `waiting` ) ).toBeNull()
+        harness.clock.now += 900_000
+        harness.watchdog.observe( `waiting`, idle )
+        await settle()
+        expect( await harness.watchdog.take( `waiting` ) ).toBe( CHECK_IN_NUDGE )
+
+        // A real answer starts over at 15 min
+        const busy = idle.replace( `  idle`, `  Restarted the stuck worker.` )
+        harness.watchdog.observe( `running`, `` )
+        harness.watchdog.observe( `waiting`, busy )
+        expect( await check_in( harness, 900, busy ) ).toBe( CHECK_IN_NUDGE )
     } )
 
     it( `never waits more than 4x`, async () => {

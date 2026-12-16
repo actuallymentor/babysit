@@ -1,7 +1,7 @@
 /**
  * Antigravity screen knowledge: activity, owned pickers, composer drafts and
  * the native `/model <slug>` and `/effort <level>` commands. Strings observed
- * on agy 1.5.26–1.5.29; the shared loops live in src/babysit/activity.js and
+ * on agy 1.5.26–1.5.32; the shared loops live in src/babysit/activity.js and
  * src/control/terminal.js.
  */
 import { pane_tail, unsupported, wait_for } from '../../control/terminal_kit.js'
@@ -145,8 +145,11 @@ const activity = ( { screen } ) => {
 }
 
 /**
- * The last reply paragraph above the composer, trimmed, or null. agy prints
- * replies as plain indented text (no `●` bullet): `> question`, blank, `  idle`.
+ * The agent's last reply above the composer, trimmed, or null. agy prints
+ * replies as plain indented text (no `●` bullet), after the column-0 row that
+ * ends the turn's last step: `> prompt`, `● Ran (…)`, `▸ Thought for 3s`.
+ * Every paragraph since that row counts, so `Fixed it.` + `idle` is no bare idle.
+ * A `> prompt`'s own wrapped rows hug it with no blank between: not a reply.
  * The panel below the composer (subagents, tasks) never counts.
  * @param {string} screen - ANSI-free pane capture
  * @returns {string|null}
@@ -155,13 +158,11 @@ const last_reply = screen => {
     const view = layout( screen )
     if( !view?.anchored ) return null
     const above = view.rows.slice( 0, view.box.top )
-    const end = above.findLastIndex( row => row.trim() )
-    if( end < 0 ) return null
-    const start = above.slice( 0, end ).findLastIndex( row => !row.trim() ) + 1
-    const paragraph = above.slice( start, end + 1 )
-    // A user turn (`> …`) or a tool row (`● …`) is not a reply
-    if( !paragraph.every( row => /^\s/.test( row ) ) ) return null
-    return paragraph.map( row => row.trim() ).join( `\n` )
+    const step = above.findLastIndex( row => /^\S/.test( row ) )
+    let reply = above.slice( step + 1 )
+    if( /^>/.test( above[ step ] || `` ) ) reply = reply.slice( reply.findIndex( row => !row.trim() ) + 1 || reply.length )
+    const text = reply.map( row => row.trim() ).join( `\n` ).trim()
+    return text || null
 }
 
 // The pickers Babysit may open: title plus the native `Keyboard:` footer

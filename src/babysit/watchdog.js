@@ -13,22 +13,26 @@ const MAX_BACKOFF_STEPS = 3
 
 const BARE_IDLE = /^idle\.?$/i
 
+// Default reply reader: the last bullet line (an assistant message or a tool
+// call) above the composer (`❯`, `›`), bullet stripped. Rows under the composer
+// are controls, like Claude's `● main` agent list, never replies
+const last_bullet = screen => {
+    const rows = screen.split( `\n` )
+    const composer = rows.findLastIndex( row => /^\s*[❯›]/.test( row ) )
+    const bullet = rows.slice( 0, composer < 0 ? rows.length : composer ).slice( -25 ).map( row => row.trim() ).findLast( row => /^[●•⏺]/.test( row ) )
+    return bullet?.replace( /^[●•⏺]\s*/, `` ) ?? null
+}
+
 /**
  * Whether the agent's last message is a bare "idle". An adapter whose replies
- * carry no bullet reads its own (`screen.last_reply`, Antigravity); otherwise
- * the last bullet line (an assistant message or a tool call) must say only that.
+ * carry no bullet reads its own (`screen.last_reply`, Antigravity).
  * @param {string} screen - Visible pane text, ANSI stripped
  * @param {string} [agent] - Native agent name
  * @returns {boolean}
  */
 export const replied_idle = ( screen, agent ) => {
-
-    const own = get_agent( agent )?.screen?.last_reply
-    if( own ) return BARE_IDLE.test( own( String( screen ) ) ?? `` )
-
-    const bullet = String( screen ).split( `\n` ).slice( -25 ).map( line => line.trim() ).filter( line => /^[●•⏺]/.test( line ) ).at( -1 )
-    return /^[●•⏺]\s*idle\.?$/i.test( bullet || `` )
-
+    const read = get_agent( agent )?.screen?.last_reply ?? last_bullet
+    return BARE_IDLE.test( read( String( screen ) )?.trim() ?? `` )
 }
 
 /**
