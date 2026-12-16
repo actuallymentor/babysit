@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { brotliCompressSync, constants as zlib_constants, gzipSync } from 'node:zlib'
@@ -36,7 +36,7 @@ const accepts_encoding = ( request, name ) => {
     if( typeof header !== `string` ) return false
     for( const part of header.split( `,` ) ) {
         const [ token, ...params ] = part.trim().toLowerCase().split( `;` )
-        if( token !== name ) continue
+        if( token.trim() !== name ) continue
         const q_param = params.find( p => p.trim().startsWith( `q=` ) )
         if( q_param && Number.parseFloat( q_param.trim().slice( 2 ) ) === 0 ) return false
         return true
@@ -181,14 +181,25 @@ const static_path = ( pathname, static_dir ) => {
 }
 
 const read_static_asset = asset_path => {
-    const details = statSync( asset_path, { bigint: true } )
+    let details
+    try {
+        details = statSync( asset_path, { bigint: true } )
+    } catch {
+        return null
+    }
     if( !details.isFile() ) return null
     const key = `${ details.ino }:${ details.size }:${ details.mtimeNs }`
     const mtime_ms = Number( details.mtimeNs / 1_000_000n )
     const cached = STATIC_CACHE.get( asset_path )
     if( cached && cached.key === key ) return cached
 
-    const raw = readFileSync( asset_path )
+    let raw
+    try {
+        raw = readFileSync( asset_path )
+    } catch {
+        STATIC_CACHE.delete( asset_path )
+        return null
+    }
     const entry = {
         key,
         // Weak ETag is valid across content-coding variants (RFC 9110 §8.8.3.3)
@@ -209,20 +220,17 @@ const read_static_asset = asset_path => {
 
 const serve_static = ( request, response, pathname, config ) => {
     const requested_path = static_path( pathname, config.static_dir )
-    let asset_path = null
-    if( requested_path ) {
-        try {
-            if( statSync( requested_path ).isFile() ) asset_path = requested_path
-        } catch { /* fall back to index.html */ }
+    let asset_path = requested_path
+    let asset = requested_path ? read_static_asset( requested_path ) : null
+    if( !asset ) {
+        asset_path = resolve( config.static_dir, `index.html` )
+        asset = read_static_asset( asset_path )
     }
-    if( !asset_path ) asset_path = resolve( config.static_dir, `index.html` )
-    if( !existsSync( asset_path ) ) return text( response, 404, `Not found` )
+    if( !asset ) return text( response, 404, `Not found` )
 
     const extension = extname( asset_path )
     const is_html = extension === `.html`
     const is_mutable = MUTABLE_STATIC_FILES.has( basename( asset_path ) )
-    const asset = read_static_asset( asset_path )
-    if( !asset ) return text( response, 404, `Not found` )
 
     const compressible = COMPRESSIBLE_EXTENSIONS.has( extension ) && asset.raw.length >= COMPRESS_MIN_BYTES
     const base_headers = {

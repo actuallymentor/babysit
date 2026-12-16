@@ -748,9 +748,9 @@ export const create_dispatcher = ( {
             // avoiding 50+ receipt stat/read/parse calls every idle 1s tick.
             const now_ms = now()
             if( results_dirty || now_ms - results_published_at >= RESULTS_REFRESH_MS ) {
+                publish_results( results_body( host_root, running ) )
                 results_dirty = false
                 results_published_at = now_ms
-                publish_results( results_body( host_root, running ) )
             }
             return claimed.length
 

@@ -234,6 +234,7 @@ const start_stream = () => {
     let snapshots_seen = 0
     let eager_host_ok = false
     let eager_host_done = false
+    let initial_hosts = null
     source = new EventSource( `/api/stream` )
     const on = ( type, handler ) => source.addEventListener( type, event => handler( JSON.parse( event.data || `{}` ) ) )
 
@@ -242,16 +243,20 @@ const start_stream = () => {
     accept_host( [ `fleet`, `asks`, `prefs`, `results`, `artifacts` ] ).then( ok => {
         eager_host_ok = ok
         eager_host_done = true
+        // If snapshot already arrived while this eager fetch was in flight and failed, retry once now
+        if( !ok && initial_hosts ) accept_host( initial_hosts )
     } )
 
     // snapshot: sessions inline, host files by marker; host: names that moved
     on( `snapshot`, data => {
         snapshots_seen += 1
         accept_sessions( data )
+        const host_names = Object.keys( data.host || {} ).length ? Object.keys( data.host ) : [ `fleet`, `asks`, `prefs`, `results`, `artifacts` ]
+        if( snapshots_seen === 1 ) initial_hosts = host_names
         // Skip refetch on the initial snapshot only if the eager boot fetch succeeded (or is still in flight);
         // retry on transient failure or any subsequent SSE reconnect.
         if( snapshots_seen > 1 || eager_host_done && !eager_host_ok ) {
-            accept_host( Object.keys( data.host || {} ).length ? Object.keys( data.host ) : [ `fleet`, `asks`, `prefs`, `results`, `artifacts` ] )
+            accept_host( host_names )
         }
         for( const thread_id of thread_watchers.keys() ) refresh_thread( thread_id )
     } )
@@ -328,10 +333,10 @@ export const refresh_thread = async thread_id => {
         const doc = await load_thread( thread_id )
         // Don't resurrect an unwatched thread that was already LRU-evicted while in flight
         if( !thread_watchers.has( thread_id ) && !thread_lru.includes( thread_id ) ) return
-        set_thread( thread_id, { doc, error: null, stale: false } )
+        set_thread( thread_id, { doc, error: null, stale: !thread_watchers.has( thread_id ) } )
     } catch ( error ) {
         if( !thread_watchers.has( thread_id ) && !thread_lru.includes( thread_id ) ) return
-        set_thread( thread_id, { error, stale: false } )
+        set_thread( thread_id, { error, stale: !thread_watchers.has( thread_id ) } )
     }
 }
 

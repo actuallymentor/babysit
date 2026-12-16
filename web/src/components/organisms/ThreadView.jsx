@@ -742,6 +742,8 @@ export function ThreadView( { thread_id } ) {
         typing: live_typing,
     } : null, [ working, agent_name, active_index, plan.length, active_text, live_started_at, live_session_id, live_typing ] )
     const muted_patterns = useMemo( () => effective_muted( model.prefs, model.fleet ), [ model.prefs, model.fleet ] )
+    const toggle_queue = useCallback( () => set_queue_open( open => !open ), [ set_queue_open ] )
+    const queue_chip = useMemo( () => queue_known && <QueueChip open={ queue_open && queued } queue={ queue } session={ session } toggle={ toggle_queue } />, [ queue_known, queue_open, queued, queue, session, toggle_queue ] )
 
     if( !row && !closed && !doc ) {
         // Wait for live session status before concluding a thread is missing (eager fleet may arrive first)
@@ -895,7 +897,7 @@ export function ThreadView( { thread_id } ) {
                 { queue_open && queued && <QueuePanel close={ () => set_queue_open( false ) } queue={ queue } session={ session } thread_id={ thread_id } /> }
                 <Composer
                     answer={ answer }
-                    chip={ queue_known && <QueueChip open={ queue_open && queued } queue={ queue } session={ session } toggle={ () => set_queue_open( !queue_open ) } /> }
+                    chip={ queue_chip }
                     clear_answer={ clear_answer }
                     history={ history }
                     key={ thread_id }

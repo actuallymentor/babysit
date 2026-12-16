@@ -54,8 +54,8 @@ const ACCOUNT_USAGE_CHECK_MS = 60_000
 // One tmux listing per this long feeds the watch-style fields (recency, unread, idle list)
 const LISTING_REFRESH_MS = 2_000
 // Idle state-file heartbeat cap: skips redundant 64 KB atomic rewrites while
-// staying comfortably below the web server's heartbeat TTL (15s prod, 5s tests).
-const STATE_HEARTBEAT_MS = 3_500
+// staying safely below even the 3s heartbeat TTL used in web-bridge E2E tests.
+const STATE_HEARTBEAT_MS = 2_000
 
 // The `babysit watch` shortcuts a web request may trigger: space, e, f, r and rr
 const ACTIONS = new Set( [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ] )

@@ -209,9 +209,27 @@ export const sort_rows = ( rows, sort ) => [ ...rows ].sort( ( first, second ) =
     return second.recent_at - first.recent_at || first.name.localeCompare( second.name )
 } )
 
+const NESTED_ROW_CACHE = new WeakMap()
+
+const row_with_depth = ( row, depth ) => {
+    if( row.depth === depth ) return row
+    let by_depth = NESTED_ROW_CACHE.get( row )
+    if( !by_depth ) {
+        by_depth = new Map()
+        NESTED_ROW_CACHE.set( row, by_depth )
+    }
+    let wrapped = by_depth.get( depth )
+    if( !wrapped ) {
+        wrapped = { ...row, depth }
+        by_depth.set( depth, wrapped )
+    }
+    return wrapped
+}
+
 /**
  * Nest forks under their parent when the parent is in the same list.
  * Returns a flat list with a `depth` per row, parents before children.
+ * Preserves row object identity per `(row, depth)` so React.memo(ThreadRow) holds.
  */
 export const nest_forks = rows => {
     const ids = new Set( rows.map( row => row.thread_id ) )
@@ -221,7 +239,7 @@ export const nest_forks = rows => {
         if( parent && ids.has( parent ) && parent !== row.thread_id ) children.set( parent, [ ...children.get( parent ) || [], row ] )
     } )
     const nested = new Set( [ ...children.values() ].flat().map( row => row.thread_id ) )
-    const walk = ( row, depth ) => [ { ...row, depth }, ...( children.get( row.thread_id ) || [] ).flatMap( child => walk( child, depth + 1 ) ) ]
+    const walk = ( row, depth ) => [ row_with_depth( row, depth ), ...( children.get( row.thread_id ) || [] ).flatMap( child => walk( child, depth + 1 ) ) ]
     return rows.filter( row => !nested.has( row.thread_id ) ).flatMap( row => walk( row, 0 ) )
 }
 
