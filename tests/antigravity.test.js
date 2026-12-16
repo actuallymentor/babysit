@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { antigravity } from '../src/agents/antigravity.js'
 import { agy_oauth } from '../src/docker/assets/usage/credentials.mjs'
 import { composer_text, effort_labels } from '../src/agents/screens/antigravity.js'
-import { agent_activity } from '../src/babysit/activity.js'
+import { agent_activity, agent_status } from '../src/babysit/activity.js'
 import { model_from_screen } from '../src/agents/model_screen.js'
 import { decode_go_keyring, read_keychain_item } from '../src/credentials/keychain.js'
 import { add_antigravity_completion_hooks, antigravity_extra_mounts } from '../src/agents/setup.js'
@@ -135,18 +135,30 @@ describe( `antigravity screen`, () => {
         const native = ( count, row = `` ) => pane( ``, `${ row ? `${ row }\n${ RULE }\n` : `` }? for shortcuts      Gemini 4 Neon · high${ count }` )
         expect( agent_activity( native( ` · 1 subagent(s)` ), `antigravity` ) ).toBe( `waiting` )
         expect( agent_activity( native( ` · 3 task(s) · /tasks` ), `antigravity` ) ).toBe( `waiting` )
-        expect( agent_activity( native( ` · 0 subagent(s)` ), `antigravity` ) ).toBe( `idle` )
+        expect( agent_activity( native( ` · 0 subagent(s)` ), `antigravity` ) ).toBe( `idle` )  // shape assumed, not observed
         expect( agent_activity( native( ``, `  ● Agent(self: Gone) · Gemini 4 Neon  Done · 3m` ), `antigravity` ) ).toBe( `idle` )
         // A panel command quoting a count is not the footer
         expect( agent_activity( native( ``, `  ● [12:26:56] echo '· 2 task(s)' done` ), `antigravity` ) ).toBe( `idle` )
 
-        // A live turn outranks background work
-        const busy = [ `⣾  Generating...`, RULE, `>`, RULE, `  ● Agent(self: Worker) · Gemini 4 Neon  Working · 1m`, RULE, `esc to cancel      Gemini 4 Neon · high · 1 subagent(s)` ].join( `\n` )
-        expect( agent_activity( busy, `antigravity` ) ).toBe( `running` )
+        // Mixed counts, and the draft-time footer without `? for shortcuts`
+        expect( agent_activity( native( ` · 1 task(s) · /tasks · 2 subagent(s)` ), `antigravity` ) ).toBe( `waiting` )
+        expect( model_from_screen( `antigravity`, native( ` · 1 task(s) · /tasks · 2 subagent(s)` ) ) ).toBe( `Gemini 4 Neon` )
+        expect( agent_activity( pane( `draft`, `                    auto · Gemini 4 Neon · low · 1 subagent(s)` ), `antigravity` ) ).toBe( `waiting` )
+
+        // A live turn outranks background work: spinner or queue footer, no `esc to cancel`
+        // (the shared INTERRUPT scan would answer before the adapter runs)
+        const agent_row = `  ● Agent(self: Worker) · Gemini 4 Neon  Working · 1m`
+        const spinning = [ `⣾  Generating...`, RULE, `>`, RULE, agent_row, RULE, `? for shortcuts      Gemini 4 Neon · high · 1 subagent(s)` ].join( `\n` )
+        const queued = [ RULE, `>`, RULE, agent_row, RULE, `  Press up to edit queued messages      Gemini 4 Neon · high · 1 subagent(s)` ].join( `\n` )
+        for( const screen of [ spinning, queued ] ) expect( agent_activity( screen, `antigravity` ) ).toBe( `running` )
+
+        // Quiet for minutes: the panel still beats the pane-stability fallback
+        expect( agent_status( live, `antigravity`, 600 ) ).toBe( `waiting` )
 
         // A custom statusLine hides the count: panel rows decide (`done` row shape is assumed)
         const panel = row => pane( ``, `${ row }\n${ RULE }\nSTATUS` )
         expect( agent_activity( panel( `  ● Agent(self: Worker) · Gemini 4 Neon  Reading file · 2m01s` ), `antigravity` ) ).toBe( `waiting` )
+        expect( agent_activity( panel( `  ● Agent(research: Worker) · Gemini 4 Neon  Reading file · 2m01s` ), `antigravity` ) ).toBe( `waiting` )
         expect( agent_activity( panel( `  ● [12:26:56] sleep 45 running` ), `antigravity` ) ).toBe( `waiting` )
         expect( agent_activity( panel( `  ● [12:26:56] sleep 45 done` ), `antigravity` ) ).toBe( `idle` )
 

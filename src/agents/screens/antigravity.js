@@ -25,7 +25,8 @@ const composer_box = rows => {
     return null
 }
 
-// Task panel rows (`● [12:26:56] sleep 45 … running`) may sit below the composer
+// Panel rows below the composer: shell tasks (`● [12:26:56] sleep 45 … running`)
+// and subagents (`● Agent(self: X) · Gemini 4 Neon  Working · 15m25s`)
 const TASK_ROW = /^\s*●\s/
 
 // Pane tail wide enough for a draft, a tall task panel and the footer
@@ -100,18 +101,32 @@ const live_turn = view => {
 }
 const turn_signal = screen => live_turn( layout( screen ) )
 
+/**
+ * The native footer's right edge, the one grammar for model, effort and
+ * background work: `[auto · ]Gemini 4 Neon · high[ · 2 subagent(s)][ · 1 task(s) · /tasks]`.
+ * A custom statusLine replaces it (null).
+ * @param {string} row - One footer row
+ * @returns {{ model: string, effort: string, work: number }|null}
+ */
+const FOOTER_FIELDS = /^(\S.*?)\s+·\s+(low|medium|high|xhigh|max)((?:\s+·\s+\d+ (?:task|subagent)\(s\)(?:\s+·\s+\/tasks)?)*)$/
+const footer_fields = row => {
+    const match = row.trim().split( /\s{2,}/ ).at( -1 ).match( FOOTER_FIELDS )
+    if( !match ) return null
+    const [ , model, effort, counts ] = match
+    const work = [ ...counts.matchAll( /(\d+) (?:task|subagent)\(s\)/g ) ].reduce( ( sum, [ , n ] ) => sum + Number( n ), 0 )
+    return { model, effort, work }
+}
+
 // Background work after the turn ends lives only below the composer (gotcha 169).
-// The native footer counts it (`· 2 subagent(s)`, `· 1 task(s) · /tasks`) and
-// is the authority: finished rows leave the panel, but the count is exact. A
-// custom statusLine hides the count, so then the panel rows decide
-// (`● Agent(self: X) · Gemini 4 Neon  Reading file · 14m26s`, `● [12:26:56] sleep 45 running`)
-const NATIVE_FOOTER = /^\s*\? for shortcuts\b/
-const WORK_COUNT = /·\s*[1-9]\d*\s+(?:subagent|task)\(s\)\s*(?:·|$)/
-const WORK_ROW = /^\s*●\s+(?:Agent\(self: |\[\d{1,2}:\d{2}:\d{2}\]\s.*\brunning\s*$)/
+// The native footer counts it and is the authority: finished subagents leave the
+// panel and the count drops (live, 2 → 1). A custom statusLine hides the count,
+// so then the panel rows decide (a shell task row says `running` while it runs)
+const WORK_ROW = /^\s*●\s+(?:Agent\(|\[\d{1,2}:\d{2}:\d{2}\]\s.*\brunning\s*$)/
 
 const background_work = view => {
     if( !view?.anchored ) return false
-    if( view.footer.some( row => NATIVE_FOOTER.test( row ) ) ) return view.footer.some( row => WORK_COUNT.test( row ) )
+    const native = view.footer.map( footer_fields ).find( Boolean )
+    if( native ) return native.work > 0
     return view.panel.some( row => WORK_ROW.test( row ) )
 }
 
@@ -151,7 +166,7 @@ const fresh = ( before, screen, needle ) => {
 }
 
 // `<Family> · <effort>` at the footer's right edge (absent under a custom
-// statusLine); agy 1.5.29 appends `· N task(s) · /tasks` while tasks run
+// statusLine); background work appends `· N subagent(s)` / `· N task(s) · /tasks`
 const footer_reads = ( screen, family, effort ) => {
     const footer = screen.trimEnd().split( `\n` ).at( -1 ) || ``
     if( !footer.includes( `·` ) ) return null
@@ -222,4 +237,4 @@ export const antigravity_screen = {
     control,
 }
 
-export { composer_text, effort_labels, turn_signal }
+export { composer_text, effort_labels, footer_fields, turn_signal }
