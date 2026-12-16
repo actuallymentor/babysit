@@ -394,6 +394,18 @@ describe( `replied_idle`, () => {
         expect( replied_idle( `` ) ).toBe( false )
     } )
 
+    it( `reads Antigravity's bullet-less replies, not its subagent panel`, () => {
+        const rule = `─`.repeat( 80 )
+        const agy = ( reply, panel = [] ) => [ `> Status report`, ``, ...reply, ``, rule, `>`, rule, ...panel, ...panel.length ? [ rule ] : [], `? for shortcuts      Gemini 4 Neon · high` ].join( `\n` )
+        const worker = `  ● Agent(self: Worker) · Gemini 4 Neon  Working · 3m`
+        expect( replied_idle( agy( [ `  idle` ], [ worker ] ), `antigravity` ) ).toBe( true )
+        expect( replied_idle( agy( [ `  Idle.` ] ), `antigravity` ) ).toBe( true )
+        expect( replied_idle( agy( [ `  Two workers alive, idle otherwise.` ], [ worker ] ), `antigravity` ) ).toBe( false )
+        expect( replied_idle( agy( [ `  Status:`, `  idle` ] ), `antigravity` ) ).toBe( false )
+        // The generic bullet rule would read the panel row; agy never matches it
+        expect( replied_idle( agy( [ `  idle` ], [ worker ] ) ) ).toBe( false )
+    } )
+
 } )
 
 describe( `check-in back-off`, () => {
@@ -436,6 +448,19 @@ describe( `check-in back-off`, () => {
         await check_in( harness, 900, `● idle\n❯ ` )
         await check_in( harness, 1_800, `● Killed two stale shells.\n❯ ` )
         expect( await check_in( harness, 900, `● idle\n❯ ` ) ).toBe( CHECK_IN_NUDGE )
+    } )
+
+    it( `backs off for Antigravity, whose replies carry no bullet`, async () => {
+        const harness = make_watchdog( { agent: `antigravity` } )
+        const rule = `─`.repeat( 80 )
+        const idle = [ `> check in`, ``, `  idle`, ``, rule, `>`, rule, `  ● Agent(self: Worker) · Gemini 4 Neon  Working · 20m`, rule, `? for shortcuts      Gemini 4 Neon · high · 1 subagent(s)` ].join( `\n` )
+        await check_in( harness, 900, idle )
+        // A second check-in needs 30 min now: 15 min is not enough
+        harness.watchdog.observe( `waiting`, idle )
+        harness.clock.now += 900_000
+        harness.watchdog.observe( `waiting`, idle )
+        await settle()
+        expect( await harness.watchdog.take( `waiting` ) ).toBeNull()
     } )
 
     it( `never waits more than 4x`, async () => {

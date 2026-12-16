@@ -135,7 +135,8 @@ describe( `antigravity screen`, () => {
         const native = ( count, row = `` ) => pane( ``, `${ row ? `${ row }\n${ RULE }\n` : `` }? for shortcuts      Gemini 4 Neon · high${ count }` )
         expect( agent_activity( native( ` · 1 subagent(s)` ), `antigravity` ) ).toBe( `waiting` )
         expect( agent_activity( native( ` · 3 task(s) · /tasks` ), `antigravity` ) ).toBe( `waiting` )
-        expect( agent_activity( native( ` · 0 subagent(s)` ), `antigravity` ) ).toBe( `idle` )  // shape assumed, not observed
+        // agy drops finished counts rather than printing 0 (live 1.5.32); a 0 still reads idle
+        expect( agent_activity( native( ` · 0 subagent(s)` ), `antigravity` ) ).toBe( `idle` )
         expect( agent_activity( native( ``, `  ● Agent(self: Gone) · Gemini 4 Neon  Done · 3m` ), `antigravity` ) ).toBe( `idle` )
         // A panel command quoting a count is not the footer
         expect( agent_activity( native( ``, `  ● [12:26:56] echo '· 2 task(s)' done` ), `antigravity` ) ).toBe( `idle` )
@@ -155,7 +156,8 @@ describe( `antigravity screen`, () => {
         // Quiet for minutes: the panel still beats the pane-stability fallback
         expect( agent_status( live, `antigravity`, 600 ) ).toBe( `waiting` )
 
-        // A custom statusLine hides the count: panel rows decide (`done` row shape is assumed)
+        // A custom statusLine hides the count: panel rows decide. Finished rows leave
+        // the panel (live 1.5.32), so a non-running shell row is only a guard
         const panel = row => pane( ``, `${ row }\n${ RULE }\nSTATUS` )
         expect( agent_activity( panel( `  ● Agent(self: Worker) · Gemini 4 Neon  Reading file · 2m01s` ), `antigravity` ) ).toBe( `waiting` )
         expect( agent_activity( panel( `  ● Agent(research: Worker) · Gemini 4 Neon  Reading file · 2m01s` ), `antigravity` ) ).toBe( `waiting` )
@@ -166,6 +168,29 @@ describe( `antigravity screen`, () => {
         const quoted = [ `● Agent(self: Old) · Gemini 4 Neon  Done · 1m`, `  · 2 subagent(s)`, RULE, `>`, RULE, `? for shortcuts` ].join( `\n` )
         expect( agent_activity( quoted, `antigravity` ) ).toBe( `idle` )
 
+    } )
+
+    it( `follows live agy 1.5.32 background work from start to finish`, () => {
+
+        // 160 columns, native footer: `· 1 subagent(s) · 1 task(s) · /tasks`, then the task alone, then nothing
+        expect( agent_activity( fixture( `subagent-task-1.5.32.txt` ), `antigravity` ) ).toBe( `waiting` )
+        expect( model_from_screen( `antigravity`, fixture( `subagent-task-1.5.32.txt` ) ) ).toBe( `Gemini 4 Hydrogen` )
+        expect( agent_activity( fixture( `task-only-1.5.32.txt` ), `antigravity` ) ).toBe( `waiting` )
+        expect( agent_activity( fixture( `all-done-1.5.32.txt` ), `antigravity` ) ).toBe( `idle` )
+
+        // 80 columns under `/statusline echo MYSTATUS`: rows truncate mid-command, `running` survives
+        expect( agent_activity( fixture( `narrow-statusline-1.5.32.txt` ), `antigravity` ) ).toBe( `waiting` )
+
+    } )
+
+    it( `reads its last reply for the watchdog's bare-idle check`, () => {
+        const reply = antigravity.screen.last_reply
+        expect( reply( fixture( `idle-reply-1.5.32.txt` ) ) ).toBe( `idle` )
+        expect( reply( fixture( `subagent-task-1.5.32.txt` ) ) ).toBe( `Started the background sleep command and spawned the subagent.` )
+        // The user turn or a tool row as the last paragraph is no reply
+        expect( reply( [ `> idle`, RULE, `>`, RULE, `? for shortcuts` ].join( `\n` ) ) ).toBeNull()
+        expect( reply( [ `● Ran (sleep 1)`, RULE, `>`, RULE, `? for shortcuts` ].join( `\n` ) ) ).toBeNull()
+        expect( reply( TRUST ) ).toBeNull()
     } )
 
     it( `ignores look-alikes above the composer`, () => {

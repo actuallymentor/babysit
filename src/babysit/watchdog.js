@@ -1,3 +1,4 @@
+import { get_agent } from '../agents/index.js'
 import { last_client_activity } from '../control/stuck.js'
 import { log } from '../utils/log.js'
 import { DEFAULT_PROMPTS } from './prompts.js'
@@ -10,15 +11,24 @@ export const CHECK_IN_NUDGE = DEFAULT_PROMPTS.check_in
 // to the next, up to this many extra (15 → 30 → 45 → 60 min at the default 15)
 const MAX_BACKOFF_STEPS = 3
 
+const BARE_IDLE = /^idle\.?$/i
+
 /**
- * Whether the agent's last message is a bare "idle": the last bullet line (an
- * assistant message or a tool call) above the composer says only that.
+ * Whether the agent's last message is a bare "idle". An adapter whose replies
+ * carry no bullet reads its own (`screen.last_reply`, Antigravity); otherwise
+ * the last bullet line (an assistant message or a tool call) must say only that.
  * @param {string} screen - Visible pane text, ANSI stripped
+ * @param {string} [agent] - Native agent name
  * @returns {boolean}
  */
-export const replied_idle = screen => {
+export const replied_idle = ( screen, agent ) => {
+
+    const own = get_agent( agent )?.screen?.last_reply
+    if( own ) return BARE_IDLE.test( own( String( screen ) ) ?? `` )
+
     const bullet = String( screen ).split( `\n` ).slice( -25 ).map( line => line.trim() ).filter( line => /^[●•⏺]/.test( line ) ).at( -1 )
     return /^[●•⏺]\s*idle\.?$/i.test( bullet || `` )
+
 }
 
 /**
@@ -33,6 +43,7 @@ export const replied_idle = screen => {
  *
  * @param {Object} options
  * @param {string} options.session_name - Tmux session, for the typing check
+ * @param {string} [options.agent] - Native agent name, for reading its replies
  * @param {number} options.idle_s - Quiet seconds before judging an idle agent; 0 disables
  * @param {number} options.waiting_s - Quiet seconds between check-ins for a waiting agent; 0 disables
  * @param {Function} options.judge - ({ status, quiet_minutes }) => verdict or null
@@ -45,6 +56,7 @@ export const replied_idle = screen => {
  */
 export const create_watchdog = ( {
     session_name,
+    agent,
     idle_s,
     waiting_s,
     judge,
@@ -139,7 +151,7 @@ export const create_watchdog = ( {
 
             // The check-in's turn is over: was the answer a bare "idle"?
             if( awaiting_reply && reply_started ) {
-                idle_streak = replied_idle( screen ) ? idle_streak + 1 : 0
+                idle_streak = replied_idle( screen, agent ) ? idle_streak + 1 : 0
                 awaiting_reply = reply_started = false
             }
 

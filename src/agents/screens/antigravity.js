@@ -144,6 +144,26 @@ const activity = ( { screen } ) => {
 
 }
 
+/**
+ * The last reply paragraph above the composer, trimmed, or null. agy prints
+ * replies as plain indented text (no `●` bullet): `> question`, blank, `  idle`.
+ * The panel below the composer (subagents, tasks) never counts.
+ * @param {string} screen - ANSI-free pane capture
+ * @returns {string|null}
+ */
+const last_reply = screen => {
+    const view = layout( screen )
+    if( !view?.anchored ) return null
+    const above = view.rows.slice( 0, view.box.top )
+    const end = above.findLastIndex( row => row.trim() )
+    if( end < 0 ) return null
+    const start = above.slice( 0, end ).findLastIndex( row => !row.trim() ) + 1
+    const paragraph = above.slice( start, end + 1 )
+    // A user turn (`> …`) or a tool row (`● …`) is not a reply
+    if( !paragraph.every( row => /^\s/.test( row ) ) ) return null
+    return paragraph.map( row => row.trim() ).join( `\n` )
+}
+
 // The pickers Babysit may open: title plus the native `Keyboard:` footer
 const owned_dialog = screen => /(?:^|\n)\s*(?:Switch Model|Set Effort)\s*\n[\s\S]*?Keyboard:/i.test( pane_tail( screen.trimEnd() ) )
 
@@ -234,6 +254,7 @@ export const antigravity_screen = {
     composer_draft,
     composer: screen => composer_draft( screen ) === null,
     composer_visible: screen => composer_text( screen ) !== null,
+    last_reply,
     control,
 }
 
