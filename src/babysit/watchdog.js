@@ -11,8 +11,8 @@ export const CHECK_IN_NUDGE = DEFAULT_PROMPTS.check_in
 // to the next, up to this many extra (15 → 30 → 45 → 60 min at the default 15)
 const MAX_BACKOFF_STEPS = 3
 
-// Quiet polls (about a second each) after which a check-in's reply counts as over
-const SETTLED_TICKS = 3
+// Quiet time after which a started check-in reply counts as over
+const SETTLED_MS = 3_000
 
 const BARE_IDLE = /^idle\.?$/i
 
@@ -92,23 +92,42 @@ export const create_watchdog = ( {
     let nudge = null // Kind of the queued nudge: `watchdog` or `check_in`
     let judged_at = null
 
-    // Consecutive check-ins answered "idle"; a delivered check-in awaits its reply.
-    // The reply began on a sampled `running` tick, or, from launch events, when
-    // a turn started after delivery (exact even if the turn fits between polls).
-    // It is over once that turn closed, or once the pane stayed non-running for
-    // SETTLED_TICKS polls: agy closes no turn while background work runs
-    // (Stop only says `fullyIdle` once the work is gone, live 1.5.32)
+    // Consecutive check-ins answered "idle"
     let idle_streak = 0
-    let awaiting_reply = false
-    let reply_started = false
-    let quiet_ticks = 0
     let last_turn = null
-    let delivered_seq = 0
 
-    const reply_over = turn => {
-        const fresh = turn?.reports_turns && ( turn.started_seq ?? 0 ) > delivered_seq
-        if( !reply_started && !fresh ) return false
-        return fresh && turn.state === `closed` || quiet_ticks >= SETTLED_TICKS
+    /**
+     * A delivered check-in awaiting its reply: null, or `{ seq, began, quiet_since }`.
+     * The reply begins on a `running` tick, or, from launch events, when a turn
+     * starts after delivery (`seq`): exact even if the whole turn fits between
+     * polls. It is over once that turn closes, or once the pane stayed
+     * non-running for SETTLED_MS after it began: agy closes no turn while
+     * background work runs (its Stop says `fullyIdle: false`, live 1.5.32).
+     * A permission-blocked turn never settles; an interrupted or failed one is
+     * over but no idle answer. Without turn events a reply that fits between two
+     * polls is still missed: the pane alone cannot tell it from the old one.
+     */
+    let pending = null
+
+    const track_reply = ( status, screen, turn ) => {
+
+        if( !pending ) return
+
+        const fresh = Boolean( turn?.reports_turns ) && ( turn.started_seq ?? 0 ) > pending.seq
+        pending.began ||= status === `running` || fresh
+        if( !pending.began || status === `running` || turn?.state === `blocked` ) {
+            pending.quiet_since = null
+            return
+        }
+
+        const closed = fresh && turn.state === `closed`
+        pending.quiet_since ??= now()
+        if( !closed && now() - pending.quiet_since < SETTLED_MS ) return
+
+        const answered = ( !closed || turn.status === `completed` ) && replied_idle( screen, agent )
+        idle_streak = answered ? idle_streak + 1 : 0
+        pending = null
+
     }
 
     const limit_s = status => status === `waiting` ? waiting_s * ( 1 + Math.min( idle_streak, MAX_BACKOFF_STEPS ) ) : idle_s
@@ -133,6 +152,7 @@ export const create_watchdog = ( {
             if( stale() || !typed || typed <= quiet_since ) return stale()
             quiet_since = typed
             idle_streak = 0
+            pending = null
             return true
         }
 
@@ -180,18 +200,10 @@ export const create_watchdog = ( {
 
             last_turn = turn
 
-            if( status === `running` ) {
-                reply_started = awaiting_reply
-                quiet_ticks = 0
-                return restart()
-            }
-            quiet_ticks++
-
             // The check-in's turn is over: was the answer a bare "idle"?
-            if( awaiting_reply && reply_over( turn ) ) {
-                idle_streak = replied_idle( screen, agent ) ? idle_streak + 1 : 0
-                awaiting_reply = reply_started = false
-            }
+            track_reply( status, screen, turn )
+
+            if( status === `running` ) return restart()
 
             quiet_since ??= now()
 
@@ -208,7 +220,7 @@ export const create_watchdog = ( {
          */
         restart: () => {
             idle_streak = 0
-            awaiting_reply = reply_started = false
+            pending = null
             restart()
         },
 
@@ -240,13 +252,8 @@ export const create_watchdog = ( {
                 return null
             }
 
-            if( kind === `check_in` ) {
-                awaiting_reply = true
-                reply_started = false
-                // Turns up to here predate the check-in; its own starts later
-                delivered_seq = last_turn?.seq ?? 0
-                quiet_ticks = 0
-            }
+            // Turns up to here predate the check-in; its own starts later
+            if( kind === `check_in` ) pending = { seq: last_turn?.seq ?? 0, began: false, quiet_since: null }
 
             return prompts[ kind ]
 
