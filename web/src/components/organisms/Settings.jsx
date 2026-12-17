@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { BookOpen, Download, EyeOff, Gauge, Keyboard, LayoutList, Link2, LogOut, Minus, Palette as PaletteIcon, Plus, RefreshCw, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
@@ -12,7 +12,7 @@ import { PublicLinksPane } from './Artifacts.jsx'
 import { SHORTCUTS } from './Overlays.jsx'
 import { artifacts_on } from '../../modules/artifacts.js'
 import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
-import { MAX_PATTERNS, MAX_REGEX_TEXT, clean_patterns, has_regex, muting_pattern, pattern_error } from '../../modules/muted.js'
+import { MAX_PATTERNS, MAX_REGEX_TEXT, clean_patterns, pattern_error, pattern_matcher } from '../../modules/muted.js'
 import { use_model } from '../../modules/triage.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { use_draft } from '../../hooks/use_draft.js'
@@ -232,6 +232,7 @@ const TryText = styled.div`
     textarea { background: var(--surface); border: 1px solid var(--line); border-radius: 0.5rem; color: var(--text); font: inherit; min-height: 2.5rem; padding: 0.5rem 0.75rem; resize: vertical; }
     textarea:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--halo); outline: none; }
     output { color: var(--text); font-size: 0.875rem; }
+    output[data-verdict='none'] { color: var(--muted); }
     small { color: var(--muted); font-size: 0.8125rem; }
 `
 
@@ -246,26 +247,30 @@ const TryText = styled.div`
  */
 function TestPattern( { muted, draft } ) {
 
+    // Tested raw, whitespace and all: `/^\s+$/` may match a blank paste
     const [ text, set_text ] = use_draft( `muted-test`, `` )
-    const tried = text.trim() ? text : ``
-
-    const saved = muting_pattern( muted, tried )
-    const typed = draft && muting_pattern( [ draft ], tried )
+    // Compiled when a list changes, not per keystroke (prefs frames bring a fresh array: key by content)
+    const muted_key = muted.join( `\n` )
+    const saved_matcher = useMemo( () => pattern_matcher( muted_key ? muted_key.split( `\n` ) : [] ), [ muted_key ] )
+    const draft_matcher = useMemo( () => pattern_matcher( draft ? [ draft ] : [] ), [ draft ] )
+    const saved = saved_matcher.match( text )
+    const typed = draft_matcher.match( text )
     // Regexes never look at long texts: say so, or "No match" would read like a bad pattern
-    const long = tried.length > MAX_REGEX_TEXT && has_regex( draft ? [ ...muted, draft ] : muted )
+    const long = text.length > MAX_REGEX_TEXT && ( saved_matcher.regexes || draft_matcher.regexes )
 
-    const verdict = !tried ? null
+    const verdict = !text ? null
         : saved ? <>Matches <code>{ saved }</code>{ draft && <>; <code>{ draft }</code> { typed ? `would too` : `wouldn't` }</> }.</>
             : typed ? <>Matches <code>{ typed }</code> once you add it.</>
                 : long ? `No match: regexes skip texts over ${ MAX_REGEX_TEXT } characters.`
-                    : `No match.`
+                    : draft ? <>No match; <code>{ draft }</code> wouldn't either.</>
+                        : `No match.`
 
     return <TryText>
         <label htmlFor="muted-test">Test a reply or message</label>
         <textarea id="muted-test" onChange={ event => set_text( event.target.value ) } placeholder="Paste the raw text" rows={ 2 } value={ text } />
-        { /* Mounted while empty, so the first verdict is announced */ }
-        <output aria-live="polite" data-verdict={ !tried ? `` : saved || typed ? `match` : `none` }>{ verdict }</output>
-        { tried && <small>A matching reply folds. A matching message of yours hides once answered; loop prompts and messages from other threads stay. Markdown counts: <code>**idle**</code> isn't <code>idle</code>.</small> }
+        { /* An <output> is a polite live region: mounted while empty, so the first verdict is announced */ }
+        <output htmlFor="muted-test" data-verdict={ !text ? `` : saved || typed ? `match` : `none` }>{ verdict }</output>
+        <small>A matching reply folds, with the loop prompt that started it. A matching message of yours hides once answered; a loop's own prompt and messages from other threads never hide on their text. The reply's raw text counts, not its TL;DR: <code>**idle**</code> isn't <code>idle</code>.</small>
     </TryText>
 
 }
@@ -311,7 +316,7 @@ function MutedPane() {
     if( !editable ) return <Hint>Update the host (babysit update) to mute replies and messages.</Hint>
 
     return <>
-        <Hint>Agent replies that say exactly this fold into one quiet line you can open, and don't mark the thread unread. Messages you send that say it hide once the agent answers. Exact match: case and punctuation count. Advanced: <code>/regex/i</code> with one repeat (<code>*</code> <code>+</code> <code>?</code> <code>{ `{}` }</code>), tested on texts up to 500 characters.</Hint>
+        <Hint>Agent replies that say exactly this fold into one quiet line you can open, and don't mark the thread unread. Messages you send that say it hide once the agent answers. Exact match: case and punctuation count. Advanced: <code>/regex/i</code> with one repeat (<code>*</code> <code>+</code> <code>?</code> <code>{ `{}` }</code>), tested on texts up to { MAX_REGEX_TEXT } characters.</Hint>
         { muted.length > 0
             ? <Chips aria-label="Muted">{ muted.map( item => <li key={ item }>
                 { item }
@@ -323,7 +328,8 @@ function MutedPane() {
             <Button disabled={ !pattern || !!error || saving } type="submit">Mute</Button>
         </AddPattern>
         { error && <Hint role="alert">{ error }.</Hint> }
-        <TestPattern draft={ pattern && !pattern_error( pattern ) && !muted.includes( pattern ) ? pattern : null } muted={ muted } />
+        { /* Only a pattern you could add right now: not invalid, a duplicate, over the cap or mid-save */ }
+        <TestPattern draft={ pattern && !error && !saving ? pattern : null } muted={ muted } />
         <Hint>Synced to every device. Changes apply to messages already in your threads too.</Hint>
     </>
 }

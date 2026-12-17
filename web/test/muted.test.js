@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { MAX_REGEX_TEXT, clean_patterns, effective_muted, has_regex, muted_by, muted_for, muting_pattern, pattern_error } from '../src/modules/muted.js'
+import { MAX_REGEX_TEXT, clean_patterns, effective_muted, muted_by, muted_for, muting_pattern, pattern_error, pattern_matcher } from '../src/modules/muted.js'
 import { timeline_items, turn_cards } from '../src/modules/flow.js'
 import { normalize_prefs } from '../src/modules/data.js'
 import { muted_reply, validate_prefs_patch } from '../server/protocol.js'
@@ -261,7 +261,7 @@ test( `validator: same rules as pattern_error, plus no duplicates`, () => {
 
 } )
 
-test( `muting_pattern names the first pattern that mutes a text (Settings › Muted › Test)`, () => {
+test( `muting_pattern names the pattern that mutes a text, literals before regexes (Settings › Muted › Test)`, () => {
 
     const patterns = [ `idle`, `/^nothing to do/i`, `/waits/` ]
 
@@ -277,7 +277,14 @@ test( `muting_pattern names the first pattern that mutes a text (Settings › Mu
     assert.equal( muted_reply( [ `idle`, `x`.repeat( 100 ) ], padded ), false )
     // Junk entries are ignored, never thrown on
     assert.equal( muting_pattern( [ `/(a+)+/`, `` ], `aaaa` ), null )
-    assert.equal( has_regex( [ `/(a+)+/`, `idle` ] ), false )
-    assert.equal( has_regex( [ `/waits/` ] ), true )
+    assert.equal( pattern_matcher( [ `/(a+)+/`, `idle` ] ).regexes, false )
+    assert.equal( pattern_matcher( [ `/waits/` ] ).regexes, true )
+    // A blank paste is still tested: a whitespace regex matches it, as in the timeline
+    assert.equal( pattern_matcher( [ `/^\\s+$/` ] ).match( `   ` ), `/^\\s+$/` )
+    assert.equal( muted_by( [ `/^\\s+$/` ] )( `   ` ), true )
+    // A padded stored literal gets the host's allowance (its untrimmed length + 64)
+    const stored = ` idle `
+    assert.equal( muting_pattern( [ stored ], `${ ' '.repeat( 66 ) }idle` ), stored )
+    assert.equal( muted_reply( [ stored ], `${ ' '.repeat( 66 ) }idle` ), true )
 
 } )

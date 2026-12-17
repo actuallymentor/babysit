@@ -93,18 +93,21 @@ export const is_regex = pattern => REGEX.test( pattern )
 const compile = patterns => {
 
     const usable = clean_patterns( patterns )
-    const words = new Map( usable.filter( pattern => !is_regex( pattern ) ).map( pattern => [ pattern.trim(), pattern ] ) )
+    // Trimmed text → the pattern and its whitespace allowance (untrimmed length + SLACK, as on the host).
+    // Reversed so a duplicate's first entry wins
+    const words = new Map( usable.filter( pattern => !is_regex( pattern ) ).reverse().map( pattern => [ pattern.trim(), { pattern, max: pattern.length + SLACK } ] ) )
     // Flags are i/m/s/u only (pattern_error): no stateful g/y lastIndex
     const regexes = usable.filter( is_regex ).map( pattern => {
         const [ , source, flags ] = pattern.match( REGEX )
         return [ pattern, new RegExp( source, flags ) ]
     } )
-    const longest = Math.max( 0, ...[ ...words.keys() ].map( word => word.length ) )
+    const longest = Math.max( 0, ...[ ...words.values() ].map( word => word.pattern.length ) )
 
     const match = text => {
+        // Fast path first: a text longer than every allowance skips the trim
         if( words.size && text.length <= longest + SLACK ) {
-            const trimmed = text.trim()
-            if( words.has( trimmed ) && text.length <= trimmed.length + SLACK ) return words.get( trimmed )
+            const word = words.get( text.trim() )
+            if( word && text.length <= word.max ) return word.pattern
         }
         if( text.length > MAX_REGEX_TEXT ) return null
         return regexes.find( ( [ , regex ] ) => regex.test( text ) )?.[ 0 ] ?? null
@@ -150,12 +153,16 @@ export const muted_by = patterns => {
 export const muting_pattern = ( patterns, text ) => text ? compile( patterns ).match( text ) : null
 
 /**
- * True when a usable regex is in the list: a text past MAX_REGEX_TEXT then
- * says why it isn't muted, instead of reading like a broken pattern.
+ * `muting_pattern` for one list, compiled once: Settings › Test keeps it while the list
+ * is unchanged, so a keystroke in the test field never recompiles.
  * @param {string[]} patterns
- * @returns {boolean}
+ * @returns {{ match: (text: string) => string|null, regexes: boolean }}
  */
-export const has_regex = patterns => clean_patterns( patterns ).some( is_regex )
+export const pattern_matcher = patterns => {
+    const { match, regexes } = compile( patterns )
+    return { match: text => text ? match( text ) : null, regexes: regexes.length > 0 }
+}
+
 
 // One live predicate per pattern list: every card and the timeline share it (and its per-text memo)
 let shared = { key: null, test: null }
