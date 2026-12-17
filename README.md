@@ -103,7 +103,7 @@ Flags combine. `--clone` excludes `--sandbox`/`--mudbox`. `--docker` weakens iso
 
 ### Clone
 
-- Git repo root: `git clone` of committed state (all refs), plus untracked/ignored paths matching `carry`. Dependencies and build output not copied
+- Git repo root: first fast-forwards the checked-out branch from its upstream (aborts, nothing changed, if that can't be done cleanly), then `git clone` of committed state (all refs), plus untracked/ignored paths matching `carry`. Dependencies and build output not copied
 - Plain folders, subdirectories, LFS/git-crypt repos, `mode: copy`: working-tree copy minus `exclude`
 - Unreadable paths you own: listed with the `chmod` fix; `y` or `--yes` applies it
 

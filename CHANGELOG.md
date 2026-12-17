@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.59.0 — 2026-12-17
+
+New clones start from fresh history.
+
+### Added
+- Clone: creating a clone of a git repo root first fast-forwards the source's checked-out branch from its upstream, so the clone branch starts from current remote history. Diverged history, colliding local edits or an unreachable remote abort the clone with nothing changed (the fetch touches no refs until it succeeds). Branches without an upstream skip the pull; resumes and fork snapshots never pull
+
 ## 2.58.2 — 2026-12-17
 
 Council round 2 fixes. Web 0.84.2.

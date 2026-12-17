@@ -390,11 +390,11 @@ const git_environment = () => {
 
 }
 
-const run_git = ( args, { allow_failure = false, raw = false, timeout = 30_000 } = {} ) => {
+const run_git = ( args, { allow_failure = false, raw = false, timeout = 30_000, env = {} } = {} ) => {
 
     const result = spawnSync( `git`, args, {
         encoding: `utf8`,
-        env: git_environment(),
+        env: { ...git_environment(), ...env },
         stdio: [ `ignore`, `pipe`, `pipe` ],
         timeout,
         maxBuffer: 64 * 1024 * 1024,
@@ -907,6 +907,65 @@ const create_clone_branch = ( workspace, branch, hooks_path, { keep_checkout_war
 
 }
 
+/**
+ * Fast-forward the source's checked-out branch from its upstream, so the clone
+ * branches from fresh history. All or nothing: any failure throws before the
+ * source changes. The fetch writes FETCH_HEAD only (empty refmap), and
+ * `merge --ff-only` refuses without touching anything when local edits collide.
+ *
+ * @param {string} source - Repository root
+ * @returns {string|null} What happened, or null when there is no upstream to pull
+ */
+export const pull_source_branch = ( source, { timeout = 120_000 } = {} ) => {
+
+    const git = ( args, options ) => run_git( [ `-C`, source, ...args ], options )
+    const succeeds = args => git( args, { allow_failure: true } ) !== null
+
+    // Detached, unborn, or untracked branches have nothing to pull
+    const branch = git( [ `symbolic-ref`, `--quiet`, `--short`, `HEAD` ], { allow_failure: true } )
+    if( !branch || !has_commits( source ) ) return null
+    const remote = git( [ `config`, `--get`, `branch.${ branch }.remote` ], { allow_failure: true } )
+    const merge = git( [ `config`, `--get`, `branch.${ branch }.merge` ], { allow_failure: true } )
+    if( !remote || !merge ) return null
+
+    const abort = reason => {
+        throw new Error( `Clone aborted, nothing changed: cannot update ${ branch } from ${ remote } cleanly (${ reason }). Fix it in ${ source } and retry.` )
+    }
+
+    try {
+        git( [ `fetch`, `--quiet`, `--no-tags`, `--refmap=`, remote, merge ], {
+            timeout,
+            env: { GIT_TERMINAL_PROMPT: `0` },
+        } )
+    } catch ( error ) {
+        abort( `fetch failed: ${ error.message }` )
+    }
+
+    const head = git( [ `rev-parse`, `HEAD` ] )
+    const upstream = git( [ `rev-parse`, `--verify`, `FETCH_HEAD^{commit}` ] )
+
+    let outcome = `up to date`
+    if( head !== upstream && !succeeds( [ `merge-base`, `--is-ancestor`, upstream, head ] ) ) {
+
+        if( !succeeds( [ `merge-base`, `--is-ancestor`, head, upstream ] ) ) abort( `local and remote history diverged` )
+
+        try {
+            git( [ `merge`, `--ff-only`, `--quiet`, upstream ] )
+        } catch ( error ) {
+            abort( `fast-forward refused: ${ error.message }` )
+        }
+        outcome = `fast-forwarded ${ head.slice( 0, 7 ) }..${ upstream.slice( 0, 7 ) }`
+
+    } else if( head !== upstream ) outcome = `ahead of remote`
+
+    // Keep `origin/<branch>` in step with what was just fetched
+    const tracking = git( [ `rev-parse`, `--symbolic-full-name`, `@{upstream}` ], { allow_failure: true } )
+    if( tracking?.startsWith( `refs/remotes/` ) ) git( [ `update-ref`, tracking, upstream ], { allow_failure: true } )
+
+    return `${ branch }: ${ outcome } with ${ remote }`
+
+}
+
 // Merge, rebase, cherry-pick, and revert state lives only in .git, which
 // git mode never copies. Snapshots of such trees fall back to copy mode.
 const IN_PROGRESS_GIT_STATE = [ `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `rebase-merge`, `rebase-apply` ]
@@ -1214,6 +1273,8 @@ const completed_clone = ( clone_path, manifest_path, { source, clone_id } ) => {
  *   uncommitted and untracked files; copy mode when a Git operation is in progress
  * @param {string|null} [options.tree=null] - Tree to copy when it differs from `source`,
  *   e.g. a parent clone; the manifest still records `source` as the original
+ * @param {boolean} [options.pull=true] - Fast-forward the source branch from its upstream
+ *   first; throws (nothing changed) when that cannot be done cleanly
  * @returns {Object} Original/clone paths, Git metadata, and reuse state
  */
 export const prepare_clone_workspace = ( {
@@ -1227,6 +1288,7 @@ export const prepare_clone_workspace = ( {
     stale_partial_ms = DEFAULT_STALE_PARTIAL_MS,
     snapshot = false,
     tree = null,
+    pull = true,
 } ) => {
 
     assert_clone_id( clone_id )
@@ -1270,6 +1332,14 @@ export const prepare_clone_workspace = ( {
         if( existing ) return existing
 
         const repository = inspect_git_source( tree_source, warn )
+
+        // New clones branch from fresh history. Snapshots (forks) copy what
+        // their parent sees, so they never pull.
+        if( pull && !snapshot && !tree && repository.kind === `root` ) {
+            const pulled = pull_source_branch( tree_source )
+            if( pulled ) log.info( `Updated source before cloning: ${ pulled }` )
+        }
+
         const in_progress = snapshot && repository.kind === `root` && git_operation_in_progress( tree_source )
         if( in_progress && mode === `git` ) warn( `A Git merge or rebase is in progress in ${ tree_source }; copying the working tree instead of cloning.` )
         // Git mode copies only listed files, so the tree audit and metadata
