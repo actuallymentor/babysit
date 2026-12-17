@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
 import { spawnSync } from 'child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -60,8 +60,18 @@ describe( `clone creation pulls the source branch`, () => {
 
     afterEach( () => rmSync( root, { recursive: true, force: true } ) )
 
-    const clone = () => prepare_clone_workspace( { source, clone_id: `pull-${ ++id }`, clones_dir, warn: () => {} } )
-    const no_clone_made = () => expect( readdirSync( clones_dir ).filter( name => !name.startsWith( `.` ) ) ).toEqual( [] )
+    let warnings = []
+    beforeEach( () => warnings = [] )
+
+    const clone = () => prepare_clone_workspace( { source, clone_id: `pull-${ ++id }`, clones_dir, warn: message => warnings.push( message ) } )
+
+    // A refused update never blocks the clone: it warns and branches from local history
+    const clones_locally = pattern => {
+        const result = clone()
+        expect( existsSync( result.clone_path ) ).toBe( true )
+        expect( warnings.join( `\n` ) ).toMatch( pattern )
+        return result
+    }
 
     it( `fast-forwards the base branch before branching`, () => {
         commit( upstream, `b.txt`, `two\n` )
@@ -85,40 +95,72 @@ describe( `clone creation pulls the source branch`, () => {
         expect( existsSync( join( source, `b.txt` ) ) ).toBe( true )
     } )
 
-    it( `aborts with nothing changed when history diverged`, () => {
+    it( `clones from local history when history diverged`, () => {
         commit( upstream, `b.txt`, `two\n` )
         git( upstream, [ `push`, `-q` ] )
         commit( source, `c.txt`, `local\n` )
         const before = { head: git( source, [ `rev-parse`, `HEAD` ] ), tracking: git( source, [ `rev-parse`, `origin/main` ] ) }
 
-        expect( clone ).toThrow( /Clone aborted, nothing changed.*diverged/ )
+        const result = clones_locally( /Could not update main from origin.*diverged.*cloning from local history/ )
 
         expect( git( source, [ `rev-parse`, `HEAD` ] ) ).toBe( before.head )
         expect( git( source, [ `rev-parse`, `origin/main` ] ) ).toBe( before.tracking )
-        no_clone_made()
+        expect( existsSync( join( result.clone_path, `c.txt` ) ) ).toBe( true )
     } )
 
-    it( `aborts with nothing changed when local edits collide`, () => {
+    it( `leaves colliding local edits alone`, () => {
         commit( upstream, `a.txt`, `remote edit\n` )
         git( upstream, [ `push`, `-q` ] )
         writeFileSync( join( source, `a.txt` ), `local edit\n` )
         const head = git( source, [ `rev-parse`, `HEAD` ] )
         writeFileSync( join( source, `.git`, `ORIG_HEAD` ), `${ head }\n` )
 
-        expect( clone ).toThrow( /Clone aborted, nothing changed.*fast-forward refused/ )
+        clones_locally( /fast-forward refused/ )
 
         expect( readFileSync( join( source, `.git`, `ORIG_HEAD` ), `utf8` ) ).toBe( `${ head }\n` )
         expect( git( source, [ `status`, `--porcelain` ] ) ).toBe( `M a.txt` )
 
         expect( git( source, [ `rev-parse`, `HEAD` ] ) ).toBe( head )
         expect( readFileSync( join( source, `a.txt` ), `utf8` ) ).toBe( `local edit\n` )
-        no_clone_made()
     } )
 
-    it( `aborts when the remote is unreachable`, () => {
+    it( `clones anyway when the remote is unreachable`, () => {
         rmSync( remote, { recursive: true, force: true } )
-        expect( clone ).toThrow( /Clone aborted, nothing changed.*fetch failed/ )
-        no_clone_made()
+        clones_locally( /fetch failed/ )
+    } )
+
+    // core.sshCommand written by an agent in the container (ssh -i /workspace/.ssh_key)
+    // must reach the same files through the host path of the source
+    it( `maps container /workspace paths in core.sshCommand to the source`, () => {
+        const log = join( root, `ssh-args` )
+        writeFileSync( join( source, `fake-ssh` ), `#!/bin/sh\necho "$@" > ${ log }\necho "Warning: noise" >&2\necho "denied (publickey)" >&2\nexit 255\n` )
+        chmodSync( join( source, `fake-ssh` ), 0o755 )
+        git( source, [ `remote`, `set-url`, `origin`, `ssh://git@example.invalid/repo.git` ] )
+        git( source, [ `config`, `core.sshCommand`, `/workspace/fake-ssh -i /workspace/.ssh_key` ] )
+
+        clones_locally( /fetch failed: .*denied \(publickey\)/ )
+
+        expect( readFileSync( log, `utf8` ) ).toContain( `-i ${ source }/.ssh_key` )
+    } )
+
+    it( `runs ssh non-interactively, after the user's own options`, () => {
+        const log = join( root, `ssh-args` )
+        const bin = join( root, `bin` )
+        mkdirSync( bin )
+        writeFileSync( join( bin, `ssh` ), `#!/bin/sh\necho "$@" > ${ log }\nexit 255\n` )
+        chmodSync( join( bin, `ssh` ), 0o755 )
+        git( source, [ `remote`, `set-url`, `origin`, `ssh://git@example.invalid/repo.git` ] )
+        git( source, [ `config`, `core.sshCommand`, `ssh -i /workspace/.ssh_key` ] )
+
+        const path = process.env.PATH
+        process.env.PATH = `${ bin }:${ path }`
+        try {
+            clones_locally( /fetch failed/ )
+        } finally {
+            process.env.PATH = path
+        }
+
+        expect( readFileSync( log, `utf8` ) ).toMatch( new RegExp( `^-i ${ source }/\\.ssh_key -o BatchMode=yes -o ConnectTimeout=15 ` ) )
     } )
 
     it( `skips branches without an upstream`, () => {
@@ -137,7 +179,7 @@ describe( `clone creation pulls the source branch`, () => {
         git( source, [ `config`, `merge.autoStash`, `true` ] )
         writeFileSync( join( source, `a.txt` ), `local edit\n` )
 
-        expect( clone ).toThrow( /nothing changed/ )
+        clones_locally( /fast-forward refused/ )
 
         expect( readFileSync( join( source, `a.txt` ), `utf8` ) ).toBe( `local edit\n` )
         expect( git( source, [ `stash`, `list` ] ) ).toBe( `` )
@@ -155,10 +197,11 @@ describe( `clone creation pulls the source branch`, () => {
         expect( existsSync( join( source, `hook-ran` ) ) ).toBe( false )
     } )
 
-    it( `aborts during an in-progress merge`, () => {
+    it( `skips the update during an in-progress merge`, () => {
+        push_upstream_change()
         writeFileSync( join( source, `.git`, `MERGE_HEAD` ), `${ git( source, [ `rev-parse`, `HEAD` ] ) }\n` )
-        expect( clone ).toThrow( /nothing changed.*in progress/ )
-        no_clone_made()
+        clones_locally( /in progress/ )
+        expect( existsSync( join( source, `b.txt` ) ) ).toBe( false )
     } )
 
     it( `leaves FETCH_HEAD and no scratch refs behind`, () => {

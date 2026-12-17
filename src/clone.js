@@ -916,8 +916,18 @@ const create_clone_branch = ( workspace, branch, hooks_path, { keep_checkout_war
 const IN_PROGRESS_GIT_STATE = [ `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `rebase-merge`, `rebase-apply` ]
 const git_operation_in_progress = source => IN_PROGRESS_GIT_STATE.some( name => path_exists( join( source, `.git`, name ) ) )
 
+// Agents inside Babysit's container configure ssh with container paths
+// (`core.sshCommand = ssh -i /workspace/.ssh_key`). On the host that mount is
+// the source itself, so map the prefix back. Shell-unsafe sources stay as-is.
+const host_ssh_command = ( command, source ) => {
+    if( source === `/workspace` || !/^[\w./@+-]+$/.test( source ) ) return command
+    return command.replace( /(^|[\s='"])\/workspace(?=[/\s'"]|$)/g, `$1${ source }` )
+}
+
 // Network Git must fail fast instead of prompting on a terminal nobody
-// watches (web launches have none). A user's own ssh command is kept.
+// watches (web launches have none). Precedence follows git's own:
+// GIT_SSH_COMMAND, then core.sshCommand, then GIT_SSH (a bare program, kept).
+// ssh keeps the first value of an option, so the user's own -o choices win.
 const non_interactive_git_env = source => {
 
     const env = {
@@ -928,25 +938,32 @@ const non_interactive_git_env = source => {
         GCM_INTERACTIVE: `never`,
     }
 
-    const custom_ssh = process.env.GIT_SSH_COMMAND || process.env.GIT_SSH
+    const command = process.env.GIT_SSH_COMMAND
         || run_git( [ `-C`, source, `config`, `core.sshCommand` ], { allow_failure: true } )
-    if( !custom_ssh ) env.GIT_SSH_COMMAND = `ssh -o BatchMode=yes -o ConnectTimeout=15`
+        || ( process.env.GIT_SSH ? null : `ssh` )
+    if( !command ) return env
+
+    const mapped = host_ssh_command( command, source )
+    env.GIT_SSH_COMMAND = /^\s*ssh(\s|$)/.test( mapped ) ? `${ mapped } -o BatchMode=yes -o ConnectTimeout=15` : mapped
 
     return env
 
 }
 
-// Short reason for an abort message: git's stderr, never the command line
-// (remote URLs can carry tokens)
+// Short reason for a warning: git's stderr, never the command line (remote
+// URLs can carry tokens). ssh warnings ("Identity file ... not accessible")
+// come first; the line that says what actually failed comes after them.
 const git_reason = error => {
     if( error.reason?.includes( `ETIMEDOUT` ) ) return `timed out`
-    return error.reason?.split( `\n` ).find( Boolean ) || `git failed`
+    const lines = error.reason?.split( `\n` ).map( line => line.trim() ).filter( Boolean ) || []
+    return lines.find( line => !/^warning:/i.test( line ) ) || lines[0] || `git failed`
 }
 
 /**
  * Fast-forward the source's checked-out branch from its upstream, so the clone
- * branches from fresh history. All or nothing: every refusal throws before the
- * source changes.
+ * branches from fresh history. All or nothing: every refusal throws
+ * CLONE_PULL_FAILED before the source changes, and the caller clones from
+ * local history with a warning.
  * - the fetch lands in a private ref, so FETCH_HEAD and origin/* stay put
  * - `merge --ff-only --no-autostash` refuses untouched when local edits collide,
  *   and `--no-overwrite-ignore` keeps ignored local files (.env) intact
@@ -969,7 +986,7 @@ export const pull_source_branch = ( source, { hooks_path, timeout = 60_000 } ) =
     const merge = config( `merge` )
 
     const abort = reason => {
-        const error = new Error( `Clone aborted, nothing changed: cannot update ${ branch || `HEAD` } from ${ remote || `its remote` } cleanly (${ reason }). Fix it in ${ source } and retry.` )
+        const error = new Error( `Could not update ${ branch || `HEAD` } from ${ remote || `its remote` } (${ reason }); cloning from local history instead. Nothing in ${ source } was changed.` )
         error.code = `CLONE_PULL_FAILED`
         throw error
     }
@@ -1419,8 +1436,16 @@ export const prepare_clone_workspace = ( {
         // New clones branch from fresh history. Snapshots (forks) copy what
         // their parent sees, so they never pull.
         if( pull && !snapshot && !tree && repository.kind === `root` ) {
-            const pulled = with_source_pull_lock( clone_root, tree_source, () => pull_source_branch( tree_source, { hooks_path: paths.hooks } ) )
-            if( pulled ) log.info( `Source updated before cloning: ${ pulled }` )
+            // Best effort: an offline remote, missing credentials, or local
+            // edits in the way never block a clone, they only skip the update
+            try {
+                const pulled = with_source_pull_lock( clone_root, tree_source, () => pull_source_branch( tree_source, { hooks_path: paths.hooks } ) )
+                if( pulled ) log.info( `Source updated before cloning: ${ pulled }` )
+            } catch ( error ) {
+                if( error.code === `BABYSIT_CLONE_LOCKED` ) warn( `Another clone is still updating ${ tree_source }; cloning from local history instead.` )
+                else if( error.code === `CLONE_PULL_FAILED` ) warn( error.message )
+                else throw error
+            }
         }
 
         const in_progress = snapshot && repository.kind === `root` && git_operation_in_progress( tree_source )
