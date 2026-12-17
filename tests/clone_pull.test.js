@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
 import { spawnSync } from 'child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -6,9 +6,24 @@ import { join } from 'path'
 
 import { prepare_clone_workspace } from '../src/clone.js'
 
-// Hermetic: the user's global git config must not leak into the fixtures
-process.env.GIT_CONFIG_GLOBAL = `/dev/null`
-process.env.GIT_CONFIG_NOSYSTEM = `1`
+// Hermetic: the user's global git config must not leak into the fixtures,
+// and this override must not leak into other test files sharing the process
+const HERMETIC = { GIT_CONFIG_GLOBAL: `/dev/null`, GIT_CONFIG_NOSYSTEM: `1` }
+const saved = {}
+
+beforeAll( () => {
+    for( const key in HERMETIC ) {
+        saved[ key ] = process.env[ key ]
+        process.env[ key ] = HERMETIC[ key ]
+    }
+} )
+
+afterAll( () => {
+    for( const key in HERMETIC ) {
+        if( saved[ key ] === undefined ) delete process.env[ key ]
+        else process.env[ key ] = saved[ key ]
+    }
+} )
 
 const git = ( cwd, args ) => {
     const result = spawnSync( `git`, [ `-C`, cwd, `-c`, `user.name=t`, `-c`, `user.email=t@example.invalid`, ...args ], { encoding: `utf8` } )
