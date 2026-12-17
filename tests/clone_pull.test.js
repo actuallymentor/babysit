@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { spawnSync } from 'child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
 import { prepare_clone_workspace } from '../src/clone.js'
+
+// Hermetic: the user's global git config must not leak into the fixtures
+process.env.GIT_CONFIG_GLOBAL = `/dev/null`
+process.env.GIT_CONFIG_NOSYSTEM = `1`
 
 const git = ( cwd, args ) => {
     const result = spawnSync( `git`, [ `-C`, cwd, `-c`, `user.name=t`, `-c`, `user.email=t@example.invalid`, ...args ], { encoding: `utf8` } )
@@ -102,6 +106,79 @@ describe( `clone creation pulls the source branch`, () => {
         git( source, [ `branch`, `--unset-upstream` ] )
         rmSync( remote, { recursive: true, force: true } )
         expect( existsSync( clone().clone_path ) ).toBe( true )
+    } )
+
+    const push_upstream_change = ( file = `b.txt`, text = `two\n` ) => {
+        commit( upstream, file, text )
+        git( upstream, [ `push`, `-q` ] )
+    }
+
+    it( `refuses colliding edits even with merge.autoStash`, () => {
+        push_upstream_change( `a.txt`, `remote edit\n` )
+        git( source, [ `config`, `merge.autoStash`, `true` ] )
+        writeFileSync( join( source, `a.txt` ), `local edit\n` )
+
+        expect( clone ).toThrow( /nothing changed/ )
+
+        expect( readFileSync( join( source, `a.txt` ), `utf8` ) ).toBe( `local edit\n` )
+        expect( git( source, [ `stash`, `list` ] ) ).toBe( `` )
+    } )
+
+    it( `never runs the source's hooks`, () => {
+        push_upstream_change()
+        const hook = join( source, `.git`, `hooks`, `post-merge` )
+        writeFileSync( hook, `#!/bin/sh\ntouch hook-ran\n` )
+        chmodSync( hook, 0o755 )
+
+        clone()
+
+        expect( existsSync( join( source, `b.txt` ) ) ).toBe( true )
+        expect( existsSync( join( source, `hook-ran` ) ) ).toBe( false )
+    } )
+
+    it( `aborts during an in-progress merge`, () => {
+        writeFileSync( join( source, `.git`, `MERGE_HEAD` ), `${ git( source, [ `rev-parse`, `HEAD` ] ) }\n` )
+        expect( clone ).toThrow( /nothing changed.*in progress/ )
+        no_clone_made()
+    } )
+
+    it( `leaves FETCH_HEAD and no scratch refs behind`, () => {
+        writeFileSync( join( source, `.git`, `FETCH_HEAD` ), `sentinel\n` )
+        push_upstream_change()
+
+        clone()
+
+        expect( readFileSync( join( source, `.git`, `FETCH_HEAD` ), `utf8` ) ).toBe( `sentinel\n` )
+        expect( git( source, [ `for-each-ref`, `refs/babysit` ] ) ).toBe( `` )
+    } )
+
+    it( `keeps local commits that are ahead of the remote`, () => {
+        push_upstream_change()
+        git( source, [ `pull`, `-q`, `--ff-only` ] )
+        commit( source, `c.txt`, `local\n` )
+        const head = git( source, [ `rev-parse`, `HEAD` ] )
+
+        clone()
+
+        expect( git( source, [ `rev-parse`, `HEAD` ] ) ).toBe( head )
+    } )
+
+    it( `skips branches tracking a local branch`, () => {
+        git( source, [ `switch`, `-q`, `-c`, `feature`, `--track`, `main` ] )
+        commit( source, `c.txt`, `feature\n` )
+        git( source, [ `switch`, `-q`, `main` ] )
+        git( source, [ `reset`, `-q`, `--hard`, `HEAD` ] )
+        commit( source, `d.txt`, `main moved\n` )
+        git( source, [ `switch`, `-q`, `feature` ] )
+        rmSync( remote, { recursive: true, force: true } )
+
+        expect( existsSync( clone().clone_path ) ).toBe( true )
+    } )
+
+    it( `never pulls for fork snapshots`, () => {
+        push_upstream_change()
+        prepare_clone_workspace( { source, clone_id: `pull-snap`, clones_dir, snapshot: true, warn: () => {} } )
+        expect( existsSync( join( source, `b.txt` ) ) ).toBe( false )
     } )
 
 } )

@@ -5,7 +5,7 @@
 New clones start from fresh history.
 
 ### Added
-- Clone: creating a clone of a git repo root first fast-forwards the source's checked-out branch from its upstream, so the clone branch starts from current remote history. Diverged history, colliding local edits or an unreachable remote abort the clone with nothing changed (the fetch touches no refs until it succeeds). Branches without an upstream skip the pull; resumes and fork snapshots never pull
+- Clone: a new clone of a git repo root first fast-forwards the source's checked-out branch from its upstream, so the clone branch starts from current remote history. If that can't be done cleanly (diverged history, colliding local edits, a merge/rebase in progress, remote unreachable), the clone aborts and the source is untouched: the fetch goes to a private ref, `merge --ff-only --no-autostash` runs without hooks, and `origin/<branch>` moves only on success. Network git never prompts (SSH BatchMode, 15 s connect timeout). Skipped: no upstream, upstream is a local branch, detached/unborn HEAD, resumed clones, fork snapshots. Concurrent clones of one repo wait for each other's pull
 
 ## 2.58.2 — 2026-12-17
 

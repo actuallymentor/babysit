@@ -392,6 +392,8 @@ const git_environment = () => {
 
 const run_git = ( args, { allow_failure = false, raw = false, timeout = 30_000, env = {} } = {} ) => {
 
+    // timeout 0 means none
+
     const result = spawnSync( `git`, args, {
         encoding: `utf8`,
         env: { ...git_environment(), ...env },
@@ -405,7 +407,9 @@ const run_git = ( args, { allow_failure = false, raw = false, timeout = 30_000, 
     if( allow_failure ) return null
 
     const reason = result.error?.message || String( result.stderr || result.stdout || `` ).trim()
-    throw new Error( `Git command failed: git ${ args.join( ` ` ) }${ reason ? ` (${ reason })` : `` }` )
+    const error = new Error( `Git command failed: git ${ args.join( ` ` ) }${ reason ? ` (${ reason })` : `` }` )
+    error.reason = reason
+    throw error
 
 }
 
@@ -907,69 +911,142 @@ const create_clone_branch = ( workspace, branch, hooks_path, { keep_checkout_war
 
 }
 
-/**
- * Fast-forward the source's checked-out branch from its upstream, so the clone
- * branches from fresh history. All or nothing: any failure throws before the
- * source changes. The fetch writes FETCH_HEAD only (empty refmap), and
- * `merge --ff-only` refuses without touching anything when local edits collide.
- *
- * @param {string} source - Repository root
- * @returns {string|null} What happened, or null when there is no upstream to pull
- */
-export const pull_source_branch = ( source, { timeout = 120_000 } = {} ) => {
-
-    const git = ( args, options ) => run_git( [ `-C`, source, ...args ], options )
-    const succeeds = args => git( args, { allow_failure: true } ) !== null
-
-    // Detached, unborn, or untracked branches have nothing to pull
-    const branch = git( [ `symbolic-ref`, `--quiet`, `--short`, `HEAD` ], { allow_failure: true } )
-    if( !branch || !has_commits( source ) ) return null
-    const remote = git( [ `config`, `--get`, `branch.${ branch }.remote` ], { allow_failure: true } )
-    const merge = git( [ `config`, `--get`, `branch.${ branch }.merge` ], { allow_failure: true } )
-    if( !remote || !merge ) return null
-
-    const abort = reason => {
-        throw new Error( `Clone aborted, nothing changed: cannot update ${ branch } from ${ remote } cleanly (${ reason }). Fix it in ${ source } and retry.` )
-    }
-
-    try {
-        git( [ `fetch`, `--quiet`, `--no-tags`, `--refmap=`, remote, merge ], {
-            timeout,
-            env: { GIT_TERMINAL_PROMPT: `0` },
-        } )
-    } catch ( error ) {
-        abort( `fetch failed: ${ error.message }` )
-    }
-
-    const head = git( [ `rev-parse`, `HEAD` ] )
-    const upstream = git( [ `rev-parse`, `--verify`, `FETCH_HEAD^{commit}` ] )
-
-    let outcome = `up to date`
-    if( head !== upstream && !succeeds( [ `merge-base`, `--is-ancestor`, upstream, head ] ) ) {
-
-        if( !succeeds( [ `merge-base`, `--is-ancestor`, head, upstream ] ) ) abort( `local and remote history diverged` )
-
-        try {
-            git( [ `merge`, `--ff-only`, `--quiet`, upstream ] )
-        } catch ( error ) {
-            abort( `fast-forward refused: ${ error.message }` )
-        }
-        outcome = `fast-forwarded ${ head.slice( 0, 7 ) }..${ upstream.slice( 0, 7 ) }`
-
-    } else if( head !== upstream ) outcome = `ahead of remote`
-
-    // Keep `origin/<branch>` in step with what was just fetched
-    const tracking = git( [ `rev-parse`, `--symbolic-full-name`, `@{upstream}` ], { allow_failure: true } )
-    if( tracking?.startsWith( `refs/remotes/` ) ) git( [ `update-ref`, tracking, upstream ], { allow_failure: true } )
-
-    return `${ branch }: ${ outcome } with ${ remote }`
-
-}
-
 // Merge, rebase, cherry-pick, and revert state lives only in .git, which
 // git mode never copies. Snapshots of such trees fall back to copy mode.
 const IN_PROGRESS_GIT_STATE = [ `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `rebase-merge`, `rebase-apply` ]
 const git_operation_in_progress = source => IN_PROGRESS_GIT_STATE.some( name => path_exists( join( source, `.git`, name ) ) )
+
+// Network Git must fail fast instead of prompting on a terminal nobody
+// watches (web launches have none). A user's own ssh command is kept.
+const non_interactive_git_env = source => {
+
+    const env = {
+        GIT_TERMINAL_PROMPT: `0`,
+        GIT_ASKPASS: ``,
+        SSH_ASKPASS: ``,
+        SSH_ASKPASS_REQUIRE: `never`,
+        GCM_INTERACTIVE: `never`,
+    }
+
+    const custom_ssh = process.env.GIT_SSH_COMMAND || process.env.GIT_SSH
+        || run_git( [ `-C`, source, `config`, `core.sshCommand` ], { allow_failure: true } )
+    if( !custom_ssh ) env.GIT_SSH_COMMAND = `ssh -o BatchMode=yes -o ConnectTimeout=15`
+
+    return env
+
+}
+
+// Short reason for an abort message: git's stderr, never the command line
+// (remote URLs can carry tokens)
+const git_reason = error => {
+    if( error.reason?.includes( `ETIMEDOUT` ) ) return `timed out`
+    return error.reason?.split( `\n` ).find( Boolean ) || `git failed`
+}
+
+/**
+ * Fast-forward the source's checked-out branch from its upstream, so the clone
+ * branches from fresh history. All or nothing: every refusal throws before the
+ * source changes.
+ * - the fetch lands in a private ref, so FETCH_HEAD and origin/* stay put
+ * - `merge --ff-only --no-autostash` refuses untouched when local edits collide
+ * - hooks are off and the merge has no timeout, so it is never killed halfway
+ *
+ * @param {string} source - Repository root
+ * @param {Object} options
+ * @param {string} options.hooks_path - Empty hooks directory
+ * @param {number} [options.timeout] - Fetch timeout in milliseconds
+ * @returns {string|null} Fast-forward summary, or null when nothing moved
+ */
+export const pull_source_branch = ( source, { hooks_path, timeout = 60_000 } ) => {
+
+    const git = ( args, options ) => run_git( [ `-C`, source, `-c`, `core.hooksPath=${ hooks_path }`, ...args ], options )
+    const is_ancestor = ( ancestor, commit ) => git( [ `merge-base`, `--is-ancestor`, ancestor, commit ], { allow_failure: true } ) !== null
+
+    const branch = git( [ `symbolic-ref`, `--quiet`, `--short`, `HEAD` ], { allow_failure: true } )
+    const config = key => branch && git( [ `config`, `--get`, `branch.${ branch }.${ key }` ], { allow_failure: true } )
+    const remote = config( `remote` )
+    const merge = config( `merge` )
+
+    const abort = reason => {
+        const error = new Error( `Clone aborted, nothing changed: cannot update ${ branch || `HEAD` } from ${ remote || `its remote` } cleanly (${ reason }). Fix it in ${ source } and retry.` )
+        error.code = `CLONE_PULL_FAILED`
+        throw error
+    }
+
+    // A rebase detaches HEAD; never clone past any half-done operation silently
+    if( git_operation_in_progress( source ) ) abort( `a merge, rebase, cherry-pick or revert is in progress` )
+
+    // Detached, unborn, untracked, or tracking a local branch (remote ".")
+    const head = git( [ `rev-parse`, `--verify`, `--quiet`, `HEAD` ], { allow_failure: true } )
+    if( !head || !remote || !merge || remote === `.` ) return null
+
+    // Fetch into a private ref so a refusal leaves every user-visible ref alone
+    const scratch_ref = `refs/babysit/pull/${ randomUUID() }`
+    let upstream
+    try {
+        git( [
+            `-c`, `gc.auto=0`, `-c`, `maintenance.auto=false`,
+            `fetch`, `--quiet`, `--no-tags`, `--no-write-fetch-head`, `--no-recurse-submodules`, `--refmap=`,
+            remote, `+${ merge }:${ scratch_ref }`,
+        ], { timeout, env: non_interactive_git_env( source ) } )
+        upstream = git( [ `rev-parse`, `--verify`, `${ scratch_ref }^{commit}` ] )
+    } catch ( error ) {
+        abort( `fetch failed: ${ git_reason( error ) }` )
+    } finally {
+        git( [ `update-ref`, `-d`, scratch_ref ], { allow_failure: true } )
+    }
+
+    const fast_forward = head !== upstream && !is_ancestor( upstream, head )
+    if( fast_forward && !is_ancestor( head, upstream ) ) abort( `local and remote history diverged` )
+
+    if( fast_forward ) {
+        // No timeout: a killed checkout would be a half-updated tree
+        try {
+            git( [
+                `-c`, `submodule.recurse=false`,
+                `merge`, `--ff-only`, `--no-autostash`, `--quiet`, upstream,
+            ], { timeout: 0 } )
+        } catch ( error ) {
+            const now = git( [ `rev-parse`, `HEAD` ] )
+            if( now !== head ) throw new Error( `Clone aborted: fast-forwarding ${ branch } in ${ source } failed partway (HEAD ${ head.slice( 0, 7 ) } -> ${ now.slice( 0, 7 ) }); check that repository.` )
+            abort( `fast-forward refused: ${ git_reason( error ) }` )
+        }
+    }
+
+    // Keep origin/<branch> in step with what was just fetched
+    const tracking = git( [ `for-each-ref`, `--format=%(upstream)`, `refs/heads/${ branch }` ] )
+    if( tracking.startsWith( `refs/remotes/` ) ) git( [ `update-ref`, `-m`, `babysit: fetch before clone`, tracking, upstream ] )
+
+    return fast_forward ? `fast-forwarded ${ branch } ${ head.slice( 0, 7 ) }..${ upstream.slice( 0, 7 ) } from ${ remote }` : null
+
+}
+
+/**
+ * Hold a per-source lock while `fn` runs, waiting for a concurrent pull of the
+ * same repository rather than racing it on index.lock.
+ */
+const with_source_pull_lock = ( clone_root, source, fn, { wait_ms = 120_000 } = {} ) => {
+
+    const key = `pull-${ createHash( `sha256` ).update( source ).digest( `hex` ).slice( 0, 16 ) }`
+    const deadline = Date.now() + wait_ms
+
+    let release
+    while( !release ) {
+        try {
+            release = acquire_clone_lock( join( clone_root, key ), { clones_dir: clone_root } )
+        } catch ( error ) {
+            if( error.code !== `BABYSIT_CLONE_LOCKED` || Date.now() > deadline ) throw error
+            Atomics.wait( new Int32Array( new SharedArrayBuffer( 4 ) ), 0, 0, 250 )
+        }
+    }
+
+    try {
+        return fn()
+    } finally {
+        release()
+    }
+
+}
 
 const copy_directory_contents = ( source, destination, { exclude = [], excluded = clone_path_matcher( exclude ) } = {} ) => {
 
@@ -1336,8 +1413,8 @@ export const prepare_clone_workspace = ( {
         // New clones branch from fresh history. Snapshots (forks) copy what
         // their parent sees, so they never pull.
         if( pull && !snapshot && !tree && repository.kind === `root` ) {
-            const pulled = pull_source_branch( tree_source )
-            if( pulled ) log.info( `Updated source before cloning: ${ pulled }` )
+            const pulled = with_source_pull_lock( clone_root, tree_source, () => pull_source_branch( tree_source, { hooks_path: paths.hooks } ) )
+            if( pulled ) log.info( `Source updated before cloning: ${ pulled }` )
         }
 
         const in_progress = snapshot && repository.kind === `root` && git_operation_in_progress( tree_source )
