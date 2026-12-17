@@ -3,6 +3,7 @@ import { spawn, spawnSync } from 'child_process'
 import { randomUUID } from 'crypto'
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
+import { Readable } from 'stream'
 import { join } from 'path'
 
 import { add_ask, claim_deliveries, read_asks, repo_key_for, respond_ask } from '../src/asks/store.js'
@@ -22,6 +23,8 @@ import { initialize_web_bridge } from '../src/web_bridge/init.js'
 import { web_bridge_paths } from '../src/web_bridge/paths.js'
 import { create_dispatcher } from '../src/web_host/dispatcher.js'
 import { create_publisher } from '../src/web_host/publisher.js'
+import { create_sharing, secret_looking } from '../src/artifacts/share.js'
+import { cmd_share, parse_share_args, resolve_share_target } from '../src/cli/share.js'
 
 let dir
 beforeEach( () => {
@@ -567,6 +570,87 @@ describe( `dispatcher artifacts`, () => {
         expect( existsSync( join( world.paths.artifacts, artifact.id ) ) ).toBe( false )
         expect( existsSync( join( world.paths.public, third.ref.public_id ) ) ).toBe( false )
         await expect( dispatcher.handle( { kind: `artifact`, artifact_id: artifact.id, op: `delete` } ) ).rejects.toThrow( /no longer exists/ )
+    } )
+
+    // ── babysit share ───────────────────────────────────────────────
+
+    const share_world = world => {
+        const lines = []
+        const now = () => Date.parse( `2026-11-30T12:00:00.000Z` )
+        let republished = 0
+        const run = ( argv, { env = {}, tty = false, answer = `` } = {} ) => {
+            lines.length = 0
+            const output = { write: text => lines.push( text ) }
+            const input = Object.assign( Readable.from( [ `${ answer }\n` ] ), { isTTY: tty } )
+            return cmd_share( parse_share_args( [ `share`, ...argv ] ), {
+                env: { BABYSIT_WEB_PUBLIC_ORIGIN: `https://babysit.example`, ...env },
+                bridge_dir: world.bridge_dir, artifacts_root: world.stores.artifacts.root, now, input, output,
+                sharing: create_sharing( { artifacts_root: world.stores.artifacts.root, bridge_dir: world.bridge_dir, threads_root: world.stores.threads.root, now } ),
+                republish: async () => republished++,
+            } )
+        }
+        return { run, text: () => lines.join( `` ), republished: () => republished }
+    }
+
+    it( `babysit share lists, makes public after y/N, shows the live link, and revokes`, async () => {
+        const world = make_world()
+        site( dir )
+        const artifact = await publish( world, join( dir, `site` ) )
+        const cli = share_world( world )
+
+        expect( await cli.run( [] ) ).toBe( 0 )
+        expect( cli.text() ).toContain( `  1. ${ artifact.title }  ${ artifact.id.slice( 0, 8 ) }` )
+
+        // Declined: nothing shared
+        expect( await cli.run( [ `1` ], { tty: true, answer: `n` } ) ).toBe( 1 )
+        expect( cli.text() ).toContain( `Anyone with the link can view and download this` )
+        expect( read_artifact_index( world.stores.artifacts ).public ).toEqual( [] )
+
+        expect( await cli.run( [ `1`, `--for`, `24h` ], { tty: true, answer: `y` } ) ).toBe( 0 )
+        const [ link ] = read_artifact_index( world.stores.artifacts ).public
+        expect( link ).toMatchObject( { artifact_id: artifact.id, version: artifact.version, expires_at: `2026-12-01T12:00:00.000Z` } )
+        expect( cli.text() ).toContain( `https://babysit.example/p/${ link.public_id }/` )
+        expect( readFileSync( join( world.paths.public, link.public_id, `index.html` ), `utf8` ) ).toBe( `<h1>Hi</h1>` )
+        expect( cli.republished() ).toBe( 1 )
+
+        // Already public and current: same link, no new copy
+        expect( await cli.run( [ artifact.id.slice( 0, 6 ), `--yes` ] ) ).toBe( 0 )
+        expect( read_artifact_index( world.stores.artifacts ).public.map( item => item.public_id ) ).toEqual( [ link.public_id ] )
+        expect( cli.text() ).toContain( `is public until 2026-12-01 12:00 UTC` )
+
+        // Revoke by public id prefix
+        expect( await cli.run( [ `revoke`, link.public_id.slice( 0, 8 ) ] ) ).toBe( 0 )
+        expect( read_artifact_index( world.stores.artifacts ).public ).toEqual( [] )
+        expect( existsSync( join( world.paths.public, link.public_id ) ) ).toBe( false )
+        expect( await cli.run( [ `revoke`, `1` ] ) ).toBe( 1 )
+        expect( cli.text() ).toContain( `has no public link` )
+    } )
+
+    it( `babysit share refuses agents, unconfirmed scripts, and unknown ids`, async () => {
+        const world = make_world()
+        site( dir )
+        await publish( world, join( dir, `site` ) )
+        const cli = share_world( world )
+
+        // Inside a managed session: never, even with --yes
+        expect( await cli.run( [ `1`, `--yes` ], { env: { BABYSIT_CONTROL_ID: `c1` } } ) ).toBe( 1 )
+        expect( cli.text() ).toContain( `not your agents` )
+        expect( await cli.run( [ `1` ] ) ).toBe( 1 )
+        expect( cli.text() ).toContain( `add --yes` )
+        expect( await cli.run( [ `9` ] ) ).toBe( 1 )
+        expect( await cli.run( [ `zz` ] ) ).toBe( 1 )
+        expect( read_artifact_index( world.stores.artifacts ).public ).toEqual( [] )
+    } )
+
+    it( `share grammar and secret-looking names`, () => {
+        expect( parse_share_args( [ `share` ] ) ).toMatchObject( { action: `list`, expiry: `7d`, yes: false } )
+        expect( parse_share_args( [ `share`, `revoke`, `3` ] ) ).toMatchObject( { action: `revoke`, selector: `3` } )
+        expect( parse_share_args( [ `share`, `ab12`, `--for=30d`, `-y` ] ) ).toMatchObject( { action: `publicize`, selector: `ab12`, expiry: `30d`, yes: true } )
+        expect( () => parse_share_args( [ `share`, `1`, `--for`, `1y` ] ) ).toThrow( /--for takes/ )
+        expect( () => parse_share_args( [ `share`, `revoke` ] ) ).toThrow( /Usage/ )
+        expect( secret_looking( [ `.env.local`, `keys/id_ed25519`, `site/index.html`, `server.pem`, `aws/credentials` ].map( path => ( { path } ) ) ) )
+            .toEqual( [ `.env.local`, `keys/id_ed25519`, `server.pem`, `aws/credentials` ] )
+        expect( () => resolve_share_target( `abcd`, { artifacts: [ { id: `abcd1` }, { id: `abcd2` } ], public: [] } ) ).toThrow( /more than one/ )
     } )
 
 } )

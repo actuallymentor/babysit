@@ -1,22 +1,22 @@
 import { randomUUID } from 'crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, realpathSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 
 import { get_agent, has_accounts } from '../agents/index.js'
 import { dismiss_ask, read_asks, redeliver_ask, respond_ask } from '../asks/store.js'
-import { answers_pointer, index_fits, mutate_artifact_index, new_artifact_id, read_artifact_index, remove_answers, remove_tree, stage_tree, write_answers } from '../artifacts/store.js'
-import { copy_tree } from '../artifacts/tree.js'
+import { answers_pointer, mutate_artifact_index, read_artifact_index, remove_answers, remove_tree, write_answers } from '../artifacts/store.js'
+import { create_sharing, date_text } from '../artifacts/share.js'
 import { acquire_session_lock } from '../sessions/lock.js'
 import { generate_session_id, list_stored_sessions, load_session, session_original_workspace, session_runtime, update_session } from '../sessions/store.js'
 import { list_sessions } from '../tmux/session.js'
 import { claim_due_wakes, read_archived, schedule_wake, unarchive_thread } from '../threads/archive.js'
 import { thread_id_of } from '../threads/identity.js'
-import { append_journal, thread_dir, update_thread_meta } from '../threads/journal.js'
+import { thread_dir, update_thread_meta } from '../threads/journal.js'
 import { apply_queue_op, edit_queue, mutate_queue } from '../threads/queue.js'
 import { ARTIFACTS_DIR, ASKS_DIR, THREADS_DIR, WEB_HOST_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
 import { web_bridge_initialized } from '../web_bridge/bridge.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
-import { LAUNCH_SWITCHES, PROTOCOL, PUBLIC_EXPIRY_MS, RESTART_SWITCHES, validate_host_request } from '../web_bridge/protocol.js'
+import { LAUNCH_SWITCHES, PROTOCOL, RESTART_SWITCHES, validate_host_request } from '../web_bridge/protocol.js'
 import { patch_prefs, set_notify_level } from './prefs.js'
 import { begin_receipt, finish_receipt, note_receipt, read_receipt, recent_receipts } from './receipts.js'
 import { authorize_workspace, NO_ROOTS_MESSAGE, read_web_roots } from './authorize.js'
@@ -199,16 +199,6 @@ export const create_dispatcher = ( {
     const artifact_store = { root: artifacts_root }
     const bridge_paths = web_bridge_paths( bridge_dir )
     const find_artifact = id => read_artifact_index( artifact_store ).artifacts.find( artifact => artifact.id === id ) || refuse( `That artifact no longer exists` )
-    const date_text = iso => `${ iso.slice( 0, 16 ).replace( `T`, ` ` ) } UTC`
-
-    // Shares are journaled on the artifact's thread; a missing thread only loses the line
-    const journal_share = ( thread_id, text ) => {
-        try {
-            append_journal( thread_id, [ { kind: `event`, text, meta: { type: `share` } } ], { root: threads_root } )
-        } catch ( error ) {
-            log.debug( `Could not journal share on ${ thread_id }: ${ error.message }` )
-        }
-    }
 
     const close_ask = artifact => {
         if( !artifact.ask_id || !artifact.repo_key ) return
@@ -255,64 +245,16 @@ export const create_dispatcher = ( {
         return { message: `Deleted`, ref: { artifact_id: removed.id } }
     }
 
-    /**
-     * Make public: a frozen copy of exactly the version the person reviewed,
-     * copied from the host-owned private tree (no-follow) into a new public
-     * id. A previous link of the same artifact is replaced (revoked).
-     */
+    // Make public / revoke: shared with `babysit share` (src/artifacts/share.js)
+    const sharing = create_sharing( { artifacts_root, bridge_dir, threads_root, now } )
+
     const publicize_artifact = async request => {
-        const artifact = find_artifact( request.artifact_id )
-        const stale = () => refuse( `The artifact changed since you reviewed it. Reopen it and try again.` )
-        if( artifact.version !== request.version ) stale()
-
-        const public_id = new_artifact_id()
-        const copy = await stage_tree( bridge_paths.public, public_id, writer => copy_tree( realpathSync( join( bridge_paths.artifacts, artifact.id ) ), writer ) )
-        if( copy.version !== request.version ) {
-            remove_tree( bridge_paths.public, public_id )
-            stale()
-        }
-
-        const expires_at = new Date( now() + PUBLIC_EXPIRY_MS[ request.expiry ] ).toISOString()
-        let replaced = []
-        let current = null
-        try {
-            mutate_artifact_index( document => {
-                // Deleted or republished while copying: publish nothing
-                current = document.artifacts.find( item => item.id === artifact.id && item.version === request.version ) || null
-                if( !current ) return
-                replaced = document.public.filter( link => link.artifact_id === artifact.id )
-                const links = [ ...document.public.filter( link => !replaced.includes( link ) ), {
-                    public_id, artifact_id: artifact.id, thread_id: artifact.thread_id,
-                    title: artifact.title, kind: artifact.kind, entry: artifact.entry, files: artifact.files,
-                    bytes: artifact.bytes, version: artifact.version,
-                    created_at: new Date( now() ).toISOString(), expires_at,
-                } ]
-                if( !index_fits( document.artifacts, links ) ) refuse( `Too many public links to add another; revoke some in Settings → Public links` )
-                document.public = links
-            }, artifact_store )
-        } catch ( error ) {
-            remove_tree( bridge_paths.public, public_id )
-            throw error
-        }
-        if( !current ) {
-            remove_tree( bridge_paths.public, public_id )
-            stale()
-        }
-        replaced.forEach( link => remove_tree( bridge_paths.public, link.public_id ) )
-
-        journal_share( artifact.thread_id, `Made "${ artifact.title }" public until ${ date_text( expires_at ) }` )
-        return { message: `Public until ${ date_text( expires_at ) }`, ref: { artifact_id: artifact.id, public_id } }
+        const { link } = await sharing.publicize( request )
+        return { message: `Public until ${ date_text( link.expires_at ) }`, ref: { artifact_id: link.artifact_id, public_id: link.public_id } }
     }
 
     const revoke_public = request => {
-        let removed = null
-        mutate_artifact_index( document => {
-            removed = document.public.find( link => link.public_id === request.public_id ) || null
-            document.public = document.public.filter( link => link !== removed )
-        }, artifact_store )
-        if( !removed ) refuse( `That public link no longer exists` )
-        remove_tree( bridge_paths.public, removed.public_id )
-        journal_share( removed.thread_id, `Revoked public link for "${ removed.title }"` )
+        const removed = sharing.revoke( request.public_id )
         return { message: `Link revoked`, ref: { public_id: removed.public_id } }
     }
 

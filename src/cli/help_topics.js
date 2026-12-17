@@ -3,6 +3,7 @@ import { artifact_help, ask_help, effort_help, exit_help, loop_help, model_help,
 import { usage_help } from '../docker/assets/usage/command.mjs'
 import { FLAGS, LAUNCH_FLAG_ROWS, dashed, format_rows, options_table } from './registry.js'
 import { QUEUE_USAGE } from './queue_args.js'
+import { SHARE_USAGE } from './share_args.js'
 
 /*
  * Per-command help: `babysit <command> [sub] --help` or `babysit help <command> [sub]`.
@@ -309,6 +310,29 @@ Examples:
   babysit queue 2 "run the full test suite"
   babysit queue 2 "rebase on main" --at 07:30
   babysit queue --list`,
+
+    share: () => `${ SHARE_USAGE }
+
+Makes an artifact an agent published (babysit artifact) public: anyone with
+the link can view and download it, no login. Same as Babysit Web → Artifacts
+→ Make public. Shows the files first and asks y/N.
+
+The link serves a frozen copy of today's version: the agent publishing again
+does not change it (babysit share shows "older copy"; share it again to
+update, which gives a new link). Revoking takes the copy down at once.
+Links expire on their own. Thread journals record every share and revoke.
+
+Yours only: refused inside a managed session, so agents cannot publish their
+own work. Needs Babysit Web (babysit web init); links use its public origin.
+
+Options:
+  --for 24h|7d|30d   How long the link lasts (default 7d)
+  --yes, -y          Skip the y/N question
+
+Examples:
+  babysit share
+  babysit share 2 --for 24h
+  babysit share revoke 2`,
 
     rename: () => `Usage: babysit rename <number|session_id> <name>
 

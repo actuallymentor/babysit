@@ -1,0 +1,146 @@
+import { realpathSync } from 'fs'
+import { join } from 'path'
+
+import { append_journal } from '../threads/journal.js'
+import { ARTIFACTS_DIR, THREADS_DIR } from '../utils/paths.js'
+import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
+import { PUBLIC_EXPIRY_MS } from '../web_bridge/protocol.js'
+import { log } from '../utils/log.js'
+import { index_fits, mutate_artifact_index, new_artifact_id, read_artifact_index, remove_tree, stage_tree } from './store.js'
+import { copy_tree } from './tree.js'
+
+/*
+ * Public links: the one place an artifact becomes reachable without a login.
+ *
+ * Two callers, both acting for the person, never for an agent:
+ *   - the web dispatcher (POST /api/host from a write-role cookie session)
+ *   - `babysit share` on the host (refused inside a managed session)
+ *
+ * No control op reaches this module: agents cannot make their own work public.
+ */
+
+/** A refusal whose message is safe to show the person. */
+export class ShareRefused extends Error {}
+
+const refuse = message => {
+    throw new ShareRefused( message )
+}
+
+/** @returns {string} `2026-12-17 09:30 UTC` */
+export const date_text = iso => `${ iso.slice( 0, 16 ).replace( `T`, ` ` ) } UTC`
+
+// Filenames that usually hold credentials: worth a second look before sharing
+const SECRET_NAMES = [ /(^|\/)\.env(\.|$)/i, /\.(pem|key|p12|pfx)$/i, /(^|\/)id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/i, /(^|\/)credentials[^/]*$/i, /(^|\/)\.npmrc$/i, /(^|\/)\.netrc$/i ]
+
+/**
+ * Files whose names look like secrets.
+ * @param {{ path: string }[]} files
+ * @returns {string[]} Their paths
+ */
+export const secret_looking = files => files.map( file => file.path ).filter( path => SECRET_NAMES.some( pattern => pattern.test( path ) ) )
+
+/**
+ * Bound helpers over one artifact store + bridge.
+ * @param {Object} [options]
+ * @param {string} [options.artifacts_root] - Host artifact store
+ * @param {string} [options.bridge_dir] - Web bridge (public snapshots live in state/public)
+ * @param {string} [options.threads_root] - Journals (share events)
+ * @param {Function} [options.now] - Clock seam
+ */
+export const create_sharing = ( {
+    artifacts_root = ARTIFACTS_DIR,
+    bridge_dir = WEB_BRIDGE_DIR,
+    threads_root = THREADS_DIR,
+    now = Date.now,
+} = {} ) => {
+
+    const store = { root: artifacts_root }
+    const paths = web_bridge_paths( bridge_dir )
+
+    const journal = ( thread_id, text ) => {
+        try {
+            append_journal( thread_id, [ { kind: `event`, text, meta: { type: `share` } } ], { root: threads_root } )
+        } catch ( error ) {
+            log.debug( `Could not journal share on ${ thread_id }: ${ error.message }` )
+        }
+    }
+
+    const find = id => read_artifact_index( store ).artifacts.find( artifact => artifact.id === id ) || refuse( `That artifact no longer exists` )
+
+    /**
+     * Make public: a frozen copy of exactly `version` (what the person
+     * reviewed), copied no-follow from the host-owned private tree into a
+     * fresh public id. A previous link of the same artifact is replaced.
+     * @param {{ artifact_id: string, version: string, expiry: string }} request
+     * @returns {Promise<{ link: Object, replaced: Object[] }>}
+     */
+    const publicize = async ( { artifact_id, version, expiry } ) => {
+
+        if( !Object.hasOwn( PUBLIC_EXPIRY_MS, expiry ) ) refuse( `Unsupported expiry; choose ${ Object.keys( PUBLIC_EXPIRY_MS ).join( `, ` ) }` )
+
+        const artifact = find( artifact_id )
+        const stale = () => refuse( `The artifact changed since you reviewed it. Reopen it and try again.` )
+        if( artifact.version !== version ) stale()
+
+        const public_id = new_artifact_id()
+        const copy = await stage_tree( paths.public, public_id, writer => copy_tree( realpathSync( join( paths.artifacts, artifact.id ) ), writer ) )
+        if( copy.version !== version ) {
+            remove_tree( paths.public, public_id )
+            stale()
+        }
+
+        const link = {
+            public_id, artifact_id: artifact.id, thread_id: artifact.thread_id,
+            title: artifact.title, kind: artifact.kind, entry: artifact.entry, files: artifact.files,
+            bytes: artifact.bytes, version: artifact.version,
+            created_at: new Date( now() ).toISOString(),
+            expires_at: new Date( now() + PUBLIC_EXPIRY_MS[ expiry ] ).toISOString(),
+        }
+
+        let replaced = []
+        let current = null
+        try {
+            mutate_artifact_index( document => {
+                // Deleted or republished while copying: publish nothing
+                current = document.artifacts.find( item => item.id === artifact.id && item.version === version ) || null
+                if( !current ) return
+                replaced = document.public.filter( item => item.artifact_id === artifact.id )
+                const links = [ ...document.public.filter( item => !replaced.includes( item ) ), link ]
+                if( !index_fits( document.artifacts, links ) ) refuse( `Too many public links to add another; revoke some first` )
+                document.public = links
+            }, store )
+        } catch ( error ) {
+            remove_tree( paths.public, public_id )
+            throw error
+        }
+        if( !current ) {
+            remove_tree( paths.public, public_id )
+            stale()
+        }
+        replaced.forEach( item => remove_tree( paths.public, item.public_id ) )
+
+        journal( artifact.thread_id, `Made "${ artifact.title }" public until ${ date_text( link.expires_at ) }` )
+        return { link, replaced }
+
+    }
+
+    /**
+     * Revoke a public link: index entry and snapshot go at once.
+     * @param {string} public_id
+     * @returns {Object} The removed link
+     */
+    const revoke = public_id => {
+        let removed = null
+        mutate_artifact_index( document => {
+            removed = document.public.find( link => link.public_id === public_id ) || null
+            document.public = document.public.filter( link => link !== removed )
+        }, store )
+        if( !removed ) refuse( `That public link no longer exists` )
+        remove_tree( paths.public, removed.public_id )
+        journal( removed.thread_id, `Revoked public link for "${ removed.title }"` )
+        return removed
+    }
+
+    return { publicize, revoke, find }
+
+}
