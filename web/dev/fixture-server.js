@@ -45,6 +45,9 @@ const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachm
 const QUESTION_PANES = [ `ask-user-question-2.1.333`, `ask-user-question-multi-2.1.333`, `ask-user-question-multi-checked-2.1.333`, `ask-user-question-review-2.1.333` ]
     .map( name => readFileSync( new URL( `../../tests/fixtures/claude/${ name }.txt`, import.meta.url ), `utf8` ) )
 
+// New projects made through the fixture, by path: `{ group, repo }` (group reuse, as on the host)
+const new_projects = new Map()
+
 const HOST_REQUIRED = {
     // `repo_key`, or `project` + `root` for a new project (checked in the launch handler)
     launch: [ `agent` ],
@@ -930,8 +933,12 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             const fresh = body.project && ( () => {
                 if( !state.fleet.roots.includes( body.root ) ) throw failure( 400, `That folder is not a launch root; refresh the folder list` )
                 const path = `${ body.root.replace( /\/$/, `` ) }/${ body.project }`
+                // Like the dispatcher's .git marker: the same launch group joins the project it made
+                const made = new_projects.get( path )
+                if( made && body.group && made.group === body.group ) return made.repo
                 if( state.fleet.repos.some( repo => repo.path === path ) ) throw failure( 400, `${ body.project } already exists in ${ body.root }` )
                 const repo = { key: `new-${ body.project }`, path, name: body.project }
+                new_projects.set( path, { group: body.group, repo } )
                 state.fleet.repos.push( repo )
                 return repo
             } )()

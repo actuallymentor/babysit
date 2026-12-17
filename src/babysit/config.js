@@ -72,12 +72,15 @@ export const normalise_transcript_remote = value =>
         ? { path: value.path, id: value.id }
         : false
 
+// 2: `auto_update` is on by default (2.58); a v1 `false` was the old default, not a choice
+const CONFIG_VERSION = 2
+
 /**
  * Build the default host-level Babysit config.
  * @returns {{ version: number, auth_check_agents: string[], auto_update: boolean, transcript_archive: string|false, transcript_remote: { path: string, id: string }|false }} Default config
  */
 export const default_babysit_config = () => ( {
-    version: 1,
+    version: CONFIG_VERSION,
     auth_check_agents: [ ...DEFAULT_AUTH_CHECK_AGENTS ],
     // Hourly background `babysit update`; `babysit update --auto` turns it off
     auto_update: true,
@@ -104,9 +107,11 @@ export const read_babysit_config = ( {
             : DEFAULT_AUTH_CHECK_AGENTS
 
         return {
-            version: 1,
+            version: CONFIG_VERSION,
             auth_check_agents: normalise_auth_check_agents( auth_check_agents ),
-            auto_update: parsed?.auto_update !== false,
+            // v1 writes stored `auto_update: false` for everyone (the old default), so only a v2 `false`
+            // is a real opt-out: everyone else gets the hourly update the default now promises
+            auto_update: parsed?.version >= CONFIG_VERSION ? parsed.auto_update !== false : true,
             transcript_archive: normalise_transcript_archive( parsed?.transcript_archive ),
             transcript_remote: normalise_transcript_remote( parsed?.transcript_remote ),
         }
@@ -130,7 +135,7 @@ export const write_babysit_config = ( config = {}, {
     // Partial writes keep every other setting: `babysit config` and `update --auto` share this file
     const merged = { ...read_babysit_config( { config_path } ), ...config }
     const next_config = {
-        version: 1,
+        version: CONFIG_VERSION,
         auth_check_agents: normalise_auth_check_agents( merged.auth_check_agents ),
         auto_update: merged.auto_update !== false,
         transcript_archive: normalise_transcript_archive( merged.transcript_archive ),

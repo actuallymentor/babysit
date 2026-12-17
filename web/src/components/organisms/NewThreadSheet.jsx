@@ -403,6 +403,18 @@ const row_detail = ( repo, roots ) => {
 }
 
 /**
+ * Why the repo list is empty: nothing matches, no name yet, a bad name, or a taken one.
+ * @param {Object} state - `{ naming, name, roots }`
+ * @returns {string}
+ */
+const empty_note = ( { naming, name, roots } ) => {
+    if( !naming ) return `No git repos match under ${ roots.join( `, ` ) }`
+    if( !name ) return `Type a folder name for the new git repo`
+    if( !PROJECT_NAME.test( name ) ) return `Use letters, digits, dot, dash and underscore; start with a letter or digit`
+    return `${ name } already exists in ${ roots.length === 1 ? roots[0] : `every launch root` }`
+}
+
+/**
  * A not-yet-made project as a picker entry.
  * @param {string} root - Launch root it goes under
  * @param {string} name - Folder name
@@ -479,9 +491,11 @@ function RepoPicker( { repos, value, pick, roots, can_create = false, start_on_c
     // (layout effect: lands before the next key press can read a stale highlight)
     // Also when the list itself changes (the fleet landing late), so a stale index never
     // ends up on the create row at the foot
+    // (keyed by the repos shown, so a fleet refresh with the same list keeps an arrowed highlight)
+    const found_keys = found.map( repo => repo.key ).join( `\n` )
     useLayoutEffect( () => {
         if( !query && !naming ) set_active( preferred() )
-    }, [ query, found ] )
+    }, [ query, naming, found_keys ] )
 
     const close = () => {
         set_open( false )
@@ -526,8 +540,11 @@ function RepoPicker( { repos, value, pick, roots, can_create = false, start_on_c
         const item = list?.querySelector( `[data-active='true']` )
         if( !open || !item ) return
         const top = item.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop
+        // The pinned "Create new project" row covers the list's foot: rows above it stop short of it
+        const sticky = item.closest( `[data-create]` ) ? 0 : list.querySelector( `[data-create]` )?.offsetHeight || 0
+        const visible = list.clientHeight - sticky
         if( top < list.scrollTop ) list.scrollTop = top
-        else if( top + item.offsetHeight > list.scrollTop + list.clientHeight ) list.scrollTop = top + item.offsetHeight - list.clientHeight
+        else if( top + item.offsetHeight > list.scrollTop + visible ) list.scrollTop = top + item.offsetHeight - visible
     }, [ active, open ] )
 
     // The highlight follows a MOVING pointer only: Chrome also fires mouseenter when a row
@@ -560,10 +577,11 @@ function RepoPicker( { repos, value, pick, roots, can_create = false, start_on_c
     const keys = event => {
 
         // ⌘/Ctrl+Enter and ⌘/Ctrl+S belong to the form (launch with the repo already picked), not to the
-        // list. Not while a typed search matches nothing: the picked repo is no longer what the person sees
+        // list. Not while a typed search matches nothing, nor while naming a new project (not picked yet):
+        // the picked repo is no longer what the person sees
         if( event.metaKey || event.ctrlKey ) {
             const launch_key = event.key === `Enter` || event.key.toLowerCase() === `s`
-            if( launch_key && open && query && none ) {
+            if( launch_key && open && ( naming || query && none ) ) {
                 event.preventDefault()
                 event.stopPropagation()
             }
@@ -574,8 +592,10 @@ function RepoPicker( { repos, value, pick, roots, can_create = false, start_on_c
             // Naming: back to the repo list. Else close the list (or return to the chip), never the sheet
             event.preventDefault()
             event.stopPropagation()
-            if( naming ) return set_naming( false )
-            return close()
+            if( !naming ) return close()
+            set_naming( false )
+            // Back on the search: the layout effect re-highlights an empty one, a typed one starts at the top
+            return set_active( 0 )
         }
         if( event.key === `Enter` ) {
             event.preventDefault()
@@ -587,10 +607,14 @@ function RepoPicker( { repos, value, pick, roots, can_create = false, start_on_c
         // Tab accepts the highlight and moves on (the picker hands focus to the message);
         // Shift+Tab just leaves
         if( event.key === `Tab` ) {
-            if( event.shiftKey ) return set_open( false )
-            // A typed search with no match stays put: falling back to the earlier repo would launch in the wrong place
-            if( open && query && none ) return event.preventDefault()
-            const repo = open && shown[ active ] || value
+            if( event.shiftKey ) {
+                set_naming( false )
+                return set_open( false )
+            }
+            // A typed search with no match, or a name with no row to pick, stays put:
+            // falling back to the earlier repo would launch in the wrong place
+            if( open && ( naming || query ) && none ) return event.preventDefault()
+            const repo = open && shown[ active ] || !naming && value
             if( !repo ) return set_open( false )
             event.preventDefault()
             return choose( repo )
@@ -649,6 +673,8 @@ function RepoPicker( { repos, value, pick, roots, can_create = false, start_on_c
             { shown.map( ( repo, index ) => <Fragment key={ repo.key }>
                 { /* "Recent" labels the repos only: workspace rows above it carry no header */ }
                 { !query && index === first_recent && <li role="presentation"><small>Recent</small></li> }
+                { /* No repo matches: say so above the create row, not under it */ }
+                { repo.kind === `start` && none && <li style={ { color: `var(--muted)`, padding: `0.5rem` } }>No git repos match under { roots.join( `, ` ) }</li> }
                 <li data-create={ repo.kind === `start` || undefined } role="presentation">
                     <button aria-selected={ repo.key === value?.key } data-active={ index === active } id={ `repo-${ repo.key }` } onClick={ () => choose( repo ) } onMouseMove={ event => follow_pointer( event, index ) } role="option" tabIndex={ -1 } type="button">
                         <RepoIcon repo={ repo } />
@@ -658,9 +684,7 @@ function RepoPicker( { repos, value, pick, roots, can_create = false, start_on_c
                     </button>
                 </li>
             </Fragment> ) }
-            { none && <li style={ { color: `var(--muted)`, padding: `0.5rem` } }>{ naming
-                ? name ? `Use letters, digits, dot, dash and underscore` : `Type a folder name for the new git repo`
-                : `No git repos match under ${ roots.join( `, ` ) }` }</li> }
+            { none && !creates.length && <li style={ { color: `var(--muted)`, padding: `0.5rem` } }>{ empty_note( { naming, name, roots } ) }</li> }
         </ul> }
     </Combo>
 

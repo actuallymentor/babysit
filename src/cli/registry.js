@@ -35,7 +35,8 @@ import { DEVICE_KINDS, DEVICE_NAMES } from '../devices/kinds.js'
  *   name       argv[0] (`start`, `launch` and `launch_dir` are parsed verbs, not words)
  *   context    host | container (in-session helpers dispatched before parse_args)
  *   deps       needs the dependency check before it runs
- *   quiet      never starts a background auto-update
+ *   quiet      never starts a background auto-update (web: the dispatcher starts its own,
+ *              scoped; auth: its checker's oneshot unit would kill the update mid-install)
  *   hidden     internal, not in help
  *   usage      overview rows [ synopsis, text ]; text may continue on `\n` lines
  *   options    help option rows [ usage, text ]; text null = accepted, undocumented.
@@ -246,7 +247,7 @@ export const COMMANDS = [
         [ `babysit config --transcripts-remote PATH`, `Also ship the archive to a mounted share at PATH (off unbinds)` ],
     ] },
     { name: `mode`, quiet: true, usage: [ [ `babysit mode`, `Print container inside a babysit agent container; host anywhere else, --host sessions included` ] ] },
-    { name: `web`, usage: [
+    { name: `web`, quiet: true, usage: [
         [ `babysit web init [--remove]`, `Initialize or rotate babysit-web access; installs (or removes) the host dispatcher service` ],
         [ `babysit web serve`, `Run the host dispatcher in the foreground (what the service runs)` ],
         [ `babysit web key add|list|remove`, `Read-only API keys for the babysit-web JSON API` ],
@@ -271,7 +272,7 @@ export const COMMANDS = [
         [ `--auth`, `Run the authentication diagnostic (required)` ],
         [ `--refresh`, `Ignore the 12h cache and probe again` ],
     ] },
-    { name: `auth`, deps: true, usage: [
+    { name: `auth`, quiet: true, deps: true, usage: [
         [ `babysit auth [status]`, `Show cached authentication ages and the checker state` ],
         [ `babysit auth check [agent] [--force]`, `Re-verify logins quietly (what the checker runs); --force probes now` ],
         [ `babysit auth init [--remove]`, `Install (or remove) the 10-minute host-level auth checker\nLinux: also enables user lingering; --no-linger opts out\nOffers a one-year Claude token (claude setup-token) when none is set` ],
@@ -294,7 +295,7 @@ export const COMMANDS = [
     } },
     { name: `update`, quiet: true, usage: [
         [ `babysit update`, `Refresh babysit, ~/.agents, docker image, running web (verbose)` ],
-        [ `babysit update --auto`, `Ask to turn background updates on new releases on or off` ],
+        [ `babysit update --auto`, `Ask to turn the hourly background update on (default) or off` ],
     ] },
     { name: `__monitor`, quiet: true, hidden: true },
     { name: `__web-op`, quiet: true, hidden: true },

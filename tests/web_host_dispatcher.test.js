@@ -497,16 +497,23 @@ describe( `dispatcher`, () => {
         const world = make_world()
         const result = id => read_receipt( id, { root: world.host_root } )
 
-        world.store.host_request( { kind: `launch`, project: `fresh-app`, root: world.root, agent: `claude`, message: `scaffold it` }, { request_id: ID( 900 ) } )
+        world.store.host_request( { kind: `launch`, project: `fresh-app`, root: world.root, agent: `claude`, message: `scaffold it`, group: `g-new` }, { request_id: ID( 900 ) } )
         await world.settle()
         const made = join( world.root, `fresh-app` )
         expect( existsSync( join( made, `.git` ) ) ).toBe( true )
         expect( world.ops.find( op => op.kind === `launch` ) ).toMatchObject( { workspace: made, agent: `claude` } )
 
-        // A group's next agent lands in the project this dispatcher just made
-        world.store.host_request( { kind: `launch`, project: `fresh-app`, root: world.root, agent: `codex` }, { request_id: ID( 901 ) } )
+        // The group's next agent lands in the project its first agent made (a marker in .git: survives restarts)
+        world.store.host_request( { kind: `launch`, project: `fresh-app`, root: world.root, agent: `codex`, group: `g-new` }, { request_id: ID( 901 ) } )
         await world.settle()
         expect( world.ops.filter( op => op.kind === `launch` ).map( op => op.workspace ) ).toEqual( [ made, made ] )
+
+        // Another group, or no group, never joins it
+        world.store.host_request( { kind: `launch`, project: `fresh-app`, root: world.root, agent: `claude`, group: `g-other` }, { request_id: ID( 904 ) } )
+        world.store.host_request( { kind: `launch`, project: `fresh-app`, root: world.root, agent: `claude` }, { request_id: ID( 905 ) } )
+        await world.settle()
+        expect( result( ID( 904 ) ).message ).toMatch( /already exists/ )
+        expect( result( ID( 905 ) ).message ).toMatch( /already exists/ )
 
         // An existing folder it did not make is never taken over
         world.store.host_request( { kind: `launch`, project: `app`, root: world.root, agent: `claude` }, { request_id: ID( 902 ) } )

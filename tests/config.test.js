@@ -32,7 +32,7 @@ describe( `babysit config`, () => {
         const config_path = join( directory, `config.json` )
         write_babysit_config( { auto_update: true }, { config_path } )
         write_babysit_config( { auth_check_agents: [ `claude` ] }, { config_path } )
-        expect( read_babysit_config( { config_path } ) ).toMatchObject( { version: 1, auth_check_agents: [ `claude` ], auto_update: true } )
+        expect( read_babysit_config( { config_path } ) ).toMatchObject( { version: 2, auth_check_agents: [ `claude` ], auto_update: true } )
         write_babysit_config( { auto_update: false }, { config_path } )
         expect( read_babysit_config( { config_path } ).auth_check_agents ).toEqual( [ `claude` ] )
         // Off stays off through unrelated writes
@@ -48,6 +48,12 @@ describe( `babysit config`, () => {
         expect( read_babysit_config( { config_path } ).auto_update ).toBe( true )
         writeFileSync( config_path, JSON.stringify( { version: 1, auth_check_agents: [ `claude` ] } ) )
         expect( read_babysit_config( { config_path } ).auto_update ).toBe( true )
+        // v1 stored false for everyone (the old default): not an opt-out
+        writeFileSync( config_path, JSON.stringify( { version: 1, auto_update: false } ) )
+        expect( read_babysit_config( { config_path } ).auto_update ).toBe( true )
+        // A v2 false is a real choice
+        writeFileSync( config_path, JSON.stringify( { version: 2, auto_update: false } ) )
+        expect( read_babysit_config( { config_path } ).auto_update ).toBe( false )
         rmSync( directory, { recursive: true, force: true } )
     } )
 

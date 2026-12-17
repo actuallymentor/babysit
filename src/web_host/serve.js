@@ -146,7 +146,11 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
                     dispatcher.prune()
                     // Hourly `babysit update` on an idle host too. Its own scope: the update
                     // restarts this service after a new binary, which must not kill the update
-                    maybe_auto_update( { quiet: true, start_update: () => spawn_owned( [ ...command, `update` ], { scope, log_path: AUTO_UPDATE_LOG } ) } )
+                    maybe_auto_update( { quiet: true, start_update: () => {
+                        spawn_owned( [ ...command, `update` ], { scope, log_path: AUTO_UPDATE_LOG } )
+                            .then( code => code === null && log.warn( `Automatic babysit update did not start` ) )
+                            .catch( error => log.warn( `Automatic babysit update did not start: ${ error.message }` ) )
+                    } } )
                 }
             } catch ( error ) {
                 // One bad pass must not stop the service; systemd would restart it anyway

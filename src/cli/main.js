@@ -208,7 +208,7 @@ const main = async () => {
         cmd = { ...cmd, preflight: { runtime, agent: cmd.agent || null } }
     }
 
-    // Opt-in (`babysit update --auto`): a known newer release installs in the background
+    // On by default (`babysit update --auto` toggles it): at most hourly, a background babysit update
     if( !QUIET_VERBS.has( cmd.verb ) ) {
         const { maybe_auto_update } = await import( './update.js' )
         maybe_auto_update()

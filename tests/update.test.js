@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { is_compiled_binary, binary_platform_tag, is_on_path, update_docker_image, update_web_container, restart_web_dispatcher, configure_auto_update, maybe_auto_update } from '../src/cli/update.js'
+import { is_compiled_binary, binary_platform_tag, is_on_path, update_docker_image, update_web_container, restart_web_dispatcher, configure_auto_update, maybe_auto_update, claim_update_lock } from '../src/cli/update.js'
 
 // is_compiled_binary reads process.argv[1] live, so we save/restore around each
 // case. Same heuristic the real spawn-monitor-daemon path uses; if this drifts
@@ -176,6 +176,21 @@ describe( `automatic updates`, () => {
         expect( writes ).toEqual( [ { auto_update: true }, { auto_update: false } ] )
     } )
 
+    it( `holds one update at a time, clearing an abandoned lock`, () => {
+        const directory = mkdtempSync( join( tmpdir(), `babysit-update-lock-` ) )
+        const path = join( directory, `update.lock` )
+        const release = claim_update_lock( { path } )
+        expect( release ).toBeInstanceOf( Function )
+        // Held by a live process (this one): refused
+        expect( claim_update_lock( { path } ) ).toBeNull()
+        // Its process gone: taken over
+        expect( claim_update_lock( { path, alive: () => false } ) ).toBeInstanceOf( Function )
+        // Too old, even with the pid alive (reused): taken over
+        expect( claim_update_lock( { path, now: () => Date.now() + 31 * 60_000 } ) ).toBeInstanceOf( Function )
+        release()
+        rmSync( directory, { recursive: true, force: true } )
+    } )
+
     it( `starts one background update an hour, on by default, never inside an agent container`, () => {
         const directory = mkdtempSync( join( tmpdir(), `babysit-auto-update-` ) )
         const state_path = join( directory, `auto-update.json` )
@@ -201,12 +216,15 @@ describe( `automatic updates`, () => {
             expect( attempt() ).toBe( true )
             expect( printed ).toEqual( [] )
             expect( attempt( { now: 1_000 + 59 * 60_000 } ) ).toBe( false )
+            // A stamp in the future (clock stepped back) is stale, not an hour-long block
+            expect( attempt( { now: 500, state_path: join( directory, `future.json` ) } ) ).toBe( true )
+            expect( attempt( { now: 100, state_path: join( directory, `future.json` ) } ) ).toBe( true )
             expect( attempt( { now: 1_000 + 60 * 60_000, version_check: () => ( { latest: `9.9.9` } ) } ) ).toBe( true )
             expect( printed.join( `` ) ).toContain( `v9.9.9` )
         } finally {
             console.error = quiet
         }
-        expect( started ).toBe( 2 )
+        expect( started ).toBe( 4 )
         expect( JSON.parse( readFileSync( state_path, `utf8` ) ).started_at ).toBe( 1_000 + 60 * 60_000 )
         rmSync( directory, { recursive: true, force: true } )
     } )

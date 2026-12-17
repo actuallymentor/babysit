@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.58.1 — 2026-12-17
+
+Council fixes for 2.58.0. Web 0.84.1.
+
+### Fixed
+- Automatic updates: the dispatcher restarts only when new babysit code was installed. Before, a failed or offline update restarted it every hour. Automatic runs never downgrade a newer or dev build, and a migrated legacy install no longer re-downloads every hour
+- Automatic updates: one `babysit update` at a time, manual or automatic (`~/.babysit/update.lock`). `babysit web serve` and `babysit auth check` (its oneshot timer could kill the update mid-install) no longer start updates; the dispatcher starts its own in a separate scope. The update log rolls over past 1 MiB
+- Automatic updates reach existing installs: configs written before 2.58 stored `auto_update: false` as the old default, so v1 configs now read as on. Answer n to `babysit update --auto` to opt out (stored as config v2)
+- New projects: a launch group's later agents, or a retry of the rest of the group, join the project the group made (a marker in its `.git`, which also survives dispatcher restarts). Any other request for that name gets "already exists"
+- New projects: the root is re-checked right before use; a link left at the name is refused; a root that is itself a git repo is refused (no nested repos); cleanup after a failed `git init` only removes the folder made by that launch
+- Web: while naming a new project, ⌘/Ctrl+Enter, ⌘/Ctrl+S and Tab never launch in or fall back to the previously picked repo; Shift+Tab and Escape leave naming mode cleanly
+- Web: a taken project name says "already exists"; "No git repos match" sits above the create row; arrow keys never hide the highlighted repo under the pinned create row, and a fleet refresh no longer resets the arrowed highlight
+
 ## 2.58.0 — 2026-12-17
 
 Create a new project from the New thread sheet, and automatic hourly updates. Web 0.84.0.

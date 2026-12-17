@@ -138,21 +138,16 @@ export const create_dispatcher = ( {
     const find_preset = id => catalog().preset( id ) || catalog( { fresh: true } ).preset( id )
         || refuse( `Unknown preset; refresh the preset list` )
 
-    // "Create new project": a fresh git repo under one root. The protocol already
-    // refused presets and clone for it, so nothing after this can refuse the launch
-    // A multi-agent launch sends one request per agent: only the first makes the folder,
-    // the rest (and a retry after a refusal mid-group) launch into the one this dispatcher made
-    const made_projects = new Set()
-    const new_project = ( { root, project } ) => {
-        const again = join( root, project )
-        if( roots().includes( root ) && made_projects.has( again ) && existsSync( again ) ) return { key: null, path: again }
+    // "Create new project": a fresh git repo under one root (src/web_host/new_project.js).
+    // The protocol already refused presets and clone for it. A launch group's later agents,
+    // and a retry of the rest of a group, join the project the group's first agent made
+    const new_project = ( { root, project, group } ) => {
         let path
         try {
-            path = make_project( { root, name: project }, { roots: roots() } )
+            path = make_project( { root, name: project, group: group || null }, { roots: roots() } )
         } catch ( error ) {
             refuse( error.message )
         }
-        made_projects.add( path )
         // The next fleet publish lists it, not a minute later
         catalog( { fresh: true } )
         return { key: null, path }

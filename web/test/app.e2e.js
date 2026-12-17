@@ -1237,8 +1237,21 @@ try {
         // Clicking the row turns the search into the name field, and refuses unusable names
         await page.evaluate( () => [ ...document.querySelectorAll( `dialog [role="option"]` ) ].find( node => node.textContent.startsWith( `Create new project` ) ).click() )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `New project name` )
+        // ⌘Enter and Tab never fall back to the repo picked before: nothing is picked while naming
+        const before = host_posts( `launch` ).length
+        await page.keyboard.down( COMMAND )
+        await page.keyboard.press( `Enter` )
+        await page.keyboard.up( COMMAND )
+        await page.keyboard.press( `Tab` )
+        await wait( 200 )
+        assert.equal( host_posts( `launch` ).length, before )
+        assert.equal( await page.evaluate( () => document.activeElement?.getAttribute( `aria-label` ) ), `New project name` )
         await page.keyboard.type( `bad name` )
         await page.waitForFunction( () => document.querySelector( `dialog [role="listbox"]` )?.textContent.includes( `Use letters, digits, dot, dash and underscore` ) )
+        // A taken name says so (not "bad characters")
+        await page.$eval( `dialog input[aria-label="New project name"]`, input => input.select() )
+        await page.keyboard.type( `babysit` )
+        await page.waitForFunction( () => document.querySelector( `dialog [role="listbox"]` )?.textContent.includes( `babysit already exists in /home/me` ) )
         // Escape goes back to the repo search, not out of the sheet
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => document.querySelector( `dialog input[aria-label="Search repos"]` ) )
@@ -1260,15 +1273,20 @@ try {
         assert.ok( !switches.some( text => /Clone/.test( text ) ), `Clone is hidden: ${ switches }` )
         await page.waitForFunction( () => document.querySelector( `dialog form` )?.textContent.includes( `New git repo at /home/me/fresh-app` ) )
 
+        // Two agents: both land in the one new project (the second joins what the first made)
         await page.type( `#first-message`, `Scaffold a CLI` )
-        await page.keyboard.down( COMMAND )
-        await page.keyboard.press( `Enter` )
-        await page.keyboard.up( COMMAND )
-        const launch = await posted( request => request.body?.kind === `launch` && request.body.project === `fresh-app` )
+        await page.click( `dialog button[aria-label="Add an agent"]` )
+        await click_text( page, `dialog button[type="submit"]`, `Launch 2` )
+        const launch = await posted( request => request.body?.kind === `launch` && request.body.project === `fresh-app` && request.body.agent === `claude` )
+        const second = await posted( request => request.body?.kind === `launch` && request.body.project === `fresh-app` && request.body.agent === `codex` )
         assert.equal( launch.body.root, `/home/me` )
         assert.equal( launch.body.repo_key, undefined )
         assert.equal( launch.body.clone, false )
-        await wait_until( () => fixture.state.results.find( result => result.request_id === launch.body.request_id )?.state === `done`, `new project launch answered` )
+        assert.ok( launch.body.group )
+        assert.equal( second.body.group, launch.body.group )
+        for( const request of [ launch, second ] ) {
+            await wait_until( () => fixture.state.results.find( result => result.request_id === request.body.request_id )?.state === `done`, `new project launch answered` )
+        }
         await page.waitForFunction( () => ![ ...document.querySelectorAll( `[data-state="starting"]` ) ].length, { timeout: 8_000 } )
     } )
 

@@ -747,8 +747,9 @@ is pulled too and, on a new image, recreated through its Compose project.
 Automatic updates are on by default for installed binaries: babysit update runs
 in the background at most once an hour, started by any babysit command and by
 the web dispatcher (babysit web init), logging to ~/.babysit/auto-update.log.
-The dispatcher only restarts when a new babysit binary was installed. --auto
-asks "Enable automatic updates? Y/n"; answer n to turn them off.
+One update runs at a time. The dispatcher only restarts when new babysit code
+was installed. --auto asks "Enable automatic updates? Y/n"; answer n to turn
+them off.
 
 Examples:
   babysit update

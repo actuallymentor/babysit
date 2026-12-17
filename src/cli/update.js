@@ -1,4 +1,4 @@
-import { existsSync, chmodSync, mkdirSync, accessSync, openSync, readFileSync, writeFileSync, lstatSync, rmSync, symlinkSync, constants as fs_constants } from 'fs'
+import { existsSync, chmodSync, closeSync, mkdirSync, accessSync, openSync, readFileSync, renameSync, statSync, writeFileSync, lstatSync, rmSync, symlinkSync, constants as fs_constants } from 'fs'
 import { basename, dirname, join } from 'path'
 import { tmpdir, platform, arch, homedir } from 'os'
 import { fileURLToPath } from 'url'
@@ -13,7 +13,7 @@ import { AGENTS_DIR, BABYSIT_DIR } from '../utils/paths.js'
 import { paint } from '../utils/color.js'
 import { log } from '../utils/log.js'
 import { read_babysit_config, write_babysit_config } from '../babysit/config.js'
-import { newer_version_available } from './version_check.js'
+import { is_newer_version, newer_version_available } from './version_check.js'
 import { is_babysit_container } from '../utils/platform.js'
 import { get_image_name } from '../docker/update.js'
 import { SUPPORTED_AGENTS, get_agent } from '../agents/index.js'
@@ -44,6 +44,12 @@ const BABYSIT_REPO_ROOT = join( __dirname, `..`, `..` )
 export const AUTO_UPDATE_LOG = join( BABYSIT_DIR, `auto-update.log` )
 const AUTO_UPDATE_STATE = join( BABYSIT_DIR, `auto-update.json` )
 export const AUTO_UPDATE_INTERVAL_MS = 60 * 60_000
+// Hourly runs append forever otherwise: past this the previous log moves to .old
+const AUTO_UPDATE_LOG_MAX_BYTES = 1024 * 1024
+
+// Held for the whole `babysit update`; older than this (or its pid gone) counts as abandoned
+export const UPDATE_LOCK = join( BABYSIT_DIR, `update.lock` )
+const UPDATE_LOCK_STALE_MS = 30 * 60_000
 
 /**
  * `babysit update` — the only update path. Refreshes:
@@ -60,8 +66,8 @@ export const AUTO_UPDATE_INTERVAL_MS = 60 * 60_000
  * what failed. Step result icons follow common CLI conventions: ✓ done,
  * → skipped, ✗ failed.
  *
- * Regular subcommands only update in the background when `babysit update --auto`
- * turned that on (see maybe_auto_update); otherwise this verb is how users opt in.
+ * Regular subcommands also start it hourly in the background (on by default,
+ * `babysit update --auto` toggles it; see maybe_auto_update).
  *
  * @param {Object} [cmd] - Parsed command; `flags.auto` toggles automatic updates instead
  * @returns {Promise<void>}
@@ -72,12 +78,20 @@ export const cmd_update = async ( { flags = {} } = {} ) => {
 
     console.log( `\nbabysit update — refreshing local install\n` )
 
-    // false = the binary was already current: the dispatcher keeps running (the hourly run restarts nothing)
-    const changed = await update_self()
-    await update_agents_repo()
-    await update_docker_image()
-    await update_web_container( run, { restart: changed !== false } )
-    await update_host_agent_clis()
+    // One update at a time, manual or automatic: two would race on the binary, npm and Docker
+    const release = claim_update_lock()
+    if( !release ) return console.log( `Another babysit update is running (lock: ${ UPDATE_LOCK }); skipped.` )
+
+    try {
+        // Only new code restarts the dispatcher: an hourly run that installed nothing (or failed) leaves it be
+        const changed = await update_self()
+        await update_agents_repo()
+        await update_docker_image()
+        await update_web_container( run, { restart: changed === true } )
+        await update_host_agent_clis()
+    } finally {
+        release()
+    }
 
     console.log( `\nUpdate complete.\n` )
 
@@ -90,6 +104,7 @@ export const cmd_update = async ( { flags = {} } = {} ) => {
  *
  * Both modes report what they did with the same `[1/5] babysit ...` header
  * so the output shape is consistent regardless of how babysit was installed.
+ * @returns {Promise<boolean>} Whether new code was installed (only then the dispatcher restarts)
  */
 const update_self = async () => {
 
@@ -103,6 +118,7 @@ const update_self = async () => {
     console.log( `[1/5] babysit` )
     console.log( `      ${ process.execPath }` )
     console.log( `      → skipped (not a git checkout and not a compiled binary — install method unknown)\n` )
+    return false
 
 }
 
@@ -117,8 +133,10 @@ const update_babysit_source = async () => {
             STEP_TIMEOUT_MS
         )
         console.log( `      ✓ git pull --ff-only succeeded\n` )
+        return true
     } catch ( e ) {
         console.log( `      ✗ git pull failed: ${ e.message }\n` )
+        return false
     }
 
 }
@@ -144,7 +162,7 @@ const update_babysit_binary = async () => {
 
     if( !platform_tag ) {
         console.log( `      → skipped (no published binary for ${ platform() }/${ arch() })\n` )
-        return
+        return false
     }
 
     let release
@@ -152,17 +170,16 @@ const update_babysit_binary = async () => {
         release = await promise_timeout( fetch_latest_release(), STEP_TIMEOUT_MS )
     } catch ( e ) {
         console.log( `      ✗ fetching release metadata failed: ${ e.message }\n` )
-        return
+        return false
     }
 
     const latest_version = ( release.tag_name || `` ).replace( /^v/, `` )
     console.log( `      latest release: v${ latest_version || `?` } (current: v${ pkg.version })` )
 
-    // Skip the download only when we're updating in place AND already on the
-    // latest version. When migrating away from a legacy install dir we still
-    // want to write the user-local copy even if versions match, so subsequent
-    // updates don't re-trigger the migration message.
-    if( in_place && latest_version && latest_version === pkg.version ) {
+    // Install only a strictly newer release: never a downgrade of a newer or dev build.
+    // A legacy install migrates once: when the user-local copy exists, it is skipped too
+    // (else the hourly run would re-download it and restart the dispatcher every hour)
+    if( latest_version && !is_newer_version( latest_version, pkg.version ) && ( in_place || existsSync( target ) ) ) {
         console.log( `      → skipped (already on latest)\n` )
         return false
     }
@@ -170,7 +187,7 @@ const update_babysit_binary = async () => {
     const asset = ( release.assets || [] ).find( a => a.name === `babysit-${ platform_tag }` )
     if( !asset ) {
         console.log( `      ✗ no binary named babysit-${ platform_tag } in release v${ latest_version }\n` )
-        return
+        return false
     }
 
     const tmpfile = join( tmpdir(), `babysit-update-${ Date.now() }` )
@@ -179,7 +196,7 @@ const update_babysit_binary = async () => {
         chmodSync( tmpfile, 0o755 )
     } catch ( e ) {
         console.log( `      ✗ download failed: ${ e.message }\n` )
-        return
+        return false
     }
 
     try {
@@ -193,7 +210,7 @@ const update_babysit_binary = async () => {
     } catch ( e ) {
         console.log( `      ✗ install failed: ${ e.message }` )
         console.log( `      (downloaded binary left at ${ tmpfile })\n` )
-        return
+        return false
     }
 
     if( !in_place ) print_migration_notice( running, target )
@@ -570,6 +587,66 @@ export const configure_auto_update = async ( { ask = ask_yes, write_config = wri
 
 }
 
+/**
+ * Take the cross-process update lock (exclusive create), clearing an abandoned one.
+ * @param {Object} [deps]
+ * @param {string} [deps.path] - Lock file
+ * @param {Function} [deps.now] - () => epoch ms
+ * @param {Function} [deps.alive] - (pid) => whether that process still runs
+ * @returns {Function|null} Release function, or null while another update holds it
+ */
+export const claim_update_lock = ( {
+    path = UPDATE_LOCK,
+    now = Date.now,
+    alive = pid => {
+        try {
+            process.kill( pid, 0 )
+            return true
+        } catch ( error ) {
+            return error.code === `EPERM`
+        }
+    },
+} = {} ) => {
+
+    mkdirSync( dirname( path ), { recursive: true } )
+    const stamp = JSON.stringify( { pid: process.pid, at: now() } )
+    const take = () => {
+        writeFileSync( path, stamp, { flag: `wx` } )
+        // Release only our own lock: a stale-cleared one may belong to a newer run by now
+        return () => {
+            if( read_json( path )?.pid === process.pid ) rmSync( path, { force: true } )
+        }
+    }
+
+    try {
+        return take()
+    } catch ( error ) {
+        if( error.code !== `EEXIST` ) throw error
+    }
+
+    const held = read_json( path )
+    if( held && alive( held.pid ) && now() - held.at < UPDATE_LOCK_STALE_MS ) return null
+    rmSync( path, { force: true } )
+    try {
+        return take()
+    } catch {
+        return null
+    }
+
+}
+
+/**
+ * Keep the automatic update log bounded: one previous generation in `.old`.
+ * @param {string} [path] - Log file
+ */
+const trim_update_log = ( path = AUTO_UPDATE_LOG ) => {
+    try {
+        if( statSync( path ).size > AUTO_UPDATE_LOG_MAX_BYTES ) renameSync( path, `${ path }.old` )
+    } catch {
+        // No log yet: nothing to trim
+    }
+}
+
 const read_json = path => {
     try {
         return JSON.parse( readFileSync( path, `utf8` ) )
@@ -589,9 +666,14 @@ const spawn_background_update = () => {
 
     // Same re-spawn rule as the monitor daemon: compiled binaries take the verb directly
     const args = is_compiled_binary() ? [ `update` ] : [ process.argv[1], `update` ]
-    const child = spawn( process.execPath, args, { detached: true, stdio: [ `ignore`, output, output ] } )
-    child.on( `error`, error => log.debug( `Background update failed to start: ${ error.message }` ) )
-    child.unref()
+    try {
+        const child = spawn( process.execPath, args, { detached: true, stdio: [ `ignore`, output, output ] } )
+        child.on( `error`, error => log.debug( `Background update failed to start: ${ error.message }` ) )
+        child.unref()
+    } finally {
+        // The child holds its own copy
+        closeSync( output )
+    }
 
 }
 
@@ -626,13 +708,16 @@ export const maybe_auto_update = ( {
 
     if( !compiled() || in_container() || !read_config().auto_update ) return false
 
-    // One per hour, whoever asks: the record is shared by every command and the dispatcher
+    // One per hour, whoever asks: the record is shared by every command and the dispatcher.
+    // A stamp in the future (the clock stepped back) counts as stale. Overlap is the lock's job
     const last = read_json( state_path )
-    if( last && now - last.started_at < AUTO_UPDATE_INTERVAL_MS ) return false
+    const since = now - ( last?.started_at ?? -Infinity )
+    if( since >= 0 && since < AUTO_UPDATE_INTERVAL_MS ) return false
 
     try {
         mkdirSync( dirname( state_path ), { recursive: true } )
         writeFileSync( state_path, JSON.stringify( { started_at: now } ) )
+        trim_update_log()
         start_update()
     } catch ( error ) {
         log.debug( `Automatic update did not start: ${ error.message }` )
