@@ -315,7 +315,8 @@ Examples:
 
 Makes an artifact an agent published (babysit artifact) public: anyone with
 the link can view and download it, no login. Same as Babysit Web → Artifacts
-→ Make public. Shows the files first and asks y/N. The list ends with every
+→ Make public. Shows the files first and asks y/N on a terminal, every time:
+there is no --yes. The list ends with every
 live public link (the audit view).
 
 The link serves a frozen copy of the version you reviewed. When an agent
@@ -331,7 +332,6 @@ modes as able to do anything you can. Needs Babysit Web (babysit web init).
 
 Options:
   --for 24h|7d|30d   How long the link lasts (default 7d)
-  --yes, -y          Skip the y/N question (needs an id, not a list number)
 
 Examples:
   babysit share

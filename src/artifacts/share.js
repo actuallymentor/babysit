@@ -31,7 +31,7 @@ export const date_text = iso => `${ iso.slice( 0, 16 ).replace( `T`, ` ` ) } UTC
 
 // Filenames that usually hold credentials: worth a second look before sharing
 const SECRET_NAMES = [
-    /(^|\/)\.env(rc|\.|$)/i, /\.(pem|key|p12|pfx|jks|kdbx|tfstate)$/i, /(^|\/)id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/i,
+    /(^|\/)\.env(rc|\.|$)/i, /\.(pem|key|p12|pfx|jks|kdbx|tfstate)$/i, /(^|\/)id_(rsa|ed25519|ecdsa|dsa)$/i,
     /(^|\/)\.?credentials[^/]*$/i, /(^|\/)\.git-credentials$/i, /(^|\/)auth\.json$/i, /(^|\/)\.babysitrc$/i,
     /(^|\/)\.(npmrc|netrc|pgpass)$/i, /(^|\/)kubeconfig$/i, /(^|\/)\.(ssh|aws|gnupg)\//i,
 ]
@@ -95,7 +95,12 @@ export const create_sharing = ( {
                 return refuse( `That artifact no longer exists` )
             }
         } )()
-        const copy = await stage_tree( paths.public, public_id, writer => copy_tree( source, writer ) )
+        // Files deleted mid-copy: the same refusal (raw fs errors would carry host paths)
+        const copy = await stage_tree( paths.public, public_id, writer => copy_tree( source, writer ) ).catch( error => {
+            remove_tree( paths.public, public_id )
+            if( error instanceof ShareRefused || ![ `ENOENT`, `ENOTDIR` ].includes( error.code ) ) throw error
+            return refuse( `That artifact no longer exists` )
+        } )
         if( copy.version !== version ) {
             remove_tree( paths.public, public_id )
             stale()
@@ -112,11 +117,15 @@ export const create_sharing = ( {
 
         let replaced = []
         let current = null
+        let twin = null
         try {
             mutate_artifact_index( document => {
                 // Deleted or republished while copying: publish nothing
                 current = document.artifacts.find( item => item.id === artifact.id && item.version === version ) || null
                 if( !current ) return
+                // Someone (web or another terminal) shared this same version meanwhile: keep their link
+                twin = document.public.find( item => item.artifact_id === artifact.id && item.version === version && Date.parse( item.expires_at ) > at ) || null
+                if( twin ) return
                 replaced = document.public.filter( item => item.artifact_id === artifact.id )
                 const links = [ ...document.public.filter( item => !replaced.includes( item ) ), link ]
                 if( !index_fits( document.artifacts, links ) ) refuse( `Too many public links to add another; revoke some in Settings → Public links (or babysit share revoke)` )
@@ -129,6 +138,10 @@ export const create_sharing = ( {
         if( !current ) {
             remove_tree( paths.public, public_id )
             stale()
+        }
+        if( twin ) {
+            remove_tree( paths.public, public_id )
+            return { link: twin, replaced: [] }
         }
         replaced.forEach( item => remove_tree( paths.public, item.public_id ) )
 

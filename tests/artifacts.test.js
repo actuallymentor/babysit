@@ -553,10 +553,11 @@ describe( `dispatcher artifacts`, () => {
         await expect( dispatcher.handle( { kind: `artifact`, artifact_id: artifact.id, op: `publicize`, version: artifact.version, expiry: `7d` } ) ).rejects.toThrow( /changed since you reviewed/ )
         writeFileSync( join( world.paths.artifacts, artifact.id, `index.html` ), `<h1>Hi</h1>` )
 
-        // Making it public again replaces (revokes) the old link
+        // Making the same version public again keeps the live link (a stable URL, no dead one)
         const second = await dispatcher.handle( { kind: `artifact`, artifact_id: artifact.id, op: `publicize`, version: artifact.version, expiry: `30d` } )
-        expect( existsSync( join( world.paths.public, public_id ) ) ).toBe( false )
-        expect( read_artifact_index( world.stores.artifacts ).public.map( link => link.public_id ) ).toEqual( [ second.ref.public_id ] )
+        expect( second.ref.public_id ).toBe( public_id )
+        expect( read_artifact_index( world.stores.artifacts ).public.map( link => link.public_id ) ).toEqual( [ public_id ] )
+        expect( readdirSync( world.paths.public ) ).toEqual( [ public_id ] )
 
         await dispatcher.handle( { kind: `public_link`, public_id: second.ref.public_id, op: `revoke` } )
         expect( read_artifact_index( world.stores.artifacts ).public ).toEqual( [] )
@@ -617,7 +618,7 @@ describe( `dispatcher artifacts`, () => {
         expect( cli.text() ).toContain( `Public links (1):` )
 
         // Already public and current: same link, no new copy; an explicit --for is not silently ignored
-        expect( await cli.run( [ artifact.id.slice( 0, 6 ), `--yes` ] ) ).toBe( 0 )
+        expect( await cli.run( [ artifact.id.slice( 0, 6 ) ] ) ).toBe( 0 )
         expect( await cli.run( [ artifact.id.slice( 0, 6 ), `--for`, `30d` ] ) ).toBe( 1 )
         expect( cli.text() ).toContain( `revoke it and share again` )
         expect( read_artifact_index( world.stores.artifacts ).public.map( item => item.public_id ) ).toEqual( [ link.public_id ] )
@@ -625,14 +626,14 @@ describe( `dispatcher artifacts`, () => {
         // Revoke asks too; by public id prefix
         expect( await cli.run( [ `revoke`, link.public_id.slice( 0, 8 ) ], { tty: true, answer: `` } ) ).toBe( 1 )
         expect( read_artifact_index( world.stores.artifacts ).public ).toHaveLength( 1 )
-        expect( await cli.run( [ `revoke`, link.public_id.slice( 0, 8 ), `--yes` ] ) ).toBe( 0 )
+        expect( await cli.run( [ `revoke`, link.public_id.slice( 0, 8 ) ], { tty: true, answer: `y` } ) ).toBe( 0 )
         expect( read_artifact_index( world.stores.artifacts ).public ).toEqual( [] )
         expect( existsSync( join( world.paths.public, link.public_id ) ) ).toBe( false )
         expect( await cli.run( [ `revoke`, `1` ] ) ).toBe( 1 )
         expect( cli.text() ).toContain( `has no public link` )
     } )
 
-    it( `babysit share refuses agents, unconfirmed scripts, shifting numbers, and unknown ids`, async () => {
+    it( `babysit share refuses agents, non-terminals, and unknown ids`, async () => {
         const world = make_world()
         site( dir )
         await publish( world, join( dir, `site` ) )
@@ -644,10 +645,9 @@ describe( `dispatcher artifacts`, () => {
             expect( cli.text() ).toContain( `not agents` )
         }
         expect( await cli.run( [ `1` ] ) ).toBe( 1 )
-        expect( cli.text() ).toContain( `add --yes` )
-        expect( await cli.run( [ `1`, `--yes` ] ) ).toBe( 1 )
-        expect( cli.text() ).toContain( `--yes needs an id` )
+        expect( cli.text() ).toContain( `needs a terminal` )
         expect( await cli.run( [ `9` ] ) ).toBe( 1 )
+        expect( await cli.run( [ `0` ] ) ).toBe( 1 )
         expect( await cli.run( [ `25` ] ) ).toBe( 1 )
         expect( await cli.run( [ `zz` ] ) ).toBe( 1 )
         expect( read_artifact_index( world.stores.artifacts ).public ).toEqual( [] )
@@ -662,21 +662,38 @@ describe( `dispatcher artifacts`, () => {
         await expect( dispatcher.handle( { kind: `artifact`, artifact_id: artifact.id, op: `publicize`, version: artifact.version, expiry: `7d` } ) ).rejects.toThrow( /^That artifact no longer exists$/ )
     } )
 
+    it( `two shares of one version keep one link (no caller gets a dead URL)`, async () => {
+        const world = make_world()
+        site( dir )
+        const artifact = await publish( world, join( dir, `site` ) )
+        const { dispatcher } = dispatcher_for( world )
+        const request = { kind: `artifact`, artifact_id: artifact.id, op: `publicize`, version: artifact.version, expiry: `7d` }
+        const [ first, second ] = await Promise.all( [ dispatcher.handle( request ), dispatcher.handle( request ) ] )
+        expect( first.ref.public_id ).toBe( second.ref.public_id )
+        expect( read_artifact_index( world.stores.artifacts ).public ).toHaveLength( 1 )
+        expect( readdirSync( world.paths.public ) ).toEqual( [ first.ref.public_id ] )
+    } )
+
     it( `share grammar, selectors, and secret-looking names`, () => {
-        expect( parse_share_args( [ `share` ] ) ).toMatchObject( { action: `list`, expiry: `7d`, explicit_expiry: false, yes: false } )
+        expect( parse_share_args( [ `share` ] ) ).toMatchObject( { action: `list`, expiry: `7d`, explicit_expiry: false } )
         expect( parse_share_args( [ `share`, `revoke`, `3` ] ) ).toMatchObject( { action: `revoke`, selector: `3` } )
-        expect( parse_share_args( [ `share`, `ab12`, `--for=30d`, `-y` ] ) ).toMatchObject( { action: `publicize`, selector: `ab12`, expiry: `30d`, explicit_expiry: true, yes: true } )
+        expect( parse_share_args( [ `share`, `ab12`, `--for=30d` ] ) ).toMatchObject( { action: `publicize`, selector: `ab12`, expiry: `30d`, explicit_expiry: true } )
+        expect( () => parse_share_args( [ `share`, `ab12`, `--yes` ] ) ).toThrow( /no --yes/ )
         expect( () => parse_share_args( [ `share`, `1`, `--for`, `1y` ] ) ).toThrow( /--for takes/ )
         expect( () => parse_share_args( [ `share`, `1`, `--for`, `7d`, `--for`, `24h` ] ) ).toThrow( /twice/ )
         expect( () => parse_share_args( [ `share`, `revoke` ] ) ).toThrow( /Usage/ )
-        expect( () => parse_share_args( [ `share`, `--yes` ] ) ).toThrow( /takes no options/ )
+        expect( () => parse_share_args( [ `share`, `--for`, `7d` ] ) ).toThrow( /takes no options/ )
         expect( () => parse_share_args( [ `share`, `revoke`, `1`, `--for`, `7d` ] ) ).toThrow( /no --for/ )
-        expect( secret_looking( [ `.env.local`, `.envrc`, `keys/id_ed25519`, `site/index.html`, `server.pem`, `aws/credentials`, `.credentials.json`, `codex/auth.json`, `home/.ssh/config` ].map( path => ( { path } ) ) ) )
+        expect( secret_looking( [ `.env.local`, `.envrc`, `keys/id_ed25519`, `keys/id_ed25519.pub`, `site/index.html`, `server.pem`, `aws/credentials`, `.credentials.json`, `codex/auth.json`, `home/.ssh/config` ].map( path => ( { path } ) ) ) )
             .toEqual( [ `.env.local`, `.envrc`, `keys/id_ed25519`, `server.pem`, `aws/credentials`, `.credentials.json`, `codex/auth.json`, `home/.ssh/config` ] )
         expect( () => resolve_share_target( `abcd`, { artifacts: [ { id: `abcd1` }, { id: `abcd2` } ], public: [] } ) ).toThrow( /more than one/ )
         // An artifact and its own link matching one prefix are one target
         const artifact = { id: `abcd1` }
-        expect( resolve_share_target( `abcd`, { artifacts: [ artifact ], public: [ { public_id: `abcd9`, artifact_id: `abcd1` } ] } ) ).toMatchObject( { artifact, by_number: false } )
+        expect( resolve_share_target( `abcd`, { artifacts: [ artifact ], public: [ { public_id: `abcd9`, artifact_id: `abcd1` } ] } ) ).toMatchObject( { artifact } )
+        // Revoke matches only shared things: an unshared artifact with the same prefix is not ambiguous
+        const shared = { id: `dead2` }
+        const link = { public_id: `beef1`, artifact_id: `dead2` }
+        expect( resolve_share_target( `dead`, { artifacts: [ { id: `dead1` }, shared ], public: [ link ] }, { links_only: true } ) ).toEqual( { artifact: shared, link } )
     } )
 
 } )
