@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'os'
 import { join } from 'path'
 
-import { prepare_clone_workspace } from '../src/clone.js'
+import { prepare_clone_workspace, redact_git_output, try_source_pull_lock } from '../src/clone.js'
 
 // Hermetic: the user's global git config and ssh choice must not leak into the
 // fixtures, and this override must not leak into other test files sharing the process
@@ -189,12 +189,21 @@ describe( `clone creation pulls the source branch`, () => {
         const trap = name => `sh -c 'touch ${ root }/${ name }; exit 1'`
         git( source, [ `config`, `remote.origin.uploadpack`, trap( `uploadpack-ran` ) ] )
         git( source, [ `config`, `core.fsmonitor`, trap( `fsmonitor-ran` ) ] )
-        git( source, [ `config`, `credential.helper`, `!${ trap( `credential-ran` ) }` ] )
+        git( source, [ `config`, `merge.verifySignatures`, `true` ] )
+        git( source, [ `config`, `gpg.program`, join( root, `gpg-trap` ) ] )
+        writeFileSync( join( root, `gpg-trap` ), `#!/bin/sh\ntouch ${ root }/gpg-ran\nexit 1\n` )
+        chmodSync( join( root, `gpg-trap` ), 0o755 )
+
+        // Sign the incoming tip (a fake signature is enough to make git verify it)
+        const raw = git( upstream, [ `cat-file`, `commit`, `HEAD` ] )
+        const signed = raw.replace( /^(committer .*)$/m, `$1\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n fake\n -----END PGP SIGNATURE-----` )
+        const write = spawnSync( `git`, [ `-C`, upstream, `hash-object`, `-w`, `-t`, `commit`, `--stdin` ], { input: `${ signed }\n`, encoding: `utf8` } )
+        git( upstream, [ `push`, `-q`, `-f`, `origin`, `${ write.stdout.trim() }:refs/heads/main` ] )
 
         clone()
 
         expect( existsSync( join( source, `b.txt` ) ) ).toBe( true )
-        for( const name of [ `uploadpack-ran`, `fsmonitor-ran`, `credential-ran` ] ) expect( existsSync( join( root, name ) ) ).toBe( false )
+        for( const name of [ `uploadpack-ran`, `fsmonitor-ran`, `gpg-ran` ] ) expect( existsSync( join( root, name ) ) ).toBe( false )
     } )
 
     it( `skips the update when the upstream brings attribute filters`, () => {
@@ -214,12 +223,85 @@ describe( `clone creation pulls the source branch`, () => {
         rmSync( lock )
     } )
 
-    it( `fetches only new objects from a relative remote URL`, () => {
+    const object_total = repo => git( repo, [ `count-objects`, `-v` ] ).split( `\n` )
+        .filter( line => /^(count|in-pack):/.test( line ) )
+        .reduce( ( total, line ) => total + Number( line.split( `:` )[1] ), 0 )
+
+    it( `imports only the new objects, from a relative remote URL`, () => {
         push_upstream_change()
         git( source, [ `remote`, `set-url`, `origin`, `../remote.git` ] )
+        const before = object_total( source )
+
         clone()
+
         expect( existsSync( join( source, `b.txt` ) ) ).toBe( true )
-        expect( git( source, [ `count-objects`, `-v` ] ) ).not.toContain( `alternates` )
+        // commit, tree, blob
+        expect( object_total( source ) - before ).toBe( 3 )
+    } )
+
+    it( `imports nothing when history diverged`, () => {
+        push_upstream_change()
+        const incoming = git( upstream, [ `rev-parse`, `HEAD` ] )
+        commit( source, `c.txt`, `local\n` )
+
+        clones_locally( /diverged/ )
+
+        expect( spawnSync( `git`, [ `-C`, source, `cat-file`, `-e`, incoming ] ).status ).not.toBe( 0 )
+    } )
+
+    it( `runs no filter driver from a nested .gitattributes`, () => {
+        mkdirSync( join( upstream, `sub` ) )
+        writeFileSync( join( upstream, `sub`, `.gitattributes` ), `* filter=x\n` )
+        push_upstream_change( `sub/f.txt`, `data\n` )
+        git( source, [ `config`, `filter.x.smudge`, `sh -c 'touch ${ root }/smudge-ran; cat'` ] )
+
+        clones_locally( /attribute filters/ )
+
+        expect( existsSync( join( root, `smudge-ran` ) ) ).toBe( false )
+        expect( existsSync( join( source, `sub` ) ) ).toBe( false )
+    } )
+
+    it( `allows no remote helper transports`, () => {
+        const bin = join( root, `bin` )
+        mkdirSync( bin, { recursive: true } )
+        writeFileSync( join( bin, `git-remote-trap` ), `#!/bin/sh\ntouch ${ root }/helper-ran\nexit 1\n` )
+        chmodSync( join( bin, `git-remote-trap` ), 0o755 )
+        git( source, [ `remote`, `set-url`, `origin`, `trap::anything` ] )
+
+        const path = process.env.PATH
+        process.env.PATH = `${ bin }:${ path }`
+        try {
+            clones_locally( /fetch failed/ )
+        } finally {
+            process.env.PATH = path
+        }
+        expect( existsSync( join( root, `helper-ran` ) ) ).toBe( false )
+    } )
+
+    it( `refuses to overwrite an untracked file the update adds`, () => {
+        push_upstream_change( `new.txt`, `remote\n` )
+        writeFileSync( join( source, `new.txt` ), `mine\n` )
+        const head = git( source, [ `rev-parse`, `HEAD` ] )
+
+        clones_locally( /overwrite untracked new\.txt/ )
+
+        expect( readFileSync( join( source, `new.txt` ), `utf8` ) ).toBe( `mine\n` )
+        expect( git( source, [ `rev-parse`, `HEAD` ] ) ).toBe( head )
+    } )
+
+    it( `gives up on a busy source lock`, () => {
+        const release = try_source_pull_lock( clones_dir, source )
+        try {
+            expect( try_source_pull_lock( clones_dir, source, { wait_ms: 0 } ) ).toBe( null )
+        } finally {
+            release()
+        }
+        try_source_pull_lock( clones_dir, source, { wait_ms: 0 } )()
+    } )
+
+    it( `masks credentials in warnings`, () => {
+        expect( redact_git_output( `fatal: https://user:p@ss@host.example/repo.git?token=abc failed` ) )
+            .toBe( `fatal: https://***@host.example/repo.git?*** failed` )
     } )
 
     it( `skips branches without an upstream`, () => {
