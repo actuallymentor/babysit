@@ -36,6 +36,10 @@ test( `a group card goes by its first member's repo; the input stays untouched`,
 
 test( `listed repos never share a hue while the palette lasts`, () => {
     const names = [ `babysit`, `couchcaster`, `loopneus`, `dolist`, `olivia`, `yolo-factory`, `mentie`, `taofu`, `site` ]
+    const first = names.slice( 0, REPO_HUES.length )
+    assert.equal( new Set( repo_hues( first ).values() ).size, first.length )
+
+    // Past the palette it starts over, still covering every hue
     const hues = repo_hues( names )
     assert.equal( new Set( hues.values() ).size, REPO_HUES.length )
     assert.deepEqual( repo_hues( [ ...names ].reverse() ), hues )

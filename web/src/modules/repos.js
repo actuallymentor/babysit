@@ -4,12 +4,12 @@
  */
 
 /**
- * Nine oklch hues for repo pills, spread around the whole wheel (~40° apart)
- * so no two read alike: pink, coral, olive, green, teal, sky, blue, violet, plum.
- * Only two sit in the blue sector on purpose: blues are the hardest to tell apart.
+ * Seven oklch hues for repo pills: the Solarized accents (magenta, orange,
+ * yellow, green, cyan, blue, violet), matching the Solarized dark surfaces.
+ * Solarized red is left out: at pill strength it reads as orange.
  * Lightness and chroma come from the theme (`--repo-fill`, `--repo-ink`).
  */
-export const REPO_HUES = [ 350, 40, 100, 145, 185, 225, 265, 300, 325 ]
+export const REPO_HUES = [ 356, 40, 86, 119, 187, 245, 279 ]
 
 // FNV-1a: tiny, and spreads short similar names well
 const hash_of = name => {
@@ -30,7 +30,7 @@ export const repo_hue = name => REPO_HUES[ hash_of( name ) % REPO_HUES.length ]
  * Hues for a set of repos, never sharing one until the palette runs out.
  * Each repo (alphabetically) takes its hashed hue, or the next free one,
  * so a repo keeps its color unless a newcomer claims it first.
- * Past nine repos the palette starts over.
+ * Past seven repos the palette starts over.
  * @param {string[]} names - Repo display names (duplicates and blanks ignored)
  * @returns {Map<string, number>} name → oklch hue
  */

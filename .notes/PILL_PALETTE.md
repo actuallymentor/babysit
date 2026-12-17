@@ -1,4 +1,4 @@
-# Repo pill palette (2026-12-17) — options stage
+# Repo pill palette (2026-12-17) — decided: B Solarized, shipped in 2.58.3
 
 - Decision page (babysit --ask): https://babysit.mylentor.life/a/877fbfdd540d4fb5748e75bc81f20418/ · source `.notes/pill-palette.html`
 - Read picks: `babysit artifact answers 877fbfdd540d4fb5748e75bc81f20418` → state { pick, palette, hues, light{fill,ink}, dark{fill,ink}, comment }
