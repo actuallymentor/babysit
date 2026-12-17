@@ -5,7 +5,8 @@
 Share artifacts publicly from the terminal.
 
 ### Added
-- `babysit share`: list artifacts with their public links; `babysit share <n|id> [--for 24h|7d|30d]` makes one public after showing its files (warns on secret-looking names) and asking y/N (`--yes` skips); `babysit share revoke <n|id>` takes a link down at once. Host only: refused inside a managed session, so agents still cannot publish their own work
+- `babysit share`: list artifacts with their public links; `babysit share <n|id> [--for 24h|7d|30d]` makes one public after showing its files (warns on secret-looking names) and asking y/N (`--yes` needs an id, since list numbers shift when agents publish); `babysit share revoke <n|id>` asks, then takes the link down. The list ends with every live public link. Host only: refused inside managed sessions (and by the in-container helper), so agents cannot publish their own work
+- Share and revoke events in thread journals say when they came from the terminal
 
 ### Changed
 - Make public and revoke share one implementation (`src/artifacts/share.js`) between Babysit Web and the CLI

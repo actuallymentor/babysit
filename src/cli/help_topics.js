@@ -315,19 +315,23 @@ Examples:
 
 Makes an artifact an agent published (babysit artifact) public: anyone with
 the link can view and download it, no login. Same as Babysit Web → Artifacts
-→ Make public. Shows the files first and asks y/N.
+→ Make public. Shows the files first and asks y/N. The list ends with every
+live public link (the audit view).
 
-The link serves a frozen copy of today's version: the agent publishing again
-does not change it (babysit share shows "older copy"; share it again to
-update, which gives a new link). Revoking takes the copy down at once.
-Links expire on their own. Thread journals record every share and revoke.
+The link serves a frozen copy of the version you reviewed. When an agent
+publishes the same path again, that is a new artifact: the old link keeps
+serving the old copy until it expires or you revoke it. Changing the expiry
+means revoke + share again (a new link). Thread journals record every share
+and revoke, marked "from the terminal".
 
-Yours only: refused inside a managed session, so agents cannot publish their
-own work. Needs Babysit Web (babysit web init); links use its public origin.
+For you, not agents: refused inside managed sessions. Container agents and
+--mudbox/--sandbox host agents cannot reach the host store at all; an
+unrestricted --host or --docker agent runs with your rights, so treat those
+modes as able to do anything you can. Needs Babysit Web (babysit web init).
 
 Options:
   --for 24h|7d|30d   How long the link lasts (default 7d)
-  --yes, -y          Skip the y/N question
+  --yes, -y          Skip the y/N question (needs an id, not a list number)
 
 Examples:
   babysit share

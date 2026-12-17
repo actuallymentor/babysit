@@ -30,7 +30,11 @@ const refuse = message => {
 export const date_text = iso => `${ iso.slice( 0, 16 ).replace( `T`, ` ` ) } UTC`
 
 // Filenames that usually hold credentials: worth a second look before sharing
-const SECRET_NAMES = [ /(^|\/)\.env(\.|$)/i, /\.(pem|key|p12|pfx)$/i, /(^|\/)id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/i, /(^|\/)credentials[^/]*$/i, /(^|\/)\.npmrc$/i, /(^|\/)\.netrc$/i ]
+const SECRET_NAMES = [
+    /(^|\/)\.env(rc|\.|$)/i, /\.(pem|key|p12|pfx|jks|kdbx|tfstate)$/i, /(^|\/)id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/i,
+    /(^|\/)\.?credentials[^/]*$/i, /(^|\/)\.git-credentials$/i, /(^|\/)auth\.json$/i, /(^|\/)\.babysitrc$/i,
+    /(^|\/)\.(npmrc|netrc|pgpass)$/i, /(^|\/)kubeconfig$/i, /(^|\/)\.(ssh|aws|gnupg)\//i,
+]
 
 /**
  * Files whose names look like secrets.
@@ -57,9 +61,9 @@ export const create_sharing = ( {
     const store = { root: artifacts_root }
     const paths = web_bridge_paths( bridge_dir )
 
-    const journal = ( thread_id, text ) => {
+    const journal = ( thread_id, text, via ) => {
         try {
-            append_journal( thread_id, [ { kind: `event`, text, meta: { type: `share` } } ], { root: threads_root } )
+            append_journal( thread_id, [ { kind: `event`, text, meta: { type: `share`, via } } ], { root: threads_root } )
         } catch ( error ) {
             log.debug( `Could not journal share on ${ thread_id }: ${ error.message }` )
         }
@@ -71,10 +75,10 @@ export const create_sharing = ( {
      * Make public: a frozen copy of exactly `version` (what the person
      * reviewed), copied no-follow from the host-owned private tree into a
      * fresh public id. A previous link of the same artifact is replaced.
-     * @param {{ artifact_id: string, version: string, expiry: string }} request
+     * @param {{ artifact_id: string, version: string, expiry: string, via?: string }} request - via: `web` | `cli` (journaled)
      * @returns {Promise<{ link: Object, replaced: Object[] }>}
      */
-    const publicize = async ( { artifact_id, version, expiry } ) => {
+    const publicize = async ( { artifact_id, version, expiry, via = `web` } ) => {
 
         if( !Object.hasOwn( PUBLIC_EXPIRY_MS, expiry ) ) refuse( `Unsupported expiry; choose ${ Object.keys( PUBLIC_EXPIRY_MS ).join( `, ` ) }` )
 
@@ -83,18 +87,27 @@ export const create_sharing = ( {
         if( artifact.version !== version ) stale()
 
         const public_id = new_artifact_id()
-        const copy = await stage_tree( paths.public, public_id, writer => copy_tree( realpathSync( join( paths.artifacts, artifact.id ) ), writer ) )
+        // Deleted or pruned since the index was read: refuse, never leak a host path
+        const source = ( () => {
+            try {
+                return realpathSync( join( paths.artifacts, artifact.id ) )
+            } catch {
+                return refuse( `That artifact no longer exists` )
+            }
+        } )()
+        const copy = await stage_tree( paths.public, public_id, writer => copy_tree( source, writer ) )
         if( copy.version !== version ) {
             remove_tree( paths.public, public_id )
             stale()
         }
 
+        const at = now()
         const link = {
             public_id, artifact_id: artifact.id, thread_id: artifact.thread_id,
             title: artifact.title, kind: artifact.kind, entry: artifact.entry, files: artifact.files,
             bytes: artifact.bytes, version: artifact.version,
-            created_at: new Date( now() ).toISOString(),
-            expires_at: new Date( now() + PUBLIC_EXPIRY_MS[ expiry ] ).toISOString(),
+            created_at: new Date( at ).toISOString(),
+            expires_at: new Date( at + PUBLIC_EXPIRY_MS[ expiry ] ).toISOString(),
         }
 
         let replaced = []
@@ -106,7 +119,7 @@ export const create_sharing = ( {
                 if( !current ) return
                 replaced = document.public.filter( item => item.artifact_id === artifact.id )
                 const links = [ ...document.public.filter( item => !replaced.includes( item ) ), link ]
-                if( !index_fits( document.artifacts, links ) ) refuse( `Too many public links to add another; revoke some first` )
+                if( !index_fits( document.artifacts, links ) ) refuse( `Too many public links to add another; revoke some in Settings → Public links (or babysit share revoke)` )
                 document.public = links
             }, store )
         } catch ( error ) {
@@ -119,7 +132,7 @@ export const create_sharing = ( {
         }
         replaced.forEach( item => remove_tree( paths.public, item.public_id ) )
 
-        journal( artifact.thread_id, `Made "${ artifact.title }" public until ${ date_text( link.expires_at ) }` )
+        journal( artifact.thread_id, `Made "${ artifact.title }" public until ${ date_text( link.expires_at ) }${ via === `cli` ? ` (from the terminal)` : `` }`, via )
         return { link, replaced }
 
     }
@@ -127,9 +140,11 @@ export const create_sharing = ( {
     /**
      * Revoke a public link: index entry and snapshot go at once.
      * @param {string} public_id
+     * @param {Object} [options]
+     * @param {string} [options.via='web'] - `web` | `cli` (journaled)
      * @returns {Object} The removed link
      */
-    const revoke = public_id => {
+    const revoke = ( public_id, { via = `web` } = {} ) => {
         let removed = null
         mutate_artifact_index( document => {
             removed = document.public.find( link => link.public_id === public_id ) || null
@@ -137,10 +152,10 @@ export const create_sharing = ( {
         }, store )
         if( !removed ) refuse( `That public link no longer exists` )
         remove_tree( paths.public, removed.public_id )
-        journal( removed.thread_id, `Revoked public link for "${ removed.title }"` )
+        journal( removed.thread_id, `Revoked public link for "${ removed.title }"${ via === `cli` ? ` (from the terminal)` : `` }`, via )
         return removed
     }
 
-    return { publicize, revoke, find }
+    return { publicize, revoke }
 
 }
