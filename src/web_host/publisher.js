@@ -497,7 +497,7 @@ export const create_publisher = ( {
                 host_kinds: [ ...HOST_KINDS ],
                 // Prefs features this dispatcher validates: the web hides saved prompts / section views without them.
                 // `groups`: launch `group` + the `group` op; `launch_model`: launch `model`/`effort`
-                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups` ],
+                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project` ],
                 // ~/.babysitrc groups for the launch/restart env chips: variable names only, never values
                 env_groups: ( () => {
                     try {

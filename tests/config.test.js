@@ -35,6 +35,19 @@ describe( `babysit config`, () => {
         expect( read_babysit_config( { config_path } ) ).toMatchObject( { version: 1, auth_check_agents: [ `claude` ], auto_update: true } )
         write_babysit_config( { auto_update: false }, { config_path } )
         expect( read_babysit_config( { config_path } ).auth_check_agents ).toEqual( [ `claude` ] )
+        // Off stays off through unrelated writes
+        write_babysit_config( { auth_check_agents: [ `codex` ] }, { config_path } )
+        expect( read_babysit_config( { config_path } ).auto_update ).toBe( false )
+        rmSync( directory, { recursive: true, force: true } )
+    } )
+
+    it( `turns automatic updates on by default, also for configs written before the default changed`, () => {
+        const directory = mkdtempSync( join( tmpdir(), `babysit-config-auto-` ) )
+        const config_path = join( directory, `config.json` )
+        expect( default_babysit_config().auto_update ).toBe( true )
+        expect( read_babysit_config( { config_path } ).auto_update ).toBe( true )
+        writeFileSync( config_path, JSON.stringify( { version: 1, auth_check_agents: [ `claude` ] } ) )
+        expect( read_babysit_config( { config_path } ).auto_update ).toBe( true )
         rmSync( directory, { recursive: true, force: true } )
     } )
 

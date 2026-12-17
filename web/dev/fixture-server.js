@@ -46,7 +46,8 @@ const QUESTION_PANES = [ `ask-user-question-2.1.333`, `ask-user-question-multi-2
     .map( name => readFileSync( new URL( `../../tests/fixtures/claude/${ name }.txt`, import.meta.url ), `utf8` ) )
 
 const HOST_REQUIRED = {
-    launch: [ `repo_key`, `agent` ],
+    // `repo_key`, or `project` + `root` for a new project (checked in the launch handler)
+    launch: [ `agent` ],
     fork: [ `babysit_id`, `epoch`, `agent` ],
     close: [ `babysit_id`, `epoch` ],
     archive: [ `babysit_id`, `epoch` ],
@@ -643,7 +644,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
         fleet: {
             version: `2.9.0`,
             host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link` ],
-            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project` ],
             models: { codex: [ `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra` ] },
             defaults: { claude: { model: `opus`, isolated_model: `opus`, effort: `medium` }, codex: { model: `gpt-6.3-astra`, isolated_model: `gpt-6.3-astra`, effort: `medium` } },
             env_groups: [
@@ -651,7 +652,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
                 { title: `Cloudflare`, keys: [ `CF_API_TOKEN` ], default: true },
                 { title: `Stripe live`, keys: [ `STRIPE_SECRET_KEY` ], default: false },
             ],
-            roots: no_roots ? [] : [ `~/` ],
+            roots: no_roots ? [] : [ `/home/me` ],
             repos: no_roots ? [] : REPOS.map( ( { key, path, name, recent, kind = `repo`, repo_count } ) => ( { key, path, name, recent_at: recent ? iso( now, recent / MINUTE ) : null, kind, ...kind === `workspace` && { repo_count } } ) ),
             presets: no_roots ? [] : [
                 { id: `babysit-review`, repo_key: `babysit`, label: `Review PR` },
@@ -925,7 +926,16 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         }
 
         if( body.kind === `launch` ) {
-            const repo = state.fleet.repos.find( ( { key } ) => key === body.repo_key ) || ( () => {
+            // A new project: a fresh repo under one of the roots, like the dispatcher's mkdir + git init
+            const fresh = body.project && ( () => {
+                if( !state.fleet.roots.includes( body.root ) ) throw failure( 400, `That folder is not a launch root; refresh the folder list` )
+                const path = `${ body.root.replace( /\/$/, `` ) }/${ body.project }`
+                if( state.fleet.repos.some( repo => repo.path === path ) ) throw failure( 400, `${ body.project } already exists in ${ body.root }` )
+                const repo = { key: `new-${ body.project }`, path, name: body.project }
+                state.fleet.repos.push( repo )
+                return repo
+            } )()
+            const repo = fresh || state.fleet.repos.find( ( { key } ) => key === body.repo_key ) || ( () => {
                 throw failure( 400, `Unknown repository` )
             } )()
             const id = `bs-${ randomUUID().slice( 0, 8 ) }`

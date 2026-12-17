@@ -14,6 +14,7 @@ import { paint } from '../utils/color.js'
 import { log } from '../utils/log.js'
 import { read_babysit_config, write_babysit_config } from '../babysit/config.js'
 import { newer_version_available } from './version_check.js'
+import { is_babysit_container } from '../utils/platform.js'
 import { get_image_name } from '../docker/update.js'
 import { SUPPORTED_AGENTS, get_agent } from '../agents/index.js'
 import { build_update_strategies } from '../deps/agent_update.js'
@@ -38,10 +39,11 @@ const USER_INSTALL_PATH = join( USER_INSTALL_DIR, `babysit` )
 const __dirname = dirname( fileURLToPath( import.meta.url ) )
 const BABYSIT_REPO_ROOT = join( __dirname, `..`, `..` )
 
-// Automatic updates: one background `babysit update` per new release, retried daily on failure
+// Automatic updates (on by default): a background `babysit update` at most hourly, started by
+// any babysit command and by the web dispatcher's hourly housekeeping (so idle hosts update too)
 export const AUTO_UPDATE_LOG = join( BABYSIT_DIR, `auto-update.log` )
 const AUTO_UPDATE_STATE = join( BABYSIT_DIR, `auto-update.json` )
-const AUTO_UPDATE_RETRY_MS = 24 * 60 * 60_000
+export const AUTO_UPDATE_INTERVAL_MS = 60 * 60_000
 
 /**
  * `babysit update` — the only update path. Refreshes:
@@ -70,10 +72,11 @@ export const cmd_update = async ( { flags = {} } = {} ) => {
 
     console.log( `\nbabysit update — refreshing local install\n` )
 
-    await update_self()
+    // false = the binary was already current: the dispatcher keeps running (the hourly run restarts nothing)
+    const changed = await update_self()
     await update_agents_repo()
     await update_docker_image()
-    await update_web_container()
+    await update_web_container( run, { restart: changed !== false } )
     await update_host_agent_clis()
 
     console.log( `\nUpdate complete.\n` )
@@ -90,15 +93,8 @@ export const cmd_update = async ( { flags = {} } = {} ) => {
  */
 const update_self = async () => {
 
-    if( existsSync( join( BABYSIT_REPO_ROOT, `.git` ) ) ) {
-        await update_babysit_source()
-        return
-    }
-
-    if( is_compiled_binary() ) {
-        await update_babysit_binary()
-        return
-    }
+    if( existsSync( join( BABYSIT_REPO_ROOT, `.git` ) ) ) return update_babysit_source()
+    if( is_compiled_binary() ) return update_babysit_binary()
 
     // Neither a checkout nor a recognisable compiled binary — most likely a
     // node-installed copy run via `node src/index.js` from a non-git dir, or
@@ -168,7 +164,7 @@ const update_babysit_binary = async () => {
     // updates don't re-trigger the migration message.
     if( in_place && latest_version && latest_version === pkg.version ) {
         console.log( `      → skipped (already on latest)\n` )
-        return
+        return false
     }
 
     const asset = ( release.assets || [] ).find( a => a.name === `babysit-${ platform_tag }` )
@@ -202,6 +198,7 @@ const update_babysit_binary = async () => {
 
     if( !in_place ) print_migration_notice( running, target )
     if( !is_on_path( USER_INSTALL_DIR ) ) print_path_warning()
+    return true
 
 }
 
@@ -425,9 +422,11 @@ const refresh_web_container = async ( container, run_command ) => {
  * Step 4 — pull the image of each running babysit web container and restart it
  * when that image changed. Stopped containers stay stopped.
  * @param {Function} [run_command] - Command runner
+ * @param {Object} [options]
+ * @param {boolean} [options.restart=true] - Restart the host dispatcher afterwards (only a new binary needs it)
  * @returns {Promise<void>}
  */
-export const update_web_container = async ( run_command = run ) => {
+export const update_web_container = async ( run_command = run, { restart = true } = {} ) => {
 
     console.log( `[4/5] babysit web` )
 
@@ -441,7 +440,7 @@ export const update_web_container = async ( run_command = run ) => {
         console.log( `      ✗ listing containers failed: ${ e.message }` )
     }
 
-    await restart_web_dispatcher( { run_command } )
+    if( restart ) await restart_web_dispatcher( { run_command } )
 
     console.log( `` )
 
@@ -565,7 +564,7 @@ export const configure_auto_update = async ( { ask = ask_yes, write_config = wri
     write_config( { auto_update: enabled } )
 
     console.log( enabled
-        ? `Automatic updates on: new releases install in the background (log: ${ AUTO_UPDATE_LOG }).`
+        ? `Automatic updates on: babysit update runs hourly in the background (log: ${ AUTO_UPDATE_LOG }).`
         : `Automatic updates off. Run babysit update to update by hand.` )
     return enabled
 
@@ -597,44 +596,52 @@ const spawn_background_update = () => {
 }
 
 /**
- * With automatic updates on, a newer known release starts one background
- * `babysit update`. Reads the cached release lookup `list` shares, so it never
- * waits on the network; a failed attempt retries a day later.
+ * With automatic updates on (the default), start one background `babysit update`
+ * when the last one started an hour or more ago: it refreshes babysit, ~/.agents,
+ * the image and the host agent CLIs, which ship more often than babysit does.
+ * Never waits on the network, and runs only from an installed (compiled) binary
+ * on the host: not inside an agent container (the host owns updates), and not
+ * from a source checkout (no surprise `git pull`, no updates from test runs). Announced only when a newer babysit release is known (cached lookup).
  * @param {Object} [deps]
  * @param {Function} [deps.read_config] - Host config reader
  * @param {Function} [deps.version_check] - Cached newer-release lookup
  * @param {Function} [deps.start_update] - Background update launcher
+ * @param {Function} [deps.in_container] - Whether this runs inside an agent container
+ * @param {Function} [deps.compiled] - Whether this is the installed compiled binary
  * @param {string} [deps.state_path] - Last attempt record
  * @param {number} [deps.now] - Epoch milliseconds
- * @returns {string|null} The version being installed, or null when nothing started
+ * @param {boolean} [deps.quiet=false] - Never print (the dispatcher's own runs)
+ * @returns {boolean} Whether an update started
  */
 export const maybe_auto_update = ( {
     read_config = read_babysit_config,
     version_check = newer_version_available,
     start_update = spawn_background_update,
+    in_container = is_babysit_container,
+    compiled = is_compiled_binary,
     state_path = AUTO_UPDATE_STATE,
     now = Date.now(),
+    quiet = false,
 } = {} ) => {
 
-    if( !read_config().auto_update ) return null
+    if( !compiled() || in_container() || !read_config().auto_update ) return false
 
-    const { latest } = version_check()
-    if( !latest ) return null
-
+    // One per hour, whoever asks: the record is shared by every command and the dispatcher
     const last = read_json( state_path )
-    if( last?.version === latest && now - last.started_at < AUTO_UPDATE_RETRY_MS ) return null
+    if( last && now - last.started_at < AUTO_UPDATE_INTERVAL_MS ) return false
 
     try {
         mkdirSync( dirname( state_path ), { recursive: true } )
-        writeFileSync( state_path, JSON.stringify( { version: latest, started_at: now } ) )
+        writeFileSync( state_path, JSON.stringify( { started_at: now } ) )
         start_update()
     } catch ( error ) {
         log.debug( `Automatic update did not start: ${ error.message }` )
-        return null
+        return false
     }
 
-    console.error( paint( `Updating babysit to v${ latest } in the background (log: ${ AUTO_UPDATE_LOG })`, `dim` ) )
-    return latest
+    const { latest } = quiet ? {} : version_check()
+    if( latest ) console.error( paint( `Updating babysit to v${ latest } in the background (log: ${ AUTO_UPDATE_LOG })`, `dim` ) )
+    return true
 
 }
 

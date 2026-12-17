@@ -744,10 +744,11 @@ limit), and the host agent CLIs, then shows the image version. Running sessions
 keep their image; babysit restart moves one over. A running babysit web container
 is pulled too and, on a new image, recreated through its Compose project.
 
---auto asks "Enable automatic updates? Y/n". When on, any babysit command that
-knows of a newer release (checked at most every 6 hours) runs babysit update in
-the background once, logging to ~/.babysit/auto-update.log; a failed attempt
-retries a day later. Off by default.
+Automatic updates are on by default for installed binaries: babysit update runs
+in the background at most once an hour, started by any babysit command and by
+the web dispatcher (babysit web init), logging to ~/.babysit/auto-update.log.
+The dispatcher only restarts when a new babysit binary was installed. --auto
+asks "Enable automatic updates? Y/n"; answer n to turn them off.
 
 Examples:
   babysit update

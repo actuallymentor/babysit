@@ -1084,7 +1084,8 @@ try {
         assert.equal( active, `babysit` )
         // A search with no match: Tab stays put rather than falling back to the likely repo
         await page.keyboard.type( `zz-no-such-repo` )
-        await page.waitForFunction( () => !document.querySelector( `dialog [role="option"]` ) )
+        // Only "Create new project" is left (it never takes Tab or ⌘Enter on a no-match search)
+        await page.waitForFunction( () => [ ...document.querySelectorAll( `dialog [role="option"]` ) ].every( node => node.textContent.startsWith( `Create new project` ) ) )
         await page.keyboard.press( `Tab` )
         assert.equal( await page.evaluate( () => document.activeElement?.getAttribute( `aria-label` ) ), `Search repos` )
         // ...and the launch shortcut does not launch in the hidden likely repo either
@@ -1220,6 +1221,55 @@ try {
         // The host's answer is in too: the next step's reset must not cut a launch short
         await wait_until( () => fixture.state.results.find( result => result.request_id === launch.body.request_id )?.state === `done`, `workspace launch answered` )
         await page.keyboard.press( `Escape` )
+    } )
+
+    await step( `new thread sheet: + Create new project names a folder, launches with project + root, no clone`, async () => {
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading` )
+        await page.keyboard.press( `c` )
+        await page.waitForSelector( `dialog [role="option"]` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
+
+        // The last row offers it, with the root it goes under
+        const last = await page.$eval( `dialog [role="listbox"] li:last-child`, node => node.textContent )
+        assert.match( last, /^Create new projectNew git repo in \/home\/me$/ )
+
+        // Clicking the row turns the search into the name field, and refuses unusable names
+        await page.evaluate( () => [ ...document.querySelectorAll( `dialog [role="option"]` ) ].find( node => node.textContent.startsWith( `Create new project` ) ).click() )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `New project name` )
+        await page.keyboard.type( `bad name` )
+        await page.waitForFunction( () => document.querySelector( `dialog [role="listbox"]` )?.textContent.includes( `Use letters, digits, dot, dash and underscore` ) )
+        // Escape goes back to the repo search, not out of the sheet
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => document.querySelector( `dialog input[aria-label="Search repos"]` ) )
+        await page.$eval( `dialog input[aria-label="Search repos"]`, input => input.select() )
+        await page.keyboard.press( `Backspace` )
+
+        // Keyboard: a search that matches no repo, Enter on the create row carries it over as the name…
+        await page.keyboard.type( `fresh-app` )
+        await page.waitForFunction( () => document.querySelector( `dialog [role="option"][data-active="true"]` )?.textContent.startsWith( `Create new project` ) )
+        await page.keyboard.press( `Enter` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `New project name` && document.activeElement.value === `fresh-app` )
+        // …and a second Enter picks where it goes
+        await page.waitForFunction( () => document.querySelector( `dialog [role="option"][data-active="true"]` )?.textContent === `Create “fresh-app”new git repo · /home/me/fresh-app` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForSelector( `dialog [aria-label="New project: fresh-app, change"]` )
+
+        // Nothing to clone in an empty repo; the footer says where it goes
+        const switches = await page.$$eval( `dialog [aria-label="Switches"] button`, buttons => buttons.map( button => button.textContent.trim() ) )
+        assert.ok( !switches.some( text => /Clone/.test( text ) ), `Clone is hidden: ${ switches }` )
+        await page.waitForFunction( () => document.querySelector( `dialog form` )?.textContent.includes( `New git repo at /home/me/fresh-app` ) )
+
+        await page.type( `#first-message`, `Scaffold a CLI` )
+        await page.keyboard.down( COMMAND )
+        await page.keyboard.press( `Enter` )
+        await page.keyboard.up( COMMAND )
+        const launch = await posted( request => request.body?.kind === `launch` && request.body.project === `fresh-app` )
+        assert.equal( launch.body.root, `/home/me` )
+        assert.equal( launch.body.repo_key, undefined )
+        assert.equal( launch.body.clone, false )
+        await wait_until( () => fixture.state.results.find( result => result.request_id === launch.body.request_id )?.state === `done`, `new project launch answered` )
+        await page.waitForFunction( () => ![ ...document.querySelectorAll( `[data-state="starting"]` ) ].length, { timeout: 8_000 } )
     } )
 
     await step( `new thread sheet: DNS under Advanced, malware-blocked by default`, async () => {

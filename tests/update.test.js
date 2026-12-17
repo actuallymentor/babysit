@@ -176,31 +176,38 @@ describe( `automatic updates`, () => {
         expect( writes ).toEqual( [ { auto_update: true }, { auto_update: false } ] )
     } )
 
-    it( `starts one background update per newer release, retrying a day later`, () => {
+    it( `starts one background update an hour, on by default, never inside an agent container`, () => {
         const directory = mkdtempSync( join( tmpdir(), `babysit-auto-update-` ) )
         const state_path = join( directory, `auto-update.json` )
         let started = 0
         const quiet = console.error
-        console.error = () => {}
+        const printed = []
+        console.error = line => printed.push( line )
         const attempt = ( options = {} ) => maybe_auto_update( {
             read_config: () => ( { auto_update: true } ),
-            version_check: () => ( { latest: `9.9.9` } ),
+            version_check: () => ( { latest: null } ),
             start_update: () => started++,
+            in_container: () => false,
+            compiled: () => true,
             state_path,
             now: 1_000,
             ...options,
         } )
         try {
-            expect( attempt( { read_config: () => ( { auto_update: false } ) } ) ).toBeNull()
-            expect( attempt( { version_check: () => ( { latest: null } ) } ) ).toBeNull()
-            expect( attempt() ).toBe( `9.9.9` )
-            expect( attempt() ).toBeNull()
-            expect( attempt( { now: 1_000 + 25 * 60 * 60_000 } ) ).toBe( `9.9.9` )
+            expect( attempt( { read_config: () => ( { auto_update: false } ) } ) ).toBe( false )
+            expect( attempt( { in_container: () => true } ) ).toBe( false )
+            expect( attempt( { compiled: () => false } ) ).toBe( false )
+            // No newer babysit needed: agent CLIs and the image update too. Silent unless a release is known
+            expect( attempt() ).toBe( true )
+            expect( printed ).toEqual( [] )
+            expect( attempt( { now: 1_000 + 59 * 60_000 } ) ).toBe( false )
+            expect( attempt( { now: 1_000 + 60 * 60_000, version_check: () => ( { latest: `9.9.9` } ) } ) ).toBe( true )
+            expect( printed.join( `` ) ).toContain( `v9.9.9` )
         } finally {
             console.error = quiet
         }
         expect( started ).toBe( 2 )
-        expect( JSON.parse( readFileSync( state_path, `utf8` ) ).version ).toBe( `9.9.9` )
+        expect( JSON.parse( readFileSync( state_path, `utf8` ) ).started_at ).toBe( 1_000 + 60 * 60_000 )
         rmSync( directory, { recursive: true, force: true } )
     } )
 

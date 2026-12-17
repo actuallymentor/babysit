@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.58.0 — 2026-12-17
+
+Create a new project from the New thread sheet, and automatic hourly updates. Web 0.84.0.
+
+### Added
+- Web: the repo list in New thread ends in a pinned **+ Create new project** row. Pick it, type a folder name (letters, digits, `.`, `-`, `_`; whatever you searched for carries over), then pick the launch root it goes under. Launch makes the folder, runs `git init` and starts the agent there; every agent of a multi-agent launch lands in the same new repo. Clone is hidden (nothing to clone yet). Needs a 2.58 dispatcher (`new_project` host feature)
+- Dispatcher: a launch takes `project` + `root` instead of `repo_key`. The root must be one of the dispatcher's own web roots, the name a single plain folder name, and the folder must not exist yet; a failed `git init` removes the folder again
+
+### Changed
+- `babysit update` runs automatically, at most once an hour, on by default: any babysit command or the web dispatcher's hourly housekeeping starts it in the background (log: `~/.babysit/auto-update.log`). It refreshes agent CLIs, `~/.agents` and the image as well, not only new babysit releases. Installed binaries only (never source checkouts or agent containers); `babysit update --auto` → n turns it off
+- `babysit update` restarts the web dispatcher only when it installed a new babysit binary
+
 ## 2.57.0 — 2026-12-17
 
 Test muted patterns, share artifacts publicly from the terminal or the thread's artifact card, and much faster hot paths (50–99%) across the CLI, monitors, dispatcher and web. Web 0.83.0.

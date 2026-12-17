@@ -108,6 +108,8 @@ export const LAUNCH_SWITCHES = [ `yolo`, `clone`, `loop`, `docker`, ...DEVICE_KI
 export const RESTART_SWITCHES = LAUNCH_SWITCHES.filter( key => ![ `clone`, `host`, `loop` ].includes( key ) )
 const PORT = /^\d{1,5}(?::\d{1,5})?$/
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
+// A new project's folder: one plain path segment (no dot start, so never `.` or `..`)
+export const PROJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/
 export const NOTIFY_LEVELS = [ `needs`, `turn`, `mute` ]
 export const ASK_OPS = [ `respond`, `dismiss` ]
 export const DELIVER = [ `idle`, `now` ]
@@ -509,7 +511,8 @@ export const validate_monitor_request = request => {
 
 const HOST_SHAPES = {
     // `group` ties the threads of one multi-agent submit together (fleet `host_features` has `groups`)
-    launch: [ [ `repo_key`, `agent` ], [ `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns`, `message`, `preset_id`, `group`, `model`, `effort` ] ],
+    // An existing repo (`repo_key`), or a new project: folder `project` made under launch root `root`
+    launch: [ [ `agent` ], [ `repo_key`, `project`, `root`, `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns`, `message`, `preset_id`, `group`, `model`, `effort` ] ],
     // Copies a live thread (history + files) into a new one with its own options
     fork: [ [ `babysit_id`, `epoch`, `agent` ], [ `mode`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `model`, `effort` ] ],
     close: [ [ `babysit_id`, `epoch` ], [] ],
@@ -583,6 +586,22 @@ const checked_launch_options = request => {
 }
 
 /**
+ * A launch names exactly one place: a known repo, or a new project under a root.
+ * The dispatcher still checks `root` against its own roots and that the folder is new.
+ * @param {Object} request - Host request with kind `launch`
+ */
+const checked_launch_target = ( { repo_key, project, root, preset_id, clone } ) => {
+    const fresh = project !== undefined || root !== undefined
+    if( fresh === ( repo_key !== undefined ) ) fail( `Launch needs a repository or a new project` )
+    if( !fresh ) return
+    if( typeof project !== `string` || !PROJECT_NAME.test( project ) ) fail( `Project names use letters, digits, dot, dash and underscore` )
+    if( typeof root !== `string` || !root.startsWith( `/` ) || root.length > 4096 ) fail( `Invalid launch root` )
+    // An empty repo has no presets, and nothing to clone
+    if( preset_id !== undefined ) fail( `A new project has no presets` )
+    if( clone ) fail( `A new project cannot be cloned` )
+}
+
+/**
  * Validate a dispatcher request body.
  * @param {Object} request - Parsed request
  * @returns {Object} The request
@@ -616,6 +635,7 @@ export const validate_host_request = request => {
         if( request.name !== undefined ) checked_name( request.name )
         if( request.message !== undefined ) checked_text( request.message )
     }
+    if( kind === `launch` ) checked_launch_target( request )
     // Sandbox mounts no conversation storage: the resumed agent would start blank
     if( kind === `restart` && request.mode === `sandbox` ) fail( `Sandbox has no conversation storage; a restart would lose the conversation` )
     if( kind === `wake` ) {

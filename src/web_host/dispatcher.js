@@ -24,6 +24,7 @@ import { build_catalog, resolve_preset_path } from './catalog.js'
 import { assert_live_launch, load_exact } from './fence.js'
 import { rename_thread, thread_launches } from './rename.js'
 import { create_request_claimer, read_claimed_request } from './requests.js'
+import { create_project } from './new_project.js'
 import { log } from '../utils/log.js'
 import { assert_clone_allowed, workspace_kind } from '../utils/workspace_kind.js'
 
@@ -109,6 +110,7 @@ export const create_dispatcher = ( {
     generate_id = generate_session_id,
     rename = ( thread_id, name ) => rename_thread( thread_id, name ),
     lock = key => acquire_session_lock( key ),
+    make_project = ( target, options ) => create_project( target, options ),
     initialized = () => web_bridge_initialized( bridge_dir ),
     publish_results = () => {},
     publish_artifacts = async () => {},
@@ -135,6 +137,26 @@ export const create_dispatcher = ( {
 
     const find_preset = id => catalog().preset( id ) || catalog( { fresh: true } ).preset( id )
         || refuse( `Unknown preset; refresh the preset list` )
+
+    // "Create new project": a fresh git repo under one root. The protocol already
+    // refused presets and clone for it, so nothing after this can refuse the launch
+    // A multi-agent launch sends one request per agent: only the first makes the folder,
+    // the rest (and a retry after a refusal mid-group) launch into the one this dispatcher made
+    const made_projects = new Set()
+    const new_project = ( { root, project } ) => {
+        const again = join( root, project )
+        if( roots().includes( root ) && made_projects.has( again ) && existsSync( again ) ) return { key: null, path: again }
+        let path
+        try {
+            path = make_project( { root, name: project }, { roots: roots() } )
+        } catch ( error ) {
+            refuse( error.message )
+        }
+        made_projects.add( path )
+        // The next fleet publish lists it, not a minute later
+        catalog( { fresh: true } )
+        return { key: null, path }
+    }
 
     const latest_launch = thread_id => thread_launches( thread_id, sessions() )[0] || refuse( `No session belongs to that thread` )
 
@@ -284,7 +306,7 @@ export const create_dispatcher = ( {
 
         case `launch`: {
             if( !roots().length ) refuse( NO_ROOTS_MESSAGE )
-            const repo = find_repo( request.repo_key )
+            const repo = request.project ? new_project( request ) : find_repo( request.repo_key )
             const workspace = authorized( repo.path )
 
             // Live, never the catalog's cached kind: the folder may have gained or lost repos

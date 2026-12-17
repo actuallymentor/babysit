@@ -493,6 +493,48 @@ describe( `dispatcher`, () => {
         expect( () => launch( { agent: `opencode`, effort: `high` } ) ).toThrow( `Unsupported effort for opencode` )
     } )
 
+    it( `launches into a new project: mkdir + git init under a root, refused outside one or on a taken name`, async () => {
+        const world = make_world()
+        const result = id => read_receipt( id, { root: world.host_root } )
+
+        world.store.host_request( { kind: `launch`, project: `fresh-app`, root: world.root, agent: `claude`, message: `scaffold it` }, { request_id: ID( 900 ) } )
+        await world.settle()
+        const made = join( world.root, `fresh-app` )
+        expect( existsSync( join( made, `.git` ) ) ).toBe( true )
+        expect( world.ops.find( op => op.kind === `launch` ) ).toMatchObject( { workspace: made, agent: `claude` } )
+
+        // A group's next agent lands in the project this dispatcher just made
+        world.store.host_request( { kind: `launch`, project: `fresh-app`, root: world.root, agent: `codex` }, { request_id: ID( 901 ) } )
+        await world.settle()
+        expect( world.ops.filter( op => op.kind === `launch` ).map( op => op.workspace ) ).toEqual( [ made, made ] )
+
+        // An existing folder it did not make is never taken over
+        world.store.host_request( { kind: `launch`, project: `app`, root: world.root, agent: `claude` }, { request_id: ID( 902 ) } )
+        await world.settle()
+        expect( result( ID( 902 ) ) ).toMatchObject( { state: `failed` } )
+        expect( result( ID( 902 ) ).message ).toMatch( /already exists/ )
+
+        // A root the dispatcher does not have
+        world.store.host_request( { kind: `launch`, project: `other`, root: world.base, agent: `claude` }, { request_id: ID( 903 ) } )
+        await world.settle()
+        expect( result( ID( 903 ) ).message ).toMatch( /not a launch root/ )
+        expect( existsSync( join( world.base, `other` ) ) ).toBe( false )
+        expect( world.ops.filter( op => op.kind === `launch` ) ).toHaveLength( 2 )
+    } )
+
+    it( `refuses malformed new-project launches before they reach the host`, () => {
+        const world = make_world()
+        const launch = fields => world.store.host_request( { kind: `launch`, agent: `claude`, ...fields }, { request_id: ID( 910 ) } )
+        expect( () => launch( {} ) ).toThrow( `Launch needs a repository or a new project` )
+        expect( () => launch( { repo_key: repo_key_for( world.repo ), project: `x`, root: world.root } ) ).toThrow( `Launch needs a repository or a new project` )
+        for( const project of [ `..`, `.hidden`, `a/b`, `has space`, ``, `x`.repeat( 101 ) ] ) {
+            expect( () => launch( { project, root: world.root } ) ).toThrow( /Project names/ )
+        }
+        expect( () => launch( { project: `ok`, root: `relative` } ) ).toThrow( `Invalid launch root` )
+        expect( () => launch( { project: `ok` } ) ).toThrow( `Invalid launch root` )
+        expect( () => launch( { project: `ok`, root: world.root, clone: true } ) ).toThrow( `A new project cannot be cloned` )
+    } )
+
     it( `forwards model and effort on a web launch to the child op`, async () => {
         const world = make_world()
         world.store.host_request( { kind: `launch`, repo_key: repo_key_for( world.repo ), agent: `codex`, model: `gpt-6.2-astra`, effort: `high` }, { request_id: ID( 316 ) } )

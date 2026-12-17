@@ -79,7 +79,8 @@ export const normalise_transcript_remote = value =>
 export const default_babysit_config = () => ( {
     version: 1,
     auth_check_agents: [ ...DEFAULT_AUTH_CHECK_AGENTS ],
-    auto_update: false,
+    // Hourly background `babysit update`; `babysit update --auto` turns it off
+    auto_update: true,
     transcript_archive: DEFAULT_TRANSCRIPT_ARCHIVE,
     transcript_remote: false,
 } )
@@ -105,7 +106,7 @@ export const read_babysit_config = ( {
         return {
             version: 1,
             auth_check_agents: normalise_auth_check_agents( auth_check_agents ),
-            auto_update: parsed?.auto_update === true,
+            auto_update: parsed?.auto_update !== false,
             transcript_archive: normalise_transcript_archive( parsed?.transcript_archive ),
             transcript_remote: normalise_transcript_remote( parsed?.transcript_remote ),
         }
@@ -131,7 +132,7 @@ export const write_babysit_config = ( config = {}, {
     const next_config = {
         version: 1,
         auth_check_agents: normalise_auth_check_agents( merged.auth_check_agents ),
-        auto_update: merged.auto_update === true,
+        auto_update: merged.auto_update !== false,
         transcript_archive: normalise_transcript_archive( merged.transcript_archive ),
         transcript_remote: normalise_transcript_remote( merged.transcript_remote ),
     }

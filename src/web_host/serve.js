@@ -13,6 +13,7 @@ import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { create_publisher, retire_brief } from './publisher.js'
 import { prune_receipts } from './receipts.js'
 import { detect_scope, spawn_owned } from './spawn.js'
+import { AUTO_UPDATE_LOG, maybe_auto_update } from '../cli/update.js'
 import { create_system_sampler } from './system.js'
 import { codex_default_model, codex_models } from '../agents/codex_models.js'
 import { get_agent } from '../agents/index.js'
@@ -25,7 +26,7 @@ const safe_title = title => typeof title === `string` && title.length <= 60 && !
 /**
  * `babysit web serve`: the dispatcher's foreground loop (the user service
  * runs this). Requests every second, published files every few seconds,
- * housekeeping hourly. Never waits on a lifecycle child: they run in their
+ * housekeeping (and the automatic `babysit update`) hourly. Never waits on a lifecycle child: they run in their
  * own scopes and report through result files.
  */
 
@@ -143,6 +144,9 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
                     pruned_at = Date.now()
                     prune_receipts()
                     dispatcher.prune()
+                    // Hourly `babysit update` on an idle host too. Its own scope: the update
+                    // restarts this service after a new binary, which must not kill the update
+                    maybe_auto_update( { quiet: true, start_update: () => spawn_owned( [ ...command, `update` ], { scope, log_path: AUTO_UPDATE_LOG } ) } )
                 }
             } catch ( error ) {
                 // One bad pass must not stop the service; systemd would restart it anyway

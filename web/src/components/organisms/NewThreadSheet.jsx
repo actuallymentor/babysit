@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { Bot, Check, ChevronDown, FolderGit2, Folders, GitFork, Layers, Pencil, Plus, Rocket, Search, Sparkles, X, Zap } from 'lucide-react'
+import { Bot, Check, ChevronDown, FolderGit2, FolderPlus, Folders, GitFork, Layers, Pencil, Plus, Rocket, Search, Sparkles, X, Zap } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
@@ -80,6 +80,10 @@ const Combo = styled.div`
     li button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     li button small { color: var(--muted); font-size: 0.75rem; grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     li button > svg:last-child { color: var(--primary); grid-row: 1 / 3; grid-column: 3; }
+
+    /* "Create new project" stays in view at the foot of a long list */
+    li[data-create] { background: var(--surface); border-top: 1px solid var(--line); bottom: -0.25rem; margin-top: 0.25rem; padding: 0.25rem 0; position: sticky; }
+    li[data-create] button > svg:first-child { color: var(--primary); }
 `
 
 // The picked repo: tap the name to change it, × to clear
@@ -366,11 +370,45 @@ const use_outside = ( open, ref, close ) => {
 
 /** A fleet repo that is really a folder of repos. */
 const is_workspace = repo => repo?.kind === `workspace`
+// A "Create new project" pick (made on the host at Launch)
+const is_new = repo => repo?.kind === `new`
 
 /** Stacked folders for a workspace, the repo glyph otherwise. */
 const RepoIcon = ( { repo } ) => is_workspace( repo )
     ? <Folders aria-hidden="true" strokeWidth={ 1.5 } />
-    : <FolderGit2 aria-hidden="true" strokeWidth={ 1.5 } />
+    : repo?.kind === `start` ? <Plus aria-hidden="true" strokeWidth={ 1.5 } />
+        : is_new( repo ) ? <FolderPlus aria-hidden="true" strokeWidth={ 1.5 } />
+            : <FolderGit2 aria-hidden="true" strokeWidth={ 1.5 } />
+
+// ── New project ─────────────────────────────────────────────────────
+// "Create new project" rows sit in the repo list like repos: picking one makes a chip,
+// and Launch asks the host to mkdir + git init it under that root, then start there
+
+// Same rule as the host (web/server/protocol.js PROJECT_NAME): one plain folder name
+const PROJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/
+
+// The row that asks for a name (no valid one typed yet)
+const START_ROW = { key: `new:`, kind: `start`, name: `Create new project` }
+
+/**
+ * A list row's second line: path and facts for repos, where a new project goes.
+ * @param {Object} repo - Picker entry
+ * @param {string[]} roots - Launch roots
+ * @returns {string}
+ */
+const row_detail = ( repo, roots ) => {
+    if( repo.kind === `start` ) return roots.length === 1 ? `New git repo in ${ roots[0] }` : `New git repo in a launch root`
+    if( is_new( repo ) ) return `new git repo · ${ repo.path }`
+    return `${ repo.path }${ is_workspace( repo ) ? ` · all repos · ${ repo.repo_count }` : `` }${ repo.recent_at ? ` · ${ ago( repo.recent_at ) } ago` : `` }`
+}
+
+/**
+ * A not-yet-made project as a picker entry.
+ * @param {string} root - Launch root it goes under
+ * @param {string} name - Folder name
+ * @returns {Object} `{ key, kind: 'new', name, root, path }`
+ */
+const new_project = ( root, name ) => ( { key: `new:${ root }/${ name }`, kind: `new`, name, root, path: `${ root.replace( /\/$/, `` ) }/${ name }` } )
 
 /**
  * Repo combobox: the sheet opens on its search with the likely repo highlighted,
@@ -380,9 +418,10 @@ const RepoIcon = ( { repo } ) => is_workspace( repo )
  * @param {Object[]} props.repos - Fleet repos
  * @param {Object} [props.value] - Picked repo
  * @param {Function} props.pick - Receives a repo, or null to clear
- * @param {string[]} props.roots - Launch roots, for the no-match line
+ * @param {string[]} props.roots - Launch roots, for the no-match line and new projects
+ * @param {boolean} [props.can_create=false] - Offer "Create new project" (the host can make one)
  */
-function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
+function RepoPicker( { repos, value, pick, roots, can_create = false, start_on_chip = false } ) {
 
     // Opens on the search, not the chip: the keyboard starts here. A repo header "+"
     // already picked the repo, so that path starts on the chip
@@ -391,12 +430,14 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
     const [ open, set_open ] = useState( !start_on_chip )
     const [ query, set_query ] = useState( `` )
     const [ active, set_active ] = useState( 0 )
+    // Naming a new project: the search field takes the folder name, the list shows where it goes
+    const [ naming, set_naming ] = useState( false )
     const ref = useRef( null )
     const input_ref = useRef( null )
 
     // Empty query: recent repos only (all of them when none are recent), plus the
     // preselected repo if it is older; typing searches everything
-    const shown = useMemo( () => {
+    const found = useMemo( () => {
         // Workspaces (a folder of repos, ~/dev) are pinned first, whatever the query
         const workspaces = repos.filter( is_workspace ).sort( by_recency )
         const sorted = repos.filter( repo => !is_workspace( repo ) ).sort( by_recency )
@@ -405,9 +446,23 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
             return [ ...workspaces, ...sorted ].filter( repo => `${ repo.name } ${ repo.path }`.toLowerCase().includes( needle ) ).slice( 0, 40 )
         }
         const recent = sorted.some( repo => repo.recent_at ) ? sorted.filter( repo => repo.recent_at ).slice( 0, 6 ) : sorted.slice( 0, 6 )
-        const missing = value && !is_workspace( value ) && !recent.some( repo => repo.key === value.key )
+        const missing = value && !is_workspace( value ) && !is_new( value ) && !recent.some( repo => repo.key === value.key )
         return [ ...workspaces, ...missing ? [ value, ...recent.slice( 0, 5 ) ] : recent ]
     }, [ repos, query, value?.key ] )
+
+    // Searching: one last row, "Create new project" (it carries the typed text over as the name,
+    // so a mistyped repo never becomes a folder on one Enter). Naming: one row per root for a
+    // usable name (a root where that folder is already a known repo is skipped)
+    const name = query.trim()
+    const creates = useMemo( () => {
+        if( !can_create ) return []
+        if( !naming ) return [ START_ROW ]
+        if( !PROJECT_NAME.test( name ) ) return []
+        return roots.map( root => new_project( root, name ) ).filter( fresh => !repos.some( repo => repo.path === fresh.path ) )
+    }, [ can_create, naming, name, roots, repos ] )
+    const shown = [ ...naming ? [] : found, ...creates ]
+    // Nothing real to pick: no repo matches the search, or no usable name yet
+    const none = naming ? !creates.length : !found.length
 
     // Index of the first plain repo with a recency stamp (where the "Recent" label sits)
     const first_recent = shown.findIndex( repo => !is_workspace( repo ) && repo.recent_at )
@@ -416,17 +471,21 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
     // (none picked: the most recent plain repo, since pinned workspaces sit above it)
     const preferred = () => {
         const picked = shown.findIndex( repo => repo.key === value?.key )
-        return picked >= 0 ? picked : Math.max( 0, shown.findIndex( repo => !is_workspace( repo ) ) )
+        // Never "Create new project": it is only ever an explicit pick
+        return picked >= 0 ? picked : Math.max( 0, shown.findIndex( repo => !is_workspace( repo ) && repo.kind !== `start` ) )
     }
 
     // Query cleared: back to the likely repo, not the pinned workspace row at the top
     // (layout effect: lands before the next key press can read a stale highlight)
+    // Also when the list itself changes (the fleet landing late), so a stale index never
+    // ends up on the create row at the foot
     useLayoutEffect( () => {
-        if( !query ) set_active( preferred() )
-    }, [ query ] )
+        if( !query && !naming ) set_active( preferred() )
+    }, [ query, found ] )
 
     const close = () => {
         set_open( false )
+        set_naming( false )
         if( value ) set_editing( false )
     }
     use_outside( open, ref, close )
@@ -471,9 +530,24 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
         else if( top + item.offsetHeight > list.scrollTop + list.clientHeight ) list.scrollTop = top + item.offsetHeight - list.clientHeight
     }, [ active, open ] )
 
+    // The highlight follows a MOVING pointer only: Chrome also fires mouseenter when a row
+    // appears under a resting pointer, and Enter would then take that row instead of the likely repo
+    const follow_pointer = ( event, index ) => {
+        if( ( event.movementX || event.movementY ) && index !== active ) set_active( index )
+    }
+
     const choose = repo => {
+
+        // "Create new project" without a name yet: the field now takes one
+        if( repo.kind === `start` ) {
+            set_naming( true )
+            set_active( 0 )
+            return requestAnimationFrame( () => input_ref.current?.focus() )
+        }
+
         pick( repo )
         set_query( `` )
+        set_naming( false )
         set_open( false )
         set_editing( false )
     }
@@ -489,17 +563,18 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
         // list. Not while a typed search matches nothing: the picked repo is no longer what the person sees
         if( event.metaKey || event.ctrlKey ) {
             const launch_key = event.key === `Enter` || event.key.toLowerCase() === `s`
-            if( launch_key && open && query && !shown.length ) {
+            if( launch_key && open && query && none ) {
                 event.preventDefault()
                 event.stopPropagation()
             }
             return
         }
 
-        if( event.key === `Escape` && ( open || value ) ) {
-            // Close the list (or return to the chip) without closing the sheet
+        if( event.key === `Escape` && ( open || value || naming ) ) {
+            // Naming: back to the repo list. Else close the list (or return to the chip), never the sheet
             event.preventDefault()
             event.stopPropagation()
+            if( naming ) return set_naming( false )
             return close()
         }
         if( event.key === `Enter` ) {
@@ -514,7 +589,7 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
         if( event.key === `Tab` ) {
             if( event.shiftKey ) return set_open( false )
             // A typed search with no match stays put: falling back to the earlier repo would launch in the wrong place
-            if( open && query && !shown.length ) return event.preventDefault()
+            if( open && query && none ) return event.preventDefault()
             const repo = open && shown[ active ] || value
             if( !repo ) return set_open( false )
             event.preventDefault()
@@ -528,10 +603,10 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
     }
 
     if( value && !editing ) return <Chip>
-        <button aria-label={ `Repo: ${ value.name }, change` } onClick={ edit } title={ value.path } type="button">
+        <button aria-label={ `${ is_new( value ) ? `New project` : `Repo` }: ${ value.name }, change` } onClick={ edit } title={ value.path } type="button">
             <RepoIcon repo={ value } />
             <span>{ value.name }</span>
-            <small>{ value.path }</small>
+            <small>{ is_new( value ) ? `new git repo · ${ value.path }` : value.path }</small>
         </button>
         <Button $bare $icon aria-label="Clear repo" onClick={ () => {
             pick( null )
@@ -548,7 +623,7 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
                 aria-autocomplete="list"
                 aria-controls="repo-list"
                 aria-expanded={ open }
-                aria-label="Search repos"
+                aria-label={ naming ? `New project name` : `Search repos` }
                 // Sheet focuses it right after showModal: the frame below can lose to a busy main thread
                 data-autofocus={ start_on_chip ? undefined : true }
                 onChange={ event => {
@@ -563,7 +638,7 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
                     if( !query ) set_active( preferred() )
                 } }
                 onKeyDown={ keys }
-                placeholder={ value ? value.name : `Search repos` }
+                placeholder={ naming ? `Name the new project` : value ? value.name : `Search repos` }
                 ref={ input_ref }
                 role="combobox"
                 type="search"
@@ -574,16 +649,18 @@ function RepoPicker( { repos, value, pick, roots, start_on_chip = false } ) {
             { shown.map( ( repo, index ) => <Fragment key={ repo.key }>
                 { /* "Recent" labels the repos only: workspace rows above it carry no header */ }
                 { !query && index === first_recent && <li role="presentation"><small>Recent</small></li> }
-                <li role="presentation">
-                    <button aria-selected={ repo.key === value?.key } data-active={ index === active } id={ `repo-${ repo.key }` } onClick={ () => choose( repo ) } onMouseEnter={ () => set_active( index ) } role="option" tabIndex={ -1 } type="button">
+                <li data-create={ repo.kind === `start` || undefined } role="presentation">
+                    <button aria-selected={ repo.key === value?.key } data-active={ index === active } id={ `repo-${ repo.key }` } onClick={ () => choose( repo ) } onMouseMove={ event => follow_pointer( event, index ) } role="option" tabIndex={ -1 } type="button">
                         <RepoIcon repo={ repo } />
-                        <span>{ repo.name }</span>
-                        <small>{ repo.path }{ is_workspace( repo ) ? ` · all repos · ${ repo.repo_count }` : `` }{ repo.recent_at ? ` · ${ ago( repo.recent_at ) } ago` : `` }</small>
+                        <span>{ is_new( repo ) ? `Create “${ repo.name }”` : repo.name }</span>
+                        <small>{ row_detail( repo, roots ) }</small>
                         { repo.key === value?.key && <Check aria-hidden="true" strokeWidth={ 1.5 } /> }
                     </button>
                 </li>
             </Fragment> ) }
-            { shown.length === 0 && <li style={ { color: `var(--muted)`, padding: `0.5rem` } }>No git repos match under { roots.join( `, ` ) }</li> }
+            { none && <li style={ { color: `var(--muted)`, padding: `0.5rem` } }>{ naming
+                ? name ? `Use letters, digits, dot, dash and underscore` : `Type a folder name for the new git repo`
+                : `No git repos match under ${ roots.join( `, ` ) }` }</li> }
         </ul> }
     </Combo>
 
@@ -994,6 +1071,8 @@ export function NewThreadSheet( { prefill } ) {
     const likely = prefill?.repo_key || open_repo || [ ...repos ].sort( by_recency ).find( repo => repo.recent_at )?.key || null
 
     const [ repo_key, set_repo_key ] = useState( likely )
+    // A "Create new project" pick: made on the host at Launch, so it is not in the fleet yet
+    const [ fresh, set_fresh ] = useState( null )
     // "Add an agent" to a group: the next agent is one the group doesn't run yet
     const [ group ] = useState( () => prefill?.group || null )
     const group_rows = group ? group_members( rows || [], group ) : []
@@ -1008,7 +1087,7 @@ export function NewThreadSheet( { prefill } ) {
     const [ busy, set_busy ] = useState( false )
 
     const close = () => set_ui( { sheet: null } )
-    const known_repo = repos.find( repo => repo.key === repo_key || repo.path === repo_key )
+    const known_repo = fresh || repos.find( repo => repo.key === repo_key || repo.path === repo_key )
     const message_ref = useRef( null )
 
     // A repo header "+" names a known repo: start on its chip, typing the message.
@@ -1043,9 +1122,12 @@ export function NewThreadSheet( { prefill } ) {
     const presets = ( fleet?.presets || [] )
         .map( preset => ( { ...preset, repo_label: preset.repo_key === known_repo?.key ? null : repos.find( repo => repo.key === preset.repo_key )?.name } ) )
         .sort( ( first, second ) => Boolean( first.repo_label ) - Boolean( second.repo_label ) )
-    // Workspaces can't be cloned (it would copy every repo): no switch, never sent on
+    // Workspaces can't be cloned (it would copy every repo), nor can an empty new project: no switch, never sent on
     const workspace = is_workspace( known_repo )
-    const picked_options = workspace ? { ...options, clone: false } : options
+    const no_clone = workspace || Boolean( fresh )
+    const picked_options = no_clone ? { ...options, clone: false } : options
+    // Only dispatchers that advertise it can mkdir + git init a new project
+    const can_create = Boolean( fleet?.host_features?.includes( `new_project` ) )
     const preset = presets.find( entry => entry.id === preset_id )
 
     // Saved prompts, as in the thread composer — tracked separately via `last_launch_prompt`
@@ -1090,7 +1172,9 @@ export function NewThreadSheet( { prefill } ) {
     // Picking the checked preset again clears it; one from another repo switches repo
     const preset_items = presets.map( entry => ( { id: entry.id, label: entry.label, hint: entry.repo_label || undefined, icon: entry.id === preset_id ? Check : Sparkles, checked: entry.id === preset_id, run: () => {
         set_preset_id( entry.id === preset_id ? null : entry.id )
-        if( entry.id !== preset_id ) set_repo_key( entry.repo_key )
+        if( entry.id === preset_id ) return
+        set_fresh( null )
+        set_repo_key( entry.repo_key )
     } } ) )
 
     // One request per agent; a group id ties them together (Add an agent reuses the group's).
@@ -1100,7 +1184,8 @@ export function NewThreadSheet( { prefill } ) {
     const [ launched, set_launched ] = useState( [] )
     const grouped = can_group && ( several || Boolean( group ) || launched.length > 0 )
     const base = known_repo && {
-        repo_key: known_repo.key,
+        // A new project goes by name and root: the host makes it (every agent of a group lands in it)
+        ...fresh ? { project: fresh.name, root: fresh.root } : { repo_key: known_repo.key },
         ...rich ? request_fields( picked_options ) : legacy_fields( picked_options ),
         ...name.trim() && { name: name.trim() },
         ...message.trim() && { message },
@@ -1182,7 +1267,8 @@ export function NewThreadSheet( { prefill } ) {
                 set_agents( current => current.length > 1 ? current.filter( entry => entry.id !== agents[ index ].id ) : current )
                 set_launched( current => [ ...current, request.agent ] )
             }
-            toast( requests.length > 1 ? `Launching ${ requests.length } agents in ${ known_repo.name }…` : group ? `Adding ${ AGENT_NAMES[ requests[ 0 ].agent ] } to the group…` : `Launching in ${ known_repo.name }…` )
+            const where = fresh ? `new project ${ fresh.name }` : known_repo.name
+            toast( requests.length > 1 ? `Launching ${ requests.length } agents in ${ where }…` : group ? `Adding ${ AGENT_NAMES[ requests[ 0 ].agent ] } to the group…` : `Launching in ${ where }…` )
             close()
         } catch ( error ) {
             toast( `Launch: ${ error.message }${ requests.length > 1 ? ` · the agents still here did not launch; launch again to retry them` : `` }`, { error: true } )
@@ -1217,10 +1303,11 @@ export function NewThreadSheet( { prefill } ) {
             <Field>
                 <span id="repo-label">Repo</span>
                 <RepoPicker pick={ repo => {
-                    set_repo_key( repo?.key || null )
+                    set_fresh( is_new( repo ) ? repo : null )
+                    set_repo_key( is_new( repo ) ? null : repo?.key || null )
                     set_preset_id( null )
                     if( repo ) requestAnimationFrame( () => message_ref.current?.focus() )
-                } } repos={ repos } roots={ fleet.roots } start_on_chip={ prefilled } value={ known_repo }
+                } } repos={ repos } roots={ fleet.roots } can_create={ can_create } start_on_chip={ prefilled } value={ known_repo }
                 />
             </Field>
 
@@ -1238,13 +1325,13 @@ export function NewThreadSheet( { prefill } ) {
             </MessageBox>
 
             { /* Switches as chips, always in view; name, preset and rarer flags behind Advanced */ }
-            <LaunchOptions accounts={ accounts } agent={ agent } change={ set_options } env_groups={ fleet.env_groups } lead={ lead } lead_summary={ lead_summary } no_clone={ workspace } options={ options } rich={ rich } />
+            <LaunchOptions accounts={ accounts } agent={ agent } change={ set_options } env_groups={ fleet.env_groups } lead={ lead } lead_summary={ lead_summary } no_clone={ no_clone } options={ options } rich={ rich } />
 
             <Footer>
                 { /* Only a problem with the message is announced (it wraps); the repo path is not a live region */ }
                 <div>
                     <span id="first-message-problem" role="status">{ problem }</span>
-                    { !problem && <span>{ known_repo ? <>{ group ? `Joins “${ group_title( group_rows ) }” · ` : several ? `One group · ` : `` }In { known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span> }
+                    { !problem && <span>{ known_repo ? <>{ group ? `Joins “${ group_title( group_rows ) }” · ` : several ? `One group · ` : `` }{ fresh ? `New git repo at ` : `In ` }{ known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span> }
                 </div>
                 <Button disabled={ !known_repo || busy || invalid } type="submit">{ several ? <Layers aria-hidden="true" strokeWidth={ 1.5 } /> : <Rocket aria-hidden="true" strokeWidth={ 1.5 } /> }{ busy ? `Launching…` : several ? `Launch ${ agents.length }` : `Launch` }</Button>
             </Footer>
