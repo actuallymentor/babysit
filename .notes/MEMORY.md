@@ -44,3 +44,4 @@
 | [SERVER_LOAD_OPTIONS.md](SERVER_LOAD_OPTIONS.md) | Sidebar server-load indicator options + shipped 2.51.0 picks (`single-pill`, `popover`, `whole-host`, `auto-hide`) | Before changing the sidebar server-load pill or `/api/system` |
 | [PAGES_RESEARCH.md](PAGES_RESEARCH.md) | Artifacts design history: final design + public sharing, spikes, threat model | Before changing artifact security or lifecycle |
 | [ARTIFACTS_CONTRACT.md](ARTIFACTS_CONTRACT.md) | Artifacts wire contract: ids, bridge layout, host doc, CLI, routes, headers, view keys | Before touching `babysit artifact`, /a/ or /p/ serving, or the artifacts UI |
+| [PILL_PALETTE.md](PILL_PALETTE.md) | Repo pill palette decision: page URL, how to read picks, options | Before recoloring repo pills (RepoPill / REPO_HUES) |
