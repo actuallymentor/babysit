@@ -1,7 +1,7 @@
 /**
  * Antigravity screen knowledge: activity, owned pickers, composer drafts and
  * the native `/model <slug>` and `/effort <level>` commands. Strings observed
- * on agy 1.5.26–1.5.29; the shared loops live in src/babysit/activity.js and
+ * on agy 1.5.26–1.5.32; the shared loops live in src/babysit/activity.js and
  * src/control/terminal.js.
  */
 import { pane_tail, unsupported, wait_for } from '../../control/terminal_kit.js'
@@ -25,29 +25,38 @@ const composer_box = rows => {
     return null
 }
 
-// Task panel rows (`● [12:26:56] sleep 45 … running`) may sit below the composer
+// Panel rows below the composer: shell tasks (`● [12:26:56] sleep 45 … running`)
+// and subagents (`● Agent(self: X) · Gemini 4 Neon  Working · 15m25s`)
 const TASK_ROW = /^\s*●\s/
 
-// Bottom-anchored: under the composer only task panel rows and rules, then at
-// most 2 footer rows. A dialog opened under an earlier `> …` user turn fails this
-const anchored = ( rows, box ) => {
-    const last_rule = rows.findLastIndex( row => RULE.test( row ) )
-    if( rows.length - 1 - last_rule > 2 ) return false
-    return rows.slice( box.bottom + 1, last_rule ).every( row => RULE.test( row ) || TASK_ROW.test( row ) || !row.trim() )
-}
+// Pane tail wide enough for a draft, a tall task panel and the footer
+const tail_rows = screen => screen.trimEnd().split( `\n` ).slice( -40 )
 
-// Pane tail wide enough for a few draft rows plus the task panel and footer
-const tail_rows = screen => screen.trimEnd().split( `\n` ).slice( -24 )
-
-// The composer's text ('' when empty) or null when no composer is visible
-const composer_text = screen => {
+/**
+ * One parse of the pane tail: the composer box, the panel rows between it and
+ * the last rule, and the footer rows after that rule. Bottom-anchored means
+ * only panel rows, rules or blanks under the composer, then at most 2 footer
+ * rows: a dialog opened under an earlier `> …` user turn fails this.
+ */
+const layout = screen => {
     const rows = tail_rows( screen )
     const box = composer_box( rows )
-    if( !box || !anchored( rows, box ) ) return null
-    const [ first, ...rest ] = rows.slice( box.top + 1, box.bottom )
+    if( !box ) return null
+    const last_rule = rows.findLastIndex( row => RULE.test( row ) )
+    const panel = rows.slice( box.bottom + 1, last_rule )
+    const footer = rows.slice( last_rule + 1 )
+    const anchored = footer.length <= 2 && panel.every( row => RULE.test( row ) || TASK_ROW.test( row ) || !row.trim() )
+    return { rows, box, panel, footer, anchored }
+}
+
+// The composer's text ('' when empty) or null when no composer is visible
+const read_composer = view => {
+    if( !view?.anchored ) return null
+    const [ first, ...rest ] = view.rows.slice( view.box.top + 1, view.box.bottom )
     const text = [ first.replace( /^>\s?/, `` ), ...rest ].join( `\n` ).trim()
     return MODE_HINT.test( text ) ? `` : text
 }
+const composer_text = screen => read_composer( layout( screen ) )
 
 // agy 1.5.28+: a message queued mid-turn swaps the `esc to cancel` footer for
 // `Press up to edit queued messages` (key name follows keybindings), so the
@@ -85,23 +94,86 @@ const spinner_above = rows => {
  * Live-checked on agy 1.5.29: Escape clears both at once (the queued text
  * returns to the composer as a draft), so neither lingers on a dead turn.
  */
-const turn_signal = screen => {
-    const rows = tail_rows( screen )
-    const box = composer_box( rows )
-    if( !box ) return false
-    const queued = rows.slice( box.bottom + 1 ).some( row => QUEUED_FOOTER.test( row ) )
-    return queued || spinner_above( rows.slice( 0, box.top ) )
+const live_turn = view => {
+    if( !view ) return false
+    const queued = [ ...view.panel, ...view.footer ].some( row => QUEUED_FOOTER.test( row ) )
+    return queued || spinner_above( view.rows.slice( 0, view.box.top ) )
+}
+const turn_signal = screen => live_turn( layout( screen ) )
+
+/**
+ * The native footer's right edge, the one grammar for model, effort and
+ * background work: `[auto · ]Gemini 4 Neon · high[ · 2 subagent(s)][ · 1 task(s) · /tasks]`.
+ * A custom statusLine replaces it (null).
+ * @param {string} row - One footer row
+ * @returns {{ model: string, effort: string, work: number }|null}
+ */
+const FOOTER_FIELDS = /^(\S.*?)\s+·\s+(low|medium|high|xhigh|max)((?:\s+·\s+\d+ (?:task|subagent)\(s\)(?:\s+·\s+\/tasks)?)*)$/
+const footer_fields = row => {
+    const match = row.trim().split( /\s{2,}/ ).at( -1 ).match( FOOTER_FIELDS )
+    if( !match ) return null
+    const [ , model, effort, counts ] = match
+    const work = [ ...counts.matchAll( /(\d+) (?:task|subagent)\(s\)/g ) ].reduce( ( sum, [ , n ] ) => sum + Number( n ), 0 )
+    return { model, effort, work }
+}
+
+// Background work after the turn ends lives only below the composer (gotcha 169).
+// The native footer counts it and is the authority: finished subagents leave the
+// panel and the count drops (live, 2 → 1). A custom statusLine hides the count,
+// so then the panel rows decide (a shell task row says `running` while it runs)
+const WORK_ROW = /^\s*●\s+(?:Agent\(|\[\d{1,2}:\d{2}:\d{2}\]\s.*\brunning\s*$)/
+
+const background_work = view => {
+    if( !view?.anchored ) return false
+    const native = view.footer.map( footer_fields ).find( Boolean )
+    if( native ) return native.work > 0
+    return view.panel.some( row => WORK_ROW.test( row ) )
 }
 
 // Footer below the composer: `? for shortcuts` when idle (or a custom
 // statusLine's text), `esc to cancel` while a turn runs (shared INTERRUPT
-// scan). A queued message hides that hint; turn_signal covers it
+// scan). A queued message hides that hint; turn_signal covers it. Subagents
+// or tasks still running after the turn mean waiting, like Claude's shells
 const activity = ( { screen } ) => {
 
-    const text = screen.join( `\n` )
-    if( turn_signal( text ) ) return `running`
+    const view = layout( screen.join( `\n` ) )
+    if( live_turn( view ) ) return `running`
+    if( background_work( view ) ) return `waiting`
 
-    return composer_text( text ) === `` ? `idle` : null
+    return read_composer( view ) === `` ? `idle` : null
+
+}
+
+/**
+ * The agent's last reply above the composer, trimmed, or null. agy prints
+ * replies as plain indented text (no `●` bullet), after the column-0 row that
+ * ends the turn's last step: `● Ran (…)`, `▸ Thought for 3s`, or the `> prompt`.
+ * After a tool or thought row every paragraph counts (`Fixed it.` + `idle` is
+ * no bare idle). After a `> prompt` only the last paragraph does: the prompt's
+ * own paragraphs are indented and blank-separated just like a reply (live
+ * 1.5.32), and rows that hug the prompt are its wrap. No step row in view
+ * (clipped capture) or no composer: null. The panel below never counts.
+ * @param {string} screen - ANSI-free pane capture
+ * @returns {string|null}
+ */
+const last_reply = screen => {
+
+    const view = layout( screen )
+    if( !view?.anchored ) return null
+
+    const above = view.rows.slice( 0, view.box.top )
+    const step = above.findLastIndex( row => /^\S/.test( row ) )
+    if( step < 0 ) return null
+
+    let body = above.slice( step + 1 )
+    body = body.slice( 0, body.findLastIndex( row => row.trim() ) + 1 )
+    if( /^>/.test( above[ step ] ) ) {
+        const blank = body.findLastIndex( row => !row.trim() )
+        body = blank < 0 ? [] : body.slice( blank + 1 )
+    }
+
+    const text = body.map( row => row.trim() ).join( `\n` ).trim()
+    return text || null
 
 }
 
@@ -127,7 +199,7 @@ const fresh = ( before, screen, needle ) => {
 }
 
 // `<Family> · <effort>` at the footer's right edge (absent under a custom
-// statusLine); agy 1.5.29 appends `· N task(s) · /tasks` while tasks run
+// statusLine); background work appends `· N subagent(s)` / `· N task(s) · /tasks`
 const footer_reads = ( screen, family, effort ) => {
     const footer = screen.trimEnd().split( `\n` ).at( -1 ) || ``
     if( !footer.includes( `·` ) ) return null
@@ -195,7 +267,8 @@ export const antigravity_screen = {
     composer_draft,
     composer: screen => composer_draft( screen ) === null,
     composer_visible: screen => composer_text( screen ) !== null,
+    last_reply,
     control,
 }
 
-export { composer_text, effort_labels, turn_signal }
+export { composer_text, effort_labels, footer_fields, turn_signal }

@@ -730,6 +730,16 @@ describe( `launch events in the monitor`, () => {
         expect( fired[ 0 ][ 0 ] ).toBe( 3 )
     } )
 
+    it( `hands the watchdog each tick's turn events, or null without them`, async () => {
+        const seen = []
+        const watchdog = { observe: ( status, screen, turn ) => seen.push( turn ), take: async () => null, restart: () => {} }
+        await run( { launch_channel: fake_channel( { turn: { state: `closed`, started_seq: 3, seq: 4 } } ), ticks: 2, watchdog } )
+        expect( seen[ 0 ] ).toEqual( { state: `closed`, started_seq: 3, seq: 4, reports_turns: true } )
+        seen.length = 0
+        await run( { launch_channel: fake_channel( { reports_turns: false } ), ticks: 2, watchdog } )
+        expect( seen[ 0 ] ).toBeNull()
+    } )
+
     it( `without events (old container) the pane alone decides, unchanged`, async () => {
         for( const launch_channel of [ null, fake_channel(), fake_channel( { turn: { state: `open` }, reports_turns: false } ) ] ) {
             const { statuses, fired } = await run( { launch_channel } )

@@ -1,18 +1,45 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-    EFFORTS, MODEL_ID, advanced_summary, all_devices, compact_port, device_count, disabled_reasons, group_on, launch_defaults,
+    EFFORTS, MODELS, MODEL_ID, advanced_summary, default_of, effort_segments, all_devices, compact_port, device_count, disabled_reasons, group_on, launch_defaults,
     legacy_fields, options_of_session, port_error, request_fields, summary_of, toggle_devices, toggle_group,
 } from '../src/modules/launch_options.js'
-import { EFFORTS as HOST_EFFORTS, LAUNCH_SETTING, LAUNCH_SWITCHES, RESTART_SWITCHES } from '../server/protocol.js'
+import { AGENTS, EFFORTS as HOST_EFFORTS, LAUNCH_SETTING, LAUNCH_SWITCHES, RESTART_SWITCHES } from '../server/protocol.js'
 
 const GROUPS = [ { title: `GitHub`, keys: [ `GH_TOKEN` ], default: true }, { title: `Stripe`, keys: [ `STRIPE_KEY` ], default: false } ]
 
 describe( `launch options`, () => {
 
-    it( `fork model and effort rules match the host's, so the sheet never offers what the dispatcher refuses`, () => {
+    it( `default_of reads the host's defaults, the isolated model for launches without host preferences`, () => {
+        const fleet = { defaults: { codex: { model: `gpt-6.2-sol`, isolated_model: `gpt-6.3-astra`, effort: `medium` } } }
+        assert.deepEqual( default_of( fleet, `codex` ), { model: `gpt-6.2-sol`, effort: `medium` } )
+        assert.deepEqual( default_of( fleet, `codex`, true ), { model: `gpt-6.3-astra`, effort: `medium` } )
+        // An older host or an agent that picks its own: nothing to name
+        assert.deepEqual( default_of( fleet, `antigravity` ), { model: null, effort: null } )
+        assert.deepEqual( default_of( {}, `codex` ), { model: null, effort: null } )
+    } )
+
+    it( `effort segments name the host's default level instead of a bare Default`, () => {
+        assert.deepEqual( effort_segments( `codex`, ``, { fallback: `medium` } ), {
+            options: [ [ `minimal`, `minimal` ], [ `low`, `low` ], [ ``, `medium (default)` ], [ `high`, `high` ], [ `xhigh`, `xhigh` ] ],
+            value: ``,
+        } )
+        // An explicit default level checks the default segment; another pick stays as is
+        assert.equal( effort_segments( `claude`, `medium`, { fallback: `medium` } ).value, `` )
+        assert.equal( effort_segments( `claude`, `high`, { fallback: `medium` } ).value, `high` )
+        // No known default (older host, Antigravity), or `` meaning the parent's launch: a labelled `` segment
+        assert.deepEqual( effort_segments( `codex`, `` ).options[ 0 ], [ ``, `Default` ] )
+        assert.deepEqual( effort_segments( `codex`, ``, { fallback: `bogus` } ).options[ 0 ], [ ``, `Default` ] )
+        assert.deepEqual( effort_segments( `codex`, `medium`, { inherit: `Parent's launch`, fallback: `medium` } ), { options: [ [ ``, `Parent's launch` ], ...EFFORTS.codex.map( level => [ level, level ] ) ], value: `medium` } )
+    } )
+
+    it( `launch and fork model and effort rules match the host's, so the sheet never offers what the dispatcher refuses`, () => {
         assert.deepEqual( EFFORTS, HOST_EFFORTS )
         assert.equal( MODEL_ID.source, LAUNCH_SETTING.source )
+        for( const agent of AGENTS ) {
+            assert.ok( Array.isArray( MODELS[ agent ] ) && MODELS[ agent ].length > 0, `suggestions for ${ agent }` )
+            for( const model of MODELS[ agent ] ) assert.ok( LAUNCH_SETTING.test( model ), `${ agent } model ${ model } must pass protocol` )
+        }
     } )
 
     it( `Devices: all kinds or none; a partial set counts`, () => {
@@ -59,6 +86,17 @@ describe( `launch options`, () => {
         assert.equal( `ports` in fields, false )
     } )
 
+    it( `read transcripts: off by default, read from the session, sent explicitly, summarised under Advanced`, () => {
+        assert.equal( launch_defaults().read_transcripts, false )
+        const options = options_of_session( { modifiers: [ `read-transcripts` ], launch: { ports: [], dns: `cf-malware`, env_exclude: [], env_known: [] } } )
+        assert.equal( options.read_transcripts, true )
+        assert.equal( request_fields( options, { restart: true } ).read_transcripts, true )
+        // Turned off on restart: said explicitly; off from the start: left out (older hosts refuse the key)
+        assert.equal( request_fields( { ...options, read_transcripts: false }, { restart: true } ).read_transcripts, false )
+        assert.equal( `read_transcripts` in request_fields( launch_defaults() ), false )
+        assert.match( advanced_summary( options ), /Read transcripts/ )
+    } )
+
     it( `restart: a key new to a default-off group stays out; host runtime sends no DNS, AGENTS.md or loop`, () => {
         const groups = [ { title: `Stripe`, keys: [ `STRIPE_KEY`, `STRIPE_NEW` ], default: false } ]
         const session = { modifiers: [ `host` ], launch: { ports: [], dns: `cf-malware`, env_exclude: [], env_known: [ `STRIPE_KEY` ] } }
@@ -68,6 +106,8 @@ describe( `launch options`, () => {
         assert.equal( `dns` in fields, false )
         assert.equal( fields.ignore_host_agents_md, false )
         assert.equal( `loop` in fields, false )
+        assert.equal( `read_transcripts` in request_fields( { ...options, read_transcripts: true }, { restart: true } ), false )
+        assert.match( disabled_reasons( options, { agent: `claude`, restart: true } ).read_transcripts, /Host runtime/ )
         assert.match( disabled_reasons( options, { agent: `claude`, restart: true } ).loop, /queue/ )
         assert.match( disabled_reasons( { ...options, env_exclude: null }, { agent: `claude`, restart: true } ).env, /Unknown/ )
         // Lists too long to publish whole arrive as null: locked, no crash

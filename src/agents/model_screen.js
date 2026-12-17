@@ -3,6 +3,8 @@
 // (`◆ Opus 5.5`, always visible); Codex keeps `<model> <effort> · <dir>` in its
 // footer once a turn has run. null when the screen shows none (keep the last seen).
 
+import { footer_fields } from './screens/antigravity.js'
+
 const CLAUDE_MODEL = /(?:Opus|Sonnet|Haiku|Fable)\s+\d[\d.]*/
 const TAIL_LINES = 8
 
@@ -24,11 +26,9 @@ const FROM_SCREEN = {
         .map( line => line.match( /^\s*(\S.*?)\s+(?:default|minimal|low|medium|high|xhigh)\s+·\s/ ) )
         .find( Boolean )?.[1] || null,
 
-    // Footer right edge: `? for shortcuts      Gemini 3.8 Flash · high`;
-    // agy 1.5.29 appends `· N task(s) · /tasks` while background tasks run
-    antigravity: screen => tail( screen )
-        .map( line => line.trim().split( /\s{2,}/ ).at( -1 ).match( /^(\S.*?)\s+·\s+(?:low|medium|high|xhigh|max)(?:\s+·\s+\d+ tasks?\(s\) · \/tasks)?$/ ) )
-        .find( Boolean )?.[1] || null,
+    // Footer right edge: `? for shortcuts      Gemini 3.8 Flash · high`, plus
+    // background work counts; one grammar shared with the activity parser
+    antigravity: screen => tail( screen ).map( footer_fields ).findLast( Boolean )?.model || null,
 
 }
 

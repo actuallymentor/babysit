@@ -398,6 +398,7 @@ export const menu_switches = flags => ( {
     devices: all_devices( flags ),
     ...Object.fromEntries( DEVICE_NAMES.map( name => [ name, Boolean( flags[ name ] && !all_devices( flags ) ) ] ) ),
     ignore_host_agents_md: Boolean( flags.ignore_host_agents_md ),
+    read_transcripts: Boolean( flags.read_transcripts ),
 } )
 
 /**
@@ -424,7 +425,7 @@ export const fork_command_from_menu = ( parent, chosen ) => {
             share: regular && !flags.clone,
             history: true,
             takeover: false,
-            unset: FORK_NEGATABLE_FLAGS.filter( flag => !flags[ flag ] ),
+            unset: FORK_NEGATABLE_FLAGS.filter( flag => !flags[ flag.replaceAll( `-`, `_` ) ] ),
         },
         passthrough: [],
     }

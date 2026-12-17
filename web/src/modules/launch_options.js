@@ -3,7 +3,7 @@
  * the rules between its fields, and the host request it becomes.
  *
  *   { mode, yolo, clone, loop, docker, adb, ios, mac, windows,
- *     ignore_host_agents_md, host, ports, env_exclude, dns, account }
+ *     ignore_host_agents_md, read_transcripts, host, ports, env_exclude, dns, account }
  *
  * `ports` / `env_exclude` / `dns` are null when unknown (a restart of a monitor
  * before 2.38.0): the request then leaves them out and the host keeps its own.
@@ -28,26 +28,67 @@ export const HINTS = {
     clone: `Work in a fresh durable copy; the original is read-only`,
     loop: `Repeat on idle: LOOP.md or "Keep going"`,
     docker: `Host Docker socket: sibling containers`,
-    devices: `Every device kind; tap again to pick kinds`,
+    devices: `Pick device kinds: Android, iOS, Mac, Windows`,
     adb: `Android devices over network adb`,
     ios: `iOS 16 devices via WebDriverAgent`,
     mac: `Remote Macs added with babysit mac add`,
     windows: `Remote Windows PCs added with babysit windows add`,
     ignore_host_agents_md: `Leave out host instructions, skills and ~/.babysitrc; keep credentials`,
+    read_transcripts: `Past threads, local and archive, read-only`,
     host: `Experimental: run on the machine, no container (Claude, Codex)`,
 }
 
 // Host runtime: Linux, Claude and Codex only; no docker, devices or ports
 export const HOST_AGENTS = [ `claude`, `codex` ]
 
-// Fork: reasoning levels each agent's own flag takes (OpenCode has none) and a model
-// that is one CLI argument. Same as protocol EFFORTS / LAUNCH_SETTING (launch_options.test.js)
+// Launch & fork: reasoning levels each agent's own flag takes (OpenCode has none),
+// suggested model ids (any valid CLI id can still be typed), and the model id check.
+// Same as protocol EFFORTS / LAUNCH_SETTING (launch_options.test.js)
 export const EFFORTS = {
     claude: [ `low`, `medium`, `high`, `xhigh`, `max` ],
     codex: [ `minimal`, `low`, `medium`, `high`, `xhigh` ],
     antigravity: [ `low`, `medium`, `high`, `xhigh`, `max` ],
 }
-export const MODEL_ID = /^[\w.@[][\w./:@[\]-]{0,63}$/
+export const MODELS = {
+    claude: [ `opus`, `sonnet`, `haiku`, `fable`, `opus[1m]`, `sonnet[1m]` ],
+    // Fallback only: hosts publish Codex's own catalog (fleet.models.codex)
+    codex: [ `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra` ],
+    antigravity: [ `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `claude-opus-5-5`, `claude-sonnet-5-5` ],
+    opencode: [ `openai/gpt-5.6-sol`, `openrouter/openai/gpt-5.6-sol`, `opencode/glm-5.3-flash-free` ],
+}
+
+/**
+ * What "default" runs for one agent, as the host publishes it (fleet.defaults).
+ * @param {Object} fleet - Normalized fleet
+ * @param {string} agent - Agent key
+ * @param {boolean} [isolated] - The launch ignores host preferences (its own default model)
+ * @returns {{ model: string|null, effort: string|null }}
+ */
+export const default_of = ( fleet, agent, isolated = false ) => {
+    const entry = fleet?.defaults?.[ agent ] || {}
+    return { model: ( isolated ? entry.isolated_model : entry.model ) || null, effort: entry.effort || null }
+}
+
+/**
+ * Effort segments that name the default: its level reads `medium (default)` and stands
+ * for "no pick" (``), never a bare "Default" beside a second `medium`.
+ * @param {string} agent - Agent key
+ * @param {string} effort - Current pick (`` = default)
+ * @param {Object} [options]
+ * @param {string} [options.fallback] - The level "default" runs (fleet.defaults); unknown → a bare Default
+ * @param {string} [options.inherit] - Label for `` when it means something else (a fork's "Parent's launch")
+ * @returns {{ options: Array[], value: string }} Segmented options and the checked value
+ */
+export const effort_segments = ( agent, effort, { fallback = null, inherit = null } = {} ) => {
+    const levels = EFFORTS[ agent ] || []
+    if( inherit || !levels.includes( fallback ) ) return { options: [ [ ``, inherit || `Default` ], ...levels.map( level => [ level, level ] ) ], value: effort }
+    return {
+        options: levels.map( level => level === fallback ? [ ``, `${ level } (default)` ] : [ level, level ] ),
+        value: effort === fallback ? `` : effort,
+    }
+}
+
+export const MODEL_ID = /^[A-Za-z0-9][\w./:@[\]-]{0,63}$/
 
 // ── Ports ───────────────────────────────────────────────────────────
 
@@ -63,7 +104,7 @@ export const compact_port = port => {
 export const launch_defaults = () => ( {
     mode: `regular`, yolo: true, clone: true, loop: false, docker: false,
     adb: false, ios: false, mac: false, windows: false,
-    ignore_host_agents_md: false, host: false,
+    ignore_host_agents_md: false, read_transcripts: false, host: false,
     ports: [], env_exclude: null, dns: DNS[ 0 ][ 0 ], account: null,
 } )
 
@@ -84,7 +125,9 @@ export const options_of_session = ( session, groups = [] ) => {
         mode: has( `sandbox` ) ? `sandbox` : has( `mudbox` ) ? `mudbox` : `regular`,
         yolo: has( `yolo` ), clone: has( `clone` ) || Boolean( launch?.clone ), loop: has( `loop` ), docker: has( `docker` ),
         ...Object.fromEntries( KIND_KEYS.map( key => [ key, has( key ) ] ) ),
-        ignore_host_agents_md: has( `ignore-host-agents-md` ), host: has( `host` ),
+        ignore_host_agents_md: has( `ignore-host-agents-md` ), read_transcripts: has( `read-transcripts` ), host: has( `host` ),
+        // What it launched with: turning transcripts off must say so, but older hosts refuse the key
+        launched: { read_transcripts: has( `read-transcripts` ) },
         ports: launch?.ports?.map( compact_port ) ?? null,
         // Without the launch's known keys, a new default-off key can't be told apart: unknown, locked
         env_exclude: launch?.env_exclude && Array.isArray( known ) ? [ ...new Set( [ ...launch.env_exclude, ...added_off ] ) ] : null,
@@ -157,7 +200,7 @@ export const disabled_reasons = ( options, { agent, restart = false } ) => {
     if( restart && !Array.isArray( options.env_exclude ) ) reasons.env = `Unknown for this session (older Babysit): kept as launched`
     if( !restart && !HOST_AGENTS.includes( agent ) ) reasons.host = `Claude and Codex only`
     if( options.host ) {
-        for( const key of [ `docker`, `devices`, ...KIND_KEYS, `ports`, `dns` ] ) reasons[ key ] = `Not with Host runtime`
+        for( const key of [ `docker`, `devices`, ...KIND_KEYS, `read_transcripts`, `ports`, `dns` ] ) reasons[ key ] = `Not with Host runtime`
         reasons.ignore_host_agents_md = `Host runtime runs in your real home`
     }
     return reasons
@@ -183,6 +226,7 @@ export const summary_of = ( options, { restart = false } = {} ) => {
 /** Advanced, collapsed: only what differs from the defaults. */
 export const advanced_summary = ( options ) => [
     options.ignore_host_agents_md && `No host AGENTS.md`,
+    options.read_transcripts && !options.host && `Read transcripts`,
     options.host && `Host runtime`,
     options.ports?.length && !options.host && `ports ${ options.ports.join( `, ` ) }`,
     options.env_dirty && Array.isArray( options.env_exclude ) && `${ options.env_exclude.length } env excluded`,
@@ -205,6 +249,8 @@ export const request_fields = ( options, { restart = false } = {} ) => {
         docker: !host_runtime && options.docker,
         ...Object.fromEntries( KIND_KEYS.map( key => [ key, !host_runtime && options[ key ] ] ) ),
         ignore_host_agents_md: !host_runtime && options.ignore_host_agents_md,
+        // Only when on or turned off: older dispatchers refuse the key
+        ...!host_runtime && ( options.read_transcripts || options.launched?.read_transcripts ) && { read_transcripts: Boolean( options.read_transcripts ) },
         ...options.ports && !host_runtime && { ports: options.ports },
         ...Array.isArray( options.env_exclude ) && ( !restart || options.env_dirty ) && { env_exclude: options.env_exclude },
         ...options.dns && !host_runtime && { dns: options.dns },

@@ -130,6 +130,36 @@ describe( `publisher`, () => {
         return { base, threads_root, asks_root, prefs_path, files, threads, publisher, ingested }
     }
 
+    it( `fleet carries model suggestions; a failing source publishes none`, async () => {
+        const world = make_publisher( { models: () => ( { codex: [ `gpt-6.3-astra` ] } ) } )
+        await world.publisher.publish_all()
+        expect( world.files.fleet.models ).toEqual( { codex: [ `gpt-6.3-astra` ] } )
+
+        const broken = make_publisher( { models: () => {
+            throw new Error( `unreadable` )
+        } } )
+        await broken.publisher.publish_all()
+        expect( broken.files.fleet.models ).toEqual( {} )
+    } )
+
+    it( `fleet names each agent's defaults; unknown or unlaunchable values and a failing source publish none`, async () => {
+        const world = make_publisher( { defaults: () => ( {
+            claude: { model: `opus`, effort: `medium` },
+            codex: { model: null, isolated_model: `--yolo`, effort: `medium` },
+            opencode: { model: `` },
+        } ) } )
+        await world.publisher.publish_all()
+        expect( world.files.fleet.defaults ).toEqual( { claude: { model: `opus`, effort: `medium` }, codex: { effort: `medium` } } )
+
+        for( const defaults of [ () => {
+            throw new Error( `unreadable` )
+        }, () => [ `not`, `an`, `object` ] ] ) {
+            const broken = make_publisher( { defaults } )
+            await broken.publisher.publish_all()
+            expect( broken.files.fleet.defaults ).toEqual( {} )
+        }
+    } )
+
     it( `closed thread docs carry the dormant queue and republish when it is edited`, async () => {
         const world = make_publisher()
         mutate_queue( `done-1`, queue => apply_queue_op( queue, { op: `add`, item: { id: `q1`, text: `pick it up tomorrow`, trigger: `idle` } }, { source: `web` } ), { root: world.threads_root } )
@@ -194,7 +224,7 @@ describe( `publisher`, () => {
         expect( fleet.presets[0].path ).toBeUndefined()
         expect( fleet.history ).toEqual( [ {
             thread_id: `done-1`, name: `Finished`, agent: `codex`, repo_key: repo_key_for( `/code/lib` ), directory: `code/lib`, workspace_kind: `folder`,
-            closed_at: `2026-11-29T12:00:00.000Z`, summary: `Shipped the parser`, launches: [ `done-1` ],
+            closed_at: `2026-11-29T12:00:00.000Z`, summary: `Shipped the parser`, group: null, launches: [ `done-1` ],
             queue: { count: 0, paused: false, uncertain: 0, rev: 0 },
             archived: null, disk_bytes: null,
         } ] )
@@ -202,7 +232,12 @@ describe( `publisher`, () => {
         expect( fleet.host_features ).toContain( `prompts` )
         expect( fleet.host_features ).toContain( `sections` )
         expect( fleet.host_features ).toContain( `loop_countdown` )
+        expect( fleet.host_features ).toContain( `launch_model` )
+        expect( fleet.host_features ).toContain( `launch_prompt` )
         expect( fleet.host_features ).toContain( `long_notes` )
+        // Thread groups: launch `group` + the `group` op; launch `model`/`effort`
+        expect( fleet.host_features ).toEqual( expect.arrayContaining( [ `groups`, `launch_model` ] ) )
+        expect( fleet.host_kinds ).toContain( `group` )
         expect( prefs.pins ).toEqual( [ `live-1` ] )
         expect( prefs ).not.toHaveProperty( `brief_seen_at` )
         expect( asks.asks ).toMatchObject( [ { text: `Merge it?`, repo_name: `app`, status: `open` } ] )
@@ -215,6 +250,11 @@ describe( `publisher`, () => {
         await world.publisher.publish_all()
         expect( await world.publisher.publish_all() ).toEqual( [] )
         expect( world.files.fleet.recover ).toEqual( [ { id: `done-1`, name: `Finished`, status: `blocked`, blockers: [ `Intentionally closed` ] } ] )
+
+        // Grouping a closed thread (meta only) republishes its history row
+        update_thread_meta( `done-1`, { group: `g1` }, { root: world.threads_root } )
+        expect( await world.publisher.publish_all() ).toContain( `fleet` )
+        expect( world.files.fleet.history[0].group ).toBe( `g1` )
     } )
 
     it( `drops a dismissed (closed) launch from Recover at the next publish`, async () => {

@@ -1,46 +1,31 @@
-import { AlarmClock, Archive, Bell, ExternalLink, Files, GitFork, Info, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Route, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
-import { archive, can_snooze, close, mark_read, restart, snooze, toggle_freeze, toggle_pin, unsnooze } from '../../modules/actions.js'
+import { AlarmClock, Archive, Bell, CalendarClock, ExternalLink, Files, GitFork, Info, Layers2, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Route, Search, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
+import { archive, can_snooze, close, mark_read, restart, set_group, toggle_freeze, toggle_pin, unsnooze } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { note_of } from '../../modules/notes.js'
 import { get_state, set_ui } from '../../modules/store.js'
 import { select_model } from '../../modules/triage.js'
-import { clock, presets, until_label } from '../../modules/snooze.js'
+import { until_label } from '../../modules/snooze.js'
 
 /**
- * The submenu itself, on its own for the chip's menu.
+ * A snoozed thread's choices, also the chip's menu: Unsnooze, or a new time.
  * @param {Object} row - Thread row
  * @param {number} [now=Date.now()] - Epoch ms
  */
 export const snooze_choices = ( row, now = Date.now() ) => [
-    row.snoozed && { id: `unsnooze`, label: `Unsnooze`, command: `Unsnooze`, aside: until_label( row.snoozed, now ), run: () => unsnooze( row.thread_id ) },
-    ...presets( now ).map( preset => ( {
-        id: `snooze-${ preset.id }`,
-        label: preset.label,
-        command: `Snooze ${ preset.label.toLowerCase() }`,
-        // Every preset lands within the week: the clock alone says when
-        aside: clock( preset.at ),
-        // Resolved again at click: a palette left open must not snooze from a stale `now`
-        run: () => snooze( row.thread_id, presets().find( fresh => fresh.id === preset.id ).at ),
-    } ) ),
-    { id: `snooze-pick`, label: `Pick time…`, command: `Snooze at a custom time…`, run: () => set_ui( { snooze: row.thread_id } ) },
-].filter( Boolean )
+    { id: `unsnooze`, label: `Unsnooze`, command: `Unsnooze`, aside: until_label( row.snoozed, now ), run: () => unsnooze( row.thread_id ) },
+    { id: `snooze-pick`, label: `Change time…`, command: `Snooze until…`, run: () => set_ui( { snooze: row.thread_id } ) },
+]
 
 /**
- * Snooze ▸ : Unsnooze while snoozed, the presets with their resolved time,
- * then Pick time… for anything else. Also the chip's menu (ThreadCard, ThreadRow).
+ * Snooze…: the typed field (no presets) in a sheet. While snoozed, Snooze ▸
+ * holds Unsnooze and Change time… (as the chip's menu does).
  * @param {Object} row - Thread row
- * @returns {Object} Menu item with `items`
+ * @returns {Object} Menu item, with `items` while snoozed
  */
 export const snooze_item = row => {
-    const now = Date.now()
     if( !can_snooze() ) return { id: `snooze`, group: `Organise`, label: `Snooze`, icon: AlarmClock, run: () => {}, disabled: true, hint: `Needs a newer babysit on the host` }
-    return {
-        id: `snooze`,
-        group: `Organise`,
-        label: `Snooze`,
-        icon: AlarmClock,
-        items: snooze_choices( row, now ),
-    }
+    if( row.snoozed ) return { id: `snooze`, group: `Organise`, label: `Snooze`, icon: AlarmClock, items: snooze_choices( row ) }
+    return { id: `snooze`, group: `Organise`, label: `Snooze…`, icon: AlarmClock, run: () => set_ui( { snooze: row.thread_id } ) }
 }
 
 /**
@@ -56,11 +41,12 @@ export const snooze_item = row => {
  * @param {boolean} [options.inline=in_thread] - Mark read and Pin live outside the menu
  * @param {Function} [options.info] - Thread page: opens the thread info sheet
  * @param {Function} [options.where] - Thread page: opens the where-we're-at sheet (top, ungrouped)
+ * @param {Function} [options.search] - Thread page on phones: opens the thread search (the header pill on desktop)
  * @param {Function} [options.artifacts] - Thread page: opens the thread's artifacts list
  * @param {boolean} [options.terminal=true] - Offer Terminal…; the thread page has it as a header icon
  * @returns {Object[]} `{ id, label, icon, run, group, danger?, disabled?, hint? }`
  */
-export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thread, info = null, where = null, artifacts = null, terminal = true } ) => {
+export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thread, info = null, where = null, search = null, artifacts = null, terminal = true } ) => {
 
     const { session } = row
     const live = Boolean( session?.live )
@@ -87,6 +73,7 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
 
         // Catch-up first and ungrouped, so nested menus never bury it
         where && { id: `where`, label: `Where we're at…`, icon: Route, run: where },
+        search && { id: `search`, label: `Search thread…`, icon: Search, run: search },
         // Its own one-item group: shown up front too (nested menus fold only groups of two or more)
         artifacts && { id: `artifacts`, group: `Artifacts`, label: `Artifacts…`, icon: Files, run: artifacts },
 
@@ -96,11 +83,15 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
         !inline && { id: `pin`, group: `Organise`, label: row.pinned ? `Unpin` : `Pin`, icon: row.pinned ? PinOff : Pin, run: () => toggle_pin( row.thread_id ) },
         // Only live threads are rows on the board and in Needs you: a closed one has nowhere to rest or wake
         live && snooze_item( row ),
+        // A --loop thread: its next run at a time of your choosing (the queue badge has the same)
+        live && session.queue?.repeat && can( session, `loop_move` ) && { id: `loop-move`, group: `Organise`, label: `Move next loop run…`, icon: CalendarClock, run: () => set_ui( { loop_move: row.thread_id } ) },
         { id: `labels`, group: `Organise`, label: `Labels…`, icon: Tag, run: () => set_ui( { labels: row.thread_id } ) },
         { id: `note`, group: `Organise`, label: has_note ? `Edit note…` : `Add note…`, icon: StickyNote, run: edit_note },
         { id: `notify`, group: `Organise`, label: `Notify level…`, icon: Bell, run: () => set_ui( { notify: row.thread_id } ) },
         info && { id: `info`, group: `Organise`, label: `Thread info…`, icon: Info, run: info },
         in_thread && { id: `rename`, group: `Organise`, label: `Rename`, icon: Pencil, run: () => set_ui( { rename: row.thread_id } ) },
+        // Pull just this thread out of its group; the other agents stay together
+        session?.group && fleet?.host_kinds?.includes( `group` ) && { id: `ungroup`, group: `Organise`, label: `Remove from group`, icon: Layers2, run: () => set_group( row.thread_id ) },
 
         // Session: what the container does
         // A copy with its own options: history and files carry over, agent and model are picked anew

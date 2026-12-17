@@ -649,6 +649,7 @@ describe( `merge_resume_flags`, () => {
             clone: false,
             loop: false,
             ignore_host_agents_md: false,
+            read_transcripts: false,
             host: false,
             name: false,
             log: false,

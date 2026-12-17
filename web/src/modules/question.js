@@ -81,7 +81,11 @@ export const next_keys = question => {
  * @param {Object} question - Normalized question
  * @returns {string}
  */
-export const next_label = question => question.tabs.filter( tab => !tab.submit ).length > 1 ? `Next question` : `Review and submit`
+export const next_label = question => {
+    if( question.tabs.filter( tab => !tab.submit ).length > 1 ) return `Next question`
+    // A lone question without a Submit tab (Claude 2.1.346 `Ask · X`) submits straight away
+    return question.tabs.length && !question.tabs.some( tab => tab.submit ) ? `Submit` : `Review and submit`
+}
 
 /**
  * An option's second line: the agent's recommendation, then its description.

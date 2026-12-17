@@ -36,10 +36,12 @@ const EDGE = 8
  * as a last resort, when the window is shorter than the menu.
  * @param {DOMRect} trigger - Trigger bounds
  * @param {number} height - Menu height
+ * @param {number} [width=0] - Menu width: keeps a wide menu off the left edge
  * @returns {{ top: number, right: number, maxHeight?: number, overflowY?: string }} Style
  */
-export const place = ( trigger, height ) => {
-    const right = Math.max( EDGE, window.innerWidth - trigger.right )
+export const place = ( trigger, height, width = 0 ) => {
+    // Right edge under the trigger's, pulled in so the left edge stays EDGE from the window's
+    const right = Math.max( EDGE, Math.min( window.innerWidth - trigger.right, window.innerWidth - width - EDGE ) )
     const below = trigger.bottom + GAP
     const above = trigger.top - GAP - height
     if( below + height <= window.innerHeight - EDGE ) return { right, top: below }
@@ -187,8 +189,8 @@ export function MenuItems( { items, done, nested = false } ) {
     return groups.map( group => {
         const members = items.filter( item => ( item.group || `` ) === group )
         if( group === `end` ) return <Fragment key="end"><Rule />{ members.map( item => <Item done={ done } item={ item } key={ item.id } /> ) }</Fragment>
-        // A lone item needs no group to hide in
-        if( members.length < 2 ) return members.map( item => <Item done={ done } item={ item } key={ item.id } /> )
+        // Ungrouped items stay up front; a lone item needs no group to hide in
+        if( !group || members.length < 2 ) return members.map( item => <Item done={ done } item={ item } key={ item.id } /> )
 
         const open = open_group === group
         const Icon = GROUP_ICONS[ group ] || FolderCog
@@ -347,14 +349,16 @@ const Panel = styled( Menu )`
 `
 
 /**
- * Icon button with a small read-only panel (facts, not actions): outside
- * click and Escape close it. Same placement as the menu popover.
+ * Icon button with a small panel (facts, or a little form): outside click and
+ * Escape close it. Same placement as the menu popover.
  * @param {Object} props
  * @param {string} props.label - Accessible name of the trigger and panel
- * @param {Object} props.icon - Trigger icon element
- * @param {Object} props.children - Panel content
+ * @param {Object} props.icon - Trigger content (an icon, or a chip's text)
+ * @param {Object|Function} props.children - Panel content, or ( close ) => content
+ * @param {Object} [props.trigger=Button] - Trigger component (a badge instead of the round button)
+ * @param {Object} [props.button] - Trigger props, `{ $bare, $icon }` by default
  */
-export function PanelPopover( { label, icon, children } ) {
+export function PanelPopover( { label, icon, children, trigger: Trigger = Button, button = { $bare: true, $icon: true } } ) {
     const [ open, set_open ] = useState( false )
     const trigger_ref = useRef( null )
     const panel_ref = useRef( null )
@@ -362,10 +366,22 @@ export function PanelPopover( { label, icon, children } ) {
 
     useLayoutEffect( () => {
         if( !open ) return set_position( null )
-        const update = () => trigger_ref.current && panel_ref.current && set_position( place( trigger_ref.current.getBoundingClientRect(), panel_ref.current.scrollHeight ) )
+        const update = () => trigger_ref.current && panel_ref.current && set_position( place( trigger_ref.current.getBoundingClientRect(), panel_ref.current.scrollHeight, panel_ref.current.offsetWidth ) )
         update()
+        // As the menu: a scroll that moves the trigger closes it; a panel that grows is placed again
+        const close = event => {
+            const target = event.target === document ? document.documentElement : event.target
+            if( target.contains?.( trigger_ref.current ) ) set_open( false )
+        }
         window.addEventListener( `resize`, update )
-        return () => window.removeEventListener( `resize`, update )
+        window.addEventListener( `scroll`, close, true )
+        const observer = new ResizeObserver( update )
+        if( panel_ref.current ) observer.observe( panel_ref.current )
+        return () => {
+            observer.disconnect()
+            window.removeEventListener( `resize`, update )
+            window.removeEventListener( `scroll`, close, true )
+        }
     }, [ open ] )
 
     useEffect( () => {
@@ -385,8 +401,19 @@ export function PanelPopover( { label, icon, children } ) {
         }
     }, [ open ] )
 
+    // Placed means visible: only now can a field marked data-autofocus take focus
+    const placed = Boolean( position )
+    useEffect( () => {
+        if( placed ) panel_ref.current?.querySelector( `[data-autofocus]` )?.focus()
+    }, [ placed ] )
+
+    const close = () => {
+        set_open( false )
+        trigger_ref.current?.focus()
+    }
+
     return <Anchor>
-        <Button $bare $icon aria-expanded={ open } aria-haspopup="dialog" aria-label={ label } onClick={ () => set_open( !open ) } ref={ trigger_ref } title={ label } type="button">{ icon }</Button>
-        { open && createPortal( <Panel aria-label={ label } ref={ panel_ref } role="dialog" style={ position || { visibility: `hidden` } }>{ children }</Panel>, document.body ) }
+        <Trigger { ...button } aria-expanded={ open } aria-haspopup="dialog" aria-label={ label } onClick={ () => set_open( !open ) } ref={ trigger_ref } title={ label } type="button">{ icon }</Trigger>
+        { open && createPortal( <Panel aria-label={ label } ref={ panel_ref } role="dialog" style={ position || { visibility: `hidden` } }>{ typeof children === `function` ? children( close ) : children }</Panel>, document.body ) }
     </Anchor>
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { MAX_SNOOZE_MS, clock, parse_until, presets, read_until, snooze_state, until_in, until_label } from '../src/modules/snooze.js'
+import { MAX_SNOOZE_MS, clock, parse_until, read_until, snooze_state, until_in, until_label } from '../src/modules/snooze.js'
 import { build_rows, column_of, glyph_state, rank_needs } from '../src/modules/triage.js'
 import { normalize_prefs, normalize_session } from '../src/modules/data.js'
 import { sort_needs } from '../src/modules/sections.js'
@@ -48,7 +48,7 @@ test( `a bare time rolls to tomorrow once past`, () => {
 
 test( `a named day already past is past, not moved; huge lengths don't read`, () => {
     const late = at( 10, 21 )
-    for( const input of [ `today`, `tonight`, `today 8:00` ] ) assert.deepEqual( read_until( input, late ), { at: null, past: true }, input )
+    for( const input of [ `today`, `tonight`, `today 8:00` ] ) assert.deepEqual( read_until( input, late ), { at: null, past: true, far: false }, input )
     assert.equal( parse_until( `today 22:00`, late ), at( 10, 22 ) )
     // A bare time still rolls: that's what people mean
     assert.equal( parse_until( `8:00`, late ), at( 11, 8 ) )
@@ -62,19 +62,12 @@ test( `junk and zero don't read`, () => {
     for( const input of [ ``, `xyz`, `fri junk`, `25:00`, `0m`, `13pm`, `2 parsecs`, `tu` ] ) assert.equal( parse_until( input, NOW ), null, input )
 } )
 
-// ── Presets and labels ──────────────────────────────────────────────
+// ── Reach and labels ──────────────────────────────────────────────
 
-test( `presets: 1h, 3h, tomorrow and monday mornings`, () => {
-    assert.deepEqual( presets( NOW ).map( preset => [ preset.id, preset.at ] ), [
-        [ `1h`, NOW + HOUR ],
-        [ `3h`, NOW + 3 * HOUR ],
-        [ `tomorrow`, at( 11, 9 ) ],
-        [ `monday`, at( 14, 9 ) ],
-    ] )
-    // Monday on a Monday is next week's
-    assert.equal( presets( at( 14, 8 ) )[ 3 ].at, at( 21, 9 ) )
-    // Every preset lands within the week
-    assert.ok( presets( NOW ).every( preset => preset.at - NOW < 7 * 24 * HOUR ) )
+test( `a tighter reach: too far is flagged, not read`, () => {
+    const week = 7 * 24 * HOUR
+    assert.deepEqual( read_until( `3d`, NOW, week ), { at: NOW + 3 * 24 * HOUR, past: false, far: false } )
+    assert.deepEqual( read_until( `2 weeks`, NOW, week ), { at: null, past: false, far: true } )
 } )
 
 test( `labels shrink with distance`, () => {

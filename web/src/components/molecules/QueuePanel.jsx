@@ -4,6 +4,9 @@ import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
+import { PanelPopover } from './Popover.jsx'
+import { LoopMoveForm } from '../organisms/LoopMove.jsx'
+import { until_label } from '../../modules/snooze.js'
 import { hold_updates } from '../../modules/api.js'
 import { await_request, can, host_op, message_op, new_request_id, queue_op, send_op } from '../../modules/data.js'
 import { remember_send, submit, toast } from '../../modules/store.js'
@@ -142,12 +145,38 @@ function LoopWait( { item, fallback_s, save } ) {
     </Wait>
 }
 
-/** The loop's next run, ticking: `next in 4m`, or the pending Run now. */
-function LoopNext( { item, loop_at } ) {
+// The next-run badge as a button: it opens the move form
+const BadgeButton = styled( Badge ).attrs( { as: `button` } )`
+    cursor: pointer;
+    font-family: inherit;
+    position: relative;
+
+    /* Invisible hit area to ~44px, like the snooze chip (::before is the Badge's dot) */
+    /* A taller hit area on touch only: on desktop it would cover the row's tools above */
+    @media (pointer: coarse) { &::after { content: ''; inset: -0.5rem -0.25rem; position: absolute; } }
+    svg { height: 0.75rem; width: 0.75rem; }
+    &:hover { background: color-mix(in srgb, var(--loop) 30%, transparent); }
+    &:focus-visible { box-shadow: 0 0 0 3px var(--halo); outline: none; }
+`
+
+/**
+ * The loop's next run, ticking: `next in 4m`, or the pending Run now. Where
+ * the monitor can move it, the badge opens the move form (a typed time).
+ */
+function LoopNext( { item, loop_at, session } ) {
     const now = use_clock()
     if( item.run_now ) return <Badge $color="var(--loop)"><FastForward aria-hidden="true" strokeWidth={ 1.5 } />runs at next idle</Badge>
-    if( !loop_at ) return null
-    return <Badge $color="var(--loop)">next { countdown( loop_at, now ) }</Badge>
+    // Busy: no countdown; a moved run still says when it's due
+    const due = Date.parse( item.next_at )
+    const text = loop_at ? `next ${ countdown( loop_at, now ) }`
+        : due > now ? `next at ${ until_label( due, now ) }`
+            // Due but held back: by a turn it runs at the next idle; a pause holds it
+            : Number.isFinite( due ) && !session?.queue?.paused ? `runs at next idle` : null
+    // Only a waiting loop moves: the host refuses one that's sending or unsure
+    if( !can( session, `loop_move` ) || item.state !== `pending` ) return text && <Badge $color="var(--loop)">{ text }</Badge>
+    return <PanelPopover button={ { $color: `var(--loop)`, 'data-loop-next': `` } } icon={ <>{ text || `next run` }<ChevronDown aria-hidden="true" strokeWidth={ 2 } /></> } label={ text ? `${ text }: move` : `Move next loop run` } trigger={ BadgeButton }>
+        { close => <LoopMoveForm done={ close } moved_to={ item.next_at } session={ session } /> }
+    </PanelPopover>
 }
 
 const TRIGGER = {
@@ -297,7 +326,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
     }
     // Default wait for the placeholder: what the host counts with, unless a Run now shortens it
     // (a Run now or a later === step publishes the 5s settle instead: no placeholder then)
-    const fallback_wait = item => !item.idle_s && !item.run_now && !item.segment ? session?.queue?.loop_idle_s : null
+    const fallback_wait = item => !item.idle_s && !item.run_now && !item.next_at && !item.segment ? session?.queue?.loop_idle_s : null
 
     const can_send_now = item => session?.live && session.status !== `frozen` && [ null, `background`, `unknown` ].includes( session.blocked ) && item.source !== `ask` && item.state === `pending`
         // A multi-step item (=== between steps) goes one step per idle; raw, it would resend done steps
@@ -374,7 +403,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
                         { item.trigger === `at` && <Badge>{ BUSY_LABELS[ item.busy ] || BUSY_LABELS.wait }</Badge> }
                         { STATE_LABELS[ item.state ] && <Badge $color={ uncertain ? `var(--warning)` : undefined }>{ STATE_LABELS[ item.state ] }</Badge> }
                         { item.source && item.source !== `web` && <Badge>from { item.source === `thread` ? thread_sender( item.meta ) : item.source }</Badge> }
-                        { item.trigger === `repeat` && session?.live && <LoopNext item={ item } loop_at={ session.queue?.loop_at } /> }
+                        { item.trigger === `repeat` && session?.live && <LoopNext item={ item } loop_at={ session.queue?.loop_at } session={ session } /> }
                     </Meta>
                     { item.trigger === `repeat` && session?.live && can( session, `loop_timer` ) && <Row>
                         <LoopWait fallback_s={ fallback_wait( item ) } item={ item } key={ `${ item.id }:${ item.idle_s }` } save={ idle_s => run( { op: `update`, item: { id: item.id, idle_s } }, `Loop wait` ) } />

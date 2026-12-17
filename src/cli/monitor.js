@@ -599,6 +599,7 @@ export const cmd_monitor = async ( cmd ) => {
         const tmux_target = session.pane_id || session.tmux_session
         const watchdog = session.container_id || host ? create_watchdog( {
             session_name: session.tmux_session,
+            agent: session.agent,
             idle_s: config.watchdog_idle_s,
             waiting_s: config.watchdog_waiting_s,
             prompts: config.prompts,

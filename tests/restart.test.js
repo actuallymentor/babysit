@@ -59,6 +59,14 @@ describe( `babysit restart`, () => {
         expect( events ).toContain( `resume s1 detached=false args=--model gpt-7 env=/saved modes={"docker":true,"adb":false}` )
     } )
 
+    it( `newly adding read transcripts with nothing to mount refuses before the close`, async () => {
+        const { events, seams } = harness()
+        const chosen = { modes: { read_transcripts: true }, passthrough: [], account: false }
+        const error = await cmd_restart( { session_id: `1`, flags: {} }, { ...seams, transcripts: async () => [], ask: async () => false, choose: async () => chosen } ).catch( error => error )
+        expect( String( error ) ).toContain( `nothing to mount` )
+        expect( events.some( event => event.startsWith( `close` ) ) ).toBe( false )
+    } )
+
     it( `a cancelled menu leaves the session running`, async () => {
         const { events, seams } = harness()
         await cmd_restart( { session_id: `1`, flags: {} }, { ...seams, ask: async () => false, choose: async () => null } )

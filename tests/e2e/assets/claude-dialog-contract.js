@@ -8,7 +8,7 @@ export const CLAUDE_DIALOG_BINARY_CONTRACT = [
     { label: `reason template "Dangerous \${…} operation"`, pattern: /Dangerous \$\{\w+\} operation/, required: false },
     { label: `shell -c reason "This shell -c script runs rm and could not be checked"`, pattern: /This shell -c script runs rm and could not be checked/, required: false },
     { label: `question "Do you want to proceed?"`, pattern: /Do you want to proceed\?/, required: false },
-    { label: `footer "Esc to cancel · Tab to amend"`, pattern: /Esc to cancel/, required: true },
+    { label: `footer "esc to cancel" (any case: 2.1.341+ lowercases it)`, pattern: /esc to cancel/i, required: true },
     { label: `dangerousRemoval is bypass-immune (why YOLO sees the prompt)`, pattern: /dangerousRemoval:\{bypassImmune:(?:!0|true)/, required: false },
     { label: `unattended countdown "will automatically block (2.1.322; deny before) this request in"`, pattern: /will automatically (?:block|deny) this request in/, required: false },
 ]

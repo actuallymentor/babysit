@@ -10,10 +10,12 @@ import { NoteText } from '../molecules/NoteText.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { ArtifactViewer, ArtifactsSheet, PublicDialog } from './Artifacts.jsx'
 import { ForkSheet, NewThreadSheet } from './NewThreadSheet.jsx'
+import { GroupMessageSheet } from './GroupMessageSheet.jsx'
 import { Palette } from './Palette.jsx'
 import { PromptsSheet } from './PromptsSheet.jsx'
 import { RestartSheet } from './RestartSheet.jsx'
 import { SnoozeSheet } from './SnoozeSheet.jsx'
+import { LoopMoveSheet } from './LoopMove.jsx'
 import { LABEL_PALETTE, drop_typing, move_account, set_notify, toggle_label, type_keys } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { note_cap } from '../../modules/notes.js'
@@ -532,7 +534,8 @@ export function Overlays() {
 
     return <>
         { /* Keyed: one fork's sheet never carries over into another's */ }
-        { ui.sheet && ( ui.sheet.fork ? <ForkSheet fork={ ui.sheet.fork } key={ ui.sheet.fork } /> : <NewThreadSheet prefill={ ui.sheet } /> ) }
+        { ui.sheet && ( ui.sheet.fork ? <ForkSheet fork={ ui.sheet.fork } key={ ui.sheet.fork } /> : <NewThreadSheet key={ ui.sheet.group || `new` } prefill={ ui.sheet } /> ) }
+        { ui.group_message && <GroupMessageSheet group={ ui.group_message } key={ ui.group_message } /> }
         { ui.palette && <Palette /> }
         { ui.help && <Help /> }
         { ui.prompts && <PromptsSheet /> }
@@ -540,6 +543,7 @@ export function Overlays() {
         { ui.notify && <Notify thread_id={ ui.notify } /> }
         { ui.restart && session_of( ui.restart ) && <RestartSheet key={ session_of( ui.restart ).epoch } session={ session_of( ui.restart ) } /> }
         { ui.snooze && row_of( ui.snooze ) && <SnoozeSheet row={ row_of( ui.snooze ) } /> }
+        { ui.loop_move && row_of( ui.loop_move )?.session?.live && <LoopMoveSheet row={ row_of( ui.loop_move ) } /> }
         { ui.account && session_of( ui.account ) && <Account session={ session_of( ui.account ) } /> }
         { ui.terminal && session_of( ui.terminal ) && <Terminal session={ session_of( ui.terminal ) } typing={ ui.typing } /> }
         { ui.menu && row_of( ui.menu ) && <RowMenu row={ row_of( ui.menu ) } /> }

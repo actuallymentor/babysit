@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 
-import { CUT_MARK, parse_question } from '../src/agents/question.js'
+import { CUT_MARK, is_esc_footer, parse_question } from '../src/agents/question.js'
 import { assess_readiness, interruptible, needs_of, question_of, shows_dialog } from '../src/threads/readiness.js'
 import { agent_activity } from '../src/babysit/activity.js'
 import { get_agent } from '../src/agents/index.js'
@@ -14,6 +14,82 @@ const fixture = path => readFileSync( new URL( `./fixtures/${ path }`, import.me
 const labels = question => question.options.map( option => option.label )
 // A pane as the monitor observes it: captured, then through the agent's screen view
 const viewed = ( agent, path ) => screen_view( agent, fixture( path ) )
+
+describe( `parse_question: Claude 2.1.346 question dialog`, () => {
+
+    const claude = get_agent( `claude` )
+    const read = name => question_of( claude, viewed( claude, `claude/ask-user-question-${ name }-2.1.346.txt` ) )
+    const tab_state = question => question.tabs.map( ( { label, done, submit } ) => `${ label }${ done ? ` ✔` : `` }${ submit ? ` (submit)` : `` }` )
+
+    test( `\`Ask  A   B   Submit\` is the tab bar: full question, no bar in context, free text marked`, () => {
+        const question = read( `tabs` )
+        expect( question.text ).toBe( `Which database should we use for the new service, considering long-term maintenance and the team experience?` )
+        expect( question.context ).toEqual( [] )
+        expect( tab_state( question ) ).toEqual( [ `Database`, `Color`, `Submit ✔ (submit)` ] )
+        expect( labels( question ) ).toEqual( [ `Postgres`, `SQLite`, `Type something else` ] )
+        expect( question.options.map( option => option.free_text ) ).toEqual( [ false, false, true ] )
+        expect( tab_state( read( `tabs-answered` ) ) ).toEqual( [ `Database ✔`, `Color`, `Submit ✔ (submit)` ] )
+    } )
+
+    test( `wrapped \`│\` question joins; multi-select footer without enter still anchors`, () => {
+        const question = read( `multi-wrapped` )
+        expect( question ).toMatchObject( { multi: true, next: [ `right` ], context: [] } )
+        expect( question.text ).toBe( `Which toppings should go on the pizza we order tonight for the whole team, keeping vegetarians and the budget in mind?` )
+    } )
+
+    test( `\`Ask · X\` lone multi-select: → lands on its Submit row, Enter submits (verified live)`, () => {
+        const question = read( `single-multi-header` )
+        expect( question ).toMatchObject( { multi: true, next: [ `right`, `enter` ] } )
+        expect( tab_state( question ) ).toEqual( [ `Toppings` ] )
+        expect( read( `single-multi-submit-row` ).options[ 0 ].checked ).toBe( true )
+    } )
+
+    test( `Submit tab keeps its footer and reads as review`, () => {
+        const question = read( `submit-tab` )
+        expect( question ).toMatchObject( { text: `Review your answers`, review: true, multi: false } )
+        expect( question.context.map( line => line.trim() ) ).toEqual( [ `Database:  Postgres`, `Color:     Red` ] )
+        expect( labels( question ) ).toEqual( [ `Submit answers`, `Cancel` ] )
+    } )
+
+    test( `tab bar and header count only right under the dialog's top border`, () => {
+        const pane = fixture( `claude/ask-user-question-single-multi-header-2.1.346.txt` )
+        // The same `Ask · X` row with transcript text above it is not a header
+        const moved = pane.replace( /─{20,}\n(\s*Ask · )/, `  some transcript line\n$1` )
+        expect( question_of( claude, screen_view( claude, moved ) ).tabs ).toEqual( [] )
+        // OpenCode never reads Claude's shapes
+        expect( parse_question( pane, `opencode` )?.tabs ?? [] ).toEqual( [] )
+    } )
+
+    test( `only the exact Submit answers / Cancel pair is the Submit tab`, () => {
+        const pane = fixture( `claude/ask-user-question-tabs-2.1.346.txt` ).replace( `1. Postgres`, `1. Submit answers` )
+        const question = question_of( claude, screen_view( claude, pane ) )
+        expect( question.review ).toBe( false )
+        expect( question.text ).toStartWith( `Which database` )
+    } )
+
+    test( `fingerprint holds across toggles, the cursor and the footer change`, () => {
+        expect( read( `single-multi-submit-row` ).fingerprint ).toBe( read( `single-multi-header` ).fingerprint )
+    } )
+
+    test( `YOLO never answers an AskUserQuestion, even one whose default is Yes`, () => {
+        const yes_no = fixture( `claude/ask-user-question-tabs-2.1.346.txt` )
+            .replace( `1. Postgres`, `1. Yes` ).replace( `2. SQLite`, `2. No` )
+            .replace( /\n\s+Relational, mature/, `` ).replace( /\n\s+Embedded/, `` )
+        expect( find_yolo_dialog( yes_no ) ).toBeNull()
+        // A lone header and no free-text row: the title alone vetoes it
+        const lone = yes_no.replace( `Ask  Database   Color   Submit`, `Ask · Deploy` ).replace( /\n\s+3\. Type something else/, `` )
+        expect( find_yolo_dialog( lone ) ).toBeNull()
+    } )
+
+    test( `every 2.1.346 shape blocks the queue as a dialog (the multi-select footer has no enter)`, () => {
+        for( const name of [ `tabs`, `multi-wrapped`, `single-multi-header`, `single-multi-submit-row`, `submit-tab` ] ) {
+            const screen = viewed( claude, `claude/ask-user-question-${ name }-2.1.346.txt` )
+            expect( shows_dialog( claude, screen ) ).toBe( true )
+            expect( assess_readiness( { agent: claude, screen, activity: agent_activity( screen, `claude` ), idle_seconds: 600 } ).blocked ).toBe( `dialog` )
+        }
+    } )
+
+} )
 
 describe( `parse_question: real panes`, () => {
 
@@ -229,7 +305,7 @@ describe( `parse_question: live 220x50 panes (Claude 2.1.333, Codex 0.172, OpenC
 
     test( `OpenCode editing needs the real field row, not any row under the free-text option`, () => {
         const open = fixture( `opencode/question-field-open-sidebar-1.19.6.txt` )
-        const field = /\n  ┃     Type your own answer\n/
+        const field = /\n {2}┃ {5}Type your own answer\n/
         expect( open ).toMatch( field )
         // A stray hint at the option column; the field row with no gap row before the footer
         for( const stray of [ `\n  ┃  press tab to type your own answer\n`, `\n  ┃     Type your own answer\n  ┃     Type your own answer\n  ┃  ↑↓ select  enter submit  esc dismiss\n` ] ) {
@@ -357,7 +433,7 @@ describe( `parse_question: live 220x50 panes (Claude 2.1.333, Codex 0.172, OpenC
         expect( editing( closed ) ).toBe( false )
         // Closed with the saved answer picked: OpenCode marks it ✓ (single) or [✓] (multi)
         expect( editing( typed.replace( `4. Type your own answer\n`, `4. Type your own answer ✓\n` ) ) ).toBe( false )
-        const multi = typed.replace( /  ([1-4])\. (\S)/g, `  $1. [ ] $2` ).replace( `4. [ ] Type your own answer`, `4. [✓] Type your own answer` )
+        const multi = typed.replace( / {2}([1-4])\. (\S)/g, `  $1. [ ] $2` ).replace( `4. [ ] Type your own answer`, `4. [✓] Type your own answer` )
         expect( question_of( opencode, screen_view( opencode, multi ) ) ).toMatchObject( { multi: true, editing: false } )
     } )
 
@@ -511,6 +587,36 @@ describe( `parse_question: live 220x50 panes (Claude 2.1.333, Codex 0.172, OpenC
         expect( shows_dialog( claude, claude_341 ) ).toBe( true )
         expect( find_yolo_dialog( claude_341 ) ).toMatchObject( { question: `Do you want to proceed?`, answer: `Yes` } )
         expect( find_yolo_dialog( claude_auto_continue ) ).toBeNull()
+
+        // Hints are a key-stroke grammar, not a list: 2.1.346's `ctrl+x ctrl+k twice to …` stalled a YOLO session
+        // for an hour. A hint starts with a named or modified key; bare letters only continue a chord
+        const twice = fixture( `claude/dangerous-rm-shell-c-twice-hint-2.1.346.txt` )
+        expect( find_yolo_dialog( twice ) ).toMatchObject( { question: `Do you want to proceed?`, answer: `Yes` } )
+        expect( question_of( claude, twice ) ).toMatchObject( { text: `Do you want to proceed?` } )
+        expect( agent_activity( twice, `claude` ) ).toBe( `idle` )
+
+        // A non-approving default: YOLO leaves it, readiness still holds queued text back (no yolo shortcut)
+        const declined = twice.replace( ` ❯ 1. Yes\n   2. No`, `   1. Yes\n ❯ 2. No` )
+        expect( find_yolo_dialog( declined ) ).toBeNull()
+        expect( shows_dialog( claude, declined ) ).toBe( true )
+        const unamended = declined.replace( `tab to amend · `, `` )
+        expect( shows_dialog( claude, unamended ) ).toBe( true )
+        expect( question_of( claude, unamended ) ).toMatchObject( { text: `Do you want to proceed?` } )
+
+        const hints = [
+            `ctrl+x ctrl+k twice to stop background agents`, `ctrl+x ctrl+k 3 times to stop`, `ctrl+x r to report unwanted prompt`,
+            `shift+tab to cycle`, `tab/shift+tab to cycle`, `ctrl+shift+x to clear`, `ctrl++ to zoom`, `ctrl+f1 to help`, `↑/↓ to navigate`,
+            `ctrl+/ to toggle`, `ctrl+x 1 to select`, `esc again to exit`,
+            // A bare-character hint (real since 2.1.333) counts beside a strong one
+            `↑/↓ to navigate · n to add notes`,
+        ]
+        for( const hint of hints ) expect( is_esc_footer( `${ hint } · esc to cancel` ) ).toBe( true )
+
+        const prose = [
+            `Usage limit reached · continuing automatically at 3pm`, `1 to 5 minutes remaining`, `A to Z`, `I to my surprise`,
+            `end to end tests running`, `Return to dashboard`, `2 twice to continue`, `• to do`, `n to add notes`,
+        ]
+        for( const text of prose ) expect( is_esc_footer( `${ text } · esc to cancel` ) ).toBe( false )
 
         // A plain markdown numbered list without any selection cursor never parses outside OpenCode's panel
         expect( parse_question( `Open decisions:\n  1. Option A\n  2. Option B\nEnter to select · Esc to cancel`, `claude` ) ).toBeNull()
@@ -683,7 +789,8 @@ describe( `keys`, () => {
         expect( calls ).toEqual( [ [ `%1`, `-H`, `c3`, `a9` ] ] )
         calls.length = 0
         await press_keys( async ( ...args ) => calls.push( args ), `%1`, [ `down`, `down`, `enter` ] )
-        expect( calls ).toEqual( [ [ `%1`, `Down`, `Down`, `Enter` ] ] )
+        // Enter waits for the settle pause after the keys that moved focus
+        expect( calls ).toEqual( [ [ `%1`, `Down`, `Down` ], [ `%1`, `Enter` ] ] )
     } )
 
 } )

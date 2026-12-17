@@ -3,13 +3,15 @@
 | File | Relevance | When to load |
 |------|-----------|-------------|
 | [MEMORY.md](MEMORY.md) | Index of persistent notes and load guidance | Read on every run |
+| [Server load options](artifacts/server-load.html) | Before designing sidebar host metrics, check the selected design and comment in Babysit artifact answers for this thread |
 | [GOTCHAS.md](GOTCHAS.md) | Active implementation pitfalls and invariants | Always on implementation changes |
 | [HUMAN.md](HUMAN.md) | Decisions or blockers that require human review | Before releases or when work is blocked |
 | [DEPLOYMENTS.md](DEPLOYMENTS.md) | Release distribution targets and deployment workflow | Before publishing or checking deployed releases |
-| [RESEARCH.md](RESEARCH.md) | External platform, toolchain, agent CLI research, rendering real Claude limit/logout screens offline, Codex auth reload findings, Claude bypass-immune dialogs, Docker daemon latency measurements, 2026-10-29 latency audit (swap freezes, ZFS create cost, lock cascades), token/traffic archive approaches (base-URL tap vs LiteLLM vs MITM), agent question dialog shapes (Claude/Codex/OpenCode) | When updating integrations, defaults, dependencies, diagnosing host re-login propagation, or touching startup/keystroke latency or web question parsing |
+| [RESEARCH.md](RESEARCH.md) | External platform, toolchain, agent CLI research, rendering real Claude limit/logout screens offline, Codex auth reload findings, Claude bypass-immune dialogs, Docker daemon latency measurements, 2026-10-29 latency audit (swap freezes, ZFS create cost, lock cascades), token/traffic archive approaches (base-URL tap vs LiteLLM vs MITM), agent question dialog shapes (Claude/Codex/OpenCode), agy background-work screens (subagent/task panel, footer counts, replies) | When updating integrations, defaults, dependencies, diagnosing host re-login propagation, or touching startup/keystroke latency or web question parsing |
 | [AUTO_LOGIN_DESIGN.md](AUTO_LOGIN_DESIGN.md) | Automated Claude re-login design (B built 1.36.0, removed 1.37.0; Cloudflare finding; D parked) | When touching `babysit auth relogin`, the relogin driver, or re-login automation |
 | [RECOVERY_RESEARCH.md](RECOVERY_RESEARCH.md) | Accepted recovery design, Ubuntu boot validation, reboot notice (logind delay lock) host facts and open assumptions | Before changing session recovery, boot services or the reboot notice |
 | [REASONING_CONTROL_PROOF.md](REASONING_CONTROL_PROOF.md) | Live Codex/OpenCode effort-switching evidence, transport requirements, and limits | Before changing agent-requested reasoning controls |
+| [THREAD_GROUPS.md](THREAD_GROUPS.md), [design/thread-groups-options.html](design/thread-groups-options.html) | Thread groups + calm New thread: options artifact id + source page, recs, findings | Before building thread groups or the New thread redesign |
 | [TIMELINE.md](TIMELINE.md) | Major recent decisions, changes, and release outcomes | When reviewing recent history |
 | [UX_ROUND_7.md](UX_ROUND_7.md) | UX round 7 options artifact URL, picks location, question-card + CI findings | Before implementing UX round 7 picks |
 | [REFACTOR_PLAN.md](REFACTOR_PLAN.md) | 2.0 refactor plan, its review constraints and track split (shipped) | When revisiting 2.0 design decisions |
@@ -37,6 +39,8 @@
 | [NOTE_VISIBILITY.md](NOTE_VISIBILITY.md) | Note-to-self visibility: findings, options artifact, picks location (picks/v2), recs | Before changing web notes UI |
 | [SNOOZE_OPTIONS.md](SNOOZE_OPTIONS.md) | Snooze picks, data shape (prefs snooze, woke derived at read time), what clears it | Before changing snooze |
 | [WORKSPACE_SESSIONS_PLAN.md](WORKSPACE_SESSIONS_PLAN.md) | Workspace (parent-folder) sessions + `babysit threads` list/read/send: decisions, lanes, tests | Before building or changing workspace sessions or the threads helper |
+| [LOOP_RESCHEDULE.md](LOOP_RESCHEDULE.md) | Move-a-loop's-next-run options round: artifact URL, picks location, recs | Before building loop rescheduling |
 | [NEW_THREAD_SHEET.md](NEW_THREAD_SHEET.md) | New-thread sheet saved-prompts + simplification options round; artifact URL, db doc, source in artifacts/new-thread-options/ | Before implementing new-thread sheet picks |
+| [SERVER_LOAD_OPTIONS.md](SERVER_LOAD_OPTIONS.md) | Sidebar server-load indicator options + shipped 2.51.0 picks (`single-pill`, `popover`, `whole-host`, `auto-hide`) | Before changing the sidebar server-load pill or `/api/system` |
 | [PAGES_RESEARCH.md](PAGES_RESEARCH.md) | Artifacts design history: final design + public sharing, spikes, threat model | Before changing artifact security or lifecycle |
 | [ARTIFACTS_CONTRACT.md](ARTIFACTS_CONTRACT.md) | Artifacts wire contract: ids, bridge layout, host doc, CLI, routes, headers, view keys | Before touching `babysit artifact`, /a/ or /p/ serving, or the artifacts UI |
