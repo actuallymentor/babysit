@@ -7,9 +7,15 @@
  * Seven oklch hues for repo pills: the Solarized accents (magenta, orange,
  * yellow, green, cyan, blue, violet), matching the Solarized dark surfaces.
  * Solarized red is left out: at pill strength it reads as orange.
+ * Closest pairs are yellow/green (86/119) and blue/violet (245/279), ~33°:
+ * don't squeeze another hue between them.
  * Lightness and chroma come from the theme (`--repo-fill`, `--repo-ink`).
  */
 export const REPO_HUES = [ 356, 40, 86, 119, 187, 245, 279 ]
+
+// Collisions probe 3 slots on (coprime with 7, so every slot is reached):
+// the hues run around the wheel, and a step of 1 would land on the nearest neighbour
+const PROBE_STEP = 3
 
 // FNV-1a: tiny, and spreads short similar names well
 const hash_of = name => {
@@ -28,7 +34,7 @@ export const repo_hue = name => REPO_HUES[ hash_of( name ) % REPO_HUES.length ]
 
 /**
  * Hues for a set of repos, never sharing one until the palette runs out.
- * Each repo (alphabetically) takes its hashed hue, or the next free one,
+ * Each repo (alphabetically) takes its hashed hue, or the next free one a few hues away,
  * so a repo keeps its color unless a newcomer claims it first.
  * Past seven repos the palette starts over.
  * @param {string[]} names - Repo display names (duplicates and blanks ignored)
@@ -44,9 +50,9 @@ export const repo_hues = names => {
         // Palette used up: a new round, still avoiding the hash collisions within it
         if( taken.size === REPO_HUES.length ) taken = new Set()
 
-        // Preferred slot, then probe forward to the first free one
+        // Preferred slot, then probe across the wheel to the first free one
         let slot = hash_of( name ) % REPO_HUES.length
-        while( taken.has( slot ) ) slot = ( slot + 1 ) % REPO_HUES.length
+        while( taken.has( slot ) ) slot = ( slot + PROBE_STEP ) % REPO_HUES.length
 
         taken.add( slot )
         hues.set( name, REPO_HUES[ slot ] )

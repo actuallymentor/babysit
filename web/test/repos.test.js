@@ -34,14 +34,21 @@ test( `a group card goes by its first member's repo; the input stays untouched`,
     assert.deepEqual( ids( [ working ] ), [ [ `b/4`, `group:g` ] ] )
 } )
 
-test( `listed repos never share a hue while the palette lasts`, () => {
-    const names = [ `babysit`, `couchcaster`, `loopneus`, `dolist`, `olivia`, `yolo-factory`, `mentie`, `taofu`, `site` ]
-    const first = names.slice( 0, REPO_HUES.length )
-    assert.equal( new Set( repo_hues( first ).values() ).size, first.length )
+test( `the palette is the seven Solarized accents, each hue once`, () => {
+    // Changing it reshuffles every repo's color for everyone: make that a deliberate edit
+    assert.deepEqual( REPO_HUES, [ 356, 40, 86, 119, 187, 245, 279 ] )
+    assert.equal( new Set( REPO_HUES ).size, REPO_HUES.length )
+} )
 
-    // Past the palette it starts over, still covering every hue
+test( `listed repos never share a hue while the palette lasts`, () => {
+    // Two full rounds: each block of seven (alphabetical) uses every hue exactly once
+    const names = Array.from( { length: REPO_HUES.length * 2 }, ( _, index ) => `repo-${ String( index ).padStart( 2, `0` ) }` )
     const hues = repo_hues( names )
-    assert.equal( new Set( hues.values() ).size, REPO_HUES.length )
+    assert.equal( hues.size, names.length )
+
+    const round = block => new Set( block.map( name => hues.get( name ) ) ).size
+    assert.equal( round( names.slice( 0, REPO_HUES.length ) ), REPO_HUES.length )
+    assert.equal( round( names.slice( REPO_HUES.length ) ), REPO_HUES.length )
     assert.deepEqual( repo_hues( [ ...names ].reverse() ), hues )
 } )
 
