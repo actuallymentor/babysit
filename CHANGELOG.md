@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.58.2 — 2026-12-17
+
+Council round 2 fixes. Web 0.84.2.
+
+### Fixed
+- Automatic updates: a legacy install outside `~/.local/bin` compares against its user-local copy's own version, so it no longer re-downloads and restarts the dispatcher every hour. A source checkout restarts the dispatcher only when `git pull` moved HEAD
+- Automatic updates: taking over an abandoned update lock is atomic, so two updates can't both start. A manual `babysit update` counts for the hourly schedule. The dispatcher checks every 5 minutes (still at most one run an hour) and logs an update that ends badly
+- New projects: a root anywhere inside a git work tree is refused, not only a repo root. The group marker is only read from a small regular file (never a link or a FIFO)
+- Web: starting to name a new project clears the earlier pick, so Launch stays off until a new project or repo is picked. Option ids stay valid for roots with spaces
+
 ## 2.58.1 — 2026-12-17
 
 Council fixes for 2.58.0. Web 0.84.1.

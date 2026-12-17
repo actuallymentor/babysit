@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { is_compiled_binary, binary_platform_tag, is_on_path, update_docker_image, update_web_container, restart_web_dispatcher, configure_auto_update, maybe_auto_update, claim_update_lock } from '../src/cli/update.js'
@@ -186,7 +186,10 @@ describe( `automatic updates`, () => {
         // Its process gone: taken over
         expect( claim_update_lock( { path, alive: () => false } ) ).toBeInstanceOf( Function )
         // Too old, even with the pid alive (reused): taken over
-        expect( claim_update_lock( { path, now: () => Date.now() + 31 * 60_000 } ) ).toBeInstanceOf( Function )
+        expect( claim_update_lock( { path, now: () => Date.now() + 3 * 60 * 60_000 } ) ).toBeInstanceOf( Function )
+        // Empty (a claimer mid-write) counts as held while fresh
+        writeFileSync( path, `` )
+        expect( claim_update_lock( { path, alive: () => false } ) ).toBeNull()
         release()
         rmSync( directory, { recursive: true, force: true } )
     } )

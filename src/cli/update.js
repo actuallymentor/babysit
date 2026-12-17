@@ -2,7 +2,7 @@ import { existsSync, chmodSync, closeSync, mkdirSync, accessSync, openSync, read
 import { basename, dirname, join } from 'path'
 import { tmpdir, platform, arch, homedir } from 'os'
 import { fileURLToPath } from 'url'
-import { spawn } from 'child_process'
+import { execFileSync, spawn } from 'child_process'
 import { createInterface } from 'readline/promises'
 import { promise_timeout } from 'mentie'
 
@@ -49,7 +49,7 @@ const AUTO_UPDATE_LOG_MAX_BYTES = 1024 * 1024
 
 // Held for the whole `babysit update`; older than this (or its pid gone) counts as abandoned
 export const UPDATE_LOCK = join( BABYSIT_DIR, `update.lock` )
-const UPDATE_LOCK_STALE_MS = 30 * 60_000
+const UPDATE_LOCK_STALE_MS = 2 * 60 * 60_000
 
 /**
  * `babysit update` — the only update path. Refreshes:
@@ -81,6 +81,8 @@ export const cmd_update = async ( { flags = {} } = {} ) => {
     // One update at a time, manual or automatic: two would race on the binary, npm and Docker
     const release = claim_update_lock()
     if( !release ) return console.log( `Another babysit update is running (lock: ${ UPDATE_LOCK }); skipped.` )
+    // Any run counts for the hourly schedule: no background one right after a manual one
+    stamp_auto_update()
 
     try {
         // Only new code restarts the dispatcher: an hourly run that installed nothing (or failed) leaves it be
@@ -127,18 +129,35 @@ const update_babysit_source = async () => {
     console.log( `[1/5] babysit source` )
     console.log( `      ${ BABYSIT_REPO_ROOT }` )
 
+    // New code only when HEAD moved: an up-to-date pull restarts nothing
+    const head = async () => ( await run( `git`, [ `-C`, BABYSIT_REPO_ROOT, `rev-parse`, `HEAD` ] ).catch( () => `` ) ).toString().trim()
+
     try {
+        const before = await head()
         await promise_timeout(
             run( `git`, [ `-C`, BABYSIT_REPO_ROOT, `pull`, `--ff-only` ] ),
             STEP_TIMEOUT_MS
         )
         console.log( `      ✓ git pull --ff-only succeeded\n` )
-        return true
+        return before !== await head()
     } catch ( e ) {
         console.log( `      ✗ git pull failed: ${ e.message }\n` )
         return false
     }
 
+}
+
+/**
+ * The version a babysit binary reports, or null (missing, broken, too slow).
+ * @param {string} path - Binary
+ * @returns {string|null}
+ */
+const installed_version = path => {
+    try {
+        return execFileSync( path, [ `--version` ], { encoding: `utf8`, timeout: 10_000, stdio: [ `ignore`, `pipe`, `ignore` ] } ).match( /(\d+\.\d+\.\d+)/ )?.[1] || null
+    } catch {
+        return null
+    }
 }
 
 const update_babysit_binary = async () => {
@@ -179,7 +198,10 @@ const update_babysit_binary = async () => {
     // Install only a strictly newer release: never a downgrade of a newer or dev build.
     // A legacy install migrates once: when the user-local copy exists, it is skipped too
     // (else the hourly run would re-download it and restart the dispatcher every hour)
-    if( latest_version && !is_newer_version( latest_version, pkg.version ) && ( in_place || existsSync( target ) ) ) {
+    // (in place: the running version; a legacy install: the user-local copy's own version, since
+    // the running legacy binary never changes and would otherwise re-download every hour)
+    const installed = in_place ? pkg.version : installed_version( target )
+    if( latest_version && installed && !is_newer_version( latest_version, installed ) ) {
         console.log( `      → skipped (already on latest)\n` )
         return false
     }
@@ -624,9 +646,25 @@ export const claim_update_lock = ( {
         if( error.code !== `EEXIST` ) throw error
     }
 
+    // Unreadable or empty (a claimer mid-write) counts as held until it is old
     const held = read_json( path )
-    if( held && alive( held.pid ) && now() - held.at < UPDATE_LOCK_STALE_MS ) return null
-    rmSync( path, { force: true } )
+    let age = Infinity
+    try {
+        age = now() - statSync( path ).mtimeMs
+    } catch {
+        // Gone meanwhile: try to take it below
+    }
+    const live = held ? alive( held.pid ) && now() - held.at < UPDATE_LOCK_STALE_MS : age < UPDATE_LOCK_STALE_MS
+    if( live ) return null
+
+    // Take over by renaming it away: atomic, so of two claimers that both saw it abandoned
+    // only one moves it, and nobody ever deletes a lock someone else just took
+    try {
+        renameSync( path, `${ path }.${ process.pid }.stale` )
+        rmSync( `${ path }.${ process.pid }.stale`, { force: true } )
+    } catch {
+        return null
+    }
     try {
         return take()
     } catch {
@@ -645,6 +683,17 @@ const trim_update_log = ( path = AUTO_UPDATE_LOG ) => {
     } catch {
         // No log yet: nothing to trim
     }
+}
+
+/**
+ * Record an update start for the hourly schedule.
+ * @param {Object} [options]
+ * @param {string} [options.state_path] - Record file
+ * @param {number} [options.now] - Epoch ms
+ */
+const stamp_auto_update = ( { state_path = AUTO_UPDATE_STATE, now = Date.now() } = {} ) => {
+    mkdirSync( dirname( state_path ), { recursive: true } )
+    writeFileSync( state_path, JSON.stringify( { started_at: now } ) )
 }
 
 const read_json = path => {
@@ -715,8 +764,7 @@ export const maybe_auto_update = ( {
     if( since >= 0 && since < AUTO_UPDATE_INTERVAL_MS ) return false
 
     try {
-        mkdirSync( dirname( state_path ), { recursive: true } )
-        writeFileSync( state_path, JSON.stringify( { started_at: now } ) )
+        stamp_auto_update( { state_path, now } )
         trim_update_log()
         start_update()
     } catch ( error ) {

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'fs'
+import { execFileSync } from 'child_process'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -37,7 +38,10 @@ describe( `create_project`, () => {
         expect( existsSync( join( outside, `missing` ) ) ).toBe( false )
 
         mkdirSync( join( root, `.git` ) )
-        expect( () => create_project( { root, name: `nested` }, { roots: [ root ] } ) ).toThrow( /itself a git repository/ )
+        expect( () => create_project( { root, name: `nested` }, { roots: [ root ] } ) ).toThrow( /inside the git repository/ )
+        // Deeper inside a repo's work tree too
+        mkdirSync( join( root, `sub` ) )
+        expect( () => create_project( { root: join( root, `sub` ), name: `nested` }, { roots: [ join( root, `sub` ) ] } ) ).toThrow( `inside the git repository ${ root }` )
 
         const swapped = join( make_root(), `root` )
         symlinkSync( outside, swapped )
@@ -60,6 +64,19 @@ describe( `create_project`, () => {
         expect( create_project( { root, name: `app`, group: `g1` }, { roots: [ root ] } ) ).toBe( path )
         expect( () => create_project( { root, name: `app`, group: `g2` }, { roots: [ root ] } ) ).toThrow( /already exists/ )
         expect( () => create_project( { root, name: `app` }, { roots: [ root ] } ) ).toThrow( /already exists/ )
+    } )
+
+    it( `never follows a link or reads a FIFO planted as the group marker`, () => {
+        const root = make_root()
+        const path = join( root, `app` )
+        mkdirSync( join( path, `.git` ), { recursive: true } )
+        const outside = join( make_root(), `group` )
+        writeFileSync( outside, `g1\n` )
+        symlinkSync( outside, join( path, `.git`, `babysit-new-project` ) )
+        expect( () => create_project( { root, name: `app`, group: `g1` }, { roots: [ root ] } ) ).toThrow( /already exists/ )
+        rmSync( join( path, `.git`, `babysit-new-project` ) )
+        execFileSync( `mkfifo`, [ join( path, `.git`, `babysit-new-project` ) ] )
+        expect( () => create_project( { root, name: `app`, group: `g1` }, { roots: [ root ] } ) ).toThrow( /already exists/ )
     } )
 
 } )

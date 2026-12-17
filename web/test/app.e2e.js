@@ -1237,7 +1237,9 @@ try {
         // Clicking the row turns the search into the name field, and refuses unusable names
         await page.evaluate( () => [ ...document.querySelectorAll( `dialog [role="option"]` ) ].find( node => node.textContent.startsWith( `Create new project` ) ).click() )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `New project name` )
-        // ⌘Enter and Tab never fall back to the repo picked before: nothing is picked while naming
+        // ⌘Enter and Tab never fall back to the repo picked before: nothing is picked while naming,
+        // so Launch is off too (a click on it can't hit the old repo)
+        assert.equal( await page.$eval( `dialog button[type="submit"]`, button => button.disabled ), true )
         const before = host_posts( `launch` ).length
         await page.keyboard.down( COMMAND )
         await page.keyboard.press( `Enter` )

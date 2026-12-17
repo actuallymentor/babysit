@@ -1,6 +1,6 @@
 import { execFileSync } from 'child_process'
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { dirname, join } from 'path'
 
 import { PROJECT_NAME } from '../web_bridge/protocol.js'
 
@@ -28,10 +28,25 @@ const same_directory = ( stats, made ) => stats?.isDirectory() && !stats.isSymbo
  */
 const made_for_group = path => {
     try {
-        if( !lstatSync( path ).isDirectory() ) return null
-        return readFileSync( join( path, `.git`, GROUP_MARKER ), `utf8` ).trim() || null
+        const marker = join( path, `.git`, GROUP_MARKER )
+        // Only a small regular file, never a link or a FIFO (a read would block the dispatcher)
+        const stats = lstatSync( marker )
+        if( !lstatSync( path ).isDirectory() || !stats.isFile() || stats.size > 256 ) return null
+        return readFileSync( marker, `utf8` ).trim() || null
     } catch {
         return null
+    }
+}
+
+/**
+ * The nearest folder at or above `path` holding a `.git`, or null.
+ * @param {string} path - Absolute folder
+ * @returns {string|null}
+ */
+const enclosing_repo = path => {
+    for( let folder = path; ; folder = dirname( folder ) ) {
+        if( existsSync( join( folder, `.git` ) ) ) return folder
+        if( folder === dirname( folder ) ) return null
     }
 }
 
@@ -64,8 +79,9 @@ export const create_project = ( { root, name, group = null }, {
     }
     if( real_root !== root ) throw new Error( `${ root } changed or is gone; refresh the folder list` )
 
-    // A repo as root would get a nested repo inside its work tree
-    if( existsSync( join( root, `.git` ) ) ) throw new Error( `${ root } is itself a git repository; new projects go in a folder of repos` )
+    // A root inside a repo's work tree (or a repo itself) would get a nested repo
+    const enclosing = enclosing_repo( root )
+    if( enclosing ) throw new Error( `${ root } is inside the git repository ${ enclosing }; new projects go in a folder of repos` )
 
     const path = join( root, name )
     if( group && made_for_group( path ) === group ) return path
@@ -79,16 +95,19 @@ export const create_project = ( { root, name, group = null }, {
     }
     const made = lstatSync( path )
 
+    let step = `check`
     try {
         // Still the folder made above (not swapped for a link): git must write inside the root
         if( !same_directory( lstatSync( path ), made ) ) throw new Error( `the folder changed while it was being set up` )
+        step = `git init`
         git_init( path )
-        if( group ) writeFileSync( join( path, `.git`, GROUP_MARKER ), `${ group }\n` )
+        step = `mark`
+        if( group ) writeFileSync( join( path, `.git`, GROUP_MARKER ), `${ group }\n`, { flag: `wx` } )
     } catch ( error ) {
         // Leave nothing half-made behind, and never touch whatever replaced it meanwhile
         const now = lstatSync( path, { throwIfNoEntry: false } )
         if( same_directory( now, made ) ) rmSync( path, { recursive: true, force: true } )
-        throw new Error( `git init failed in ${ path }: ${ error.message }` )
+        throw new Error( `${ step === `git init` ? `git init failed` : `Could not set up` } ${ path }: ${ error.message }` )
     }
 
     return path

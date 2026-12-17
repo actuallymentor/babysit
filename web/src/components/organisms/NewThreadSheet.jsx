@@ -402,6 +402,9 @@ const row_detail = ( repo, roots ) => {
     return `${ repo.path }${ is_workspace( repo ) ? ` · all repos · ${ repo.repo_count }` : `` }${ repo.recent_at ? ` · ${ ago( repo.recent_at ) } ago` : `` }`
 }
 
+// New-project keys carry a root path (spaces and all): encoded, they stay valid element ids
+const option_id = repo => `repo-${ encodeURIComponent( repo.key ) }`
+
 /**
  * Why the repo list is empty: nothing matches, no name yet, a bad name, or a taken one.
  * @param {Object} state - `{ naming, name, roots }`
@@ -556,7 +559,10 @@ function RepoPicker( { repos, value, pick, roots, can_create = false, start_on_c
     const choose = repo => {
 
         // "Create new project" without a name yet: the field now takes one
+        // The old pick goes: Launch (a click outside, ⌘Enter from the message) must never
+        // start the agent in the repo that was picked before naming began
         if( repo.kind === `start` ) {
+            if( value ) pick( null )
             set_naming( true )
             set_active( 0 )
             return requestAnimationFrame( () => input_ref.current?.focus() )
@@ -643,7 +649,7 @@ function RepoPicker( { repos, value, pick, roots, can_create = false, start_on_c
         <label>
             <Search aria-hidden="true" strokeWidth={ 1.5 } />
             <input
-                aria-activedescendant={ open && shown[ active ] ? `repo-${ shown[ active ].key }` : undefined }
+                aria-activedescendant={ open && shown[ active ] ? option_id( shown[ active ] ) : undefined }
                 aria-autocomplete="list"
                 aria-controls="repo-list"
                 aria-expanded={ open }
@@ -676,7 +682,7 @@ function RepoPicker( { repos, value, pick, roots, can_create = false, start_on_c
                 { /* No repo matches: say so above the create row, not under it */ }
                 { repo.kind === `start` && none && <li style={ { color: `var(--muted)`, padding: `0.5rem` } }>No git repos match under { roots.join( `, ` ) }</li> }
                 <li data-create={ repo.kind === `start` || undefined } role="presentation">
-                    <button aria-selected={ repo.key === value?.key } data-active={ index === active } id={ `repo-${ repo.key }` } onClick={ () => choose( repo ) } onMouseMove={ event => follow_pointer( event, index ) } role="option" tabIndex={ -1 } type="button">
+                    <button aria-selected={ repo.key === value?.key } data-active={ index === active } id={ option_id( repo ) } onClick={ () => choose( repo ) } onMouseMove={ event => follow_pointer( event, index ) } role="option" tabIndex={ -1 } type="button">
                         <RepoIcon repo={ repo } />
                         <span>{ is_new( repo ) ? `Create “${ repo.name }”` : repo.name }</span>
                         <small>{ row_detail( repo, roots ) }</small>

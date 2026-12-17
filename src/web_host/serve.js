@@ -33,6 +33,7 @@ const safe_title = title => typeof title === `string` && title.length <= 60 && !
 const TICK_MS = 1_000
 const PUBLISH_MS = 3_000
 const PRUNE_MS = 60 * 60_000
+const UPDATE_CHECK_MS = 5 * 60_000
 const ROOTS_TTL_MS = 5_000
 
 const sleep = ms => new Promise( resolve => setTimeout( resolve, ms ) )
@@ -123,6 +124,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
 
     let published_at = -Infinity
     let pruned_at = -Infinity
+    let update_checked_at = -Infinity
     let waiting_notice = false
 
     try {
@@ -144,11 +146,15 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
                     pruned_at = Date.now()
                     prune_receipts()
                     dispatcher.prune()
-                    // Hourly `babysit update` on an idle host too. Its own scope: the update
-                    // restarts this service after a new binary, which must not kill the update
+                }
+                // Hourly `babysit update` on an idle host too: asked every few minutes (the shared
+                // record keeps it hourly, whoever starts it). Its own scope: the update restarts
+                // this service after new code, which must not kill the update
+                if( Date.now() - update_checked_at >= UPDATE_CHECK_MS ) {
+                    update_checked_at = Date.now()
                     maybe_auto_update( { quiet: true, start_update: () => {
                         spawn_owned( [ ...command, `update` ], { scope, log_path: AUTO_UPDATE_LOG } )
-                            .then( code => code === null && log.warn( `Automatic babysit update did not start` ) )
+                            .then( code => code !== 0 && log.warn( `Automatic babysit update ended with ${ code ?? `no exit code (not started or killed)` }; see ${ AUTO_UPDATE_LOG }` ) )
                             .catch( error => log.warn( `Automatic babysit update did not start: ${ error.message }` ) )
                     } } )
                 }
