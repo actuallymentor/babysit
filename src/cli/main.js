@@ -24,6 +24,7 @@ import { cmd_clean } from './clean.js'
 import { cmd_archive } from './archive.js'
 import { cmd_open } from './open.js'
 import { cmd_queue } from './queue.js'
+import { cmd_share } from './share.js'
 import { cmd_resume, is_resume_listing } from './resume.js'
 import { cmd_recover, cmd_close, cmd_recovery_shutdown } from './recover.js'
 import { cmd_reboot_notice } from '../sessions/reboot_notice.js'
@@ -111,6 +112,7 @@ const HANDLERS = {
     clean: exit_code( cmd_clean ),
     open: cmd_open,
     queue: exit_code( cmd_queue ),
+    share: exit_code( cmd_share ),
     update: cmd_update,
     config: cmd_config,
     'shell-init': cmd_shell_init,

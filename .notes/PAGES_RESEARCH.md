@@ -62,7 +62,8 @@ The user can make an artifact public (no login needed). The agent must NOT be ab
 
 ## Who can flip it (the trust chain)
 - Only `POST /api/host { kind: 'artifact_publicize', id, expiry }` from a cookie session with the **write role** + the existing exact-Origin check (web/server/app.js:252/286). Read-only Bearer keys → 403.
-- No CLI command, no control op, no SDK message for it. The control-op allowlist (src/control/bridge.js) never gains it, so a container agent has no path: it can't reach the web cookie, the bridge `requests/` spool isn't mounted into sessions, and its pages run at an opaque origin (no cookie, `Origin: null` → rejected).
+- 2026-12-17 (2.57.0): host CLI `babysit share` added by user request; refused when BABYSIT_CONTROL_ID is set (courtesy check; real boundary = container agents can't run the host CLI or write ~/.babysit). Still no control op / SDK message.
+- (original) No CLI command, no control op, no SDK message for it. The control-op allowlist (src/control/bridge.js) never gains it, so a container agent has no path: it can't reach the web cookie, the bridge `requests/` spool isn't mounted into sessions, and its pages run at an opaque origin (no cookie, `Origin: null` → rejected).
 - The host dispatcher is the only writer of public state.
 - Honest limits: an unrestricted `--host` agent runs as you and could write the spool or read the login secret; a `--docker` agent controls the host daemon. Those modes are already "trusted-equivalent"; the UI shows the session mode next to the toggle. Container (incl. mudbox/sandbox) and host mudbox/sandbox agents can't.
 

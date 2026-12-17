@@ -3,6 +3,7 @@ import { artifact_help, ask_help, effort_help, exit_help, loop_help, model_help,
 import { usage_help } from '../docker/assets/usage/command.mjs'
 import { FLAGS, LAUNCH_FLAG_ROWS, dashed, format_rows, options_table } from './registry.js'
 import { QUEUE_USAGE } from './queue_args.js'
+import { SHARE_USAGE } from './share_args.js'
 
 /*
  * Per-command help: `babysit <command> [sub] --help` or `babysit help <command> [sub]`.
@@ -309,6 +310,33 @@ Examples:
   babysit queue 2 "run the full test suite"
   babysit queue 2 "rebase on main" --at 07:30
   babysit queue --list`,
+
+    share: () => `${ SHARE_USAGE }
+
+Makes an artifact an agent published (babysit artifact) public: anyone with
+the link can view and download it, no login. Same as Babysit Web → Artifacts
+→ Make public. Shows the files first and asks y/N on a terminal, every time:
+there is no --yes. The list ends with every
+live public link (the audit view).
+
+The link serves a frozen copy of the version you reviewed. When an agent
+publishes the same path again, that is a new artifact: the old link keeps
+serving the old copy until it expires or you revoke it. Changing the expiry
+means revoke + share again (a new link). Thread journals record every share
+and revoke, marked "from the terminal".
+
+For you, not agents: refused inside managed sessions. Container agents and
+--mudbox/--sandbox host agents cannot reach the host store at all; an
+unrestricted --host or --docker agent runs with your rights, so treat those
+modes as able to do anything you can. Needs Babysit Web (babysit web init).
+
+Options:
+  --for 24h|7d|30d   How long the link lasts (default 7d)
+
+Examples:
+  babysit share
+  babysit share 2 --for 24h
+  babysit share revoke 2`,
 
     rename: () => `Usage: babysit rename <number|session_id> <name>
 

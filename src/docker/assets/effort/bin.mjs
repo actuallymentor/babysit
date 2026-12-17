@@ -21,6 +21,10 @@ try {
     else if( [ `freeze`, `unfreeze` ].includes( command ) ) {
         console.error( `babysit ${ command } runs on the host; this is a babysit container (see babysit mode)` )
         process.exitCode = 1
+    } else if( command === `share` ) {
+        // Public links are the person's call, never an agent's
+        console.error( `babysit share is for your person: they make artifacts public from Babysit Web or a host terminal. Publish with babysit artifact and ask them.` )
+        process.exitCode = 1
     } else if( command === `usage` ) process.exitCode = await run_usage( args )
     else if( Object.hasOwn( DEVICES, command ) ) process.exitCode = await DEVICES[ command ].run( args )
     else if( command === `effort` ) console.log( await run_effort( args ) )

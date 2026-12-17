@@ -231,6 +231,11 @@ export const COMMANDS = [
         [ `babysit queue <number|id> ["text"]`, `Queue a message for the next idle; --at HH:MM, --repeat, --interrupt` ],
         [ `babysit queue [<number|id>] --list`, `Show one thread's queue, or every live thread's; --remove N, --clear, --pause, --resume` ],
     ] },
+    { name: `share`, usage: [
+        [ `babysit share`, `List artifacts your agents published, with their public links` ],
+        [ `babysit share <number|id> [--for 24h|7d|30d]`, `Make an artifact public (frozen copy, anyone with the link); always asks y/N` ],
+        [ `babysit share revoke <number|id>`, `Take a public link down at once` ],
+    ], subcommands: { revoke: {} } },
     { name: `rename`, usage: [ [ `babysit rename <number|id> <name>`, `Rename a session's thread (list, watch, web and the tmux bar)` ] ] },
     { name: `archive`, usage: [ [ `babysit archive [<number|id>...]`, `Dim sessions and sink them to the bottom of babysit list; none offers the grey-dot ones; open un-archives` ] ] },
     { name: `freeze`, usage: [ [ `babysit freeze <number|id|all>...`, `Pause session containers in place (docker pause); unfreeze resumes them` ] ] },

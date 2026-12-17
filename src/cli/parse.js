@@ -6,6 +6,7 @@ import { normalise_dns } from '../docker/dns.js'
 import { SHELLS } from './shell_init.js'
 import { normalise_env_exclude } from '../utils/babysitrc.js'
 import { parse_queue_args } from './queue_args.js'
+import { parse_share_args } from './share_args.js'
 import { UNSAFE_NAME } from '../web_bridge/protocol.js'
 
 import { BOOLEAN_FLAGS, FLAGS, FORK_NEGATABLE_FLAGS, KNOWN_FLAGS, OPTIONAL_FLAGS, VALUE_FLAGS, command_named, flag_key, local_flags, option_tokens } from './registry.js'
@@ -39,6 +40,7 @@ export const parse_args = ( argv ) => {
 
     // babysit queue has its own small grammar (value options, free text)
     if( argv[0] === `queue` ) return parse_queue_args( argv )
+    if( argv[0] === `share` ) return parse_share_args( argv )
 
     // Pre-process so a bare `--log` (no value) becomes `--log=` and mri's
     // `string` consumer doesn't grab the next flag as the value.

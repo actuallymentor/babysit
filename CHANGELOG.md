@@ -2,12 +2,16 @@
 
 ## 2.57.0 — 2026-12-17
 
-Test muted patterns. Web 0.83.0.
+Test muted patterns, and share artifacts publicly from the terminal or the thread's artifact card. Web 0.83.0.
 
 ### Added
+- Web: the artifact card in a thread has a share button (globe): Make public on a private artifact, the live link once shared. Same review dialog as the viewer
+- `babysit share`: list artifacts with their public links; `babysit share <n|id> [--for 24h|7d|30d]` makes one public after showing its files (warns on secret-looking names) and asking y/N on a terminal, every time (no `--yes`); `babysit share revoke <n|id>` asks too, then takes the link down. The list ends with every live public link. Host only: refused inside managed sessions (and by the in-container helper), so agents cannot publish their own work
+- Share and revoke events in thread journals say when they came from the terminal
 - Web: Settings → Muted has a Test field: paste a reply or message to see which pattern matches it. The pattern you're typing is tried too, next to a saved match or a miss ("Matches idle; /x/ wouldn't"), but only while you could add it. A note explains what a match folds: a reply (with the loop prompt that started it) and your answered messages, never a loop's own prompt or another thread's message on its text
 
 ### Changed
+- Make public and revoke share one implementation (`src/artifacts/share.js`) between Babysit Web and the CLI
 - Web: Settings → Muted says that changes apply to messages already in your threads (they always did: adding or removing a pattern re-folds the open thread at once, now covered by an e2e test)
 
 ### Fixed
