@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.58.3 — 2026-12-17
+
+Repo pills in Solarized colors. Web 0.84.3.
+
+### Changed
+- Web: repo pills use the seven Solarized accent hues (magenta, orange, yellow, green, cyan, blue, violet) instead of nine hues around the wheel; tint strength unchanged. Nearly every repo gets a new color with this update. Two repos that hash to the same hue now land a few hues apart instead of next door; colors repeat past seven listed repos
+
 ## 2.58.2 — 2026-12-17
 
 Council round 2 fixes. Web 0.84.2.
