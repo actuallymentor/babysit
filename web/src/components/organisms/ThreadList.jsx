@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useMatch } from 'react-router-dom'
 import { Archive, ChevronDown, FolderGit2, Folders, History, LifeBuoy, ListChecks, MailOpen, Plus, Power, Repeat, RotateCcw, SlidersHorizontal, Snowflake, StickyNote, X } from 'lucide-react'
 import styled from 'styled-components'
@@ -276,8 +276,8 @@ function SectionTools( { id, prefs, selecting, toggle_selecting } ) {
 
     // Threads lives in `view`, which every host accepts. The other sections write
     // `sections`, which a pre-2.34 dispatcher refuses: keep their defaults there
-    const { fleet } = use_model()
-    const can_view = id === `threads` || !!fleet?.host_features?.includes( `sections` )
+    const has_sections = use_store( state => Boolean( state.snapshot?.fleet?.host_features?.includes( `sections` ) ) )
+    const can_view = id === `threads` || has_sections
     if( !can_view && !toggle_selecting ) return null
 
     return <>
@@ -460,6 +460,7 @@ export function ThreadList( { new_thread } ) {
     const cursor = use_store( state => state.ui.cursor )
     const selection = use_store( state => state.ui.selection )
     const query = use_store( state => state.ui.query || `` )
+    const deferred_query = useDeferredValue( query )
     const [ selecting, set_selecting ] = useState( false )
     const [ frozen, freeze_bind ] = use_freeze()
     const [ folded, toggle_fold ] = use_folded_repos()
@@ -476,7 +477,7 @@ export function ThreadList( { new_thread } ) {
 
     // Needs-you rows lead; loops get their own section; the threads list shows the rest
     // The model is memoized per snapshot/prefs change, so this reruns only when they or the query move
-    const lists = useMemo( () => section_lists( model, query ), [ model, query ] )
+    const lists = useMemo( () => section_lists( model, deferred_query ), [ model, deferred_query ] )
 
     // Calm order per live section: recency sorts settle with a margin (pins
     // and State columns still win at once); Priority and Next run keep their

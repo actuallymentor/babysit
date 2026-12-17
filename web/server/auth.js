@@ -18,20 +18,27 @@ export class AccessStore {
     constructor( access_file ) {
         this.access_file = access_file
         this.access = null
+        this.last_raw = null
+        this.expected_hash = null
         this.reload()
     }
 
     reload() {
-        this.access = parse_access( readFileSync( this.access_file, `utf8` ) )
+        const raw = readFileSync( this.access_file, `utf8` )
+        // Re-read the tiny (~100B) file on every request so same-tick in-place
+        // rotations are never missed, but skip JSON.parse when bytes match.
+        if( raw === this.last_raw && this.access ) return this.access
+        this.access = parse_access( raw )
+        this.last_raw = raw
+        this.expected_hash = Buffer.from( this.access.token_sha256, `hex` )
         return this.access
     }
 
     authenticate( token ) {
         const { role, token_sha256 } = this.reload()
         const supplied_hash = createHash( `sha256` ).update( token ).digest()
-        const expected_hash = Buffer.from( token_sha256, `hex` )
 
-        return timingSafeEqual( supplied_hash, expected_hash ) ? { access_id: `${ token_sha256 }:${ role }`, role } : null
+        return timingSafeEqual( supplied_hash, this.expected_hash ) ? { access_id: `${ token_sha256 }:${ role }`, role } : null
     }
 
     current_access_id() {
@@ -49,19 +56,31 @@ export class ApiKeyStore {
 
     constructor( keys_file ) {
         this.keys_file = keys_file
+        this.last_raw = null
+        this.cached_keys = null
     }
 
     keys() {
-        if( !existsSync( this.keys_file ) ) return []
+        if( !existsSync( this.keys_file ) ) {
+            this.last_raw = null
+            this.cached_keys = null
+            return []
+        }
 
-        const parsed = JSON.parse( readFileSync( this.keys_file, `utf8` ) )
+        const raw = readFileSync( this.keys_file, `utf8` )
+        if( raw === this.last_raw && this.cached_keys ) return this.cached_keys
+        const parsed = JSON.parse( raw )
         if( parsed.protocol !== 1 || !Array.isArray( parsed.keys ) ) throw new Error( `Invalid Babysit Web API key file` )
-        return parsed.keys.filter( key => SHA256_PATTERN.test( key?.token_sha256 ) )
+        this.cached_keys = parsed.keys
+            .filter( key => SHA256_PATTERN.test( key?.token_sha256 ) )
+            .map( key => ( { ...key, hash_buf: Buffer.from( key.token_sha256, `hex` ) } ) )
+        this.last_raw = raw
+        return this.cached_keys
     }
 
     authenticate( token ) {
         const supplied_hash = createHash( `sha256` ).update( token ).digest()
-        const match = this.keys().find( key => timingSafeEqual( supplied_hash, Buffer.from( key.token_sha256, `hex` ) ) )
+        const match = this.keys().find( key => timingSafeEqual( supplied_hash, key.hash_buf ) )
 
         // API keys never write, whatever the browser token's role
         return match ? { api_key: match.name, role: `read` } : null
@@ -71,7 +90,17 @@ export class ApiKeyStore {
 // Derive the signing key from the stored token hash: sessions then survive
 // server restarts with no state to persist, and rotating the access token
 // (`babysit web init`) changes the key, invalidating every session at once.
-const session_key = access_id => createHmac( `sha256`, access_id ).update( `babysit-web-session-v1` ).digest()
+// Memoized by access_id so repeated requests skip redundant HMAC derivation.
+const SESSION_KEY_CACHE = new Map()
+const session_key = access_id => {
+    let key = SESSION_KEY_CACHE.get( access_id )
+    if( !key ) {
+        key = createHmac( `sha256`, access_id ).update( `babysit-web-session-v1` ).digest()
+        if( SESSION_KEY_CACHE.size >= 16 ) SESSION_KEY_CACHE.clear()
+        SESSION_KEY_CACHE.set( access_id, key )
+    }
+    return key
+}
 const sign = ( payload, access_id ) => createHmac( `sha256`, session_key( access_id ) ).update( payload ).digest( `base64url` )
 
 /** Issues stateless HMAC-signed browser sessions bound to the current access token. */

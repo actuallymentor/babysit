@@ -54,6 +54,16 @@ export const read_journal = ( thread_id, { limit, since, root = THREADS_DIR } = 
     const path = journal_path( thread_id, root )
     if( !existsSync( path ) ) return []
 
+    // Bounded tail reads scan backwards in 64 KB chunks instead of parsing the whole journal
+    if( limit && !since ) {
+        return read_journal_tail( thread_id, {
+            limit,
+            root,
+            max_scan_bytes: Infinity,
+            include_offset: false,
+        } ).entries
+    }
+
     let entries = parse_lines( readFileSync( path, `utf8` ) )
     if( since ) entries = entries.filter( entry => entry.at > since )
     return limit ? entries.slice( -limit ) : entries
@@ -96,6 +106,7 @@ export const read_journal_tail = ( thread_id, {
     root = THREADS_DIR,
     chunk_bytes = TAIL_CHUNK_BYTES,
     max_scan_bytes = TAIL_MAX_SCAN_BYTES,
+    include_offset = true,
 } = {} ) => {
 
     const path = journal_path( thread_id, root )
@@ -151,7 +162,7 @@ export const read_journal_tail = ( thread_id, {
                     continue
                 }
                 if( !entry || typeof entry !== `object` || !filter( entry ) ) continue
-                found.push( { ...entry, offset } )
+                found.push( include_offset ? { ...entry, offset } : entry )
                 if( found.length >= limit ) break
             }
 
@@ -209,13 +220,20 @@ export const append_journal = ( thread_id, entries, { root = THREADS_DIR } = {} 
 
     // The meta store's lock doubles as the journal's append lock
     mutate_json_store( meta_path( thread_id, root ), meta => {
-        const seen = new Set( read_journal( thread_id, { limit: DEDUPE_WINDOW, root } ).map( entry => entry.source_id ).filter( Boolean ) )
-        appended = entries.map( normalize_entry ).filter( entry => {
-            if( !entry.source_id ) return true
-            if( seen.has( entry.source_id ) ) return false
-            seen.add( entry.source_id )
-            return true
-        } )
+        const normalized = entries.map( normalize_entry )
+        // Only scan the journal for duplicate source_ids when at least one incoming entry carries one
+        const has_source_id = normalized.some( entry => entry.source_id )
+        const seen = has_source_id
+            ? new Set( read_journal( thread_id, { limit: DEDUPE_WINDOW, root } ).map( entry => entry.source_id ).filter( Boolean ) )
+            : null
+        appended = has_source_id
+            ? normalized.filter( entry => {
+                if( !entry.source_id ) return true
+                if( seen.has( entry.source_id ) ) return false
+                seen.add( entry.source_id )
+                return true
+            } )
+            : normalized
         if( appended.length ) {
             appendFileSync( journal_path( thread_id, root ), appended.map( entry => `${ JSON.stringify( entry ) }\n` ).join( `` ), { mode: 0o600 } )
             meta.updated_at = appended.at( -1 ).at

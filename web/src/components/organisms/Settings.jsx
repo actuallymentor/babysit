@@ -434,9 +434,15 @@ function AccountPane( { can_install, install, force_update, logout } ) {
  */
 export function Settings( props ) {
     const section = use_store( state => state.ui.settings || null )
+    // Gate before subscribing to use_model()/use_desktop() so closed settings never re-render
+    if( !section ) return null
+    return <SettingsModal { ...props } section={ section } />
+}
+
+function SettingsModal( { section, ...props } ) {
     const desktop = use_desktop()
     const dialog = useRef( null )
-    const open = Boolean( section )
+    const open = true
     const { fleet, system } = use_model()
     const system_stale = use_clock( at => is_system_stale( system, at ) )
     const server_load = server_load_summary( system, system_stale ? Infinity : 0 )

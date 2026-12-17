@@ -151,6 +151,35 @@ let source = null
 let poll_timer = null
 let started = false
 const thread_listeners = new Map()
+// Refcounted actively mounted thread views (StrictMode-safe): only watched
+// threads are refreshed on poll/reconnect or subscribed on SSE.
+const thread_watchers = new Map()
+const MAX_CACHED_THREADS = 12
+const thread_lru = []
+
+const touch_thread_lru = thread_id => {
+    const idx = thread_lru.indexOf( thread_id )
+    if( idx !== -1 ) thread_lru.splice( idx, 1 )
+    thread_lru.push( thread_id )
+}
+
+const evict_old_threads = () => {
+    if( thread_lru.length <= MAX_CACHED_THREADS ) return
+    let next = null
+    for( let i = 0; i < thread_lru.length && thread_lru.length > MAX_CACHED_THREADS; ) {
+        const id = thread_lru[ i ]
+        if( ( thread_watchers.get( id ) || 0 ) > 0 ) {
+            i++
+            continue
+        }
+        thread_lru.splice( i, 1 )
+        if( id in ( next || state.threads ) ) {
+            if( !next ) next = { ...state.threads }
+            delete next[ id ]
+        }
+    }
+    if( next ) set_state( { threads: next } )
+}
 
 const poll = async () => {
     if( document.visibilityState !== `visible` && state.loaded ) return
@@ -158,7 +187,7 @@ const poll = async () => {
         const snapshot = await load_snapshot()
         accept( snapshot )
         refresh_details( snapshot.status.sessions, { force: true } )
-        Object.keys( state.threads ).forEach( refresh_thread )
+        for( const thread_id of thread_watchers.keys() ) refresh_thread( thread_id )
     } catch ( error ) {
         if( error.status_code === 401 ) return
         set_state( { stale: true } )
@@ -190,8 +219,10 @@ const accept_sessions = data => {
 const accept_host = async names => {
     try {
         accept( await load_host_files( names ) )
+        return true
     } catch ( error ) {
         if( error.status_code !== 401 ) set_state( { stale: true } )
+        return false
     }
 }
 
@@ -200,19 +231,44 @@ const start_stream = () => {
     if( typeof EventSource === `undefined` ) return start_polling()
 
     let opened = false
+    let snapshots_seen = 0
+    let eager_host_ok = false
+    let eager_host_done = false
+    let initial_hosts = null
     source = new EventSource( `/api/stream` )
     const on = ( type, handler ) => source.addEventListener( type, event => handler( JSON.parse( event.data || `{}` ) ) )
 
+    // Start core host-file fetches immediately in parallel with opening the SSE stream
+    // so cold load doesn't wait a full round-trip for the first `snapshot` event.
+    // `system` is omitted here and fetched only when `snapshot` advertises it (avoiding 404s on older hosts).
+    const EAGER_HOSTS = [ `fleet`, `asks`, `prefs`, `results`, `artifacts` ]
+    const eager_set = new Set( EAGER_HOSTS )
+    accept_host( EAGER_HOSTS ).then( ok => {
+        eager_host_ok = ok
+        eager_host_done = true
+        // If the first snapshot arrived while this eager fetch was in flight and failed, retry once now
+        if( !ok && snapshots_seen === 1 && initial_hosts?.length ) accept_host( initial_hosts )
+    } )
+
     // snapshot: sessions inline, host files by marker; host: names that moved
     on( `snapshot`, data => {
+        snapshots_seen += 1
         accept_sessions( data )
         const host = data.host && Object.keys( data.host ).length ? data.host : null
         // Skip null-marker host docs (e.g. older host without system.json) instead of causing 404s
         const present = host ? Object.keys( host ).filter( name => host[ name ] !== null ) : [ `fleet`, `asks`, `prefs`, `results`, `artifacts`, `system` ]
         const absent = host ? Object.keys( host ).filter( name => host[ name ] === null && name === `system` ) : []
         if( absent.length ) accept( { system: null } )
-        if( present.length ) accept_host( present )
-        Object.keys( state.threads ).forEach( refresh_thread )
+        if( snapshots_seen === 1 ) initial_hosts = present
+        // Skip refetching eager docs on the initial snapshot while the boot fetch succeeded or is in flight;
+        // still fetch any extra advertised docs (such as `system`) and refetch all on failure or SSE reconnect.
+        if( snapshots_seen > 1 || eager_host_done && !eager_host_ok ) {
+            if( present.length ) accept_host( present )
+        } else {
+            const extra = present.filter( name => !eager_set.has( name ) )
+            if( extra.length ) accept_host( extra )
+        }
+        for( const thread_id of thread_watchers.keys() ) refresh_thread( thread_id )
     } )
     on( `sessions`, accept_sessions )
     on( `host`, data => {
@@ -244,7 +300,7 @@ const start_stream = () => {
         start_polling()
     } )
 
-    Object.keys( state.threads ).forEach( listen_thread )
+    for( const thread_id of thread_watchers.keys() ) listen_thread( thread_id )
 
 }
 
@@ -266,7 +322,19 @@ export const start_live = () => {
         retry_outbox()
         poll()
     } )
-    document.addEventListener( `visibilitychange`, () => document.visibilityState === `visible` && poll() )
+    // Only poll on tab focus when SSE isn't live, is stale, or the tab was hidden
+    // long enough (>30s) that a laptop sleep / mobile suspend may have left a half-open socket.
+    let hidden_at = 0
+    document.addEventListener( `visibilitychange`, () => {
+        if( document.visibilityState !== `visible` ) {
+            hidden_at = Date.now()
+            return
+        }
+        const slept = hidden_at > 0 && Date.now() - hidden_at > 30_000
+        hidden_at = 0
+        const sse_healthy = state.transport === `sse` && !state.stale && source?.readyState === EventSource.OPEN
+        if( !sse_healthy || slept ) poll()
+    } )
 
 }
 
@@ -277,9 +345,13 @@ const set_thread = ( thread_id, patch ) => set_state( { threads: { ...state.thre
 /** Fetch one thread document; keeps the old copy on failure. */
 export const refresh_thread = async thread_id => {
     try {
-        set_thread( thread_id, { doc: await load_thread( thread_id ), error: null, stale: false } )
+        const doc = await load_thread( thread_id )
+        // Don't resurrect an unwatched thread that was already LRU-evicted while in flight
+        if( !thread_watchers.has( thread_id ) && !thread_lru.includes( thread_id ) ) return
+        set_thread( thread_id, { doc, error: null, stale: !thread_watchers.has( thread_id ) } )
     } catch ( error ) {
-        set_thread( thread_id, { error, stale: false } )
+        if( !thread_watchers.has( thread_id ) && !thread_lru.includes( thread_id ) ) return
+        set_thread( thread_id, { error, stale: !thread_watchers.has( thread_id ) } )
     }
 }
 
@@ -289,17 +361,27 @@ export const refresh_thread = async thread_id => {
  * @returns {Function} Stop watching
  */
 export const watch_thread = thread_id => {
+    const count = ( thread_watchers.get( thread_id ) || 0 ) + 1
+    thread_watchers.set( thread_id, count )
+    touch_thread_lru( thread_id )
     // A copy cached from an earlier visit shows at once, but stays stale until
     // the refetch lands: what arrived meanwhile is "new since you left"
     set_thread( thread_id, { doc: state.threads[ thread_id ]?.doc || null, error: null, stale: true } )
     refresh_thread( thread_id )
     listen_thread( thread_id )
     return () => {
+        const remaining = ( thread_watchers.get( thread_id ) || 1 ) - 1
+        if( remaining > 0 ) {
+            thread_watchers.set( thread_id, remaining )
+            return
+        }
+        thread_watchers.delete( thread_id )
         const handler = thread_listeners.get( thread_id )
         if( handler ) source?.removeEventListener( `thread:${ thread_id }`, handler )
         thread_listeners.delete( thread_id )
         // Unwatched, the copy goes stale: the next visit waits for its refetch
         set_thread( thread_id, { stale: true } )
+        evict_old_threads()
     }
 }
 
@@ -583,20 +665,33 @@ const apply_snooze = ( snooze = {}, changes = {} ) => {
     return merged
 }
 
+const DEFAULT_PREFS = normalize_prefs( null )
+let prefs_memo = { base: null, patch: null, expires_at: Infinity, result: DEFAULT_PREFS }
+
 /** Effective preferences: host copy plus local patches the host has not echoed yet. */
 export const select_prefs = current => {
-    const base = current.snapshot?.prefs || normalize_prefs( null )
-    const { at, rev, ...patch } = current.prefs_patch
-    const recent = at && Date.now() - at < 30_000
+    const base = current.snapshot?.prefs || DEFAULT_PREFS
+    const raw_patch = current.prefs_patch
+    const now_ms = Date.now()
+    if( prefs_memo.base === base && prefs_memo.patch === raw_patch && now_ms < prefs_memo.expires_at ) return prefs_memo.result
+
+    const { at, rev, ...patch } = raw_patch
+    const recent = Boolean( at && now_ms - at < 30_000 )
     // Ours until the host publishes the rev that carries it
     const fresh = recent && ( base.rev || 0 ) < ( rev || 0 )
     // Notes retire per entry (other writers bump rev without echoing ours); the rest by rev
     const unconfirmed = recent ? pending_notes( base.notes, patch.notes ) : {}
-    if( !fresh && !Object.keys( unconfirmed ).length ) return base
-    if( !fresh ) return { ...base, notes: apply_notes( base.notes, unconfirmed ) }
-    if( !Object.keys( patch ).length ) return base
-    const notes = apply_notes( base.notes, unconfirmed )
-    return normalize_prefs( { ...base, ...patch, notes, view: { ...base.view, ...patch.view }, sections: merge_sections( base.sections, patch.sections ), snooze: apply_snooze( base.snooze, patch.snooze ) } )
+    let result
+    if( !fresh && !Object.keys( unconfirmed ).length ) result = base
+    else if( !fresh ) result = { ...base, notes: apply_notes( base.notes, unconfirmed ) }
+    else if( !Object.keys( patch ).length ) result = base
+    else {
+        const notes = apply_notes( base.notes, unconfirmed )
+        result = normalize_prefs( { ...base, ...patch, notes, view: { ...base.view, ...patch.view }, sections: merge_sections( base.sections, patch.sections ), snooze: apply_snooze( base.snooze, patch.snooze ) } )
+    }
+
+    prefs_memo = { base, patch: raw_patch, expires_at: recent ? at + 30_000 : Infinity, result }
+    return result
 }
 
 const apply_notes = ( notes = {}, changes = {} ) => {

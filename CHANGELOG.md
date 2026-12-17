@@ -2,7 +2,7 @@
 
 ## 2.57.0 — 2026-12-17
 
-Test muted patterns, and share artifacts publicly from the terminal or the thread's artifact card. Web 0.83.0.
+Test muted patterns, share artifacts publicly from the terminal or the thread's artifact card, and much faster hot paths (50–99%) across the CLI, monitors, dispatcher and web. Web 0.83.0.
 
 ### Added
 - Web: the artifact card in a thread has a share button (globe): Make public on a private artifact, the live link once shared. Same review dialog as the viewer
@@ -11,6 +11,12 @@ Test muted patterns, and share artifacts publicly from the terminal or the threa
 - Web: Settings → Muted has a Test field: paste a reply or message to see which pattern matches it. The pattern you're typing is tried too, next to a saved match or a miss ("Matches idle; /x/ wouldn't"), but only while you could add it. A note explains what a match folds: a reply (with the loop prompt that started it) and your answered messages, never a loop's own prompt or another thread's message on its text
 
 ### Changed
+- CLI cold startup: lazy-load subcommand handlers, fast-path `--version`/`mode`, replace shell `command -v` with pure-JS PATH lookup, and fast-path simple `~/.babysitrc` assignments (78–89% faster)
+- Storage & journals: stat-cache `inspect_stored_sessions()` with 50 ms racy-mtime safety, cut redundant lock-directory `fsync` barriers (4→1), scan bounded `read_journal({ limit })` from the tail, skip dedupe scans on `source_id`-less `append_journal()`, and short-circuit/cache `poll_asks()` state scans (53–92% faster)
+- Monitor, list & host dispatcher: replace per-tick SHA-256 idle hashing with string comparison, skip pre-capture `tmux has-session` on live captures, deduplicate `strip_ansi`/`shows_logout`, throttle unchanged idle `state/<id>.json` rewrites, skip `babysit list`'s 1 s wait when panes show explicit controls, guard `dispatcher` receipt rebuilds with `results_dirty`, and share `meta`/`queue` reads per `publisher` pass
+- Launch, clone, prune & remote: chain `tmux` option commands in `create_session`/`mark_idle`/`set_session_model`, parallelize `handoff_to_monitor()` and `remote` / `docker prune` work, memoize batch `restart` lookups, and optimize `clone` tree audits, post-copy `.git` verification, and remote config reads
+- Babysit Web server: add stat-cached `BridgeStore` + O(1) `session(id)` lookup (up to 99.9% faster), raw-equality caching in `AccessStore`/`ApiKeyStore` + HMAC key memoization, suppress `updated_at`-only SSE `sessions` frames, and add brotli/gzip + ETag/304 static asset caching and gzip level-4 + WeakMap-cached API JSON responses (72–98% smaller transfers)
+- Babysit Web UI: fix `state.threads` unbounded refetch/memory leak with refcounted watchers + LRU cap, skip redundant `visibilitychange` polls when SSE is live, parallelize initial host-file loads with SSE, memoize `MarkdownMessage`/`Timeline`/`Composer`/`select_prefs` and unchanged `ThreadRow`s, switch `Shell`/`Settings`/`Overlays`/`UsageFooter`/`use_snooze_wake` to narrow selectors, make `Popover` menus lazy, cache `Intl.DateTimeFormat` singletons, and optimize `timeline_items`, `BubbleText`, `Palette`, `SidebarSearch`, and `use_draft` (72% lower SSE CPU)
 - Make public and revoke share one implementation (`src/artifacts/share.js`) between Babysit Web and the CLI
 - Web: Settings → Muted says that changes apply to messages already in your threads (they always did: adding or removing a pattern re-folds the open thread at once, now covered by an e2e test)
 

@@ -151,9 +151,13 @@ export const cost_shares = ( sessions, usage ) => {
     const totals = {}
     for( const { agent, tokens } of threads.values() ) totals[ agent ] = ( totals[ agent ] || 0 ) + tokens
 
+    // Compute per-agent window utilization once instead of inside the thread loop
+    const used_by_agent = {}
+    for( const agent of Object.keys( totals ) ) used_by_agent[ agent ] = window_used_percent( usage, agent )
+
     return Object.fromEntries( [ ...threads ].map( ( [ key, { agent, tokens } ] ) => {
         const share = totals[ agent ] > 0 ? tokens / totals[ agent ] : null
-        const used = window_used_percent( usage, agent )
+        const used = used_by_agent[ agent ] ?? null
 
         return [ key, { percent: share !== null && used !== null ? share * used : null, share, tokens } ]
     } ) )

@@ -323,7 +323,7 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
                 </Top>
             </Row>
             { row.snoozed && !selecting && <SnoozeChip row={ row } /> }
-            { !row.pending && <div data-thread-menu=""><Popover items={ thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } nested /></div> }
+            { !row.pending && <div data-thread-menu=""><Popover items={ () => thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } nested /></div> }
         </Line>
         { peek }
     </Wrap>

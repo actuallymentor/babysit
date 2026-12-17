@@ -274,6 +274,18 @@ export const cmd_restart = async ( cmd, { select = null, select_all = unarchived
     // One refusal (busy, sandbox) must not strand the rest, but a failed
     // resume might be the image, so stop before closing more sessions.
     // Attaching to many sessions makes no sense: the batch is always detached.
+    // Memoize slow batch-invariant lookups (local image id & Claude headroom)
+    // lazily so they run at most once across all sessions in the batch.
+    const memo_once = fn => {
+        let cached = null
+        return () => cached ??= Promise.resolve().then( fn )
+    }
+    const batch_seams = {
+        ...seams,
+        image_id: memo_once( seams.image_id || local_image_id ),
+        best_account: memo_once( seams.best_account || most_headroom_account ),
+    }
+
     const failed = []
     for( const session of sessions ) {
         try {
@@ -282,7 +294,7 @@ export const cmd_restart = async ( cmd, { select = null, select_all = unarchived
 
             // A batch mixes agents: --account moves its Claude sessions and leaves the rest be
             const account = has_accounts( latest.agent ) && flags.account
-            await restart_session( latest, { ...flags, account, detach: true }, seams )
+            await restart_session( latest, { ...flags, account, detach: true }, batch_seams )
         } catch ( error ) {
             if( error.closed ) throw error
             failed.push( session.babysit_id )

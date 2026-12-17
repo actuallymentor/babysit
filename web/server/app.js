@@ -1,6 +1,7 @@
-import { createReadStream, existsSync, statSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
+import { brotliCompressSync, constants as zlib_constants, gzipSync } from 'node:zlib'
 import { log } from 'mentie'
 import { AccessStore, ApiKeyStore, cookie_value, LoginLimiter, SessionStore } from './auth.js'
 import { artifact_prefixed, create_artifact_handler, is_artifact_target } from './artifacts.js'
@@ -11,6 +12,9 @@ import { security_headers } from './headers.js'
 
 const COOKIE_NAME = `babysit_web_session`
 const JSON_CONTENT_TYPE = `application/json; charset=utf-8`
+const COMPRESS_MIN_BYTES = 1_024
+const STATIC_RACY_WINDOW_MS = 50
+const COMPRESSIBLE_EXTENSIONS = new Set( [ `.css`, `.html`, `.js`, `.json`, `.svg`, `.webmanifest` ] )
 const MIME_TYPES = {
     '.css': `text/css; charset=utf-8`,
     '.html': `text/html; charset=utf-8`,
@@ -23,15 +27,55 @@ const MIME_TYPES = {
 }
 const MUTABLE_STATIC_FILES = new Set( [ `sw.js`, `manifest.webmanifest`, `icon.svg`, `icon-192.png`, `icon-512.png` ] )
 
+// In-memory cache for static assets keyed by path, validated by `(ino, size, mtimeNs)`.
+// Pre-compresses compressible assets lazily (brotli q6 / gzip level 6) and emits ETags.
+const STATIC_CACHE = new Map()
 
-const json = ( response, status_code, body, headers={} ) => {
+const accepts_encoding = ( request, name ) => {
+    const header = request?.headers?.[ `accept-encoding` ]
+    if( typeof header !== `string` ) return false
+    for( const part of header.split( `,` ) ) {
+        const [ token, ...params ] = part.trim().toLowerCase().split( `;` )
+        if( token.trim() !== name ) continue
+        const q_param = params.find( p => p.trim().startsWith( `q=` ) )
+        if( q_param && Number.parseFloat( q_param.trim().slice( 2 ) ) === 0 ) return false
+        return true
+    }
+    return false
+}
+
+const etag_matches = ( header, etag ) => {
+    if( typeof header !== `string` ) return false
+    const strip_weak = tag => tag.trim().replace( /^W\//, `` )
+    const target = strip_weak( etag )
+    return header.split( `,` ).some( candidate => {
+        const cleaned = candidate.trim()
+        return cleaned === `*` || strip_weak( cleaned ) === target
+    } )
+}
+
+// WeakMap caches serialized + gzipped buffers per immutable cached bridge object
+// (host_file / thread) so repeated GETs skip both JSON.stringify and gzipSync.
+const JSON_BUFFER_CACHE = new WeakMap()
+
+const json = ( response, status_code, body, headers={}, request=null, { cacheable = false } = {} ) => {
+    let entry = cacheable && body && typeof body === `object` ? JSON_BUFFER_CACHE.get( body ) : null
+    if( !entry ) {
+        entry = { raw: Buffer.from( JSON.stringify( body ) ), gz: null }
+        if( cacheable && body && typeof body === `object` ) JSON_BUFFER_CACHE.set( body, entry )
+    }
+    const use_gzip = entry.raw.length >= COMPRESS_MIN_BYTES && accepts_encoding( request, `gzip` )
+    if( use_gzip && !entry.gz ) entry.gz = gzipSync( entry.raw, { level: 4 } )
+    const payload = use_gzip ? entry.gz : entry.raw
     response.writeHead( status_code, {
         ...security_headers,
         'Cache-Control': `no-store`,
         'Content-Type': JSON_CONTENT_TYPE,
+        'Content-Length': payload.length,
+        ...use_gzip ? { 'Content-Encoding': `gzip`, Vary: `Accept-Encoding` } : {},
         ...headers,
     } )
-    response.end( JSON.stringify( body ) )
+    response.end( payload )
 }
 
 const text = ( response, status_code, body ) => {
@@ -136,24 +180,93 @@ const static_path = ( pathname, static_dir ) => {
     return path.startsWith( `${ static_dir }${ sep }` ) ? path : null
 }
 
+const read_static_asset = asset_path => {
+    let details
+    try {
+        details = statSync( asset_path, { bigint: true } )
+    } catch {
+        return null
+    }
+    if( !details.isFile() ) return null
+    const key = `${ details.ino }:${ details.size }:${ details.mtimeNs }`
+    const mtime_ms = Number( details.mtimeNs / 1_000_000n )
+    const cached = STATIC_CACHE.get( asset_path )
+    if( cached && cached.key === key ) return cached
+
+    let raw
+    try {
+        raw = readFileSync( asset_path )
+    } catch {
+        STATIC_CACHE.delete( asset_path )
+        return null
+    }
+    const entry = {
+        key,
+        // Weak ETag is valid across content-coding variants (RFC 9110 §8.8.3.3)
+        etag: `W/"${ details.size }-${ details.mtimeNs }"`,
+        raw,
+        br: null,
+        gz: null,
+    }
+    // Gate cache insertion on the racy-mtime window for all static files (incl. index.html / sw.js)
+    if( Date.now() - mtime_ms > STATIC_RACY_WINDOW_MS ) {
+        if( STATIC_CACHE.size >= 128 ) STATIC_CACHE.clear()
+        STATIC_CACHE.set( asset_path, entry )
+    } else {
+        STATIC_CACHE.delete( asset_path )
+    }
+    return entry
+}
+
 const serve_static = ( request, response, pathname, config ) => {
     const requested_path = static_path( pathname, config.static_dir )
-    const asset_path = requested_path && existsSync( requested_path ) && statSync( requested_path ).isFile()
-        ? requested_path
-        : resolve( config.static_dir, `index.html` )
-
-    if( !existsSync( asset_path ) ) return text( response, 404, `Not found` )
+    let asset_path = requested_path
+    let asset = requested_path ? read_static_asset( requested_path ) : null
+    if( !asset ) {
+        asset_path = resolve( config.static_dir, `index.html` )
+        asset = read_static_asset( asset_path )
+    }
+    if( !asset ) return text( response, 404, `Not found` )
 
     const extension = extname( asset_path )
     const is_html = extension === `.html`
     const is_mutable = MUTABLE_STATIC_FILES.has( basename( asset_path ) )
-    response.writeHead( 200, {
+
+    const compressible = COMPRESSIBLE_EXTENSIONS.has( extension ) && asset.raw.length >= COMPRESS_MIN_BYTES
+    const base_headers = {
         ...security_headers,
         'Cache-Control': is_html ? `no-store` : is_mutable ? `no-cache` : `public, max-age=31536000, immutable`,
         'Content-Type': MIME_TYPES[ extension ] || `application/octet-stream`,
+        ...!is_html ? { ETag: asset.etag } : {},
+        ...compressible ? { Vary: `Accept-Encoding` } : {},
+    }
+
+    if( !is_html && etag_matches( request.headers[ `if-none-match` ], asset.etag ) ) {
+        response.writeHead( 304, base_headers )
+        return response.end()
+    }
+
+    let payload = asset.raw
+    let encoding = null
+    if( compressible ) {
+        if( accepts_encoding( request, `br` ) ) {
+            asset.br ||= brotliCompressSync( asset.raw, { params: { [ zlib_constants.BROTLI_PARAM_QUALITY ]: 6 } } )
+            payload = asset.br
+            encoding = `br`
+        } else if( accepts_encoding( request, `gzip` ) ) {
+            asset.gz ||= gzipSync( asset.raw, { level: 6 } )
+            payload = asset.gz
+            encoding = `gzip`
+        }
+    }
+
+    response.writeHead( 200, {
+        ...base_headers,
+        'Content-Length': payload.length,
+        ...encoding ? { 'Content-Encoding': encoding } : {},
     } )
     if( request.method === `HEAD` ) return response.end()
-    createReadStream( asset_path ).pipe( response )
+    response.end( payload )
 }
 
 const HOST_DOCUMENTS = { '/api/asks': `asks`, '/api/fleet': `fleet`, '/api/prefs': `prefs`, '/api/results': `results`, '/api/artifacts': `artifacts`, '/api/system': `system` }
@@ -162,37 +275,37 @@ const SESSION_ID = `([A-Za-z0-9-]+)`
 /** GET endpoints, shared by browser sessions and API keys. */
 const read_route = ( request, response, pathname, identity, { bridge, hub, revalidate } ) => {
 
-    if( pathname === `/api/me` ) return json( response, 200, { role: identity.role } )
-    if( pathname === `/api/sessions` ) return json( response, 200, bridge.overview() )
-    if( pathname === `/api/status` ) return json( response, 200, bridge.status() )
+    if( pathname === `/api/me` ) return json( response, 200, { role: identity.role }, {}, request )
+    if( pathname === `/api/sessions` ) return json( response, 200, bridge.overview(), {}, request )
+    if( pathname === `/api/status` ) return json( response, 200, bridge.status(), {}, request )
 
     if( pathname === `/api/stream` ) {
         if( hub.add( request, response, revalidate ) ) return
-        return json( response, 503, { error: `Too many open streams` }, { 'Retry-After': `5` } )
+        return json( response, 503, { error: `Too many open streams` }, { 'Retry-After': `5` }, request )
     }
 
     // Host-published documents; absent until a dispatcher has published them
     if( HOST_DOCUMENTS[ pathname ] ) {
         const document = bridge.host_file( HOST_DOCUMENTS[ pathname ] )
-        return document ? json( response, 200, document ) : json( response, 404, { error: `Not published yet` } )
+        return document ? json( response, 200, document, {}, request, { cacheable: true } ) : json( response, 404, { error: `Not published yet` }, {}, request )
     }
 
     const thread_match = pathname.match( /^\/api\/threads\/([A-Za-z0-9-]+)$/ )
     if( thread_match ) {
         const thread = bridge.thread( thread_match[ 1 ] )
-        return thread ? json( response, 200, thread ) : json( response, 404, { error: `Thread is unavailable` } )
+        return thread ? json( response, 200, thread, {}, request, { cacheable: true } ) : json( response, 404, { error: `Thread is unavailable` }, {}, request )
     }
 
     const session_match = pathname.match( new RegExp( `^/api/sessions/${ SESSION_ID }$` ) )
     if( session_match ) {
         const state = bridge.session( session_match[ 1 ] )
-        if( !state ) return json( response, 404, { error: `Session is unavailable or stale` } )
+        if( !state ) return json( response, 404, { error: `Session is unavailable or stale` }, {}, request )
         // A report is the owner's side chat: read-only keys don't get its text
         const visible = identity.role === `write` ? state : ( ( { report, ...rest } ) => rest )( state )
-        return json( response, 200, { pending: bridge.pending_for( state ), session: visible } )
+        return json( response, 200, { pending: bridge.pending_for( state ), session: visible }, {}, request )
     }
 
-    return json( response, 404, { error: `Not found` } )
+    return json( response, 404, { error: `Not found` }, {}, request )
 
 }
 

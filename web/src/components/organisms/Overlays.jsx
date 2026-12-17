@@ -522,35 +522,64 @@ const use_artifact_links = () => {
     }, [ location.search, location.hash ] )
 }
 
-/** Every global overlay, driven by the store's UI slice. */
-export function Overlays() {
-    const ui = use_store( state => state.ui )
+// Model-dependent overlays mount only when actually open, so Overlays itself
+// holds zero use_model() subscriptions at rest.
+function ActiveModelOverlays( { restart, snooze, loop_move, account, terminal, typing, menu, artifacts_id, artifact_id, publicize_id } ) {
     const model = use_model()
     const session_of = id => model.sessions.find( session => session.session_id === id )
     const row_of = id => model.rows.find( row => row.thread_id === id )
-    use_artifact_links()
-    // Artifacts need a dispatcher that runs them
     const artifacts = model.fleet?.host_kinds?.includes( `artifact` )
 
     return <>
+        { restart && session_of( restart ) && <RestartSheet key={ session_of( restart ).epoch } session={ session_of( restart ) } /> }
+        { snooze && row_of( snooze ) && <SnoozeSheet row={ row_of( snooze ) } /> }
+        { loop_move && row_of( loop_move )?.session?.live && <LoopMoveSheet row={ row_of( loop_move ) } /> }
+        { account && session_of( account ) && <Account session={ session_of( account ) } /> }
+        { terminal && session_of( terminal ) && <Terminal session={ session_of( terminal ) } typing={ typing } /> }
+        { menu && row_of( menu ) && <RowMenu row={ row_of( menu ) } /> }
+        { artifacts && artifacts_id && <ArtifactsSheet thread_id={ artifacts_id } /> }
+        { artifacts && artifact_id && <ArtifactViewer artifact_id={ artifact_id } key={ `viewer-${ artifact_id }` } /> }
+        { artifacts && publicize_id && <PublicDialog artifact_id={ publicize_id } key={ `public-${ publicize_id }` } /> }
+    </>
+}
+
+/** Every global overlay, driven by the store's UI slice. */
+export function Overlays() {
+    // Narrow selectors per overlay flag so unrelated UI updates (search query,
+    // list cursor, order, selection, note_edit) never re-render Overlays.
+    const sheet = use_store( state => state.ui.sheet )
+    const group_message = use_store( state => state.ui.group_message )
+    const palette = use_store( state => state.ui.palette )
+    const help = use_store( state => state.ui.help )
+    const prompts = use_store( state => state.ui.prompts )
+    const labels = use_store( state => state.ui.labels )
+    const notify = use_store( state => state.ui.notify )
+    const restart = use_store( state => state.ui.restart )
+    const snooze = use_store( state => state.ui.snooze )
+    const loop_move = use_store( state => state.ui.loop_move )
+    const account = use_store( state => state.ui.account )
+    const terminal = use_store( state => state.ui.terminal )
+    const typing = use_store( state => state.ui.typing )
+    const menu = use_store( state => state.ui.menu )
+    const artifacts_id = use_store( state => state.ui.artifacts )
+    const artifact_id = use_store( state => state.ui.artifact )
+    const publicize_id = use_store( state => state.ui.publicize )
+    const confirm = use_store( state => state.ui.confirm )
+    use_artifact_links()
+
+    const has_model_overlay = Boolean( restart || snooze || loop_move || account || terminal || menu || artifacts_id || artifact_id || publicize_id )
+
+    return <>
         { /* Keyed: one fork's sheet never carries over into another's */ }
-        { ui.sheet && ( ui.sheet.fork ? <ForkSheet fork={ ui.sheet.fork } key={ ui.sheet.fork } /> : <NewThreadSheet key={ ui.sheet.group || `new` } prefill={ ui.sheet } /> ) }
-        { ui.group_message && <GroupMessageSheet group={ ui.group_message } key={ ui.group_message } /> }
-        { ui.palette && <Palette /> }
-        { ui.help && <Help /> }
-        { ui.prompts && <PromptsSheet /> }
-        { ui.labels && <Labels thread_id={ ui.labels } /> }
-        { ui.notify && <Notify thread_id={ ui.notify } /> }
-        { ui.restart && session_of( ui.restart ) && <RestartSheet key={ session_of( ui.restart ).epoch } session={ session_of( ui.restart ) } /> }
-        { ui.snooze && row_of( ui.snooze ) && <SnoozeSheet row={ row_of( ui.snooze ) } /> }
-        { ui.loop_move && row_of( ui.loop_move )?.session?.live && <LoopMoveSheet row={ row_of( ui.loop_move ) } /> }
-        { ui.account && session_of( ui.account ) && <Account session={ session_of( ui.account ) } /> }
-        { ui.terminal && session_of( ui.terminal ) && <Terminal session={ session_of( ui.terminal ) } typing={ ui.typing } /> }
-        { ui.menu && row_of( ui.menu ) && <RowMenu row={ row_of( ui.menu ) } /> }
-        { artifacts && ui.artifacts && <ArtifactsSheet thread_id={ ui.artifacts } /> }
-        { artifacts && ui.artifact && <ArtifactViewer artifact_id={ ui.artifact } key={ `viewer-${ ui.artifact }` } /> }
-        { artifacts && ui.publicize && <PublicDialog artifact_id={ ui.publicize } key={ `public-${ ui.publicize }` } /> }
-        { ui.confirm && <Confirm confirm={ ui.confirm } /> }
+        { sheet && ( sheet.fork ? <ForkSheet fork={ sheet.fork } key={ sheet.fork } /> : <NewThreadSheet key={ sheet.group || `new` } prefill={ sheet } /> ) }
+        { group_message && <GroupMessageSheet group={ group_message } key={ group_message } /> }
+        { palette && <Palette /> }
+        { help && <Help /> }
+        { prompts && <PromptsSheet /> }
+        { labels && <Labels thread_id={ labels } /> }
+        { notify && <Notify thread_id={ notify } /> }
+        { has_model_overlay && <ActiveModelOverlays account={ account } artifact_id={ artifact_id } artifacts_id={ artifacts_id } loop_move={ loop_move } menu={ menu } publicize_id={ publicize_id } restart={ restart } snooze={ snooze } terminal={ terminal } typing={ typing } /> }
+        { confirm && <Confirm confirm={ confirm } /> }
         <Toasts />
     </>
 }

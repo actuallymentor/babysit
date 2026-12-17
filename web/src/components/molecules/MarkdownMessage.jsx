@@ -1,5 +1,5 @@
 import { Check, Copy } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { memo, useRef, useState } from 'react'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkBreaks from 'remark-breaks'
 import remarkGfm from 'remark-gfm'
@@ -135,15 +135,20 @@ const safe_link = ( { children, href, title } ) => {
     return <a href={ allowed_href } rel="noreferrer" target="_blank" title={ title }>{ children }</a>
 }
 
+// Module-level stable references prevent ReactMarkdown from re-initializing its
+// component/plugin pipeline and let React.memo skip re-parsing unchanged replies.
+const MARKDOWN_COMPONENTS = { a: safe_link, img: () => null, pre: CopyableCode }
+const REMARK_PLUGINS = [ remarkGfm, remarkBreaks ]
+
 /** Renders a deliberately restricted Markdown subset without raw HTML or images. */
-export function MarkdownMessage( { children } ) {
+export const MarkdownMessage = memo( function MarkdownMessage( { children } ) {
     return <Message data-testid="markdown-message">
         <ReactMarkdown
-            components={ { a: safe_link, img: () => null, pre: CopyableCode } }
-            remarkPlugins={ [ remarkGfm, remarkBreaks ] }
+            components={ MARKDOWN_COMPONENTS }
+            remarkPlugins={ REMARK_PLUGINS }
             skipHtml
         >
             { children }
         </ReactMarkdown>
     </Message>
-}
+} )

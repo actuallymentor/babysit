@@ -39,7 +39,7 @@ const Chip = styled.button`
  * @param {Object} props.row - Thread row with `snoozed` (epoch ms)
  */
 export function SnoozeChip( { row } ) {
-    return <Popover button={ { title: `Snoozed until ${ day_time( row.snoozed ) }` } } items={ snooze_choices( row ) } label={ `Snoozed until ${ day_time( row.snoozed ) }: change` } trigger={ Chip }>
+    return <Popover button={ { title: `Snoozed until ${ day_time( row.snoozed ) }` } } items={ () => snooze_choices( row ) } label={ `Snoozed until ${ day_time( row.snoozed ) }: change` } trigger={ Chip }>
         <AlarmClock aria-hidden="true" strokeWidth={ 2 } />
         { until_label( row.snoozed ) }
     </Popover>

@@ -241,16 +241,22 @@ export const cmd_remote = async ( kind, cmd, {
     }
 
     if( verb === `check` ) {
-        const results = []
-        for( const machine of machines ) results.push( await check_remote( kind, dir, machine, print, ports ) )
-        return results.every( Boolean ) ? 0 : 1
+        // Check all remote machines concurrently while printing results in list order
+        const checks = await Promise.all( machines.map( async machine => {
+            const buffered = []
+            const ok = await check_remote( kind, dir, machine, line => buffered.push( line ), ports )
+            return { ok, buffered }
+        } ) )
+        checks.forEach( ( { buffered } ) => buffered.forEach( line => print( line ) ) )
+        return checks.every( ( { ok } ) => ok ) ? 0 : 1
     }
 
-    for( const machine of machines ) {
-        const { gui_port } = SETUP[ kind.name ]
+    const { gui_port } = SETUP[ kind.name ]
+    const rows = await Promise.all( machines.map( async machine => {
         const [ ssh_up, gui_up ] = await Promise.all( [ ports( machine.host, 22 ), ports( machine.host, gui_port ) ] )
-        print( `${ machine.name }  ${ machine.user }@${ machine.host }  ssh:${ ssh_up ? `up` : `down` }  ${ gui_port === 3389 ? `rdp` : `vnc` }:${ gui_up ? `up` : `down` }${ machine.enabled === false ? `  disabled (sessions do not get its secrets)` : `` }` )
-    }
+        return `${ machine.name }  ${ machine.user }@${ machine.host }  ssh:${ ssh_up ? `up` : `down` }  ${ gui_port === 3389 ? `rdp` : `vnc` }:${ gui_up ? `up` : `down` }${ machine.enabled === false ? `  disabled (sessions do not get its secrets)` : `` }`
+    } ) )
+    rows.forEach( line => print( line ) )
     return 0
 
 }

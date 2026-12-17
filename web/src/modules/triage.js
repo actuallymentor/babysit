@@ -209,9 +209,27 @@ export const sort_rows = ( rows, sort ) => [ ...rows ].sort( ( first, second ) =
     return second.recent_at - first.recent_at || first.name.localeCompare( second.name )
 } )
 
+const NESTED_ROW_CACHE = new WeakMap()
+
+const row_with_depth = ( row, depth ) => {
+    if( row.depth === depth ) return row
+    let by_depth = NESTED_ROW_CACHE.get( row )
+    if( !by_depth ) {
+        by_depth = new Map()
+        NESTED_ROW_CACHE.set( row, by_depth )
+    }
+    let wrapped = by_depth.get( depth )
+    if( !wrapped ) {
+        wrapped = { ...row, depth }
+        by_depth.set( depth, wrapped )
+    }
+    return wrapped
+}
+
 /**
  * Nest forks under their parent when the parent is in the same list.
  * Returns a flat list with a `depth` per row, parents before children.
+ * Preserves row object identity per `(row, depth)` so React.memo(ThreadRow) holds.
  */
 export const nest_forks = rows => {
     const ids = new Set( rows.map( row => row.thread_id ) )
@@ -221,7 +239,7 @@ export const nest_forks = rows => {
         if( parent && ids.has( parent ) && parent !== row.thread_id ) children.set( parent, [ ...children.get( parent ) || [], row ] )
     } )
     const nested = new Set( [ ...children.values() ].flat().map( row => row.thread_id ) )
-    const walk = ( row, depth ) => [ { ...row, depth }, ...( children.get( row.thread_id ) || [] ).flatMap( child => walk( child, depth + 1 ) ) ]
+    const walk = ( row, depth ) => [ row_with_depth( row, depth ), ...( children.get( row.thread_id ) || [] ).flatMap( child => walk( child, depth + 1 ) ) ]
     return rows.filter( row => !nested.has( row.thread_id ) ).flatMap( row => walk( row, 0 ) )
 }
 
@@ -375,7 +393,13 @@ const pending_rows = ( launches, prefs ) => launches.map( entry => {
 
 // ── Memoized model ──────────────────────────────────────────────────
 
-let memo = { inputs: [], model: null }
+let memo = { inputs: [], model: null, row_cache: new Map() }
+
+// Strip moving heartbeat timestamp so unchanged rows keep object identity
+// across active SSE ticks, letting React.memo(ThreadRow) skip untouched rows.
+const row_signature = row => JSON.stringify(
+    row.session ? { ...row, session: { ...row.session, updated_at: null } } : row
+)
 
 const select_model = state => {
 
@@ -392,7 +416,7 @@ const select_model = state => {
     const needs_map = server_needs && new Map( server_needs
         .filter( entry => !( state.overrides[ entry.session_id ]?.until > Date.now() && state.overrides[ entry.session_id ].needs === null ) )
         .map( entry => [ entry.session_id, entry.need ] ) )
-    const rows = [
+    const raw_rows = [
         ...build_rows( sessions, prefs, asks, needs_map ).map( row => ( {
             ...row,
             old_helpers: Boolean( fleet?.version && row.session.versions.babysit && row.session.versions.babysit !== fleet.version ),
@@ -400,6 +424,14 @@ const select_model = state => {
         // Launches on their way show in place right away (the sheet never navigates)
         ...pending_rows( state.launches || [], prefs ),
     ]
+    const next_row_cache = new Map()
+    const rows = raw_rows.map( row => {
+        const sig = row_signature( row )
+        const prev = memo.row_cache.get( row.thread_id )
+        const stable = prev && prev.sig === sig ? prev.row : row
+        next_row_cache.set( row.thread_id, { sig, row: stable } )
+        return stable
+    } )
 
     const model = {
         prefs,
@@ -430,7 +462,7 @@ const select_model = state => {
         public_links: snapshot.artifacts?.public || [],
     }
 
-    memo = { inputs, model }
+    memo = { inputs, model, row_cache: next_row_cache }
     return model
 
 }

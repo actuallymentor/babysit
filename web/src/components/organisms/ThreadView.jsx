@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronLeft, Clock, Files, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Search, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
@@ -503,11 +503,14 @@ function Name( { thread_id, heading } ) {
  * @param {Object|null} row - Triage row
  * @returns {string} Fingerprint
  */
+const EMPTY_ENTRIES = []
+const EMPTY_QUEUE = { paused: false, items: [] }
+
 const progress_of = ( session, doc, row ) => {
     const plan = session?.plan?.length ? session.plan : doc?.plan || []
     const done = plan.filter( step => step.status === `done` ).length
     const active = plan.findIndex( step => step.status === `active` )
-    const turn = [ ...doc?.entries || [] ].reverse().find( entry => entry.kind === `reply` || entry.kind === `tldr` )
+    const turn = ( doc?.entries || EMPTY_ENTRIES ).findLast( entry => entry.kind === `reply` || entry.kind === `tldr` )
     return [ done, active, turn?.id || session?.last_message || ``, row?.needs || ``, session?.status || `` ].join( `|` )
 }
 
@@ -579,8 +582,11 @@ export function ThreadView( { thread_id } ) {
         modal_ref.current = modal
     }, [ modal ] )
 
+    const has_status = use_store( state => Boolean( state.snapshot?.status ) )
     // The detail has the queue items, plan and last reply; the summary is fresher for state
-    const session = summary_session && merge_session( summary_session, detail?.session )
+    const detail_session = detail?.session || null
+    const session = useMemo( () => summary_session && merge_session( summary_session, detail_session ), [ summary_session, detail_session ] )
+    const clear_answer = useCallback( () => set_ui( { answer: null } ), [] )
     // Side chat: kept while the modal is closed, outdated once the thread
     // makes real progress (a plan step, a finished turn, needing you or getting stuck)
     // A saved prompt change counts too (on monitors that read it): Outdated offers a report with the new prompt
@@ -598,11 +604,13 @@ export function ThreadView( { thread_id } ) {
     const hidden_asks = useMemo( () => new Set( ask_ids ? ask_ids.split( `\n` ) : [] ), [ ask_ids ] )
 
     // Text sends from this page, with the server's delivery status
-    const sends = ( detail?.pending || [] )
+    const pending_entries = detail?.pending || EMPTY_ENTRIES
+    const sends = useMemo( () => pending_entries
         .filter( entry => sent_send( entry.request_id ) && !dropped.includes( entry.request_id ) )
-        .map( entry => ( { ...sent_send( entry.request_id ), ...entry } ) )
+        .map( entry => ( { ...sent_send( entry.request_id ), ...entry } ) ), [ pending_entries, dropped ] )
     // ↑/↓ recall in the composer: what you said here (journal + sends not echoed yet); the composer orders them
-    const history = [ ...( doc?.entries || [] ).filter( entry => entry.kind === `user` ), ...sends ]
+    const doc_entries = doc?.entries || EMPTY_ENTRIES
+    const history = useMemo( () => [ ...doc_entries.filter( entry => entry.kind === `user` ), ...sends ], [ doc_entries, sends ] )
     // Poll while a recent send has no final status yet (status changes move no revision)
     const settled = new Set( sends.filter( entry => !sending( entry ) ).map( entry => entry.request_id ) )
     const unsettled = Boolean( session_id ) && recent_sends( session_id ).some( request_id => !settled.has( request_id ) )
@@ -620,32 +628,35 @@ export function ThreadView( { thread_id } ) {
 
     // A failed send leaves the stream when dropped, or is sent again as a new request
     const resending = useRef( new Set() )
-    const drop = send => {
+    const drop = useCallback( send => {
         forget_send( send.request_id )
         set_dropped( current => [ ...current, send.request_id ] )
-    }
-    const resend = send => {
-        if( !session?.live ) return toast( `This thread is closed. Resume it to send.`, { error: true } )
+    }, [] )
+    const session_ref = useRef( session )
+    session_ref.current = session
+    const resend = useCallback( send => {
+        const current_session = session_ref.current
+        if( !current_session?.live ) return toast( `This thread is closed. Resume it to send.`, { error: true } )
 
         // One replacement per failed send: a second click while the first is in flight is ignored
         if( resending.current.has( send.request_id ) ) return
         resending.current.add( send.request_id )
-        const operation = message_op( session, send.text, [] )
+        const operation = message_op( current_session, send.text, [] )
         operation.body.request_id = new_request_id()
-        remember_send( operation.body.request_id, send.text, session.session_id )
+        remember_send( operation.body.request_id, send.text, current_session.session_id )
         // The failed bubble stays until the replacement is in, so a failed resend loses nothing
         submit( operation, { label: `Resend` } )
             .then( () => {
                 drop( send )
-                unsnooze( session.thread_id )
-                return refresh_detail( session.session_id )
+                unsnooze( current_session.thread_id )
+                return refresh_detail( current_session.session_id )
             } )
             .catch( error => {
                 forget_send( operation.body.request_id )
                 toast( `Resend: ${ error.message }`, { error: true } )
             } )
             .finally( () => resending.current.delete( send.request_id ) )
-    }
+    }, [ drop ] )
 
 
     const entries = thread?.doc?.entries
@@ -700,15 +711,47 @@ export function ThreadView( { thread_id } ) {
     }
     // The timeline landed you on its "New since you left" divider, or on a search hit: stay there.
     // A search hit also wins over the reading position an update reload is restoring
-    const hold_follow = ( { seek = false } = {} ) => {
+    const hold_follow = useCallback( ( { seek = false } = {} ) => {
         stick_ref.current = false
         if( seek ) resuming_ref.current = false
-    }
+    }, [] )
+    const end_search = useCallback( () => set_modal( null ), [ set_modal ] )
     // The "N new" jump pill renders here, right above the composer
     const [ jump_slot, set_jump_slot ] = useState( null )
 
+    // No live session: the dispatcher-published host queue of the dormant thread
+    const queue = session ? session.queue : doc?.queue || EMPTY_QUEUE
+    // A dormant thread's queue is known once its document loaded (an update reload must not close an open panel early)
+    const queue_known = session ? session.queue.detailed || !session.capabilities.includes( `queue` ) : Boolean( doc )
+    const queued = queue_known && waiting_items( queue ).length > 0
+    // An emptied queue closes its panel, so the next queued item doesn't pop it open again
+    useEffect( () => {
+        if( queue_open && queue_known && !queued ) set_queue_open( false )
+    }, [ queue_open, queue_known, queued, set_queue_open ] )
+
+    const agent = session?.agent || closed?.agent
+    const agent_name = AGENT_NAMES[ agent ] || agent || `The agent`
+    const plan = session?.plan?.length ? session.plan : doc?.plan || EMPTY_ENTRIES
+    // The running turn's card: plan step and elapsed time (memoized before early returns so Timeline's React.memo stays effective)
+    const active_index = plan.findIndex( step => step.status === `active` )
+    const active_text = active_index >= 0 ? plan[ active_index ].text : null
+    const live_started_at = working ? turn_start( doc_entries ) || session?.last_activity_at || null : null
+    const live_session_id = working && session?.live ? session.session_id : null
+    const live_typing = working && Boolean( session?.live ) && can( session, `typing` )
+    const live = useMemo( () => working ? {
+        agent: agent_name,
+        step: active_index >= 0 ? { index: active_index + 1, total: plan.length, text: active_text } : null,
+        started_at: live_started_at,
+        session_id: live_session_id,
+        typing: live_typing,
+    } : null, [ working, agent_name, active_index, plan.length, active_text, live_started_at, live_session_id, live_typing ] )
+    const muted_patterns = useMemo( () => effective_muted( model.prefs, model.fleet ), [ model.prefs, model.fleet ] )
+    const toggle_queue = useCallback( () => set_queue_open( open => !open ), [ set_queue_open ] )
+    const queue_chip = useMemo( () => queue_known && <QueueChip open={ queue_open && queued } queue={ queue } session={ session } toggle={ toggle_queue } />, [ queue_known, queue_open, queued, queue, session, toggle_queue ] )
+
     if( !row && !closed && !doc ) {
-        if( thread?.error || model.rows.length || model.history.length ) return <Body>
+        // Wait for live session status before concluding a thread is missing (eager fleet may arrive first)
+        if( thread?.error || has_status && ( model.rows.length || model.history.length ) ) return <Body>
             { !desktop && <Back aria-label="Back to threads" to="/threads"><ChevronLeft aria-hidden="true" strokeWidth={ 1.5 } /></Back> }
             <Notice $error role="alert">This thread is not live and not in history. It may have been closed long ago.</Notice>
         </Body>
@@ -717,32 +760,22 @@ export function ThreadView( { thread_id } ) {
 
     const name = row?.name || closed?.name || doc?.name || thread_id
     const heading = display_name( name, session?.title )
-    const agent = session?.agent || closed?.agent
     // The live session is the freshest (a refresh lands there first), then the thread doc
     const summary = session?.summary || doc?.summary || closed?.summary || ``
-    const plan = session?.plan?.length ? session.plan : doc?.plan || []
     // Its stamp follows the same source as the plan itself
     const plan_at = session?.plan?.length ? session.plan_at : doc?.plan_at ?? null
-    const last_reply = session?.last_message || [ ...doc?.entries || [] ].reverse().find( entry => entry.kind === `reply` )?.text || ``
+    const last_reply = session?.last_message || doc_entries.findLast( entry => entry.kind === `reply` )?.text || ``
     const cost = model.cost[ thread_id ]
     const stand_in = row || { thread_id, name, pinned: model.prefs.pins.includes( thread_id ), labels: model.prefs.labels[ thread_id ] || [], session: null }
     const modes = session?.modifiers || []
     const muted = model.prefs.notify[ thread_id ] === `mute`
     const has_note = Boolean( note_of( model.prefs, thread_id ) )
     const unread = Boolean( session?.live && ( session.unread || row?.needs ) )
-    // No live session: the dispatcher-published host queue of the dormant thread
-    const queue = session ? session.queue : doc?.queue || { paused: false, items: [] }
-    // A dormant thread's queue is known once its document loaded (an update reload must not close an open panel early)
-    const queue_known = session ? session.queue.detailed || !session.capabilities.includes( `queue` ) : Boolean( doc )
-    const queued = queue_known && waiting_items( queue ).length > 0
-    // An emptied queue closes its panel, so the next queued item doesn't pop it open again
-    if( queue_open && queue_known && !queued ) set_queue_open( false )
     const tools = doc?.tools || []
     // A live session's own `where` wins even when empty (a paragraph-only summary cleared it)
     const where = session ? session.where || null : doc?.where || null
     // Only a real summary time: thread activity is not a summary update
     const where_at = where?.at || session?.summary_at || null
-    const agent_name = AGENT_NAMES[ agent ] || agent || `The agent`
     const can_report = Boolean( session?.live ) && can( session, `report` )
     const report_label = report.outdated ? `Side chat (outdated)` : `Side chat`
     const where_shown = Boolean( where || summary || plan.length || refresh.available )
@@ -752,17 +785,6 @@ export function ThreadView( { thread_id } ) {
     const open_artifacts = artifacts_shown ? () => set_ui( { artifacts: thread_id } ) : null
     // Opening asks nothing: the chat starts on an editable default question
     const open_report = () => set_modal( `report` )
-    // The running turn's card: plan step and elapsed time
-    const active_index = plan.findIndex( step => step.status === `active` )
-    const live = working ? {
-        agent: agent_name,
-        step: active_index >= 0 ? { index: active_index + 1, total: plan.length, text: plan[ active_index ].text } : null,
-        // Elapsed counts from the prompt that started this turn; last activity moves on every tick of work
-        started_at: turn_start( doc?.entries || [] ) || session?.last_activity_at || null,
-        // The running card's terminal button opens the same sheet as the header's Terminal pill
-        session_id: session?.live ? session.session_id : null,
-        typing: Boolean( session?.live ) && can( session, `typing` ),
-    } : null
 
     // A report being written is polled by this page: updates wait for it to land
     return <Page data-unsaved={ report.status === `pending` || undefined }>
@@ -792,7 +814,7 @@ export function ThreadView( { thread_id } ) {
                         { unread && <Pill $bare aria-label="Mark read" onClick={ () => mark_read( session ) } title="Mark read" type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { /* Phones keep the title readable: Archive and Close stay in ⋯ there */ }
                         { session?.live && desktop && <Pill $bare $danger aria-label="Close" onClick={ () => close( session ) } title="Close" type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
-                        <Popover button={ { title: `Thread actions` } } items={ thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, search: desktop ? null : () => set_modal( `search` ), terminal: false } ) } label="Thread actions" nested />
+                        <Popover button={ { title: `Thread actions` } } items={ () => thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, search: desktop ? null : () => set_modal( `search` ), terminal: false } ) } label="Thread actions" nested />
                     </Actions>
                 </TitleRow>
                 <Meta>
@@ -849,7 +871,7 @@ export function ThreadView( { thread_id } ) {
                     { /* The conversation: oldest first, latest reply last. Keyed by thread so a switch
                         starts a fresh visit (unseen marker, landing); open cards and paging reset with it */ }
                     { doc || last_reply || thread?.error
-                        ? <Timeline drop={ drop } entries={ doc?.entries || [] } fallback={ last_reply } hidden_asks={ hidden_asks } hold={ hold_follow } jump_slot={ jump_slot } key={ thread_id } live={ live } end_search={ () => set_modal( null ) } muted={ effective_muted( model.prefs, model.fleet ) } now={ where?.now || `` } plan={ plan } plan_at={ plan_at } resend={ resend } searching={ modal === `search` } sends={ sends } settled={ !thread?.stale } thread_id={ thread_id } truncated={ Boolean( doc?.truncated ) } />
+                        ? <Timeline drop={ drop } end_search={ end_search } entries={ doc_entries } fallback={ last_reply } hidden_asks={ hidden_asks } hold={ hold_follow } jump_slot={ jump_slot } key={ thread_id } live={ live } muted={ muted_patterns } now={ where?.now || `` } plan={ plan } plan_at={ plan_at } resend={ resend } searching={ modal === `search` } sends={ sends } settled={ !thread?.stale } thread_id={ thread_id } truncated={ Boolean( doc?.truncated ) } />
                         : <Skeleton $height="12rem" /> }
 
                     { /* A dialog on the pane: answer it right here */ }
@@ -881,8 +903,8 @@ export function ThreadView( { thread_id } ) {
                 { queue_open && queued && <QueuePanel close={ () => set_queue_open( false ) } queue={ queue } session={ session } thread_id={ thread_id } /> }
                 <Composer
                     answer={ answer }
-                    chip={ queue_known && <QueueChip open={ queue_open && queued } queue={ queue } session={ session } toggle={ () => set_queue_open( !queue_open ) } /> }
-                    clear_answer={ () => set_ui( { answer: null } ) }
+                    chip={ queue_chip }
+                    clear_answer={ clear_answer }
                     history={ history }
                     key={ thread_id }
                     session={ session }

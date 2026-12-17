@@ -385,6 +385,13 @@ const valid_message = text => {
     return normalized
 }
 
+// Safety window for stat-keyed caches: only trust a matching `(ino, size, mtimeNs)`
+// once mtime is strictly older than this window so back-to-back in-place writes in
+// the same kernel timestamp tick never serve stale data.
+const RACY_MTIME_WINDOW_MS = 50
+const stat_key = details => `${ details.ino }:${ details.size }:${ details.mtimeNs }`
+const stat_mtime_ms = details => Number( details.mtimeNs / 1_000_000n )
+
 /** Reads fresh host-authored session snapshots from the bridge. */
 export class BridgeStore {
 
@@ -394,6 +401,9 @@ export class BridgeStore {
         this.request_ttl_ms = request_ttl_ms
         this.state_dir = state_dir
         this.pending = new Map()
+        this.state_cache = new Map()
+        this.published_cache = new Map()
+        this.usage_cache = null
         this.cleanup_timer = setInterval( () => {
             try {
                 this.cleanup_pending()
@@ -405,44 +415,91 @@ export class BridgeStore {
         this.cleanup_timer.unref()
     }
 
-    read_state_file( filename ) {
+    read_state_entry( filename, now_ms = Date.now() ) {
         const path = join( this.state_dir, filename )
-        const details = lstatSync( path )
-        if( !details.isFile() || details.size > MAX_STATE_BYTES || Date.now() - details.mtimeMs > this.heartbeat_ttl_ms ) return null
+        const details = lstatSync( path, { bigint: true } )
+        const mtime_ms = stat_mtime_ms( details )
+        if( !details.isFile() || Number( details.size ) > MAX_STATE_BYTES || now_ms - mtime_ms > this.heartbeat_ttl_ms ) {
+            this.state_cache.delete( filename )
+            return null
+        }
 
-        return normalize_state( JSON.parse( readFileSync( path, `utf8` ) ) )
+        const key = stat_key( details )
+        const cached = this.state_cache.get( filename )
+        // Only entries cached after the 50ms racy-mtime window enter state_cache,
+        // preventing same-tick in-place test writes from poisoning future reads.
+        if( cached && cached.key === key ) return cached
+
+        const state = normalize_state( JSON.parse( readFileSync( path, `utf8` ) ) )
+        if( !state ) {
+            this.state_cache.delete( filename )
+            return null
+        }
+        const entry = { key, state, summary: state_summary( state ) }
+        if( now_ms - mtime_ms > RACY_MTIME_WINDOW_MS ) this.state_cache.set( filename, entry )
+        else this.state_cache.delete( filename )
+        return entry
     }
 
-    sessions() {
-        const states = readdirSync( this.state_dir, { withFileTypes: true } )
+    read_state_file( filename ) {
+        return this.read_state_entry( filename )?.state ?? null
+    }
+
+    session_entries() {
+        const now_ms = Date.now()
+        const seen = new Set()
+        const entries = readdirSync( this.state_dir, { withFileTypes: true } )
             .filter( entry => entry.isFile() && entry.name.endsWith( `.json` ) && entry.name !== ACCOUNT_USAGE_FILE )
             .flatMap( entry => {
+                seen.add( entry.name )
                 try {
-                    const state = this.read_state_file( entry.name )
-                    return state ? [ state ] : []
+                    const loaded = this.read_state_entry( entry.name, now_ms )
+                    return loaded ? [ loaded ] : []
                 } catch {
+                    this.state_cache.delete( entry.name )
                     return []
                 }
             } )
 
+        for( const name of this.state_cache.keys() ) {
+            if( !seen.has( name ) ) this.state_cache.delete( name )
+        }
+
         // Latest opened first, as `babysit watch` lists them; never-opened ones sink
-        return states.sort( ( first, second ) => ( second.last_opened || 0 ) - ( first.last_opened || 0 )
-            || first.name.localeCompare( second.name ) )
+        return entries.sort( ( first, second ) => ( second.state.last_opened || 0 ) - ( first.state.last_opened || 0 )
+            || first.state.name.localeCompare( second.state.name ) )
+    }
+
+    sessions() {
+        return this.session_entries().map( entry => entry.state )
     }
 
     summaries() {
-        return this.sessions().map( state_summary )
+        return this.session_entries().map( entry => entry.summary )
     }
 
     account_usage() {
         try {
             const path = join( this.state_dir, ACCOUNT_USAGE_FILE )
-            const details = lstatSync( path )
-            const age_ms = Date.now() - details.mtimeMs
-            if( !details.isFile() || details.size > MAX_STATE_BYTES || age_ms > ACCOUNT_USAGE_MAX_AGE_MS ) return null
+            const details = lstatSync( path, { bigint: true } )
+            const now_ms = Date.now()
+            const mtime_ms = stat_mtime_ms( details )
+            const age_ms = now_ms - mtime_ms
+            if( !details.isFile() || Number( details.size ) > MAX_STATE_BYTES || age_ms > ACCOUNT_USAGE_MAX_AGE_MS ) {
+                this.usage_cache = null
+                return null
+            }
 
-            return normalize_account_usage( JSON.parse( readFileSync( path, `utf8` ) ), age_ms )
+            const key = stat_key( details )
+            if( this.usage_cache && this.usage_cache.key === key ) {
+                return normalize_account_usage( this.usage_cache.raw, age_ms )
+            }
+            const raw = JSON.parse( readFileSync( path, `utf8` ) )
+            if( now_ms - mtime_ms > RACY_MTIME_WINDOW_MS ) this.usage_cache = { key, raw }
+            else this.usage_cache = null
+            return normalize_account_usage( raw, age_ms )
         } catch {
+            this.usage_cache = null
             return null
         }
     }
@@ -469,6 +526,11 @@ export class BridgeStore {
 
     session( session_id ) {
         if( !BRIDGE_TOKEN_PATTERN.test( session_id ) ) return null
+        // O(1) direct lookup: state files are named `<session_id>.json`
+        try {
+            const direct = this.read_state_file( `${ session_id }.json` )
+            if( direct?.session_id === session_id ) return direct
+        } catch { /* fall through to full scan if filename differs from session_id */ }
         return this.sessions().find( state => state.session_id === session_id ) || null
     }
 
@@ -839,42 +901,76 @@ export class BridgeStore {
 
     read_published( path, maximum_bytes=MAX_PUBLISHED_BYTES ) {
         try {
-            const details = lstatSync( path )
-            if( !details.isFile() || details.size <= maximum_bytes ) oversized_warned.delete( path )
-            if( !details.isFile() ) return null
-            if( details.size > maximum_bytes ) {
-                // Read on every poll: say it once per file, again only after it was fine in between
-                if( !oversized_warned.has( path ) ) log.warn( `Ignoring ${ basename( path ) }: ${ details.size } bytes is over the ${ maximum_bytes }-byte cap` )
-                oversized_warned.add( path )
+            const details = lstatSync( path, { bigint: true } )
+            const size = Number( details.size )
+            if( !details.isFile() || size <= maximum_bytes ) oversized_warned.delete( path )
+            if( !details.isFile() ) {
+                this.published_cache.delete( path )
                 return null
             }
+            if( size > maximum_bytes ) {
+                // Read on every poll: say it once per file, again only after it was fine in between
+                if( !oversized_warned.has( path ) ) log.warn( `Ignoring ${ basename( path ) }: ${ size } bytes is over the ${ maximum_bytes }-byte cap` )
+                oversized_warned.add( path )
+                this.published_cache.delete( path )
+                return null
+            }
+            const key = stat_key( details )
+            const mtime_ms = stat_mtime_ms( details )
+            const cached = this.published_cache.get( path )
+            if( cached && cached.key === key ) return cached.parsed
+
             const parsed = JSON.parse( readFileSync( path, `utf8` ) )
-            return parsed?.protocol === PROTOCOL ? parsed : null
+            const valid = parsed?.protocol === PROTOCOL ? parsed : null
+            if( Date.now() - mtime_ms > RACY_MTIME_WINDOW_MS ) {
+                if( this.published_cache.size >= 256 ) this.published_cache.clear()
+                this.published_cache.set( path, { key, parsed: valid } )
+            } else {
+                this.published_cache.delete( path )
+            }
+            return valid
         } catch {
             // Gone or unreadable: a later oversize is news again
             oversized_warned.delete( path )
+            this.published_cache.delete( path )
             return null
         }
     }
 
     pending_for( state ) {
-        this.cleanup_pending()
+        // Update only this session's tracked requests here; full request_dir
+        // orphan sweeps run on cleanup_timer and ensure_capacity.
+        const now = Date.now()
         const results = new Map( state.results.map( result => [ result.request_id, result ] ) )
+        const matching = []
 
-        return [ ...this.pending.values() ]
-            .filter( request => request.session_id === state.session_id )
-            .map( request => {
-                const result = results.get( request.request_id )
-                if( result ) request.status = result.status
+        this.pending.forEach( ( request, request_id ) => {
+            if( request.session_id !== state.session_id ) return
+            const result = results.get( request.request_id )
+            if( result ) request.status = result.status
 
-                if( request.status === `pending` && !existsSync( request.request_path ) ) request.status = `claimed`
-
-                return {
-                    message: result?.message,
-                    request_id: request.request_id,
-                    status: request.status,
+            if( request.status === `pending` && !existsSync( request.request_path ) ) request.status = `claimed`
+            if( request.status === `pending` && now - request.created_at > this.request_ttl_ms ) {
+                try {
+                    if( basename( request.request_path ) === request.filename ) unlinkSync( request.request_path )
+                } catch ( error ) {
+                    if( error.code !== `ENOENT` ) log.warn( `Could not remove timed-out bridge request:`, error.message )
                 }
+                request.status = `timed_out`
+            }
+            if( request.status !== `pending` && now - request.created_at > 120_000 ) {
+                this.pending.delete( request_id )
+                return
+            }
+
+            matching.push( {
+                message: result?.message,
+                request_id: request.request_id,
+                status: request.status,
             } )
+        } )
+
+        return matching
     }
 
     cleanup_pending() {

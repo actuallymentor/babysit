@@ -1,18 +1,20 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, Clock, Hourglass, ImagePlus, ListPlus, MessageCircleQuestion, Pencil, Repeat, Send, Sun, X, Zap } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Popover } from './Popover.jsx'
 import { MAX_TEXT_BYTES, UNSAFE_TEXT, can, host_op, message_op, new_request_id, queue_op, upload_image } from '../../modules/data.js'
-import { patch_prefs, refresh_detail, remember_send, set_ui, submit, toast } from '../../modules/store.js'
+import { patch_prefs, refresh_detail, remember_send, select_prefs, set_ui, submit, toast, use_store } from '../../modules/store.js'
 import { read_draft, write_draft } from '../../modules/drafts.js'
 import { AGENT_NAMES, local_input_time, prompt_hint, shortcut_hint } from '../../modules/format.js'
 import { fresh_history, history_draft, history_step, message_history } from '../../modules/history.js'
-import { use_model } from '../../modules/triage.js'
 import { use_draft } from '../../hooks/use_draft.js'
 import { hold_updates } from '../../modules/api.js'
 import { use_coarse } from '../../hooks/use_media.js'
 import { unsnooze } from '../../modules/actions.js'
+
+const UTF8 = new TextEncoder()
+const byte_length = text => text.length * 4 <= MAX_TEXT_BYTES ? text.length : UTF8.encode( text ).length
 
 
 const Form = styled.form`
@@ -138,7 +140,7 @@ const QueueMenu = styled.fieldset`
  * @param {boolean} [props.wakes=false] - Archived thread on a dispatcher that wakes: sending wakes it with the message
  * @param {Object[]} [props.history] - Sent messages `{ text, at }`, any order, for ↑/↓ recall
  */
-export function Composer( { session, thread_id, answer, clear_answer, textarea_ref, chip = null, title, wakes = false, history = [] } ) {
+export const Composer = memo( function Composer( { session, thread_id, answer, clear_answer, textarea_ref, chip = null, title, wakes = false, history = [] } ) {
 
     const coarse = use_coarse()
     const own_ref = useRef( null )
@@ -159,11 +161,13 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
     const browse_ref = useRef( fresh_history() )
     // Sent from this composer: recallable at once, until the server echoes them back
     const [ own_sends, set_own_sends ] = useState( [] )
-    const recallable = message_history( [ ...history, ...own_sends ] )
+    const recallable = useMemo( () => message_history( [ ...history, ...own_sends ] ), [ history, own_sends ] )
     const caret_ref = useRef( null )
     // Stamped when the send started, so a slow response never outranks later messages
     const remember_own = ( sent, at ) => set_own_sends( current => [ ...current, { text: sent, at } ] )
-    const { prefs, fleet } = use_model()
+    const prompts = use_store( state => select_prefs( state ).prompts )
+    const last_prompt = use_store( state => select_prefs( state ).last_prompt )
+    const has_prompts_feature = use_store( state => Boolean( state.snapshot?.fleet?.host_features?.includes( `prompts` ) ) )
 
     // While browsing, the stored draft is the stashed one, never a recalled message
     useEffect( () => write_draft( thread_id, history_draft( browse_ref.current, text ) ), [ thread_id, text ] )
@@ -184,7 +188,7 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
         caret_ref.current = null
     }, [ text ] )
 
-    const bytes = new TextEncoder().encode( text ).length
+    const bytes = byte_length( text )
     const unsafe = UNSAFE_TEXT.test( text )
     const uploading = attachments.some( attachment => !attachment.id && !attachment.error )
     const valid = text.trim().length > 0 && bytes <= MAX_TEXT_BYTES && !unsafe && !uploading && !sending
@@ -305,10 +309,9 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
 
     // Saved prompts: send the body as-is like Send would (archived wakes, closed queues
     // for idle) and make it the default. The composer's own text is left alone
-    const { prompts } = prefs
-    const current_prompt = prompts.find( prompt => prompt.id === prefs.last_prompt ) || prompts[0]
+    const current_prompt = prompts.find( prompt => prompt.id === last_prompt ) || prompts[0]
     // Older dispatchers reject the prompts prefs keys: hide the feature there
-    const can_quick = !answer && fleet?.host_features?.includes( `prompts` ) && ( live || wakes || can_queue )
+    const can_quick = !answer && has_prompts_feature && ( live || wakes || can_queue )
     // One prompt in flight at a time: a double tap must not send it twice
     const [ quick_busy, set_quick_busy ] = useState( false )
     const quick_ref = useRef( false )
@@ -442,4 +445,4 @@ export function Composer( { session, thread_id, answer, clear_answer, textarea_r
 
     </Form>
 
-}
+} )

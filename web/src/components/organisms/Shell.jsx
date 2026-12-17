@@ -11,9 +11,9 @@ import { Overlays } from './Overlays.jsx'
 import { SectionRail } from './SectionRail.jsx'
 import { Settings } from './Settings.jsx'
 import { ThreadList } from './ThreadList.jsx'
-import { use_model } from '../../modules/triage.js'
+import { select_model } from '../../modules/triage.js'
 import { is_system_stale, server_load_summary } from '../../modules/usage.js'
-import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
+import { get_state, patch_prefs, select_prefs, set_ui, use_store } from '../../modules/store.js'
 import { use_clock } from '../../hooks/use_clock.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { use_app_signals, use_shortcuts, use_snooze_wake } from '../../hooks/use_shell.js'
@@ -208,6 +208,23 @@ function StaleBar() {
     </Stale>
 }
 
+/** Phone settings gear with optional warm/hot host load dot (isolated from Shell re-renders). */
+function PhoneGear( { open_settings } ) {
+    const system = use_store( state => state.snapshot?.system || null )
+    const system_stale = use_clock( at => is_system_stale( system, at ) )
+    const server_load = server_load_summary( system, system_stale ? Infinity : 0 )
+    const phone_alert = server_load?.loaded
+        ? `Server load ${ server_load.level }: ${ server_load.tightest.label } ${ Math.round( server_load.tightest.percent ) }%`
+        : null
+    return <GearWrap>
+        <Button $bare $icon aria-describedby={ phone_alert ? `phone-load-status` : undefined } aria-label="Settings" onClick={ open_settings } title={ phone_alert ? `Settings · ${ phone_alert }` : `Settings` } type="button"><Gear aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+        { phone_alert && <>
+            <LoadDot $level={ server_load.level } aria-hidden="true" data-phone-load-dot />
+            <span className="visually-hidden" id="phone-load-status">{ phone_alert }</span>
+        </> }
+    </GearWrap>
+}
+
 /**
  * The app shell. Desktop: sidebar (one header row: logo · search · new; then
  * triage + threads; a footer with usage and the settings gear), collapsible
@@ -225,31 +242,22 @@ export function Shell( { menu, children } ) {
     use_snooze_wake()
 
     const desktop = use_desktop()
-    const model = use_model()
+    // Narrow primitive selectors keep Shell from re-rendering on every snapshot tick
+    const rail = use_store( state => select_prefs( state ).view.rail )
+    const needs = use_store( state => select_model( state ).needs.length )
     const search_open = use_search_open()
     const thread_match = useMatch( `/t/:thread_id` )
     const threads_tab = Boolean( useMatch( `/threads` ) )
-    const { rail } = model.prefs.view
-    const needs = model.needs.length
-    const system_stale = use_clock( at => is_system_stale( model.system, at ) )
-    const server_load = server_load_summary( model.system, system_stale ? Infinity : 0 )
     const new_thread = prefill => set_ui( { sheet: prefill || {} } )
     const open_settings = () => set_ui( { settings: `appearance` } )
-    const phone_alert = !desktop && server_load?.loaded
-        ? `Server load ${ server_load.level }: ${ server_load.tightest.label } ${ Math.round( server_load.tightest.percent ) }%`
-        : null
-    const gear = <Button $bare $icon aria-describedby={ phone_alert ? `phone-load-status` : undefined } aria-label="Settings" onClick={ open_settings } title={ phone_alert ? `Settings · ${ phone_alert }` : `Settings` } type="button"><Gear aria-hidden="true" strokeWidth={ 1.5 } /></Button>
-    const phone_gear = <GearWrap>
-        { gear }
-        { phone_alert && <>
-            <LoadDot $level={ server_load.level } aria-hidden="true" data-phone-load-dot />
-            <span className="visually-hidden" id="phone-load-status">{ phone_alert }</span>
-        </> }
-    </GearWrap>
+    const gear = <Button $bare $icon aria-label="Settings" onClick={ open_settings } title="Settings" type="button"><Gear aria-hidden="true" strokeWidth={ 1.5 } /></Button>
     const new_button = <Button $bare $icon aria-label="New thread (c)" onClick={ () => new_thread() } title="New thread (c)" type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></Button>
 
     // Only the edge handle folds or unfolds the sidebar
-    const toggle_rail = () => patch_prefs( { view: { ...model.prefs.view, rail: !rail } } )
+    const toggle_rail = () => {
+        const { view } = select_prefs( get_state() )
+        patch_prefs( { view: { ...view, rail: !view.rail } } )
+    }
 
     // A filter nobody can see must not keep narrowing the rail's flyouts, however the rail was entered
     const rail_showing = desktop && rail
@@ -299,7 +307,7 @@ export function Shell( { menu, children } ) {
         { in_thread ? <div /> : <TopBar>
             { /* Threads tab: search sits beside the gear and replaces the brand while open */ }
             { threads_tab && search_open ? <SearchField /> : <Brand to="/"><img alt="" src="/icon.svg" />Babysit</Brand> }
-            <span style={ { display: `flex`, gap: `0.5rem` } }>{ threads_tab && !search_open && <SearchButton /> }{ phone_gear }</span>
+            <span style={ { display: `flex`, gap: `0.5rem` } }>{ threads_tab && !search_open && <SearchButton /> }<PhoneGear open_settings={ open_settings } /></span>
         </TopBar> }
         <StaleBar />
         <PhoneMain $thread={ in_thread }>{ children }</PhoneMain>

@@ -4,7 +4,7 @@ import { Columns3, CornerDownLeft, FolderGit2, Gauge, Keyboard, PanelLeft, Plus,
 import styled from 'styled-components'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
-import { glyph_state, matches, use_model } from '../../modules/triage.js'
+import { glyph_state, row_matcher, use_model } from '../../modules/triage.js'
 import { get_state, patch_prefs, set_ui } from '../../modules/store.js'
 import { use_draft } from '../../hooks/use_draft.js'
 import { MAC } from '../../modules/format.js'
@@ -76,12 +76,16 @@ export function Palette() {
         { id: `help`, icon: Keyboard, label: `Keyboard shortcuts`, hint: `?`, run: () => set_ui( { help: true } ) },
     ], [ current, view ] )
 
-    const words = query.toLowerCase()
-    const results = [
-        ...commands.filter( command => !words || command.label.toLowerCase().includes( words ) ),
-        ...model.rows.filter( row => matches( row, query ) ).map( row => ( { id: `jump-${ row.thread_id }`, row, label: row.name, hint: row.repo, run: () => navigate( `/t/${ row.thread_id }` ) } ) ),
-        ...words ? model.history.filter( thread => ( thread.name || `` ).toLowerCase().includes( words ) ).slice( 0, 5 ).map( thread => ( { id: `history-${ thread.thread_id }`, glyph: thread.archived ? `archived` : `closed`, label: thread.name, hint: thread.archived ? `archived` : `closed`, run: () => navigate( `/t/${ thread.thread_id }` ) } ) ) : [],
-    ].slice( 0, 60 )
+    const results = useMemo( () => {
+        const words = query.toLowerCase()
+        // Compile query once instead of per row
+        const match = row_matcher( query )
+        return [
+            ...commands.filter( command => !words || command.label.toLowerCase().includes( words ) ),
+            ...model.rows.filter( match ).map( row => ( { id: `jump-${ row.thread_id }`, row, label: row.name, hint: row.repo, run: () => navigate( `/t/${ row.thread_id }` ) } ) ),
+            ...words ? model.history.filter( thread => ( thread.name || `` ).toLowerCase().includes( words ) ).slice( 0, 5 ).map( thread => ( { id: `history-${ thread.thread_id }`, glyph: thread.archived ? `archived` : `closed`, label: thread.name, hint: thread.archived ? `archived` : `closed`, run: () => navigate( `/t/${ thread.thread_id }` ) } ) ) : [],
+        ].slice( 0, 60 )
+    }, [ commands, model.rows, model.history, query, navigate ] )
     const selected = Math.min( index, results.length - 1 )
 
     const run = result => {
@@ -119,7 +123,7 @@ export function Palette() {
         <ul id="palette-results" role="listbox">
             { results.map( ( result, position ) => {
                 const Icon = result.icon
-                return <li aria-selected={ position === selected } id={ `palette-${ result.id }` } key={ result.id } onClick={ () => run( result ) } onMouseMove={ () => set_index( position ) } role="option">
+                return <li aria-selected={ position === selected } id={ `palette-${ result.id }` } key={ result.id } onClick={ () => run( result ) } onPointerEnter={ () => set_index( position ) } role="option">
                     { result.row ? <StatusGlyph state={ glyph_state( result.row ) } /> : result.glyph ? <StatusGlyph state={ result.glyph } /> : <Icon aria-hidden="true" strokeWidth={ 1.5 } /> }
                     <span>{ result.label }</span>
                     { result.hint && <small>{ result.hint }</small> }

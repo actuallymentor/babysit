@@ -74,16 +74,18 @@ export const plan_docker_prune = async ( {
     const { containers: saved_containers, images: saved_images } = saved_resources( sessions_dir )
     const docker = docker_runner( run_command, command_prefix )
 
-    // Enumerate before deleting anything; a failed Docker inspection must not
-    // turn missing state into permission to remove a recovery resource.
-    const stopped = lines( await docker( [
-        `container`, `ls`, `--all`,
-        `--filter`, `status=created`, `--filter`, `status=exited`, `--filter`, `status=dead`,
-        `--no-trunc`, `--format`, `{{.ID}}\t{{.Names}}\t{{.Image}}`,
-    ] ) )
-        .map( row => row.split( `\t` ) )
-    const image_rows = lines( await docker( [ `image`, `ls`, `--all`, `--no-trunc`, `--format`, `{{.ID}}\t{{.Size}}\t{{.Repository}}\t{{.Tag}}` ] ) )
-        .map( row => row.split( `\t` ) )
+    // Enumerate containers and images concurrently before deleting anything; a
+    // failed Docker inspection must not turn missing state into delete permission.
+    const [ stopped_raw, images_raw ] = await Promise.all( [
+        docker( [
+            `container`, `ls`, `--all`,
+            `--filter`, `status=created`, `--filter`, `status=exited`, `--filter`, `status=dead`,
+            `--no-trunc`, `--format`, `{{.ID}}\t{{.Names}}\t{{.Image}}`,
+        ] ),
+        docker( [ `image`, `ls`, `--all`, `--no-trunc`, `--format`, `{{.ID}}\t{{.Size}}\t{{.Repository}}\t{{.Tag}}` ] ),
+    ] )
+    const stopped = lines( stopped_raw ).map( row => row.split( `\t` ) )
+    const image_rows = lines( images_raw ).map( row => row.split( `\t` ) )
     if( stopped.some( ( [ id, name ] ) => !id || !name ) ) {
         throw new Error( `Docker container listing unreadable; cleanup skipped.` )
     }
@@ -166,23 +168,32 @@ export const prune_unused_docker = async ( {
     let removed_containers = 0
     let removed_images = 0
 
-    for( const { id } of containers ) {
+    // Remove stopped containers and unused images with bounded concurrency
+    const run_bounded = async ( items, concurrency, worker ) => {
+        let cursor = 0
+        const lanes = Array.from( { length: Math.min( concurrency, items.length ) }, async () => {
+            while( cursor < items.length ) await worker( items[ cursor++ ] )
+        } )
+        await Promise.all( lanes )
+    }
+
+    await run_bounded( containers, 4, async ( { id } ) => {
         try {
             await docker( [ `container`, `rm`, id ], 2 * 60_000 )
             removed_containers++
         } catch {
             // Another process may have restarted or removed this container.
         }
-    }
+    } )
 
-    for( const { id } of images ) {
+    await run_bounded( images, 4, async ( { id } ) => {
         try {
             await docker( [ `image`, `rm`, id ], 2 * 60_000 )
             removed_images++
         } catch {
             // Docker keeps images used by containers or multiple tags.
         }
-    }
+    } )
 
     // No network prune: Babysit creates no networks, so any unused one belongs
     // to another project. The build cache is the one host-wide part (BuildKit

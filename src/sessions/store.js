@@ -163,6 +163,15 @@ export const update_session = ( babysit_id, updates, { directory = SESSIONS_DIR,
 
 }
 
+// Stat-keyed cache for inspect_stored_sessions(). Each entry is validated by
+// `(ino, size, mtimeNs)` AND a 50ms racy-mtime safety window so back-to-back
+// in-place overwrites within a single filesystem timestamp tick never return stale data.
+const SESSION_CACHE = new Map()
+const RACY_MTIME_WINDOW_MS = 50
+
+const stat_key = entry => `${ entry.ino }:${ entry.size }:${ entry.mtimeNs }`
+const stat_mtime_ms = entry => Number( entry.mtimeNs / 1_000_000n )
+
 /**
  * Inspect stored session files while retaining record mtimes and malformed-file details.
  * Destructive maintenance uses invalid_files to fail closed instead of silently
@@ -177,14 +186,40 @@ export const inspect_stored_sessions = ( { directory = SESSIONS_DIR } = {} ) => 
     else mkdirSync( directory, { recursive: true } )
 
     const files = readdirSync( directory ).filter( file => file.endsWith( `.json` ) )
+    const now_ms = Date.now()
+    let dir_cache = SESSION_CACHE.get( directory )
+    if( !dir_cache ) {
+        dir_cache = new Map()
+        SESSION_CACHE.set( directory, dir_cache )
+    }
+
+    const seen_paths = new Set()
     const invalid_files = []
-    const records = files.flatMap( file => {
+    const items = []
+
+    for( const file of files ) {
         const path = join( directory, file )
+        seen_paths.add( path )
 
         try {
-            const entry = lstatSync( path )
+            const entry = lstatSync( path, { bigint: true } )
             if( entry.isSymbolicLink() || !entry.isFile() ) {
                 throw new Error( `Session record must be a regular file` )
+            }
+
+            const key = stat_key( entry )
+            const mtime_ms = stat_mtime_ms( entry )
+            const cached = dir_cache.get( path )
+            // Only entries cached after the 50ms racy-mtime window are stored in dir_cache,
+            // guaranteeing back-to-back same-tick in-place overwrites can never poison the cache.
+            if( cached && cached.key === key ) {
+                items.push( {
+                    session: structuredClone( cached.session ),
+                    path,
+                    updated_at: cached.updated_at,
+                    started_at_ms: cached.started_at_ms,
+                } )
+                continue
             }
 
             const session = JSON.parse( readFileSync( path, `utf-8` ) )
@@ -195,14 +230,28 @@ export const inspect_stored_sessions = ( { directory = SESSIONS_DIR } = {} ) => 
                 throw new Error( `Session id must match its filename` )
             }
 
-            const updated_at = entry.mtime.toISOString()
-            return [ { session, path, updated_at } ]
+            const updated_at = new Date( mtime_ms ).toISOString()
+            const started_at_ms = session_started_at_ms( session )
+            if( now_ms - mtime_ms > RACY_MTIME_WINDOW_MS ) {
+                dir_cache.set( path, { key, session: structuredClone( session ), updated_at, started_at_ms } )
+            } else {
+                dir_cache.delete( path )
+            }
+            items.push( { session, path, updated_at, started_at_ms } )
         } catch {
+            dir_cache.delete( path )
             invalid_files.push( path )
-            return []
         }
-    } ).sort( ( a, b ) => session_started_at_ms( b.session ) - session_started_at_ms( a.session ) )
+    }
 
+    // Evict removed session files from the directory cache
+    for( const path of dir_cache.keys() ) {
+        if( !seen_paths.has( path ) ) dir_cache.delete( path )
+    }
+    if( !dir_cache.size ) SESSION_CACHE.delete( directory )
+
+    items.sort( ( a, b ) => b.started_at_ms - a.started_at_ms )
+    const records = items.map( ( { session, path, updated_at } ) => ( { session, path, updated_at } ) )
     return { records, invalid_files }
 
 }

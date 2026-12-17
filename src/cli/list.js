@@ -1,7 +1,7 @@
 import { list_sessions } from '../tmux/session.js'
 import { list_stored_sessions } from '../sessions/store.js'
 import { capture_pane } from '../tmux/capture.js'
-import { agent_status } from '../babysit/activity.js'
+import { agent_activity, agent_status } from '../babysit/activity.js'
 import { observe_pane } from '../agents/screen_view.js'
 import { cached_usage, format_cpu, format_memory, host_cpu_percent } from '../docker/stats.js'
 import { paint } from '../utils/color.js'
@@ -167,6 +167,20 @@ export const observe_session_activity = async ( sessions, stored_sessions, {
     const sample = session => sample_pane( session, capture, by_tmux.get( session.name )?.agent )
 
     const before = await Promise.all( sessions.map( sample ) )
+
+    // Explicit pane controls (interrupt hint, approval dialog, known footer) are
+    // decisive on the first capture — compute once per pane and skip the 1s wait
+    // when every live pane already has a decisive status.
+    const first_status = sessions.map( ( session, index ) => {
+        if( session.exited ) return `exited`
+        if( before[ index ] === null ) return `unknown`
+        return agent_activity( before[ index ], by_tmux.get( session.name )?.agent )
+    } )
+
+    if( first_status.every( status => status !== null ) ) {
+        return sessions.map( ( session, index ) => ( { ...session, agent_status: first_status[ index ] } ) )
+    }
+
     await wait( 1_000 )
     const after = await Promise.all( sessions.map( sample ) )
 

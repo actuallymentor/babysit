@@ -5,6 +5,14 @@ const MAX_BUFFERED_BYTES = 1_048_576
 
 const frame = ( event, data ) => `event: ${ event }\ndata: ${ JSON.stringify( data ) }\n\n`
 
+// Semantic fingerprint of an overview excluding per-second `updated_at` heartbeats
+// so idle monitor heartbeats do not broadcast no-op SSE `sessions` frames every second.
+const overview_signature = overview => JSON.stringify( {
+    sessions: ( overview.sessions || [] ).map( s => ( { ...s, updated_at: null } ) ),
+    usage: overview.usage,
+    views: overview.views,
+} )
+
 /**
  * Server-sent events over timer polling (no fs.watch: bind mounts and Docker
  * Desktop drop inotify events). One shared poll serves every client and
@@ -53,12 +61,13 @@ export class StreamHub {
         } )
 
         const overview = this.bridge.overview()
+        const sig = overview_signature( overview )
 
         const client = {
             checked_at: Date.now(),
             last_write: Date.now(),
             response,
-            sent: { host: this.bridge.host_markers(), sessions: this.bridge.sessions_marker(), threads: this.thread_markers() },
+            sent: { host: this.bridge.host_markers(), sessions: this.bridge.sessions_marker(), sessions_sig: sig, threads: this.thread_markers() },
             still_valid,
         }
         this.clients.add( client )
@@ -124,10 +133,18 @@ export class StreamHub {
             const host = this.bridge.host_markers()
             const clients = [ ...this.clients ]
 
-            // Parsed at most once per tick, however many clients are behind
-            const sessions_frame = clients.some( client => client.sent.sessions !== marker )
-                ? frame( `sessions`, this.bridge.overview() )
-                : null
+            // Parsed at most once per tick, however many clients are behind.
+            // Suppress broadcasts when only `updated_at` heartbeat timestamps moved.
+            let overview = null
+            let sig = null
+            let sessions_frame = null
+            if( clients.some( client => client.sent.sessions !== marker ) ) {
+                overview = this.bridge.overview()
+                sig = overview_signature( overview )
+                if( clients.some( client => client.sent.sessions_sig !== sig ) ) {
+                    sessions_frame = frame( `sessions`, overview )
+                }
+            }
             const threads = this.thread_markers()
 
             for( const client of clients ) {
@@ -135,8 +152,11 @@ export class StreamHub {
 
                 if( client.sent.sessions !== marker ) {
                     client.sent.sessions = marker
-                    this.write( client, sessions_frame )
-                    wrote = true
+                    if( client.sent.sessions_sig !== sig ) {
+                        client.sent.sessions_sig = sig
+                        this.write( client, sessions_frame )
+                        wrote = true
+                    }
                 }
 
                 const changed = Object.fromEntries( Object.entries( host ).filter( ( [ name, value ] ) => client.sent.host[ name ] !== value ) )

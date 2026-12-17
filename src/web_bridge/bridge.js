@@ -54,6 +54,9 @@ const CONTAINER_REFRESH_MS = 15_000
 const ACCOUNT_USAGE_CHECK_MS = 60_000
 // One tmux listing per this long feeds the watch-style fields (recency, unread, idle list)
 const LISTING_REFRESH_MS = 2_000
+// Idle state-file heartbeat cap: skips redundant 64 KB atomic rewrites while
+// staying safely below even the 3s heartbeat TTL used in web-bridge E2E tests.
+const STATE_HEARTBEAT_MS = 2_000
 
 // The `babysit watch` shortcuts a web request may trigger: space, e, f, r and rr
 const ACTIONS = new Set( [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ] )
@@ -647,7 +650,24 @@ export const create_web_bridge = ( {
 
     // A detached child finishing after close() must not resurrect the state file
     let closed = false
-    const write_state = () => closed || write_atomic_json( state_path, state_value() )
+    let last_written_at = -Infinity
+    let last_written_body = null
+    const write_state = ( { force = true } = {} ) => {
+        if( closed ) return true
+        const doc = state_value()
+        // Compare semantic state (everything except the moving heartbeat timestamp)
+        // so idle ticks don't rewrite a 64 KB state file every second.
+        const semantic = JSON.stringify( { ...doc, updated_at: null } )
+        const now_ms = now_fn()
+        if( !force && semantic === last_written_body && now_ms - last_written_at < STATE_HEARTBEAT_MS ) {
+            return true
+        }
+        const wrote = write_atomic_json( state_path, doc )
+        // Record last-written markers only after the atomic write succeeds
+        last_written_body = semantic
+        last_written_at = now_ms
+        return wrote
+    }
 
     const publish_result = ( request_id, status, message ) => {
         results.push( {
@@ -863,7 +883,7 @@ export const create_web_bridge = ( {
                 attachment = `unknown`
             }
 
-            write_state()
+            write_state( { force: false } )
         },
 
         /**

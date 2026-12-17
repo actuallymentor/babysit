@@ -1,4 +1,6 @@
 import { spawn, execSync } from 'child_process'
+import { accessSync, constants, statSync } from 'fs'
+import { delimiter, join } from 'path'
 import { log } from './log.js'
 
 /**
@@ -127,13 +129,33 @@ export const run_sync = ( cmd, { timeout_ms = undefined } = {} ) => {
 }
 
 /**
- * Check if a command exists on PATH
- * @param {string} cmd - The command name
+ * Check if a command exists on PATH without spawning a subshell.
+ * Supports explicit paths containing `/`, verifies regular files (not dirs),
+ * and reads live `process.env.PATH` so PATH updates take effect immediately.
+ * @param {string} cmd - The command name or path
  * @returns {boolean}
  */
 export const command_exists = ( cmd ) => {
 
-    return run_sync( `command -v ${ cmd }` ) !== null
+    if( typeof cmd !== `string` || !cmd ) return false
+
+    const is_executable_file = candidate => {
+        try {
+            if( !statSync( candidate ).isFile() ) return false
+            accessSync( candidate, constants.X_OK )
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    if( cmd.includes( `/` ) ) return is_executable_file( cmd )
+
+    const dirs = ( process.env.PATH || `` ).split( delimiter ).filter( Boolean )
+    for( const dir of dirs ) {
+        if( is_executable_file( join( dir, cmd ) ) ) return true
+    }
+    return false
 
 }
 

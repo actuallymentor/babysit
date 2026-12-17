@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { open_search } from '../components/molecules/SidebarSearch.jsx'
 import { mark_read } from '../modules/actions.js'
 import { get_state, set_state, set_ui, start_live, use_store } from '../modules/store.js'
-import { select_model, use_model } from '../modules/triage.js'
+import { select_model } from '../modules/triage.js'
 import { MAC } from '../modules/format.js'
 
 /** Thread the keyboard acts on: the open one, else the list cursor. */
@@ -147,11 +147,19 @@ const MAX_TIMER = 2 ** 31 - 1
  * keyed on the tick too, as prefs keep their identity across one. A tab
  * coming back (sleep, throttled timers) re-derives right away.
  */
+const select_next_snooze = state => {
+    const { rows } = select_model( state )
+    let soonest = null
+    for( const row of rows ) {
+        if( row.snoozed && ( soonest === null || row.snoozed < soonest ) ) soonest = row.snoozed
+    }
+    return soonest
+}
+
 export const use_snooze_wake = () => {
-    const { rows } = use_model()
+    // Narrow primitive selector keeps Shell from re-rendering on every snapshot tick
+    const at = use_store( select_next_snooze )
     const tick = use_store( state => state.wake_tick )
-    const wakes = rows.map( row => row.snoozed ).filter( Boolean )
-    const at = wakes.length ? Math.min( ...wakes ) : null
 
     useEffect( () => {
         if( !at ) return
@@ -160,7 +168,11 @@ export const use_snooze_wake = () => {
     }, [ at, tick ] )
 
     useEffect( () => {
-        const back = () => document.visibilityState === `visible` && set_state( { wake_tick: get_state().wake_tick + 1 } )
+        const back = () => {
+            if( document.visibilityState !== `visible` ) return
+            // Skip waking when nothing is snoozed so tab switches don't rebuild the whole model
+            if( select_next_snooze( get_state() ) !== null ) set_state( { wake_tick: get_state().wake_tick + 1 } )
+        }
         document.addEventListener( `visibilitychange`, back )
         return () => document.removeEventListener( `visibilitychange`, back )
     }, [] )
