@@ -2,9 +2,10 @@
 
 ## 2.57.0 — 2026-12-17
 
-Share artifacts publicly from the terminal.
+Share artifacts publicly from the terminal, or straight from the thread's artifact card. Web 0.83.0.
 
 ### Added
+- Web: the artifact card in a thread has a share button (globe): Make public on a private artifact, the live link once shared. Same review dialog as the viewer
 - `babysit share`: list artifacts with their public links; `babysit share <n|id> [--for 24h|7d|30d]` makes one public after showing its files (warns on secret-looking names) and asking y/N on a terminal, every time (no `--yes`); `babysit share revoke <n|id>` asks too, then takes the link down. The list ends with every live public link. Host only: refused inside managed sessions (and by the in-container helper), so agents cannot publish their own work
 - Share and revoke events in thread journals say when they came from the terminal
 

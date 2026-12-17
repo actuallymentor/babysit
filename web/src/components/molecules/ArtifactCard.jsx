@@ -1,9 +1,9 @@
 import { AppWindow, Check, Download, FileText, Globe, MessageCircleQuestion } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
-import { artifact_status, artifact_url, artifacts_on, download_url, kind_size } from '../../modules/artifacts.js'
+import { artifact_status, artifact_url, artifacts_on, download_url, kind_size, public_of } from '../../modules/artifacts.js'
 import { clock } from '../../modules/format.js'
-import { set_ui } from '../../modules/store.js'
+import { set_ui, use_store } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
 
 // ── Status chip ─────────────────────────────────────────────────────
@@ -80,7 +80,8 @@ const Item = styled.li`
 
 /**
  * A published artifact in the thread's stream: title, kind and size, Open
- * (a new tab), Open here (the in-app viewer) and Download. Its live record decides the state: deleted
+ * (a new tab), Open here (the in-app viewer), Download, and Make public
+ * (write role; also on a closed thread, a public copy outlives it). Its live record decides the state: deleted
  * ones stay as a muted line, a closed thread's say how to get them back.
  * @param {Object} props
  * @param {Object} props.entry - Journal entry `{ kind: 'artifact', text, at, meta: { artifact_id, kind, entry, bytes } }`
@@ -88,12 +89,15 @@ const Item = styled.li`
  */
 export function ArtifactCard( { entry, unseen, node } ) {
     const model = use_model()
+    const write = use_store( state => state.role ) === `write`
     if( !artifacts_on( model.fleet ) ) return null
 
     const artifact = model.artifacts.find( candidate => candidate.id === entry.meta?.artifact_id )
     // The journal remembers what was published even once the record is gone
     const shown = artifact || { title: entry.text || `Untitled`, kind: entry.meta?.kind, bytes: entry.meta?.bytes }
     const state = !artifact ? `deleted` : !artifact.serving ? `closed` : `live`
+    const { link, outdated } = public_of( artifact, model.public_links )
+    const share = link && !outdated ? `Public link` : outdated ? `Update public copy` : `Make public`
 
     return <Item aria-label={ `Artifact: ${ shown.title }` } data-artifact={ entry.meta?.artifact_id } data-node={ node } data-state={ state } data-unseen={ unseen }>
         <span aria-hidden="true"><ArtifactIcon kind={ shown.kind } /></span>
@@ -106,11 +110,15 @@ export function ArtifactCard( { entry, unseen, node } ) {
                 { artifact && <ArtifactStatus artifact={ artifact } /> }
             </small>
         </div>
-        { state === `live` && <div>
+        { ( state === `live` || artifact && write ) && <div>
             { /* Open defaults to a new tab; the in-app viewer (and its Submit for asks) stays one tap away */ }
-            <Button $quiet as="a" href={ artifact_url( artifact ) } rel="noopener" target="_blank">Open</Button>
-            <Button $bare $icon aria-label="Open here" onClick={ () => set_ui( { artifact: artifact.id } ) } title="Open here" type="button"><AppWindow aria-hidden="true" strokeWidth={ 1.5 } /></Button>
-            <Button $bare $icon aria-label="Download" as="a" download href={ download_url( artifact ) } title="Download"><Download aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+            { state === `live` && <>
+                <Button $quiet as="a" href={ artifact_url( artifact ) } rel="noopener" target="_blank">Open</Button>
+                <Button $bare $icon aria-label="Open here" onClick={ () => set_ui( { artifact: artifact.id } ) } title="Open here" type="button"><AppWindow aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+                <Button $bare $icon aria-label="Download" as="a" download href={ download_url( artifact ) } title="Download"><Download aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+            </> }
+            { /* Same confirm dialog as the viewer's: review files + expiry, or the live link to copy */ }
+            { write && <Button $bare $icon aria-label={ share } data-share onClick={ () => set_ui( { publicize: artifact.id } ) } title={ share } type="button"><Globe aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
         </div> }
     </Item>
 }

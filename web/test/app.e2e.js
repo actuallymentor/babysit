@@ -982,6 +982,27 @@ try {
         await no_dialog( `Density options` )
     } )
 
+    await step( `artifacts: the stream card shares too — Make public on a private one, Public link once shared`, async () => {
+        await go( page, `/t/th-ask` )
+        const share_of = id => `[aria-label="Timeline"] li[data-artifact="${ id }"] [data-share]`
+
+        // Private page: the same review dialog as the viewer's
+        await page.waitForSelector( share_of( PAGE ) )
+        assert.equal( await page.$eval( share_of( PAGE ), button => button.getAttribute( `aria-label` ) ), `Make public` )
+        await page.click( share_of( PAGE ) )
+        await page.waitForSelector( `dialog[open][aria-label="Make public"]` )
+        assert.match( await text_of( page, `dialog[open][aria-label="Make public"]` ), /index\.html/ )
+        await close_dialog( `Make public` )
+        await no_dialog( `Make public` )
+
+        // Already public: the card opens the live link
+        assert.equal( await page.$eval( share_of( CSV ), button => button.getAttribute( `aria-label` ) ), `Public link` )
+        await page.click( share_of( CSV ) )
+        await page.waitForSelector( `dialog[open][aria-label="Public link"] [data-public-link]` )
+        await close_dialog( `Public link` )
+        await no_dialog( `Public link` )
+    } )
+
     await step( `settings: Public links lists live links; Revoke confirms and posts`, async () => {
         await go( page, `/` )
         await page.click( `[aria-label="Settings"]` )
