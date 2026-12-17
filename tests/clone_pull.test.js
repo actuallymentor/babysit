@@ -289,6 +289,33 @@ describe( `clone creation pulls the source branch`, () => {
         expect( git( source, [ `rev-parse`, `HEAD` ] ) ).toBe( head )
     } )
 
+    it( `fast-forwards when upstream turns a tracked file into a directory`, () => {
+        commit( source, `foo`, `file\n` )
+        git( source, [ `push`, `-q` ] )
+        git( upstream, [ `pull`, `-q` ] )
+        git( upstream, [ `rm`, `-q`, `foo` ] )
+        mkdirSync( join( upstream, `foo` ) )
+        push_upstream_change( `foo/bar.txt`, `nested\n` )
+
+        clone()
+
+        expect( warnings ).toEqual( [] )
+        expect( readFileSync( join( source, `foo`, `bar.txt` ), `utf8` ) ).toBe( `nested\n` )
+    } )
+
+    it( `skips shallow repositories`, () => {
+        push_upstream_change()
+        writeFileSync( join( source, `.git`, `shallow` ), `${ git( source, [ `rev-parse`, `HEAD` ] ) }\n` )
+        clones_locally( /shallow/ )
+    } )
+
+    it( `skips repos whose own config defines a filter driver`, () => {
+        push_upstream_change()
+        git( source, [ `config`, `filter.x.clean`, `cat` ] )
+        clones_locally( /attribute filters/ )
+        expect( existsSync( join( source, `b.txt` ) ) ).toBe( false )
+    } )
+
     it( `gives up on a busy source lock`, () => {
         const release = try_source_pull_lock( clones_dir, source )
         try {
