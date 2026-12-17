@@ -2,12 +2,13 @@
 
 ## 2.59.1 — 2026-12-17
 
-Clones no longer fail when the source can't be updated.
+Clones no longer fail when the source can't be updated, and the update never runs programs from the repo's own git config.
 
 ### Fixed
-- Clone: updating the source branch before cloning is best effort. A fetch that fails (offline, no credentials), diverged history, colliding local edits, a merge in progress or a busy pull lock now prints a warning and clones from local history; the source is still left untouched. In 2.59.0 any of these aborted the clone, so repos whose ssh key wasn't reachable from the host could not start clone sessions at all
-- Clone: an ssh command configured inside a session container (`core.sshCommand = ssh -i /workspace/.ssh_key`) now works for the host-side fetch: `/workspace` paths map to the source repo. Git's own precedence (`GIT_SSH_COMMAND`, `core.sshCommand`, `GIT_SSH`) is kept, and ssh commands get `BatchMode=yes` and a 15 s connect timeout after the user's own options, so they never prompt
-- Clone: warnings show the line that says what failed (`Permission denied (publickey)`) instead of an ssh `Warning:` line that comes before it
+- Clone: updating the source branch before cloning is best effort. Any failure (offline, no credentials, diverged history, colliding local edits, a merge in progress, a busy or locked ref) prints a warning and the clone starts from local history. In 2.59.0 these aborted the clone, so a repo whose ssh key the host couldn't reach could not start clone sessions at all
+- Clone: the network fetch runs in a throwaway repository that reads only the host's git config (env, global, system) and reuses the source's objects, so only new objects are downloaded. A repo-local `core.sshCommand` written in a session container (`ssh -i /workspace/.ssh_key`) contributes only its key paths, mapped to the source; its program never runs on the host. The same goes for repo-local credential helpers, `uploadpack` and `core.fsmonitor` (now off for every git call clone makes)
+- Clone: ssh runs with `BatchMode`, a 15 s connect timeout and keepalives; https gives up on a stalled transfer after 15 s; the whole fetch is capped at 30 s. A concurrent clone of the same repo waits at most 15 s. Repos with attribute filters (LFS, git-crypt, also when the upstream adds them) or partial clones skip the update instead of risking a stalled checkout
+- Clone: warnings name what failed (`Permission denied (publickey)`, `Host key verification failed`, the files in the way) instead of an ssh banner, with credentials in URLs masked
 
 ## 2.59.0 — 2026-12-17
 
