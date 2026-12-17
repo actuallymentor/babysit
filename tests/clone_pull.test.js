@@ -88,8 +88,12 @@ describe( `clone creation pulls the source branch`, () => {
         git( upstream, [ `push`, `-q` ] )
         writeFileSync( join( source, `a.txt` ), `local edit\n` )
         const head = git( source, [ `rev-parse`, `HEAD` ] )
+        writeFileSync( join( source, `.git`, `ORIG_HEAD` ), `${ head }\n` )
 
         expect( clone ).toThrow( /Clone aborted, nothing changed.*fast-forward refused/ )
+
+        expect( readFileSync( join( source, `.git`, `ORIG_HEAD` ), `utf8` ) ).toBe( `${ head }\n` )
+        expect( git( source, [ `status`, `--porcelain` ] ) ).toBe( `M a.txt` )
 
         expect( git( source, [ `rev-parse`, `HEAD` ] ) ).toBe( head )
         expect( readFileSync( join( source, `a.txt` ), `utf8` ) ).toBe( `local edit\n` )
@@ -179,6 +183,24 @@ describe( `clone creation pulls the source branch`, () => {
         push_upstream_change()
         prepare_clone_workspace( { source, clone_id: `pull-snap`, clones_dir, snapshot: true, warn: () => {} } )
         expect( existsSync( join( source, `b.txt` ) ) ).toBe( false )
+    } )
+
+    it( `never overwrites an ignored local file`, () => {
+        commit( upstream, `.gitignore`, `.env\n` )
+        writeFileSync( join( upstream, `.env` ), `committed\n` )
+        git( upstream, [ `add`, `-f`, `.env` ] )
+        git( upstream, [ `commit`, `-q`, `-m`, `env` ] )
+        git( upstream, [ `push`, `-q` ] )
+        writeFileSync( join( source, `.git`, `info`, `exclude` ), `.env\n` )
+        writeFileSync( join( source, `.env` ), `SECRET=1\n` )
+
+        try {
+            clone()
+        } catch {
+            // Refusing is fine too; only the file matters
+        }
+
+        expect( readFileSync( join( source, `.env` ), `utf8` ) ).toBe( `SECRET=1\n` )
     } )
 
 } )

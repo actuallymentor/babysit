@@ -948,7 +948,8 @@ const git_reason = error => {
  * branches from fresh history. All or nothing: every refusal throws before the
  * source changes.
  * - the fetch lands in a private ref, so FETCH_HEAD and origin/* stay put
- * - `merge --ff-only --no-autostash` refuses untouched when local edits collide
+ * - `merge --ff-only --no-autostash` refuses untouched when local edits collide,
+ *   and `--no-overwrite-ignore` keeps ignored local files (.env) intact
  * - hooks are off and the merge has no timeout, so it is never killed halfway
  *
  * @param {string} source - Repository root
@@ -996,6 +997,11 @@ export const pull_source_branch = ( source, { hooks_path, timeout = 60_000 } ) =
         git( [ `update-ref`, `-d`, scratch_ref ], { allow_failure: true } )
     }
 
+    // The fetch can take seconds: refuse if the user switched or committed meanwhile
+    const still_there = git( [ `symbolic-ref`, `--quiet`, `--short`, `HEAD` ], { allow_failure: true } ) === branch
+        && git( [ `rev-parse`, `HEAD` ] ) === head
+    if( !still_there ) abort( `${ branch } changed while fetching` )
+
     const fast_forward = head !== upstream && !is_ancestor( upstream, head )
     if( fast_forward && !is_ancestor( head, upstream ) ) abort( `local and remote history diverged` )
 
@@ -1004,7 +1010,7 @@ export const pull_source_branch = ( source, { hooks_path, timeout = 60_000 } ) =
         try {
             git( [
                 `-c`, `submodule.recurse=false`,
-                `merge`, `--ff-only`, `--no-autostash`, `--quiet`, upstream,
+                `merge`, `--ff-only`, `--no-autostash`, `--no-overwrite-ignore`, `--quiet`, upstream,
             ], { timeout: 0 } )
         } catch ( error ) {
             const now = git( [ `rev-parse`, `HEAD` ] )
