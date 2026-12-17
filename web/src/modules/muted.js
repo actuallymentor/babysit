@@ -115,6 +115,15 @@ export const muted_by = patterns => {
 
 }
 
+/**
+ * The first pattern that mutes a text, or null: what Settings › Muted › Test names.
+ * Same rules as the timeline (`muted_by`), one pattern at a time.
+ * @param {string[]} patterns - Plain text or /regex/flags
+ * @param {string} text - A reply or message to try
+ * @returns {string|null}
+ */
+export const muting_pattern = ( patterns, text ) => clean_patterns( patterns ).find( pattern => muted_by( [ pattern ] )( text ) ) ?? null
+
 // One live predicate per pattern list: every card and the timeline share it (and its per-text memo)
 let shared = { key: null, test: null }
 

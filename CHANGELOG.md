@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.45.0 — 2026-12-17
+
+Test muted patterns. Web 0.71.0.
+
+### Added
+- Web: Settings → Muted has a Test field. Paste a reply or message to see whether it would be muted and by which pattern. A pattern still being typed is tried too ("Muted by … once you add it"), and a text over 500 characters says regexes skip it
+
+### Changed
+- Web: Settings → Muted says that changes apply to messages already in your threads (they always did: adding or removing a pattern re-folds the open thread at once, now covered by an e2e test)
+
 ## 2.44.3 — 2026-12-11
 
 ### Fixed

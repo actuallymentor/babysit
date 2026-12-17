@@ -740,6 +740,41 @@ try {
         assert.doesNotMatch( timeline, /You:\s*continue/ )
     } )
 
+    await step( `muted: Test names the pattern; adding one folds replies already on screen`, async () => {
+        await go( page, `/t/th-wait` )
+        const timeline = `[aria-label="Timeline"]`
+        await page.waitForFunction( css => document.querySelector( css )?.textContent.includes( `React 20 still waits` ), {}, timeline )
+
+        await page.click( `[aria-label="Settings"]` )
+        await page.waitForFunction( () => document.querySelector( `#settings` )?.open )
+        await click_text( page, `#settings nav button`, `Muted` )
+        const verdict = () => page.$eval( `#settings [data-verdict]`, element => `${ element.dataset.verdict }: ${ element.textContent }` )
+
+        // Saved patterns: the literal `idle`, not a sentence with idle in it
+        await page.type( `#settings textarea`, `idle` )
+        assert.equal( await verdict(), `muted: Muted by idle.` )
+        await page.type( `#settings textarea`, ` again` )
+        assert.equal( await verdict(), `shown: Not muted.` )
+
+        // A pattern being typed is tried before it's added
+        await page.$eval( `#settings textarea`, element => element.select() )
+        await page.type( `#settings textarea`, `Checked again: React 20 still waits on your call.` )
+        await page.type( `[aria-label="Mute replies and messages that say"]`, `/still waits/` )
+        assert.equal( await verdict(), `muted: Muted by /still waits/ once you add it.` )
+
+        // Adding it folds the reply already in the open thread, no reload
+        await page.click( `#settings form button[type="submit"]` )
+        await posted( request => request.body?.kind === `prefs` && request.body.patch?.muted?.includes( `/still waits/` ) )
+        assert.equal( await verdict(), `muted: Muted by /still waits/.` )
+        await page.waitForFunction( css => !document.querySelector( css ).textContent.includes( `React 20 still waits` ), {}, timeline )
+        assert.match( await text_of( page, timeline ), /2 muted replies/ )
+
+        // Unmuting brings it straight back
+        await page.click( `#settings [aria-label="Unmute /still waits/"]` )
+        await page.waitForFunction( css => document.querySelector( css ).textContent.includes( `React 20 still waits` ), {}, timeline )
+        await page.click( `[aria-label="Close settings"]` )
+    } )
+
     await step( `ask: respond from the thread, delivered on idle`, async () => {
         await go( page, `/t/th-ask` )
         await page.waitForSelector( `[aria-label="Note from the agent"]` )
