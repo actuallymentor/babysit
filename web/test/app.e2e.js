@@ -748,30 +748,45 @@ try {
         await page.click( `[aria-label="Settings"]` )
         await page.waitForFunction( () => document.querySelector( `#settings` )?.open )
         await click_text( page, `#settings nav button`, `Muted` )
-        const verdict = () => page.$eval( `#settings [data-verdict]`, element => `${ element.dataset.verdict }: ${ element.textContent }` )
+        const field = `#muted-test`
+        const verdict = expected => page.waitForFunction( wanted => {
+            const output = document.querySelector( `#settings output[data-verdict]` )
+            return output && `${ output.dataset.verdict }: ${ output.textContent }` === wanted
+        }, { timeout: 3_000 }, expected )
+        const retype = async text => {
+            await page.$eval( field, element => element.select() )
+            await page.type( field, text )
+        }
 
         // Saved patterns: the literal `idle`, not a sentence with idle in it
-        await page.type( `#settings textarea`, `idle` )
-        assert.equal( await verdict(), `muted: Muted by idle.` )
-        await page.type( `#settings textarea`, ` again` )
-        assert.equal( await verdict(), `shown: Not muted.` )
+        await page.type( field, `idle` )
+        await verdict( `match: Matches idle.` )
+        await page.type( field, ` again` )
+        await verdict( `none: No match.` )
 
-        // A pattern being typed is tried before it's added
-        await page.$eval( `#settings textarea`, element => element.select() )
-        await page.type( `#settings textarea`, `Checked again: React 20 still waits on your call.` )
+        // A pattern being typed is tried too, also next to a saved match
         await page.type( `[aria-label="Mute replies and messages that say"]`, `/still waits/` )
-        assert.equal( await verdict(), `muted: Muted by /still waits/ once you add it.` )
+        await retype( `Checked again: React 20 still waits on your call.` )
+        await verdict( `match: Matches /still waits/ once you add it.` )
+        await retype( `idle` )
+        await verdict( `match: Matches idle; /still waits/ wouldn't.` )
+        await retype( `Checked again: React 20 still waits on your call.` )
 
         // Adding it folds the reply already in the open thread, no reload
         await page.click( `#settings form button[type="submit"]` )
         await posted( request => request.body?.kind === `prefs` && request.body.patch?.muted?.includes( `/still waits/` ) )
-        assert.equal( await verdict(), `muted: Muted by /still waits/.` )
+        await verdict( `match: Matches /still waits/.` )
         await page.waitForFunction( css => !document.querySelector( css ).textContent.includes( `React 20 still waits` ), {}, timeline )
         assert.match( await text_of( page, timeline ), /2 muted replies/ )
 
-        // Unmuting brings it straight back
-        await page.click( `#settings [aria-label="Unmute /still waits/"]` )
+        // Unmuting (once the save settles) brings it straight back
+        const unmute = `#settings [aria-label="Unmute /still waits/"]:not([disabled])`
+        await page.waitForSelector( unmute )
+        await page.click( unmute )
+        await posted( request => request.body?.kind === `prefs` && !request.body.patch?.muted?.includes( `/still waits/` ) )
         await page.waitForFunction( css => document.querySelector( css ).textContent.includes( `React 20 still waits` ), {}, timeline )
+        assert.match( await text_of( page, timeline ), /1 muted reply/ )
+        await retype( `` )
         await page.click( `[aria-label="Close settings"]` )
     } )
 

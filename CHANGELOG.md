@@ -5,10 +5,13 @@
 Test muted patterns. Web 0.71.0.
 
 ### Added
-- Web: Settings → Muted has a Test field. Paste a reply or message to see whether it would be muted and by which pattern. A pattern still being typed is tried too ("Muted by … once you add it"), and a text over 500 characters says regexes skip it
+- Web: Settings → Muted has a Test field: paste a reply or message to see which pattern matches it. The pattern you're typing is tried too, also next to a saved match ("Matches idle; /x/ wouldn't"). A note under the verdict explains what a match folds (replies; your answered messages; never loop prompts or other threads' messages)
 
 ### Changed
 - Web: Settings → Muted says that changes apply to messages already in your threads (they always did: adding or removing a pattern re-folds the open thread at once, now covered by an e2e test)
+
+### Fixed
+- Web: a plain pattern allows 64 characters of surrounding whitespace of its own, as on the host. A longer pattern in the list no longer stretches it (a heavily padded `idle` could fold on the web yet still mark the thread unread)
 
 ## 2.44.3 — 2026-12-11
 

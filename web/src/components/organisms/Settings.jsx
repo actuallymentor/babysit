@@ -12,7 +12,7 @@ import { PublicLinksPane } from './Artifacts.jsx'
 import { SHORTCUTS } from './Overlays.jsx'
 import { artifacts_on } from '../../modules/artifacts.js'
 import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
-import { MAX_PATTERNS, MAX_REGEX_TEXT, clean_patterns, muting_pattern, pattern_error } from '../../modules/muted.js'
+import { MAX_PATTERNS, MAX_REGEX_TEXT, clean_patterns, has_regex, muting_pattern, pattern_error } from '../../modules/muted.js'
 import { use_model } from '../../modules/triage.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { use_draft } from '../../hooks/use_draft.js'
@@ -223,46 +223,50 @@ const AddPattern = styled.form`
     input[aria-invalid='true'] { border-color: var(--danger); }
 `
 
-// Try a text against the patterns: a field, then the verdict under it
-const TryText = styled.label`
+// Try a text against the patterns: label, field, verdict and the folding rules, packed tight
+const TryText = styled.div`
     display: grid;
     gap: 0.375rem;
 
-    span { color: var(--muted); font-size: 0.8125rem; }
+    label { color: var(--muted); font-size: 0.8125rem; }
     textarea { background: var(--surface); border: 1px solid var(--line); border-radius: 0.5rem; color: var(--text); font: inherit; min-height: 2.5rem; padding: 0.5rem 0.75rem; resize: vertical; }
     textarea:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--halo); outline: none; }
+    output { color: var(--text); font-size: 0.875rem; }
+    small { color: var(--muted); font-size: 0.8125rem; }
 `
 
 /**
- * Settings › Muted › Test: does this text fold away, and by which pattern?
- * Saved patterns first, then the one being typed (if usable), so a pattern can be tried before it's added.
+ * Settings › Muted › Test: which pattern matches this text? Saved patterns,
+ * plus the one being typed (if usable) so it can be tried before it's added.
+ * A match is about text; whether it folds depends on what it is (flow.js `turn_cards`),
+ * which the note under the verdict spells out.
  * @param {Object} props
  * @param {string[]} props.muted - Saved patterns
- * @param {string|null} props.draft - The usable pattern being typed, or null
+ * @param {string|null} props.draft - The usable, unsaved pattern being typed, or null
  */
 function TestPattern( { muted, draft } ) {
 
     const [ text, set_text ] = use_draft( `muted-test`, `` )
+    const tried = text.trim() ? text : ``
 
-    const saved = text && muting_pattern( muted, text )
-    const unsaved = text && !saved && draft && muting_pattern( [ draft ], text )
-    // Regexes never look at long texts: say so, or "Not muted" would read like a bad pattern
-    const regexes = [ ...muted, draft || `` ].some( pattern => /^\/.+\/[a-z]*$/s.test( pattern ) )
-    const long = text.length > MAX_REGEX_TEXT && regexes
+    const saved = muting_pattern( muted, tried )
+    const typed = draft && muting_pattern( [ draft ], tried )
+    // Regexes never look at long texts: say so, or "No match" would read like a bad pattern
+    const long = tried.length > MAX_REGEX_TEXT && has_regex( draft ? [ ...muted, draft ] : muted )
 
-    const verdict = !text ? null
-        : saved ? <>Muted by <code>{ saved }</code>.</>
-            : unsaved ? <>Muted by <code>{ unsaved }</code> once you add it.</>
-                : long ? `Not muted: regexes only test texts up to ${ MAX_REGEX_TEXT } characters.`
-                    : `Not muted.`
+    const verdict = !tried ? null
+        : saved ? <>Matches <code>{ saved }</code>{ draft && <>; <code>{ draft }</code> { typed ? `would too` : `wouldn't` }</> }.</>
+            : typed ? <>Matches <code>{ typed }</code> once you add it.</>
+                : long ? `No match: regexes skip texts over ${ MAX_REGEX_TEXT } characters.`
+                    : `No match.`
 
-    return <>
-        <TryText>
-            <span>Test a reply or message</span>
-            <textarea onChange={ event => set_text( event.target.value ) } placeholder="Paste text to check" rows={ 2 } value={ text } />
-        </TryText>
-        { verdict && <Hint aria-live="polite" data-verdict={ saved || unsaved ? `muted` : `shown` }>{ verdict }</Hint> }
-    </>
+    return <TryText>
+        <label htmlFor="muted-test">Test a reply or message</label>
+        <textarea id="muted-test" onChange={ event => set_text( event.target.value ) } placeholder="Paste the raw text" rows={ 2 } value={ text } />
+        { /* Mounted while empty, so the first verdict is announced */ }
+        <output aria-live="polite" data-verdict={ !tried ? `` : saved || typed ? `match` : `none` }>{ verdict }</output>
+        { tried && <small>A matching reply folds. A matching message of yours hides once answered; loop prompts and messages from other threads stay. Markdown counts: <code>**idle**</code> isn't <code>idle</code>.</small> }
+    </TryText>
 
 }
 
@@ -319,7 +323,7 @@ function MutedPane() {
             <Button disabled={ !pattern || !!error || saving } type="submit">Mute</Button>
         </AddPattern>
         { error && <Hint role="alert">{ error }.</Hint> }
-        <TestPattern draft={ pattern && !error && !muted.includes( pattern ) ? pattern : null } muted={ muted } />
+        <TestPattern draft={ pattern && !pattern_error( pattern ) && !muted.includes( pattern ) ? pattern : null } muted={ muted } />
         <Hint>Synced to every device. Changes apply to messages already in your threads too.</Hint>
     </>
 }

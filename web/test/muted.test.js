@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { MAX_REGEX_TEXT, clean_patterns, effective_muted, muted_by, muted_for, muting_pattern, pattern_error } from '../src/modules/muted.js'
+import { MAX_REGEX_TEXT, clean_patterns, effective_muted, has_regex, muted_by, muted_for, muting_pattern, pattern_error } from '../src/modules/muted.js'
 import { timeline_items, turn_cards } from '../src/modules/flow.js'
 import { normalize_prefs } from '../src/modules/data.js'
-import { validate_prefs_patch } from '../server/protocol.js'
+import { muted_reply, validate_prefs_patch } from '../server/protocol.js'
 
 
 // ── Matching ────────────────────────────────────────────────────────
@@ -270,7 +270,14 @@ test( `muting_pattern names the first pattern that mutes a text (Settings › Mu
     assert.equal( muting_pattern( patterns, `Idle.` ), null )
     // Regexes skip long texts, exactly as the timeline does
     assert.equal( muting_pattern( patterns, `waits ${ `x`.repeat( MAX_REGEX_TEXT ) }` ), null )
+    // Each literal allows its own whitespace, as on the host: a longer literal in the list changes nothing
+    const padded = `${ ' '.repeat( 70 ) }idle`
+    assert.equal( muting_pattern( [ `idle`, `x`.repeat( 100 ) ], padded ), null )
+    assert.equal( muted_by( [ `idle`, `x`.repeat( 100 ) ] )( padded ), false )
+    assert.equal( muted_reply( [ `idle`, `x`.repeat( 100 ) ], padded ), false )
     // Junk entries are ignored, never thrown on
     assert.equal( muting_pattern( [ `/(a+)+/`, `` ], `aaaa` ), null )
+    assert.equal( has_regex( [ `/(a+)+/`, `idle` ] ), false )
+    assert.equal( has_regex( [ `/waits/` ] ), true )
 
 } )

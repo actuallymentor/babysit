@@ -80,6 +80,40 @@ export const pattern_error = pattern => {
  */
 export const clean_patterns = patterns => [ ...new Set( ( patterns || [] ).filter( pattern => !pattern_error( pattern ) ) ) ].slice( 0, MAX_PATTERNS )
 
+/** True for a `/regex/flags` pattern (usable or not), false for plain text. */
+export const is_regex = pattern => REGEX.test( pattern )
+
+/**
+ * One compiled pass over a pattern list: text → the pattern that mutes it, or null.
+ * Literals first (each allows SLACK whitespace of its own, as the host's
+ * `muted_reply` does), then regexes in list order.
+ * @param {string[]} patterns - Prefs `muted`
+ * @returns {{ usable: string[], longest: number, regexes: Array, match: (text: string) => string|null }}
+ */
+const compile = patterns => {
+
+    const usable = clean_patterns( patterns )
+    const words = new Map( usable.filter( pattern => !is_regex( pattern ) ).map( pattern => [ pattern.trim(), pattern ] ) )
+    // Flags are i/m/s/u only (pattern_error): no stateful g/y lastIndex
+    const regexes = usable.filter( is_regex ).map( pattern => {
+        const [ , source, flags ] = pattern.match( REGEX )
+        return [ pattern, new RegExp( source, flags ) ]
+    } )
+    const longest = Math.max( 0, ...[ ...words.keys() ].map( word => word.length ) )
+
+    const match = text => {
+        if( words.size && text.length <= longest + SLACK ) {
+            const trimmed = text.trim()
+            if( words.has( trimmed ) && text.length <= trimmed.length + SLACK ) return words.get( trimmed )
+        }
+        if( text.length > MAX_REGEX_TEXT ) return null
+        return regexes.find( ( [ , regex ] ) => regex.test( text ) )?.[ 0 ] ?? null
+    }
+
+    return { usable, longest, regexes, match }
+
+}
+
 /**
  * One predicate for a pattern list, memoizing per reply text (the timeline
  * regroups on every journal entry; each reply is tested once per list).
@@ -88,17 +122,8 @@ export const clean_patterns = patterns => [ ...new Set( ( patterns || [] ).filte
  */
 export const muted_by = patterns => {
 
-    const usable = clean_patterns( patterns )
-    // Flags are i/m/s/u only (pattern_error): no stateful g/y lastIndex
-    const regexes = usable.map( pattern => pattern.match( REGEX ) ).filter( Boolean ).map( ( [ , source, flags ] ) => new RegExp( source, flags ) )
-    const words = new Set( usable.filter( pattern => !REGEX.test( pattern ) ).map( pattern => pattern.trim() ) )
-    const longest = Math.max( 0, ...[ ...words ].map( word => word.length ) )
+    const { usable, longest, regexes, match } = compile( patterns )
     const seen = new Map()
-
-    const test = text => {
-        if( words.size && text.length <= longest + SLACK && words.has( text.trim() ) ) return true
-        return text.length <= MAX_REGEX_TEXT && regexes.some( regex => regex.test( text ) )
-    }
 
     // Only status-sized texts are worth remembering: longer ones fail both guards instantly
     const cacheable = Math.max( longest + SLACK, regexes.length ? MAX_REGEX_TEXT : 0 )
@@ -108,7 +133,7 @@ export const muted_by = patterns => {
         if( text.length > cacheable ) return false
         if( !seen.has( text ) ) {
             if( seen.size >= 2_000 ) seen.clear()
-            seen.set( text, test( text ) )
+            seen.set( text, match( text ) !== null )
         }
         return seen.get( text )
     }
@@ -116,13 +141,21 @@ export const muted_by = patterns => {
 }
 
 /**
- * The first pattern that mutes a text, or null: what Settings › Muted › Test names.
- * Same rules as the timeline (`muted_by`), one pattern at a time.
+ * The pattern that mutes a text, or null: what Settings › Muted › Test names.
+ * The very matcher `muted_by` uses, so the two can't disagree.
  * @param {string[]} patterns - Plain text or /regex/flags
  * @param {string} text - A reply or message to try
  * @returns {string|null}
  */
-export const muting_pattern = ( patterns, text ) => clean_patterns( patterns ).find( pattern => muted_by( [ pattern ] )( text ) ) ?? null
+export const muting_pattern = ( patterns, text ) => text ? compile( patterns ).match( text ) : null
+
+/**
+ * True when a usable regex is in the list: a text past MAX_REGEX_TEXT then
+ * says why it isn't muted, instead of reading like a broken pattern.
+ * @param {string[]} patterns
+ * @returns {boolean}
+ */
+export const has_regex = patterns => clean_patterns( patterns ).some( is_regex )
 
 // One live predicate per pattern list: every card and the timeline share it (and its per-text memo)
 let shared = { key: null, test: null }
