@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.59.1 — 2026-12-17
+
+Clones no longer fail when the source can't be updated, and the update never runs programs chosen by the repo's own git config.
+
+### Fixed
+- Clone: updating the source branch before cloning is best effort. Any failure (offline, no credentials, diverged history, local edits or untracked files in the way, a merge in progress, a busy lock) prints a warning and the clone starts from local history with your checkout unchanged. In 2.59.0 these aborted the clone, so a repo whose ssh key the host couldn't reach could not start clone sessions at all
+- Clone: agents in a session's container can write the repo's `.git/config`, so the host-side update no longer trusts it:
+  - the network fetch runs in a throwaway repository that reads only the host's git config (env, global, system), borrows the source's objects so only new ones download, and allows only https, http, ssh, git and file transports (no remote helpers)
+  - ancestry is checked there first, so unrelated history never enters the source; the import is local-file only
+  - the fast-forward is a compare-and-swap of the branch plus `read-tree`: no hooks, gc, signature checks (`gpg.program`) or merge config. Repos whose checkout could run a filter (LFS, git-crypt, any repo-defined driver, nested `.gitattributes` included), shallow and partial clones skip the update
+  - a repo-local `core.sshCommand` (`ssh -i /workspace/.ssh_key`) contributes only its key paths, mapped from `/workspace` to the source; its program never runs. `core.fsmonitor` is off for every git call clone makes
+- Clone: ssh runs with `BatchMode`, a 15 s connect timeout, keepalives and no connection master (appended to your own OpenSSH command too); https gives up on a stalled transfer after 15 s; the network fetch is capped at 30 s. A second clone of the same repo waits at most 15 s for the first one's update and copy, then clones without updating
+- Clone: warnings name what failed (`Permission denied (publickey)`, `Host key verification failed`, the file in the way) instead of an ssh banner, with URL credentials and query strings masked
+
 ## 2.59.0 — 2026-12-17
 
 New clones start from fresh history; repo pills in Solarized colors. Web 0.84.3.

@@ -10,16 +10,18 @@ import {
     linkSync,
     lstatSync,
     mkdirSync,
+    mkdtempSync,
     readFileSync,
     readdirSync,
     readlinkSync,
     realpathSync,
     renameSync,
     rmSync,
+    statSync,
     symlinkSync,
     writeFileSync,
 } from 'fs'
-import { hostname } from 'os'
+import { homedir, hostname, tmpdir } from 'os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path'
 
 import { log } from './utils/log.js'
@@ -385,6 +387,16 @@ const git_environment = () => {
         `GIT_OBJECT_DIRECTORY`,
         `GIT_ALTERNATE_OBJECT_DIRECTORIES`,
     ] ) delete env[ key ]
+
+    // core.fsmonitor in a source's config would run a program on every status
+    // and checkout; agents in containers can write that config. Env config
+    // outranks every config file.
+    const count = Math.max( 0, Math.floor( Number( env.GIT_CONFIG_COUNT ) ) || 0 )
+    Object.assign( env, {
+        GIT_CONFIG_COUNT: String( count + 1 ),
+        [ `GIT_CONFIG_KEY_${ count }` ]: `core.fsmonitor`,
+        [ `GIT_CONFIG_VALUE_${ count }` ]: `false`,
+    } )
 
     return env
 
@@ -916,9 +928,69 @@ const create_clone_branch = ( workspace, branch, hooks_path, { keep_checkout_war
 const IN_PROGRESS_GIT_STATE = [ `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `rebase-merge`, `rebase-apply` ]
 const git_operation_in_progress = source => IN_PROGRESS_GIT_STATE.some( name => path_exists( join( source, `.git`, name ) ) )
 
-// Network Git must fail fast instead of prompting on a terminal nobody
-// watches (web launches have none). A user's own ssh command is kept.
-const non_interactive_git_env = source => {
+// ─── Source pull ────────────────────────────────────────────────────────────
+// Agents in a session's container can write the source's .git/config, and the
+// pull runs on the host. So that config never chooses a program to run here:
+// - the network fetch happens in a throwaway bare repo that reads only the
+//   host's own git config (env, global, system) and borrows the source's objects
+// - ancestry is settled there, so unrelated history never enters the source
+// - the source imports the result over the local file protocol only
+// - the fast-forward is plumbing (compare-and-swap ref, then read-tree): no
+//   hooks, gc, signature checks or merge config; repos whose checkout could run
+//   a filter (LFS, git-crypt, any repo-defined driver) skip the update
+// The only thing taken from the repo's ssh command is its identity file paths.
+
+const PULL_FETCH_TIMEOUT_MS = 30_000
+const PULL_LOCK_WAIT_MS = 15_000
+
+const shell_quote = value => `'${ value.replaceAll( `'`, `'\\''` ) }'`
+
+// Credentials never reach a warning: URL userinfo (up to its last @) and query strings
+export const redact_git_output = text => String( text )
+    .replace( /([a-z][\w+.-]*:\/\/)[^/\s]*@/gi, `$1***@` )
+    .replace( /(\b[a-z][\w+.-]*:\/\/[^\s'"?]*)\?[^\s'"]*/gi, `$1?***` )
+
+// `ssh -i /workspace/.ssh_key` (or `-o IdentityFile=`), written in a container:
+// keep the key paths (container paths map to the source), drop the command.
+const repo_identity_files = source => {
+
+    const command = run_git( [ `-C`, source, `config`, `--local`, `--get`, `core.sshCommand` ], { allow_failure: true } ) || ``
+
+    // Shell words: quotes may sit mid-word (-i"/a b"), backslash escapes a character
+    const words = []
+    for( const [ word ] of command.matchAll( /(?:[^\s'"\\]+|'[^']*'|"(?:[^"\\]|\\.)*"|\\.)+/g ) ) {
+        words.push( word.replace( /'([^']*)'|"((?:[^"\\]|\\.)*)"|\\(.)/g, ( _, single, double, escaped ) => single ?? double?.replace( /\\(.)/g, `$1` ) ?? escaped ) )
+    }
+
+    const named = words.flatMap( ( word, index ) => {
+        const next = words[ index + 1 ]
+        if( word === `-i` ) return next ? [ next ] : []
+        if( /^-i./.test( word ) ) return [ word.slice( 2 ) ]
+        const option = word === `-o` ? next : word.startsWith( `-o` ) ? word.slice( 2 ) : null
+        const identity = option?.match( /^IdentityFile[=\s]\s*(.+)$/i )
+        return identity ? [ identity[1] ] : []
+    } )
+
+    const host_path = path => {
+        if( path.startsWith( `~/` ) ) return join( homedir(), path.slice( 2 ) )
+        const container_path = !is_same_or_descendant( source, path ) && is_same_or_descendant( `/workspace`, path )
+        return container_path ? join( source, relative( `/workspace`, path ) ) : resolve( source, path )
+    }
+
+    return named.map( host_path ).filter( path => {
+        try {
+            return statSync( path ).isFile()
+        } catch {
+            return false
+        }
+    } )
+
+}
+
+// Network git never prompts: no terminal, askpass, GUI helper, ssh passphrase,
+// or lingering ssh master holding our pipes. The host's own ssh choice (env or
+// its global config) is kept as is.
+const pull_transport_env = source => {
 
     const env = {
         GIT_TERMINAL_PROMPT: `0`,
@@ -926,42 +998,136 @@ const non_interactive_git_env = source => {
         SSH_ASKPASS: ``,
         SSH_ASKPASS_REQUIRE: `never`,
         GCM_INTERACTIVE: `never`,
+        GIT_ALLOW_PROTOCOL: `https:http:ssh:git:file`,
     }
 
-    const custom_ssh = process.env.GIT_SSH_COMMAND || process.env.GIT_SSH
-        || run_git( [ `-C`, source, `config`, `core.sshCommand` ], { allow_failure: true } )
-    if( !custom_ssh ) env.GIT_SSH_COMMAND = `ssh -o BatchMode=yes -o ConnectTimeout=15`
+    const options = `-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=2 -o ControlMaster=no`
+    const openssh = command => /^\s*(\S*\/)?ssh(\s|$)/.test( command )
+
+    // Git's order: GIT_SSH_COMMAND, core.sshCommand (host scopes only here), GIT_SSH.
+    // A host OpenSSH command gets the options appended; ssh keeps its own earlier choices.
+    const host_command = process.env.GIT_SSH_COMMAND
+        || run_git( [ `config`, `--global`, `--get`, `core.sshCommand` ], { allow_failure: true } )
+        || run_git( [ `config`, `--system`, `--get`, `core.sshCommand` ], { allow_failure: true } )
+    if( host_command ) {
+        if( openssh( host_command ) ) env.GIT_SSH_COMMAND = `${ host_command } ${ options }`
+        return env
+    }
+    if( process.env.GIT_SSH ) {
+        if( basename( process.env.GIT_SSH ) === `ssh` ) env.GIT_SSH_COMMAND = `${ shell_quote( process.env.GIT_SSH ) } ${ options }`
+        return env
+    }
+
+    env.GIT_SSH_COMMAND = [ `ssh ${ options }`, ...repo_identity_files( source ).map( path => `-i ${ shell_quote( path ) }` ) ].join( ` ` )
 
     return env
 
 }
 
-// Short reason for an abort message: git's stderr, never the command line
-// (remote URLs can carry tokens)
+// Short reason for a warning: what failed, never a credential. ssh banners
+// (`@@@@`, `Warning: Identity file ...`) come before the line that matters.
 const git_reason = error => {
+
     if( error.reason?.includes( `ETIMEDOUT` ) ) return `timed out`
-    return error.reason?.split( `\n` ).find( Boolean ) || `git failed`
+
+    const lines = String( error.reason || `` ).split( `\n` ).map( line => line.trim() ).filter( line => /[a-z]/i.test( line ) )
+    const at = lines.findIndex( line => !/^warning:/i.test( line ) && /^(fatal|error):|denied|refused|timed out|could not|unable|not found|failed|verification/i.test( line ) )
+    const fallback = lines.find( line => !/^warning:/i.test( line ) ) || lines[0] || `git failed`
+    // "would be overwritten by merge:" names its files on the next line
+    const reason = at < 0 ? fallback : lines[ at ].endsWith( `:` ) && lines[ at + 1 ] ? `${ lines[ at ] } ${ lines[ at + 1 ] }` : lines[ at ]
+
+    return redact_git_output( reason ).slice( 0, 300 )
+
+}
+
+// Only an explicit path is resolved against the source; anything else
+// (scp-like, URLs, insteadOf aliases such as gh/repo) goes to git untouched
+const remote_fetch_url = ( source, url ) => {
+    const scheme = /^[a-z][\w+.-]*:\/\//i.test( url ) || /^[^/]*:/.test( url )
+    const local = !scheme && !isAbsolute( url ) && ( /^\.\.?[\\/]/.test( url ) || path_exists( resolve( source, url ) ) )
+    return local ? resolve( source, url ) : url
+}
+
+const declares_filters = text => /(^|\s)filter=/m.test( text )
+
+// Could checking out `upstream` run a filter program? Then the update is skipped.
+// Fails closed: anything that can't be read or listed counts as a filter.
+const checkout_may_filter = ( git, source, upstream ) => {
+
+    // Filter drivers or attribute sources in the repo's own config are never trusted
+    if( git( [ `config`, `--local`, `--list` ], { allow_failure: true } ) === null ) return true
+    if( git( [ `config`, `--local`, `--includes`, `--get-regexp`, `^(filter\\.|core\\.attributesfile$|attr\\.tree$)` ], { allow_failure: true } ) ) return true
+
+    // Regular files only: a FIFO would block the read forever
+    const read = path => {
+        const entry = path_entry( path )
+        if( !entry ) return ``
+        if( !entry.isFile() ) return `filter=`
+        try {
+            return readFileSync( path, `utf8` )
+        } catch {
+            return `filter=`
+        }
+    }
+
+    const attributes_file = git( [ `config`, `--path`, `--get`, `core.attributesFile` ], { allow_failure: true } )
+    const local = [ attributes_file, join( source, `.git`, `info`, `attributes` ) ].filter( Boolean ).map( read )
+
+    // Every .gitattributes, nested ones too: tracked and untracked here, and upstream's
+    const list = args => git( args, { allow_failure: true, raw: true } )?.split( `\0` ).filter( Boolean ) ?? null
+    const worktree = list( [ `ls-files`, `-z`, `--cached`, `--others`, `--exclude-standard`, `--`, `:(glob)**/.gitattributes` ] )
+    const incoming = list( [ `ls-tree`, `-r`, `-z`, `--name-only`, upstream ] )?.filter( path => basename( path ) === `.gitattributes` )
+    if( !worktree || !incoming ) return true
+
+    return [
+        ...local,
+        ...worktree.map( path => read( join( source, path ) ) ),
+        ...incoming.map( path => git( [ `cat-file`, `blob`, `${ upstream }:${ path }` ], { allow_failure: true } ) ?? `filter=` ),
+    ].some( declares_filters )
+
+}
+
+/**
+ * Hold the per-source pull lock, waiting briefly for another clone that is
+ * updating or copying the same repository. Returns its release, or null when
+ * the lock stayed busy.
+ */
+export const try_source_pull_lock = ( lock_root, source, { wait_ms = PULL_LOCK_WAIT_MS } = {} ) => {
+
+    const key = `pull-${ createHash( `sha256` ).update( source ).digest( `hex` ).slice( 0, 16 ) }`
+    const deadline = Date.now() + wait_ms
+
+    while( true ) {
+        try {
+            return acquire_clone_lock( join( lock_root, key ), { clones_dir: lock_root } )
+        } catch ( error ) {
+            if( error.code !== `BABYSIT_CLONE_LOCKED` ) throw error
+            if( Date.now() >= deadline ) return null
+            Atomics.wait( new Int32Array( new SharedArrayBuffer( 4 ) ), 0, 0, 250 )
+        }
+    }
+
 }
 
 /**
  * Fast-forward the source's checked-out branch from its upstream, so the clone
- * branches from fresh history. All or nothing: every refusal throws before the
- * source changes.
- * - the fetch lands in a private ref, so FETCH_HEAD and origin/* stay put
- * - `merge --ff-only --no-autostash` refuses untouched when local edits collide,
- *   and `--no-overwrite-ignore` keeps ignored local files (.env) intact
- * - hooks are off and the merge has no timeout, so it is never killed halfway
+ * branches from fresh history. Best effort: every refusal throws
+ * CLONE_PULL_FAILED with the checkout untouched, and the caller clones from
+ * local history with a warning. The caller holds try_source_pull_lock.
  *
  * @param {string} source - Repository root
  * @param {Object} options
  * @param {string} options.hooks_path - Empty hooks directory
- * @param {number} [options.timeout] - Fetch timeout in milliseconds
+ * @param {number} [options.timeout] - Network fetch timeout in milliseconds
  * @returns {string|null} Fast-forward summary, or null when nothing moved
  */
-export const pull_source_branch = ( source, { hooks_path, timeout = 60_000 } ) => {
+export const pull_source_branch = ( source, { hooks_path, timeout = PULL_FETCH_TIMEOUT_MS } ) => {
 
-    const git = ( args, options ) => run_git( [ `-C`, source, `-c`, `core.hooksPath=${ hooks_path }`, ...args ], options )
-    const is_ancestor = ( ancestor, commit ) => git( [ `merge-base`, `--is-ancestor`, ancestor, commit ], { allow_failure: true } ) !== null
+    // Repo config never picks a program: no hooks, fsmonitor or gc, local files only
+    const quiet = [ `-c`, `core.hooksPath=${ hooks_path }`, `-c`, `core.fsmonitor=false`, `-c`, `gc.auto=0`, `-c`, `maintenance.auto=false` ]
+    const git = ( args, options = {} ) => run_git( [ `-C`, source, ...quiet, ...args ], {
+        ...options, env: { GIT_ALLOW_PROTOCOL: `file`, ...options.env },
+    } )
 
     const branch = git( [ `symbolic-ref`, `--quiet`, `--short`, `HEAD` ], { allow_failure: true } )
     const config = key => branch && git( [ `config`, `--get`, `branch.${ branch }.${ key }` ], { allow_failure: true } )
@@ -969,7 +1135,7 @@ export const pull_source_branch = ( source, { hooks_path, timeout = 60_000 } ) =
     const merge = config( `merge` )
 
     const abort = reason => {
-        const error = new Error( `Clone aborted, nothing changed: cannot update ${ branch || `HEAD` } from ${ remote || `its remote` } cleanly (${ reason }). Fix it in ${ source } and retry.` )
+        const error = new Error( `Could not update ${ branch || `HEAD` } from ${ remote || `its remote` } (${ reason }); cloning from local history instead. Your checkout was not changed.` )
         error.code = `CLONE_PULL_FAILED`
         throw error
     }
@@ -981,75 +1147,111 @@ export const pull_source_branch = ( source, { hooks_path, timeout = 60_000 } ) =
     const head = git( [ `rev-parse`, `--verify`, `--quiet`, `HEAD` ], { allow_failure: true } )
     if( !head || !remote || !merge || remote === `.` ) return null
 
-    // Fetch into a private ref so a refusal leaves every user-visible ref alone
+    if( !/^refs\/[^\s:]+$/.test( merge ) ) abort( `unsupported upstream ${ merge }` )
+    if( path_exists( join( source, `.git`, `objects`, `info`, `alternates` ) ) ) abort( `the repository borrows objects through alternates` )
+    if( path_exists( join( source, `.git`, `shallow` ) ) ) abort( `the repository is shallow` )
+    const lazy = git( [ `config`, `--get-regexp`, `^(extensions\\.partialclone|remote\\..*\\.promisor)$` ], { allow_failure: true } )
+    if( lazy ) abort( `partial clones fetch lazily during checkout` )
+
+    // Git fetches from a remote's first URL
+    const url = git( [ `config`, `--get-all`, `remote.${ remote }.url` ], { allow_failure: true } )?.split( `\n` )[0]
+    if( !url ) abort( `${ remote } has no URL` )
+
+    const tracking = git( [ `for-each-ref`, `--format=%(upstream)`, `refs/heads/${ branch }` ], { allow_failure: true } ) || ``
+    const tracking_before = tracking.startsWith( `refs/remotes/` ) && git( [ `rev-parse`, `--verify`, `--quiet`, tracking ], { allow_failure: true } ) || ``
+
+    log.info( `Updating ${ branch } from ${ remote } before cloning...` )
+
+    const scratch = mkdtempSync( join( tmpdir(), `babysit-pull-` ) )
     const scratch_ref = `refs/babysit/pull/${ randomUUID() }`
-    let upstream
     try {
-        git( [
-            `-c`, `gc.auto=0`, `-c`, `maintenance.auto=false`,
-            `fetch`, `--quiet`, `--no-tags`, `--no-write-fetch-head`, `--no-recurse-submodules`, `--refmap=`,
-            remote, `+${ merge }:${ scratch_ref }`,
-        ], { timeout, env: non_interactive_git_env( source ) } )
-        upstream = git( [ `rev-parse`, `--verify`, `${ scratch_ref }^{commit}` ] )
-    } catch ( error ) {
-        abort( `fetch failed: ${ git_reason( error ) }` )
-    } finally {
-        git( [ `update-ref`, `-d`, scratch_ref ], { allow_failure: true } )
-    }
 
-    // The fetch can take seconds: refuse if the user switched or committed meanwhile
-    const still_there = git( [ `symbolic-ref`, `--quiet`, `--short`, `HEAD` ], { allow_failure: true } ) === branch
-        && git( [ `rev-parse`, `HEAD` ] ) === head
-    if( !still_there ) abort( `${ branch } changed while fetching` )
+        // Network fetch with only the host's config, into a repo that sees the source's objects
+        const in_scratch = ( args, options ) => run_git( [ `--git-dir=${ scratch }`, ...quiet, ...args ], options )
+        let upstream
+        try {
+            const format = git( [ `rev-parse`, `--show-object-format` ], { allow_failure: true } ) || `sha1`
+            run_git( [ `init`, `-q`, `--bare`, ...format === `sha1` ? [] : [ `--object-format=${ format }` ], scratch ] )
+            writeFileSync( join( scratch, `objects`, `info`, `alternates` ), `${ join( source, `.git`, `objects` ) }\n` )
+            in_scratch( [
+                `-c`, `http.lowSpeedLimit=1000`, `-c`, `http.lowSpeedTime=15`, `-c`, `credential.interactive=false`,
+                `fetch`, `--quiet`, `--no-tags`, `--no-write-fetch-head`, `--no-recurse-submodules`,
+                `--`, remote_fetch_url( source, url ), `+${ merge }:refs/upstream`,
+            ], { timeout, env: pull_transport_env( source ) } )
+            upstream = in_scratch( [ `rev-parse`, `--verify`, `refs/upstream^{commit}` ] )
+        } catch ( error ) {
+            abort( `fetch failed: ${ git_reason( error ) }` )
+        }
 
-    const fast_forward = head !== upstream && !is_ancestor( upstream, head )
-    if( fast_forward && !is_ancestor( head, upstream ) ) abort( `local and remote history diverged` )
+        // Settle ancestry before importing anything, so unrelated history never enters the source
+        const scratch_ancestor = ( ancestor, commit ) => in_scratch( [ `merge-base`, `--is-ancestor`, ancestor, commit ], { allow_failure: true } ) !== null
+        if( upstream === head || scratch_ancestor( upstream, head ) ) return null
+        if( !scratch_ancestor( head, upstream ) ) abort( `local and remote history diverged` )
 
-    if( fast_forward ) {
-        // No timeout: a killed checkout would be a half-updated tree
         try {
             git( [
-                `-c`, `submodule.recurse=false`,
-                `merge`, `--ff-only`, `--no-autostash`, `--no-overwrite-ignore`, `--quiet`, upstream,
-            ], { timeout: 0 } )
+                `-c`, `core.alternateRefsCommand=true`,
+                `fetch`, `--quiet`, `--no-tags`, `--no-write-fetch-head`, `--no-recurse-submodules`, `--refmap=`, `--`, scratch, `+refs/upstream:${ scratch_ref }`,
+            ] )
         } catch ( error ) {
-            const now = git( [ `rev-parse`, `HEAD` ] )
-            if( now !== head ) throw new Error( `Clone aborted: fast-forwarding ${ branch } in ${ source } failed partway (HEAD ${ head.slice( 0, 7 ) } -> ${ now.slice( 0, 7 ) }); check that repository.` )
-            abort( `fast-forward refused: ${ git_reason( error ) }` )
+            abort( `import failed: ${ git_reason( error ) }` )
         }
-    }
+        if( git( [ `rev-parse`, `--verify`, `--quiet`, `${ scratch_ref }^{commit}` ], { allow_failure: true } ) !== upstream ) abort( `import fetched the wrong commit` )
 
-    // Keep origin/<branch> in step with what was just fetched
-    const tracking = git( [ `for-each-ref`, `--format=%(upstream)`, `refs/heads/${ branch }` ] )
-    if( tracking.startsWith( `refs/remotes/` ) ) git( [ `update-ref`, `-m`, `babysit: fetch before clone`, tracking, upstream ] )
+        if( checkout_may_filter( git, source, upstream ) ) abort( `checking it out could run attribute filters (LFS, git-crypt)` )
 
-    return fast_forward ? `fast-forwarded ${ branch } ${ head.slice( 0, 7 ) }..${ upstream.slice( 0, 7 ) } from ${ remote }` : null
+        // Fetching took a while: the user may have switched, committed or started an operation
+        const now_on = git( [ `symbolic-ref`, `--quiet`, `--short`, `HEAD` ], { allow_failure: true } )
+        const now_at = git( [ `rev-parse`, `--verify`, `--quiet`, `HEAD` ], { allow_failure: true } )
+        if( now_on !== branch || git_operation_in_progress( source ) ) abort( `${ branch } changed while fetching` )
+        if( now_at !== head ) {
+            if( git( [ `merge-base`, `--is-ancestor`, upstream, now_at ], { allow_failure: true } ) !== null ) return null
+            abort( `${ branch } changed while fetching` )
+        }
 
-}
+        // read-tree would replace ignored files (.env) the update adds; refuse instead.
+        // Paths tracked now are read-tree's own business (file<->dir swaps, case renames).
+        const names = args => ( git( args, { raw: true } ) || `` ).split( `\0` ).filter( Boolean )
+        const fold = git( [ `config`, `--bool`, `core.ignoreCase` ], { allow_failure: true } ) === `true` ? path => path.toLowerCase() : path => path
+        const tracked = new Set( names( [ `ls-tree`, `-r`, `-t`, `-z`, `--name-only`, head ] ).map( fold ) )
+        const added = names( [ `diff-tree`, `-r`, `-z`, `--name-only`, `--no-renames`, `--diff-filter=A`, head, upstream ] )
+        const in_the_way = added.find( path => {
+            const parts = path.split( `/` )
+            return parts.some( ( _, index ) => {
+                const prefix = parts.slice( 0, index + 1 ).join( `/` )
+                if( tracked.has( fold( prefix ) ) ) return false
+                const entry = path_entry( join( source, prefix ) )
+                return entry && ( index === parts.length - 1 || !entry.isDirectory() )
+            } )
+        } )
+        if( in_the_way ) abort( `the update would overwrite untracked ${ in_the_way }` )
 
-/**
- * Hold a per-source lock while `fn` runs, waiting for a concurrent pull of the
- * same repository rather than racing it on index.lock.
- */
-const with_source_pull_lock = ( clone_root, source, fn, { wait_ms = 120_000 } = {} ) => {
-
-    const key = `pull-${ createHash( `sha256` ).update( source ).digest( `hex` ).slice( 0, 16 ) }`
-    const deadline = Date.now() + wait_ms
-
-    let release
-    while( !release ) {
+        // Compare-and-swap the branch, then move index and files. read-tree keeps
+        // local edits the update doesn't touch and refuses to overwrite the rest,
+        // ignored files included. A refusal puts the branch back.
+        const branch_ref = `refs/heads/${ branch }`
         try {
-            release = acquire_clone_lock( join( clone_root, key ), { clones_dir: clone_root } )
+            git( [ `update-ref`, `-m`, `babysit: fast-forward before clone`, branch_ref, upstream, head ] )
         } catch ( error ) {
-            if( error.code !== `BABYSIT_CLONE_LOCKED` || Date.now() > deadline ) throw error
-            Atomics.wait( new Int32Array( new SharedArrayBuffer( 4 ) ), 0, 0, 250 )
+            abort( `${ branch } moved: ${ git_reason( error ) }` )
         }
-    }
+        try {
+            if( git( [ `symbolic-ref`, `--quiet`, `HEAD` ], { allow_failure: true } ) !== branch_ref ) throw new Error( `${ branch } is no longer checked out` )
+            git( [ `-c`, `submodule.recurse=false`, `read-tree`, `-m`, `-u`, head, upstream ], { timeout: 0 } )
+        } catch ( error ) {
+            const restored = git( [ `update-ref`, `-m`, `babysit: undo fast-forward`, branch_ref, head, upstream ], { allow_failure: true } ) !== null
+            if( !restored ) throw new Error( `Fast-forwarding ${ branch } in ${ source } stopped partway (branch at ${ upstream.slice( 0, 7 ) }, files at ${ head.slice( 0, 7 ) }); check that repository.` )
+            abort( `fast-forward refused: ${ error.reason ? git_reason( error ) : error.message }` )
+        }
 
-    try {
-        return fn()
+        // Keep origin/<branch> in step unless another fetch moved it meanwhile. Cosmetic.
+        if( tracking.startsWith( `refs/remotes/` ) ) git( [ `update-ref`, `-m`, `babysit: fetch before clone`, tracking, upstream, tracking_before ], { allow_failure: true } )
+
+        return `fast-forwarded ${ branch } ${ head.slice( 0, 7 ) }..${ upstream.slice( 0, 7 ) } from ${ remote }`
+
     } finally {
-        release()
+        git( [ `update-ref`, `-d`, scratch_ref ], { allow_failure: true } )
+        rmSync( scratch, { recursive: true, force: true } )
     }
 
 }
@@ -1406,6 +1608,7 @@ export const prepare_clone_workspace = ( {
     const clone_path = join( clone_root, clone_id )
     const manifest_path = join( paths.manifests, `${ clone_id }.json` )
     const release_lock = acquire_clone_lock( clone_path, { clones_dir: clone_root } )
+    let release_source = null
 
     try {
         const existing = completed_clone( clone_path, manifest_path, {
@@ -1419,8 +1622,18 @@ export const prepare_clone_workspace = ( {
         // New clones branch from fresh history. Snapshots (forks) copy what
         // their parent sees, so they never pull.
         if( pull && !snapshot && !tree && repository.kind === `root` ) {
-            const pulled = with_source_pull_lock( clone_root, tree_source, () => pull_source_branch( tree_source, { hooks_path: paths.hooks } ) )
-            if( pulled ) log.info( `Source updated before cloning: ${ pulled }` )
+            // Best effort: an offline remote, missing credentials, or local
+            // edits in the way never block a clone, they only skip the update.
+            // The lock stays held through the copy, so no other clone's update
+            // moves the source underneath it.
+            try {
+                release_source = try_source_pull_lock( clone_root, tree_source )
+                if( !release_source ) throw Object.assign( new Error( `Another clone is still updating or copying ${ tree_source }; cloning from local history instead.` ), { code: `CLONE_PULL_FAILED` } )
+                const pulled = pull_source_branch( tree_source, { hooks_path: paths.hooks } )
+                if( pulled ) log.info( `Source updated before cloning: ${ pulled }` )
+            } catch ( error ) {
+                warn( redact_git_output( error.code === `CLONE_PULL_FAILED` ? error.message : `Could not update ${ tree_source } before cloning (${ error.message }); cloning from local history instead.` ) )
+            }
         }
 
         const in_progress = snapshot && repository.kind === `root` && git_operation_in_progress( tree_source )
@@ -1509,6 +1722,7 @@ export const prepare_clone_workspace = ( {
             throw error
         }
     } finally {
+        release_source?.()
         release_lock()
     }
 

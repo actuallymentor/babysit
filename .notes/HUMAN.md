@@ -155,3 +155,11 @@ Round 3 answer: "we're just gonna remove push notifications for now". Plan remov
 - th-header not picked, note "very unclear what this is or what it does" → header left as is apart from th-name/th-notify/m-inline. Ask whether the note meant the proposal or the current header.
 - Follow-ups from 2.15.1 review (not done, bigger): Resend/Queue drop image attachments; failed-send bubbles vanish after the bridge's 120 s receipt expiry or a reload (previews in memory only); slow image sends can sit on "Sending…" after 30 s polling window; slug-shaped explicit renames lose to the agent title (host has no user-set flag); queue chip "next" ignores executor order; th-smart catch-up counting nuance.
 - OPEN 2026-12-10: v2.39.0 released but chonki not updated (session lacked Docker socket). Run `babysit update` on the host; until then the live dispatcher refuses 2000-char notes (>500) and keeps serving brief.json.
+
+## Clone source pull follow-ups (2.59.1, 2026-12-17)
+Known, not fixed (reviewers' remaining items, judged lower risk than the hotfix scope):
+- Agent can change `remote.<r>.url`; host fetch then uses host creds against it. Only matters with wildcard credential helpers / unscoped `http.extraHeader`. Fix idea: pin URL host-side at session creation.
+- ms window between CAS `update-ref` and `read-tree` where a concurrent `git commit -a` in the source could revert upstream changes. Fix idea: temp index + own index.lock.
+- Pre-existing clone code (not the pull) still runs git on the source with its config: `status`, `stash create`, copy-mode `switch -c` can run repo-local clean filters.
+- Scratch repo lives in tmpdir: global `includeIf gitdir:` rules for the source don't apply to the fetch.
+- `spawnSync` timeout kills git only; a grandchild holding pipes (host ssh without ControlMaster=no) could stretch the wait.
