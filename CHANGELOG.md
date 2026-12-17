@@ -1,8 +1,11 @@
 # Changelog
 
-## 2.58.3 — 2026-12-17
+## 2.59.0 — 2026-12-17
 
-Repo pills in Solarized colors. Web 0.84.3.
+New clones start from fresh history; repo pills in Solarized colors. Web 0.84.3.
+
+### Added
+- Clone: a new clone of a git repo root first fast-forwards the source's checked-out branch from its upstream, so the clone branch starts from current remote history. If that can't be done cleanly (diverged history, colliding local edits, a merge/rebase in progress, remote unreachable), the clone aborts and the source is untouched: the fetch goes to a private ref, `merge --ff-only --no-autostash --no-overwrite-ignore` runs without hooks (ignored local files like `.env` are never overwritten), and `origin/<branch>` moves only on success. Network git never prompts (SSH BatchMode, 15 s connect timeout). Skipped: no upstream, upstream is a local branch, detached/unborn HEAD, resumed clones, fork snapshots. Concurrent clones of one repo wait for each other's pull
 
 ### Changed
 - Web: repo pills use the seven Solarized accent hues (magenta, orange, yellow, green, cyan, blue, violet) instead of nine hues around the wheel; tint strength unchanged. Nearly every repo gets a new color with this update. Two repos that hash to the same hue now land a few hues apart instead of next door; colors repeat past seven listed repos
