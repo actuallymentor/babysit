@@ -13,6 +13,14 @@ const LOOKS = {
 }
 const UNCHECKED = { tone: `unchecked`, color: `var(--muted)`, label: `Not checked yet` }
 
+// Why there is no verdict yet: only a ready, unfrozen agent is ever checked
+const waiting_for = session => {
+    if( session.status === `frozen` ) return `Not checked while frozen`
+    if( session.activity !== `idle` ) return `Checked once the agent is idle`
+    if( !session.ready ) return `Checked once nothing is waiting on screen`
+    return `Checked after two quiet minutes`
+}
+
 /**
  * The verdict's look, or null when the monitor predates the check (the icon stays as today).
  * @param {Object|null} session - Normalized summary session
@@ -22,7 +30,7 @@ export const close_look = session => {
     if( !can( session, `close_check` ) ) return null
     const check = session.close_check
     const look = LOOKS[ check?.verdict ]
-    if( !look ) return { ...UNCHECKED, reasons: [ session.activity === `idle` ? `Checked after two quiet minutes` : `Checked once the agent is idle` ] }
+    if( !look ) return { ...UNCHECKED, reasons: [ waiting_for( session ) ] }
     return { ...look, reasons: check.reasons }
 }
 

@@ -90,7 +90,8 @@ const first_line = markdown => text( markdown ).split( `\n` ).map( line => line.
 // Safe to close? (2.60.0 monitors): `{ verdict, reasons, at }`, null while busy or unchecked
 const CLOSE_VERDICTS = [ `safe`, `unsure`, `unsafe` ]
 const normalize_close_check = raw => raw && typeof raw === `object` && CLOSE_VERDICTS.includes( raw.verdict )
-    ? { verdict: raw.verdict, reasons: list( raw.reasons ).filter( reason => typeof reason === `string` && reason ).slice( 0, 6 ), at: time( raw.at ) }
+    // Same limits as the server: at most 6 distinct one-line reasons of 120 characters
+    ? { verdict: raw.verdict, reasons: [ ...new Set( list( raw.reasons ).filter( reason => typeof reason === `string` ).map( reason => reason.replace( /\s+/g, ` ` ).trim().slice( 0, 120 ) ).filter( Boolean ) ) ].slice( 0, 6 ), at: time( raw.at ) }
     : null
 
 /**

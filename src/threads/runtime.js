@@ -181,6 +181,8 @@ export const create_thread_runtime = ( {
     // The numbered-choice dialog on screen, published so the web can answer it
     let question = null
     let ready_since = null
+    // When the thread last went quiet, for the safe-to-close check (reset by input, turns, deliveries, freezes)
+    let close_quiet_since = null
     // A yaml `on: idle` loop's deadline from the monitor: `{ at_s, wait_s }` or null
     let rule_timer = null
     let frozen = false
@@ -504,6 +506,12 @@ export const create_thread_runtime = ( {
         : deps.model !== undefined ? deps.model
             : session_model( session, { settings, max_tokens: CLOSE_CHECK_MAX_TOKENS, timeout_ms: CLOSE_CHECK_TIMEOUT_MS } )
 
+    // The verdict no longer holds, and quiet starts over
+    const close_moved = () => {
+        close_quiet_since = null
+        close_checker.clear()
+    }
+
     const close_checker = create_close_checker( {
         thread_id,
         model: close_model,
@@ -513,7 +521,6 @@ export const create_thread_runtime = ( {
         inputs: () => {
             const records = thread_records()
             const items = executor.read().items || []
-            const last = records.entries.at( -1 )
             return {
                 records,
                 // Anything not delivered yet: pending, being sent, or unsure whether it arrived. The loop is its own (soft) reason
@@ -521,8 +528,6 @@ export const create_thread_runtime = ( {
                 asks: records.asks.length,
                 loop: rules.some( rule => rule.on?.type === `idle` ) || items.some( item => item.trigger === `repeat` ),
                 stuck,
-                // What the model reads: asked again only once any of it moved
-                key: JSON.stringify( [ last?.at, last?.kind, records.entries.length, records.plan, records.where, records.asks.map( ask => ask.id ) ] ),
             }
         },
     } )
@@ -726,9 +731,6 @@ export const create_thread_runtime = ( {
             if( JSON.stringify( asked ) !== JSON.stringify( question ) ) mark_dirty()
             question = asked
 
-            // Quiet long enough to judge: ready (no dialog, draft or hold), not frozen
-            close_checker.observe( { quiet: publishing() && readiness.ready && !frozen && ready_since !== null && tick_at - ready_since >= CLOSE_CHECK_IDLE_MS } )
-
             if( turn_ended( activity, turn ) ) wake( { flush: true } )
             else if( activity !== `idle` && tick_at - ingested_at >= INGEST_RUNNING_MS ) wake()
             last_activity = activity
@@ -736,6 +738,17 @@ export const create_thread_runtime = ( {
             read_queue_cached()
             if( tick_at - asks_polled_at >= ASKS_POLL_MS ) poll_asks()
             if( tick_at - stats_flushed_at >= STATS_FLUSH_MS ) flush_stats()
+
+            // Safe to close?: judged once quiet long enough (ready: no dialog, draft or hold; not frozen).
+            // Its own clock: input, a turn, a delivery or a freeze restart it without touching the loop's
+            if( !readiness.ready || frozen ) close_quiet_since = null
+            else if( close_quiet_since === null ) close_quiet_since = tick_at
+            close_checker.observe( {
+                quiet: publishing() && close_quiet_since !== null && tick_at - close_quiet_since >= CLOSE_CHECK_IDLE_MS,
+                // A queued message, an ask or a stall clears a verdict at once, not at the next refresh
+                facts: `${ queue_rev }|${ open_ask }|${ stuck }`,
+            } )
+
             publish()
 
             return readiness
@@ -766,7 +779,7 @@ export const create_thread_runtime = ( {
             // reset ready_since stays null and the next item waits forever
             readiness = { ready: false, blocked: null }
             ready_since = null
-            close_checker.clear()
+            close_moved()
             return executor.deliver( item, { eligible } )
         },
 
@@ -837,7 +850,7 @@ export const create_thread_runtime = ( {
         /** The monitor saw a new turn start: an unsettled verdict is moot, replies start over */
         turn_started() {
             turns_started++
-            close_checker.clear()
+            close_moved()
             turn_replies = []
         },
 
@@ -847,7 +860,7 @@ export const create_thread_runtime = ( {
         /** A person typed or the web sent input: the queue is no longer "dry" */
         on_user_input() {
             dry = false
-            close_checker.clear()
+            close_moved()
             mark_dirty()
         },
 
@@ -856,7 +869,7 @@ export const create_thread_runtime = ( {
             const was = frozen
             frozen = Boolean( mark )
             if( frozen !== was ) {
-                close_checker.clear()
+                close_moved()
                 event( frozen ? `freeze` : `unfreeze`, frozen ? `Frozen` : `Unfrozen` )
                 readiness = { ready: false, blocked: null }
                 ready_since = null

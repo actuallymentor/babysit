@@ -52,6 +52,8 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
     const { session } = row
     const live = Boolean( session?.live )
     const frozen = session?.status === `frozen`
+    // In a thread its Close… carries the safe-to-close color, like the header icon
+    const look = in_thread && live ? close_look( session ) : null
     // Fork: offered where the dispatcher knows the kind; disabled (with why) where it would refuse.
     // Mirrors the dispatcher's host refusals (antigravity: no native fork, so no host handoff)
     const { fleet, prefs } = select_model( get_state() )
@@ -107,8 +109,7 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
 
         // Ends the thread's life: always last, unlabelled
         live && { id: `archive`, group: `end`, label: `Archive`, icon: Archive, run: () => archive( session ) },
-        // In a thread its Close… carries the safe-to-close color, like the header icon
-        live && { id: `close`, group: `end`, label: `Close…`, icon: Power, run: () => close( session, { verdict: in_thread } ), danger: true, ...in_thread && close_look( session ) && { tone: close_look( session ).color, tone_name: close_look( session ).tone, hint: close_look( session ).label } },
+        live && { id: `close`, group: `end`, label: `Close…`, icon: Power, run: () => close( session, { verdict: in_thread } ), danger: true, ...look && { tone: look.color, tone_name: look.tone, hint: look.label } },
 
     ].filter( Boolean )
 

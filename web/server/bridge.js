@@ -205,7 +205,9 @@ const normalize_report = report => {
 const CLOSE_VERDICTS = [ `safe`, `unsure`, `unsafe` ]
 const normalize_close_check = check => {
     if( !check || typeof check !== `object` || !CLOSE_VERDICTS.includes( check.verdict ) ) return null
-    const reasons = Array.isArray( check.reasons ) ? check.reasons.filter( reason => typeof reason === `string` && reason ).slice( 0, 6 ).map( reason => report_text( reason, 120 ) ) : []
+    // Clean first, then drop what's left empty or repeated: no blank or duplicate bullets
+    const cleaned = Array.isArray( check.reasons ) ? check.reasons.map( reason => report_text( reason, 120 ).replace( /\s+/g, ` ` ).trim() ).filter( Boolean ) : []
+    const reasons = [ ...new Set( cleaned ) ].slice( 0, 6 )
     return { verdict: check.verdict, reasons, at: iso_time( check.at ) }
 }
 

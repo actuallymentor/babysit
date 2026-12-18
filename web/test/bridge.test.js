@@ -117,7 +117,7 @@ test( `a safe-to-close verdict survives normalization; anything else reads as no
     const store = new BridgeStore( { request_dir: directory, state_dir: directory, request_ttl_ms: 20_000, heartbeat_ttl_ms: 15_000 } )
     const write = ( id, close_check ) => fs.writeFileSync( join( directory, `${ id }.json` ), JSON.stringify( { protocol: 1, session_id: id, epoch: `epoch`, name: id, activity: `idle`, close_check } ) )
     try {
-        write( `good`, { verdict: `unsafe`, reasons: [ `2 files not committed`, 7, `x`.repeat( 500 ), `bidi \u202e here`, `a`, `b`, `c`, `d` ], at: `2026-12-18T12:00:00.000Z` } )
+        write( `good`, { verdict: `unsafe`, reasons: [ `2 files not committed`, 7, `x`.repeat( 500 ), `bidi \u202e here`, `\u202e`, `2 files not committed`, `a`, `b`, `c`, `d` ], at: `2026-12-18T12:00:00.000Z` } )
         write( `odd`, { verdict: `maybe`, reasons: [] } )
         write( `old`, undefined )
         const good = store.session( `good` ).close_check
@@ -125,7 +125,9 @@ test( `a safe-to-close verdict survives normalization; anything else reads as no
         assert.equal( good.reasons.length, 6 )
         assert.equal( good.reasons[ 0 ], `2 files not committed` )
         assert.equal( good.reasons[ 1 ].length, 120 )
-        assert.equal( good.reasons[ 2 ], `bidi  here` )
+        assert.equal( good.reasons[ 2 ], `bidi here` )
+        // Nothing left after cleaning, or a repeat: no bullet
+        assert.deepEqual( good.reasons.slice( 3 ), [ `a`, `b`, `c` ] )
         assert.equal( store.session( `odd` ).close_check, null )
         assert.equal( store.session( `old` ).close_check, null )
         // List rows carry it: the header reads the row, never an older detail copy

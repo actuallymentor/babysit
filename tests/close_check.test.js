@@ -65,7 +65,7 @@ describe( `git probe`, () => {
         const { source, clone } = source_and_clone()
         const probe = await probe_of( host_session( clone, source ) )
         expect( probe.loose ).toBe( false )
-        expect( probe.repos ).toEqual( [ { path: `.`, branch: `babysit/clone-1`, dirty: 0, unpushed: 0, stashes: 0, remotes: 1, worktrees: 1, submodules: 0, operation: false } ] )
+        expect( probe.repos ).toEqual( [ { path: `.`, dirty: 0, unpushed: 0, stashes: 0, remotes: 1, worktrees: 1, submodules: 0, operation: false } ] )
         expect( fact_reasons( { probe, skip: null } ) ).toEqual( { hard: [], soft: [] } )
     } )
 
@@ -75,11 +75,16 @@ describe( `git probe`, () => {
         commit( clone, `agent2.txt` )
         writeFileSync( join( clone, `draft.txt` ), `wip` )
         const reasons = fact_reasons( { probe: await probe_of( host_session( clone, source ) ), skip: null } )
-        expect( reasons.hard ).toEqual( [ `1 file not committed`, `2 commits not pushed (babysit/clone-1)` ] )
+        expect( reasons.hard ).toEqual( [ `1 file not committed`, `2 commits not pushed` ] )
 
         git( clone, `stash`, `-u`, `-q` )
         writeFileSync( join( clone, `.git`, `MERGE_HEAD` ), git( clone, `rev-parse`, `HEAD` ) )
-        expect( fact_reasons( { probe: await probe_of( host_session( clone, source ) ), skip: null } ).hard ).toEqual( [ `2 commits not pushed (babysit/clone-1)`, `1 stash`, `Merge or rebase in progress` ] )
+        expect( fact_reasons( { probe: await probe_of( host_session( clone, source ) ), skip: null } ).hard ).toEqual( [ `2 commits not pushed`, `1 stash`, `Merge or rebase in progress` ] )
+
+        // A cherry-pick stopped between commits leaves only the sequencer
+        rmSync( join( clone, `.git`, `MERGE_HEAD` ) )
+        mkdirSync( join( clone, `.git`, `sequencer` ) )
+        expect( fact_reasons( { probe: await probe_of( host_session( clone, source ) ), skip: null } ).hard ).toContain( `Merge or rebase in progress` )
     } )
 
     it( `counts a pushed agent branch as safe, and commits with no remote as clone-only`, async () => {
@@ -107,20 +112,57 @@ describe( `git probe`, () => {
         } )
     } )
 
-    it( `handles an unborn branch without failing the probe`, async () => {
+    it( `handles an unborn branch, and still counts commits on other branches`, async () => {
         const empty = join( dir, `empty` )
         git( dir, `init`, `-q`, `-b`, `main`, empty )
         writeFileSync( join( empty, `first.txt` ), `x` )
-        const [ repo ] = ( await probe_of( host_session( empty, null ) ) ).repos
-        expect( repo ).toMatchObject( { dirty: 1, unpushed: 0, branch: `main` } )
+        expect( ( await probe_of( host_session( empty, null ) ) ).repos[ 0 ] ).toMatchObject( { dirty: 1, unpushed: 0 } )
+
+        // An empty orphan checkout must not hide the branch that holds the work
+        const { source, clone } = source_and_clone()
+        commit( clone, `agent.txt` )
+        git( clone, `checkout`, `-q`, `--orphan`, `scratch` )
+        git( clone, `rm`, `-rfq`, `.` )
+        expect( fact_reasons( { probe: await probe_of( host_session( clone, source ) ), skip: null } ).hard ).toEqual( [ `1 commit not pushed` ] )
+    } )
+
+    it( `never reads a parent repo as the clone's, and skips node_modules`, async () => {
+        // A dotfiles-style repo above the folder that ignores everything
+        git( dir, `init`, `-q`, `-b`, `main` )
+        writeFileSync( join( dir, `.gitignore` ), `*\n` )
+        const folder = join( dir, `plain` )
+        mkdirSync( join( folder, `node_modules`, `pkg` ), { recursive: true } )
+        git( join( folder, `node_modules`, `pkg` ), `init`, `-q` )
+        writeFileSync( join( folder, `notes.txt` ), `wip` )
+        const probe = await probe_of( host_session( folder, null ) )
+        expect( probe ).toEqual( { repos: [], loose: true, unread: 0 } )
+        expect( fact_reasons( { probe, skip: null } ).soft ).toEqual( [ `Not a git repository: changes can't be checked` ] )
+    } )
+
+    it( `flags a nested repo added as a bare gitlink, which git can't describe`, async () => {
+        const { source, clone } = source_and_clone()
+        const nested = join( clone, `vendor` )
+        git( clone, `init`, `-q`, `-b`, `main`, nested )
+        commit( nested, `only-here.txt` )
+        git( clone, `add`, `vendor` )
+        git( clone, `commit`, `-qm`, `gitlink` )
+        git( clone, `push`, `-q`, `origin`, `HEAD` )
+        const reasons = fact_reasons( { probe: await probe_of( host_session( clone, source ) ), skip: null } )
+        // No `.gitmodules`: submodule status fails, which must never read as no submodules
+        expect( reasons.hard ).toEqual( [] )
+        expect( reasons.soft.length ).toBeGreaterThan( 0 )
     } )
 
     it( `fails closed when the probe did not finish`, () => {
-        expect( parse_probe( `repo\t.\t0\t0\t0\t1\tmain\t1\t0\t0\n` ) ).toBeNull()
+        expect( parse_probe( `repo\t.\t0\t0\t0\t1\t1\t0\t0\n` ) ).toBeNull()
+        // Finished but said nothing: no evidence
+        expect( parse_probe( `end\n` ) ).toBeNull()
         expect( fact_reasons( { probe: null, skip: null } ) ).toEqual( { hard: [], soft: [ `Could not check the files` ] } )
         // A count git could not read never reads as zero
-        const probe = parse_probe( `repo\t.\t-\t0\t0\t1\tmain\t1\t0\t0\nend\n` )
-        expect( fact_reasons( { probe, skip: null } ).soft ).toEqual( [ `Could not read git state` ] )
+        for( const line of [ `repo\t.\t-\t0\t0\t1\t1\t0\t0`, `repo\t.\t0\t0\t-\t1\t1\t0\t0`, `repo\t.\t0\t0\t0\t1\t1\t0\t-` ] ) {
+            expect( fact_reasons( { probe: parse_probe( `${ line }\nend\n` ), skip: null } ).soft ).toEqual( [ `Could not read git state` ] )
+        }
+        expect( fact_reasons( { probe: parse_probe( `loose\nunread\nend\n` ), skip: null } ).soft ).toContain( `Could not read 1 repository` )
     } )
 
     it( `reads the source's commit ids, best effort`, async () => {
@@ -140,17 +182,27 @@ describe( `session_probe`, () => {
         expect( session_probe( { original_pwd: `/repo`, modifiers: [] } ).skip ).toBe( `folder` )
         expect( session_probe( { clone_path: `/c`, modifiers: [] } ).skip ).toBe( `no_container` )
 
+        // Real git for the source's refs; every other command is recorded
         const calls = []
         const run_command = async ( command, args, options ) => {
+            if( command === `git` ) return execFileSync( command, args, { env: options.env } ).toString()
             calls.push( { command, args, options } )
             return `end\n`
         }
-        const { probe } = session_probe( { clone_path: `/c`, container_id: `abc123`, original_pwd: join( dir, `none` ), modifiers: [] }, { run_command } )
+        const { source } = source_and_clone()
+        const { probe } = session_probe( { clone_path: `/c`, container_id: `abc123`, original_pwd: source, modifiers: [] }, { run_command } )
         await probe()
-        const [ call ] = calls
-        expect( call.args ).toEqual( expect.arrayContaining( [ `exec`, `-i`, `--user`, `node`, `--workdir`, `/workspace`, `abc123`, `timeout` ] ) )
+        const call = calls.at( -1 )
+        expect( call.command ).toBe( `docker` )
+        expect( call.args.slice( 0, 13 ) ).toEqual( [ `exec`, `-i`, `--user`, `node`, `--workdir`, `/workspace`, `abc123`, `timeout`, `-k`, `2`, `15`, `bash`, `-c` ] )
+        // The source's commit ids go in on stdin
+        expect( call.options.input ).toContain( git( source, `rev-parse`, `local-only` ) )
         // Never git on the host against the clone path
         expect( call.args ).not.toContain( `/c` )
+
+        // Host clones: plain bash, run()'s deadline (macOS has no `timeout`)
+        await session_probe( { runtime: `host`, clone_path: `/c`, original_pwd: source, modifiers: [] }, { run_command } ).probe()
+        expect( [ calls.at( -1 ).command, calls.at( -1 ).args[ 0 ], calls.at( -1 ).options.cwd ] ).toEqual( [ `bash`, `-c`, `/c` ] )
     } )
 
 } )
@@ -179,43 +231,53 @@ describe( `verdict`, () => {
         const prompt = build_close_prompt( { name: `t`, entries: Array.from( { length: 40 }, ( _, index ) => ( { at: `x`, kind: `reply`, text: `entry ${ index }` } ) ) } )
         expect( prompt ).toContain( `entry 39` )
         expect( prompt ).not.toContain( `entry 19:` )
+        // Files in your own folder were never probed: the model is not told they were
+        expect( prompt ).toContain( `everything is committed and pushed` )
+        expect( build_close_prompt( { name: `t` }, { files_checked: false } ) ).not.toContain( `committed and pushed` )
     } )
 
 } )
 
 describe( `checker`, () => {
 
-    const make = ( { probe = `end\n`, model = async () => `{"unfinished": false, "reason": ""}`, facts = {} } = {} ) => {
+    const CLEAN = `repo\t.\t0\t0\t0\t1\t1\t0\t0\nend\n`
+
+    const make = ( { probe = CLEAN, model = async () => `{"unfinished": false, "reason": ""}`, facts = {} } = {} ) => {
         const clock = { now: 0 }
         const prompts = []
-        let key = `k1`
+        const records = { name: `t`, plan: [ { status: `done`, text: `ship it` } ] }
+        let changes = 0
         const checker = create_close_checker( {
             thread_id: `t`,
             now: () => clock.now,
+            on_change: () => changes++,
             files: () => ( { probe: async () => typeof probe === `function` ? probe() : probe, skip: null } ),
             model: model && ( async prompt => {
                 prompts.push( prompt )
                 return model( prompt )
             } ),
-            inputs: () => ( { records: { name: `t` }, queued: 0, asks: 0, loop: false, stuck: false, key, ...facts } ),
+            inputs: () => ( { records, queued: 0, asks: 0, loop: false, stuck: false, ...facts } ),
         } )
-        return { checker, clock, prompts, set_key: value => key = value }
+        return { checker, clock, prompts, records, changes: () => changes }
     }
 
     it( `asks the model only when the facts are clean, once per thread state`, async () => {
-        const { checker, clock, prompts, set_key } = make()
+        const { checker, clock, prompts, records, changes } = make()
         checker.observe( { quiet: true } )
         await checker.settled()
         expect( checker.latest ).toMatchObject( { verdict: `safe`, reasons: [] } )
         expect( prompts ).toHaveLength( 1 )
 
-        // A refresh while still idle re-reads the facts, not the model
+        // A refresh while still idle re-reads the facts, not the model, and an unchanged verdict isn't republished
+        const first = checker.latest
         clock.now += FACTS_REFRESH_MS
         checker.observe( { quiet: true } )
         await checker.settled()
         expect( prompts ).toHaveLength( 1 )
+        expect( checker.latest ).toBe( first )
+        expect( changes() ).toBe( 1 )
 
-        set_key( `k2` )
+        records.plan = [ ...records.plan, { status: `pending`, text: `tag it` } ]
         clock.now += FACTS_REFRESH_MS
         checker.observe( { quiet: true } )
         await checker.settled()
@@ -223,7 +285,7 @@ describe( `checker`, () => {
     } )
 
     it( `skips the model when the facts already decide`, async () => {
-        const { checker, prompts } = make( { probe: `repo\t.\t2\t0\t0\t1\tmain\t1\t0\t0\nend\n` } )
+        const { checker, prompts } = make( { probe: `repo\t.\t2\t0\t0\t1\t1\t0\t0\nend\n` } )
         checker.observe( { quiet: true } )
         await checker.settled()
         expect( checker.latest ).toMatchObject( { verdict: `unsafe`, reasons: [ `2 files not committed` ] } )
@@ -236,10 +298,15 @@ describe( `checker`, () => {
         await unfinished.checker.settled()
         expect( unfinished.checker.latest ).toMatchObject( { verdict: `unsure`, reasons: [ `Said it would add tests next` ] } )
 
+        // A failure is not cached: the next refresh asks again
         const failing = make( { model: async () => `nope` } )
         failing.checker.observe( { quiet: true } )
         await failing.checker.settled()
         expect( failing.checker.latest ).toMatchObject( { verdict: `unsure`, reasons: [ `Could not check for unfinished work` ] } )
+        failing.clock.now += FACTS_REFRESH_MS
+        failing.checker.observe( { quiet: true } )
+        await failing.checker.settled()
+        expect( failing.prompts ).toHaveLength( 2 )
 
         const none = make( { model: null } )
         none.checker.observe( { quiet: true } )
@@ -247,10 +314,23 @@ describe( `checker`, () => {
         expect( none.checker.latest ).toMatchObject( { verdict: `unsure`, reasons: [ `No model to check for unfinished work` ] } )
     } )
 
-    it( `clears when busy, and drops a check that finishes after the thread moved`, async () => {
+    it( `turns a refresh that finds new work from safe to unsafe`, async () => {
+        let probe = CLEAN
+        const { checker, clock } = make( { probe: () => probe } )
+        checker.observe( { quiet: true } )
+        await checker.settled()
+        expect( checker.latest.verdict ).toBe( `safe` )
+        probe = `repo\t.\t1\t0\t0\t1\t1\t0\t0\nend\n`
+        clock.now += FACTS_REFRESH_MS
+        checker.observe( { quiet: true } )
+        await checker.settled()
+        expect( checker.latest ).toMatchObject( { verdict: `unsafe`, reasons: [ `1 file not committed` ] } )
+    } )
+
+    it( `clears when busy or when Babysit's facts move, and drops a check that finishes after`, async () => {
         let release
         const { checker } = make( { probe: () => new Promise( resolve => {
-            release = () => resolve( `end\n` )
+            release = () => resolve( CLEAN )
         } ) } )
         checker.observe( { quiet: true } )
         checker.observe( { quiet: false } )
@@ -264,6 +344,38 @@ describe( `checker`, () => {
         expect( checker.latest?.verdict ).toBe( `safe` )
         checker.observe( { quiet: false } )
         expect( checker.latest ).toBeNull()
+
+        // A message queued mid-check: the stale result never publishes
+        checker.observe( { quiet: true, facts: `rev1` } )
+        checker.observe( { quiet: true, facts: `rev2` } )
+        release()
+        await checker.settled()
+        expect( checker.latest ).toBeNull()
+
+        // …and after a green verdict, the same change clears it at once
+        checker.observe( { quiet: true, facts: `rev2` } )
+        release()
+        await checker.settled()
+        expect( checker.latest?.verdict ).toBe( `safe` )
+        checker.observe( { quiet: true, facts: `rev3` } )
+        expect( checker.latest ).toBeNull()
+    } )
+
+    it( `keeps no answer from a model call the thread moved past`, async () => {
+        let answer
+        const { checker, prompts } = make( { model: () => new Promise( resolve => {
+            answer = () => resolve( `{"unfinished": false, "reason": ""}` )
+        } ) } )
+        checker.observe( { quiet: true } )
+        await new Promise( resolve => setTimeout( resolve, 0 ) )
+        checker.clear()
+        answer()
+        await checker.settled()
+        checker.observe( { quiet: true } )
+        await new Promise( resolve => setTimeout( resolve, 0 ) )
+        answer()
+        await checker.settled()
+        expect( prompts ).toHaveLength( 2 )
     } )
 
 } )
@@ -343,6 +455,29 @@ describe( `thread runtime`, () => {
         tick( CLOSE_CHECK_IDLE_MS / 1_000 )
         await runtime.close_checker.settled()
         expect( runtime.state().close_check ).toMatchObject( { verdict: `unsafe`, reasons: [ `1 message queued, not sent` ] } )
+    } )
+
+    it( `turns green to unsafe as soon as a message is queued, and input restarts the quiet clock`, async () => {
+        const { runtime, tick } = runtime_for( { files: () => ( { probe: null, skip: `folder` } ), model: async () => `{"unfinished": false, "reason": ""}` } )
+        tick( 1 )
+        tick( CLOSE_CHECK_IDLE_MS / 1_000 )
+        await runtime.close_checker.settled()
+        expect( runtime.state().close_check?.verdict ).toBe( `safe` )
+
+        mutate_queue( `t1`, document => {
+            document.items.push( { id: `q1`, text: `Later`, trigger: `idle`, state: `pending`, source: `web`, paused: true } )
+            return document
+        }, { root: join( dir, `threads` ) } )
+        // Re-judged on the spot, without waiting for the next refresh
+        tick( 1 )
+        await runtime.close_checker.settled()
+        expect( runtime.state().close_check ).toMatchObject( { verdict: `unsafe`, reasons: [ `1 message queued, not sent` ] } )
+
+        // Typing in the composer: no check on the very next quiet tick
+        runtime.on_user_input()
+        tick( 1 )
+        await runtime.close_checker.settled()
+        expect( runtime.state().close_check ).toBeNull()
     } )
 
     it( `advertises the capability`, () => {
