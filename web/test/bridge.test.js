@@ -112,6 +112,30 @@ test( `an uncertain monitor result survives normalization; unknown ones read as 
     }
 } )
 
+test( `a safe-to-close verdict survives normalization; anything else reads as not checked`, () => {
+    const directory = fs.mkdtempSync( join( tmpdir(), `babysit-close-check-` ) )
+    const store = new BridgeStore( { request_dir: directory, state_dir: directory, request_ttl_ms: 20_000, heartbeat_ttl_ms: 15_000 } )
+    const write = ( id, close_check ) => fs.writeFileSync( join( directory, `${ id }.json` ), JSON.stringify( { protocol: 1, session_id: id, epoch: `epoch`, name: id, activity: `idle`, close_check } ) )
+    try {
+        write( `good`, { verdict: `unsafe`, reasons: [ `2 files not committed`, 7, `x`.repeat( 500 ), `bidi \u202e here`, `a`, `b`, `c`, `d` ], at: `2026-12-18T12:00:00.000Z` } )
+        write( `odd`, { verdict: `maybe`, reasons: [] } )
+        write( `old`, undefined )
+        const good = store.session( `good` ).close_check
+        assert.equal( good.verdict, `unsafe` )
+        assert.equal( good.reasons.length, 6 )
+        assert.equal( good.reasons[ 0 ], `2 files not committed` )
+        assert.equal( good.reasons[ 1 ].length, 120 )
+        assert.equal( good.reasons[ 2 ], `bidi  here` )
+        assert.equal( store.session( `odd` ).close_check, null )
+        assert.equal( store.session( `old` ).close_check, null )
+        // List rows carry it: the header reads the row, never an older detail copy
+        assert.equal( store.summaries().find( session => session.session_id === `good` ).close_check.verdict, `unsafe` )
+    } finally {
+        clearInterval( store.cleanup_timer )
+        fs.rmSync( directory, { recursive: true, force: true } )
+    }
+} )
+
 test( `session detail carries full queue text up to the 16 KiB protocol cap`, () => {
     const directory = fs.mkdtempSync( join( tmpdir(), `babysit-queue-text-` ) )
     const store = new BridgeStore( {

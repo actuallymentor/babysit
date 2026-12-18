@@ -222,7 +222,8 @@ const read_claimed_request = ( path, now_ms ) => {
 // `loop_timer` = the queue publishes loop_at/loop_idle_s and takes a repeat
 // item's idle_s and the `run_loop` op (Run now) (2.35.0). `loop_move` = the
 // `move_loop` op: the loop's next run at a chosen time (repeat item next_at) (2.52.0).
-export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `report`, `report_prompt`, `queue_now`, `loop_timer`, `loop_move` ]
+// `close_check` = state publishes the safe-to-close verdict (null while busy) (2.60.0).
+export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `report`, `report_prompt`, `queue_now`, `loop_timer`, `loop_move`, `close_check` ]
 // Without a thread runtime (queue store, container) a bridge only types and presses keys
 const BASIC_CAPABILITIES = [ `text`, `action`, `keys`, `typing` ]
 

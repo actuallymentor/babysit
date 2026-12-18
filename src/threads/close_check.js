@@ -1,0 +1,400 @@
+import { existsSync, readdirSync } from 'fs'
+import { join } from 'path'
+
+import { docker_command_prefix } from '../docker/run.js'
+import { is_host_session, session_original_workspace } from '../sessions/store.js'
+import { run } from '../utils/exec.js'
+import { log } from '../utils/log.js'
+import { thread_records } from './report.js'
+
+/**
+ * "Safe to close?": while a thread sits idle, decide whether closing it now
+ * would lose work, for the web's Close icon and dialog.
+ *
+ *   facts (free)  git in the clone + Babysit's queue and asks → hard reasons
+ *   side chat     only when nothing else stands in the way: "is anything unfinished?"
+ *   verdict       hard reason → unsafe · soft reason → unsure · else safe
+ *
+ * Default deny: green needs every check to have run and come back clean. The
+ * model can only lower safe to unsure, never raise anything. Published as
+ * state `close_check`; null while busy or not checked yet.
+ */
+
+// The idle stretch before a check, and how often its facts are re-read while still idle
+export const CLOSE_CHECK_IDLE_MS = 120_000
+export const FACTS_REFRESH_MS = 5 * 60_000
+export const CLOSE_CHECK_TIMEOUT_MS = 100_000
+export const CLOSE_CHECK_MAX_TOKENS = 300
+// The model reads the newest of the thread's records only: the catch-up and plan carry the rest
+const MODEL_ENTRIES = 20
+const MODEL_ACTIVITY_CHARS = 8_000
+const PROBE_TIMEOUT_S = 15
+const MAX_BASE_REFS = 20_000
+const MAX_REASONS = 6
+const MAX_REASON = 120
+const SHA = /^[0-9a-f]{40,64}$/
+
+// ── Git probe ───────────────────────────────────────────────────────
+
+/**
+ * Bash, run in the workspace with the source's commit ids on stdin (commits
+ * the clone started with: never the agent's work). Prints one tab-separated
+ * `repo` line per repository, `loose` when the top folder is not a repo (its
+ * files outside git can't be checked), then `end`. A count git could not
+ * read is `-`. No `end` = the probe did not finish: the caller fails closed.
+ *
+ * Fields: path, dirty, unpushed, stashes, remotes, branch, worktrees,
+ * initialised submodules, mid-operation (merge/rebase/…: 1).
+ */
+export const PROBE_SCRIPT = `unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_NAMESPACE GIT_CEILING_DIRECTORIES
+export GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat
+base=$(grep -E '^[0-9a-f]{40,64}$' | sed 's/^/^/')
+g() { git -C "$dir" -c core.fsmonitor=false -c safe.directory='*' -c status.showUntrackedFiles=normal "$@" 2>/dev/null; }
+lines() { "$@" | grep -c . ; }
+check() {
+    dir=$1
+    [ "$(g rev-parse --is-inside-work-tree)" = true ] || return 1
+    if changes=$(g status --porcelain=v1 --untracked-files=normal --ignore-submodules=none); then
+        dirty=$(printf '%s' "$changes" | grep -c .)
+    else
+        dirty=-
+    fi
+    remotes=$(lines g remote)
+    if ! g rev-parse --verify -q HEAD >/dev/null; then
+        unpushed=0
+    elif ! unpushed=$(printf '%s\\n' "$base" | g rev-list --count --ignore-missing --stdin HEAD --branches --tags --not --remotes); then
+        unpushed=-
+    fi
+    stashes=$(lines g stash list)
+    branch=$(g symbolic-ref --short -q HEAD || echo HEAD)
+    worktrees=$(lines g worktree list)
+    submodules=$(g submodule status | grep -vc '^-')
+    operation=0
+    for marker in MERGE_HEAD REBASE_HEAD rebase-merge rebase-apply CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG; do
+        path=$(g rev-parse --path-format=absolute --git-path "$marker") && [ -e "$path" ] && operation=1
+    done
+    printf 'repo\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$dir" "$dirty" "$unpushed" "$stashes" "$remotes" "$branch" "$worktrees" "$submodules" "$operation"
+}
+if ! check .; then
+    echo loose
+    find . -mindepth 2 -maxdepth 3 -name node_modules -prune -o -name .git -print 2>/dev/null | head -n 50 | while IFS= read -r marker; do
+        check "\${marker%/.git}"
+    done
+fi
+echo end`
+
+/**
+ * Read the probe's output.
+ * @param {string} output - Probe stdout
+ * @returns {{ repos: Object[], loose: boolean }|null} Null when it did not finish
+ */
+export const parse_probe = output => {
+    const lines = String( output ?? `` ).split( `\n` ).map( line => line.trimEnd() ).filter( Boolean )
+    if( lines.at( -1 ) !== `end` ) return null
+    const number = value => /^\d+$/.test( value ) ? Number( value ) : null
+    const repos = lines.filter( line => line.startsWith( `repo\t` ) ).map( line => {
+        const [ , path, dirty, unpushed, stashes, remotes, branch, worktrees, submodules, operation ] = line.split( `\t` )
+        return {
+            path, branch: branch || null,
+            dirty: number( dirty ), unpushed: number( unpushed ), stashes: number( stashes ), remotes: number( remotes ),
+            worktrees: number( worktrees ), submodules: number( submodules ), operation: operation === `1`,
+        }
+    } )
+    return { repos, loose: lines.includes( `loose` ) }
+}
+
+/**
+ * The repositories of a source folder: itself, else up to two levels down.
+ * @param {string} root - Source folder
+ * @returns {string[]}
+ */
+const source_repos = root => {
+    if( existsSync( join( root, `.git` ) ) ) return [ root ]
+    const found = []
+    const walk = ( dir, depth ) => {
+        let entries = []
+        try {
+            entries = readdirSync( dir, { withFileTypes: true } )
+        } catch {
+            return
+        }
+        for( const entry of entries ) {
+            if( found.length >= 50 ) return
+            if( !entry.isDirectory() || entry.name === `node_modules` || entry.name === `.git` ) continue
+            const path = join( dir, entry.name )
+            if( existsSync( join( path, `.git` ) ) ) found.push( path )
+            else if( depth < 2 ) walk( path, depth + 1 )
+        }
+    }
+    walk( root, 1 )
+    return found
+}
+
+/**
+ * Every commit id the source's refs point at: what the clone started with,
+ * so pre-existing local branches never read as the agent's unpushed work.
+ * Read-only on your own repo (for-each-ref runs no repo programs). Best
+ * effort: no base just means more commits count as unpushed (never fewer).
+ * @param {string|null} source - Original workspace
+ * @param {Function} [run_command=run] - Async process runner
+ * @returns {Promise<string>} One id per line
+ */
+export const source_refs = async ( source, run_command = run ) => {
+    if( !source ) return ``
+    const env = Object.fromEntries( Object.entries( process.env ).filter( ( [ key ] ) => !key.startsWith( `GIT_` ) ) )
+    const ids = new Set()
+    for( const repo of source_repos( source ) ) {
+        try {
+            const output = await run_command( `git`, [ `-C`, repo, `-c`, `core.fsmonitor=false`, `for-each-ref`, `--format=%(objectname)` ], { env }, 10_000 )
+            for( const id of String( output ).split( `\n` ) ) if( SHA.test( id.trim() ) ) ids.add( id.trim() )
+        } catch ( error ) {
+            log.debug( `Close check: could not read source refs in ${ repo }: ${ error.message }` )
+        }
+        if( ids.size >= MAX_BASE_REFS ) break
+    }
+    return [ ...ids ].slice( 0, MAX_BASE_REFS ).join( `\n` )
+}
+
+/**
+ * How to probe a session's files, or why not.
+ *
+ *   sandbox / mudbox   its working files go with the session: never green, not probed
+ *   no clone           works in your own folder: files stay where they are
+ *   host clone         bash in the clone: the agent already runs as you there
+ *   Docker clone       in the agent's container, as the agent: never git on the host
+ *                      against an agent-written repo (repo config can run programs)
+ *
+ * @param {Object} session - Stored session
+ * @param {Object} [seams] - `{ run_command }`
+ * @returns {{ probe: Function|null, skip: 'sandbox'|'folder'|'no_container'|null }}
+ */
+export const session_probe = ( session, { run_command = run } = {} ) => {
+
+    if( ( session?.modifiers || [] ).some( modifier => [ `mudbox`, `sandbox` ].includes( modifier ) ) ) return { probe: null, skip: `sandbox` }
+    if( !session?.clone_path ) return { probe: null, skip: `folder` }
+
+    const base = () => source_refs( session_original_workspace( session ), run_command )
+    const argv = [ `timeout`, `-k`, `2`, String( PROBE_TIMEOUT_S ), `bash`, `-c`, PROBE_SCRIPT ]
+    const deadline_ms = ( PROBE_TIMEOUT_S + 5 ) * 1_000
+
+    if( is_host_session( session ) ) {
+        const [ command, ...args ] = argv
+        return { probe: async () => run_command( command, args, { cwd: session.clone_path, input: await base() }, deadline_ms ), skip: null }
+    }
+
+    if( !session.container_id ) return { probe: null, skip: `no_container` }
+    const [ docker, ...prefix ] = docker_command_prefix()
+    return {
+        probe: async () => run_command( docker, [ ...prefix, `exec`, `-i`, `--user`, `node`, `--workdir`, `/workspace`, session.container_id, ...argv ], { input: await base() }, deadline_ms ),
+        skip: null,
+    }
+
+}
+
+// ── Reasons and verdict ─────────────────────────────────────────────
+
+const plural = ( count, one, many = `${ one }s` ) => `${ count } ${ count === 1 ? one : many }`
+
+/**
+ * What closing would drop, from the facts. Hard reasons lose work; soft ones
+ * leave doubt (green needs none of either).
+ * @param {Object} input
+ * @param {Object|null} input.probe - parse_probe result; null = the probe failed or did not finish
+ * @param {string|null} input.skip - session_probe skip reason
+ * @param {number} [input.queued=0] - Queue items not delivered yet (not the loop)
+ * @param {number} [input.asks=0] - Open asks from this thread
+ * @param {boolean} [input.loop=false] - A loop types on idle
+ * @param {boolean} [input.stuck=false] - The watchdog thinks it stalled
+ * @returns {{ hard: string[], soft: string[] }}
+ */
+export const fact_reasons = ( { probe, skip, queued = 0, asks = 0, loop = false, stuck = false } ) => {
+
+    const hard = []
+    const soft = []
+    const repos = probe?.repos || []
+    const where = repo => repos.length > 1 || probe?.loose ? ` in ${ repo.path }` : ``
+
+    if( skip === `sandbox` ) soft.push( `Sandbox files go with the session: not checked` )
+    else if( skip === `no_container` ) soft.push( `Files not checked (no container)` )
+    else if( skip !== `folder` && !probe ) soft.push( `Could not check the files` )
+    else if( probe?.loose ) soft.push( repos.length ? `Files outside git can't be checked` : `Not a git repository: changes can't be checked` )
+
+    for( const repo of repos ) {
+        if( repo.dirty > 0 ) hard.push( `${ plural( repo.dirty, `file` ) } not committed${ where( repo ) }` )
+        if( repo.unpushed > 0 ) hard.push( repo.remotes === 0
+            ? `${ plural( repo.unpushed, `commit` ) } only in this clone (no remote)${ where( repo ) }`
+            : `${ plural( repo.unpushed, `commit` ) } not pushed${ repo.branch && repo.branch !== `HEAD` ? ` (${ repo.branch })` : `` }${ where( repo ) }` )
+        if( repo.stashes > 0 ) hard.push( `${ plural( repo.stashes, `stash`, `stashes` ) }${ where( repo ) }` )
+        if( repo.operation ) hard.push( `Merge or rebase in progress${ where( repo ) }` )
+        if( [ repo.dirty, repo.unpushed, repo.stashes, repo.worktrees, repo.submodules ].includes( null ) ) soft.push( `Could not read git state${ where( repo ) }` )
+        if( repo.worktrees > 1 ) soft.push( `Other git worktrees not checked${ where( repo ) }` )
+        if( repo.submodules > 0 ) soft.push( `Submodules not checked${ where( repo ) }` )
+    }
+
+    if( queued > 0 ) hard.push( `${ plural( queued, `message` ) } queued, not sent` )
+    if( asks > 0 ) soft.push( `Waiting on your answer` )
+    if( stuck ) soft.push( `The agent looks stuck` )
+    if( loop ) soft.push( `A loop is set and stops when closed` )
+
+    return { hard, soft }
+
+}
+
+/**
+ * The published verdict.
+ * @param {{ hard: string[], soft: string[] }} reasons - Fact reasons plus the model's
+ * @param {Function} now - Clock
+ * @returns {{ verdict: 'safe'|'unsure'|'unsafe', reasons: string[], at: string }}
+ */
+export const verdict_of = ( { hard, soft }, now ) => ( {
+    verdict: hard.length ? `unsafe` : soft.length ? `unsure` : `safe`,
+    reasons: [ ...new Set( [ ...hard, ...soft ] ) ].slice( 0, MAX_REASONS ).map( reason => reason.slice( 0, MAX_REASON ) ),
+    at: new Date( now() ).toISOString(),
+} )
+
+// ── Side chat ───────────────────────────────────────────────────────
+
+/**
+ * The model's half: is anything promised or unfinished? Files are already
+ * known to be committed and pushed, so it judges intent only. Never the
+ * person's custom side-chat instructions: they must not steer a safety check.
+ * @param {Object} records - thread_records input
+ * @returns {string} Prompt
+ */
+export const build_close_prompt = records => `Instructions:
+Decide whether closing this coding agent's thread now would drop unfinished work. Its files are already checked: everything is committed and pushed.
+
+Unfinished means: a next step the agent said it would take and has not, an unfinished plan step, work it said is still in progress, or a question to the person it is still waiting on. A task it finished and reported is not unfinished. When the records do not tell, say unfinished.
+
+${ thread_records( { ...records, entries: ( records.entries || [] ).slice( -MODEL_ENTRIES ) }, MODEL_ACTIVITY_CHARS ) }
+
+Reply with only JSON: {"unfinished": true or false, "reason": "<what is unfinished, under 12 words, empty when nothing>"}`
+
+/**
+ * Read the model's answer: the last JSON object naming `unfinished`.
+ * @param {string} output - Model text
+ * @returns {{ unfinished: boolean, reason: string }|null}
+ */
+export const parse_close_answer = output => {
+    const candidate = String( output ?? `` ).match( /\{[^{}]*"unfinished"[^{}]*\}/g )?.at( -1 )
+    if( !candidate ) return null
+    try {
+        const { unfinished, reason } = JSON.parse( candidate )
+        if( typeof unfinished !== `boolean` ) return null
+        const text = String( reason ?? `` ).replace( /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu, ` ` ).replace( /\s+/g, ` ` ).trim()
+        return { unfinished, reason: text.slice( 0, MAX_REASON ) }
+    } catch {
+        return null
+    }
+}
+
+// ── Checker ─────────────────────────────────────────────────────────
+
+/**
+ * One per thread runtime. The runtime calls `observe` every tick with
+ * whether the thread is quiet enough; everything slow runs in the background.
+ * @param {Object} options
+ * @param {string} options.thread_id - Thread (logs only)
+ * @param {Function} options.files - () => session_probe result, read at each check (the container may come later)
+ * @param {Function|null} options.model - async ( prompt ) => text; null = intent can't be checked
+ * @param {Function} options.inputs - () => `{ records, queued, asks, loop, stuck, key }`; key = what the model read
+ * @param {Function} [options.on_change] - Called when `latest` changes
+ * @param {Function} [options.now=Date.now] - Clock seam
+ * @param {number} [options.timeout_ms=CLOSE_CHECK_TIMEOUT_MS] - Model deadline
+ * @returns {{ observe: Function, clear: Function, latest: Object|null, settled: Function }}
+ */
+export const create_close_checker = ( { thread_id, files, model, inputs, on_change = () => {}, now = Date.now, timeout_ms = CLOSE_CHECK_TIMEOUT_MS } ) => {
+
+    let latest = null
+    let facts_at = -Infinity
+    let in_flight = null
+    // Bumped on every clear: a check that started before a turn must not publish after it
+    let generation = 0
+    // The model's last answer and what it read: asked again only once that moved
+    let answer = null
+
+    const ask_model = async ( records, key ) => {
+        if( answer?.key === key ) return answer
+        let timer = null
+        try {
+            const timeout = new Promise( ( _, reject ) => {
+                timer = setTimeout( () => reject( new Error( `The model took too long` ) ), timeout_ms )
+            } )
+            const parsed = parse_close_answer( await Promise.race( [ model( build_close_prompt( records ) ), timeout ] ) )
+            if( !parsed ) throw new Error( `The model gave no usable answer` )
+            answer = { key, ...parsed }
+        } catch ( error ) {
+            log.info( `Close check model failed for ${ thread_id }: ${ error.message }` )
+            // Failures are cached too: no paid retry every refresh while nothing changes
+            answer = { key, failed: true }
+        } finally {
+            clearTimeout( timer )
+        }
+        return answer
+    }
+
+    const check = async started => {
+        const { records, queued, asks, loop, stuck, key } = inputs()
+        const { probe, skip } = files()
+        let parsed = null
+        if( probe ) {
+            try {
+                parsed = parse_probe( await probe() )
+            } catch ( error ) {
+                log.debug( `Close check probe failed for ${ thread_id }: ${ error.message }` )
+            }
+        }
+        if( started !== generation ) return
+        const reasons = fact_reasons( { probe: parsed, skip, queued, asks, loop, stuck } )
+
+        // The model can only turn safe into unsure: ask it only when the answer would otherwise be safe
+        if( !reasons.hard.length && !reasons.soft.length ) {
+            const said = model ? await ask_model( records, key ) : null
+            if( !said ) reasons.soft.push( `No model to check for unfinished work` )
+            else if( said.failed ) reasons.soft.push( `Could not check for unfinished work` )
+            else if( said.unfinished ) reasons.soft.push( said.reason || `Something looks unfinished` )
+        }
+
+        if( started !== generation ) return
+        latest = verdict_of( reasons, now )
+        on_change()
+    }
+
+    return {
+
+        get latest() {
+            return latest
+        },
+
+        /**
+         * One tick.
+         * @param {{ quiet: boolean }} input - Ready, not frozen, idle at least CLOSE_CHECK_IDLE_MS
+         */
+        observe( { quiet } ) {
+            if( !quiet ) return this.clear()
+            if( in_flight || latest && now() - facts_at < FACTS_REFRESH_MS ) return
+            facts_at = now()
+            const started = generation
+            in_flight = check( started )
+                .catch( error => log.debug( `Close check failed for ${ thread_id }: ${ error.message }` ) )
+                .finally( () => {
+                    in_flight = null
+                } )
+        },
+
+        /** Busy again, input arrived, frozen: the verdict no longer holds */
+        clear() {
+            if( latest === null && facts_at === -Infinity ) return
+            generation++
+            facts_at = -Infinity
+            if( latest === null ) return
+            latest = null
+            on_change()
+        },
+
+        /** Tests await the background check */
+        settled: () => in_flight || Promise.resolve(),
+
+    }
+
+}

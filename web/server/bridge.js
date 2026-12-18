@@ -201,6 +201,14 @@ const normalize_report = report => {
     }
 }
 
+// Safe to close? (2.60.0 monitors): the verdict and its short reasons, null while busy
+const CLOSE_VERDICTS = [ `safe`, `unsure`, `unsafe` ]
+const normalize_close_check = check => {
+    if( !check || typeof check !== `object` || !CLOSE_VERDICTS.includes( check.verdict ) ) return null
+    const reasons = Array.isArray( check.reasons ) ? check.reasons.filter( reason => typeof reason === `string` && reason ).slice( 0, 6 ).map( reason => report_text( reason, 120 ) ) : []
+    return { verdict: check.verdict, reasons, at: iso_time( check.at ) }
+}
+
 // Free-form numeric counters (tokens, active_ms, …): keep the finite ones
 const normalize_stats = stats => stats && typeof stats === `object` && !Array.isArray( stats )
     ? Object.fromEntries( Object.entries( stats ).filter( ( [ key, value ] ) => IDENTIFIER.test( key ) && finite( value ) !== null ).slice( 0, 24 ) )
@@ -280,6 +288,7 @@ const state_summary = state => ( {
     summary: state.summary,
     where: state.where,
     summary_at: state.summary_at,
+    close_check: state.close_check,
     thread_id: state.thread_id,
     versions: state.versions,
     agent: state.agent,
@@ -322,6 +331,7 @@ const normalize_state = parsed => {
         where: normalize_where( parsed.where ),
         summary_at: typeof parsed.summary_at === `string` ? parsed.summary_at.slice( 0, 40 ) : null,
         report: normalize_report( parsed.report ),
+        close_check: normalize_close_check( parsed.close_check ),
         thread_id: identifier( parsed.thread_id ),
         versions: normalize_versions( parsed.versions ),
         attachment: [ `attached`, `detached`, `unknown` ].includes( parsed.attachment ) ? parsed.attachment : `unknown`,

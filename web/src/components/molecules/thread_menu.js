@@ -1,4 +1,5 @@
 import { AlarmClock, Archive, Bell, CalendarClock, ExternalLink, Files, GitFork, Info, Layers2, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Route, Search, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
+import { close_look } from '../../modules/close_check.js'
 import { archive, can_snooze, close, mark_read, restart, set_group, toggle_freeze, toggle_pin, unsnooze } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { note_of } from '../../modules/notes.js'
@@ -106,7 +107,8 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
 
         // Ends the thread's life: always last, unlabelled
         live && { id: `archive`, group: `end`, label: `Archive`, icon: Archive, run: () => archive( session ) },
-        live && { id: `close`, group: `end`, label: `Close…`, icon: Power, run: () => close( session ), danger: true },
+        // In a thread its Close… carries the safe-to-close color, like the header icon
+        live && { id: `close`, group: `end`, label: `Close…`, icon: Power, run: () => close( session, { verdict: in_thread } ), danger: true, ...in_thread && close_look( session ) && { tone: close_look( session ).color, tone_name: close_look( session ).tone, hint: close_look( session ).label } },
 
     ].filter( Boolean )
 

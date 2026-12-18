@@ -3,7 +3,7 @@
  * select. Each maps to exactly one request kind; consequential ones confirm.
  */
 import { hold_updates } from './api.js'
-import { action_op, can_act, host_op, keys_op, launch_ref, send_op } from './data.js'
+import { action_op, can, can_act, host_op, keys_op, launch_ref, send_op } from './data.js'
 import { get_state, host, override_session, patch_prefs, set_ui, submit, toast } from './store.js'
 import { select_model } from './triage.js'
 import { MAX_KEYS_PER_REQUEST } from './terminal_keys.js'
@@ -100,13 +100,20 @@ export const toggle_freeze = session => {
     return monitor_action( session, frozen ? `unfreeze` : `freeze`, frozen ? `Unfreeze` : `Freeze` )
 }
 
-/** Close ALWAYS confirms, from any entry point. */
-export const close = async sessions => {
+/**
+ * Close ALWAYS confirms, from any entry point.
+ * @param {Object|Object[]} sessions - Live session(s)
+ * @param {Object} [options]
+ * @param {boolean} [options.verdict=false] - Lead with the safe-to-close verdict (thread header and its ⋯ menu)
+ */
+export const close = async ( sessions, { verdict = false } = {} ) => {
     const list = [ sessions ].flat().filter( session => session?.live )
     if( !list.length ) return false
     const names = list.length === 1 ? list[ 0 ].name : `${ list.length } threads`
     if( !has_dispatcher() ) return toast( `Closing needs the host dispatcher: run babysit web init`, { error: true } )
-    const ok = await confirm( { title: `Close ${ names }?`, body: `The agent stops and its container is removed. History stays and the thread can be resumed.`, action: `Close`, danger: true } )
+    // Asked for (the thread header and its ⋯ menu), one thread, a monitor that checks: its live verdict leads
+    const close_check = verdict && list.length === 1 && can( list[ 0 ], `close_check` ) ? list[ 0 ].session_id : null
+    const ok = await confirm( { title: `Close ${ names }?`, body: `The agent stops and its container is removed. History stays and the thread can be resumed.`, action: `Close`, danger: true, close_check } )
     if( !ok ) return false
     list.forEach( session => host( `close`, launch_ref( session ), `Close ${ session.name }` ).catch( report ) )
     return true
