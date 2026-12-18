@@ -206,7 +206,7 @@ const CLOSE_VERDICTS = [ `safe`, `unsure`, `unsafe` ]
 const normalize_close_check = check => {
     if( !check || typeof check !== `object` || !CLOSE_VERDICTS.includes( check.verdict ) ) return null
     // Clean first, then drop what's left empty or repeated: no blank or duplicate bullets
-    const cleaned = Array.isArray( check.reasons ) ? check.reasons.map( reason => report_text( reason, 120 ).replace( /\s+/g, ` ` ).trim() ).filter( Boolean ) : []
+    const cleaned = Array.isArray( check.reasons ) ? check.reasons.map( reason => report_text( reason, 1_000 ).replace( /\s+/g, ` ` ).trim().slice( 0, 120 ) ).filter( Boolean ) : []
     const reasons = [ ...new Set( cleaned ) ].slice( 0, 6 )
     return { verdict: check.verdict, reasons, at: iso_time( check.at ) }
 }
@@ -317,7 +317,7 @@ const normalize_state = parsed => {
         agent: typeof parsed.agent === `string` ? parsed.agent : `agent`,
         babysit_id: identifier( parsed.babysit_id ),
         blocked: enum_or_null( parsed.blocked, BLOCKED_REASONS ),
-        capabilities: Array.isArray( parsed.capabilities ) ? [ ...new Set( parsed.capabilities.filter( value => typeof value === `string` && /^[a-z_]{1,32}$/.test( value ) ) ) ].slice( 0, 16 ) : [],
+        capabilities: Array.isArray( parsed.capabilities ) ? [ ...new Set( parsed.capabilities.filter( value => typeof value === `string` && /^[a-z_]{1,32}$/.test( value ) ) ) ].slice( 0, 32 ) : [],
         needs: enum_or_null( parsed.needs, NEEDS ),
         // A numbered-choice dialog on screen (2.20.0 monitors)
         question: normalize_question( parsed.question ),

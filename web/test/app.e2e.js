@@ -2227,7 +2227,7 @@ try {
         await page.click( `main header button[aria-label="Close"]` )
         await page.waitForSelector( `dialog[open] [data-close-check="unsafe"]` )
         const box = await text_of( page, `dialog[open] [data-close-check]` )
-        assert.match( box, /Would lose work3 files not committed2 commits not pushed \(docs\/queue\)Archive instead keeps the clone/ )
+        assert.match( box, /Would lose work3 files not committed2 commits not pushedArchive instead keeps the clone/ )
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
 

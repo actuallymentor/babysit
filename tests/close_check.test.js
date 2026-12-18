@@ -65,7 +65,7 @@ describe( `git probe`, () => {
         const { source, clone } = source_and_clone()
         const probe = await probe_of( host_session( clone, source ) )
         expect( probe.loose ).toBe( false )
-        expect( probe.repos ).toEqual( [ { path: `.`, dirty: 0, unpushed: 0, stashes: 0, remotes: 1, worktrees: 1, submodules: 0, operation: false } ] )
+        expect( probe.repos ).toEqual( [ { path: `.`, dirty: 0, unpushed: 0, stashes: 0, remotes: 1, worktrees: 1, submodules: 0, hidden: 0, operation: false } ] )
         expect( fact_reasons( { probe, skip: null } ) ).toEqual( { hard: [], soft: [] } )
     } )
 
@@ -126,6 +126,19 @@ describe( `git probe`, () => {
         expect( fact_reasons( { probe: await probe_of( host_session( clone, source ) ), skip: null } ).hard ).toEqual( [ `1 commit not pushed` ] )
     } )
 
+    it( `counts work parked under other refs, and files hidden from git status`, async () => {
+        const { source, clone } = source_and_clone()
+        commit( clone, `parked.txt` )
+        git( clone, `update-ref`, `refs/wip/parked`, `HEAD` )
+        git( clone, `reset`, `-q`, `--hard`, `HEAD~1` )
+        expect( fact_reasons( { probe: await probe_of( host_session( clone, source ) ), skip: null } ).hard ).toEqual( [ `1 commit not pushed` ] )
+
+        git( clone, `update-ref`, `-d`, `refs/wip/parked` )
+        git( clone, `update-index`, `--assume-unchanged`, `a.txt` )
+        writeFileSync( join( clone, `a.txt` ), `edited where status can't see` )
+        expect( fact_reasons( { probe: await probe_of( host_session( clone, source ) ), skip: null } ) ).toEqual( { hard: [], soft: [ `1 tracked file hidden from git status` ] } )
+    } )
+
     it( `never reads a parent repo as the clone's, and skips node_modules`, async () => {
         // A dotfiles-style repo above the folder that ignores everything
         git( dir, `init`, `-q`, `-b`, `main` )
@@ -154,12 +167,12 @@ describe( `git probe`, () => {
     } )
 
     it( `fails closed when the probe did not finish`, () => {
-        expect( parse_probe( `repo\t.\t0\t0\t0\t1\t1\t0\t0\n` ) ).toBeNull()
+        expect( parse_probe( `repo\t.\t0\t0\t0\t1\t1\t0\t0\t0\n` ) ).toBeNull()
         // Finished but said nothing: no evidence
         expect( parse_probe( `end\n` ) ).toBeNull()
         expect( fact_reasons( { probe: null, skip: null } ) ).toEqual( { hard: [], soft: [ `Could not check the files` ] } )
         // A count git could not read never reads as zero
-        for( const line of [ `repo\t.\t-\t0\t0\t1\t1\t0\t0`, `repo\t.\t0\t0\t-\t1\t1\t0\t0`, `repo\t.\t0\t0\t0\t1\t1\t0\t-` ] ) {
+        for( const line of [ `repo\t.\t-\t0\t0\t1\t1\t0\t0\t0`, `repo\t.\t0\t0\t-\t1\t1\t0\t0\t0`, `repo\t.\t0\t0\t0\t1\t1\t0\t0\t-`, `repo\t.\t0\t0\t0\t1\t1\t0\t-\t0`, `repo\t.\t0\t0\t0\t1\t1\t0\t0\tx` ] ) {
             expect( fact_reasons( { probe: parse_probe( `${ line }\nend\n` ), skip: null } ).soft ).toEqual( [ `Could not read git state` ] )
         }
         expect( fact_reasons( { probe: parse_probe( `loose\nunread\nend\n` ), skip: null } ).soft ).toContain( `Could not read 1 repository` )
@@ -228,9 +241,15 @@ describe( `verdict`, () => {
         expect( parse_close_answer( `Sure.\n{"unfinished": true, "reason": "said it would open a PR next"}` ) ).toEqual( { unfinished: true, reason: `said it would open a PR next` } )
         expect( parse_close_answer( `{"unfinished": "no"}` ) ).toBeNull()
         expect( parse_close_answer( `no json` ) ).toBeNull()
+        // Braces in the reason are fine; mixed answers count as unfinished
+        expect( parse_close_answer( '```json\n{"unfinished": true, "reason": "wire the {id} handler"}\n```' ) ).toEqual( { unfinished: true, reason: `wire the {id} handler` } )
+        expect( parse_close_answer( `Like {"unfinished": false, "reason": ""}. Answer: {"unfinished": true, "reason": "tests"}` ).unfinished ).toBe( true )
+        // A probe row of the wrong shape is a repo not read
+        expect( parse_probe( `repo\t.\t0\t0\nend\n` ) ).toEqual( { repos: [], loose: false, unread: 1 } )
         const prompt = build_close_prompt( { name: `t`, entries: Array.from( { length: 40 }, ( _, index ) => ( { at: `x`, kind: `reply`, text: `entry ${ index }` } ) ) } )
         expect( prompt ).toContain( `entry 39` )
-        expect( prompt ).not.toContain( `entry 19:` )
+        expect( prompt ).toContain( `entry 20` )
+        expect( prompt ).not.toMatch( /entry 19\b/ )
         // Files in your own folder were never probed: the model is not told they were
         expect( prompt ).toContain( `everything is committed and pushed` )
         expect( build_close_prompt( { name: `t` }, { files_checked: false } ) ).not.toContain( `committed and pushed` )
@@ -240,7 +259,7 @@ describe( `verdict`, () => {
 
 describe( `checker`, () => {
 
-    const CLEAN = `repo\t.\t0\t0\t0\t1\t1\t0\t0\nend\n`
+    const CLEAN = `repo\t.\t0\t0\t0\t1\t1\t0\t0\t0\nend\n`
 
     const make = ( { probe = CLEAN, model = async () => `{"unfinished": false, "reason": ""}`, facts = {} } = {} ) => {
         const clock = { now: 0 }
@@ -285,7 +304,7 @@ describe( `checker`, () => {
     } )
 
     it( `skips the model when the facts already decide`, async () => {
-        const { checker, prompts } = make( { probe: `repo\t.\t2\t0\t0\t1\t1\t0\t0\nend\n` } )
+        const { checker, prompts } = make( { probe: `repo\t.\t2\t0\t0\t1\t1\t0\t0\t0\nend\n` } )
         checker.observe( { quiet: true } )
         await checker.settled()
         expect( checker.latest ).toMatchObject( { verdict: `unsafe`, reasons: [ `2 files not committed` ] } )
@@ -314,13 +333,42 @@ describe( `checker`, () => {
         expect( none.checker.latest ).toMatchObject( { verdict: `unsure`, reasons: [ `No model to check for unfinished work` ] } )
     } )
 
+    it( `reads the files again after a fresh model answer, and a failed check is never green`, async () => {
+        let probe = CLEAN
+        const late = make( { probe: () => probe, model: async () => {
+            // Written while the model thought
+            probe = `repo\t.\t1\t0\t0\t1\t1\t0\t0\t0\nend\n`
+            return `{"unfinished": false, "reason": ""}`
+        } } )
+        late.checker.observe( { quiet: true } )
+        await late.checker.settled()
+        expect( late.checker.latest ).toMatchObject( { verdict: `unsafe`, reasons: [ `1 file not committed` ] } )
+
+        let broken = false
+        const flaky = make( { probe: () => {
+            if( broken ) throw new Error( `boom` )
+            return CLEAN
+        } } )
+        flaky.checker.observe( { quiet: true } )
+        await flaky.checker.settled()
+        expect( flaky.checker.latest.verdict ).toBe( `safe` )
+        // inputs()/files() themselves throwing on a refresh
+        broken = true
+        const throwing = create_close_checker( { thread_id: `t`, now: () => 0, model: null, files: () => {
+            throw new Error( `no docker` )
+        }, inputs: () => ( {} ) } )
+        throwing.observe( { quiet: true } )
+        await throwing.settled()
+        expect( throwing.latest ).toMatchObject( { verdict: `unsure`, reasons: [ `Could not check` ] } )
+    } )
+
     it( `turns a refresh that finds new work from safe to unsafe`, async () => {
         let probe = CLEAN
         const { checker, clock } = make( { probe: () => probe } )
         checker.observe( { quiet: true } )
         await checker.settled()
         expect( checker.latest.verdict ).toBe( `safe` )
-        probe = `repo\t.\t1\t0\t0\t1\t1\t0\t0\nend\n`
+        probe = `repo\t.\t1\t0\t0\t1\t1\t0\t0\t0\nend\n`
         clock.now += FACTS_REFRESH_MS
         checker.observe( { quiet: true } )
         await checker.settled()
@@ -328,10 +376,19 @@ describe( `checker`, () => {
     } )
 
     it( `clears when busy or when Babysit's facts move, and drops a check that finishes after`, async () => {
-        let release
-        const { checker } = make( { probe: () => new Promise( resolve => {
-            release = () => resolve( CLEAN )
-        } ) } )
+        // Each probe waits until released, oldest first
+        const pending = []
+        const release = () => pending.shift()?.( CLEAN )
+        const { checker } = make( { probe: () => new Promise( resolve => pending.push( resolve ) ) } )
+        // A fresh model answer reads the files once more: release until nothing waits
+        const finish = async () => {
+            for( let round = 0; round < 5; round++ ) {
+                release()
+                await new Promise( resolve => setTimeout( resolve, 0 ) )
+            }
+            await checker.settled()
+        }
+
         checker.observe( { quiet: true } )
         checker.observe( { quiet: false } )
         release()
@@ -339,26 +396,25 @@ describe( `checker`, () => {
         expect( checker.latest ).toBeNull()
 
         checker.observe( { quiet: true } )
-        release()
-        await checker.settled()
+        await finish()
         expect( checker.latest?.verdict ).toBe( `safe` )
         checker.observe( { quiet: false } )
         expect( checker.latest ).toBeNull()
 
-        // A message queued mid-check: the stale result never publishes
+        // A message queued mid-check: that check is dropped and a fresh one starts at once
         checker.observe( { quiet: true, facts: `rev1` } )
         checker.observe( { quiet: true, facts: `rev2` } )
+        expect( pending ).toHaveLength( 2 )
         release()
-        await checker.settled()
+        await new Promise( resolve => setTimeout( resolve, 0 ) )
         expect( checker.latest ).toBeNull()
+        await finish()
+        expect( checker.latest?.verdict ).toBe( `safe` )
 
         // …and after a green verdict, the same change clears it at once
-        checker.observe( { quiet: true, facts: `rev2` } )
-        release()
-        await checker.settled()
-        expect( checker.latest?.verdict ).toBe( `safe` )
         checker.observe( { quiet: true, facts: `rev3` } )
         expect( checker.latest ).toBeNull()
+        await finish()
     } )
 
     it( `keeps no answer from a model call the thread moved past`, async () => {

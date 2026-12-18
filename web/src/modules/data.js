@@ -91,7 +91,7 @@ const first_line = markdown => text( markdown ).split( `\n` ).map( line => line.
 const CLOSE_VERDICTS = [ `safe`, `unsure`, `unsafe` ]
 const normalize_close_check = raw => raw && typeof raw === `object` && CLOSE_VERDICTS.includes( raw.verdict )
     // Same limits as the server: at most 6 distinct one-line reasons of 120 characters
-    ? { verdict: raw.verdict, reasons: [ ...new Set( list( raw.reasons ).filter( reason => typeof reason === `string` ).map( reason => reason.replace( /\s+/g, ` ` ).trim().slice( 0, 120 ) ).filter( Boolean ) ) ].slice( 0, 6 ), at: time( raw.at ) }
+    ? { verdict: raw.verdict, reasons: [ ...new Set( list( raw.reasons ).filter( reason => typeof reason === `string` ).map( reason => reason.replace( new RegExp( UNSAFE_TEXT, `gu` ), `` ).replace( /\s+/g, ` ` ).trim().slice( 0, 120 ) ).filter( Boolean ) ) ].slice( 0, 6 ), at: time( raw.at ) }
     : null
 
 /**

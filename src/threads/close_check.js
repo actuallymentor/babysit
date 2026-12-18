@@ -28,6 +28,8 @@ export const CLOSE_CHECK_MAX_TOKENS = 300
 // The model reads the newest of the thread's records only: the catch-up and plan carry the rest
 const MODEL_ENTRIES = 20
 const MODEL_ACTIVITY_CHARS = 8_000
+const MAX_PLAN_STEPS = 30
+const MAX_PROMPT_BYTES = 100_000
 const PROBE_TIMEOUT_S = 15
 const MAX_BASE_REFS = 20_000
 const MAX_REASONS = 6
@@ -45,7 +47,11 @@ const SHA = /^[0-9a-f]{40,64}$/
  * `end` = the probe did not finish: the caller fails closed.
  *
  * Fields: path, dirty, unpushed, stashes, remotes, worktrees, submodules,
+ * hidden (tracked files git status skips: assume-unchanged/skip-worktree),
  * mid-operation (merge/rebase/cherry-pick/bisect: 1).
+ *
+ * The folder walk never makes a verdict green (`loose` is unsure at best):
+ * it only turns unsure into "would lose work" with a named repo.
  */
 export const PROBE_SCRIPT = `unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_NAMESPACE
 export GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat
@@ -61,26 +67,34 @@ check() {
     [ "$top" = "$(cd "$dir" && pwd -P)" ] || return 1
     dirty=$(count g status --porcelain=v1 --untracked-files=normal --ignore-submodules=none)
     remotes=$(count g remote)
-    # Every local branch and tag (and HEAD unless unborn) minus what any remote or the source has
-    head=; g rev-parse --verify -q HEAD >/dev/null && head=HEAD
-    unpushed=$(printf '%s\\n' "$base" | g rev-list --count --ignore-missing --stdin $head --branches --tags --not --remotes) || unpushed=-
+    # Every local ref (branches, tags, HEAD if born, wip/backup refs; the stash is its own count) minus what any remote or the source has
+    unpushed=$(printf '%s\\n' "$base" | g rev-list --count --ignore-missing --stdin --exclude=refs/stash --all --not --remotes) || unpushed=-
     stashes=$(count g stash list)
     worktrees=$(count g worktree list)
     # Any submodule, initialised or not: their commits and files are not checked
     submodules=$(count g submodule status)
+    # Tracked files git status is told to skip: lowercase tag = assume-unchanged, S = skip-worktree
+    # (grep -c exits 1 on a zero count: only git's own failure is unread)
+    if listed=$(g ls-files -v); then hidden=$(printf '%s' "$listed" | grep -c '^[a-zS]'); else hidden=-; fi
     operation=0
     gitdir=$(g rev-parse --absolute-git-dir) || operation=-
     for marker in MERGE_HEAD REBASE_HEAD rebase-merge rebase-apply CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG sequencer; do
         [ "$operation" = 0 ] && [ -e "$gitdir/$marker" ] && operation=1
     done
-    printf 'repo\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$dir" "$dirty" "$unpushed" "$stashes" "$remotes" "$worktrees" "$submodules" "$operation"
+    printf 'repo\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$dir" "$dirty" "$unpushed" "$stashes" "$remotes" "$worktrees" "$submodules" "$hidden" "$operation"
 }
 if ! check .; then
     echo loose
-    find . -maxdepth 3 -name node_modules -prune -o -name .git -print 2>/dev/null | head -n 50 | while IFS= read -r marker; do
-        case $marker in *"$tab"*) echo unread; continue ;; esac
-        check "\${marker%/.git}" || echo unread
-    done
+    # Repos up to two levels down (not the top's own .git, nothing inside a .git or node_modules); past 50: unread
+    find . -maxdepth 3 \\( -path ./.git -o -name node_modules \\) -prune -o -name .git -prune -print 2>/dev/null | head -n 51 | {
+        n=0
+        while IFS= read -r marker; do
+            n=$((n + 1))
+            [ "$n" -gt 50 ] && { echo unread; break; }
+            case $marker in *"$tab"*) echo unread; continue ;; esac
+            check "\${marker%/.git}" </dev/null || echo unread
+        done
+    }
 fi
 echo end`
 
@@ -93,18 +107,27 @@ export const parse_probe = output => {
     const lines = String( output ?? `` ).split( `\n` ).map( line => line.trimEnd() ).filter( Boolean )
     if( lines.at( -1 ) !== `end` ) return null
     const number = value => /^\d+$/.test( value ) ? Number( value ) : null
-    const repos = lines.filter( line => line.startsWith( `repo\t` ) ).map( line => {
-        const [ , path, dirty, unpushed, stashes, remotes, worktrees, submodules, operation ] = line.split( `\t` )
-        return {
+    const repos = []
+    let unread = lines.filter( line => line === `unread` ).length
+    for( const line of lines.filter( line => line.startsWith( `repo\t` ) ) ) {
+        const fields = line.split( `\t` )
+        // A row with the wrong shape is a repo not read, never a clean one
+        if( fields.length !== 10 ) {
+            unread++
+            continue
+        }
+        const [ , path, dirty, unpushed, stashes, remotes, worktrees, submodules, hidden, operation ] = fields
+        repos.push( {
             path,
             dirty: number( dirty ), unpushed: number( unpushed ), stashes: number( stashes ), remotes: number( remotes ),
-            worktrees: number( worktrees ), submodules: number( submodules ), operation: operation === `-` ? null : operation === `1`,
-        }
-    } )
+            worktrees: number( worktrees ), submodules: number( submodules ), hidden: number( hidden ),
+            operation: operation === `1` ? true : operation === `0` ? false : null,
+        } )
+    }
     const loose = lines.includes( `loose` )
     // Nothing read and nothing said: no evidence is not a clean result
-    if( !repos.length && !loose ) return null
-    return { repos, loose, unread: lines.filter( line => line === `unread` ).length }
+    if( !repos.length && !loose && !unread ) return null
+    return { repos, loose, unread }
 }
 
 /**
@@ -235,9 +258,10 @@ export const fact_reasons = ( { probe, skip, queued = 0, asks = 0, loop = false,
             : `${ plural( repo.unpushed, `commit` ) } not pushed${ where( repo ) }` )
         if( repo.stashes > 0 ) hard.push( `${ plural( repo.stashes, `stash`, `stashes` ) }${ where( repo ) }` )
         if( repo.operation ) hard.push( `Merge or rebase in progress${ where( repo ) }` )
-        if( [ repo.dirty, repo.unpushed, repo.stashes, repo.remotes, repo.worktrees, repo.submodules, repo.operation ].includes( null ) ) soft.push( `Could not read git state${ where( repo ) }` )
+        if( [ repo.dirty, repo.unpushed, repo.stashes, repo.remotes, repo.worktrees, repo.submodules, repo.hidden, repo.operation ].includes( null ) ) soft.push( `Could not read git state${ where( repo ) }` )
         if( repo.worktrees > 1 ) soft.push( `Other git worktrees not checked${ where( repo ) }` )
         if( repo.submodules > 0 ) soft.push( `Submodules not checked${ where( repo ) }` )
+        if( repo.hidden > 0 ) soft.push( `${ plural( repo.hidden, `tracked file` ) } hidden from git status${ where( repo ) }` )
     }
 
     if( probe?.unread ) soft.push( `Could not read ${ plural( probe.unread, `repository`, `repositories` ) }` )
@@ -259,11 +283,23 @@ export const fact_reasons = ( { probe, skip, queued = 0, asks = 0, loop = false,
  */
 export const verdict_of = ( { hard, soft }, now ) => ( {
     verdict: hard.length ? `unsafe` : soft.length ? `unsure` : `safe`,
-    reasons: [ ...new Set( [ ...hard, ...soft ] ) ].slice( 0, MAX_REASONS ).map( reason => reason.slice( 0, MAX_REASON ) ),
+    reasons: [ ...new Set( [ ...hard, ...soft ].map( reason => reason.slice( 0, MAX_REASON ) ) ) ].slice( 0, MAX_REASONS ),
     at: new Date( now() ).toISOString(),
 } )
 
 // ── Side chat ───────────────────────────────────────────────────────
+
+// The prompt with `room` characters of activity
+const close_prompt = ( records, files_checked, room ) => `Instructions:
+Decide whether closing this coding agent's thread now would drop unfinished work. ${ files_checked
+        ? `Its files are already checked: everything is committed and pushed.`
+        : `It works in the person's own folder, so its files stay where they are; what matters is work it has not done yet.` }
+
+Unfinished means: a next step the agent said it would take and has not, an unfinished plan step, work it said is still in progress, or a question to the person it is still waiting on. A task it finished and reported is not unfinished. When the records do not tell, say unfinished.
+
+${ thread_records( { ...records, entries: ( records.entries || [] ).slice( -MODEL_ENTRIES ), plan: ( records.plan || [] ).slice( 0, MAX_PLAN_STEPS ) }, room ) }
+
+Reply with only JSON: {"unfinished": true or false, "reason": "<what is unfinished, under 12 words, empty when nothing>"}`
 
 /**
  * The model's half: is anything promised or unfinished? It judges intent
@@ -274,16 +310,14 @@ export const verdict_of = ( { hard, soft }, now ) => ( {
  * @param {boolean} [options.files_checked=true] - The clone's git was probed and is clean (else: files stay in the person's own folder)
  * @returns {string} Prompt
  */
-export const build_close_prompt = ( records, { files_checked = true } = {} ) => `Instructions:
-Decide whether closing this coding agent's thread now would drop unfinished work. ${ files_checked
-        ? `Its files are already checked: everything is committed and pushed.`
-        : `It works in the person's own folder, so its files stay where they are; what matters is work it has not done yet.` }
+export const build_close_prompt = ( records, { files_checked = true } = {} ) => {
+    // Container models take the prompt as one argument: keep it well under Linux's 128 KiB
+    for( let room = MODEL_ACTIVITY_CHARS; ; room = Math.floor( room / 2 ) ) {
+        const prompt = close_prompt( records, files_checked, room )
+        if( Buffer.byteLength( prompt ) <= MAX_PROMPT_BYTES || room < 500 ) return prompt
+    }
+}
 
-Unfinished means: a next step the agent said it would take and has not, an unfinished plan step, work it said is still in progress, or a question to the person it is still waiting on. A task it finished and reported is not unfinished. When the records do not tell, say unfinished.
-
-${ thread_records( { ...records, entries: ( records.entries || [] ).slice( -MODEL_ENTRIES ) }, MODEL_ACTIVITY_CHARS ) }
-
-Reply with only JSON: {"unfinished": true or false, "reason": "<what is unfinished, under 12 words, empty when nothing>"}`
 
 /**
  * Read the model's answer: the last JSON object naming `unfinished`.
@@ -291,16 +325,23 @@ Reply with only JSON: {"unfinished": true or false, "reason": "<what is unfinish
  * @returns {{ unfinished: boolean, reason: string }|null}
  */
 export const parse_close_answer = output => {
-    const candidate = String( output ?? `` ).match( /\{[^{}]*"unfinished"[^{}]*\}/g )?.at( -1 )
-    if( !candidate ) return null
-    try {
-        const { unfinished, reason } = JSON.parse( candidate )
-        if( typeof unfinished !== `boolean` ) return null
-        const text = String( reason ?? `` ).replace( /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu, ` ` ).replace( /\s+/g, ` ` ).trim()
-        return { unfinished, reason: text.slice( 0, MAX_REASON ) }
-    } catch {
-        return null
+    const text = String( output ?? `` ).trim()
+    const read = candidate => {
+        try {
+            const parsed = JSON.parse( candidate )
+            return typeof parsed?.unfinished === `boolean` ? parsed : null
+        } catch {
+            return null
+        }
     }
+    // The whole reply (fences stripped) first, so braces inside the reason are fine; else every flat object in it
+    const whole = read( text.replace( /^```(?:json)?\s*|\s*```$/g, `` ) )
+    const answers = whole ? [ whole ] : ( text.match( /\{[^{}]*"unfinished"[^{}]*\}/g ) || [] ).map( read ).filter( Boolean )
+    if( !answers.length ) return null
+    // Mixed answers count as unfinished: the safe side
+    const answer = answers.find( candidate => candidate.unfinished ) || answers.at( -1 )
+    const reason = String( answer.reason ?? `` ).replace( /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu, ` ` ).replace( /\s+/g, ` ` ).trim()
+    return { unfinished: answer.unfinished, reason: reason.slice( 0, MAX_REASON ) }
 }
 
 // ── Checker ─────────────────────────────────────────────────────────
@@ -325,19 +366,24 @@ export const create_close_checker = ( { thread_id, files, model, inputs, on_chan
     let facts_at = -Infinity
     let facts_seen = null
     let in_flight = null
+    let probe_failed = false
     // Bumped on every clear: a check that started before a change must not publish after it
     let generation = 0
     // The model's last answer, keyed on the exact prompt it read: asked again only once that moved
     let answer = null
 
     const ask_model = async ( prompt, started ) => {
-        if( answer?.prompt === prompt ) return answer
+        if( answer?.prompt === prompt ) return { ...answer, cached: true }
         let timer = null
+        const call = model( prompt )
+        // A call abandoned at the deadline must not surface as an unhandled rejection
+        call.catch?.( () => {} )
         try {
             const timeout = new Promise( ( _, reject ) => {
                 timer = setTimeout( () => reject( new Error( `The model took too long` ) ), timeout_ms )
+                timer.unref?.()
             } )
-            const parsed = parse_close_answer( await Promise.race( [ model( prompt ), timeout ] ) )
+            const parsed = parse_close_answer( await Promise.race( [ call, timeout ] ) )
             if( !parsed ) throw new Error( `The model gave no usable answer` )
             // Only an answer to this very check is kept: a freeze mid-call says nothing about the thread
             if( started === generation ) answer = { prompt, ...parsed }
@@ -351,7 +397,8 @@ export const create_close_checker = ( { thread_id, files, model, inputs, on_chan
         }
     }
 
-    const check = async started => {
+    // Babysit's facts plus the clone's git, read now
+    const read_facts = async () => {
         const { records, queued, asks, loop, stuck } = inputs()
         const { probe, skip } = files()
         let parsed = null
@@ -359,27 +406,55 @@ export const create_close_checker = ( { thread_id, files, model, inputs, on_chan
             try {
                 parsed = parse_probe( await probe() )
             } catch ( error ) {
-                log.debug( `Close check probe failed for ${ thread_id }: ${ error.message }` )
+                // Once at info per thread: a broken probe would otherwise leave every verdict amber with no trace
+                if( !probe_failed ) log.info( `Close check probe failed for ${ thread_id }: ${ error.message }` )
+                probe_failed = true
             }
         }
-        if( started !== generation ) return
-        const reasons = fact_reasons( { probe: parsed, skip, queued, asks, loop, stuck } )
+        return { records, skip, reasons: fact_reasons( { probe: parsed, skip, queued, asks, loop, stuck } ) }
+    }
 
-        // The model can only turn safe into unsure: ask it only when the answer would otherwise be safe
-        if( !reasons.hard.length && !reasons.soft.length ) {
-            const said = model ? await ask_model( build_close_prompt( records, { files_checked: skip !== `folder` } ), started ) : null
-            if( !said ) reasons.soft.push( `No model to check for unfinished work` )
-            else if( said.failed ) reasons.soft.push( `Could not check for unfinished work` )
-            else if( said.unfinished ) reasons.soft.push( said.reason || `Something looks unfinished` )
-        }
-
-        // Anything that moved meanwhile (a turn, a queued message, an ask) cleared and bumped the generation
+    const publish = ( started, reasons ) => {
         if( started !== generation ) return
         const next = verdict_of( reasons, now )
         // The same verdict stays the same object: no republish churn every refresh
         if( latest?.verdict === next.verdict && latest.reasons.join( `\n` ) === next.reasons.join( `\n` ) ) return
         latest = next
         on_change()
+    }
+
+    const check = async started => {
+        let { records, skip, reasons } = await read_facts()
+        if( started !== generation ) return
+
+        // The model can only turn safe into unsure: ask it only when the answer would otherwise be safe
+        if( !reasons.hard.length && !reasons.soft.length ) {
+            const prompt = build_close_prompt( records, { files_checked: skip !== `folder` } )
+            const said = model ? await ask_model( prompt, started ) : null
+            if( !said ) reasons.soft.push( `No model to check for unfinished work` )
+            else if( said.failed ) reasons.soft.push( `Could not check for unfinished work` )
+            else if( said.unfinished ) reasons.soft.push( said.reason || `Something looks unfinished` )
+            else if( !said.cached ) {
+                // A fresh call can take long: the clone and the records must still be as the model saw them
+                ( { records, skip, reasons } = await read_facts() )
+                if( build_close_prompt( records, { files_checked: skip !== `folder` } ) !== prompt && !reasons.hard.length ) reasons.soft.push( `The thread moved during the check` )
+            }
+        }
+
+        publish( started, reasons )
+    }
+
+    const run = started => {
+        const task = check( started )
+            .catch( error => {
+                // Nothing known for sure: never keep an older green
+                log.info( `Close check failed for ${ thread_id }: ${ error.message }` )
+                publish( started, { hard: [], soft: [ `Could not check` ] } )
+            } )
+            .finally( () => {
+                if( in_flight === task ) in_flight = null
+            } )
+        in_flight = task
     }
 
     return {
@@ -402,12 +477,7 @@ export const create_close_checker = ( { thread_id, files, model, inputs, on_chan
             if( !quiet ) return this.clear()
             if( in_flight || now() - facts_at < FACTS_REFRESH_MS ) return
             facts_at = now()
-            const started = generation
-            in_flight = check( started )
-                .catch( error => log.debug( `Close check failed for ${ thread_id }: ${ error.message }` ) )
-                .finally( () => {
-                    in_flight = null
-                } )
+            run( generation )
         },
 
         /** Busy again, input arrived, frozen, facts moved: the verdict no longer holds */
@@ -415,13 +485,17 @@ export const create_close_checker = ( { thread_id, files, model, inputs, on_chan
             if( latest === null && facts_at === -Infinity ) return
             generation++
             facts_at = -Infinity
+            // The check in flight is now moot (its result is dropped): the next quiet tick starts afresh
+            in_flight = null
             if( latest === null ) return
             latest = null
             on_change()
         },
 
         /** Tests await the background check */
-        settled: () => in_flight || Promise.resolve(),
+        settled: async () => {
+            while( in_flight ) await in_flight
+        },
 
     }
 

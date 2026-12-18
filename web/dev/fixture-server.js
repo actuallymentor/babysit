@@ -263,7 +263,7 @@ const SEEDS = [
         id: `bs-dry`, thread: `th-dry`, name: `queue-docs`, title: `Document babysit queue`, repo: `couchcaster`,
         agent: `opencode`, model: `kimi-k2`, effort: `low`, account: `main`, modifiers: [],
         activity: `idle`, needs: `dry`, ready: true, opened: 200, active: 25,
-        close_check: { verdict: `unsafe`, reasons: [ `3 files not committed`, `2 commits not pushed (docs/queue)` ] },
+        close_check: { verdict: `unsafe`, reasons: [ `3 files not committed`, `2 commits not pushed` ] },
         launch: { clone: true, ports: [], dns: `cf-malware`, env_exclude: [], env_known: [ `GH_TOKEN` ] },
         last_message: `All three queued items are delivered and done. Nothing left in the queue.`, preview: `Queue ran dry after the third docs pass`,
         summary: `Worked through a three-item docs queue; idle with nothing left to do.`,

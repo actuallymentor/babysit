@@ -537,6 +537,8 @@ export const create_thread_runtime = ( {
         if( queue.rev !== queue_rev ) {
             queue_rev = queue.rev
             mark_dirty()
+            // Never publish a changed queue next to the verdict it may have voided
+            close_checker.clear()
             if( queue.items.some( item => item.state === `pending` && item.trigger !== `repeat` ) ) dry = false
             // The loop modifier follows the repeat item (a web delete stops --loop)
             const has_repeat = queue.items.some( item => item.trigger === `repeat` )
