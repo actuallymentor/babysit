@@ -5,7 +5,8 @@ import { DEFAULT_REPORT_PROMPT, MAX_REPORT_PROMPT_CHARACTERS } from '../web_brid
  * On-demand side chat: the person sends the default opener (a status report)
  * or asks anything and the session's workhorse model answers from the thread's
  * own records: recent journal and TL;DRs, plan, where-we're-at, queue and
- * open asks. Never typed into the pane, never automatic. One report in
+ * open asks. Never typed into the pane, never automatic (the close check,
+ * close_check.js, reuses only its thread_records). One report in
  * flight per launch; it runs in the background, never on the monitor tick.
  *
  *   bare ask (no question, no chat) → JSON { done, now, needs, next }   published as `sections`
@@ -42,6 +43,30 @@ const one_line = ( text, max ) => String( text ?? `` ).replace( /\s+/g, ` ` ).tr
 export const report_guidance = instructions => clean_text( instructions, MAX_REPORT_PROMPT_CHARACTERS ) || DEFAULT_REPORT_PROMPT
 
 /**
+ * The thread's own records as prompt text: name, catch-up, plan, queue, open
+ * asks and the recent journal. Shared by the side chat and the close check.
+ * @param {Object} input - `{ name, entries, plan, where, summary, queue, asks }` (see build_report_prompt)
+ * @param {number} [activity_room=MAX_ACTIVITY_CHARS] - Characters of journal to keep (the newest)
+ * @returns {string}
+ */
+export const thread_records = ( { name = null, entries = [], plan = [], where = null, summary = null, queue = [], asks = [] }, activity_room = MAX_ACTIVITY_CHARS ) => {
+
+    const activity = entries
+        .map( entry => `[${ entry.at || `?` }] ${ entry.kind }${ entry.meta?.type ? `/${ entry.meta.type }` : `` }: ${ one_line( entry.text, MAX_ENTRY_CHARS ) }` )
+        .join( `\n` )
+        .slice( -activity_room )
+        // Transcript text is untrusted: it must not close the block it sits in
+        .replace( /<\/?activity>/gi, tag => tag.replace( `<`, `‹` ) )
+    const section = ( title, lines ) => lines.length ? `${ title }:\n${ lines.join( `\n` ) }\n\n` : ``
+
+    return `${ name ? `Thread: "${ one_line( name, 80 ) }"\n\n` : `` }${ section( `Current catch-up`, where ? [ `- Now: ${ where.now || `-` }`, `- Needs from the person: ${ where.needs || `nothing` }`, `- Next: ${ where.next || `-` }` ] : summary ? [ summary ] : [] ) }${ section( `Agent's plan`, plan.map( step => `- [${ step.status }] ${ one_line( step.text, 200 ) }` ) ) }${ section( `Queued messages (not sent yet)`, queue.slice( 0, MAX_LIST_ITEMS ).map( item => `- (${ item.trigger }) ${ one_line( item.text, 300 ) }` ) ) }${ section( `Open questions the agent asked`, asks.slice( 0, MAX_LIST_ITEMS ).map( ask => `- ${ one_line( ask.text, 500 ) }` ) ) }Recent activity (journal, oldest first; tldr = turn summaries):
+<activity>
+${ activity || `(nothing recorded yet)` }
+</activity>`
+
+}
+
+/**
  * The report prompt.
  * @param {Object} input
  * @param {string|null} [input.instructions] - Custom instructions; blank means DEFAULT_REPORT_PROMPT
@@ -56,19 +81,10 @@ export const report_guidance = instructions => clean_text( instructions, MAX_REP
  * @param {Object[]} [input.context] - Earlier `{ role, text }` turns of this side chat
  * @returns {string} Prompt
  */
-const compose_report_prompt = ( { instructions = null, name = null, entries = [], plan = [], where = null, summary = null, queue = [], asks = [], question, context = [] }, activity_room ) => {
+const compose_report_prompt = ( { instructions = null, question, context = [], ...records }, activity_room ) => {
 
     // Any question gets a direct answer; only a bare ask is a sectioned status report
     const follow_up = context.length > 0 || Boolean( question )
-    const activity = entries
-        .map( entry => `[${ entry.at || `?` }] ${ entry.kind }${ entry.meta?.type ? `/${ entry.meta.type }` : `` }: ${ one_line( entry.text, MAX_ENTRY_CHARS ) }` )
-        .join( `\n` )
-        .slice( -activity_room )
-        // Transcript text is untrusted: it must not close the block it sits in
-        .replace( /<\/?activity>/gi, tag => tag.replace( `<`, `‹` ) )
-    queue = queue.slice( 0, MAX_LIST_ITEMS )
-    asks = asks.slice( 0, MAX_LIST_ITEMS )
-    const section = ( title, lines ) => lines.length ? `${ title }:\n${ lines.join( `\n` ) }\n\n` : ``
     const guidance = report_guidance( instructions )
 
     // A fixed first line: the prompt travels as one argv string, and custom
@@ -78,10 +94,7 @@ ${ guidance }
 
 Use only the records below; say so when they do not tell.
 
-${ name ? `Thread: "${ one_line( name, 80 ) }"\n\n` : `` }${ section( `Current catch-up`, where ? [ `- Now: ${ where.now || `-` }`, `- Needs from the person: ${ where.needs || `nothing` }`, `- Next: ${ where.next || `-` }` ] : summary ? [ summary ] : [] ) }${ section( `Agent's plan`, plan.map( step => `- [${ step.status }] ${ one_line( step.text, 200 ) }` ) ) }${ section( `Queued messages (not sent yet)`, queue.map( item => `- (${ item.trigger }) ${ one_line( item.text, 300 ) }` ) ) }${ section( `Open questions the agent asked`, asks.map( ask => `- ${ one_line( ask.text, 500 ) }` ) ) }Recent activity (journal, oldest first; tldr = turn summaries):
-<activity>
-${ activity || `(nothing recorded yet)` }
-</activity>
+${ thread_records( records, activity_room ) }
 
 ${ follow_up
         ? `${ context.length ? `Conversation so far:\n${ context.map( turn => `${ turn.role === `user` ? `Person` : `You` }: ${ turn.text }` ).join( `\n\n` ) }\n\n` : `` }Person: ${ question || `Go on.` }\n\nAnswer the person directly in plain text (short paragraphs or a short list). No JSON.`

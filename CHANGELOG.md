@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.60.0 — 2026-12-18
+
+Safe to close?: the thread header's Close icon shows whether closing would lose work. Web 0.85.0.
+
+### Added
+- Web: after two quiet minutes Babysit checks an idle thread and colors its header Close icon (and Close… in its ⋯ menu): green safe, amber unsure, pink would lose work, grey not checked yet or busy. The tooltip and the Close dialog list the reasons ("3 files not committed", "2 commits not pushed"); for a clone the dialog adds that Archive keeps it. Older monitors keep today's red icon
+- The check: git in the clone, inside the session's container (never on the host against an agent-written repo; host clones run where the agent already does): uncommitted files, commits on any local ref (branches, tags, work-in-progress refs) that no remote has, stashes, a merge, rebase, cherry-pick or bisect in progress. Commits the clone started with never count, so your own unpushed source branches don't turn every clone pink. Messages still queued are lost work too, and queueing one clears a green verdict at once. Open asks, a loop, a stuck agent, files outside git, other worktrees, submodules, tracked files hidden from `git status` (assume-unchanged/skip-worktree), sandbox sessions, a check that fails and anything the probe could not read leave it amber, never green
+- Only when all of that is clean, the side chat's model reads the thread's recent records and says whether something promised is unfinished (it can only turn green into amber). Its answer is cached until the records it read change; a failed call is retried at the next refresh, and after a fresh answer the files are read again before green shows. Facts are re-read every 5 minutes while idle; typing, a turn, a delivery or a freeze restart the two quiet minutes. Sessions in your own folder (no clone) keep their files on close, so only Babysit's own facts and the model count there
+
 ## 2.59.1 — 2026-12-17
 
 Clones no longer fail when the source can't be updated, and the update never runs programs chosen by the repo's own git config.

@@ -2196,6 +2196,59 @@ try {
         assert.equal( host_posts( `close` ).filter( request => request.body.babysit_id === `bs-run` ).length, 0 )
     } )
 
+    await step( `safe to close: the header Close and its ⋯ item wear the verdict, the dialog leads with it; older monitors keep red`, async () => {
+        const css = name => page.evaluate( variable => {
+            const probe = document.createElement( `span` )
+            probe.style.color = `var(${ variable })`
+            document.body.append( probe )
+            const color = getComputedStyle( probe ).color
+            probe.remove()
+            return color
+        }, name )
+        const close_button = () => page.$eval( `main header button[aria-label="Close"]`, button => ( { color: getComputedStyle( button ).color, tone: button.dataset.closeCheck || null, title: button.title } ) )
+        const open = async thread => {
+            await go( page, `/t/${ thread }` )
+            await page.waitForSelector( `[aria-label="Timeline"]` )
+            await page.waitForSelector( `main header button[aria-label="Close"]` )
+        }
+
+        // Safe: green, the tooltip says so
+        await open( `th-done` )
+        assert.deepEqual( await close_button(), { color: await css( `--success` ), tone: `safe`, title: `Close · Safe to close` } )
+
+        // Unsure: amber with the reason
+        await open( `th-triage` )
+        assert.deepEqual( await close_button(), { color: await css( `--warning-text` ), tone: `unsure`, title: `Close · Unsure · A loop is set and stops when closed` } )
+
+        // Would lose work: pink, and the dialog lists what (plus Archive for a clone)
+        await open( `th-dry` )
+        assert.equal( ( await close_button() ).tone, `unsafe` )
+        assert.equal( ( await close_button() ).color, await css( `--danger` ) )
+        await page.click( `main header button[aria-label="Close"]` )
+        await page.waitForSelector( `dialog[open] [data-close-check="unsafe"]` )
+        const box = await text_of( page, `dialog[open] [data-close-check]` )
+        assert.match( box, /Would lose work3 files not committed2 commits not pushedArchive instead keeps the clone/ )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        // Its ⋯ menu's Close… carries the same verdict and opens the same dialog
+        await click_menu( page, `main header [aria-label="Thread actions"]` )
+        assert.equal( await page.$eval( `[role="menu"] [data-item="close"]`, item => item.dataset.tone ), `unsafe` )
+        await page.click( `[role="menu"] [data-item="close"]` )
+        await page.waitForSelector( `dialog[open] [data-close-check="unsafe"]` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        // A monitor that predates the check: red as before, no verdict in the dialog
+        await open( `th-parked` )
+        assert.deepEqual( await close_button(), { color: await css( `--danger` ), tone: null, title: `Close` } )
+        await page.click( `main header button[aria-label="Close"]` )
+        await page.waitForSelector( `dialog[open] [data-confirm]` )
+        assert.equal( await page.$( `dialog[open] [data-close-check]` ), null )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+    } )
+
     await step( `keyboard: j/k cursor, Enter opens, ? help, ⌘K palette, ⌘B board`, async () => {
         await go( page, `/` )
         await page.waitForSelector( `#needs-heading + ul [data-thread]` )
@@ -2867,18 +2920,18 @@ try {
         assert.equal( await text_of( page, `main header [data-agent]` ), `Claude Opushigh` )
         assert.equal( await page.$eval( `main header [data-agent] code`, chip => chip.textContent ), `high` )
         assert.equal( await page.$( `main header [role="img"][aria-label="Claude"]` ), null )
-        // Close is destructive: it wears the danger color, the note icon does not
+        // Close wears its safe-to-close color: th-ask is not checked yet (muted), never the note's
         const colors = await page.evaluate( () => {
             const button = label => [ ...document.querySelectorAll( `header button` ) ].find( element => element.getAttribute( `aria-label` ) === label )
             const probe = document.createElement( `span` )
-            probe.style.color = `var(--danger)`
+            probe.style.color = `var(--muted)`
             document.body.append( probe )
-            const danger = getComputedStyle( probe ).color
+            const muted = getComputedStyle( probe ).color
             probe.remove()
-            return { danger, close: getComputedStyle( button( `Close` ) ).color, note: getComputedStyle( button( `Add note (n)` ) ).color }
+            return { muted, close: getComputedStyle( button( `Close` ) ).color, tone: button( `Close` ).dataset.closeCheck, note: getComputedStyle( button( `Add note (n)` ) ).color }
         } )
-        assert.equal( colors.close, colors.danger )
-        assert.notEqual( colors.note, colors.danger )
+        assert.equal( colors.close, colors.muted )
+        assert.equal( colors.tone, `unchecked` )
         await click_menu( page, `[aria-label="Thread actions"]` )
         const top = await page.$$eval( `[role="menu"] > [role="menuitem"]`, items => items.map( item => item.dataset.item || item.dataset.group ) )
         // th-ask published artifacts: their list sits up front, right after where we're at

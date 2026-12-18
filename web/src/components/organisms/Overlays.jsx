@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, CornerDownLeft, Delete, Keyboard, Plus, StickyNote, TextCursorInput, X } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, CircleAlert, CircleCheck, CircleDashed, CornerDownLeft, Delete, Keyboard, Plus, StickyNote, TextCursorInput, TriangleAlert, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
@@ -18,6 +18,7 @@ import { SnoozeSheet } from './SnoozeSheet.jsx'
 import { LoopMoveSheet } from './LoopMove.jsx'
 import { LABEL_PALETTE, drop_typing, move_account, set_notify, toggle_label, type_keys } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
+import { close_look } from '../../modules/close_check.js'
 import { note_cap } from '../../modules/notes.js'
 import { dismiss_toast, set_ui, use_store, watch_session } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
@@ -110,8 +111,41 @@ const Code = styled.pre`
     word-break: break-word;
 `
 
+// Safe to close?: a tinted box with the verdict and its reasons
+const Verdict = styled.div`
+    background: color-mix(in srgb, ${ ( { $tone } ) => $tone } 12%, transparent);
+    border-radius: 0.5rem;
+    color: ${ ( { $tone } ) => $tone };
+    display: grid;
+    gap: 0.25rem 0.625rem;
+    grid-template-columns: 1.25rem 1fr;
+    padding: 0.625rem 0.75rem;
+
+    svg { height: 1.25rem; margin-top: 0.0625rem; width: 1.25rem; }
+    strong { color: var(--text); }
+    ul { color: var(--text); grid-column: 2; margin: 0; padding-left: 1rem; }
+    small { color: var(--muted); grid-column: 2; }
+`
+
+const VERDICT_ICONS = { safe: CircleCheck, unsure: TriangleAlert, unsafe: CircleAlert, unchecked: CircleDashed }
+
+/** Live while the dialog is open: a check that lands (or a turn that clears it) shows at once. */
+function CloseVerdict( { session_id } ) {
+    const session = use_model().sessions.find( entry => entry.session_id === session_id ) || null
+    const look = close_look( session )
+    if( !look ) return null
+    const Icon = VERDICT_ICONS[ look.tone ]
+    return <Verdict $tone={ look.color } aria-live="polite" data-close-check={ look.tone } role="status">
+        <Icon aria-hidden="true" strokeWidth={ 1.75 } />
+        <strong>{ look.label }</strong>
+        { look.reasons.length > 0 && <ul>{ look.reasons.map( reason => <li key={ reason }>{ reason }</li> ) }</ul> }
+        { /* A clone outlives Close until prune; Archive keeps it for good */ }
+        { look.tone === `unsafe` && session?.launch?.clone && <small>Archive instead keeps the clone and its files.</small> }
+    </Verdict>
+}
+
 /**
- * Yes/no sheet. `confirm.code` shows a preformatted block (what gets sent).
+ * Yes/no sheet. `confirm.close_check` (a session id) leads with its live safe-to-close verdict. `confirm.code` shows a preformatted block (what gets sent).
  * With `confirm.note` (a string, maybe empty) it also offers a
  * "Note to self" field and resolves `{ note }` on confirm instead of `true`.
  * `confirm.prompts` (`[{ label, text }]`) shows what will be sent, verbatim.
@@ -128,6 +162,7 @@ function Confirm( { confirm } ) {
     }
     const Primary = confirm.danger ? DangerButton : Button
     return <Sheet close={ () => finish( false ) } title={ confirm.title } width="26rem">
+        { confirm.close_check && <CloseVerdict session_id={ confirm.close_check } /> }
         { confirm.body && <p style={ { margin: 0 } }>{ confirm.body }</p> }
         { confirm.prompts?.length > 0 && <Prompts aria-label="Prompts to send">
             { confirm.prompts.map( ( prompt, index ) => <li key={ index }><small>{ prompt.label }</small><p>{ prompt.text }</p></li> ) }

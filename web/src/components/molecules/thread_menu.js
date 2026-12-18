@@ -1,4 +1,5 @@
 import { AlarmClock, Archive, Bell, CalendarClock, ExternalLink, Files, GitFork, Info, Layers2, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Route, Search, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
+import { close_look } from '../../modules/close_check.js'
 import { archive, can_snooze, close, mark_read, restart, set_group, toggle_freeze, toggle_pin, unsnooze } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { note_of } from '../../modules/notes.js'
@@ -51,6 +52,8 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
     const { session } = row
     const live = Boolean( session?.live )
     const frozen = session?.status === `frozen`
+    // In a thread its Close… carries the safe-to-close color, like the header icon
+    const look = in_thread && live ? close_look( session ) : null
     // Fork: offered where the dispatcher knows the kind; disabled (with why) where it would refuse.
     // Mirrors the dispatcher's host refusals (antigravity: no native fork, so no host handoff)
     const { fleet, prefs } = select_model( get_state() )
@@ -106,7 +109,7 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
 
         // Ends the thread's life: always last, unlabelled
         live && { id: `archive`, group: `end`, label: `Archive`, icon: Archive, run: () => archive( session ) },
-        live && { id: `close`, group: `end`, label: `Close…`, icon: Power, run: () => close( session ), danger: true },
+        live && { id: `close`, group: `end`, label: `Close…`, icon: Power, run: () => close( session, { verdict: in_thread } ), danger: true, ...look && { tone: look.color, tone_name: look.tone, hint: look.label } },
 
     ].filter( Boolean )
 

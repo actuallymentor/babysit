@@ -39,7 +39,7 @@ const CONTENT_TYPES = {
 }
 
 const ALL_ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
-const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `queue_now`, `loop_timer`, `loop_move` ]
+const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `queue_now`, `loop_timer`, `loop_move`, `close_check` ]
 
 // A real Claude AskUserQuestion walk-through, one pane per answered step
 const QUESTION_PANES = [ `ask-user-question-2.1.333`, `ask-user-question-multi-2.1.333`, `ask-user-question-multi-checked-2.1.333`, `ask-user-question-review-2.1.333` ]
@@ -254,6 +254,7 @@ const SEEDS = [
         id: `bs-done`, thread: `th-done`, name: `pwa-cache`, title: `PWA cache busting`, repo: `babysit`,
         agent: `codex`, model: `gpt-6.1`, effort: `high`, account: `main`, modifiers: [ `clone` ],
         activity: `idle`, needs: `done`, ready: true, unread: true, opened: 90, active: 12, mixed: true,
+        close_check: { verdict: `safe`, reasons: [] },
         last_message: REPLY_SHORT, preview: `Service worker now skips immutable caching for sw.js and the manifest`,
         summary: `Finished: sw.js, manifest and icons are no longer cached immutably; fingerprinted assets still are. Build and e2e green.`,
         plan: [ [ `Audit cache headers`, true ], [ `Fix static server`, true ], [ `e2e for update flow`, true ] ],
@@ -262,6 +263,8 @@ const SEEDS = [
         id: `bs-dry`, thread: `th-dry`, name: `queue-docs`, title: `Document babysit queue`, repo: `couchcaster`,
         agent: `opencode`, model: `kimi-k2`, effort: `low`, account: `main`, modifiers: [],
         activity: `idle`, needs: `dry`, ready: true, opened: 200, active: 25,
+        close_check: { verdict: `unsafe`, reasons: [ `3 files not committed`, `2 commits not pushed` ] },
+        launch: { clone: true, ports: [], dns: `cf-malware`, env_exclude: [], env_known: [ `GH_TOKEN` ] },
         last_message: `All three queued items are delivered and done. Nothing left in the queue.`, preview: `Queue ran dry after the third docs pass`,
         summary: `Worked through a three-item docs queue; idle with nothing left to do.`,
         plan: [ [ `README section`, true ], [ `CLI help text`, true ], [ `Examples`, true ] ],
@@ -366,6 +369,7 @@ SEEDS.push( {
     agent: `claude`, model: `sonnet`, effort: `low`, account: `work`, modifiers: [], loop: true,
     activity: `idle`, needs: `done`, ready: true, unread: true, opened: 900, active: 64,
     last_message: `Run finished: nothing new in the inbox.`, preview: `Nothing new in the inbox`,
+    close_check: { verdict: `unsure`, reasons: [ `A loop is set and stops when closed` ] },
     summary: `Loop that triages the issue inbox every hour.`, plan: [ [ `Triage new issues`, true ] ],
 } )
 
@@ -453,6 +457,8 @@ const build_session = ( seed, now ) => {
         container: { cpu_percent: seed.activity === `running` ? 38.5 : 1.2, memory_bytes: ( seed.activity === `idle` ? 420 : 1_350 ) * 1024 ** 2, host_cpus: 16, host_memory_bytes: 64 * 1024 ** 3 },
         actions: seed.legacy ? [] : ALL_ACTIONS,
         capabilities: capabilities_of( seed ),
+        // Safe to close? (null = busy or not checked yet)
+        close_check: seed.close_check ? { ...seed.close_check, at: iso( now, 1 ) } : null,
         where: where_of( seed, now ),
         revision: 1,
         last_message: seed.last_message, preview: seed.preview,
@@ -707,7 +713,7 @@ const SUMMARY_KEYS = [
     `activity`, `actions`, `last_opened`, `parked`, `status`, `title`, `unread`,
     `babysit_id`, `blocked`, `capabilities`, `needs`, `loop`, `question`, `ready`, `stats`, `summary`, `thread_id`, `versions`,
     `agent`, `attachment`, `container`, `directory`, `workspace`, `epoch`, `modifiers`, `launch`, `name`, `revision`, `session_id`,
-    `model`, `effort`, `account`, `repo_key`, `workspace_kind`, `forked_from`, `group`, `preview`, `started_at`, `last_activity_at`,
+    `model`, `effort`, `account`, `repo_key`, `workspace_kind`, `forked_from`, `group`, `preview`, `started_at`, `last_activity_at`, `close_check`,
 ]
 
 const summarize = session => ( {

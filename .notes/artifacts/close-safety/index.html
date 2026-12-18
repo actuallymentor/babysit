@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Safe to close?</title>
+<meta name="claude:search" content="Decision page with full-size mockups of a chat app's thread header and close dialog. Compare ways to check, while a thread is idle, whether closing it would lose work (git facts, a side-chat model, or both), when the check runs, how the close icon shows the verdict, what the close dialog says, and where else it appears. Pick an option per decision and add a comment, then submit.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#fafbfc,#002b36);--surface:light-dark(#fff,#073642);--text:light-dark(#1a1a2e,#e6ecf0);
+  --muted:light-dark(#5f6672,#aab6c1);--line:light-dark(#e6e9ed,#134b58);--border:light-dark(#8a949e,#5b8591);
+  --primary:light-dark(#376675,#7ec0d0);--on-primary:light-dark(#fff,#002b36);--soft:light-dark(#eaf4f7,#0e4553);
+  --halo:rgb(126 192 208 / 27%);--hover:light-dark(#f2f7f9,#0b3f4c);--scrim:light-dark(#8a9aa3,#00161c);--star:light-dark(#b07d0a,#f0c040);
+  --loop:light-dark(#6b4fc0,#c3aef0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 Nunito,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Montserrat,system-ui,sans-serif;font-weight:400;margin:0;text-wrap:balance}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.1}h2{font-size:24px;line-height:1.2}
+svg.i{width:1rem;height:1rem;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.band{padding:clamp(24px,4vw,48px) max(4vw,16px);max-width:1320px;margin:0 auto}
+header.band p{color:var(--muted);max-width:72ch;margin:.5rem 0 0}
+.bar{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;margin-top:1rem}
+.btn{display:inline-flex;align-items:center;gap:.5rem;min-height:44px;padding:0 1.1rem;border-radius:999px;border:1px solid var(--primary);background:var(--primary);color:var(--on-primary);font:inherit;font-weight:600;cursor:pointer}
+#status{color:var(--muted);font-size:.875rem}
+.dec{border-top:1px solid var(--line)}
+.dec>h2{display:flex;gap:.75rem;align-items:baseline;flex-wrap:wrap}.dec>h2 small{font:600 .875rem Nunito;color:var(--muted)}
+.why{margin:.5rem 0 1.25rem;color:var(--muted)}.why summary{cursor:pointer;color:var(--text);font-weight:600}.why p{max-width:78ch}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:1.5rem;align-items:start}
+@media(max-width:1100px){.grid{grid-template-columns:minmax(0,1fr)}}
+.stage{background:var(--scrim);border-radius:1rem;padding:clamp(10px,2vw,24px);display:grid;grid-template-columns:minmax(0,1fr);overflow:hidden}
+.tabs{display:flex;flex-wrap:wrap;gap:.25rem;background:var(--soft);border-radius:999px;padding:.25rem;margin-bottom:1rem;justify-self:start}
+.tabs button{border:0;background:none;color:var(--text);font:inherit;padding:.4rem .9rem;border-radius:999px;cursor:pointer;min-height:36px}
+.tabs button[aria-selected=true]{background:var(--surface);box-shadow:0 1px 3px rgb(0 0 0/.15);font-weight:700}
+.cap{color:light-dark(#1a1a2e,#e6ecf0);font-size:.9rem;margin:.75rem 0 0}
+.cards{display:grid;gap:.75rem}
+.card{border:1px solid var(--line);border-radius:.75rem;background:var(--surface);padding:.875rem 1rem;cursor:pointer;display:grid;gap:.35rem}
+.card:hover{background:var(--hover)}.card:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.card[aria-checked=true]{border-color:var(--primary);box-shadow:0 0 0 4px var(--halo)}
+.card .t{display:flex;align-items:center;gap:.5rem;font-weight:700}
+.card .t .rec{margin-left:auto;font-size:.75rem;color:var(--star);font-weight:800;white-space:nowrap}
+.card .t .inf{border:0;background:none;color:var(--muted);cursor:pointer;padding:.25rem;display:inline-flex;border-radius:50%;min-width:28px;min-height:28px;align-items:center;justify-content:center}
+.card .more{display:none;color:var(--muted);font-size:.875rem;margin:0}.card.open .more{display:block}
+.card ul{margin:0;padding:0;list-style:none;font-size:.875rem;display:grid;gap:.15rem}
+.card li.p::before{content:"+ ";color:var(--primary);font-weight:800}.card li.m::before{content:"− ";color:#c0563a;font-weight:800}
+.cmt{width:100%;min-height:80px;border:1px solid var(--border);border-radius:.5rem;padding:.5rem .75rem;font:inherit;font-size:16px;background:var(--surface);color:var(--text);resize:vertical}
+.cmt:focus{outline:2px solid var(--primary)}
+
+/* ---------- App frame: real 1280×800 screenshot, mocks drawn at true px ---------- */
+.fit{position:relative;width:100%;overflow:hidden;border-radius:.6rem;box-shadow:0 20px 50px rgb(0 0 0/.35)}
+.frame{position:absolute;left:0;top:0;width:1280px;height:800px;transform-origin:0 0;color:#e6ecf0;font:16px/1.4 Nunito,system-ui,sans-serif;--ok:#8fcf9f;--warn:#f0c040;--danger:#ffb8ac;--muted:#aab6c1}
+.frame>img{display:block;width:1280px;height:800px}
+.frame .o{position:absolute}
+.frame svg{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.hdr{background:rgb(0 42 54)}
+.tip{background:#e6ecf0;color:#1a1a2e;font-size:13px;padding:.3rem .55rem;border-radius:.3rem;box-shadow:0 4px 14px rgb(0 0 0/.4);white-space:nowrap}
+.dlg{width:416px;background:rgb(7 54 66);border:1px solid #134b58;border-radius:.75rem;box-shadow:0 20px 50px rgb(0 0 0/.5)}
+.dlg h3{margin:0;padding:12px 20px;font:400 18px Montserrat,system-ui,sans-serif;border-bottom:1px solid #134b58;display:flex;justify-content:space-between}
+.dlg .bd{padding:16px 20px 18px;display:grid;gap:12px;font-size:17px;line-height:1.55}
+.dlg .bd p{margin:0}
+.dlg .ft{display:flex;justify-content:flex-end;gap:12px}
+.dlg .b{border:1px solid #8a949e;border-radius:999px;padding:3px 14px;font-size:15px}
+.dlg .b.d{background:#ffb8ac;color:#002b36;border-color:#ffb8ac}
+.dlg .b.p{background:#7ec0d0;color:#002b36;border-color:#7ec0d0}
+.vd{display:grid;grid-template-columns:20px 1fr;gap:4px 10px;padding:10px 12px;border-radius:.5rem;font-size:15px;line-height:1.45}
+.vd svg{width:20px;height:20px;margin-top:1px}
+.vd b{font-weight:700}
+.vd ul{grid-column:2;margin:0;padding:0 0 0 1rem;color:#c9d3da}
+.vd.ok{background:rgb(143 207 159/.12);color:var(--ok)}.vd.ok b{color:#e6ecf0}
+.vd.no{background:rgb(255 184 172/.12);color:var(--danger)}.vd.no b{color:#e6ecf0}
+.vd.un{background:rgb(240 192 64/.12);color:var(--warn)}.vd.un b{color:#e6ecf0}
+.sub{color:#aab6c1;font-size:14px}
+.pop{background:#073642;border:1px solid #134b58;border-radius:.6rem;box-shadow:0 14px 36px rgb(0 0 0/.5);padding:.35rem;width:250px;font-size:15px}
+.pop .it{display:flex;align-items:center;gap:.6rem;padding:.45rem .6rem;border-radius:.4rem}
+.pop .it svg{width:16px;height:16px;color:#aab6c1}
+.pop .it .a{margin-left:auto;font-size:12px;font-weight:700}
+.pop .it.on{background:#0e4553}
+.pop .sep{height:1px;background:#134b58;margin:.3rem .2rem}
+.pop .h{color:#aab6c1;font-size:12px;font-weight:700;padding:.35rem .6rem .2rem}
+
+/* ---------- Icon states strip under a frame ---------- */
+.states{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:.75rem}
+.st{display:flex;align-items:center;gap:.6rem;background:rgb(0 42 54);color:#e6ecf0;border-radius:.6rem;padding:.5rem .8rem;font-size:.875rem}
+.st .ico{position:relative;width:36px;height:36px;display:grid;place-items:center}
+.st .ico svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.st .ico i{position:absolute;top:3px;right:3px;width:10px;height:10px;border-radius:50%;border:2px solid rgb(0 42 54)}
+
+/* ---------- Flow + coverage (decisions 1 and 2) ---------- */
+.flow{background:var(--surface);color:var(--text);border-radius:.6rem;padding:1.25rem clamp(12px,2vw,24px);display:grid;gap:1.25rem}
+.steps{display:flex;flex-wrap:wrap;align-items:stretch;gap:.5rem}
+.step{flex:1 1 150px;border:1px solid var(--line);border-radius:.6rem;padding:.6rem .75rem;display:grid;gap:.2rem;align-content:start}
+.step b{font-size:.9375rem}.step span{font-size:.8125rem;color:var(--muted)}
+.step.free{border-color:light-dark(#2f7a55,#8fcf9f)}.step.model{border-color:light-dark(#6b4fc0,#c3aef0)}
+.step em{font-style:normal;font-size:.6875rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+.step.free em{color:light-dark(#2f7a55,#8fcf9f)}.step.model em{color:light-dark(#6b4fc0,#c3aef0)}.step.ui em{color:var(--primary)}
+.arrow{align-self:center;color:var(--muted)}
+.cov{width:100%;border-collapse:collapse;font-size:.875rem}
+.cov th{text-align:left;font-weight:600;color:var(--muted);padding:.25rem .5rem;border-bottom:1px solid var(--line)}
+.cov td{padding:.35rem .5rem;border-bottom:1px solid var(--line)}
+.cov td.y{color:light-dark(#2f7a55,#8fcf9f);font-weight:800}.cov td.n{color:light-dark(#b0442a,#ffb8ac);font-weight:800}.cov td.m{color:var(--star);font-weight:800}
+.meta{display:flex;flex-wrap:wrap;gap:.5rem 1.5rem;font-size:.875rem;color:var(--muted)}.meta b{color:var(--text)}
+</style>
+</head>
+<body>
+<header class="band">
+  <h1>Safe to close?</h1>
+  <p>When a thread goes idle, Babysit works out whether closing it would lose anything (uncommitted files, commits not pushed, a promised next step) and the Close button shows the answer. Close removes the container. The clone stays until prune deletes it, so anything not pushed can be lost. The previews are drawn over today's thread view at full size. Nothing is picked for you: ★ marks my recommendation.</p>
+  <div class="bar"><button class="btn" id="copy" type="button">Copy all decisions</button><span id="status" aria-live="polite"></span></div>
+</header>
+<main id="decs"></main>
+
+<script>
+{
+const ICONS = {
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+  power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
+  ok: '<circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 5-5"/>',
+  warn: '<path d="M12 3 2.5 20h19z"/><path d="M12 10v4M12 17h.01"/>',
+  no: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/>',
+  arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  box: '<path d="M4 7h16v13H4zM3 4h18v3H3zM10 11h4"/>',
+  term: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 10 3 2-3 2M12 15h4"/>',
+  folder: '<path d="M4 6h5l2 2h9v10H4z"/>',
+  pin: '<path d="M12 17v5M9 3h6l-1 6 3 3H7l3-3z"/>',
+  read: '<path d="M4 8l8 5 8-5M4 8v10h16V8l-8-5z"/>',
+  up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+}
+const ic = ( n, cls = 'i' ) => `<svg class="${ cls }" viewBox="0 0 24 24" aria-hidden="true">${ ICONS[ n ] }</svg>`
+
+// ── App frames ─────────────────────────────────────────────
+const frame = ( img, parts, alt ) => `<div class="fit" style="aspect-ratio:1280/800"><div class="frame"><img src="${ img }" alt="${ alt }">${ parts }</div></div>`
+const at = ( x, y, html, extra = '' ) => `<div class="o" style="left:${ x }px;top:${ y }px;${ extra }">${ html }</div>`
+
+// Header Close pill lives at 1192,11 (32×32); cover it, then draw the new state
+const COLORS = { ok: 'var(--ok)', warn: 'var(--warn)', no: 'var(--danger)', today: 'var(--danger)' }
+const power = ( color, dot ) => at( 1192, 11, `<div class="hdr" style="width:32px;height:32px;display:grid;place-items:center;position:relative;color:${ color }">
+  <svg viewBox="0 0 24 24" style="width:18px;height:18px">${ ICONS.power }</svg>${ dot ? `<i style="position:absolute;top:4px;right:3px;width:9px;height:9px;border-radius:50%;background:${ dot };border:2px solid rgb(0 42 54)"></i>` : '' }</div>` )
+const tip = text => at( 1278, 48, `<div class="tip">${ text }</div>`, 'transform:translateX(-100%)' )
+
+// One state strip: how the icon reads in each verdict
+const STATE_LABELS = { ok: 'Safe to close', warn: 'Unsure', no: 'Would lose work', today: 'Not checked yet / busy' }
+const strip = look => `<div class="states">${ Object.keys( STATE_LABELS ).map( s => {
+  const { color, dot } = look( s )
+  return `<div class="st"><span class="ico" style="color:${ color }">${ ic( 'power', '' ) }${ dot ? `<i style="background:${ dot }"></i>` : '' }</span>${ STATE_LABELS[ s ] }</div>`
+} ).join( '' ) }</div>`
+const LOOKS = {
+  green: s => ( { color: s === 'ok' ? '#8fcf9f' : '#ffb8ac' } ),
+  three: s => ( { color: { ok: '#8fcf9f', warn: '#f0c040', no: '#ffb8ac', today: '#aab6c1' }[ s ] } ),
+  dot: s => ( { color: '#ffb8ac', dot: { ok: '#8fcf9f', warn: '#f0c040', no: '' , today: '' }[ s ] } ),
+  none: () => ( { color: '#ffb8ac' } ),
+}
+
+// ── Close dialog: safe and not-safe side by side ───────────
+const SAFE = `<div class="vd ok">${ ic( 'ok', '' ) }<b>Safe to close</b><ul><li>Everything committed and pushed</li><li>PR #72 is open</li></ul></div>`
+const UNSAFE = `<div class="vd no">${ ic( 'no', '' ) }<b>Would lose work</b><ul><li>3 files not committed</li><li>2 commits not pushed (fix/pwa-cache)</li></ul></div>`
+const BODY = `<p>The agent stops and its container is removed. History stays and the thread can be resumed.</p>`
+const dialog = ( name, verdict, buttons ) => `<div class="dlg"><h3>Close ${ name }?<span style="color:#aab6c1">✕</span></h3><div class="bd">${ verdict }${ BODY }<div class="ft">${ buttons }</div></div></div>`
+const BTN = `<span class="b">Cancel</span><span class="b d">Close</span>`
+const dlg_pair = ( safe, unsafe ) => `<div class="o" style="left:432px;top:305px;width:416px;height:190px;background:rgb(2 32 42)"></div>`
+  + `<div class="o" style="left:350px;top:0;height:800px;width:420px;display:flex;align-items:center">${ safe }</div>`
+  + `<div class="o" style="left:800px;top:0;height:800px;width:440px;display:flex;align-items:center">${ unsafe }</div>`
+
+// ── Sidebar row menu and bulk view-options ─────────────────
+const item = ( icon, label, aside = '', color = '', on = false ) => `<div class="it${ on ? ' on' : '' }"${ color ? ` style="color:${ color }"` : '' }>${ ic( icon ) }${ label }${ aside ? `<span class="a">${ aside }</span>` : '' }</div>`
+const row_menu = `<div class="pop">${ item( 'pin', 'Pin' ) }${ item( 'read', 'Mark read' ) }${ item( 'folder', 'Organise' ) }<div class="sep"></div>${ item( 'term', 'Terminal…' ) }<div class="sep"></div>${ item( 'box', 'Archive' ) }${ item( 'power', 'Close…', '● safe', '#8fcf9f', true ) }</div>`
+const bulk_menu = `<div class="pop" style="width:270px"><div class="h">Needs you</div>${ item( 'read', 'Mark all read' ) }<div class="sep"></div>${ item( 'power', 'Close 3 safe threads…', '', '#8fcf9f', true ) }<div class="sub" style="padding:.1rem .6rem .4rem 2.35rem;font-size:12px">pwa-cache, cast-sync, dolist-api</div></div>`
+const row_dot = ( y, color ) => at( 22, y, `<i style="display:block;width:8px;height:8px;border-radius:50%;background:${ color };box-shadow:0 0 0 2px rgb(7 54 66)"></i>` )
+
+// ── Flow diagrams (decisions 1 and 2) ──────────────────────
+const step = ( kind, tag, title, text ) => `<div class="step ${ kind }"><em>${ tag }</em><b>${ title }</b><span>${ text }</span></div>`
+const flow = ( steps, meta ) => `<div class="flow"><div class="steps">${ steps.join( `<span class="arrow">${ ic( 'arrow' ) }</span>` ) }</div><div class="meta">${ meta }</div></div>`
+const SIGNALS = [ 'Files not committed', 'Commits not pushed / no remote branch', 'Stashes', 'Queued messages, open asks', 'Background shells / subagents running', '"Next I will…" said in chat, unfinished plan', 'Work the agent never mentioned' ]
+const coverage = marks => `<table class="cov"><tr><th>Catches</th><th></th></tr>${ SIGNALS.map( ( s, i ) => `<tr><td>${ s }</td><td class="${ marks[ i ] }">${ { y: '✓', n: '✗', m: '~' }[ marks[ i ] ] }</td></tr>` ).join( '' ) }</table>`
+const engine = ( steps, meta, marks ) => `<div style="display:grid;gap:1rem">${ flow( steps, meta ) }<div class="flow">${ coverage( marks ) }</div></div>`
+
+const FACTS = step( 'free', 'free · instant', 'Read the facts', 'git status, unpushed commits, stashes; Babysit queue, asks, running tasks' )
+const VERDICT = step( 'ui', 'web', 'Verdict on the icon', 'safe / unsure / would lose work + one line why' )
+
+const D = [
+  {
+    id: 'engine', title: 'How it decides', ask: 'What answers "safe to close?"',
+    why: 'Losing work on close mostly means files and commits that only exist in the clone, and a model reading the chat cannot see those. Side chat today (src/threads/report.js) answers from the thread\'s records: journal, TL;DRs, plan, queue and asks. It never looks at the disk. Babysit can read the git state itself for free, in the container like the idle judge does (src/babysit/judge.js) or on the host for --host threads. The model adds what git cannot know: "I\'ll open the PR next" or an unfinished plan. The verdict has 3 states. Hard facts can only make it "would lose work". The model can only lower "safe" to "unsure", never raise it. Published as session.close_check = { verdict, reasons[], at }, gated by a new capability (close_check) so older monitors keep today\'s icon.',
+    opts: [
+      { id: 'hybrid', label: 'Facts + side chat', rec: true,
+        html: () => engine( [ FACTS, step( 'model', 'model', 'Ask the side chat', 'only when the facts are clean: "is anything unfinished?"' ), VERDICT ], '<span><b>Model calls:</b> ≤ 1 per idle</span><span><b>Can say safe wrongly:</b> only if the work never reached disk or chat</span>', [ 'y', 'y', 'y', 'y', 'y', 'y', 'n' ] ),
+        cap: 'Hard facts first, the side chat only for intent. A dirty tree skips the model: the answer is already "no".',
+        more: 'Babysit reads git and its own state (free, exact). If any of it fails, the verdict is "would lose work" with the reasons. If it is clean, the side chat model reads the recent thread and answers in JSON whether anything is promised or unfinished. Any doubt becomes "unsure".',
+        pros: [ 'Exact on the thing that actually gets lost (git)', 'Model only judges what it can see: intent', 'Skips the model when the answer is already no' ],
+        cons: [ 'Two parts to build (git probe + prompt)', 'Still a model call on clean idles' ] },
+      { id: 'chat', label: 'Side chat only',
+        html: () => engine( [ step( 'model', 'model', 'Ask the side chat', '"Is this thread safe to close without losing work?" → JSON' ), VERDICT ], '<span><b>Model calls:</b> 1 per idle</span><span><b>Can say safe wrongly:</b> whenever uncommitted work was not mentioned</span>', [ 'm', 'm', 'n', 'y', 'm', 'y', 'n' ] ),
+        cap: 'Your idea as stated: on idle, Babysit sends the question to the side chat and reads its answer.',
+        more: 'Reuses report.js as is: a fixed question, a JSON answer { safe, unsure, why }. It knows only what the agent wrote in the chat, so "committed and pushed" is believed, not checked.',
+        pros: [ 'Smallest build: one prompt on existing plumbing', 'Understands intent and context' ],
+        cons: [ 'Blind to the disk: trusts the agent\'s own words', 'Green can be wrong, and a wrong green is what loses work', 'A model call every idle' ] },
+      { id: 'facts', label: 'Facts only',
+        html: () => engine( [ FACTS, VERDICT ], '<span><b>Model calls:</b> none</span><span><b>Can say safe wrongly:</b> when the agent meant to do more</span>', [ 'y', 'y', 'y', 'y', 'y', 'n', 'n' ] ),
+        cap: 'No model at all: git + Babysit state decide. Two states: safe or would lose work.',
+        more: 'Cheap enough to rerun every few seconds while idle. Misses intent: a clean, pushed tree with "next I\'ll add tests" still reads safe.',
+        pros: [ 'Free, instant, always current', 'Never wrong about files and commits', 'No unsure state to explain' ],
+        cons: [ 'Misses promised next steps', 'Green on threads that were mid-task' ] },
+      { id: 'agent', label: 'Ask the agent itself',
+        html: () => engine( [ step( 'model', 'agent', 'Type a side question into the pane', 'Claude /btw, Codex fork: the agent answers with its full context' ), VERDICT ], '<span><b>Model calls:</b> 1 per idle, on the thread\'s own model</span><span><b>Can say safe wrongly:</b> rarely</span>', [ 'm', 'm', 'm', 'y', 'y', 'y', 'm' ] ),
+        cap: 'The agent that did the work answers, from its own context, without tools.',
+        more: 'Claude\'s /btw asks a side question without adding it to the conversation. Codex and OpenCode have no clean equivalent: they would need a forked session. Babysit has to type into the pane and read the answer off the screen.',
+        pros: [ 'Best judgment: it knows what it did' ],
+        cons: [ 'Types into the pane: can collide with you or a loop', 'Per-agent screen parsing, Claude only at first', 'Most expensive (thread\'s own model, full context)' ] },
+    ],
+  },
+  {
+    id: 'when', title: 'When it checks', ask: 'What triggers the check?',
+    why: 'Babysit already makes one model call per thread when a turn ends: the summarizer (src/threads/summary.js) writes the TL;DR and "where we\'re at" as JSON. The verdict can ride along as an extra field at no extra cost. The git facts are cheap, so whatever runs the model, the facts can be read again when you hover or click Close. A file changed since the last check can then never show up as green.',
+    opts: [
+      { id: 'ride', label: 'With the turn-end summary', rec: true,
+        html: () => flow( [ step( 'ui', 'already runs', 'Turn ends', 'summarizer is called anyway' ), step( 'model', 'no extra call', 'Summary JSON + close field', 'facts go in the prompt, verdict comes back with the TL;DR' ), step( 'free', 'free', 'Close hovered / clicked', 'facts re-read; a change turns green off at once' ) ], '<span><b>Extra model calls:</b> 0</span><span><b>Fresh:</b> at every turn end, facts live at click</span>' ),
+        more: 'The summarizer prompt gets the git facts and returns close: { safe, why } with its usual JSON. The web re-reads facts when the icon is hovered or the dialog opens (one host op, a few ms).',
+        pros: [ 'No new model calls at all', 'Fresh exactly when it matters: work just stopped', 'Shares one prompt with the TL;DR' ],
+        cons: [ 'Tied to the summarizer (off when summaries are off)', 'Summary prompt grows a little' ] },
+      { id: 'idle', label: 'Own call on idle',
+        html: () => flow( [ step( 'ui', 'idle 2 min', 'Thread settles', 'no output, nothing running' ), step( 'model', '+1 call', 'Side chat question', 'facts + recent thread' ), step( 'free', 'free', 'Close hovered / clicked', 'facts re-read' ) ], '<span><b>Extra model calls:</b> 1 per idle</span><span><b>Fresh:</b> after each idle stretch</span>' ),
+        more: 'A separate call after the thread has been quiet for a while (like the stall judge). Independent of summaries.',
+        pros: [ 'Works with summaries off', 'Own prompt, easy to tune' ],
+        cons: [ 'A model call per idle on every thread', 'A short wait before the icon turns green' ] },
+      { id: 'demand', label: 'Only when you reach for Close',
+        html: () => flow( [ step( 'ui', 'you', 'Hover or open Close', '' ), step( 'free', 'free', 'Facts', 'instant' ), step( 'model', '+1 call', 'Side chat', '~5–20 s, spinner in the dialog' ) ], '<span><b>Extra model calls:</b> only when you close</span><span><b>Fresh:</b> always</span>' ),
+        more: 'Nothing runs in the background. The icon stays as today and the dialog shows "Checking…" until the verdict lands.',
+        pros: [ 'Zero cost for threads you never close', 'Always current' ],
+        cons: [ 'No green at a glance, which was the point', 'You wait in the dialog' ] },
+    ],
+  },
+  {
+    id: 'look', title: 'How the Close icon shows it', ask: 'The power icon in the thread header',
+    why: 'Today the Close pill is always danger-pink. Each option keeps its place and shape. The hover tooltip always carries the one-line reason (today it just says "Close"). The strip under each preview shows the icon in every state. "Not checked yet" covers a running thread, an older monitor and a failed check.',
+    opts: [
+      { id: 'green', label: 'Green when safe', rec: true,
+        html: () => frame( 'before.jpg', power( COLORS.ok ) + tip( 'Safe to close · all work pushed, PR #72 open' ), 'Header with a green close icon and tooltip' ) + strip( LOOKS.green ),
+        cap: 'Green only when safe, today\'s pink otherwise. One question answered at a glance: can I close this?',
+        more: 'Two looks: green = go. Unsure, would lose work and not checked all stay as today, with the reason in the tooltip and dialog.',
+        pros: [ 'Simplest read: green or not', 'Nothing new unless it is good news', 'Pink keeps meaning "careful"' ],
+        cons: [ 'Unsure and unchecked look the same as unsafe' ] },
+      { id: 'three', label: 'Green / amber / pink',
+        html: () => frame( 'before.jpg', power( COLORS.warn ) + tip( 'Unsure · said it would open a PR next' ), 'Header with an amber close icon and tooltip' ) + strip( LOOKS.three ),
+        cap: 'Every verdict gets a color. Not checked yet is muted grey.',
+        more: 'Green safe, amber unsure, pink would lose work, grey while unchecked or busy.',
+        pros: [ 'Every state readable without hovering' ],
+        cons: [ 'Four colors on one small icon', 'Grey Close looks disabled' ] },
+      { id: 'dot', label: 'Dot on the icon',
+        html: () => frame( 'before.jpg', power( COLORS.today, '#8fcf9f' ) + tip( 'Safe to close · all work pushed, PR #72 open' ), 'Header with a pink close icon and a green dot' ) + strip( LOOKS.dot ),
+        cap: 'The icon stays pink, and a small dot carries the verdict (like the note and report badges).',
+        more: 'Green dot safe, amber dot unsure, no dot otherwise.',
+        pros: [ 'Close keeps its danger color', 'Badge pattern already in the header' ],
+        cons: [ 'Tiny: easy to miss at a glance', 'Pink + green dot sends mixed signals' ] },
+      { id: 'none', label: 'Icon as today',
+        html: () => frame( 'before.jpg', tip( 'Close' ), 'Header unchanged' ) + strip( LOOKS.none ),
+        cap: 'No change in the header: the verdict appears only in the Close dialog.',
+        more: 'For when you only want the check as a guard at the moment of closing.',
+        pros: [ 'Header untouched' ],
+        cons: [ 'No glance value, which was the ask' ] },
+    ],
+  },
+  {
+    id: 'dialog', title: 'What the Close dialog says', ask: 'Safe (left) and would lose work (right)',
+    why: 'Facts are re-read when the dialog opens, so the reasons are current. Reasons are short, plain phrases built from the facts, plus the model\'s one line when it is the cause ("said it would open a PR next").',
+    opts: [
+      { id: 'reason', label: 'Verdict + reasons', rec: true,
+        html: () => frame( 'dialog.jpg', dlg_pair( dialog( 'pwa-cache', SAFE, BTN ), dialog( 'cast-sync', UNSAFE, BTN ) ), 'Close dialogs with safe and unsafe verdict boxes' ),
+        cap: 'A colored box above today\'s text. Buttons unchanged: closing anyway is still one click.',
+        more: 'Green box with what makes it safe, or a pink box listing what would be lost. Unsure uses amber.',
+        pros: [ 'You see exactly what is at stake', 'No new buttons or flows' ],
+        cons: [ 'Taller dialog' ] },
+      { id: 'push', label: 'Reasons + "Push first"',
+        html: () => frame( 'dialog.jpg', dlg_pair( dialog( 'pwa-cache', SAFE, BTN ), dialog( 'cast-sync', UNSAFE, `<span class="b">Cancel</span><span class="b p">Push first</span><span class="b d">Close</span>` ) ), 'Unsafe dialog with a Push first button' ),
+        cap: 'When work would be lost, a "Push first" button queues "commit and push your work, then stop" and closes once the check turns green.',
+        more: 'Sends a message to the agent, waits for the next check to come back safe, then closes. Cancel the wait from the thread.',
+        pros: [ 'Turns a warning into a fix', 'Hands-off cleanup' ],
+        cons: [ 'New flow: queued close, waiting state', 'More than you asked for' ] },
+      { id: 'today', label: 'As today',
+        html: () => frame( 'dialog.jpg', '', 'Close dialog unchanged' ),
+        cap: 'Dialog unchanged. The tooltip on the icon is the only place the reasons show.',
+        more: 'Keep the dialog as is.',
+        pros: [ 'Nothing to build here' ],
+        cons: [ 'The reasons are hidden in a hover, and phones can\'t hover' ] },
+    ],
+  },
+  {
+    id: 'reach', title: 'Where else it shows', ask: 'Beyond the thread header',
+    why: 'The verdict is part of the session state, so any surface can read it. On phones the header Close lives under ⋯, so the menu item is the phone\'s version of the icon anyway (colored the same way in every option).',
+    opts: [
+      { id: 'header', label: 'Header (+ ⋯ menu)', rec: true,
+        html: () => frame( 'before.jpg', power( COLORS.ok ), 'Only the header icon changes' ),
+        cap: 'Only the thread\'s own Close, in the header and its ⋯ menu.',
+        more: 'Sidebar rows and bulk actions stay as today.',
+        pros: [ 'Smallest change', 'Sidebar stays calm' ],
+        cons: [ 'To find closable threads you open each one' ] },
+      { id: 'rows', label: '+ sidebar row menu',
+        html: () => frame( 'before.jpg', power( COLORS.ok ) + at( 110, 462, row_menu ), 'Sidebar row menu with a green Close item' ),
+        cap: 'Right-click or ⋯ on a sidebar row: Close… shows the same color + "safe" tag.',
+        more: 'No change to the rows themselves, only the menu item.',
+        pros: [ 'Close from the sidebar with confidence', 'No visual noise on rows' ],
+        cons: [ 'Still one thread at a time' ] },
+      { id: 'bulk', label: '+ "Close safe threads"',
+        html: () => frame( 'before.jpg', power( COLORS.ok ) + at( 140, 92, bulk_menu ), 'View options menu with Close 3 safe threads' ),
+        cap: 'Section view options (⚙ next to Needs you, Threads) gain "Close N safe threads…", listing them in the confirm.',
+        more: 'Closes every green thread in that section after one confirm. Uses the existing multi-close dialog.',
+        pros: [ 'End-of-day cleanup in one click', 'Uses the multi-close that exists' ],
+        cons: [ 'New bulk action', 'Trusts every verdict at once' ] },
+    ],
+  },
+]
+
+let picks = {}, timer
+const status = document.getElementById( 'status' )
+const save = () => { try { parent.postMessage( { type: 'babysit:save', state: picks }, '*' ); status.textContent = 'Saved, submit when done' } catch { status.textContent = 'Not saved, use Copy' } }
+const dec_html = d => `<section class="band dec" id="d-${ d.id }"><h2>${ d.title } <small>${ d.ask }</small></h2>
+  <details class="why"><summary>Detail</summary><p>${ d.why }</p></details>
+  <div class="grid"><div class="stage"><div class="tabs" role="tablist">${ d.opts.map( o => `<button role="tab" data-v="${ o.id }">${ o.label }${ o.rec ? ' ★' : '' }</button>` ).join( '' ) }</div><div class="view"></div><p class="cap"></p></div>
+  <div class="cards" role="radiogroup" aria-label="${ d.title }">${ d.opts.map( o => `<div class="card" role="radio" tabindex="0" aria-checked="false" data-o="${ o.id }"><div class="t">${ o.label }<button class="inf" type="button" aria-label="More about ${ o.label }">${ ic( 'info' ) }</button>${ o.rec ? '<span class="rec">★ Recommended</span>' : '' }</div><p class="more">${ o.more }</p><ul>${ o.pros.map( x => `<li class="p">${ x }</li>` ).join( '' ) }${ o.cons.map( x => `<li class="m">${ x }</li>` ).join( '' ) }</ul></div>` ).join( '' ) }
+  <textarea class="cmt" placeholder="Comment (optional)" aria-label="${ d.title } comment"></textarea></div></div></section>`
+document.getElementById( 'decs' ).innerHTML = D.map( dec_html ).join( '' )
+
+// Scale each 1280px frame to its stage width
+const fit = () => document.querySelectorAll( '.fit' ).forEach( f => { f.firstElementChild.style.transform = `scale(${ f.clientWidth / 1280 })` } )
+new ResizeObserver( fit ).observe( document.body )
+
+const show = ( d, id ) => {
+  const sec = document.getElementById( `d-${ d.id }` ), o = d.opts.find( x => x.id === id )
+  sec.querySelectorAll( '[role=tab]' ).forEach( t => t.setAttribute( 'aria-selected', t.dataset.v === id ) )
+  sec.querySelector( '.view' ).innerHTML = o.html()
+  sec.querySelector( '.cap' ).textContent = o.cap || ''
+  fit()
+}
+const paint = () => D.forEach( d => {
+  const sec = document.getElementById( `d-${ d.id }` ), p = picks[ d.id ] || {}
+  sec.querySelectorAll( '.card' ).forEach( c => c.setAttribute( 'aria-checked', c.dataset.o === p.pick ) )
+  const cmt = sec.querySelector( '.cmt' ); if( document.activeElement !== cmt ) cmt.value = p.comment || ''
+} )
+
+D.forEach( d => {
+  const sec = document.getElementById( `d-${ d.id }` )
+  show( d, d.opts.find( o => o.rec ).id )
+  sec.querySelectorAll( '[role=tab]' ).forEach( t => t.addEventListener( 'click', () => show( d, t.dataset.v ) ) )
+  sec.querySelectorAll( '.card' ).forEach( c => {
+    const pick = () => { picks[ d.id ] = { ...picks[ d.id ], pick: c.dataset.o }; show( d, c.dataset.o ); paint(); save() }
+    c.addEventListener( 'click', e => { if( e.target.closest( '.inf' ) ) { c.classList.toggle( 'open' ); return } pick() } )
+    c.addEventListener( 'keydown', e => { if( e.key === 'Enter' || e.key === ' ' ) { e.preventDefault(); pick() } } )
+  } )
+  sec.querySelector( '.cmt' ).addEventListener( 'input', e => { picks[ d.id ] = { ...picks[ d.id ], comment: e.target.value }; clearTimeout( timer ); timer = setTimeout( save, 600 ) } )
+} )
+
+document.getElementById( 'copy' ).addEventListener( 'click', () => {
+  const text = 'Safe-to-close decisions\n' + D.map( d => { const p = picks[ d.id ] || {}; return `${ d.title }: ${ p.pick || '(none)' }${ p.comment ? ` — ${ p.comment }` : '' }` } ).join( '\n' )
+  navigator.clipboard.writeText( text ).then( () => status.textContent = 'Copied' ).catch( () => status.textContent = 'Copy blocked' )
+} )
+
+status.textContent = 'Pick, then submit in Babysit'
+}
+</script>
+</body>
+</html>
