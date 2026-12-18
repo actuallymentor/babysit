@@ -506,12 +506,6 @@ export const create_thread_runtime = ( {
         : deps.model !== undefined ? deps.model
             : session_model( session, { settings, max_tokens: CLOSE_CHECK_MAX_TOKENS, timeout_ms: CLOSE_CHECK_TIMEOUT_MS } )
 
-    // The verdict no longer holds, and quiet starts over
-    const close_moved = () => {
-        close_quiet_since = null
-        close_checker.clear()
-    }
-
     const close_checker = create_close_checker( {
         thread_id,
         model: close_model,
@@ -531,6 +525,12 @@ export const create_thread_runtime = ( {
             }
         },
     } )
+
+    // The verdict no longer holds, and quiet starts over
+    const close_moved = () => {
+        close_quiet_since = null
+        close_checker.clear()
+    }
 
     const read_queue_cached = () => {
         queue = executor.read()
