@@ -719,7 +719,7 @@ export const create_dispatcher = ( {
             const owner = owner_of( session )
             const slug = is_admin( owner ) ? ADMIN_ID : name_slug( find_user( owner, users_store )?.name, owner )
             const fetched = merge( { clone: session.clone_path, source, slug } )
-            return { message: `Fetched ${ fetched.branch } into ${ fetched.ref } (${ fetched.commit })`, ref: { babysit_id: session.babysit_id, branch_ref: fetched.ref } }
+            return { message: `Fetched ${ fetched.branch } into ${ fetched.ref } (${ fetched.commit })`, ref: { babysit_id: session.babysit_id, ref: fetched.ref, branch: fetched.ref.replace( /^refs\/heads\//, `` ) } }
         }
 
         case `login_add`: {

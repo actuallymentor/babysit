@@ -477,7 +477,7 @@ describe( `merge_branch`, () => {
         await world.settle()
 
         expect( world.receipt( 1 ).message ).toBe( `Only the admin can do that` )
-        expect( world.receipt( 2 ) ).toMatchObject( { state: `done`, ref: { babysit_id: `ada-1`, branch_ref: `refs/heads/users/ada-lovelace/feature/parser` } } )
+        expect( world.receipt( 2 ) ).toMatchObject( { state: `done`, ref: { babysit_id: `ada-1`, ref: `refs/heads/users/ada-lovelace/feature/parser`, branch: `users/ada-lovelace/feature/parser` } } )
         expect( world.receipt( 2 ).message ).toContain( `refs/heads/users/ada-lovelace/feature/parser` )
         expect( existsSync( marker ) ).toBe( false )
     } )

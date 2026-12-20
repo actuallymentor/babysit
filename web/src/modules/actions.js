@@ -4,11 +4,12 @@
  */
 import { hold_updates } from './api.js'
 import { action_op, can, can_act, host_op, keys_op, launch_ref, send_op } from './data.js'
-import { get_state, host, override_session, patch_prefs, set_ui, submit, toast } from './store.js'
+import { get_state, host, override_session, patch_prefs, set_ui, submit, toast, wait_for_result } from './store.js'
 import { select_model } from './triage.js'
 import { MAX_KEYS_PER_REQUEST } from './terminal_keys.js'
 import { note_of, set_note } from './notes.js'
 import { snooze_state, until_label } from './snooze.js'
+import { merge_ref_of } from './users.js'
 
 // ── Confirm dialog ──────────────────────────────────────────────────
 
@@ -302,4 +303,41 @@ export const ungroup_all = async members => {
     const failed = results.filter( result => result.status === `rejected` )
     if( failed.length ) return toast( `Ungroup: ${ failed.length } of ${ members.length } failed · ${ failed[ 0 ].reason?.message || `` }`, { error: true } )
     toast( `Ungrouped ${ members.length } threads` )
+}
+
+// ── Multi-user: merge-back ──────────────────────────────────────────
+
+/**
+ * A colleague flags (or unflags) their clone as ready for the admin to merge.
+ * @param {Object} session - Live session the requester owns
+ * @param {boolean} ready
+ */
+export const set_ready = ( session, ready ) => {
+    if( !session?.live ) return
+    override_session( session.session_id, { ready_to_merge: ready } )
+    return host( `ready`, { babysit_id: session.babysit_id, ready }, ready ? `Ready to merge` : `Not ready to merge` ).catch( report )
+}
+
+/**
+ * Admin: fetch a colleague's clone branch into the source repo, then say
+ * which branch it landed on.
+ * @param {Object} session - A colleague's live clone session
+ * @param {string} [owner_name] - Whose it is, for the confirm
+ */
+export const merge_branch = async ( session, owner_name = `their` ) => {
+    if( !session?.live ) return
+    const ok = await confirm( { title: `Merge ${ owner_name }'s branch?`, body: `Fetches the branch from their copy into your repo under users/. Nothing is checked out or pushed.`, action: `Merge branch` } )
+    if( !ok ) return
+    const operation = host_op( `merge_branch`, { babysit_id: session.babysit_id } )
+    try {
+        const sent = await submit( operation, { label: `Merge branch` } )
+        if( sent.queued ) return
+        const result = await wait_for_result( operation.body.request_id )
+        if( !result ) return toast( `Merge branch: the host has not answered yet`, { error: true } )
+        if( result.state === `failed` ) return toast( `Merge branch: ${ result.message }`, { error: true } )
+        const ref = merge_ref_of( result )
+        toast( ref ? `Merged into ${ ref }` : result.message || `Branch merged` )
+    } catch ( error ) {
+        report( error )
+    }
 }

@@ -73,7 +73,16 @@ const HOST_REQUIRED = {
     // Artifacts: submit answers, delete, make public; revoke a public link
     artifact: [ `artifact_id`, `op` ],
     public_link: [ `public_id`, `op` ],
+    // Multi-user (lane C tests): admin user management, merge-back, pasted logins
+    user_save: [ `profile` ],
+    user_disable: [ `id`, `disabled` ],
+    merge_branch: [ `babysit_id` ],
+    ready: [ `babysit_id`, `ready` ],
+    login_add: [ `name`, `token` ],
 }
+
+// The invite every fixture user_save hands out (a real host makes a random one per user)
+export const FIXTURE_INVITE = `fixture-invite-0123456789abcdef`
 
 // ── Seed data ───────────────────────────────────────────────────────
 
@@ -652,7 +661,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
         public: seed_public( now, artifacts ),
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link` ],
+            host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add` ],
             host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts` ],
             // Named host mounts (babysit mounts): names and container paths only
             mounts: [ { name: `nas`, target: `/mnt/nas`, readonly: false }, { name: `media`, target: `/data`, readonly: true } ],
@@ -714,7 +723,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
 const SUMMARY_KEYS = [
     `activity`, `actions`, `last_opened`, `parked`, `status`, `title`, `unread`,
     `babysit_id`, `blocked`, `capabilities`, `needs`, `loop`, `question`, `ready`, `stats`, `summary`, `thread_id`, `versions`,
-    `agent`, `attachment`, `container`, `directory`, `workspace`, `epoch`, `modifiers`, `launch`, `name`, `revision`, `session_id`,
+    `agent`, `attachment`, `container`, `directory`, `workspace`, `epoch`, `modifiers`, `launch`, `name`, `revision`, `session_id`, `owner`, `ready_to_merge`,
     `model`, `effort`, `account`, `repo_key`, `workspace_kind`, `forked_from`, `group`, `preview`, `started_at`, `last_activity_at`, `close_check`,
 ]
 
@@ -856,7 +865,8 @@ const apply_queue_op = ( queue, body ) => {
 export async function start_fixture_server( { port = 0, static_dir = null, sse = true, no_roots = false } = {} ) {
 
     // host_delay_ms: how long the fake dispatcher takes to answer (set_host_delay slows it for tests)
-    const fixture = { state: seed_state( { no_roots } ), requests: [], sse_enabled: sse, verdicts: new Map(), host_delay_ms: HOST_DELAY_MS }
+    // me / users: who /api/me says is signed in and the colleagues /api/users lists (multi-user tests set them)
+    const fixture = { state: seed_state( { no_roots } ), requests: [], sse_enabled: sse, verdicts: new Map(), host_delay_ms: HOST_DELAY_MS, me: { role: `write` }, users: [] }
     const streams = new Set()
     const host_receipts = new Map()
     const timers = new Set()
@@ -1190,6 +1200,36 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             return { message: `Revoked the public link`, host: [ `artifacts` ], threads: [ link.thread_id ] }
         }
 
+        // ── Multi-user: a stand-in for the host's user store and merge-back ──
+        if( body.kind === `user_save` ) {
+            const { profile: user } = body
+            if( !user?.name?.trim() ) throw failure( 400, `A user needs a name` )
+            const existing = user.id && fixture.users.find( candidate => candidate.id === user.id )
+            if( user.id && !existing ) throw failure( 404, `No such user` )
+            const id = existing?.id || `u_${ String( fixture.users.length + 1 ).padStart( 12, `0` ) }`
+            const invite = !existing || body.invite
+            const saved = { disabled: false, ...existing, ...user, id, ...invite && { invited: true, invite_expires_at: new Date( Date.now() + 7 * 86_400_000 ).toISOString() } }
+            fixture.users = existing ? fixture.users.map( candidate => candidate.id === id ? saved : candidate ) : [ ...fixture.users, saved ]
+            return { message: existing ? `Saved ${ saved.name }` : `Created ${ saved.name }`, ref: { id, ...invite && { invite_url_path: `/invite#${ FIXTURE_INVITE }` } } }
+        }
+        if( body.kind === `user_disable` ) {
+            const user = fixture.users.find( candidate => candidate.id === body.id ) || ( () => {
+                throw failure( 404, `No such user` )
+            } )()
+            user.disabled = body.disabled
+            return { message: `${ body.disabled ? `Disabled` : `Enabled` } ${ user.name }` }
+        }
+        if( body.kind === `ready` ) {
+            const session = live_session( body.babysit_id )
+            session.ready_to_merge = body.ready
+            return { message: body.ready ? `Marked ready to merge` : `No longer ready to merge`, sessions: true }
+        }
+        if( body.kind === `merge_branch` ) {
+            const session = live_session( body.babysit_id )
+            return { message: `Merged`, ref: { branch: `users/${ session.owner }/${ session.name }` } }
+        }
+        if( body.kind === `login_add` ) return { message: `Added login ${ body.name }${ body.host ? ` for the host` : `` }` }
+
         throw failure( 400, `Unsupported request kind` )
     }
 
@@ -1471,11 +1511,22 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
                 if( pathname === `/api/login` && request.method === `POST` ) {
                     const { token } = parse_json( await read_raw( request ) )
                     if( !token || token === `wrong` ) return json( response, 401, { error: `Invalid access key` } )
-                    return json( response, 200, { role: `write` }, { 'Set-Cookie': `fixture=1; Path=/; HttpOnly; SameSite=Strict` } )
+                    // Like /api/me (the real server answers `{ role, user }` on login too)
+                    return json( response, 200, fixture.me, { 'Set-Cookie': `fixture=1; Path=/; HttpOnly; SameSite=Strict` } )
+                }
+                // A colleague's first visit: the browser made the token; the real server hashes both and asks the host
+                if( pathname === `/api/invite` && request.method === `POST` ) {
+                    const body = parse_json( await read_raw( request ) )
+                    fixture.requests.push( { method: `POST`, path: pathname, body, at: new Date().toISOString() } )
+                    if( body.invite !== FIXTURE_INVITE ) return json( response, 401, { error: `This invite was already used or is unknown` } )
+                    if( typeof body.token !== `string` || body.token.length < 16 ) return json( response, 400, { error: `Invalid token` } )
+                    if( typeof body.token !== `string` || body.token.length > 256 ) return json( response, 400, { error: `Invalid token` } )
+                    return json( response, 200, fixture.me, { 'Set-Cookie': `fixture=1; Path=/; HttpOnly; SameSite=Strict` } )
                 }
                 if( !authed ) return json( response, 401, { error: `Authentication required` } )
                 if( pathname === `/api/logout` && request.method === `POST` ) return json( response, 200, { ok: true }, { 'Set-Cookie': `fixture=; Path=/; Max-Age=0` } )
-                if( pathname === `/api/me` ) return json( response, 200, { role: `write` } )
+                if( pathname === `/api/me` ) return json( response, 200, fixture.me )
+                if( pathname === `/api/users` ) return fixture.me.user?.admin === false ? json( response, 403, { error: `Admin only` } ) : json( response, 200, { users: fixture.users } )
                 if( pathname === `/api/stream` ) return handle_stream( request, response )
                 if( request.method === `GET` ) return handle_get( pathname, response )
                 if( request.method === `POST` ) return await handle_post( pathname, request, response )
@@ -1567,10 +1618,23 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         fixture.host_delay_ms = ms
     }
 
+    // Test hooks (multi-user): who /api/me says is signed in, the colleagues /api/users lists,
+    // and sessions edited in place (an owner, a clone) announced as the monitors would
+    const set_me = me => {
+        fixture.me = me
+    }
+    const set_users = users => {
+        fixture.users = users
+    }
+    const touch_sessions = () => changed( { sessions: true } )
+
     return {
-        server, origin, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet, set_system,
+        server, origin, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet, set_system, set_me, set_users, touch_sessions,
         get state() {
             return fixture.state
+        },
+        get users() {
+            return fixture.users
         },
         requests: fixture.requests,
     }

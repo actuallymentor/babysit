@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { Navigate, Route, Routes as RouterRoutes, useParams } from 'react-router-dom'
+import { AdminPage } from '../components/pages/AdminPage.jsx'
 import { ApiDocsPage } from '../components/pages/ApiDocsPage.jsx'
 import { BoardPage } from '../components/pages/BoardPage.jsx'
 import { ThreadList } from '../components/organisms/ThreadList.jsx'
@@ -44,6 +45,7 @@ export function Routes() {
         <Route element={ <LegacySessionRoute /> } path="/sessions/:session_id" />
         <Route element={ <AboutRoute /> } path="/about" />
         <Route element={ <ApiDocsPage /> } path="/api-docs" />
+        <Route element={ <AdminPage /> } path="/admin" />
         <Route element={ <Navigate replace to="/" /> } path="*" />
     </RouterRoutes>
 }
