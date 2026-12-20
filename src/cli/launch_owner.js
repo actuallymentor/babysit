@@ -1,0 +1,136 @@
+import { list_stored_sessions } from '../sessions/store.js'
+import { read_web_roots } from '../web_host/authorize.js'
+import { launch_refusal } from '../users/grants.js'
+import { ADMIN_ID, USER_ID, find_user, is_admin, owner_of } from '../users/store.js'
+
+/*
+ * Who a launch belongs to, and what that means for it. The admin's launches
+ * are exactly what they were before Babysit Web had users; a colleague's
+ * launch (src/users) gets one grant check and a narrower Docker profile.
+ * Trusted colleagues: these are guard rails, not a sandbox.
+ */
+
+// The web op child names the requesting user here (src/web_host, lane A1)
+export const WEB_USER_ENV = `BABYSIT_WEB_USER`
+
+/**
+ * The owner of a launch. Resume, restart, recover and wake keep the stored
+ * record's owner; a fork takes its parent's; a fresh launch is the web user's
+ * when the web named a colleague, else the admin's (every CLI launch).
+ * @param {Object} [options]
+ * @param {Object|null} [options.stored] - Record being resumed, restarted, recovered or woken
+ * @param {Object|null} [options.fork] - Fork context from babysit fork (`owner` = the parent's)
+ * @param {Object} [options.env=process.env] - Launcher environment
+ * @returns {string} User id; `admin` for the admin
+ */
+export const resolve_launch_owner = ( { stored = null, fork = null, env = process.env } = {} ) => {
+
+    if( stored ) return owner_of( stored )
+    if( fork ) return owner_of( fork )
+
+    const requested = env[ WEB_USER_ENV ]
+    return USER_ID.test( requested || `` ) ? requested : ADMIN_ID
+
+}
+
+/**
+ * The colleague behind an owner id, or null for the admin. An id with no user
+ * record behind it refuses: a deleted colleague never falls back to admin.
+ * @param {string} owner - From resolve_launch_owner
+ * @param {Object} [seams] - `find` (find_user)
+ * @returns {Object|null}
+ * @throws {Error} When the colleague no longer exists
+ */
+export const launch_user = ( owner, { find = find_user } = {} ) => {
+
+    if( is_admin( owner ) ) return null
+    const user = find( owner )
+    if( !user ) throw new Error( `This Babysit Web user no longer exists; ask the admin` )
+    return user
+
+}
+
+/**
+ * A colleague's ~/.babysitrc filter: every rc variable they hold no grant for
+ * stays out, and so does GH_TOKEN (Babysit gives colleagues no GitHub login).
+ * Their own picks only ever add to it.
+ * @param {string[]} picked - env_exclude the launch resolved
+ * @param {Object[]} groups - ~/.babysitrc groups (names only)
+ * @param {Object} user - The colleague
+ * @returns {string[]} Variable names
+ */
+export const colleague_env_exclude = ( picked, groups, user ) => {
+
+    const ungranted = groups.flatMap( ( { keys } ) => keys ).filter( key => !user.grants.rc_names.includes( key ) )
+    return [ ...new Set( [ ...picked, ...ungranted, `GH_TOKEN` ] ) ]
+
+}
+
+/**
+ * Named mounts a colleague may write; every other one binds read-only.
+ * @param {Object|null} user - The colleague (null = admin: no limit)
+ * @returns {string[]|null}
+ */
+export const writable_mount_names = user => user
+    ? user.grants.mounts.filter( mount => mount.writable ).map( mount => mount.name )
+    : null
+
+/**
+ * A colleague's live launches: open records they own, this launch's own
+ * predecessor left out (a restart replaces it).
+ * @param {Object} user - The colleague
+ * @param {Object} [options]
+ * @param {string|null} [options.except] - babysit_id being resumed or restarted
+ * @param {Object[]} [options.sessions] - Stored records
+ * @returns {number}
+ */
+export const live_sessions_of = ( user, { except = null, sessions = list_stored_sessions() } = {} ) => sessions
+    .filter( session => session.expected_open && owner_of( session ) === user.id && session.babysit_id !== except )
+    .length
+
+/**
+ * The one grant check of a colleague's launch, on the fully resolved launch:
+ * stored switches, presets, mounts, env and ports already applied. A revoked
+ * grant refuses (resume and restart included) instead of dropping the switch.
+ * @param {Object} launch
+ * @param {Object} launch.user - The colleague
+ * @param {Object} launch.mode - Resolved mode
+ * @param {string[]} [launch.ports] - Published ports
+ * @param {Object[]} [launch.mounts] - Resolved named mounts `{ name, readonly }`
+ * @param {string} launch.workspace_real - Realpath of the original workspace
+ * @param {string} launch.kind - repo, workspace or folder
+ * @param {string|null} [launch.except] - Record this launch replaces
+ * @param {Object} [seams] - `roots` (read_web_roots), `sessions` (stored records)
+ * @returns {string|null} Refusal, safe to show
+ */
+export const colleague_launch_refusal = ( { user, mode, ports = [], mounts = [], workspace_real, kind, except = null }, {
+    roots = () => read_web_roots().roots,
+    sessions = list_stored_sessions,
+} = {} ) => {
+
+    // Colleagues work in their own clone of a repo; a workspace folder can't be cloned yet
+    if( kind !== `repo` ) return `Babysit Web colleagues can only work in Git repositories`
+
+    return launch_refusal( user, {
+        mode,
+        ports,
+        // No launch flag passes host environment values yet; rc variables pass only by rc_names
+        env_passthrough: false,
+        mounts,
+        workspace_real,
+        roots: roots(),
+        live_sessions: live_sessions_of( user, { except, sessions: sessions() } ),
+    } )
+
+}
+
+/**
+ * What Docker needs to know about a colleague (src/docker/run.js `colleague`).
+ * @param {Object} user - The colleague
+ * @returns {{ id: string, git_name: string, git_email: string }}
+ */
+export const colleague_profile = ( { id, name, git_name, git_email } ) => ( {
+    id,
+    git_name: git_name || name,
+    git_email,
+} )

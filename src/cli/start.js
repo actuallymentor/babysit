@@ -95,6 +95,15 @@ import { session_lock_key, recovery_arguments, workspace_config_hash, docker_ide
 import { create_launch_channel } from '../sessions/launch_channel.js'
 import { get_session_pane } from '../tmux/session.js'
 import { thread_id_of } from '../threads/identity.js'
+import { is_admin } from '../users/store.js'
+import {
+    colleague_env_exclude,
+    colleague_launch_refusal,
+    colleague_profile,
+    launch_user,
+    resolve_launch_owner,
+    writable_mount_names,
+} from './launch_owner.js'
 
 const INITIAL_PROMPT_READY_TIMEOUT_MS = 60_000
 const INITIAL_PROMPT_READY_INTERVAL_MS = 250
@@ -1249,15 +1258,16 @@ export { workspace_repo_names }
 // legacy value is never inherited (target-side legacy fail-closed lives in privilege_of)
 /**
  * The launch's named mounts, checked against the host now. A sandbox binds no
- * workspace to check; under mudbox every mount is read-only.
- * @param {Object} mode - Launch mode (mounts_wanted, mounts_explicit, sandbox, mudbox)
+ * workspace to check; under mudbox every mount is read-only, and so is every
+ * mount a colleague holds no writable grant for.
+ * @param {Object} mode - Launch mode (mounts_wanted, mounts_explicit, sandbox, mudbox, writable_mounts)
  * @param {string[]} workspaces - Host folders this launch binds
  * @param {Object} [options] - explicit and warn overrides
  * @returns {Object[]} resolve_mounts results
  */
 const bind_mounts = ( mode, workspaces, { explicit = mode.mounts_explicit, warn = message => log.warn( message ) } = {} ) =>
     resolve_mounts( mode.mounts_wanted, { explicit, warn, nested: nested_launch(), workspaces: mode.sandbox ? [] : workspaces } )
-        .map( mount => mode.mudbox ? { ...mount, readonly: true } : mount )
+        .map( mount => mode.mudbox || mode.writable_mounts && !mode.writable_mounts.includes( mount.name ) ? { ...mount, readonly: true } : mount )
 
 export const launch_approval_bypass = ( agent, passthrough ) => passthrough_bypasses_approvals( agent, passthrough )
 
@@ -1268,7 +1278,7 @@ export const launch_approval_bypass = ( agent, passthrough ) => passthrough_bypa
  * @param {Object} cmd - Parsed command
  * @returns {Promise<Object>} Launch context, with its failure transaction
  */
-async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
+export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
 
     const { agent: agent_name, flags, passthrough } = cmd
 
@@ -1295,6 +1305,17 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
 
     if( stored_resume_session?.clone_pruned_at ) {
         log.error( `Clone workspace was pruned at ${ stored_resume_session.clone_pruned_at }: ${ stored_resume_session.clone_path }` )
+        throw new Error( `Session launch aborted; see diagnostic above` )
+    }
+
+    // Whose launch this is (src/cli/launch_owner.js): missing = admin, whose
+    // launches stay exactly as before. A colleague gets the grant check below.
+    const owner = resolve_launch_owner( { stored: stored_resume_session, fork: cmd.fork } )
+    let user
+    try {
+        user = launch_user( owner )
+    } catch ( error ) {
+        log.error( error.message )
         throw new Error( `Session launch aborted; see diagnostic above` )
     }
 
@@ -1359,11 +1380,14 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         mudbox: flags.mudbox,
         docker: flags.docker,
         ...pick_devices( flags ),
-        clone: Boolean( flags.clone || stored_is_clone ),
+        // A colleague's regular session always works in a clone of the admin's repo
+        clone: Boolean( flags.clone || stored_is_clone || user && !flags.sandbox && !flags.mudbox && !flags.host ),
         ignore_host_agents_md: should_ignore_host_agent_context( flags, sticky_session ),
         read_transcripts: Boolean( flags.read_transcripts ),
         // Runtime is fixed per conversation: a host record resumes on the host
         host: Boolean( flags.host || stored_resume_session && session_runtime( stored_resume_session ) === `host` ),
+        // Colleague profile: read-only /original and ~/.agents, no GitHub, their prompt lines
+        ...user && { colleague: true, writable_mounts: writable_mount_names( user ) },
     }
 
     // Everything --host cannot honour fails here, before the record is saved
@@ -1386,6 +1410,8 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     // Only names are read here; the rc's values stay out of every decision
     const rc_groups = read_babysitrc_groups()
     mode.env_exclude = resolve_env_exclude( flags, { stored: stored_resume_session, fork: cmd.fork, groups: rc_groups } )
+    // A colleague's session only gets the rc variables granted to them by name, never GH_TOKEN
+    if( user ) mode.env_exclude = colleague_env_exclude( mode.env_exclude, rc_groups, user )
     // Resume, restart, recovery and forks keep the session's resolvers unless --dns says otherwise
     mode.dns = resolve_dns( flags, { stored: stored_resume_session, fork: cmd.fork } )
     // Named host mounts: picked names must all bind; inherited ones that no longer can are dropped.
@@ -1410,6 +1436,27 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         log.error( `--clone is not supported from inside a Docker-enabled Babysit session.` )
         log.error( `Run the clone session from the Docker host so ${ CLONES_DIR } is host-visible.` )
         throw new Error( `Session launch aborted; see diagnostic above` )
+    }
+
+    const launch_cwd = canonical_workspace( process.cwd() )
+    const stored_original = session_original_workspace( stored_resume_session )
+    const original_workspace = canonical_workspace( stored_original || launch_cwd )
+
+    // A colleague's launch: one grant check on the fully resolved launch (stored
+    // switches, presets, mounts, env, ports), before any clone, record or container
+    if( user ) {
+        const refusal = colleague_launch_refusal( {
+            user, mode,
+            ports: flags.ports || [],
+            mounts: mode.mounts_wanted.length ? bind_mounts( mode, [ original_workspace ], { explicit: false, warn: () => {} } ) : [],
+            workspace_real: original_workspace,
+            kind: stored_resume_session ? session_workspace_kind( stored_resume_session ) : workspace_kind( original_workspace ),
+            except: stored_resume_session?.babysit_id || null,
+        } )
+        if( refusal ) {
+            log.error( refusal )
+            throw new Error( `Session launch aborted; see diagnostic above` )
+        }
     }
 
     const { docker_socket_path, docker_id, watchtower_check } = prepare_runtime( mode, seams )
@@ -1441,6 +1488,8 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         stored: stored_resume_session?.claude_account || cmd.fork?.claude_account || null,
         probe_quota: has_accounts( agent ),
         env: launch_env,
+        // A colleague only picks among accounts they may use
+        ...user && { owner },
     } ) )
     const launch_account = claude_login.account
     if( launch_account ) log[ claude_login.reason === `single account` ? `debug` : `info` ]( `Claude account: ${ launch_account.name } (${ claude_login.reason })` )
@@ -1453,9 +1502,6 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     // subscriptions in place instead of restarting the session. Host has no such file.
     const claude_hot_swap = Boolean( launch_account ) && !mode.host
 
-    const launch_cwd = canonical_workspace( process.cwd() )
-    const stored_original = session_original_workspace( stored_resume_session )
-    const original_workspace = canonical_workspace( stored_original || launch_cwd )
     const original_exists = existsSync( original_workspace )
     let original_mount = original_exists ? original_workspace : null
 
@@ -1535,6 +1581,11 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     // An explicit --config wins; a resumed session keeps the file it launched with.
     const config_path = flags.config || stored_resume_session?.config_path || null
 
+    // A colleague's clone never pulls the admin's source and never chmods it
+    const prepare_clone = options => user
+        ? prepare_clone_with_access_fix( { ...options, pull: false }, { confirm: async () => false } )
+        : prepare_clone_with_access_fix( options, { assume_yes: flags.yes } )
+
     if( mode.clone ) {
         if( stored_resume_session ) {
             const stored_clone_path = session_workspace( stored_resume_session )
@@ -1543,11 +1594,11 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
             }
 
             if( original_mount ) {
-                const prepared_clone = await prepare_clone_with_access_fix( {
+                const prepared_clone = await prepare_clone( {
                     source: original_workspace,
                     clone_id,
                     name: stored_resume_session.name,
-                }, { assume_yes: flags.yes } )
+                } )
                 if( prepared_clone.clone_path !== resolve( stored_clone_path ) ) {
                     throw new Error( `Stored clone path does not match clone ownership metadata: ${ stored_clone_path }` )
                 }
@@ -1565,11 +1616,11 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         } else if( cmd.fork?.join_clone_id ) {
             // Reuse only the existing, manifest-verified clone; never recreate it
             if( !existsSync( join( CLONES_DIR, clone_id ) ) ) throw new Error( `Parent clone ${ clone_id } no longer exists` )
-            const prepared_clone = await prepare_clone_with_access_fix( {
+            const prepared_clone = await prepare_clone( {
                 source: original_workspace,
                 clone_id,
                 name: session_display_name,
-            }, { assume_yes: flags.yes } )
+            } )
             if( !prepared_clone.reused ) throw new Error( `Parent clone ${ clone_id } no longer exists` )
             const {
                 workspace: joined_workspace,
@@ -1584,13 +1635,13 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
             const clone_config = load_clone_config( original_workspace, { config_path } )
             log.info( `${ clone_config.mode === `git` ? `Cloning` : `Copying` } ${ cmd.fork?.clone_options?.tree || original_workspace } into clone ${ clone_id }` )
             // A fork snapshots its parent's tree (maybe a clone) with every local change
-            const prepared_clone = await prepare_clone_with_access_fix( {
+            const prepared_clone = await prepare_clone( {
                 source: original_workspace,
                 clone_id,
                 name: session_display_name,
                 clone_config,
                 ...cmd.fork?.clone_options,
-            }, { assume_yes: flags.yes } )
+            } )
             const {
                 workspace: prepared_workspace,
                 clone_branch: prepared_branch,
@@ -1626,7 +1677,7 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     const restricted_launch = await restricted_host_gate( { mode, agent: agent.name, passthrough, workspace, thread_id, stored_scratch, launch_env }, seams )
 
     // Lifecycle identity is stable even when a tmux name is reused after reboot.
-    const owner = mode.host ? seams.host_identity() : await seams.docker_identity( { id: docker_id } )
+    const identity_owner = mode.host ? seams.host_identity() : await seams.docker_identity( { id: docker_id } )
     const replay = recovery_arguments( agent, passthrough, mode )
 
     const approval_bypass = launch_approval_bypass( agent, passthrough )
@@ -1682,10 +1733,10 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         ...fork_lineage( stored_resume_session ),
         started_at,
         boot_id: get_boot_id(),
-        launch_owner: { pid: process.pid, process_identity: get_process_identity(), boot_id: get_boot_id(), hostname: owner.host },
+        launch_owner: { pid: process.pid, process_identity: get_process_identity(), boot_id: get_boot_id(), hostname: identity_owner.host },
         expected_open: true,
         recovery_version: 1,
-        ...owner,
+        ...identity_owner,
         tmux_socket: TMUX_SOCKET,
         image_id: mode.host ? null : stored_resume_session?.image_id || null,
         // Absent means docker (session_runtime)
@@ -1709,6 +1760,8 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         dns: mode.dns,
         // forked_from, fork_base, fork_filesystem, fork_history, fork_handoff
         ...cmd.fork?.record,
+        // Babysit Web user id; absent = admin (owner_of)
+        ...!is_admin( owner ) && { owner },
     }
     save_session( base_session_data )
     if( stored_resume_session ) update_session( stored_resume_session.babysit_id, {
@@ -1723,6 +1776,7 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         workspace, original_workspace, original_mount, config_path,
         fork_launch, modifiers, launch_env, restricted_launch,
         babysit_id, session_name, container_name, monitor_token,
+        owner, user,
         base_session_data,
         // The record exists from here on: every later failure goes through it
         transaction: create_launch_transaction( {
@@ -1796,7 +1850,12 @@ export const acquire_credentials = async ( launch, {
         // The real session still receives credentials for every supported
         // agent so nested coding-agent calls remain authenticated.
         startup_status?.set( `loading credentials` )
-        const credentials = await time_phase( `credential discovery`, () => setup( agent, { env: launch.launch_env } ) )
+        // A colleague's launch stages only the agent logins their grant names
+        const { user } = launch
+        const credentials = await time_phase( `credential discovery`, () => setup( agent, {
+            env: launch.launch_env,
+            ...user && { allow_agent: name => user.grants.logins.includes( name ) },
+        } ) )
         transaction.creds_sync = credentials.sync
         // The Claude account rides along as a staged file that outranks the rc token
         credentials.mounts.push( ...launch.claude_login.mounts )
@@ -1978,8 +2037,9 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
     // GitHub's isolated credential profile is uploaded through Docker's API to
     // a stopped container. The host file is removed only after `docker cp`
     // acknowledges it, before tmux starts the container.
-    // Unpicking GH_TOKEN means no GitHub login at all, not a fallback to the host gh
-    const github_cli_mounts = mode.env_exclude.includes( `GH_TOKEN` ) ? [] : setup_github_cli_credentials( {
+    // Unpicking GH_TOKEN means no GitHub login at all, not a fallback to the host gh.
+    // Colleagues never get one (their env_exclude always holds GH_TOKEN too)
+    const github_cli_mounts = launch.user || mode.env_exclude.includes( `GH_TOKEN` ) ? [] : setup_github_cli_credentials( {
         env: launch.launch_env,
         include_host_preferences: !mode.ignore_host_agents_md,
     } )
@@ -2019,6 +2079,8 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
         completion_capture,
         deferred_upload: true,
         include_babysit_rc: !rc_mounts.length,
+        // A colleague: /original and ~/.agents read-only, no host preferences, own git identity and volumes
+        ...launch.user && { colleague: colleague_profile( launch.user ), readonly_original: true },
     } ) )
     transaction.prepared_launch = prepared_launch
     launch.prepared_launch = prepared_launch

@@ -300,7 +300,7 @@ export const host_python = ( { run_command = run, python = `python3` } = {} ) =>
  */
 export const live_roots = session => {
     const agent = get_agent( session.agent )
-    return agent ? get_agent_state_mounts( agent, session_workspace( session ) ).map( mount => mount.target ) : []
+    return agent ? get_agent_state_mounts( agent, session_workspace( session ), {}, session.owner ).map( mount => mount.target ) : []
 }
 
 /**
@@ -312,7 +312,7 @@ export const live_roots = session => {
 export const archive_roots = ( session, archive_root ) => {
     const agent = get_agent( session.agent )
     if( !agent ) return []
-    const mounts = get_agent_state_mounts( agent, session_workspace( session ) )
+    const mounts = get_agent_state_mounts( agent, session_workspace( session ), {}, session.owner )
     return archive_index_entry( session, mounts ).transcripts.map( path => join( archive_root, path ) )
 }
 

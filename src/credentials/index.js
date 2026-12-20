@@ -253,6 +253,8 @@ export const credential_state_tmpfiles = ( states = {} ) => Object.fromEntries(
  * @param {string} [options.state_dir=CREDENTIAL_STATE_DIR] - Where fresh captures keep state
  * @param {'darwin'|'linux'} [options.platform] - Host platform seam
  * @param {Object} [options.env] - Environment holding API keys, minus excluded ~/.babysitrc variables
+ * @param {Function} [options.allow_agent] - ( name ) => whether this launch may stage that agent's
+ *   host login; a colleague's launch passes their `logins` grant
  * @returns {Promise<{ mounts: Array, sync: Object|null, states: Object, tmpfiles: Object }>}
  */
 export const setup_credentials = async ( agent, options = {} ) => {
@@ -261,6 +263,7 @@ export const setup_credentials = async ( agent, options = {} ) => {
     const state_dir = options.state_dir || CREDENTIAL_STATE_DIR
     const is_monitor_reuse = Object.hasOwn( options, `existing_states` )
     const existing_states = options.existing_states || {}
+    const allow_agent = options.allow_agent || ( () => true )
     const capture_id = randomUUID()
 
     const mounts = []
@@ -271,6 +274,7 @@ export const setup_credentials = async ( agent, options = {} ) => {
     for( const credential_agent of get_credential_agents( agent ) ) {
 
         const { name } = credential_agent
+        if( !allow_agent( name ) ) continue
         const existing_state = existing_states[ name ] ? read_sync_state( existing_states[ name ] ) : null
 
         // Monitor processes cannot stage new files into an unrelated launch.

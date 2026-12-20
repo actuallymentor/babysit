@@ -80,6 +80,12 @@ export const sandbox_host = scratch => `Sandbox: ${ scratch } is an empty scratc
 
 export const clone = `Clone: /workspace is a copy of /original. Work in /workspace. Modify /original only when explicitly instructed. Dependencies and ignored build output are not copied; install them before use.`
 
+// A Babysit Web colleague's clone: /original is mounted read-only
+export const clone_readonly = `Clone: /workspace is a copy of /original, which is read-only. Work in /workspace. Dependencies and ignored build output are not copied; install them before use.`
+
+// Every Babysit Web colleague session: shared ~/.agents read-only, no GitHub login from Babysit
+export const colleague = `~/.agents is read-only. Babysit gives you no GitHub credentials. You can push only if the repo's own local .env files hold a GitHub token. Otherwise commit to your branch and mark it ready to merge.`
+
 /**
  * Host mode clone fragment: the same contract as `clone`, with real paths.
  * @param {string} workspace - The clone the agent works in
