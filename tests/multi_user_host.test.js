@@ -17,7 +17,7 @@ import { HOST_KINDS, USER_KINDS } from '../src/web_bridge/protocol.js'
 import { publish_host_file } from '../src/web_bridge/publish.js'
 import { normalize_grants, read_users, write_users } from '../src/users/store.js'
 import { create_dispatcher } from '../src/web_host/dispatcher.js'
-import { merge_branch_into_source, name_slug } from '../src/web_host/merge_branch.js'
+import { merge_branch_into_source, name_slug, user_namespace } from '../src/web_host/merge_branch.js'
 import { create_publisher } from '../src/web_host/publisher.js'
 import { read_prefs } from '../src/web_host/prefs.js'
 import { read_receipt } from '../src/web_host/receipts.js'
@@ -465,15 +465,15 @@ describe( `merge_branch`, () => {
         return { source, clone, marker }
     }
 
-    it( `fetches the clone's branch into users/<name>/<branch> without touching the source tree`, () => {
+    it( `fetches the clone's branch into users/<name>-<id tail>/<branch> without touching the source tree`, () => {
         const base = make_directory()
         const { source, clone, marker } = make_repos( base )
         const head_before = git( source, `rev-parse`, `HEAD` )
         const status_before = git( source, `status`, `--porcelain` )
 
-        const result = merge_branch_into_source( { clone, source, slug: name_slug( `Ada Lovelace` ) } )
+        const result = merge_branch_into_source( { clone, source, namespace: user_namespace( ADA, { name: `Ada Lovelace` } ) } )
 
-        expect( result.ref ).toBe( `refs/heads/users/ada-lovelace/feature/parser` )
+        expect( result.ref ).toBe( `refs/heads/users/ada-lovelace-00000a/feature/parser` )
         expect( git( source, `rev-parse`, result.ref ) ).toBe( git( clone, `rev-parse`, `HEAD` ) )
         expect( git( source, `rev-parse`, `HEAD` ) ).toBe( head_before )
         expect( git( source, `branch`, `--show-current` ) ).toBe( `main` )
@@ -493,16 +493,52 @@ describe( `merge_branch`, () => {
         await world.settle()
 
         expect( world.receipt( 1 ).message ).toBe( `Only the admin can do that` )
-        expect( world.receipt( 2 ) ).toMatchObject( { state: `done`, ref: { babysit_id: `ada-1`, ref: `refs/heads/users/ada-lovelace/feature/parser`, branch: `users/ada-lovelace/feature/parser` } } )
-        expect( world.receipt( 2 ).message ).toContain( `refs/heads/users/ada-lovelace/feature/parser` )
+        expect( world.receipt( 2 ) ).toMatchObject( { state: `done`, ref: { babysit_id: `ada-1`, ref: `refs/heads/users/ada-lovelace-00000a/feature/parser`, branch: `users/ada-lovelace-00000a/feature/parser` } } )
+        expect( world.receipt( 2 ).message ).toContain( `refs/heads/users/ada-lovelace-00000a/feature/parser` )
         expect( existsSync( marker ) ).toBe( false )
+    } )
+
+    it( `keeps same-named colleagues apart; the admin keeps users/admin`, () => {
+        expect( user_namespace( ADA, { name: `Ada Lovelace` } ) ).toBe( `ada-lovelace-00000a` )
+        expect( user_namespace( `u_00000000ffff`, { name: `Ada Lovelace` } ) ).toBe( `ada-lovelace-00ffff` )
+        // A deleted colleague still gets a unique folder
+        expect( user_namespace( ADA, null ) ).toBe( `user-00000a` )
+        expect( user_namespace( `admin`, null ) ).toBe( `admin` )
+        expect( user_namespace( undefined, null ) ).toBe( `admin` )
+    } )
+
+    it( `fast-forwards only: an admin fix-up on the users/ branch is never discarded`, () => {
+        const base = make_directory()
+        const { source, clone } = make_repos( base )
+        const first = merge_branch_into_source( { clone, source, namespace: `ada-00000a` } )
+
+        // The colleague goes on: a plain fast-forward
+        writeFileSync( join( clone, `more.js` ), `export {}\n` )
+        git( clone, `add`, `.` )
+        git( clone, `commit`, `-qm`, `more` )
+        expect( merge_branch_into_source( { clone, source, namespace: `ada-00000a` } ).commit ).toBe( git( clone, `rev-parse`, `--short`, `HEAD` ) )
+
+        // The admin fixes something up on the users/ branch (in a worktree), then she fetches again
+        const fixup = join( base, `fixup` )
+        git( source, `worktree`, `add`, `-q`, fixup, first.ref.replace( /^refs\/heads\//, `` ) )
+        writeFileSync( join( fixup, `fix.js` ), `export {}\n` )
+        git( fixup, `add`, `.` )
+        git( fixup, `commit`, `-qm`, `admin fix` )
+        const fixed = git( source, `rev-parse`, first.ref )
+        git( source, `worktree`, `remove`, `--force`, fixup )
+        writeFileSync( join( clone, `later.js` ), `export {}\n` )
+        git( clone, `add`, `.` )
+        git( clone, `commit`, `-qm`, `later` )
+
+        expect( () => merge_branch_into_source( { clone, source, namespace: `ada-00000a` } ) ).toThrow( `merge or delete that branch first` )
+        expect( git( source, `rev-parse`, first.ref ) ).toBe( fixed )
     } )
 
     it( `refuses a detached clone`, () => {
         const base = make_directory()
         const { source, clone } = make_repos( base )
         git( clone, `checkout`, `-q`, `--detach` )
-        expect( () => merge_branch_into_source( { clone, source, slug: `ada` } ) ).toThrow( `not on a branch` )
+        expect( () => merge_branch_into_source( { clone, source, namespace: `ada` } ) ).toThrow( `not on a branch` )
         expect( name_slug( `Élodie O'Brien` ) ).toBe( `elodie-o-brien` )
         expect( name_slug( `!!!`, `u_x` ) ).toBe( `u_x` )
     } )

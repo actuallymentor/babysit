@@ -25,7 +25,7 @@ import { assert_live_launch, load_exact, read_live_epoch } from './fence.js'
 import { rename_thread, thread_launches } from './rename.js'
 import { create_request_claimer, read_claimed_request } from './requests.js'
 import { create_project } from './new_project.js'
-import { merge_branch_into_source, name_slug } from './merge_branch.js'
+import { merge_branch_into_source, user_namespace } from './merge_branch.js'
 import { add_login, save_user_profile, set_user_disabled } from './users.js'
 import { KIND_POLICY, assert_kind_allowed, launch_refusal } from '../users/grants.js'
 import { USERS_DIR, prefs_path_for } from '../users/files.js'
@@ -717,9 +717,10 @@ export const create_dispatcher = ( {
             const session = load_exact( request.babysit_id, load ) || refuse( `Session not found` )
             if( !session.clone_path || !existsSync( session.clone_path ) ) refuse( `That thread has no clone to merge from` )
             const source = authorized( session_original_workspace( session ) )
+            // users/<name>-<id tail>/: same-named colleagues never collide; the admin keeps users/admin/
             const owner = owner_of( session )
-            const slug = is_admin( owner ) ? ADMIN_ID : name_slug( find_user( owner, users_store )?.name, owner )
-            const fetched = merge( { clone: session.clone_path, source, slug } )
+            const namespace = user_namespace( owner, find_user( owner, users_store ) )
+            const fetched = merge( { clone: session.clone_path, source, namespace } )
             return { message: `Fetched ${ fetched.branch } into ${ fetched.ref } (${ fetched.commit })`, ref: { babysit_id: session.babysit_id, ref: fetched.ref, branch: fetched.ref.replace( /^refs\/heads\//, `` ) } }
         }
 
