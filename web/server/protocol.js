@@ -546,8 +546,9 @@ const HOST_SHAPES = {
     public_link: [ [ `public_id`, `op` ], [] ],
     // The browser makes the colleague's token; only hashes travel
     user_accept: [ [ `invite_sha256`, `token_sha256` ], [] ],
-    // Admin: create or edit a colleague (`user.id` absent = create, which returns an invite)
-    user_save: [ [ `user` ], [ `invite` ] ],
+    // Admin: create or edit a colleague (`profile.id` absent = create, which returns an invite).
+    // Not `user`: that key is the requester the web stamps on every request
+    user_save: [ [ `profile` ], [ `invite` ] ],
     user_disable: [ [ `id`, `disabled` ], [] ],
     // Admin: fetch a colleague's clone branch into the source as users/NAME/…
     merge_branch: [ [ `babysit_id` ], [] ],
@@ -689,7 +690,7 @@ export const validate_host_request = request => {
     }
     if( kind === `user_accept` && ( !SHA256_HEX.test( request.invite_sha256 ) || !SHA256_HEX.test( request.token_sha256 ) ) ) fail( `Invalid invite` )
     if( kind === `user_save` ) {
-        if( !request.user || typeof request.user !== `object` || Array.isArray( request.user ) ) fail( `Invalid user` )
+        if( !is_object( request.profile ) ) fail( `Invalid user profile` )
         if( request.invite !== undefined && typeof request.invite !== `boolean` ) fail( `Invalid invite flag` )
     }
     if( kind === `user_disable` && ( !USER_ID.test( request.id ) || request.id === `admin` || typeof request.disabled !== `boolean` ) ) fail( `Invalid user` )

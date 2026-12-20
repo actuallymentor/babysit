@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 
 import { get_agent, has_accounts } from '../agents/index.js'
@@ -11,7 +11,7 @@ import { generate_session_id, list_stored_sessions, load_session, session_origin
 import { list_sessions } from '../tmux/session.js'
 import { claim_due_wakes, read_archived, schedule_wake, unarchive_thread } from '../threads/archive.js'
 import { thread_id_of } from '../threads/identity.js'
-import { thread_dir, update_thread_meta } from '../threads/journal.js'
+import { read_thread_meta, thread_dir, update_thread_meta } from '../threads/journal.js'
 import { apply_queue_op, edit_queue, mutate_queue } from '../threads/queue.js'
 import { ARTIFACTS_DIR, ASKS_DIR, THREADS_DIR, WEB_HOST_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
 import { web_bridge_initialized } from '../web_bridge/bridge.js'
@@ -21,10 +21,15 @@ import { patch_prefs, set_notify_level } from './prefs.js'
 import { begin_receipt, finish_receipt, note_receipt, read_receipt, recent_receipts } from './receipts.js'
 import { authorize_workspace, NO_ROOTS_MESSAGE, read_web_roots } from './authorize.js'
 import { build_catalog, resolve_preset_path } from './catalog.js'
-import { assert_live_launch, load_exact } from './fence.js'
+import { assert_live_launch, load_exact, read_live_epoch } from './fence.js'
 import { rename_thread, thread_launches } from './rename.js'
 import { create_request_claimer, read_claimed_request } from './requests.js'
 import { create_project } from './new_project.js'
+import { merge_branch_into_source, name_slug } from './merge_branch.js'
+import { add_login, save_user_profile, set_user_disabled } from './users.js'
+import { KIND_POLICY, assert_kind_allowed, launch_refusal } from '../users/grants.js'
+import { USERS_DIR, prefs_path_for } from '../users/files.js'
+import { ADMIN_ID, accept_invite, find_user, is_admin, owner_of, users_path } from '../users/store.js'
 import { log } from '../utils/log.js'
 import { assert_clone_allowed, workspace_kind } from '../utils/workspace_kind.js'
 
@@ -41,6 +46,11 @@ import { assert_clone_allowed, workspace_kind } from '../utils/workspace_kind.js
  * that file instead of losing it. Archive = close + keep (an `archive` op);
  * a wake un-archives in-process, then resumes through the `resume` op.
  * Scheduled wakes (`archived.wake_at`) run from the tick, once each.
+ *
+ * Multi-user: every request names its `user` (missing = admin). Before a
+ * kind acts, the grant rules (src/users/grants.js) check it against the
+ * record it acts on; a refusal is an ordinary failed receipt. Children learn
+ * the requester from BABYSIT_WEB_USER (see spawn.js).
  */
 
 const MAX_REQUESTS_PER_TICK = 8
@@ -114,6 +124,13 @@ export const create_dispatcher = ( {
     initialized = () => web_bridge_initialized( bridge_dir ),
     publish_results = () => {},
     publish_artifacts = async () => {},
+    // Multi-user seams: users.json, colleagues' own files, host login registry, merge-back, grant guards
+    users_file = users_path( bridge_dir ),
+    users_lock_dir = null,
+    users_root = USERS_DIR,
+    accounts_path = null,
+    merge = merge_branch_into_source,
+    guarded = undefined,
 } = {} ) => {
 
     const ops_dir = join( host_root, `ops` )
@@ -202,14 +219,17 @@ export const create_dispatcher = ( {
         return { op: { kind: `resume`, babysit_id: latest.babysit_id }, message: `Waking…`, ref }
     }
 
-    const ask_repo = ask_id => {
+    const find_ask = ask_id => {
         if( !existsSync( asks_root ) ) refuse( `Ask not found` )
         for( const name of readdirSync( asks_root ).filter( file => file.endsWith( `.json` ) ) ) {
             const repo_key = name.slice( 0, -`.json`.length )
-            if( read_asks( repo_key, { root: asks_root } ).asks?.some( ask => ask.id === ask_id ) ) return repo_key
+            const ask = read_asks( repo_key, { root: asks_root } ).asks?.find( entry => entry.id === ask_id )
+            if( ask ) return { repo_key, ask }
         }
         return refuse( `Ask not found` )
     }
+
+    const ask_repo = ask_id => find_ask( ask_id ).repo_key
 
     // ── Artifacts ───────────────────────────────────────────────────
 
@@ -285,6 +305,132 @@ export const create_dispatcher = ( {
         return outcome
     }
 
+    // ── Who may do what (src/users/grants.js) ───────────────────────
+
+    const users_store = { path: users_file, ...users_lock_dir && { lock_dir: users_lock_dir } }
+    const prefs_of = user => prefs_path_for( user, { admin_path: prefs_path, root: users_root } )
+
+    const real_or_null = path => {
+        try {
+            return realpathSync( path )
+        } catch {
+            return null
+        }
+    }
+
+    // The colleague behind a request, or null for the admin. An unknown or
+    // disabled colleague is refused whatever the kind
+    const requester = request => {
+        if( is_admin( request.user ) ) return null
+        const user = find_user( request.user, users_store )
+        if( !user ) refuse( `Unknown account; sign in again` )
+        if( user.disabled ) refuse( `This account is disabled` )
+        return user
+    }
+
+    // A thread's owner: its latest launch, else the owner its meta was born with
+    // (a web launch writes it before the first launch record exists)
+    const thread_owner = thread_id => {
+        const [ latest ] = thread_launches( thread_id, sessions() )
+        if( latest ) return latest
+        const meta = existsSync( thread_dir( thread_id, threads_root ) ) ? read_thread_meta( thread_id, { root: threads_root } ) : {}
+        return meta.owner ? { owner: meta.owner } : null
+    }
+
+    // Asks and artifacts carry their owner since multi-user; older ones fall back to their thread
+    const ask_target = ask_id => {
+        const { ask } = find_ask( ask_id )
+        return ask.owner ? ask : load_exact( ask.babysit_id, load ) || thread_owner( ask.thread_id )
+    }
+
+    const artifact_target = artifact => artifact.owner ? artifact : thread_owner( artifact.thread_id )
+
+    const link_target = public_id => {
+        const index = read_artifact_index( artifact_store )
+        const link = index.public.find( entry => entry.public_id === public_id )
+        const artifact = link && index.artifacts.find( entry => entry.id === link.artifact_id )
+        return artifact ? artifact_target( artifact ) : link ? thread_owner( link.thread_id ) : null
+    }
+
+    /**
+     * The record an `owner` kind acts on, so its owner can be compared.
+     * @param {Object} request - Validated host request
+     * @returns {Object|null}
+     */
+    const target_of = request => {
+        if( request.babysit_id ) return load_exact( request.babysit_id, load )
+        if( request.thread_id ) return thread_owner( request.thread_id )
+        if( request.kind === `ask` ) return ask_target( request.ask_id )
+        if( request.kind === `artifact` ) {
+            const artifact = read_artifact_index( artifact_store ).artifacts.find( entry => entry.id === request.artifact_id )
+            return artifact ? artifact_target( artifact ) : null
+        }
+        if( request.kind === `public_link` ) return link_target( request.public_id )
+        return null
+    }
+
+    /**
+     * Check a request against the grant rules before anything is written.
+     * @param {Object} request - Validated host request
+     * @returns {Object|null} The colleague asking, or null for the admin
+     */
+    const authorize = request => {
+        if( KIND_POLICY[ request.kind ] === `public` ) return null
+        const user = requester( request )
+        const target = user && KIND_POLICY[ request.kind ] === `owner` ? target_of( request ) : null
+        assert_kind_allowed( request.user, request.kind, target )
+        return user
+    }
+
+    // A colleague's launches that are running now (their session cap)
+    const live_owned = async id => {
+        const live = await live_tmux()
+        return sessions().filter( session => owner_of( session ) === id && !session.superseded_by && session.expected_open !== false && live.has( session.tmux_session ) ).length
+    }
+
+    /**
+     * An early, friendly refusal for a colleague's launch, fork or restart,
+     * from what the request says. The real check runs in start.js on the
+     * fully resolved launch, right before Docker.
+     * @param {Object} user - The colleague
+     * @param {Object} request - Launch, fork or restart request
+     * @param {string} workspace - Original workspace
+     * @param {Object} [options] - `{ count }`: apply the session cap (new launches only)
+     */
+    const refuse_powers = async ( user, request, workspace, { count = false } = {} ) => {
+        const message = launch_refusal( user, {
+            mode: pick( request, LAUNCH_SWITCHES ),
+            ports: request.ports || [],
+            // Bound read-only unless the grant is writable, so only the name can be refused here
+            mounts: ( request.mounts || [] ).map( name => ( { name, readonly: true } ) ),
+            workspace_real: real_or_null( workspace ),
+            roots: roots().map( real_or_null ).filter( Boolean ),
+            live_sessions: count ? await live_owned( user.id ) : 0,
+        } )
+        if( message ) refuse( message )
+    }
+
+    /**
+     * A disabled colleague's work stops: queues paused, scheduled wakes
+     * cleared, and every live session frozen through the usual freeze op.
+     * @param {string} id - Colleague
+     * @returns {Promise<Object[]>} Freeze ops to run
+     */
+    const disable_effects = async id => {
+        const live = await live_tmux()
+        const owned = sessions().filter( session => owner_of( session ) === id )
+        const threads = new Set( owned.map( session => thread_id_of( session, other => load_exact( other, load ) ) ) )
+        for( const thread_id of threads ) {
+            if( !existsSync( thread_dir( thread_id, threads_root ) ) ) continue
+            mutate_queue( thread_id, queue => ( { ...queue, paused: true } ), { root: threads_root } )
+            if( read_archived( thread_id, { root: threads_root } ) ) schedule_wake( thread_id, null, { root: threads_root } )
+        }
+        return owned
+            .filter( session => !session.superseded_by && session.expected_open !== false && live.has( session.tmux_session ) )
+            .map( session => ( { kind: `freeze`, babysit_id: session.babysit_id, epoch: read_live_epoch( session.babysit_id, { bridge_dir } ), unfreeze: false } ) )
+            .filter( op => op.epoch )
+    }
+
     // ── Kinds ───────────────────────────────────────────────────────
 
     /**
@@ -294,6 +440,7 @@ export const create_dispatcher = ( {
      */
     const handle = async request => {
 
+        const user = authorize( request )
         const target = { babysit_id: request.babysit_id, epoch: request.epoch }
         if( FENCED.includes( request.kind ) ) assert_live_launch( target, fence )
 
@@ -301,8 +448,11 @@ export const create_dispatcher = ( {
 
         case `launch`: {
             if( !roots().length ) refuse( NO_ROOTS_MESSAGE )
+            // Before new_project(): a refused colleague must not leave a folder behind
+            if( request.project && user ) refuse( `Only the admin can create new projects` )
             const repo = request.project ? new_project( request ) : find_repo( request.repo_key )
             const workspace = authorized( repo.path )
+            if( user ) await refuse_powers( user, request, workspace, { count: true } )
 
             // Live, never the catalog's cached kind: the folder may have gained or lost repos
             if( request.clone ) {
@@ -335,6 +485,8 @@ export const create_dispatcher = ( {
             const meta = {
                 ...request.message && ( !request.name || request.group ) ? { first_message: request.message } : {},
                 ...request.group ? { group: request.group } : {},
+                // Who owns the thread until its first launch record says so
+                ...user ? { owner: user.id } : {},
             }
             if( Object.keys( meta ).length ) update_thread_meta( babysit_id, meta, { root: threads_root } )
 
@@ -353,6 +505,7 @@ export const create_dispatcher = ( {
             const parent = load_exact( request.babysit_id, load ) || refuse( `Session not found` )
             const workspace = authorized( session_original_workspace( parent ) )
             // The parent's restricted mode is only the default: launch may pick regular as well
+            if( user ) await refuse_powers( user, request, workspace, { count: true } )
             const parent_mode = [ `sandbox`, `mudbox` ].find( name => parent.modifiers?.includes( name ) )
             const mode = request.mode || parent_mode || `regular`
 
@@ -411,7 +564,8 @@ export const create_dispatcher = ( {
         case `restart`:
         case `account`: {
             const session = load_exact( request.babysit_id, load )
-            authorized( session_original_workspace( session ) )
+            const workspace = authorized( session_original_workspace( session ) )
+            if( user && request.kind === `restart` ) await refuse_powers( user, request, workspace )
             if( request.kind === `account` && !has_accounts( session.agent ) ) refuse( `${ session.agent } sessions have no subscription accounts` )
             // Options picked in the restart sheet; absent keys keep the session's own
             const options = request.kind === `restart` ? pick( request, [ `mode`, ...RESTART_SWITCHES, `ports`, `env_exclude`, `mounts`, `dns` ] ) : {}
@@ -490,12 +644,13 @@ export const create_dispatcher = ( {
             return { op: { kind: `dismiss`, babysit_id: session.babysit_id }, message: `Dismissing…`, ref: { babysit_id: session.babysit_id } }
         }
 
+        // Each person's own prefs: the admin's legacy file, a colleague's under ~/.babysit/users/<id>
         case `prefs`:
-            patch_prefs( request.patch, { path: prefs_path } )
+            patch_prefs( request.patch, { path: prefs_of( request.user ) } )
             return { message: `Saved` }
 
         case `notify`:
-            set_notify_level( request.thread_id, request.level, { path: prefs_path } )
+            set_notify_level( request.thread_id, request.level, { path: prefs_of( request.user ) } )
             return { message: `Saved`, ref: { thread_id: request.thread_id } }
 
         case `ask`: {
@@ -522,6 +677,56 @@ export const create_dispatcher = ( {
 
         case `public_link`:
             return then_publish( revoke_public( request ) )
+
+            // ── Multi-user kinds ────────────────────────────────────────
+
+        case `user_accept`: {
+            // The browser made the token; only its hash arrives. The web waits for users.json to show it
+            const accepted = accept_invite( request.invite_sha256, request.token_sha256, { now, ...users_store } )
+            return { message: `Welcome, ${ accepted.name }`, ref: { id: accepted.id } }
+        }
+
+        case `user_save`: {
+            const { user: saved, was, invite } = save_user_profile( request.profile, { invite: request.invite === true, roots: roots(), guarded, store: users_store, now } )
+            const freeze_ops = saved.disabled && was && !was.disabled ? await disable_effects( saved.id ) : []
+            return {
+                message: was ? `Saved ${ saved.name }` : `Invited ${ saved.name }`,
+                // The plaintext invite rides only here: results are admin-only on the web
+                ref: { id: saved.id, ...invite && { invite_url_path: `/invite#${ invite }` } },
+                side_ops: freeze_ops,
+            }
+        }
+
+        case `user_disable`: {
+            const { user: changed } = set_user_disabled( request.id, request.disabled, users_store )
+            const freeze_ops = request.disabled ? await disable_effects( changed.id ) : []
+            const frozen = freeze_ops.length ? `; freezing ${ freeze_ops.length } running session${ freeze_ops.length === 1 ? `` : `s` }` : ``
+            return { message: request.disabled ? `Disabled ${ changed.name }${ frozen }` : `Enabled ${ changed.name }`, ref: { id: changed.id }, side_ops: freeze_ops }
+        }
+
+        case `ready`: {
+            const session = load_exact( request.babysit_id, load ) || refuse( `Session not found` )
+            if( !session.clone_path ) refuse( `Only a clone thread can be marked ready to merge` )
+            // The fleet and the monitor state publish it from the record
+            update( session.babysit_id, { ready_to_merge: request.ready } )
+            return { message: request.ready ? `Marked ready to merge` : `No longer marked ready to merge`, ref: { babysit_id: session.babysit_id } }
+        }
+
+        case `merge_branch`: {
+            const session = load_exact( request.babysit_id, load ) || refuse( `Session not found` )
+            if( !session.clone_path || !existsSync( session.clone_path ) ) refuse( `That thread has no clone to merge from` )
+            const source = authorized( session_original_workspace( session ) )
+            const owner = owner_of( session )
+            const slug = is_admin( owner ) ? ADMIN_ID : name_slug( find_user( owner, users_store )?.name, owner )
+            const fetched = merge( { clone: session.clone_path, source, slug } )
+            return { message: `Fetched ${ fetched.branch } into ${ fetched.ref } (${ fetched.commit })`, ref: { babysit_id: session.babysit_id, branch_ref: fetched.ref } }
+        }
+
+        case `login_add`: {
+            // Never echo the token: not in the message, the ref, or a log line
+            const added = add_login( request.user, request, { host_path: accounts_path, users_root } )
+            return { message: added.host ? `Added host login ${ added.name }` : `Added your login ${ added.name }` }
+        }
 
         default:
             return refuse( `Unsupported request kind` )
@@ -569,12 +774,12 @@ export const create_dispatcher = ( {
         }
     }
 
-    const start_child = ( request_id, op ) => {
+    const start_child = ( request_id, op, user = ADMIN_ID ) => {
         mkdirSync( ops_dir, { recursive: true, mode: 0o700 } )
         const { result, log_path } = op_paths( request_id )
         results_dirty = true
         const exit = Promise.resolve()
-            .then( () => run_op( { ...op, result }, { log_path } ) )
+            .then( () => run_op( { ...op, result }, { log_path, user: is_admin( user ) ? ADMIN_ID : user } ) )
             .catch( error => {
                 log.debug( `Web op ${ request_id } failed to start: ${ error.message }` )
                 return null
@@ -601,10 +806,12 @@ export const create_dispatcher = ( {
             if( outcome.op ) {
                 // Progress first, so the web shows the claim before the child reports
                 note_receipt( request_id, { message: outcome.message, ref: outcome.ref }, receipt_options )
-                start_child( request_id, outcome.op )
+                start_child( request_id, outcome.op, request.user )
             } else {
                 finish_receipt( request_id, { status: `done`, message: outcome.message, ref: outcome.ref }, receipt_options )
             }
+            // Follow-up ops without receipts of their own (a disabled colleague's freezes)
+            for( const [ index, op ] of ( outcome.side_ops || [] ).entries() ) start_child( `${ request_id }-${ index }`, op, request.user )
         } catch ( error ) {
             finish_receipt( request_id, { status: `failed`, message: first_line( error ) }, receipt_options )
         }
@@ -645,7 +852,9 @@ export const create_dispatcher = ( {
         if( running.size >= MAX_CHILDREN ) return
         wakes_scanned_at = now()
         for( const thread_id of claim_due_wakes( { root: threads_root, now, limit: MAX_CHILDREN - running.size } ) ) {
-            const request = { protocol: PROTOCOL, request_id: randomUUID(), kind: `wake`, thread_id }
+            // Runs as the thread's owner, so a disabled colleague's wake is refused like their requests
+            const owner = owner_of( thread_owner( thread_id ) )
+            const request = { protocol: PROTOCOL, request_id: randomUUID(), kind: `wake`, thread_id, ...!is_admin( owner ) && { user: owner } }
             if( begin_receipt( request.request_id, request, receipt_options ).fresh ) {
                 results_dirty = true
                 await run_request( request.request_id, request )
@@ -762,6 +971,8 @@ export const results_body = ( host_root, running = new Map() ) => ( {
     results: recent_receipts( { root: host_root } ).map( receipt => ( {
         request_id: receipt.request_id,
         kind: receipt.kind,
+        // Who asked (missing = admin); the web shows each person their own
+        user: receipt.user || ADMIN_ID,
         state: receipt.state,
         message: receipt.message || null,
         ref: receipt.ref || null,
