@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { container_command_argv, create_command_runner } from '../src/babysit/command_runner.js'
@@ -9,12 +9,12 @@ import { execute_action } from '../src/babysit/actions.js'
 import { load_config } from '../src/babysit/yaml.js'
 
 // A spawn stand-in that records argv and exits with the scripted code
-const recorder = ( code = 0 ) => {
+const recorder = ( code = 0, signal = null ) => {
     const calls = []
     const spawn_fn = ( file, args, options ) => {
         calls.push( { file, args, options } )
         const child = new EventEmitter()
-        setTimeout( () => child.emit( `close`, code ), 0 )
+        setTimeout( () => child.emit( `close`, code, signal ), 0 )
         return child
     }
     return { calls, spawn_fn }
@@ -32,7 +32,11 @@ describe( `named command runner`, () => {
 
         expect( calls ).toHaveLength( 1 )
         expect( calls[0].file ).toBe( `docker` )
-        expect( calls[0].args ).toEqual( [ `exec`, `--user`, `node`, `--workdir`, `/workspace`, `abc123`, `sh`, `-c`, `touch /tmp/proof` ] )
+        expect( calls[0].args.slice( 0, 8 ) ).toEqual( [ `exec`, `--user`, `node`, `--workdir`, `/workspace`, `abc123`, `bash`, `-c` ] )
+        // The agent's environment (~/.babysitrc variables) comes first, then a bounded sh -c
+        expect( calls[0].args[8] ).toContain( `/proc/$agent/environ` )
+        expect( calls[0].args[8] ).toContain( `timeout -k 5 300 sh -c "$1"` )
+        expect( calls[0].args.slice( 9 ) ).toEqual( [ `babysit-command`, `touch /tmp/proof` ] )
         expect( calls[0].options.shell ).toBeUndefined()
     } )
 
@@ -43,16 +47,30 @@ describe( `named command runner`, () => {
         await run( `say done`, { origin: `global` } )
 
         expect( calls[0].file ).toBe( `say done` )
-        expect( calls[0].options.shell ).toBe( true )
+        // From your home folder, never the workspace (no agent-written Makefile)
+        expect( calls[0].options ).toMatchObject( { shell: true, cwd: homedir() } )
     } )
 
-    it( `runs a host session's repo command in its own folder`, async () => {
+    it( `runs a host session's repo command where its agent works`, async () => {
         const { calls, spawn_fn } = recorder()
-        const run = create_command_runner( { runtime: `host`, pwd: `/srv/repo` }, { spawn_fn, prefix_fn } )
-
-        await run( `make notify` )
-
+        await create_command_runner( { runtime: `host`, pwd: `/srv/repo` }, { spawn_fn, prefix_fn } )( `make notify` )
         expect( calls[0].options ).toMatchObject( { shell: true, cwd: `/srv/repo` } )
+
+        // Sandbox/mudbox host sessions: the scratch folder, never the real project
+        await create_command_runner( { runtime: `host`, pwd: `/srv/repo`, run_workspace: `/tmp/run-1` }, { spawn_fn, prefix_fn } )( `make notify` )
+        expect( calls[1].options.cwd ).toBe( `/tmp/run-1` )
+    } )
+
+    it( `refuses when the session record is gone, never using a stale container`, async () => {
+        const { calls, spawn_fn } = recorder()
+        const run = create_command_runner( () => null, { spawn_fn, prefix_fn } )
+        await expect( run( `true` ) ).rejects.toThrow( `no container` )
+        expect( calls ).toHaveLength( 0 )
+    } )
+
+    it( `names the signal or the timeout instead of exit null`, async () => {
+        await expect( create_command_runner( { container_id: `a` }, { spawn_fn: recorder( null, `SIGTERM` ).spawn_fn, prefix_fn } )( `x` ) ).rejects.toThrow( `killed by SIGTERM` )
+        await expect( create_command_runner( { container_id: `a` }, { spawn_fn: recorder( 124 ).spawn_fn, prefix_fn } )( `x` ) ).rejects.toThrow( `timed out` )
     } )
 
     it( `refuses a repo command when there is no container, never falling back to the host`, async () => {
@@ -82,7 +100,9 @@ describe( `named command runner`, () => {
     } )
 
     it( `builds the container argv from the docker prefix`, () => {
-        expect( container_command_argv( `c`, `echo hi`, [ `docker`, `--context`, `x` ] ) ).toEqual( [ `docker`, `--context`, `x`, `exec`, `--user`, `node`, `--workdir`, `/workspace`, `c`, `sh`, `-c`, `echo hi` ] )
+        const argv = container_command_argv( `c`, `echo hi`, [ `docker`, `--context`, `x` ] )
+        expect( argv.slice( 0, 9 ) ).toEqual( [ `docker`, `--context`, `x`, `exec`, `--user`, `node`, `--workdir`, `/workspace`, `c` ] )
+        expect( argv.at( -1 ) ).toBe( `echo hi` )
     } )
 
 } )

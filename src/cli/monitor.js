@@ -651,7 +651,8 @@ export const cmd_monitor = async ( cmd ) => {
             },
             launch_channel,
             // Repo commands run in this session's container (global ones on the host)
-            command_runner: create_command_runner( () => load_session( session.babysit_id ) || session ),
+            // Re-read each time: a restart changes the container id. No record, no command (never a stale container)
+            command_runner: create_command_runner( () => load_session( session.babysit_id ) ),
             thread,
             is_stuck: () => stuck_controller.stuck,
             control_bridge,

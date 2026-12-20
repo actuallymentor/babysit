@@ -55,11 +55,12 @@ export const execute_action = async ( session_name, action, config, {
     // Named command from config.commands. Async so a slow command (curl
     // notification, network call) never freezes pane capture or rules. A repo
     // command runs in the session container; only global ones touch the host.
-    if( config.commands?.[ action_str ] ) {
+    const commands = config.commands && typeof config.commands === `object` ? config.commands : {}
+    if( Object.hasOwn( commands, action_str ) && typeof commands[ action_str ] === `string` && commands[ action_str ] ) {
         const origin = config.command_origins?.[ action_str ] || `workspace`
         log.info( `Action: running command '${ action_str }' (${ origin === `global` ? `host` : `session` })` )
         try {
-            await run_command( config.commands[ action_str ], { origin } )
+            await run_command( commands[ action_str ], { origin } )
         } catch ( e ) {
             log.error( `Command '${ action_str }' failed: ${ e.message }` )
             on_command_failed?.( action_str, e.message )
