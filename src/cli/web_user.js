@@ -329,8 +329,9 @@ export const cmd_web_user = async ( cmd, {
         const { id, name, disabled } = find_target( users, target )
         if( disabled ) throw new Error( `${ name } is disabled; babysit web user enable ${ id } first` )
         const { invite, invite_sha256, invite_expires_at } = new_invite( { now } )
-        write_users( list => list.map( user => user.id === id ? { ...user, invite_sha256, invite_expires_at } : user ), store )
-        print( `New invite for ${ name }; any earlier invite link stops working.` )
+        // The old sign-in key goes too, so a leaked key stops working at once
+        write_users( list => list.map( user => user.id === id ? { ...user, invite_sha256, invite_expires_at, token_sha256: null } : user ), store )
+        print( `New invite for ${ name }; their sign-in key and any earlier invite link stop working.` )
         invite_lines( invite, origin() ).forEach( line => print( line ) )
         return 0
     }

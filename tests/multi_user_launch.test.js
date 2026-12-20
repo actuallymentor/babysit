@@ -10,7 +10,7 @@ import { accounts_path_for, list_claude_accounts, resolve_claude_login, save_acc
 import { build_docker_command_args, get_agent_state_mounts, state_volume } from '../src/docker/run.js'
 import { build_system_prompt, ensure_clone_safety_prompt } from '../src/modes/prompt.js'
 import { clone, clone_readonly, colleague } from '../src/system_prompt/index.js'
-import { normalize_grants, read_users } from '../src/users/store.js'
+import { normalize_grants, read_users, write_users } from '../src/users/store.js'
 import { parse_args } from '../src/cli/parse.js'
 import { apply_options, cmd_web_user, validate_folder } from '../src/cli/web_user.js'
 import { cmd_web_op } from '../src/web_host/op.js'
@@ -374,9 +374,12 @@ describe( `babysit web user`, () => {
         expect( read_users( store )[0].grants.folders ).toEqual( [ repo ] )
         expect( read_users( store )[0].name ).toBe( `Ada` )
 
+        // A re-invite also revokes the sign-in key she holds
+        write_users( list => list.map( user => ( { ...user, token_sha256: `f`.repeat( 64 ) } ) ), store )
         const before = read_users( store )[0].invite_sha256
         expect( ( await run( [ `invite`, `Ada` ] ) ).out ).toContain( `/invite#` )
         expect( read_users( store )[0].invite_sha256 ).not.toBe( before )
+        expect( read_users( store )[0].token_sha256 ).toBeNull()
 
         await run( [ `disable`, `Ada` ] )
         expect( read_users( store )[0].disabled ).toBe( true )

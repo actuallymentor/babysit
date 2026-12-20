@@ -326,6 +326,22 @@ describe( `user kinds`, () => {
         expect( read_users( { path: world.users_file } )[0].token_sha256 ).toBe( hash_web_token( `tok` ) )
     } )
 
+    it( `user_save with a new invite revokes the colleague's current key`, async () => {
+        const world = make_world()
+        write_users( users => users.map( user => user.id === ADA ? { ...user, token_sha256: hash_web_token( `leaked` ) } : user ), { path: world.users_file, lock_dir: world.users_lock_dir } )
+        world.send( { kind: `user_save`, profile: { id: ADA, name: `Ada Lovelace`, grants: { folders: [ world.repo ] } } }, 1 )
+        await world.settle()
+        // A plain edit keeps the key
+        expect( read_users( { path: world.users_file } ).find( user => user.id === ADA ).token_sha256 ).toBe( hash_web_token( `leaked` ) )
+
+        world.send( { kind: `user_save`, profile: { id: ADA, name: `Ada Lovelace`, grants: { folders: [ world.repo ] } }, invite: true }, 2 )
+        await world.settle()
+        expect( world.receipt( 2 ).ref.invite_url_path ).toMatch( /^\/invite#/ )
+        const ada = read_users( { path: world.users_file } ).find( user => user.id === ADA )
+        expect( ada.token_sha256 ).toBeNull()
+        expect( ada.invite_sha256 ).toMatch( /^[a-f0-9]{64}$/ )
+    } )
+
     it( `user_save edits grants and refuses folders outside the roots, links and guarded paths`, async () => {
         const world = make_world()
         mkdirSync( join( world.base, `elsewhere` ) )

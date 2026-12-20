@@ -102,7 +102,8 @@ const checked_text = ( value, what, max ) => {
 /**
  * Create or edit a colleague. Create (no `profile.id`) makes a new id and a
  * one-time invite; edit replaces name, git identity, grants and disabled,
- * and `invite: true` re-issues a lost invite. Tokens are never touched here.
+ * and `invite: true` re-issues a lost invite. A re-issue also revokes the
+ * current sign-in key, so a leaked key stops working at once.
  * @param {Object} profile - `{ id?, name, git_name?, git_email?, grants?, disabled? }`
  * @param {Object} options
  * @param {boolean} [options.invite] - Re-issue an invite on edit
@@ -148,7 +149,8 @@ export const save_user_profile = ( profile, { invite = false, roots, guarded, st
             user = {
                 ...current, name, git_name, git_email, grants,
                 ...profile.disabled !== undefined && { disabled: profile.disabled },
-                ...fresh && { invite_sha256: fresh.invite_sha256, invite_expires_at: fresh.invite_expires_at },
+                // A new invite replaces the old key: the colleague signs in again with the link
+                ...fresh && { invite_sha256: fresh.invite_sha256, invite_expires_at: fresh.invite_expires_at, token_sha256: null },
             }
             return user
         } )
