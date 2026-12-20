@@ -110,8 +110,9 @@ export const cmd_update = async ( { flags = {} } = {} ) => {
  */
 const update_self = async () => {
 
-    if( existsSync( join( BABYSIT_REPO_ROOT, `.git` ) ) ) return update_babysit_source()
+    // Compiled first: in a binary BABYSIT_REPO_ROOT resolves to /, and a host's /.git is not ours
     if( is_compiled_binary() ) return update_babysit_binary()
+    if( existsSync( join( BABYSIT_REPO_ROOT, `.git` ) ) ) return update_babysit_source()
 
     // Neither a checkout nor a recognisable compiled binary — most likely a
     // node-installed copy run via `node src/index.js` from a non-git dir, or

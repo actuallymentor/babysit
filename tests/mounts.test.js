@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
 
-import { MAX_MOUNTS, MOUNT_NAME, add_mount, agent_writable_roots, grant_id, mount_problem, remote_daemon, normalise_mount_names, protected_paths, read_mounts, remove_mount, requested_mounts, resolve_mounts, source_problem, target_problem } from '../src/mounts/store.js'
+import { MAX_MOUNTS, MOUNT_NAME, add_mount, agent_writable_roots, grant_id, mount_problem, remote_daemon, normalise_mount_names, protected_paths, code_root, read_mounts, remove_mount, requested_mounts, resolve_mounts, source_problem, target_problem } from '../src/mounts/store.js'
 import { MAX_MOUNTS as PROTOCOL_MAX_MOUNTS, MOUNT_NAME as PROTOCOL_MOUNT_NAME } from '../src/web_bridge/protocol.js'
 import { cmd_mounts } from '../src/cli/mounts.js'
 import { parse_args } from '../src/cli/parse.js'
@@ -110,9 +110,29 @@ describe( `named host mounts: definitions`, () => {
 describe( `named host mounts: protected paths`, () => {
 
     // 2.61.0 compiled binaries resolved their code root to / and refused every source
-    it( `never protects / itself`, () => {
-        expect( protected_paths() ).not.toContain( `/` )
-        expect( protected_paths( { sockets: [ `/` ] } ) ).not.toContain( `/` )
+    it( `a compiled binary has no code root; a source checkout has its repo root`, () => {
+        expect( code_root( `file:///$bunfs/root/babysit-linux-x64` ) ).toBeNull()
+        expect( code_root( `file:///$bunfs/root/src/mounts/store.js` ) ).toBeNull()
+        expect( code_root( `file:///opt/babysit/src/mounts/store.js` ) ).toBe( `/opt/babysit` )
+        expect( code_root( `file:///$bunfs-dev/babysit/src/mounts/store.js` ) ).toBe( `/$bunfs-dev/babysit` )
+        expect( code_root( `file:///src/store.js` ) ).toBeNull()
+    } )
+
+    it( `never protects / itself, still protects the binary's folder`, () => {
+        const paths = protected_paths()
+        expect( paths ).not.toContain( `/` )
+        expect( paths ).toContain( dirname( process.execPath ) )
+        expect( paths ).toContain( fileURLToPath( new URL( `../`, import.meta.url ) ).replace( /\/$/, `` ) )
+    } )
+
+    it( `accepts an ordinary folder outside the protected ones`, () => {
+        const folder = mkdtempSync( join( tmpdir(), `babysit-plain-` ) )
+        try {
+            expect( source_problem( folder ) ).toBeNull()
+            expect( source_problem( `/` ) ).toMatch( /cannot be \// )
+        } finally {
+            rmSync( folder, { recursive: true, force: true } )
+        }
     } )
 
 } )

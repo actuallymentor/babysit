@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.61.2 — 2026-12-20
+
+Release binaries report their version to the web; release builds are smoke-tested.
+
+### Fixed
+- Web: monitors started by a release binary now report their Babysit version (it was always blank, so the web could not tell an outdated monitor apart)
+- `babysit update` from a release binary always downloads the new release, even on a host whose `/` is a git repository
+- Named mounts: the folder a symlinked `babysit` binary really lives in is protected too
+
+### Changed
+- The release build runs the compiled Linux binary (`--version`, `mounts add/list/remove` and the refusals) before publishing
+
 ## 2.61.1 — 2026-12-20
 
 Named mounts work in the released binaries.
@@ -9,7 +21,7 @@ Named mounts work in the released binaries.
 
 ## 2.61.0 — 2026-12-20
 
-Named host mounts: offer host folders (e.g. a Samba share mounted on the host) to sessions by name. Web 0.86.0.
+Named host mounts: offer host folders (e.g. a Samba share mounted on the host) to sessions by name. Web 0.86.0. The release binaries refused every folder: use 2.61.1 or later.
 
 ### Added
 - `babysit mounts [list] | add NAME HOST_PATH [CONTAINER_PATH] [--read-only] | remove NAME`: definitions live as `mounts:` in `~/.babysitrc.yaml`, which no container sees; add/remove refuse inside a session, and a project `babysit.yaml` `mounts:` is ignored

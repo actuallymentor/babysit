@@ -25,6 +25,7 @@ import { CLOSE_CHECK_IDLE_MS, CLOSE_CHECK_MAX_TOKENS, CLOSE_CHECK_TIMEOUT_MS, cr
 import { create_titler } from './title.js'
 import { read_prefs, read_report_prompt } from '../web_host/prefs.js'
 import { mark_unread } from '../tmux/session.js'
+import pkg from '../../package.json' with { type: 'json' }
 
 /**
  * The monitor's thread side, one per live launch: readiness, the message
@@ -46,13 +47,8 @@ const MAX_JOURNAL_PUBLISH = 500
 // monitor, no resume under way) goes back to the repo for another thread
 const RECLAIM_AFTER_MS = 5 * 60_000
 
-const pkg_version = ( () => {
-    try {
-        return JSON.parse( readFileSync( new URL( `../../package.json`, import.meta.url ), `utf8` ) ).version
-    } catch {
-        return null
-    }
-} )()
+// Embedded at build time: a runtime read of ../../package.json is /package.json in compiled binaries
+const pkg_version = pkg.version ?? null
 
 // Stat-keyed cache for bridge state metadata read by threads_seen_in_repo().
 // Uses the same 50ms racy-mtime guard so rapid in-place test overwrites never collide.
