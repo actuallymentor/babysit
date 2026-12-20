@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
     ADMIN_ID, empty_user_form, folder_choices, forget_invite, granted_env_groups, granted_kinds, granted_mounts, granted_repos, invite_path_of,
     login_choices, merge_powers, merge_ref_of, normalize_grants, normalize_me, normalize_users, owner_label, owner_of, random_token,
-    recent_activity, sessions_by_owner, take_invite, toggle_name, user_form, user_form_error, user_request, visible_to,
+    recent_activity, sessions_by_owner, take_invite, invite_token, toggle_name, user_form, user_form_error, user_request, visible_to,
 } from '../src/modules/users.js'
 import { all_devices, device_count, toggle_devices } from '../src/modules/launch_options.js'
 import { validate_host_request } from '../server/protocol.js'
@@ -146,6 +146,34 @@ describe( `invite`, () => {
         assert.equal( take_invite( { hash: ``, pathname: `/invite` }, history, storage ), null )
         // Mangled: none, and a mangled hash never replaces nothing with junk
         assert.equal( take_invite( { hash: `#short`, pathname: `/invite` }, history, storage ), null )
+    } )
+
+    it( `keeps the generated key beside the invite until accepted, so a refresh sends the same one`, () => {
+        const history = { replaceState: () => {} }
+        const kept = new Map()
+        const storage = { getItem: key => kept.get( key ) ?? null, setItem: ( key, value ) => kept.set( key, value ), removeItem: key => kept.delete( key ) }
+        const invite = `abcdefghijklmnopqrstuvwxyz012345`
+
+        take_invite( { hash: `#${ invite }`, pathname: `/invite` }, history, storage )
+        const token = invite_token( storage )
+        assert.match( token, /^[A-Za-z0-9_-]{43}$/ )
+
+        // A refresh mid-accept: same invite, same key
+        take_invite( { hash: ``, pathname: `/invite` }, history, storage )
+        assert.equal( invite_token( storage ), token )
+        // The same link opened again keeps the key too
+        take_invite( { hash: `#${ invite }`, pathname: `/invite` }, history, storage )
+        assert.equal( invite_token( storage ), token )
+
+        // A different invite gets a fresh key
+        take_invite( { hash: `#${ invite.replace( `a`, `z` ) }`, pathname: `/invite` }, history, storage )
+        const second = invite_token( storage )
+        assert.notEqual( second, token )
+
+        // Accepted: both gone
+        forget_invite( storage )
+        assert.equal( kept.size, 0 )
+        assert.notEqual( invite_token( storage ), second )
     } )
 
     it( `finds the invite link only where the host puts it`, () => {

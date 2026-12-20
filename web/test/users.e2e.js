@@ -92,12 +92,16 @@ try {
         await page.waitForSelector( `input[aria-label="Your Babysit key"]` )
         assert.equal( await page.evaluate( () => window.location.hash ), `` )
 
-        // A refresh before sending keeps the link working (this tab holds it until accepted)
+        const first_token = await page.$eval( `input[aria-label="Your Babysit key"]`, input => input.value )
+
+        // A refresh before sending keeps the link working (this tab holds it until accepted),
+        // and the same key: the host may already have bound the invite to it
         await page.reload( { waitUntil: `networkidle2` } )
         await page.waitForSelector( `input[aria-label="Your Babysit key"]` )
         assert.equal( await page.evaluate( () => window.location.hash ), `` )
         const token = await page.$eval( `input[aria-label="Your Babysit key"]`, input => input.value )
         assert.match( token, /^[A-Za-z0-9_-]{43}$/ )
+        assert.equal( token, first_token, `a refresh keeps the key` )
         const body = await page.$eval( `main`, node => node.textContent )
         assert.ok( body.includes( `Save this in your password manager. It's your key to Babysit; it won't be shown again.` ), body )
 
@@ -109,6 +113,7 @@ try {
         assert.deepEqual( sent.body, { invite: FIXTURE_INVITE, token } )
         await page.waitForSelector( `[aria-label="Settings"]` )
         assert.equal( await page.evaluate( () => sessionStorage.getItem( `babysit-invite` ) ), null, `forgotten once accepted` )
+        assert.equal( await page.evaluate( () => sessionStorage.getItem( `babysit-invite-key` ) ), null, `its key too` )
 
         // Signed in, as Ada, on the board
         await page.waitForSelector( `[aria-label="Settings"]` )
@@ -243,6 +248,20 @@ try {
 
         // Listed as invited (the console reloads users once the host answers)
         await page.waitForSelector( `[data-user] [data-status="invited"]` )
+
+        // A new invite says the old key dies now (the host revokes it at once)
+        await click_text( page, `[data-user] button`, `New invite` )
+        await page.waitForSelector( `[data-confirm]` )
+        const warning = await page.$eval( `dialog[open]`, node => node.textContent )
+        assert.ok( warning.includes( `Their current key stops working right away` ), warning )
+        await page.click( `[data-confirm]` )
+        const reinvite = await posted( request => request.body?.kind === `user_save` && request.body.invite === true )
+        assert.equal( reinvite.body.profile.id, fixture.users[ 0 ].id )
+        await page.waitForSelector( `dialog input[aria-label="Invite link for Grace"]` )
+        await page.waitForFunction( () => document.querySelector( `dialog[open]` )?.textContent.includes( `Their old key no longer works.` ) )
+        assert.doesNotMatch( await page.$eval( `dialog[open]`, node => node.textContent ), /keeps working/ )
+        await click_text( page, `dialog button`, `Close` )
+        await page.waitForFunction( () => !document.querySelector( `dialog input[aria-label="Invite link for Grace"]` ) )
 
         // Disable asks first, saying what happens to their sessions
         await click_text( page, `[data-user] button`, `Disable` )

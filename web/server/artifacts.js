@@ -514,10 +514,16 @@ ${ body }
             // the Strict cookie never rides along and multi-page sites would
             // break. Those are pinned with frame-ancestors to Babysit's origin,
             // so a leaked key can't be framed by another site either.
-            if( page && !session_of( request ) ) {
-                const framed = [ `iframe`, `frame` ].includes( request.headers[ `sec-fetch-dest` ] )
-                if( !framed ) return redirect( request, response, 302, back, keyed )
-                return serve_file( request, response, { download, headers: artifact_headers( origin, { cors: true, framed_only: true } ), listed: artifact.paths, relative, root } )
+            if( page ) {
+                const session = session_of( request )
+                // The login opening a page must see the artifact too, not just
+                // any login: someone else's copied key looks like a missing page
+                if( session && !visible( session, artifact.owner ) ) return send( request, response, 404, `Not found`, keyed )
+                if( !session ) {
+                    const framed = [ `iframe`, `frame` ].includes( request.headers[ `sec-fetch-dest` ] )
+                    if( !framed ) return redirect( request, response, 302, back, keyed )
+                    return serve_file( request, response, { download, headers: artifact_headers( origin, { cors: true, framed_only: true } ), listed: artifact.paths, relative, root } )
+                }
             }
 
             return serve_file( request, response, { download, headers: keyed, listed: artifact.paths, relative, root } )

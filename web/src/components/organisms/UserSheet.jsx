@@ -296,6 +296,6 @@ export function InviteSheet( { user, request_id, close } ) {
         { !receipt && <Notice role="status">Waiting for the host…</Notice> }
         { receipt?.state === `failed` && <Notice $error role="alert">{ receipt.message || `The host refused it` }</Notice> }
         { receipt?.state === `done` && ( path ? <InviteLink name={ user.name } path={ path } /> : <Notice $warning>The host sent no invite link.</Notice> ) }
-        <Footer><span>{ receipt?.state === `done` ? `Their old key keeps working until they use this link.` : `` }</span><Button data-autofocus onClick={ close } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } />Close</Button></Footer>
+        <Footer><span>{ receipt?.state === `done` ? `Their old key no longer works. This link makes them a new one.` : `` }</span><Button data-autofocus onClick={ close } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } />Close</Button></Footer>
     </Sheet>
 }
