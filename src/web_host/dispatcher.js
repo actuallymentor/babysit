@@ -331,7 +331,7 @@ export const create_dispatcher = ( {
     // A thread's owner: its latest launch, else the owner its meta was born with
     // (a web launch writes it before the first launch record exists)
     const thread_owner = thread_id => {
-        const latest = thread_launches( thread_id, sessions() )[0]
+        const [ latest ] = thread_launches( thread_id, sessions() )
         if( latest ) return latest
         const meta = existsSync( thread_dir( thread_id, threads_root ) ) ? read_thread_meta( thread_id, { root: threads_root } ) : {}
         return meta.owner ? { owner: meta.owner } : null

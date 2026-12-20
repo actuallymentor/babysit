@@ -39,6 +39,17 @@ const real_or_null = path => {
 }
 
 /**
+ * Paths no folder grant may overlap: Babysit's control files and Docker
+ * sockets (protected_paths), and `~/.agents`, written as given and resolved.
+ * @param {Object} [options] - `{ home }`
+ * @returns {string[]}
+ */
+export const guarded_paths = ( { home = homedir() } = {} ) => {
+    const agents = join( home, `.agents` )
+    return [ ...new Set( [ ...protected_paths( { home } ), agents, real_or_null( agents ) ].filter( Boolean ) ) ]
+}
+
+/**
  * Why a set of grants can't be saved, or null. Folders must be exact
  * realpaths of existing folders inside the web roots, and may never hold
  * Babysit's own control files or `~/.agents` (shared read-only with every
@@ -80,17 +91,6 @@ export const grant_problem = ( grants, { roots, guarded = guarded_paths() } ) =>
 
     return null
 
-}
-
-/**
- * Paths no folder grant may overlap: Babysit's control files and Docker
- * sockets (protected_paths), and `~/.agents`, written as given and resolved.
- * @param {Object} [options] - `{ home }`
- * @returns {string[]}
- */
-export const guarded_paths = ( { home = homedir() } = {} ) => {
-    const agents = join( home, `.agents` )
-    return [ ...new Set( [ ...protected_paths( { home } ), agents, real_or_null( agents ) ].filter( Boolean ) ) ]
 }
 
 const checked_text = ( value, what, max ) => {
