@@ -623,8 +623,8 @@ export const cmd_fork = async ( cmd, {
         env_known: parent.env_known || null,
         // --dns wins in start; otherwise the fork resolves like its parent
         dns: parent.dns || null,
-        // --mounts wins in start; otherwise the fork binds the parent's named mounts
-        mounts: Array.isArray( parent.mounts ) ? parent.mounts : null,
+        // --mounts wins in start; otherwise the fork asks for what the parent asked for
+        mounts_wanted: [ parent.mounts_wanted, parent.mounts ].find( Array.isArray ) || null,
         // A writable share of a clone joins its family so prune keeps it
         join_clone_id: joins_clone ? parent_clone_id : null,
         clone_options: filesystem === `clone` ? { snapshot: true, tree: parent_clone } : null,

@@ -6,7 +6,8 @@ import { isMap, parseDocument } from 'yaml'
 
 import { docker_socket_candidates, resolve_docker_socket_path } from '../docker/run.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
-import { BABYSIT_DIR, GLOBAL_CONFIG_PATH } from '../utils/paths.js'
+import { list_stored_sessions } from '../sessions/store.js'
+import { AGENTS_DIR, BABYSIT_DIR, GLOBAL_CONFIG_PATH } from '../utils/paths.js'
 import { MAX_MOUNTS, MOUNT_NAME } from './names.js'
 
 export { MAX_MOUNTS, MOUNT_NAME, normalise_mount_names } from './names.js'
@@ -43,6 +44,9 @@ const RESERVED_ROOTS = [
 // Commas and quotes split docker's --mount CSV fields; controls never belong in a path
 const UNSAFE_PATH = /[,"\x00-\x1f\x7f]/
 
+// Native realpath: on macOS it returns the real casing, which the checks compare
+const realpath = path => realpathSync.native( path )
+
 const ENTRY_KEYS = [ `source`, `target`, `readonly`, `mountpoint` ]
 
 const expand_home = ( value, home ) => value === `~` ? home : value.startsWith( `~/` ) ? join( home, value.slice( 2 ) ) : value
@@ -69,7 +73,7 @@ const real_path = ( path, depth = 0 ) => {
     let current = normalize( path )
     for( ;; ) {
         try {
-            return join( realpathSync( current ), ...missing.reverse() )
+            return join( realpath( current ), ...missing.reverse() )
         } catch {
             // A dangling symlink still says where its file will be
             const link = depth < 8 && link_target( current )
@@ -118,11 +122,11 @@ const is_mounted = path => {
  */
 export const protected_paths = ( { home = homedir(), babysit_dir = BABYSIT_DIR, config_path = GLOBAL_CONFIG_PATH, sockets = [] } = {} ) => {
 
-    const runtime_dir = process.env.XDG_RUNTIME_DIR || ( process.getuid ? `/run/user/${ process.getuid() }` : null )
+    const runtime_dirs = [ process.env.XDG_RUNTIME_DIR, process.getuid && `/run/user/${ process.getuid() }` ].filter( Boolean )
     const known_sockets = [
         `/var/run/docker.sock`, `/run/docker.sock`,
         // Rootless Docker, Colima, and Docker Desktop on any platform
-        runtime_dir && join( runtime_dir, `docker.sock` ),
+        ...runtime_dirs.map( dir => join( dir, `docker.sock` ) ),
         join( home, `.colima` ),
         ...docker_socket_candidates( { home, platform: `darwin` } ),
         ...sockets,
@@ -171,7 +175,7 @@ export const source_problem = ( source, protect = {} ) => {
     for( const candidate of new Set( [ normalize( source ), real_path( source ) ] ) ) {
         if( candidate === sep ) return `source cannot be /`
         if( babysit_dirs.some( dir => within( candidate, dir ) ) ) return `source cannot be inside ${ babysit_dirs[0] }`
-        const held = guarded.find( path => within( path, candidate ) )
+        const held = guarded.find( path => overlap( path, candidate ) )
         if( held ) return `source cannot hold Babysit's control files or a Docker socket (${ held })`
     }
 
@@ -196,16 +200,18 @@ const parse_entry = ( name, value, home, protect ) => {
     if( unknown ) return fail( `unknown key ${ unknown }` )
     if( entry.readonly !== undefined && typeof entry.readonly !== `boolean` ) return fail( `readonly must be true or false` )
 
-    const source = typeof entry.source === `string` ? normalize( expand_home( entry.source.trim(), home ) ) : entry.source
+    // resolve() drops a trailing slash, so `/mnt/nas/` and `/mnt/nas` compare equal
+    const written = typeof entry.source === `string` ? expand_home( entry.source.trim(), home ) : entry.source
+    const source = typeof written === `string` && isAbsolute( written ) ? resolve( written ) : written
     const target = entry.target ?? `/mnt/${ name }`
     const problem = source_problem( source, protect ) || target_problem( target )
     if( problem ) return fail( problem )
 
     // The share the source lives on: absolute, and the source sits inside it
     const { mountpoint = null } = entry
-    if( mountpoint !== null && ( typeof mountpoint !== `string` || !isAbsolute( mountpoint ) || !within( source, normalize( mountpoint ) ) ) ) return fail( `mountpoint must be an absolute folder holding the source` )
+    if( mountpoint !== null && ( typeof mountpoint !== `string` || !isAbsolute( mountpoint ) || !within( source, resolve( mountpoint ) ) ) ) return fail( `mountpoint must be an absolute folder holding the source` )
 
-    return { mount: { name, source, target, readonly: entry.readonly === true, mountpoint: mountpoint && normalize( mountpoint ) } }
+    return { mount: { name, source, target, readonly: entry.readonly === true, mountpoint: mountpoint && resolve( mountpoint ) } }
 
 }
 
@@ -291,27 +297,38 @@ const write_text = ( path, text ) => {
 }
 
 /**
+ * Host folders a session can write: every stored session's workspace (and a
+ * clone's original) plus the shared ~/.agents. A source inside one could be
+ * swapped for a symlink between the last check and Docker binding it.
+ * @returns {string[]} Real paths
+ */
+export const agent_writable_roots = ( { sessions = list_stored_sessions } = {} ) => {
+    const listed = sessions().flatMap( session => [ session.workspace, session.clone_path && session.original_pwd ] )
+    return [ ...new Set( [ AGENTS_DIR, ...listed ].filter( path => typeof path === `string` && isAbsolute( path ) ).map( real_path ) ) ]
+}
+
+/**
  * Add or replace a named mount. The source must exist as a folder now; when
  * it lives on a share, that share's mountpoint is recorded so later starts
  * refuse it unmounted. Comments and every other key in the file survive.
  * @param {Object} mount - { name, source, target?, readonly? }
- * @param {Object} [options] - path, home, cwd, babysit_dir seams
+ * @param {Object} [options] - path, home, cwd, babysit_dir, writable_roots seams
  * @returns {Object} The stored definition
  */
-export const add_mount = ( { name, source, target = null, readonly = false }, { path = GLOBAL_CONFIG_PATH, home = homedir(), cwd = process.cwd(), babysit_dir = BABYSIT_DIR } = {} ) => {
+export const add_mount = ( { name, source, target = null, readonly = false }, { path = GLOBAL_CONFIG_PATH, home = homedir(), cwd = process.cwd(), babysit_dir = BABYSIT_DIR, writable_roots = agent_writable_roots } = {} ) => {
 
     if( !MOUNT_NAME.test( name || `` ) ) throw new Error( `Mount names are lowercase letters, digits, - and _ (max 32): ${ name }` )
 
     let real
     try {
-        real = realpathSync( resolve( cwd, expand_home( String( source || `` ).trim(), home ) ) )
+        real = realpath( resolve( cwd, expand_home( String( source || `` ).trim(), home ) ) )
     } catch {
         throw new Error( `No such folder: ${ source }` )
     }
     if( !statSync( real ).isDirectory() ) throw new Error( `Not a folder: ${ source }` )
 
     const mountpoint = mount_root( real )
-    const entry = { source: real, ...target && { target }, ...readonly && { readonly: true }, ...mountpoint && { mountpoint } }
+    const entry = { source: real, ...target !== null && target !== undefined && { target }, ...readonly && { readonly: true }, ...mountpoint && { mountpoint } }
 
     const document = read_document( path )
     if( document.has( `mounts` ) && !isMap( document.get( `mounts` ) ) ) throw new Error( `mounts: in ${ path } is not a mapping; fix it by hand first` )
@@ -324,10 +341,15 @@ export const add_mount = ( { name, source, target = null, readonly = false }, { 
     // The same rules as every read: a problem this edit adds refuses it
     const after = validate_mounts( document.toJSON().mounts, options )
     const added = after.problems.find( problem => !before.problems.includes( problem ) )
-    if( added ) throw new Error( added )
+    const saved = after.mounts.find( mount => mount.name === name )
+    if( added || !saved ) throw new Error( added || after.problems.find( problem => problem.startsWith( `mounts.${ name }:` ) ) || after.problems[0] || `mounts.${ name } could not be saved` )
+
+    // The folders sessions can write are refused too, with the reason, before anything is saved
+    const inside = writable_roots().find( root => real !== root && within( real, root ) )
+    if( inside ) throw new Error( `${ real } sits inside ${ inside }, which sessions can write; offer a folder outside it` )
 
     write_text( path, document.toString() )
-    return after.mounts.find( mount => mount.name === name )
+    return saved
 
 }
 
@@ -359,16 +381,50 @@ export const remove_mount = ( name, { path = GLOBAL_CONFIG_PATH } = {} ) => {
 export const requested_mounts = ( flags = {}, { stored = null, fork = null } = {} ) => {
     if( Array.isArray( flags.mounts ) ) return { names: flags.mounts, explicit: true }
     const inherited = [ stored, fork ].map( record => record?.mounts_wanted ?? record?.mounts ).find( Array.isArray ) || []
-    return { names: inherited.filter( name => MOUNT_NAME.test( name ) ), explicit: false }
+    return { names: [ ...new Set( inherited.filter( name => MOUNT_NAME.test( name ) ) ) ], explicit: false }
 }
 
 /**
- * A stable, path-free id for what a mount grants, so thread privilege
- * compares folders, not names a person may redefine.
+ * A path-free id for the folder a mount grants, so thread privilege compares
+ * folders, not names a person may redefine. Device and inode are in it: a
+ * different share mounted at the same path is a different grant.
  * @param {string} source - Real host path
  * @returns {string}
  */
-export const grant_id = source => createHash( `sha256` ).update( source ).digest( `hex` ).slice( 0, 16 )
+export const grant_id = source => {
+    const { dev, ino } = statSync( source )
+    return createHash( `sha256` ).update( `${ source }\0${ dev }:${ ino }` ).digest( `hex` ).slice( 0, 16 )
+}
+
+/**
+ * Why a defined mount cannot be bound right now, or null. The one health
+ * check behind launches and `babysit mounts list`.
+ * @param {Object} mount - A read_mounts definition
+ * @param {Object} [options]
+ * @param {Object} [options.protect] - protected_paths options
+ * @param {string[]} [options.writable] - agent_writable_roots
+ * @returns {string|null}
+ */
+export const mount_problem = ( mount, { protect = {}, writable = [] } = {} ) => {
+
+    // A symlink swapped into the path since `add` is refused, not followed
+    let real
+    try {
+        real = realpath( mount.source )
+    } catch {
+        return `${ mount.source } does not exist`
+    }
+    if( real !== mount.source ) return `${ mount.source } now points to ${ real }; check it and re-add the mount`
+    if( !statSync( real ).isDirectory() ) return `${ mount.source } is not a folder`
+    if( mount.mountpoint && !is_mounted( mount.mountpoint ) ) return `${ mount.mountpoint } is not mounted on the host`
+
+    // Strictly inside: a session cannot replace its own bind root, only what is under it
+    const inside = writable.find( root => real !== root && within( real, root ) )
+    if( inside ) return `${ mount.source } sits inside ${ inside }, which sessions can write`
+
+    return source_problem( real, protect )
+
+}
 
 /**
  * Resolve names to bind mounts, checked against the host as it is now.
@@ -382,10 +438,11 @@ export const grant_id = source => createHash( `sha256` ).update( source ).digest
  * @param {boolean} [options.nested=false] - Launched from inside a session container
  * @param {Function} [options.read=read_mounts] - Definitions seam
  * @param {Object} [options.protect] - protected_paths options
+ * @param {Function} [options.writable_roots=agent_writable_roots] - Folders sessions can write
  * @param {Function} [options.warn] - Warning sink for dropped mounts
  * @returns {{ name: string, source: string, target: string, readonly: boolean, grant: string }[]}
  */
-export const resolve_mounts = ( names, { explicit = true, workspaces = [], nested = false, read = read_mounts, protect = {}, warn = () => {} } = {} ) => {
+export const resolve_mounts = ( names, { explicit = true, workspaces = [], nested = false, read = read_mounts, protect = {}, writable_roots = agent_writable_roots, warn = () => {} } = {} ) => {
 
     if( !names.length ) return []
 
@@ -398,23 +455,16 @@ export const resolve_mounts = ( names, { explicit = true, workspaces = [], neste
 
     // A workspace holding Babysit's config would let the agent rewrite the definitions
     const exposed = workspaces.filter( Boolean ).map( real_path ).find( workspace => guarded.some( path => within( path, workspace ) ) )
+    // Every check here reads this machine's disk; a remote daemon would bind its own
+    const remote = /^(tcp|ssh|https?):/.test( process.env.DOCKER_HOST || `` )
+    const writable = writable_roots()
 
     const problem_of = mount => {
         if( nested ) return `named mounts are bound by host launches only`
+        if( remote ) return `named mounts need a local Docker daemon (DOCKER_HOST is ${ process.env.DOCKER_HOST })`
         if( exposed ) return `${ exposed } holds Babysit's config, so its sessions get no named mounts`
-        if( !mount ) return problems[0] || `no such mount (babysit mounts list)`
-
-        // A symlink swapped into the path since `add` is refused, not followed
-        let real
-        try {
-            real = realpathSync( mount.source )
-        } catch {
-            return `${ mount.source } does not exist`
-        }
-        if( real !== mount.source ) return `${ mount.source } now points to ${ real }; check it and re-add the mount`
-        if( !statSync( real ).isDirectory() ) return `${ mount.source } is not a folder`
-        if( mount.mountpoint && !is_mounted( mount.mountpoint ) ) return `${ mount.mountpoint } is not mounted on the host`
-        return source_problem( real, { ...protect, sockets } )
+        if( !mount ) return problems.length ? `no such mount (~/.babysitrc.yaml has problems: babysit mounts list)` : `no such mount (babysit mounts list)`
+        return mount_problem( mount, { protect: { ...protect, sockets }, writable } )
     }
 
     const resolved = []

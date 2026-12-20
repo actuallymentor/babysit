@@ -1379,16 +1379,16 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     mode.dns = resolve_dns( flags, { stored: stored_resume_session, fork: cmd.fork } )
     // Named host mounts: picked names must all bind; inherited ones that no longer can are dropped.
     // A sandbox stays empty unless asked: a fork into one leaves the parent's mounts behind
+    // Checked here first so a bad pick fails before any clone work; bound after the workspace is final
     const wanted_mounts = requested_mounts( flags, { stored: stored_resume_session, fork: cmd.fork } )
-    if( mode.sandbox && !wanted_mounts.explicit ) wanted_mounts.names = []
-    mode.mounts_wanted = mode.host ? [] : wanted_mounts.names
-    mode.host_mounts = mode.host ? [] : resolve_mounts( mode.mounts_wanted, {
+    const sandbox_fork = mode.sandbox && cmd.fork && !stored_resume_session && !wanted_mounts.explicit
+    mode.mounts_wanted = mode.host || sandbox_fork ? [] : wanted_mounts.names
+    const mount_options = {
         explicit: wanted_mounts.explicit,
         nested: detect_mode() === `container` || process.env.BABYSIT_DOCKER === `1` || Boolean( process.env.BABYSIT_HOST_WORKSPACE ),
         warn: message => log.warn( message ),
-    } )
-        // Mudbox is read-only all the way down
-        .map( mount => mode.mudbox ? { ...mount, readonly: true } : mount )
+    }
+    if( wanted_mounts.explicit && mode.mounts_wanted.length ) resolve_mounts( mode.mounts_wanted, mount_options )
     const exclude_warning = env_exclude_warning( flags, { env_picks: cmd.env_picks, groups: rc_groups, host: mode.host } )
     if( exclude_warning ) log.warn( exclude_warning )
     // Host-side discovery (credentials, Claude login) never sees excluded variables
@@ -1603,6 +1603,10 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     const fork_launch = cmd.fork ? await cmd.fork.prepare( { workspace, mode, clone_branch } ) : null
 
     if( workspace !== original_workspace ) refuse_host_settings( workspace )
+
+    // Named mounts against the final workspace (a sandbox binds none); mudbox is read-only all the way down
+    mode.host_mounts = resolve_mounts( mode.mounts_wanted, { ...mount_options, workspaces: mode.sandbox ? [] : [ workspace, original_mount ] } )
+        .map( mount => mode.mudbox ? { ...mount, readonly: true } : mount )
 
     // One thread spans every resume, restart and recovery of a conversation;
     // forks start their own. Web state (journal, queue, pins) keys on it.
@@ -1978,9 +1982,13 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
 
     // Named mounts once more, right before Docker binds them: the workspace is
     // final now, and anything swapped in since the first check refuses the start
+    // (Docker takes a path, so a window remains until it binds; sources inside
+    // folders sessions can write are refused for that reason)
     if( mode.host_mounts.length ) {
-        const rechecked = resolve_mounts( mode.host_mounts.map( mount => mount.name ), { workspaces: [ workspace, launch.original_mount ] } )
-        if( rechecked.some( ( mount, index ) => mount.grant !== mode.host_mounts[ index ].grant ) ) throw new Error( `A named mount changed during the launch; start again` )
+        const rechecked = resolve_mounts( mode.host_mounts.map( mount => mount.name ), { workspaces: mode.sandbox ? [] : [ workspace, launch.original_mount ] } )
+            .map( mount => mode.mudbox ? { ...mount, readonly: true } : mount )
+        const same = ( mount, index ) => [ `grant`, `target`, `readonly` ].every( key => mount[ key ] === mode.host_mounts[ index ][ key ] )
+        if( !rechecked.every( same ) ) throw new Error( `A named mount changed during the launch; start again` )
     }
 
     launch.startup_status?.set( `preparing container` )

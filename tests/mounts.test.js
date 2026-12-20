@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { fileURLToPath } from 'url'
@@ -25,7 +25,7 @@ beforeEach( () => {
     share = join( root, `share` )
     mkdirSync( babysit_dir, { recursive: true } )
     mkdirSync( share )
-    store = { path: config, home, babysit_dir, cwd: root }
+    store = { path: config, home, babysit_dir, cwd: root, writable_roots: () => [] }
 } )
 
 afterEach( () => rmSync( root, { recursive: true, force: true } ) )
@@ -111,6 +111,7 @@ describe( `named host mounts: launches`, () => {
 
     const read = () => read_mounts( store )
     const protect = () => ( { home, babysit_dir, config_path: config, sockets: [] } )
+    const isolated = { writable_roots: () => [] }
 
     it( `parses --mounts; empty means none and absent means inherit`, () => {
         expect( parse_args( [ `claude`, `--mounts`, `nas,media` ] ).flags.mounts ).toEqual( [ `nas`, `media` ] )
@@ -130,19 +131,19 @@ describe( `named host mounts: launches`, () => {
 
     it( `refuses an unknown or missing pick, drops an inherited one with a warning`, () => {
         add_mount( { name: `nas`, source: share }, store )
-        expect( resolve_mounts( [ `nas` ], { read, protect: protect() } ) ).toEqual( [ { name: `nas`, source: share, target: `/mnt/nas`, readonly: false, grant: grant_id( share ) } ] )
-        expect( () => resolve_mounts( [ `nope` ], { read, protect: protect() } ) ).toThrow( /Mount nope: no such mount/ )
+        expect( resolve_mounts( [ `nas` ], { read, protect: protect(), ...isolated } ) ).toEqual( [ { name: `nas`, source: share, target: `/mnt/nas`, readonly: false, grant: grant_id( share ) } ] )
+        expect( () => resolve_mounts( [ `nope` ], { read, protect: protect(), ...isolated } ) ).toThrow( /Mount nope: no such mount/ )
 
         rmSync( share, { recursive: true } )
-        expect( () => resolve_mounts( [ `nas` ], { read, protect: protect() } ) ).toThrow( /does not exist/ )
+        expect( () => resolve_mounts( [ `nas` ], { read, protect: protect(), ...isolated } ) ).toThrow( /does not exist/ )
         const warnings = []
-        expect( resolve_mounts( [ `nas` ], { read, protect: protect(), explicit: false, warn: line => warnings.push( line ) } ) ).toEqual( [] )
+        expect( resolve_mounts( [ `nas` ], { read, protect: protect(), ...isolated, explicit: false, warn: line => warnings.push( line ) } ) ).toEqual( [] )
         expect( warnings[0] ).toMatch( /starting without it/ )
     } )
 
     it( `refuses a source re-pointed since add, an unmounted share, nested launches and exposed workspaces`, () => {
         add_mount( { name: `nas`, source: share }, store )
-        const options = { read, protect: protect() }
+        const options = { read, protect: protect(), ...isolated }
 
         // Swap the folder for a symlink to somewhere else
         mkdirSync( join( root, `secret` ) )
@@ -160,6 +161,24 @@ describe( `named host mounts: launches`, () => {
         expect( () => resolve_mounts( [ `nas` ], { ...options, nested: true } ) ).toThrow( /host launches only/ )
         expect( () => resolve_mounts( [ `nas` ], { ...options, workspaces: [ home ] } ) ).toThrow( /holds Babysit's config/ )
         expect( resolve_mounts( [ `nas` ], { ...options, workspaces: [ root + `/elsewhere` ] } ) ).toHaveLength( 1 )
+
+        // A source inside a folder sessions can write could be swapped before Docker binds it
+        expect( () => resolve_mounts( [ `nas` ], { ...options, writable_roots: () => [ root ] } ) ).toThrow( /which sessions can write/ )
+        expect( resolve_mounts( [ `nas` ], { ...options, writable_roots: () => [ share ] } ) ).toHaveLength( 1 )
+        expect( () => add_mount( { name: `nas`, source: share }, { ...store, writable_roots: () => [ root ] } ) ).toThrow( /which sessions can write/ )
+
+        // A hand-written trailing slash is the same folder
+        writeFileSync( config, `mounts:\n  nas: ${ share }/\n` )
+        expect( resolve_mounts( [ `nas` ], options )[0].source ).toBe( share )
+    } )
+
+    it( `grants change with the folder behind a path`, () => {
+        const before = grant_id( share )
+        // Another folder now answers at the same path (a different share mounted there)
+        mkdirSync( join( root, `other` ) )
+        renameSync( share, join( root, `old` ) )
+        renameSync( join( root, `other` ), share )
+        expect( grant_id( share ) ).not.toBe( before )
     } )
 
     it( `binds with --mount so a vanished source fails instead of being created`, () => {
@@ -208,6 +227,8 @@ describe( `named host mounts: web and threads`, () => {
         // Pre-mount stamps carry no list: they hold none; an unclear target level reads as writable
         expect( message_refusal( { host: false }, target ) ).toBe( `mounts` )
         expect( message_refusal( privilege_of( { modifiers: [], mount_grants: [ { id: `aaaa`, readonly: true } ] } ), { modifiers: [], mount_grants: [ { id: `aaaa` } ] } ) ).toBe( `mounts` )
+        // Names without matching grants on the target fail closed
+        expect( message_refusal( privilege_of( { modifiers: [], mount_grants: [ { id: `aaaa`, readonly: false } ] } ), { modifiers: [], mounts: [ `nas`, `x` ], mount_grants: [ { id: `aaaa`, readonly: false } ] } ) ).toBe( `mounts` )
     } )
 
     it( `the protocol and store agree on names`, () => {

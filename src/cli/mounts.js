@@ -1,6 +1,4 @@
-import { existsSync } from 'fs'
-
-import { add_mount, read_mounts, remove_mount } from '../mounts/store.js'
+import { add_mount, agent_writable_roots, mount_problem, read_mounts, remove_mount } from '../mounts/store.js'
 import { detect_mode } from '../utils/platform.js'
 
 /**
@@ -21,7 +19,9 @@ export const cmd_mounts = ( cmd, { print = console.log, mode = detect_mode(), st
     }
 
     if( verb === `add` ) {
-        const mount = add_mount( { name, source: cmd.mount_source, target: cmd.mount_target, readonly: cmd.flags.read_only === true }, store )
+        // A repeated --read-only parses as a list; any true counts
+        const readonly = [ cmd.flags.read_only ].flat().some( value => value === true || value === `true` )
+        const mount = add_mount( { name, source: cmd.mount_source, target: cmd.mount_target, readonly }, store )
         print( `Added ${ mount.name }: ${ mount.source } → ${ mount.target }${ mount.readonly ? ` (read-only)` : `` }` )
         print( `Pick it with --mounts ${ mount.name } or the Mounts chips in the web's new-thread sheet.` )
         return 0
@@ -40,10 +40,12 @@ export const cmd_mounts = ( cmd, { print = console.log, mode = detect_mode(), st
         return problems.length ? 1 : 0
     }
 
+    // The launch's own health check, so list never calls healthy what a start refuses
+    const writable = agent_writable_roots()
     const width = Math.max( ...mounts.map( mount => mount.name.length ) )
     for( const mount of mounts ) {
-        const flags = [ mount.readonly && `read-only`, !existsSync( mount.source ) && `missing on host` ].filter( Boolean )
-        print( `${ mount.name.padEnd( width ) }  ${ mount.source } → ${ mount.target }${ flags.length ? `  (${ flags.join( `, ` ) })` : `` }` )
+        const notes = [ mount.readonly && `read-only`, mount_problem( mount, { writable } ) ].filter( Boolean )
+        print( `${ mount.name.padEnd( width ) }  ${ mount.source } → ${ mount.target }${ notes.length ? `  (${ notes.join( `; ` ) })` : `` }` )
     }
     return problems.length ? 1 : 0
 

@@ -131,11 +131,12 @@ babysit claude --mounts nas,media                # or the chips in the web's New
 ```
 
 - Defined **on the host only**: stored as `mounts:` in `~/.babysitrc.yaml` (hand-editable), which no container sees. `babysit mounts add|remove` refuses inside a session; a project `babysit.yaml` `mounts:` is ignored. Launches and the web only pick names
-- Source: an existing folder, stored as its realpath; never `/`, nor anything holding `~/.babysit`, `~/.babysitrc(.yaml)`, the web bridge or a Docker socket. Sources and targets may not overlap. Target: default `/mnt/NAME`; not under `/workspace`, `/home`, `/etc`, `/usr` or other system paths
+- Source: an existing folder, stored as its realpath; never `/`, nor anything holding (or inside) `~/.babysit`, `~/.babysitrc(.yaml)`, the web bridge or a Docker socket, nor a folder inside a session workspace or `~/.agents` (an agent there could swap it for a symlink). Sources and targets may not overlap. Target: default `/mnt/NAME`; not under `/workspace`, `/home`, `/etc`, `/usr` or other system paths
 - Every start re-checks: the source still resolves to itself (a symlink swapped in is refused), and a source on a share (`mountpoint`, recorded by `add`) is still mounted, so an unmounted share never binds the empty local folder. Checked again right before `docker create`
 - Resume, restart, recovery and forks ask for the same names again; one that can't bind now is skipped with a warning and comes back once it can. An explicit pick that can't bind refuses the start (a web restart refuses before closing)
-- `--mudbox` binds them read-only; a fork into `--sandbox` leaves them behind unless `--mounts` asks. Never from a nested (`--docker`) launch, `--host`, or a workspace that holds Babysit's config (e.g. launched from `~`)
-- Thread messages: a session may only message one whose folders it also binds, writable where the target's are
+- `--mudbox` binds them read-only; a fork into `--sandbox` leaves them behind unless `--mounts` asks. Never from a nested (`--docker`) launch, `--host`, a remote `DOCKER_HOST`, or a workspace that holds Babysit's config (e.g. launched from `~`)
+- Thread messages: a session may only message one whose folders it also binds (same folder identity, not just name), writable where the target's are
+- Change them on a running session with the web's Restart sheet, or exit and `babysit resume ID --mounts …`
 
 ```yaml
 mounts:

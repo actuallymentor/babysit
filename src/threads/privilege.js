@@ -45,9 +45,13 @@ export const stored_approval_bypass = ( record, { legacy_fail_closed = false } =
 
 // Named mount grants: `{ id, readonly }` per bound folder. An unclear access level
 // reads as less for a sender and as more for a target (both fail closed)
-const grants_of = ( record, target ) => Array.isArray( record?.mount_grants )
-    ? record.mount_grants.filter( grant => typeof grant?.id === `string` ).map( ( { id, readonly } ) => ( { id, readonly: target ? readonly === true : readonly !== false } ) )
-    : []
+const grants_of = ( record, target ) => {
+    const listed = Array.isArray( record?.mount_grants ) ? record.mount_grants : []
+    const grants = listed.filter( grant => typeof grant?.id === `string` ).map( ( { id, readonly } ) => ( { id, readonly: target ? readonly === true : readonly !== false } ) )
+    // A target that names mounts its grants don't account for holds one nobody matches
+    const unaccounted = target && Array.isArray( record?.mounts ) && record.mounts.length > grants.length
+    return unaccounted ? [ ...grants, { id: `\0unknown`, readonly: false } ] : grants
+}
 
 // YOLO: the modifier or a passthrough approval bypass
 const runs_yolo = ( record, legacy_fail_closed ) => Boolean( record?.modifiers?.includes( `yolo` ) )

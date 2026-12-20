@@ -319,7 +319,7 @@ export const cmd_resume = async ( cmd, options = {} ) => {
 
             // Named mounts are container binds, fixed at start
             if( Array.isArray( flags.mounts ) ) {
-                throw new Error( `--mounts cannot be applied to an already-running session; use babysit restart ${ session.babysit_id } (or the web's Restart sheet) to change them.` )
+                throw new Error( `--mounts cannot be applied to an already-running session; change them in the web's Restart sheet, or exit it and babysit resume ${ session.babysit_id } --mounts …` )
             }
 
             // The running container already sourced its ~/.babysitrc

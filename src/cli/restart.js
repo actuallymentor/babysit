@@ -144,7 +144,10 @@ const restart_session = async ( session, { force = false, detach = false, accoun
     launch_environment = use_launch_environment,
     print = console.log,
     transcripts = transcript_mounts,
-    mounts = names => resolve_mounts( names ),
+    // The same checks the relaunch makes, against the session's own workspace
+    mounts = ( names, { workspace, clone_path, original_pwd, modifiers = [] } ) => resolve_mounts( names, {
+        workspaces: modifiers.includes( `sandbox` ) ? [] : [ workspace, clone_path && original_pwd ],
+    } ),
 } = {} ) => {
 
     assert_restartable( session, { force, account } )
@@ -156,7 +159,7 @@ const restart_session = async ( session, { force = false, detach = false, accoun
     }
 
     // Picked mounts must all bind; refused here, while the session still runs
-    if( Array.isArray( modes?.mounts ) && session_runtime( session ) !== `host` ) mounts( modes.mounts )
+    if( Array.isArray( modes?.mounts ) && session_runtime( session ) !== `host` ) mounts( modes.mounts, session )
 
     // Slow Docker work first, so the pane check sits right before the close. Host has no image.
     const host = session_runtime( session ) === `host`
