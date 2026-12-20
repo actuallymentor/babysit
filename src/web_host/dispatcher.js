@@ -26,9 +26,11 @@ import { rename_thread, thread_launches } from './rename.js'
 import { create_request_claimer, read_claimed_request } from './requests.js'
 import { create_project } from './new_project.js'
 import { merge_branch_into_source, user_namespace } from './merge_branch.js'
+import { stored_launch_options } from './stored_launch.js'
+import { list_claude_accounts } from '../cli/claude_accounts.js'
 import { add_login, save_user_profile, set_user_disabled } from './users.js'
 import { KIND_POLICY, assert_kind_allowed, launch_refusal } from '../users/grants.js'
-import { USERS_DIR, prefs_path_for } from '../users/files.js'
+import { USERS_DIR, prefs_path_for, user_accounts_path } from '../users/files.js'
 import { count_running_launches, disable_effects } from '../users/sessions.js'
 import { ADMIN_ID, accept_invite, find_user, is_admin, owner_of, users_path } from '../users/store.js'
 import { log } from '../utils/log.js'
@@ -133,6 +135,8 @@ export const create_dispatcher = ( {
     accounts_path = null,
     merge = merge_branch_into_source,
     guarded = undefined,
+    // Claude logins a colleague may pick: their own plus the host's they hold a grant for
+    colleague_accounts = null,
 } = {} ) => {
 
     const ops_dir = join( host_root, `ops` )
@@ -408,6 +412,18 @@ export const create_dispatcher = ( {
         if( message ) refuse( message )
     }
 
+    const accounts_of = colleague_accounts || ( user => list_claude_accounts( {
+        owner: user.id,
+        find: () => user,
+        user_path: user_accounts_path( user.id, users_root ),
+        ...accounts_path && { path: accounts_path },
+    } ).map( account => account.name ) )
+
+    // A colleague picks only Claude logins they hold, checked before anything closes
+    const refuse_account = ( user, account ) => {
+        if( user && account && !accounts_of( user ).includes( account ) ) refuse( `No grant for the ${ account } login` )
+    }
+
     /**
      * A disabled colleague's work stops (src/users/sessions.js, shared with
      * `babysit web user disable`): queues paused, wakes cleared, and every
@@ -441,6 +457,7 @@ export const create_dispatcher = ( {
             const repo = request.project ? new_project( request ) : find_repo( request.repo_key )
             const workspace = authorized( repo.path )
             if( user ) await refuse_powers( user, request, workspace, { count: true } )
+            refuse_account( user, request.account )
 
             // Live, never the catalog's cached kind: the folder may have gained or lost repos
             if( request.clone ) {
@@ -494,6 +511,7 @@ export const create_dispatcher = ( {
             const workspace = authorized( session_original_workspace( parent ) )
             // The parent's restricted mode is only the default: launch may pick regular as well
             if( user ) await refuse_powers( user, request, workspace, { count: true } )
+            refuse_account( user, request.account )
             const parent_mode = [ `sandbox`, `mudbox` ].find( name => parent.modifiers?.includes( name ) )
             const mode = request.mode || parent_mode || `regular`
 
@@ -553,7 +571,14 @@ export const create_dispatcher = ( {
         case `account`: {
             const session = load_exact( request.babysit_id, load )
             const workspace = authorized( session_original_workspace( session ) )
-            if( user && request.kind === `restart` ) await refuse_powers( user, request, workspace )
+            // A colleague's restart is checked as the launch it will really make: the stored
+            // switches, ports and mounts with the sheet's picks on top. A revoked grant refuses
+            // here, before the child closes a session that could never come back
+            if( user && request.kind === `restart` ) {
+                const effective = { ...stored_launch_options( session ), ...pick( request, [ `mode`, ...RESTART_SWITCHES, `ports`, `mounts` ] ) }
+                await refuse_powers( user, effective, workspace )
+            }
+            refuse_account( user, request.account )
             if( request.kind === `account` && !has_accounts( session.agent ) ) refuse( `${ session.agent } sessions have no subscription accounts` )
             // Options picked in the restart sheet; absent keys keep the session's own
             const options = request.kind === `restart` ? pick( request, [ `mode`, ...RESTART_SWITCHES, `ports`, `env_exclude`, `mounts`, `dns` ] ) : {}

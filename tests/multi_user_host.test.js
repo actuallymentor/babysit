@@ -6,7 +6,7 @@ import { join } from 'path'
 
 import { add_ask, claim_deliveries, read_asks, repo_key_for, respond_ask } from '../src/asks/store.js'
 import { mutate_artifact_index } from '../src/artifacts/store.js'
-import { read_account_registry } from '../src/cli/claude_accounts.js'
+import { read_account_registry, save_account } from '../src/cli/claude_accounts.js'
 import { read_archived, archive_thread, schedule_wake } from '../src/threads/archive.js'
 import { read_thread_meta } from '../src/threads/journal.js'
 import { mutate_queue, read_queue } from '../src/threads/queue.js'
@@ -206,6 +206,30 @@ describe( `dispatcher grant checks`, () => {
         world.send( { kind: `launch`, agent: `claude`, repo_key: repo_key_for( world.repo ), user: ADA }, 2 )
         await world.settle()
         expect( world.receipt( 2 ).message ).toContain( `limit of 1` )
+    } )
+
+    it( `refuses a restart the effective launch can't make, before any close is spawned`, async () => {
+        const world = make_world()
+        // Ada had adb when she launched; the admin revoked it since (her grants hold no devices)
+        world.sessions.push( { babysit_id: `ada-1`, agent: `claude`, original_pwd: world.repo, tmux_session: `t-ada`, owner: ADA, modifiers: [ `yolo`, `adb` ], agent_session_id: `conv` } )
+        world.live_state( `ada-1`, `e1` )
+
+        world.send( { kind: `restart`, babysit_id: `ada-1`, epoch: `e1`, user: ADA }, 1 )
+        world.send( { kind: `restart`, babysit_id: `ada-1`, epoch: `e1`, account: `work`, adb: false, user: ADA }, 2 )
+        world.send( { kind: `fork`, babysit_id: `ada-1`, epoch: `e1`, agent: `claude`, account: `work`, user: ADA }, 3 )
+        await world.settle()
+
+        expect( world.receipt( 1 ) ).toMatchObject( { state: `failed`, message: `No grant for adb devices` } )
+        expect( world.receipt( 2 ) ).toMatchObject( { state: `failed`, message: `No grant for the work login` } )
+        expect( world.receipt( 3 ) ).toMatchObject( { state: `failed`, message: `No grant for the work login` } )
+        expect( world.ops ).toEqual( [] )
+
+        // Turning the revoked switch off in the sheet, with a login she holds, restarts
+        save_account( `mine`, `sk-ant-oat01-${ `a`.repeat( 80 ) }`, { path: user_accounts_path( ADA, world.users_root ) } )
+        world.send( { kind: `restart`, babysit_id: `ada-1`, epoch: `e1`, adb: false, account: `mine`, user: ADA }, 4 )
+        await world.settle()
+        expect( world.receipt( 4 ).state ).toBe( `done` )
+        expect( world.ops ).toEqual( [ expect.objectContaining( { kind: `restart`, babysit_id: `ada-1`, account: `mine`, options: { adb: false } } ) ] )
     } )
 
     it( `checks asks, artifacts and public links by their owner`, async () => {

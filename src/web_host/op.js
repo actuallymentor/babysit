@@ -4,7 +4,6 @@ import { basename, dirname, isAbsolute, resolve } from 'path'
 import { restart_modes, restart_refusal } from '../cli/launcher.js'
 import { host_conflicts } from '../modes/host.js'
 import { parse_args } from '../cli/parse.js'
-import { flags_from_modifiers } from '../cli/registry.js'
 import { cmd_start } from '../cli/start.js'
 import { cmd_fork } from '../cli/fork.js'
 import { get_agent } from '../agents/index.js'
@@ -28,6 +27,7 @@ import {
     LAUNCH_SWITCHES,
 } from '../web_bridge/protocol.js'
 import { authorize_workspace, read_web_roots } from './authorize.js'
+import { stored_launch_options } from './stored_launch.js'
 import { drop_snooze } from './prefs.js'
 import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
 
@@ -108,13 +108,13 @@ export const launch_argv = op => [
  */
 export const restart_options_modes = ( session, options ) => {
 
-    const current = flags_from_modifiers( session.modifiers )
-    const host_runtime = Boolean( current.host )
+    // No mounts: unless the sheet sends them, resume resolves the stored ones (requested_mounts)
+    const stored = stored_launch_options( session )
+    delete stored.mounts
+    const host_runtime = Boolean( stored.host )
     const base = {
         agent: session.agent,
-        mode: current.sandbox ? `sandbox` : current.mudbox ? `mudbox` : `regular`,
-        ...Object.fromEntries( LAUNCH_SWITCHES.map( flag => [ flag, Boolean( current[ flag ] ) ] ) ),
-        ports: Array.isArray( session.ports ) ? session.ports : [],
+        ...stored,
         // No env_exclude: unless the sheet sends one, resume resolves the stored list
         // plus groups added since launch (a new default-off key stays out)
         // Host runtime takes no DNS preset (the record may still carry the default)
