@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Archive, CornerDownRight, MailOpen, StickyNote } from 'lucide-react'
 import styled from 'styled-components'
 import { GLYPHS, StatusGlyph } from '../atoms/StatusGlyph.jsx'
+import { OwnerPill } from '../atoms/OwnerPill.jsx'
 import { LoopChip, LoopGlyph } from './LoopTimer.jsx'
 import { Popover } from './Popover.jsx'
 import { use_note_peek } from './NotePeek.jsx'
@@ -211,6 +212,8 @@ const row_facts = ( row, { title, word } ) => {
         session?.unread && `Unread`,
         row.name !== title && row.name,
         row.repo,
+        row.owner_name && `${ row.owner_name }'s thread`,
+        session?.merge_ready && `Ready to merge`,
         AGENT_NAMES[ session?.agent ] || session?.agent,
         ...row.labels,
         row.pinned && `Pinned`,
@@ -317,7 +320,9 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
                     { row.depth > 0 && <CornerDownRight aria-hidden="true" strokeWidth={ 1.5 } /> }
                     <strong>{ label }</strong>
                     { row.note && <NoteMark aria-hidden="true" data-note-mark><StickyNote strokeWidth={ 1.75 } /></NoteMark> }
-                    { show_repo && <Repo>{ row.repo }</Repo> }
+                    { /* Admin: a colleague's thread names them, ahead of the repo */ }
+                    { row.owner_name && <OwnerPill aria-hidden="true" name={ row.owner_name } style={ { marginLeft: row.note ? 0 : `auto` } } /> }
+                    { show_repo && <Repo style={ row.owner_name ? { marginLeft: 0 } : undefined }>{ row.repo }</Repo> }
                     { /* Snoozed: the wake chip is the one clock; the ring keeps the loop's */ }
                     { counting && !row.snoozed && <LoopChip session={ session } /> }
                 </Top>

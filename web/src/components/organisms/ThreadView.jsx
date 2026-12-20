@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronLeft, Clock, Files, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Search, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
+import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronLeft, Clock, Files, Folder, Gauge, GitMerge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Search, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
+import { OwnerPill, ReadyBadge } from '../atoms/OwnerPill.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { AGENT_ACCENTS } from '../atoms/Monogram.jsx'
 import { Notice } from '../atoms/Notice.jsx'
@@ -29,7 +30,8 @@ import { remember_scroll, take_resume_scroll } from '../../modules/resume.js'
 import { forget_send, get_state, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
 import { snooze_state } from '../../modules/snooze.js'
 import { close_look, close_title } from '../../modules/close_check.js'
-import { answer_question, clear_woke, close, mark_read, rename, resume, unsnooze } from '../../modules/actions.js'
+import { answer_question, clear_woke, close, mark_read, merge_branch, rename, resume, set_ready, unsnooze } from '../../modules/actions.js'
+import { merge_powers } from '../../modules/users.js'
 import { note_of } from '../../modules/notes.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
 import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
@@ -776,6 +778,8 @@ export function ThreadView( { thread_id } ) {
     const has_note = Boolean( note_of( model.prefs, thread_id ) )
     const unread = Boolean( session?.live && ( session.unread || row?.needs ) )
     const tools = doc?.tools || []
+    // Merge-back: a colleague hands their clone over; the admin merges one handed over
+    const { can_ready, can_merge } = merge_powers( model.me, model.fleet, session )
     // A live session's own `where` wins even when empty (a paragraph-only summary cleared it)
     const where = session ? session.where || null : doc?.where || null
     // Only a real summary time: thread activity is not a summary update
@@ -815,6 +819,8 @@ export function ThreadView( { thread_id } ) {
                         { artifact_count > 0 && desktop && <Pill $bare aria-label={ `Artifacts (${ artifact_count })` } onClick={ open_artifacts } title="Artifacts" type="button">
                             <Counted><Files aria-hidden="true" strokeWidth={ 1.5 } /><b>{ artifact_count }</b></Counted>
                         </Pill> }
+                        { can_ready && <Pill $bare aria-label="Ready to merge" aria-pressed={ session.merge_ready } onClick={ () => set_ready( session, !session.merge_ready ) } $tone={ session.merge_ready ? `var(--success)` : undefined } title={ session.merge_ready ? `Ready to merge: tap to take it back` : `Mark ready to merge` } type="button"><GitMerge aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
+                        { can_merge && session.merge_ready && <Pill $bare aria-label="Merge branch" onClick={ () => merge_branch( session, row?.owner_name || undefined ) } $tone="var(--success)" title="Merge branch" type="button"><GitMerge aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { unread && <Pill $bare aria-label="Mark read" onClick={ () => mark_read( session ) } title="Mark read" type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { /* Phones keep the title readable: Archive and Close stay in ⋯ there */ }
                         { session?.live && desktop && <Pill $bare $danger={ !close_tone } $tone={ close_tone?.color } aria-label="Close" data-close-check={ close_tone?.tone } onClick={ () => close( session, { verdict: true } ) } title={ close_title( close_tone ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
@@ -826,6 +832,8 @@ export function ThreadView( { thread_id } ) {
                     { agent && <span data-agent>{ [ AGENT_NAMES[ agent ] || agent, model_label( session?.model ) ].filter( Boolean ).join( ` ` ) }{ session?.effort && <Effort title="Reasoning effort">{ session.effort }</Effort> }</span> }
                     { ( session?.directory || closed?.directory ) && <span><Folder aria-hidden="true" strokeWidth={ 1.5 } />{ session?.directory || closed.directory }</span> }
                     <span><StatusGlyph labelled state={ row ? glyph_state( row ) : closed?.archived ? `archived` : `closed` } /></span>
+                    { row?.owner_name && <span><OwnerPill name={ row.owner_name } /></span> }
+                    { session?.merge_ready && <span><ReadyBadge /></span> }
                 </Meta>
                 { /* Note to self: a post-it only you see, never sent to the agent */ }
                 <NoteSticky key={ thread_id } thread_id={ thread_id } />

@@ -10,6 +10,7 @@ import { take_resume_ui } from './resume.js'
 
 const SNAPSHOT_KEY = `babysit-snapshot`
 const OUTBOX_KEY = `babysit-outbox`
+const ALL_USERS_KEY = `babysit-all-users`
 const POLL_MS = 3_000
 const RETRY_MS = 5_000
 const STALE_MS = 12_000
@@ -66,6 +67,12 @@ let state = {
     wake_tick: 0,
     // Login role from /api/me: `write` may submit, publicize and delete; `read` only looks
     role: null,
+    // Who is signed in (modules/users.js normalize_me); null until /api/me lands
+    me: null,
+    // Colleagues, for the admin's owner pills and console (`/api/users`)
+    users: [],
+    // The admin's "All users" toggle (per device): off shows only the admin's own threads
+    all_users: read_storage( ALL_USERS_KEY, true ) !== false,
     // An update reload puts back the overlays that were open (see resume.js)
     ui: { ...ui_defaults(), ...take_resume_ui() },
 }
@@ -101,6 +108,12 @@ export const reset_ui = () => {
     // A confirm still waiting answers "no", so the action awaiting it settles
     state.ui.confirm?.resolve?.( false )
     set_state( { ui: ui_defaults() } )
+}
+
+/** The admin's "All users" toggle: kept per device. */
+export const set_all_users = on => {
+    write_storage( ALL_USERS_KEY, on )
+    set_state( { all_users: on } )
 }
 
 /** Merge into the UI slice (dialogs, palette, selection). */
@@ -589,6 +602,31 @@ const settle_follows = results => {
     if( Object.keys( remaining ).length !== pending.length ) set_state( { follows: remaining } )
 
 }
+
+/**
+ * Wait for the host's receipt on one request (no toast): for callers that
+ * show the outcome themselves, like a merged branch's name.
+ * @param {string} request_id - Request to watch
+ * @param {number} [timeout_ms=FOLLOW_MS]
+ * @returns {Promise<Object|null>} The finished receipt, null on timeout
+ */
+export const wait_for_result = ( request_id, timeout_ms = FOLLOW_MS ) => new Promise( resolve => {
+    let timer = null
+    const listener = () => check()
+    const finish = result => {
+        clearTimeout( timer )
+        listeners.delete( listener )
+        resolve( result )
+    }
+    const check = () => {
+        const result = ( state.snapshot?.results || [] ).find( entry => entry.request_id === request_id && [ `done`, `failed` ].includes( entry.state ) )
+        if( result ) finish( result )
+        return Boolean( result )
+    }
+    if( check() ) return
+    timer = setTimeout( () => finish( null ), timeout_ms )
+    listeners.add( listener )
+} )
 
 // ── Preferences (host-synced) ───────────────────────────────────────
 

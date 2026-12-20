@@ -8,6 +8,8 @@ import {
     DEVICE_KINDS, DNS, HINTS, MODES, advanced_summary, all_devices, compact_port, device_count,
     disabled_reasons, group_on, mount_hint, port_error, toggle_devices, toggle_group, toggle_mount,
 } from '../../modules/launch_options.js'
+import { use_store } from '../../modules/store.js'
+import { grants_of, granted_env_groups, granted_kinds, granted_mounts } from '../../modules/users.js'
 
 const Wrap = styled.div`
     display: grid;
@@ -250,13 +252,13 @@ function PortsInput( { ports, change, disabled } ) {
  * @param {string} [props.disabled] - Reason, shown by the hint line instead of opening
  * @param {Function} props.hint - Shows the Devices hint
  */
-function DevicesMenu( { options, change, disabled, hint } ) {
+function DevicesMenu( { options, change, disabled, hint, kinds } ) {
 
     const [ open, set_open ] = useState( false )
     const ref = useRef( null )
     const trigger_ref = useRef( null )
-    const all = all_devices( options )
-    const count = device_count( options )
+    const all = all_devices( options, kinds )
+    const count = device_count( options, kinds )
 
     // Outside pointer-down closes. Escape closes the list without closing the sheet, wherever
     // focus is (captured before the dialog sees it: a tapped item may not hold focus)
@@ -284,7 +286,7 @@ function DevicesMenu( { options, change, disabled, hint } ) {
         <Chip
             aria-expanded={ open }
             aria-haspopup="menu"
-            count={ count && !all ? `${ count }/4` : undefined }
+            count={ count && !all ? `${ count }/${ kinds.length }` : undefined }
             disabled={ disabled }
             hint={ hint }
             icon={ MonitorSmartphone }
@@ -297,11 +299,11 @@ function DevicesMenu( { options, change, disabled, hint } ) {
             } }
         />
         { open && <div aria-label="Devices" role="menu">
-            <button aria-checked={ all } onClick={ () => change( toggle_devices( options ) ) } role="menuitemcheckbox" type="button">
+            <button aria-checked={ all } onClick={ () => change( toggle_devices( options, kinds ) ) } role="menuitemcheckbox" type="button">
                 <span>{ all && <Check aria-hidden="true" strokeWidth={ 2 } /> }</span>All devices
             </button>
             <hr />
-            { DEVICE_KINDS.map( ( [ key, label ] ) => {
+            { DEVICE_KINDS.filter( ( [ key ] ) => kinds.includes( key ) ).map( ( [ key, label ] ) => {
                 const Icon = KIND_ICONS[ key ]
                 return <button aria-checked={ options[ key ] } key={ key } onClick={ () => flip( key ) } role="menuitemcheckbox" type="button">
                     <span>{ options[ key ] && <Check aria-hidden="true" strokeWidth={ 2 } /> }</span><Icon aria-hidden="true" strokeWidth={ 1.5 } />{ label }
@@ -329,10 +331,18 @@ function DevicesMenu( { options, change, disabled, hint } ) {
  * @param {Object} [props.lead] - Fields that open the Advanced disclosure (New thread: name, preset)
  * @param {string[]} [props.lead_summary] - Their words, ahead of the Advanced summary
  */
-export function LaunchOptions( { options, change, agent, restart = false, no_clone = false, no_mode = false, rich = true, accounts = [], env_groups = [], mounts = [], lead = null, lead_summary = [] } ) {
+export function LaunchOptions( { options, change, agent, restart = false, no_clone = false, no_mode = false, rich = true, accounts = [], env_groups: all_env_groups = [], mounts: all_mounts = [], lead = null, lead_summary = [] } ) {
 
     const [ hint, set_hint ] = useState( null )
     const [ expanded, set_expanded ] = useState( false )
+    // A colleague sees only what they were granted: no host runtime, Docker or
+    // transcripts; their device kinds, ports and env names, mounts (read-only
+    // unless writable). The host checks the same grants on launch
+    const grants = use_store( state => grants_of( state.me ) )
+    const colleague = Boolean( grants )
+    const kinds = granted_kinds( grants )
+    const env_groups = granted_env_groups( all_env_groups, grants )
+    const mounts = granted_mounts( all_mounts, grants )
     const disabled = disabled_reasons( options, { agent, restart } )
     const set = patch => change( { ...options, ...patch } )
 
@@ -370,10 +380,11 @@ export function LaunchOptions( { options, change, agent, restart = false, no_clo
         <Chips aria-label="Switches" role="group">
             { show_mode && mode_label && <Chip icon={ Shield } label={ mode_label } on title="Mode · change under Advanced" toggle={ () => set_expanded( true ) } /> }
             { chip( `yolo`, Zap ) }
-            { !restart && !no_clone && chip( `clone`, Copy ) }
+            { /* A colleague always works in a copy (the host forces it): nothing to pick */ }
+            { !restart && !no_clone && !colleague && chip( `clone`, Copy ) }
             { chip( `loop`, Repeat ) }
-            { chip( `docker`, Box ) }
-            { rich && <DevicesMenu change={ change } disabled={ disabled.devices } hint={ () => set_hint( `devices` ) } options={ options } /> }
+            { !colleague && chip( `docker`, Box ) }
+            { rich && kinds.length > 0 && <DevicesMenu change={ change } disabled={ disabled.devices } hint={ () => set_hint( `devices` ) } kinds={ kinds } options={ options } /> }
             { /* Named host mounts: one chip each, defined on the host with babysit mounts add */ }
             { rich && mounts.map( mount => <Chip
                 disabled={ disabled.mounts }
@@ -381,6 +392,8 @@ export function LaunchOptions( { options, change, agent, restart = false, no_clo
                 icon={ HardDrive }
                 key={ `mount-${ mount.name }` }
                 label={ mount.name }
+                // A colleague's mount without a writable grant binds read-only: the chip says so
+                count={ colleague && mount.readonly ? `read-only` : undefined }
                 on={ Boolean( options.mounts?.includes( mount.name ) ) }
                 toggle={ () => {
                     // Names no longer on offer drop out: the host would refuse a picked unknown mount
@@ -405,11 +418,11 @@ export function LaunchOptions( { options, change, agent, restart = false, no_clo
 
                 { rich && <Chips aria-label="Advanced switches" role="group">
                     { chip( `ignore_host_agents_md`, FileX ) }
-                    { chip( `read_transcripts`, History ) }
-                    { !restart && chip( `host`, Server ) }
+                    { !colleague && chip( `read_transcripts`, History ) }
+                    { !restart && !colleague && chip( `host`, Server ) }
                 </Chips> }
 
-                { rich && <PortsInput change={ ( ports, ports_invalid ) => set( { ports: options.ports === null && !ports.length ? null : ports, ports_invalid } ) } disabled={ disabled.ports } ports={ options.ports } /> }
+                { rich && ( !colleague || grants.ports ) && <PortsInput change={ ( ports, ports_invalid ) => set( { ports: options.ports === null && !ports.length ? null : ports, ports_invalid } ) } disabled={ disabled.ports } ports={ options.ports } /> }
 
                 { rich && show_env && <Field>
                     <span id="env-label">Env from ~/.babysitrc { !Array.isArray( options.env_exclude ) && <small>· { restart ? `unknown for this session, kept as launched` : `group defaults` }</small> }</span>

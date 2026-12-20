@@ -146,6 +146,9 @@ export const normalize_session = raw => {
         // null = a monitor before 2.18.2; is_loop falls back to the modifier
         loop: typeof raw?.loop === `boolean` ? raw.loop : null,
         ready: raw?.ready === true,
+        // Multi-user: who launched it (missing = the admin), and a colleague's clone flagged ready to merge
+        owner: text( raw?.owner ) || `admin`,
+        merge_ready: raw?.merge_ready === true,
         unread: raw?.unread === true,
         parked: raw?.parked === true,
         last_opened: Number.isFinite( raw?.last_opened ) ? raw.last_opened : null,

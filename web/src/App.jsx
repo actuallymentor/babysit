@@ -8,7 +8,9 @@ import { use_install } from './hooks/use_install.js'
 import { Shell } from './components/organisms/Shell.jsx'
 import { use_reading_preferences } from './hooks/use_reading_preferences.js'
 import { Notice } from './components/atoms/Notice.jsx'
+import { InvitePage } from './components/pages/InvitePage.jsx'
 import { LoginPage } from './components/pages/LoginPage.jsx'
+import { load_users, normalize_me } from './modules/users.js'
 import { Routes } from './routes/Routes.jsx'
 
 // Signed out: nothing from an update snapshot or open overlays carries to the next sign-in
@@ -36,10 +38,18 @@ export function App() {
     const [ identity, set_identity ] = useState( null )
     const [ is_loading, set_is_loading ] = useState( true )
     const [ unreachable, set_unreachable ] = useState( null )
+    // A colleague's invite link: its own page, signed in or not, until the key is set
+    const [ inviting, set_inviting ] = useState( () => window.location.pathname === `/invite` )
     const { can_install, install } = use_install()
 
-    // The role gates write-only controls (artifact Submit, Make public, Delete)
-    useEffect( () => set_state( { role: identity?.role || null } ), [ identity ] )
+    // The role gates write-only controls (artifact Submit, Make public, Delete);
+    // who it is (admin or a colleague) gates what lists and sheets offer
+    useEffect( () => {
+        const me = identity ? normalize_me( identity ) : null
+        set_state( { role: identity?.role || null, me, users: [] } )
+        // The admin's owner pills and console name colleagues
+        if( me?.admin && me.multi ) load_users().then( users => set_state( { users } ) )
+    }, [ identity ] )
     const reading = use_reading_preferences()
 
     useEffect( () => {
@@ -88,6 +98,12 @@ export function App() {
         set_identity( null )
     }
 
+    const invited = found => {
+        set_identity( found )
+        set_inviting( false )
+    }
+
+    if( inviting ) return <InvitePage done={ invited } />
     if( is_loading && unreachable ) return <Notice $error role="alert">{ unreachable }. Retrying…</Notice>
     if( is_loading ) return <Notice role="status">Opening Babysit…</Notice>
     if( !identity ) return <LoginPage login={ login } />

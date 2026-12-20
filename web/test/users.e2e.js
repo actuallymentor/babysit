@@ -1,0 +1,286 @@
+/**
+ * Multi-user end-to-end against the dev fixture server: a colleague's invite
+ * (key made in the browser, shown once, then sent), the colleague's New thread
+ * sheet (only granted options), merge-back, and the admin console (create a
+ * colleague with every grant, invite link, disable, owner pills, All users).
+ * Run: `npm run build --prefix web && node web/test/users.e2e.js`
+ */
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
+import puppeteer from 'puppeteer-core'
+import { FIXTURE_INVITE, start_fixture_server } from '../dev/fixture-server.js'
+
+const chrome_path = process.env.CHROME_PATH || [ `/usr/bin/google-chrome`, `/usr/bin/chromium` ].find( existsSync )
+if( !chrome_path ) throw new Error( `Set CHROME_PATH to run the browser test` )
+
+const fixture = await start_fixture_server( { static_dir: resolve( import.meta.dirname, `../dist` ) } )
+const browser = await puppeteer.launch( { executablePath: chrome_path, headless: true, args: [ `--no-sandbox` ] } )
+const errors = []
+
+const ADMIN = { role: `write`, user: { id: `admin`, name: `Admin`, admin: true, grants: null } }
+const ADA_ID = `u_0123456789ab`
+const ADA = { role: `write`, user: { id: ADA_ID, name: `Ada`, admin: false, grants: {
+    folders: [ `/home/me/babysit` ], devices: [ `adb` ], ports: false, env: false, rc_names: [ `GH_TOKEN` ],
+    mounts: [ { name: `nas`, writable: false } ], logins: [ `work` ], session_cap: 2,
+} } }
+const ADA_USER = { id: ADA_ID, name: `Ada`, disabled: false, invited: false, invite_expires_at: null, git_name: `Ada L`, git_email: `ada@example.com`, grants: ADA.user.grants }
+
+// ── Helpers ─────────────────────────────────────────────────────────
+
+const wait = ms => new Promise( done => setTimeout( done, ms ) )
+
+const posted = async ( match, timeout = 5_000 ) => {
+    const deadline = Date.now() + timeout
+    while( Date.now() < deadline ) {
+        const found = fixture.requests.find( request => request.method === `POST` && match( request ) )
+        if( found ) return found
+        await wait( 50 )
+    }
+    throw new Error( `No matching POST; saw ${ fixture.requests.map( request => `${ request.path } ${ JSON.stringify( request.body ) }` ).join( `\n` ) }` )
+}
+
+const click_text = async ( page, selector, text ) => {
+    const handle = await page.waitForFunction( ( css, wanted ) => [ ...document.querySelectorAll( css ) ].find( element => element.textContent.trim().includes( wanted ) && !element.disabled ), {}, selector, text )
+    await handle.click()
+}
+
+const texts = ( page, selector ) => page.$$eval( selector, nodes => nodes.map( node => node.textContent.trim() ) )
+
+// Signed in as `me` (the fixture's /api/me), at `path`
+const open_as = async ( me, path = `/` ) => {
+    fixture.set_me( me )
+    const page = await browser.newPage()
+    page.on( `pageerror`, error => errors.push( error.message ) )
+    await page.setViewport( { width: 1280, height: 900 } )
+    await page.goto( fixture.origin, { waitUntil: `networkidle2` } )
+    if( await page.$( `input[name="access-key"]` ) ) {
+        await page.type( `input[name="access-key"]`, `fixture` )
+        await page.click( `button[type="submit"]` )
+    }
+    await page.waitForSelector( `[aria-label="Settings"]` )
+    if( path !== `/` ) await page.evaluate( target => {
+        window.history.pushState( {}, ``, target )
+        window.dispatchEvent( new PopStateEvent( `popstate` ) )
+    }, path )
+    return page
+}
+
+const step = async ( name, run ) => {
+    if( process.env.ONLY && !new RegExp( process.env.ONLY ).test( name ) ) return
+    fixture.reset()
+    fixture.set_users( [] )
+    const started = Date.now()
+    await run()
+    console.log( `✓ ${ name } (${ Date.now() - started } ms)` )
+}
+
+// ── Cases ───────────────────────────────────────────────────────────
+
+try {
+
+    await step( `invite: the browser makes the key, shows it once, sends it after "I saved it"`, async () => {
+        fixture.set_me( ADA )
+        const context = await browser.createBrowserContext()
+        const page = await context.newPage()
+        page.on( `pageerror`, error => errors.push( error.message ) )
+        await page.goto( `${ fixture.origin }/invite#${ FIXTURE_INVITE }`, { waitUntil: `networkidle2` } )
+
+        // The invite leaves the address bar at once
+        await page.waitForSelector( `input[aria-label="Your Babysit key"]` )
+        assert.equal( await page.evaluate( () => window.location.hash ), `` )
+        const token = await page.$eval( `input[aria-label="Your Babysit key"]`, input => input.value )
+        assert.match( token, /^[A-Za-z0-9_-]{43}$/ )
+        const body = await page.$eval( `main`, node => node.textContent )
+        assert.ok( body.includes( `Save this in your password manager. It's your key to Babysit; it won't be shown again.` ), body )
+
+        // Nothing goes out until the person says they saved it
+        assert.equal( await page.$eval( `button[type="submit"]`, button => button.disabled ), true )
+        await click_text( page, `label`, `I saved it` )
+        await page.click( `button[type="submit"]` )
+        const sent = await posted( request => request.path === `/api/invite` )
+        assert.deepEqual( sent.body, { invite: FIXTURE_INVITE, token } )
+
+        // Signed in, as Ada, on the board
+        await page.waitForSelector( `[aria-label="Settings"]` )
+        assert.equal( await page.evaluate( () => window.location.pathname ), `/` )
+        assert.equal( await page.$eval( `[data-who]`, node => node.textContent ), `Ada` )
+
+        // The link a second time (no hash left): a clear dead end, no key
+        await page.goto( `${ fixture.origin }/invite`, { waitUntil: `networkidle2` } )
+        await page.waitForSelector( `[role="alert"]` )
+        assert.equal( await page.$( `input[aria-label="Your Babysit key"]` ), null )
+        await context.close()
+    } )
+
+    await step( `colleague: New thread offers only granted folders, devices, mounts and env; no Docker, host, transcripts, ports or new project`, async () => {
+        const page = await open_as( ADA )
+        await page.keyboard.press( `c` )
+        await page.waitForSelector( `dialog [role="option"]` )
+        const repos = await texts( page, `dialog [role="option"] span` )
+        assert.deepEqual( repos, [ `babysit` ] )
+        assert.ok( !( await texts( page, `dialog [role="listbox"] li` ) ).some( text => text.includes( `Create new project` ) ), `no new project` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForSelector( `dialog [aria-label="Repo: babysit, change"]` )
+
+        const switches = await texts( page, `dialog [aria-label="Switches"] > button, dialog [aria-label="Switches"] > div > button` )
+        assert.ok( !switches.some( text => /Docker|Clone/.test( text ) ), `no Docker or Clone: ${ switches }` )
+        assert.ok( switches.some( text => /Devices/.test( text ) ), `Devices offered: ${ switches }` )
+        // Only the granted mount, marked read-only; the other host mount is gone
+        assert.ok( switches.includes( `nasread-only` ), `nas read-only: ${ switches }` )
+        assert.ok( !switches.some( text => text.startsWith( `media` ) ), `media hidden: ${ switches }` )
+
+        // Devices lists only the granted kind
+        await click_text( page, `dialog [aria-label="Switches"] button`, `Devices` )
+        assert.deepEqual( await texts( page, `dialog [aria-label="Devices"] [role="menuitemcheckbox"]` ), [ `All devices`, `Android` ] )
+        await page.keyboard.press( `Escape` )
+
+        await click_text( page, `dialog button[aria-controls="launch-advanced"]`, `Advanced` )
+        await page.waitForSelector( `#launch-advanced` )
+        const advanced = await page.$eval( `#launch-advanced`, node => node.textContent )
+        assert.ok( !/Host runtime|Read transcripts|Ports/.test( advanced ), `no admin-only options: ${ advanced }` )
+        // Only the GitHub group, holding only the granted name (GITHUB_USER isn't theirs)
+        const env = await page.$$eval( `#launch-advanced [aria-labelledby="env-label"] button`, buttons => buttons.map( button => [ button.textContent.trim(), button.title ] ) )
+        assert.deepEqual( env, [ [ `GitHub`, `GH_TOKEN` ] ] )
+
+        // Launch: nothing admin-only goes out on
+        await page.type( `#first-message`, `Hello` )
+        await click_text( page, `dialog button[type="submit"]`, `Launch` )
+        const launch = await posted( request => request.body?.kind === `launch` )
+        assert.equal( launch.body.repo_key, `babysit` )
+        assert.equal( launch.body.docker, false )
+        assert.equal( launch.body.host, false )
+        assert.equal( `read_transcripts` in launch.body, false )
+        await page.close()
+    } )
+
+    await step( `colleague: Logins explains GitHub, no admin console; ready to merge on their clone`, async () => {
+        const session = fixture.state.sessions.find( item => item.session_id === `bs-ask` ) || fixture.state.sessions[ 0 ]
+        Object.assign( session, { owner: ADA_ID, modifiers: [ ...session.modifiers, `clone` ] } )
+        fixture.touch_sessions()
+        const page = await open_as( ADA, `/t/${ session.thread_id }` )
+
+        // Header toggle hands the clone over
+        await page.waitForSelector( `button[aria-label="Ready to merge"]` )
+        await page.click( `button[aria-label="Ready to merge"]` )
+        const ready = await posted( request => request.body?.kind === `ready` )
+        assert.deepEqual( [ ready.body.babysit_id, ready.body.ready ], [ session.babysit_id, true ] )
+        await page.waitForSelector( `[data-merge-ready]` )
+
+        await page.click( `[aria-label="Settings"]` )
+        await click_text( page, `dialog#settings nav button`, `Logins` )
+        const pane = await page.$eval( `dialog#settings [role="region"]`, node => node.textContent )
+        assert.ok( pane.includes( `Babysit gives you no GitHub credentials. You can push only if the repo's own local .env files hold a GitHub token.` ), pane )
+        assert.ok( !pane.includes( `For the host` ), `colleagues add only their own` )
+        await page.type( `dialog#settings input[placeholder="work"]`, `mine` )
+        await page.type( `dialog#settings input[type="password"]`, `sk-ant-oat01-fixture` )
+        await click_text( page, `dialog#settings button[type="submit"]`, `Add login` )
+        const login = await posted( request => request.body?.kind === `login_add` )
+        assert.deepEqual( [ login.body.name, login.body.token, login.body.host ], [ `mine`, `sk-ant-oat01-fixture`, undefined ] )
+
+        await click_text( page, `dialog#settings nav button`, `Account` )
+        assert.ok( !( await page.$eval( `dialog#settings [role="region"]`, node => node.textContent ) ).includes( `Users` ), `no admin console link` )
+        await page.close()
+    } )
+
+    await step( `admin console: create a colleague with every grant, get the invite link, disable`, async () => {
+        const page = await open_as( ADMIN, `/admin` )
+        await page.waitForSelector( `h1` )
+        await click_text( page, `button`, `New colleague` )
+        await page.waitForSelector( `dialog #user-name` )
+        await page.type( `dialog #user-name`, `Grace` )
+        await page.type( `dialog #user-git-name`, `Grace H` )
+        await page.type( `dialog #user-git-email`, `grace@example.com` )
+        await click_text( page, `dialog [aria-labelledby="grant-folders"] button`, `babysit` )
+        await click_text( page, `dialog [aria-labelledby="grant-devices"] button`, `Android` )
+        await click_text( page, `dialog label`, `Ports` )
+        await click_text( page, `dialog [aria-labelledby="grant-rc"] button`, `GH_TOKEN` )
+        await page.type( `dialog input[aria-label="Add a variable name"]`, `NPM_TOKEN` )
+        await page.keyboard.press( `Enter` )
+        await click_text( page, `dialog [aria-labelledby="grant-mounts"] button`, `nas` )
+        await click_text( page, `dialog [aria-labelledby="grant-mounts"] button`, `Writable` )
+        await click_text( page, `dialog [aria-labelledby="grant-logins"] button`, `work` )
+        await page.$eval( `dialog #user-cap`, input => input.select() )
+        await page.type( `dialog #user-cap`, `3` )
+        await click_text( page, `dialog button[type="submit"]`, `Create` )
+
+        const save = await posted( request => request.body?.kind === `user_save` )
+        assert.equal( `user` in save.body, false )
+        assert.deepEqual( save.body.profile, {
+            name: `Grace`, git_name: `Grace H`, git_email: `grace@example.com`,
+            grants: { folders: [ `/home/me/babysit` ], devices: [ `adb` ], ports: true, env: false, rc_names: [ `GH_TOKEN`, `NPM_TOKEN` ], mounts: [ { name: `nas`, writable: true } ], logins: [ `work` ], session_cap: 3 },
+        } )
+
+        // The link, once, with this page's origin
+        await page.waitForSelector( `dialog input[aria-label="Invite link for Grace"]` )
+        assert.equal( await page.$eval( `dialog input[aria-label="Invite link for Grace"]`, input => input.value ), `${ fixture.origin }/invite#${ FIXTURE_INVITE }` )
+        await click_text( page, `dialog button`, `Done` )
+
+        // Listed as invited (the console reloads users once the host answers)
+        await page.waitForSelector( `[data-user] [data-status="invited"]` )
+
+        // Disable asks first, saying what happens to their sessions
+        await click_text( page, `[data-user] button`, `Disable` )
+        await page.waitForSelector( `[data-confirm]` )
+        assert.ok( ( await page.$eval( `dialog[open]`, node => node.textContent ) ).includes( `running sessions freeze` ) )
+        await page.click( `[data-confirm]` )
+        const disable = await posted( request => request.body?.kind === `user_disable` )
+        assert.deepEqual( [ disable.body.id, disable.body.disabled ], [ fixture.users[ 0 ].id, true ] )
+        await page.waitForSelector( `[data-user] [data-status="disabled"]` )
+        await page.close()
+    } )
+
+    await step( `admin: owner pills, All users toggle, merge a colleague's branch`, async () => {
+        fixture.set_users( [ ADA_USER ] )
+        const session = fixture.state.sessions.find( item => item.session_id === `bs-ask` ) || fixture.state.sessions[ 0 ]
+        Object.assign( session, { owner: ADA_ID, modifiers: [ ...session.modifiers, `clone` ], merge_ready: true } )
+        fixture.touch_sessions()
+        const page = await open_as( ADMIN )
+
+        // Ada's card names her; the admin's own carry no pill
+        const card = `[data-thread="${ session.thread_id }"]`
+        await page.waitForSelector( `${ card } [data-owner]` )
+        assert.equal( await page.$eval( `${ card } [data-owner]`, node => node.textContent ), `Ada` )
+        assert.equal( ( await page.$$( `[data-owner]` ) ).length, 2, `one pill on the card, one in the sidebar row` )
+        assert.ok( await page.$( `${ card } [data-merge-ready]` ) )
+        assert.equal( await page.$eval( `[data-who]`, node => node.textContent ), `Admin` )
+
+        // All users off: only the admin's own threads
+        await click_text( page, `main button[aria-pressed]`, `All users` )
+        await page.waitForFunction( selector => !document.querySelector( selector ), {}, card )
+        await click_text( page, `main button[aria-pressed]`, `All users` )
+        await page.waitForSelector( card )
+
+        // Merge from the thread header: confirm, then the branch it landed on
+        await page.evaluate( target => {
+            window.history.pushState( {}, ``, target )
+            window.dispatchEvent( new PopStateEvent( `popstate` ) )
+        }, `/t/${ session.thread_id }` )
+        await page.waitForSelector( `button[aria-label="Merge branch"]` )
+        await page.click( `button[aria-label="Merge branch"]` )
+        await page.waitForSelector( `[data-confirm]` )
+        await page.click( `[data-confirm]` )
+        const merge = await posted( request => request.body?.kind === `merge_branch` )
+        assert.equal( merge.body.babysit_id, session.babysit_id )
+        await page.waitForFunction( () => document.body.textContent.includes( `Merged into users/u_0123456789ab/` ) )
+
+        // The console lists Ada's live session, with Stop
+        await page.evaluate( () => {
+            window.history.pushState( {}, ``, `/admin` )
+            window.dispatchEvent( new PopStateEvent( `popstate` ) )
+        } )
+        await page.waitForSelector( `[aria-label="Ada's sessions"]` )
+        await click_text( page, `[aria-label="Ada's sessions"] button`, `Stop` )
+        await page.waitForSelector( `[data-confirm]` )
+        await page.click( `[data-confirm]` )
+        await posted( request => request.body?.kind === `close` && request.body.babysit_id === session.babysit_id )
+        await page.close()
+    } )
+
+    assert.deepEqual( errors, [] )
+    console.log( `users e2e: all passed` )
+
+} finally {
+    await browser.close()
+    await fixture.close()
+}

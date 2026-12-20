@@ -12,6 +12,7 @@ import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, ne
 import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
 import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, default_of, effort_segments, launch_defaults, legacy_fields, mounts_of, options_of_session, request_fields } from '../../modules/launch_options.js'
 import { group_members, group_title, use_model } from '../../modules/triage.js'
+import { grants_of, granted_repos } from '../../modules/users.js'
 import { AGENT_NAMES, ago, prompt_hint, shortcut_hint } from '../../modules/format.js'
 
 const Field = styled.div`
@@ -1091,9 +1092,11 @@ function ModelPicker( { id, agent, value, change, placeholder, default_model = n
  */
 export function NewThreadSheet( { prefill } ) {
 
-    const { fleet, usage, rows, history, prefs } = use_model()
+    const { fleet, usage, rows, history, prefs, me } = use_model()
     const { pathname } = useLocation()
-    const repos = fleet?.repos || []
+    // A colleague launches only in the folders they were granted, and never makes new projects
+    const grants = grants_of( me )
+    const repos = granted_repos( fleet?.repos || [], grants )
 
     // Likely repo: explicit prefill, else the open thread's, else the most recent
     const open_thread = pathname.match( /^\/t\/([^/]+)/ )?.[ 1 ]
@@ -1157,7 +1160,7 @@ export function NewThreadSheet( { prefill } ) {
     const no_clone = workspace || Boolean( fresh )
     const picked_options = no_clone ? { ...options, clone: false } : options
     // Only dispatchers that advertise it can mkdir + git init a new project
-    const can_create = Boolean( fleet?.host_features?.includes( `new_project` ) )
+    const can_create = !grants && Boolean( fleet?.host_features?.includes( `new_project` ) )
     const preset = presets.find( entry => entry.id === preset_id )
 
     // Saved prompts, as in the thread composer — tracked separately via `last_launch_prompt`
@@ -1323,6 +1326,10 @@ export function NewThreadSheet( { prefill } ) {
         <Notice>No launch roots configured, so the web cannot start threads. Allow folders on the host:</Notice>
         <Code>babysit web roots add ~/dev</Code>
         <p style={ { color: `var(--muted)`, margin: 0 } }>Git repos under these folders appear here. Existing folders only; nothing outside them can launch.</p>
+    </Sheet>
+
+    if( grants && !repos.length ) return <Sheet close={ close } title="New thread">
+        <Notice>No folders are shared with you yet. Ask the admin to grant you one.</Notice>
     </Sheet>
 
     return <Sheet close={ close } max_height="60rem" title={ group ? `Add an agent` : `New thread` } width="44rem">
