@@ -79,6 +79,30 @@ jobs:
       - name: Exercise ${{ matrix.name }}
         run: node scripts/test-all.js ${{ matrix.suites }}
 
+  # The release binary, compiled and run: bun test runs from source and cannot
+  # see /$bunfs path bugs (2.61.0 shipped one). publish.yml smokes it again
+  binary:
+    name: compiled binary
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Compile linux-x64
+        run: bun build --compile --target=bun-linux-x64 --minify ./src/index.js --outfile dist/babysit-linux-x64
+
+      - name: Smoke the compiled binary
+        run: bash scripts/smoke-binary.sh dist/babysit-linux-x64
+
   # images once, then every E2E case, close and slice at the same time.
   # Waits for e2e-base so it pulls the published tag instead of racing the
   # push; runs whatever e2e-base did (skipped on PRs, failed on a registry

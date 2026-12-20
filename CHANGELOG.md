@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.61.3 — 2026-12-20
+
+Named mounts protect the babysit binary itself, not its whole folder.
+
+### Fixed
+- Named mounts: a binary in a shared folder (`~/babysit`, `/opt/babysit`) no longer refuses every folder beside it. Folders that hold the binary, as run or where a symlink points, are still refused
+
+### Changed
+- Pull requests compile and run the Linux binary too, not only release builds. The smoke test no longer starts a background update, and checks that refusals exit non-zero with the right reason
+
 ## 2.61.2 — 2026-12-20
 
 Release binaries report their version to the web; release builds are smoke-tested.
