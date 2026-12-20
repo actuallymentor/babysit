@@ -47,10 +47,20 @@ const RESERVED_ROOTS = [
 // Commas and quotes split docker's --mount CSV fields; controls never belong in a path
 const UNSAFE_PATH = /[,"\x00-\x1f\x7f]/
 
-// This package's root (src/mounts/ → ../../). A compiled binary runs from Bun's
-// virtual /$bunfs, where ../../ would be / and refuse every source: execPath covers it
-const COMPILED = new URL( import.meta.url ).pathname.startsWith( `/$bunfs` )
-const BABYSIT_CODE = COMPILED ? null : fileURLToPath( new URL( `../../`, import.meta.url ) )
+/**
+ * This package's root on the host (src/mounts/ → ../../), or null when there is none.
+ * A compiled binary runs from Bun's virtual /$bunfs/, where ../../ would be / and
+ * refuse every source: the binary's own folder (execPath) covers it instead.
+ * @param {string} [url=import.meta.url] - A module URL two folders below the root
+ * @returns {string|null}
+ */
+export const code_root = ( url = import.meta.url ) => {
+    if( new URL( url ).pathname.startsWith( `/$bunfs/` ) ) return null
+    const root = resolve( fileURLToPath( new URL( `../../`, url ) ) )
+    return root === sep ? null : root
+}
+
+const BABYSIT_CODE = code_root()
 
 // Native realpath: on macOS it returns the real casing, which the checks compare
 const realpath = path => realpathSync.native( path )
@@ -143,11 +153,12 @@ export const protected_paths = ( { home = homedir(), babysit_dir = BABYSIT_DIR, 
 
     // ~/.babysitrc is a shell file the host sources on every babysit command;
     // Babysit's own code and runtime run on every one too
-    const listed = [ babysit_dir, config_path, join( home, `.babysitrc` ), WEB_BRIDGE_DIR, BABYSIT_CODE, dirname( process.execPath ), ...known_sockets ].filter( Boolean )
+    // The binary's folder, also where a symlinked binary really lives; a binary in / protects nothing
+    // (a protected / would refuse every source)
+    const binary_dirs = [ dirname( process.execPath ), dirname( real_path( process.execPath ) ) ].filter( dir => dir !== sep )
 
-    // A protected / would refuse every source (its own check refuses / already)
-    const paths = listed.flatMap( path => [ normalize( path ), real_path( path ) ] ).filter( path => path && path !== sep )
-    return [ ...new Set( paths ) ]
+    const listed = [ babysit_dir, config_path, join( home, `.babysitrc` ), WEB_BRIDGE_DIR, BABYSIT_CODE, ...binary_dirs, ...known_sockets ].filter( Boolean )
+    return [ ...new Set( listed.flatMap( path => [ normalize( path ), real_path( path ) ] ) ) ]
 
 }
 
