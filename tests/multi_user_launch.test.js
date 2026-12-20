@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { WEB_USER_ENV, colleague_env_exclude, colleague_launch_refusal, colleague_profile, launch_user, live_sessions_of, resolve_launch_owner, writable_mount_names } from '../src/cli/launch_owner.js'
+import { WEB_USER_ENV, colleague_env_exclude, colleague_launch_refusal, colleague_profile, launch_user, live_sessions_of, resolve_launch_owner, take_web_user, writable_mount_names } from '../src/cli/launch_owner.js'
 import { accounts_path_for, list_claude_accounts, resolve_claude_login, save_account } from '../src/cli/claude_accounts.js'
 import { build_docker_command_args, get_agent_state_mounts, state_volume } from '../src/docker/run.js'
 import { build_system_prompt, ensure_clone_safety_prompt } from '../src/modes/prompt.js'
@@ -13,6 +13,7 @@ import { clone, clone_readonly, colleague } from '../src/system_prompt/index.js'
 import { normalize_grants, read_users } from '../src/users/store.js'
 import { parse_args } from '../src/cli/parse.js'
 import { apply_options, cmd_web_user, validate_folder } from '../src/cli/web_user.js'
+import { cmd_web_op } from '../src/web_host/op.js'
 import { claude } from '../src/agents/claude.js'
 import { codex } from '../src/agents/codex.js'
 import { AGENTS_DIR } from '../src/utils/paths.js'
@@ -27,22 +28,67 @@ describe( `launch owner`, () => {
 
     it( `keeps the stored owner on resume, restart, recover and wake, whoever asks`, () => {
         // Every one of those entry paths hands start.js the stored record
-        expect( resolve_launch_owner( { stored: { owner: ADA }, env: {} } ) ).toBe( ADA )
-        expect( resolve_launch_owner( { stored: { owner: ADA }, env: { [ WEB_USER_ENV ]: `u_0000000000bb` } } ) ).toBe( ADA )
+        expect( resolve_launch_owner( { stored: { owner: ADA } } ) ).toBe( ADA )
+        expect( resolve_launch_owner( { stored: { owner: ADA }, requested: `u_0000000000bb` } ) ).toBe( ADA )
         // A record from before multi-user is the admin's, even when a colleague asks
-        expect( resolve_launch_owner( { stored: {}, env: { [ WEB_USER_ENV ]: ADA } } ) ).toBe( `admin` )
+        expect( resolve_launch_owner( { stored: {}, requested: ADA } ) ).toBe( `admin` )
     } )
 
     it( `gives a fork its parent's owner`, () => {
-        expect( resolve_launch_owner( { fork: { owner: ADA }, env: {} } ) ).toBe( ADA )
-        expect( resolve_launch_owner( { fork: {}, env: { [ WEB_USER_ENV ]: ADA } } ) ).toBe( `admin` )
+        expect( resolve_launch_owner( { fork: { owner: ADA } } ) ).toBe( ADA )
+        expect( resolve_launch_owner( { fork: {}, requested: ADA } ) ).toBe( `admin` )
     } )
 
-    it( `gives a fresh launch the web's colleague, else the admin`, () => {
-        expect( resolve_launch_owner( { env: { [ WEB_USER_ENV ]: ADA } } ) ).toBe( ADA )
-        expect( resolve_launch_owner( { env: { [ WEB_USER_ENV ]: `admin` } } ) ).toBe( `admin` )
-        expect( resolve_launch_owner( { env: { [ WEB_USER_ENV ]: `u_nothex` } } ) ).toBe( `admin` )
-        expect( resolve_launch_owner( { env: {} } ) ).toBe( `admin` )
+    it( `gives a fresh launch the web op's colleague, else the admin`, () => {
+        expect( resolve_launch_owner( { requested: ADA } ) ).toBe( ADA )
+        expect( resolve_launch_owner( { requested: `admin` } ) ).toBe( `admin` )
+        expect( resolve_launch_owner( { requested: `u_nothex` } ) ).toBe( `admin` )
+        expect( resolve_launch_owner() ).toBe( `admin` )
+    } )
+
+    it( `never reads the environment: a leaked BABYSIT_WEB_USER launches as the admin`, () => {
+        const before = process.env[ WEB_USER_ENV ]
+        process.env[ WEB_USER_ENV ] = ADA
+        try {
+            expect( resolve_launch_owner() ).toBe( `admin` )
+        } finally {
+            if( before === undefined ) delete process.env[ WEB_USER_ENV ]
+            else process.env[ WEB_USER_ENV ] = before
+        }
+    } )
+
+    it( `takes the web user out of the environment once`, () => {
+        const env = { [ WEB_USER_ENV ]: ADA, PATH: `/bin` }
+        expect( take_web_user( env ) ).toBe( ADA )
+        expect( env ).toEqual( { PATH: `/bin` } )
+        expect( take_web_user( env ) ).toBe( `admin` )
+        expect( take_web_user( { [ WEB_USER_ENV ]: `u_nothex` } ) ).toBe( `admin` )
+    } )
+
+    it( `a web op takes the user out of its environment and hands it to the launch`, async () => {
+        const directory = realpathSync( mkdtempSync( join( tmpdir(), `babysit-web-user-` ) ) )
+        const before = process.env[ WEB_USER_ENV ]
+        process.env[ WEB_USER_ENV ] = ADA
+        try {
+            const started = []
+            const op = { kind: `launch`, workspace: directory, agent: `claude`, babysit_id: `b1`, result: join( directory, `op.result.json` ) }
+            const code = await cmd_web_op( [ JSON.stringify( op ) ], {
+                roots: () => [ directory ],
+                chdir: () => {},
+                start: async cmd => {
+                    // Gone before anything starts (tmux, monitor), yet the launch knows its owner
+                    started.push( { web_user: cmd.web_user, env: process.env[ WEB_USER_ENV ] } )
+                    return { babysit_id: `b1` }
+                },
+            } )
+            expect( code ).toBe( 0 )
+            expect( started ).toEqual( [ { web_user: ADA, env: undefined } ] )
+            expect( process.env[ WEB_USER_ENV ] ).toBeUndefined()
+        } finally {
+            if( before === undefined ) delete process.env[ WEB_USER_ENV ]
+            else process.env[ WEB_USER_ENV ] = before
+            rmSync( directory, { recursive: true, force: true } )
+        }
     } )
 
     it( `never turns a deleted colleague into the admin`, () => {

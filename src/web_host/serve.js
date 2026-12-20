@@ -113,7 +113,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
     } )
     const dispatcher = create_dispatcher( {
         bridge_dir, roots, sessions, live_tmux, catalog,
-        // The requester rides the environment, never the op JSON: start.js reads it (owner, launch checks)
+        // The requester rides the environment, never the op JSON: the op takes it once (take_web_user)
         run_op: ( op, { log_path, user } ) => spawn_owned( [ ...command, `__web-op`, JSON.stringify( op ) ], { scope, log_path, env: { [ WEB_USER_ENV ]: user } } ),
         publish_results: body => publisher.publish_results( body ),
         publish_artifacts: () => publisher.publish_artifacts(),

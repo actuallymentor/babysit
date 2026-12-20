@@ -10,25 +10,38 @@ import { ADMIN_ID, USER_ID, find_user, is_admin, owner_of } from '../users/store
  * Trusted colleagues: these are guard rails, not a sandbox.
  */
 
-// The web op child names the requesting user here (src/web_host, lane A1)
+// The web op child is told the requesting user here (src/web_host/spawn.js)
 export const WEB_USER_ENV = `BABYSIT_WEB_USER`
+
+/**
+ * Take the web user out of the environment, once, at the start of a web op.
+ * Removed so nothing the op starts (tmux server, monitor, later launches from
+ * inside it) inherits it and launches as that colleague by accident. The op
+ * hands the value on explicitly instead (`cmd.web_user`).
+ * @param {Object} [env=process.env] - Environment to take it from
+ * @returns {string} A colleague id, or `admin`
+ */
+export const take_web_user = ( env = process.env ) => {
+    const requested = env[ WEB_USER_ENV ]
+    delete env[ WEB_USER_ENV ]
+    return USER_ID.test( requested || `` ) ? requested : ADMIN_ID
+}
 
 /**
  * The owner of a launch. Resume, restart, recover and wake keep the stored
  * record's owner; a fork takes its parent's; a fresh launch is the web user's
- * when the web named a colleague, else the admin's (every CLI launch).
+ * when the web op named a colleague, else the admin's (every CLI launch).
  * @param {Object} [options]
  * @param {Object|null} [options.stored] - Record being resumed, restarted, recovered or woken
  * @param {Object|null} [options.fork] - Fork context from babysit fork (`owner` = the parent's)
- * @param {Object} [options.env=process.env] - Launcher environment
+ * @param {string|null} [options.requested] - The web op's user (take_web_user), never the environment
  * @returns {string} User id; `admin` for the admin
  */
-export const resolve_launch_owner = ( { stored = null, fork = null, env = process.env } = {} ) => {
+export const resolve_launch_owner = ( { stored = null, fork = null, requested = null } = {} ) => {
 
     if( stored ) return owner_of( stored )
     if( fork ) return owner_of( fork )
 
-    const requested = env[ WEB_USER_ENV ]
     return USER_ID.test( requested || `` ) ? requested : ADMIN_ID
 
 }

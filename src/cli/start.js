@@ -1310,7 +1310,7 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
 
     // Whose launch this is (src/cli/launch_owner.js): missing = admin, whose
     // launches stay exactly as before. A colleague gets the grant check below.
-    const owner = resolve_launch_owner( { stored: stored_resume_session, fork: cmd.fork } )
+    const owner = resolve_launch_owner( { stored: stored_resume_session, fork: cmd.fork, requested: cmd.web_user } )
     let user
     try {
         user = launch_user( owner )

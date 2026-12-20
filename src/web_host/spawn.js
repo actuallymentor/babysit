@@ -20,8 +20,9 @@ import { run } from '../utils/exec.js'
 
 export const SCOPE_PREFIX = [ `systemd-run`, `--user`, `--scope`, `--collect`, `--quiet`, `--` ]
 
-// Who asked for a lifecycle op (`admin` or `u_…`): set on every `__web-op` child,
-// read by start.js to stamp the launch owner and apply a colleague's launch profile
+// Who asked for a lifecycle op (`admin` or `u_…`): set on every `__web-op` child.
+// The op takes it out of its environment at once (take_web_user) and hands it to
+// the launch explicitly, so the tmux server and monitor it starts never inherit it
 export const WEB_USER_ENV = `BABYSIT_WEB_USER`
 
 /**

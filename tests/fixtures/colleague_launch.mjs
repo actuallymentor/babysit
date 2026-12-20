@@ -68,12 +68,11 @@ const base_flags = { yolo: true, ports: [], env_exclude: null, mounts: null }
 const report = { docker_calls }
 
 process.chdir( repo )
-if( scenario === `admin` ) delete process.env.BABYSIT_WEB_USER
-else process.env.BABYSIT_WEB_USER = COLLEAGUE
 
 try {
 
-    let cmd = { verb: `start`, agent: `codex`, flags: { ...base_flags }, passthrough: [], batch: true }
+    // The web op hands the launch its user explicitly (cmd.web_user); the admin's has none
+    let cmd = { verb: `start`, agent: `codex`, flags: { ...base_flags }, passthrough: [], batch: true, ...scenario !== `admin` && { web_user: COLLEAGUE } }
     if( scenario === `ungranted` ) cmd.flags.adb = true
     if( scenario === `revoked_restart` ) {
         // A record from when Ada still held adb: the restart replays the stored switch
@@ -83,7 +82,7 @@ try {
         }
         save_session( stored )
         // An admin-run restart (no web user) must still keep Ada as the owner
-        delete process.env.BABYSIT_WEB_USER
+        delete cmd.web_user
         cmd = { ...cmd, verb: `resume`, stored_session: stored, metadata_resolved: true, container_reconciled: true, flags: { ...base_flags, adb: true } }
     }
 

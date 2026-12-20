@@ -50,7 +50,8 @@ import { assert_clone_allowed, workspace_kind } from '../utils/workspace_kind.js
  * Multi-user: every request names its `user` (missing = admin). Before a
  * kind acts, the grant rules (src/users/grants.js) check it against the
  * record it acts on; a refusal is an ordinary failed receipt. Children learn
- * the requester from BABYSIT_WEB_USER (see spawn.js).
+ * the requester from BABYSIT_WEB_USER (see spawn.js), which the op removes
+ * from its environment before it starts anything.
  */
 
 const MAX_REQUESTS_PER_TICK = 8
