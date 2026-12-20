@@ -20,6 +20,9 @@
  * - View key = `<family>.<exp_base36>.<hmac_b64url>`, HMAC-SHA256 with a random
  *   per-process secret over `id|family|access_id|exp`. Logout (family revoked),
  *   token rotation (access id changes) and restarts (new secret) kill keys.
+ * - Multi-user: the access id is the viewer's own, so a key names its viewer.
+ *   Logged-in views (cookie or key) see only artifacts they own (admin: all);
+ *   anyone else gets the same 404 as an unknown id. Public links stay public.
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
@@ -29,6 +32,7 @@ import { extname, join, resolve, sep } from 'node:path'
 import { log } from 'mentie'
 import { ARTIFACT_ID } from './protocol.js'
 import { security_headers } from './headers.js'
+import { visible } from './scope.js'
 
 
 // ── Constants ────────────────────────────────────────────────────────
@@ -308,21 +312,27 @@ export const create_artifact_handler = ( { access, api_keys, bearer_of, bridge, 
         return `${ session.family }.${ exp.toString( 36 ) }.${ signature( id, session.family, session.access_id, exp ) }`
     }
 
-    /** Verify a `~<viewkey>` segment for this artifact id. */
+    /**
+     * Verify a `~<viewkey>` segment for this artifact id.
+     * @returns {Object|null} The viewer's identity, or null
+     */
     const verify = ( id, segment ) => {
         const match = segment.match( VIEW_KEY )
-        if( !match ) return false
+        if( !match ) return null
 
         const [ , family, exp_base36, supplied ] = match
         const exp = parseInt( exp_base36, 36 )
         const now = Date.now()
-        if( !Number.isSafeInteger( exp ) || exp * 1_000 <= now || exp * 1_000 > now + VIEW_KEY_TTL_MS + 60_000 ) return false
-        if( sessions.family_revoked( family ) ) return false
+        if( !Number.isSafeInteger( exp ) || exp * 1_000 <= now || exp * 1_000 > now + VIEW_KEY_TTL_MS + 60_000 ) return null
+        if( sessions.family_revoked( family ) ) return null
 
-        // The current access id: rotating the login token changes it
-        const expected = Buffer.from( signature( id, family, access.current_access_id(), exp ) )
+        // Current access ids only: rotating or disabling a login kills its keys.
+        // A handful of people at most, so trying each is cheap.
         const given = Buffer.from( supplied )
-        return given.length === expected.length && timingSafeEqual( given, expected )
+        return access.identities().find( identity => {
+            const expected = Buffer.from( signature( id, family, identity.access_id, exp ) )
+            return given.length === expected.length && timingSafeEqual( given, expected )
+        } ) || null
     }
 
 
@@ -490,10 +500,13 @@ ${ body }
             const page = document_type && ( !/\.svg$/i.test( relative ) || is_document_request( request ) )
             const back = gate_url( id, target, query )
 
-            if( !verify( id, rest[ 0 ] ) ) {
+            const viewer = verify( id, rest[ 0 ] )
+            if( !viewer ) {
                 // Pages re-authenticate by cookie; subresources just fail
                 return page ? redirect( request, response, 302, back, keyed ) : send( request, response, 401, `View key expired`, keyed )
             }
+            // Keys are minted only for visible artifacts; this re-checks after an owner change
+            if( !visible( viewer, artifact.owner ) ) return send( request, response, 404, `Not found`, keyed )
 
             // A key alone never opens a page as a top-level document: a copied
             // URL needs a login too. Inside a frame it may: a link clicked in
@@ -515,6 +528,8 @@ ${ body }
         const session = session_of( request )
 
         if( session ) {
+            // Someone else's artifact looks exactly like a missing one
+            if( !visible( session, artifact.owner ) ) return send( request, response, 404, `Not found`, plain )
             // Bare `/a/<id>/` opens the entry; a deeper `dir/` keeps its slash (→ dir/index.html)
             const destination = target.path === ``
                 ? encode_path( artifact.entry )
