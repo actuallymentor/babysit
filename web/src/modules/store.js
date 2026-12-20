@@ -11,6 +11,8 @@ import { take_resume_ui } from './resume.js'
 const SNAPSHOT_KEY = `babysit-snapshot`
 const OUTBOX_KEY = `babysit-outbox`
 const ALL_USERS_KEY = `babysit-all-users`
+// Who the cached snapshot and outbox belong to (missing: the admin, caches from before multi-user)
+const IDENTITY_KEY = `babysit-identity`
 const POLL_MS = 3_000
 const RETRY_MS = 5_000
 const STALE_MS = 12_000
@@ -108,6 +110,33 @@ export const reset_ui = () => {
     // A confirm still waiting answers "no", so the action awaiting it settles
     state.ui.confirm?.resolve?.( false )
     set_state( { ui: ui_defaults() } )
+}
+
+/**
+ * Drop everything cached for whoever was signed in: the snapshot, thread
+ * docs, prefs patches and the persistent outbox. Queued writes must never
+ * replay under another identity.
+ */
+export const forget_identity_data = () => {
+    clearTimeout( save_timer )
+    stop_live()
+    for( const key of [ SNAPSHOT_KEY, OUTBOX_KEY, IDENTITY_KEY ] ) {
+        try {
+            localStorage.removeItem( key )
+        } catch { /* Private mode: nothing was stored */ }
+    }
+    set_state( { snapshot: null, loaded: false, stale: false, received_at: 0, threads: {}, details: {}, prefs_patch: {}, overrides: {}, outbox: [], follows: {}, launches: [] } )
+}
+
+/**
+ * Signed in as `id`: when the cached data belongs to someone else, forget it
+ * before anything renders or replays. Then remember whose it is.
+ * @param {string} id - `/api/me` user id
+ */
+export const adopt_identity = id => {
+    if( !id ) return
+    if( read_storage( IDENTITY_KEY, `admin` ) !== id ) forget_identity_data()
+    write_storage( IDENTITY_KEY, id )
 }
 
 /** The admin's "All users" toggle: kept per device. */
@@ -317,10 +346,23 @@ const start_stream = () => {
 
 }
 
-/** Open the live connection once per page; idempotent. */
+// Close the stream and polling: the next start_live (the next sign-in) reconnects
+// as whoever is signed in then, so no frame of the last person's view lands after
+const stop_live = () => {
+    source?.close()
+    source = null
+    thread_listeners.clear()
+    clearInterval( poll_timer )
+    poll_timer = null
+}
+
+/** Open the live connection once per page; idempotent. After stop_live it reconnects. */
 export const start_live = () => {
 
-    if( started ) return
+    if( started ) {
+        if( !source && !poll_timer ) start_stream()
+        return
+    }
     started = true
 
     start_stream()
@@ -481,6 +523,8 @@ const retry_outbox = async () => {
     retrying = true
     try {
         for( const entry of state.outbox ) {
+            // Forgotten meanwhile (signed out, another person signed in): send nothing more
+            if( !state.outbox.includes( entry ) ) break
             try {
                 const result = await send_op( entry )
                 save_outbox( state.outbox.filter( other => other.body.request_id !== entry.body.request_id ) )
@@ -504,16 +548,17 @@ const retry_outbox = async () => {
  * @param {Object} [options]
  * @param {string} [options.label] - Human name for toasts
  * @param {boolean} [options.follow] - Watch host results for this request
+ * @param {boolean} [options.queue=true] - Park in the outbox when offline; false throws instead (secrets never touch localStorage)
  * @returns {Promise<Object>} Server reply, or `{ queued: true }` when parked
  */
-export const submit = async ( operation, { label = `Request`, follow: should_follow = false } = {} ) => {
+export const submit = async ( operation, { label = `Request`, follow: should_follow = false, queue = true } = {} ) => {
 
     try {
         const result = await send_op( operation )
         if( should_follow ) follow( result.request_id || operation.body.request_id, label )
         return result
     } catch ( error ) {
-        if( !retryable( error ) ) throw error
+        if( !queue || !retryable( error ) ) throw error
         // One toast per kind of write: autosaves while offline would otherwise stack them
         const already = state.outbox.some( queued => queued.label === label )
         save_outbox( [ ...state.outbox, { ...operation, label, follow: should_follow } ] )
@@ -527,8 +572,9 @@ export const submit = async ( operation, { label = `Request`, follow: should_fol
  * @param {string} kind - Host request kind
  * @param {Object} fields - Kind-specific fields
  * @param {string} label - Human name, e.g. `Close Mobile release`
+ * @param {Object} [options] - `{ queue }`, as for submit
  */
-export const host = ( kind, fields, label ) => submit( host_op( kind, fields ), { label, follow: true } )
+export const host = ( kind, fields, label, { queue = true } = {} ) => submit( host_op( kind, fields ), { label, follow: true, queue } )
 
 // A launch nobody hears back about stops looking like it is starting
 const LAUNCH_PENDING_MS = 5 * 60_000

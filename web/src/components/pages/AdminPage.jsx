@@ -107,7 +107,8 @@ const KIND_WORDS = { user_save: `saved a user`, user_disable: `changed access`, 
 export function AdminPage() {
 
     const model = use_model()
-    const { me, users, sessions, results } = model
+    // Unfiltered: the All users toggle shapes the board, never the console
+    const { me, users, all_sessions, results } = model
     // null, `new`, or a colleague to edit
     const [ editing, set_editing ] = useState( null )
     // A reset invite waiting on the host: `{ user, request_id }`
@@ -121,7 +122,7 @@ export function AdminPage() {
 
     if( me && !me.admin ) return <Navigate replace to="/" />
 
-    const by_owner = sessions_by_owner( sessions )
+    const by_owner = sessions_by_owner( all_sessions )
     const name_of = id => users.find( user => user.id === id )?.name || id
     const colleague_sessions = users.map( user => [ user, by_owner.get( user.id ) || [] ] ).filter( ( [ , live ] ) => live.length )
     const activity = recent_activity( results )

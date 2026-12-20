@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-    ADMIN_ID, empty_user_form, folder_choices, granted_env_groups, granted_kinds, granted_mounts, granted_repos, invite_path_of,
+    ADMIN_ID, empty_user_form, folder_choices, forget_invite, granted_env_groups, granted_kinds, granted_mounts, granted_repos, invite_path_of,
     login_choices, merge_powers, merge_ref_of, normalize_grants, normalize_me, normalize_users, owner_label, owner_of, random_token,
     recent_activity, sessions_by_owner, take_invite, toggle_name, user_form, user_form_error, user_request, visible_to,
 } from '../src/modules/users.js'
@@ -127,15 +127,25 @@ describe( `invite`, () => {
         assert.notEqual( token, random_token() )
     } )
 
-    it( `reads the invite from the hash and wipes it from the address bar`, () => {
+    it( `reads the invite from the hash, wipes it from the address bar, keeps it for this tab until accepted`, () => {
         const calls = []
         const history = { replaceState: ( ...args ) => calls.push( args ) }
-        assert.equal( take_invite( { hash: `#abcdefghijklmnopqrstuvwxyz012345`, pathname: `/invite` }, history ), `abcdefghijklmnopqrstuvwxyz012345` )
+        const kept = new Map()
+        const storage = { getItem: key => kept.get( key ) ?? null, setItem: ( key, value ) => kept.set( key, value ), removeItem: key => kept.delete( key ) }
+        const invite = `abcdefghijklmnopqrstuvwxyz012345`
+
+        assert.equal( take_invite( { hash: `#${ invite }`, pathname: `/invite` }, history, storage ), invite )
         assert.deepEqual( calls, [ [ null, ``, `/invite` ] ] )
-        // Missing or mangled: none, and nothing to wipe when there is no hash
-        assert.equal( take_invite( { hash: ``, pathname: `/invite` }, history ), null )
+
+        // A refresh: no hash, nothing to wipe, the tab still has it
+        assert.equal( take_invite( { hash: ``, pathname: `/invite` }, history, storage ), invite )
         assert.equal( calls.length, 1 )
-        assert.equal( take_invite( { hash: `#short`, pathname: `/invite` }, history ), null )
+
+        // Accepted: gone
+        forget_invite( storage )
+        assert.equal( take_invite( { hash: ``, pathname: `/invite` }, history, storage ), null )
+        // Mangled: none, and a mangled hash never replaces nothing with junk
+        assert.equal( take_invite( { hash: `#short`, pathname: `/invite` }, history, storage ), null )
     } )
 
     it( `finds the invite link only where the host puts it`, () => {
@@ -171,11 +181,14 @@ describe( `admin console`, () => {
         assert.deepEqual( folder_choices( fleet ).map( folder => folder.path ), [ `/dev`, `/dev/alpha`, `/dev/zeta` ] )
     } )
 
-    it( `logins: one per account, with its agents`, () => {
-        assert.deepEqual( login_choices( [ { agent: `claude`, account: `default` }, { agent: `codex`, account: `default` }, { agent: `claude`, account: `work` } ] ), [
-            { name: `default`, agents: [ `claude`, `codex` ] },
-            { name: `work`, agents: [ `claude` ] },
-        ] )
+    it( `logins: Claude accounts and agent logins, apart`, () => {
+        // Claude accounts come from Claude's usage entries only; a Codex entry never makes `default` cover Codex
+        assert.deepEqual( login_choices( [ { agent: `claude`, account: `work` }, { agent: `codex`, account: `default` }, { agent: `claude`, account: `` } ] ), {
+            accounts: [ `default`, `work` ],
+            agents: [ `codex`, `opencode`, `antigravity` ],
+        } )
+        // Nothing reported yet: `default` still offered; granted names stay pickable, agents stay in their group
+        assert.deepEqual( login_choices( null, [ `old`, `codex` ] ).accounts, [ `default`, `old` ] )
     } )
 
     it( `sessions group by owner; activity keeps receipts that name a user, newest first`, () => {

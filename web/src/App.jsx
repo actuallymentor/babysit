@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { BrowserRouter, useLocation } from 'react-router-dom'
 import { api } from './modules/api.js'
-import { reset_ui, set_state } from './modules/store.js'
+import { adopt_identity, forget_identity_data, reset_ui, set_state } from './modules/store.js'
 import { force_update, navigated, register_pwa } from './modules/pwa.js'
 import { discard_resume, restore_caret } from './modules/resume.js'
 import { use_install } from './hooks/use_install.js'
@@ -31,6 +31,12 @@ function NavigationSignal() {
         booted.current = true
     }, [ pathname ] )
     return null
+}
+
+// Someone signed in: another person's cached snapshot, prefs and outbox go first
+const signed_in = found => {
+    adopt_identity( found?.user?.id )
+    return found
 }
 
 /** Owns authentication and the PWA lifecycle (updates reload themselves, see pwa.js). */
@@ -63,7 +69,7 @@ export function App() {
         // stalled mobile connection keeps retrying instead of showing login.
         const load_identity = ( attempt = 0 ) => api( `/api/me` )
             .then( found => {
-                set_identity( found )
+                set_identity( signed_in( found ) )
                 set_unreachable( null )
                 set_is_loading( false )
                 // After an update reload: the caret goes back into the field it was in
@@ -91,15 +97,17 @@ export function App() {
         }
     }, [] )
 
-    const login = async token => set_identity( await api( `/api/login`, { body: JSON.stringify( { token } ), method: `POST` } ) )
+    const login = async token => set_identity( signed_in( await api( `/api/login`, { body: JSON.stringify( { token } ), method: `POST` } ) ) )
     const logout = async () => {
         await api( `/api/logout`, { body: `{}`, method: `POST` } )
         forget_open_state()
+        // Nothing of theirs stays in this browser for the next person
+        forget_identity_data()
         set_identity( null )
     }
 
     const invited = found => {
-        set_identity( found )
+        set_identity( signed_in( found ) )
         set_inviting( false )
     }
 

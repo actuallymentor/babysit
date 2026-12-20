@@ -2,8 +2,7 @@ import { useState } from 'react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
-import { Switch } from '../atoms/Switch.jsx'
-import { host, use_store } from '../../modules/store.js'
+import { host, toast, use_store } from '../../modules/store.js'
 
 const Form = styled.form`
     display: grid;
@@ -34,14 +33,14 @@ const Hint = styled.p`
 
 /**
  * Settings › Logins: paste a Claude `setup-token` under a name. A colleague's
- * becomes their own login; the admin may add it to the host's instead. The
- * token goes to the host once and is never shown again.
+ * becomes their own login, the admin's goes to the host's. The token goes to
+ * the host once and is never shown again: it is sent directly, never parked
+ * in the offline outbox (localStorage).
  */
 export function LoginsPane() {
     const admin = use_store( state => state.me?.admin !== false )
     const [ name, set_name ] = useState( `` )
     const [ token, set_token ] = useState( `` )
-    const [ for_host, set_for_host ] = useState( false )
     const [ sending, set_sending ] = useState( false )
 
     const ready = name.trim() && token.trim() && !sending
@@ -51,11 +50,12 @@ export function LoginsPane() {
         if( !ready ) return
         set_sending( true )
         try {
-            await host( `login_add`, { name: name.trim(), token: token.trim(), ...admin && for_host && { host: true } }, `Add login ${ name.trim() }` )
+            await host( `login_add`, { name: name.trim(), token: token.trim() }, `Add login ${ name.trim() }`, { queue: false } )
             set_name( `` )
             set_token( `` )
-        } catch {
-            // The host() follow-up toasts refusals; the fields stay for a retry
+        } catch ( failure ) {
+            // Not sent (offline, refused): say so; the fields stay for a retry, nothing is kept
+            toast( `Add login ${ name.trim() }: ${ failure.message }`, { error: true } )
         } finally {
             set_sending( false )
         }
@@ -68,7 +68,6 @@ export function LoginsPane() {
         <Form data-unsaved={ token ? true : undefined } onSubmit={ add }>
             <label>Name<input autoComplete="off" maxLength={ 40 } onChange={ event => set_name( event.target.value ) } placeholder="work" type="text" value={ name } /></label>
             <label>Token<input autoComplete="off" onChange={ event => set_token( event.target.value ) } placeholder="sk-ant-oat01-…" spellCheck={ false } type="password" value={ token } /></label>
-            { admin && <Switch change={ set_for_host } checked={ for_host } hint="Add it to the host's logins, not only yours" label="For the host" /> }
             <Button disabled={ !ready } type="submit">{ sending ? `Adding…` : `Add login` }</Button>
         </Form>
     </>
