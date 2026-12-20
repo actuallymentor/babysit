@@ -642,7 +642,7 @@ const run_default_session = async () => {
     initial_prompt: "BABYSIT_E2E_INITIAL_PROMPT"
     idle_timeout_s: 2
     commands:
-        marker_command: "hostname > e2e-monitor-command.txt"
+        marker_command: "hostname > e2e-monitor-command.tmp && mv e2e-monitor-command.tmp e2e-monitor-command.txt"
 babysit:
     - on: "FAKE_AGENT_READY"
       do: marker_command
