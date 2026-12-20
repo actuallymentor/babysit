@@ -47,8 +47,10 @@ const RESERVED_ROOTS = [
 // Commas and quotes split docker's --mount CSV fields; controls never belong in a path
 const UNSAFE_PATH = /[,"\x00-\x1f\x7f]/
 
-// This package's root (src/mounts/ → ../../); a compiled binary is covered by execPath
-const BABYSIT_CODE = fileURLToPath( new URL( `../../`, import.meta.url ) )
+// This package's root (src/mounts/ → ../../). A compiled binary runs from Bun's
+// virtual /$bunfs, where ../../ would be / and refuse every source: execPath covers it
+const COMPILED = new URL( import.meta.url ).pathname.startsWith( `/$bunfs` )
+const BABYSIT_CODE = COMPILED ? null : fileURLToPath( new URL( `../../`, import.meta.url ) )
 
 // Native realpath: on macOS it returns the real casing, which the checks compare
 const realpath = path => realpathSync.native( path )
@@ -141,8 +143,11 @@ export const protected_paths = ( { home = homedir(), babysit_dir = BABYSIT_DIR, 
 
     // ~/.babysitrc is a shell file the host sources on every babysit command;
     // Babysit's own code and runtime run on every one too
-    const listed = [ babysit_dir, config_path, join( home, `.babysitrc` ), WEB_BRIDGE_DIR, BABYSIT_CODE, dirname( process.execPath ), ...known_sockets ]
-    return [ ...new Set( listed.flatMap( path => [ normalize( path ), real_path( path ) ] ) ) ]
+    const listed = [ babysit_dir, config_path, join( home, `.babysitrc` ), WEB_BRIDGE_DIR, BABYSIT_CODE, dirname( process.execPath ), ...known_sockets ].filter( Boolean )
+
+    // A protected / would refuse every source (its own check refuses / already)
+    const paths = listed.flatMap( path => [ normalize( path ), real_path( path ) ] ).filter( path => path && path !== sep )
+    return [ ...new Set( paths ) ]
 
 }
 
