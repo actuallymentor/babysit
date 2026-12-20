@@ -258,11 +258,13 @@ export const advanced_summary = ( options ) => [
  * The host request fields. Every switch is explicit so the host never guesses;
  * unknowns (null) and host-runtime conflicts are left out.
  * @param {Object} options
- * @param {Object} [context] - `{ restart }`
+ * @param {Object} [context] - `{ restart, offered }` (offered: mount names the host offers now)
  * @returns {Object}
  */
-export const request_fields = ( options, { restart = false } = {} ) => {
+export const request_fields = ( options, { restart = false, offered = null } = {} ) => {
     const host_runtime = options.host
+    // A mount removed on the host while the sheet was open has no chip left to unpick
+    const mounts = Array.isArray( options.mounts ) && Array.isArray( offered ) ? options.mounts.filter( name => offered.includes( name ) ) : options.mounts
     const fields = {
         mode: options.mode,
         yolo: options.yolo,
@@ -274,7 +276,7 @@ export const request_fields = ( options, { restart = false } = {} ) => {
         ...options.ports && !host_runtime && { ports: options.ports },
         ...Array.isArray( options.env_exclude ) && ( !restart || options.env_dirty ) && { env_exclude: options.env_exclude },
         // A launch sends picks only; a restart only a touched list (empty = turn all off)
-        ...!host_runtime && Array.isArray( options.mounts ) && ( restart ? options.mounts_dirty : options.mounts.length > 0 ) && { mounts: options.mounts },
+        ...!host_runtime && Array.isArray( mounts ) && ( restart ? options.mounts_dirty : mounts.length > 0 ) && { mounts },
         ...options.dns && !host_runtime && { dns: options.dns },
         ...options.account && { account: options.account },
     }

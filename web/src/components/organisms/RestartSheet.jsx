@@ -74,7 +74,7 @@ export function RestartSheet( { session } ) {
             await host( `restart`, {
                 ...launch_ref( session ),
                 ...busy && { force: true },
-                ...request_fields( options, { restart: true } ),
+                ...request_fields( options, { restart: true, offered: mounts_of( fleet ).map( mount => mount.name ) } ),
                 ...resume_work && { continue: true },
             }, `Restart ${ name }` )
             toast( `Restarting ${ name }…` )

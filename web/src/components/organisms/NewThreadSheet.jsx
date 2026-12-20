@@ -1216,7 +1216,7 @@ export function NewThreadSheet( { prefill } ) {
     const base = known_repo && {
         // A new project goes by name and root: the host makes it (every agent of a group lands in it)
         ...fresh ? { project: fresh.name, root: fresh.root } : { repo_key: known_repo.key },
-        ...rich ? request_fields( picked_options ) : legacy_fields( picked_options ),
+        ...rich ? request_fields( picked_options, { offered: mounts_of( fleet ).map( mount => mount.name ) } ) : legacy_fields( picked_options ),
         ...name.trim() && { name: name.trim() },
         ...message.trim() && { message },
         ...preset_id && { preset_id },

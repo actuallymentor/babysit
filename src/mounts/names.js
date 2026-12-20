@@ -19,7 +19,8 @@ export const normalise_mount_names = value => {
     const names = [ value ].flat().flatMap( item => String( item ).split( /[,\s]+/ ) ).filter( Boolean )
     const invalid = names.find( name => !MOUNT_NAME.test( name ) )
     if( invalid ) throw new Error( `--mounts takes mount names (babysit mounts list); "${ invalid }" is not one` )
-    if( names.length > MAX_MOUNTS ) throw new Error( `--mounts takes at most ${ MAX_MOUNTS } names` )
-    return [ ...new Set( names ) ]
+    const unique = [ ...new Set( names ) ]
+    if( unique.length > MAX_MOUNTS ) throw new Error( `--mounts takes at most ${ MAX_MOUNTS } names` )
+    return unique
 
 }

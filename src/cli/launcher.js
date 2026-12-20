@@ -606,7 +606,11 @@ export const launch_from_menu = async ( { name = ``, config = false, flags = {},
     const keys = [ `agent`, `mode`, ...TOGGLES, ...ADVANCED_TOGGLES, ...ADVANCED_TEXT ]
     const chosen = await menu( { name: name || declared.name || ``, initial: { ...pick( keys ), ...typed }, fork_key: true } )
     if( !chosen ) return null
-    if( chosen.verb === `fork_menu` ) return fork( { menu } )
+    if( chosen.verb === `fork_menu` ) {
+        // A typed --mounts (even an empty one) rides into the fork too
+        const forked = await fork( { menu } )
+        return forked && Array.isArray( flags.mounts ) ? { ...forked, flags: { ...forked.flags, mounts: flags.mounts } } : forked
+    }
 
     // The menu's choice is the whole launch; the account is per launch, not a config key
     const cmd = launch_to_command( command_to_launch( chosen ), { config_path: config || null } )

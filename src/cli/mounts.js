@@ -1,20 +1,19 @@
-import { add_mount, agent_writable_roots, mount_problem, read_mounts, remove_mount } from '../mounts/store.js'
-import { detect_mode } from '../utils/platform.js'
+import { add_mount, host_view, mount_problem, nested_launch, read_mounts, remove_mount } from '../mounts/store.js'
 
 /**
  * `babysit mounts [list] | add NAME HOST_PATH [CONTAINER_PATH] [--read-only] | remove NAME`
  *
- * Definitions are host-only: inside a session container the command refuses,
+ * Definitions are host-only: inside a session (or a launch from one) the command refuses,
  * and the file it edits (~/.babysitrc.yaml) is never mounted there anyway.
  * @param {Object} cmd - Parsed command
- * @param {Object} [deps] - Seams: print, mode, store options
+ * @param {Object} [deps] - Seams: print, nested, store options
  * @returns {number} Exit code
  */
-export const cmd_mounts = ( cmd, { print = console.log, mode = detect_mode(), store = {} } = {} ) => {
+export const cmd_mounts = ( cmd, { print = console.log, nested = nested_launch(), store = {} } = {} ) => {
 
     const { mount_verb: verb, mount_name: name } = cmd
 
-    if( verb !== `list` && mode === `container` ) {
+    if( verb !== `list` && nested ) {
         throw new Error( `Named mounts are defined on the host only; run babysit mounts ${ verb } outside a session` )
     }
 
@@ -41,10 +40,10 @@ export const cmd_mounts = ( cmd, { print = console.log, mode = detect_mode(), st
     }
 
     // The launch's own health check, so list never calls healthy what a start refuses
-    const writable = agent_writable_roots()
+    const view = host_view( { protect: { home: store.home, babysit_dir: store.babysit_dir, config_path: store.path, ...store.sockets && { sockets: store.sockets } }, writable_roots: store.writable_roots } )
     const width = Math.max( ...mounts.map( mount => mount.name.length ) )
     for( const mount of mounts ) {
-        const notes = [ mount.readonly && `read-only`, mount_problem( mount, { writable } ) ].filter( Boolean )
+        const notes = [ mount.readonly && `read-only`, mount_problem( mount, view ) ].filter( Boolean )
         print( `${ mount.name.padEnd( width ) }  ${ mount.source } → ${ mount.target }${ notes.length ? `  (${ notes.join( `; ` ) })` : `` }` )
     }
     return problems.length ? 1 : 0

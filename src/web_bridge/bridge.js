@@ -29,7 +29,7 @@ import { run_babysit } from '../utils/run_babysit.js'
 import { WEB_BRIDGE_DIR, WEB_BRIDGE_PROTOCOL, web_bridge_paths } from './paths.js'
 import { create_launch_channel } from '../sessions/launch_channel.js'
 import { write_atomic_json } from './files.js'
-import { LAUNCH_SETTING, ProtocolError, setting_label, validate_monitor_request } from './protocol.js'
+import { LAUNCH_SETTING, MAX_MOUNTS, ProtocolError, setting_label, validate_monitor_request } from './protocol.js'
 import { refresh_account_usage } from './account_usage.js'
 import { load_session, session_original_workspace } from '../sessions/store.js'
 import { AuthorizationError, authorize_workspace, read_web_roots } from '../web_host/authorize.js'
@@ -563,7 +563,7 @@ export const create_web_bridge = ( {
             env_known: whole( session.env_known, 512 ),
             // Named host mounts it asks for (names only; one skipped while its share was
             // down still counts, so a touched sheet keeps it); none on records before 2.60
-            mounts: whole( session.mounts_wanted ?? session.mounts ?? [], 16 ),
+            mounts: whole( session.mounts_wanted ?? session.mounts ?? [], MAX_MOUNTS ),
         },
         // The parent's thread, so the web can nest forks under it
         forked_from: ( () => {

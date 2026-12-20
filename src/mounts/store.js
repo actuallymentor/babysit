@@ -1,13 +1,16 @@
+import { spawnSync } from 'child_process'
 import { createHash, randomUUID } from 'crypto'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { basename, dirname, isAbsolute, join, normalize, posix, resolve, sep } from 'path'
+import { fileURLToPath } from 'url'
 import { isMap, parseDocument } from 'yaml'
 
 import { docker_socket_candidates, resolve_docker_socket_path } from '../docker/run.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
-import { list_stored_sessions } from '../sessions/store.js'
-import { AGENTS_DIR, BABYSIT_DIR, GLOBAL_CONFIG_PATH } from '../utils/paths.js'
+import { list_stored_sessions, session_original_workspace, session_workspace } from '../sessions/store.js'
+import { AGENTS_DIR, BABYSIT_DIR, CLONES_DIR, GLOBAL_CONFIG_PATH } from '../utils/paths.js'
+import { detect_mode } from '../utils/platform.js'
 import { MAX_MOUNTS, MOUNT_NAME } from './names.js'
 
 export { MAX_MOUNTS, MOUNT_NAME, normalise_mount_names } from './names.js'
@@ -44,6 +47,9 @@ const RESERVED_ROOTS = [
 // Commas and quotes split docker's --mount CSV fields; controls never belong in a path
 const UNSAFE_PATH = /[,"\x00-\x1f\x7f]/
 
+// This package's root (src/mounts/ → ../../); a compiled binary is covered by execPath
+const BABYSIT_CODE = fileURLToPath( new URL( `../../`, import.meta.url ) )
+
 // Native realpath: on macOS it returns the real casing, which the checks compare
 const realpath = path => realpathSync.native( path )
 
@@ -76,7 +82,8 @@ const real_path = ( path, depth = 0 ) => {
             return join( realpath( current ), ...missing.reverse() )
         } catch {
             // A dangling symlink still says where its file will be
-            const link = depth < 8 && link_target( current )
+            const link = link_target( current )
+            if( link && depth >= 8 ) throw new Error( `${ path }: too many symlinks` )
             if( link ) return join( real_path( resolve( dirname( current ), link ), depth + 1 ), ...missing.reverse() )
             const parent = dirname( current )
             if( parent === current ) return normalize( path )
@@ -132,8 +139,9 @@ export const protected_paths = ( { home = homedir(), babysit_dir = BABYSIT_DIR, 
         ...sockets,
     ].filter( Boolean )
 
-    // ~/.babysitrc is a shell file the host sources on every babysit command
-    const listed = [ babysit_dir, config_path, join( home, `.babysitrc` ), WEB_BRIDGE_DIR, ...known_sockets ]
+    // ~/.babysitrc is a shell file the host sources on every babysit command;
+    // Babysit's own code and runtime run on every one too
+    const listed = [ babysit_dir, config_path, join( home, `.babysitrc` ), WEB_BRIDGE_DIR, BABYSIT_CODE, dirname( process.execPath ), ...known_sockets ]
     return [ ...new Set( listed.flatMap( path => [ normalize( path ), real_path( path ) ] ) ) ]
 
 }
@@ -297,14 +305,113 @@ const write_text = ( path, text ) => {
 }
 
 /**
+ * Launched from inside a session (container, nested --docker launch, or a
+ * host workspace handed through): such a launch binds no named mounts and
+ * edits no definitions.
+ * @returns {boolean}
+ */
+export const nested_launch = ( env = process.env ) =>
+    detect_mode() === `container` || env.BABYSIT_DOCKER === `1` || Boolean( env.BABYSIT_HOST_WORKSPACE )
+
+/**
+ * Why the Docker daemon is not this machine's, or null. Every check reads
+ * local disk; a remote daemon (DOCKER_HOST, DOCKER_CONTEXT or the CLI's
+ * current context) would bind paths on its own.
+ * @param {Object} [options] - env and spawn_sync seams
+ * @returns {string|null}
+ */
+export const remote_daemon = ( { env = process.env, spawn_sync = spawnSync } = {} ) => {
+    const local = host => /^\s*(unix|npipe):\/\//i.test( host )
+    if( env.DOCKER_HOST ) return local( env.DOCKER_HOST ) ? null : `DOCKER_HOST is ${ env.DOCKER_HOST.trim() }`
+
+    // The active context, as docker itself resolves it (DOCKER_CONTEXT, then config.json)
+    const { status, stdout } = spawn_sync( `docker`, [ `context`, `inspect`, `--format`, `{{ .Endpoints.docker.Host }}` ], { encoding: `utf8`, env, stdio: [ `ignore`, `pipe`, `ignore` ], timeout: 2_000 } )
+    const host = status === 0 ? String( stdout ).trim() : ``
+    return host && !local( host ) ? `the Docker context points to ${ host }` : null
+}
+
+/**
+ * A workspace that holds Babysit's config or state would let its agent
+ * rewrite definitions or records. Clones live under ~/.babysit by design.
+ * @param {string[]} workspaces - Host folders a launch binds
+ * @param {string[]} guarded - protected_paths
+ * @param {string} [babysit_dir=BABYSIT_DIR]
+ * @returns {string|undefined} The first such workspace
+ */
+const exposed_workspace = ( workspaces, guarded, babysit_dir = BABYSIT_DIR ) => {
+    const state = real_path( babysit_dir )
+    const clones = real_path( babysit_dir === BABYSIT_DIR ? CLONES_DIR : join( babysit_dir, `clones` ) )
+    return workspaces.filter( Boolean ).map( real_path ).find( workspace =>
+        guarded.some( path => within( path, workspace ) ) || within( workspace, state ) && !within( workspace, clones ) )
+}
+
+/**
  * Host folders a session can write: every stored session's workspace (and a
- * clone's original) plus the shared ~/.agents. A source inside one could be
- * swapped for a symlink between the last check and Docker binding it.
+ * clone's original), the writable named mounts it was given (a definition
+ * removed since still binds until it stops), plus the shared ~/.agents. A
+ * source inside one could be swapped for a symlink before Docker binds it.
  * @returns {string[]} Real paths
  */
 export const agent_writable_roots = ( { sessions = list_stored_sessions } = {} ) => {
-    const listed = sessions().flatMap( session => [ session.workspace, session.clone_path && session.original_pwd ] )
+    // A sandbox binds no workspace and a mudbox binds it read-only
+    const binds_workspace = session => ![ `sandbox`, `mudbox` ].some( mode => session.modifiers?.includes( mode ) )
+    const listed = sessions().flatMap( session => [
+        binds_workspace( session ) && session_workspace( session ),
+        binds_workspace( session ) && session.clone_path && session_original_workspace( session ),
+        ...( Array.isArray( session.mount_grants ) ? session.mount_grants : [] ).filter( grant => grant?.readonly !== true ).map( grant => grant?.source ),
+    ] )
     return [ ...new Set( [ AGENTS_DIR, ...listed ].filter( path => typeof path === `string` && isAbsolute( path ) ).map( real_path ) ) ]
+}
+
+/**
+ * The host as launches see it, asked once: the running Docker socket joins
+ * the protected paths, plus the daemon locality and writable roots.
+ * @param {Object} [options]
+ * @param {Object} [options.protect] - protected_paths options (sockets given skips asking docker)
+ * @param {Function} [options.writable_roots=agent_writable_roots]
+ * @returns {{ protect: Object, remote: string|null, writable: string[] }}
+ */
+export const host_view = ( { protect = {}, writable_roots = agent_writable_roots } = {} ) => {
+    const asks_docker = !protect.sockets
+    return {
+        protect: { ...protect, sockets: protect.sockets || [ resolve_docker_socket_path() ].filter( Boolean ) },
+        remote: asks_docker ? remote_daemon() : null,
+        writable: writable_roots(),
+    }
+}
+
+/**
+ * Why a defined mount cannot be bound right now, or null. The one health
+ * check behind launches and `babysit mounts list`.
+ * @param {Object} mount - A read_mounts definition
+ * @param {Object} [options]
+ * @param {Object} [options.protect] - protected_paths options
+ * @param {string|null} [options.remote] - remote_daemon
+ * @param {string[]} [options.writable] - agent_writable_roots
+ * @returns {string|null}
+ */
+export const mount_problem = ( mount, { protect = {}, remote = null, writable = [] } = {} ) => {
+
+    if( remote ) return `named mounts need a local Docker daemon (${ remote })`
+
+    // A symlink swapped into the path since `add` is refused, not followed
+    let real, folder
+    try {
+        real = realpath( mount.source )
+        folder = statSync( real ).isDirectory()
+    } catch {
+        return `${ mount.source } does not exist`
+    }
+    if( real !== mount.source ) return `${ mount.source } now points to ${ real }; check it and re-add the mount`
+    if( !folder ) return `${ mount.source } is not a folder`
+    if( mount.mountpoint && !is_mounted( mount.mountpoint ) ) return `${ mount.mountpoint } is not mounted on the host`
+
+    // Strictly inside: a session cannot replace its own bind root, only what is under it
+    const inside = writable.find( root => real !== root && within( real, root ) )
+    if( inside ) return `${ mount.source } sits inside ${ inside }, which sessions can write`
+
+    return source_problem( real, protect )
+
 }
 
 /**
@@ -312,12 +419,14 @@ export const agent_writable_roots = ( { sessions = list_stored_sessions } = {} )
  * it lives on a share, that share's mountpoint is recorded so later starts
  * refuse it unmounted. Comments and every other key in the file survive.
  * @param {Object} mount - { name, source, target?, readonly? }
- * @param {Object} [options] - path, home, cwd, babysit_dir, writable_roots seams
+ * @param {Object} [options] - path, home, cwd, babysit_dir, writable_roots, sockets seams
  * @returns {Object} The stored definition
  */
-export const add_mount = ( { name, source, target = null, readonly = false }, { path = GLOBAL_CONFIG_PATH, home = homedir(), cwd = process.cwd(), babysit_dir = BABYSIT_DIR, writable_roots = agent_writable_roots } = {} ) => {
+export const add_mount = ( { name, source, target = null, readonly = false }, { path = GLOBAL_CONFIG_PATH, home = homedir(), cwd = process.cwd(), babysit_dir = BABYSIT_DIR, writable_roots = agent_writable_roots, sockets } = {} ) => {
 
     if( !MOUNT_NAME.test( name || `` ) ) throw new Error( `Mount names are lowercase letters, digits, - and _ (max 32): ${ name }` )
+    // A blank path would resolve to the current folder
+    if( !String( source ?? `` ).trim() ) throw new Error( `Give the host folder to offer: babysit mounts add ${ name } HOST_PATH` )
 
     let real
     try {
@@ -344,9 +453,10 @@ export const add_mount = ( { name, source, target = null, readonly = false }, { 
     const saved = after.mounts.find( mount => mount.name === name )
     if( added || !saved ) throw new Error( added || after.problems.find( problem => problem.startsWith( `mounts.${ name }:` ) ) || after.problems[0] || `mounts.${ name } could not be saved` )
 
-    // The folders sessions can write are refused too, with the reason, before anything is saved
-    const inside = writable_roots().find( root => real !== root && within( real, root ) )
-    if( inside ) throw new Error( `${ real } sits inside ${ inside }, which sessions can write; offer a folder outside it` )
+    // What a launch would refuse is refused now, with the reason, before anything is saved
+    const view = host_view( { protect: { home, babysit_dir, config_path: path, ...sockets && { sockets } }, writable_roots } )
+    const problem = mount_problem( saved, view )
+    if( problem ) throw new Error( problem )
 
     write_text( path, document.toString() )
     return saved
@@ -375,13 +485,20 @@ export const remove_mount = ( name, { path = GLOBAL_CONFIG_PATH } = {} ) => {
  * forked session asked for (not only what it got: a share that was down at
  * one start comes back at the next), else none.
  * @param {Object} flags - Parsed flags (`mounts`: string[] | null)
- * @param {Object} [records] - `{ stored, fork }` session records
+ * @param {Object} [records] - `{ stored, fork }` session records, `read` seam
  * @returns {{ names: string[], explicit: boolean }}
  */
-export const requested_mounts = ( flags = {}, { stored = null, fork = null } = {} ) => {
+export const requested_mounts = ( flags = {}, { stored = null, fork = null, read = read_mounts } = {} ) => {
     if( Array.isArray( flags.mounts ) ) return { names: flags.mounts, explicit: true }
     const inherited = [ stored, fork ].map( record => record?.mounts_wanted ?? record?.mounts ).find( Array.isArray ) || []
-    return { names: [ ...new Set( inherited.filter( name => MOUNT_NAME.test( name ) ) ) ], explicit: false }
+    const names = [ ...new Set( inherited.filter( name => MOUNT_NAME.test( name ) ) ) ]
+    if( !names.length ) return { names, explicit: false }
+
+    // A removed mount is forgotten, so re-adding the name later never revives it here;
+    // one merely down (or a config with problems) is kept and asked for again next start
+    const { mounts, problems } = read()
+    const defined = new Set( mounts.map( mount => mount.name ) )
+    return { names: problems.length ? names : names.filter( name => defined.has( name ) ), explicit: false }
 }
 
 /**
@@ -392,38 +509,9 @@ export const requested_mounts = ( flags = {}, { stored = null, fork = null } = {
  * @returns {string}
  */
 export const grant_id = source => {
-    const { dev, ino } = statSync( source )
+    // bigint: network filesystems use 64-bit inodes, past Number's precision
+    const { dev, ino } = statSync( source, { bigint: true } )
     return createHash( `sha256` ).update( `${ source }\0${ dev }:${ ino }` ).digest( `hex` ).slice( 0, 16 )
-}
-
-/**
- * Why a defined mount cannot be bound right now, or null. The one health
- * check behind launches and `babysit mounts list`.
- * @param {Object} mount - A read_mounts definition
- * @param {Object} [options]
- * @param {Object} [options.protect] - protected_paths options
- * @param {string[]} [options.writable] - agent_writable_roots
- * @returns {string|null}
- */
-export const mount_problem = ( mount, { protect = {}, writable = [] } = {} ) => {
-
-    // A symlink swapped into the path since `add` is refused, not followed
-    let real
-    try {
-        real = realpath( mount.source )
-    } catch {
-        return `${ mount.source } does not exist`
-    }
-    if( real !== mount.source ) return `${ mount.source } now points to ${ real }; check it and re-add the mount`
-    if( !statSync( real ).isDirectory() ) return `${ mount.source } is not a folder`
-    if( mount.mountpoint && !is_mounted( mount.mountpoint ) ) return `${ mount.mountpoint } is not mounted on the host`
-
-    // Strictly inside: a session cannot replace its own bind root, only what is under it
-    const inside = writable.find( root => real !== root && within( real, root ) )
-    if( inside ) return `${ mount.source } sits inside ${ inside }, which sessions can write`
-
-    return source_problem( real, protect )
-
 }
 
 /**
@@ -449,35 +537,35 @@ export const resolve_mounts = ( names, { explicit = true, workspaces = [], neste
     const { mounts, problems } = read()
     const by_name = new Map( mounts.map( mount => [ mount.name, mount ] ) )
 
-    // The running Docker socket, wherever its context points (asked once, only when needed)
-    const sockets = protect.sockets || [ resolve_docker_socket_path() ].filter( Boolean )
-    const guarded = protected_paths( { ...protect, sockets } )
-
-    // A workspace holding Babysit's config would let the agent rewrite the definitions
-    const exposed = workspaces.filter( Boolean ).map( real_path ).find( workspace => guarded.some( path => within( path, workspace ) ) )
-    // Every check here reads this machine's disk; a remote daemon would bind its own
-    const remote = /^(tcp|ssh|https?):/.test( process.env.DOCKER_HOST || `` )
-    const writable = writable_roots()
+    const view = host_view( { protect, writable_roots } )
+    const exposed = exposed_workspace( workspaces, protected_paths( view.protect ), protect.babysit_dir )
+    // This launch's own workspaces count as writable before its record is saved
+    view.writable = [ ...view.writable, ...workspaces.filter( Boolean ).map( real_path ) ]
 
     const problem_of = mount => {
         if( nested ) return `named mounts are bound by host launches only`
-        if( remote ) return `named mounts need a local Docker daemon (DOCKER_HOST is ${ process.env.DOCKER_HOST })`
-        if( exposed ) return `${ exposed } holds Babysit's config, so its sessions get no named mounts`
+        if( exposed ) return `${ exposed } holds Babysit's config or state, so its sessions get no named mounts`
         if( !mount ) return problems.length ? `no such mount (~/.babysitrc.yaml has problems: babysit mounts list)` : `no such mount (babysit mounts list)`
-        return mount_problem( mount, { protect: { ...protect, sockets }, writable } )
+        return mount_problem( mount, view )
     }
 
     const resolved = []
     for( const name of names ) {
 
         const mount = by_name.get( name )
-        const problem = problem_of( mount )
+        let problem = problem_of( mount )
+        let grant = null
+        try {
+            grant = problem ? null : grant_id( mount.source )
+        } catch {
+            problem = `${ mount.source } does not exist`
+        }
         if( problem && explicit ) throw new Error( `Mount ${ name }: ${ problem }` )
         if( problem ) {
             warn( `Mount ${ name }: ${ problem }; starting without it` )
             continue
         }
-        resolved.push( { name, source: mount.source, target: mount.target, readonly: mount.readonly, grant: grant_id( mount.source ) } )
+        resolved.push( { name, source: mount.source, target: mount.target, readonly: mount.readonly, grant } )
 
     }
 

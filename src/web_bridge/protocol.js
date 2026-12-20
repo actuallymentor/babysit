@@ -110,6 +110,7 @@ const PORT = /^\d{1,5}(?::\d{1,5})?$/
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 // Named host mount (src/mounts/store.js); the host still checks each is defined
 export const MOUNT_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/
+export const MAX_MOUNTS = 16
 // A new project's folder: one plain path segment (no dot start, so never `.` or `..`)
 export const PROJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/
 export const NOTIFY_LEVELS = [ `needs`, `turn`, `mute` ]
@@ -585,7 +586,7 @@ const checked_launch_options = request => {
     const host_ports = ( ports || [] ).map( port => Number( port.split( `:` )[ 0 ] ) )
     if( new Set( host_ports ).size !== host_ports.length ) fail( `Duplicate host port` )
     if( env_exclude !== undefined && ( !Array.isArray( env_exclude ) || env_exclude.length > 256 || !env_exclude.every( key => typeof key === `string` && ENV_NAME.test( key ) ) ) ) fail( `Invalid env exclusions` )
-    if( mounts !== undefined && ( !Array.isArray( mounts ) || mounts.length > 16 || new Set( mounts ).size !== mounts.length || !mounts.every( name => typeof name === `string` && MOUNT_NAME.test( name ) ) ) ) fail( `Invalid mounts` )
+    if( mounts !== undefined && ( !Array.isArray( mounts ) || mounts.length > MAX_MOUNTS || new Set( mounts ).size !== mounts.length || !mounts.every( name => typeof name === `string` && MOUNT_NAME.test( name ) ) ) ) fail( `Invalid mounts` )
 }
 
 /**

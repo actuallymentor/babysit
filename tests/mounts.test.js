@@ -4,8 +4,8 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { fileURLToPath } from 'url'
 
-import { MOUNT_NAME, add_mount, grant_id, normalise_mount_names, read_mounts, remove_mount, requested_mounts, resolve_mounts, source_problem, target_problem } from '../src/mounts/store.js'
-import { MOUNT_NAME as PROTOCOL_MOUNT_NAME } from '../src/web_bridge/protocol.js'
+import { MAX_MOUNTS, MOUNT_NAME, add_mount, agent_writable_roots, grant_id, mount_problem, remote_daemon, normalise_mount_names, read_mounts, remove_mount, requested_mounts, resolve_mounts, source_problem, target_problem } from '../src/mounts/store.js'
+import { MAX_MOUNTS as PROTOCOL_MAX_MOUNTS, MOUNT_NAME as PROTOCOL_MOUNT_NAME } from '../src/web_bridge/protocol.js'
 import { cmd_mounts } from '../src/cli/mounts.js'
 import { parse_args } from '../src/cli/parse.js'
 import { host_conflicts } from '../src/modes/host.js'
@@ -25,7 +25,7 @@ beforeEach( () => {
     share = join( root, `share` )
     mkdirSync( babysit_dir, { recursive: true } )
     mkdirSync( share )
-    store = { path: config, home, babysit_dir, cwd: root, writable_roots: () => [] }
+    store = { path: config, home, babysit_dir, cwd: root, writable_roots: () => [], sockets: [] }
 } )
 
 afterEach( () => rmSync( root, { recursive: true, force: true } ) )
@@ -121,12 +121,17 @@ describe( `named host mounts: launches`, () => {
     } )
 
     it( `inherits from the resumed or forked session unless the flag says otherwise`, () => {
-        expect( requested_mounts( { mounts: [ `a` ] }, { stored: { mounts: [ `b` ] } } ) ).toEqual( { names: [ `a` ], explicit: true } )
-        expect( requested_mounts( { mounts: null }, { stored: { mounts: [ `b` ] } } ) ).toEqual( { names: [ `b` ], explicit: false } )
-        expect( requested_mounts( {}, { fork: { mounts: [ `c` ] } } ) ).toEqual( { names: [ `c` ], explicit: false } )
-        expect( requested_mounts( {}, {} ) ).toEqual( { names: [], explicit: false } )
+        const defined = names => () => ( { mounts: names.map( name => ( { name } ) ), problems: [] } )
+        const all = defined( [ `a`, `b`, `c`, `nas` ] )
+        expect( requested_mounts( { mounts: [ `a` ] }, { stored: { mounts: [ `b` ] }, read: all } ) ).toEqual( { names: [ `a` ], explicit: true } )
+        expect( requested_mounts( { mounts: null }, { stored: { mounts: [ `b` ] }, read: all } ) ).toEqual( { names: [ `b` ], explicit: false } )
+        expect( requested_mounts( {}, { fork: { mounts_wanted: [ `c`, `c` ] }, read: all } ) ).toEqual( { names: [ `c` ], explicit: false } )
+        expect( requested_mounts( {}, { read: all } ) ).toEqual( { names: [], explicit: false } )
         // What the session asked for, not only what it got: a share down at one start returns at the next
-        expect( requested_mounts( {}, { stored: { mounts: [], mounts_wanted: [ `nas` ] } } ) ).toEqual( { names: [ `nas` ], explicit: false } )
+        expect( requested_mounts( {}, { stored: { mounts: [], mounts_wanted: [ `nas` ] }, read: all } ) ).toEqual( { names: [ `nas` ], explicit: false } )
+        // A removed mount is forgotten; a config with problems forgets nothing
+        expect( requested_mounts( {}, { stored: { mounts_wanted: [ `nas`, `gone` ] }, read: all } ).names ).toEqual( [ `nas` ] )
+        expect( requested_mounts( {}, { stored: { mounts_wanted: [ `gone` ] }, read: () => ( { mounts: [], problems: [ `bad yaml` ] } ) } ).names ).toEqual( [ `gone` ] )
     } )
 
     it( `refuses an unknown or missing pick, drops an inherited one with a warning`, () => {
@@ -170,6 +175,41 @@ describe( `named host mounts: launches`, () => {
         // A hand-written trailing slash is the same folder
         writeFileSync( config, `mounts:\n  nas: ${ share }/\n` )
         expect( resolve_mounts( [ `nas` ], options )[0].source ).toBe( share )
+    } )
+
+    it( `refuses what a launch would: blank sources, the launch's own workspace, Babysit state, remote daemons`, () => {
+        expect( () => add_mount( { name: `x`, source: `  ` }, store ) ).toThrow( /Give the host folder/ )
+
+        add_mount( { name: `nas`, source: share }, store )
+        const options = { read, protect: protect(), ...isolated }
+        // The launch's own workspace counts as writable before its record exists
+        mkdirSync( join( root, `proj`, `data` ), { recursive: true } )
+        add_mount( { name: `data`, source: join( root, `proj`, `data` ) }, store )
+        expect( () => resolve_mounts( [ `data` ], { ...options, workspaces: [ join( root, `proj` ) ] } ) ).toThrow( /which sessions can write/ )
+        // A workspace inside Babysit's state (not a clone) gets none
+        mkdirSync( join( babysit_dir, `sessions` ), { recursive: true } )
+        expect( () => resolve_mounts( [ `nas` ], { ...options, workspaces: [ join( babysit_dir, `sessions` ) ] } ) ).toThrow( /config or state/ )
+
+        const answer = host => () => ( { status: 0, stdout: `${ host }\n` } )
+        expect( remote_daemon( { env: { DOCKER_HOST: `SSH://box` } } ) ).toMatch( /SSH:\/\/box/ )
+        expect( remote_daemon( { env: { DOCKER_HOST: `unix:///var/run/docker.sock` } } ) ).toBe( null )
+        expect( remote_daemon( { env: {}, spawn_sync: answer( `ssh://prod` ) } ) ).toMatch( /context points to ssh:\/\/prod/ )
+        expect( remote_daemon( { env: {}, spawn_sync: answer( `unix:///run/user/1/docker.sock` ) } ) ).toBe( null )
+        expect( mount_problem( { source: share }, { remote: `x` } ) ).toMatch( /local Docker daemon/ )
+    } )
+
+    it( `counts sessions' writable workspaces and writable named mounts, not sandboxes`, () => {
+        const sessions = () => [
+            { original_pwd: join( root, `ws` ), modifiers: [] },
+            { original_pwd: join( root, `sandboxed` ), modifiers: [ `sandbox` ] },
+            { original_pwd: join( root, `other` ), modifiers: [ `mudbox` ], mount_grants: [ { id: `a`, readonly: false, source: join( root, `old` ) }, { id: `b`, readonly: true, source: join( root, `ro` ) } ] },
+        ]
+        const roots = agent_writable_roots( { sessions } )
+        expect( roots ).toContain( join( root, `ws` ) )
+        expect( roots ).toContain( join( root, `old` ) )
+        expect( roots ).not.toContain( join( root, `sandboxed` ) )
+        expect( roots ).not.toContain( join( root, `other` ) )
+        expect( roots ).not.toContain( join( root, `ro` ) )
     } )
 
     it( `grants change with the folder behind a path`, () => {
@@ -227,20 +267,23 @@ describe( `named host mounts: web and threads`, () => {
         // Pre-mount stamps carry no list: they hold none; an unclear target level reads as writable
         expect( message_refusal( { host: false }, target ) ).toBe( `mounts` )
         expect( message_refusal( privilege_of( { modifiers: [], mount_grants: [ { id: `aaaa`, readonly: true } ] } ), { modifiers: [], mount_grants: [ { id: `aaaa` } ] } ) ).toBe( `mounts` )
+        // A target waiting on a share that was down holds a grant nobody matches
+        expect( message_refusal( privilege_of( { modifiers: [] } ), { modifiers: [], mounts: [], mounts_wanted: [ `nas` ], mount_grants: [] } ) ).toBe( `mounts` )
         // Names without matching grants on the target fail closed
         expect( message_refusal( privilege_of( { modifiers: [], mount_grants: [ { id: `aaaa`, readonly: false } ] } ), { modifiers: [], mounts: [ `nas`, `x` ], mount_grants: [ { id: `aaaa`, readonly: false } ] } ) ).toBe( `mounts` )
     } )
 
     it( `the protocol and store agree on names`, () => {
         expect( PROTOCOL_MOUNT_NAME.source ).toBe( MOUNT_NAME.source )
+        expect( PROTOCOL_MAX_MOUNTS ).toBe( MAX_MOUNTS )
         expect( () => parse_args( [ `mounts`, `add`, `x`, `/tmp`, `--readonly` ] ) ).toThrow( /Unknown mounts argument/ )
     } )
 
     it( `the CLI never edits definitions from inside a session`, () => {
         const print = () => {}
-        expect( () => cmd_mounts( { mount_verb: `add`, mount_name: `x`, mount_source: share, flags: {} }, { print, mode: `container`, store } ) ).toThrow( /host only/ )
-        expect( () => cmd_mounts( { mount_verb: `remove`, mount_name: `x`, flags: {} }, { print, mode: `container`, store } ) ).toThrow( /host only/ )
-        expect( cmd_mounts( { mount_verb: `add`, mount_name: `nas`, mount_source: share, flags: { read_only: true } }, { print, mode: `host`, store } ) ).toBe( 0 )
+        expect( () => cmd_mounts( { mount_verb: `add`, mount_name: `x`, mount_source: share, flags: {} }, { print, nested: true, store } ) ).toThrow( /host only/ )
+        expect( () => cmd_mounts( { mount_verb: `remove`, mount_name: `x`, flags: {} }, { print, nested: true, store } ) ).toThrow( /host only/ )
+        expect( cmd_mounts( { mount_verb: `add`, mount_name: `nas`, mount_source: share, flags: { read_only: true } }, { print, nested: false, store } ) ).toBe( 0 )
         expect( read_mounts( store ).mounts[0].readonly ).toBe( true )
     } )
 

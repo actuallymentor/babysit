@@ -48,8 +48,10 @@ export const stored_approval_bypass = ( record, { legacy_fail_closed = false } =
 const grants_of = ( record, target ) => {
     const listed = Array.isArray( record?.mount_grants ) ? record.mount_grants : []
     const grants = listed.filter( grant => typeof grant?.id === `string` ).map( ( { id, readonly } ) => ( { id, readonly: target ? readonly === true : readonly !== false } ) )
-    // A target that names mounts its grants don't account for holds one nobody matches
-    const unaccounted = target && Array.isArray( record?.mounts ) && record.mounts.length > grants.length
+    // A target that names mounts its grants don't account for holds one nobody matches;
+    // so does one waiting on a share that was down (its next start binds it)
+    const named = Math.max( ...[ record?.mounts, record?.mounts_wanted ].map( list => Array.isArray( list ) ? list.length : 0 ) )
+    const unaccounted = target && named > grants.length
     return unaccounted ? [ ...grants, { id: `\0unknown`, readonly: false } ] : grants
 }
 

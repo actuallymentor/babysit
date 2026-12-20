@@ -136,6 +136,9 @@ describe( `launch options`, () => {
         const picked = { ...launch_defaults(), mounts: toggle_mount( `nas`, [] ) }
         assert.deepEqual( request_fields( picked ).mounts, [ `nas` ] )
         assert.equal( `mounts` in request_fields( launch_defaults() ), false )
+        // A mount the host stopped offering is never sent
+        assert.equal( `mounts` in request_fields( picked, { offered: [ `media` ] } ), false )
+        assert.deepEqual( request_fields( { ...picked, mounts: [ `nas`, `gone` ] }, { offered: [ `nas` ] } ).mounts, [ `nas` ] )
         assert.equal( `mounts` in request_fields( { ...picked, host: true } ), false )
         assert.match( disabled_reasons( { ...picked, host: true }, { agent: `claude` } ).mounts, /Host runtime/ )
         assert.equal( summary_of( picked ), `Regular · YOLO · Clone · nas` )

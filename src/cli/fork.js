@@ -625,6 +625,8 @@ export const cmd_fork = async ( cmd, {
         dns: parent.dns || null,
         // --mounts wins in start; otherwise the fork asks for what the parent asked for
         mounts_wanted: [ parent.mounts_wanted, parent.mounts ].find( Array.isArray ) || null,
+        // A fork from a sandbox into one keeps them; a fork moving into one does not
+        sandbox_parent: Boolean( parent.modifiers?.includes( `sandbox` ) ),
         // A writable share of a clone joins its family so prune keeps it
         join_clone_id: joins_clone ? parent_clone_id : null,
         clone_options: filesystem === `clone` ? { snapshot: true, tree: parent_clone } : null,
