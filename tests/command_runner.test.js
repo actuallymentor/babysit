@@ -56,9 +56,13 @@ describe( `named command runner`, () => {
         await create_command_runner( { runtime: `host`, pwd: `/srv/repo` }, { spawn_fn, prefix_fn } )( `make notify` )
         expect( calls[0].options ).toMatchObject( { shell: true, cwd: `/srv/repo` } )
 
-        // Sandbox/mudbox host sessions: the scratch folder, never the real project
-        await create_command_runner( { runtime: `host`, pwd: `/srv/repo`, run_workspace: `/tmp/run-1` }, { spawn_fn, prefix_fn } )( `make notify` )
-        expect( calls[1].options.cwd ).toBe( `/tmp/run-1` )
+    } )
+
+    it( `refuses repo commands in restricted host sessions, which a host shell would escape`, async () => {
+        const { calls, spawn_fn } = recorder()
+        const run = create_command_runner( { runtime: `host`, pwd: `/srv/repo`, run_workspace: `/tmp/run-1` }, { spawn_fn, prefix_fn } )
+        await expect( run( `make notify` ) ).rejects.toThrow( `not available` )
+        expect( calls ).toHaveLength( 0 )
     } )
 
     it( `refuses when the session record is gone, never using a stale container`, async () => {
@@ -71,6 +75,9 @@ describe( `named command runner`, () => {
     it( `names the signal or the timeout instead of exit null`, async () => {
         await expect( create_command_runner( { container_id: `a` }, { spawn_fn: recorder( null, `SIGTERM` ).spawn_fn, prefix_fn } )( `x` ) ).rejects.toThrow( `killed by SIGTERM` )
         await expect( create_command_runner( { container_id: `a` }, { spawn_fn: recorder( 124 ).spawn_fn, prefix_fn } )( `x` ) ).rejects.toThrow( `timed out` )
+        await expect( create_command_runner( { container_id: `a` }, { spawn_fn: recorder( 125 ).spawn_fn, prefix_fn } )( `x` ) ).rejects.toThrow( `not running` )
+        // A host command's own exit 124 is just an exit code
+        await expect( create_command_runner( {}, { spawn_fn: recorder( 124 ).spawn_fn, prefix_fn } )( `x`, { origin: `global` } ) ).rejects.toThrow( `exit 124` )
     } )
 
     it( `refuses a repo command when there is no container, never falling back to the host`, async () => {

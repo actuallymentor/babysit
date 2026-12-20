@@ -5,12 +5,13 @@
 Named commands from a project's `babysit.yaml` run inside the session container, as intended. Before this they ran on the host, where an agent that edited the file could run anything as you.
 
 ### Fixed
-- `config.commands` from a project `babysit.yaml` or `--config` file run in the session's container (`docker exec` as `node` in `/workspace`), with the agent's environment (`~/.babysitrc` variables such as `$NOTIFY_URL`). Commands defined only in `~/.babysitrc.yaml` keep running on the host, from your home folder; a project file redefining one of those names runs its own version in the container. `--host` sessions run them where the agent works (the scratch folder in sandbox/mudbox)
+- `config.commands` from a project `babysit.yaml` or `--config` file run in the session's container (`docker exec` as `node` in `/workspace`), with the agent's environment (`~/.babysitrc` variables such as `$NOTIFY_URL`). Commands defined only in `~/.babysitrc.yaml` keep running on the host, from your home folder; a project file redefining one of those names runs its own version in the container. `--host` sessions run them in the session folder; `--host` sandbox/mudbox sessions refuse them (a host shell would escape the agent's sandbox)
 - Named commands stop after 5 minutes, so a hung one no longer freezes rules and queue delivery. A failed command shows in the thread ("Command notify failed: exit 1" / "killed by SIGTERM" / "timed out"), not only in the monitor log
-- Host-side git on agent-written repos (fork's parent read, clone) never runs a program the repo's config names: `core.fsmonitor`, `core.pager`, `log.showSignature`, and every attribute driver (`filter.*.clean/smudge/process`, `diff.*.textconv/command`) are neutralised; fork's diff passes `--no-ext-diff`
+- Host-side git on agent-written repos (fork's parent read, clone) never runs a program the repo's own config names: `core.fsmonitor`, `core.pager`, `log.showSignature`, submodule descent, lazy fetches, and the repo's attribute drivers (`filter.*.clean/smudge/process`, `diff.*.textconv/command`) are switched off; fork's diff passes `--no-ext-diff`. Your own global filters (git-lfs, git-crypt) keep working
 
 ### Breaking
 - A host-only command (`say`, `osascript`) in a project `babysit.yaml` or a `--config` preset now runs in the container and fails there. Move it to `~/.babysitrc.yaml`
+- `~/.babysitrc.yaml` commands run from your home folder, not the project: use absolute paths there
 
 ## 2.61.0 — 2026-12-20
 
