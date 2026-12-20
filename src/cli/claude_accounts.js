@@ -9,6 +9,7 @@ import { write_atomic_json } from '../web_bridge/files.js'
 import { claude_header_request } from '../docker/assets/usage/providers.mjs'
 import { collect_usage } from '../docker/assets/usage/command.mjs'
 import { CLAUDE_TOKEN_ENV, claude_api_route } from './claude_token.js'
+import { find_user, is_admin } from '../users/store.js'
 
 /*
  * Several Claude subscriptions, each a named `claude setup-token`. The token in
@@ -20,6 +21,14 @@ import { CLAUDE_TOKEN_ENV, claude_api_route } from './claude_token.js'
 export const DEFAULT_ACCOUNT = `default`
 export const ACCOUNTS_PATH = join( BABYSIT_DIR, `claude-accounts.json` )
 export const ACCOUNT_USAGE_PATH = join( BABYSIT_DIR, `claude-account-usage.json` )
+
+/**
+ * A person's own named-token registry, same format as the admin's: the admin's
+ * is ACCOUNTS_PATH, a Babysit Web colleague's lives under ~/.babysit/users/<id>/.
+ * @param {string|undefined} owner - User id (missing = admin)
+ * @returns {string} Registry path
+ */
+export const accounts_path_for = owner => is_admin( owner ) ? ACCOUNTS_PATH : join( BABYSIT_DIR, `users`, owner, `claude-accounts.json` )
 
 // Quota headers cost one output token per account, so launches reuse a recent read
 export const ACCOUNT_USAGE_TTL_MS = 5 * 60_000
@@ -117,21 +126,42 @@ export const remove_account = ( name, { path = ACCOUNTS_PATH, usage_path = ACCOU
 
 }
 
+// The named tokens of one registry file
+const named_accounts = path => Object.entries( read_account_registry( { path } ).accounts )
+    .filter( ( [ name, entry ] ) => ACCOUNT_NAME.test( name ) && typeof entry?.token === `string` )
+    .map( ( [ name, entry ] ) => ( { name, token: entry.token, added_at: entry.added_at || null, expires_at: entry.expires_at || null } ) )
+
 /**
  * Every usable account: the rc token as `default` first, then named tokens.
  * A named token equal to the rc token is the same subscription and is folded in.
- * @param {Object} [options] - Environment, registry and rc seams
+ *
+ * A colleague (`owner`) sees only what they may use: their own registry, then
+ * the admin's accounts named in their `logins` grant (`default` = the admin's
+ * rc token, read from the host env since their session env drops rc names).
+ * Launches, restarts and the account auto-switch all pick from this list.
+ * @param {Object} [options] - Environment, registry, rc and owner seams
  * @returns {Array<{ name: string, token: string, added_at: string|null, expires_at: string|null }>}
  */
 export const list_claude_accounts = ( {
     env = process.env,
     path = ACCOUNTS_PATH,
     rc_path = join( homedir(), `.babysitrc` ),
+    owner,
+    user_path = accounts_path_for( owner ),
+    host_env = process.env,
+    find = find_user,
 } = {} ) => {
 
-    const named = Object.entries( read_account_registry( { path } ).accounts )
-        .filter( ( [ name, entry ] ) => ACCOUNT_NAME.test( name ) && typeof entry?.token === `string` )
-        .map( ( [ name, entry ] ) => ( { name, token: entry.token, added_at: entry.added_at || null, expires_at: entry.expires_at || null } ) )
+    if( !is_admin( owner ) ) {
+        const user = find( owner )
+        if( !user || user.disabled ) return []
+        const own = named_accounts( user_path )
+        const shared = list_claude_accounts( { env: host_env, path, rc_path } )
+            .filter( account => user.grants.logins.includes( account.name ) && !own.some( mine => mine.name === account.name ) )
+        return [ ...own, ...shared ]
+    }
+
+    const named = named_accounts( path )
 
     const default_token = env[ CLAUDE_TOKEN_ENV ]
     if( !default_token ) return named
@@ -232,12 +262,12 @@ const RESTART_PROBE_MAX_AGE_MS = 60_000
  * Name of the account with most headroom, for a restart that moves a session
  * to the freshest subscription. False with fewer than two accounts or no
  * readable quota, so the session keeps the one it has.
- * @param {Object} [seams] - list/probe seams
+ * @param {Object} [seams] - list/probe seams, and the session `owner` (missing = admin)
  * @returns {Promise<string|false>}
  */
-export const most_headroom_account = async ( { list = list_claude_accounts, probe = probe_accounts } = {} ) => {
+export const most_headroom_account = async ( { list = list_claude_accounts, probe = probe_accounts, owner } = {} ) => {
 
-    const accounts = list()
+    const accounts = list( { owner } )
     if( accounts.length < 2 ) return false
     return pick_account( await probe( accounts, { max_age_ms: RESTART_PROBE_MAX_AGE_MS } ) )?.name || false
 
@@ -334,10 +364,11 @@ export const cached_account_readings = async ( accounts, { cache_path = ACCOUNT_
  * @param {string|null} [options.stored] - Resumed session's claude_account
  * @param {boolean} [options.probe_quota=true] - Probe quota (Claude launches); false reads the cache only
  * @param {Object} [options.env=process.env] - Environment without the session's excluded ~/.babysitrc variables
+ * @param {string} [options.owner] - Session owner: a colleague only gets accounts they may use
  * @param {Object} [seams] - list/probe/route/cached seams
  * @returns {Promise<{ account: Object|null, route: string|null, reason: string, mounts: Object[] }>}
  */
-export const resolve_claude_login = async ( { requested = false, stored = null, probe_quota = true, env = process.env } = {}, {
+export const resolve_claude_login = async ( { requested = false, stored = null, probe_quota = true, env = process.env, owner } = {}, {
     list = list_claude_accounts,
     probe = probe_accounts,
     route = claude_api_route,
@@ -349,7 +380,7 @@ export const resolve_claude_login = async ( { requested = false, stored = null, 
     if( api_route && !requested ) return { account: null, route: api_route, reason: `${ api_route } route`, mounts: [] }
 
     const { account, reason } = await resolve_launch_account( { requested, stored }, {
-        list: () => list( { env } ),
+        list: () => list( { env, owner } ),
         probe: probe_quota ? probe : accounts => cached( accounts ),
     } )
     return { account, route: api_route, reason, mounts: account_credential_mounts( account ) }

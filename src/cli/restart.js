@@ -171,7 +171,8 @@ const restart_session = async ( session, { force = false, detach = false, accoun
         : `image unknown`
 
     // No --account: a Claude session moves to the subscription with most headroom
-    if( !account && has_accounts( session.agent ) ) account = await best_account()
+    // (among those its owner may use)
+    if( !account && has_accounts( session.agent ) ) account = await best_account( { owner: session.owner } )
     const account_note = account ? `, account ${ account }` : ``
 
     if( !force ) {
@@ -289,10 +290,19 @@ export const cmd_restart = async ( cmd, { select = null, select_all = unarchived
         let cached = null
         return () => cached ??= Promise.resolve().then( fn )
     }
+    // One headroom reading per owner: colleagues pick among their own accounts
+    const memo_by_owner = fn => {
+        const cached = new Map()
+        return ( { owner } = {} ) => {
+            const key = owner || `admin`
+            if( !cached.has( key ) ) cached.set( key, Promise.resolve().then( () => fn( { owner } ) ) )
+            return cached.get( key )
+        }
+    }
     const batch_seams = {
         ...seams,
         image_id: memo_once( seams.image_id || local_image_id ),
-        best_account: memo_once( seams.best_account || most_headroom_account ),
+        best_account: memo_by_owner( seams.best_account || most_headroom_account ),
     }
 
     const failed = []

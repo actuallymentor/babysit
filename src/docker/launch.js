@@ -136,7 +136,8 @@ export const build_docker_launch_plan = ( options, {
     const include_host_agent_context = options.include_host_agent_context ?? !mode.ignore_host_agents_md
     const generated_extra_mounts = options.extra_mounts || get_extra_mounts( options.agent.name )( {
         yolo: mode.yolo,
-        include_host_preferences: include_host_agent_context,
+        // A colleague's launch never carries the host's own agent preferences
+        include_host_preferences: include_host_agent_context && !options.colleague,
         auth_probe: options.auth_probe === true,
         workspace: options.workspace,
         completion_capture: options.completion_capture,

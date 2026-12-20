@@ -76,7 +76,7 @@ Mode: Regular → Sandbox → Mudbox (Clone forces Regular). Agent, mode and swi
 | `--mac` | Remote Macs (SSH + Screen Sharing); credentials from babysit mac add reach only these sessions |
 | `--windows` | Remote Windows PCs (SSH + Remote Desktop); credentials from babysit windows add reach only these sessions |
 | `--devices` | Every device kind: --adb, --ios, --mac and --windows |
-| `--clone` | Work in a durable copy; the original is mounted read-only at `/original` |
+| `--clone` | Work in a durable copy; the original stays reachable at `/original` (read-only for Babysit Web colleagues) |
 | `--loop` | When idle, type `./LOOP.md`, `~/.agents/LOOP.md`, or "Keep going" |
 | `--sandbox` | No workspace mount; the container and its files are thrown away |
 | `--mudbox` | Read-only workspace mount |

@@ -106,7 +106,11 @@ const HANDLERS = {
     'shell-init': async cmd => ( await import( './shell_init.js' ) ).cmd_shell_init( cmd ),
     mode: () => console.log( detect_mode() ),
     prune: async cmd => ( await import( './prune.js' ) ).cmd_prune( cmd ),
-    web: async cmd => ( await import( './web.js' ) ).cmd_web( cmd ),
+    // Only babysit web user reports through an exit code
+    web: async cmd => {
+        const code = await ( await import( './web.js' ) ).cmd_web( cmd )
+        if( Number.isInteger( code ) ) process.exitCode = code
+    },
     mounts: exit_code( () => import( './mounts.js' ).then( m => m.cmd_mounts ) ),
     mac: exit_code( () => import( './remote.js' ).then( m => m.cmd_mac ) ),
     windows: exit_code( () => import( './remote.js' ).then( m => m.cmd_windows ) ),

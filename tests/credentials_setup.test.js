@@ -523,6 +523,21 @@ describe( `setup_credentials multi-agent capture`, () => {
 
     } )
 
+    it( `stages only the agent logins a colleague's grant allows`, async () => {
+
+        const result = await setup_credentials( get_agent( `codex` ), { state_dir: state_dir(), allow_agent: name => name === `codex` } )
+        expect( result.mounts.filter( mount => mount.type === `synced_file` ).map( mount => mount.target ) ).toEqual( [ container_targets.codex ] )
+        expect( Object.keys( result.states ) ).toEqual( [ `codex` ] )
+
+        // No grant at all: nothing staged, not even the launched agent's own login
+        const none = await setup_credentials( get_agent( `codex` ), { state_dir: state_dir(), allow_agent: () => false } )
+        expect( none.mounts ).toEqual( [] )
+
+        await result.sync.stop()
+        result.sync.cleanup()
+
+    } )
+
     it( `never stages Claude's host /login or env token; the setup-token rides the account env file`, async () => {
 
         process.env.CLAUDE_CODE_OAUTH_TOKEN = `sk-ant-oat01-test`

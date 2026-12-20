@@ -8,6 +8,7 @@ import { normalise_env_exclude } from '../utils/babysitrc.js'
 import { normalise_mount_names } from '../mounts/names.js'
 import { parse_queue_args } from './queue_args.js'
 import { parse_share_args } from './share_args.js'
+import { parse_web_user_args } from './web_user_args.js'
 import { UNSAFE_NAME } from '../web_bridge/protocol.js'
 
 import { BOOLEAN_FLAGS, FLAGS, FORK_NEGATABLE_FLAGS, KNOWN_FLAGS, OPTIONAL_FLAGS, VALUE_FLAGS, command_named, flag_key, local_flags, option_tokens } from './registry.js'
@@ -43,6 +44,8 @@ export const parse_args = ( argv ) => {
     // babysit queue has its own small grammar (value options, free text)
     if( argv[0] === `queue` ) return parse_queue_args( argv )
     if( argv[0] === `share` ) return parse_share_args( argv )
+    // babysit web user …: per-option values, kept out of the launch flag table
+    if( argv[0] === `web` && argv[1] === `user` ) return parse_web_user_args( argv )
 
     // Pre-process so a bare `--log` (no value) becomes `--log=` and mri's
     // `string` consumer doesn't grab the next flag as the value.

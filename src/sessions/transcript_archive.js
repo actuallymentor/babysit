@@ -333,7 +333,7 @@ export const archive_session_transcripts = async ( session, {
     try {
 
         const sandbox = is_sandbox( session )
-        const mounts = host ? [] : get_agent_state_mounts( agent, session_workspace( session ) )
+        const mounts = host ? [] : get_agent_state_mounts( agent, session_workspace( session ), {}, session.owner )
         if( !host && !mounts.length ) return false
 
         mkdirSync( root, { recursive: true, mode: 0o700 } )
