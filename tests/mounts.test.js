@@ -4,7 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { fileURLToPath } from 'url'
 
-import { MAX_MOUNTS, MOUNT_NAME, add_mount, agent_writable_roots, grant_id, mount_problem, remote_daemon, normalise_mount_names, read_mounts, remove_mount, requested_mounts, resolve_mounts, source_problem, target_problem } from '../src/mounts/store.js'
+import { MAX_MOUNTS, MOUNT_NAME, add_mount, agent_writable_roots, grant_id, mount_problem, remote_daemon, normalise_mount_names, protected_paths, read_mounts, remove_mount, requested_mounts, resolve_mounts, source_problem, target_problem } from '../src/mounts/store.js'
 import { MAX_MOUNTS as PROTOCOL_MAX_MOUNTS, MOUNT_NAME as PROTOCOL_MOUNT_NAME } from '../src/web_bridge/protocol.js'
 import { cmd_mounts } from '../src/cli/mounts.js'
 import { parse_args } from '../src/cli/parse.js'
@@ -103,6 +103,16 @@ describe( `named host mounts: definitions`, () => {
         const { mounts, problems } = read_mounts( store )
         expect( mounts ).toEqual( [ { name: `ok`, source: share, target: `/mnt/ok`, readonly: false, mountpoint: null } ] )
         expect( problems ).toHaveLength( 4 )
+    } )
+
+} )
+
+describe( `named host mounts: protected paths`, () => {
+
+    // 2.61.0 compiled binaries resolved their code root to / and refused every source
+    it( `never protects / itself`, () => {
+        expect( protected_paths() ).not.toContain( `/` )
+        expect( protected_paths( { sockets: [ `/` ] } ) ).not.toContain( `/` )
     } )
 
 } )

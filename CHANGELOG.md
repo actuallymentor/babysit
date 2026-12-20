@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.61.1 — 2026-12-20
+
+Named mounts work in the released binaries.
+
+### Fixed
+- `babysit mounts add` and `--mounts` refused every folder in the compiled binaries (`source cannot hold Babysit's control files or a Docker socket (/)`): the check for Babysit's own code resolved to `/` inside the binary. The binary's own folder is still refused
+
 ## 2.61.0 — 2026-12-20
 
 Named host mounts: offer host folders (e.g. a Samba share mounted on the host) to sessions by name. Web 0.86.0.
