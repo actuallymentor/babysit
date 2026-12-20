@@ -112,6 +112,9 @@ describe( `launch refusal`, () => {
     it( `enforces the session cap and disabled accounts`, () => {
         expect( launch_refusal( colleague( { session_cap: 2 } ), { ...base, live_sessions: 2 } ) ).toContain( `limit of 2` )
         expect( launch_refusal( { ...colleague(), disabled: true }, base ) ).toContain( `disabled` )
+        // The admin acting on a disabled colleague's thread: only her profile applies
+        expect( launch_refusal( { ...colleague(), disabled: true }, { ...base, actor: `admin` } ) ).toBeNull()
+        expect( launch_refusal( { ...colleague(), disabled: true }, { ...base, actor: `admin`, mode: { adb: true } } ) ).toContain( `adb` )
     } )
 
 } )

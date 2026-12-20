@@ -1,31 +1,30 @@
 import { realpathSync, statSync } from 'fs'
 import { homedir } from 'os'
-import { isAbsolute, join, relative, resolve } from 'path'
+import { isAbsolute, join, resolve } from 'path'
 import { createInterface } from 'readline/promises'
 
-import { SUPPORTED_AGENTS } from '../agents/index.js'
 import { DEVICE_NAMES } from '../devices/kinds.js'
-import { nested_launch, protected_paths, read_mounts } from '../mounts/store.js'
+import { nested_launch } from '../mounts/store.js'
 import { read_babysitrc_groups } from '../utils/babysitrc.js'
-import { AGENTS_DIR } from '../utils/paths.js'
 import { read_web_roots } from '../web_host/authorize.js'
+import { grantable_logins, grantable_mounts, guarded_paths, profile_problem, save_user_profile, set_user_disabled } from '../web_host/users.js'
 import { public_origin } from '../control/artifact.js'
 import { web_bridge_initialized } from '../web_bridge/bridge.js'
 import { disable_effects } from '../users/sessions.js'
-import { EMPTY_GRANTS, new_invite, new_user_id, read_users, write_users } from '../users/store.js'
-import { DEFAULT_ACCOUNT, list_claude_accounts } from './claude_accounts.js'
+import { EMPTY_GRANTS, read_users } from '../users/store.js'
 import { form_menu } from './form.js'
 import { cmd_freeze } from './freeze.js'
 
 /*
  * `babysit web user list|add|edit|invite|disable|enable`: the admin's CLI for
  * Babysit Web colleagues (src/users). add and edit ask every option, show a
- * summary, then write users.json. Scripts pass the same options as flags with
- * --yes. Trusted colleagues: the checks here stop typos and accidents.
+ * summary, then save. Scripts pass the same options as flags with --yes.
+ * Every write and every check goes through the web console's own functions
+ * (src/web_host/users.js), so both accept exactly the same profiles; this
+ * file only turns option strings into fields and prints.
  */
 
 // Shapes of the comma lists the options take
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 const list_of = value => String( value ?? `` ).split( `,` ).map( item => item.trim() ).filter( Boolean )
 const yes_no = ( value, option ) => {
     if( /^(y|yes|true|1)$/i.test( value ) ) return true
@@ -33,118 +32,80 @@ const yes_no = ( value, option ) => {
     throw new Error( `--${ option } takes yes or no` )
 }
 
-// `a` is `b` or sits below it
-const within = ( a, b ) => {
-    const rel = relative( b, a )
-    return rel === `` || !rel.startsWith( `..` ) && !isAbsolute( rel )
-}
-
 /**
  * Everything the options are checked against, read once per command.
- * @param {Object} [seams] - roots, protect, agents_dir, mounts, logins, rc_names, home
- * @returns {Object}
+ * @param {Object} [seams] - roots, guarded, mounts, logins, rc_names, home
+ * @returns {Object} `{ roots, guarded, mounts, logins, rc_names, home }`
  */
 export const grant_choices = ( {
     roots = () => read_web_roots().roots,
-    protect = () => protected_paths(),
-    agents_dir = AGENTS_DIR,
-    mounts = () => read_mounts().mounts.map( mount => mount.name ),
-    logins = () => [ ...new Set( [ DEFAULT_ACCOUNT, ...list_claude_accounts().map( account => account.name ), ...SUPPORTED_AGENTS.filter( name => name !== `claude` ) ] ) ],
+    guarded = () => guarded_paths(),
+    mounts = grantable_mounts,
+    logins = grantable_logins,
     rc_names = () => read_babysitrc_groups().flatMap( group => group.keys ),
     home = homedir(),
 } = {} ) => ( {
     roots: roots(),
-    protect: protect(),
-    agents_dir,
+    guarded: guarded(),
     mounts: mounts(),
     logins: logins(),
     rc_names: rc_names(),
     home,
 } )
 
+// What save_user_profile / profile_problem check against, from the choices
+const checks_of = ( { roots, guarded, mounts, logins } ) => ( { roots, guarded, mounts, logins } )
+
 /**
- * One granted folder: real, under web.roots, clear of Babysit's own paths
- * and of ~/.agents (colleagues get that read-only, never as a repo).
- * @param {string} entry - Folder as typed (absolute or ~/…)
- * @param {Object} choices - From grant_choices
+ * One granted folder as typed (absolute or ~/…), turned into its realpath.
+ * Whether it may be granted (web roots, Babysit's own paths, ~/.agents) is
+ * the shared check's call (grant_problem).
+ * @param {string} entry - Folder as typed
+ * @param {Object} choices - From grant_choices (`home`)
  * @returns {string} Realpath
  */
-export const validate_folder = ( entry, { roots, protect, agents_dir, home } ) => {
+export const validate_folder = ( entry, { home } ) => {
 
     const typed = entry.startsWith( `~/` ) || entry === `~` ? join( home, entry.slice( 1 ) ) : entry
     if( !isAbsolute( typed ) ) throw new Error( `Folder ${ entry }: use an absolute path or ~/…` )
 
-    let real
     try {
-        real = realpathSync( resolve( typed ) )
+        const real = realpathSync( resolve( typed ) )
         if( !statSync( real ).isDirectory() ) throw new Error( `not a folder` )
+        return real
     } catch {
         throw new Error( `Folder ${ entry } does not exist` )
     }
-
-    if( !roots.some( root => within( real, root ) ) ) throw new Error( `Folder ${ entry } is outside the web roots (babysit web roots)` )
-
-    const agents_real = ( () => {
-        try {
-            return realpathSync( agents_dir )
-        } catch {
-            return agents_dir
-        }
-    } )()
-    const clash = [ ...protect, agents_dir, agents_real ].find( path => within( real, path ) || within( path, real ) )
-    if( clash ) throw new Error( `Folder ${ entry } overlaps ${ clash }, which colleagues never get` )
-
-    return real
 
 }
 
 /**
  * Turn option strings into a user's fields; options left out keep `current`.
+ * Then the shared check (profile_problem), so a bad pick fails on the form.
  * @param {Object} raw - `{ field: string }` from flags or the form
  * @param {Object} current - The user as it stands (EMPTY_GRANTS for a new one)
  * @param {Object} choices - From grant_choices
+ * @param {Object[]} [others] - Every other colleague, for the name clash
  * @returns {Object} `{ name, git_name, git_email, grants }`
  */
-export const apply_options = ( raw, current, choices ) => {
+export const apply_options = ( raw, current, choices, others = [] ) => {
 
     const has = field => Object.hasOwn( raw, field )
     const grants = { ...current.grants }
 
-    const name = has( `name` ) ? raw.name.trim() : current.name
-    if( !name ) throw new Error( `A colleague needs a name` )
-
-    const git_email = has( `git_email` ) ? raw.git_email.trim() : current.git_email
-    if( git_email && !/^[^\s@]+@[^\s@]+$/.test( git_email ) ) throw new Error( `Git email ${ git_email } does not look like an email address` )
-
     if( has( `folders` ) ) grants.folders = [ ...new Set( list_of( raw.folders ).map( entry => validate_folder( entry, choices ) ) ) ]
-
-    if( has( `devices` ) ) {
-        grants.devices = list_of( raw.devices ).filter( name => name !== `none` )
-        const unknown = grants.devices.find( name => !DEVICE_NAMES.includes( name ) )
-        if( unknown ) throw new Error( `Unknown device kind ${ unknown }; pick from ${ DEVICE_NAMES.join( `, ` ) }` )
-    }
-
+    if( has( `devices` ) ) grants.devices = list_of( raw.devices ).filter( name => name !== `none` )
     if( has( `ports` ) ) grants.ports = yes_no( raw.ports, `ports` )
     if( has( `env` ) ) grants.env = yes_no( raw.env, `env` )
-
-    if( has( `rc_names` ) ) {
-        grants.rc_names = list_of( raw.rc_names )
-        const bad = grants.rc_names.find( key => !ENV_NAME.test( key ) )
-        if( bad ) throw new Error( `${ bad } is not a variable name` )
-    }
+    if( has( `rc_names` ) ) grants.rc_names = list_of( raw.rc_names )
 
     if( has( `mounts` ) ) grants.mounts = list_of( raw.mounts ).map( entry => {
         const [ mount, access = `ro` ] = entry.split( `:` )
-        if( !choices.mounts.includes( mount ) ) throw new Error( `Unknown mount ${ mount } (babysit mounts)` )
         if( ![ `ro`, `rw` ].includes( access ) ) throw new Error( `Mount ${ entry }: use NAME, NAME:ro or NAME:rw` )
         return { name: mount, writable: access === `rw` }
     } )
 
-    if( has( `logins` ) ) {
-        grants.logins = list_of( raw.logins )
-        const unknown = grants.logins.find( login => !choices.logins.includes( login ) )
-        if( unknown ) throw new Error( `Unknown login ${ unknown }; pick from ${ choices.logins.join( `, ` ) }` )
-    }
+    if( has( `logins` ) ) grants.logins = list_of( raw.logins )
 
     if( has( `session_cap` ) ) {
         const cap = Number( raw.session_cap )
@@ -152,12 +113,16 @@ export const apply_options = ( raw, current, choices ) => {
         grants.session_cap = cap
     }
 
-    return {
-        name,
+    const fields = {
+        name: has( `name` ) ? raw.name.trim() : current.name,
         git_name: has( `git_name` ) ? raw.git_name.trim() : current.git_name,
-        git_email,
+        git_email: has( `git_email` ) ? raw.git_email.trim() : current.git_email,
         grants,
     }
+
+    const problem = profile_problem( fields, { others, ...checks_of( choices ) } )
+    if( problem ) throw new Error( problem )
+    return fields
 
 }
 
@@ -205,7 +170,7 @@ export const user_summary = user => {
  * @param {Object} seams - `form`
  * @returns {Promise<Object|null>} Option strings, or null when cancelled
  */
-const ask_options = ( current, choices, { form, title } ) => {
+const ask_options = ( current, choices, { form, title, others } ) => {
 
     const shown = list => list.length ? list.join( `, ` ) : `none`
     const fields = [
@@ -226,7 +191,7 @@ const ask_options = ( current, choices, { form, title } ) => {
     return form( {
         title,
         fields: fields.map( field => ( { ...field, value: values[ field.key ] } ) ),
-        validate: raw => apply_options( raw, current, choices ),
+        validate: raw => apply_options( raw, current, choices, others ),
         submit: `review`,
         notes: [
             `Web roots:    ${ shown( choices.roots ) }`,
@@ -343,7 +308,7 @@ export const cmd_web_user = async ( cmd, {
 
     if( action === `disable` || action === `enable` ) {
         const { id, name } = find_target( users, target )
-        write_users( list => list.map( user => user.id === id ? { ...user, disabled: action === `disable` } : user ), store )
+        set_user_disabled( id, action === `disable`, store )
         if( action === `enable` ) {
             print( `Enabled ${ name }. Paused queues and frozen sessions stay as they are.` )
             return 0
@@ -357,11 +322,10 @@ export const cmd_web_user = async ( cmd, {
     }
 
     if( action === `invite` ) {
-        const { id, name, disabled } = find_target( users, target )
+        const { id, name, git_name, git_email, disabled } = find_target( users, target )
         if( disabled ) throw new Error( `${ name } is disabled; babysit web user enable ${ id } first` )
-        const { invite, invite_sha256, invite_expires_at } = new_invite( { now } )
-        // The old sign-in key goes too, so a leaked key stops working at once
-        write_users( list => list.map( user => user.id === id ? { ...user, invite_sha256, invite_expires_at, token_sha256: null } : user ), store )
+        // An edit with no grants keeps them; the old sign-in key goes too, so a leaked key stops working at once
+        const { invite } = save_user_profile( { id, name, git_name, git_email }, { invite: true, roots: [], store, now } )
         print( `New invite for ${ name }; their sign-in key and any earlier invite link stop working.` )
         invite_lines( invite, origin() ).forEach( line => print( line ) )
         return 0
@@ -372,19 +336,18 @@ export const cmd_web_user = async ( cmd, {
         ? find_target( users, target )
         : { id: null, name: ``, git_name: ``, git_email: ``, grants: { ...EMPTY_GRANTS } }
     const known = choices()
+    const others = users.filter( user => user.id !== current.id )
     const ask = interactive && !cmd.flags.yes
 
     const raw = ask
-        ? await ask_options( current, known, { form, title: action === `add` ? `New Babysit Web colleague` : `Edit ${ current.name }` } )
+        ? await ask_options( current, known, { form, title: action === `add` ? `New Babysit Web colleague` : `Edit ${ current.name }`, others } )
         : cmd.options
     if( !raw ) {
         print( `Cancelled; nothing changed.` )
         return 1
     }
 
-    const fields = apply_options( raw, current, known )
-    const clash = users.find( user => user.id !== current.id && user.name.toLowerCase() === fields.name.toLowerCase() )
-    if( clash ) throw new Error( `${ clash.id } is already named ${ clash.name }; pick another name` )
+    const fields = apply_options( raw, current, known, others )
 
     user_summary( { ...current, ...fields } ).forEach( line => print( line ) )
     if( !fields.grants.folders.length ) print( `No folders yet: they can sign in but not start sessions.` )
@@ -393,16 +356,16 @@ export const cmd_web_user = async ( cmd, {
         return 1
     }
 
+    // The web console's own save: same checks again, under the users lock
+    const saving = { roots: known.roots, guarded: known.guarded, mounts: known.mounts, logins: known.logins, store, now }
     if( action === `edit` ) {
-        write_users( list => list.map( user => user.id === current.id ? { ...user, ...fields } : user ), store )
+        save_user_profile( { id: current.id, ...fields }, saving )
         print( `Saved ${ fields.name }; their next launch uses the new grants.` )
         return 0
     }
 
-    const { invite, invite_sha256, invite_expires_at } = new_invite( { now } )
-    const id = new_user_id()
-    write_users( list => [ ...list, { id, ...fields, disabled: false, created_at: new Date( now() ).toISOString(), token_sha256: null, invite_sha256, invite_expires_at } ], store )
-    print( `Added ${ fields.name } (${ id }).` )
+    const { user, invite } = save_user_profile( fields, saving )
+    print( `Added ${ fields.name } (${ user.id }).` )
     invite_lines( invite, origin() ).forEach( line => print( line ) )
     return 0
 

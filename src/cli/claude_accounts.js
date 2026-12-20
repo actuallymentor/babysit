@@ -10,6 +10,7 @@ import { claude_header_request } from '../docker/assets/usage/providers.mjs'
 import { collect_usage } from '../docker/assets/usage/command.mjs'
 import { CLAUDE_TOKEN_ENV, claude_api_route } from './claude_token.js'
 import { find_user, is_admin } from '../users/store.js'
+import { user_accounts_path } from '../users/files.js'
 
 /*
  * Several Claude subscriptions, each a named `claude setup-token`. The token in
@@ -28,7 +29,7 @@ export const ACCOUNT_USAGE_PATH = join( BABYSIT_DIR, `claude-account-usage.json`
  * @param {string|undefined} owner - User id (missing = admin)
  * @returns {string} Registry path
  */
-export const accounts_path_for = owner => is_admin( owner ) ? ACCOUNTS_PATH : join( BABYSIT_DIR, `users`, owner, `claude-accounts.json` )
+export const accounts_path_for = owner => is_admin( owner ) ? ACCOUNTS_PATH : user_accounts_path( owner )
 
 // Quota headers cost one output token per account, so launches reuse a recent read
 export const ACCOUNT_USAGE_TTL_MS = 5 * 60_000
@@ -153,8 +154,10 @@ export const list_claude_accounts = ( {
 } = {} ) => {
 
     if( !is_admin( owner ) ) {
+        // A disabled colleague keeps their logins: they can't launch (launch_refusal),
+        // but the admin may still resume or restart their threads on them
         const user = find( owner )
-        if( !user || user.disabled ) return []
+        if( !user ) return []
         const own = named_accounts( user_path )
         const shared = list_claude_accounts( { env: host_env, path, rc_path } )
             .filter( account => user.grants.logins.includes( account.name ) && !own.some( mine => mine.name === account.name ) )

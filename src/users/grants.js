@@ -92,12 +92,14 @@ export const assert_kind_allowed = ( user, kind, target = null ) => {
  * @param {string} launch.workspace_real - Realpath of the original workspace
  * @param {string[]} launch.roots - Realpaths of web.roots
  * @param {number} [launch.live_sessions] - The colleague's live launches, this one excluded
+ * @param {string} [launch.actor] - Who is acting (default: the colleague). The admin may still
+ *   resume, fork or restart a disabled colleague's threads; the colleague profile still applies
  * @returns {string|null}
  */
-export const launch_refusal = ( user, { mode = {}, ports = [], env_passthrough = false, mounts = [], workspace_real, roots = [], live_sessions = 0 } ) => {
+export const launch_refusal = ( user, { mode = {}, ports = [], env_passthrough = false, mounts = [], workspace_real, roots = [], live_sessions = 0, actor = user?.id } ) => {
 
     if( !user ) return null
-    if( user.disabled ) return `This account is disabled`
+    if( user.disabled && actor === user.id ) return `This account is disabled`
 
     const { grants } = user
     if( mode.host ) return `The host runtime is admin only`

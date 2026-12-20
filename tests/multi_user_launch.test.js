@@ -131,6 +131,16 @@ describe( `colleague launch profile`, () => {
         expect( running_launches_of( ADA, { sessions, live: new Set( [ `t1`, `t4` ] ) } ).map( session => session.babysit_id ) ).toEqual( [ `1`, `4` ] )
     } )
 
+    it( `counts a launch still starting up (fresh record, no tmux yet), not an old dead one`, () => {
+        const now = Date.parse( `2026-12-20T12:00:00Z` )
+        const sessions = [
+            { babysit_id: `fresh`, owner: ADA, expected_open: true, tmux_session: `t1`, started_at: `2026-12-20T11:58:00Z` },
+            { babysit_id: `old`, owner: ADA, expected_open: true, tmux_session: `t2`, started_at: `2026-12-20T11:50:00Z` },
+            { babysit_id: `undated`, owner: ADA, expected_open: true, tmux_session: `t3` },
+        ]
+        expect( running_launches_of( ADA, { sessions, live: new Set(), now } ).map( session => session.babysit_id ) ).toEqual( [ `fresh` ] )
+    } )
+
     it( `refuses non-repo folders, ungranted switches and a full session cap`, async () => {
         const seams = ( sessions, live = [ `tx` ] ) => ( { roots: () => [ `/srv/repos` ], sessions: () => sessions, live_tmux: async () => new Set( live ) } )
         const base = { user: ada( { session_cap: 1 } ), mode: {}, workspace_real: `/srv/repos/site`, kind: `repo` }
@@ -215,6 +225,20 @@ describe( `launch wiring (resolve_launch + prepare_container in a private home)`
     it( `refuses a restart whose stored switch lost its grant, instead of dropping it`, () => {
         const report = run( `revoked_restart` )
         expect( report.stderr ).toContain( `No grant for adb devices` )
+        expect( report.docker_calls ).toEqual( [] )
+    }, 60_000 )
+
+    it( `lets the admin resume a disabled colleague's thread, keeping her profile and ready mark`, () => {
+        const report = run( `ready_resume` )
+        expect( report.error ).toBeUndefined()
+        expect( report.record.owner ).toBe( ADA )
+        expect( report.record.ready_to_merge ).toBe( true )
+        expect( report.docker.colleague ).toEqual( { id: ADA, git_name: `Ada L`, git_email: `ada@example.com` } )
+    }, 60_000 )
+
+    it( `refuses a disabled colleague's own resume`, () => {
+        const report = run( `disabled_resume` )
+        expect( report.stderr ).toContain( `This account is disabled` )
         expect( report.docker_calls ).toEqual( [] )
     }, 60_000 )
 
@@ -353,7 +377,9 @@ describe( `colleague Claude accounts`, () => {
         const names = grants => list_claude_accounts( { ...options, owner: ADA, find: () => ada( grants ) } ).map( account => account.name )
         expect( names( { logins: [] } ) ).toEqual( [ `mine` ] )
         expect( names( { logins: [ `default`, `work` ] } ) ).toEqual( [ `mine`, `default`, `work` ] )
-        expect( list_claude_accounts( { ...options, owner: ADA, find: () => ( { ...ada(), disabled: true } ) } ) ).toEqual( [] )
+        // Disabled: still hers, so the admin can restart her threads; a deleted colleague has none
+        expect( list_claude_accounts( { ...options, owner: ADA, find: () => ( { ...ada(), disabled: true } ) } ).map( account => account.name ) ).toEqual( [ `mine` ] )
+        expect( list_claude_accounts( { ...options, owner: ADA, find: () => null } ) ).toEqual( [] )
         // The admin sees everything, as before
         expect( list_claude_accounts( { ...options, env: options.host_env } ).map( account => account.name ) ).toEqual( [ `default`, `work`, `home` ] )
 
@@ -384,7 +410,7 @@ describe( `babysit web user`, () => {
     } )
     afterEach( () => rmSync( dir, { recursive: true, force: true } ) )
 
-    const choices = () => ( { roots: [ roots ], protect: [ join( dir, `.babysit` ) ], agents_dir: join( dir, `.agents` ), mounts: [ `share` ], logins: [ `default`, `work`, `codex` ], rc_names: [ `NPM_TOKEN` ], home: dir } )
+    const choices = () => ( { roots: [ roots ], guarded: [ join( dir, `.babysit` ), join( dir, `.agents` ) ], mounts: [ `share` ], logins: [ `default`, `work`, `codex` ], rc_names: [ `NPM_TOKEN` ], home: dir } )
     const run = async ( argv, seams = {} ) => {
         const lines = []
         const code = await cmd_web_user( parse_args( [ `web`, `user`, ...argv ] ), {
@@ -464,15 +490,17 @@ describe( `babysit web user`, () => {
         const known = choices()
         expect( validate_folder( repo, known ) ).toBe( repo )
         expect( () => validate_folder( join( dir, `missing` ), known ) ).toThrow( `does not exist` )
-        expect( () => validate_folder( dir, known ) ).toThrow( `outside the web roots` )
         expect( () => validate_folder( `dev/site`, known ) ).toThrow( `absolute` )
         expect( validate_folder( `~/dev/site`, known ) ).toBe( repo )
 
-        // Overlaps with Babysit's own paths or ~/.agents are refused either way round
-        expect( () => validate_folder( repo, { ...known, agents_dir: join( repo, `.agents` ) } ) ).toThrow( `overlaps` )
-        expect( () => validate_folder( repo, { ...known, protect: [ roots ] } ) ).toThrow( `overlaps` )
-
+        // Whether it may be granted is the web console's own check (grant_problem)
         const empty = { name: ``, git_name: ``, git_email: ``, grants: normalize_grants() }
+        expect( () => apply_options( { name: `A`, folders: dir }, empty, known ) ).toThrow( `outside the web roots` )
+        // Overlaps with Babysit's own paths or ~/.agents are refused either way round
+        expect( () => apply_options( { name: `A`, folders: repo }, empty, { ...known, guarded: [ join( repo, `.agents` ) ] } ) ).toThrow( `overlaps` )
+        expect( () => apply_options( { name: `A`, folders: repo }, empty, { ...known, guarded: [ roots ] } ) ).toThrow( `overlaps` )
+        expect( () => apply_options( { name: `A`, logins: `claude` }, empty, known ) ).toThrow( `not a login` )
+
         expect( () => apply_options( {}, empty, known ) ).toThrow( `needs a name` )
         expect( () => apply_options( { name: `A`, devices: `usb` }, empty, known ) ).toThrow( `Unknown device` )
         expect( () => apply_options( { name: `A`, ports: `maybe` }, empty, known ) ).toThrow( `yes or no` )

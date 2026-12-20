@@ -3,7 +3,8 @@
  * HOME/BABYSIT_HOME (tests/multi_user_launch.test.js spawns it). Docker seams
  * record instead of running; one JSON report goes to stdout.
  *
- *   argv[2]: scenario — `fresh`, `ungranted`, `revoked_restart`, `admin`
+ *   argv[2]: scenario — `fresh`, `ungranted`, `revoked_restart`, `admin`,
+ *            `ready_resume` (admin resumes a disabled Ada's ready thread), `disabled_resume` (Ada herself)
  */
 
 import { execFileSync } from 'node:child_process'
@@ -43,7 +44,7 @@ const { build_docker_launch_plan } = await import( '../../src/docker/launch.js' 
 const { readFileSync } = await import( 'node:fs' )
 
 write_users( () => [ {
-    id: COLLEAGUE, name: `Ada`, git_name: `Ada L`, git_email: `ada@example.com`,
+    id: COLLEAGUE, name: `Ada`, disabled: scenario.endsWith( `_resume` ), git_name: `Ada L`, git_email: `ada@example.com`,
     grants: { folders: [ repo ], rc_names: [ `NPM_TOKEN`, `GIT_AUTHOR_NAME` ], logins: [], session_cap: 2 },
 } ] )
 
@@ -90,6 +91,18 @@ try {
         // An admin-run restart (no web user) must still keep Ada as the owner
         delete cmd.web_user
         cmd = { ...cmd, verb: `resume`, stored_session: stored, metadata_resolved: true, container_reconciled: true, flags: { ...base_flags, adb: true } }
+    }
+
+    if( scenario.endsWith( `_resume` ) ) {
+        // Ada's thread, marked ready to merge, resumed after the admin disabled her
+        const stored = {
+            babysit_id: `20261220-120000-bbbbbbbbbbbb`, agent: `codex`, owner: COLLEAGUE, pwd: repo, original_pwd: repo,
+            workspace: repo, modifiers: [ `mudbox` ], expected_open: false, tmux_session: `babysit-test-none`, workspace_kind: `repo`, ready_to_merge: true,
+        }
+        save_session( stored )
+        // The admin's CLI resume names no web user; Ada's own web op does
+        if( scenario === `ready_resume` ) delete cmd.web_user
+        cmd = { ...cmd, verb: `resume`, stored_session: stored, metadata_resolved: true, container_reconciled: true, flags: { ...base_flags, mudbox: true } }
     }
 
     const launch = await resolve_launch( cmd, seams )

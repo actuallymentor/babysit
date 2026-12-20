@@ -19,10 +19,15 @@ import { read_keychain_item } from './keychain.js'
  *   file_required     the host file is the login: absence = logout, other read
  *                     errors and partial JSON retain recovery state, and the
  *                     file's directory is watched for re-logins (Codex)
- *   compose           { read( host_text ), strip( container_text ) }: the
- *                     container sees read()'s view of the host file (OpenCode
- *                     adds the lent Codex login); strip() runs before every
- *                     write back, so derived entries never reach the host
+ *   compose           { read( host_text, { allow_agent } ), strip( container_text ) }:
+ *                     the container sees read()'s view of the host file (OpenCode
+ *                     adds the lent Codex login, only where `allow_agent( 'codex' )`);
+ *                     strip() runs before every write back, so derived entries
+ *                     never reach the host
+ *
+ * `write_back: false` (a Babysit Web colleague's session) keeps every file
+ * sync one-way, like a keyring: host re-logins still reach the container,
+ * but nothing the container writes ever lands in a host credential file.
  *
  * A keyring source (macOS Keychain, Linux Secret Service) is one-way (host → container): a locked desktop keyring
  * must never turn a staged secret into a host file write.
@@ -35,7 +40,7 @@ const EMPTY = { mounts: [], sync: null, sync_baseline: null, cleanup_path: null 
  * file, a host re-login flows into the container.
  * @returns {Object} Sync controller
  */
-const start_file_sync = ( agent, path, tmpfile, baseline, state_path ) => {
+const start_file_sync = ( agent, path, tmpfile, baseline, state_path, { write_back = true, allow_agent = () => true } = {} ) => {
 
     const required = agent.credentials?.file_required === true
     const compose = agent.credentials?.compose || null
@@ -50,7 +55,7 @@ const start_file_sync = ( agent, path, tmpfile, baseline, state_path ) => {
             return null
         }
     }
-    const read_source = async () => compose ? compose.read( read_host() ) : read_host()
+    const read_source = async () => compose ? compose.read( read_host(), { allow_agent } ) : read_host()
 
     // Mode is omitted so the host file keeps its perms (typically 0600)
     const write_destination = async content => {
@@ -62,7 +67,7 @@ const start_file_sync = ( agent, path, tmpfile, baseline, state_path ) => {
         }
     }
 
-    return start_credential_sync( read_source, tmpfile, write_destination, {
+    return start_credential_sync( read_source, tmpfile, write_back ? write_destination : null, {
         ...baseline,
         state_path,
         source_path: required ? path : null,
@@ -83,6 +88,8 @@ const start_file_sync = ( agent, path, tmpfile, baseline, state_path ) => {
  * @param {string|null} [options.state_path] - Durable sync state; written once a sync starts
  * @param {Object} [options.env=process.env] - Environment holding API keys
  * @param {Function} [options.read_keychain=read_keychain_item] - Keychain reader seam
+ * @param {boolean} [options.write_back=true] - false: container changes never reach the host file
+ * @param {Function} [options.allow_agent] - ( name ) => whether another agent's host login may be lent in (compose)
  * @returns {{ mounts: Array, sync: Object|null, sync_baseline: Object|null, cleanup_path: string|null }}
  */
 export const setup_agent_credentials = ( agent, {
@@ -92,6 +99,8 @@ export const setup_agent_credentials = ( agent, {
     state_path = null,
     env = process.env,
     read_keychain = read_keychain_item,
+    write_back = true,
+    allow_agent = () => true,
 } = {} ) => {
 
     const sources = credential_sources( agent, platform )
@@ -152,7 +161,7 @@ export const setup_agent_credentials = ( agent, {
             const path = resolve_credential_file( source.file )
             const compose = agent.credentials?.compose || null
             // A composed view can exist without the host file (OpenCode lent only Codex's login)
-            const composed = compose && !existing_tmpfile ? compose.read( existsSync( path ) ? readFileSync( path, `utf-8` ) : null ) : null
+            const composed = compose && !existing_tmpfile ? compose.read( existsSync( path ) ? readFileSync( path, `utf-8` ) : null, { allow_agent } ) : null
             if( !existing_tmpfile && !existsSync( path ) && !composed ) continue
 
             let tmpfile = existing_tmpfile
@@ -176,7 +185,7 @@ export const setup_agent_credentials = ( agent, {
                 baseline = build_credential_sync_baseline( path, tmpfile )
             }
 
-            sync = start_file_sync( agent, path, tmpfile, baseline, state_path )
+            sync = start_file_sync( agent, path, tmpfile, baseline, state_path, { write_back, allow_agent } )
             baseline = sync.baseline()
             log.info( `Credentials loaded from file: ${ path }` )
             break
