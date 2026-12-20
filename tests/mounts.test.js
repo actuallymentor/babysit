@@ -118,11 +118,36 @@ describe( `named host mounts: protected paths`, () => {
         expect( code_root( `file:///src/store.js` ) ).toBeNull()
     } )
 
-    it( `never protects / itself, still protects the binary's folder`, () => {
+    it( `protects the source checkout, and the binary itself rather than its folder`, () => {
         const paths = protected_paths()
-        expect( paths ).not.toContain( `/` )
-        expect( paths ).toContain( dirname( process.execPath ) )
+        expect( paths ).toContain( process.execPath )
+        expect( paths ).not.toContain( dirname( process.execPath ) )
         expect( paths ).toContain( fileURLToPath( new URL( `../`, import.meta.url ) ).replace( /\/$/, `` ) )
+    } )
+
+    // What a compiled binary sees: no code root, the binary somewhere on disk
+    it( `a compiled binary in / or in a shared folder never refuses its siblings`, () => {
+        const root = mkdtempSync( join( tmpdir(), `babysit-bin-` ) )
+        try {
+            mkdirSync( join( root, `bin` ) )
+            mkdirSync( join( root, `share` ) )
+            mkdirSync( join( root, `real` ) )
+            writeFileSync( join( root, `real`, `babysit` ), `` )
+            symlinkSync( join( root, `real`, `babysit` ), join( root, `bin`, `babysit` ) )
+
+            const compiled = { code: null, exec_path: join( root, `bin`, `babysit` ) }
+            const paths = protected_paths( compiled )
+            expect( paths ).not.toContain( `/` )
+            expect( protected_paths( { code: null, exec_path: `/babysit` } ) ).not.toContain( `/` )
+
+            // Siblings are fine; folders holding the binary, as run or as linked, are not
+            expect( source_problem( join( root, `share` ), compiled ) ).toBeNull()
+            expect( source_problem( join( root, `bin` ), compiled ) ).toMatch( /control files/ )
+            expect( source_problem( join( root, `real` ), compiled ) ).toMatch( /control files/ )
+            expect( source_problem( root, compiled ) ).toMatch( /control files/ )
+        } finally {
+            rmSync( root, { recursive: true, force: true } )
+        }
     } )
 
     it( `accepts an ordinary folder outside the protected ones`, () => {

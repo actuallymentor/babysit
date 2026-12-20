@@ -50,7 +50,7 @@ const UNSAFE_PATH = /[,"\x00-\x1f\x7f]/
 /**
  * This package's root on the host (src/mounts/ → ../../), or null when there is none.
  * A compiled binary runs from Bun's virtual /$bunfs/, where ../../ would be / and
- * refuse every source: the binary's own folder (execPath) covers it instead.
+ * refuse every source: protecting the binary itself (execPath) covers it instead.
  * @param {string} [url=import.meta.url] - A module URL two folders below the root
  * @returns {string|null}
  */
@@ -137,9 +137,11 @@ const is_mounted = path => {
  * @param {string} [options.babysit_dir=BABYSIT_DIR]
  * @param {string} [options.config_path=GLOBAL_CONFIG_PATH]
  * @param {string[]} [options.sockets=[]] - More sockets (the resolved one at launch)
+ * @param {string|null} [options.code=BABYSIT_CODE] - Babysit's code root (null in a compiled binary)
+ * @param {string} [options.exec_path=process.execPath] - The running binary
  * @returns {string[]} Real paths
  */
-export const protected_paths = ( { home = homedir(), babysit_dir = BABYSIT_DIR, config_path = GLOBAL_CONFIG_PATH, sockets = [] } = {} ) => {
+export const protected_paths = ( { home = homedir(), babysit_dir = BABYSIT_DIR, config_path = GLOBAL_CONFIG_PATH, sockets = [], code = BABYSIT_CODE, exec_path = process.execPath } = {} ) => {
 
     const runtime_dirs = [ process.env.XDG_RUNTIME_DIR, process.getuid && `/run/user/${ process.getuid() }` ].filter( Boolean )
     const known_sockets = [
@@ -153,11 +155,11 @@ export const protected_paths = ( { home = homedir(), babysit_dir = BABYSIT_DIR, 
 
     // ~/.babysitrc is a shell file the host sources on every babysit command;
     // Babysit's own code and runtime run on every one too
-    // The binary's folder, also where a symlinked binary really lives; a binary in / protects nothing
-    // (a protected / would refuse every source)
-    const binary_dirs = [ dirname( process.execPath ), dirname( real_path( process.execPath ) ) ].filter( dir => dir !== sep )
+    // The binary itself, as run and where a symlink really points: a folder holding it is refused,
+    // its sibling folders are not
+    const binaries = [ exec_path, real_path( exec_path ) ]
 
-    const listed = [ babysit_dir, config_path, join( home, `.babysitrc` ), WEB_BRIDGE_DIR, BABYSIT_CODE, ...binary_dirs, ...known_sockets ].filter( Boolean )
+    const listed = [ babysit_dir, config_path, join( home, `.babysitrc` ), WEB_BRIDGE_DIR, code, ...binaries, ...known_sockets ].filter( Boolean )
     return [ ...new Set( listed.flatMap( path => [ normalize( path ), real_path( path ) ] ) ) ]
 
 }

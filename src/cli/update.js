@@ -36,8 +36,8 @@ const RELEASES_LATEST_API = `https://api.github.com/repos/${ GITHUB_REPO }/relea
 const USER_INSTALL_DIR = join( homedir(), `.local`, `bin` )
 const USER_INSTALL_PATH = join( USER_INSTALL_DIR, `babysit` )
 
-const __dirname = dirname( fileURLToPath( import.meta.url ) )
-const BABYSIT_REPO_ROOT = join( __dirname, `..`, `..` )
+// The source checkout this file runs from; none in a compiled binary, where it would resolve to /
+const BABYSIT_REPO_ROOT = new URL( import.meta.url ).pathname.startsWith( `/$bunfs/` ) ? null : join( dirname( fileURLToPath( import.meta.url ) ), `..`, `..` )
 
 // Automatic updates (on by default): a background `babysit update` at most hourly, started by
 // any babysit command and by the web dispatcher's hourly housekeeping (so idle hosts update too)
@@ -110,9 +110,8 @@ export const cmd_update = async ( { flags = {} } = {} ) => {
  */
 const update_self = async () => {
 
-    // Compiled first: in a binary BABYSIT_REPO_ROOT resolves to /, and a host's /.git is not ours
     if( is_compiled_binary() ) return update_babysit_binary()
-    if( existsSync( join( BABYSIT_REPO_ROOT, `.git` ) ) ) return update_babysit_source()
+    if( BABYSIT_REPO_ROOT && existsSync( join( BABYSIT_REPO_ROOT, `.git` ) ) ) return update_babysit_source()
 
     // Neither a checkout nor a recognisable compiled binary — most likely a
     // node-installed copy run via `node src/index.js` from a non-git dir, or
