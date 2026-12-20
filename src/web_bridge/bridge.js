@@ -563,7 +563,7 @@ export const create_web_bridge = ( {
             // Variables on offer at launch: a default-off group added since stays off
             env_known: whole( session.env_known, 512 ),
             // Named host mounts it asks for (names only; one skipped while its share was
-            // down still counts, so a touched sheet keeps it); none on records before 2.60
+            // down still counts, so a touched sheet keeps it); none on records before 2.61
             mounts: whole( session.mounts_wanted ?? session.mounts ?? [], MAX_MOUNTS ),
         },
         // The parent's thread, so the web can nest forks under it
