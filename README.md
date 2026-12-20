@@ -527,6 +527,28 @@ A root that is not a repo but holds repos (e.g. `~/dev`) is also a **workspace**
 
 Stored as `web: roots:` in `~/.babysitrc.yaml` (comments kept). `web: { summaries: false }` there turns off TL;DRs / "where we're at" / auto-titles (each agent's workhorse: Claude Opus, Codex/OpenCode `gpt-6.2-sol`; `web: { codex_summary_model: … }` overrides). Unnamed threads are titled from your first message, once.
 
+**Colleagues** (trusted people, each with their own key and grants; guard rails against accidents, not a sandbox):
+
+```bash
+babysit web user add               # asks every option, prints a one-time invite link (/invite#…)
+babysit web user list | edit NAME | invite NAME | disable NAME | enable NAME
+babysit web user add --name Ada --folders ~/dev/site --devices adb --logins codex --yes   # scripted (lists: comma-separated)
+```
+
+Or Settings › Account › **Users** in the web app (admin): same form, invite link, disable/enable, live sessions per person, recent activity. The invitee's browser makes their key, shows it once, and stores only its hash on the host. The admin can do everything; each colleague:
+
+| | Colleague |
+|---|---|
+| Sees | Only their own threads, asks, artifacts, results, prefs (the admin sees all; **All users** toggle, owner pills) |
+| Launches in | Repos under their granted folders, inside `web.roots`; always a clone (`/original` read-only, no source pull) |
+| Admin only | Host runtime, `--docker`, `--read-transcripts`, new projects, moving accounts, user management, merging |
+| Per grant | Device kinds, ports, `~/.babysitrc` variable names (deny by default), named mounts (read-only unless writable), logins (admin Claude accounts by name, agent logins), session cap (default 4) |
+| Shared | `~/.agents` read-only (your AGENTS.md, skills, preferences); no host agent settings; their own git identity and agent state |
+| GitHub | No token from Babysit. They can push only if the repo's own local `.env` files hold a GitHub token; otherwise they flag the clone **Ready to merge** and the admin's **Merge branch** fetches it into the source as `users/NAME/BRANCH` (the source's working tree is never touched) |
+| Logins | Settings › Logins: paste a Claude `setup-token` (theirs; the admin can add one for the host) |
+
+Disabling someone freezes their running sessions, pauses their queues and ends their web sessions. Stored in the bridge's `access/users.json` (hashes only).
+
 | Area | What it does |
 |---|---|
 | Sidebar | **Needs you** on top (question on screen · agent asked · stuck · logged out/limit · finished+unread · queue ran dry; the reason replaces the time), then Threads, Loops, Archive, History. Needs you, Threads, Loops and Archive each have their own folder toggle (group by repo) and View menu (sort: Needs you Priority/Recent, Threads Recent/State, Loops Next run/Recent/State, Archive Archived/Wakes next/Size); repo groups fold. Rows move up only when 5+ min fresher (Loops by Next run: 5+ min sooner, repo groups by their soonest loop), repo groups 30+ min; nothing moves while the pointer is over the list. One-line rows: state glyph, title, repo (hidden when grouped by repo); loops count down to their next run with a ring around the glyph and the time left (Settings › Lists to turn off); state word and details in the tooltip; idle threads (a day without activity, or swiped left) show muted with a hollow glyph. Search behind the magnifier next to New (`/`), with `repo:` `agent:` `label:` `is:` tokens (`is:pinned`, `loop`, `needs`, `running`, `waiting`, `idle`, `archived`). Collapsed: section icons only, each opening a flyout. Section folding is remembered per device. Footer: tightest usage meter + subtle server load pill (`OK` when calm, tightest stressed CPU/RAM/Disk/Swap metric when loaded; hover for full host details + top threads, click for `Settings → System`; collapsed rail shows 3 micro-bars when loaded) + ⚙ Settings (appearance, lists, system/usage/versions, shortcuts, account). Right-click any row or board card for its ⋯ menu. **Snooze…** (a typed time: `2h`, `tomorrow`, `fri 14:00`) moves a thread out of Needs you (board: Idle) with a wake chip; when it ends it tops Needs you as *Snooze ended* until opened. Synced across devices |
