@@ -87,7 +87,7 @@ import { is_monitor_alive } from './monitor_process.js'
 import { format_session_status_label } from './list.js'
 import { modifiers_from_flags } from './registry.js'
 import { require_transcripts, transcript_mounts } from '../sessions/transcript_access.js'
-import { default_env_exclude, filter_babysitrc, read_babysitrc_groups } from '../utils/babysitrc.js'
+import { colleague_babysitrc, default_env_exclude, filter_babysitrc, read_babysitrc_groups } from '../utils/babysitrc.js'
 import { resolve_dns } from '../docker/dns.js'
 import { nested_launch, requested_mounts, resolve_mounts } from '../mounts/store.js'
 import { acquire_session_lock, get_boot_id, get_process_identity } from '../sessions/lock.js'
@@ -460,6 +460,25 @@ export const babysitrc_copy_mounts = ( env_exclude, { path = DEFAULT_BABYSIT_RC_
 
     // Root-owned in the container, so it must be world-readable there; the 0700 parent guards it here
     const copy = build_private_tmpfile( `rc`, `babysitrc`, filter_babysitrc( readFileSync( path, `utf8` ), env_exclude ), { file_mode: 0o644 } )
+    return copy ? [ { type: `copy`, source: copy.file, target: BABYSIT_RC_CONTAINER_PATH, cleanup: copy.directory } ] : []
+
+}
+
+/**
+ * A colleague's container rc, built from scratch: only their granted rc
+ * variables (as the host evaluated them) plus their git identity. Always a
+ * copy, so the host file itself is never bind-mounted into their session.
+ * @param {Object} options
+ * @param {Object} options.user - The colleague
+ * @param {Object} options.env - Launch environment (excluded variables already removed)
+ * @param {Object[]} options.groups - ~/.babysitrc groups (names only)
+ * @returns {Object[]} One private `copy` mount, or none when it could not be written
+ */
+export const colleague_babysitrc_mounts = ( { user, env, groups } ) => {
+
+    const granted = groups.flatMap( ( { keys } ) => keys ).filter( key => user.grants.rc_names.includes( key ) )
+    const text = colleague_babysitrc( { names: granted, env, identity: colleague_profile( user ) } )
+    const copy = build_private_tmpfile( `rc`, `babysitrc`, text, { file_mode: 0o644 } )
     return copy ? [ { type: `copy`, source: copy.file, target: BABYSIT_RC_CONTAINER_PATH, cleanup: copy.directory } ] : []
 
 }
@@ -2043,8 +2062,11 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
         env: launch.launch_env,
         include_host_preferences: !mode.ignore_host_agents_md,
     } )
-    // With anything excluded the container gets a filtered rc instead of the host file
-    const rc_mounts = mode.ignore_host_agents_md ? [] : babysitrc_copy_mounts( mode.env_exclude )
+    // With anything excluded the container gets a filtered rc instead of the host file.
+    // A colleague's is built from scratch: granted variables and their git identity only
+    const rc_mounts = mode.ignore_host_agents_md ? []
+        : launch.user ? colleague_babysitrc_mounts( { user: launch.user, env: launch.launch_env, groups: read_babysitrc_groups() } )
+            : babysitrc_copy_mounts( mode.env_exclude )
     // Fork handoff files ride the same pre-start upload as credentials
     // Remote machine secrets exist only for --mac / --windows / --devices sessions
     const remote_mounts = Object.values( REMOTE_KINDS ).filter( kind => mode[ kind.name ] ).flatMap( kind => setup_remote_credentials( kind ) )
@@ -2078,7 +2100,8 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
         exit_sentinel: agent_exit_sentinel,
         completion_capture,
         deferred_upload: true,
-        include_babysit_rc: !rc_mounts.length,
+        // Never the host file for a colleague, even when their rc copy could not be written
+        include_babysit_rc: !launch.user && !rc_mounts.length,
         // A colleague: /original and ~/.agents read-only, no host preferences, own git identity and volumes
         ...launch.user && { colleague: colleague_profile( launch.user ), readonly_original: true },
     } ) )

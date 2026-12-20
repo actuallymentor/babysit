@@ -11,6 +11,7 @@ import { build_docker_command_args, get_agent_state_mounts, state_volume } from 
 import { build_system_prompt, ensure_clone_safety_prompt } from '../src/modes/prompt.js'
 import { clone, clone_readonly, colleague } from '../src/system_prompt/index.js'
 import { normalize_grants, read_users, write_users } from '../src/users/store.js'
+import { colleague_babysitrc } from '../src/utils/babysitrc.js'
 import { parse_args } from '../src/cli/parse.js'
 import { apply_options, cmd_web_user, stop_colleague_work, validate_folder } from '../src/cli/web_user.js'
 import { cmd_web_op } from '../src/web_host/op.js'
@@ -184,8 +185,19 @@ describe( `launch wiring (resolve_launch + prepare_container in a private home)`
         expect( report.record.env_exclude ).toEqual( [ `OTHER_SECRET`, `GH_TOKEN` ] )
         expect( report.docker.colleague ).toEqual( { id: ADA, git_name: `Ada L`, git_email: `ada@example.com` } )
         expect( report.docker.readonly_original ).toBe( true )
-        // The filtered ~/.babysitrc copy only; no GitHub token or profile
+        // The rc copy only; no GitHub token or profile
         expect( report.docker.creds_mounts ).toEqual( [ `/home/node/.babysitrc` ] )
+        // Built from scratch: granted values only, git identity from her record, no host shell line
+        expect( report.docker.include_babysit_rc ).toBe( false )
+        expect( report.rc ).toBe( [
+            `# Built by Babysit: only the variables granted to you`,
+            `export NPM_TOKEN='n'\\''pm $HOME'`,
+            `export GIT_AUTHOR_NAME='Ada L'`,
+            `export GIT_COMMITTER_NAME='Ada L'`,
+            `export GIT_AUTHOR_EMAIL='ada@example.com'`,
+            `export GIT_COMMITTER_EMAIL='ada@example.com'`,
+            ``,
+        ].join( `\n` ) )
         expect( report.prompt ).toContain( clone_readonly )
         expect( report.prompt ).toContain( colleague )
         expect( report.prompt ).not.toContain( clone )
@@ -212,9 +224,35 @@ describe( `launch wiring (resolve_launch + prepare_container in a private home)`
         expect( report.record.owner ).toBeUndefined()
         expect( report.record.clone ).toBe( false )
         expect( report.docker.colleague ).toBeNull()
+        // The admin's rc is the host file itself, as before
+        expect( report.rc ).toBeNull()
+        expect( report.docker.include_babysit_rc ).toBe( true )
         expect( report.prompt ).not.toContain( colleague )
         expect( report.codex_config ).toContain( `host-marker` )
     }, 60_000 )
+
+} )
+
+describe( `colleague rc`, () => {
+
+    it( `round-trips any value through bash and keeps git identity last`, () => {
+        const nasty = `a'b "c" $(touch /tmp/x) \`d\` \\ e\nline two`
+        const text = colleague_babysitrc( {
+            names: [ `TOKEN`, `GIT_COMMITTER_EMAIL`, `MISSING`, `bad-name` ],
+            env: { TOKEN: nasty, GIT_COMMITTER_EMAIL: `host@x`, [ `bad-name` ]: `x` },
+            identity: { git_name: `Ada L`, git_email: `ada@example.com` },
+        } )
+        const out = spawnSync( `bash`, [ `-c`, `set -a; source /dev/stdin; printf '%s\\0' "$TOKEN" "$GIT_COMMITTER_EMAIL"` ], { input: text, encoding: `utf8`, env: { PATH: process.env.PATH } } ).stdout.split( `\0` )
+        expect( out.slice( 0, 2 ) ).toEqual( [ nasty, `ada@example.com` ] )
+        expect( text ).not.toContain( `MISSING` )
+        expect( text ).not.toContain( `bad-name` )
+        expect( text ).not.toContain( `host@x` )
+    } )
+
+    it( `never excludes git identity names, so the entrypoint can't unset them`, () => {
+        const groups = [ { keys: [ `GIT_AUTHOR_NAME`, `AWS_KEY` ] } ]
+        expect( colleague_env_exclude( [ `GIT_COMMITTER_EMAIL` ], groups, ada() ) ).toEqual( [ `AWS_KEY`, `GH_TOKEN` ] )
+    } )
 
 } )
 

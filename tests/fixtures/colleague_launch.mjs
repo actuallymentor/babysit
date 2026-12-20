@@ -21,7 +21,13 @@ writeFileSync( join( repo, `README.md` ), `hi\n` )
 execFileSync( `git`, [ `-c`, `user.name=t`, `-c`, `user.email=t@x`, `add`, `.` ], { cwd: repo } )
 execFileSync( `git`, [ `-c`, `user.name=t`, `-c`, `user.email=t@x`, `commit`, `-qm`, `init` ], { cwd: repo } )
 writeFileSync( join( home, `.babysitrc.yaml` ), `web:\n  roots:\n    - ${ join( home, `dev` ) }\n` )
-writeFileSync( join( home, `.babysitrc` ), `# Secrets\nexport NPM_TOKEN=n\nexport OTHER_SECRET=o\n` )
+// Shell lines a line filter could let through, and an rc git identity: none may reach a colleague
+writeFileSync( join( home, `.babysitrc` ), [
+    `# Secrets`, `export NPM_TOKEN=n`, `export OTHER_SECRET=o`, `export GIT_AUTHOR_NAME=Host`,
+    `echo host-only-line`, `alias ll='ls -l'`, `[ -n "$X" ] && export LEAK=1`, ``,
+].join( `\n` ) )
+// The rc as the host already evaluated it (the test spawns with BABYSIT_RC_LOADED=1)
+Object.assign( process.env, { NPM_TOKEN: `n'pm $HOME`, OTHER_SECRET: `o`, GIT_AUTHOR_NAME: `Host` } )
 // The host's own Codex preferences: only the admin's sessions may see them
 mkdirSync( join( home, `.codex` ), { recursive: true } )
 writeFileSync( join( home, `.codex`, `config.toml` ), `model = "host-marker"\n` )
@@ -38,7 +44,7 @@ const { readFileSync } = await import( 'node:fs' )
 
 write_users( () => [ {
     id: COLLEAGUE, name: `Ada`, git_name: `Ada L`, git_email: `ada@example.com`,
-    grants: { folders: [ repo ], rc_names: [ `NPM_TOKEN` ], logins: [], session_cap: 2 },
+    grants: { folders: [ repo ], rc_names: [ `NPM_TOKEN`, `GIT_AUTHOR_NAME` ], logins: [], session_cap: 2 },
 } ] )
 
 const docker_calls = []
@@ -98,7 +104,10 @@ try {
         colleague: options.colleague || null,
         readonly_original: options.readonly_original || false,
         creds_mounts: options.creds_mounts.map( mount => mount.key || mount.target || mount.type ),
+        include_babysit_rc: options.include_babysit_rc,
     }
+    const rc = options.creds_mounts.find( mount => mount.target === `/home/node/.babysitrc` )
+    report.rc = rc ? readFileSync( rc.source, `utf8` ) : null
     report.prompt = launch.initial_prompt
 
     // The generated Codex home: host config.toml merged for the admin only

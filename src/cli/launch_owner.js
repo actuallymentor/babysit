@@ -1,6 +1,7 @@
 import { list_stored_sessions } from '../sessions/store.js'
 import { read_web_roots } from '../web_host/authorize.js'
 import { launch_refusal } from '../users/grants.js'
+import { GIT_IDENTITY_NAMES } from '../utils/babysitrc.js'
 import { count_running_launches, live_tmux_names } from '../users/sessions.js'
 import { ADMIN_ID, USER_ID, find_user, is_admin, owner_of } from '../users/store.js'
 
@@ -67,7 +68,9 @@ export const launch_user = ( owner, { find = find_user } = {} ) => {
 /**
  * A colleague's ~/.babysitrc filter: every rc variable they hold no grant for
  * stays out, and so does GH_TOKEN (Babysit gives colleagues no GitHub login).
- * Their own picks only ever add to it.
+ * Their own picks only ever add to it. Git identity names never appear: the
+ * container would unset them after its rc, and a colleague's come from their
+ * user record (src/docker/run.js, colleague_babysitrc).
  * @param {string[]} picked - env_exclude the launch resolved
  * @param {Object[]} groups - ~/.babysitrc groups (names only)
  * @param {Object} user - The colleague
@@ -76,7 +79,7 @@ export const launch_user = ( owner, { find = find_user } = {} ) => {
 export const colleague_env_exclude = ( picked, groups, user ) => {
 
     const ungranted = groups.flatMap( ( { keys } ) => keys ).filter( key => !user.grants.rc_names.includes( key ) )
-    return [ ...new Set( [ ...picked, ...ungranted, `GH_TOKEN` ] ) ]
+    return [ ...new Set( [ ...picked, ...ungranted, `GH_TOKEN` ] ) ].filter( name => !GIT_IDENTITY_NAMES.includes( name ) )
 
 }
 
