@@ -208,27 +208,26 @@ describe( `dispatcher grant checks`, () => {
         expect( world.receipt( 2 ).message ).toContain( `limit of 1` )
     } )
 
-    it( `refuses a restart the effective launch can't make, before any close is spawned`, async () => {
+    it( `refuses a restart or fork onto a login she doesn't hold, before any close is spawned`, async () => {
         const world = make_world()
-        // Ada had adb when she launched; the admin revoked it since (her grants hold no devices)
+        // Ada had adb when she launched; the admin revoked it since. That grant check
+        // runs in the op child (restart_session, tests/restart.test.js), not here
         world.sessions.push( { babysit_id: `ada-1`, agent: `claude`, original_pwd: world.repo, tmux_session: `t-ada`, owner: ADA, modifiers: [ `yolo`, `adb` ], agent_session_id: `conv` } )
         world.live_state( `ada-1`, `e1` )
 
-        world.send( { kind: `restart`, babysit_id: `ada-1`, epoch: `e1`, user: ADA }, 1 )
-        world.send( { kind: `restart`, babysit_id: `ada-1`, epoch: `e1`, account: `work`, adb: false, user: ADA }, 2 )
-        world.send( { kind: `fork`, babysit_id: `ada-1`, epoch: `e1`, agent: `claude`, account: `work`, user: ADA }, 3 )
+        world.send( { kind: `restart`, babysit_id: `ada-1`, epoch: `e1`, account: `work`, adb: false, user: ADA }, 1 )
+        world.send( { kind: `fork`, babysit_id: `ada-1`, epoch: `e1`, agent: `claude`, account: `work`, user: ADA }, 2 )
         await world.settle()
 
-        expect( world.receipt( 1 ) ).toMatchObject( { state: `failed`, message: `No grant for adb devices` } )
+        expect( world.receipt( 1 ) ).toMatchObject( { state: `failed`, message: `No grant for the work login` } )
         expect( world.receipt( 2 ) ).toMatchObject( { state: `failed`, message: `No grant for the work login` } )
-        expect( world.receipt( 3 ) ).toMatchObject( { state: `failed`, message: `No grant for the work login` } )
         expect( world.ops ).toEqual( [] )
 
-        // Turning the revoked switch off in the sheet, with a login she holds, restarts
+        // A login she holds goes to the op child, sheet picks and all
         save_account( `mine`, `sk-ant-oat01-${ `a`.repeat( 80 ) }`, { path: user_accounts_path( ADA, world.users_root ) } )
-        world.send( { kind: `restart`, babysit_id: `ada-1`, epoch: `e1`, adb: false, account: `mine`, user: ADA }, 4 )
+        world.send( { kind: `restart`, babysit_id: `ada-1`, epoch: `e1`, adb: false, account: `mine`, user: ADA }, 3 )
         await world.settle()
-        expect( world.receipt( 4 ).state ).toBe( `done` )
+        expect( world.receipt( 3 ).state ).toBe( `done` )
         expect( world.ops ).toEqual( [ expect.objectContaining( { kind: `restart`, babysit_id: `ada-1`, account: `mine`, options: { adb: false } } ) ] )
     } )
 
@@ -406,6 +405,33 @@ describe( `user kinds`, () => {
         expect( grant_problem( normalize_grants( { folders: [ world.repo ] } ), { roots, guarded: [] } ) ).toBeNull()
     } )
 
+    it( `user_save edit without grants keeps the current ones`, async () => {
+        const world = make_world()
+        write_users( users => users.map( user => user.id === ADA ? { ...user, grants: { folders: [ world.repo ], devices: [ `adb` ], session_cap: 2 } } : user ), { path: world.users_file, lock_dir: world.users_lock_dir } )
+        world.send( { kind: `user_save`, profile: { id: ADA, name: `Ada L`, git_email: `ada@x` } }, 1 )
+        await world.settle()
+        expect( world.receipt( 1 ) ).toMatchObject( { state: `done`, message: `Saved Ada L` } )
+        const ada = read_users( { path: world.users_file } ).find( user => user.id === ADA )
+        expect( ada ).toMatchObject( { name: `Ada L`, git_email: `ada@x` } )
+        expect( ada.grants ).toEqual( normalize_grants( { folders: [ world.repo ], devices: [ `adb` ], session_cap: 2 } ) )
+    } )
+
+    it( `user_save applies the CLI's checks too: name clash, email, unknown mount or login, claude`, async () => {
+        const world = make_world()
+        world.send( { kind: `user_save`, profile: { name: `ben` } }, 1 )
+        world.send( { kind: `user_save`, profile: { id: ADA, name: `Ada`, git_email: `nope` } }, 2 )
+        world.send( { kind: `user_save`, profile: { id: ADA, name: `Ada`, grants: { folders: [ world.repo ], logins: [ `claude` ] } } }, 3 )
+        await world.settle()
+        expect( world.receipt( 1 ).message ).toBe( `${ BEN } is already named Ben; pick another name` )
+        expect( world.receipt( 2 ).message ).toContain( `does not look like an email` )
+        expect( world.receipt( 3 ).message ).toContain( `claude is not a login` )
+
+        const roots = [ world.root ]
+        expect( grant_problem( normalize_grants( { mounts: [ { name: `share` } ] } ), { roots, guarded: [], mounts: [] } ) ).toContain( `Unknown mount share` )
+        expect( grant_problem( normalize_grants( { logins: [ `home` ] } ), { roots, guarded: [], logins: [ `default` ] } ) ).toContain( `Unknown login home` )
+        expect( grant_problem( normalize_grants( { mounts: [ { name: `share` } ], logins: [ `default` ] } ), { roots, guarded: [], mounts: [ `share` ], logins: [ `default` ] } ) ).toBeNull()
+    } )
+
     it( `user_disable flags the colleague, freezes their live sessions, pauses queues and clears wakes`, async () => {
         const world = make_world( { records: [
             { babysit_id: `ada-1`, agent: `claude`, original_pwd: `/x`, tmux_session: `t-ada`, owner: ADA },
@@ -518,13 +544,13 @@ describe( `merge_branch`, () => {
         return { source, clone, marker }
     }
 
-    it( `fetches the clone's branch into users/<name>-<id tail>/<branch> without touching the source tree`, () => {
+    it( `fetches the clone's branch into users/<name>-<id tail>/<branch> without touching the source tree`, async () => {
         const base = make_directory()
         const { source, clone, marker } = make_repos( base )
         const head_before = git( source, `rev-parse`, `HEAD` )
         const status_before = git( source, `status`, `--porcelain` )
 
-        const result = merge_branch_into_source( { clone, source, namespace: user_namespace( ADA, { name: `Ada Lovelace` } ) } )
+        const result = await merge_branch_into_source( { clone, source, namespace: user_namespace( ADA, { name: `Ada Lovelace` } ) } )
 
         expect( result.ref ).toBe( `refs/heads/users/ada-lovelace-00000a/feature/parser` )
         expect( git( source, `rev-parse`, result.ref ) ).toBe( git( clone, `rev-parse`, `HEAD` ) )
@@ -534,6 +560,8 @@ describe( `merge_branch`, () => {
         expect( readFileSync( join( source, `README.md` ), `utf8` ) ).toBe( `hello, admin edits\n` )
         expect( existsSync( join( source, `parser.js` ) ) ).toBe( false )
         expect( existsSync( marker ) ).toBe( false )
+        // The admin's FETCH_HEAD is left alone
+        expect( existsSync( join( source, `.git`, `FETCH_HEAD` ) ) ).toBe( false )
     } )
 
     it( `runs as an admin-only kind and names the ref in the result`, async () => {
@@ -560,16 +588,16 @@ describe( `merge_branch`, () => {
         expect( user_namespace( undefined, null ) ).toBe( `admin` )
     } )
 
-    it( `fast-forwards only: an admin fix-up on the users/ branch is never discarded`, () => {
+    it( `fast-forwards only: an admin fix-up on the users/ branch is never discarded`, async () => {
         const base = make_directory()
         const { source, clone } = make_repos( base )
-        const first = merge_branch_into_source( { clone, source, namespace: `ada-00000a` } )
+        const first = await merge_branch_into_source( { clone, source, namespace: `ada-00000a` } )
 
         // The colleague goes on: a plain fast-forward
         writeFileSync( join( clone, `more.js` ), `export {}\n` )
         git( clone, `add`, `.` )
         git( clone, `commit`, `-qm`, `more` )
-        expect( merge_branch_into_source( { clone, source, namespace: `ada-00000a` } ).commit ).toBe( git( clone, `rev-parse`, `--short`, `HEAD` ) )
+        expect( ( await merge_branch_into_source( { clone, source, namespace: `ada-00000a` } ) ).commit ).toBe( git( clone, `rev-parse`, `--short`, `HEAD` ) )
 
         // The admin fixes something up on the users/ branch (in a worktree), then she fetches again
         const fixup = join( base, `fixup` )
@@ -583,15 +611,18 @@ describe( `merge_branch`, () => {
         git( clone, `add`, `.` )
         git( clone, `commit`, `-qm`, `later` )
 
-        expect( () => merge_branch_into_source( { clone, source, namespace: `ada-00000a` } ) ).toThrow( `merge or delete that branch first` )
+        await expect( merge_branch_into_source( { clone, source, namespace: `ada-00000a` } ) ).rejects.toThrow( `merge or delete that branch first` )
         expect( git( source, `rev-parse`, first.ref ) ).toBe( fixed )
     } )
 
-    it( `refuses a detached clone`, () => {
+    it( `refuses a detached clone, or a HEAD that points outside refs/heads`, async () => {
         const base = make_directory()
         const { source, clone } = make_repos( base )
         git( clone, `checkout`, `-q`, `--detach` )
-        expect( () => merge_branch_into_source( { clone, source, namespace: `ada` } ) ).toThrow( `not on a branch` )
+        await expect( merge_branch_into_source( { clone, source, namespace: `ada` } ) ).rejects.toThrow( `not on a branch` )
+        // HEAD aimed at a remote-tracking ref: never fetched as if it were her branch
+        git( clone, `symbolic-ref`, `HEAD`, `refs/remotes/origin/main` )
+        await expect( merge_branch_into_source( { clone, source, namespace: `ada` } ) ).rejects.toThrow( `not on a branch` )
         expect( name_slug( `Élodie O'Brien` ) ).toBe( `elodie-o-brien` )
         expect( name_slug( `!!!`, `u_x` ) ).toBe( `u_x` )
     } )

@@ -26,7 +26,6 @@ import { rename_thread, thread_launches } from './rename.js'
 import { create_request_claimer, read_claimed_request } from './requests.js'
 import { create_project } from './new_project.js'
 import { merge_branch_into_source, user_namespace } from './merge_branch.js'
-import { stored_launch_options } from './stored_launch.js'
 import { list_claude_accounts } from '../cli/claude_accounts.js'
 import { add_login, save_user_profile, set_user_disabled } from './users.js'
 import { KIND_POLICY, assert_kind_allowed, launch_refusal } from '../users/grants.js'
@@ -390,11 +389,11 @@ export const create_dispatcher = ( {
 
 
     /**
-     * An early, friendly refusal for a colleague's launch, fork or restart,
+     * An early, friendly refusal for a colleague's launch or fork,
      * from what the request says. The real check runs in start.js on the
      * fully resolved launch, right before Docker.
      * @param {Object} user - The colleague
-     * @param {Object} request - Launch, fork or restart request
+     * @param {Object} request - Launch or fork request
      * @param {string} workspace - Original workspace
      * @param {Object} [options] - `{ count }`: apply the session cap (new launches only)
      */
@@ -570,14 +569,9 @@ export const create_dispatcher = ( {
         case `restart`:
         case `account`: {
             const session = load_exact( request.babysit_id, load )
-            const workspace = authorized( session_original_workspace( session ) )
-            // A colleague's restart is checked as the launch it will really make: the stored
-            // switches, ports and mounts with the sheet's picks on top. A revoked grant refuses
-            // here, before the child closes a session that could never come back
-            if( user && request.kind === `restart` ) {
-                const effective = { ...stored_launch_options( session ), ...pick( request, [ `mode`, ...RESTART_SWITCHES, `ports`, `mounts` ] ) }
-                await refuse_powers( user, effective, workspace )
-            }
+            // The grant check of the restarted launch runs in the op child, in
+            // restart_session (src/cli/restart.js), before it closes anything
+            authorized( session_original_workspace( session ) )
             refuse_account( user, request.account )
             if( request.kind === `account` && !has_accounts( session.agent ) ) refuse( `${ session.agent } sessions have no subscription accounts` )
             // Options picked in the restart sheet; absent keys keep the session's own
@@ -732,7 +726,7 @@ export const create_dispatcher = ( {
             // users/<name>-<id tail>/: same-named colleagues never collide; the admin keeps users/admin/
             const owner = owner_of( session )
             const namespace = user_namespace( owner, find_user( owner, users_store ) )
-            const fetched = merge( { clone: session.clone_path, source, namespace } )
+            const fetched = await merge( { clone: session.clone_path, source, namespace } )
             return { message: `Fetched ${ fetched.branch } into ${ fetched.ref } (${ fetched.commit })`, ref: { babysit_id: session.babysit_id, ref: fetched.ref, branch: fetched.ref.replace( /^refs\/heads\//, `` ) } }
         }
 

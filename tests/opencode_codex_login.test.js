@@ -92,3 +92,69 @@ describe( `composed credential sync`, async () => {
     } )
 
 } )
+
+describe( `colleague credential staging`, async () => {
+
+    const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import( 'fs' )
+    const { tmpdir } = await import( 'os' )
+    const { join } = await import( 'path' )
+    const { setup_agent_credentials } = await import( '../src/credentials/setup.js' )
+    const { opencode } = await import( '../src/agents/opencode.js' )
+    const { colleague_credential_options } = await import( '../src/cli/launch_owner.js' )
+
+    it( `lends the host Codex login to OpenCode only with the codex login grant`, () => {
+        const directory = mkdtempSync( join( tmpdir(), `babysit-lend-` ) )
+        const before = process.env.CODEX_HOME
+        process.env.CODEX_HOME = directory
+        writeFileSync( join( directory, `auth.json` ), codex )
+        try {
+            const host = JSON.stringify( { openrouter: { type: `api`, key: `k` } } )
+            const { read } = opencode.credentials.compose
+            // The admin (no narrowing) and a colleague holding codex borrow it
+            expect( JSON.parse( read( host ) ).openai.access ).toBe( jwt )
+            const holder = colleague_credential_options( { grants: { logins: [ `codex`, `opencode` ] } } )
+            expect( JSON.parse( read( host, holder ) ).openai.access ).toBe( jwt )
+            // Without the grant the host Codex login never enters her container
+            const other = colleague_credential_options( { grants: { logins: [ `opencode` ] } } )
+            expect( read( host, other ) ).toBe( host )
+            expect( read( null, other ) ).toBe( null )
+        } finally {
+            if( before === undefined ) delete process.env.CODEX_HOME
+            else process.env.CODEX_HOME = before
+            rmSync( directory, { recursive: true, force: true } )
+        }
+    } )
+
+    it( `never writes a colleague container's credential changes back to the host file`, async () => {
+        const directory = mkdtempSync( join( tmpdir(), `babysit-oneway-` ) )
+        const host = join( directory, `auth.json` )
+        writeFileSync( host, `{"token":"host"}` )
+        const agent = { name: `codex`, credentials: { sources: { linux: [ { file: host } ] } }, container_paths: { creds: `/home/node/.codex/auth.json` } }
+        const options = colleague_credential_options( { grants: { logins: [ `codex` ] } } )
+        expect( options.write_back ).toBe( false )
+        const result = setup_agent_credentials( agent, { platform: `linux`, ...options } )
+        try {
+            const [ mount ] = result.mounts
+            result.sync.set_transport( { pull: async () => {}, push: async () => {} } )
+
+            // An in-container refresh stays in the container
+            writeFileSync( mount.source, `{"token":"container"}` )
+            await result.sync.flush()
+            expect( readFileSync( host, `utf8` ) ).toBe( `{"token":"host"}` )
+
+            // A host re-login still reaches it
+            writeFileSync( host, `{"token":"relogin"}` )
+            await result.sync.flush()
+            expect( readFileSync( mount.source, `utf8` ) ).toBe( `{"token":"relogin"}` )
+        } finally {
+            await result.sync.stop()
+            rmSync( directory, { recursive: true, force: true } )
+            if( result.cleanup_path ) rmSync( result.cleanup_path, { recursive: true, force: true } )
+        }
+    } )
+
+    it( `the admin's sessions are not narrowed`, () => {
+        expect( colleague_credential_options( null ) ).toEqual( {} )
+    } )
+
+} )

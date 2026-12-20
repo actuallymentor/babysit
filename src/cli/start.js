@@ -95,8 +95,9 @@ import { session_lock_key, recovery_arguments, workspace_config_hash, docker_ide
 import { create_launch_channel } from '../sessions/launch_channel.js'
 import { get_session_pane } from '../tmux/session.js'
 import { thread_id_of } from '../threads/identity.js'
-import { is_admin } from '../users/store.js'
+import { ADMIN_ID, is_admin } from '../users/store.js'
 import {
+    colleague_credential_options,
     colleague_env_exclude,
     colleague_launch_refusal,
     colleague_profile,
@@ -1471,6 +1472,9 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
             workspace_real: original_workspace,
             kind: stored_resume_session ? session_workspace_kind( stored_resume_session ) : workspace_kind( original_workspace ),
             except: stored_resume_session?.babysit_id || null,
+            // Only the colleague's own web op is refused for a disabled account;
+            // the admin may still resume, fork or restart their threads
+            actor: cmd.web_user || ADMIN_ID,
         } )
         if( refusal ) {
             log.error( refusal )
@@ -1781,6 +1785,8 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         ...cmd.fork?.record,
         // Babysit Web user id; absent = admin (owner_of)
         ...!is_admin( owner ) && { owner },
+        // "Ready to merge" belongs to the thread's branch: resume, restart and wake keep it
+        ...stored_resume_session?.ready_to_merge === true && { ready_to_merge: true },
     }
     save_session( base_session_data )
     if( stored_resume_session ) update_session( stored_resume_session.babysit_id, {
@@ -1869,11 +1875,11 @@ export const acquire_credentials = async ( launch, {
         // The real session still receives credentials for every supported
         // agent so nested coding-agent calls remain authenticated.
         startup_status?.set( `loading credentials` )
-        // A colleague's launch stages only the agent logins their grant names
+        // A colleague's launch stages only the agent logins their grant names, one way
         const { user } = launch
         const credentials = await time_phase( `credential discovery`, () => setup( agent, {
             env: launch.launch_env,
-            ...user && { allow_agent: name => user.grants.logins.includes( name ) },
+            ...colleague_credential_options( user ),
         } ) )
         transaction.creds_sync = credentials.sync
         // The Claude account rides along as a staged file that outranks the rc token

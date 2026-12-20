@@ -255,6 +255,8 @@ export const credential_state_tmpfiles = ( states = {} ) => Object.fromEntries(
  * @param {Object} [options.env] - Environment holding API keys, minus excluded ~/.babysitrc variables
  * @param {Function} [options.allow_agent] - ( name ) => whether this launch may stage that agent's
  *   host login; a colleague's launch passes their `logins` grant
+ * @param {boolean} [options.write_back=true] - false (a colleague's session): container
+ *   credential changes never write back to host files
  * @returns {Promise<{ mounts: Array, sync: Object|null, states: Object, tmpfiles: Object }>}
  */
 export const setup_credentials = async ( agent, options = {} ) => {
@@ -298,6 +300,9 @@ export const setup_credentials = async ( agent, options = {} ) => {
             sync_baseline: existing_state?.credential_source ? { credential_source: existing_state.credential_source } : null,
             ...options.read_keychain && { read_keychain: options.read_keychain },
             ...options.env && { env: options.env },
+            // A lent login (OpenCode's Codex) follows the same grant as staging it directly
+            allow_agent,
+            write_back: options.write_back !== false,
         } )
 
         mounts.push( ...result.mounts )

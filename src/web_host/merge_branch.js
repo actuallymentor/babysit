@@ -1,4 +1,5 @@
-import { spawnSync } from 'child_process'
+import { execFile } from 'child_process'
+import { promisify } from 'util'
 
 import { host_git_env } from '../utils/host_git.js'
 import { ADMIN_ID, is_admin } from '../users/store.js'
@@ -43,10 +44,22 @@ export const user_namespace = ( owner, user ) => is_admin( owner )
     ? ADMIN_ID
     : `${ name_slug( user?.name ) }-${ owner.slice( -6 ) }`
 
-const git = ( args, { env } ) => {
-    const result = spawnSync( `git`, args, { env, encoding: `utf8`, timeout: GIT_TIMEOUT_MS, stdio: [ `ignore`, `pipe`, `pipe` ] } )
-    if( result.error ) throw new MergeError( `git did not run: ${ result.error.message }` )
-    return { ok: result.status === 0, out: ( result.stdout || `` ).trim(), err: ( result.stderr || `` ).trim() }
+const exec_file = promisify( execFile )
+
+/**
+ * One git call, async so a slow fetch never blocks the dispatcher's loop.
+ * @returns {Promise<{ ok: boolean, out: string, err: string }>} A non-zero exit is `ok: false`
+ * @throws {MergeError} When git could not run at all (missing, timed out)
+ */
+const git = async ( args, { env } ) => {
+    try {
+        const { stdout, stderr } = await exec_file( `git`, args, { env, encoding: `utf8`, timeout: GIT_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 } )
+        return { ok: true, out: stdout.trim(), err: stderr.trim() }
+    } catch ( error ) {
+        // A numeric code is git's own exit status; anything else means it never ran to the end
+        if( typeof error.code !== `number` || error.killed ) throw new MergeError( `git did not run: ${ error.message }` )
+        return { ok: false, out: String( error.stdout || `` ).trim(), err: String( error.stderr || `` ).trim() }
+    }
 }
 
 /**
@@ -56,29 +69,32 @@ const git = ( args, { env } ) => {
  * @param {string} options.source - The source repo it was cloned from
  * @param {string} options.namespace - Owner's ref folder (user_namespace)
  * @param {Object} [options.env=host_git_env()] - Git environment seam
- * @returns {{ ref: string, branch: string, commit: string }}
+ * @returns {Promise<{ ref: string, branch: string, commit: string }>}
  */
-export const merge_branch_into_source = ( { clone, source, namespace, env = host_git_env() } ) => {
+export const merge_branch_into_source = async ( { clone, source, namespace, env = host_git_env() } ) => {
 
-    // The clone's branch: a detached HEAD has nothing to name the ref after
-    const head = git( [ `-C`, clone, `symbolic-ref`, `--quiet`, `--short`, `HEAD` ], { env } )
-    if( !head.ok || !head.out ) throw new MergeError( `The clone is not on a branch; ask them to commit to a branch first` )
-    const branch = head.out
+    // The clone's full HEAD ref: a detached HEAD has nothing to name the ref after, and
+    // only a local branch (refs/heads/…) is fetched, never a tag or remote ref HEAD points at
+    const head = await git( [ `-C`, clone, `symbolic-ref`, `--quiet`, `HEAD` ], { env } )
+    if( !head.ok || !head.out.startsWith( `refs/heads/` ) ) throw new MergeError( `The clone is not on a branch; ask them to commit to a branch first` )
+    const source_ref = head.out
+    const branch = source_ref.slice( `refs/heads/`.length )
 
     const ref = `refs/heads/users/${ namespace }/${ branch }`
-    if( !git( [ `check-ref-format`, ref ], { env } ).ok ) throw new MergeError( `The branch name ${ branch } can't be fetched as a user branch` )
+    if( !( await git( [ `check-ref-format`, ref ], { env } ) ).ok ) throw new MergeError( `The branch name ${ branch } can't be fetched as a user branch` )
 
     // No `+`: fast-forward only, so commits the admin added to the users/ branch
     // (or ones a colleague's rebase dropped) are never thrown away. No
     // --update-head-ok, so git itself refuses if that ref is checked out in the source.
+    // --no-write-fetch-head: the source repo's FETCH_HEAD stays the admin's own.
     // Not --quiet, and in English: git names a rejected (non-fast-forward) ref only on stderr
-    const fetched = git( [ `-C`, source, `fetch`, `--no-tags`, `--no-recurse-submodules`, `--`, clone, `refs/heads/${ branch }:${ ref }` ], { env: { ...env, LC_ALL: `C` } } )
+    const fetched = await git( [ `-C`, source, `fetch`, `--no-tags`, `--no-recurse-submodules`, `--no-write-fetch-head`, `--`, clone, `${ source_ref }:${ ref }` ], { env: { ...env, LC_ALL: `C` } } )
     if( !fetched.ok && /non-fast-forward|\[rejected\]/.test( fetched.err ) ) {
         throw new MergeError( `${ ref.replace( /^refs\/heads\//, `` ) } has commits the clone's ${ branch } doesn't (a fix-up or a rebase); merge or delete that branch first` )
     }
     if( !fetched.ok ) throw new MergeError( `Fetch failed: ${ fetched.err.split( `\n` ).at( -1 ) || `git exited with an error` }` )
 
-    const commit = git( [ `-C`, source, `rev-parse`, `--short`, ref ], { env } ).out
+    const commit = ( await git( [ `-C`, source, `rev-parse`, `--short`, ref ], { env } ) ).out
     return { ref, branch, commit }
 
 }

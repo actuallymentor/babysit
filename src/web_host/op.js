@@ -29,6 +29,8 @@ import {
 import { authorize_workspace, read_web_roots } from './authorize.js'
 import { stored_launch_options } from './stored_launch.js'
 import { drop_snooze } from './prefs.js'
+import { prefs_path_for } from '../users/files.js'
+import { owner_of } from '../users/store.js'
 import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
 
 /**
@@ -286,9 +288,10 @@ export const run_web_op = async ( op, {
                 update( session.babysit_id, { archived_at: null } )
                 throw error
             }
-            // Only once it really is archived; a prefs hiccup never fails the archive
+            // Only once it really is archived; a prefs hiccup never fails the archive.
+            // The reminder lives in the thread owner's prefs, not the admin's
             try {
-                forget_snooze( thread_id )
+                forget_snooze( thread_id, { path: prefs_path_for( owner_of( session ) ) } )
             } catch {
                 // A prefs hiccup leaves a stale reminder at worst
             }
@@ -302,7 +305,7 @@ export const run_web_op = async ( op, {
         await restart( {
             session_id: op.babysit_id,
             session_ids: [ op.babysit_id ],
-            flags: { force: Boolean( op.force ), detach: true, batch: true, account: op.account || false, continue_prompt: Boolean( op.continue ), no_continue: !op.continue },
+            flags: { force: Boolean( op.force ), detach: true, batch: true, account: op.account || false, continue_prompt: Boolean( op.continue ), no_continue: !op.continue, web_user },
         }, {
             // The exact launch the web saw; never a successor found by alias
             select: async () => session,
