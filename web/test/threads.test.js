@@ -232,7 +232,7 @@ test( `POST /api/host validates, honours a client request id, and needs write + 
         const retry = await env.call( `/api/host`, { body, cookie, method: `POST` } )
         assert.equal( retry.status, 202 )
         assert.deepEqual( request_files( env.request_dir ), [ `host--${ request_id }.json` ] )
-        assert.deepEqual( read_request( env.request_dir, `host--${ request_id }.json` ), { kind: `rename`, name: `Fresh`, protocol: 1, request_id, thread_id: `thread-1`, user: `admin` } )
+        assert.deepEqual( read_request( env.request_dir, `host--${ request_id }.json` ), { kind: `rename`, name: `Fresh`, protocol: 1, request_id, thread_id: `thread-1` } )
 
         const generated = await env.call( `/api/host`, { body: { kind: `notify`, level: `mute`, thread_id: `thread-1` }, cookie, method: `POST` } )
         assert.equal( generated.status, 202 )
@@ -290,7 +290,7 @@ test( `queue, keys and messages: shapes, client request ids and capability 409s`
         const queued = await post( `queue`, { item: { id: `i1`, text: `later`, trigger: `idle` }, op: `add`, request_id: queue_id } )
         assert.equal( queued.status, 202 )
         assert.deepEqual( read_request( env.request_dir, `session-1--epoch-1--${ queue_id }.json` ), {
-            epoch: `epoch-1`, item: { id: `i1`, text: `later`, trigger: `idle` }, kind: `queue`, op: `add`, protocol: 1, request_id: queue_id, session_id: `session-1`, user: `admin`,
+            epoch: `epoch-1`, item: { id: `i1`, text: `later`, trigger: `idle` }, kind: `queue`, op: `add`, protocol: 1, request_id: queue_id, session_id: `session-1`,
         } )
 
         const keys = await post( `keys`, { keys: [ `esc`, `enter` ] } )
@@ -364,13 +364,13 @@ test( `status report: write-only POST, shapes, capability 409, where + report no
 
         const first = await post( { request_id: report_id } )
         assert.equal( first.status, 202 )
-        assert.deepEqual( read_request( env.request_dir, `session-1--epoch-1--${ report_id }.json` ), { epoch: `epoch-1`, kind: `report`, protocol: 1, request_id: report_id, session_id: `session-1`, user: `admin` } )
+        assert.deepEqual( read_request( env.request_dir, `session-1--epoch-1--${ report_id }.json` ), { epoch: `epoch-1`, kind: `report`, protocol: 1, request_id: report_id, session_id: `session-1` } )
 
         const context = [ { role: `user`, text: `Status?` }, { role: `assistant`, text: `Testing` } ]
         const follow = await post( { question: `What is left?`, context } )
         assert.equal( follow.status, 202 )
         assert.deepEqual( read_request( env.request_dir, `session-1--epoch-1--${ follow.body.request_id }.json` ), {
-            context, epoch: `epoch-1`, kind: `report`, protocol: 1, question: `What is left?`, request_id: follow.body.request_id, session_id: `session-1`, user: `admin`,
+            context, epoch: `epoch-1`, kind: `report`, protocol: 1, question: `What is left?`, request_id: follow.body.request_id, session_id: `session-1`,
         } )
 
         assert.equal( ( await post( { question: `x`.repeat( 2_001 ) } ) ).status, 400 )

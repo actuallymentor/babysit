@@ -699,7 +699,7 @@ export class BridgeStore {
      * @param {Object} body - `{ kind, ... }` per protocol.validate_monitor_request
      * @param {Object} [options]
      * @param {string} [options.request_id] - Client operation id, reused on retry
-     * @param {string} [options.user] - Requester, from the login (never a body)
+     * @param {string} [options.user] - A colleague requester, from the login (never a body); absent = admin
      * @returns {{ request_id: string, status: string }}
      */
     queue( session, body, { request_id = randomUUID(), user } = {} ) {
@@ -734,7 +734,7 @@ export class BridgeStore {
      * @param {Object} body - `{ kind, ... }` per protocol.validate_host_request
      * @param {Object} [options]
      * @param {string} [options.request_id] - Client operation id, reused on retry
-     * @param {string} [options.user] - Requester, from the login (never a body); absent only for `user_accept`
+     * @param {string} [options.user] - A colleague requester, from the login (never a body); absent = admin (or nobody yet, for `user_accept`)
      * @returns {{ request_id: string, status: string }}
      */
     host_request( body, { request_id = randomUUID(), user } = {} ) {
@@ -789,7 +789,7 @@ export class BridgeStore {
      * (so app.js's JSON buffer cache keeps working) and per user + grants.
      * @param {string} name - Host file name
      * @param {Object} document - From host_file
-     * @param {Object} identity - Colleague identity
+     * @param {Object} identity - Colleague identity (or an invite-blind admin, results only)
      * @returns {Object}
      */
     scoped_host_file( name, document, identity ) {

@@ -7,14 +7,19 @@
  * without an owner is the admin's (records from before multi-user), so a
  * missing owner never matches a colleague. See .notes/MULTI_USER_CONTRACT.md.
  *
- * Writes go through the same view: it stamps `user` from the identity onto
- * every request the server writes, and only reaches sessions it can see.
+ * Writes go through the same view: it stamps a colleague's `user` onto every
+ * request the server writes, and only reaches sessions it can see. The admin
+ * is never stamped: a missing `user` means the admin, and monitors and
+ * dispatchers from before multi-user refuse keys they don't know.
  */
 
 import { ADMIN_ID } from './auth.js'
 import { compute_views } from './views.js'
 
 const USER_ID = /^u_[a-f0-9]{12}$/
+
+// Grant names that are agents; any other login name is a Claude account (`default` = the rc token)
+const AGENT_LOGINS = [ `codex`, `opencode`, `antigravity` ]
 
 /**
  * The owner of a published record, normalised: anything but a colleague id is the admin.
@@ -31,6 +36,35 @@ export const owner_of = owner => USER_ID.test( owner || `` ) ? owner : ADMIN_ID
  */
 export const visible = ( identity, owner ) => identity?.admin === true ||  !!identity?.user && owner_of( owner ) === identity.user 
 
+/**
+ * Whether this identity may read invite links: only the admin who can act on
+ * them (a write-role browser login). API keys and the read-only admin can't.
+ * @param {Object} identity
+ * @returns {boolean}
+ */
+export const sees_invites = identity => identity?.admin === true && identity.role === `write` && !identity.api_key
+
+// A receipt without its plaintext invite link (user_save puts one in `ref`)
+const without_invite = result => {
+    if( !result?.ref || typeof result.ref !== `object` || !Object.hasOwn( result.ref, `invite_url_path` ) ) return result
+    const { invite_url_path, ...ref } = result.ref
+    return { ...result, ref }
+}
+
+/**
+ * Account usage a colleague may see: Claude accounts named in their `logins`
+ * grant (a lone, unnamed account is `default`), other agents when granted by name.
+ * @param {Object|null} usage - bridge.account_usage()
+ * @param {Object} grants - The colleague's grants
+ * @returns {Object|null}
+ */
+export const scope_usage = ( usage, grants ) => {
+    if( !usage ) return usage
+    const logins = grants?.logins || []
+    const granted = entry => entry?.agent === `claude` ? logins.includes( entry.account || `default` ) : AGENT_LOGINS.includes( entry?.agent ) && logins.includes( entry.agent )
+    return { ...usage, agents: ( usage.agents || [] ).filter( granted ) }
+}
+
 // `path` is the granted folder or inside it (grants are host realpaths)
 const under = ( path, folder ) => typeof path === `string` && ( path === folder || path.startsWith( folder.endsWith( `/` ) ? folder : `${ folder }/` ) )
 
@@ -38,7 +72,7 @@ const under = ( path, folder ) => typeof path === `string` && ( path === folder 
  * Filter one host document for a colleague. Pure: callers cache the result.
  * @param {string} name - fleet, asks, results, artifacts, system, prefs
  * @param {Object} document - Published document
- * @param {Object} identity - A colleague (admins never get here)
+ * @param {Object} identity - A colleague, or an admin who may not see invites (results only)
  * @returns {Object} A filtered copy
  */
 export const scope_host_document = ( name, document, identity ) => {
@@ -64,8 +98,8 @@ export const scope_host_document = ( name, document, identity ) => {
 
     if( name === `asks` ) return { ...document, asks: ( document.asks || [] ).filter( mine ) }
 
-    // Receipts name their requester as `user`
-    if( name === `results` ) return { ...document, results: ( document.results || [] ).filter( result => visible( identity, result?.user ) ) }
+    // Receipts name their requester as `user`; invite links are for the write admin only
+    if( name === `results` ) return { ...document, results: ( document.results || [] ).filter( result => visible( identity, result?.user ) ).map( without_invite ) }
 
     if( name === `artifacts` ) {
         const artifacts = ( document.artifacts || [] ).filter( mine )
@@ -82,7 +116,8 @@ export const scope_host_document = ( name, document, identity ) => {
 
 /**
  * One person's view of the bridge. Reads are filtered by `visible`; writes
- * carry `user`. The admin's view filters nothing but stamps all the same.
+ * carry a colleague's `user`. The admin's view filters nothing (bar invite
+ * links for API keys and the read-only role) and stamps nothing.
  * @param {import('./bridge.js').BridgeStore} bridge - Shared store
  * @param {Object} identity - `{ user, admin, role, grants }`
  * @returns {Object} View with the read and write methods routes use
@@ -91,6 +126,8 @@ export const scope = ( bridge, identity ) => {
 
     const admin = identity.admin === true
     const { user } = identity
+    // Stamped on writes: colleagues only (missing = admin, see the header)
+    const stamp = admin ? undefined : user
     const can_see = owner => visible( identity, owner )
 
     // Colleague prefs live in prefs-<id>.json; the admin keeps prefs.json
@@ -118,7 +155,8 @@ export const scope = ( bridge, identity ) => {
 
         overview() {
             const sessions = bridge.summaries().filter( summary => can_see( summary.owner ) )
-            const usage = bridge.account_usage()
+            // Colleagues see only the logins they were granted (and pick from those)
+            const usage = admin ? bridge.account_usage() : scope_usage( bridge.account_usage(), identity.grants )
             return { sessions, usage, views: compute_views( sessions, usage, view.host_file( `prefs` ) ) }
         },
 
@@ -140,7 +178,8 @@ export const scope = ( bridge, identity ) => {
         host_file( name ) {
             if( name === `prefs` ) return bridge.host_file( prefs_name )
             const document = bridge.host_file( name )
-            if( !document || admin ) return document
+            // The admin sees every document whole, but results only with invite links when they may use them
+            if( !document || admin && ( name !== `results` || sees_invites( identity ) ) ) return document
             return bridge.scoped_host_file( name, document, identity )
         },
 
@@ -156,16 +195,16 @@ export const scope = ( bridge, identity ) => {
             return Object.fromEntries( Object.entries( base ).filter( ( [ thread_id ] ) => can_see( owners.get( thread_id ) ) ) )
         },
 
-        // ── Writes (always stamped) ──────────────────────────────────
+        // ── Writes (colleagues stamped) ──────────────────────────────
 
         pending_for: state => bridge.pending_for( state ),
         store_upload: ( bytes, content_type ) => bridge.store_upload( bytes, content_type ),
-        host_request: ( body, options = {} ) => bridge.host_request( body, { ...options, user } ),
-        send: options => bridge.send( { ...options, user } ),
-        send_keys: options => bridge.send_keys( { ...options, user } ),
-        queue_op: options => bridge.queue_op( { ...options, user } ),
-        report: options => bridge.report( { ...options, user } ),
-        act: options => bridge.act( { ...options, user } ),
+        host_request: ( body, options = {} ) => bridge.host_request( body, { ...options, user: stamp } ),
+        send: options => bridge.send( { ...options, user: stamp } ),
+        send_keys: options => bridge.send_keys( { ...options, user: stamp } ),
+        queue_op: options => bridge.queue_op( { ...options, user: stamp } ),
+        report: options => bridge.report( { ...options, user: stamp } ),
+        act: options => bridge.act( { ...options, user: stamp } ),
 
     }
 
