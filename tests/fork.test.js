@@ -305,6 +305,29 @@ describe( `parent tree state`, () => {
 
     } )
 
+    it( `never runs a program the parent repo's config names`, () => {
+
+        // The parent tree is agent-written: fsmonitor, an external diff and a pager are traps
+        const tree = join( directory, `trapped` )
+        mkdirSync( tree )
+        git( tree, [ `init`, `-q`, `-b`, `main` ] )
+        writeFileSync( join( tree, `a.txt` ), `a\n` )
+        git( tree, [ `add`, `.` ] )
+        git( tree, [ `commit`, `-qm`, `one` ] )
+        writeFileSync( join( tree, `a.txt` ), `a2\n` )
+        const trap = name => `sh -c 'touch ${ directory }/${ name }'`
+        git( tree, [ `config`, `core.fsmonitor`, trap( `fsmonitor-ran` ) ] )
+        git( tree, [ `config`, `diff.external`, trap( `diff-ran` ) ] )
+        git( tree, [ `config`, `core.pager`, trap( `pager-ran` ) ] )
+
+        const state = describe_parent_tree( tree )
+
+        expect( state.modified ).toBe( 1 )
+        expect( state.diff_stat ).toContain( `a.txt` )
+        for( const name of [ `fsmonitor-ran`, `diff-ran`, `pager-ran` ] ) expect( existsSync( join( directory, name ) ) ).toBe( false )
+
+    } )
+
     it( `writes prompt notes for each filesystem and history`, () => {
 
         const clone = fork_prompt_notes( { filesystem: `clone`, history: `handoff`, parent_branch: `feat/x`, clone_branch: `babysit/f-1`, parent_live: true } ).join( `\n` )

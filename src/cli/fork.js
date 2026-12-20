@@ -25,6 +25,7 @@ import { merge_resume_flags } from './resume.js'
 import { cmd_start } from './start.js'
 import { close_session, use_launch_environment } from './recover.js'
 import { host_fork_refusal } from '../modes/host.js'
+import { host_git_env } from '../utils/host_git.js'
 
 // Container paths the fork reads its handoff and the parent's raw transcript from
 export const HANDOFF_CONTAINER_PATH = `/tmp/babysit-fork-handoff.md`
@@ -207,10 +208,11 @@ export const default_fork_filesystem = ( { parent_live, parent_stuck, flags } ) 
 
 }
 
-// Read-only Git query; null on any failure so callers treat it as "unknown"
+// Read-only Git query; null on any failure so callers treat it as "unknown".
+// The tree is agent-written: its config never picks a program (host_git.js).
 const git = ( tree, args ) => {
 
-    const result = spawnSync( `git`, [ `-C`, tree, `--no-optional-locks`, ...args ], { encoding: `utf8`, stdio: [ `ignore`, `pipe`, `ignore` ], timeout: 15_000 } )
+    const result = spawnSync( `git`, [ `-C`, tree, `--no-optional-locks`, ...args ], { encoding: `utf8`, env: host_git_env(), stdio: [ `ignore`, `pipe`, `ignore` ], timeout: 15_000 } )
     return result.status === 0 ? String( result.stdout ).trimEnd() : null
 
 }

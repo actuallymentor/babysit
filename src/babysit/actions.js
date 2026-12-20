@@ -1,4 +1,3 @@
-import { spawn } from 'child_process'
 import { wait } from 'mentie'
 
 import { log } from '../utils/log.js'
@@ -7,6 +6,7 @@ import { expand_segments, load_markdown_segments, split_segments } from './segme
 import { IdleTracker } from './matcher.js'
 import { observe_pane } from '../agents/screen_view.js'
 import { capture_pane } from '../tmux/capture.js'
+import { create_command_runner } from './command_runner.js'
 
 // Debounce for idle-wait between segments (seconds)
 const SEGMENT_IDLE_THRESHOLD_S = 30
@@ -22,6 +22,8 @@ const SEGMENT_POLL_INTERVAL_MS = 2_000
  * @param {Function} [options.send_text_fn] - Text sender, for configured prompts
  * @param {Object|null} [options.launch_channel] - Live turn events; segment waits end at turn_completed
  * @param {Object|string|null} [options.agent] - Agent adapter or name: segment waits read its viewed pane
+ * @param {Function} [options.run_command] - Named-command runner ( command, { origin } ), see command_runner.js
+ * @param {Function} [options.on_command_failed] - Told ( name, message ) when a named command fails, so the thread shows it
  * @returns {Promise<void>}
  */
 export const execute_action = async ( session_name, action, config, {
@@ -29,6 +31,8 @@ export const execute_action = async ( session_name, action, config, {
     send_text_fn = send_text,
     launch_channel = null,
     agent = null,
+    run_command = create_command_runner(),
+    on_command_failed = null,
 } = {} ) => {
 
     // Configured prompts (babysit.yaml prompts:) arrive as { text }: typed as
@@ -48,16 +52,17 @@ export const execute_action = async ( session_name, action, config, {
         return
     }
 
-    // Named command from config.commands. Run via async spawn so a slow
-    // command (curl notification, network call, etc.) doesn't freeze the
-    // monitor loop — execSync would block the Node event loop, halting
-    // pane capture and rule evaluation for the duration of the command.
+    // Named command from config.commands. Async so a slow command (curl
+    // notification, network call) never freezes pane capture or rules. A repo
+    // command runs in the session container; only global ones touch the host.
     if( config.commands?.[ action_str ] ) {
-        log.info( `Action: running command '${ action_str }'` )
+        const origin = config.command_origins?.[ action_str ] || `workspace`
+        log.info( `Action: running command '${ action_str }' (${ origin === `global` ? `host` : `session` })` )
         try {
-            await run_shell_command( config.commands[ action_str ] )
+            await run_command( config.commands[ action_str ], { origin } )
         } catch ( e ) {
             log.error( `Command '${ action_str }' failed: ${ e.message }` )
+            on_command_failed?.( action_str, e.message )
         }
         return
     }
@@ -83,25 +88,6 @@ export const execute_action = async ( session_name, action, config, {
     await send_text( session_name, action_str )
 
 }
-
-/**
- * Run a shell command non-blocking. Resolves on success, rejects on non-zero exit.
- * Uses spawn over execSync to keep the Node event loop free for the monitor.
- * @param {string} command - Shell command string
- * @returns {Promise<void>}
- */
-const run_shell_command = ( command ) => new Promise( ( resolve, reject ) => {
-
-    const child = spawn( command, { stdio: `inherit`, shell: true } )
-
-    child.on( `close`, code => {
-        if( code === 0 ) resolve()
-        else reject( new Error( `exit ${ code }` ) )
-    } )
-
-    child.on( `error`, reject )
-
-} )
 
 /**
  * Execute an array of segments, waiting for the agent between each

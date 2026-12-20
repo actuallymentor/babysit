@@ -27,6 +27,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'pat
 import { log } from './utils/log.js'
 import { CLONES_DIR } from './utils/paths.js'
 import { DEFAULT_CLONE_CONFIG } from './babysit/yaml.js'
+import { host_git_env } from './utils/host_git.js'
 
 export const STATE_DIR_NAME = `.babysit-state`
 export const CLONE_STATE_MAGIC = `babysit-clone`
@@ -376,31 +377,8 @@ export const sweep_stale_clone_partials = ( {
 
 }
 
-const git_environment = () => {
-
-    const env = { ...process.env }
-    for( const key of [
-        `GIT_DIR`,
-        `GIT_WORK_TREE`,
-        `GIT_COMMON_DIR`,
-        `GIT_INDEX_FILE`,
-        `GIT_OBJECT_DIRECTORY`,
-        `GIT_ALTERNATE_OBJECT_DIRECTORIES`,
-    ] ) delete env[ key ]
-
-    // core.fsmonitor in a source's config would run a program on every status
-    // and checkout; agents in containers can write that config. Env config
-    // outranks every config file.
-    const count = Math.max( 0, Math.floor( Number( env.GIT_CONFIG_COUNT ) ) || 0 )
-    Object.assign( env, {
-        GIT_CONFIG_COUNT: String( count + 1 ),
-        [ `GIT_CONFIG_KEY_${ count }` ]: `core.fsmonitor`,
-        [ `GIT_CONFIG_VALUE_${ count }` ]: `false`,
-    } )
-
-    return env
-
-}
+// Repo config never picks a program (fsmonitor, external diff, pager): see host_git.js
+const git_environment = () => host_git_env()
 
 const run_git = ( args, { allow_failure = false, raw = false, timeout = 30_000, env = {} } = {} ) => {
 

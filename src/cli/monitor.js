@@ -13,6 +13,7 @@ import { build_system_prompt, ensure_clone_safety_prompt } from '../modes/prompt
 import { deliver_initial_prompt, release_initial_prompt_claim } from '../sessions/initial_prompt.js'
 import { credential_state_tmpfiles, session_credential_states, setup_credentials } from '../credentials/index.js'
 import { start_monitor } from '../babysit/monitor.js'
+import { create_command_runner } from '../babysit/command_runner.js'
 import { create_watchdog } from '../babysit/watchdog.js'
 import { create_account_switcher } from '../babysit/account_switch.js'
 import { judge_session } from '../babysit/judge.js'
@@ -649,6 +650,8 @@ export const cmd_monitor = async ( cmd ) => {
                 return bridge
             },
             launch_channel,
+            // Repo commands run in this session's container (global ones on the host)
+            command_runner: create_command_runner( () => load_session( session.babysit_id ) || session ),
             thread,
             is_stuck: () => stuck_controller.stuck,
             control_bridge,

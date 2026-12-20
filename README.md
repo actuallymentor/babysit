@@ -443,7 +443,7 @@ prompts:                    # texts babysit types on its own; defaults: src/baby
 | Setting | Values |
 |---|---|
 | `on` | `idle`, literal text, `/regex/flags` (matched against the last 10 pane lines) |
-| `do` | `enter`, named `config.commands` entry, text, Markdown file |
+| `do` | `enter`, named `config.commands` entry (repo/`--config` commands run in the session container, `~/.babysitrc.yaml` ones on the host), text, Markdown file |
 | `timeout` | Idle rules: `SS`, `MM:SS`, `HH:MM:SS` |
 | `run_on_start` | Idle rules: fire on first idle instead of after a full timeout |
 | Markdown steps | Separate with `===`; waits for idle between steps |

@@ -74,7 +74,8 @@ ${ comment_block( initial_prompt ) }
 #         depth: null                 # git mode: shallow history depth; null keeps full history
 #         exclude: ['node_modules']   # directory or file names skipped everywhere
 #
-#     # Shell commands a rule can run by name.
+#     # Shell commands a rule can run by name. A command from this file runs in
+#     # the session's container; one from ~/.babysitrc.yaml runs on the host.
 #     commands:
 #         notify_command: >
 #             curl -f -X POST -d \\
@@ -287,6 +288,15 @@ export const load_config = ( dir = process.cwd(), {
     // "use the generated default", while explicit null / "" opt out.
     const raw_config = merge_layers( global.config || {}, parsed.config || {} )
     const config = { ...DEFAULT_CONFIG, ...raw_config }
+
+    // Where each named command came from decides where it runs: only one the
+    // global file defines (and the repo file leaves alone) may run on the host
+    const own_commands = is_mapping( parsed.config?.commands ) ? parsed.config.commands : {}
+    const global_commands = is_mapping( global.config?.commands ) ? global.config.commands : {}
+    config.command_origins = Object.fromEntries( Object.keys( is_mapping( config.commands ) ? config.commands : {} ).map( name => [
+        name,
+        Object.hasOwn( global_commands, name ) && !Object.hasOwn( own_commands, name ) ? `global` : `workspace`,
+    ] ) )
 
     // Top-level `prompts:` overrides the texts babysit types to nudge agents
     config.prompts = resolve_prompts( merge_layers( global.prompts, parsed.prompts ) )

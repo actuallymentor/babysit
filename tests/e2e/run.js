@@ -642,7 +642,7 @@ const run_default_session = async () => {
     initial_prompt: "BABYSIT_E2E_INITIAL_PROMPT"
     idle_timeout_s: 2
     commands:
-        marker_command: "printf monitor-command > e2e-monitor-command.txt"
+        marker_command: "hostname > e2e-monitor-command.txt"
 babysit:
     - on: "FAKE_AGENT_READY"
       do: marker_command
@@ -668,6 +668,9 @@ babysit:
 
     await wait_until( `initial prompt marker`, () => existsSync( join( workspace, `e2e-initial-prompt.txt` ) ) )
     await wait_until( `monitor command marker`, () => existsSync( join( workspace, `e2e-monitor-command.txt` ) ) )
+    // A repo babysit.yaml command runs inside the session container, never on the host
+    const { stdout: container_hostname } = await docker( [ `inspect`, `-f`, `{{.Config.Hostname}}`, session.container_id ] )
+    ensure( readFileSync( join( workspace, `e2e-monitor-command.txt` ), `utf8` ).trim() === container_hostname.trim(), `repo command did not run in the session container` )
 
     await send_text( session, `BABYSIT_E2E_MANUAL_PROMPT` )
     await wait_until( `manual prompt marker`, () => existsSync( join( workspace, `e2e-manual-prompt.txt` ) ) )

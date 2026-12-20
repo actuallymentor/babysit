@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.61.1 — 2026-12-20
+
+Named commands from a project's `babysit.yaml` run inside the session container, as intended. Before this they ran on the host, where an agent that edited the file could run anything as you.
+
+### Fixed
+- `config.commands` from a project `babysit.yaml` or `--config` file run in the session's container (`docker exec` as `node` in `/workspace`). Commands defined only in `~/.babysitrc.yaml` keep running on the host, so host notifiers (`say`, `osascript`, a curl to a LAN box) still work there; a project file redefining one of those names runs its own version in the container. `--host` sessions run them in the session folder, as before
+- A failed named command now shows in the thread ("Command notify failed: exit 1"), not only in the monitor log
+- Fork's read of the parent tree (`git status`, `log`, `diff`) never runs a program the repo's own git config names: `core.fsmonitor`, `diff.external` and `core.pager` are overridden. Clone uses the same shared override
+
 ## 2.61.0 — 2026-12-20
 
 Named host mounts: offer host folders (e.g. a Samba share mounted on the host) to sessions by name. Web 0.86.0.
