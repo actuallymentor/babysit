@@ -1328,18 +1328,23 @@ try {
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
         await page.keyboard.press( `Enter` )
         // Mode lives under Advanced: no Mode control up front while Regular
-        assert.deepEqual( await switches( page ), [ `YOLO*`, `Clone*`, `Loop`, `Docker`, `Devices` ] )
+        // Named host mounts (fixture: nas, media) ride beside the switches; a tap toggles one
+        assert.deepEqual( await switches( page ), [ `YOLO*`, `Clone*`, `Loop`, `Docker`, `Devices`, `nas`, `media` ] )
+        await press_chip( page, `nas` )
+        assert.deepEqual( ( await switches( page ) ).slice( 5 ), [ `nas*`, `media` ] )
+        assert.match( await page.$eval( `dialog [aria-live="polite"]`, hint => hint.textContent ), /\/mnt\/nas · host folder from babysit mounts/ )
+        await press_chip( page, `nas` )
         assert.equal( await page.$( `dialog [aria-label="Mode"]` ), null )
 
         // Devices ▾: two kinds count on the chip; all four read as Devices; All clears, All again picks every kind
         await pick_kind( page, `Android` )
         await pick_kind( page, `Mac` )
-        assert.deepEqual( ( await switches( page ) ).slice( 4 ), [ `Devices2/4*` ] )
+        assert.deepEqual( ( await switches( page ) ).slice( 4, 5 ), [ `Devices2/4*` ] )
         await pick_kind( page, `iOS` )
         await pick_kind( page, `Windows` )
-        assert.deepEqual( ( await switches( page ) ).slice( 4 ), [ `Devices*` ] )
+        assert.deepEqual( ( await switches( page ) ).slice( 4, 5 ), [ `Devices*` ] )
         await pick_kind( page, `All devices` )
-        assert.deepEqual( ( await switches( page ) ).slice( 4 ), [ `Devices` ] )
+        assert.deepEqual( ( await switches( page ) ).slice( 4, 5 ), [ `Devices` ] )
         await pick_kind( page, `All devices` )
         // Escape folds the list, not the sheet
         await page.keyboard.press( `Escape` )
@@ -1468,7 +1473,7 @@ try {
         await page.waitForSelector( `dialog[open] [aria-label="Switches"]` )
         assert.match( await text_of( page, `dialog[open] h2` ), /Restart · Pick a database/ )
         // Clone and runtime are fixed: no Clone chip, no Sandbox
-        assert.deepEqual( await switches( page ), [ `YOLO*`, `Loop`, `Docker`, `Devices` ] )
+        assert.deepEqual( await switches( page ), [ `YOLO*`, `Loop`, `Docker`, `Devices`, `nas`, `media` ] )
         await page.$eval( `dialog[open] [aria-controls="launch-advanced"]`, button => button.click() )
         assert.doesNotMatch( await text_of( page, `dialog[open] [aria-label="Mode"]` ), /Sandbox/ )
         await page.waitForFunction( () => document.activeElement?.textContent.trim() === `Restart` )

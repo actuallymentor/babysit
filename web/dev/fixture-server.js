@@ -647,7 +647,9 @@ const seed_state = ( { no_roots = false } = {} ) => {
         fleet: {
             version: `2.9.0`,
             host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link` ],
-            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts` ],
+            // Named host mounts (babysit mounts): names and container paths only
+            mounts: [ { name: `nas`, target: `/mnt/nas`, readonly: false }, { name: `media`, target: `/data`, readonly: true } ],
             models: { codex: [ `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra` ] },
             defaults: { claude: { model: `opus`, isolated_model: `opus`, effort: `medium` }, codex: { model: `gpt-6.3-astra`, isolated_model: `gpt-6.3-astra`, effort: `medium` } },
             env_groups: [

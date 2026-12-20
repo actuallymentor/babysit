@@ -1,0 +1,166 @@
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { fileURLToPath } from 'url'
+
+import { add_mount, normalise_mount_names, read_mounts, remove_mount, requested_mounts, resolve_mounts, source_problem, target_problem } from '../src/mounts/store.js'
+import { cmd_mounts } from '../src/cli/mounts.js'
+import { parse_args } from '../src/cli/parse.js'
+import { host_conflicts } from '../src/modes/host.js'
+import { build_docker_command_args } from '../src/docker/run.js'
+import { codex } from '../src/agents/codex.js'
+import { launch_argv } from '../src/web_host/op.js'
+import { PROTOCOL, validate_host_request } from '../src/web_bridge/protocol.js'
+import { message_refusal, privilege_of } from '../src/threads/privilege.js'
+
+let root, home, babysit_dir, config, share, store
+
+beforeEach( () => {
+    root = mkdtempSync( join( tmpdir(), `babysit-mounts-` ) )
+    home = join( root, `home` )
+    babysit_dir = join( home, `.babysit` )
+    config = join( home, `.babysitrc.yaml` )
+    share = join( root, `share` )
+    mkdirSync( babysit_dir, { recursive: true } )
+    mkdirSync( share )
+    store = { path: config, home, babysit_dir, cwd: root }
+} )
+
+afterEach( () => rmSync( root, { recursive: true, force: true } ) )
+
+describe( `named host mounts: definitions`, () => {
+
+    it( `adds, lists and removes, keeping other keys and comments`, () => {
+        writeFileSync( config, `# mine\nweb:\n  roots: [ ~/dev ]\n` )
+        expect( add_mount( { name: `nas`, source: share, readonly: true }, store ) ).toEqual( { name: `nas`, source: share, target: `/mnt/nas`, readonly: true } )
+        expect( add_mount( { name: `media`, source: share, target: `/srv/media` }, store ).target ).toBe( `/srv/media` )
+
+        const text = readFileSync( config, `utf8` )
+        expect( text ).toContain( `# mine` )
+        expect( text ).toContain( `roots` )
+        expect( read_mounts( store ).mounts.map( mount => mount.name ) ).toEqual( [ `nas`, `media` ] )
+
+        expect( remove_mount( `nas`, store ) ).toBe( true )
+        expect( remove_mount( `nas`, store ) ).toBe( false )
+        expect( read_mounts( store ).mounts.map( mount => mount.name ) ).toEqual( [ `media` ] )
+    } )
+
+    it( `refuses sources holding Babysit state, the config or the docker socket`, () => {
+        expect( () => add_mount( { name: `home`, source: home }, store ) ).toThrow( /Babysit's own state/ )
+        expect( () => add_mount( { name: `state`, source: babysit_dir }, store ) ).toThrow( /inside/ )
+        expect( source_problem( `/` ) ).toMatch( /cannot be \// )
+        expect( source_problem( `/var/run` ) ).toMatch( /Docker socket/ )
+        expect( source_problem( `relative/path` ) ).toMatch( /absolute/ )
+        expect( source_problem( `/mnt/a,b` ) ).toMatch( /commas/ )
+    } )
+
+    it( `checks a symlinked source where it lands`, () => {
+        const link = join( root, `sneaky` )
+        symlinkSync( home, link )
+        expect( () => add_mount( { name: `sneaky`, source: link }, store ) ).toThrow( /Babysit's own state/ )
+    } )
+
+    it( `keeps targets out of system and Babysit paths and apart from each other`, () => {
+        expect( target_problem( `/mnt/nas` ) ).toBe( null )
+        expect( target_problem( `/data` ) ).toBe( null )
+        for( const bad of [ `/`, `/workspace`, `/workspace/x`, `/home/node/x`, `/etc`, `/usr/local`, `/transcripts` ] ) expect( target_problem( bad ) ).toBeTruthy()
+        expect( target_problem( `/mnt/../etc` ) ).toMatch( /plain path/ )
+        expect( target_problem( `mnt/x` ) ).toMatch( /absolute/ )
+
+        add_mount( { name: `nas`, source: share }, store )
+        expect( () => add_mount( { name: `sub`, source: share, target: `/mnt/nas/sub` }, store ) ).toThrow( /overlaps/ )
+    } )
+
+    it( `skips broken hand-written entries with a problem line`, () => {
+        writeFileSync( config, `mounts:\n  ok: ${ share }\n  Bad: ${ share }\n  sys: { source: ${ share }, target: /etc/x }\n  odd: { source: ${ share }, colour: red }\n  twin: { source: ${ share }, target: /mnt/ok }\n` )
+        const { mounts, problems } = read_mounts( store )
+        expect( mounts ).toEqual( [ { name: `ok`, source: share, target: `/mnt/ok`, readonly: false } ] )
+        expect( problems ).toHaveLength( 4 )
+    } )
+
+} )
+
+describe( `named host mounts: launches`, () => {
+
+    const read = () => read_mounts( store )
+
+    it( `parses --mounts; empty means none and absent means inherit`, () => {
+        expect( parse_args( [ `claude`, `--mounts`, `nas,media` ] ).flags.mounts ).toEqual( [ `nas`, `media` ] )
+        expect( parse_args( [ `claude`, `--mounts=` ] ).flags.mounts ).toEqual( [] )
+        expect( parse_args( [ `claude` ] ).flags.mounts ).toBe( null )
+        expect( () => normalise_mount_names( `../etc` ) ).toThrow( /mount names/ )
+    } )
+
+    it( `inherits from the resumed or forked session unless the flag says otherwise`, () => {
+        expect( requested_mounts( { mounts: [ `a` ] }, { stored: { mounts: [ `b` ] } } ) ).toEqual( { names: [ `a` ], explicit: true } )
+        expect( requested_mounts( { mounts: null }, { stored: { mounts: [ `b` ] } } ) ).toEqual( { names: [ `b` ], explicit: false } )
+        expect( requested_mounts( {}, { fork: { mounts: [ `c` ] } } ) ).toEqual( { names: [ `c` ], explicit: false } )
+        expect( requested_mounts( {}, {} ) ).toEqual( { names: [], explicit: false } )
+    } )
+
+    it( `refuses an unknown or missing pick, drops an inherited one with a warning`, () => {
+        add_mount( { name: `nas`, source: share }, store )
+        expect( resolve_mounts( [ `nas` ], { read } ) ).toEqual( [ { name: `nas`, source: share, target: `/mnt/nas`, readonly: false } ] )
+        expect( () => resolve_mounts( [ `nope` ], { read } ) ).toThrow( /no mount named nope/ )
+
+        rmSync( share, { recursive: true } )
+        expect( () => resolve_mounts( [ `nas` ], { read } ) ).toThrow( /share mounted/ )
+        const warnings = []
+        expect( resolve_mounts( [ `nas` ], { read, explicit: false, warn: line => warnings.push( line ) } ) ).toEqual( [] )
+        expect( warnings[0] ).toMatch( /starting without it/ )
+    } )
+
+    it( `binds with --mount so a vanished source fails instead of being created`, () => {
+        const args = build_docker_command_args( {
+            agent: codex, workspace: `/tmp/empty`, mode: { yolo: true }, agent_args: [], creds_mounts: [],
+            config: { isolate_dependencies: false }, extra_env: {}, modifiers: [ `yolo` ],
+            chrome_seccomp_profile_path: fileURLToPath( new URL( `../src/docker/chrome-seccomp.json`, import.meta.url ) ),
+            gpu_probe: { endpoint: `context:default`, exists: () => false, list: () => [], stat: () => {
+                throw new Error( `ENOENT` ) 
+            } },
+            host_mounts: [ { name: `nas`, source: `/srv/nas`, target: `/mnt/nas`, readonly: true }, { name: `rw`, source: `/srv/rw`, target: `/data`, readonly: false } ],
+        } )
+        expect( args.join( ` ` ) ).toContain( `--mount type=bind,source=/srv/nas,target=/mnt/nas,readonly` )
+        expect( args.join( ` ` ) ).toContain( `--mount type=bind,source=/srv/rw,target=/data ` )
+    } )
+
+    it( `host-runtime launches refuse them`, () => {
+        expect( host_conflicts( { mounts: [ `nas` ] } ) ).toEqual( [ `--mounts` ] )
+        expect( host_conflicts( { mounts: [] } ) ).toEqual( [] )
+    } )
+
+} )
+
+describe( `named host mounts: web and threads`, () => {
+
+    const launch = mounts => ( { protocol: PROTOCOL, request_id: `3b241101-e2bb-4255-8caf-4136c566a962`, kind: `launch`, repo_key: `r`, agent: `claude`, mounts } )
+
+    it( `web launches pick names only, which reach the CLI`, () => {
+        expect( () => validate_host_request( launch( [ `nas` ] ) ) ).not.toThrow()
+        expect( () => validate_host_request( launch( [ `/etc` ] ) ) ).toThrow( /mounts/ )
+        expect( () => validate_host_request( launch( [ `nas`, `nas` ] ) ) ).toThrow( /mounts/ )
+        expect( () => validate_host_request( launch( `nas` ) ) ).toThrow( /mounts/ )
+        expect( launch_argv( { agent: `claude`, mounts: [ `nas`, `media` ] } ) ).toContain( `--mounts=nas,media` )
+        expect( launch_argv( { agent: `claude`, mounts: [] } ) ).toContain( `--mounts=` )
+        expect( launch_argv( { agent: `claude` } ).some( arg => arg.startsWith( `--mounts` ) ) ).toBe( false )
+    } )
+
+    it( `a thread may only message one whose mounts it also binds`, () => {
+        const target = { modifiers: [], mounts: [ `nas` ] }
+        expect( message_refusal( privilege_of( { modifiers: [] } ), target ) ).toBe( `mounts` )
+        expect( message_refusal( privilege_of( { modifiers: [], mounts: [ `nas`, `media` ] } ), target ) ).toBe( null )
+        expect( message_refusal( privilege_of( { modifiers: [ `host` ], runtime: `host` } ), target ) ).toBe( null )
+        // Pre-mount stamps carry no list: they hold none
+        expect( message_refusal( { host: false }, target ) ).toBe( `mounts` )
+    } )
+
+    it( `the CLI never edits definitions from inside a session`, () => {
+        const print = () => {}
+        expect( () => cmd_mounts( { mount_verb: `add`, mount_name: `x`, mount_source: share, flags: {} }, { print, mode: `container`, store } ) ).toThrow( /host only/ )
+        expect( () => cmd_mounts( { mount_verb: `remove`, mount_name: `x`, flags: {} }, { print, mode: `container`, store } ) ).toThrow( /host only/ )
+        expect( cmd_mounts( { mount_verb: `add`, mount_name: `nas`, mount_source: share, flags: { read_only: true } }, { print, mode: `host`, store } ) ).toBe( 0 )
+        expect( read_mounts( store ).mounts[0].readonly ).toBe( true )
+    } )
+
+} )

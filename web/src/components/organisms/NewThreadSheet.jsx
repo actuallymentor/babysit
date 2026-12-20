@@ -1355,7 +1355,7 @@ export function NewThreadSheet( { prefill } ) {
             </MessageBox>
 
             { /* Switches as chips, always in view; name, preset and rarer flags behind Advanced */ }
-            <LaunchOptions accounts={ accounts } agent={ agent } change={ set_options } env_groups={ fleet.env_groups } lead={ lead } lead_summary={ lead_summary } no_clone={ no_clone } options={ options } rich={ rich } />
+            <LaunchOptions accounts={ accounts } agent={ agent } change={ set_options } env_groups={ fleet.env_groups } lead={ lead } mounts={ fleet.mounts || [] } lead_summary={ lead_summary } no_clone={ no_clone } options={ options } rich={ rich } />
 
             <Footer>
                 { /* Only a problem with the message is announced (it wraps); the repo path is not a live region */ }

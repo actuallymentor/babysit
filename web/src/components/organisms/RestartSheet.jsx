@@ -117,7 +117,7 @@ export function RestartSheet( { session } ) {
                 </div>
             </Fixed>
 
-            <LaunchOptions accounts={ accounts } agent={ session.agent } change={ set_options } env_groups={ fleet?.env_groups || [] } options={ options } restart />
+            <LaunchOptions accounts={ accounts } agent={ session.agent } change={ set_options } env_groups={ fleet?.env_groups || [] } mounts={ fleet?.mounts || [] } options={ options } restart />
 
             <Switch change={ set_resume_work } checked={ resume_work } hint="Nudge it to finish unfinished work once it is back" label="Continue after restart" />
 

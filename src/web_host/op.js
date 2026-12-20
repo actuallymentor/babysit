@@ -89,6 +89,8 @@ export const launch_argv = op => [
     ...( op.ports || [] ).map( port => `--port=${ port }` ),
     // An empty list is meaningful: pass every ~/.babysitrc variable
     ...Array.isArray( op.env_exclude ) ? [ `--env-exclude=${ op.env_exclude.join( `,` ) }` ] : [],
+    // An empty list is meaningful too: no named mounts (a restart turning them all off)
+    ...Array.isArray( op.mounts ) ? [ `--mounts=${ op.mounts.join( `,` ) }` ] : [],
     ...typeof op.log === `string` ? [ `--log=${ op.log }` ] : [],
     ...op.name ? [ `--name=${ op.name }` ] : [],
     ...op.account ? [ `--account=${ op.account }` ] : [],
@@ -100,7 +102,7 @@ export const launch_argv = op => [
  * Restart modes for a web restart sheet: the session as it runs, with the
  * picked options on top, parsed like a menu choice so the CLI path is shared.
  * @param {Object} session - Stored session
- * @param {Object} options - Validated restart options (mode, switches, ports, env_exclude, dns)
+ * @param {Object} options - Validated restart options (mode, switches, ports, env_exclude, mounts, dns)
  * @returns {Object} Modes for cmd_resume
  */
 export const restart_options_modes = ( session, options ) => {

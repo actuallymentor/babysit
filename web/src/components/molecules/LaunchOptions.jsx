@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { Box, Check, ChevronDown, Copy, FileX, History, Laptop, Monitor, MonitorSmartphone, Repeat, Server, Shield, Smartphone, X, Zap } from 'lucide-react'
+import { Box, Check, ChevronDown, Copy, FileX, HardDrive, History, Laptop, Monitor, MonitorSmartphone, Repeat, Server, Shield, Smartphone, X, Zap } from 'lucide-react'
 import styled from 'styled-components'
 import { Chip } from '../atoms/Chip.jsx'
 import { Meter } from '../atoms/Meter.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
 import {
     DEVICE_KINDS, DNS, HINTS, MODES, advanced_summary, all_devices, compact_port, device_count,
-    disabled_reasons, group_on, port_error, toggle_devices, toggle_group,
+    disabled_reasons, group_on, mount_hint, port_error, toggle_devices, toggle_group, toggle_mount,
 } from '../../modules/launch_options.js'
 
 const Wrap = styled.div`
@@ -325,10 +325,11 @@ function DevicesMenu( { options, change, disabled, hint } ) {
  * @param {boolean} [props.rich] - Dispatcher takes devices, host, ports, env (launch_options)
  * @param {Object[]} [props.accounts] - Usage entries for this agent
  * @param {Object[]} [props.env_groups] - ~/.babysitrc groups, names only
+ * @param {Object[]} [props.mounts] - Named host mounts on offer (babysit mounts): name, target, readonly
  * @param {Object} [props.lead] - Fields that open the Advanced disclosure (New thread: name, preset)
  * @param {string[]} [props.lead_summary] - Their words, ahead of the Advanced summary
  */
-export function LaunchOptions( { options, change, agent, restart = false, no_clone = false, no_mode = false, rich = true, accounts = [], env_groups = [], lead = null, lead_summary = [] } ) {
+export function LaunchOptions( { options, change, agent, restart = false, no_clone = false, no_mode = false, rich = true, accounts = [], env_groups = [], mounts = [], lead = null, lead_summary = [] } ) {
 
     const [ hint, set_hint ] = useState( null )
     const [ expanded, set_expanded ] = useState( false )
@@ -373,8 +374,24 @@ export function LaunchOptions( { options, change, agent, restart = false, no_clo
             { chip( `loop`, Repeat ) }
             { chip( `docker`, Box ) }
             { rich && <DevicesMenu change={ change } disabled={ disabled.devices } hint={ () => set_hint( `devices` ) } options={ options } /> }
+            { /* Named host mounts: one chip each, defined on the host with babysit mounts add */ }
+            { rich && mounts.map( mount => <Chip
+                disabled={ disabled.mounts }
+                hint={ () => set_hint( mount ) }
+                icon={ HardDrive }
+                key={ `mount-${ mount.name }` }
+                label={ mount.name }
+                on={ Boolean( options.mounts?.includes( mount.name ) ) }
+                toggle={ () => {
+                    // Names no longer on offer drop out: the host would refuse a picked unknown mount
+                    set( { mounts: toggle_mount( mount.name, options.mounts ).filter( name => mounts.some( offered => offered.name === name ) ), mounts_dirty: true } )
+                    set_hint( mount )
+                } }
+            /> ) }
         </Chips>
-        <div aria-live="polite">{ hint && <Hint><b>{ LABELS[ hint ] }</b> · { disabled[ hint ] || HINTS[ hint ] }</Hint> }</div>
+        <div aria-live="polite">{ hint && ( typeof hint === `object`
+            ? <Hint><b>{ hint.name }</b> · { disabled.mounts || mount_hint( hint ) }</Hint>
+            : <Hint><b>{ LABELS[ hint ] }</b> · { disabled[ hint ] || HINTS[ hint ] }</Hint> ) }</div>
 
         <Advanced>
             <button aria-controls="launch-advanced" aria-expanded={ expanded } onClick={ toggle_advanced } type="button">

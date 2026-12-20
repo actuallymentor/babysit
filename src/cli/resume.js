@@ -168,6 +168,8 @@ const rebuild_flags = ( modifiers = [], session = {} ) => ( {
     log: false,
     config: false,
     ports: Array.isArray( session.ports ) ? session.ports : [],
+    // Not rebuilt: null lets the launch inherit the stored names (and drop vanished ones quietly)
+    mounts: null,
 } )
 
 const is_explicit_user_flag = ( [ key, value ] ) => {

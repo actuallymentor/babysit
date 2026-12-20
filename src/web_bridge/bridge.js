@@ -561,6 +561,8 @@ export const create_web_bridge = ( {
             env_exclude: whole( session.env_exclude, 256 ),
             // Variables on offer at launch: a default-off group added since stays off
             env_known: whole( session.env_known, 512 ),
+            // Named host mounts it binds (names only); none on records from before 2.60
+            mounts: whole( session.mounts ?? [], 16 ),
         },
         // The parent's thread, so the web can nest forks under it
         forked_from: ( () => {

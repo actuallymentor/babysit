@@ -2,7 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
     EFFORTS, MODELS, MODEL_ID, advanced_summary, default_of, effort_segments, all_devices, compact_port, device_count, disabled_reasons, group_on, launch_defaults,
-    legacy_fields, options_of_session, port_error, request_fields, summary_of, toggle_devices, toggle_group,
+    legacy_fields, mount_hint, options_of_session, port_error, request_fields, summary_of, toggle_devices, toggle_group, toggle_mount,
 } from '../src/modules/launch_options.js'
 import { AGENTS, EFFORTS as HOST_EFFORTS, LAUNCH_SETTING, LAUNCH_SWITCHES, RESTART_SWITCHES } from '../server/protocol.js'
 
@@ -132,9 +132,29 @@ describe( `launch options`, () => {
         assert.equal( `ports` in request_fields( host, { restart: true } ), false )
     } )
 
+    it( `named mounts: picks only on launch, a touched list on restart, none on host runtime`, () => {
+        const picked = { ...launch_defaults(), mounts: toggle_mount( `nas`, [] ) }
+        assert.deepEqual( request_fields( picked ).mounts, [ `nas` ] )
+        assert.equal( `mounts` in request_fields( launch_defaults() ), false )
+        assert.equal( `mounts` in request_fields( { ...picked, host: true } ), false )
+        assert.match( disabled_reasons( { ...picked, host: true }, { agent: `claude` } ).mounts, /Host runtime/ )
+        assert.equal( summary_of( picked ), `Regular · YOLO · Clone · nas` )
+
+        const session = options_of_session( { modifiers: [], launch: { clone: false, ports: [], dns: null, env_exclude: null, env_known: null, mounts: [ `nas` ] } } )
+        assert.deepEqual( session.mounts, [ `nas` ] )
+        assert.equal( `mounts` in request_fields( session, { restart: true } ), false )
+        // Turning the last one off sends an empty list: the host then binds none
+        assert.deepEqual( request_fields( { ...session, mounts: toggle_mount( `nas`, session.mounts ), mounts_dirty: true }, { restart: true } ).mounts, [] )
+        // Older monitors publish none: unknown, locked
+        const legacy = options_of_session( { modifiers: [], launch: { clone: false, ports: [] } } )
+        assert.equal( legacy.mounts, null )
+        assert.match( disabled_reasons( legacy, { agent: `claude`, restart: true } ).mounts, /Unknown/ )
+        assert.equal( mount_hint( { name: `nas`, target: `/mnt/nas`, readonly: true } ), `/mnt/nas · read-only · host folder from babysit mounts` )
+    } )
+
     it( `every request key is one the host protocol accepts`, () => {
-        const keys = Object.keys( request_fields( { ...launch_defaults(), ports: [ `1` ], env_exclude: [], dns: `google`, account: `w` } ) )
-        assert.deepEqual( keys.filter( key => ![ ...LAUNCH_SWITCHES, `mode`, `ports`, `env_exclude`, `dns`, `account` ].includes( key ) ), [] )
+        const keys = Object.keys( request_fields( { ...launch_defaults(), ports: [ `1` ], env_exclude: [], mounts: [ `nas` ], dns: `google`, account: `w` } ) )
+        assert.deepEqual( keys.filter( key => ![ ...LAUNCH_SWITCHES, `mode`, `ports`, `env_exclude`, `mounts`, `dns`, `account` ].includes( key ) ), [] )
         assert.deepEqual( Object.keys( legacy_fields( launch_defaults() ) ), [ `mode`, `yolo`, `clone`, `loop`, `docker` ] )
         assert.equal( advanced_summary( launch_defaults() ), `Account auto · default DNS` )
     } )

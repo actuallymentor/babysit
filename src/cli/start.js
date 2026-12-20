@@ -89,6 +89,7 @@ import { modifiers_from_flags } from './registry.js'
 import { require_transcripts, transcript_mounts } from '../sessions/transcript_access.js'
 import { default_env_exclude, filter_babysitrc, read_babysitrc_groups } from '../utils/babysitrc.js'
 import { resolve_dns } from '../docker/dns.js'
+import { requested_mounts, resolve_mounts } from '../mounts/store.js'
 import { acquire_session_lock, get_boot_id, get_process_identity } from '../sessions/lock.js'
 import { session_lock_key, recovery_arguments, workspace_config_hash, docker_identity, container_image } from '../sessions/recovery.js'
 import { create_launch_channel } from '../sessions/launch_channel.js'
@@ -1375,6 +1376,9 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     mode.env_exclude = resolve_env_exclude( flags, { stored: stored_resume_session, fork: cmd.fork, groups: rc_groups } )
     // Resume, restart, recovery and forks keep the session's resolvers unless --dns says otherwise
     mode.dns = resolve_dns( flags, { stored: stored_resume_session, fork: cmd.fork } )
+    // Named host mounts: picked names must all bind; inherited ones that no longer can are dropped
+    const wanted_mounts = requested_mounts( flags, { stored: stored_resume_session, fork: cmd.fork } )
+    mode.host_mounts = mode.host ? [] : resolve_mounts( wanted_mounts.names, { explicit: wanted_mounts.explicit, warn: message => log.warn( message ) } )
     const exclude_warning = env_exclude_warning( flags, { env_picks: cmd.env_picks, groups: rc_groups, host: mode.host } )
     if( exclude_warning ) log.warn( exclude_warning )
     // Host-side discovery (credentials, Claude login) never sees excluded variables
@@ -1638,6 +1642,8 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         approval_bypass,
         monitor_token,
         ports: flags.ports || [],
+        // Names only: definitions stay in ~/.babysitrc.yaml and are re-checked every start
+        mounts: mode.host_mounts.map( mount => mount.name ),
         container_name,
         status: `preparing`,
         resumed_from: stored_resume_session?.babysit_id || null,
@@ -1963,6 +1969,7 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
         creds_mounts: all_creds_mounts,
         // Archives are bind mounts, not uploads: the session reads them live, read-only
         transcript_mounts: launch.transcript_mounts || [],
+        host_mounts: mode.host_mounts || [],
         config,
         extra_env: agent.extra_env ? agent.extra_env( mode ) : {},
         modifiers: launch.modifiers,

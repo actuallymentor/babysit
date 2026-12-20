@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.60.0 — 2026-12-20
+
+Named host mounts: offer host folders (e.g. a Samba share mounted on the host) to sessions by name. Web 0.85.0.
+
+### Added
+- `babysit mounts [list] | add NAME HOST_PATH [CONTAINER_PATH] [--read-only] | remove NAME`: definitions live as `mounts:` in `~/.babysitrc.yaml`, which no container sees; add/remove refuse inside a session, and a project `babysit.yaml` `mounts:` is ignored
+- `--mounts NAMES` picks them per launch (default target `/mnt/NAME`); resume, restart, recovery and forks keep the names, dropping one that has vanished with a warning
+- Web: one chip per mount in the New thread and Restart sheets (name, container path and read-only in the hint; host paths never leave the host)
+- Safety: sources are checked on their realpath at every start and may not hold `~/.babysit`, `~/.babysitrc.yaml` or the Docker socket; targets stay out of `/workspace`, `/home` and system paths and may not overlap; binds use `docker --mount`, so an unmounted share fails the start instead of Docker creating an empty folder
+- Thread messages: a session may only message one whose mounts it also binds. `--host` refuses `--mounts`
+
 ## 2.59.1 — 2026-12-17
 
 Clones no longer fail when the source can't be updated, and the update never runs programs chosen by the repo's own git config.

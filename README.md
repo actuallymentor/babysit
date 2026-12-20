@@ -92,6 +92,7 @@ Mode: Regular → Sandbox → Mudbox (Clone forces Regular). Agent, mode and swi
 | `--account NAME` | Claude: run on this subscription (babysit auth accounts); default picks most headroom |
 | `--dns PRESET` | Container DNS: cf-malware (default; Cloudflare 1.1.1.2, malware blocked), cf-general, google, or host |
 | `--env-exclude KEYS` | Keep these `~/.babysitrc` variables out of the session (comma list, empty passes all); default: groups marked `default: false` |
+| `--mounts NAMES` | Bind these named host mounts (babysit mounts; comma list, empty for none); resume and fork keep the session's |
 
 DNS presets: `cf-malware` 1.1.1.2/1.0.0.2 (default), `cf-general` 1.1.1.1/1.0.0.1, `google` 8.8.8.8/8.8.4.4, `host` = Docker's default (the host's resolvers). Kept on resume/restart/recover and in forks; also under Advanced in the web's new-thread and restart sheets. Not for `--host`.
 
@@ -115,6 +116,29 @@ config:
         changes: false       # true: carry uncommitted edits
         depth: null          # N: shallow
         exclude: ['node_modules']   # copy mode
+```
+
+### Named mounts
+
+Host folders (e.g. a Samba/NFS share already mounted on the host) offered to sessions by name.
+
+```bash
+babysit mounts add nas /mnt/nas                  # → /mnt/nas in the container
+babysit mounts add media /srv/media /data --read-only
+babysit mounts                                   # list (flags missing sources)
+babysit mounts remove nas
+babysit claude --mounts nas,media                # or the chips in the web's New thread / Restart sheets
+```
+
+- Defined **on the host only**: stored as `mounts:` in `~/.babysitrc.yaml` (hand-editable), which no container sees. `babysit mounts add|remove` refuses inside a session; a project `babysit.yaml` `mounts:` is ignored. Launches and the web only pick names
+- Source: an existing folder, checked on its realpath at every start; never `/`, anything holding `~/.babysit`, `~/.babysitrc.yaml` or the Docker socket. Target: default `/mnt/NAME`; not under `/workspace`, `/home`, `/etc`, `/usr` or other system paths; no overlaps
+- Bound with `docker --mount`: an unmounted share fails the start instead of Docker creating an empty folder. Resume, restart, recovery and forks keep the names; a mount that has vanished since is dropped with a warning
+- Thread messages: a session may only message one whose mounts it also binds. Not for `--host` (it already sees every folder)
+
+```yaml
+mounts:
+    nas: /mnt/nas                       # shorthand
+    media: { source: /srv/media, target: /data, readonly: true }
 ```
 
 ### Host mode (experimental)

@@ -92,6 +92,8 @@ export const FLAGS = [
         summary: `Container DNS: cf-malware (default; Cloudflare 1.1.1.2, malware blocked), cf-general, google, or host` },
     { name: `env-exclude`, type: `value`, scope: `launch`, arg: `KEYS`,
         summary: `Keep these ~/.babysitrc variables out of the session (comma list, empty passes all); default: groups marked default: false` },
+    { name: `mounts`, type: `value`, scope: `launch`, arg: `NAMES`,
+        summary: `Bind these named host mounts (babysit mounts; comma list, empty for none); resume and fork keep the session's` },
 
     // `babysit config` settings; consumed anywhere like launch flags
     { name: `transcripts`, type: `value`, scope: `global`, commands: [ `config` ] },
@@ -121,6 +123,8 @@ export const FLAGS = [
         summary: `With "mac add" / "windows add", read the account password from environment variable VAR` },
     { name: `password-stdin`, type: `boolean`, scope: `command`, commands: [ `mac`, `windows` ],
         summary: `With "mac add" / "windows add", read the account password from a pipe` },
+    { name: `read-only`, type: `boolean`, scope: `command`, commands: [ `mounts` ], gated: true,
+        summary: `With "mounts add", sessions get the folder read-only` },
     { name: `dry-run`, type: `boolean`, scope: `command`, commands: [ `recover`, `clean` ],
         summary: `With "recover", inspect without restarting` },
     { name: `json`, type: `boolean`, scope: `command`, commands: [ `recover` ],
@@ -268,6 +272,11 @@ export const COMMANDS = [
         [ `babysit windows [add [NAME]]`, `Register or update a Windows PC for --windows / --devices sessions (asks for host, user, password)` ],
         [ `babysit windows list|check|enable|disable|forget`, `List, verify (installs the ssh key), choose which PCs sessions get secrets for, or remove PCs` ],
     ], subcommands: { add: {}, list: {}, check: {}, enable: {}, disable: {}, forget: {} } },
+    { name: `mounts`, usage: [
+        [ `babysit mounts [list]`, `Named host folders sessions may bind (from ~/.babysitrc.yaml)` ],
+        [ `babysit mounts add NAME HOST_PATH [CONTAINER_PATH] [--read-only]`, `Offer a host folder by name, at /mnt/NAME unless given; host only` ],
+        [ `babysit mounts remove NAME`, `Stop offering it; sessions that had it lose it on their next start` ],
+    ], subcommands: { list: {}, add: {}, remove: {} } },
     { name: `doctor`, deps: true, usage: [ [ `babysit doctor --auth [agent|all]`, `Verify real agent authentication` ] ], options: [
         [ `--auth`, `Run the authentication diagnostic (required)` ],
         [ `--refresh`, `Ignore the 12h cache and probe again` ],

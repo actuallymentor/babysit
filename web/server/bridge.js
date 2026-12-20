@@ -37,7 +37,7 @@ const NEEDS = [ `question`, `ask`, `stuck`, `auth`, `done`, `dry` ]
 /**
  * Launch facts a monitor publishes for the restart sheet.
  * @param {*} raw - Published `launch`
- * @returns {{ clone: boolean, ports: string[]|null, dns: string|null, env_exclude: string[]|null, env_known: string[]|null }|null}
+ * @returns {{ clone: boolean, ports: string[]|null, dns: string|null, env_exclude: string[]|null, env_known: string[]|null, mounts: string[]|null }|null}
  */
 const normalize_launch = raw => {
     if( !raw || typeof raw !== `object` ) return null
@@ -49,6 +49,7 @@ const normalize_launch = raw => {
         dns: typeof raw.dns === `string` && /^[a-z-]{1,20}$/.test( raw.dns ) ? raw.dns : null,
         env_exclude: strings( raw.env_exclude, 256, /^[A-Za-z_][A-Za-z0-9_]{0,127}$/ ),
         env_known: strings( raw.env_known, 512, /^[A-Za-z_][A-Za-z0-9_]{0,127}$/ ),
+        mounts: strings( raw.mounts, 16, /^[a-z0-9][a-z0-9_-]{0,31}$/ ),
     }
 }
 

@@ -107,6 +107,7 @@ const HANDLERS = {
     mode: () => console.log( detect_mode() ),
     prune: async cmd => ( await import( './prune.js' ) ).cmd_prune( cmd ),
     web: async cmd => ( await import( './web.js' ) ).cmd_web( cmd ),
+    mounts: exit_code( () => import( './mounts.js' ).then( m => m.cmd_mounts ) ),
     mac: exit_code( () => import( './remote.js' ).then( m => m.cmd_mac ) ),
     windows: exit_code( () => import( './remote.js' ).then( m => m.cmd_windows ) ),
     doctor: async cmd => ( await import( './doctor.js' ) ).cmd_doctor( cmd ),
