@@ -212,7 +212,7 @@ export const default_fork_filesystem = ( { parent_live, parent_stuck, flags } ) 
 // The tree is agent-written: its config never picks a program (host_git.js).
 const git = ( tree, args ) => {
 
-    const result = spawnSync( `git`, [ `-C`, tree, `--no-optional-locks`, ...args ], { encoding: `utf8`, env: host_git_env(), stdio: [ `ignore`, `pipe`, `ignore` ], timeout: 15_000 } )
+    const result = spawnSync( `git`, [ `-C`, tree, `--no-optional-locks`, ...args ], { encoding: `utf8`, env: host_git_env( { tree } ), stdio: [ `ignore`, `pipe`, `ignore` ], timeout: 15_000 } )
     return result.status === 0 ? String( result.stdout ).trimEnd() : null
 
 }
@@ -239,7 +239,7 @@ export const describe_parent_tree = tree => {
         // No upstream means nothing can be "unpushed" relative to it
         unpushed: unpushed_log === null ? null : unpushed_log.split( `\n` ).filter( Boolean ).length,
         status,
-        diff_stat: git( tree, [ `diff`, `--stat`, `HEAD` ] ) || ``,
+        diff_stat: git( tree, [ `diff`, `--no-ext-diff`, `--no-textconv`, `--stat`, `HEAD` ] ) || ``,
         unpushed_log: unpushed_log || ``,
     }
 

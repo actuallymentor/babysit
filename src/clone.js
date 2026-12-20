@@ -377,8 +377,8 @@ export const sweep_stale_clone_partials = ( {
 
 }
 
-// Repo config never picks a program (fsmonitor, external diff, pager): see host_git.js
-const git_environment = () => host_git_env()
+// Repo config never picks a program (fsmonitor, pager, attribute drivers): see host_git.js
+const git_environment = args => host_git_env( { tree: args.includes( `-C` ) ? args[ args.indexOf( `-C` ) + 1 ] : null } )
 
 const run_git = ( args, { allow_failure = false, raw = false, timeout = 30_000, env = {} } = {} ) => {
 
@@ -386,7 +386,7 @@ const run_git = ( args, { allow_failure = false, raw = false, timeout = 30_000, 
 
     const result = spawnSync( `git`, args, {
         encoding: `utf8`,
-        env: { ...git_environment(), ...env },
+        env: { ...git_environment( args ), ...env },
         stdio: [ `ignore`, `pipe`, `pipe` ],
         timeout,
         maxBuffer: 64 * 1024 * 1024,

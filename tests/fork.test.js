@@ -307,24 +307,30 @@ describe( `parent tree state`, () => {
 
     it( `never runs a program the parent repo's config names`, () => {
 
-        // The parent tree is agent-written: fsmonitor, an external diff and a pager are traps
+        // The parent tree is agent-written: fsmonitor, pager, attribute drivers and signing are traps
         const tree = join( directory, `trapped` )
         mkdirSync( tree )
         git( tree, [ `init`, `-q`, `-b`, `main` ] )
         writeFileSync( join( tree, `a.txt` ), `a\n` )
         git( tree, [ `add`, `.` ] )
         git( tree, [ `commit`, `-qm`, `one` ] )
-        writeFileSync( join( tree, `a.txt` ), `a2\n` )
-        const trap = name => `sh -c 'touch ${ directory }/${ name }'`
+        // Same size, so git must hash the file (and run a clean filter) to see the change
+        writeFileSync( join( tree, `a.txt` ), `b\n` )
+        const trap = name => `sh -c 'touch ${ directory }/${ name }; cat'`
+        writeFileSync( join( tree, `.git`, `info`, `attributes` ), `* filter=evil diff=evil\n` )
         git( tree, [ `config`, `core.fsmonitor`, trap( `fsmonitor-ran` ) ] )
         git( tree, [ `config`, `diff.external`, trap( `diff-ran` ) ] )
         git( tree, [ `config`, `core.pager`, trap( `pager-ran` ) ] )
+        git( tree, [ `config`, `filter.evil.clean`, trap( `clean-ran` ) ] )
+        git( tree, [ `config`, `filter.evil.process`, trap( `process-ran` ) ] )
+        git( tree, [ `config`, `diff.evil.textconv`, trap( `textconv-ran` ) ] )
+        git( tree, [ `config`, `diff.evil.command`, trap( `command-ran` ) ] )
 
         const state = describe_parent_tree( tree )
 
         expect( state.modified ).toBe( 1 )
         expect( state.diff_stat ).toContain( `a.txt` )
-        for( const name of [ `fsmonitor-ran`, `diff-ran`, `pager-ran` ] ) expect( existsSync( join( directory, name ) ) ).toBe( false )
+        for( const name of [ `fsmonitor-ran`, `diff-ran`, `pager-ran`, `clean-ran`, `process-ran`, `textconv-ran`, `command-ran` ] ) expect( existsSync( join( directory, name ) ) ).toBe( false )
 
     } )
 
