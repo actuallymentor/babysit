@@ -37,7 +37,7 @@ import { begin_receipt, finish_receipt } from '../web_host/receipts.js'
 import { WEB_HOST_DIR } from '../utils/paths.js'
 import { thread_id_of } from '../threads/identity.js'
 import { owns } from '../users/grants.js'
-import { owner_of } from '../users/store.js'
+import { find_user, is_admin, owner_of, users_path } from '../users/store.js'
 import { session_workspace_kind } from '../utils/workspace_kind.js'
 import { cached_usage, host_cpu_percent } from '../docker/stats.js'
 import { STAGING_DIR, claim_attachment, copy_attachments, sweep_expired, with_attachments } from '../threads/attachments.js'
@@ -370,7 +370,7 @@ const prune_launch_receipts = ( root, state_dir, now_ms ) => {
     }
 }
 
-const validate_request = ( request, expected, capabilities = MONITOR_CAPABILITIES, record = null ) => {
+const validate_request = ( request, expected, capabilities = MONITOR_CAPABILITIES, record = null, find_user_fn = () => null ) => {
 
     try {
         validate_monitor_request( request )
@@ -385,6 +385,12 @@ const validate_request = ( request, expected, capabilities = MONITOR_CAPABILITIE
     if( request.request_id !== expected.request_id ) throw new RejectedRequest( `Request id mismatch` )
     // Multi-user: a colleague acts only on their own launch (missing user = admin, src/users/grants.js)
     if( !owns( request.user, record ) ) throw new RejectedRequest( `That belongs to someone else` )
+    // A colleague the admin disabled or removed since the page loaded types nothing more
+    if( !is_admin( request.user ) ) {
+        const user = find_user_fn( request.user )
+        if( !user ) throw new RejectedRequest( `Unknown account; sign in again` )
+        if( user.disabled ) throw new RejectedRequest( `This account is disabled` )
+    }
     if( !capabilities.includes( request.kind ) ) throw new RejectedRequest( `This session cannot do that yet; restart it to enable` )
     if( request.kind === `text` && request.attachments?.length && !capabilities.includes( `attachments` ) ) throw new RejectedRequest( `This session cannot take attachments yet; restart it to enable` )
 
@@ -425,6 +431,7 @@ const standalone_completion_reader = session => {
  * @param {string} [options.staging_dir=STAGING_DIR] - Host staging for claimed uploads
  * @param {string} [options.receipts_root] - Per-launch request receipts (dedupe of retried request ids)
  * @param {Function} [options.roots_fn] - Realpaths of `web.roots`; restart actions must pass authorize_workspace
+ * @param {Function} [options.find_user_fn] - ( id ) => colleague record or null; a missing or disabled colleague is refused
  * @returns {Object} Monitor bridge controller
  */
 export const create_web_bridge = ( {
@@ -451,6 +458,8 @@ export const create_web_bridge = ( {
     settings_fn = () => ( {} ),
     capture_fn = capture_pane,
     live_question_fn = null,
+    // Who a colleague's request comes from, read fresh per request (users.json beside the bridge)
+    find_user_fn = id => find_user( id, { path: users_path( directory ) } ),
 } ) => {
 
     const session_id = session?.babysit_id
@@ -967,7 +976,8 @@ export const create_web_bridge = ( {
                         read_claimed_request( claimed_path, now_fn() ),
                         { session_id, epoch, request_id },
                         capabilities,
-                        session
+                        session,
+                        find_user_fn
                     )
 
                     // Receipt first: a retried request id must never type twice
