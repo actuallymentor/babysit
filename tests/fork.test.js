@@ -5,6 +5,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 
 import { parse_args } from '../src/cli/parse.js'
+import { host_git_env } from '../src/utils/host_git.js'
 import { get_agent } from '../src/agents/index.js'
 import { log } from '../src/utils/log.js'
 import { fork_command_from_menu } from '../src/cli/launcher.js'
@@ -331,6 +332,31 @@ describe( `parent tree state`, () => {
         expect( state.modified ).toBe( 1 )
         expect( state.diff_stat ).toContain( `a.txt` )
         for( const name of [ `fsmonitor-ran`, `diff-ran`, `pager-ran`, `clean-ran`, `process-ran`, `textconv-ran`, `command-ran` ] ) expect( existsSync( join( directory, name ) ) ).toBe( false )
+
+    } )
+
+    it( `keeps your own global filters working while blanking the repo's`, () => {
+
+        const tree = join( directory, `lfs-like` )
+        mkdirSync( tree )
+        git( tree, [ `init`, `-q`, `-b`, `main` ] )
+        writeFileSync( join( tree, `.gitattributes` ), `*.bin filter=mine\n` )
+        writeFileSync( join( tree, `a.bin` ), `one\n` )
+        // A global, required filter (like git-lfs) lives outside the repo: it must stay
+        const global_config = join( directory, `global.gitconfig` )
+        writeFileSync( global_config, `[filter "mine"]\n\tclean = cat\n\tsmudge = cat\n\trequired = true\n` )
+        const env = { ...process.env, GIT_CONFIG_GLOBAL: global_config }
+        const run_git = args => spawnSync( `git`, [ `-C`, tree, ...args ], { encoding: `utf8`, env } )
+        run_git( [ `add`, `.` ] )
+        run_git( [ `commit`, `-qm`, `one` ] )
+        writeFileSync( join( tree, `a.bin` ), `two\n` )
+
+        const host_env = host_git_env( { base: env, tree } )
+        expect( Object.values( host_env ) ).not.toContain( `filter.mine.clean` )
+        const status = spawnSync( `git`, [ `-C`, tree, `status`, `--porcelain` ], { encoding: `utf8`, env: host_env } )
+        expect( status.status ).toBe( 0 )
+        expect( status.stdout ).toContain( `a.bin` )
+        expect( host_env.GIT_NO_LAZY_FETCH ).toBe( `1` )
 
     } )
 
