@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { mkdtemp } from 'fs/promises'
 import { tmpdir } from 'os'
 import { dirname, join, resolve } from 'path'
@@ -254,14 +254,14 @@ const capture = async ( session ) => {
     return stdout
 }
 
-const launch_babysit_command = async ( workspace, args, timeout_ms = 360_000 ) => {
+const launch_babysit_command = async ( workspace, args, timeout_ms = 360_000, extra_env = {} ) => {
 
     // In a non-TTY test process, Babysit's foreground tmux attach exits
     // immediately after cmd_start has saved session metadata. The E2E harness
     // intentionally uses that metadata to keep driving the detached tmux pane.
     const launch_result = await run( compiled_cli, args, {
         cwd: workspace,
-        env: e2e_env(),
+        env: { ...e2e_env(), ...extra_env },
         timeout_ms,
     } )
 
@@ -1006,6 +1006,65 @@ const run_child_script = async ( script, env = {}, timeout_ms = 120_000 ) => {
     console.log( stdout )
 }
 
+// A colleague's launch (multi-user): granted folder only, clone with a
+// read-only /original and ~/.agents, their git identity, no GitHub token.
+// An ungranted power is refused before any container exists.
+const run_colleague_session = async () => {
+
+    const workspace = make_workspace( `colleague`, `babysit: []\n`, { 'README.md': `colleague repo\n` } )
+    await run( `git`, [ `-C`, workspace, `init`, `-q` ] )
+    await run( `git`, [ `-C`, workspace, `config`, `user.name`, `Babysit E2E` ] )
+    await run( `git`, [ `-C`, workspace, `config`, `user.email`, `babysit-e2e@example.invalid` ] )
+    await run( `git`, [ `-C`, workspace, `add`, `.` ] )
+    await run( `git`, [ `-C`, workspace, `commit`, `-qm`, `seed` ] )
+    const real_workspace = realpathSync( workspace )
+
+    // The admin opened this lane's workspaces to the web and granted Ada the repo
+    mkdirSync( join( lane().home, `.agents` ), { recursive: true } )
+    writeFileSync( join( lane().home, `.agents`, `AGENTS.md` ), `# admin rules\n` )
+    writeFileSync( join( lane().home, `.babysitrc.yaml` ), `web:\n    roots:\n        - ${ JSON.stringify( realpathSync( lane().workspaces_root ) ) }\n` )
+    const access_dir = join( lane().babysit_home, `web-bridge`, `access` )
+    mkdirSync( access_dir, { recursive: true } )
+    const ada = `u_0000000000ad`
+    writeFileSync( join( access_dir, `users.json` ), JSON.stringify( { protocol: 1, users: [ {
+        id: ada, name: `Ada`, git_name: `Ada Lovelace`, git_email: `ada@example.invalid`, disabled: false,
+        grants: { folders: [ real_workspace ], devices: [], ports: false, env: false, rc_names: [], mounts: [], logins: [ `codex` ], session_cap: 2 },
+    } ] } ) )
+    const as_ada = { BABYSIT_WEB_USER: ada, GH_TOKEN: `ghp_e2e_must_not_reach_container` }
+
+    // Docker access is admin only: refused, and no container is made
+    const before = ( await run( `docker`, [ `ps`, `-aq`, `--filter`, `label=babysit.e2e_run=${ run_id }` ] ) ).stdout
+    // run() rejects on a non-zero exit; keep the code and output instead
+    const attempt = ( cmd, args, options = {} ) => run( cmd, args, options ).then( result => ( { code: 0, ...result } ), error => ( { code: 1, stdout: ``, stderr: error.message } ) )
+    const refused = await attempt( compiled_cli, [ `codex`, `--docker`, `--yes` ], { cwd: workspace, env: { ...e2e_env(), ...as_ada }, timeout_ms: 120_000 } )
+    ensure( refused.code !== 0, `a colleague --docker launch was not refused` )
+    ensure( `${ refused.stdout }${ refused.stderr }`.includes( `Docker access is admin only` ), `refusal did not explain itself: ${ refused.stderr }` )
+    const after = ( await run( `docker`, [ `ps`, `-aq`, `--filter`, `label=babysit.e2e_run=${ run_id }` ] ) ).stdout
+    ensure( after === before, `a refused colleague launch still created a container` )
+
+    const session = await launch_babysit_command( workspace, [ `codex`, `--yes`, `--yolo` ], 360_000, as_ada )
+    ensure( session.owner === ada, `colleague session record has owner ${ session.owner }` )
+    ensure( session.clone === true && session.clone_path !== workspace, `colleague regular launch did not clone` )
+
+    const [ inspect ] = JSON.parse( ( await run( `docker`, [ `inspect`, session.container_id ] ) ).stdout )
+    const mount = destination => inspect.Mounts.find( item => item.Destination === destination )
+    ensure( mount( `/original` ) && mount( `/original` ).RW === false, `/original is not read-only for a colleague` )
+    ensure( mount( `/home/node/.agents` ) && mount( `/home/node/.agents` ).RW === false, `~/.agents is not read-only for a colleague` )
+    const env = inspect.Config.Env
+    ensure( !env.some( line => line.startsWith( `GH_TOKEN=` ) ), `GH_TOKEN reached a colleague container` )
+    ensure( env.includes( `GIT_AUTHOR_NAME=Ada Lovelace` ) && env.includes( `GIT_COMMITTER_EMAIL=ada@example.invalid` ), `colleague git identity missing` )
+
+    // Read-only for real, from inside: writes to /original and ~/.agents fail
+    const write = async path => ( await attempt( `docker`, [ `exec`, `--user`, `node`, session.container_id, `sh`, `-c`, `touch ${ path }` ] ) ).code
+    ensure( await write( `/original/e2e-colleague.txt` ) !== 0, `a colleague wrote to /original` )
+    ensure( await write( `/home/node/.agents/e2e-colleague.txt` ) !== 0, `a colleague wrote to ~/.agents` )
+    ensure( await write( `/workspace/e2e-colleague.txt` ) === 0, `a colleague cannot write their clone` )
+    ensure( !existsSync( join( workspace, `e2e-colleague.txt` ) ), `a colleague write reached the original repo` )
+
+    await stop_session( session )
+
+}
+
 const run_clone_case = async () => {
     if( process.env.BABYSIT_DOCKER === `1` || process.env.BABYSIT_HOST_WORKSPACE ) {
         console.log( `Skipping clone E2E inside a Docker-enabled Babysit session` )
@@ -1019,6 +1078,7 @@ const CASES = [
     // The measured Codex crash matrix alone takes ~6.5 minutes; allow all four agents.
     { name: `recovery`, run: () => run_child_script( `recovery.js`, { BABYSIT_E2E_FAKE_IMAGE: fake_image, ...use_sudo_docker ? { BABYSIT_DOCKER_USE_SUDO: `1` } : {} }, 1_800_000 ) },
     { name: `clone`, run: run_clone_case },
+    { name: `colleague`, run: run_colleague_session },
     { name: `caches`, run: run_fresh_shared_caches },
     { name: `status`, run: () => run_child_script( `status.js`, { BABYSIT_E2E_BASE_IMAGE: base_image } ) },
     { name: `clone-storage`, run: () => run_child_script( `clone-storage.js`, { BABYSIT_E2E_BASE_IMAGE: base_image }, 180_000 ) },

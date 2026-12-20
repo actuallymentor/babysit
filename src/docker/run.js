@@ -801,6 +801,8 @@ export const build_docker_command_args = ( options ) => {
     const extra_mounts = supplied_extra_mounts || get_extra_mounts( agent.name )( {
         yolo: mode.yolo,
         include_host_preferences,
+        // Colleagues skip host preferences but still read the shared AGENTS.md
+        include_user_globals: include_host_agent_context,
         auth_probe,
         completion_capture,
         workspace,

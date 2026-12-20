@@ -138,6 +138,8 @@ export const build_docker_launch_plan = ( options, {
         yolo: mode.yolo,
         // A colleague's launch never carries the host's own agent preferences
         include_host_preferences: include_host_agent_context && !options.colleague,
+        // …but they do read the shared ~/.agents/AGENTS.md
+        include_user_globals: include_host_agent_context,
         auth_probe: options.auth_probe === true,
         workspace: options.workspace,
         completion_capture: options.completion_capture,
