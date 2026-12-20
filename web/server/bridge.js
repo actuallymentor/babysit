@@ -202,6 +202,16 @@ const normalize_report = report => {
     }
 }
 
+// Safe to close? (2.60.0 monitors): the verdict and its short reasons, null while busy
+const CLOSE_VERDICTS = [ `safe`, `unsure`, `unsafe` ]
+const normalize_close_check = check => {
+    if( !check || typeof check !== `object` || !CLOSE_VERDICTS.includes( check.verdict ) ) return null
+    // Clean first, then drop what's left empty or repeated: no blank or duplicate bullets
+    const cleaned = Array.isArray( check.reasons ) ? check.reasons.map( reason => report_text( reason, 1_000 ).replace( /\s+/g, ` ` ).trim().slice( 0, 120 ) ).filter( Boolean ) : []
+    const reasons = [ ...new Set( cleaned ) ].slice( 0, 6 )
+    return { verdict: check.verdict, reasons, at: iso_time( check.at ) }
+}
+
 // Free-form numeric counters (tokens, active_ms, …): keep the finite ones
 const normalize_stats = stats => stats && typeof stats === `object` && !Array.isArray( stats )
     ? Object.fromEntries( Object.entries( stats ).filter( ( [ key, value ] ) => IDENTIFIER.test( key ) && finite( value ) !== null ).slice( 0, 24 ) )
@@ -281,6 +291,7 @@ const state_summary = state => ( {
     summary: state.summary,
     where: state.where,
     summary_at: state.summary_at,
+    close_check: state.close_check,
     thread_id: state.thread_id,
     versions: state.versions,
     agent: state.agent,
@@ -307,7 +318,7 @@ const normalize_state = parsed => {
         agent: typeof parsed.agent === `string` ? parsed.agent : `agent`,
         babysit_id: identifier( parsed.babysit_id ),
         blocked: enum_or_null( parsed.blocked, BLOCKED_REASONS ),
-        capabilities: Array.isArray( parsed.capabilities ) ? [ ...new Set( parsed.capabilities.filter( value => typeof value === `string` && /^[a-z_]{1,32}$/.test( value ) ) ) ].slice( 0, 16 ) : [],
+        capabilities: Array.isArray( parsed.capabilities ) ? [ ...new Set( parsed.capabilities.filter( value => typeof value === `string` && /^[a-z_]{1,32}$/.test( value ) ) ) ].slice( 0, 32 ) : [],
         needs: enum_or_null( parsed.needs, NEEDS ),
         // A numbered-choice dialog on screen (2.20.0 monitors)
         question: normalize_question( parsed.question ),
@@ -323,6 +334,7 @@ const normalize_state = parsed => {
         where: normalize_where( parsed.where ),
         summary_at: typeof parsed.summary_at === `string` ? parsed.summary_at.slice( 0, 40 ) : null,
         report: normalize_report( parsed.report ),
+        close_check: normalize_close_check( parsed.close_check ),
         thread_id: identifier( parsed.thread_id ),
         versions: normalize_versions( parsed.versions ),
         attachment: [ `attached`, `detached`, `unknown` ].includes( parsed.attachment ) ? parsed.attachment : `unknown`,

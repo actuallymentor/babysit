@@ -616,7 +616,10 @@ describe( `dispatcher`, () => {
         expect( read_receipt( ID( 60 ), { root: world2.host_root } ) ).toMatchObject( { state: `failed`, message: expect.stringMatching( /Workspaces can't be cloned/ ) } )
         expect( read_receipt( ID( 61 ), { root: world2.host_root } ).state ).toBe( `done` )
         expect( read_receipt( ID( 62 ), { root: world2.host_root } ).state ).toBe( `done` )
-        expect( world2.ops.filter( op => op.kind === `launch` ).map( op => op.clone ) ).toEqual( [ false, true ] )
+
+        // Requests are processed concurrently, so the launch order is not fixed: compare as a set
+        const clones = world2.ops.filter( op => op.kind === `launch` ).map( op => op.clone ).sort()
+        expect( clones ).toEqual( [ false, true ] )
     }, 20_000 )
 
     it( `refuses web launches and resumes without roots, and outside them`, async () => {

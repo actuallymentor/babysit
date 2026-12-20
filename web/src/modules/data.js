@@ -87,6 +87,13 @@ export const normalize_report = raw => {
 
 const first_line = markdown => text( markdown ).split( `\n` ).map( line => line.replace( /^[#>*\-\s`]+/, `` ).trim() ).find( Boolean ) || ``
 
+// Safe to close? (2.60.0 monitors): `{ verdict, reasons, at }`, null while busy or unchecked
+const CLOSE_VERDICTS = [ `safe`, `unsure`, `unsafe` ]
+const normalize_close_check = raw => raw && typeof raw === `object` && CLOSE_VERDICTS.includes( raw.verdict )
+    // Same limits as the server: at most 6 distinct one-line reasons of 120 characters
+    ? { verdict: raw.verdict, reasons: [ ...new Set( list( raw.reasons ).filter( reason => typeof reason === `string` ).map( reason => reason.replace( new RegExp( UNSAFE_TEXT, `gu` ), `` ).replace( /\s+/g, ` ` ).trim().slice( 0, 120 ) ).filter( Boolean ) ) ].slice( 0, 6 ), at: time( raw.at ) }
+    : null
+
 /**
  * One live session (a launch of a thread). Old monitors miss most fields; the
  * defaults keep every panel renderable.
@@ -159,6 +166,8 @@ export const normalize_session = raw => {
         where: normalize_where( raw?.where ),
         summary_at: time( raw?.summary_at ),
         report: normalize_report( raw?.report ),
+        // Safe to close? null while busy, unchecked, or from monitors before 2.60.0
+        close_check: normalize_close_check( raw?.close_check ),
         stats: object( raw?.stats ),
         versions: object( raw?.versions ),
         // Summaries carry counts only; /api/sessions/:id carries the items

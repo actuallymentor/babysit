@@ -28,6 +28,7 @@ import { display_name, glyph_state, use_model } from '../../modules/triage.js'
 import { remember_scroll, take_resume_scroll } from '../../modules/resume.js'
 import { forget_send, get_state, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
 import { snooze_state } from '../../modules/snooze.js'
+import { close_look, close_title } from '../../modules/close_check.js'
 import { answer_question, clear_woke, close, mark_read, rename, resume, unsnooze } from '../../modules/actions.js'
 import { note_of } from '../../modules/notes.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
@@ -91,6 +92,7 @@ const Actions = styled.div`
 // Not $icon: the report pill grows to fit its "Outdated" badge.
 const Pill = styled( Button )`
     ${ ( { $danger } ) => $danger && `color: var(--danger); svg { color: var(--danger); }` }
+    ${ ( { $tone } ) => $tone && `color: ${ $tone }; svg { color: ${ $tone }; }` }
     gap: 0;
     min-width: 2rem;
     padding: 0 calc(0.5rem - 1px);
@@ -766,6 +768,8 @@ export function ThreadView( { thread_id } ) {
     const plan_at = session?.plan?.length ? session.plan_at : doc?.plan_at ?? null
     const last_reply = session?.last_message || doc_entries.findLast( entry => entry.kind === `reply` )?.text || ``
     const cost = model.cost[ thread_id ]
+    // Safe to close?: the list row's verdict (a merged detail could hold an older one)
+    const close_tone = close_look( summary_session )
     const stand_in = row || { thread_id, name, pinned: model.prefs.pins.includes( thread_id ), labels: model.prefs.labels[ thread_id ] || [], session: null }
     const modes = session?.modifiers || []
     const muted = model.prefs.notify[ thread_id ] === `mute`
@@ -813,7 +817,7 @@ export function ThreadView( { thread_id } ) {
                         </Pill> }
                         { unread && <Pill $bare aria-label="Mark read" onClick={ () => mark_read( session ) } title="Mark read" type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { /* Phones keep the title readable: Archive and Close stay in ⋯ there */ }
-                        { session?.live && desktop && <Pill $bare $danger aria-label="Close" onClick={ () => close( session ) } title="Close" type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
+                        { session?.live && desktop && <Pill $bare $danger={ !close_tone } $tone={ close_tone?.color } aria-label="Close" data-close-check={ close_tone?.tone } onClick={ () => close( session, { verdict: true } ) } title={ close_title( close_tone ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         <Popover button={ { title: `Thread actions` } } items={ () => thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, search: desktop ? null : () => set_modal( `search` ), terminal: false } ) } label="Thread actions" nested />
                     </Actions>
                 </TitleRow>
