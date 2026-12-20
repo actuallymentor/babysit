@@ -161,6 +161,7 @@ test( `authenticated bridge API`, async () => {
             request_id: sent.body.request_id,
             session_id: `session-1`,
             text: `Continue\ncarefully`,
+            user: `admin`,
         } )
         unlinkSync( join( request_dir, request_filename ) )
         writeFileSync( join( state_dir, `session-1.json` ), JSON.stringify( session_document( {
@@ -259,7 +260,7 @@ test( `read-only API keys`, async () => {
         assert.equal( status.status, 200 )
         assert.equal( status.body.sessions.length, 1 )
         assert.equal( status.cookie, undefined )
-        assert.deepEqual( ( await api_request( origin, `/api/me`, bearer( `bsk_one` ) ) ).body, { role: `read` } )
+        assert.deepEqual( ( await api_request( origin, `/api/me`, bearer( `bsk_one` ) ) ).body, { role: `read`, user: { id: `admin`, name: `Admin`, admin: true, grants: null } } )
         assert.equal( ( await api_request( origin, `/api/sessions/session-1`, bearer( `bsk_one` ) ) ).status, 200 )
         assert.equal( ( await api_request( origin, `/api/status`, bearer( `bsk_two` ) ) ).status, 401 )
 
@@ -509,7 +510,7 @@ test( `session actions queue watch shortcuts for write keys only`, async () => {
         assert.equal( queued.status, 202 )
         const [ file ] = readdirSync( request_dir )
         assert.deepEqual( JSON.parse( readFileSync( join( request_dir, file ), `utf8` ) ), {
-            action: `restart`, epoch: `epoch-1`, kind: `action`, protocol: 1, request_id: queued.body.request_id, session_id: `session-1`,
+            action: `restart`, epoch: `epoch-1`, kind: `action`, protocol: 1, request_id: queued.body.request_id, session_id: `session-1`, user: `admin`,
         } )
 
         // A monitor from before web actions would reject the request as a schema error
