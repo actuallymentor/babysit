@@ -5,7 +5,7 @@ import { Notice } from '../atoms/Notice.jsx'
 import { Surface } from '../atoms/Layout.jsx'
 import { CopyField } from '../molecules/CopyField.jsx'
 import { api } from '../../modules/api.js'
-import { random_token, take_invite } from '../../modules/users.js'
+import { forget_invite, random_token, take_invite } from '../../modules/users.js'
 
 const Page = styled.main`
     align-items: center;
@@ -33,6 +33,7 @@ const Card = styled( Surface ).attrs( { as: `form` } )`
 `
 
 // Read once per page load, before React renders twice in development: the hash is wiped as it is read
+// (this tab keeps it until accepted, so a refresh still works)
 let taken = null
 const invite_once = () => taken ??= { invite: take_invite() }
 
@@ -59,6 +60,7 @@ export function InvitePage( { done } ) {
             // The server waits for the host to take it (≤10 s), then sets the cookie
             // It answers like /api/me: `{ role, user }`
             const found = await api( `/api/invite`, { body: JSON.stringify( { invite, token } ), method: `POST`, signal: AbortSignal.timeout( 20_000 ) } )
+            forget_invite()
             window.history.replaceState( null, ``, `/` )
             done( found?.role ? found : await api( `/api/me` ) )
         } catch ( failure ) {

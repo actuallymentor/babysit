@@ -152,18 +152,31 @@ export const random_token = ( bytes = 32 ) => {
     return btoa( String.fromCharCode( ...buffer ) ).replace( /\+/g, `-` ).replace( /\//g, `_` ).replace( /=+$/, `` )
 }
 
+const INVITE_KEY = `babysit-invite`
+
 /**
  * Read the invite from `/invite#<invite>` and wipe it from the address bar
- * (and history), so it never lingers in a screenshot or a synced tab.
+ * (and history), so it never lingers in a screenshot or a synced tab. This
+ * tab keeps it in sessionStorage until the invite is accepted, so a refresh
+ * before "Open Babysit" doesn't kill the link (see forget_invite).
  * @param {Location} [where=window.location]
  * @param {History} [history=window.history]
+ * @param {Storage} [storage=window.sessionStorage]
  * @returns {string|null}
  */
-export const take_invite = ( where = window.location, history = window.history ) => {
-    const invite = decodeURIComponent( where.hash.replace( /^#/, `` ) )
+export const take_invite = ( where = window.location, history = window.history, storage = window.sessionStorage ) => {
+    const from_hash = decodeURIComponent( where.hash.replace( /^#/, `` ) )
     if( where.hash ) history.replaceState( null, ``, where.pathname )
-    return INVITE.test( invite ) ? invite : null
+    if( INVITE.test( from_hash ) ) {
+        storage.setItem( INVITE_KEY, from_hash )
+        return from_hash
+    }
+    const kept = storage.getItem( INVITE_KEY ) || ``
+    return INVITE.test( kept ) ? kept : null
 }
+
+/** Accepted: this tab forgets the invite. */
+export const forget_invite = ( storage = window.sessionStorage ) => storage.removeItem( INVITE_KEY )
 
 // ── Admin console ───────────────────────────────────────────────────
 
@@ -276,19 +289,21 @@ export const folder_choices = fleet => {
     ]
 }
 
+// Agents whose host login a grant shares by the agent's name (src/cli/web_user.js)
+export const AGENT_LOGINS = [ `codex`, `opencode`, `antigravity` ]
+
 /**
- * Logins an admin can share: account names from usage, with the agents each
- * signs in. Grants hold names.
+ * Logins an admin can grant, in the host's two kinds (one `grants.logins`
+ * list holds both): Claude account names, where `default` is the rc token
+ * and an unnamed usage entry, and agent logins, named by the agent.
  * @param {Object[]} agents - usage.agents entries
- * @returns {Object[]} `{ name, agents }`
+ * @param {string[]} [granted] - Names already granted: kept pickable even when usage doesn't list them
+ * @returns {{ accounts: string[], agents: string[] }}
  */
-export const login_choices = agents => {
-    const found = new Map()
-    list( agents ).forEach( entry => {
-        const name = text( entry?.account ) || `default`
-        found.set( name, [ ...new Set( [ ...found.get( name ) || [], text( entry?.agent ) ].filter( Boolean ) ) ] )
-    } )
-    return [ ...found ].map( ( [ name, agents_of ] ) => ( { name, agents: agents_of } ) )
+export const login_choices = ( agents, granted = [] ) => {
+    const reported = list( agents ).filter( entry => text( entry?.agent ) === `claude` ).map( entry => text( entry.account ) || `default` )
+    const kept = names( granted ).filter( name => !AGENT_LOGINS.includes( name ) )
+    return { accounts: [ ...new Set( [ `default`, ...reported, ...kept ] ) ], agents: AGENT_LOGINS }
 }
 
 /** Flip one name in a list. */

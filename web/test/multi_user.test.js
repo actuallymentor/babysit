@@ -364,7 +364,7 @@ test( `invite: shares the login rate limit`, async () => {
 
 // ── Stamping ─────────────────────────────────────────────────────────
 
-test( `every request the server writes carries the login's user; bodies may not set one`, async () => {
+test( `every request a colleague writes carries their user; the admin's carry none; bodies may not set one`, async () => {
     const env = await start_server()
     try {
         const ada = await env.login( `Ada-key` )
@@ -375,7 +375,10 @@ test( `every request the server writes carries the login's user; bodies may not 
         assert.equal( read_request( env.request_dir, `host--${ host.body.request_id }.json` ).user, ADA )
 
         const admin_host = await env.call( `/api/host`, { body: { kind: `rename`, thread_id: `thread-ada-1`, name: `Theirs` }, cookie: admin, method: `POST` } )
-        assert.equal( read_request( env.request_dir, `host--${ admin_host.body.request_id }.json` ).user, `admin` )
+        // Missing = admin: monitors and dispatchers from before multi-user refuse unknown keys
+        assert.equal( Object.hasOwn( read_request( env.request_dir, `host--${ admin_host.body.request_id }.json` ), `user` ), false )
+        const admin_message = await env.call( `/api/sessions/ada-1/messages`, { body: { text: `from the admin` }, cookie: admin, method: `POST` } )
+        assert.equal( Object.hasOwn( read_request( env.request_dir, `ada-1--epoch-1--${ admin_message.body.request_id }.json` ), `user` ), false )
 
         const message = await env.call( `/api/sessions/ada-1/messages`, { body: { text: `hello` }, cookie: ada, method: `POST` } )
         assert.equal( message.status, 202 )
@@ -476,6 +479,61 @@ test( `colleagues read only their own sessions, threads and host records`, async
 
         // System is everyone's
         assert.equal( ( await env.call( `/api/system`, { cookie: ada } ) ).body.cpu, 1 )
+    } finally {
+        env.stop()
+    }
+} )
+
+test( `invite links in results: only the write-role admin's browser login sees them`, async () => {
+    const env = await start_server()
+    try {
+        const invite = { request_id: `r-invite`, kind: `user_save`, state: `done`, ref: { id: ADA, invite_url_path: `/invite#secret` } }
+        write_json( join( env.state_dir, `host`, `results.json` ), { protocol: 1, results: [ invite, { request_id: `r-plain`, state: `done` } ] } )
+        const ref_of = response => response.body.results.find( result => result.request_id === `r-invite` ).ref
+
+        const admin = await env.login( `admin-key` )
+        assert.equal( ref_of( await env.call( `/api/results`, { cookie: admin } ) ).invite_url_path, `/invite#secret` )
+
+        // API keys see as the admin does, minus the invite
+        write_json( join( env.fixture, `api-keys.json` ), { protocol: 1, keys: [ { name: `grafana`, token_sha256: sha256( `bsk_one` ) } ] } )
+        const keyed = await env.call( `/api/results`, { headers: { Authorization: `Bearer bsk_one` } } )
+        assert.deepEqual( ref_of( keyed ), { id: ADA } )
+        assert.equal( keyed.body.results.length, 2 )
+
+        // The read-only admin role likewise
+        write_json( join( env.fixture, `access.json` ), { protocol: 1, role: `read`, token_sha256: sha256( `admin-key` ) } )
+        const viewer = await env.login( `admin-key` )
+        assert.deepEqual( ref_of( await env.call( `/api/results`, { cookie: viewer } ) ), { id: ADA } )
+        assert.doesNotMatch( ( await env.call( `/api/results`, { cookie: viewer } ) ).text, /secret/ )
+    } finally {
+        env.stop()
+    }
+} )
+
+test( `account usage: colleagues see only the logins they were granted`, async () => {
+    const env = await start_server()
+    try {
+        env.users( users => users.map( user => user.id === ADA ? { ...user, grants: { ...user.grants, logins: [ `work`, `codex` ] } } : user ) )
+        write_json( join( env.state_dir, `account-usage.json` ), { protocol: 1, kind: `account_usage`, fetched_at: new Date().toISOString(), agents: [
+            { agent: `claude`, account: `default`, status: `ok`, limits: [] },
+            { agent: `claude`, account: `work`, status: `ok`, limits: [] },
+            { agent: `codex`, status: `ok`, limits: [] },
+            { agent: `opencode`, status: `ok`, limits: [] },
+        ] } )
+        const accounts = response => response.body.usage.agents.map( entry => `${ entry.agent }:${ entry.account }` )
+
+        const admin = await env.login( `admin-key` )
+        const ada = await env.login( `Ada-key` )
+        const bob = await env.login( `Bob-key` )
+        assert.deepEqual( accounts( await env.call( `/api/sessions`, { cookie: admin } ) ), [ `claude:default`, `claude:work`, `codex:null`, `opencode:null` ] )
+        assert.deepEqual( accounts( await env.call( `/api/sessions`, { cookie: ada } ) ), [ `claude:work`, `codex:null` ] )
+        assert.deepEqual( accounts( await env.call( `/api/status`, { cookie: bob } ) ), [] )
+
+        // A lone, unnamed Claude account is `default`
+        write_json( join( env.state_dir, `account-usage.json` ), { protocol: 1, kind: `account_usage`, fetched_at: new Date().toISOString(), agents: [ { agent: `claude`, status: `ok`, limits: [] } ] } )
+        env.users( users => users.map( user => user.id === BOB ? { ...user, grants: { ...user.grants, logins: [ `default` ] } } : user ) )
+        assert.equal( ( await env.call( `/api/sessions`, { cookie: bob } ) ).body.usage.agents.length, 1 )
+        assert.equal( ( await env.call( `/api/sessions`, { cookie: ada } ) ).body.usage.agents.length, 0 )
     } finally {
         env.stop()
     }

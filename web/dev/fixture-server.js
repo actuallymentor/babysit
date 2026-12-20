@@ -16,6 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { compute_views } from '../server/views.js'
 import { DEFAULT_REPORT_PROMPT, validate_prefs_patch } from '../server/protocol.js'
 import { security_headers } from '../server/headers.js'
+import { scope_usage } from '../server/scope.js'
 import { parse_question } from '../../src/agents/question.js'
 
 const MINUTE = 60_000
@@ -735,16 +736,17 @@ const summarize = session => ( {
     updated_at: new Date().toISOString(),
 } )
 
-/** `{ sessions, usage, views }`, exactly what GET /api/sessions and the `sessions` event carry. */
-const overview_doc = state => {
+/** `{ sessions, usage, views }`, exactly what GET /api/sessions and the `sessions` event carry. A colleague (`me`) sees only granted logins' usage, as on the real server. */
+const overview_doc = ( state, me ) => {
     const sessions = state.sessions.map( summarize )
-    return { sessions, usage: state.usage, views: compute_views( sessions, state.usage, state.prefs ) }
+    const usage = me?.user?.admin === false ? scope_usage( state.usage, me.user.grants ) : state.usage
+    return { sessions, usage, views: compute_views( sessions, usage, state.prefs ) }
 }
 
-const status_doc = state => {
+const status_doc = ( state, me ) => {
     const { sessions } = state
     return {
-        ...overview_doc( state ),
+        ...overview_doc( state, me ),
         generated_at: new Date().toISOString(),
         containers: {
             sessions: sessions.length, sampled: sessions.length,
@@ -893,7 +895,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
     const changed = ( { sessions = false, host = [], threads = [] } = {} ) => {
         if( sessions ) {
             bump_revisions()
-            broadcast( `sessions`, overview_doc( fixture.state ) )
+            broadcast( `sessions`, overview_doc( fixture.state, fixture.me ) )
         }
         if( host.length ) {
             host.forEach( name => markers.host[ name ] = ( markers.host[ name ] || 0 ) + 1 )
@@ -1228,7 +1230,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             const session = live_session( body.babysit_id )
             return { message: `Merged`, ref: { branch: `users/${ session.owner }/${ session.name }` } }
         }
-        if( body.kind === `login_add` ) return { message: `Added login ${ body.name }${ body.host ? ` for the host` : `` }` }
+        if( body.kind === `login_add` ) return { message: `Added login ${ body.name }` }
 
         throw failure( 400, `Unsupported request kind` )
     }
@@ -1286,14 +1288,14 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
     // ── Routes ──────────────────────────────────────────────────────
 
     const read_routes = {
-        '/api/status': () => status_doc( fixture.state ),
+        '/api/status': () => status_doc( fixture.state, fixture.me ),
         '/api/fleet': () => fixture.state.fleet,
         '/api/asks': () => ( { asks: fixture.state.asks } ),
         '/api/prefs': () => fixture.state.prefs,
         '/api/results': () => ( { results: fixture.state.results } ),
         '/api/artifacts': () => artifacts_doc( fixture.state ),
         '/api/system': () => fixture.state.system,
-        '/api/sessions': () => overview_doc( fixture.state ),
+        '/api/sessions': () => overview_doc( fixture.state, fixture.me ),
     }
 
     const handle_get = ( pathname, response ) => {
@@ -1319,7 +1321,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
 
         response.writeHead( 200, { 'Content-Type': `text/event-stream`, 'Cache-Control': `no-cache, no-transform`, Connection: `keep-alive`, 'X-Accel-Buffering': `no` } )
         response.write( `retry: 3000\n\n` )
-        send_event( response, `snapshot`, { ...overview_doc( fixture.state ), host: host_markers(), threads: thread_markers(), generated_at: new Date().toISOString() } )
+        send_event( response, `snapshot`, { ...overview_doc( fixture.state, fixture.me ), host: host_markers(), threads: thread_markers(), generated_at: new Date().toISOString() } )
         streams.add( response )
 
         const heartbeat = setInterval( () => response.write( `: heartbeat\n\n` ), HEARTBEAT_MS )

@@ -161,7 +161,6 @@ test( `authenticated bridge API`, async () => {
             request_id: sent.body.request_id,
             session_id: `session-1`,
             text: `Continue\ncarefully`,
-            user: `admin`,
         } )
         unlinkSync( join( request_dir, request_filename ) )
         writeFileSync( join( state_dir, `session-1.json` ), JSON.stringify( session_document( {
@@ -510,7 +509,7 @@ test( `session actions queue watch shortcuts for write keys only`, async () => {
         assert.equal( queued.status, 202 )
         const [ file ] = readdirSync( request_dir )
         assert.deepEqual( JSON.parse( readFileSync( join( request_dir, file ), `utf8` ) ), {
-            action: `restart`, epoch: `epoch-1`, kind: `action`, protocol: 1, request_id: queued.body.request_id, session_id: `session-1`, user: `admin`,
+            action: `restart`, epoch: `epoch-1`, kind: `action`, protocol: 1, request_id: queued.body.request_id, session_id: `session-1`,
         } )
 
         // A monitor from before web actions would reject the request as a schema error

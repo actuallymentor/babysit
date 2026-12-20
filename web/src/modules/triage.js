@@ -413,7 +413,9 @@ const select_model = state => {
     const fleet = snapshot.fleet || null
     // Multi-user: the admin's "All users" off keeps only their own threads (colleagues get only theirs from the server)
     const visible = visible_to( state.me, state.all_users )
-    const sessions = apply_overrides( ( snapshot.status?.sessions || [] ).filter( visible ), state.overrides )
+    // Every live session, unfiltered: the admin console counts colleagues' whatever the toggle says
+    const all_sessions = apply_overrides( snapshot.status?.sessions || [], state.overrides )
+    const sessions = all_sessions.filter( visible )
     const server_needs = snapshot.status?.needs
     // Optimistic overrides (mark read, shelve) clear a need before the server agrees
     const needs_map = server_needs && new Map( server_needs
@@ -452,6 +454,7 @@ const select_model = state => {
         system: snapshot.system || null,
         results: snapshot.results || [],
         sessions,
+        all_sessions,
         rows,
         needs: rank_needs( rows, server_needs && server_needs.map( entry => entry.session_id ) ),
         cost: snapshot.status?.cost || {},

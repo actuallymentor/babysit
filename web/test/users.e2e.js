@@ -89,6 +89,11 @@ try {
         // The invite leaves the address bar at once
         await page.waitForSelector( `input[aria-label="Your Babysit key"]` )
         assert.equal( await page.evaluate( () => window.location.hash ), `` )
+
+        // A refresh before sending keeps the link working (this tab holds it until accepted)
+        await page.reload( { waitUntil: `networkidle2` } )
+        await page.waitForSelector( `input[aria-label="Your Babysit key"]` )
+        assert.equal( await page.evaluate( () => window.location.hash ), `` )
         const token = await page.$eval( `input[aria-label="Your Babysit key"]`, input => input.value )
         assert.match( token, /^[A-Za-z0-9_-]{43}$/ )
         const body = await page.$eval( `main`, node => node.textContent )
@@ -100,6 +105,8 @@ try {
         await page.click( `button[type="submit"]` )
         const sent = await posted( request => request.path === `/api/invite` )
         assert.deepEqual( sent.body, { invite: FIXTURE_INVITE, token } )
+        await page.waitForSelector( `[aria-label="Settings"]` )
+        assert.equal( await page.evaluate( () => sessionStorage.getItem( `babysit-invite` ) ), null, `forgotten once accepted` )
 
         // Signed in, as Ada, on the board
         await page.waitForSelector( `[aria-label="Settings"]` )
@@ -142,6 +149,9 @@ try {
         // Only the GitHub group, holding only the granted name (GITHUB_USER isn't theirs)
         const env = await page.$$eval( `#launch-advanced [aria-labelledby="env-label"] button`, buttons => buttons.map( button => [ button.textContent.trim(), button.title ] ) )
         assert.deepEqual( env, [ [ `GitHub`, `GH_TOKEN` ] ] )
+        // Accounts: only the granted login (the host also has personal, and a Codex one)
+        const accounts = await texts( page, `#launch-advanced [aria-labelledby="account-label"] [role="radio"] > span` )
+        assert.deepEqual( accounts, [ `work` ] )
 
         // Launch: nothing admin-only goes out on
         await page.type( `#first-message`, `Hello` )
@@ -174,6 +184,15 @@ try {
         assert.ok( !pane.includes( `For the host` ), `colleagues add only their own` )
         await page.type( `dialog#settings input[placeholder="work"]`, `mine` )
         await page.type( `dialog#settings input[type="password"]`, `sk-ant-oat01-fixture` )
+
+        // Offline: an error, and the token never enters the outbox (localStorage)
+        await page.setOfflineMode( true )
+        await click_text( page, `dialog#settings button[type="submit"]`, `Add login` )
+        await page.waitForFunction( () => document.body.textContent.includes( `Add login mine:` ) )
+        assert.ok( !( await page.evaluate( () => JSON.stringify( { ...localStorage } ) ) ).includes( `sk-ant-oat01-fixture` ), `token kept nowhere` )
+        assert.equal( await page.$eval( `dialog#settings input[type="password"]`, input => input.value ), `sk-ant-oat01-fixture`, `kept in the field for a retry` )
+        await page.setOfflineMode( false )
+
         await click_text( page, `dialog#settings button[type="submit"]`, `Add login` )
         const login = await posted( request => request.body?.kind === `login_add` )
         assert.deepEqual( [ login.body.name, login.body.token, login.body.host ], [ `mine`, `sk-ant-oat01-fixture`, undefined ] )
@@ -199,7 +218,11 @@ try {
         await page.keyboard.press( `Enter` )
         await click_text( page, `dialog [aria-labelledby="grant-mounts"] button`, `nas` )
         await click_text( page, `dialog [aria-labelledby="grant-mounts"] button`, `Writable` )
+        // Claude accounts and agent logins, apart: default never stands for Codex
+        assert.deepEqual( await texts( page, `dialog [aria-labelledby="grant-logins"] button` ), [ `default`, `work`, `personal` ] )
+        assert.deepEqual( await texts( page, `dialog [aria-labelledby="grant-agent-logins"] button` ), [ `Codex`, `OpenCode`, `Antigravity` ] )
         await click_text( page, `dialog [aria-labelledby="grant-logins"] button`, `work` )
+        await click_text( page, `dialog [aria-labelledby="grant-agent-logins"] button`, `Codex` )
         await page.$eval( `dialog #user-cap`, input => input.select() )
         await page.type( `dialog #user-cap`, `3` )
         await click_text( page, `dialog button[type="submit"]`, `Create` )
@@ -208,7 +231,7 @@ try {
         assert.equal( `user` in save.body, false )
         assert.deepEqual( save.body.profile, {
             name: `Grace`, git_name: `Grace H`, git_email: `grace@example.com`,
-            grants: { folders: [ `/home/me/babysit` ], devices: [ `adb` ], ports: true, env: false, rc_names: [ `GH_TOKEN`, `NPM_TOKEN` ], mounts: [ { name: `nas`, writable: true } ], logins: [ `work` ], session_cap: 3 },
+            grants: { folders: [ `/home/me/babysit` ], devices: [ `adb` ], ports: true, env: false, rc_names: [ `GH_TOKEN`, `NPM_TOKEN` ], mounts: [ { name: `nas`, writable: true } ], logins: [ `work`, `codex` ], session_cap: 3 },
         } )
 
         // The link, once, with this page's origin
@@ -274,6 +297,68 @@ try {
         await page.waitForSelector( `[data-confirm]` )
         await page.click( `[data-confirm]` )
         await posted( request => request.body?.kind === `close` && request.body.babysit_id === session.babysit_id )
+        await page.close()
+    } )
+
+    await step( `admin: Logins has no host switch, the console counts colleagues with All users off`, async () => {
+        fixture.set_users( [ ADA_USER ] )
+        const session = fixture.state.sessions.find( item => item.session_id === `bs-ask` ) || fixture.state.sessions[ 0 ]
+        Object.assign( session, { owner: ADA_ID } )
+        fixture.touch_sessions()
+        const page = await open_as( ADMIN )
+
+        // The admin's login always goes to the host: no switch, no `host` field
+        await page.click( `[aria-label="Settings"]` )
+        await click_text( page, `dialog#settings nav button`, `Logins` )
+        assert.ok( !( await page.$eval( `dialog#settings [role="region"]`, node => node.textContent ) ).includes( `For the host` ) )
+        await page.type( `dialog#settings input[placeholder="work"]`, `spare` )
+        await page.type( `dialog#settings input[type="password"]`, `sk-ant-oat01-admin` )
+        await click_text( page, `dialog#settings button[type="submit"]`, `Add login` )
+        const login = await posted( request => request.body?.kind === `login_add` )
+        assert.equal( `host` in login.body, false )
+        // Sent: the fields clear, then Settings closes
+        await page.waitForFunction( () => !document.querySelector( `dialog#settings input[type="password"]` )?.value )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog#settings[open]` ) )
+
+        // All users off hides Ada's thread on the board, not in the console
+        const card = `[data-thread="${ session.thread_id }"]`
+        await page.waitForSelector( card )
+        await click_text( page, `main button[aria-pressed]`, `All users` )
+        await page.waitForFunction( selector => !document.querySelector( selector ), {}, card )
+        await page.evaluate( () => {
+            window.history.pushState( {}, ``, `/admin` )
+            window.dispatchEvent( new PopStateEvent( `popstate` ) )
+        } )
+        await page.waitForSelector( `[aria-label="Ada's sessions"]` )
+        // Back on for the next steps (the toggle is kept per device)
+        await page.evaluate( () => localStorage.setItem( `babysit-all-users`, `true` ) )
+        await page.close()
+    } )
+
+    await step( `identity: another person signing in, or logging out, drops the cache and the outbox unsent`, async () => {
+        const page = await open_as( ADMIN )
+        // The admin's offline cache, and a write parked while offline
+        await page.waitForFunction( () => localStorage.getItem( `babysit-snapshot` ), { timeout: 6_000 } )
+        await page.evaluate( () => localStorage.setItem( `babysit-outbox`, JSON.stringify( [ { path: `/api/host`, body: { kind: `rename`, thread_id: `th-ask`, name: `stale`, request_id: `stale-1` }, label: `Rename`, follow: false } ] ) ) )
+
+        // Ada signs in on this browser: nothing of the admin's survives or replays
+        fixture.set_me( ADA )
+        await page.reload( { waitUntil: `networkidle2` } )
+        await page.waitForSelector( `[aria-label="Settings"]` )
+        assert.equal( await page.$eval( `[data-who]`, node => node.textContent ), `Ada` )
+        assert.equal( await page.evaluate( () => localStorage.getItem( `babysit-outbox` ) ), null )
+        assert.equal( await page.evaluate( () => localStorage.getItem( `babysit-identity` ) ), JSON.stringify( ADA_ID ) )
+        await wait( 1_500 )
+        assert.equal( fixture.requests.some( request => request.body?.request_id === `stale-1` ), false, `the parked write never went out` )
+
+        // Log out: the cache goes with them
+        await page.waitForFunction( () => localStorage.getItem( `babysit-snapshot` ), { timeout: 6_000 } )
+        await page.click( `[aria-label="Settings"]` )
+        await click_text( page, `dialog#settings nav button`, `Account` )
+        await click_text( page, `dialog#settings button`, `Log out` )
+        await page.waitForSelector( `input[name="access-key"]` )
+        assert.deepEqual( await page.evaluate( () => [ `babysit-snapshot`, `babysit-outbox`, `babysit-identity` ].map( key => localStorage.getItem( key ) ) ), [ null, null, null ] )
         await page.close()
     } )
 

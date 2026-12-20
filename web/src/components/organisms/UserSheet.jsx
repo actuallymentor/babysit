@@ -143,7 +143,7 @@ export function UserSheet( { user, close } ) {
 
     const folders = folder_choices( fleet )
     const mounts = mounts_of( fleet )
-    const logins = login_choices( usage?.agents )
+    const logins = login_choices( usage?.agents, form.grants.logins )
     // Every name the host's ~/.babysitrc knows, plus ones typed by hand
     const known_rc = [ ...new Set( [ ...( fleet?.env_groups || [] ).flatMap( group => group.keys ), ...form.grants.rc_names ] ) ]
 
@@ -253,12 +253,17 @@ export function UserSheet( { user, close } ) {
                 <small>Read-only unless writable.</small>
             </Field> }
 
+            { /* One grants.logins list, two kinds: the host reads a name as a Claude account or an agent */ }
             <Field>
-                <span id="grant-logins">Logins</span>
-                { logins.length
-                    ? <Chips aria-labelledby="grant-logins" role="group">{ logins.map( login => <Chip count={ login.agents.map( agent => AGENT_NAMES[ agent ] || agent ).join( `, ` ) || undefined } icon={ KeyRound } key={ login.name } label={ login.name } on={ form.grants.logins.includes( login.name ) } toggle={ () => flip( `logins`, login.name ) } /> ) }</Chips>
-                    : <small>No host logins reported yet.</small> }
-                <small>Host logins they may use. They can add their own under Settings › Logins.</small>
+                <span id="grant-logins">Claude accounts</span>
+                <Chips aria-labelledby="grant-logins" role="group">{ logins.accounts.map( name => <Chip icon={ KeyRound } key={ name } label={ name } on={ form.grants.logins.includes( name ) } toggle={ () => flip( `logins`, name ) } /> ) }</Chips>
+                <small>Your Claude logins they may use; default is the token in ~/.babysitrc. They can add their own under Settings › Logins.</small>
+            </Field>
+
+            <Field>
+                <span id="grant-agent-logins">Agent logins</span>
+                <Chips aria-labelledby="grant-agent-logins" role="group">{ logins.agents.map( name => <Chip icon={ KeyRound } key={ name } label={ AGENT_NAMES[ name ] || name } on={ form.grants.logins.includes( name ) } toggle={ () => flip( `logins`, name ) } /> ) }</Chips>
+                <small>The host's own sign-in for each agent.</small>
             </Field>
 
             <Field>
