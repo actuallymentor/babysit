@@ -1031,19 +1031,24 @@ const run_colleague_session = async () => {
         grants: { folders: [ real_workspace ], devices: [], ports: false, env: false, rc_names: [], mounts: [], logins: [ `codex` ], session_cap: 2 },
     } ] } ) )
     const as_ada = { BABYSIT_WEB_USER: ada, GH_TOKEN: `ghp_e2e_must_not_reach_container` }
+    // Colleague launches arrive as web ops: only `__web-op` reads BABYSIT_WEB_USER (and drops it)
+    const web_op = ( name, fields ) => [ `__web-op`, JSON.stringify( { kind: `launch`, workspace: real_workspace, agent: `codex`, result: join( lane().home, `${ name }.result.json` ), ...fields } ) ]
 
     // Docker access is admin only: refused, and no container is made
     const before = ( await run( `docker`, [ `ps`, `-aq`, `--filter`, `label=babysit.e2e_run=${ run_id }` ] ) ).stdout
     // run() rejects on a non-zero exit; keep the code and output instead
     const attempt = ( cmd, args, options = {} ) => run( cmd, args, options ).then( result => ( { code: 0, ...result } ), error => ( { code: 1, stdout: ``, stderr: error.message } ) )
-    const refused = await attempt( compiled_cli, [ `codex`, `--docker`, `--yes` ], { cwd: workspace, env: { ...e2e_env(), ...as_ada }, timeout_ms: 120_000 } )
+    const refused = await attempt( compiled_cli, web_op( `refused`, { docker: true } ), { cwd: workspace, env: { ...e2e_env(), ...as_ada }, timeout_ms: 120_000 } )
     ensure( refused.code !== 0, `a colleague --docker launch was not refused` )
     ensure( `${ refused.stdout }${ refused.stderr }`.includes( `Docker access is admin only` ), `refusal did not explain itself: ${ refused.stderr }` )
     const after = ( await run( `docker`, [ `ps`, `-aq`, `--filter`, `label=babysit.e2e_run=${ run_id }` ] ) ).stdout
     ensure( after === before, `a refused colleague launch still created a container` )
 
-    const session = await launch_babysit_command( workspace, [ `codex`, `--yes`, `--yolo` ], 360_000, as_ada )
+    const session = await launch_babysit_command( workspace, web_op( `launched`, { yolo: true } ), 360_000, as_ada )
     ensure( session.owner === ada, `colleague session record has owner ${ session.owner }` )
+    // The op dropped the web user before starting tmux and the monitor: nothing inherits it
+    const monitor_environ = `/proc/${ session.monitor_pid }/environ`
+    ensure( !existsSync( monitor_environ ) || !readFileSync( monitor_environ, `utf8` ).includes( `BABYSIT_WEB_USER=` ), `the monitor inherited BABYSIT_WEB_USER` )
     ensure( session.clone === true && session.clone_path !== workspace, `colleague regular launch did not clone` )
 
     const [ inspect ] = JSON.parse( ( await run( `docker`, [ `inspect`, session.container_id ] ) ).stdout )

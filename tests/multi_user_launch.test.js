@@ -5,14 +5,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { WEB_USER_ENV, colleague_env_exclude, colleague_launch_refusal, colleague_profile, launch_user, live_sessions_of, resolve_launch_owner, writable_mount_names } from '../src/cli/launch_owner.js'
+import { WEB_USER_ENV, colleague_env_exclude, colleague_launch_refusal, colleague_profile, launch_user, resolve_launch_owner, take_web_user, writable_mount_names } from '../src/cli/launch_owner.js'
 import { accounts_path_for, list_claude_accounts, resolve_claude_login, save_account } from '../src/cli/claude_accounts.js'
 import { build_docker_command_args, get_agent_state_mounts, state_volume } from '../src/docker/run.js'
 import { build_system_prompt, ensure_clone_safety_prompt } from '../src/modes/prompt.js'
 import { clone, clone_readonly, colleague } from '../src/system_prompt/index.js'
-import { normalize_grants, read_users } from '../src/users/store.js'
+import { normalize_grants, read_users, write_users } from '../src/users/store.js'
+import { colleague_babysitrc } from '../src/utils/babysitrc.js'
 import { parse_args } from '../src/cli/parse.js'
-import { apply_options, cmd_web_user, validate_folder } from '../src/cli/web_user.js'
+import { apply_options, cmd_web_user, stop_colleague_work, validate_folder } from '../src/cli/web_user.js'
+import { cmd_web_op } from '../src/web_host/op.js'
+import { count_running_launches, running_launches_of } from '../src/users/sessions.js'
 import { claude } from '../src/agents/claude.js'
 import { codex } from '../src/agents/codex.js'
 import { AGENTS_DIR } from '../src/utils/paths.js'
@@ -27,22 +30,67 @@ describe( `launch owner`, () => {
 
     it( `keeps the stored owner on resume, restart, recover and wake, whoever asks`, () => {
         // Every one of those entry paths hands start.js the stored record
-        expect( resolve_launch_owner( { stored: { owner: ADA }, env: {} } ) ).toBe( ADA )
-        expect( resolve_launch_owner( { stored: { owner: ADA }, env: { [ WEB_USER_ENV ]: `u_0000000000bb` } } ) ).toBe( ADA )
+        expect( resolve_launch_owner( { stored: { owner: ADA } } ) ).toBe( ADA )
+        expect( resolve_launch_owner( { stored: { owner: ADA }, requested: `u_0000000000bb` } ) ).toBe( ADA )
         // A record from before multi-user is the admin's, even when a colleague asks
-        expect( resolve_launch_owner( { stored: {}, env: { [ WEB_USER_ENV ]: ADA } } ) ).toBe( `admin` )
+        expect( resolve_launch_owner( { stored: {}, requested: ADA } ) ).toBe( `admin` )
     } )
 
     it( `gives a fork its parent's owner`, () => {
-        expect( resolve_launch_owner( { fork: { owner: ADA }, env: {} } ) ).toBe( ADA )
-        expect( resolve_launch_owner( { fork: {}, env: { [ WEB_USER_ENV ]: ADA } } ) ).toBe( `admin` )
+        expect( resolve_launch_owner( { fork: { owner: ADA } } ) ).toBe( ADA )
+        expect( resolve_launch_owner( { fork: {}, requested: ADA } ) ).toBe( `admin` )
     } )
 
-    it( `gives a fresh launch the web's colleague, else the admin`, () => {
-        expect( resolve_launch_owner( { env: { [ WEB_USER_ENV ]: ADA } } ) ).toBe( ADA )
-        expect( resolve_launch_owner( { env: { [ WEB_USER_ENV ]: `admin` } } ) ).toBe( `admin` )
-        expect( resolve_launch_owner( { env: { [ WEB_USER_ENV ]: `u_nothex` } } ) ).toBe( `admin` )
-        expect( resolve_launch_owner( { env: {} } ) ).toBe( `admin` )
+    it( `gives a fresh launch the web op's colleague, else the admin`, () => {
+        expect( resolve_launch_owner( { requested: ADA } ) ).toBe( ADA )
+        expect( resolve_launch_owner( { requested: `admin` } ) ).toBe( `admin` )
+        expect( resolve_launch_owner( { requested: `u_nothex` } ) ).toBe( `admin` )
+        expect( resolve_launch_owner() ).toBe( `admin` )
+    } )
+
+    it( `never reads the environment: a leaked BABYSIT_WEB_USER launches as the admin`, () => {
+        const before = process.env[ WEB_USER_ENV ]
+        process.env[ WEB_USER_ENV ] = ADA
+        try {
+            expect( resolve_launch_owner() ).toBe( `admin` )
+        } finally {
+            if( before === undefined ) delete process.env[ WEB_USER_ENV ]
+            else process.env[ WEB_USER_ENV ] = before
+        }
+    } )
+
+    it( `takes the web user out of the environment once`, () => {
+        const env = { [ WEB_USER_ENV ]: ADA, PATH: `/bin` }
+        expect( take_web_user( env ) ).toBe( ADA )
+        expect( env ).toEqual( { PATH: `/bin` } )
+        expect( take_web_user( env ) ).toBe( `admin` )
+        expect( take_web_user( { [ WEB_USER_ENV ]: `u_nothex` } ) ).toBe( `admin` )
+    } )
+
+    it( `a web op takes the user out of its environment and hands it to the launch`, async () => {
+        const directory = realpathSync( mkdtempSync( join( tmpdir(), `babysit-web-user-` ) ) )
+        const before = process.env[ WEB_USER_ENV ]
+        process.env[ WEB_USER_ENV ] = ADA
+        try {
+            const started = []
+            const op = { kind: `launch`, workspace: directory, agent: `claude`, babysit_id: `b1`, result: join( directory, `op.result.json` ) }
+            const code = await cmd_web_op( [ JSON.stringify( op ) ], {
+                roots: () => [ directory ],
+                chdir: () => {},
+                start: async cmd => {
+                    // Gone before anything starts (tmux, monitor), yet the launch knows its owner
+                    started.push( { web_user: cmd.web_user, env: process.env[ WEB_USER_ENV ] } )
+                    return { babysit_id: `b1` }
+                },
+            } )
+            expect( code ).toBe( 0 )
+            expect( started ).toEqual( [ { web_user: ADA, env: undefined } ] )
+            expect( process.env[ WEB_USER_ENV ] ).toBeUndefined()
+        } finally {
+            if( before === undefined ) delete process.env[ WEB_USER_ENV ]
+            else process.env[ WEB_USER_ENV ] = before
+            rmSync( directory, { recursive: true, force: true } )
+        }
     } )
 
     it( `never turns a deleted colleague into the admin`, () => {
@@ -66,29 +114,37 @@ describe( `colleague launch profile`, () => {
         expect( writable_mount_names( ada( { mounts: [ { name: `a`, writable: true }, { name: `b` } ] } ) ) ).toEqual( [ `a` ] )
     } )
 
-    it( `counts live launches, leaving out the one being replaced`, () => {
+    it( `counts running launches one way: open, not replaced, tmux alive, the replaced one left out`, async () => {
         const sessions = [
-            { babysit_id: `1`, owner: ADA, expected_open: true },
-            { babysit_id: `2`, owner: ADA, expected_open: false },
-            { babysit_id: `3`, expected_open: true },
-            { babysit_id: `4`, owner: ADA, expected_open: true },
+            { babysit_id: `1`, owner: ADA, expected_open: true, tmux_session: `t1` },
+            { babysit_id: `2`, owner: ADA, expected_open: false, tmux_session: `t2` },
+            { babysit_id: `3`, expected_open: true, tmux_session: `t3` },
+            { babysit_id: `4`, owner: ADA, expected_open: true, tmux_session: `t4` },
+            // Open per its record, but its tmux is gone (a crash): not running
+            { babysit_id: `5`, owner: ADA, expected_open: true, tmux_session: `t5` },
+            // Replaced by a restart whose new record is 4
+            { babysit_id: `6`, owner: ADA, expected_open: true, tmux_session: `t4`, superseded_by: `4` },
         ]
-        expect( live_sessions_of( ada(), { sessions } ) ).toBe( 2 )
-        expect( live_sessions_of( ada(), { sessions, except: `4` } ) ).toBe( 1 )
+        const seams = { sessions: () => sessions, live_tmux: async () => new Set( [ `t1`, `t2`, `t3`, `t4` ] ) }
+        expect( await count_running_launches( ADA, seams ) ).toBe( 2 )
+        expect( await count_running_launches( ADA, { ...seams, except: `4` } ) ).toBe( 1 )
+        expect( running_launches_of( ADA, { sessions, live: new Set( [ `t1`, `t4` ] ) } ).map( session => session.babysit_id ) ).toEqual( [ `1`, `4` ] )
     } )
 
-    it( `refuses non-repo folders, ungranted switches and a full session cap`, () => {
-        const seams = sessions => ( { roots: () => [ `/srv/repos` ], sessions: () => sessions } )
+    it( `refuses non-repo folders, ungranted switches and a full session cap`, async () => {
+        const seams = ( sessions, live = [ `tx` ] ) => ( { roots: () => [ `/srv/repos` ], sessions: () => sessions, live_tmux: async () => new Set( live ) } )
         const base = { user: ada( { session_cap: 1 } ), mode: {}, workspace_real: `/srv/repos/site`, kind: `repo` }
-        expect( colleague_launch_refusal( base, seams( [] ) ) ).toBeNull()
-        expect( colleague_launch_refusal( { ...base, kind: `folder` }, seams( [] ) ) ).toContain( `Git repositories` )
-        expect( colleague_launch_refusal( { ...base, kind: `workspace` }, seams( [] ) ) ).toContain( `Git repositories` )
-        expect( colleague_launch_refusal( { ...base, mode: { ios: true } }, seams( [] ) ) ).toContain( `ios` )
-        expect( colleague_launch_refusal( { ...base, ports: [ `3000` ] }, seams( [] ) ) ).toContain( `port` )
-        const live = [ { babysit_id: `x`, owner: ADA, expected_open: true } ]
-        expect( colleague_launch_refusal( base, seams( live ) ) ).toContain( `limit of 1` )
+        expect( await colleague_launch_refusal( base, seams( [] ) ) ).toBeNull()
+        expect( await colleague_launch_refusal( { ...base, kind: `folder` }, seams( [] ) ) ).toContain( `Git repositories` )
+        expect( await colleague_launch_refusal( { ...base, kind: `workspace` }, seams( [] ) ) ).toContain( `Git repositories` )
+        expect( await colleague_launch_refusal( { ...base, mode: { ios: true } }, seams( [] ) ) ).toContain( `ios` )
+        expect( await colleague_launch_refusal( { ...base, ports: [ `3000` ] }, seams( [] ) ) ).toContain( `port` )
+        const live = [ { babysit_id: `x`, owner: ADA, expected_open: true, tmux_session: `tx` } ]
+        expect( await colleague_launch_refusal( base, seams( live ) ) ).toContain( `limit of 1` )
         // A restart of that very launch does not count against itself
-        expect( colleague_launch_refusal( { ...base, except: `x` }, seams( live ) ) ).toBeNull()
+        expect( await colleague_launch_refusal( { ...base, except: `x` }, seams( live ) ) ).toBeNull()
+        // Nor does a record whose tmux session died: the dispatcher would not count it either
+        expect( await colleague_launch_refusal( base, seams( live, [] ) ) ).toBeNull()
     } )
 
     it( `commits as the colleague, falling back to their name`, () => {
@@ -129,8 +185,19 @@ describe( `launch wiring (resolve_launch + prepare_container in a private home)`
         expect( report.record.env_exclude ).toEqual( [ `OTHER_SECRET`, `GH_TOKEN` ] )
         expect( report.docker.colleague ).toEqual( { id: ADA, git_name: `Ada L`, git_email: `ada@example.com` } )
         expect( report.docker.readonly_original ).toBe( true )
-        // The filtered ~/.babysitrc copy only; no GitHub token or profile
+        // The rc copy only; no GitHub token or profile
         expect( report.docker.creds_mounts ).toEqual( [ `/home/node/.babysitrc` ] )
+        // Built from scratch: granted values only, git identity from her record, no host shell line
+        expect( report.docker.include_babysit_rc ).toBe( false )
+        expect( report.rc ).toBe( [
+            `# Built by Babysit: only the variables granted to you`,
+            `export NPM_TOKEN='n'\\''pm $HOME'`,
+            `export GIT_AUTHOR_NAME='Ada L'`,
+            `export GIT_COMMITTER_NAME='Ada L'`,
+            `export GIT_AUTHOR_EMAIL='ada@example.com'`,
+            `export GIT_COMMITTER_EMAIL='ada@example.com'`,
+            ``,
+        ].join( `\n` ) )
         expect( report.prompt ).toContain( clone_readonly )
         expect( report.prompt ).toContain( colleague )
         expect( report.prompt ).not.toContain( clone )
@@ -157,9 +224,35 @@ describe( `launch wiring (resolve_launch + prepare_container in a private home)`
         expect( report.record.owner ).toBeUndefined()
         expect( report.record.clone ).toBe( false )
         expect( report.docker.colleague ).toBeNull()
+        // The admin's rc is the host file itself, as before
+        expect( report.rc ).toBeNull()
+        expect( report.docker.include_babysit_rc ).toBe( true )
         expect( report.prompt ).not.toContain( colleague )
         expect( report.codex_config ).toContain( `host-marker` )
     }, 60_000 )
+
+} )
+
+describe( `colleague rc`, () => {
+
+    it( `round-trips any value through bash and keeps git identity last`, () => {
+        const nasty = `a'b "c" $(touch /tmp/x) \`d\` \\ e\nline two`
+        const text = colleague_babysitrc( {
+            names: [ `TOKEN`, `GIT_COMMITTER_EMAIL`, `MISSING`, `bad-name` ],
+            env: { TOKEN: nasty, GIT_COMMITTER_EMAIL: `host@x`, [ `bad-name` ]: `x` },
+            identity: { git_name: `Ada L`, git_email: `ada@example.com` },
+        } )
+        const out = spawnSync( `bash`, [ `-c`, `set -a; source /dev/stdin; printf '%s\\0' "$TOKEN" "$GIT_COMMITTER_EMAIL"` ], { input: text, encoding: `utf8`, env: { PATH: process.env.PATH } } ).stdout.split( `\0` )
+        expect( out.slice( 0, 2 ) ).toEqual( [ nasty, `ada@example.com` ] )
+        expect( text ).not.toContain( `MISSING` )
+        expect( text ).not.toContain( `bad-name` )
+        expect( text ).not.toContain( `host@x` )
+    } )
+
+    it( `never excludes git identity names, so the entrypoint can't unset them`, () => {
+        const groups = [ { keys: [ `GIT_AUTHOR_NAME`, `AWS_KEY` ] } ]
+        expect( colleague_env_exclude( [ `GIT_COMMITTER_EMAIL` ], groups, ada() ) ).toEqual( [ `AWS_KEY`, `GH_TOKEN` ] )
+    } )
 
 } )
 
@@ -295,7 +388,8 @@ describe( `babysit web user`, () => {
     const run = async ( argv, seams = {} ) => {
         const lines = []
         const code = await cmd_web_user( parse_args( [ `web`, `user`, ...argv ] ), {
-            print: line => lines.push( line ), store, choices, nested: false, initialized: () => true, origin: () => `https://babysit.example`, interactive: false, now: () => Date.parse( `2026-12-20T00:00:00Z` ), ...seams,
+            print: line => lines.push( line ), store, choices, nested: false, initialized: () => true, origin: () => `https://babysit.example`, interactive: false, now: () => Date.parse( `2026-12-20T00:00:00Z` ),
+            stop_work: async () => ( { running: 0, frozen: 0 } ), ...seams,
         } )
         return { code, lines, out: lines.join( `\n` ) }
     }
@@ -328,9 +422,12 @@ describe( `babysit web user`, () => {
         expect( read_users( store )[0].grants.folders ).toEqual( [ repo ] )
         expect( read_users( store )[0].name ).toBe( `Ada` )
 
+        // A re-invite also revokes the sign-in key she holds
+        write_users( list => list.map( user => ( { ...user, token_sha256: `f`.repeat( 64 ) } ) ), store )
         const before = read_users( store )[0].invite_sha256
         expect( ( await run( [ `invite`, `Ada` ] ) ).out ).toContain( `/invite#` )
         expect( read_users( store )[0].invite_sha256 ).not.toBe( before )
+        expect( read_users( store )[0].token_sha256 ).toBeNull()
 
         await run( [ `disable`, `Ada` ] )
         expect( read_users( store )[0].disabled ).toBe( true )
@@ -338,6 +435,29 @@ describe( `babysit web user`, () => {
         expect( ( await run( [ `list` ] ) ).out ).toContain( `disabled` )
         await run( [ `enable`, `Ada` ] )
         expect( ( await run( [ `list` ] ) ).out ).toContain( `invited` )
+    } )
+
+    it( `disable stops their running work like the web console: queues, wakes, freezes`, async () => {
+        await run( [ `add`, `--name`, `Ada`, `--yes` ] )
+        const [ { id } ] = read_users( store )
+        const asked = []
+        const frozen = []
+        const stop_work = target => stop_colleague_work( target, {
+            effects: async who => asked.push( who ) && [ { babysit_id: `ada-1` }, { babysit_id: `ada-starting` } ],
+            // The second has no container yet: freeze fails, the disable still goes through
+            freeze: async ( { session_ids: [ babysit_id ] } ) => {
+                if( babysit_id === `ada-starting` ) throw new Error( `no container` )
+                frozen.push( babysit_id )
+                return 0
+            },
+        } )
+        const { code, out } = await run( [ `disable`, `Ada` ], { stop_work } )
+        expect( code ).toBe( 0 )
+        expect( asked ).toEqual( [ id ] )
+        expect( frozen ).toEqual( [ `ada-1` ] )
+        expect( out ).toContain( `queues paused` )
+        expect( out ).toContain( `Froze 1 of 2 running sessions` )
+        expect( read_users( store )[0].disabled ).toBe( true )
     } )
 
     it( `validates folders, options and names`, async () => {

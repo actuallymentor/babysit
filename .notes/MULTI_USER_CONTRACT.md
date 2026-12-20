@@ -49,9 +49,10 @@ Threat model: trusted colleagues. Guards stop accidents and keep powerful tools 
 - `user_save` result (`results.json`, only visible to admin) carries `{ id, invite_url_path }` when an invite was made: `/invite#<invite>` (the plaintext invite rides only in this admin-only result).
 
 ## Host notes (lane A1, as built)
-- Lifecycle children get `BABYSIT_WEB_USER=<admin|u_…>` (`WEB_USER_ENV` in src/web_host/spawn.js); the op JSON carries no user.
+- Lifecycle children get `BABYSIT_WEB_USER=<admin|u_…>` (`WEB_USER_ENV` in src/web_host/spawn.js); the op JSON carries no user. `cmd_web_op` takes it once (`take_web_user`, deletes it from env) and passes `cmd.web_user` to start.js; a plain CLI launch never reads the env (no leak into tmux/monitor).
 - Colleague files: `~/.babysit/users/<id>/web-prefs.json`, `~/.babysit/users/<id>/claude-accounts.json` (src/users/files.js). Published colleague prefs: `state/host/prefs-<id>.json` with `kind: "prefs", user: <id>`.
 - Published `owner` everywhere is normalised (`admin` when the record has none). Fleet history and monitor state also carry `ready_to_merge`. Public links carry their artifact's `owner`.
-- Results entries: `user` (requester, `admin` when absent). `merge_branch` result ref: `{ babysit_id, branch_ref }`; `user_save`: `{ id, invite_url_path? }`; `user_accept`: `{ id }`.
+- Results entries: `user` (requester, `admin` when absent). `merge_branch` result ref: `{ babysit_id, ref, branch }`, ref = `refs/heads/users/<slug>-<last 6 of id>/<branch>` (admin `users/admin/`), fast-forward only (non-ff refused); `user_save`: `{ id, invite_url_path? }`; `user_accept`: `{ id }`.
 - fleet `host_features` gains `users`.
 
+- Council fixes (2026-12-20): one running-launch counter + disable effects in `src/users/sessions.js` (dispatcher, start.js, `babysit web user disable`); re-invite nulls `token_sha256`; monitor refuses disabled/missing colleagues; restart/fork/launch refused on effective launch (`stored_launch_options`) + permitted `account` before any op; colleague container rc built from scratch (`colleague_babysitrc`), git identity names never in a colleague's env_exclude.

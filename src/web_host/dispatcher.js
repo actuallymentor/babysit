@@ -25,10 +25,13 @@ import { assert_live_launch, load_exact, read_live_epoch } from './fence.js'
 import { rename_thread, thread_launches } from './rename.js'
 import { create_request_claimer, read_claimed_request } from './requests.js'
 import { create_project } from './new_project.js'
-import { merge_branch_into_source, name_slug } from './merge_branch.js'
+import { merge_branch_into_source, user_namespace } from './merge_branch.js'
+import { stored_launch_options } from './stored_launch.js'
+import { list_claude_accounts } from '../cli/claude_accounts.js'
 import { add_login, save_user_profile, set_user_disabled } from './users.js'
 import { KIND_POLICY, assert_kind_allowed, launch_refusal } from '../users/grants.js'
-import { USERS_DIR, prefs_path_for } from '../users/files.js'
+import { USERS_DIR, prefs_path_for, user_accounts_path } from '../users/files.js'
+import { count_running_launches, disable_effects } from '../users/sessions.js'
 import { ADMIN_ID, accept_invite, find_user, is_admin, owner_of, users_path } from '../users/store.js'
 import { log } from '../utils/log.js'
 import { assert_clone_allowed, workspace_kind } from '../utils/workspace_kind.js'
@@ -50,7 +53,8 @@ import { assert_clone_allowed, workspace_kind } from '../utils/workspace_kind.js
  * Multi-user: every request names its `user` (missing = admin). Before a
  * kind acts, the grant rules (src/users/grants.js) check it against the
  * record it acts on; a refusal is an ordinary failed receipt. Children learn
- * the requester from BABYSIT_WEB_USER (see spawn.js).
+ * the requester from BABYSIT_WEB_USER (see spawn.js), which the op removes
+ * from its environment before it starts anything.
  */
 
 const MAX_REQUESTS_PER_TICK = 8
@@ -131,6 +135,8 @@ export const create_dispatcher = ( {
     accounts_path = null,
     merge = merge_branch_into_source,
     guarded = undefined,
+    // Claude logins a colleague may pick: their own plus the host's they hold a grant for
+    colleague_accounts = null,
 } = {} ) => {
 
     const ops_dir = join( host_root, `ops` )
@@ -382,11 +388,6 @@ export const create_dispatcher = ( {
         return user
     }
 
-    // A colleague's launches that are running now (their session cap)
-    const live_owned = async id => {
-        const live = await live_tmux()
-        return sessions().filter( session => owner_of( session ) === id && !session.superseded_by && session.expected_open !== false && live.has( session.tmux_session ) ).length
-    }
 
     /**
      * An early, friendly refusal for a colleague's launch, fork or restart,
@@ -405,31 +406,34 @@ export const create_dispatcher = ( {
             mounts: ( request.mounts || [] ).map( name => ( { name, readonly: true } ) ),
             workspace_real: real_or_null( workspace ),
             roots: roots().map( real_or_null ).filter( Boolean ),
-            live_sessions: count ? await live_owned( user.id ) : 0,
+            // Counted exactly as start.js counts it (src/users/sessions.js)
+            live_sessions: count ? await count_running_launches( user.id, { sessions, live_tmux } ) : 0,
         } )
         if( message ) refuse( message )
     }
 
+    const accounts_of = colleague_accounts || ( user => list_claude_accounts( {
+        owner: user.id,
+        find: () => user,
+        user_path: user_accounts_path( user.id, users_root ),
+        ...accounts_path && { path: accounts_path },
+    } ).map( account => account.name ) )
+
+    // A colleague picks only Claude logins they hold, checked before anything closes
+    const refuse_account = ( user, account ) => {
+        if( user && account && !accounts_of( user ).includes( account ) ) refuse( `No grant for the ${ account } login` )
+    }
+
     /**
-     * A disabled colleague's work stops: queues paused, scheduled wakes
-     * cleared, and every live session frozen through the usual freeze op.
+     * A disabled colleague's work stops (src/users/sessions.js, shared with
+     * `babysit web user disable`): queues paused, wakes cleared, and every
+     * running launch frozen through the usual freeze op. A launch whose
+     * monitor has not published an epoch yet is fenced on that null epoch.
      * @param {string} id - Colleague
      * @returns {Promise<Object[]>} Freeze ops to run
      */
-    const disable_effects = async id => {
-        const live = await live_tmux()
-        const owned = sessions().filter( session => owner_of( session ) === id )
-        const threads = new Set( owned.map( session => thread_id_of( session, other => load_exact( other, load ) ) ) )
-        for( const thread_id of threads ) {
-            if( !existsSync( thread_dir( thread_id, threads_root ) ) ) continue
-            mutate_queue( thread_id, queue => ( { ...queue, paused: true } ), { root: threads_root } )
-            if( read_archived( thread_id, { root: threads_root } ) ) schedule_wake( thread_id, null, { root: threads_root } )
-        }
-        return owned
-            .filter( session => !session.superseded_by && session.expected_open !== false && live.has( session.tmux_session ) )
-            .map( session => ( { kind: `freeze`, babysit_id: session.babysit_id, epoch: read_live_epoch( session.babysit_id, { bridge_dir } ), unfreeze: false } ) )
-            .filter( op => op.epoch )
-    }
+    const disable_ops = async id => ( await disable_effects( id, { sessions, load: other => load_exact( other, load ), live_tmux, threads_root } ) )
+        .map( session => ( { kind: `freeze`, babysit_id: session.babysit_id, epoch: read_live_epoch( session.babysit_id, { bridge_dir } ), unfreeze: false } ) )
 
     // ── Kinds ───────────────────────────────────────────────────────
 
@@ -453,6 +457,7 @@ export const create_dispatcher = ( {
             const repo = request.project ? new_project( request ) : find_repo( request.repo_key )
             const workspace = authorized( repo.path )
             if( user ) await refuse_powers( user, request, workspace, { count: true } )
+            refuse_account( user, request.account )
 
             // Live, never the catalog's cached kind: the folder may have gained or lost repos
             if( request.clone ) {
@@ -506,6 +511,7 @@ export const create_dispatcher = ( {
             const workspace = authorized( session_original_workspace( parent ) )
             // The parent's restricted mode is only the default: launch may pick regular as well
             if( user ) await refuse_powers( user, request, workspace, { count: true } )
+            refuse_account( user, request.account )
             const parent_mode = [ `sandbox`, `mudbox` ].find( name => parent.modifiers?.includes( name ) )
             const mode = request.mode || parent_mode || `regular`
 
@@ -565,7 +571,14 @@ export const create_dispatcher = ( {
         case `account`: {
             const session = load_exact( request.babysit_id, load )
             const workspace = authorized( session_original_workspace( session ) )
-            if( user && request.kind === `restart` ) await refuse_powers( user, request, workspace )
+            // A colleague's restart is checked as the launch it will really make: the stored
+            // switches, ports and mounts with the sheet's picks on top. A revoked grant refuses
+            // here, before the child closes a session that could never come back
+            if( user && request.kind === `restart` ) {
+                const effective = { ...stored_launch_options( session ), ...pick( request, [ `mode`, ...RESTART_SWITCHES, `ports`, `mounts` ] ) }
+                await refuse_powers( user, effective, workspace )
+            }
+            refuse_account( user, request.account )
             if( request.kind === `account` && !has_accounts( session.agent ) ) refuse( `${ session.agent } sessions have no subscription accounts` )
             // Options picked in the restart sheet; absent keys keep the session's own
             const options = request.kind === `restart` ? pick( request, [ `mode`, ...RESTART_SWITCHES, `ports`, `env_exclude`, `mounts`, `dns` ] ) : {}
@@ -688,7 +701,7 @@ export const create_dispatcher = ( {
 
         case `user_save`: {
             const { user: saved, was, invite } = save_user_profile( request.profile, { invite: request.invite === true, roots: roots(), guarded, store: users_store, now } )
-            const freeze_ops = saved.disabled && was && !was.disabled ? await disable_effects( saved.id ) : []
+            const freeze_ops = saved.disabled && was && !was.disabled ? await disable_ops( saved.id ) : []
             return {
                 message: was ? `Saved ${ saved.name }` : `Invited ${ saved.name }`,
                 // The plaintext invite rides only here: results are admin-only on the web
@@ -699,7 +712,7 @@ export const create_dispatcher = ( {
 
         case `user_disable`: {
             const { user: changed } = set_user_disabled( request.id, request.disabled, users_store )
-            const freeze_ops = request.disabled ? await disable_effects( changed.id ) : []
+            const freeze_ops = request.disabled ? await disable_ops( changed.id ) : []
             const frozen = freeze_ops.length ? `; freezing ${ freeze_ops.length } running session${ freeze_ops.length === 1 ? `` : `s` }` : ``
             return { message: request.disabled ? `Disabled ${ changed.name }${ frozen }` : `Enabled ${ changed.name }`, ref: { id: changed.id }, side_ops: freeze_ops }
         }
@@ -716,9 +729,10 @@ export const create_dispatcher = ( {
             const session = load_exact( request.babysit_id, load ) || refuse( `Session not found` )
             if( !session.clone_path || !existsSync( session.clone_path ) ) refuse( `That thread has no clone to merge from` )
             const source = authorized( session_original_workspace( session ) )
+            // users/<name>-<id tail>/: same-named colleagues never collide; the admin keeps users/admin/
             const owner = owner_of( session )
-            const slug = is_admin( owner ) ? ADMIN_ID : name_slug( find_user( owner, users_store )?.name, owner )
-            const fetched = merge( { clone: session.clone_path, source, slug } )
+            const namespace = user_namespace( owner, find_user( owner, users_store ) )
+            const fetched = merge( { clone: session.clone_path, source, namespace } )
             return { message: `Fetched ${ fetched.branch } into ${ fetched.ref } (${ fetched.commit })`, ref: { babysit_id: session.babysit_id, ref: fetched.ref, branch: fetched.ref.replace( /^refs\/heads\//, `` ) } }
         }
 

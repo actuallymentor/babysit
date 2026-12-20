@@ -11,9 +11,11 @@ import { AGENTS_DIR } from '../utils/paths.js'
 import { read_web_roots } from '../web_host/authorize.js'
 import { public_origin } from '../control/artifact.js'
 import { web_bridge_initialized } from '../web_bridge/bridge.js'
+import { disable_effects } from '../users/sessions.js'
 import { EMPTY_GRANTS, new_invite, new_user_id, read_users, write_users } from '../users/store.js'
 import { DEFAULT_ACCOUNT, list_claude_accounts } from './claude_accounts.js'
 import { form_menu } from './form.js'
+import { cmd_freeze } from './freeze.js'
 
 /*
  * `babysit web user list|add|edit|invite|disable|enable`: the admin's CLI for
@@ -275,6 +277,28 @@ export const find_target = ( users, target ) => {
     throw new Error( match.length ? `Several colleagues are named ${ target }; use the id` : `No colleague ${ target } (babysit web user list)` )
 }
 
+/**
+ * Stop a disabled colleague's work, as the web console does: queues paused,
+ * scheduled wakes cleared (src/users/sessions.js), and every running launch
+ * frozen right here (the CLI runs on the host). A launch that can't freeze
+ * (no container yet) is counted, never fatal.
+ * @param {string} id - Colleague id
+ * @param {Object} [seams] - `effects` (disable_effects), `freeze` (cmd_freeze)
+ * @returns {Promise<{ running: number, frozen: number }>}
+ */
+export const stop_colleague_work = async ( id, { effects = disable_effects, freeze = cmd_freeze } = {} ) => {
+    const running = await effects( id )
+    let frozen = 0
+    for( const { babysit_id } of running ) {
+        try {
+            if( await freeze( { verb: `freeze`, session_ids: [ babysit_id ] }, { print: () => {} } ) === 0 ) frozen += 1
+        } catch {
+            // Gone or not freezable yet; the disabled flag already stops anything new
+        }
+    }
+    return { running: running.length, frozen }
+}
+
 // One status word per colleague
 const status_of = ( user, now ) => user.disabled ? `disabled`
     : user.token_sha256 ? `active`
@@ -283,7 +307,7 @@ const status_of = ( user, now ) => user.disabled ? `disabled`
 /**
  * `babysit web user …`
  * @param {Object} cmd - From parse_web_user_args
- * @param {Object} [seams] - print, store ({ path, lock_dir }), choices, form, confirm, nested, initialized, origin, interactive, now
+ * @param {Object} [seams] - print, store ({ path, lock_dir }), choices, form, confirm, nested, initialized, stop_work, origin, interactive, now
  * @returns {Promise<number>} Exit code
  */
 export const cmd_web_user = async ( cmd, {
@@ -294,6 +318,7 @@ export const cmd_web_user = async ( cmd, {
     confirm = confirm_save,
     nested = nested_launch(),
     initialized = () => web_bridge_initialized(),
+    stop_work = stop_colleague_work,
     origin = () => public_origin(),
     interactive = Boolean( process.stdin.isTTY && process.stdout.isTTY ),
     now = Date.now,
@@ -319,9 +344,15 @@ export const cmd_web_user = async ( cmd, {
     if( action === `disable` || action === `enable` ) {
         const { id, name } = find_target( users, target )
         write_users( list => list.map( user => user.id === id ? { ...user, disabled: action === `disable` } : user ), store )
-        print( action === `disable`
-            ? `Disabled ${ name }: they can no longer sign in or start sessions.`
-            : `Enabled ${ name }.` )
+        if( action === `enable` ) {
+            print( `Enabled ${ name }. Paused queues and frozen sessions stay as they are.` )
+            return 0
+        }
+        // The same half as the web console's disable: their running work stops too
+        const { running, frozen } = await stop_work( id )
+        const sessions = count => `${ count } running session${ count === 1 ? `` : `s` }`
+        print( `Disabled ${ name }: they can no longer sign in or start sessions; queues paused, wakes cleared.` )
+        if( running ) print( `Froze ${ frozen } of ${ sessions( running ) }${ frozen < running ? `; close the rest with babysit close` : `` }.` )
         return 0
     }
 
@@ -329,8 +360,9 @@ export const cmd_web_user = async ( cmd, {
         const { id, name, disabled } = find_target( users, target )
         if( disabled ) throw new Error( `${ name } is disabled; babysit web user enable ${ id } first` )
         const { invite, invite_sha256, invite_expires_at } = new_invite( { now } )
-        write_users( list => list.map( user => user.id === id ? { ...user, invite_sha256, invite_expires_at } : user ), store )
-        print( `New invite for ${ name }; any earlier invite link stops working.` )
+        // The old sign-in key goes too, so a leaked key stops working at once
+        write_users( list => list.map( user => user.id === id ? { ...user, invite_sha256, invite_expires_at, token_sha256: null } : user ), store )
+        print( `New invite for ${ name }; their sign-in key and any earlier invite link stop working.` )
         invite_lines( invite, origin() ).forEach( line => print( line ) )
         return 0
     }

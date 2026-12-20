@@ -6,7 +6,7 @@ import { join } from 'path'
 
 import { add_ask, claim_deliveries, read_asks, repo_key_for, respond_ask } from '../src/asks/store.js'
 import { mutate_artifact_index } from '../src/artifacts/store.js'
-import { read_account_registry } from '../src/cli/claude_accounts.js'
+import { read_account_registry, save_account } from '../src/cli/claude_accounts.js'
 import { read_archived, archive_thread, schedule_wake } from '../src/threads/archive.js'
 import { read_thread_meta } from '../src/threads/journal.js'
 import { mutate_queue, read_queue } from '../src/threads/queue.js'
@@ -17,7 +17,8 @@ import { HOST_KINDS, USER_KINDS } from '../src/web_bridge/protocol.js'
 import { publish_host_file } from '../src/web_bridge/publish.js'
 import { normalize_grants, read_users, write_users } from '../src/users/store.js'
 import { create_dispatcher } from '../src/web_host/dispatcher.js'
-import { merge_branch_into_source, name_slug } from '../src/web_host/merge_branch.js'
+import { assert_live_launch } from '../src/web_host/fence.js'
+import { merge_branch_into_source, name_slug, user_namespace } from '../src/web_host/merge_branch.js'
 import { create_publisher } from '../src/web_host/publisher.js'
 import { read_prefs } from '../src/web_host/prefs.js'
 import { read_receipt } from '../src/web_host/receipts.js'
@@ -192,6 +193,45 @@ describe( `dispatcher grant checks`, () => {
         expect( read_thread_meta( `20261220-120000-aaaaaaaaaaaa`, { root: world.threads_root } ).owner ).toBe( ADA )
     } )
 
+    it( `applies the session cap with the shared counter: running launches only`, async () => {
+        const world = make_world( { users: [ { id: ADA, name: `Ada`, grants: { folders: [], session_cap: 1 } } ] } )
+        write_users( users => users.map( user => ( { ...user, grants: { ...user.grants, folders: [ world.repo ] } } ) ), { path: world.users_file, lock_dir: world.users_lock_dir } )
+        // Open per its record, tmux gone: does not count (start.js would not count it either)
+        world.sessions.push( { babysit_id: `ada-dead`, owner: ADA, expected_open: true, tmux_session: `t-dead` } )
+        world.send( { kind: `launch`, agent: `claude`, repo_key: repo_key_for( world.repo ), user: ADA }, 1 )
+        await world.settle()
+        expect( world.receipt( 1 ).state ).toBe( `done` )
+
+        world.live.add( `t-dead` )
+        world.send( { kind: `launch`, agent: `claude`, repo_key: repo_key_for( world.repo ), user: ADA }, 2 )
+        await world.settle()
+        expect( world.receipt( 2 ).message ).toContain( `limit of 1` )
+    } )
+
+    it( `refuses a restart the effective launch can't make, before any close is spawned`, async () => {
+        const world = make_world()
+        // Ada had adb when she launched; the admin revoked it since (her grants hold no devices)
+        world.sessions.push( { babysit_id: `ada-1`, agent: `claude`, original_pwd: world.repo, tmux_session: `t-ada`, owner: ADA, modifiers: [ `yolo`, `adb` ], agent_session_id: `conv` } )
+        world.live_state( `ada-1`, `e1` )
+
+        world.send( { kind: `restart`, babysit_id: `ada-1`, epoch: `e1`, user: ADA }, 1 )
+        world.send( { kind: `restart`, babysit_id: `ada-1`, epoch: `e1`, account: `work`, adb: false, user: ADA }, 2 )
+        world.send( { kind: `fork`, babysit_id: `ada-1`, epoch: `e1`, agent: `claude`, account: `work`, user: ADA }, 3 )
+        await world.settle()
+
+        expect( world.receipt( 1 ) ).toMatchObject( { state: `failed`, message: `No grant for adb devices` } )
+        expect( world.receipt( 2 ) ).toMatchObject( { state: `failed`, message: `No grant for the work login` } )
+        expect( world.receipt( 3 ) ).toMatchObject( { state: `failed`, message: `No grant for the work login` } )
+        expect( world.ops ).toEqual( [] )
+
+        // Turning the revoked switch off in the sheet, with a login she holds, restarts
+        save_account( `mine`, `sk-ant-oat01-${ `a`.repeat( 80 ) }`, { path: user_accounts_path( ADA, world.users_root ) } )
+        world.send( { kind: `restart`, babysit_id: `ada-1`, epoch: `e1`, adb: false, account: `mine`, user: ADA }, 4 )
+        await world.settle()
+        expect( world.receipt( 4 ).state ).toBe( `done` )
+        expect( world.ops ).toEqual( [ expect.objectContaining( { kind: `restart`, babysit_id: `ada-1`, account: `mine`, options: { adb: false } } ) ] )
+    } )
+
     it( `checks asks, artifacts and public links by their owner`, async () => {
         const world = make_world( { records } )
         const ask = add_ask( { repo: `/x`, thread_id: `ada-1`, babysit_id: `ada-1`, agent: `claude`, text: `Merge?`, owner: ADA }, { root: world.asks_root } )
@@ -326,6 +366,22 @@ describe( `user kinds`, () => {
         expect( read_users( { path: world.users_file } )[0].token_sha256 ).toBe( hash_web_token( `tok` ) )
     } )
 
+    it( `user_save with a new invite revokes the colleague's current key`, async () => {
+        const world = make_world()
+        write_users( users => users.map( user => user.id === ADA ? { ...user, token_sha256: hash_web_token( `leaked` ) } : user ), { path: world.users_file, lock_dir: world.users_lock_dir } )
+        world.send( { kind: `user_save`, profile: { id: ADA, name: `Ada Lovelace`, grants: { folders: [ world.repo ] } } }, 1 )
+        await world.settle()
+        // A plain edit keeps the key
+        expect( read_users( { path: world.users_file } ).find( user => user.id === ADA ).token_sha256 ).toBe( hash_web_token( `leaked` ) )
+
+        world.send( { kind: `user_save`, profile: { id: ADA, name: `Ada Lovelace`, grants: { folders: [ world.repo ] } }, invite: true }, 2 )
+        await world.settle()
+        expect( world.receipt( 2 ).ref.invite_url_path ).toMatch( /^\/invite#/ )
+        const ada = read_users( { path: world.users_file } ).find( user => user.id === ADA )
+        expect( ada.token_sha256 ).toBeNull()
+        expect( ada.invite_sha256 ).toMatch( /^[a-f0-9]{64}$/ )
+    } )
+
     it( `user_save edits grants and refuses folders outside the roots, links and guarded paths`, async () => {
         const world = make_world()
         mkdirSync( join( world.base, `elsewhere` ) )
@@ -377,6 +433,19 @@ describe( `user kinds`, () => {
         await world.settle()
         expect( world.receipt( 2 ).message ).toBe( `Enabled Ada Lovelace` )
         expect( world.ops ).toHaveLength( 1 )
+    } )
+
+    it( `freezes a colleague's running launch that has no monitor epoch yet`, async () => {
+        const world = make_world( { records: [ { babysit_id: `ada-new`, agent: `claude`, original_pwd: `/x`, tmux_session: `t-new`, owner: ADA, expected_open: true } ] } )
+        world.live.add( `t-new` )
+        world.send( { kind: `user_disable`, id: ADA, disabled: true }, 1 )
+        await world.settle()
+        expect( world.receipt( 1 ).message ).toBe( `Disabled Ada Lovelace; freezing 1 running session` )
+        // Fenced on the null epoch: the freeze still applies while none is published
+        expect( world.ops ).toEqual( [ expect.objectContaining( { kind: `freeze`, babysit_id: `ada-new`, epoch: null } ) ] )
+        // ...which the op's fence accepts while no epoch is published
+        const load = id => world.sessions.find( session => session.babysit_id === id )
+        expect( assert_live_launch( { babysit_id: `ada-new`, epoch: null }, { load, bridge_dir: world.bridge } ).babysit_id ).toBe( `ada-new` )
     } )
 
     it( `ready flags the owner's clone; others are refused`, async () => {
@@ -449,15 +518,15 @@ describe( `merge_branch`, () => {
         return { source, clone, marker }
     }
 
-    it( `fetches the clone's branch into users/<name>/<branch> without touching the source tree`, () => {
+    it( `fetches the clone's branch into users/<name>-<id tail>/<branch> without touching the source tree`, () => {
         const base = make_directory()
         const { source, clone, marker } = make_repos( base )
         const head_before = git( source, `rev-parse`, `HEAD` )
         const status_before = git( source, `status`, `--porcelain` )
 
-        const result = merge_branch_into_source( { clone, source, slug: name_slug( `Ada Lovelace` ) } )
+        const result = merge_branch_into_source( { clone, source, namespace: user_namespace( ADA, { name: `Ada Lovelace` } ) } )
 
-        expect( result.ref ).toBe( `refs/heads/users/ada-lovelace/feature/parser` )
+        expect( result.ref ).toBe( `refs/heads/users/ada-lovelace-00000a/feature/parser` )
         expect( git( source, `rev-parse`, result.ref ) ).toBe( git( clone, `rev-parse`, `HEAD` ) )
         expect( git( source, `rev-parse`, `HEAD` ) ).toBe( head_before )
         expect( git( source, `branch`, `--show-current` ) ).toBe( `main` )
@@ -477,16 +546,52 @@ describe( `merge_branch`, () => {
         await world.settle()
 
         expect( world.receipt( 1 ).message ).toBe( `Only the admin can do that` )
-        expect( world.receipt( 2 ) ).toMatchObject( { state: `done`, ref: { babysit_id: `ada-1`, ref: `refs/heads/users/ada-lovelace/feature/parser`, branch: `users/ada-lovelace/feature/parser` } } )
-        expect( world.receipt( 2 ).message ).toContain( `refs/heads/users/ada-lovelace/feature/parser` )
+        expect( world.receipt( 2 ) ).toMatchObject( { state: `done`, ref: { babysit_id: `ada-1`, ref: `refs/heads/users/ada-lovelace-00000a/feature/parser`, branch: `users/ada-lovelace-00000a/feature/parser` } } )
+        expect( world.receipt( 2 ).message ).toContain( `refs/heads/users/ada-lovelace-00000a/feature/parser` )
         expect( existsSync( marker ) ).toBe( false )
+    } )
+
+    it( `keeps same-named colleagues apart; the admin keeps users/admin`, () => {
+        expect( user_namespace( ADA, { name: `Ada Lovelace` } ) ).toBe( `ada-lovelace-00000a` )
+        expect( user_namespace( `u_00000000ffff`, { name: `Ada Lovelace` } ) ).toBe( `ada-lovelace-00ffff` )
+        // A deleted colleague still gets a unique folder
+        expect( user_namespace( ADA, null ) ).toBe( `user-00000a` )
+        expect( user_namespace( `admin`, null ) ).toBe( `admin` )
+        expect( user_namespace( undefined, null ) ).toBe( `admin` )
+    } )
+
+    it( `fast-forwards only: an admin fix-up on the users/ branch is never discarded`, () => {
+        const base = make_directory()
+        const { source, clone } = make_repos( base )
+        const first = merge_branch_into_source( { clone, source, namespace: `ada-00000a` } )
+
+        // The colleague goes on: a plain fast-forward
+        writeFileSync( join( clone, `more.js` ), `export {}\n` )
+        git( clone, `add`, `.` )
+        git( clone, `commit`, `-qm`, `more` )
+        expect( merge_branch_into_source( { clone, source, namespace: `ada-00000a` } ).commit ).toBe( git( clone, `rev-parse`, `--short`, `HEAD` ) )
+
+        // The admin fixes something up on the users/ branch (in a worktree), then she fetches again
+        const fixup = join( base, `fixup` )
+        git( source, `worktree`, `add`, `-q`, fixup, first.ref.replace( /^refs\/heads\//, `` ) )
+        writeFileSync( join( fixup, `fix.js` ), `export {}\n` )
+        git( fixup, `add`, `.` )
+        git( fixup, `commit`, `-qm`, `admin fix` )
+        const fixed = git( source, `rev-parse`, first.ref )
+        git( source, `worktree`, `remove`, `--force`, fixup )
+        writeFileSync( join( clone, `later.js` ), `export {}\n` )
+        git( clone, `add`, `.` )
+        git( clone, `commit`, `-qm`, `later` )
+
+        expect( () => merge_branch_into_source( { clone, source, namespace: `ada-00000a` } ) ).toThrow( `merge or delete that branch first` )
+        expect( git( source, `rev-parse`, first.ref ) ).toBe( fixed )
     } )
 
     it( `refuses a detached clone`, () => {
         const base = make_directory()
         const { source, clone } = make_repos( base )
         git( clone, `checkout`, `-q`, `--detach` )
-        expect( () => merge_branch_into_source( { clone, source, slug: `ada` } ) ).toThrow( `not on a branch` )
+        expect( () => merge_branch_into_source( { clone, source, namespace: `ada` } ) ).toThrow( `not on a branch` )
         expect( name_slug( `Élodie O'Brien` ) ).toBe( `elodie-o-brien` )
         expect( name_slug( `!!!`, `u_x` ) ).toBe( `u_x` )
     } )

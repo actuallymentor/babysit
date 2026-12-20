@@ -1,6 +1,8 @@
 import { list_stored_sessions } from '../sessions/store.js'
 import { read_web_roots } from '../web_host/authorize.js'
 import { launch_refusal } from '../users/grants.js'
+import { GIT_IDENTITY_NAMES } from '../utils/babysitrc.js'
+import { count_running_launches, live_tmux_names } from '../users/sessions.js'
 import { ADMIN_ID, USER_ID, find_user, is_admin, owner_of } from '../users/store.js'
 
 /*
@@ -10,25 +12,38 @@ import { ADMIN_ID, USER_ID, find_user, is_admin, owner_of } from '../users/store
  * Trusted colleagues: these are guard rails, not a sandbox.
  */
 
-// The web op child names the requesting user here (src/web_host, lane A1)
+// The web op child is told the requesting user here (src/web_host/spawn.js)
 export const WEB_USER_ENV = `BABYSIT_WEB_USER`
+
+/**
+ * Take the web user out of the environment, once, at the start of a web op.
+ * Removed so nothing the op starts (tmux server, monitor, later launches from
+ * inside it) inherits it and launches as that colleague by accident. The op
+ * hands the value on explicitly instead (`cmd.web_user`).
+ * @param {Object} [env=process.env] - Environment to take it from
+ * @returns {string} A colleague id, or `admin`
+ */
+export const take_web_user = ( env = process.env ) => {
+    const requested = env[ WEB_USER_ENV ]
+    delete env[ WEB_USER_ENV ]
+    return USER_ID.test( requested || `` ) ? requested : ADMIN_ID
+}
 
 /**
  * The owner of a launch. Resume, restart, recover and wake keep the stored
  * record's owner; a fork takes its parent's; a fresh launch is the web user's
- * when the web named a colleague, else the admin's (every CLI launch).
+ * when the web op named a colleague, else the admin's (every CLI launch).
  * @param {Object} [options]
  * @param {Object|null} [options.stored] - Record being resumed, restarted, recovered or woken
  * @param {Object|null} [options.fork] - Fork context from babysit fork (`owner` = the parent's)
- * @param {Object} [options.env=process.env] - Launcher environment
+ * @param {string|null} [options.requested] - The web op's user (take_web_user), never the environment
  * @returns {string} User id; `admin` for the admin
  */
-export const resolve_launch_owner = ( { stored = null, fork = null, env = process.env } = {} ) => {
+export const resolve_launch_owner = ( { stored = null, fork = null, requested = null } = {} ) => {
 
     if( stored ) return owner_of( stored )
     if( fork ) return owner_of( fork )
 
-    const requested = env[ WEB_USER_ENV ]
     return USER_ID.test( requested || `` ) ? requested : ADMIN_ID
 
 }
@@ -53,7 +68,9 @@ export const launch_user = ( owner, { find = find_user } = {} ) => {
 /**
  * A colleague's ~/.babysitrc filter: every rc variable they hold no grant for
  * stays out, and so does GH_TOKEN (Babysit gives colleagues no GitHub login).
- * Their own picks only ever add to it.
+ * Their own picks only ever add to it. Git identity names never appear: the
+ * container would unset them after its rc, and a colleague's come from their
+ * user record (src/docker/run.js, colleague_babysitrc).
  * @param {string[]} picked - env_exclude the launch resolved
  * @param {Object[]} groups - ~/.babysitrc groups (names only)
  * @param {Object} user - The colleague
@@ -62,7 +79,7 @@ export const launch_user = ( owner, { find = find_user } = {} ) => {
 export const colleague_env_exclude = ( picked, groups, user ) => {
 
     const ungranted = groups.flatMap( ( { keys } ) => keys ).filter( key => !user.grants.rc_names.includes( key ) )
-    return [ ...new Set( [ ...picked, ...ungranted, `GH_TOKEN` ] ) ]
+    return [ ...new Set( [ ...picked, ...ungranted, `GH_TOKEN` ] ) ].filter( name => !GIT_IDENTITY_NAMES.includes( name ) )
 
 }
 
@@ -76,22 +93,11 @@ export const writable_mount_names = user => user
     : null
 
 /**
- * A colleague's live launches: open records they own, this launch's own
- * predecessor left out (a restart replaces it).
- * @param {Object} user - The colleague
- * @param {Object} [options]
- * @param {string|null} [options.except] - babysit_id being resumed or restarted
- * @param {Object[]} [options.sessions] - Stored records
- * @returns {number}
- */
-export const live_sessions_of = ( user, { except = null, sessions = list_stored_sessions() } = {} ) => sessions
-    .filter( session => session.expected_open && owner_of( session ) === user.id && session.babysit_id !== except )
-    .length
-
-/**
  * The one grant check of a colleague's launch, on the fully resolved launch:
  * stored switches, presets, mounts, env and ports already applied. A revoked
  * grant refuses (resume and restart included) instead of dropping the switch.
+ * The session cap counts running launches exactly as the dispatcher does
+ * (src/users/sessions.js), this launch's own predecessor left out.
  * @param {Object} launch
  * @param {Object} launch.user - The colleague
  * @param {Object} launch.mode - Resolved mode
@@ -100,12 +106,13 @@ export const live_sessions_of = ( user, { except = null, sessions = list_stored_
  * @param {string} launch.workspace_real - Realpath of the original workspace
  * @param {string} launch.kind - repo, workspace or folder
  * @param {string|null} [launch.except] - Record this launch replaces
- * @param {Object} [seams] - `roots` (read_web_roots), `sessions` (stored records)
- * @returns {string|null} Refusal, safe to show
+ * @param {Object} [seams] - `roots` (read_web_roots), `sessions` (stored records), `live_tmux` (live tmux names)
+ * @returns {Promise<string|null>} Refusal, safe to show
  */
-export const colleague_launch_refusal = ( { user, mode, ports = [], mounts = [], workspace_real, kind, except = null }, {
+export const colleague_launch_refusal = async ( { user, mode, ports = [], mounts = [], workspace_real, kind, except = null }, {
     roots = () => read_web_roots().roots,
     sessions = list_stored_sessions,
+    live_tmux = live_tmux_names,
 } = {} ) => {
 
     // Colleagues work in their own clone of a repo; a workspace folder can't be cloned yet
@@ -119,7 +126,7 @@ export const colleague_launch_refusal = ( { user, mode, ports = [], mounts = [],
         mounts,
         workspace_real,
         roots: roots(),
-        live_sessions: live_sessions_of( user, { except, sessions: sessions() } ),
+        live_sessions: await count_running_launches( user.id, { except, sessions, live_tmux } ),
     } )
 
 }

@@ -20,6 +20,7 @@ import { join } from 'path'
 import { create_web_bridge, launch_flag, open_web_bridge, web_bridge_initialized } from '../src/web_bridge/bridge.js'
 import { add_api_key, list_api_keys, remove_api_key } from '../src/web_bridge/api_keys.js'
 import { initialize_web_bridge } from '../src/web_bridge/init.js'
+import { users_path, write_users } from '../src/users/store.js'
 import { BridgeStore } from '../web/server/bridge.js'
 
 const temporary_directories = []
@@ -195,6 +196,7 @@ describe( `per-session web bridge`, () => {
         const ada = `u_00000000000a`
         const ben = `u_00000000000b`
         const { bridge, directory, sent } = setup( { session: { ...make_session(), owner: ada } } )
+        write_users( () => [ { id: ada, name: `Ada` }, { id: ben, name: `Ben` } ], { path: users_path( directory ), lock_dir: join( directory, `locks` ) } )
         await bridge.publish( { output: `ready`, activity: `idle` } )
 
         const request_id = n => `123e4567-e89b-12d3-a456-42661417400${ n }`
@@ -210,6 +212,30 @@ describe( `per-session web bridge`, () => {
             await bridge.process_requests()
         }
         expect( sent ).toHaveLength( 3 )
+    } )
+
+    it( `refuses the owner's own request once she is disabled or removed`, async () => {
+        const ada = `u_00000000000a`
+        const { bridge, directory, sent } = setup( { session: { ...make_session(), owner: ada } } )
+        const store = { path: users_path( directory ), lock_dir: join( directory, `locks` ) }
+        await bridge.publish( { output: `ready`, activity: `idle` } )
+        const request_id = n => `123e4567-e89b-12d3-a456-42661417400${ n }`
+
+        write_users( () => [ { id: ada, name: `Ada`, disabled: true } ], store )
+        write_request( directory, make_request( { user: ada, request_id: request_id( 1 ) } ) )
+        await bridge.process_requests()
+        expect( read_state( directory, bridge ).results.at( -1 ) ).toMatchObject( { status: `rejected`, message: `This account is disabled` } )
+
+        write_users( () => [], store )
+        write_request( directory, make_request( { user: ada, request_id: request_id( 2 ) } ) )
+        await bridge.process_requests()
+        expect( read_state( directory, bridge ).results.at( -1 ) ).toMatchObject( { status: `rejected`, message: `Unknown account; sign in again` } )
+        expect( sent ).toEqual( [] )
+
+        // The admin still types on her launch
+        write_request( directory, make_request( { user: `admin`, request_id: request_id( 3 ) } ) )
+        await bridge.process_requests()
+        expect( sent ).toHaveLength( 1 )
     } )
 
     it( `refuses a colleague on an admin launch (missing owner never matches a colleague)`, async () => {
