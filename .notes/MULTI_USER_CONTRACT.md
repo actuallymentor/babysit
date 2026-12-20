@@ -34,3 +34,16 @@ Threat model: trusted colleagues. Guards stop accidents and keep powerful tools 
   - `launch_refusal( user, mode )` → null or a message. Checks after resolution in `start.js` right before Docker.
 - Sub-user launch profile (applied in start.js / docker run when owner ≠ admin): no host runtime, no docker, no read-transcripts; devices/ports/env/mounts ⊆ grants (mount bound read-only unless grant writable); workspace realpath under `grants.folders ∩ web.roots` (repos only); regular mode forces clone with `pull: false`, no chmod fix, `/original:ro`; `env_exclude` = every rc name not granted + `GH_TOKEN`; `include_host_preferences: false`; `~/.agents:ro`; `GIT_AUTHOR_*`/`GIT_COMMITTER_*` from user record; credentials only granted/own logins; state volumes `state_volume( agent, owner )` (admin keeps legacy names); session cap counts live launches.
 - Sub-user prompt lines: `~/.agents` read-only; "Babysit gives you no GitHub credentials. You can push only if the repo's own local .env files hold a GitHub token. Otherwise commit to your branch and mark it ready to merge."
+
+## Published state (host → web)
+- Monitor state file adds `owner` (missing = admin). Fleet session entries add `owner`. Thread docs add `owner`.
+- `results.json` entries add `user` (requester). Asks add `owner` (asking thread's owner). Artifact index entries add `owner`.
+- Prefs: admin keeps `state/host/prefs.json`; colleague prefs publish to `state/host/prefs-<user_id>.json`. Notify levels live inside each user's prefs.
+- `state/host/users.json` is NOT published: the web reads `access/users.json` directly (read-only mount) and strips hashes before sending anything to a browser.
+
+## Web API (server → app)
+- `GET /api/me` → `{ role, user: { id, name, admin, grants } }` (admin: `grants: null`).
+- `GET /api/users` (admin only) → `{ users: [ { id, name, disabled, invited, invite_expires_at, git_name, git_email, grants } ] }` (no hashes).
+- `POST /api/invite` `{ invite, token }` (no cookie): web hashes both, writes host `user_accept`, waits ≤10 s for users.json to show the token hash, then sets the login cookie. The browser generated `token` and shows it once.
+- Everything else unchanged; host kinds keep going through `POST /api/host`. The server stamps `user` on every request it writes and filters every read by `visible( user, owner )`.
+- `user_save` result (`results.json`, only visible to admin) carries `{ id, invite_url_path }` when an invite was made: `/invite#<invite>` (the plaintext invite rides only in this admin-only result).
