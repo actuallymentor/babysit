@@ -2,7 +2,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, re
 import { basename, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 // ACTIONS: monitor actions (watch shortcuts + summarize), one list shared with the monitor
-import { ACTIONS, ATTACHMENT_MAX_BYTES, HOST_REQUEST_FILE, IDENTIFIER, MAX_TEXT_BYTES, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_MAX_TOTAL_BYTES, UPLOAD_TTL_MS, host_request_name, is_key, monitor_request_name, normalize_question, setting_label, validate_host_request, validate_monitor_request } from './protocol.js'
+import { ACTIONS, ATTACHMENT_MAX_BYTES, HOST_REQUEST_FILE, IDENTIFIER, MAX_TEXT_BYTES, MOUNT_NAME, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_MAX_TOTAL_BYTES, UPLOAD_TTL_MS, host_request_name, is_key, monitor_request_name, normalize_question, setting_label, validate_host_request, validate_monitor_request } from './protocol.js'
 import { log } from 'mentie'
 import { compute_views } from './views.js'
 
@@ -49,7 +49,7 @@ const normalize_launch = raw => {
         dns: typeof raw.dns === `string` && /^[a-z-]{1,20}$/.test( raw.dns ) ? raw.dns : null,
         env_exclude: strings( raw.env_exclude, 256, /^[A-Za-z_][A-Za-z0-9_]{0,127}$/ ),
         env_known: strings( raw.env_known, 512, /^[A-Za-z_][A-Za-z0-9_]{0,127}$/ ),
-        mounts: strings( raw.mounts, 16, /^[a-z0-9][a-z0-9_-]{0,31}$/ ),
+        mounts: strings( raw.mounts, 16, MOUNT_NAME ),
     }
 }
 

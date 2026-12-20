@@ -317,6 +317,11 @@ export const cmd_resume = async ( cmd, options = {} ) => {
                 throw new Error( `--read-transcripts cannot be applied to an already-running session; use babysit restart ${ session.babysit_id } to add it.` )
             }
 
+            // Named mounts are container binds, fixed at start
+            if( Array.isArray( flags.mounts ) ) {
+                throw new Error( `--mounts cannot be applied to an already-running session; use babysit restart ${ session.babysit_id } (or the web's Restart sheet) to change them.` )
+            }
+
             // The running container already sourced its ~/.babysitrc
             if( flags.env_exclude ) {
                 throw new Error( `--env-exclude cannot be applied to an already-running session; use babysit restart ${ session.babysit_id } to pick variables.` )

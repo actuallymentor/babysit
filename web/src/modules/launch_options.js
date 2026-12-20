@@ -187,6 +187,9 @@ export const toggle_group = ( group, env_exclude, groups ) => {
 
 // ── Named host mounts ───────────────────────────────────────────────
 
+/** Mounts on offer: only from a dispatcher that takes the `mounts` key (older ones refuse it). */
+export const mounts_of = fleet => fleet?.host_features?.includes( `mounts` ) ? fleet.mounts || [] : []
+
 /** Flip one mount by name; unknown (null) starts from none. */
 export const toggle_mount = ( name, mounts ) => {
     const current = Array.isArray( mounts ) ? mounts : []

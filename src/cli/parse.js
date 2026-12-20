@@ -5,7 +5,7 @@ import { normalise_port_mappings } from '../docker/ports.js'
 import { normalise_dns } from '../docker/dns.js'
 import { SHELLS } from './shell_init.js'
 import { normalise_env_exclude } from '../utils/babysitrc.js'
-import { normalise_mount_names } from '../mounts/store.js'
+import { normalise_mount_names } from '../mounts/names.js'
 import { parse_queue_args } from './queue_args.js'
 import { parse_share_args } from './share_args.js'
 import { UNSAFE_NAME } from '../web_bridge/protocol.js'
@@ -236,6 +236,11 @@ export const parse_args = ( argv ) => {
     if( verb === `mounts` ) {
         const [ , mount_verb = `list`, ...rest ] = positionals.map( String )
         if( !MOUNT_VERBS.includes( mount_verb ) ) throw new Error( `Unknown mounts command: ${ mount_verb }` )
+
+        // Strict: a mistyped `--readonly` must not quietly add a writable mount
+        const allowed = new Set( [ ...HELP_TOKENS, ...mount_verb === `add` ? [ `--read-only` ] : [] ] )
+        const unexpected = prepared.slice( 1 ).filter( argument => argument.startsWith( `-` ) && !allowed.has( argument ) )
+        if( unexpected.length ) throw new Error( `Unknown mounts argument: ${ unexpected[0] }` )
         if( !flags.help ) {
             const arity = { list: [ 0, 0 ], add: [ 2, 3 ], remove: [ 1, 1 ] }[ mount_verb ]
             if( rest.length < arity[0] || rest.length > arity[1] ) throw new Error( `Usage: babysit mounts ${ { list: `[list]`, add: `add NAME HOST_PATH [CONTAINER_PATH] [--read-only]`, remove: `remove NAME` }[ mount_verb ] }` )

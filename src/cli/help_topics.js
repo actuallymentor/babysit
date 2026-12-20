@@ -624,9 +624,11 @@ mounted on the host). Stored as mounts: in ~/.babysitrc.yaml, which no container
 sees; add and remove refuse inside a session, so agents can pick names but
 never define a folder. CONTAINER_PATH defaults to /mnt/NAME.
 
-Sources are checked on their realpath at every start and may not hold
-~/.babysit, ~/.babysitrc.yaml or the Docker socket. Resume, restart, recovery
-and forks keep the names; one that has vanished is dropped with a warning.
+Sources are stored as their realpath and re-checked at every start: still the
+same folder (no symlink swapped in), still mounted when on a share, and never
+holding ~/.babysit, ~/.babysitrc(.yaml), the web bridge or a Docker socket.
+Resume, restart, recovery and forks ask for the same names again; one that
+can't bind is skipped with a warning. --mudbox binds them read-only.
 
 Examples:
   babysit mounts add nas /mnt/nas

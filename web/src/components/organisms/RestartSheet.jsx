@@ -8,7 +8,7 @@ import { Switch } from '../atoms/Switch.jsx'
 import { LaunchOptions } from '../molecules/LaunchOptions.jsx'
 import { launch_ref } from '../../modules/data.js'
 import { AGENT_NAMES, shortcut_hint } from '../../modules/format.js'
-import { options_of_session, request_fields, summary_of } from '../../modules/launch_options.js'
+import { mounts_of, options_of_session, request_fields, summary_of } from '../../modules/launch_options.js'
 import { host, set_ui, toast } from '../../modules/store.js'
 import { display_name, use_model } from '../../modules/triage.js'
 
@@ -117,7 +117,7 @@ export function RestartSheet( { session } ) {
                 </div>
             </Fixed>
 
-            <LaunchOptions accounts={ accounts } agent={ session.agent } change={ set_options } env_groups={ fleet?.env_groups || [] } mounts={ fleet?.mounts || [] } options={ options } restart />
+            <LaunchOptions accounts={ accounts } agent={ session.agent } change={ set_options } env_groups={ fleet?.env_groups || [] } mounts={ mounts_of( fleet ) } options={ options } restart />
 
             <Switch change={ set_resume_work } checked={ resume_work } hint="Nudge it to finish unfinished work once it is back" label="Continue after restart" />
 

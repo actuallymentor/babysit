@@ -9,7 +9,9 @@ import { is_host_session } from '../sessions/store.js'
  *   target has `docker` (host daemon) → sender runs on the host or has `docker`
  *   target holds a device (adb, ios…) → sender runs on the host or holds that device
  *   target reads every transcript     → sender runs on the host or has `read-transcripts`
- *   target binds named host mounts    → sender runs on the host or binds every one of them
+ *   target binds named host mounts    → sender runs on the host or binds every one of those folders,
+ *                                       writable where the target's is (folder ids, not names,
+ *                                       since a person may redefine a name)
  *   target runs YOLO                  → sender runs YOLO
  *
  * YOLO is the `yolo` modifier or an approval bypass passed straight to the
@@ -41,6 +43,12 @@ export const stored_approval_bypass = ( record, { legacy_fail_closed = false } =
 
 }
 
+// Named mount grants: `{ id, readonly }` per bound folder. An unclear access level
+// reads as less for a sender and as more for a target (both fail closed)
+const grants_of = ( record, target ) => Array.isArray( record?.mount_grants )
+    ? record.mount_grants.filter( grant => typeof grant?.id === `string` ).map( ( { id, readonly } ) => ( { id, readonly: target ? readonly === true : readonly !== false } ) )
+    : []
+
 // YOLO: the modifier or a passthrough approval bypass
 const runs_yolo = ( record, legacy_fail_closed ) => Boolean( record?.modifiers?.includes( `yolo` ) )
     || stored_approval_bypass( record, { legacy_fail_closed } )
@@ -52,14 +60,14 @@ const runs_yolo = ( record, legacy_fail_closed ) => Boolean( record?.modifiers?.
  * @param {Object|null} record - Stored session record
  * @param {Object} [options]
  * @param {boolean} [options.target=false] - Reading the receiving side (legacy records fail closed)
- * @returns {{ host: boolean, docker: boolean, transcripts: boolean, yolo: boolean, mounts: string[], adb: boolean, ios: boolean, mac: boolean, windows: boolean }}
+ * @returns {{ host: boolean, docker: boolean, transcripts: boolean, yolo: boolean, mounts: { id: string, readonly: boolean }[], adb: boolean, ios: boolean, mac: boolean, windows: boolean }}
  */
 export const privilege_of = ( record, { target = false } = {} ) => ( {
     host: is_host_session( record ),
     docker: Boolean( record?.modifiers?.includes( `docker` ) ),
     transcripts: Boolean( record?.modifiers?.includes( `read-transcripts` ) ),
     yolo: runs_yolo( record, target ),
-    mounts: Array.isArray( record?.mounts ) ? record.mounts.filter( name => typeof name === `string` ) : [],
+    mounts: grants_of( record, target ),
     ...Object.fromEntries( DEVICE_NAMES.map( name => [ name, Boolean( record?.modifiers?.includes( name ) ) ] ) ),
 } )
 
@@ -85,9 +93,10 @@ export const message_refusal = ( sender_priv, target_record ) => {
     // Every thread's history: a sender without it must not get it read on its behalf
     if( target.transcripts && !holds( `host` ) && !holds( `transcripts` ) ) return `transcripts`
 
-    // Host folders the sender cannot reach must not be worked on its behalf
+    // Host folders the sender cannot reach (or only read) must not be worked on its behalf
     const sender_mounts = Array.isArray( sender_priv?.mounts ) ? sender_priv.mounts : []
-    if( !holds( `host` ) && target.mounts.some( name => !sender_mounts.includes( name ) ) ) return `mounts`
+    const covered = grant => sender_mounts.some( held => held?.id === grant.id && ( grant.readonly || held.readonly === false ) )
+    if( !holds( `host` ) && !target.mounts.every( covered ) ) return `mounts`
 
     if( target.yolo && !holds( `yolo` ) ) return `yolo`
     return null

@@ -90,6 +90,7 @@ import { require_transcripts, transcript_mounts } from '../sessions/transcript_a
 import { default_env_exclude, filter_babysitrc, read_babysitrc_groups } from '../utils/babysitrc.js'
 import { resolve_dns } from '../docker/dns.js'
 import { requested_mounts, resolve_mounts } from '../mounts/store.js'
+import { detect_mode } from '../utils/platform.js'
 import { acquire_session_lock, get_boot_id, get_process_identity } from '../sessions/lock.js'
 import { session_lock_key, recovery_arguments, workspace_config_hash, docker_identity, container_image } from '../sessions/recovery.js'
 import { create_launch_channel } from '../sessions/launch_channel.js'
@@ -1376,9 +1377,18 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     mode.env_exclude = resolve_env_exclude( flags, { stored: stored_resume_session, fork: cmd.fork, groups: rc_groups } )
     // Resume, restart, recovery and forks keep the session's resolvers unless --dns says otherwise
     mode.dns = resolve_dns( flags, { stored: stored_resume_session, fork: cmd.fork } )
-    // Named host mounts: picked names must all bind; inherited ones that no longer can are dropped
+    // Named host mounts: picked names must all bind; inherited ones that no longer can are dropped.
+    // A sandbox stays empty unless asked: a fork into one leaves the parent's mounts behind
     const wanted_mounts = requested_mounts( flags, { stored: stored_resume_session, fork: cmd.fork } )
-    mode.host_mounts = mode.host ? [] : resolve_mounts( wanted_mounts.names, { explicit: wanted_mounts.explicit, warn: message => log.warn( message ) } )
+    if( mode.sandbox && !wanted_mounts.explicit ) wanted_mounts.names = []
+    mode.mounts_wanted = mode.host ? [] : wanted_mounts.names
+    mode.host_mounts = mode.host ? [] : resolve_mounts( mode.mounts_wanted, {
+        explicit: wanted_mounts.explicit,
+        nested: detect_mode() === `container` || process.env.BABYSIT_DOCKER === `1` || Boolean( process.env.BABYSIT_HOST_WORKSPACE ),
+        warn: message => log.warn( message ),
+    } )
+        // Mudbox is read-only all the way down
+        .map( mount => mode.mudbox ? { ...mount, readonly: true } : mount )
     const exclude_warning = env_exclude_warning( flags, { env_picks: cmd.env_picks, groups: rc_groups, host: mode.host } )
     if( exclude_warning ) log.warn( exclude_warning )
     // Host-side discovery (credentials, Claude login) never sees excluded variables
@@ -1642,8 +1652,12 @@ async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         approval_bypass,
         monitor_token,
         ports: flags.ports || [],
-        // Names only: definitions stay in ~/.babysitrc.yaml and are re-checked every start
+        // Names only: definitions stay in ~/.babysitrc.yaml and are re-checked every start.
+        // `mounts` is what this start binds, `mounts_wanted` what the next one asks for again,
+        // `mount_grants` what thread privilege compares (path-free folder ids + access)
         mounts: mode.host_mounts.map( mount => mount.name ),
+        mounts_wanted: mode.mounts_wanted,
+        mount_grants: mode.host_mounts.map( ( { grant, readonly } ) => ( { id: grant, readonly } ) ),
         container_name,
         status: `preparing`,
         resumed_from: stored_resume_session?.babysit_id || null,
@@ -1961,6 +1975,13 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
     // Remote machine secrets exist only for --mac / --windows / --devices sessions
     const remote_mounts = Object.values( REMOTE_KINDS ).filter( kind => mode[ kind.name ] ).flatMap( kind => setup_remote_credentials( kind ) )
     const all_creds_mounts = [ ...github_cli_mounts, ...rc_mounts, ...remote_mounts, ...launch.credentials.mounts, ...fork_launch?.mounts || [] ]
+
+    // Named mounts once more, right before Docker binds them: the workspace is
+    // final now, and anything swapped in since the first check refuses the start
+    if( mode.host_mounts.length ) {
+        const rechecked = resolve_mounts( mode.host_mounts.map( mount => mount.name ), { workspaces: [ workspace, launch.original_mount ] } )
+        if( rechecked.some( ( mount, index ) => mount.grant !== mode.host_mounts[ index ].grant ) ) throw new Error( `A named mount changed during the launch; start again` )
+    }
 
     launch.startup_status?.set( `preparing container` )
     const prepared_launch = await time_phase( `main container preparation`, () => seams.prepare_docker_launch( {

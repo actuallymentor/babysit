@@ -10,7 +10,7 @@ import { LaunchOptions } from '../molecules/LaunchOptions.jsx'
 import { use_menu_keys } from '../molecules/Popover.jsx'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, new_request_id } from '../../modules/data.js'
 import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
-import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, default_of, effort_segments, launch_defaults, legacy_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
+import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, default_of, effort_segments, launch_defaults, legacy_fields, mounts_of, options_of_session, request_fields } from '../../modules/launch_options.js'
 import { group_members, group_title, use_model } from '../../modules/triage.js'
 import { AGENT_NAMES, ago, prompt_hint, shortcut_hint } from '../../modules/format.js'
 
@@ -1355,7 +1355,7 @@ export function NewThreadSheet( { prefill } ) {
             </MessageBox>
 
             { /* Switches as chips, always in view; name, preset and rarer flags behind Advanced */ }
-            <LaunchOptions accounts={ accounts } agent={ agent } change={ set_options } env_groups={ fleet.env_groups } lead={ lead } mounts={ fleet.mounts || [] } lead_summary={ lead_summary } no_clone={ no_clone } options={ options } rich={ rich } />
+            <LaunchOptions accounts={ accounts } agent={ agent } change={ set_options } env_groups={ fleet.env_groups } lead={ lead } mounts={ mounts_of( fleet ) } lead_summary={ lead_summary } no_clone={ no_clone } options={ options } rich={ rich } />
 
             <Footer>
                 { /* Only a problem with the message is announced (it wraps); the repo path is not a live region */ }

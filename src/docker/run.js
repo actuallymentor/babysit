@@ -667,12 +667,13 @@ export const build_docker_command_args = ( options ) => {
     }
     if( transcript_mounts.length ) flags.push( `-e`, `${ TRANSCRIPTS_ENV }=${ TRANSCRIPTS_CONTAINER_ROOT }` )
     // The archives are the launcher's, 0700: without a workspace bind the entrypoint has no other owner to match
-    if( transcript_mounts.length && process.getuid ) flags.push( `-e`, `BABYSIT_HOST_UID=${ process.getuid() }`, `-e`, `BABYSIT_HOST_GID=${ process.getgid() }` )
+    if( ( transcript_mounts.length || host_mounts.length ) && process.getuid ) flags.push( `-e`, `BABYSIT_HOST_UID=${ process.getuid() }`, `-e`, `BABYSIT_HOST_GID=${ process.getgid() }` )
 
-    // Named host mounts (babysit mounts). --mount, not -v: a source that vanished
-    // (an unmounted share) fails the start instead of Docker creating it as root
+    // Named host mounts (babysit mounts): host paths as checked, never remapped.
+    // --mount, not -v: a source that vanished fails the start instead of Docker
+    // creating it as root
     for( const { source, target, readonly } of host_mounts ) {
-        flags.push( `--mount`, `type=bind,source=${ resolve_workspace_mount_source( source ) },target=${ target }${ readonly ? `,readonly` : `` }` )
+        flags.push( `--mount`, `type=bind,source=${ source },target=${ target }${ readonly ? `,readonly` : `` }` )
     }
 
     // Mount ~/.agents read-write so agents can persist memories, skills, and

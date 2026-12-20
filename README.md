@@ -131,15 +131,19 @@ babysit claude --mounts nas,media                # or the chips in the web's New
 ```
 
 - Defined **on the host only**: stored as `mounts:` in `~/.babysitrc.yaml` (hand-editable), which no container sees. `babysit mounts add|remove` refuses inside a session; a project `babysit.yaml` `mounts:` is ignored. Launches and the web only pick names
-- Source: an existing folder, checked on its realpath at every start; never `/`, anything holding `~/.babysit`, `~/.babysitrc.yaml` or the Docker socket. Target: default `/mnt/NAME`; not under `/workspace`, `/home`, `/etc`, `/usr` or other system paths; no overlaps
-- Bound with `docker --mount`: an unmounted share fails the start instead of Docker creating an empty folder. Resume, restart, recovery and forks keep the names; a mount that has vanished since is dropped with a warning
-- Thread messages: a session may only message one whose mounts it also binds. Not for `--host` (it already sees every folder)
+- Source: an existing folder, stored as its realpath; never `/`, nor anything holding `~/.babysit`, `~/.babysitrc(.yaml)`, the web bridge or a Docker socket. Sources and targets may not overlap. Target: default `/mnt/NAME`; not under `/workspace`, `/home`, `/etc`, `/usr` or other system paths
+- Every start re-checks: the source still resolves to itself (a symlink swapped in is refused), and a source on a share (`mountpoint`, recorded by `add`) is still mounted, so an unmounted share never binds the empty local folder. Checked again right before `docker create`
+- Resume, restart, recovery and forks ask for the same names again; one that can't bind now is skipped with a warning and comes back once it can. An explicit pick that can't bind refuses the start (a web restart refuses before closing)
+- `--mudbox` binds them read-only; a fork into `--sandbox` leaves them behind unless `--mounts` asks. Never from a nested (`--docker`) launch, `--host`, or a workspace that holds Babysit's config (e.g. launched from `~`)
+- Thread messages: a session may only message one whose folders it also binds, writable where the target's are
 
 ```yaml
 mounts:
     nas: /mnt/nas                       # shorthand
-    media: { source: /srv/media, target: /data, readonly: true }
+    media: { source: /srv/media, target: /data, readonly: true, mountpoint: /srv/media }
 ```
+
+A share remounted while a session runs is not visible inside it until a restart.
 
 ### Host mode (experimental)
 
