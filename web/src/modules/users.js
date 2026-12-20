@@ -154,6 +154,11 @@ export const random_token = ( bytes = 32 ) => {
 
 const INVITE_KEY = `babysit-invite`
 
+// The key this browser made for the kept invite: same tab, same lifetime. A
+// refresh during a slow accept must send the same key, since the host may
+// already have bound the invite to it.
+const INVITE_TOKEN_KEY = `babysit-invite-key`
+
 /**
  * Read the invite from `/invite#<invite>` and wipe it from the address bar
  * (and history), so it never lingers in a screenshot or a synced tab. This
@@ -168,6 +173,8 @@ export const take_invite = ( where = window.location, history = window.history, 
     const from_hash = decodeURIComponent( where.hash.replace( /^#/, `` ) )
     if( where.hash ) history.replaceState( null, ``, where.pathname )
     if( INVITE.test( from_hash ) ) {
+        // A different invite gets a fresh key
+        if( storage.getItem( INVITE_KEY ) !== from_hash ) storage.removeItem( INVITE_TOKEN_KEY )
         storage.setItem( INVITE_KEY, from_hash )
         return from_hash
     }
@@ -175,8 +182,25 @@ export const take_invite = ( where = window.location, history = window.history, 
     return INVITE.test( kept ) ? kept : null
 }
 
-/** Accepted: this tab forgets the invite. */
-export const forget_invite = ( storage = window.sessionStorage ) => storage.removeItem( INVITE_KEY )
+/**
+ * The key for the kept invite: made once in this browser, then kept beside
+ * the invite so a refresh shows (and sends) the same one.
+ * @param {Storage} [storage=window.sessionStorage]
+ * @returns {string}
+ */
+export const invite_token = ( storage = window.sessionStorage ) => {
+    const kept = storage.getItem( INVITE_TOKEN_KEY ) || ``
+    if( /^[A-Za-z0-9_-]{43}$/.test( kept ) ) return kept
+    const token = random_token()
+    storage.setItem( INVITE_TOKEN_KEY, token )
+    return token
+}
+
+/** Accepted: this tab forgets the invite and its key. */
+export const forget_invite = ( storage = window.sessionStorage ) => {
+    storage.removeItem( INVITE_KEY )
+    storage.removeItem( INVITE_TOKEN_KEY )
+}
 
 // ── Admin console ───────────────────────────────────────────────────
 

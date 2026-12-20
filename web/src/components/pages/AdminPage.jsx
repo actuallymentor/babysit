@@ -136,7 +136,7 @@ export function AdminPage() {
     }
 
     const reset_invite = async user => {
-        const ok = await confirm( { title: `New invite for ${ user.name }?`, body: `Makes a fresh one-time link. When they open it, their browser makes a new key and the old one stops working.`, action: `Make invite` } )
+        const ok = await confirm( { title: `New invite for ${ user.name }?`, body: `Makes a fresh one-time link. Their current key stops working right away; opening the link makes them a new one.`, action: `Make invite` } )
         if( !ok ) return
         const operation = host_op( `user_save`, user_request( user_form( user ), { invite: true } ) )
         try {

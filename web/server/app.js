@@ -425,7 +425,12 @@ const api_route = async ( request, response, pathname, stores, config ) => {
         const key_identity = api_keys.authenticate( bearer )
         if( !key_identity ) return json( response, 401, { error: `Invalid API key` } )
         if( request.method !== `GET` ) return json( response, 403, { error: `API keys are read-only` } )
-        return read_route( request, response, pathname, key_identity, { access, view: scope( bridge, key_identity ), hub, revalidate: () => !!api_keys.authenticate( bearer ) } )
+        // Streams re-read the key every tick: a removed key ends them
+        const revalidate = () => {
+            const current = api_keys.authenticate( bearer )
+            return current ? scope( bridge, current ) : null
+        }
+        return read_route( request, response, pathname, key_identity, { access, view: scope( bridge, key_identity ), hub, revalidate } )
     }
 
     if( request.method === `POST` && !valid_unsafe_origin( request, config ) ) return json( response, 403, { error: `Origin is not allowed` } )
@@ -472,8 +477,12 @@ const api_route = async ( request, response, pathname, stores, config ) => {
     const view = scope( bridge, identity )
 
     if( request.method === `GET` ) {
-        // Streams re-check the same person: rotated or disabled ends theirs
-        const revalidate = () => authenticated_session( request, sessions, access )?.user === identity.user
+        // Streams rebuild this person's view from the current access files every
+        // tick: rotated, disabled or re-invited ends theirs, a grants edit applies live
+        const revalidate = () => {
+            const current = authenticated_session( request, sessions, access )
+            return current?.user === identity.user ? scope( bridge, current ) : null
+        }
         return read_route( request, response, pathname, identity, { access, view, hub, revalidate } )
     }
 

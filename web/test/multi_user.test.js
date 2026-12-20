@@ -626,6 +626,60 @@ test( `stream: disabling a colleague ends their open stream`, async () => {
     }
 } )
 
+test( `stream: a disabled or re-invited colleague's stream ends on the next tick, not the heartbeat`, async () => {
+    // A heartbeat far beyond the test: only the per-tick check can end these
+    const env = await start_server( { stream_heartbeat_ms: 60_000, stream_tick_ms: 20 } )
+    try {
+        const ada = await env.login( `Ada-key` )
+        const bob = await env.login( `Bob-key` )
+        const ada_stream = await open_stream( env.origin, ada )
+        const bob_stream = await open_stream( env.origin, bob )
+        await ada_stream.wait_for( is_event( `snapshot` ) )
+        await bob_stream.wait_for( is_event( `snapshot` ) )
+        const ada_ended = new Promise( resolve => ada_stream.response.on( `end`, resolve ) )
+        const bob_ended = new Promise( resolve => bob_stream.response.on( `end`, resolve ) )
+
+        // Disabled, and re-invited (the host nulls the old key hash)
+        env.users( users => users.map( user => user.id === ADA ? { ...user, disabled: true } : user.id === BOB ? { ...user, token_sha256: null, invite_sha256: sha256( `fresh` ) } : user ) )
+        // Something to send: neither may get it
+        write_json( join( env.state_dir, `ada-1.json` ), session_document( `ada-1`, ADA, { needs: `done`, revision: 2 } ) )
+        write_json( join( env.state_dir, `bob-1.json` ), session_document( `bob-1`, BOB, { needs: `done`, revision: 2 } ) )
+
+        await Promise.race( [ Promise.all( [ ada_ended, bob_ended ] ), sleep( 1_000 ).then( () => assert.fail( `streams stayed open` ) ) ] )
+        assert.equal( ada_stream.frames.filter( is_event( `sessions` ) ).length, 0 )
+        assert.equal( bob_stream.frames.filter( is_event( `sessions` ) ).length, 0 )
+    } finally {
+        env.stop()
+    }
+} )
+
+test( `stream: a grants edit applies to an open stream without reconnecting`, async () => {
+    const env = await start_server( { stream_heartbeat_ms: 60_000, stream_tick_ms: 20 } )
+    try {
+        write_json( join( env.state_dir, `account-usage.json` ), { protocol: 1, kind: `account_usage`, fetched_at: new Date().toISOString(), agents: [
+            { agent: `claude`, account: `work`, status: `ok`, limits: [] },
+        ] } )
+        const ada = await env.login( `Ada-key` )
+        const stream = await open_stream( env.origin, ada )
+        const snapshot = event_data( await stream.wait_for( is_event( `snapshot` ) ) )
+        assert.equal( snapshot.usage.agents.length, 0, `no logins granted yet` )
+
+        // The admin grants the work login: usage and every scoped host doc refresh
+        env.users( users => users.map( user => user.id === ADA ? { ...user, grants: { ...user.grants, logins: [ `work` ] } } : user ) )
+        const sessions = event_data( await stream.wait_for( is_event( `sessions` ) ) )
+        assert.deepEqual( sessions.usage.agents.map( entry => entry.account ), [ `work` ] )
+        const host = event_data( await stream.wait_for( is_event( `host` ) ) )
+        assert.ok( `prefs` in host.changed )
+
+        // And taken away again
+        env.users( users => users.map( user => user.id === ADA ? { ...user, grants: { ...user.grants, logins: [] } } : user ) )
+        await stream.wait_for( frame => is_event( `sessions` )( frame ) && event_data( frame ).usage.agents.length === 0 )
+        stream.close()
+    } finally {
+        env.stop()
+    }
+} )
+
 // ── Artifacts ────────────────────────────────────────────────────────
 
 test( `artifacts: logged-in views follow ownership; the index is filtered too`, async () => {
@@ -663,8 +717,13 @@ test( `artifacts: logged-in views follow ownership; the index is filtered too`, 
         assert.equal( ( await env.call( `/a/${ ADA_SITE }/`, { cookie: bob } ) ).status, 404 )
         assert.equal( ( await env.call( `/a/${ ADA_SITE }/`, { cookie: admin } ) ).status, 302 )
 
-        // Ada's view key doesn't open the admin's artifact, nor does it work after she's disabled
+        // Ada's view key opens her page only for logins that may see it: Bob's
+        // cookie gets the same 404 as a missing page, the admin's opens it
         const [ , , , key ] = gate.headers.get( `location` ).split( `/` )
+        assert.equal( ( await env.call( gate.headers.get( `location` ), { cookie: bob } ) ).status, 404 )
+        assert.equal( ( await env.call( gate.headers.get( `location` ), { cookie: admin } ) ).status, 200 )
+
+        // Ada's view key doesn't open the admin's artifact, nor does it work after she's disabled
         assert.equal( ( await env.call( `/a/${ ADMIN_SITE }/${ key }/index.html`, { cookie: ada } ) ).status, 302, `wrong id: back to the gate` )
         env.users( users => users.map( user => user.id === ADA ? { ...user, disabled: true } : user ) )
         assert.equal( ( await env.call( `/a/${ ADA_SITE }/${ key }/index.html` ) ).status, 302 )

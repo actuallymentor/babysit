@@ -5,7 +5,7 @@ import { Notice } from '../atoms/Notice.jsx'
 import { Surface } from '../atoms/Layout.jsx'
 import { CopyField } from '../molecules/CopyField.jsx'
 import { api } from '../../modules/api.js'
-import { forget_invite, random_token, take_invite } from '../../modules/users.js'
+import { forget_invite, invite_token, take_invite } from '../../modules/users.js'
 
 const Page = styled.main`
     align-items: center;
@@ -37,6 +37,9 @@ const Card = styled( Surface ).attrs( { as: `form` } )`
 let taken = null
 const invite_once = () => taken ??= { invite: take_invite() }
 
+// The key survives a refresh beside the invite (see invite_token)
+const token_once = () => invite_token()
+
 /**
  * `/invite#<invite>`: a colleague's first visit. This browser makes their key
  * (never the server), shows it once, and only after "I saved it" sends it with
@@ -46,7 +49,7 @@ const invite_once = () => taken ??= { invite: take_invite() }
  */
 export function InvitePage( { done } ) {
     const [ { invite } ] = useState( invite_once )
-    const [ token ] = useState( () => random_token() )
+    const [ token ] = useState( token_once )
     const [ saved, set_saved ] = useState( false )
     const [ error, set_error ] = useState( null )
     const [ sending, set_sending ] = useState( false )
