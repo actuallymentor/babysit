@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Multi-user decisions · Babysit Web</title>
+<style>
+* { box-sizing:border-box }
+:root {
+    color-scheme:light; --page:#fafbfc; --surface:white; --side:#f3f5f7; --ink:#1a1a2e;
+    --quiet:#5f6672; --line:#dde3e8; --accent:#376675; --soft:#eaf4f7; --hot:#a4431f;
+}
+:root.dark {
+    color-scheme:dark; --page:#002b36; --surface:#073642; --side:#01313d; --ink:#e6ecf0;
+    --quiet:#aab6c1; --line:#134b58; --accent:#7ec0d0; --soft:#0e4553; --hot:#f2a487;
+}
+body { margin:auto; padding:clamp(12px,4vw,36px); max-width:1060px; background:var(--page); color:var(--ink); font:1rem/1.5 Nunito,system-ui,sans-serif }
+h1,h2,h3,p { margin:0 }
+h1,h2,h3 { font-family:Montserrat,system-ui,sans-serif; font-weight:500; line-height:1.25 }
+h1 { font-size:clamp(1.45rem,4vw,2rem); margin:.3rem 0 .6rem }
+h2 { font-size:1.2rem }
+h3 { font-size:.78rem; letter-spacing:.13em; text-transform:uppercase; color:var(--quiet); font-weight:650; margin:2.4rem 0 .2rem }
+p { max-width:68ch; color:var(--quiet) }
+code { font-size:.88em; background:var(--soft); padding:0 .25em; border-radius:.3em }
+button,textarea { font:inherit; color:inherit; background:none; border:none }
+button,summary,label { cursor:pointer }
+button { padding:0 }
+button:hover,summary:hover { color:var(--accent) }
+:focus-visible { outline:3px solid var(--accent); outline-offset:2px }
+.row { display:flex; align-items:center; justify-content:space-between; gap:.5rem }
+.eyebrow { color:var(--accent); letter-spacing:.13em; text-transform:uppercase; font-weight:650; font-size:.71rem }
+small { color:var(--quiet); font-size:.8rem }
+#theme { border:1px solid var(--line); background:var(--surface); border-radius:1.5rem; font-size:.83rem; padding:.35rem .8rem }
+#progress { position:sticky; top:0; z-index:2; background:var(--page); padding:.6rem 0; margin:1rem 0 0; border-bottom:1px solid var(--line) }
+.track { display:block; height:4px; background:var(--line); border-radius:1rem; overflow:hidden; margin-top:.35rem }
+.track i { display:block; height:100%; background:var(--accent); transition:width .2s }
+section { padding:1.6rem 0; border-bottom:1px solid var(--line) }
+section > p { margin-top:.35rem }
+.options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap:.7rem; margin:1rem 0 .6rem }
+article { position:relative; border:1px solid var(--line); border-radius:.9rem; background:var(--surface) }
+article:has(:checked) { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) }
+article label { display:block; padding:.9rem 1rem; height:100% }
+.title { display:flex; align-items:baseline; gap:.5rem; padding-right:1.6rem; font-weight:600 }
+.title input { flex-shrink:0; transform:translateY(.15rem) }
+input { accent-color:var(--accent); margin:0; width:1rem; height:1rem }
+em { color:var(--accent); font-style:normal; font-size:.73rem; font-weight:650 }
+.info { position:absolute; right:0; top:.3rem; height:44px; width:44px; color:var(--quiet) }
+.trade { display:flex; gap:.5rem; color:var(--quiet); font-size:.88rem; margin-top:.4rem }
+.trade::before { content:'+'; color:var(--accent); font-weight:bold }
+.trade.minus::before { content:'−'; color:var(--hot) }
+details { font-size:.93rem; margin-top:.5rem }
+details p { margin-top:.5rem }
+.why { margin-top:.4rem; padding:.6rem .8rem; border-radius:.6rem; background:var(--soft); font-size:.9rem; color:var(--ink) }
+textarea { width:100%; display:block; border:1px solid var(--line); border-radius:.7rem; background:var(--surface); padding:.6rem .75rem; margin-top:.4rem; resize:vertical; font-size:.92rem }
+svg { width:1.15rem; stroke:currentColor; stroke-width:1.6; fill:none; stroke-linecap:round; stroke-linejoin:round }
+dialog { background:var(--surface); color:var(--ink); width:min(90%,28rem); padding:1.5rem; border:1px solid var(--line); border-radius:1rem }
+dialog::backdrop { background:#001b2880 }
+dialog p { margin-top:.6rem }
+dialog button { margin-top:1rem; padding:.45rem 1rem; border-radius:2rem; background:var(--accent); color:var(--page) }
+.settled { margin-top:1rem; padding:1rem; border:1px dashed var(--line); border-radius:.9rem }
+.settled li { color:var(--quiet); margin-top:.3rem }
+</style>
+
+<div class="row"><span class="eyebrow">Babysit Web / Multi-user</span><button id="theme"></button></div>
+<h1>Decisions before the implementation plan</h1>
+<p>An admin with full access, plus sub users with access to specific repos and powers. Each sub user shares the host’s <code>~/.agents</code>, which they can read but not change. My recommendation is marked on every decision; nothing is selected for you.</p>
+
+<div class="settled">
+    <strong>Already settled</strong>
+    <ul>
+        <li>Sub-user sessions mount <code>~/.agents</code> read-only (kernel-enforced). Admin sessions keep write access.</li>
+        <li>Each user gets their own Claude history volume. Codex and OpenCode history follows repo grants.</li>
+        <li><code>host</code> runtime is admin only. A repo grant may never overlap <code>~/.agents</code>.</li>
+        <li>The host checks every request against the user’s grants. The UI hides what a user can’t do, but hiding is never the security.</li>
+    </ul>
+</div>
+
+<div id="progress"><small id="count"></small><span class="track"><i></i></span></div>
+<div id="decisions"></div>
+
+<section>
+    <h2>Anything else?</h2>
+    <textarea id="overall" rows="3" maxlength="4000" placeholder="Other concerns, users you have in mind, things I missed"></textarea>
+    <p id="status" role="status" style="margin-top:.6rem">Your picks save as you go. Use Submit below the page in Babysit when you’re done.</p>
+</section>
+
+<dialog aria-labelledby="heading"><h2 id="heading"></h2><div id="body"></div><form method="dialog"><button>Close</button></form></dialog>
+
+<script>
+const find = selector => document.querySelector( selector )
+
+// Each decision: id, group, title, question, detail (collapsible), why (recommendation reason), options
+// Option: [ label, plus, minus, info, recommended ]
+const decisions = [
+
+    { id: `trust`, group: `Security model`, title: `Can the web server be trusted with identity?`,
+      question: `The web server runs in a container and talks to the host through the bridge folder. If it’s compromised, can it pretend to be the admin?`,
+      detail: `Today the host dispatcher trusts any request file in the bridge. With several users, the request must say who sent it. If the web server just writes "user: admin", a bug or compromise in the web server makes everyone admin. Signing requests with a key that only the user’s login can produce stops that.`,
+      why: `The web server faces the internet. Signed requests are a small amount of code and keep a web-side bug from becoming host access.`,
+      options: [
+        [ `Host verifies signed requests`, `A web-side bug can’t escalate a user`, `Per-user signing key, a bit more plumbing`, `Each login derives a per-user key. The web server attaches a signature the host checks against users.json before running anything. The web server never holds a key that works for another user.`, true ],
+        [ `Trust the web server`, `Simplest: the web passes a user ID`, `Web server compromise = admin`, `The web server authenticates users and writes their ID into each request. The host trusts it. Fine if the web is only reachable on a private network.` ],
+    ] },
+
+    { id: `visibility`, group: `Security model`, title: `Who filters what each user sees?`,
+      question: `Session state, terminal streams and artifacts are all published to one bridge folder the web server reads.`,
+      detail: `Writes are always checked on the host. Reads are the question: the web server can filter the shared bridge per user, or the host can publish a separate bridge per user so the web server never even holds other users’ data.`,
+      why: `Filtering in the web server is a fraction of the work. With signed writes, the worst case of a web bug is a leak of what’s on screen, not control.`,
+      options: [
+        [ `Filter in the web server`, `Small change, one bridge`, `A web bug could show other users’ sessions`, `The server reads users.json and drops sessions, streams and artifacts outside the user’s grants before responding.`, true ],
+        [ `Separate bridge per user`, `The web can’t leak what it doesn’t have`, `Duplicate publishing, much larger change`, `Monitors publish into one bridge folder per user who may see the session. The web server mounts only the folders matching the logged-in user. Strong isolation, but every publisher changes.` ],
+    ] },
+
+    { id: `login`, group: `Identity`, title: `How do sub users log in?`,
+      question: `Today there is one access token you paste once per browser.`,
+      detail: `Per-user tokens reuse everything that exists: hashed in a file, rotated from the CLI, an HMAC cookie afterwards. Passkeys are nicer to use and phishing-resistant but need a registration flow. An OAuth proxy (Cloudflare Access, Tailscale) moves login outside Babysit entirely.`,
+      why: `Tokens ship fast and reuse tested code. Passkeys can be added later without changing the grant model.`,
+      options: [
+        [ `Per-user tokens`, `Reuses today’s login, CLI rotation`, `A token can be pasted into the wrong place`, `babysit web user add NAME prints a one-time token. The browser exchanges it for a cookie exactly like today. Revoking the user invalidates their cookies at once.`, true ],
+        [ `Passkeys`, `Phishing-proof, nothing to paste`, `Registration and recovery flows to build`, `The admin creates an invite link; the sub user registers a passkey on their device. Lost device means a new invite.` ],
+        [ `External proxy`, `No login code in Babysit`, `Depends on a third party being set up`, `A proxy such as Cloudflare Access or Tailscale authenticates and forwards a signed identity header. Babysit maps that identity to a user.` ],
+    ] },
+
+    { id: `manage`, group: `Identity`, title: `Where are users and grants managed?`,
+      question: `Adding a user or granting docker is the most sensitive action in the system.`,
+      detail: `A CLI on the host means only someone with a shell on the host can change access. An admin page in the web is more convenient but makes the web itself able to grant powers, so the web login becomes the key to everything.`,
+      why: `With CLI-only management, no web bug can ever grant access. An admin page can come later, still applied by the host.`,
+      options: [
+        [ `Host CLI only`, `The web can never grant access`, `You need a shell to add someone`, `babysit web user add | grant | revoke | list writes access/users.json (0600). The web shows grants read-only.`, true ],
+        [ `CLI + admin page`, `Manage from your phone`, `Web admin session becomes the crown jewel`, `An admin-only page sends grant requests to the host dispatcher, which applies them after checking the admin’s signature.` ],
+    ] },
+
+    { id: `unit`, group: `Repo access`, title: `What does a repo grant point at?`,
+      question: `A sub user gets access to "a repo". What identifies it?`,
+      detail: `A folder is what Babysit already authorizes against (web.roots, by realpath). A git remote follows the repo across clones but is spoofable by editing .git/config. A glob is flexible but easy to over-grant.`,
+      why: `Folders reuse the existing realpath check, can’t be spoofed from inside a container, and clones already map back to their original folder.`,
+      options: [
+        [ `Folder (realpath)`, `Reuses web.roots checks, unspoofable`, `Moving a repo means updating the grant`, `A grant names a folder such as ~/dev/site. Sessions in it, its clones and its forks belong to it. It must also sit under web.roots.`, true ],
+        [ `Git remote`, `Follows the repo wherever it lives`, `Anyone can edit .git/config to match`, `A grant names github.com/org/repo. Babysit matches it against the remote of the folder being launched.` ],
+        [ `Folder glob`, `One line for a whole org folder`, `Easy to grant more than you meant`, `A grant like ~/clients/acme-* covers every matching folder now and in the future.` ],
+    ] },
+
+    { id: `levels`, group: `Repo access`, title: `How fine-grained is repo access?`,
+      question: `What can a user do in a repo they’ve been granted?`,
+      detail: `Watching a session, typing into it, launching new ones and closing or restarting are different powers. Typing into a session is already full control of that agent, so splitting "message" from "launch" buys less than it seems.`,
+      why: `Typing into a session already equals full control of that agent. Two levels cover real use without a confusing matrix.`,
+      options: [
+        [ `View / Act`, `Easy to reason about`, `No "can message but not launch"`, `View: read sessions, streams and artifacts. Act: everything in the repo, including launch, message, keys, fork, restart and close.`, true ],
+        [ `View / Message / Launch / Control`, `Very precise`, `Four levels to reason about per repo`, `Message: type and answer asks. Launch: start new sessions. Control: restart, close, archive, fork.` ],
+        [ `All or nothing`, `Simplest possible`, `No watch-only users`, `A grant gives full access to the repo; no grant gives none.` ],
+    ] },
+
+    { id: `shared`, group: `Repo access`, title: `In a shared repo, do users see each other’s threads?`,
+      question: `Two sub users both have access to ~/dev/site.`,
+      detail: `Threads can belong to the repo (everyone with access sees all of them) or to the person who started them (others see only their own). The admin always sees everything.`,
+      why: `The grant is to the repo, and agents in it share files anyway. Showing who launched each thread keeps it clear.`,
+      options: [
+        [ `Repo-wide, labelled`, `Collaboration works, no hidden work`, `No private threads`, `Everyone with access to the repo sees and can act on all its threads, with the launcher’s name shown.`, true ],
+        [ `Own threads only`, `Privacy between sub users`, `Two users can trample the same files unseen`, `Sub users see only threads they started. The admin sees all.` ],
+    ] },
+
+    { id: `docker`, group: `Powers`, title: `Can a sub user get the docker power?`,
+      question: `The docker modifier exposes the host Docker daemon, which is equivalent to root on the host.`,
+      detail: `With the host daemon an agent can mount ~/.agents read-write, read your credentials or start a privileged container. No grant can contain that. A rootless or per-user daemon would make it safe but is a project of its own.`,
+      why: `It’s host root under another name. Making it grantable undoes every other boundary on this page.`,
+      options: [
+        [ `Admin only`, `No hidden root path`, `Sub users can’t run docker inside sessions`, `The docker switch is hidden and refused for sub users.`, true ],
+        [ `Grantable, labelled "= admin"`, `Flexible for people you fully trust`, `Easy to grant without realizing what it means`, `The grant exists, but the CLI asks for confirmation and states that it is equivalent to admin.` ],
+        [ `Later: per-user rootless daemon`, `Safe docker for sub users`, `Significant extra work`, `Each sub user gets a rootless Docker daemon socket. Out of scope for v1; listed so it can be planned.` ],
+    ] },
+
+    { id: `devices`, group: `Powers`, title: `How are devices granted?`,
+      question: `adb, ios, mac and windows give agents access to physical or remote machines.`,
+      detail: `Granting per device kind is simple. Granting per named device (this phone, not that one) needs the device registry to become user-aware. Note the adb signing key is one shared volume: a device that trusts it trusts every adb session.`,
+      why: `Per kind matches how launch switches work today. Per-device can be layered on if you end up with devices you want to keep apart.`,
+      options: [
+        [ `Per device kind`, `Matches today’s switches`, `Granting adb grants every Android device`, `A grant lists kinds: adb, ios, mac, windows.`, true ],
+        [ `Per named device`, `Precise`, `Device registry and adb keys need per-user work`, `A grant lists device names from the registry. Needs separate adb keys per user to be meaningful.` ],
+        [ `Admin only`, `Nothing to design`, `Sub users can’t test on devices`, `Device switches are refused for sub users.` ],
+    ] },
+
+    { id: `transcripts`, group: `Powers`, title: `What about read-transcripts and agent-to-agent messaging?`,
+      question: `read-transcripts mounts every archived transcript; babysit threads lets agents message each other.`,
+      detail: `Both cross repo boundaries today. Transcripts can be scoped to the user’s repos with a filtered mount. Messaging already has a privilege check (threads/privilege.js); adding "same user or admin" is small.`,
+      why: `Scoping keeps both useful for sub users without exposing your work. Messaging gets the user check either way.`,
+      options: [
+        [ `Scope to granted repos`, `Useful and contained`, `Needs a filtered transcript mount`, `Sub users see transcripts from their repos only. Agents may message only threads their user can act on.`, true ],
+        [ `Admin only`, `Nothing to filter`, `Sub users lose cross-session recall`, `read-transcripts is refused for sub users; messaging limited to their own threads.` ],
+    ] },
+
+    { id: `extras`, group: `Powers`, title: `Are yolo, port forwarding and env vars separate grants?`,
+      question: `These launch options change what a session can do but stay inside the container.`,
+      detail: `YOLO lets the agent act without approval but stays in the container. Port forwarding exposes a container port on the host network. Env passthrough can carry host secrets into the session.`,
+      why: `YOLO stays contained, so it comes with Act. Ports and env vars touch the host, so they deserve their own grant.`,
+      options: [
+        [ `YOLO with Act; ports and env separate`, `Contained things stay simple`, `Two extra grants to remember`, `Act includes YOLO. "ports" and "env" are separate grants.`, true ],
+        [ `All included with Act`, `Fewest grants`, `Sub users can expose ports and pass env`, `Anyone with Act may use every launch option except host and docker.` ],
+        [ `Each separate`, `Fully explicit`, `More grants than most people need`, `yolo, ports and env are each their own grant.` ],
+    ] },
+
+    { id: `oauth`, group: `Shared credentials`, title: `Whose agent subscription do sub users spend?`,
+      question: `Sessions get the host’s Claude, Codex and OpenCode logins, and an agent can read the token inside its container.`,
+      detail: `If sub users share your logins, they spend your limits and can read your OAuth tokens. Their own logins isolate both but need per-user credential storage, which babysit’s credential sync was not built for.`,
+      why: `Per-user logins are the only option where a sub user can’t walk off with your token. The credential code already supports a list of sources, so a per-user source fits.`,
+      options: [
+        [ `Their own logins`, `Your tokens never enter their containers`, `Per-user credential storage and sync to build`, `Each sub user logs in once per agent; babysit keeps their credentials under ~/.babysit/users/NAME and syncs them like today.`, true ],
+        [ `Share yours`, `Works today, zero setup for them`, `They spend your limits and can copy your tokens`, `Sub-user sessions get the host’s logins. Only for people you’d hand your account to.` ],
+        [ `API keys you assign`, `Separate billing and revocable`, `Pay per token instead of subscription`, `You set an API key per user (for example an OpenRouter key with a spend limit). Their sessions get only that.` ],
+    ] },
+
+    { id: `github`, group: `Shared credentials`, title: `What GitHub access do sub users get?`,
+      question: `Sessions get GH_TOKEN from your gh login, which reaches every repo you can.`,
+      detail: `A fine-grained token per grant limits pushes to the granted repos. A GitHub App can mint short-lived tokens per repo automatically. Or sub users get no token and work through clones the admin pushes.`,
+      why: `Fine-grained tokens need nothing new on GitHub, are scoped per repo and expire. A GitHub App is nicer but much more setup.`,
+      options: [
+        [ `Fine-grained token per user`, `Scoped to granted repos, expires`, `You create and rotate tokens`, `babysit web user token NAME stores a fine-grained PAT for that user; their sessions get it as GH_TOKEN instead of yours.`, true ],
+        [ `GitHub App`, `Automatic short-lived tokens per repo`, `App setup, private key on the host`, `A GitHub App installed on your repos mints a token scoped to the session’s repo at launch.` ],
+        [ `No GitHub token`, `Nothing to leak`, `Sub users can’t push or open PRs`, `Sub-user sessions get no GH_TOKEN. They commit locally; the admin pushes.` ],
+    ] },
+
+    { id: `babysitrc`, group: `Shared credentials`, title: `What happens to ~/.babysitrc and its secrets?`,
+      question: `.babysitrc is sourced inside every session and often exports API keys and tool tokens.`,
+      detail: `Sub users inheriting it get every secret in it. A separate sub-user rc lets you choose exactly what they get.`,
+      why: `Fails closed: sub users get nothing unless you put it in their rc.`,
+      options: [
+        [ `Separate sub-user rc`, `You choose exactly what they get`, `A second file to keep in sync`, `Sub-user sessions source ~/.babysit/users/NAME/babysitrc (or a shared sub-user rc) instead of yours.`, true ],
+        [ `Share yours`, `No setup`, `Every secret in it reaches sub users`, `Sub-user sessions source your ~/.babysitrc as today.` ],
+        [ `None`, `Nothing to leak`, `Tools that need tokens won’t work`, `Sub-user sessions get no rc at all.` ],
+    ] },
+
+    { id: `suggest`, group: `Shared ~/.agents`, title: `Can sub users suggest changes to ~/.agents?`,
+      question: `~/.agents is read-only for sub users. Should their agents have a way to propose skill or instruction changes?`,
+      detail: `~/.agents is already a git repo. A sub-user agent could write its proposal to a branch in a separate staging clone; you review and merge. Nothing reaches your live ~/.agents until you do.`,
+      why: `Keeps you in full control and costs nothing at launch. Proposals can be added later if you find you want them.`,
+      options: [
+        [ `No, read-only`, `Nothing to review or build`, `Sub-user improvements have to come through you`, `Sub users can read everything in ~/.agents and change nothing.`, true ],
+        [ `Proposals on a branch`, `Good ideas can flow back`, `A review step and staging clone to build`, `A sub-user agent commits to a branch in ~/.babysit/agents-proposals; you see it in the web and merge if you like it.` ],
+    ] },
+
+    { id: `public`, group: `Sharing`, title: `Can sub users publish artifacts and public links?`,
+      question: `Artifacts are visible in the web; public links put a page on the internet.`,
+      detail: `Artifacts within a repo follow repo access. Public links reach outside Babysit entirely.`,
+      why: `Artifacts are useful within a repo. A page on the internet under your host deserves your OK.`,
+      options: [
+        [ `Artifacts yes, public links need admin`, `Useful and safe`, `You approve each public link`, `Sub users publish artifacts visible to everyone with access to that repo. A public link request waits for the admin.`, true ],
+        [ `Both allowed`, `No waiting`, `Anyone can put content on the internet under your host`, `Sub users can create public links directly.` ],
+        [ `Neither`, `Nothing leaves their session`, `Decision pages and reports stop working for them`, `Sub users can’t publish artifacts at all.` ],
+    ] },
+
+]
+
+const state = { decisions: {}, overall: `` }
+const icon = path => `<svg aria-hidden="true" viewBox="0 0 24 24">${ path }</svg>`
+const info_icon = icon( `<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/>` )
+
+function explain( title, text ) {
+    find( `#heading` ).textContent = title
+    find( `#body` ).innerHTML = `<p>${ text }</p>`
+    find( `dialog` ).showModal()
+}
+
+function save() {
+    const picked = Object.values( state.decisions ).filter( entry => entry.pick ).length
+    find( `#count` ).textContent = `${ picked } of ${ decisions.length } decided`
+    find( `#progress i` ).style.width = `${ picked / decisions.length * 100 }%`
+    parent.postMessage( { type: `babysit:save`, state }, `*` )
+}
+
+let group = null
+decisions.forEach( decision => {
+
+    // A group heading whenever the group changes
+    if( decision.group !== group ) {
+        group = decision.group
+        find( `#decisions` ).insertAdjacentHTML( `beforeend`, `<h3>${ group }</h3>` )
+    }
+
+    state.decisions[ decision.id ] = { title: decision.title, pick: null, comment: `` }
+    const recommended = decision.options.find( option => option[ 4 ] )[ 0 ]
+
+    const section = document.createElement( `section` )
+    section.innerHTML = `
+        <h2>${ decision.title }</h2>
+        <p>${ decision.question }</p>
+        <details><summary>More detail</summary><p>${ decision.detail }</p></details>
+        <div class="why"><em>Recommended · ${ recommended }</em><br>${ decision.why }</div>
+        <div class="options"></div>
+        <textarea rows="1" maxlength="1600" placeholder="Comment (optional)" aria-label="Comment on ${ decision.title }"></textarea>`
+
+    decision.options.forEach( ( [ label, plus, minus, info, rec ] ) => {
+        const option = document.createElement( `article` )
+        option.innerHTML = `
+            <label>
+                <span class="title"><input type="radio" name="${ decision.id }"><span>${ label } ${ rec ? `<em>Recommended</em>` : `` }</span></span>
+                <span class="trade">${ plus }</span><span class="trade minus">${ minus }</span>
+            </label>
+            <button class="info" aria-label="About ${ label }">${ info_icon }</button>`
+        option.querySelector( `.info` ).onclick = () => explain( label, info )
+        option.querySelector( `input` ).onchange = () => {
+            state.decisions[ decision.id ].pick = label
+            save()
+        }
+        section.querySelector( `.options` ).append( option )
+    } )
+
+    section.querySelector( `textarea` ).oninput = event => {
+        state.decisions[ decision.id ].comment = event.target.value
+        save()
+    }
+
+    find( `#decisions` ).append( section )
+
+} )
+
+find( `#overall` ).oninput = event => {
+    state.overall = event.target.value
+    save()
+}
+
+function theme( dark ) {
+    document.documentElement.classList.toggle( `dark`, dark )
+    find( `#theme` ).textContent = dark ? `Light mode` : `Dark mode`
+}
+find( `#theme` ).onclick = () => theme( !document.documentElement.classList.contains( `dark` ) )
+theme( matchMedia( `(prefers-color-scheme: dark)` ).matches )
+save()
+</script>
+</html>
