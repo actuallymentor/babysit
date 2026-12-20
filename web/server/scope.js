@@ -47,7 +47,8 @@ export const sees_invites = identity => identity?.admin === true && identity.rol
 // A receipt without its plaintext invite link (user_save puts one in `ref`)
 const without_invite = result => {
     if( !result?.ref || typeof result.ref !== `object` || !Object.hasOwn( result.ref, `invite_url_path` ) ) return result
-    const { invite_url_path, ...ref } = result.ref
+    const ref = { ...result.ref }
+    delete ref.invite_url_path
     return { ...result, ref }
 }
 
