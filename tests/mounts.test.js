@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
 
-import { MAX_MOUNTS, MOUNT_NAME, add_mount, agent_writable_roots, grant_id, mount_problem, remote_daemon, normalise_mount_names, read_mounts, remove_mount, requested_mounts, resolve_mounts, source_problem, target_problem } from '../src/mounts/store.js'
+import { MAX_MOUNTS, MOUNT_NAME, add_mount, agent_writable_roots, grant_id, mount_problem, remote_daemon, normalise_mount_names, protected_paths, code_root, read_mounts, remove_mount, requested_mounts, resolve_mounts, source_problem, target_problem } from '../src/mounts/store.js'
 import { MAX_MOUNTS as PROTOCOL_MAX_MOUNTS, MOUNT_NAME as PROTOCOL_MOUNT_NAME } from '../src/web_bridge/protocol.js'
 import { cmd_mounts } from '../src/cli/mounts.js'
 import { parse_args } from '../src/cli/parse.js'
@@ -103,6 +103,61 @@ describe( `named host mounts: definitions`, () => {
         const { mounts, problems } = read_mounts( store )
         expect( mounts ).toEqual( [ { name: `ok`, source: share, target: `/mnt/ok`, readonly: false, mountpoint: null } ] )
         expect( problems ).toHaveLength( 4 )
+    } )
+
+} )
+
+describe( `named host mounts: protected paths`, () => {
+
+    // 2.61.0 compiled binaries resolved their code root to / and refused every source
+    it( `a compiled binary has no code root; a source checkout has its repo root`, () => {
+        expect( code_root( `file:///$bunfs/root/babysit-linux-x64` ) ).toBeNull()
+        expect( code_root( `file:///$bunfs/root/src/mounts/store.js` ) ).toBeNull()
+        expect( code_root( `file:///opt/babysit/src/mounts/store.js` ) ).toBe( `/opt/babysit` )
+        expect( code_root( `file:///$bunfs-dev/babysit/src/mounts/store.js` ) ).toBe( `/$bunfs-dev/babysit` )
+        expect( code_root( `file:///src/store.js` ) ).toBeNull()
+    } )
+
+    it( `protects the source checkout, and the binary itself rather than its folder`, () => {
+        const paths = protected_paths()
+        expect( paths ).toContain( process.execPath )
+        expect( paths ).not.toContain( dirname( process.execPath ) )
+        expect( paths ).toContain( fileURLToPath( new URL( `../`, import.meta.url ) ).replace( /\/$/, `` ) )
+    } )
+
+    // What a compiled binary sees: no code root, the binary somewhere on disk
+    it( `a compiled binary in / or in a shared folder never refuses its siblings`, () => {
+        const root = mkdtempSync( join( tmpdir(), `babysit-bin-` ) )
+        try {
+            mkdirSync( join( root, `bin` ) )
+            mkdirSync( join( root, `share` ) )
+            mkdirSync( join( root, `real` ) )
+            writeFileSync( join( root, `real`, `babysit` ), `` )
+            symlinkSync( join( root, `real`, `babysit` ), join( root, `bin`, `babysit` ) )
+
+            const compiled = { code: null, exec_path: join( root, `bin`, `babysit` ) }
+            const paths = protected_paths( compiled )
+            expect( paths ).not.toContain( `/` )
+            expect( protected_paths( { code: null, exec_path: `/babysit` } ) ).not.toContain( `/` )
+
+            // Siblings are fine; folders holding the binary, as run or as linked, are not
+            expect( source_problem( join( root, `share` ), compiled ) ).toBeNull()
+            expect( source_problem( join( root, `bin` ), compiled ) ).toMatch( /control files/ )
+            expect( source_problem( join( root, `real` ), compiled ) ).toMatch( /control files/ )
+            expect( source_problem( root, compiled ) ).toMatch( /control files/ )
+        } finally {
+            rmSync( root, { recursive: true, force: true } )
+        }
+    } )
+
+    it( `accepts an ordinary folder outside the protected ones`, () => {
+        const folder = mkdtempSync( join( tmpdir(), `babysit-plain-` ) )
+        try {
+            expect( source_problem( folder ) ).toBeNull()
+            expect( source_problem( `/` ) ).toMatch( /cannot be \// )
+        } finally {
+            rmSync( folder, { recursive: true, force: true } )
+        }
     } )
 
 } )

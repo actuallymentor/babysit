@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.62.0 — 2026-12-20
+## 2.62.0 — 2026-12-21
 
 Babysit Web for several people: the admin keeps everything, trusted colleagues get their own key, only their own threads, and the powers you grant them.
 
@@ -17,7 +17,7 @@ Babysit Web for several people: the admin keeps everything, trusted colleagues g
 ### Fixed
 - Codex sessions that skip host preferences still get the shared `~/.agents/AGENTS.md` (seeded into `CODEX_HOME` instead of a nested bind Docker refused)
 
-## 2.61.1 — 2026-12-20
+## 2.61.4 — 2026-12-21
 
 Named commands from a project's `babysit.yaml` run inside the session container, as intended. Before this they ran on the host, where an agent that edited the file could run anything as you.
 
@@ -29,10 +29,38 @@ Named commands from a project's `babysit.yaml` run inside the session container,
 ### Breaking
 - A host-only command (`say`, `osascript`) in a project `babysit.yaml` or a `--config` preset now runs in the container and fails there. Move it to `~/.babysitrc.yaml`
 - `~/.babysitrc.yaml` commands run from your home folder, not the project: use absolute paths there
+## 2.61.3 — 2026-12-20
+
+Named mounts protect the babysit binary itself, not its whole folder.
+
+### Fixed
+- Named mounts: a binary in a shared folder (`~/babysit`, `/opt/babysit`) no longer refuses every folder beside it. Folders that hold the binary, as run or where a symlink points, are still refused
+
+### Changed
+- Pull requests compile and run the Linux binary too, not only release builds. The smoke test no longer starts a background update, and checks that refusals exit non-zero with the right reason
+
+## 2.61.2 — 2026-12-20
+
+Release binaries report their version to the web; release builds are smoke-tested.
+
+### Fixed
+- Web: monitors started by a release binary now report their Babysit version (it was always blank, so the web could not tell an outdated monitor apart)
+- `babysit update` from a release binary always downloads the new release, even on a host whose `/` is a git repository
+- Named mounts: the folder a symlinked `babysit` binary really lives in is protected too
+
+### Changed
+- The release build runs the compiled Linux binary (`--version`, `mounts add/list/remove` and the refusals) before publishing
+
+## 2.61.1 — 2026-12-20
+
+Named mounts work in the released binaries.
+
+### Fixed
+- `babysit mounts add` and `--mounts` refused every folder in the compiled binaries (`source cannot hold Babysit's control files or a Docker socket (/)`): the check for Babysit's own code resolved to `/` inside the binary. The binary's own folder is still refused
 
 ## 2.61.0 — 2026-12-20
 
-Named host mounts: offer host folders (e.g. a Samba share mounted on the host) to sessions by name. Web 0.86.0.
+Named host mounts: offer host folders (e.g. a Samba share mounted on the host) to sessions by name. Web 0.86.0. The release binaries refused every folder: use 2.61.1 or later.
 
 ### Added
 - `babysit mounts [list] | add NAME HOST_PATH [CONTAINER_PATH] [--read-only] | remove NAME`: definitions live as `mounts:` in `~/.babysitrc.yaml`, which no container sees; add/remove refuse inside a session, and a project `babysit.yaml` `mounts:` is ignored

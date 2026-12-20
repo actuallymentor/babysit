@@ -129,7 +129,7 @@ export const normalize_session = raw => {
             dns: text( raw.launch.dns ) || null,
             env_exclude: Array.isArray( raw.launch.env_exclude ) ? raw.launch.env_exclude.filter( key => typeof key === `string` ) : null,
             env_known: Array.isArray( raw.launch.env_known ) ? raw.launch.env_known.filter( key => typeof key === `string` ) : null,
-            // Named host mounts it binds; null from monitors before 2.60 (unknown, kept as launched)
+            // Named host mounts it binds; null from monitors before 2.61 (unknown, kept as launched)
             mounts: Array.isArray( raw.launch.mounts ) ? raw.launch.mounts.filter( name => typeof name === `string` ) : null,
         } : null,
         directory: text( raw?.directory ),
@@ -261,7 +261,7 @@ export const normalize_fleet = raw => raw ? {
         keys: group.keys.filter( key => typeof key === `string` ),
         default: group.default !== false,
     } ) ),
-    // Named host mounts (2.60+, `mounts` feature): `{ name, target, readonly }`, never host paths
+    // Named host mounts (2.61+, `mounts` feature): `{ name, target, readonly }`, never host paths
     mounts: list( raw.mounts ).filter( mount => typeof mount?.name === `string` ).map( mount => ( {
         name: mount.name,
         target: text( mount.target ) || null,
