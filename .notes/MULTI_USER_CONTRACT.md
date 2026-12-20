@@ -20,7 +20,7 @@ Threat model: trusted colleagues. Guards stop accidents and keep powerful tools 
 
 ## Wire
 - Both protocol copies (`src/web_bridge/protocol.js` == `web/server/protocol.js`, byte-identical) accept optional `user` (`/^(admin|u_[a-f0-9]{12})$/`) on every host and monitor request. Absent = admin (old web).
-- Web stamps `user` from the cookie on every request it writes. Never from the body.
+- Web stamps `user` from the cookie on every colleague request it writes (admin: none). Never from the body.
 - New host kinds: `user_accept { invite_sha256, token_sha256 }` (no session needed), `user_save { profile, invite? }` (admin; NOT `user`: that key is the requester stamp, lane A1 renamed it in both protocol copies), `user_disable { id, disabled }` (admin), `merge_branch { babysit_id }` (admin), `ready { babysit_id, ready }` (owner), `login_add { name, token }` (own login; admin may target host).
 - Monitor state publishes `owner` (missing = admin). Fleet entries, receipts/results, asks, artifacts carry `owner` / `user`.
 
@@ -45,7 +45,7 @@ Threat model: trusted colleagues. Guards stop accidents and keep powerful tools 
 - `GET /api/me` → `{ role, user: { id, name, admin, grants } }` (admin: `grants: null`).
 - `GET /api/users` (admin only) → `{ users: [ { id, name, disabled, invited, invite_expires_at, git_name, git_email, grants } ] }` (no hashes).
 - `POST /api/invite` `{ invite, token }` (no cookie): web hashes both, writes host `user_accept`, waits ≤10 s for users.json to show the token hash, then sets the login cookie. The browser generated `token` and shows it once.
-- Everything else unchanged; host kinds keep going through `POST /api/host`. The server stamps `user` on every request it writes and filters every read by `visible( user, owner )`.
+- Everything else unchanged; host kinds keep going through `POST /api/host`. The server stamps `user` on every COLLEAGUE request it writes (admin requests carry none, so pre-multi-user monitors keep working) and filters every read by `visible( user, owner )`.
 - `user_save` result (`results.json`, only visible to admin) carries `{ id, invite_url_path }` when an invite was made: `/invite#<invite>` (the plaintext invite rides only in this admin-only result).
 
 ## Host notes (lane A1, as built)

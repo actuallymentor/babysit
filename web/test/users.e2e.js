@@ -48,9 +48,11 @@ const click_text = async ( page, selector, text ) => {
 const texts = ( page, selector ) => page.$$eval( selector, nodes => nodes.map( node => node.textContent.trim() ) )
 
 // Signed in as `me` (the fixture's /api/me), at `path`
-const open_as = async ( me, path = `/` ) => {
+// `fresh`: its own browser context, so no earlier step's cached snapshot (the
+// fixture rewinds revisions on reset; a stale cache can outrank the new state)
+const open_as = async ( me, path = `/`, { fresh = false } = {} ) => {
     fixture.set_me( me )
-    const page = await browser.newPage()
+    const page = fresh ? await ( await browser.createBrowserContext() ).newPage() : await browser.newPage()
     page.on( `pageerror`, error => errors.push( error.message ) )
     await page.setViewport( { width: 1280, height: 900 } )
     await page.goto( fixture.origin, { waitUntil: `networkidle2` } )
@@ -305,7 +307,7 @@ try {
         const session = fixture.state.sessions.find( item => item.session_id === `bs-ask` ) || fixture.state.sessions[ 0 ]
         Object.assign( session, { owner: ADA_ID } )
         fixture.touch_sessions()
-        const page = await open_as( ADMIN )
+        const page = await open_as( ADMIN, `/`, { fresh: true } )
 
         // The admin's login always goes to the host: no switch, no `host` field
         await page.click( `[aria-label="Settings"]` )
