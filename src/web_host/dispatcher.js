@@ -338,7 +338,7 @@ export const create_dispatcher = ( {
             }
             if( Object.keys( meta ).length ) update_thread_meta( babysit_id, meta, { root: threads_root } )
 
-            const flags = pick( request, [ `agent`, `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns`, `model`, `effort` ] )
+            const flags = pick( request, [ `agent`, `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `mounts`, `name`, `account`, `dns`, `model`, `effort` ] )
             return {
                 op: { kind: `launch`, workspace, babysit_id, ...flags, ...config_path ? { config_path } : {} },
                 message: `Starting ${ request.name || request.agent }…`,
@@ -414,7 +414,7 @@ export const create_dispatcher = ( {
             authorized( session_original_workspace( session ) )
             if( request.kind === `account` && !has_accounts( session.agent ) ) refuse( `${ session.agent } sessions have no subscription accounts` )
             // Options picked in the restart sheet; absent keys keep the session's own
-            const options = request.kind === `restart` ? pick( request, [ `mode`, ...RESTART_SWITCHES, `ports`, `env_exclude`, `dns` ] ) : {}
+            const options = request.kind === `restart` ? pick( request, [ `mode`, ...RESTART_SWITCHES, `ports`, `env_exclude`, `mounts`, `dns` ] ) : {}
             return {
                 op: {
                     kind: `restart`, ...target,

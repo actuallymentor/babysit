@@ -9,12 +9,13 @@ import { agent_activity } from '../babysit/activity.js'
 import { observe_pane } from '../agents/screen_view.js'
 import { capture_pane } from '../tmux/capture.js'
 import { list_sessions } from '../tmux/session.js'
-import { inspect_stored_sessions, load_session, session_runtime } from '../sessions/store.js'
+import { inspect_stored_sessions, load_session, session_original_workspace, session_runtime, session_workspace } from '../sessions/store.js'
 import { get_image_name } from '../docker/update.js'
 import { docker_command_prefix } from '../docker/run.js'
 import { run } from '../utils/exec.js'
 import { log } from '../utils/log.js'
 import { require_transcripts, transcript_mounts } from '../sessions/transcript_access.js'
+import { nested_launch, resolve_mounts } from '../mounts/store.js'
 
 /**
  * Id of the image a fresh launch would use, for the "updated or not" report.
@@ -143,6 +144,11 @@ const restart_session = async ( session, { force = false, detach = false, accoun
     launch_environment = use_launch_environment,
     print = console.log,
     transcripts = transcript_mounts,
+    // The same checks the relaunch makes, against the session's own workspace in its new mode
+    mounts = ( names, session, sandbox ) => resolve_mounts( names, {
+        nested: nested_launch(),
+        workspaces: sandbox ? [] : [ session_workspace( session ), session.clone_path && session_original_workspace( session ) ],
+    } ),
 } = {} ) => {
 
     assert_restartable( session, { force, account } )
@@ -152,6 +158,9 @@ const restart_session = async ( session, { force = false, detach = false, accoun
         if( session_runtime( session ) === `host` ) throw new Error( `--read-transcripts needs a container; a host-runtime session cannot take it` )
         require_transcripts( await transcripts() )
     }
+
+    // Picked mounts must all bind; refused here, while the session still runs
+    if( Array.isArray( modes?.mounts ) && session_runtime( session ) !== `host` ) mounts( modes.mounts, session, modes.sandbox ?? Boolean( session.modifiers?.includes( `sandbox` ) ) )
 
     // Slow Docker work first, so the pane check sits right before the close. Host has no image.
     const host = session_runtime( session ) === `host`

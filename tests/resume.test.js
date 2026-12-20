@@ -655,6 +655,7 @@ describe( `merge_resume_flags`, () => {
             log: false,
             config: false,
             ports: [],
+            mounts: null,
         } )
 
     } )

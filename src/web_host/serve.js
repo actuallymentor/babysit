@@ -10,6 +10,7 @@ import { read_web_roots } from './authorize.js'
 import { build_catalog } from './catalog.js'
 import { cached_catalog, create_dispatcher } from './dispatcher.js'
 import { read_babysitrc_groups } from '../utils/babysitrc.js'
+import { read_mounts } from '../mounts/store.js'
 import { create_publisher, retire_brief } from './publisher.js'
 import { prune_receipts } from './receipts.js'
 import { detect_scope, spawn_owned } from './spawn.js'
@@ -93,6 +94,8 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
     retire_brief( bridge_dir )
     const publisher = create_publisher( {
         bridge_dir, roots, sessions, live_tmux, catalog,
+        // Named host mounts for the launch chips: name, container path, read-only; never host paths
+        mounts: () => read_mounts().mounts.map( ( { name, target, readonly } ) => ( { name, target, readonly } ) ),
         env_groups: () => read_babysitrc_groups().map( ( { title, keys, default: on } ) => ( { title: safe_title( title ), keys, default: on } ) ),
         models: () => ( { codex: codex_models() } ),
         // What "default" runs per agent, so pickers can name it: `isolated_model` for launches

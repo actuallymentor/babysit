@@ -107,6 +107,7 @@ const HANDLERS = {
     mode: () => console.log( detect_mode() ),
     prune: async cmd => ( await import( './prune.js' ) ).cmd_prune( cmd ),
     web: async cmd => ( await import( './web.js' ) ).cmd_web( cmd ),
+    mounts: exit_code( () => import( './mounts.js' ).then( m => m.cmd_mounts ) ),
     mac: exit_code( () => import( './remote.js' ).then( m => m.cmd_mac ) ),
     windows: exit_code( () => import( './remote.js' ).then( m => m.cmd_windows ) ),
     doctor: async cmd => ( await import( './doctor.js' ) ).cmd_doctor( cmd ),
@@ -165,7 +166,7 @@ const main = async () => {
     // `--config DIR/` starts every yaml in DIR; launch flags live in the files.
     // `babysit audit --config DIR/` reads the same files without starting anything.
     if( cmd.verb !== `audit` && cmd.verb !== `clean` && cmd.flags.config && is_directory( cmd.flags.config ) ) {
-        if( cmd.verb !== `launch` || cmd.flags.name || cmd.flags.ports?.length || typeof cmd.flags.log === `string` || cmd.flags.env_exclude ) {
+        if( cmd.verb !== `launch` || cmd.flags.name || cmd.flags.ports?.length || typeof cmd.flags.log === `string` || cmd.flags.env_exclude || cmd.flags.mounts ) {
             throw new Error( `babysit --config DIR/ takes no agent, name, or flags besides --yes; declare them in each yaml's launch: section` )
         }
         cmd = { ...cmd, verb: `launch_dir` }

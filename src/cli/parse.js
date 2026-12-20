@@ -5,6 +5,7 @@ import { normalise_port_mappings } from '../docker/ports.js'
 import { normalise_dns } from '../docker/dns.js'
 import { SHELLS } from './shell_init.js'
 import { normalise_env_exclude } from '../utils/babysitrc.js'
+import { normalise_mount_names } from '../mounts/names.js'
 import { parse_queue_args } from './queue_args.js'
 import { parse_share_args } from './share_args.js'
 import { UNSAFE_NAME } from '../web_bridge/protocol.js'
@@ -16,6 +17,7 @@ export { FORK_NEGATABLE_FLAGS }
 
 const AUTH_VERBS = Object.keys( command_named( `auth` ).subcommands )
 const WEB_VERBS = Object.keys( command_named( `web` ).subcommands )
+const MOUNT_VERBS = Object.keys( command_named( `mounts` ).subcommands )
 // Remote machine commands share one verb set
 const REMOTE_VERBS = Object.fromEntries( [ `mac`, `windows` ].map( name => [ name, Object.keys( command_named( name ).subcommands ) ] ) )
 
@@ -65,6 +67,7 @@ export const parse_args = ( argv ) => {
         const explicit_value = [ `true`, `false` ].includes( prepared[ index + 1 ] )
         // `--env-exclude=` (pass everything) would otherwise take the next word as its value
         if( arg === `--env-exclude=` ) return `--env-exclude=,`
+        if( arg === `--mounts=` ) return `--mounts=,`
         return arg.startsWith( `-` ) && boolean && !explicit_value ? `${ arg }=true` : arg
     } )
     const parse = tokens => mri( tokens, {
@@ -111,6 +114,8 @@ export const parse_args = ( argv ) => {
         dns: normalise_dns( args.dns ),
         // ~/.babysitrc variables kept out of the session; null leaves the choice to the rc and resume
         env_exclude: normalise_env_exclude( args[ `env-exclude` ] ),
+        // Named host mounts (babysit mounts); null leaves the choice to resume and fork
+        mounts: normalise_mount_names( args.mounts ),
         // Lingering is on by default; --no-linger opts out.
         linger: verb === `auth` && args.linger !== false,
         // Unset: offer the token when missing. --claude-token re-mints, --no-claude-token skips.
@@ -225,6 +230,23 @@ export const parse_args = ( argv ) => {
         }
 
         return { verb: `web`, web_verb, key_action, key_name, agent: null, flags, passthrough: [] }
+    }
+
+    // babysit mounts [list] | add NAME HOST_PATH [CONTAINER_PATH] [--read-only] | remove NAME
+    if( verb === `mounts` ) {
+        const [ , mount_verb = `list`, ...rest ] = positionals.map( String )
+        if( !MOUNT_VERBS.includes( mount_verb ) ) throw new Error( `Unknown mounts command: ${ mount_verb }` )
+
+        // Strict: a mistyped `--readonly` must not quietly add a writable mount
+        const allowed = new Set( [ ...HELP_TOKENS, ...mount_verb === `add` ? [ `--read-only` ] : [] ] )
+        const unexpected = prepared.slice( 1 ).filter( argument => argument.startsWith( `-` ) && !allowed.has( argument ) )
+        if( unexpected.length ) throw new Error( `Unknown mounts argument: ${ unexpected[0] }` )
+        if( !flags.help ) {
+            const arity = { list: [ 0, 0 ], add: [ 2, 3 ], remove: [ 1, 1 ] }[ mount_verb ]
+            if( rest.length < arity[0] || rest.length > arity[1] ) throw new Error( `Usage: babysit mounts ${ { list: `[list]`, add: `add NAME HOST_PATH [CONTAINER_PATH] [--read-only]`, remove: `remove NAME` }[ mount_verb ] }` )
+        }
+        const [ mount_name = null, mount_source = null, mount_target = null ] = rest
+        return { verb, mount_verb, mount_name, mount_source, mount_target, agent: null, flags, passthrough: [] }
     }
 
     // babysit rename <number|id> <name words…>

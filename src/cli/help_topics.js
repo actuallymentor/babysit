@@ -614,6 +614,28 @@ Examples:
   babysit auth init --claude-token --name work
   echo "$TOKEN" | babysit auth init --claude-token --token-stdin`,
 
+    mounts: () => `Usage: babysit mounts [list]
+       babysit mounts add NAME HOST_PATH [CONTAINER_PATH] [--read-only]
+       babysit mounts remove NAME
+
+Named host folders sessions may bind with --mounts NAME[,NAME…] or the Mounts
+chips in the web's New thread and Restart sheets (e.g. a Samba share already
+mounted on the host). Stored as mounts: in ~/.babysitrc.yaml, which no container
+sees; add and remove refuse inside a session, so agents can pick names but
+never define a folder. CONTAINER_PATH defaults to /mnt/NAME.
+
+Sources are stored as their realpath and re-checked at every start: still the
+same folder (no symlink swapped in), still mounted when on a share, and never
+holding ~/.babysit, ~/.babysitrc(.yaml), the web bridge or a Docker socket.
+Resume, restart, recovery and forks ask for the same names again; one that
+can't bind is skipped with a warning. --mudbox binds them read-only.
+
+Examples:
+  babysit mounts add nas /mnt/nas
+  babysit mounts add media /srv/media /data --read-only
+  babysit claude --mounts nas
+  babysit mounts remove nas`,
+
     mac: () => `Usage: babysit mac [add [NAME]]           asks for name, host, user and password
        babysit mac list | check [NAME] | enable NAME | disable NAME | forget NAME
        babysit mac add NAME HOST --user U --password-stdin | --password-env VAR   (scripts)

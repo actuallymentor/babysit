@@ -3,9 +3,10 @@
  * the rules between its fields, and the host request it becomes.
  *
  *   { mode, yolo, clone, loop, docker, adb, ios, mac, windows,
- *     ignore_host_agents_md, read_transcripts, host, ports, env_exclude, dns, account }
+ *     ignore_host_agents_md, read_transcripts, host, ports, env_exclude, mounts, dns, account }
  *
- * `ports` / `env_exclude` / `dns` are null when unknown (a restart of a monitor
+ * `mounts` holds named host mount names (babysit mounts, defined on the host only).
+ * `ports` / `env_exclude` / `mounts` / `dns` are null when unknown (a restart of a monitor
  * before 2.38.0): the request then leaves them out and the host keeps its own.
  */
 
@@ -105,7 +106,7 @@ export const launch_defaults = () => ( {
     mode: `regular`, yolo: true, clone: true, loop: false, docker: false,
     adb: false, ios: false, mac: false, windows: false,
     ignore_host_agents_md: false, read_transcripts: false, host: false,
-    ports: [], env_exclude: null, dns: DNS[ 0 ][ 0 ], account: null,
+    ports: [], env_exclude: null, mounts: [], dns: DNS[ 0 ][ 0 ], account: null,
 } )
 
 /**
@@ -133,6 +134,9 @@ export const options_of_session = ( session, groups = [] ) => {
         env_exclude: launch?.env_exclude && Array.isArray( known ) ? [ ...new Set( [ ...launch.env_exclude, ...added_off ] ) ] : null,
         // Only a touched env chip sends a list; untouched, the host resolves its own
         env_dirty: false,
+        // Same for mounts: untouched, the host keeps what the session binds
+        mounts: launch?.mounts ?? null,
+        mounts_dirty: false,
         dns: launch ? launch.dns || DNS[ 0 ][ 0 ] : null,
         account: null,
     }
@@ -181,6 +185,20 @@ export const toggle_group = ( group, env_exclude, groups ) => {
     return [ ...new Set( [ ...current.filter( key => !grouped.includes( key ) ), ...off.flatMap( item => item.keys ) ] ) ]
 }
 
+// ── Named host mounts ───────────────────────────────────────────────
+
+/** Mounts on offer: only from a dispatcher that takes the `mounts` key (older ones refuse it). */
+export const mounts_of = fleet => fleet?.host_features?.includes( `mounts` ) ? fleet.mounts || [] : []
+
+/** Flip one mount by name; unknown (null) starts from none. */
+export const toggle_mount = ( name, mounts ) => {
+    const current = Array.isArray( mounts ) ? mounts : []
+    return current.includes( name ) ? current.filter( item => item !== name ) : [ ...current, name ]
+}
+
+/** One line for a mount chip's hint. */
+export const mount_hint = mount => `${ mount.target || `/mnt/${ mount.name }` }${ mount.readonly ? ` · read-only` : `` } · host folder from babysit mounts`
+
 // ── Rules, summary, request ─────────────────────────────────────────
 
 /**
@@ -198,9 +216,10 @@ export const disabled_reasons = ( options, { agent, restart = false } ) => {
     if( restart && options.ports === null ) reasons.ports = `Unknown for this session (older Babysit): kept as launched`
     // Same for env: a rebuilt list would drop exclusions nobody can see
     if( restart && !Array.isArray( options.env_exclude ) ) reasons.env = `Unknown for this session (older Babysit): kept as launched`
+    if( restart && !Array.isArray( options.mounts ) ) reasons.mounts = `Unknown for this session (older Babysit): kept as launched`
     if( !restart && !HOST_AGENTS.includes( agent ) ) reasons.host = `Claude and Codex only`
     if( options.host ) {
-        for( const key of [ `docker`, `devices`, ...KIND_KEYS, `read_transcripts`, `ports`, `dns` ] ) reasons[ key ] = `Not with Host runtime`
+        for( const key of [ `docker`, `devices`, ...KIND_KEYS, `read_transcripts`, `ports`, `dns`, `mounts` ] ) reasons[ key ] = `Not with Host runtime`
         reasons.ignore_host_agents_md = `Host runtime runs in your real home`
     }
     return reasons
@@ -220,6 +239,7 @@ export const summary_of = ( options, { restart = false } = {} ) => {
         options.loop && `Loop`,
         options.docker && !options.host && `Docker`,
         count && !options.host && ( count === 4 ? `Devices` : `Devices ${ count }/4` ),
+        ...!options.host && Array.isArray( options.mounts ) ? options.mounts : [],
     ].filter( Boolean ).join( ` · ` )
 }
 
@@ -238,11 +258,13 @@ export const advanced_summary = ( options ) => [
  * The host request fields. Every switch is explicit so the host never guesses;
  * unknowns (null) and host-runtime conflicts are left out.
  * @param {Object} options
- * @param {Object} [context] - `{ restart }`
+ * @param {Object} [context] - `{ restart, offered }` (offered: mount names the host offers now)
  * @returns {Object}
  */
-export const request_fields = ( options, { restart = false } = {} ) => {
+export const request_fields = ( options, { restart = false, offered = null } = {} ) => {
     const host_runtime = options.host
+    // A mount removed on the host while the sheet was open has no chip left to unpick
+    const mounts = Array.isArray( options.mounts ) && Array.isArray( offered ) ? options.mounts.filter( name => offered.includes( name ) ) : options.mounts
     const fields = {
         mode: options.mode,
         yolo: options.yolo,
@@ -253,6 +275,8 @@ export const request_fields = ( options, { restart = false } = {} ) => {
         ...!host_runtime && ( options.read_transcripts || options.launched?.read_transcripts ) && { read_transcripts: Boolean( options.read_transcripts ) },
         ...options.ports && !host_runtime && { ports: options.ports },
         ...Array.isArray( options.env_exclude ) && ( !restart || options.env_dirty ) && { env_exclude: options.env_exclude },
+        // A launch sends picks only; a restart only a touched list (empty = turn all off)
+        ...!host_runtime && Array.isArray( mounts ) && ( restart ? options.mounts_dirty : mounts.length > 0 ) && { mounts },
         ...options.dns && !host_runtime && { dns: options.dns },
         ...options.account && { account: options.account },
     }

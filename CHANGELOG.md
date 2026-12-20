@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.61.0 — 2026-12-20
+
+Named host mounts: offer host folders (e.g. a Samba share mounted on the host) to sessions by name. Web 0.86.0.
+
+### Added
+- `babysit mounts [list] | add NAME HOST_PATH [CONTAINER_PATH] [--read-only] | remove NAME`: definitions live as `mounts:` in `~/.babysitrc.yaml`, which no container sees; add/remove refuse inside a session, and a project `babysit.yaml` `mounts:` is ignored
+- `--mounts NAMES` picks them per launch (default target `/mnt/NAME`); resume, restart, recovery and forks keep the names, dropping one that has vanished with a warning
+- Web: one chip per mount in the New thread and Restart sheets (name, container path and read-only in the hint; host paths never leave the host)
+- Safety: sources are stored as realpaths and re-checked at every start (and again right before `docker create`): a swapped-in symlink, an unmounted share (recorded `mountpoint`) or a source holding `~/.babysit`, `~/.babysitrc(.yaml)`, the web bridge or any known Docker socket is refused. Sources and targets may not overlap; targets stay out of `/workspace`, `/home` and system paths. Nested launches and workspaces holding Babysit's config get none
+- Sources inside a writable session workspace, a writable named mount a session still holds, `~/.agents` or Babysit's own code are refused (swap race); remote daemons (`DOCKER_HOST` or Docker context) get none; `mounts add` and `list` apply the launch's checks
+- `--mudbox` binds them read-only; moving into `--sandbox` (fork or restart) leaves them behind; removed names are forgotten by later starts; resume, recovery and forks ask again for mounts skipped while a share was down; a web restart checks picked mounts against the session's workspace before closing; live `resume --mounts` and `--config DIR/ --mounts` refuse
+- Thread messages: a session may only message one whose folders (path + device/inode) it also binds, writable where the target's are. `--host` refuses `--mounts`
+
 ## 2.60.0 — 2026-12-18
 
 Safe to close?: the thread header's Close icon shows whether closing would lose work. Web 0.85.0.

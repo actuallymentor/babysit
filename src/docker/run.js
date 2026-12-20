@@ -532,6 +532,7 @@ export const prepare_nested_file_mountpoint = ( extra_mounts = [], target_path )
  * @param {boolean} [options.include_agent_state=true] - Whether to mount persistent native resume state
  * @param {Object[]|null} [options.extra_mounts=null] - Precomputed agent config mounts
  * @param {{ source: string, target: string }[]} [options.transcript_mounts=[]] - --read-transcripts archives, mounted read-only
+ * @param {{ source: string, target: string, readonly: boolean }[]} [options.host_mounts=[]] - Named host mounts (babysit mounts), resolved
  * @param {boolean} [options.auth_probe=false] - Build an auth-only agent config profile
  * @param {string|null} [options.container_name=null] - Stable launch-scoped container name
  * @param {string|null} [options.exit_sentinel=null] - Per-session exit marker token
@@ -566,6 +567,7 @@ export const build_docker_command_args = ( options ) => {
         include_agent_state = true,
         extra_mounts: supplied_extra_mounts = null,
         transcript_mounts = [],
+        host_mounts = [],
         auth_probe = false,
         completion_capture = null,
         container_name = null,
@@ -665,7 +667,14 @@ export const build_docker_command_args = ( options ) => {
     }
     if( transcript_mounts.length ) flags.push( `-e`, `${ TRANSCRIPTS_ENV }=${ TRANSCRIPTS_CONTAINER_ROOT }` )
     // The archives are the launcher's, 0700: without a workspace bind the entrypoint has no other owner to match
-    if( transcript_mounts.length && process.getuid ) flags.push( `-e`, `BABYSIT_HOST_UID=${ process.getuid() }`, `-e`, `BABYSIT_HOST_GID=${ process.getgid() }` )
+    if( ( transcript_mounts.length || host_mounts.length ) && process.getuid ) flags.push( `-e`, `BABYSIT_HOST_UID=${ process.getuid() }`, `-e`, `BABYSIT_HOST_GID=${ process.getgid() }` )
+
+    // Named host mounts (babysit mounts): host paths as checked, never remapped.
+    // --mount, not -v: a source that vanished fails the start instead of Docker
+    // creating it as root
+    for( const { source, target, readonly } of host_mounts ) {
+        flags.push( `--mount`, `type=bind,source=${ source },target=${ target }${ readonly ? `,readonly` : `` }` )
+    }
 
     // Mount ~/.agents read-write so agents can persist memories, skills, and
     // other state back to the host. The host directory is often owned by a uid

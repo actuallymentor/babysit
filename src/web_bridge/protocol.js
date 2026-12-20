@@ -108,6 +108,9 @@ export const LAUNCH_SWITCHES = [ `yolo`, `clone`, `loop`, `docker`, ...DEVICE_KI
 export const RESTART_SWITCHES = LAUNCH_SWITCHES.filter( key => ![ `clone`, `host`, `loop` ].includes( key ) )
 const PORT = /^\d{1,5}(?::\d{1,5})?$/
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
+// Named host mount (src/mounts/store.js); the host still checks each is defined
+export const MOUNT_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/
+export const MAX_MOUNTS = 16
 // A new project's folder: one plain path segment (no dot start, so never `.` or `..`)
 export const PROJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/
 export const NOTIFY_LEVELS = [ `needs`, `turn`, `mute` ]
@@ -512,14 +515,14 @@ export const validate_monitor_request = request => {
 const HOST_SHAPES = {
     // `group` ties the threads of one multi-agent submit together (fleet `host_features` has `groups`)
     // An existing repo (`repo_key`), or a new project: folder `project` made under launch root `root`
-    launch: [ [ `agent` ], [ `repo_key`, `project`, `root`, `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns`, `message`, `preset_id`, `group`, `model`, `effort` ] ],
+    launch: [ [ `agent` ], [ `repo_key`, `project`, `root`, `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `mounts`, `name`, `account`, `dns`, `message`, `preset_id`, `group`, `model`, `effort` ] ],
     // Copies a live thread (history + files) into a new one with its own options
     fork: [ [ `babysit_id`, `epoch`, `agent` ], [ `mode`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `model`, `effort` ] ],
     close: [ [ `babysit_id`, `epoch` ], [] ],
     resume: [ [ `thread_id` ], [] ],
     recover: [ [ `babysit_id` ], [] ],
     dismiss: [ [ `babysit_id` ], [] ],
-    restart: [ [ `babysit_id`, `epoch` ], [ `force`, `mode`, ...RESTART_SWITCHES, `ports`, `env_exclude`, `account`, `dns`, `continue` ] ],
+    restart: [ [ `babysit_id`, `epoch` ], [ `force`, `mode`, ...RESTART_SWITCHES, `ports`, `env_exclude`, `mounts`, `account`, `dns`, `continue` ] ],
     freeze: [ [ `babysit_id`, `epoch` ], [ `unfreeze` ] ],
     archive: [ [ `babysit_id`, `epoch` ], [] ],
     wake: [ [ `thread_id` ], [ `text`, `wake_at` ] ],
@@ -569,20 +572,21 @@ const validate_artifact_op = request => {
 }
 
 /**
- * Values shared by launch and restart: mode, account, DNS, ports, env exclusions.
+ * Values shared by launch and restart: mode, account, DNS, ports, env exclusions, mounts.
  * @param {Object} request - Host request
  */
 const checked_launch_options = request => {
     if( request.mode !== undefined && !is_one_of( request.mode, MODES ) ) fail( `Unsupported mode` )
     if( request.account !== undefined ) checked_name( request.account, `Account` )
     if( request.dns !== undefined && !is_one_of( request.dns, DNS ) ) fail( `Unsupported DNS preset` )
-    const { ports, env_exclude } = request
+    const { ports, env_exclude, mounts } = request
     const in_range = port => port.split( `:` ).every( part => +part >= 1 && +part <= 65_535 )
     if( ports !== undefined && ( !Array.isArray( ports ) || ports.length > 32 || !ports.every( port => typeof port === `string` && PORT.test( port ) && in_range( port ) ) ) ) fail( `Invalid ports` )
     // Docker binds each host port once: a second mapping would fail after the close
     const host_ports = ( ports || [] ).map( port => Number( port.split( `:` )[ 0 ] ) )
     if( new Set( host_ports ).size !== host_ports.length ) fail( `Duplicate host port` )
     if( env_exclude !== undefined && ( !Array.isArray( env_exclude ) || env_exclude.length > 256 || !env_exclude.every( key => typeof key === `string` && ENV_NAME.test( key ) ) ) ) fail( `Invalid env exclusions` )
+    if( mounts !== undefined && ( !Array.isArray( mounts ) || mounts.length > MAX_MOUNTS || new Set( mounts ).size !== mounts.length || !mounts.every( name => typeof name === `string` && MOUNT_NAME.test( name ) ) ) ) fail( `Invalid mounts` )
 }
 
 /**
