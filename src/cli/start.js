@@ -1445,7 +1445,7 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     // A colleague's launch: one grant check on the fully resolved launch (stored
     // switches, presets, mounts, env, ports), before any clone, record or container
     if( user ) {
-        const refusal = colleague_launch_refusal( {
+        const refusal = await colleague_launch_refusal( {
             user, mode,
             ports: flags.ports || [],
             mounts: mode.mounts_wanted.length ? bind_mounts( mode, [ original_workspace ], { explicit: false, warn: () => {} } ) : [],

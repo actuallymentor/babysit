@@ -17,6 +17,7 @@ import { HOST_KINDS, USER_KINDS } from '../src/web_bridge/protocol.js'
 import { publish_host_file } from '../src/web_bridge/publish.js'
 import { normalize_grants, read_users, write_users } from '../src/users/store.js'
 import { create_dispatcher } from '../src/web_host/dispatcher.js'
+import { assert_live_launch } from '../src/web_host/fence.js'
 import { merge_branch_into_source, name_slug, user_namespace } from '../src/web_host/merge_branch.js'
 import { create_publisher } from '../src/web_host/publisher.js'
 import { read_prefs } from '../src/web_host/prefs.js'
@@ -190,6 +191,21 @@ describe( `dispatcher grant checks`, () => {
         expect( world.ops ).toEqual( [ expect.objectContaining( { kind: `launch`, workspace: world.repo, user: ADA } ) ] )
         // The new thread is hers before its first launch record exists
         expect( read_thread_meta( `20261220-120000-aaaaaaaaaaaa`, { root: world.threads_root } ).owner ).toBe( ADA )
+    } )
+
+    it( `applies the session cap with the shared counter: running launches only`, async () => {
+        const world = make_world( { users: [ { id: ADA, name: `Ada`, grants: { folders: [], session_cap: 1 } } ] } )
+        write_users( users => users.map( user => ( { ...user, grants: { ...user.grants, folders: [ world.repo ] } } ) ), { path: world.users_file, lock_dir: world.users_lock_dir } )
+        // Open per its record, tmux gone: does not count (start.js would not count it either)
+        world.sessions.push( { babysit_id: `ada-dead`, owner: ADA, expected_open: true, tmux_session: `t-dead` } )
+        world.send( { kind: `launch`, agent: `claude`, repo_key: repo_key_for( world.repo ), user: ADA }, 1 )
+        await world.settle()
+        expect( world.receipt( 1 ).state ).toBe( `done` )
+
+        world.live.add( `t-dead` )
+        world.send( { kind: `launch`, agent: `claude`, repo_key: repo_key_for( world.repo ), user: ADA }, 2 )
+        await world.settle()
+        expect( world.receipt( 2 ).message ).toContain( `limit of 1` )
     } )
 
     it( `checks asks, artifacts and public links by their owner`, async () => {
@@ -393,6 +409,19 @@ describe( `user kinds`, () => {
         await world.settle()
         expect( world.receipt( 2 ).message ).toBe( `Enabled Ada Lovelace` )
         expect( world.ops ).toHaveLength( 1 )
+    } )
+
+    it( `freezes a colleague's running launch that has no monitor epoch yet`, async () => {
+        const world = make_world( { records: [ { babysit_id: `ada-new`, agent: `claude`, original_pwd: `/x`, tmux_session: `t-new`, owner: ADA, expected_open: true } ] } )
+        world.live.add( `t-new` )
+        world.send( { kind: `user_disable`, id: ADA, disabled: true }, 1 )
+        await world.settle()
+        expect( world.receipt( 1 ).message ).toBe( `Disabled Ada Lovelace; freezing 1 running session` )
+        // Fenced on the null epoch: the freeze still applies while none is published
+        expect( world.ops ).toEqual( [ expect.objectContaining( { kind: `freeze`, babysit_id: `ada-new`, epoch: null } ) ] )
+        // ...which the op's fence accepts while no epoch is published
+        const load = id => world.sessions.find( session => session.babysit_id === id )
+        expect( assert_live_launch( { babysit_id: `ada-new`, epoch: null }, { load, bridge_dir: world.bridge } ).babysit_id ).toBe( `ada-new` )
     } )
 
     it( `ready flags the owner's clone; others are refused`, async () => {

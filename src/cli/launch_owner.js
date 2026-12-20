@@ -1,6 +1,7 @@
 import { list_stored_sessions } from '../sessions/store.js'
 import { read_web_roots } from '../web_host/authorize.js'
 import { launch_refusal } from '../users/grants.js'
+import { count_running_launches, live_tmux_names } from '../users/sessions.js'
 import { ADMIN_ID, USER_ID, find_user, is_admin, owner_of } from '../users/store.js'
 
 /*
@@ -89,22 +90,11 @@ export const writable_mount_names = user => user
     : null
 
 /**
- * A colleague's live launches: open records they own, this launch's own
- * predecessor left out (a restart replaces it).
- * @param {Object} user - The colleague
- * @param {Object} [options]
- * @param {string|null} [options.except] - babysit_id being resumed or restarted
- * @param {Object[]} [options.sessions] - Stored records
- * @returns {number}
- */
-export const live_sessions_of = ( user, { except = null, sessions = list_stored_sessions() } = {} ) => sessions
-    .filter( session => session.expected_open && owner_of( session ) === user.id && session.babysit_id !== except )
-    .length
-
-/**
  * The one grant check of a colleague's launch, on the fully resolved launch:
  * stored switches, presets, mounts, env and ports already applied. A revoked
  * grant refuses (resume and restart included) instead of dropping the switch.
+ * The session cap counts running launches exactly as the dispatcher does
+ * (src/users/sessions.js), this launch's own predecessor left out.
  * @param {Object} launch
  * @param {Object} launch.user - The colleague
  * @param {Object} launch.mode - Resolved mode
@@ -113,12 +103,13 @@ export const live_sessions_of = ( user, { except = null, sessions = list_stored_
  * @param {string} launch.workspace_real - Realpath of the original workspace
  * @param {string} launch.kind - repo, workspace or folder
  * @param {string|null} [launch.except] - Record this launch replaces
- * @param {Object} [seams] - `roots` (read_web_roots), `sessions` (stored records)
- * @returns {string|null} Refusal, safe to show
+ * @param {Object} [seams] - `roots` (read_web_roots), `sessions` (stored records), `live_tmux` (live tmux names)
+ * @returns {Promise<string|null>} Refusal, safe to show
  */
-export const colleague_launch_refusal = ( { user, mode, ports = [], mounts = [], workspace_real, kind, except = null }, {
+export const colleague_launch_refusal = async ( { user, mode, ports = [], mounts = [], workspace_real, kind, except = null }, {
     roots = () => read_web_roots().roots,
     sessions = list_stored_sessions,
+    live_tmux = live_tmux_names,
 } = {} ) => {
 
     // Colleagues work in their own clone of a repo; a workspace folder can't be cloned yet
@@ -132,7 +123,7 @@ export const colleague_launch_refusal = ( { user, mode, ports = [], mounts = [],
         mounts,
         workspace_real,
         roots: roots(),
-        live_sessions: live_sessions_of( user, { except, sessions: sessions() } ),
+        live_sessions: await count_running_launches( user.id, { except, sessions, live_tmux } ),
     } )
 
 }
