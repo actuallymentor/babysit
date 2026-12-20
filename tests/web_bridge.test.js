@@ -191,6 +191,36 @@ describe( `per-session web bridge`, () => {
         } )
     } )
 
+    it( `refuses a colleague's request on a launch they do not own; the owner and admin pass`, async () => {
+        const ada = `u_00000000000a`
+        const ben = `u_00000000000b`
+        const { bridge, directory, sent } = setup( { session: { ...make_session(), owner: ada } } )
+        await bridge.publish( { output: `ready`, activity: `idle` } )
+
+        const request_id = n => `123e4567-e89b-12d3-a456-42661417400${ n }`
+        write_request( directory, make_request( { user: ben, request_id: request_id( 1 ) } ) )
+        await bridge.process_requests()
+        expect( sent ).toEqual( [] )
+        expect( read_state( directory, bridge ).results.at( -1 ) ).toMatchObject( { status: `rejected`, message: `That belongs to someone else` } )
+        expect( read_state( directory, bridge ).owner ).toBe( ada )
+
+        // The owner, the admin, and a web from before multi-user (no user = admin) all type
+        for( const [ n, user ] of [ [ 2, ada ], [ 3, `admin` ], [ 4, undefined ] ] ) {
+            write_request( directory, make_request( { request_id: request_id( n ), ...user && { user } } ) )
+            await bridge.process_requests()
+        }
+        expect( sent ).toHaveLength( 3 )
+    } )
+
+    it( `refuses a colleague on an admin launch (missing owner never matches a colleague)`, async () => {
+        const { bridge, directory, sent } = setup()
+        await bridge.publish( { output: `ready`, activity: `idle` } )
+        write_request( directory, make_request( { user: `u_00000000000a` } ) )
+        await bridge.process_requests()
+        expect( sent ).toEqual( [] )
+        expect( read_state( directory, bridge ).results.at( -1 ) ).toMatchObject( { status: `rejected` } )
+    } )
+
     it( `marks a frozen session and parks a shelved idle one`, async () => {
         const now = Date.parse( `2026-10-13T12:00:00Z` )
         let stored = { ...make_session(), frozen_at: null }
@@ -581,7 +611,10 @@ describe( `per-session web bridge`, () => {
             `modifiers`, `name`, `protocol`, `raw_screen`, `results`, `revision`, `session_id`, `updated_at`,
             `last_opened`, `unread`, `parked`, `status`, `title`, `capabilities`, `thread_id`, `babysit_id`,
             `repo_key`, `model`, `effort`, `account`, `started_at`, `forked_from`, `preview`, `last_activity_at`, `launch`,
+            `owner`, `ready_to_merge`,
         ].sort() )
+        // Multi-user: a record without an owner is the admin's
+        expect( state ).toMatchObject( { owner: `admin`, ready_to_merge: false } )
         expect( state ).toMatchObject( {
             protocol: 1,
             session_id: make_session().babysit_id,

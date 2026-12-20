@@ -21,7 +21,7 @@ Threat model: trusted colleagues. Guards stop accidents and keep powerful tools 
 ## Wire
 - Both protocol copies (`src/web_bridge/protocol.js` == `web/server/protocol.js`, byte-identical) accept optional `user` (`/^(admin|u_[a-f0-9]{12})$/`) on every host and monitor request. Absent = admin (old web).
 - Web stamps `user` from the cookie on every request it writes. Never from the body.
-- New host kinds: `user_accept { invite_sha256, token_sha256 }` (no session needed), `user_save { user }` (admin), `user_disable { id, disabled }` (admin), `merge_branch { babysit_id }` (admin), `ready { babysit_id, ready }` (owner), `login_add { name, token }` (own login; admin may target host).
+- New host kinds: `user_accept { invite_sha256, token_sha256 }` (no session needed), `user_save { profile, invite? }` (admin; NOT `user`: that key is the requester stamp, lane A1 renamed it in both protocol copies), `user_disable { id, disabled }` (admin), `merge_branch { babysit_id }` (admin), `ready { babysit_id, ready }` (owner), `login_add { name, token }` (own login; admin may target host).
 - Monitor state publishes `owner` (missing = admin). Fleet entries, receipts/results, asks, artifacts carry `owner` / `user`.
 
 ## Records
@@ -47,3 +47,11 @@ Threat model: trusted colleagues. Guards stop accidents and keep powerful tools 
 - `POST /api/invite` `{ invite, token }` (no cookie): web hashes both, writes host `user_accept`, waits ≤10 s for users.json to show the token hash, then sets the login cookie. The browser generated `token` and shows it once.
 - Everything else unchanged; host kinds keep going through `POST /api/host`. The server stamps `user` on every request it writes and filters every read by `visible( user, owner )`.
 - `user_save` result (`results.json`, only visible to admin) carries `{ id, invite_url_path }` when an invite was made: `/invite#<invite>` (the plaintext invite rides only in this admin-only result).
+
+## Host notes (lane A1, as built)
+- Lifecycle children get `BABYSIT_WEB_USER=<admin|u_…>` (`WEB_USER_ENV` in src/web_host/spawn.js); the op JSON carries no user.
+- Colleague files: `~/.babysit/users/<id>/web-prefs.json`, `~/.babysit/users/<id>/claude-accounts.json` (src/users/files.js). Published colleague prefs: `state/host/prefs-<id>.json` with `kind: "prefs", user: <id>`.
+- Published `owner` everywhere is normalised (`admin` when the record has none). Fleet history and monitor state also carry `ready_to_merge`. Public links carry their artifact's `owner`.
+- Results entries: `user` (requester, `admin` when absent). `merge_branch` result ref: `{ babysit_id, branch_ref }`; `user_save`: `{ id, invite_url_path? }`; `user_accept`: `{ id }`.
+- fleet `host_features` gains `users`.
+
