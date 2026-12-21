@@ -97,7 +97,7 @@ export const colleague_github = `~/.agents is read-only. The host's GitHub login
  */
 export const clone_host = ( workspace, original ) => `Clone: ${ workspace } is a copy of ${ original }. Work in ${ workspace }. Modify ${ original } only when explicitly instructed. Dependencies and ignored build output are not copied; install them before use.`
 
-export const docker_mode = `Host Docker access enabled: containers run as siblings. Use BABYSIT_HOST_WORKSPACE for host workspace mounts. Docker access bypasses filesystem isolation.`
+export const docker_mode = `Host Docker access enabled: containers run as siblings. Use BABYSIT_HOST_WORKSPACE for host workspace mounts; other container paths (/tmp, scratchpads) do not exist on the host, so mount them via a /workspace path. Docker access bypasses filesystem isolation.`
 
 export const adb_mode = `ADB enabled: ~/.android holds the adb key pair shared by every --adb session, so a device authorises it once. Recorded devices reconnect at launch; check with \`adb devices\`, retry with \`babysit adb\`, list with \`babysit adb list\`. Pair a new phone with \`babysit adb pair HOST:PAIRPORT CODE\` so every session can reach it. USB is not passed through. The Docker host is host.docker.internal. Control devices with \`adb shell input\`, \`adb exec-out screencap -p\`, \`adb shell uiautomator dump\`, or Python uiautomator2.`
 

@@ -31,6 +31,9 @@ export const ADB_KEYS_VOLUME = `babysit-adb`
 // One volume for every --ios session: lockdown pair records are authorised once.
 export const IOS_PAIRINGS_VOLUME = `babysit-ios`
 
+// Container Claude's temp root: never the host's /tmp/claude-$UID (see run flags)
+export const CONTAINER_CLAUDE_TMPDIR = `/tmp/babysit-agent`
+
 export const WATCHTOWER_DISABLE_LABEL = `com.centurylinklabs.watchtower.enable=false`
 
 /**
@@ -854,6 +857,12 @@ export const build_docker_command_args = ( options ) => {
     // cannot (Docker Desktop VMs on macOS/Windows).
     const host_timezone = get_host_timezone()
     if( host_timezone ) flags.push( `-e`, `TZ=${ host_timezone }` )
+
+    // Claude's temp root, off the host's uid-wide /tmp/claude-$UID. Agents
+    // with the Docker socket bind-mount scratchpad paths; the daemon resolves
+    // them on the host and creates the missing ones as root, which locks
+    // every host Claude out of /tmp/claude-1000 (uid 0, refuses to start)
+    flags.push( `-e`, `CLAUDE_CODE_TMPDIR=${ CONTAINER_CLAUDE_TMPDIR }` )
 
     // Git identity from host (override defaults in Dockerfile); a colleague
     // commits as themselves, from their user record
