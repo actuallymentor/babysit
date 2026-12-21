@@ -10,6 +10,7 @@ import { CLAUDE_TOKEN_ENV } from '../../cli/claude_token.js'
 import { has_session, kill_session } from '../../tmux/session.js'
 import { assert_private_dir, remove_tree, write_private_file } from './private_fs.js'
 import { build_host_env, claude_env_script, resolve_host_bin } from './env.js'
+import { read_settings } from '../../settings/store.js'
 import { HOST_ROOTS, capture_dir, control_dir, host_run_dir, host_session_dir, host_state_roots, scratch_dir } from './layout.js'
 import { CODEX_SHIM_SOURCE, assert_tomllib, codex_host_command } from './codex.js'
 import { claude_sandbox_overlay, codex_deny_paths, create_host_tmp, remove_host_tmp, restricted_mode, secret_paths } from './sandbox.js'
@@ -226,6 +227,8 @@ export const prepare_host_launch = async ( {
 
         const env = build_host_env( {
             launch_env, claude_login, env_exclude, agent, mode,
+            // Babysit settings from the web reach every session, as in a container
+            settings: read_settings(),
             ids: { babysit_id, launch_id: completion_capture.launch_id, control_id, exit_sentinel },
             paths: { ...paths, helper, claude_tmp },
         } )

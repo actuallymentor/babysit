@@ -7,6 +7,7 @@ import { log } from '../utils/log.js'
 import { get_image_name } from './update.js'
 import { detect_dependency_volumes } from './volumes.js'
 import { AGENTS_DIR } from '../utils/paths.js'
+import { GIT_IDENTITY_NAMES } from '../utils/babysitrc.js'
 import { LOOP_DEADLINE_CONTAINER_PATH, LOOP_DEADLINE_PATH } from '../statusline/render.js'
 import { get_extra_mounts } from '../agents/setup.js'
 import { COMPLETION_HELPER_PATH } from '../agents/completion_capture.js'
@@ -566,7 +567,7 @@ export const prepare_nested_file_mountpoint = ( extra_mounts = [], target_path )
  * @param {Object} [options.agent_context={}] - Injectable host context for dynamic agent defaults
  * @param {string} [options.chrome_seccomp_profile_path] - Materialized Chrome seccomp profile
  * @param {Object} [options.gpu_probe] - host_gpu_devices test seams
- * @param {Object|null} [options.colleague=null] - A colleague's launch profile `{ id, git_name, git_email }`
+ * @param {Object|null} [options.colleague=null] - A colleague's launch profile `{ id, git }` (src/cli/launch_owner.js)
  *   (src/users): ~/.agents read-only, no host agent preferences, their git identity and state volumes
  * @param {boolean} [options.readonly_original=false] - Mount the clone's /original read-only
  * @returns {string[]} Docker argv
@@ -749,7 +750,9 @@ export const build_docker_command_args = ( options ) => {
 
     // Names only: the entrypoint unsets them right after sourcing the rc. The
     // launch also uploads a filtered rc copy, so this covers a hand-edited rc.
-    if( env_exclude.length ) flags.push( `-e`, `${ BABYSIT_RC_EXCLUDE_ENV }=${ env_exclude.join( `,` ) }` )
+    // A colleague's git identity is set below and in their rc: never unset it
+    const rc_exclude = colleague ? env_exclude.filter( key => !GIT_IDENTITY_NAMES.includes( key ) ) : env_exclude
+    if( rc_exclude.length ) flags.push( `-e`, `${ BABYSIT_RC_EXCLUDE_ENV }=${ rc_exclude.join( `,` ) }` )
 
     // Dependency volume isolation (unless disabled in config)
     if( mount_workspace && config.isolate_dependencies !== false && !mode.sandbox ) {
@@ -865,10 +868,10 @@ export const build_docker_command_args = ( options ) => {
     flags.push( `-e`, `CLAUDE_CODE_TMPDIR=${ CONTAINER_CLAUDE_TMPDIR }` )
 
     // Git identity from host (override defaults in Dockerfile); a colleague
-    // commits as themselves, from their user record
-    const git_vars = [ `GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_EMAIL` ]
+    // commits as themselves (their record, or a host value granted to them)
+    const git_vars = GIT_IDENTITY_NAMES
     const git_identity = colleague
-        ? key => key.endsWith( `_NAME` ) ? colleague.git_name : colleague.git_email
+        ? key => colleague.git?.[ key ]
         : key => env_exclude.includes( key ) ? null : process.env[ key ]
     for( const key of git_vars ) {
         if( git_identity( key ) ) flags.push( `-e`, `${ key }=${ git_identity( key ) }` )

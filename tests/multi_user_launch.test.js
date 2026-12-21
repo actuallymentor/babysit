@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { WEB_USER_ENV, colleague_env_exclude, colleague_launch_refusal, colleague_profile, launch_user, resolve_launch_owner, take_web_user, writable_mount_names } from '../src/cli/launch_owner.js'
+import { WEB_USER_ENV, colleague_env_exclude, colleague_git_identity, colleague_launch_refusal, colleague_profile, launch_user, resolve_launch_owner, take_web_user, writable_mount_names } from '../src/cli/launch_owner.js'
 import { accounts_path_for, list_claude_accounts, resolve_claude_login, save_account } from '../src/cli/claude_accounts.js'
 import { build_docker_command_args, get_agent_state_mounts, state_volume } from '../src/docker/run.js'
 import { build_system_prompt, ensure_clone_safety_prompt } from '../src/modes/prompt.js'
@@ -24,6 +24,7 @@ const ADA = `u_0000000000aa`
 const NO_GPU = { endpoint: `context:default`, exists: () => false, list: () => [], stat: () => {
     throw new Error( `ENOENT` )
 } }
+const ADA_GIT = { GIT_AUTHOR_NAME: `Ada L`, GIT_COMMITTER_NAME: `Ada L`, GIT_AUTHOR_EMAIL: `ada@example.com`, GIT_COMMITTER_EMAIL: `ada@example.com` }
 const ada = ( grants = {} ) => ( { id: ADA, name: `Ada`, disabled: false, git_name: `Ada L`, git_email: `ada@example.com`, grants: normalize_grants( { folders: [ `/srv/repos/site` ], ...grants } ) } )
 
 describe( `launch owner`, () => {
@@ -165,8 +166,22 @@ describe( `colleague launch profile`, () => {
     } )
 
     it( `commits as the colleague, falling back to their name`, () => {
-        expect( colleague_profile( ada() ) ).toEqual( { id: ADA, git_name: `Ada L`, git_email: `ada@example.com` } )
-        expect( colleague_profile( { ...ada(), git_name: `` } ).git_name ).toBe( `Ada` )
+        expect( colleague_profile( ada() ) ).toEqual( { id: ADA, git: ADA_GIT } )
+        expect( colleague_profile( { ...ada(), git_name: `` } ).git.GIT_COMMITTER_NAME ).toBe( `Ada` )
+        // No email on record: none set, the image default stays
+        expect( colleague_profile( { ...ada(), git_email: `` } ).git ).toEqual( { GIT_AUTHOR_NAME: `Ada L`, GIT_COMMITTER_NAME: `Ada L` } )
+    } )
+
+    it( `lets a host git identity win only where it is granted to them`, () => {
+        const env = { GIT_AUTHOR_NAME: `Host Person`, GIT_AUTHOR_EMAIL: `host@x`, GIT_COMMITTER_EMAIL: `  ` }
+        // Present on the host but not granted: never reaches the colleague
+        expect( colleague_git_identity( ada(), env ) ).toEqual( ADA_GIT )
+        // Granted by name: the host value passes through, the rest stay theirs (blank = not passed)
+        const granted = ada( { rc_names: [ `GIT_AUTHOR_NAME`, `GIT_COMMITTER_EMAIL` ] } )
+        // The committer is the same person unless its own host value passes
+        expect( colleague_git_identity( granted, env ) ).toEqual( { ...ADA_GIT, GIT_AUTHOR_NAME: `Host Person`, GIT_COMMITTER_NAME: `Host Person` } )
+        // Unpicked for this launch (launch sheet chip, --env-exclude, # default: false): back to her record
+        expect( colleague_git_identity( granted, env, { excluded: [ `GIT_AUTHOR_NAME` ] } ) ).toEqual( ADA_GIT )
     } )
 
 } )
@@ -200,18 +215,23 @@ describe( `launch wiring (resolve_launch + prepare_container in a private home)`
         expect( report.record.owner ).toBe( ADA )
         expect( report.record.clone ).toBe( true )
         expect( report.record.env_exclude ).toEqual( [ `OTHER_SECRET`, `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` ] )
-        expect( report.docker.colleague ).toEqual( { id: ADA, git_name: `Ada L`, git_email: `ada@example.com` } )
+        // Her grant names GIT_AUTHOR_NAME, so the host's passes through; the rest is her record
+        expect( report.docker.colleague ).toEqual( { id: ADA, git: { ...ADA_GIT, GIT_AUTHOR_NAME: `Host`, GIT_COMMITTER_NAME: `Host` } } )
         expect( report.docker.readonly_original ).toBe( true )
         // The rc copy only; no GitHub token or profile, though her rc grant names GH_TOKEN
-        expect( report.docker.creds_mounts ).toEqual( [ `/home/node/.babysitrc` ] )
+        // The rc copy, then Babysit settings as their own private upload
+        expect( report.docker.creds_mounts ).toEqual( [ `/home/node/.babysitrc`, `/tmp/.babysit-settings.env` ] )
+        expect( report.settings ).toBe( `ARTIFICIAL_ANALYSIS_API_KEY=aa-web\n` )
+        // Granted in her rc too, but a web-set key never lands in the 0644 rc copy
+        expect( report.rc ).not.toContain( `ARTIFICIAL_ANALYSIS_API_KEY` )
         expect( report.rc ).not.toContain( `gh-host` )
-        // Built from scratch: granted values only, git identity from her record, no host shell line
+        // Built from scratch: granted values only, git identity resolved like Docker's, no host shell line
         expect( report.docker.include_babysit_rc ).toBe( false )
         expect( report.rc ).toBe( [
             `# Built by Babysit: only the variables granted to you`,
             `export NPM_TOKEN='n'\\''pm $HOME'`,
-            `export GIT_AUTHOR_NAME='Ada L'`,
-            `export GIT_COMMITTER_NAME='Ada L'`,
+            `export GIT_AUTHOR_NAME='Host'`,
+            `export GIT_COMMITTER_NAME='Host'`,
             `export GIT_AUTHOR_EMAIL='ada@example.com'`,
             `export GIT_COMMITTER_EMAIL='ada@example.com'`,
             ``,
@@ -233,6 +253,22 @@ describe( `launch wiring (resolve_launch + prepare_container in a private home)`
         expect( report.prompt ).not.toContain( colleague )
     }, 60_000 )
 
+    it( `drops a granted host git value the launch excluded`, () => {
+        const excluded = run( `git_excluded` )
+        expect( excluded.error ).toBeUndefined()
+        // The record keeps the pick, so a resume or restart keeps it too
+        expect( excluded.record.env_exclude ).toContain( `GIT_AUTHOR_NAME` )
+        expect( excluded.docker.colleague ).toEqual( { id: ADA, git: ADA_GIT } )
+        // The rc copy agrees with Docker's flags
+        expect( excluded.rc ).toContain( `export GIT_AUTHOR_NAME='Ada L'` )
+    }, 60_000 )
+
+    it( `takes no host git value into an isolated launch`, () => {
+        const isolated = run( `isolated` )
+        expect( isolated.error ).toBeUndefined()
+        expect( isolated.docker.colleague ).toEqual( { id: ADA, git: ADA_GIT } )
+    }, 60_000 )
+
     it( `refuses an ungranted switch before any Docker call or record`, () => {
         const report = run( `ungranted` )
         expect( report.error ).toContain( `Session launch aborted` )
@@ -251,7 +287,8 @@ describe( `launch wiring (resolve_launch + prepare_container in a private home)`
         expect( report.error ).toBeUndefined()
         expect( report.record.owner ).toBe( ADA )
         expect( report.record.ready_to_merge ).toBe( true )
-        expect( report.docker.colleague ).toEqual( { id: ADA, git_name: `Ada L`, git_email: `ada@example.com` } )
+        // Her grant names GIT_AUTHOR_NAME, so the host's passes through; the rest is her record
+        expect( report.docker.colleague ).toEqual( { id: ADA, git: { ...ADA_GIT, GIT_AUTHOR_NAME: `Host`, GIT_COMMITTER_NAME: `Host` } } )
     }, 60_000 )
 
     it( `refuses a disabled colleague's own resume`, () => {
@@ -282,7 +319,7 @@ describe( `colleague rc`, () => {
         const text = colleague_babysitrc( {
             names: [ `TOKEN`, `GIT_COMMITTER_EMAIL`, `MISSING`, `bad-name` ],
             env: { TOKEN: nasty, GIT_COMMITTER_EMAIL: `host@x`, [ `bad-name` ]: `x` },
-            identity: { git_name: `Ada L`, git_email: `ada@example.com` },
+            identity: ADA_GIT,
         } )
         const out = spawnSync( `bash`, [ `-c`, `set -a; source /dev/stdin; printf '%s\\0' "$TOKEN" "$GIT_COMMITTER_EMAIL"` ], { input: text, encoding: `utf8`, env: { PATH: process.env.PATH } } ).stdout.split( `\0` )
         expect( out.slice( 0, 2 ) ).toEqual( [ nasty, `ada@example.com` ] )
@@ -291,9 +328,9 @@ describe( `colleague rc`, () => {
         expect( text ).not.toContain( `host@x` )
     } )
 
-    it( `never excludes git identity names, so the entrypoint can't unset them`, () => {
+    it( `keeps git identity picks in the record`, () => {
         const groups = [ { keys: [ `GIT_AUTHOR_NAME`, `AWS_KEY` ] } ]
-        expect( colleague_env_exclude( [ `GIT_COMMITTER_EMAIL` ], groups, ada() ) ).toEqual( [ `AWS_KEY`, `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` ] )
+        expect( colleague_env_exclude( [ `GIT_COMMITTER_EMAIL` ], groups, ada() ) ).toEqual( [ `GIT_COMMITTER_EMAIL`, `GIT_AUTHOR_NAME`, `AWS_KEY`, `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` ] )
     } )
 
 } )
@@ -340,6 +377,12 @@ describe( `colleague docker argv`, () => {
         const args = argv( codex, { ...profile, mode: { clone: true, env_exclude: [ `AWS_KEY`, `GH_TOKEN` ] } } )
         expect( args ).toContain( `BABYSIT_RC_EXCLUDE=AWS_KEY,GH_TOKEN` )
         expect( args.join( ` ` ) ).not.toMatch( /GH_TOKEN=|GH_ENTERPRISE_TOKEN=/ )
+        // Her own git identity is never unset after the rc, even when the record excludes the host's
+        const picked = argv( codex, { ...profile, mode: { clone: true, env_exclude: [ `AWS_KEY`, `GIT_AUTHOR_NAME` ] } } )
+        expect( picked ).toContain( `BABYSIT_RC_EXCLUDE=AWS_KEY` )
+        expect( picked ).toContain( `GIT_AUTHOR_NAME=Ada L` )
+        // The admin's exclusion list is passed as is
+        expect( argv( codex, { mode: { clone: true, env_exclude: [ `AWS_KEY`, `GIT_AUTHOR_NAME` ] } } ) ).toContain( `BABYSIT_RC_EXCLUDE=AWS_KEY,GIT_AUTHOR_NAME` )
     } )
 
     it( `names every agent's state volumes by owner; the admin keeps today's names`, () => {

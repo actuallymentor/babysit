@@ -14,7 +14,7 @@ import { createServer } from 'node:http'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { compute_views } from '../server/views.js'
-import { DEFAULT_REPORT_PROMPT, validate_prefs_patch } from '../server/protocol.js'
+import { DEFAULT_REPORT_PROMPT, PROTOCOL, validate_host_request, validate_prefs_patch } from '../server/protocol.js'
 import { security_headers } from '../server/headers.js'
 import { scope_usage } from '../server/scope.js'
 import { parse_question } from '../../src/agents/question.js'
@@ -80,6 +80,8 @@ const HOST_REQUIRED = {
     merge_branch: [ `babysit_id` ],
     ready: [ `babysit_id`, `ready` ],
     login_add: [ `name`, `token` ],
+    // Admin Babysit settings: write-only, the fleet says only whether each is set
+    setting: [ `name` ],
 }
 
 // The invite every fixture user_save hands out (a real host makes a random one per user)
@@ -662,8 +664,10 @@ const seed_state = ( { no_roots = false } = {} ) => {
         public: seed_public( now, artifacts ),
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add` ],
+            host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting` ],
             host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts` ],
+            // Babysit settings: never a value
+            settings: [ { name: `ARTIFICIAL_ANALYSIS_API_KEY`, label: `Artificial Analysis API key`, hint: `Benchmarks for babysit model (free key at artificialanalysis.ai)`, set: false, on_host: true } ],
             // Named host mounts (babysit mounts): names and container paths only
             mounts: [ { name: `nas`, target: `/mnt/nas`, readonly: false }, { name: `media`, target: `/data`, readonly: true } ],
             models: { codex: [ `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra` ] },
@@ -1232,6 +1236,15 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         }
         if( body.kind === `login_add` ) return { message: `Added login ${ body.name }` }
 
+        if( body.kind === `setting` ) {
+            // Like the host: admin only (the value was checked at ingress), status flips with the save
+            if( fixture.me.user?.admin === false ) throw failure( 403, `Only the admin can do that` )
+            const setting = state.fleet.settings.find( ( { name } ) => name === body.name )
+            if( !setting ) throw failure( 400, `Unknown setting` )
+            setting.set = body.value !== undefined
+            return { message: setting.set ? `Saved ${ setting.label }; new sessions get it` : `Cleared ${ setting.label }; new sessions fall back to ~/.babysitrc`, host: [ `fleet` ] }
+        }
+
         throw failure( 400, `Unsupported request kind` )
     }
 
@@ -1289,7 +1302,8 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
 
     const read_routes = {
         '/api/status': () => status_doc( fixture.state, fixture.me ),
-        '/api/fleet': () => fixture.state.fleet,
+        // A colleague never gets the admin's Babysit settings (web/server/scope.js)
+        '/api/fleet': () => fixture.me.user?.admin === false ? { ...fixture.state.fleet, settings: [] } : fixture.state.fleet,
         '/api/asks': () => ( { asks: fixture.state.asks } ),
         '/api/prefs': () => fixture.state.prefs,
         '/api/results': () => ( { results: fixture.state.results } ),
@@ -1354,6 +1368,16 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
             if( !required ) throw failure( 400, `Unsupported request kind` )
             const missing = required.find( key => body[ key ] === undefined )
             if( missing ) throw failure( 400, `Missing ${ missing }` )
+
+            // A setting is checked up front with the real validator (400), as the web server does
+            if( body.kind === `setting` ) {
+                try {
+                    const { name, value } = body
+                    validate_host_request( { protocol: PROTOCOL, request_id: randomUUID(), kind: `setting`, name, ...value !== undefined && { value } } )
+                } catch ( error ) {
+                    throw failure( 400, error.message )
+                }
+            }
 
             // Prefs patches are refused up front with a 400, as the real web server does
             if( body.kind === `prefs` ) {

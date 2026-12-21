@@ -87,6 +87,7 @@ import { is_monitor_alive } from './monitor_process.js'
 import { format_session_status_label } from './list.js'
 import { modifiers_from_flags } from './registry.js'
 import { require_transcripts, transcript_mounts } from '../sessions/transcript_access.js'
+import { read_settings, settings_mounts } from '../settings/store.js'
 import { colleague_babysitrc, default_env_exclude, filter_babysitrc, read_babysitrc_groups } from '../utils/babysitrc.js'
 import { resolve_dns } from '../docker/dns.js'
 import { nested_launch, requested_mounts, resolve_mounts } from '../mounts/store.js'
@@ -102,6 +103,7 @@ import {
     GITHUB_TOKEN_NAMES,
     colleague_env_exclude,
     colleague_launch_refusal,
+    colleague_git_identity,
     colleague_profile,
     launch_user,
     resolve_launch_owner,
@@ -475,16 +477,20 @@ export const babysitrc_copy_mounts = ( env_exclude, { path = DEFAULT_BABYSIT_RC_
  * @param {Object} options.user - The colleague
  * @param {Object} options.env - Launch environment (excluded variables already removed)
  * @param {Object[]} options.groups - ~/.babysitrc groups (names only)
+ * @param {Object} options.identity - Their resolved git identity (launch.colleague_git)
  * @returns {Object[]} One private `copy` mount, or none when it could not be written
  */
-export const colleague_babysitrc_mounts = ( { user, env, groups } ) => {
+export const colleague_babysitrc_mounts = ( { user, env, groups, identity } ) => {
 
     // GitHub tokens follow the host env grant, even when named in the rc grant
     const github_ok = passes_host_github( user )
+    // A web-set Babysit setting rides its own private upload, never this 0644 copy
+    const web_set = Object.keys( read_settings() )
     const granted = groups.flatMap( ( { keys } ) => keys )
         .filter( key => user.grants.rc_names.includes( key ) )
         .filter( key => github_ok || !GITHUB_TOKEN_NAMES.includes( key ) )
-    const text = colleague_babysitrc( { names: granted, env, identity: colleague_profile( user ) } )
+        .filter( key => !web_set.includes( key ) )
+    const text = colleague_babysitrc( { names: granted, env, identity } )
     const copy = build_private_tmpfile( `rc`, `babysitrc`, text, { file_mode: 0o644 } )
     return copy ? [ { type: `copy`, source: copy.file, target: BABYSIT_RC_CONTAINER_PATH, cleanup: copy.directory } ] : []
 
@@ -1453,6 +1459,9 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     if( exclude_warning ) log.warn( exclude_warning )
     // Host-side discovery (credentials, Claude login) never sees excluded variables
     const launch_env = Object.fromEntries( Object.entries( process.env ).filter( ( [ key ] ) => !mode.env_exclude.includes( key ) ) )
+    // A colleague's git identity: their record, or a granted host value they did not exclude
+    // (launch_env has none of the excluded). An isolated launch takes no host value at all
+    const colleague_git = user ? colleague_git_identity( user, mode.ignore_host_agents_md ? {} : launch_env, { excluded: mode.env_exclude } ) : null
 
     if( mode.clone && cmd.verb === `resume` && !stored_resume_session ) {
         log.error( `--clone resume requires a Babysit session ID so the existing clone can be restored.` )
@@ -1806,7 +1815,7 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         stored_resume_session, session_display_name,
         docker_socket_path, watchtower_check, claude_login, seams, transcript_mounts,
         workspace, original_workspace, original_mount, config_path,
-        fork_launch, modifiers, launch_env, restricted_launch,
+        fork_launch, modifiers, launch_env, colleague_git, restricted_launch,
         babysit_id, session_name, container_name, monitor_token,
         owner, user,
         base_session_data,
@@ -2078,12 +2087,14 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
     // With anything excluded the container gets a filtered rc instead of the host file.
     // A colleague's is built from scratch: granted variables and their git identity only
     const rc_mounts = mode.ignore_host_agents_md ? []
-        : launch.user ? colleague_babysitrc_mounts( { user: launch.user, env: launch.launch_env, groups: read_babysitrc_groups() } )
+        : launch.user ? colleague_babysitrc_mounts( { user: launch.user, env: launch.launch_env, groups: read_babysitrc_groups(), identity: launch.colleague_git } )
             : babysitrc_copy_mounts( mode.env_exclude )
     // Fork handoff files ride the same pre-start upload as credentials
     // Remote machine secrets exist only for --mac / --windows / --devices sessions
     const remote_mounts = Object.values( REMOTE_KINDS ).filter( kind => mode[ kind.name ] ).flatMap( kind => setup_remote_credentials( kind ) )
-    const all_creds_mounts = [ ...github_cli_mounts, ...rc_mounts, ...remote_mounts, ...launch.credentials.mounts, ...fork_launch?.mounts || [] ]
+    // Babysit settings set in the web (AA key…): every session, colleagues and isolated ones too
+    const settings_copy = settings_mounts()
+    const all_creds_mounts = [ ...github_cli_mounts, ...rc_mounts, ...settings_copy, ...remote_mounts, ...launch.credentials.mounts, ...fork_launch?.mounts || [] ]
 
     // Named mounts once more, right before Docker binds them: the workspace is
     // final now, and anything swapped in since the first check refuses the start
@@ -2116,7 +2127,7 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
         // Never the host file for a colleague, even when their rc copy could not be written
         include_babysit_rc: !launch.user && !rc_mounts.length,
         // A colleague: /original and ~/.agents read-only, no host preferences, own git identity and volumes
-        ...launch.user && { colleague: colleague_profile( launch.user ), readonly_original: true },
+        ...launch.user && { colleague: colleague_profile( launch.user, launch.colleague_git ), readonly_original: true },
     } ) )
     transaction.prepared_launch = prepared_launch
     launch.prepared_launch = prepared_launch

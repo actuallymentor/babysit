@@ -42,6 +42,7 @@ export const KIND_POLICY = Object.freeze( {
     merge_branch: `admin`,
     ready: `owner`,
     login_add: `self`,
+    setting: `admin`,
 
     // Monitor kinds (each launch's own consumer)
     text: `owner`,

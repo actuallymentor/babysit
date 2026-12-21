@@ -17,6 +17,8 @@ const EPHEMERAL_CREDENTIAL_PREFIXES = [
     `babysit-gh-credentials.env-`,
     `babysit-credentials-env-`,
     `babysit-claude-account-env-`,
+    // Babysit settings from the web (src/settings/store.js SETTINGS_TMP_TAG)
+    `babysit-settings-env-`,
     `babysit-creds-`,
     `babysit-mac-creds-`,
     `babysit-windows-creds-`,

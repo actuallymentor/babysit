@@ -267,6 +267,14 @@ export const normalize_fleet = raw => raw ? {
         target: text( mount.target ) || null,
         readonly: mount.readonly === true,
     } ) ),
+    // Babysit settings (2.63+, `setting` kind): set or not, never a value
+    settings: list( raw.settings ).filter( setting => typeof setting?.name === `string` ).map( setting => ( {
+        name: setting.name,
+        label: text( setting.label ) || setting.name,
+        hint: text( setting.hint ),
+        set: setting.set === true,
+        on_host: setting.on_host === true,
+    } ) ),
     // Model suggestions per agent (2.50+): Codex's own catalog, newest first
     models: Object.fromEntries( Object.entries( object( raw.models ) )
         .map( ( [ agent, slugs ] ) => [ agent, [ ...new Set( list( slugs ).filter( slug => typeof slug === `string` && MODEL_ID.test( slug ) ) ) ] ] ) ),

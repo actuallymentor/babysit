@@ -16,6 +16,8 @@ describe( `ephemeral credential cleanup`, () => {
         const chrome_seccomp_stale = join( directory, `babysit-chrome-chrome-seccomp.json-stale` )
         const synced_credential_stale = join( directory, `babysit-creds-codex-stale` )
         const opencode_config_stale = join( directory, `babysit-opencode-opencode.json-stale` )
+        // Babysit settings from the web (src/settings/store.js SETTINGS_TMP_TAG)
+        const settings_stale = join( directory, `babysit-settings-env-stale` )
         const protected_synced_credential = join( directory, `babysit-creds-claude-protected` )
         const fresh = join( directory, `babysit-gh-hosts.yml-fresh` )
         const unrelated = join( directory, `unrelated` )
@@ -29,6 +31,7 @@ describe( `ephemeral credential cleanup`, () => {
                 chrome_seccomp_stale,
                 synced_credential_stale,
                 opencode_config_stale,
+                settings_stale,
                 protected_synced_credential,
                 fresh,
                 unrelated,
@@ -41,6 +44,7 @@ describe( `ephemeral credential cleanup`, () => {
             utimesSync( chrome_seccomp_stale, old_time, old_time )
             utimesSync( synced_credential_stale, old_time, old_time )
             utimesSync( opencode_config_stale, old_time, old_time )
+            utimesSync( settings_stale, old_time, old_time )
             utimesSync( protected_synced_credential, old_time, old_time )
 
             expect( cleanup_stale_ephemeral_credential_mounts( {
@@ -48,7 +52,7 @@ describe( `ephemeral credential cleanup`, () => {
                 now,
                 max_age_ms: 1_000,
                 protected_paths: [ protected_synced_credential ],
-            } ) ).toBe( 6 )
+            } ) ).toBe( 7 )
 
             expect( existsSync( stale ) ).toBe( false )
             expect( existsSync( legacy_stale ) ).toBe( false )
@@ -56,6 +60,7 @@ describe( `ephemeral credential cleanup`, () => {
             expect( existsSync( chrome_seccomp_stale ) ).toBe( false )
             expect( existsSync( synced_credential_stale ) ).toBe( false )
             expect( existsSync( opencode_config_stale ) ).toBe( false )
+            expect( existsSync( settings_stale ) ).toBe( false )
             expect( existsSync( protected_synced_credential ) ).toBe( true )
             expect( existsSync( fresh ) ).toBe( true )
             expect( existsSync( unrelated ) ).toBe( true )

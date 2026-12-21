@@ -1,11 +1,13 @@
 /*
  * Drives resolve_launch + prepare_container for a colleague in a private
  * HOME/BABYSIT_HOME (tests/multi_user_launch.test.js spawns it). Docker seams
- * record instead of running; one JSON report goes to stdout.
+ * record instead of running; one JSON report goes to stdout. Every scenario
+ * has the AA key set in Babysit Web (and granted in the rc too).
  *
  *   argv[2]: scenario — `fresh`, `ungranted`, `revoked_restart`, `admin`,
  *            `ready_resume` (admin resumes a disabled Ada's ready thread), `disabled_resume` (Ada herself),
- *            `host_env` (Ada holds the host env grant: the host's GitHub login reaches her)
+ *            `host_env` (Ada holds the host env grant: the host's GitHub login reaches her),
+ *            `git_excluded` (Ada unpicks her granted GIT_AUTHOR_NAME), `isolated` (--ignore-host-agents-md)
  */
 
 import { execFileSync } from 'node:child_process'
@@ -23,17 +25,21 @@ writeFileSync( join( repo, `README.md` ), `hi\n` )
 execFileSync( `git`, [ `-c`, `user.name=t`, `-c`, `user.email=t@x`, `add`, `.` ], { cwd: repo } )
 execFileSync( `git`, [ `-c`, `user.name=t`, `-c`, `user.email=t@x`, `commit`, `-qm`, `init` ], { cwd: repo } )
 writeFileSync( join( home, `.babysitrc.yaml` ), `web:\n  roots:\n    - ${ join( home, `dev` ) }\n` )
-// Shell lines a line filter could let through, and an rc git identity: none may reach a colleague
+// Shell lines a line filter could let through (none may reach a colleague), and an rc git identity (granted below, so it does)
 writeFileSync( join( home, `.babysitrc` ), [
-    `# Secrets`, `export NPM_TOKEN=n`, `export GH_TOKEN=gh-host`, `export OTHER_SECRET=o`, `export GIT_AUTHOR_NAME=Host`,
+    `# Secrets`, `export NPM_TOKEN=n`, `export GH_TOKEN=gh-host`, `export OTHER_SECRET=o`, `export GIT_AUTHOR_NAME=Host`, `export ARTIFICIAL_ANALYSIS_API_KEY=aa-rc`,
     `echo host-only-line`, `alias ll='ls -l'`, `[ -n "$X" ] && export LEAK=1`, ``,
 ].join( `\n` ) )
-// The rc as the host already evaluated it (the test spawns with BABYSIT_RC_LOADED=1)
-Object.assign( process.env, { NPM_TOKEN: `n'pm $HOME`, GH_TOKEN: `gh-host`, OTHER_SECRET: `o`, GIT_AUTHOR_NAME: `Host` } )
+// The rc as the host already evaluated it (the test spawns with BABYSIT_RC_LOADED=1), with
+// the AA key the admin set in Babysit Web applied over it at boot
+Object.assign( process.env, { NPM_TOKEN: `n'pm $HOME`, GH_TOKEN: `gh-host`, OTHER_SECRET: `o`, GIT_AUTHOR_NAME: `Host`, ARTIFICIAL_ANALYSIS_API_KEY: `aa-web` } )
 // The host's own Codex preferences: only the admin's sessions may see them
 mkdirSync( join( home, `.codex` ), { recursive: true } )
 writeFileSync( join( home, `.codex`, `config.toml` ), `model = "host-marker"\n` )
 process.env.CODEX_HOME = join( home, `.codex` )
+
+mkdirSync( join( home, `.babysit` ), { recursive: true } )
+writeFileSync( join( home, `.babysit`, `settings.json` ), JSON.stringify( { protocol: 1, values: { ARTIFICIAL_ANALYSIS_API_KEY: `aa-web` } } ) )
 
 const { users_path, write_users } = await import( '../../src/users/store.js' )
 const { dirname } = await import( 'node:path' )
@@ -47,7 +53,7 @@ const { readFileSync } = await import( 'node:fs' )
 write_users( () => [ {
     id: COLLEAGUE, name: `Ada`, disabled: scenario.endsWith( `_resume` ), git_name: `Ada L`, git_email: `ada@example.com`,
     // GH_TOKEN named in the rc grant still needs the host env grant
-    grants: { folders: [ repo ], rc_names: [ `NPM_TOKEN`, `GIT_AUTHOR_NAME`, `GH_TOKEN` ], env: scenario === `host_env`, logins: [], session_cap: 2 },
+    grants: { folders: [ repo ], rc_names: [ `NPM_TOKEN`, `GIT_AUTHOR_NAME`, `GH_TOKEN`, `ARTIFICIAL_ANALYSIS_API_KEY` ], env: scenario === `host_env`, logins: [], session_cap: 2 },
 } ] )
 
 const docker_calls = []
@@ -83,6 +89,8 @@ try {
     // The web op hands the launch its user explicitly (cmd.web_user); the admin's has none
     let cmd = { verb: `start`, agent: `codex`, flags: { ...base_flags }, passthrough: [], batch: true, ...scenario !== `admin` && { web_user: COLLEAGUE } }
     if( scenario === `ungranted` ) cmd.flags.adb = true
+    if( scenario === `git_excluded` ) cmd.flags.env_exclude = [ `GIT_AUTHOR_NAME` ]
+    if( scenario === `isolated` ) cmd.flags.ignore_host_agents_md = true
     if( scenario === `revoked_restart` ) {
         // A record from when Ada still held adb: the restart replays the stored switch
         const stored = {
@@ -123,6 +131,8 @@ try {
     }
     const rc = options.creds_mounts.find( mount => mount.target === `/home/node/.babysitrc` )
     report.rc = rc ? readFileSync( rc.source, `utf8` ) : null
+    const settings = options.creds_mounts.find( mount => mount.target === `/tmp/.babysit-settings.env` )
+    report.settings = settings ? readFileSync( settings.source, `utf8` ) : null
     report.prompt = launch.initial_prompt
 
     // The generated Codex home: host config.toml merged for the admin only

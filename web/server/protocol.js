@@ -76,6 +76,8 @@ export const USER_ID = /^(admin|u_[a-f0-9]{12})$/
 export const SHA256_HEX = /^[a-f0-9]{64}$/
 // Multi-user host kinds: accept an invite, admin user management, merge-back, own logins
 export const USER_KINDS = [ `user_accept`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add` ]
+// Admin: Babysit settings set from the web (src/settings/store.js SETTINGS, same names)
+export const SETTING_NAMES = [ `ARTIFICIAL_ANALYSIS_API_KEY` ]
 export const ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
 export const KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c`, `left`, `right`, `space`, `backspace`, `delete`, `shift_tab`, `home`, `end`, `page_up`, `page_down` ]
 
@@ -100,7 +102,7 @@ export const MAX_LOOP_MOVE_MS = 7 * 86_400_000
 // Browser and host clocks may disagree this much on a moved loop's time
 export const CLOCK_SLACK_MS = 60_000
 
-export const HOST_KINDS = [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link`, ...USER_KINDS ]
+export const HOST_KINDS = [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link`, `setting`, ...USER_KINDS ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 // Container DNS presets (src/docker/dns.js)
@@ -556,6 +558,8 @@ const HOST_SHAPES = {
     ready: [ [ `babysit_id`, `ready` ], [] ],
     // A pasted login (Claude setup-token) for the requester, or for the host when the admin sends `host: true`
     login_add: [ [ `name`, `token` ], [ `host` ] ],
+    // Admin: set a Babysit setting, or clear it (no `value`). The value is never published
+    setting: [ [ `name` ], [ `value` ] ],
 }
 
 /**
@@ -699,6 +703,11 @@ export const validate_host_request = request => {
         checked_name( request.name, `Login` )
         if( typeof request.token !== `string` || !request.token || request.token.length > 4_096 || UNSAFE_INPUT_TEXT.test( request.token ) ) fail( `Invalid login token` )
         if( request.host !== undefined && typeof request.host !== `boolean` ) fail( `Invalid host flag` )
+    }
+    if( kind === `setting` ) {
+        if( !is_one_of( request.name, SETTING_NAMES ) ) fail( `Unknown setting` )
+        const { value } = request
+        if( value !== undefined && ( typeof value !== `string` || !value || value.length > 4_096 || value.trim() !== value || /[\u0000-\u001f\u007f]/.test( value ) ) ) fail( `Invalid setting value` )
     }
 
     return request

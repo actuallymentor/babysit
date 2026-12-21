@@ -94,6 +94,8 @@ export const scope_host_document = ( name, document, identity ) => {
             history: ( document.history || [] ).filter( mine ),
             recover: ( document.recover || [] ).filter( mine ),
             mounts: ( document.mounts || [] ).filter( mount => mounts.has( typeof mount === `string` ? mount : mount?.name ) ),
+            // Babysit settings are the admin's (names and set-or-not only, still not theirs)
+            settings: [],
         }
     }
 

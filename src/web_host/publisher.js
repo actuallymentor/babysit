@@ -356,6 +356,8 @@ export const create_publisher = ( {
     catalog = () => ( { repos: [], presets: [] } ),
     env_groups = () => [],
     mounts = () => [],
+    // Babysit settings: names and whether each is set, never a value (src/settings/store.js)
+    settings = () => [],
     models = () => ( {} ),
     defaults = () => ( {} ),
     recover_candidates = async () => [],
@@ -524,6 +526,14 @@ export const create_publisher = ( {
                 env_groups: ( () => {
                     try {
                         return env_groups()
+                    } catch {
+                        return []
+                    }
+                } )(),
+                // Babysit settings for the admin's Settings › Babysit pane: set or not, never the value
+                settings: ( () => {
+                    try {
+                        return settings()
                     } catch {
                         return []
                     }

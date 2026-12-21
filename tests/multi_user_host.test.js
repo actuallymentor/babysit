@@ -10,6 +10,7 @@ import { read_account_registry, save_account } from '../src/cli/claude_accounts.
 import { read_archived, archive_thread, schedule_wake } from '../src/threads/archive.js'
 import { read_thread_meta } from '../src/threads/journal.js'
 import { mutate_queue, read_queue } from '../src/threads/queue.js'
+import { read_settings } from '../src/settings/store.js'
 import { prefs_path_for, user_accounts_path } from '../src/users/files.js'
 import { hash_web_token, initialize_web_bridge } from '../src/web_bridge/init.js'
 import { web_bridge_paths } from '../src/web_bridge/paths.js'
@@ -79,10 +80,12 @@ const make_world = ( { records = [], users = null } = {} ) => {
     const artifacts_root = join( base, `artifacts` )
     const prefs_path = join( base, `web-prefs.json` )
     const accounts_path = join( base, `claude-accounts.json` )
+    const settings_file = join( base, `settings.json` )
+    const settings_env = {}
 
     const dispatcher = create_dispatcher( {
         bridge_dir: bridge, host_root, threads_root, asks_root, artifacts_root, prefs_path,
-        users_file, users_lock_dir, users_root, accounts_path,
+        users_file, users_lock_dir, users_root, accounts_path, settings_file, settings_env,
         // Grant guards that ignore the real home (tests run anywhere)
         guarded: [ join( base, `guarded` ) ],
         roots: () => [ root ],
@@ -99,6 +102,7 @@ const make_world = ( { records = [], users = null } = {} ) => {
         rename: async ( thread_id, name ) => ( { thread_id, babysit_id: thread_id, name } ),
         initialized: () => true,
         publish_results: body => world.results = body,
+        publish_fleet: async () => world.fleet_published = ( world.fleet_published || 0 ) + 1,
     } )
 
     const live_state = ( babysit_id, epoch ) => writeFileSync( join( paths.state, `${ babysit_id }.json` ), JSON.stringify( { protocol: 1, session_id: babysit_id, babysit_id, epoch } ) )
@@ -109,7 +113,7 @@ const make_world = ( { records = [], users = null } = {} ) => {
         await Promise.all( dispatcher.running.values() )
     }
 
-    const world = { base, bridge, paths, root, repo, other, users_file, users_lock_dir, users_root, sessions, ops, updates, live, host_root, threads_root, asks_root, artifacts_root, prefs_path, accounts_path, dispatcher, live_state, send, receipt, settle, results: null }
+    const world = { base, bridge, paths, root, repo, other, users_file, users_lock_dir, users_root, sessions, ops, updates, live, host_root, threads_root, asks_root, artifacts_root, prefs_path, accounts_path, settings_file, settings_env, dispatcher, live_state, send, receipt, settle, results: null }
     return world
 
 }
@@ -508,6 +512,31 @@ describe( `user kinds`, () => {
         // Nowhere the web reads, nor in the dispatcher's own files, does the token appear
         const everything = [ JSON.stringify( world.results ), ...readdirSync( join( world.host_root, `receipts` ) ).filter( name => name.endsWith( `.json` ) ).map( name => readFileSync( join( world.host_root, `receipts`, name ), `utf8` ) ) ]
         for( const text of everything ) expect( text ).not.toContain( token )
+    } )
+
+    it( `setting: only the admin saves or clears a Babysit setting, never echoing the value`, async () => {
+        const world = make_world()
+        const key = `aa-secret-${ `k`.repeat( 24 ) }`
+        world.send( { kind: `setting`, name: `ARTIFICIAL_ANALYSIS_API_KEY`, value: key }, 1 )
+        world.send( { kind: `setting`, name: `ARTIFICIAL_ANALYSIS_API_KEY`, value: `colleague-key`, user: ADA }, 2 )
+        await world.settle()
+
+        expect( world.receipt( 1 ).message ).toBe( `Saved Artificial Analysis API key; new sessions get it` )
+        expect( world.receipt( 2 ).message ).toBe( `Only the admin can do that` )
+        expect( read_settings( { path: world.settings_file } ) ).toEqual( { ARTIFICIAL_ANALYSIS_API_KEY: key } )
+        // The dispatcher's own environment follows, so the children it spawns get it
+        expect( world.settings_env.ARTIFICIAL_ANALYSIS_API_KEY ).toBe( key )
+
+        const everything = [ JSON.stringify( world.results ), ...readdirSync( join( world.host_root, `receipts` ) ).filter( name => name.endsWith( `.json` ) ).map( name => readFileSync( join( world.host_root, `receipts`, name ), `utf8` ) ) ]
+        for( const text of everything ) expect( text ).not.toContain( key )
+
+        world.send( { kind: `setting`, name: `ARTIFICIAL_ANALYSIS_API_KEY` }, 3 )
+        await world.settle()
+        expect( world.receipt( 3 ).message ).toBe( `Cleared Artificial Analysis API key; new sessions fall back to ~/.babysitrc` )
+        // The pane sees each change with its receipt, not a publish pass later
+        expect( world.fleet_published ).toBe( 2 )
+        expect( read_settings( { path: world.settings_file } ) ).toEqual( {} )
+        expect( world.settings_env.ARTIFICIAL_ANALYSIS_API_KEY ).toBeUndefined()
     } )
 
 } )
