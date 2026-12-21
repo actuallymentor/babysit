@@ -11,6 +11,7 @@ import { build_catalog } from './catalog.js'
 import { cached_catalog, create_dispatcher } from './dispatcher.js'
 import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { read_mounts } from '../mounts/store.js'
+import { published_settings } from '../settings/store.js'
 import { create_publisher, retire_brief } from './publisher.js'
 import { prune_receipts } from './receipts.js'
 import { WEB_USER_ENV, detect_scope, spawn_owned } from './spawn.js'
@@ -97,6 +98,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         // Named host mounts for the launch chips: name, container path, read-only; never host paths
         mounts: () => read_mounts().mounts.map( ( { name, target, readonly } ) => ( { name, target, readonly } ) ),
         env_groups: () => read_babysitrc_groups().map( ( { title, keys, default: on } ) => ( { title: safe_title( title ), keys, default: on } ) ),
+        settings: () => published_settings(),
         models: () => ( { codex: codex_models() } ),
         // What "default" runs per agent, so pickers can name it: `isolated_model` for launches
         // without host preferences. Agents that pick their own (Antigravity, OpenCode) are left out

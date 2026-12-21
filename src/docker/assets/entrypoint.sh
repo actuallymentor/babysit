@@ -246,6 +246,14 @@ run_agent() {
             done
             unset babysit_rc_excluded babysit_rc_name
         fi
+        # Babysit settings from the web (src/settings/store.js) win over the
+        # rc and its exclusions: Babysit itself needs them. Literal KEY=value lines.
+        if [ -f /home/node/.babysit-settings.env ]; then
+            while IFS= read -r setting_line || [ -n "$setting_line" ]; do
+                [ -n "$setting_line" ] && export "${setting_line?}"
+            done < /home/node/.babysit-settings.env
+            unset setting_line
+        fi
         # The Claude account chosen for this session wins over the rc.
         # Literal KEY=value lines, never evaluated as shell.
         if [ -f /home/node/.babysit-claude-account.env ]; then

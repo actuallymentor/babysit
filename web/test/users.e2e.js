@@ -185,6 +185,7 @@ try {
         await page.waitForSelector( `[data-merge-ready]` )
 
         await page.click( `[aria-label="Settings"]` )
+        assert.ok( !( await texts( page, `dialog#settings nav button` ) ).includes( `Babysit` ), `Babysit settings are admin only` )
         await click_text( page, `dialog#settings nav button`, `Logins` )
         const pane = await page.$eval( `dialog#settings [role="region"]`, node => node.textContent )
         assert.ok( pane.includes( `Babysit gives you no GitHub credentials. You can push only if the repo's own local .env files hold a GitHub token.` ), pane )
@@ -340,6 +341,26 @@ try {
         assert.equal( `host` in login.body, false )
         // Sent: the fields clear, then Settings closes
         await page.waitForFunction( () => !document.querySelector( `dialog#settings input[type="password"]` )?.value )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog#settings[open]` ) )
+
+        // Settings › Babysit: write-only key, status from the fleet, never shown back
+        await page.click( `[aria-label="Settings"]` )
+        await click_text( page, `dialog#settings nav button`, `Babysit` )
+        const region = () => page.$eval( `dialog#settings [role="region"]`, node => node.textContent )
+        assert.ok( ( await region() ).includes( `host's ~/.babysitrc value` ), await region() )
+        await page.type( `dialog#settings input[type="password"]`, `aa-fixture-key` )
+        await click_text( page, `dialog#settings button[type="submit"]`, `Save` )
+        const saved = await posted( request => request.body?.kind === `setting` && request.body.value )
+        assert.deepEqual( [ saved.body.name, saved.body.value ], [ `ARTIFICIAL_ANALYSIS_API_KEY`, `aa-fixture-key` ] )
+        await page.waitForFunction( () => document.querySelector( `dialog#settings [role="region"]` )?.textContent.includes( `Set here` ) )
+        assert.equal( await page.$eval( `dialog#settings input[type="password"]`, input => input.value ), `` )
+        assert.ok( !( await page.evaluate( () => JSON.stringify( { ...localStorage } ) ) ).includes( `aa-fixture-key` ), `key kept nowhere` )
+        await click_text( page, `dialog#settings button`, `Clear` )
+        const cleared = await posted( request => request.body?.kind === `setting` && !( `value` in request.body ) )
+        assert.equal( cleared.body.name, `ARTIFICIAL_ANALYSIS_API_KEY` )
+        await page.waitForFunction( () => !document.querySelector( `dialog#settings [role="region"]` )?.textContent.includes( `Set here` ) )
+        await page.screenshot( { path: process.env.SHOT_DIR ? `${ process.env.SHOT_DIR }/babysit-settings.png` : `/dev/null` } ).catch( () => {} )
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog#settings[open]` ) )
 

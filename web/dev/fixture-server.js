@@ -80,6 +80,8 @@ const HOST_REQUIRED = {
     merge_branch: [ `babysit_id` ],
     ready: [ `babysit_id`, `ready` ],
     login_add: [ `name`, `token` ],
+    // Admin Babysit settings: write-only, the fleet says only whether each is set
+    setting: [ `name` ],
 }
 
 // The invite every fixture user_save hands out (a real host makes a random one per user)
@@ -662,8 +664,10 @@ const seed_state = ( { no_roots = false } = {} ) => {
         public: seed_public( now, artifacts ),
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add` ],
+            host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting` ],
             host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts` ],
+            // Babysit settings: never a value
+            settings: [ { name: `ARTIFICIAL_ANALYSIS_API_KEY`, label: `Artificial Analysis API key`, hint: `Benchmarks for babysit model (free key at artificialanalysis.ai)`, set: false, in_rc: true } ],
             // Named host mounts (babysit mounts): names and container paths only
             mounts: [ { name: `nas`, target: `/mnt/nas`, readonly: false }, { name: `media`, target: `/data`, readonly: true } ],
             models: { codex: [ `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra` ] },
@@ -1231,6 +1235,14 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             return { message: `Merged`, ref: { branch: `users/${ session.owner }/${ session.name }` } }
         }
         if( body.kind === `login_add` ) return { message: `Added login ${ body.name }` }
+
+        if( body.kind === `setting` ) {
+            const setting = state.fleet.settings.find( ( { name } ) => name === body.name ) || ( () => {
+                throw failure( 400, `Unknown setting` )
+            } )()
+            setting.set = Boolean( body.value )
+            return { message: body.value ? `Saved ${ setting.label }; new sessions get it` : `Cleared ${ setting.label }`, host: [ `fleet` ] }
+        }
 
         throw failure( 400, `Unsupported request kind` )
     }

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { WEB_USER_ENV, colleague_env_exclude, colleague_launch_refusal, colleague_profile, launch_user, resolve_launch_owner, take_web_user, writable_mount_names } from '../src/cli/launch_owner.js'
+import { WEB_USER_ENV, colleague_env_exclude, colleague_git_identity, colleague_launch_refusal, colleague_profile, launch_user, resolve_launch_owner, take_web_user, writable_mount_names } from '../src/cli/launch_owner.js'
 import { accounts_path_for, list_claude_accounts, resolve_claude_login, save_account } from '../src/cli/claude_accounts.js'
 import { build_docker_command_args, get_agent_state_mounts, state_volume } from '../src/docker/run.js'
 import { build_system_prompt, ensure_clone_safety_prompt } from '../src/modes/prompt.js'
@@ -24,6 +24,7 @@ const ADA = `u_0000000000aa`
 const NO_GPU = { endpoint: `context:default`, exists: () => false, list: () => [], stat: () => {
     throw new Error( `ENOENT` )
 } }
+const ADA_GIT = { GIT_AUTHOR_NAME: `Ada L`, GIT_COMMITTER_NAME: `Ada L`, GIT_AUTHOR_EMAIL: `ada@example.com`, GIT_COMMITTER_EMAIL: `ada@example.com` }
 const ada = ( grants = {} ) => ( { id: ADA, name: `Ada`, disabled: false, git_name: `Ada L`, git_email: `ada@example.com`, grants: normalize_grants( { folders: [ `/srv/repos/site` ], ...grants } ) } )
 
 describe( `launch owner`, () => {
@@ -165,8 +166,19 @@ describe( `colleague launch profile`, () => {
     } )
 
     it( `commits as the colleague, falling back to their name`, () => {
-        expect( colleague_profile( ada() ) ).toEqual( { id: ADA, git_name: `Ada L`, git_email: `ada@example.com` } )
-        expect( colleague_profile( { ...ada(), git_name: `` } ).git_name ).toBe( `Ada` )
+        expect( colleague_profile( ada() ) ).toEqual( { id: ADA, git: ADA_GIT } )
+        expect( colleague_profile( { ...ada(), git_name: `` } ).git.GIT_COMMITTER_NAME ).toBe( `Ada` )
+        // No email on record: none set, the image default stays
+        expect( colleague_profile( { ...ada(), git_email: `` } ).git ).toEqual( { GIT_AUTHOR_NAME: `Ada L`, GIT_COMMITTER_NAME: `Ada L` } )
+    } )
+
+    it( `lets a host git identity win only where it is granted to them`, () => {
+        const env = { GIT_AUTHOR_NAME: `Host Person`, GIT_AUTHOR_EMAIL: `host@x`, GIT_COMMITTER_EMAIL: `  ` }
+        // Present on the host but not granted: never reaches the colleague
+        expect( colleague_git_identity( ada(), env ) ).toEqual( ADA_GIT )
+        // Granted by name: the host value passes through, the rest stay theirs (blank = not passed)
+        const granted = ada( { rc_names: [ `GIT_AUTHOR_NAME`, `GIT_COMMITTER_EMAIL` ] } )
+        expect( colleague_git_identity( granted, env ) ).toEqual( { ...ADA_GIT, GIT_AUTHOR_NAME: `Host Person` } )
     } )
 
 } )
@@ -200,17 +212,19 @@ describe( `launch wiring (resolve_launch + prepare_container in a private home)`
         expect( report.record.owner ).toBe( ADA )
         expect( report.record.clone ).toBe( true )
         expect( report.record.env_exclude ).toEqual( [ `OTHER_SECRET`, `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` ] )
-        expect( report.docker.colleague ).toEqual( { id: ADA, git_name: `Ada L`, git_email: `ada@example.com` } )
+        // Her grant names GIT_AUTHOR_NAME, so the host's passes through; the rest is her record
+        expect( report.docker.colleague ).toEqual( { id: ADA, git: { ...ADA_GIT, GIT_AUTHOR_NAME: `Host` } } )
         expect( report.docker.readonly_original ).toBe( true )
         // The rc copy only; no GitHub token or profile, though her rc grant names GH_TOKEN
         expect( report.docker.creds_mounts ).toEqual( [ `/home/node/.babysitrc` ] )
+        expect( report.settings ).toBeNull()
         expect( report.rc ).not.toContain( `gh-host` )
-        // Built from scratch: granted values only, git identity from her record, no host shell line
+        // Built from scratch: granted values only, git identity resolved like Docker's, no host shell line
         expect( report.docker.include_babysit_rc ).toBe( false )
         expect( report.rc ).toBe( [
             `# Built by Babysit: only the variables granted to you`,
             `export NPM_TOKEN='n'\\''pm $HOME'`,
-            `export GIT_AUTHOR_NAME='Ada L'`,
+            `export GIT_AUTHOR_NAME='Host'`,
             `export GIT_COMMITTER_NAME='Ada L'`,
             `export GIT_AUTHOR_EMAIL='ada@example.com'`,
             `export GIT_COMMITTER_EMAIL='ada@example.com'`,
@@ -229,6 +243,9 @@ describe( `launch wiring (resolve_launch + prepare_container in a private home)`
         expect( report.record.env_exclude ).toEqual( [ `OTHER_SECRET` ] )
         expect( report.docker.creds_mounts ).toContain( `GH_TOKEN` )
         expect( report.rc ).toContain( `export GH_TOKEN='gh-host'` )
+        // Babysit settings from the web reach her too, as a private upload
+        expect( report.docker.creds_mounts ).toContain( `/home/node/.babysit-settings.env` )
+        expect( report.settings ).toBe( `ARTIFICIAL_ANALYSIS_API_KEY=aa-web\n` )
         expect( report.prompt ).toContain( colleague_github )
         expect( report.prompt ).not.toContain( colleague )
     }, 60_000 )
@@ -251,7 +268,8 @@ describe( `launch wiring (resolve_launch + prepare_container in a private home)`
         expect( report.error ).toBeUndefined()
         expect( report.record.owner ).toBe( ADA )
         expect( report.record.ready_to_merge ).toBe( true )
-        expect( report.docker.colleague ).toEqual( { id: ADA, git_name: `Ada L`, git_email: `ada@example.com` } )
+        // Her grant names GIT_AUTHOR_NAME, so the host's passes through; the rest is her record
+        expect( report.docker.colleague ).toEqual( { id: ADA, git: { ...ADA_GIT, GIT_AUTHOR_NAME: `Host` } } )
     }, 60_000 )
 
     it( `refuses a disabled colleague's own resume`, () => {
@@ -282,7 +300,7 @@ describe( `colleague rc`, () => {
         const text = colleague_babysitrc( {
             names: [ `TOKEN`, `GIT_COMMITTER_EMAIL`, `MISSING`, `bad-name` ],
             env: { TOKEN: nasty, GIT_COMMITTER_EMAIL: `host@x`, [ `bad-name` ]: `x` },
-            identity: { git_name: `Ada L`, git_email: `ada@example.com` },
+            identity: ADA_GIT,
         } )
         const out = spawnSync( `bash`, [ `-c`, `set -a; source /dev/stdin; printf '%s\\0' "$TOKEN" "$GIT_COMMITTER_EMAIL"` ], { input: text, encoding: `utf8`, env: { PATH: process.env.PATH } } ).stdout.split( `\0` )
         expect( out.slice( 0, 2 ) ).toEqual( [ nasty, `ada@example.com` ] )

@@ -32,6 +32,7 @@ import { KIND_POLICY, assert_kind_allowed, launch_refusal } from '../users/grant
 import { USERS_DIR, prefs_path_for, user_accounts_path } from '../users/files.js'
 import { count_running_launches, disable_effects } from '../users/sessions.js'
 import { ADMIN_ID, accept_invite, find_user, is_admin, owner_of, users_path } from '../users/store.js'
+import { SETTINGS, apply_settings, settings_path, write_setting } from '../settings/store.js'
 import { log } from '../utils/log.js'
 import { assert_clone_allowed, workspace_kind } from '../utils/workspace_kind.js'
 
@@ -136,6 +137,9 @@ export const create_dispatcher = ( {
     guarded = undefined,
     // Claude logins a colleague may pick: their own plus the host's they hold a grant for
     colleague_accounts = null,
+    // Babysit settings (src/settings/store.js); `settings_env` gets each change, so children see it
+    settings_file = settings_path(),
+    settings_env = process.env,
 } = {} ) => {
 
     const ops_dir = join( host_root, `ops` )
@@ -734,6 +738,14 @@ export const create_dispatcher = ( {
             // Never echo the token: not in the message, the ref, or a log line
             const added = add_login( request.user, request, { host_path: accounts_path, users_root } )
             return { message: added.host ? `Added host login ${ added.name }` : `Added your login ${ added.name }` }
+        }
+
+        case `setting`: {
+            // Never echo the value: not in the message, the ref, or a log line
+            const { label } = SETTINGS[ request.name ]
+            write_setting( request.name, request.value || null, { path: settings_file } )
+            apply_settings( settings_env, { path: settings_file } )
+            return { message: request.value ? `Saved ${ label }; new sessions get it` : `Cleared ${ label }` }
         }
 
         default:

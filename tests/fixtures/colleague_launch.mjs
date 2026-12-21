@@ -5,7 +5,8 @@
  *
  *   argv[2]: scenario — `fresh`, `ungranted`, `revoked_restart`, `admin`,
  *            `ready_resume` (admin resumes a disabled Ada's ready thread), `disabled_resume` (Ada herself),
- *            `host_env` (Ada holds the host env grant: the host's GitHub login reaches her)
+ *            `host_env` (Ada holds the host env grant: the host's GitHub login reaches her;
+ *            the admin also set the AA key in Babysit Web, which reaches every session)
  */
 
 import { execFileSync } from 'node:child_process'
@@ -23,7 +24,7 @@ writeFileSync( join( repo, `README.md` ), `hi\n` )
 execFileSync( `git`, [ `-c`, `user.name=t`, `-c`, `user.email=t@x`, `add`, `.` ], { cwd: repo } )
 execFileSync( `git`, [ `-c`, `user.name=t`, `-c`, `user.email=t@x`, `commit`, `-qm`, `init` ], { cwd: repo } )
 writeFileSync( join( home, `.babysitrc.yaml` ), `web:\n  roots:\n    - ${ join( home, `dev` ) }\n` )
-// Shell lines a line filter could let through, and an rc git identity: none may reach a colleague
+// Shell lines a line filter could let through (none may reach a colleague), and an rc git identity (granted below, so it does)
 writeFileSync( join( home, `.babysitrc` ), [
     `# Secrets`, `export NPM_TOKEN=n`, `export GH_TOKEN=gh-host`, `export OTHER_SECRET=o`, `export GIT_AUTHOR_NAME=Host`,
     `echo host-only-line`, `alias ll='ls -l'`, `[ -n "$X" ] && export LEAK=1`, ``,
@@ -34,6 +35,11 @@ Object.assign( process.env, { NPM_TOKEN: `n'pm $HOME`, GH_TOKEN: `gh-host`, OTHE
 mkdirSync( join( home, `.codex` ), { recursive: true } )
 writeFileSync( join( home, `.codex`, `config.toml` ), `model = "host-marker"\n` )
 process.env.CODEX_HOME = join( home, `.codex` )
+
+if( scenario === `host_env` ) {
+    mkdirSync( join( home, `.babysit` ), { recursive: true } )
+    writeFileSync( join( home, `.babysit`, `settings.json` ), JSON.stringify( { protocol: 1, values: { ARTIFICIAL_ANALYSIS_API_KEY: `aa-web` } } ) )
+}
 
 const { users_path, write_users } = await import( '../../src/users/store.js' )
 const { dirname } = await import( 'node:path' )
@@ -123,6 +129,8 @@ try {
     }
     const rc = options.creds_mounts.find( mount => mount.target === `/home/node/.babysitrc` )
     report.rc = rc ? readFileSync( rc.source, `utf8` ) : null
+    const settings = options.creds_mounts.find( mount => mount.target === `/home/node/.babysit-settings.env` )
+    report.settings = settings ? readFileSync( settings.source, `utf8` ) : null
     report.prompt = launch.initial_prompt
 
     // The generated Codex home: host config.toml merged for the admin only

@@ -203,7 +203,7 @@ export const filter_babysitrc = ( text, exclude ) => {
 
 }
 
-// A colleague commits as themselves: these come from their user record, never an rc line
+// A colleague commits as themselves: these come from colleague_git_identity, never a raw rc line
 export const GIT_IDENTITY_NAMES = [ `GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_EMAIL` ]
 
 /**
@@ -222,7 +222,7 @@ export const shell_quote = value => `'${ String( value ).replaceAll( `'`, `'\\''
  * @param {Object} options
  * @param {string[]} options.names - Granted rc variable names, in rc order
  * @param {Object} options.env - The launch's environment (~/.babysitrc already sourced)
- * @param {{ git_name: string, git_email: string }} options.identity - From the user record
+ * @param {Object} options.identity - `{ GIT_AUTHOR_NAME, … }` from colleague_git_identity
  * @returns {string} rc text
  */
 export const colleague_babysitrc = ( { names, env, identity } ) => {
@@ -232,7 +232,7 @@ export const colleague_babysitrc = ( { names, env, identity } ) => {
         .map( name => `export ${ name }=${ shell_quote( env[ name ] ) }` )
 
     const git = GIT_IDENTITY_NAMES
-        .map( name => [ name, name.endsWith( `_NAME` ) ? identity.git_name : identity.git_email ] )
+        .map( name => [ name, identity[ name ] ] )
         .filter( ( [ , value ] ) => value )
         .map( ( [ name, value ] ) => `export ${ name }=${ shell_quote( value ) }` )
 

@@ -97,7 +97,7 @@ const user_details = ( user, live ) => [
     user.status === `invited` && user.invite_expires_at && ( countdown( user.invite_expires_at ) === `due` ? `invite expired` : `invite expires ${ countdown( user.invite_expires_at ) }` ),
 ].filter( Boolean ).join( ` · ` )
 
-const KIND_WORDS = { user_save: `saved a user`, user_disable: `changed access`, merge_branch: `merged a branch`, ready: `marked ready to merge`, login_add: `added a login`, launch: `launched`, close: `closed`, restart: `restarted` }
+const KIND_WORDS = { user_save: `saved a user`, user_disable: `changed access`, merge_branch: `merged a branch`, ready: `marked ready to merge`, login_add: `added a login`, setting: `changed a Babysit setting`, launch: `launched`, close: `closed`, restart: `restarted` }
 
 /**
  * `/admin`, the admin console: colleagues (status, live sessions, edit,

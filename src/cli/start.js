@@ -87,6 +87,7 @@ import { is_monitor_alive } from './monitor_process.js'
 import { format_session_status_label } from './list.js'
 import { modifiers_from_flags } from './registry.js'
 import { require_transcripts, transcript_mounts } from '../sessions/transcript_access.js'
+import { settings_mounts } from '../settings/store.js'
 import { colleague_babysitrc, default_env_exclude, filter_babysitrc, read_babysitrc_groups } from '../utils/babysitrc.js'
 import { resolve_dns } from '../docker/dns.js'
 import { nested_launch, requested_mounts, resolve_mounts } from '../mounts/store.js'
@@ -102,6 +103,7 @@ import {
     GITHUB_TOKEN_NAMES,
     colleague_env_exclude,
     colleague_launch_refusal,
+    colleague_git_identity,
     colleague_profile,
     launch_user,
     resolve_launch_owner,
@@ -484,7 +486,7 @@ export const colleague_babysitrc_mounts = ( { user, env, groups } ) => {
     const granted = groups.flatMap( ( { keys } ) => keys )
         .filter( key => user.grants.rc_names.includes( key ) )
         .filter( key => github_ok || !GITHUB_TOKEN_NAMES.includes( key ) )
-    const text = colleague_babysitrc( { names: granted, env, identity: colleague_profile( user ) } )
+    const text = colleague_babysitrc( { names: granted, env, identity: colleague_git_identity( user, env ) } )
     const copy = build_private_tmpfile( `rc`, `babysitrc`, text, { file_mode: 0o644 } )
     return copy ? [ { type: `copy`, source: copy.file, target: BABYSIT_RC_CONTAINER_PATH, cleanup: copy.directory } ] : []
 
@@ -2083,7 +2085,9 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
     // Fork handoff files ride the same pre-start upload as credentials
     // Remote machine secrets exist only for --mac / --windows / --devices sessions
     const remote_mounts = Object.values( REMOTE_KINDS ).filter( kind => mode[ kind.name ] ).flatMap( kind => setup_remote_credentials( kind ) )
-    const all_creds_mounts = [ ...github_cli_mounts, ...rc_mounts, ...remote_mounts, ...launch.credentials.mounts, ...fork_launch?.mounts || [] ]
+    // Babysit settings set in the web (AA key…): every session, colleagues and isolated ones too
+    const settings_copy = settings_mounts()
+    const all_creds_mounts = [ ...github_cli_mounts, ...rc_mounts, ...settings_copy, ...remote_mounts, ...launch.credentials.mounts, ...fork_launch?.mounts || [] ]
 
     // Named mounts once more, right before Docker binds them: the workspace is
     // final now, and anything swapped in since the first check refuses the start
@@ -2116,7 +2120,7 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
         // Never the host file for a colleague, even when their rc copy could not be written
         include_babysit_rc: !launch.user && !rc_mounts.length,
         // A colleague: /original and ~/.agents read-only, no host preferences, own git identity and volumes
-        ...launch.user && { colleague: colleague_profile( launch.user ), readonly_original: true },
+        ...launch.user && { colleague: colleague_profile( launch.user, launch.launch_env ), readonly_original: true },
     } ) )
     transaction.prepared_launch = prepared_launch
     launch.prepared_launch = prepared_launch

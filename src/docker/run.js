@@ -566,7 +566,7 @@ export const prepare_nested_file_mountpoint = ( extra_mounts = [], target_path )
  * @param {Object} [options.agent_context={}] - Injectable host context for dynamic agent defaults
  * @param {string} [options.chrome_seccomp_profile_path] - Materialized Chrome seccomp profile
  * @param {Object} [options.gpu_probe] - host_gpu_devices test seams
- * @param {Object|null} [options.colleague=null] - A colleague's launch profile `{ id, git_name, git_email }`
+ * @param {Object|null} [options.colleague=null] - A colleague's launch profile `{ id, git }` (src/cli/launch_owner.js)
  *   (src/users): ~/.agents read-only, no host agent preferences, their git identity and state volumes
  * @param {boolean} [options.readonly_original=false] - Mount the clone's /original read-only
  * @returns {string[]} Docker argv
@@ -865,10 +865,10 @@ export const build_docker_command_args = ( options ) => {
     flags.push( `-e`, `CLAUDE_CODE_TMPDIR=${ CONTAINER_CLAUDE_TMPDIR }` )
 
     // Git identity from host (override defaults in Dockerfile); a colleague
-    // commits as themselves, from their user record
+    // commits as themselves (their record, or a host value granted to them)
     const git_vars = [ `GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_EMAIL` ]
     const git_identity = colleague
-        ? key => key.endsWith( `_NAME` ) ? colleague.git_name : colleague.git_email
+        ? key => colleague.git?.[ key ]
         : key => env_exclude.includes( key ) ? null : process.env[ key ]
     for( const key of git_vars ) {
         if( git_identity( key ) ) flags.push( `-e`, `${ key }=${ git_identity( key ) }` )

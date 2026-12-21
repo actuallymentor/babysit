@@ -185,7 +185,7 @@ it( `TTL zero bypasses disk; invalid TTL and missing key never fetch`, async () 
     expect( calls ).toBe( 2 )
     await expect( readFile( options.cache_path ) ).rejects.toThrow()
     for( const setting of [ `-1`, `nonsense`, ``, `Infinity` ] ) await expect( load_benchmarks( { ...options, env: { ...options.env, ARTIFICIAL_ANALYSIS_TTL_MINUTES: setting }, fetch_fn } ) ).rejects.toThrow( `nonnegative` )
-    await expect( load_benchmarks( { ...options, env: {}, fetch_fn } ) ).rejects.toThrow( `ARTIFICIAL_ANALYSIS_API_KEY not set (free key, add it to ~/.babysitrc); could not get latest benchmarks` )
+    await expect( load_benchmarks( { ...options, env: {}, fetch_fn } ) ).rejects.toThrow( `ARTIFICIAL_ANALYSIS_API_KEY not set (free key: Babysit Web › Settings › Babysit, or ~/.babysitrc); could not get latest benchmarks` )
     expect( calls ).toBe( 2 )
 } )
 

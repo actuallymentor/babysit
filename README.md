@@ -325,7 +325,7 @@ babysit model --benchmarks --json
 babysit model                                      # On the host: overview + top 35 for providers a new container logs in to
 ```
 
-Sorts: `intelligence` (default), `cost`, `cost-per-point`, `name`. Needs `ARTIFICIAL_ANALYSIS_API_KEY` (free API) in `~/.babysitrc`; optional `ARTIFICIAL_ANALYSIS_TTL_MINUTES=15` (`0` = no cache). Cached in the shared Docker cache volume; failed refreshes use stale data. Bare `babysit model` starts with a per-provider overview (`Logged in`, `Top`, `Workhorse`, `Cheap` from all rows before `--limit 35`); `--benchmarks` starts with `Logged in: …` and `--json` includes `logged_in` and `overview`. Only logged-in providers are listed: in a session, installed CLI + credentials; on the host, the logins a container launched now would get (same check as launch staging, e.g. Claude needs a setup-token account or API route). Antigravity login → Google/Gemini rows.
+Sorts: `intelligence` (default), `cost`, `cost-per-point`, `name`. Needs `ARTIFICIAL_ANALYSIS_API_KEY` (free API): Babysit Web › Settings › **Babysit** (admin; wins over the rc, reaches every new session, colleagues' too) or `~/.babysitrc`; optional `ARTIFICIAL_ANALYSIS_TTL_MINUTES=15` (`0` = no cache). Cached in the shared Docker cache volume; failed refreshes use stale data. Bare `babysit model` starts with a per-provider overview (`Logged in`, `Top`, `Workhorse`, `Cheap` from all rows before `--limit 35`); `--benchmarks` starts with `Logged in: …` and `--json` includes `logged_in` and `overview`. Only logged-in providers are listed: in a session, installed CLI + credentials; on the host, the logins a container launched now would get (same check as launch staging, e.g. Claude needs a setup-token account or API route). Antigravity login → Google/Gemini rows.
 
 ## Android devices (`--adb`)
 
@@ -543,7 +543,8 @@ Or Settings › Account › **Users** in the web app (admin): same form, invite 
 | Launches in | Repos under their granted folders, inside `web.roots`; always a clone (`/original` read-only, no source pull) |
 | Admin only | Host runtime, `--docker`, `--read-transcripts`, new projects, moving accounts, user management, merging |
 | Per grant | Device kinds, ports, `~/.babysitrc` variables one by one (deny by default), host env (your GitHub login), named mounts (read-only unless writable), logins (admin Claude accounts by name, agent logins), session cap (default 4) |
-| Shared | `~/.agents` read-only (your AGENTS.md, skills, preferences); no host agent settings; their own git identity and agent state |
+| Shared | `~/.agents` read-only (your AGENTS.md, skills, preferences); no host agent settings; their own agent state |
+| Git identity | `GIT_AUTHOR_*`/`GIT_COMMITTER_*` default to their record (Git name, else their name; Git email). A host value wins per variable only when you grant that variable by name; they can still `export` their own in the container |
 | GitHub | Without the **host env** grant (`--host-env yes`), your `GH_TOKEN`/`GITHUB_TOKEN`/`GH_ENTERPRISE_TOKEN` and gh login never reach them, even if the rc grant names the variable: they can push only if the repo's own local `.env` files hold a GitHub token. With it, the agent gets your gh login and is told to push only its own branch. Otherwise they flag the clone **Ready to merge** and the admin's **Merge branch** fetches it into the source as `users/NAME/BRANCH` (the source's working tree is never touched) |
 | Logins | Settings › Logins: paste a Claude `setup-token` (theirs; the admin can add one for the host) |
 

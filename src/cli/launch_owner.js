@@ -208,12 +208,33 @@ export const colleague_credential_options = user => user
     : {}
 
 /**
+ * A colleague's git identity: their user record by default (name falls back to
+ * their display name). A host value wins only where it really passes through
+ * to them, i.e. the admin granted that rc variable by name. Inside the
+ * container these are plain environment variables, so the colleague can still
+ * export their own.
+ * @param {Object} user - The colleague
+ * @param {Object} [env={}] - Launch environment (~/.babysitrc already sourced)
+ * @returns {Object} `{ GIT_AUTHOR_NAME, … }`, empty values left out
+ */
+export const colleague_git_identity = ( { name, git_name, git_email, grants }, env = {} ) => {
+
+    const recorded = key => key.endsWith( `_NAME` ) ? git_name || name : git_email
+    const passed = key => grants?.rc_names?.includes( key ) && env[ key ]?.trim() ? env[ key ] : null
+
+    return Object.fromEntries( GIT_IDENTITY_NAMES
+        .map( key => [ key, passed( key ) || recorded( key ) ] )
+        .filter( ( [ , value ] ) => value ) )
+
+}
+
+/**
  * What Docker needs to know about a colleague (src/docker/run.js `colleague`).
  * @param {Object} user - The colleague
- * @returns {{ id: string, git_name: string, git_email: string }}
+ * @param {Object} [env={}] - Launch environment, for granted git identity values
+ * @returns {{ id: string, git: Object }}
  */
-export const colleague_profile = ( { id, name, git_name, git_email } ) => ( {
-    id,
-    git_name: git_name || name,
-    git_email,
+export const colleague_profile = ( user, env = {} ) => ( {
+    id: user.id,
+    git: colleague_git_identity( user, env ),
 } )
