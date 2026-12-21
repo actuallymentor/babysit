@@ -9,7 +9,7 @@ import { WEB_USER_ENV, colleague_env_exclude, colleague_launch_refusal, colleagu
 import { accounts_path_for, list_claude_accounts, resolve_claude_login, save_account } from '../src/cli/claude_accounts.js'
 import { build_docker_command_args, get_agent_state_mounts, state_volume } from '../src/docker/run.js'
 import { build_system_prompt, ensure_clone_safety_prompt } from '../src/modes/prompt.js'
-import { clone, clone_readonly, colleague } from '../src/system_prompt/index.js'
+import { clone, clone_readonly, colleague, colleague_github } from '../src/system_prompt/index.js'
 import { normalize_grants, read_users, write_users } from '../src/users/store.js'
 import { colleague_babysitrc } from '../src/utils/babysitrc.js'
 import { parse_args } from '../src/cli/parse.js'
@@ -103,10 +103,17 @@ describe( `launch owner`, () => {
 
 describe( `colleague launch profile`, () => {
 
-    it( `keeps every ungranted rc variable and GH_TOKEN out, on top of their picks`, () => {
+    it( `keeps every ungranted rc variable and the GitHub tokens out, on top of their picks`, () => {
         const groups = [ { keys: [ `NPM_TOKEN`, `AWS_KEY` ] }, { keys: [ `GH_TOKEN` ] } ]
-        expect( colleague_env_exclude( [ `NPM_TOKEN` ], groups, ada( { rc_names: [ `NPM_TOKEN` ] } ) ) ).toEqual( [ `NPM_TOKEN`, `AWS_KEY`, `GH_TOKEN` ] )
-        expect( colleague_env_exclude( [], groups, ada( { rc_names: [ `NPM_TOKEN`, `GH_TOKEN` ] } ) ) ).toEqual( [ `AWS_KEY`, `GH_TOKEN` ] )
+        expect( colleague_env_exclude( [ `NPM_TOKEN` ], groups, ada( { rc_names: [ `NPM_TOKEN` ] } ) ) ).toEqual( [ `NPM_TOKEN`, `AWS_KEY`, `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` ] )
+        // Naming GH_TOKEN in the rc grant is not enough
+        expect( colleague_env_exclude( [], groups, ada( { rc_names: [ `NPM_TOKEN`, `GH_TOKEN` ] } ) ) ).toEqual( [ `AWS_KEY`, `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` ] )
+    } )
+
+    it( `lets the GitHub tokens through with the host env grant`, () => {
+        const groups = [ { keys: [ `NPM_TOKEN`, `AWS_KEY` ] }, { keys: [ `GH_TOKEN` ] } ]
+        expect( colleague_env_exclude( [], groups, ada( { rc_names: [ `NPM_TOKEN` ], env: true } ) ) ).toEqual( [ `AWS_KEY`, `GH_TOKEN` ] )
+        expect( colleague_env_exclude( [], groups, ada( { rc_names: [ `NPM_TOKEN`, `GH_TOKEN` ], env: true } ) ) ).toEqual( [ `AWS_KEY` ] )
     } )
 
     it( `writes only mounts granted writable`, () => {
@@ -192,11 +199,12 @@ describe( `launch wiring (resolve_launch + prepare_container in a private home)`
         expect( report.error ).toBeUndefined()
         expect( report.record.owner ).toBe( ADA )
         expect( report.record.clone ).toBe( true )
-        expect( report.record.env_exclude ).toEqual( [ `OTHER_SECRET`, `GH_TOKEN` ] )
+        expect( report.record.env_exclude ).toEqual( [ `OTHER_SECRET`, `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` ] )
         expect( report.docker.colleague ).toEqual( { id: ADA, git_name: `Ada L`, git_email: `ada@example.com` } )
         expect( report.docker.readonly_original ).toBe( true )
-        // The rc copy only; no GitHub token or profile
+        // The rc copy only; no GitHub token or profile, though her rc grant names GH_TOKEN
         expect( report.docker.creds_mounts ).toEqual( [ `/home/node/.babysitrc` ] )
+        expect( report.rc ).not.toContain( `gh-host` )
         // Built from scratch: granted values only, git identity from her record, no host shell line
         expect( report.docker.include_babysit_rc ).toBe( false )
         expect( report.rc ).toBe( [
@@ -213,6 +221,16 @@ describe( `launch wiring (resolve_launch + prepare_container in a private home)`
         expect( report.prompt ).not.toContain( clone )
         // No host agent preferences (here: the host's Codex config.toml)
         expect( report.codex_config ).not.toContain( `host-marker` )
+    }, 60_000 )
+
+    it( `hands the host's GitHub login to a colleague holding the host env grant`, () => {
+        const report = run( `host_env` )
+        expect( report.error ).toBeUndefined()
+        expect( report.record.env_exclude ).toEqual( [ `OTHER_SECRET` ] )
+        expect( report.docker.creds_mounts ).toContain( `GH_TOKEN` )
+        expect( report.rc ).toContain( `export GH_TOKEN='gh-host'` )
+        expect( report.prompt ).toContain( colleague_github )
+        expect( report.prompt ).not.toContain( colleague )
     }, 60_000 )
 
     it( `refuses an ungranted switch before any Docker call or record`, () => {
@@ -275,7 +293,7 @@ describe( `colleague rc`, () => {
 
     it( `never excludes git identity names, so the entrypoint can't unset them`, () => {
         const groups = [ { keys: [ `GIT_AUTHOR_NAME`, `AWS_KEY` ] } ]
-        expect( colleague_env_exclude( [ `GIT_COMMITTER_EMAIL` ], groups, ada() ) ).toEqual( [ `AWS_KEY`, `GH_TOKEN` ] )
+        expect( colleague_env_exclude( [ `GIT_COMMITTER_EMAIL` ], groups, ada() ) ).toEqual( [ `AWS_KEY`, `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` ] )
     } )
 
 } )
@@ -348,6 +366,9 @@ describe( `colleague prompt`, () => {
         expect( build_system_prompt( { mudbox: true, colleague: true } ) ).toContain( colleague )
         expect( build_system_prompt( { clone: true } ) ).toContain( clone )
         expect( build_system_prompt( { clone: true } ) ).not.toContain( colleague )
+        // With the host env grant: the host's GitHub login, own branch only
+        expect( build_system_prompt( { clone: true, colleague: true, colleague_github: true } ) ).toContain( colleague_github )
+        expect( build_system_prompt( { clone: true, colleague: true, colleague_github: true } ) ).not.toContain( colleague )
     } )
 
     it( `appends the limits to a custom prompt`, () => {

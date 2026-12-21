@@ -19,7 +19,7 @@ export const WEB_USER_OPTIONS = {
     'folders': `folders`,
     'devices': `devices`,
     'ports': `ports`,
-    'env': `env`,
+    'host-env': `env`,
     'rc-names': `rc_names`,
     'mounts': `mounts`,
     'logins': `logins`,

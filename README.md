@@ -542,9 +542,9 @@ Or Settings › Account › **Users** in the web app (admin): same form, invite 
 | Sees | Only their own threads, asks, artifacts, results, prefs (the admin sees all; **All users** toggle, owner pills) |
 | Launches in | Repos under their granted folders, inside `web.roots`; always a clone (`/original` read-only, no source pull) |
 | Admin only | Host runtime, `--docker`, `--read-transcripts`, new projects, moving accounts, user management, merging |
-| Per grant | Device kinds, ports, `~/.babysitrc` variable names (deny by default), named mounts (read-only unless writable), logins (admin Claude accounts by name, agent logins), session cap (default 4) |
+| Per grant | Device kinds, ports, `~/.babysitrc` variables one by one (deny by default), host env (your GitHub login), named mounts (read-only unless writable), logins (admin Claude accounts by name, agent logins), session cap (default 4) |
 | Shared | `~/.agents` read-only (your AGENTS.md, skills, preferences); no host agent settings; their own git identity and agent state |
-| GitHub | No token from Babysit. They can push only if the repo's own local `.env` files hold a GitHub token; otherwise they flag the clone **Ready to merge** and the admin's **Merge branch** fetches it into the source as `users/NAME/BRANCH` (the source's working tree is never touched) |
+| GitHub | Without the **host env** grant (`--host-env yes`), your `GH_TOKEN`/`GITHUB_TOKEN`/`GH_ENTERPRISE_TOKEN` and gh login never reach them, even if the rc grant names the variable: they can push only if the repo's own local `.env` files hold a GitHub token. With it, the agent gets your gh login and is told to push only its own branch. Otherwise they flag the clone **Ready to merge** and the admin's **Merge branch** fetches it into the source as `users/NAME/BRANCH` (the source's working tree is never touched) |
 | Logins | Settings › Logins: paste a Claude `setup-token` (theirs; the admin can add one for the host) |
 
 Disabling someone freezes their running sessions, pauses their queues and ends their web sessions. Stored in the bridge's `access/users.json` (hashes only).

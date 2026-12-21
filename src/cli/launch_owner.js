@@ -8,6 +8,16 @@ import { stored_launch_options } from '../web_host/stored_launch.js'
 import { session_workspace_kind } from '../utils/workspace_kind.js'
 import { launch_refusal } from '../users/grants.js'
 import { GIT_IDENTITY_NAMES } from '../utils/babysitrc.js'
+
+// The host's GitHub logins: they reach a colleague only with the host env grant
+export const GITHUB_TOKEN_NAMES = [ `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` ]
+
+/**
+ * Whether a launch hands the host's GitHub login to its container.
+ * @param {Object|null} user - The colleague (null = admin)
+ * @returns {boolean}
+ */
+export const passes_host_github = user => !user || user.grants.env === true
 import { count_running_launches, live_tmux_names } from '../users/sessions.js'
 import { ADMIN_ID, USER_ID, find_user, is_admin, owner_of } from '../users/store.js'
 
@@ -73,7 +83,8 @@ export const launch_user = ( owner, { find = find_user } = {} ) => {
 
 /**
  * A colleague's ~/.babysitrc filter: every rc variable they hold no grant for
- * stays out, and so does GH_TOKEN (Babysit gives colleagues no GitHub login).
+ * stays out. The host's GitHub tokens stay out too unless the colleague holds
+ * the host env grant, whatever their rc grant says.
  * Their own picks only ever add to it. Git identity names never appear: the
  * container would unset them after its rc, and a colleague's come from their
  * user record (src/docker/run.js, colleague_babysitrc).
@@ -85,7 +96,8 @@ export const launch_user = ( owner, { find = find_user } = {} ) => {
 export const colleague_env_exclude = ( picked, groups, user ) => {
 
     const ungranted = groups.flatMap( ( { keys } ) => keys ).filter( key => !user.grants.rc_names.includes( key ) )
-    return [ ...new Set( [ ...picked, ...ungranted, `GH_TOKEN` ] ) ].filter( name => !GIT_IDENTITY_NAMES.includes( name ) )
+    const github = user.grants.env ? [] : GITHUB_TOKEN_NAMES
+    return [ ...new Set( [ ...picked, ...ungranted, ...github ] ) ].filter( name => !GIT_IDENTITY_NAMES.includes( name ) )
 
 }
 
@@ -128,8 +140,6 @@ export const colleague_launch_refusal = async ( { user, mode, ports = [], mounts
     return launch_refusal( user, {
         mode,
         ports,
-        // No launch flag passes host environment values yet; rc variables pass only by rc_names
-        env_passthrough: false,
         mounts,
         workspace_real,
         roots: roots(),

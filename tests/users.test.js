@@ -92,11 +92,10 @@ describe( `launch refusal`, () => {
         expect( launch_refusal( colleague(), { ...base, mode: { read_transcripts: true } } ) ).toContain( `transcript` )
     } )
 
-    it( `checks devices, ports, env and mounts against grants`, () => {
+    it( `checks devices, ports and mounts against grants`, () => {
         expect( launch_refusal( colleague(), { ...base, mode: { adb: true } } ) ).toContain( `adb` )
         expect( launch_refusal( colleague( { devices: [ `adb` ] } ), { ...base, mode: { adb: true } } ) ).toBeNull()
         expect( launch_refusal( colleague(), { ...base, ports: [ `3000` ] } ) ).toContain( `port` )
-        expect( launch_refusal( colleague(), { ...base, env_passthrough: true } ) ).toContain( `environment` )
         expect( launch_refusal( colleague(), { ...base, mounts: [ { name: `share`, readonly: true } ] } ) ).toContain( `share` )
         expect( launch_refusal( colleague( { mounts: [ { name: `share` } ] } ), { ...base, mounts: [ { name: `share`, readonly: false } ] } ) ).toContain( `read-only` )
         expect( launch_refusal( colleague( { mounts: [ { name: `share` } ] } ), { ...base, mounts: [ { name: `share`, readonly: true } ] } ) ).toBeNull()

@@ -81,6 +81,10 @@ describe( `grants applied to launch options`, () => {
         assert.equal( granted_mounts( mounts, null ), mounts )
         const groups = [ { title: `npm`, keys: [ `NPM_TOKEN`, `NPM_OTHER` ], default: true }, { title: `GitHub`, keys: [ `GH_TOKEN` ], default: true } ]
         assert.deepEqual( granted_env_groups( groups, ADA.grants ), [ { title: `npm`, keys: [ `NPM_TOKEN` ], default: true } ] )
+        // GH_TOKEN named in the rc grant still needs the host env grant
+        const named = { ...ADA.grants, rc_names: [ `NPM_TOKEN`, `GH_TOKEN` ] }
+        assert.deepEqual( granted_env_groups( groups, named ).map( group => group.title ), [ `npm` ] )
+        assert.deepEqual( granted_env_groups( groups, { ...named, env: true } ).map( group => group.title ), [ `npm`, `GitHub` ] )
     } )
 
     it( `the Devices chip counts and toggles only the kinds on offer`, () => {

@@ -98,6 +98,8 @@ import { thread_id_of } from '../threads/identity.js'
 import { ADMIN_ID, is_admin } from '../users/store.js'
 import {
     colleague_credential_options,
+    passes_host_github,
+    GITHUB_TOKEN_NAMES,
     colleague_env_exclude,
     colleague_launch_refusal,
     colleague_profile,
@@ -477,7 +479,11 @@ export const babysitrc_copy_mounts = ( env_exclude, { path = DEFAULT_BABYSIT_RC_
  */
 export const colleague_babysitrc_mounts = ( { user, env, groups } ) => {
 
-    const granted = groups.flatMap( ( { keys } ) => keys ).filter( key => user.grants.rc_names.includes( key ) )
+    // GitHub tokens follow the host env grant, even when named in the rc grant
+    const github_ok = passes_host_github( user )
+    const granted = groups.flatMap( ( { keys } ) => keys )
+        .filter( key => user.grants.rc_names.includes( key ) )
+        .filter( key => github_ok || !GITHUB_TOKEN_NAMES.includes( key ) )
     const text = colleague_babysitrc( { names: granted, env, identity: colleague_profile( user ) } )
     const copy = build_private_tmpfile( `rc`, `babysitrc`, text, { file_mode: 0o644 } )
     return copy ? [ { type: `copy`, source: copy.file, target: BABYSIT_RC_CONTAINER_PATH, cleanup: copy.directory } ] : []
@@ -1406,8 +1412,9 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         read_transcripts: Boolean( flags.read_transcripts ),
         // Runtime is fixed per conversation: a host record resumes on the host
         host: Boolean( flags.host || stored_resume_session && session_runtime( stored_resume_session ) === `host` ),
-        // Colleague profile: read-only /original and ~/.agents, no GitHub, their prompt lines
-        ...user && { colleague: true, writable_mounts: writable_mount_names( user ) },
+        // Colleague profile: read-only /original and ~/.agents, their prompt lines;
+        // the host's GitHub login only with the host env grant
+        ...user && { colleague: true, colleague_github: passes_host_github( user ), writable_mounts: writable_mount_names( user ) },
     }
 
     // Everything --host cannot honour fails here, before the record is saved
@@ -1430,7 +1437,7 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     // Only names are read here; the rc's values stay out of every decision
     const rc_groups = read_babysitrc_groups()
     mode.env_exclude = resolve_env_exclude( flags, { stored: stored_resume_session, fork: cmd.fork, groups: rc_groups } )
-    // A colleague's session only gets the rc variables granted to them by name, never GH_TOKEN
+    // A colleague's session only gets the rc variables granted to them by name, GitHub tokens only with host env
     if( user ) mode.env_exclude = colleague_env_exclude( mode.env_exclude, rc_groups, user )
     // Resume, restart, recovery and forks keep the session's resolvers unless --dns says otherwise
     mode.dns = resolve_dns( flags, { stored: stored_resume_session, fork: cmd.fork } )
@@ -2063,10 +2070,10 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
     // a stopped container. The host file is removed only after `docker cp`
     // acknowledges it, before tmux starts the container.
     // Unpicking GH_TOKEN means no GitHub login at all, not a fallback to the host gh.
-    // Colleagues never get one (their env_exclude always holds GH_TOKEN too)
-    const github_cli_mounts = launch.user || mode.env_exclude.includes( `GH_TOKEN` ) ? [] : setup_github_cli_credentials( {
+    // A colleague gets one only with the host env grant, and never the host's gh preferences
+    const github_cli_mounts = !passes_host_github( launch.user ) || mode.env_exclude.includes( `GH_TOKEN` ) ? [] : setup_github_cli_credentials( {
         env: launch.launch_env,
-        include_host_preferences: !mode.ignore_host_agents_md,
+        include_host_preferences: !mode.ignore_host_agents_md && !launch.user,
     } )
     // With anything excluded the container gets a filtered rc instead of the host file.
     // A colleague's is built from scratch: granted variables and their git identity only

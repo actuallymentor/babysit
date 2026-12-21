@@ -228,7 +228,7 @@ export function UserSheet( { user, close } ) {
 
             <div>
                 <Switch change={ ports => grant( { ports } ) } checked={ form.grants.ports } hint="Publish container ports on the host" label="Ports" />
-                <Switch change={ env => grant( { env } ) } checked={ form.grants.env } hint="Pass environment values into their sessions" label="Environment" />
+                <Switch change={ env => grant( { env } ) } checked={ form.grants.env } hint="Your GitHub login (GH_TOKEN, gh) reaches their sessions; off blocks it even when the rc grant names it" label="Host env" />
             </div>
 
             <Field>

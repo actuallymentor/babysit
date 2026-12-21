@@ -133,9 +133,15 @@ export const granted_mounts = ( mounts, grants ) => {
     } )
 }
 
+// The host's GitHub logins: a colleague gets them only with the host env grant
+export const GITHUB_TOKEN_NAMES = [ `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` ]
+
+/** May this colleague get the named ~/.babysitrc variable? */
+const rc_granted = ( key, grants ) => grants.rc_names.includes( key ) && ( grants.env || !GITHUB_TOKEN_NAMES.includes( key ) )
+
 /** ~/.babysitrc groups a colleague can see: granted names only, empty groups gone. */
 export const granted_env_groups = ( groups, grants ) => grants
-    ? groups.map( group => ( { ...group, keys: group.keys.filter( key => grants.rc_names.includes( key ) ) } ) ).filter( group => group.keys.length )
+    ? groups.map( group => ( { ...group, keys: group.keys.filter( key => rc_granted( key, grants ) ) } ) ).filter( group => group.keys.length )
     : groups
 
 // ── Invite ──────────────────────────────────────────────────────────

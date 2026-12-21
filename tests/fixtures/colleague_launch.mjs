@@ -4,7 +4,8 @@
  * record instead of running; one JSON report goes to stdout.
  *
  *   argv[2]: scenario — `fresh`, `ungranted`, `revoked_restart`, `admin`,
- *            `ready_resume` (admin resumes a disabled Ada's ready thread), `disabled_resume` (Ada herself)
+ *            `ready_resume` (admin resumes a disabled Ada's ready thread), `disabled_resume` (Ada herself),
+ *            `host_env` (Ada holds the host env grant: the host's GitHub login reaches her)
  */
 
 import { execFileSync } from 'node:child_process'
@@ -24,11 +25,11 @@ execFileSync( `git`, [ `-c`, `user.name=t`, `-c`, `user.email=t@x`, `commit`, `-
 writeFileSync( join( home, `.babysitrc.yaml` ), `web:\n  roots:\n    - ${ join( home, `dev` ) }\n` )
 // Shell lines a line filter could let through, and an rc git identity: none may reach a colleague
 writeFileSync( join( home, `.babysitrc` ), [
-    `# Secrets`, `export NPM_TOKEN=n`, `export OTHER_SECRET=o`, `export GIT_AUTHOR_NAME=Host`,
+    `# Secrets`, `export NPM_TOKEN=n`, `export GH_TOKEN=gh-host`, `export OTHER_SECRET=o`, `export GIT_AUTHOR_NAME=Host`,
     `echo host-only-line`, `alias ll='ls -l'`, `[ -n "$X" ] && export LEAK=1`, ``,
 ].join( `\n` ) )
 // The rc as the host already evaluated it (the test spawns with BABYSIT_RC_LOADED=1)
-Object.assign( process.env, { NPM_TOKEN: `n'pm $HOME`, OTHER_SECRET: `o`, GIT_AUTHOR_NAME: `Host` } )
+Object.assign( process.env, { NPM_TOKEN: `n'pm $HOME`, GH_TOKEN: `gh-host`, OTHER_SECRET: `o`, GIT_AUTHOR_NAME: `Host` } )
 // The host's own Codex preferences: only the admin's sessions may see them
 mkdirSync( join( home, `.codex` ), { recursive: true } )
 writeFileSync( join( home, `.codex`, `config.toml` ), `model = "host-marker"\n` )
@@ -45,7 +46,8 @@ const { readFileSync } = await import( 'node:fs' )
 
 write_users( () => [ {
     id: COLLEAGUE, name: `Ada`, disabled: scenario.endsWith( `_resume` ), git_name: `Ada L`, git_email: `ada@example.com`,
-    grants: { folders: [ repo ], rc_names: [ `NPM_TOKEN`, `GIT_AUTHOR_NAME` ], logins: [], session_cap: 2 },
+    // GH_TOKEN named in the rc grant still needs the host env grant
+    grants: { folders: [ repo ], rc_names: [ `NPM_TOKEN`, `GIT_AUTHOR_NAME`, `GH_TOKEN` ], env: scenario === `host_env`, logins: [], session_cap: 2 },
 } ] )
 
 const docker_calls = []

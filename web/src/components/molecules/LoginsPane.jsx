@@ -3,6 +3,7 @@ import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { host, toast, use_store } from '../../modules/store.js'
+import { grants_of } from '../../modules/users.js'
 
 const Form = styled.form`
     display: grid;
@@ -39,6 +40,7 @@ const Hint = styled.p`
  */
 export function LoginsPane() {
     const admin = use_store( state => state.me?.admin !== false )
+    const grants = use_store( state => grants_of( state.me ) )
     const [ name, set_name ] = useState( `` )
     const [ token, set_token ] = useState( `` )
     const [ sending, set_sending ] = useState( false )
@@ -63,7 +65,7 @@ export function LoginsPane() {
 
     return <>
         <Hint>Run <code>claude setup-token</code> on your own computer, then paste the token here. Threads you start can then sign in with it.</Hint>
-        { !admin && <Notice>Babysit gives you no GitHub credentials. You can push only if the repo's own local .env files hold a GitHub token.</Notice> }
+        { !admin && !grants?.env && <Notice>Babysit gives you no GitHub credentials. You can push only if the repo's own local .env files hold a GitHub token.</Notice> }
         { /* data-unsaved: a pasted token lives only here, so an update reload waits for it */ }
         <Form data-unsaved={ token ? true : undefined } onSubmit={ add }>
             <label>Name<input autoComplete="off" maxLength={ 40 } onChange={ event => set_name( event.target.value ) } placeholder="work" type="text" value={ name } /></label>

@@ -21,7 +21,7 @@ const errors = []
 const ADMIN = { role: `write`, user: { id: `admin`, name: `Admin`, admin: true, grants: null } }
 const ADA_ID = `u_0123456789ab`
 const ADA = { role: `write`, user: { id: ADA_ID, name: `Ada`, admin: false, grants: {
-    folders: [ `/home/me/babysit` ], devices: [ `adb` ], ports: false, env: false, rc_names: [ `GH_TOKEN` ],
+    folders: [ `/home/me/babysit` ], devices: [ `adb` ], ports: false, env: false, rc_names: [ `GITHUB_USER`, `GH_TOKEN` ],
     mounts: [ { name: `nas`, writable: false } ], logins: [ `work` ], session_cap: 2,
 } } }
 const ADA_USER = { id: ADA_ID, name: `Ada`, disabled: false, invited: false, invite_expires_at: null, git_name: `Ada L`, git_email: `ada@example.com`, grants: ADA.user.grants }
@@ -153,9 +153,9 @@ try {
         await page.waitForSelector( `#launch-advanced` )
         const advanced = await page.$eval( `#launch-advanced`, node => node.textContent )
         assert.ok( !/Host runtime|Read transcripts|Ports/.test( advanced ), `no admin-only options: ${ advanced }` )
-        // Only the GitHub group, holding only the granted name (GITHUB_USER isn't theirs)
+        // Only the GitHub group, holding only GITHUB_USER: GH_TOKEN is named in her rc grant, but she lacks host env
         const env = await page.$$eval( `#launch-advanced [aria-labelledby="env-label"] button`, buttons => buttons.map( button => [ button.textContent.trim(), button.title ] ) )
-        assert.deepEqual( env, [ [ `GitHub`, `GH_TOKEN` ] ] )
+        assert.deepEqual( env, [ [ `GitHub`, `GITHUB_USER` ] ] )
         // Accounts: only the granted login (the host also has personal, and a Codex one)
         const accounts = await texts( page, `#launch-advanced [aria-labelledby="account-label"] [role="radio"] > span` )
         assert.deepEqual( accounts, [ `work` ] )
@@ -220,6 +220,7 @@ try {
         await click_text( page, `dialog [aria-labelledby="grant-folders"] button`, `babysit` )
         await click_text( page, `dialog [aria-labelledby="grant-devices"] button`, `Android` )
         await click_text( page, `dialog label`, `Ports` )
+        await click_text( page, `dialog label`, `Host env` )
         await click_text( page, `dialog [aria-labelledby="grant-rc"] button`, `GH_TOKEN` )
         await page.type( `dialog input[aria-label="Add a variable name"]`, `NPM_TOKEN` )
         await page.keyboard.press( `Enter` )
@@ -238,7 +239,7 @@ try {
         assert.equal( `user` in save.body, false )
         assert.deepEqual( save.body.profile, {
             name: `Grace`, git_name: `Grace H`, git_email: `grace@example.com`,
-            grants: { folders: [ `/home/me/babysit` ], devices: [ `adb` ], ports: true, env: false, rc_names: [ `GH_TOKEN`, `NPM_TOKEN` ], mounts: [ { name: `nas`, writable: true } ], logins: [ `work`, `codex` ], session_cap: 3 },
+            grants: { folders: [ `/home/me/babysit` ], devices: [ `adb` ], ports: true, env: true, rc_names: [ `GH_TOKEN`, `NPM_TOKEN` ], mounts: [ { name: `nas`, writable: true } ], logins: [ `work`, `codex` ], session_cap: 3 },
         } )
 
         // The link, once, with this page's origin

@@ -86,6 +86,9 @@ export const clone_readonly = `Clone: /workspace is a copy of /original, which i
 // Every Babysit Web colleague session: shared ~/.agents read-only, no GitHub login from Babysit
 export const colleague = `~/.agents is read-only. Babysit gives you no GitHub credentials. You can push only if the repo's own local .env files hold a GitHub token. Otherwise commit to your branch and mark it ready to merge.`
 
+// A colleague holding the host env grant: the host's GitHub login is in the container
+export const colleague_github = `~/.agents is read-only. The host's GitHub login is available in this session (gh, GH_TOKEN). Push to your own branch, never to the default branch, and mark it ready to merge.`
+
 /**
  * Host mode clone fragment: the same contract as `clone`, with real paths.
  * @param {string} workspace - The clone the agent works in

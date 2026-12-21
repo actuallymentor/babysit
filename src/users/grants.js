@@ -87,7 +87,6 @@ export const assert_kind_allowed = ( user, kind, target = null ) => {
  * @param {Object} launch - Resolved launch
  * @param {Object} launch.mode - Resolved mode flags (host, docker, read_transcripts, devices…)
  * @param {string[]} [launch.ports] - Published ports
- * @param {boolean} [launch.env_passthrough] - Whether `--env` values are passed
  * @param {Object[]} [launch.mounts] - Named mounts `{ name, readonly }`
  * @param {string} launch.workspace_real - Realpath of the original workspace
  * @param {string[]} launch.roots - Realpaths of web.roots
@@ -96,7 +95,7 @@ export const assert_kind_allowed = ( user, kind, target = null ) => {
  *   resume, fork or restart a disabled colleague's threads; the colleague profile still applies
  * @returns {string|null}
  */
-export const launch_refusal = ( user, { mode = {}, ports = [], env_passthrough = false, mounts = [], workspace_real, roots = [], live_sessions = 0, actor = user?.id } ) => {
+export const launch_refusal = ( user, { mode = {}, ports = [], mounts = [], workspace_real, roots = [], live_sessions = 0, actor = user?.id } ) => {
 
     if( !user ) return null
     if( user.disabled && actor === user.id ) return `This account is disabled`
@@ -111,7 +110,6 @@ export const launch_refusal = ( user, { mode = {}, ports = [], env_passthrough =
     if( missing_device ) return `No grant for ${ missing_device } devices`
 
     if( ports.length && !grants.ports ) return `No grant for port forwarding`
-    if( env_passthrough && !grants.env ) return `No grant for passing environment variables`
 
     for( const mount of mounts ) {
         const grant = grants.mounts.find( held => held.name === mount.name )
