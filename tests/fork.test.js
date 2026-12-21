@@ -5,6 +5,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 
 import { parse_args } from '../src/cli/parse.js'
+import { host_git_env } from '../src/utils/host_git.js'
 import { get_agent } from '../src/agents/index.js'
 import { log } from '../src/utils/log.js'
 import { fork_command_from_menu } from '../src/cli/launcher.js'
@@ -302,6 +303,60 @@ describe( `parent tree state`, () => {
         expect( state.diff_stat ).toContain( `a.txt` )
         expect( state.unpushed_log ).toContain( `two` )
         expect( format_parent_state( describe_parent_tree( directory ), `exited` ) ).toBe( `no git · parent: exited` )
+
+    } )
+
+    it( `never runs a program the parent repo's config names`, () => {
+
+        // The parent tree is agent-written: fsmonitor, pager, attribute drivers and signing are traps
+        const tree = join( directory, `trapped` )
+        mkdirSync( tree )
+        git( tree, [ `init`, `-q`, `-b`, `main` ] )
+        writeFileSync( join( tree, `a.txt` ), `a\n` )
+        git( tree, [ `add`, `.` ] )
+        git( tree, [ `commit`, `-qm`, `one` ] )
+        // Same size, so git must hash the file (and run a clean filter) to see the change
+        writeFileSync( join( tree, `a.txt` ), `b\n` )
+        const trap = name => `sh -c 'touch ${ directory }/${ name }; cat'`
+        writeFileSync( join( tree, `.git`, `info`, `attributes` ), `* filter=evil diff=evil\n` )
+        git( tree, [ `config`, `core.fsmonitor`, trap( `fsmonitor-ran` ) ] )
+        git( tree, [ `config`, `diff.external`, trap( `diff-ran` ) ] )
+        git( tree, [ `config`, `core.pager`, trap( `pager-ran` ) ] )
+        git( tree, [ `config`, `filter.evil.clean`, trap( `clean-ran` ) ] )
+        git( tree, [ `config`, `filter.evil.process`, trap( `process-ran` ) ] )
+        git( tree, [ `config`, `diff.evil.textconv`, trap( `textconv-ran` ) ] )
+        git( tree, [ `config`, `diff.evil.command`, trap( `command-ran` ) ] )
+
+        const state = describe_parent_tree( tree )
+
+        expect( state.modified ).toBe( 1 )
+        expect( state.diff_stat ).toContain( `a.txt` )
+        for( const name of [ `fsmonitor-ran`, `diff-ran`, `pager-ran`, `clean-ran`, `process-ran`, `textconv-ran`, `command-ran` ] ) expect( existsSync( join( directory, name ) ) ).toBe( false )
+
+    } )
+
+    it( `keeps your own global filters working while blanking the repo's`, () => {
+
+        const tree = join( directory, `lfs-like` )
+        mkdirSync( tree )
+        git( tree, [ `init`, `-q`, `-b`, `main` ] )
+        writeFileSync( join( tree, `.gitattributes` ), `*.bin filter=mine\n` )
+        writeFileSync( join( tree, `a.bin` ), `one\n` )
+        // A global, required filter (like git-lfs) lives outside the repo: it must stay
+        const global_config = join( directory, `global.gitconfig` )
+        writeFileSync( global_config, `[filter "mine"]\n\tclean = cat\n\tsmudge = cat\n\trequired = true\n` )
+        const env = { ...process.env, GIT_CONFIG_GLOBAL: global_config }
+        const run_git = args => spawnSync( `git`, [ `-C`, tree, ...args ], { encoding: `utf8`, env } )
+        run_git( [ `add`, `.` ] )
+        run_git( [ `commit`, `-qm`, `one` ] )
+        writeFileSync( join( tree, `a.bin` ), `two\n` )
+
+        const host_env = host_git_env( { base: env, tree } )
+        expect( Object.values( host_env ) ).not.toContain( `filter.mine.clean` )
+        const status = spawnSync( `git`, [ `-C`, tree, `status`, `--porcelain` ], { encoding: `utf8`, env: host_env } )
+        expect( status.status ).toBe( 0 )
+        expect( status.stdout ).toContain( `a.bin` )
+        expect( host_env.GIT_NO_LAZY_FETCH ).toBe( `1` )
 
     } )
 

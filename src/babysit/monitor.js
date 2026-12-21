@@ -255,6 +255,7 @@ export const start_monitor = async ( {
     publish_agent_status_fn = publish_agent_status,
     publish_model_fn = set_session_model,
     execute_action_fn = execute_action,
+    command_runner = undefined,
     send_keys_fn = send_keys,
     write_loop_deadline_fn = write_loop_deadline,
     set_next_turn_fn = set_next_turn,
@@ -299,7 +300,9 @@ export const start_monitor = async ( {
         log.info( `Rule matched: on=${ rule.on.type }${ rule.on.value ? ` (${ rule.on.value })` : `` }` )
         rule.last_fired_at = now
         if( rule.on.type !== `watchdog` ) thread?.event( `rule`, `Rule on ${ rule.on.type }${ rule.on.value ? ` ${ rule.on.value }` : `` } fired`, { on: rule.on.type } )
-        own_input( () => execute_action_fn( agent_target, rule.do, config, { launch_channel, agent } ), `Action failed` )
+        // A failed named command shows in the thread, not only in the monitor log
+        const on_command_failed = ( name, message ) => thread?.event( `rule`, `Command ${ name } failed: ${ message }`, { on: `command`, command: name } )
+        own_input( () => execute_action_fn( agent_target, rule.do, config, { launch_channel, agent, run_command: command_runner, on_command_failed } ), `Action failed` )
 
     }
 
