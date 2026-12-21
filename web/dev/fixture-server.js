@@ -667,7 +667,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
             host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting` ],
             host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts` ],
             // Babysit settings: never a value
-            settings: [ { name: `ARTIFICIAL_ANALYSIS_API_KEY`, label: `Artificial Analysis API key`, hint: `Benchmarks for babysit model (free key at artificialanalysis.ai)`, set: false, in_rc: true } ],
+            settings: [ { name: `ARTIFICIAL_ANALYSIS_API_KEY`, label: `Artificial Analysis API key`, hint: `Benchmarks for babysit model (free key at artificialanalysis.ai)`, set: false, on_host: true } ],
             // Named host mounts (babysit mounts): names and container paths only
             mounts: [ { name: `nas`, target: `/mnt/nas`, readonly: false }, { name: `media`, target: `/data`, readonly: true } ],
             models: { codex: [ `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra` ] },
@@ -1237,11 +1237,13 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         if( body.kind === `login_add` ) return { message: `Added login ${ body.name }` }
 
         if( body.kind === `setting` ) {
-            const setting = state.fleet.settings.find( ( { name } ) => name === body.name ) || ( () => {
-                throw failure( 400, `Unknown setting` )
-            } )()
-            setting.set = Boolean( body.value )
-            return { message: body.value ? `Saved ${ setting.label }; new sessions get it` : `Cleared ${ setting.label }`, host: [ `fleet` ] }
+            // Like the host: admin only, the protocol's value rule, status flips with the save
+            if( fixture.me.user?.admin === false ) throw failure( 403, `Only the admin can do that` )
+            const setting = state.fleet.settings.find( ( { name } ) => name === body.name )
+            if( !setting ) throw failure( 400, `Unknown setting` )
+            if( body.value !== undefined && ( typeof body.value !== `string` || !body.value || body.value.length > 4_096 || body.value.trim() !== body.value || /[\u0000-\u001f\u007f]/.test( body.value ) ) ) throw failure( 400, `Invalid setting value` )
+            setting.set = body.value !== undefined
+            return { message: setting.set ? `Saved ${ setting.label }; new sessions get it` : `Cleared ${ setting.label }; new sessions fall back to ~/.babysitrc`, host: [ `fleet` ] }
         }
 
         throw failure( 400, `Unsupported request kind` )
@@ -1301,7 +1303,8 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
 
     const read_routes = {
         '/api/status': () => status_doc( fixture.state, fixture.me ),
-        '/api/fleet': () => fixture.state.fleet,
+        // A colleague never gets the admin's Babysit settings (web/server/scope.js)
+        '/api/fleet': () => fixture.me.user?.admin === false ? { ...fixture.state.fleet, settings: [] } : fixture.state.fleet,
         '/api/asks': () => ( { asks: fixture.state.asks } ),
         '/api/prefs': () => fixture.state.prefs,
         '/api/results': () => ( { results: fixture.state.results } ),

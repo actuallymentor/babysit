@@ -102,6 +102,7 @@ const make_world = ( { records = [], users = null } = {} ) => {
         rename: async ( thread_id, name ) => ( { thread_id, babysit_id: thread_id, name } ),
         initialized: () => true,
         publish_results: body => world.results = body,
+        publish_fleet: async () => world.fleet_published = ( world.fleet_published || 0 ) + 1,
     } )
 
     const live_state = ( babysit_id, epoch ) => writeFileSync( join( paths.state, `${ babysit_id }.json` ), JSON.stringify( { protocol: 1, session_id: babysit_id, babysit_id, epoch } ) )
@@ -531,7 +532,9 @@ describe( `user kinds`, () => {
 
         world.send( { kind: `setting`, name: `ARTIFICIAL_ANALYSIS_API_KEY` }, 3 )
         await world.settle()
-        expect( world.receipt( 3 ).message ).toBe( `Cleared Artificial Analysis API key` )
+        expect( world.receipt( 3 ).message ).toBe( `Cleared Artificial Analysis API key; new sessions fall back to ~/.babysitrc` )
+        // The pane sees each change with its receipt, not a publish pass later
+        expect( world.fleet_published ).toBe( 2 )
         expect( read_settings( { path: world.settings_file } ) ).toEqual( {} )
         expect( world.settings_env.ARTIFICIAL_ANALYSIS_API_KEY ).toBeUndefined()
     } )

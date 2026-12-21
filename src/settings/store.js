@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync } from 'fs'
 import { dirname, join } from 'path'
 
 import { write_private_json } from '../web_bridge/init.js'
+import { log } from '../utils/log.js'
 import { BABYSIT_DIR } from '../utils/paths.js'
 import { build_private_tmpfile } from '../utils/tmpfile.js'
 
@@ -11,15 +12,19 @@ import { build_private_tmpfile } from '../utils/tmpfile.js'
  * environment variable:
  *
  *   host       — applied at CLI boot, after ~/.babysitrc (the web value wins)
- *   containers — a private copy at SETTINGS_CONTAINER_PATH, read by the
- *                entrypoint after the rc and its exclusions, so every session
- *                gets it, colleagues included
+ *   containers — a private upload the entrypoint installs at
+ *                SETTINGS_CONTAINER_PATH (0600) and reads after the rc and its
+ *                exclusions, so every session gets it, colleagues included
  *
  * Clearing a setting falls back to whatever ~/.babysitrc says.
  */
 
 export const SETTINGS_PROTOCOL = 1
 export const SETTINGS_CONTAINER_PATH = `/home/node/.babysit-settings.env`
+// Uploaded here, then installed as the agent user (src/docker/assets/entrypoint.sh)
+export const SETTINGS_BOOTSTRAP_PATH = `/tmp/.babysit-settings.env`
+// Host staging prefix: the stale-credential sweep knows it (src/credentials/index.js)
+export const SETTINGS_TMP_TAG = [ `settings`, `env` ]
 
 /** Every setting the web may set, by variable name. */
 export const SETTINGS = Object.freeze( {
@@ -30,7 +35,8 @@ export const SETTINGS = Object.freeze( {
     },
 } )
 
-// One line of an env file: no newline or control character can split it
+// One line of an env file: no newline or control character can split it.
+// The web protocol checks the same rule (src/web_bridge/protocol.js `setting`)
 const VALUE = /^[^\u0000-\u001f\u007f]{1,4096}$/
 
 export const settings_path = () => join( BABYSIT_DIR, `settings.json` )
@@ -42,6 +48,17 @@ export const settings_path = () => join( BABYSIT_DIR, `settings.json` )
  */
 export const valid_setting_value = value => typeof value === `string` && VALUE.test( value ) && value.trim() === value
 
+// Every stored entry, known or not (a newer Babysit may have written more)
+const read_raw = path => {
+    try {
+        const { values } = JSON.parse( readFileSync( path, `utf8` ) )
+        return values && typeof values === `object` && !Array.isArray( values ) ? values : {}
+    } catch ( error ) {
+        if( error.code !== `ENOENT` && existsSync( path ) ) throw new Error( `Unreadable Babysit settings file ${ path }: ${ error.message }` )
+        return {}
+    }
+}
+
 /**
  * The stored settings, known names only. A missing or broken file means none.
  * @param {Object} [options] - `{ path }`
@@ -49,17 +66,19 @@ export const valid_setting_value = value => typeof value === `string` && VALUE.t
  */
 export const read_settings = ( { path = settings_path() } = {} ) => {
 
+    let values = {}
     try {
-        const { values } = JSON.parse( readFileSync( path, `utf8` ) )
-        return Object.fromEntries( Object.entries( values || {} ).filter( ( [ name, value ] ) => Object.hasOwn( SETTINGS, name ) && valid_setting_value( value ) ) )
+        values = read_raw( path )
     } catch {
-        return {}
+        values = {}
     }
+    return Object.fromEntries( Object.entries( values ).filter( ( [ name, value ] ) => Object.hasOwn( SETTINGS, name ) && valid_setting_value( value ) ) )
 
 }
 
 /**
- * Set or clear one setting.
+ * Set or clear one setting. Entries this version does not know are kept, and
+ * a file that cannot be parsed is refused rather than overwritten.
  * @param {string} name - A SETTINGS key
  * @param {string|null} value - New value; null or empty clears it
  * @param {Object} [options] - `{ path }`
@@ -70,18 +89,22 @@ export const write_setting = ( name, value, { path = settings_path() } = {} ) =>
     if( !Object.hasOwn( SETTINGS, name ) ) throw new Error( `Unknown setting ${ name }` )
     if( value && !valid_setting_value( value ) ) throw new Error( `Invalid value for ${ SETTINGS[ name ].label }` )
 
-    const values = read_settings( { path } )
+    const values = read_raw( path )
     if( value ) values[ name ] = value
     else delete values[ name ]
 
     if( !existsSync( dirname( path ) ) ) mkdirSync( dirname( path ), { recursive: true, mode: 0o700 } )
     write_private_json( path, { protocol: SETTINGS_PROTOCOL, values } )
-    return values
+    return read_settings( { path } )
 
 }
 
 // Per environment: the value each name had before a web setting replaced it, so a clear restores it
 const replaced = new WeakMap()
+const replaced_in = env => {
+    if( !replaced.has( env ) ) replaced.set( env, new Map() )
+    return replaced.get( env )
+}
 
 /**
  * Put the stored settings into an environment, over the rc's values. Names
@@ -94,8 +117,7 @@ const replaced = new WeakMap()
 export const apply_settings = ( env = process.env, options = {} ) => {
 
     const values = read_settings( options )
-    if( !replaced.has( env ) ) replaced.set( env, new Map() )
-    const before = replaced.get( env )
+    const before = replaced_in( env )
 
     for( const name of Object.keys( SETTINGS ) ) {
         if( values[ name ] ) {
@@ -115,33 +137,54 @@ export const apply_settings = ( env = process.env, options = {} ) => {
 
 /**
  * What the web may know: which settings exist and whether each is set. Never a value.
- * @param {Object} [options] - `{ path, env }`; `env` tells whether the host rc has one too
- * @returns {Object[]} `[ { name, label, hint, set, in_rc } ]`
+ * @param {Object} [options] - `{ path, env }`; `env` tells whether the host has one of its own
+ * @returns {Object[]} `[ { name, label, hint, set, on_host } ]`
  */
 export const published_settings = ( { env = process.env, ...options } = {} ) => {
 
     const values = read_settings( options )
+    // The host's own value: what the env held before a web value replaced it
+    const before = replaced_in( env )
+    const own = name => before.has( name ) ? before.get( name ) : env[ name ]
+
     return Object.entries( SETTINGS ).map( ( [ name, { label, hint } ] ) => ( {
         name, label, hint,
         set: Boolean( values[ name ] ),
-        // Without a web value, a value in the environment came from the host (rc or shell)
-        in_rc: !values[ name ] && Boolean( env[ name ]?.trim() ),
+        // From ~/.babysitrc or the environment the host was started with
+        on_host: Boolean( own( name )?.trim() ),
     } ) )
 
+}
+
+// Inside a session there is no host store: a nested launch passes on what its own container got
+const inherited_settings = ( path = SETTINGS_CONTAINER_PATH ) => {
+    if( !existsSync( path ) ) return {}
+    try {
+        const lines = readFileSync( path, `utf8` ).split( `\n` ).map( line => line.split( /=(.*)/s ) )
+        return Object.fromEntries( lines.filter( ( [ name, value ] ) => Object.hasOwn( SETTINGS, name ) && valid_setting_value( value ) ) )
+    } catch {
+        return {}
+    }
 }
 
 /**
  * The container's copy: one `NAME=value` line per stored setting, uploaded
  * with the other private files (never a bind mount or Docker metadata).
- * @param {Object} [options] - `{ path }`
+ * @param {Object} [options] - `{ path, inherited_path }`
  * @returns {Object[]} One `copy` mount, or none when nothing is set
  */
-export const settings_mounts = ( options = {} ) => {
+export const settings_mounts = ( { inherited_path, ...options } = {} ) => {
 
-    const lines = Object.entries( read_settings( options ) ).map( ( [ name, value ] ) => `${ name }=${ value }` )
+    const stored = read_settings( options )
+    const values = Object.keys( stored ).length ? stored : inherited_settings( inherited_path )
+    const lines = Object.entries( values ).map( ( [ name, value ] ) => `${ name }=${ value }` )
     if( !lines.length ) return []
 
-    const copy = build_private_tmpfile( `settings`, `babysit-settings.env`, `${ lines.join( `\n` ) }\n`, { file_mode: 0o644 } )
-    return copy ? [ { type: `copy`, source: copy.file, target: SETTINGS_CONTAINER_PATH, cleanup: copy.directory } ] : []
+    const copy = build_private_tmpfile( ...SETTINGS_TMP_TAG, `${ lines.join( `\n` ) }\n` )
+    if( !copy ) {
+        log.warn( `Could not stage Babysit settings (${ Object.keys( values ).join( `, ` ) }); this session falls back to ~/.babysitrc` )
+        return []
+    }
+    return [ { type: `copy`, source: copy.file, target: SETTINGS_BOOTSTRAP_PATH, cleanup: copy.directory } ]
 
 }

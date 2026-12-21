@@ -273,7 +273,7 @@ export const normalize_fleet = raw => raw ? {
         label: text( setting.label ) || setting.name,
         hint: text( setting.hint ),
         set: setting.set === true,
-        in_rc: setting.in_rc === true,
+        on_host: setting.on_host === true,
     } ) ),
     // Model suggestions per agent (2.50+): Codex's own catalog, newest first
     models: Object.fromEntries( Object.entries( object( raw.models ) )

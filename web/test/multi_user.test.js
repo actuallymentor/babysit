@@ -417,6 +417,7 @@ const publish_host_docs = env => {
         history: [ { thread_id: `closed-ada`, owner: ADA }, { thread_id: `closed-admin` }, { thread_id: `closed-bob`, owner: BOB } ],
         recover: [ { id: `r1`, owner: ADA }, { id: `r2` } ],
         mounts: [ { name: `share` }, { name: `secret` } ],
+        settings: [ { name: `ARTIFICIAL_ANALYSIS_API_KEY`, set: true, on_host: false } ],
     } )
     write_json( join( host, `asks.json` ), { protocol: 1, asks: [ { id: `k1`, owner: ADA }, { id: `k2` }, { id: `k3`, owner: BOB } ] } )
     write_json( join( host, `results.json` ), { protocol: 1, results: [ { request_id: `r-ada`, user: ADA }, { request_id: `r-admin` }, { request_id: `r-bob`, user: BOB } ] } )
@@ -469,7 +470,10 @@ test( `colleagues read only their own sessions, threads and host records`, async
         assert.deepEqual( fleet.presets.map( preset => preset.id ), [ `p1` ] )
         assert.deepEqual( fleet.mounts.map( mount => mount.name ), [ `share` ] )
         assert.deepEqual( fleet.roots, [ `/repos` ] )
-        assert.equal( ( await env.call( `/api/fleet`, { cookie: admin } ) ).body.history.length, 3 )
+        assert.deepEqual( fleet.settings, [], `Babysit settings are the admin's` )
+        const admin_fleet = ( await env.call( `/api/fleet`, { cookie: admin } ) ).body
+        assert.equal( admin_fleet.history.length, 3 )
+        assert.equal( admin_fleet.settings.length, 1 )
 
         // Asks by owner, results by requester
         assert.deepEqual( ( await env.call( `/api/asks`, { cookie: ada } ) ).body.asks.map( ask => ask.id ), [ `k1` ] )

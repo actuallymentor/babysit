@@ -6,7 +6,8 @@
  *   argv[2]: scenario — `fresh`, `ungranted`, `revoked_restart`, `admin`,
  *            `ready_resume` (admin resumes a disabled Ada's ready thread), `disabled_resume` (Ada herself),
  *            `host_env` (Ada holds the host env grant: the host's GitHub login reaches her;
- *            the admin also set the AA key in Babysit Web, which reaches every session)
+ *            the admin also set the AA key in Babysit Web, which reaches every session),
+ *            `git_excluded` (Ada unpicks her granted GIT_AUTHOR_NAME), `isolated` (--ignore-host-agents-md)
  */
 
 import { execFileSync } from 'node:child_process'
@@ -89,6 +90,8 @@ try {
     // The web op hands the launch its user explicitly (cmd.web_user); the admin's has none
     let cmd = { verb: `start`, agent: `codex`, flags: { ...base_flags }, passthrough: [], batch: true, ...scenario !== `admin` && { web_user: COLLEAGUE } }
     if( scenario === `ungranted` ) cmd.flags.adb = true
+    if( scenario === `git_excluded` ) cmd.flags.env_exclude = [ `GIT_AUTHOR_NAME` ]
+    if( scenario === `isolated` ) cmd.flags.ignore_host_agents_md = true
     if( scenario === `revoked_restart` ) {
         // A record from when Ada still held adb: the restart replays the stored switch
         const stored = {
@@ -129,7 +132,7 @@ try {
     }
     const rc = options.creds_mounts.find( mount => mount.target === `/home/node/.babysitrc` )
     report.rc = rc ? readFileSync( rc.source, `utf8` ) : null
-    const settings = options.creds_mounts.find( mount => mount.target === `/home/node/.babysit-settings.env` )
+    const settings = options.creds_mounts.find( mount => mount.target === `/tmp/.babysit-settings.env` )
     report.settings = settings ? readFileSync( settings.source, `utf8` ) : null
     report.prompt = launch.initial_prompt
 

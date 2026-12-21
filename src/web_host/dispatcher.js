@@ -128,6 +128,8 @@ export const create_dispatcher = ( {
     initialized = () => web_bridge_initialized( bridge_dir ),
     publish_results = () => {},
     publish_artifacts = async () => {},
+    // A full publish pass: the Settings pane shows a saved setting with its receipt
+    publish_fleet = async () => {},
     // Multi-user seams: users.json, colleagues' own files, host login registry, merge-back, grant guards
     users_file = users_path( bridge_dir ),
     users_lock_dir = null,
@@ -745,7 +747,12 @@ export const create_dispatcher = ( {
             const { label } = SETTINGS[ request.name ]
             write_setting( request.name, request.value || null, { path: settings_file } )
             apply_settings( settings_env, { path: settings_file } )
-            return { message: request.value ? `Saved ${ label }; new sessions get it` : `Cleared ${ label }` }
+            try {
+                await publish_fleet()
+            } catch ( error ) {
+                log.debug( `Fleet not republished after a setting: ${ error.message }` )
+            }
+            return { message: request.value ? `Saved ${ label }; new sessions get it` : `Cleared ${ label }; new sessions fall back to ~/.babysitrc` }
         }
 
         default:

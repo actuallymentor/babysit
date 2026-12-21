@@ -544,7 +544,7 @@ Or Settings › Account › **Users** in the web app (admin): same form, invite 
 | Admin only | Host runtime, `--docker`, `--read-transcripts`, new projects, moving accounts, user management, merging |
 | Per grant | Device kinds, ports, `~/.babysitrc` variables one by one (deny by default), host env (your GitHub login), named mounts (read-only unless writable), logins (admin Claude accounts by name, agent logins), session cap (default 4) |
 | Shared | `~/.agents` read-only (your AGENTS.md, skills, preferences); no host agent settings; their own agent state |
-| Git identity | `GIT_AUTHOR_*`/`GIT_COMMITTER_*` default to their record (Git name, else their name; Git email). A host value wins per variable only when you grant that variable by name; they can still `export` their own in the container |
+| Git identity | `GIT_AUTHOR_*`/`GIT_COMMITTER_*` default to their record (Git name, else their name; Git email). A host value wins per variable only when you grant that variable by name and the launch keeps it (not unpicked/excluded, not `--ignore-host-agents-md`); they can still `export` their own in the container |
 | GitHub | Without the **host env** grant (`--host-env yes`), your `GH_TOKEN`/`GITHUB_TOKEN`/`GH_ENTERPRISE_TOKEN` and gh login never reach them, even if the rc grant names the variable: they can push only if the repo's own local `.env` files hold a GitHub token. With it, the agent gets your gh login and is told to push only its own branch. Otherwise they flag the clone **Ready to merge** and the admin's **Merge branch** fetches it into the source as `users/NAME/BRANCH` (the source's working tree is never touched) |
 | Logins | Settings › Logins: paste a Claude `setup-token` (theirs; the admin can add one for the host) |
 

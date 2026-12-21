@@ -348,7 +348,7 @@ try {
         await page.click( `[aria-label="Settings"]` )
         await click_text( page, `dialog#settings nav button`, `Babysit` )
         const region = () => page.$eval( `dialog#settings [role="region"]`, node => node.textContent )
-        assert.ok( ( await region() ).includes( `host's ~/.babysitrc value` ), await region() )
+        assert.ok( ( await region() ).includes( `the host has its own` ), await region() )
         await page.type( `dialog#settings input[type="password"]`, `aa-fixture-key` )
         await click_text( page, `dialog#settings button[type="submit"]`, `Save` )
         const saved = await posted( request => request.body?.kind === `setting` && request.body.value )
@@ -360,7 +360,6 @@ try {
         const cleared = await posted( request => request.body?.kind === `setting` && !( `value` in request.body ) )
         assert.equal( cleared.body.name, `ARTIFICIAL_ANALYSIS_API_KEY` )
         await page.waitForFunction( () => !document.querySelector( `dialog#settings [role="region"]` )?.textContent.includes( `Set here` ) )
-        await page.screenshot( { path: process.env.SHOT_DIR ? `${ process.env.SHOT_DIR }/babysit-settings.png` : `/dev/null` } ).catch( () => {} )
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog#settings[open]` ) )
 

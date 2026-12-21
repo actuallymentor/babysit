@@ -34,7 +34,7 @@ const Hint = styled.p`
 `
 
 // Where the value a new session gets comes from
-const status_of = ( { set, in_rc } ) => set ? `Set here` : in_rc ? `Not set here: sessions use the host's ~/.babysitrc value` : `Not set`
+const status_of = ( { set, on_host } ) => set ? `Set here` : on_host ? `Not set here; the host has its own (~/.babysitrc or its environment)` : `Not set`
 
 /**
  * One setting: write-only. The host never publishes a value, only whether it
@@ -42,17 +42,18 @@ const status_of = ( { set, in_rc } ) => set ? `Set here` : in_rc ? `Not set here
  */
 function SettingField( { setting } ) {
     const [ value, set_value ] = useState( `` )
-    const [ sending, set_sending ] = useState( false )
+    // `Save` or `Clear` while one is in flight
+    const [ sending, set_sending ] = useState( null )
 
     const send = async ( next, what ) => {
-        set_sending( true )
+        set_sending( what )
         try {
             await host( `setting`, { name: setting.name, ...next && { value: next } }, `${ what } ${ setting.label }`, { queue: false } )
             set_value( `` )
         } catch ( failure ) {
             toast( `${ what } ${ setting.label }: ${ failure.message }`, { error: true } )
         } finally {
-            set_sending( false )
+            set_sending( null )
         }
     }
 
@@ -67,8 +68,8 @@ function SettingField( { setting } ) {
         </label>
         <Hint>{ setting.hint }. { status_of( setting ) }.</Hint>
         <Row>
-            <Button disabled={ !value.trim() || sending } type="submit">{ sending ? `Saving…` : `Save` }</Button>
-            { setting.set && <Button $quiet disabled={ sending } onClick={ () => send( null, `Clear` ) } type="button">Clear</Button> }
+            <Button disabled={ !value.trim() || Boolean( sending ) } type="submit">{ sending === `Save` ? `Saving…` : `Save` }</Button>
+            { setting.set && <Button $quiet disabled={ Boolean( sending ) } onClick={ () => send( null, `Clear` ) } type="button">{ sending === `Clear` ? `Clearing…` : `Clear` }</Button> }
         </Row>
     </Setting>
 }
@@ -77,7 +78,7 @@ function SettingField( { setting } ) {
  * Settings › Babysit (admin): values Babysit itself depends on. They win over
  * the host's ~/.babysitrc and reach every new session, colleagues' included.
  * @param {Object} props
- * @param {Object[]} props.settings - Fleet `settings`: `{ name, label, hint, set, in_rc }`
+ * @param {Object[]} props.settings - Fleet `settings`: `{ name, label, hint, set, on_host }`
  */
 export function BabysitSettingsPane( { settings } ) {
     return <>

@@ -179,6 +179,8 @@ describe( `colleague launch profile`, () => {
         // Granted by name: the host value passes through, the rest stay theirs (blank = not passed)
         const granted = ada( { rc_names: [ `GIT_AUTHOR_NAME`, `GIT_COMMITTER_EMAIL` ] } )
         expect( colleague_git_identity( granted, env ) ).toEqual( { ...ADA_GIT, GIT_AUTHOR_NAME: `Host Person` } )
+        // Unpicked for this launch (launch sheet chip, --env-exclude, # default: false): back to her record
+        expect( colleague_git_identity( granted, env, { excluded: [ `GIT_AUTHOR_NAME` ] } ) ).toEqual( ADA_GIT )
     } )
 
 } )
@@ -244,10 +246,24 @@ describe( `launch wiring (resolve_launch + prepare_container in a private home)`
         expect( report.docker.creds_mounts ).toContain( `GH_TOKEN` )
         expect( report.rc ).toContain( `export GH_TOKEN='gh-host'` )
         // Babysit settings from the web reach her too, as a private upload
-        expect( report.docker.creds_mounts ).toContain( `/home/node/.babysit-settings.env` )
+        expect( report.docker.creds_mounts ).toContain( `/tmp/.babysit-settings.env` )
         expect( report.settings ).toBe( `ARTIFICIAL_ANALYSIS_API_KEY=aa-web\n` )
         expect( report.prompt ).toContain( colleague_github )
         expect( report.prompt ).not.toContain( colleague )
+    }, 60_000 )
+
+    it( `drops a granted host git value the launch excluded`, () => {
+        const excluded = run( `git_excluded` )
+        expect( excluded.error ).toBeUndefined()
+        expect( excluded.docker.colleague ).toEqual( { id: ADA, git: ADA_GIT } )
+        // The rc copy agrees with Docker's flags
+        expect( excluded.rc ).toContain( `export GIT_AUTHOR_NAME='Ada L'` )
+    }, 60_000 )
+
+    it( `takes no host git value into an isolated launch`, () => {
+        const isolated = run( `isolated` )
+        expect( isolated.error ).toBeUndefined()
+        expect( isolated.docker.colleague ).toEqual( { id: ADA, git: ADA_GIT } )
     }, 60_000 )
 
     it( `refuses an ungranted switch before any Docker call or record`, () => {

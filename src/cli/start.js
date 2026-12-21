@@ -477,16 +477,17 @@ export const babysitrc_copy_mounts = ( env_exclude, { path = DEFAULT_BABYSIT_RC_
  * @param {Object} options.user - The colleague
  * @param {Object} options.env - Launch environment (excluded variables already removed)
  * @param {Object[]} options.groups - ~/.babysitrc groups (names only)
+ * @param {Object} [options.identity] - Their resolved git identity (colleague_git_identity)
  * @returns {Object[]} One private `copy` mount, or none when it could not be written
  */
-export const colleague_babysitrc_mounts = ( { user, env, groups } ) => {
+export const colleague_babysitrc_mounts = ( { user, env, groups, identity = colleague_git_identity( user, env ) } ) => {
 
     // GitHub tokens follow the host env grant, even when named in the rc grant
     const github_ok = passes_host_github( user )
     const granted = groups.flatMap( ( { keys } ) => keys )
         .filter( key => user.grants.rc_names.includes( key ) )
         .filter( key => github_ok || !GITHUB_TOKEN_NAMES.includes( key ) )
-    const text = colleague_babysitrc( { names: granted, env, identity: colleague_git_identity( user, env ) } )
+    const text = colleague_babysitrc( { names: granted, env, identity } )
     const copy = build_private_tmpfile( `rc`, `babysitrc`, text, { file_mode: 0o644 } )
     return copy ? [ { type: `copy`, source: copy.file, target: BABYSIT_RC_CONTAINER_PATH, cleanup: copy.directory } ] : []
 
@@ -1438,9 +1439,10 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     time_phase_sync( `dependencies`, () => runtime_preflight( { cmd, mode, agent: agent.name }, seams.dependencies ) )
     // Only names are read here; the rc's values stay out of every decision
     const rc_groups = read_babysitrc_groups()
-    mode.env_exclude = resolve_env_exclude( flags, { stored: stored_resume_session, fork: cmd.fork, groups: rc_groups } )
+    const picked_exclude = resolve_env_exclude( flags, { stored: stored_resume_session, fork: cmd.fork, groups: rc_groups } )
+    mode.env_exclude = picked_exclude
     // A colleague's session only gets the rc variables granted to them by name, GitHub tokens only with host env
-    if( user ) mode.env_exclude = colleague_env_exclude( mode.env_exclude, rc_groups, user )
+    if( user ) mode.env_exclude = colleague_env_exclude( picked_exclude, rc_groups, user )
     // Resume, restart, recovery and forks keep the session's resolvers unless --dns says otherwise
     mode.dns = resolve_dns( flags, { stored: stored_resume_session, fork: cmd.fork } )
     // Named host mounts: picked names must all bind; inherited ones that no longer can are dropped.
@@ -1455,6 +1457,10 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     if( exclude_warning ) log.warn( exclude_warning )
     // Host-side discovery (credentials, Claude login) never sees excluded variables
     const launch_env = Object.fromEntries( Object.entries( process.env ).filter( ( [ key ] ) => !mode.env_exclude.includes( key ) ) )
+    // A colleague's git identity: their record, or a granted host value they did not exclude
+    // (colleague_env_exclude keeps these names in launch_env so the entrypoint never unsets them).
+    // An isolated launch takes no host value at all
+    const colleague_git = user ? colleague_git_identity( user, mode.ignore_host_agents_md ? {} : launch_env, { excluded: picked_exclude } ) : null
 
     if( mode.clone && cmd.verb === `resume` && !stored_resume_session ) {
         log.error( `--clone resume requires a Babysit session ID so the existing clone can be restored.` )
@@ -1808,7 +1814,7 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         stored_resume_session, session_display_name,
         docker_socket_path, watchtower_check, claude_login, seams, transcript_mounts,
         workspace, original_workspace, original_mount, config_path,
-        fork_launch, modifiers, launch_env, restricted_launch,
+        fork_launch, modifiers, launch_env, colleague_git, restricted_launch,
         babysit_id, session_name, container_name, monitor_token,
         owner, user,
         base_session_data,
@@ -2080,7 +2086,7 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
     // With anything excluded the container gets a filtered rc instead of the host file.
     // A colleague's is built from scratch: granted variables and their git identity only
     const rc_mounts = mode.ignore_host_agents_md ? []
-        : launch.user ? colleague_babysitrc_mounts( { user: launch.user, env: launch.launch_env, groups: read_babysitrc_groups() } )
+        : launch.user ? colleague_babysitrc_mounts( { user: launch.user, env: launch.launch_env, groups: read_babysitrc_groups(), identity: launch.colleague_git } )
             : babysitrc_copy_mounts( mode.env_exclude )
     // Fork handoff files ride the same pre-start upload as credentials
     // Remote machine secrets exist only for --mac / --windows / --devices sessions
@@ -2120,7 +2126,7 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
         // Never the host file for a colleague, even when their rc copy could not be written
         include_babysit_rc: !launch.user && !rc_mounts.length,
         // A colleague: /original and ~/.agents read-only, no host preferences, own git identity and volumes
-        ...launch.user && { colleague: colleague_profile( launch.user, launch.launch_env ), readonly_original: true },
+        ...launch.user && { colleague: colleague_profile( launch.user, launch.colleague_git ), readonly_original: true },
     } ) )
     transaction.prepared_launch = prepared_launch
     launch.prepared_launch = prepared_launch

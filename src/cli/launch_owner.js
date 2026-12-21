@@ -210,17 +210,20 @@ export const colleague_credential_options = user => user
 /**
  * A colleague's git identity: their user record by default (name falls back to
  * their display name). A host value wins only where it really passes through
- * to them, i.e. the admin granted that rc variable by name. Inside the
- * container these are plain environment variables, so the colleague can still
- * export their own.
+ * to them: the admin granted that rc variable by name and this launch did not
+ * exclude it. Inside the container these are plain environment variables, so
+ * the colleague can still export their own.
  * @param {Object} user - The colleague
  * @param {Object} [env={}] - Launch environment (~/.babysitrc already sourced)
+ * @param {Object} [options]
+ * @param {string[]} [options.excluded=[]] - Variables this launch picked to keep out
  * @returns {Object} `{ GIT_AUTHOR_NAME, … }`, empty values left out
  */
-export const colleague_git_identity = ( { name, git_name, git_email, grants }, env = {} ) => {
+export const colleague_git_identity = ( { name, git_name, git_email, grants }, env = {}, { excluded = [] } = {} ) => {
 
     const recorded = key => key.endsWith( `_NAME` ) ? git_name || name : git_email
-    const passed = key => grants?.rc_names?.includes( key ) && env[ key ]?.trim() ? env[ key ] : null
+    const granted = key => grants?.rc_names?.includes( key ) && !excluded.includes( key )
+    const passed = key => granted( key ) && env[ key ]?.trim() ? env[ key ].trim() : null
 
     return Object.fromEntries( GIT_IDENTITY_NAMES
         .map( key => [ key, passed( key ) || recorded( key ) ] )
@@ -231,10 +234,10 @@ export const colleague_git_identity = ( { name, git_name, git_email, grants }, e
 /**
  * What Docker needs to know about a colleague (src/docker/run.js `colleague`).
  * @param {Object} user - The colleague
- * @param {Object} [env={}] - Launch environment, for granted git identity values
+ * @param {Object} [git] - Their resolved git identity; default: their record alone
  * @returns {{ id: string, git: Object }}
  */
-export const colleague_profile = ( user, env = {} ) => ( {
+export const colleague_profile = ( user, git = colleague_git_identity( user ) ) => ( {
     id: user.id,
-    git: colleague_git_identity( user, env ),
+    git,
 } )

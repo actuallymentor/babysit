@@ -119,6 +119,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         run_op: ( op, { log_path, user } ) => spawn_owned( [ ...command, `__web-op`, JSON.stringify( op ) ], { scope, log_path, env: { [ WEB_USER_ENV ]: user } } ),
         publish_results: body => publisher.publish_results( body ),
         publish_artifacts: () => publisher.publish_artifacts(),
+        publish_fleet: () => publisher.publish_all(),
     } )
 
     let stopping = false

@@ -5,10 +5,10 @@
 Set the Artificial Analysis key from Babysit Web, and colleagues get git identity defaults that a granted host value overrides.
 
 ### Added
-- Babysit Web: Settings › **Babysit** (admin) sets or clears `ARTIFICIAL_ANALYSIS_API_KEY`. Write-only: the host stores it in `~/.babysit/settings.json` (0600) and publishes only whether it is set. It wins over `~/.babysitrc` on host commands and in every new session, colleagues' included (a private upload the entrypoint reads after the rc and its exclusions). Clearing it falls back to the rc. New admin-only host request kind `setting`
+- Babysit Web: Settings › **Babysit** (admin) sets or clears `ARTIFICIAL_ANALYSIS_API_KEY`. Write-only: the host stores it in `~/.babysit/settings.json` (0600, unknown entries kept, an unreadable file is never overwritten) and publishes only whether it is set (colleagues see nothing). It wins over `~/.babysitrc` and its exclusions on host commands and in every new session: Docker (a private upload the entrypoint installs 0600 for the agent user), `--host`, nested sessions, colleagues' included. Clearing it falls back to the rc. New admin-only host request kind `setting`; the pane updates with the receipt
 
 ### Changed
-- Colleague git identity: `GIT_AUTHOR_NAME`/`GIT_COMMITTER_NAME` default to their Git name (else their name), `GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_EMAIL` to their Git email. A host value now wins per variable when the admin grants that variable by name (previously always ignored); ungranted host values still never reach them. Inside the container they stay ordinary env vars the colleague can override
+- Colleague git identity: `GIT_AUTHOR_NAME`/`GIT_COMMITTER_NAME` default to their Git name (else their name), `GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_EMAIL` to their Git email. A host value now wins per variable when the admin grants that variable by name and the launch does not exclude it (unpicked chip, `--env-exclude`, `# default: false`) or isolate the host profile. **Check existing grants**: a colleague whose rc grant already names a `GIT_*` variable now commits under the host's value. Ungranted host values still never reach them. Inside the container they stay ordinary env vars the colleague can override
 - Missing benchmark key error now points at Settings › Babysit too
 
 ## 2.62.1 — 2026-12-21
