@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { ACTIONS, ATTACHMENT_MAX_BYTES, HOST_REQUEST_FILE, IDENTIFIER, MAX_MOUNTS, MAX_TEXT_BYTES, MOUNT_NAME, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_MAX_TOTAL_BYTES, UPLOAD_TTL_MS, host_request_name, is_key, monitor_request_name, normalize_question, setting_label, validate_host_request, validate_monitor_request } from './protocol.js'
 import { log } from 'mentie'
 import { compute_views } from './views.js'
+import { scope_host_document } from './scope.js'
 
 const BRIDGE_TOKEN_PATTERN = /^[A-Za-z0-9-]+$/
 const REQUEST_FILE_PATTERN = /^[A-Za-z0-9-]+--[A-Za-z0-9-]+--[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.json$/
@@ -31,6 +32,9 @@ const USAGE_STATUSES = [ `ok`, `unavailable`, `unauthenticated`, `error` ]
 const OUTDATED_MONITOR = `This session runs an older babysit that cannot take web actions. Restart it on the host to enable them.`
 
 const HOST_FILES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system` ]
+// A colleague's own prefs (the admin keeps prefs.json)
+const USER_PREFS_FILE = /^prefs-u_[a-f0-9]{12}$/
+const OWNER = /^(admin|u_[a-f0-9]{12})$/
 const BLOCKED_REASONS = [ `dialog`, `auth`, `limit`, `continuation`, `background`, `unknown` ]
 const NEEDS = [ `question`, `ask`, `stuck`, `auth`, `done`, `dry` ]
 // Keys every monitor since the key pad accepts; anything else needs `typing`
@@ -306,6 +310,8 @@ const state_summary = state => ( {
     revision: state.revision,
     session_id: state.session_id,
     updated_at: state.updated_at,
+    owner: state.owner,
+    ready_to_merge: state.ready_to_merge,
 } )
 
 const normalize_state = parsed => {
@@ -384,6 +390,10 @@ const normalize_state = parsed => {
         revision: Number.isSafeInteger( parsed.revision ) ? parsed.revision : 0,
         session_id: parsed.session_id,
         updated_at: typeof parsed.updated_at === `string` ? parsed.updated_at : null,
+        // Who launched it (multi-user); missing means the admin
+        owner: typeof parsed.owner === `string` && OWNER.test( parsed.owner ) ? parsed.owner : `admin`,
+        // A colleague's clone flagged ready for the admin to merge
+        ready_to_merge: parsed.ready_to_merge === true,
     }
 }
 
@@ -416,6 +426,8 @@ export class BridgeStore {
         this.pending = new Map()
         this.state_cache = new Map()
         this.published_cache = new Map()
+        // Parsed host doc → per-colleague filtered copies (see scoped_host_file)
+        this.scoped_cache = new WeakMap()
         this.usage_cache = null
         this.cleanup_timer = setInterval( () => {
             try {
@@ -525,8 +537,8 @@ export class BridgeStore {
         return { sessions, usage, views: compute_views( sessions, usage, this.host_file( `prefs` ) ) }
     }
 
-    status() {
-        const { sessions, usage, views } = this.overview()
+    status( overview = this.overview() ) {
+        const { sessions, usage, views } = overview
 
         return {
             containers: container_totals( sessions ),
@@ -557,7 +569,7 @@ export class BridgeStore {
      * @param {string} [options.request_id] - Client operation id, reused on retry
      * @returns {{ request_id: string, status: string }}
      */
-    send( { session, text, attachments, request_id } ) {
+    send( { session, text, attachments, request_id, user } ) {
         const body = { kind: `text`, text: valid_message( text ) }
 
         if( attachments !== undefined ) {
@@ -569,7 +581,7 @@ export class BridgeStore {
             }
         }
 
-        return this.queue( session, body, { request_id } )
+        return this.queue( session, body, { request_id, user } )
     }
 
     /**
@@ -592,12 +604,12 @@ export class BridgeStore {
      * @param {string} [options.expect] - Question fingerprint; the monitor refuses a changed pane
      * @param {string} [options.request_id] - Client operation id
      */
-    send_keys( { session, keys, expect, request_id } ) {
+    send_keys( { session, keys, expect, request_id, user } ) {
         this.require_capability( session, `keys` )
         // Malformed keys get their 400 from the protocol check, not a 409
         if( Array.isArray( keys ) && keys.every( is_key ) && keys.some( key => !LEGACY_KEYS.includes( key ) ) ) this.require_capability( session, `typing` )
         // `expect`: the question fingerprint an answer was meant for
-        return this.queue( session, { kind: `keys`, keys, ...expect !== undefined && { expect } }, { request_id } )
+        return this.queue( session, { kind: `keys`, keys, ...expect !== undefined && { expect } }, { request_id, user } )
     }
 
     /**
@@ -607,14 +619,14 @@ export class BridgeStore {
      * @param {Object} options.operation - `{ op, item?, item_id?, to?, resolution?, at? }`
      * @param {string} [options.request_id] - Client operation id
      */
-    queue_op( { session, operation, request_id } ) {
+    queue_op( { session, operation, request_id, user } ) {
         this.require_capability( session, `queue` )
         const { op, item, item_id, to, resolution, at } = operation || {}
         // Moving the loop's next run needs a monitor that knows next_at
         if( op === `move_loop` ) this.require_capability( session, `loop_move` )
         const fields = Object.fromEntries( Object.entries( { op, item, item_id, to, resolution, at } ).filter( ( [ , value ] ) => value !== undefined ) )
 
-        return this.queue( session, { kind: `queue`, ...fields }, { request_id } )
+        return this.queue( session, { kind: `queue`, ...fields }, { request_id, user } )
     }
 
     /**
@@ -626,11 +638,11 @@ export class BridgeStore {
      * @param {Object[]} [options.context] - Earlier `{ role, text }` side-chat turns (≤ 8)
      * @param {string} [options.request_id] - Client operation id
      */
-    report( { session, question, context, request_id } ) {
+    report( { session, question, context, request_id, user } ) {
         this.require_capability( session, `report` )
         const fields = Object.fromEntries( Object.entries( { question, context } ).filter( ( [ , value ] ) => value !== undefined ) )
 
-        return this.queue( session, { kind: `report`, ...fields }, { request_id } )
+        return this.queue( session, { kind: `report`, ...fields }, { request_id, user } )
     }
 
     /**
@@ -641,10 +653,10 @@ export class BridgeStore {
      * @param {string} [options.request_id] - Client operation id, reused on retry
      * @returns {{ request_id: string, status: string }}
      */
-    act( { session, action, request_id } ) {
+    act( { session, action, request_id, user } ) {
         if( !ACTIONS.includes( action ) ) throw Object.assign( new Error( `Unknown action` ), { status_code: 400 } )
         if( !session.actions.includes( action ) ) throw Object.assign( new Error( OUTDATED_MONITOR ), { status_code: 409 } )
-        return this.queue( session, { kind: `action`, action }, { request_id } )
+        return this.queue( session, { kind: `action`, action }, { request_id, user } )
     }
 
     /**
@@ -687,12 +699,14 @@ export class BridgeStore {
      * @param {Object} body - `{ kind, ... }` per protocol.validate_monitor_request
      * @param {Object} [options]
      * @param {string} [options.request_id] - Client operation id, reused on retry
+     * @param {string} [options.user] - A colleague requester, from the login (never a body); absent = admin
      * @returns {{ request_id: string, status: string }}
      */
-    queue( session, body, { request_id = randomUUID() } = {} ) {
+    queue( session, body, { request_id = randomUUID(), user } = {} ) {
         this.ensure_capacity()
 
-        const payload = { epoch: session.epoch, protocol: PROTOCOL, request_id, session_id: session.session_id, ...body }
+        // `user` last: the identity wins over anything a body carried
+        const payload = { epoch: session.epoch, protocol: PROTOCOL, request_id, session_id: session.session_id, ...body, ...user && { user } }
         try {
             validate_monitor_request( payload )
         } catch ( error ) {
@@ -720,12 +734,13 @@ export class BridgeStore {
      * @param {Object} body - `{ kind, ... }` per protocol.validate_host_request
      * @param {Object} [options]
      * @param {string} [options.request_id] - Client operation id, reused on retry
+     * @param {string} [options.user] - A colleague requester, from the login (never a body); absent = admin (or nobody yet, for `user_accept`)
      * @returns {{ request_id: string, status: string }}
      */
-    host_request( body, { request_id = randomUUID() } = {} ) {
+    host_request( body, { request_id = randomUUID(), user } = {} ) {
         this.ensure_capacity()
 
-        const payload = { protocol: PROTOCOL, request_id, ...body }
+        const payload = { protocol: PROTOCOL, request_id, ...body, ...user && { user } }
         try {
             validate_host_request( payload )
         } catch ( error ) {
@@ -753,7 +768,7 @@ export class BridgeStore {
      * @returns {Object|null} Document
      */
     host_file( name ) {
-        if( !HOST_FILES.includes( name ) ) return null
+        if( !HOST_FILES.includes( name ) && !USER_PREFS_FILE.test( name ) ) return null
 
         const path = join( this.state_dir, `host`, `${ name }.json` )
         if( name === `system` ) {
@@ -767,6 +782,23 @@ export class BridgeStore {
         // The artifacts index lists every file of every artifact, so it gets more room
         const maximum_bytes = name === `artifacts` ? MAX_ARTIFACTS_INDEX_BYTES : MAX_PUBLISHED_BYTES
         return this.read_published( path, maximum_bytes )
+    }
+
+    /**
+     * A host document filtered for one colleague, cached per parsed document
+     * (so app.js's JSON buffer cache keeps working) and per user + grants.
+     * @param {string} name - Host file name
+     * @param {Object} document - From host_file
+     * @param {Object} identity - Colleague identity (or an invite-blind admin, results only)
+     * @returns {Object}
+     */
+    scoped_host_file( name, document, identity ) {
+        let per_user = this.scoped_cache.get( document )
+        if( !per_user ) this.scoped_cache.set( document, per_user = new Map() )
+
+        const key = `${ identity.user }|${ JSON.stringify( identity.grants || null ) }`
+        if( !per_user.has( key ) ) per_user.set( key, scope_host_document( name, document, identity ) )
+        return per_user.get( key )
     }
 
     // ── Change markers (cheap polling for the SSE hub) ───────────────
@@ -783,6 +815,11 @@ export class BridgeStore {
 
     /** Fresh session files + usage + prefs: anything that changes the session list or its views. */
     sessions_marker() {
+        return `${ this.session_files_marker() }|prefs@${ this.host_marker( `prefs` ) }`
+    }
+
+    /** Fresh session files + usage, without prefs (each viewer adds their own). */
+    session_files_marker() {
         let files = []
         try {
             files = readdirSync( this.state_dir, { withFileTypes: true } )
@@ -795,7 +832,7 @@ export class BridgeStore {
                 } )
         } catch { /* no state dir yet: empty list */ }
 
-        return [ ...files.sort(), `prefs@${ this.host_marker( `prefs` ) }` ].join( `|` )
+        return files.sort().join( `|` )
     }
 
     host_marker( name ) {

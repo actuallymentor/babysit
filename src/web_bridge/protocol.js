@@ -70,6 +70,12 @@ export const EFFORTS = {
 export const UNSAFE_INPUT_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 
 export const MONITOR_KINDS = [ `text`, `action`, `keys`, `queue`, `report` ]
+// Who sent a request: the web stamps it from the login cookie, never from a body.
+// Missing means the admin (a web from before multi-user). See src/users/store.js
+export const USER_ID = /^(admin|u_[a-f0-9]{12})$/
+export const SHA256_HEX = /^[a-f0-9]{64}$/
+// Multi-user host kinds: accept an invite, admin user management, merge-back, own logins
+export const USER_KINDS = [ `user_accept`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add` ]
 export const ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
 export const KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c`, `left`, `right`, `space`, `backspace`, `delete`, `shift_tab`, `home`, `end`, `page_up`, `page_down` ]
 
@@ -94,7 +100,7 @@ export const MAX_LOOP_MOVE_MS = 7 * 86_400_000
 // Browser and host clocks may disagree this much on a moved loop's time
 export const CLOCK_SLACK_MS = 60_000
 
-export const HOST_KINDS = [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link` ]
+export const HOST_KINDS = [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link`, ...USER_KINDS ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 // Container DNS presets (src/docker/dns.js)
@@ -477,13 +483,14 @@ export const validate_monitor_request = request => {
     if( !is_one_of( kind, MONITOR_KINDS ) ) fail( `Unsupported request kind` )
 
     const shapes = {
-        text: [ [ ...base, `text` ], [ `created_at`, `attachments` ] ],
-        action: [ [ ...base, `action` ], [ `created_at` ] ],
-        keys: [ [ ...base, `keys` ], [ `created_at`, `expect` ] ],
-        queue: [ [ ...base, ... QUEUE_OP_KEYS[ request.op ]?.[ 0 ] || [ `op` ]  ], [ `created_at` ] ],
-        report: [ base, [ `created_at`, `question`, `context` ] ],
+        text: [ [ ...base, `text` ], [ `created_at`, `user`, `attachments` ] ],
+        action: [ [ ...base, `action` ], [ `created_at`, `user` ] ],
+        keys: [ [ ...base, `keys` ], [ `created_at`, `user`, `expect` ] ],
+        queue: [ [ ...base, ... QUEUE_OP_KEYS[ request.op ]?.[ 0 ] || [ `op` ]  ], [ `created_at`, `user` ] ],
+        report: [ base, [ `created_at`, `user`, `question`, `context` ] ],
     }
     exact_keys( request, ...shapes[ kind ] )
+    if( request.user !== undefined && !USER_ID.test( request.user ) ) fail( `Invalid user` )
 
     if( request.protocol !== PROTOCOL ) fail( `Unsupported protocol` )
     if( !is_identifier( request.session_id ) || !is_identifier( request.epoch ) ) fail( `Invalid session` )
@@ -537,6 +544,18 @@ const HOST_SHAPES = {
     queue: [ [ `thread_id`, `op` ], [ `item`, `item_id`, `to`, `resolution`, `at` ] ],
     artifact: [ [ `artifact_id`, `op` ], [ `payload`, `version`, `expiry` ] ],
     public_link: [ [ `public_id`, `op` ], [] ],
+    // The browser makes the colleague's token; only hashes travel
+    user_accept: [ [ `invite_sha256`, `token_sha256` ], [] ],
+    // Admin: create or edit a colleague (`profile.id` absent = create, which returns an invite).
+    // Not `user`: that key is the requester the web stamps on every request
+    user_save: [ [ `profile` ], [ `invite` ] ],
+    user_disable: [ [ `id`, `disabled` ], [] ],
+    // Admin: fetch a colleague's clone branch into the source as users/NAME/…
+    merge_branch: [ [ `babysit_id` ], [] ],
+    // Owner: flag (or unflag) a clone as ready to merge
+    ready: [ [ `babysit_id`, `ready` ], [] ],
+    // A pasted login (Claude setup-token) for the requester, or for the host when the admin sends `host: true`
+    login_add: [ [ `name`, `token` ], [ `host` ] ],
 }
 
 /**
@@ -616,10 +635,11 @@ export const validate_host_request = request => {
     if( !is_one_of( kind, HOST_KINDS ) ) fail( `Unsupported request kind` )
 
     const [ required, optional ] = HOST_SHAPES[ kind ]
-    exact_keys( request, [ `protocol`, `request_id`, `kind`, ...required ], [ `created_at`, ...optional ] )
+    exact_keys( request, [ `protocol`, `request_id`, `kind`, ...required ], [ `created_at`, `user`, ...optional ] )
 
     if( request.protocol !== PROTOCOL ) fail( `Unsupported protocol` )
     if( !REQUEST_ID.test( request.request_id ) ) fail( `Invalid request id` )
+    if( request.user !== undefined && !USER_ID.test( request.user ) ) fail( `Invalid user` )
     if( request.created_at !== undefined && typeof request.created_at !== `string` ) fail( `Invalid creation time` )
 
     for( const key of [ `babysit_id`, `epoch`, `thread_id`, `repo_key`, `preset_id`, `ask_id`, `group` ] ) {
@@ -667,6 +687,18 @@ export const validate_host_request = request => {
     if( kind === `public_link` ) {
         if( !ARTIFACT_ID.test( request.public_id ) ) fail( `Invalid public link id` )
         if( !is_one_of( request.op, PUBLIC_LINK_OPS ) ) fail( `Unsupported public link operation` )
+    }
+    if( kind === `user_accept` && ( !SHA256_HEX.test( request.invite_sha256 ) || !SHA256_HEX.test( request.token_sha256 ) ) ) fail( `Invalid invite` )
+    if( kind === `user_save` ) {
+        if( !is_object( request.profile ) ) fail( `Invalid user profile` )
+        if( request.invite !== undefined && typeof request.invite !== `boolean` ) fail( `Invalid invite flag` )
+    }
+    if( kind === `user_disable` && ( !USER_ID.test( request.id ) || request.id === `admin` || typeof request.disabled !== `boolean` ) ) fail( `Invalid user` )
+    if( kind === `ready` && typeof request.ready !== `boolean` ) fail( `Invalid ready flag` )
+    if( kind === `login_add` ) {
+        checked_name( request.name, `Login` )
+        if( typeof request.token !== `string` || !request.token || request.token.length > 4_096 || UNSAFE_INPUT_TEXT.test( request.token ) ) fail( `Invalid login token` )
+        if( request.host !== undefined && typeof request.host !== `boolean` ) fail( `Invalid host flag` )
     }
 
     return request

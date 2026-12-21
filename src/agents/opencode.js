@@ -168,9 +168,10 @@ export const opencode = {
             linux: [ { file: OPENCODE_CREDENTIAL_FILE } ],
         },
         // The Codex ChatGPT login is lent to OpenCode's `openai` provider
-        // (access token only, never written back): see opencode_codex_login.js
+        // (access token only, never written back): see opencode_codex_login.js.
+        // Only where this launch may hold the Codex login (a colleague needs the grant)
         compose: {
-            read: host => compose_opencode_auth( host, read_host_codex_login() ),
+            read: ( host, { allow_agent = () => true } = {} ) => compose_opencode_auth( host, allow_agent( `codex` ) ? read_host_codex_login() : null ),
             strip: strip_lent_logins,
         },
     },

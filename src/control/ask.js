@@ -26,6 +26,7 @@ export const create_ask_handler = ( session, { thread_id, on_ask = () => {}, sto
         babysit_id: session.babysit_id,
         agent: session.agent,
         text,
+        owner: session.owner,
     }, stores.asks )
 
     try {

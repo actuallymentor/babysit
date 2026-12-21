@@ -13,7 +13,7 @@ import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { read_mounts } from '../mounts/store.js'
 import { create_publisher, retire_brief } from './publisher.js'
 import { prune_receipts } from './receipts.js'
-import { detect_scope, spawn_owned } from './spawn.js'
+import { WEB_USER_ENV, detect_scope, spawn_owned } from './spawn.js'
 import { AUTO_UPDATE_LOG, maybe_auto_update } from '../cli/update.js'
 import { create_system_sampler } from './system.js'
 import { codex_default_model, codex_models } from '../agents/codex_models.js'
@@ -113,7 +113,8 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
     } )
     const dispatcher = create_dispatcher( {
         bridge_dir, roots, sessions, live_tmux, catalog,
-        run_op: ( op, { log_path } ) => spawn_owned( [ ...command, `__web-op`, JSON.stringify( op ) ], { scope, log_path } ),
+        // The requester rides the environment, never the op JSON: the op takes it once (take_web_user)
+        run_op: ( op, { log_path, user } ) => spawn_owned( [ ...command, `__web-op`, JSON.stringify( op ) ], { scope, log_path, env: { [ WEB_USER_ENV ]: user } } ),
         publish_results: body => publisher.publish_results( body ),
         publish_artifacts: () => publisher.publish_artifacts(),
     } )

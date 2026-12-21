@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { BookOpen, Download, EyeOff, Gauge, Keyboard, LayoutList, Link2, LogOut, Minus, Palette as PaletteIcon, Plus, RefreshCw, TriangleAlert, UserRound, X } from 'lucide-react'
+import { BookOpen, Download, EyeOff, Gauge, KeyRound, Keyboard, LayoutList, Link2, LogOut, Minus, Palette as PaletteIcon, Plus, RefreshCw, TriangleAlert, UserRound, Users, X } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
 import { Switch } from '../atoms/Switch.jsx'
+import { LoginsPane } from '../molecules/LoginsPane.jsx'
 import { Overview } from '../molecules/Overview.jsx'
 import { PublicLinksPane } from './Artifacts.jsx'
 import { SHORTCUTS } from './Overlays.jsx'
@@ -28,6 +29,8 @@ export const SETTINGS_SECTIONS = [
     // Only on dispatchers that publish artifacts (see Settings)
     [ `public`, `Public links`, Link2 ],
     [ `shortcuts`, `Shortcuts`, Keyboard ],
+    // Only on hosts that take pasted logins (see Settings)
+    [ `logins`, `Logins`, KeyRound ],
     [ `account`, `Account`, UserRound ],
 ]
 
@@ -394,6 +397,8 @@ function ShortcutsPane() {
 
 /** API docs, install, update and log out. */
 function AccountPane( { can_install, install, force_update, logout } ) {
+    // The admin console, once the server knows about users
+    const console_link = use_store( state => Boolean( state.me?.admin && state.me.multi ) )
     const [ error, set_error ] = useState( null )
     const [ working, set_working ] = useState( false )
 
@@ -411,6 +416,7 @@ function AccountPane( { can_install, install, force_update, logout } ) {
 
     return <>
         <Actions>
+            { console_link && <ActionLink onClick={ () => set_ui( { settings: null } ) } to="/admin"><Users aria-hidden="true" strokeWidth={ 1.5 } />Users</ActionLink> }
             <ActionLink onClick={ () => set_ui( { settings: null } ) } to="/api-docs"><BookOpen aria-hidden="true" strokeWidth={ 1.5 } />API docs</ActionLink>
             { can_install && <Action disabled={ working } onClick={ () => run( install ) } type="button"><Download aria-hidden="true" strokeWidth={ 1.5 } />Install app</Action> }
             { force_update && <Action disabled={ working } onClick={ () => run( force_update ) } title="Clear the app cache and reload" type="button"><RefreshCw aria-hidden="true" strokeWidth={ 1.5 } />Update app</Action> }
@@ -446,7 +452,8 @@ function SettingsModal( { section, ...props } ) {
     const { fleet, system } = use_model()
     const system_stale = use_clock( at => is_system_stale( system, at ) )
     const server_load = server_load_summary( system, system_stale ? Infinity : 0 )
-    const sections = SETTINGS_SECTIONS.filter( ( [ id ] ) => id !== `public` || artifacts_on( fleet ) )
+    const can_add_login = Boolean( fleet?.host_kinds?.includes( `login_add` ) )
+    const sections = SETTINGS_SECTIONS.filter( ( [ id ] ) => ( id !== `public` || artifacts_on( fleet ) ) && ( id !== `logins` || can_add_login ) )
     const current = sections.find( ( [ id ] ) => id === section ) || sections[ 0 ]
     const close = () => set_ui( { settings: null } )
 
@@ -497,6 +504,7 @@ function SettingsModal( { section, ...props } ) {
             { id === `system` && <SystemPane /> }
             { id === `public` && <PublicLinksPane /> }
             { id === `shortcuts` && <ShortcutsPane /> }
+            { id === `logins` && <LoginsPane /> }
             { id === `account` && <AccountPane { ...props } /> }
         </Pane>
     </Dialog>

@@ -1,12 +1,12 @@
 import { DEVICE_KINDS } from '../devices/kinds.js'
 import {
-    base, base_host, yolo, sandbox, mudbox, clone, clone_host, docker_mode, host_agent_context_ignored,
+    base, base_host, yolo, sandbox, mudbox, clone, clone_host, clone_readonly, colleague, colleague_github, docker_mode, host_agent_context_ignored,
     host_guard_rails, mudbox_host, read_transcripts, sandbox_host, workspace_prompt,
 } from '../system_prompt/index.js'
 
 /**
  * Build the full system prompt based on active mode flags
- * @param {Object} mode - { yolo, sandbox, mudbox, clone, docker, host, ignore_host_agents_md, read_transcripts }
+ * @param {Object} mode - { yolo, sandbox, mudbox, clone, docker, host, ignore_host_agents_md, read_transcripts, colleague, colleague_github }
  * @param {Object} [paths] - Real paths, required in host mode
  * @param {string} [paths.workspace] - The user's workspace (the project, or the clone)
  * @param {string} [paths.original] - Clone source directory
@@ -35,7 +35,9 @@ export const build_system_prompt = ( mode, { workspace, original, scratch, works
 
     if( mode.sandbox ) parts.push( sandbox )
     if( mode.mudbox ) parts.push( mudbox )
-    if( mode.clone ) parts.push( clone )
+    // A colleague's /original is read-only: no "modify it when instructed"
+    if( mode.clone ) parts.push( mode.colleague ? clone_readonly : clone )
+    if( mode.colleague ) parts.push( mode.colleague_github ? colleague_github : colleague )
     if( in_workspace ) parts.push( workspace_prompt( repos ) )
     if( mode.docker ) parts.push( docker_mode )
     DEVICE_KINDS.filter( kind => mode[ kind.name ] ).forEach( kind => parts.push( kind.prompt ) )
@@ -58,8 +60,13 @@ export const build_system_prompt = ( mode, { workspace, original, scratch, works
  */
 const required_fragments = ( mode, { workspace, original, scratch } ) => {
 
-    // Without the transcripts line a custom prompt leaves the mount undiscoverable
-    if( !mode.host ) return [ mode.clone && clone, mode.read_transcripts && read_transcripts ].filter( Boolean )
+    // Without the transcripts line a custom prompt leaves the mount undiscoverable;
+    // a colleague's limits (read-only /original and ~/.agents, GitHub only with host env) always ride along
+    if( !mode.host ) return [
+        mode.clone && ( mode.colleague ? clone_readonly : clone ),
+        mode.colleague && ( mode.colleague_github ? colleague_github : colleague ),
+        mode.read_transcripts && read_transcripts,
+    ].filter( Boolean )
 
     return [
         ( mode.mudbox || mode.sandbox ) && host_guard_rails( scratch ),

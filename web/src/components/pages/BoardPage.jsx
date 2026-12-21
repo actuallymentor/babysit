@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
-import { Archive, Check, CircleCheck, Plus } from 'lucide-react'
+import { Archive, Check, CircleCheck, Plus, Users } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
+import { Chip } from '../atoms/Chip.jsx'
 import { GroupCard } from '../molecules/GroupCard.jsx'
 import { ThreadCard } from '../molecules/ThreadCard.jsx'
 import { archive, can_snooze, mark_read, snooze } from '../../modules/actions.js'
 import { order_by_repo } from '../../modules/repos.js'
-import { set_ui } from '../../modules/store.js'
+import { set_all_users, set_ui, use_store } from '../../modules/store.js'
 import { board_items, column_of, use_model } from '../../modules/triage.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { use_swipe } from '../../hooks/use_swipe.js'
@@ -298,6 +299,8 @@ export function BoardPage() {
     const desktop = use_desktop()
     const count = model.needs.length
     const loops = model.loops.length
+    const all_users_shown = use_store( state => Boolean( state.me?.admin && state.users.length ) )
+    const all_users = use_store( state => state.all_users )
     const live = `${ model.rows.length } live${ loops ? ` · ${ loops } ${ loops === 1 ? `loop` : `loops` } running` : `` }`
 
     return <Page $wide={ desktop }>
@@ -307,6 +310,8 @@ export function BoardPage() {
                 <p>{ count ? `${ count } ${ count === 1 ? `thread needs` : `threads need` } you · ${ live }` : `${ live }, nothing waiting` }</p>
             </div>
             { desktop && <div className="actions">
+                { /* Admin, once colleagues exist: everyone's threads (default) or only yours */ }
+                { all_users_shown && <Chip icon={ Users } label="All users" on={ all_users } title={ all_users ? `Showing every user's threads: show only yours` : `Showing only your threads: show every user's` } toggle={ () => set_all_users( !all_users ) } /> }
                 <Button onClick={ () => set_ui( { sheet: {} } ) } type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } />New thread</Button>
             </div> }
         </header>

@@ -1,6 +1,6 @@
 import { Check, Plus } from 'lucide-react'
 import styled from 'styled-components'
-import { patch_prefs } from '../../modules/store.js'
+import { patch_prefs, set_all_users, use_store } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
 
 const Chips = styled.span`
@@ -51,5 +51,20 @@ export function NeedsToggles() {
         { TOGGLES.map( ( [ key, label, hint ] ) => <Chip aria-pressed={ view[ key ] } key={ key } onClick={ () => toggle( key ) } title={ hint } type="button">
             { view[ key ] ? <Check aria-hidden="true" strokeWidth={ 2.5 } /> : <Plus aria-hidden="true" strokeWidth={ 2.5 } /> }{ label }
         </Chip> ) }
+    </Chips>
+}
+
+/**
+ * Admin only, once colleagues exist: "All users" shows everyone's threads
+ * (on by default); off keeps only the admin's own. Per device.
+ */
+export function AllUsersToggle() {
+    const shown = use_store( state => Boolean( state.me?.admin && state.users.length ) )
+    const on = use_store( state => state.all_users )
+    if( !shown ) return null
+    return <Chips>
+        <Chip aria-pressed={ on } onClick={ () => set_all_users( !on ) } title={ on ? `Showing every user's threads: show only yours` : `Showing only your threads: show every user's` } type="button">
+            { on ? <Check aria-hidden="true" strokeWidth={ 2.5 } /> : <Plus aria-hidden="true" strokeWidth={ 2.5 } /> }All users
+        </Chip>
     </Chips>
 }

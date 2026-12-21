@@ -59,7 +59,7 @@ export const FLAGS = [
     { name: `devices`, type: `boolean`, scope: `launch`, yaml: `devices`, menu: { group: `top`, rank: 2, label: `Devices` },
         summary: `Every device kind: ${ DEVICE_NAMES.map( name => `--${ name }` ).join( `, ` ).replace( /, ([^,]+)$/, ` and $1` ) }` },
     { name: `clone`, type: `boolean`, scope: `launch`, yaml: `clone`, modifier: `clone`, menu: { group: `top`, rank: 4 },
-        summary: `Work in a durable copy; the original is mounted read-only at /original` },
+        summary: `Work in a durable copy; the original stays reachable at /original (read-only for Babysit Web colleagues)` },
     { name: `loop`, type: `boolean`, scope: `launch`, yaml: `loop`, modifier: `loop`, negatable: true, menu: { group: `top`, rank: 5 },
         summary: `When idle, type ./LOOP.md, ~/.agents/LOOP.md, or "Keep going"` },
     { name: `sandbox`, type: `boolean`, scope: `launch`, yaml: `mode`, modifier: `sandbox`,
@@ -256,6 +256,7 @@ export const COMMANDS = [
         [ `babysit web serve`, `Run the host dispatcher in the foreground (what the service runs)` ],
         [ `babysit web key add|list|remove`, `Read-only API keys for the babysit-web JSON API` ],
         [ `babysit web roots [add|remove PATH…]`, `Folders the web may launch sessions in (no roots = no web launches)` ],
+        [ `babysit web user list|add|edit|invite|disable|enable`, `Colleagues who sign in to Babysit Web with their own grants` ],
     ], subcommands: {
         init: { options: [
             [ `--remove`, `Uninstall the dispatcher service (web access and running sessions stay)` ],
@@ -263,6 +264,7 @@ export const COMMANDS = [
         key: {},
         roots: {},
         serve: {},
+        user: {},
     } },
     { name: `mac`, usage: [
         [ `babysit mac [add [NAME]]`, `Register or update a remote Mac for --mac / --devices sessions (asks for host, user, password)` ],

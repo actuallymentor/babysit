@@ -20,6 +20,11 @@ import { run } from '../utils/exec.js'
 
 export const SCOPE_PREFIX = [ `systemd-run`, `--user`, `--scope`, `--collect`, `--quiet`, `--` ]
 
+// Who asked for a lifecycle op (`admin` or `u_…`): set on every `__web-op` child.
+// The op takes it out of its environment at once (take_web_user) and hands it to
+// the launch explicitly, so the tmux server and monitor it starts never inherit it
+export const WEB_USER_ENV = `BABYSIT_WEB_USER`
+
 /**
  * Whether children can get their own systemd scope here.
  * @param {Object} [options]
@@ -55,17 +60,18 @@ export const owned_argv = ( argv, scope ) => scope ? [ ...SCOPE_PREFIX, ...argv 
  * @param {Object} options
  * @param {boolean} options.scope - Use a systemd scope
  * @param {string} options.log_path - Output file
+ * @param {Object} [options.env] - Extra environment on top of ours (BABYSIT_WEB_USER)
  * @param {Function} [options.spawn_fn=spawn] - Spawn seam
  * @returns {Promise<number|null>} Exit code (null when killed or not started)
  */
-export const spawn_owned = ( argv, { scope, log_path, spawn_fn = spawn } ) => new Promise( resolve => {
+export const spawn_owned = ( argv, { scope, log_path, env = {}, spawn_fn = spawn } ) => new Promise( resolve => {
 
     mkdirSync( dirname( log_path ), { recursive: true, mode: 0o700 } )
     const [ command, ...args ] = owned_argv( argv, scope )
     const descriptor = openSync( log_path, `a`, 0o600 )
 
     try {
-        const child = spawn_fn( command, args, { detached: true, stdio: [ `ignore`, descriptor, descriptor ] } )
+        const child = spawn_fn( command, args, { detached: true, stdio: [ `ignore`, descriptor, descriptor ], env: { ...process.env, ...env } } )
         child.on( `error`, () => resolve( null ) )
         child.on( `exit`, code => resolve( code ) )
         child.unref?.()

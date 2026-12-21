@@ -24,6 +24,7 @@ import { REPORT_JOURNAL_ENTRIES, REPORT_MAX_TOKENS, REPORT_TIMEOUT_MS, create_re
 import { CLOSE_CHECK_IDLE_MS, CLOSE_CHECK_MAX_TOKENS, CLOSE_CHECK_TIMEOUT_MS, create_close_checker, session_probe } from './close_check.js'
 import { create_titler } from './title.js'
 import { read_prefs, read_report_prompt } from '../web_host/prefs.js'
+import { prefs_path_for } from '../users/files.js'
 import { mark_unread } from '../tmux/session.js'
 import pkg from '../../package.json' with { type: 'json' }
 
@@ -158,10 +159,10 @@ export const create_thread_runtime = ( {
         bridge_directory = WEB_BRIDGE_DIR,
         send_text_fn = send_text,
         settings = summary_settings(),
-        // Custom status report instructions, edited in the web (host prefs)
-        report_prompt = () => read_report_prompt(),
-        // Muted replies (host prefs): a turn whose replies all match stays read
-        muted = () => read_prefs().muted,
+        // Custom status report instructions, edited in the web (the thread owner's prefs)
+        report_prompt = () => read_report_prompt( { path: prefs_path_for( session.owner ) } ),
+        // Muted replies (the thread owner's prefs): a turn whose replies all match stays read
+        muted = () => read_prefs( { path: prefs_path_for( session.owner ) } ).muted,
         mark_unread_fn = mark_unread,
         // Host launches read the user's own store with the launch's python
         run_python = is_host_session( session ) ? host_python( { python: session.host_launch?.python } )
@@ -423,7 +424,8 @@ export const create_thread_runtime = ( {
                 ? new Set( [ ...seen ].filter( ( [ , at ] ) => now_ms - at < LIVE_STATE_MS ).map( ( [ id ] ) => id ) )
                 : live_threads_in_repo( repo_key, { directory: bridge_directory, now: now_ms } )
             live.add( thread_id )
-            enqueue_asks( claim_deliveries( repo_key, thread_id, { live_threads: live, now, ...asks_store } ) )
+            // Another thread's answers only when it has the same owner: never hand one person's answer to another
+            enqueue_asks( claim_deliveries( repo_key, thread_id, { live_threads: live, owner: session.owner, now, ...asks_store } ) )
         } catch ( error ) {
             log.debug( `Ask deliveries failed for ${ thread_id }: ${ error.message }` )
         }
@@ -633,6 +635,7 @@ export const create_thread_runtime = ( {
             publish_thread( {
                 thread_id,
                 launches: meta.launches || [ session.babysit_id ],
+                owner: session.owner,
                 name: meta.name || session.name || null,
                 summary: meta.summary || null,
                 where: meta.where || null,

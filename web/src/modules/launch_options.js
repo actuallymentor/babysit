@@ -144,13 +144,14 @@ export const options_of_session = ( session, groups = [] ) => {
 
 // ── Devices: one chip for all kinds, kind chips while it is not all ──
 
-export const all_devices = options => KIND_KEYS.every( key => options[ key ] )
-export const device_count = options => KIND_KEYS.filter( key => options[ key ] ).length
+// `kinds`: the kinds on offer (a colleague's granted ones; everyone else all four)
+export const all_devices = ( options, kinds = KIND_KEYS ) => kinds.every( key => options[ key ] )
+export const device_count = ( options, kinds = KIND_KEYS ) => kinds.filter( key => options[ key ] ).length
 
 /** Devices chip: all on → all off; anything else → all on. */
-export const toggle_devices = options => {
-    const on = !all_devices( options )
-    return { ...options, ...Object.fromEntries( KIND_KEYS.map( key => [ key, on ] ) ) }
+export const toggle_devices = ( options, kinds = KIND_KEYS ) => {
+    const on = !all_devices( options, kinds )
+    return { ...options, ...Object.fromEntries( kinds.map( key => [ key, on ] ) ) }
 }
 
 /**

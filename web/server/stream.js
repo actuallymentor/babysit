@@ -7,6 +7,9 @@ const frame = ( event, data ) => `event: ${ event }\ndata: ${ JSON.stringify( da
 
 // Semantic fingerprint of an overview excluding per-second `updated_at` heartbeats
 // so idle monitor heartbeats do not broadcast no-op SSE `sessions` frames every second.
+// What a grants edit changes: usage scope and the filtered host docs
+const grants_signature = view => JSON.stringify( view.identity?.grants ?? null )
+
 const overview_signature = overview => JSON.stringify( {
     sessions: ( overview.sessions || [] ).map( s => ( { ...s, updated_at: null } ) ),
     usage: overview.usage,
@@ -24,6 +27,14 @@ const overview_signature = overview => JSON.stringify( {
  *   host         { changed: {name: marker} }   fleet/prefs/asks/results moved: refetch them
  *   thread:<id>  { thread_id, marker }         a thread doc moved (live or dormant): refetch it
  * Comment frames (`: heartbeat`) keep proxies from idling the connection out.
+ *
+ * Multi-user: each client streams through its own scoped view (scope.js), so
+ * snapshots, session lists and thread frames only ever name what that person
+ * may see. Work is shared per viewer key, not across viewers.
+ *
+ * Every tick, before any frame, the view is rebuilt from the current access
+ * files (`refresh`): a disabled or re-invited colleague's stream ends there,
+ * and a grants edit applies to the open stream without a reconnect.
  */
 export class StreamHub {
 
@@ -44,10 +55,11 @@ export class StreamHub {
      * Take over one authenticated request as an event stream.
      * @param {import('node:http').IncomingMessage} request - Incoming request
      * @param {import('node:http').ServerResponse} response - Response to stream into
-     * @param {Function} [still_valid] - Re-checked every heartbeat period; false ends the stream (rotated key, logout)
+     * @param {Object} view - The viewer's scoped bridge (scope.js)
+     * @param {Function} [refresh] - Every tick: the viewer's current view, or null to end the stream (rotated key, logout, disabled)
      * @returns {boolean} False when the stream cap refused it (caller sends the 503)
      */
-    add( request, response, still_valid = () => true ) {
+    add( request, response, view, refresh = () => view ) {
         if( this.clients.size >= this.max_clients ) return false
 
         request.socket.setTimeout( 0 )
@@ -60,15 +72,16 @@ export class StreamHub {
             'X-Accel-Buffering': `no`,
         } )
 
-        const overview = this.bridge.overview()
+        const overview = view.overview()
         const sig = overview_signature( overview )
 
         const client = {
-            checked_at: Date.now(),
+            grants: grants_signature( view ),
             last_write: Date.now(),
+            refresh,
             response,
-            sent: { host: this.bridge.host_markers(), sessions: this.bridge.sessions_marker(), sessions_sig: sig, threads: this.thread_markers() },
-            still_valid,
+            sent: { host: view.host_markers(), sessions: view.sessions_marker(), sessions_sig: sig, threads: view.thread_markers() },
+            view,
         }
         this.clients.add( client )
 
@@ -119,39 +132,72 @@ export class StreamHub {
         client.response.write( chunk )
     }
 
-    // Every published thread doc: a dormant thread's queue edits must refresh its open panel too
-    thread_markers() {
-        return this.bridge.thread_markers()
-    }
-
     tick() {
         if( !this.clients.size ) return this.stop()
 
         try {
             const now = Date.now()
-            const marker = this.bridge.sessions_marker()
-            const host = this.bridge.host_markers()
             const clients = [ ...this.clients ]
 
-            // Parsed at most once per tick, however many clients are behind.
-            // Suppress broadcasts when only `updated_at` heartbeat timestamps moved.
-            let overview = null
-            let sig = null
-            let sessions_frame = null
-            if( clients.some( client => client.sent.sessions !== marker ) ) {
-                overview = this.bridge.overview()
-                sig = overview_signature( overview )
-                if( clients.some( client => client.sent.sessions_sig !== sig ) ) {
-                    sessions_frame = frame( `sessions`, overview )
+            // Raw markers once per tick; each viewer then scopes them
+            const files = this.bridge.session_files_marker()
+            const host_base = this.bridge.host_markers()
+            // Every published thread doc: a dormant thread's queue edits must refresh its open panel too
+            const threads_base = this.bridge.thread_markers()
+
+            // Per viewer key, computed on first use: overviews are parsed at most once
+            // per viewer per tick, however many of their clients are behind
+            const viewers = new Map()
+            const viewer_of = client => {
+                const { key } = client.view
+                if( !viewers.has( key ) ) {
+                    const { view } = client
+                    viewers.set( key, {
+                        view,
+                        marker: view.sessions_marker( files ),
+                        host: view.host_markers( host_base ),
+                        threads: view.thread_markers( threads_base ),
+                        overview: undefined,
+                    } )
                 }
+                return viewers.get( key )
             }
-            const threads = this.thread_markers()
+
+            // Suppress broadcasts when only `updated_at` heartbeat timestamps moved
+            const sessions_of = viewer => {
+                if( viewer.overview === undefined ) {
+                    viewer.overview = viewer.view.overview()
+                    viewer.sig = overview_signature( viewer.overview )
+                    viewer.frame = frame( `sessions`, viewer.overview )
+                }
+                return viewer
+            }
 
             for( const client of clients ) {
+
+                // Who this is right now, before anything is sent: gone ends the stream
+                const view = client.refresh()
+                if( !view ) {
+                    this.remove( client )
+                    continue
+                }
+                client.view = view
+
+                // Grants moved: resend what they shape (usage via sessions, every host doc)
+                const grants = grants_signature( view )
+                if( grants !== client.grants ) {
+                    client.grants = grants
+                    client.sent.sessions = null
+                    client.sent.host = {}
+                }
+
                 let wrote = false
+                const viewer = viewer_of( client )
+                const { marker, host, threads } = viewer
 
                 if( client.sent.sessions !== marker ) {
                     client.sent.sessions = marker
+                    const { sig, frame: sessions_frame } = sessions_of( viewer )
                     if( client.sent.sessions_sig !== sig ) {
                         client.sent.sessions_sig = sig
                         this.write( client, sessions_frame )
@@ -171,15 +217,6 @@ export class StreamHub {
                     client.sent.threads[ thread_id ] = thread_marker
                     this.write( client, frame( `thread:${ thread_id }`, { marker: thread_marker, thread_id } ) )
                     wrote = true
-                }
-
-                // Credentials are re-checked on a slow beat so rotation ends open streams
-                if( now - client.checked_at >= this.heartbeat_ms ) {
-                    client.checked_at = now
-                    if( !client.still_valid() ) {
-                        this.remove( client )
-                        continue
-                    }
                 }
 
                 if( !wrote && now - client.last_write >= this.heartbeat_ms ) this.write( client, `: heartbeat\n\n` )

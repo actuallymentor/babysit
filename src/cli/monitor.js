@@ -48,6 +48,8 @@ import { list_claude_accounts } from './claude_accounts.js'
 import { build_host_env, cleanup_host_launch, resolve_host_bin, stop_host_session } from '../runtime/host/index.js'
 import { RUN_DIR } from '../runtime/host/layout.js'
 import { claude_api_route } from './claude_token.js'
+import { colleague_credential_options } from './launch_owner.js'
+import { find_user, is_admin, owner_of } from '../users/store.js'
 
 /**
  * Ask a detached `babysit auth check <agent> --force` for a verdict. It
@@ -500,8 +502,20 @@ export const cmd_monitor = async ( cmd ) => {
         // If config parsing then fails, the outer teardown can still perform a
         // final Docker pull instead of deleting the only refreshed copy.
         // Host launches stage nothing: the agent reads the host's own stores
+        // A colleague's session keeps their launch's narrowing: granted logins only, one way.
+        // A colleague deleted since stays narrowed to nothing, never widened to the admin's
+        const owner = owner_of( session )
+        const colleague_record = () => {
+            try {
+                return find_user( owner )
+            } catch {
+                return null
+            }
+        }
+        const colleague = is_admin( owner ) ? null : colleague_record() || { grants: { logins: [] } }
         const credential_setup = host ? { sync: null } : await setup_credentials( agent, {
             existing_states: credential_states,
+            ...colleague_credential_options( colleague ),
         } )
         creds_sync = credential_setup.sync
         credential_setup_complete = true

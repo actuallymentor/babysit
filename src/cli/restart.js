@@ -16,6 +16,7 @@ import { run } from '../utils/exec.js'
 import { log } from '../utils/log.js'
 import { require_transcripts, transcript_mounts } from '../sessions/transcript_access.js'
 import { nested_launch, resolve_mounts } from '../mounts/store.js'
+import { restart_grant_refusal } from './launch_owner.js'
 
 /**
  * Id of the image a fresh launch would use, for the "updated or not" report.
@@ -130,10 +131,10 @@ const assert_restartable = ( session, { force = false, account = false } = {} ) 
 /**
  * Close and resume one stored session on the current image.
  * @param {Object} session - Stored session
- * @param {Object} flags - { force, detach, account, continue_prompt, modes, passthrough }
+ * @param {Object} flags - { force, detach, account, continue_prompt, modes, passthrough, web_user }
  * @param {Object} [options] - Injectable seams
  */
-const restart_session = async ( session, { force = false, detach = false, account = false, continue_prompt = false, modes = null, passthrough = null, batch = false }, {
+export const restart_session = async ( session, { force = false, detach = false, account = false, continue_prompt = false, modes = null, passthrough = null, batch = false, web_user = null }, {
     best_account = most_headroom_account,
     capture = capture_pane,
     activity = agent_activity,
@@ -149,9 +150,16 @@ const restart_session = async ( session, { force = false, detach = false, accoun
         nested: nested_launch(),
         workspaces: sandbox ? [] : [ session_workspace( session ), session.clone_path && session_original_workspace( session ) ],
     } ),
+    grant_refusal = restart_grant_refusal,
 } = {} ) => {
 
     assert_restartable( session, { force, account } )
+
+    // A colleague's session restarts only as a launch their grants still allow.
+    // Checked here, the one place every route passes (web, monitor action, CLI,
+    // account auto-switch), while the session still runs: never close what can't return
+    const refusal = await grant_refusal( session, { modes, actor: web_user || `admin` } )
+    if( refusal ) throw new Error( refusal )
 
     // Newly adding transcripts with nothing to mount refuses here, while the session still runs
     if( modes?.read_transcripts && !session.modifiers?.includes( `read-transcripts` ) ) {
@@ -171,7 +179,8 @@ const restart_session = async ( session, { force = false, detach = false, accoun
         : `image unknown`
 
     // No --account: a Claude session moves to the subscription with most headroom
-    if( !account && has_accounts( session.agent ) ) account = await best_account()
+    // (among those its owner may use)
+    if( !account && has_accounts( session.agent ) ) account = await best_account( { owner: session.owner } )
     const account_note = account ? `, account ${ account }` : ``
 
     if( !force ) {
@@ -200,6 +209,8 @@ const restart_session = async ( session, { force = false, detach = false, accoun
             passthrough: passthrough ?? session.launch_spec?.args ?? [], detached: detach,
             // No terminal to prompt on (the web): launch prompts are answered by the sheet or refused
             ...batch && { batch: true },
+            // The web op's user, so start.js knows who acts (the owner stays the record's)
+            ...web_user && { web_user },
         } ).catch( error => {
             // Past the close the session is down; say so, and how to get it back
             throw Object.assign( new Error( `${ session.babysit_id } closed but did not resume (${ error.message }); run babysit resume ${ session.babysit_id }` ), { closed: true } )
@@ -289,10 +300,19 @@ export const cmd_restart = async ( cmd, { select = null, select_all = unarchived
         let cached = null
         return () => cached ??= Promise.resolve().then( fn )
     }
+    // One headroom reading per owner: colleagues pick among their own accounts
+    const memo_by_owner = fn => {
+        const cached = new Map()
+        return ( { owner } = {} ) => {
+            const key = owner || `admin`
+            if( !cached.has( key ) ) cached.set( key, Promise.resolve().then( () => fn( { owner } ) ) )
+            return cached.get( key )
+        }
+    }
     const batch_seams = {
         ...seams,
         image_id: memo_once( seams.image_id || local_image_id ),
-        best_account: memo_once( seams.best_account || most_headroom_account ),
+        best_account: memo_by_owner( seams.best_account || most_headroom_account ),
     }
 
     const failed = []

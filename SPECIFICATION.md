@@ -121,6 +121,18 @@ In clone mode this is APPENDED, including when `initial_prompt` is empty or cust
 Clone: /workspace is a copy of /original. Work in /workspace. Modify /original only when explicitly instructed.
 ```
 
+A Babysit Web colleague's clone (`/original` mounted read-only) gets this instead, also on custom prompts:
+
+```
+Clone: /workspace is a copy of /original, which is read-only. Work in /workspace. Dependencies and ignored build output are not copied; install them before use.
+```
+
+Every Babysit Web colleague session (any mode) also gets this APPENDED, including on custom prompts:
+
+```
+~/.agents is read-only. Babysit gives you no GitHub credentials. You can push only if the repo's own local .env files hold a GitHub token. Otherwise commit to your branch and mark it ready to merge.
+```
+
 In yolo mode this is APPENDED:
 
 ```

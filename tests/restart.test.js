@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'bun:test'
-import { cmd_restart, local_image_id, restart_blocker, unarchived_sessions } from '../src/cli/restart.js'
+import { cmd_restart, local_image_id, restart_blocker, restart_session, unarchived_sessions } from '../src/cli/restart.js'
+import { restart_grant_refusal } from '../src/cli/launch_owner.js'
 import { parse_args } from '../src/cli/parse.js'
 import { clipboard_command } from '../src/tmux/session.js'
 
@@ -305,6 +306,45 @@ describe( `babysit restart`, () => {
         const have = ( ...names ) => name => names.includes( name )
         expect( clipboard_command( { platform: `linux`, env: {}, exists: have( `xclip` ) } ) ).toBeNull()
         expect( clipboard_command( { platform: `linux`, env: { DISPLAY: `:0` }, exists: have( `xclip` ) } ) ).toBe( `xclip -selection clipboard >/dev/null` )
+    } )
+
+} )
+
+describe( `colleague restart grant check`, () => {
+
+    const ADA = `u_0000000000aa`
+    const ada = ( grants = {}, extra = {} ) => ( {
+        id: ADA, name: `Ada`, disabled: false,
+        grants: { folders: [ `/srv/repos` ], devices: [], ports: false, env: false, rc_names: [], mounts: [], logins: [], session_cap: 2, ...grants },
+        ...extra,
+    } )
+    // Ada launched with adb; the session lives in a granted repo
+    const colleague_session = { ...session, owner: ADA, modifiers: [ `adb` ], original_pwd: `/srv/repos/site`, workspace_kind: `repo` }
+    const checked_by = user => ( target, restart ) => restart_grant_refusal( target, restart, {
+        find: () => user, roots: () => [ `/srv/repos` ], sessions: () => [], live_tmux: async () => new Set(),
+    } )
+
+    it( `refuses a revoked grant before the close, from cmd_restart (CLI, monitor action, account switch)`, async () => {
+        const { events, seams } = harness( { overrides: colleague_session } )
+        const error = await cmd_restart( { session_id: `s1`, flags: { force: true, no_continue: true } }, { ...seams, choose: async () => undefined, grant_refusal: checked_by( ada() ) } ).catch( error => error )
+        expect( String( error ) ).toContain( `No grant for adb devices` )
+        expect( events.some( event => event.startsWith( `close` ) ) ).toBe( false )
+    } )
+
+    it( `restarts once the picked modes drop the revoked switch`, async () => {
+        const { events, seams } = harness( { overrides: colleague_session } )
+        await restart_session( colleague_session, { force: true, modes: { adb: false } }, { ...seams, grant_refusal: checked_by( ada() ) } )
+        expect( events.some( event => event.startsWith( `close s1` ) ) ).toBe( true )
+    } )
+
+    it( `lets the admin restart a disabled colleague's session; her own web op is refused`, async () => {
+        const disabled = ada( { devices: [ `adb` ] }, { disabled: true } )
+        expect( await checked_by( disabled )( colleague_session, { actor: `admin` } ) ).toBeNull()
+        expect( await checked_by( disabled )( colleague_session, { actor: ADA } ) ).toBe( `This account is disabled` )
+        // The admin's own sessions never consult the users file
+        expect( await restart_grant_refusal( session, {}, { find: () => {
+            throw new Error( `read users` )
+        } } ) ).toBeNull()
     } )
 
 } )

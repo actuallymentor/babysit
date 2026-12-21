@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.62.0 — 2026-12-21
+
+Babysit Web for several people: the admin keeps everything, trusted colleagues get their own key, only their own threads, and the powers you grant them.
+
+### Added
+- Colleagues: `babysit web user add|edit|list|invite|disable|enable` (every option asked, or flags + `--yes`) and an admin console (Settings › Account › Users) with invite links, grants, disable/enable, live sessions per person and recent activity
+- Invite links: the invitee's browser makes their key, shows it once, sends only its hash; per-person login cookies (disabling or re-inviting one person signs out only them)
+- Grants: folders (inside `web.roots`), device kinds, ports, `~/.babysitrc` variables one by one (deny by default), host env (your GitHub login), named mounts (read-only unless writable), logins (admin Claude accounts by name + agent logins), session cap. Host runtime, `--docker`, `--read-transcripts`, new projects, moving accounts are admin only. Every request is checked on the host, not just hidden in the app
+- Colleague sessions: always a clone with `/original` and `~/.agents` read-only, no source pull, no GitHub token (unless granted host env: off blocks GH_TOKEN/GITHUB_TOKEN/GH_ENTERPRISE_TOKEN and the gh login even when the rc grant names them) or host agent settings, their own git identity and agent state volumes, only their granted logins; the agent is told it can push only if the repo's own `.env` holds a GitHub token
+- Web: only your own threads, asks, artifacts, results and prefs (admin: all, with an **All users** toggle and owner pills); the New thread / Restart / Fork sheets offer only what you were granted
+- Merge back: a colleague flags a clone **Ready to merge**; the admin's **Merge branch** fetches it into the source as `users/NAME/BRANCH` without touching the source's working tree
+- Settings › Logins: paste a Claude `setup-token` for yourself (admin: also for the host)
+- Disabling a colleague freezes their sessions, pauses their queues and wakes, and ends their web sessions
+
+### Fixed
+- Codex sessions that skip host preferences still get the shared `~/.agents/AGENTS.md` (seeded into `CODEX_HOME` instead of a nested bind Docker refused)
+
 ## 2.61.4 — 2026-12-21
 
 Named commands from a project's `babysit.yaml` run inside the session container, as intended. Before this they ran on the host, where an agent that edited the file could run anything as you.

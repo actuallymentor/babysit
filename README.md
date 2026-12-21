@@ -76,7 +76,7 @@ Mode: Regular → Sandbox → Mudbox (Clone forces Regular). Agent, mode and swi
 | `--mac` | Remote Macs (SSH + Screen Sharing); credentials from babysit mac add reach only these sessions |
 | `--windows` | Remote Windows PCs (SSH + Remote Desktop); credentials from babysit windows add reach only these sessions |
 | `--devices` | Every device kind: --adb, --ios, --mac and --windows |
-| `--clone` | Work in a durable copy; the original is mounted read-only at `/original` |
+| `--clone` | Work in a durable copy; the original stays reachable at `/original` (read-only for Babysit Web colleagues) |
 | `--loop` | When idle, type `./LOOP.md`, `~/.agents/LOOP.md`, or "Keep going" |
 | `--sandbox` | No workspace mount; the container and its files are thrown away |
 | `--mudbox` | Read-only workspace mount |
@@ -526,6 +526,28 @@ babysit web roots                  # list; remove with: babysit web roots remove
 A root that is not a repo but holds repos (e.g. `~/dev`) is also a **workspace**: pinned first in the repo search, one thread across all repos (no clone). Its agent sees every repo's files and secrets; on a Mac with Docker, sub-repos' `node_modules` are shared with the host.
 
 Stored as `web: roots:` in `~/.babysitrc.yaml` (comments kept). `web: { summaries: false }` there turns off TL;DRs / "where we're at" / auto-titles (each agent's workhorse: Claude Opus, Codex/OpenCode `gpt-6.2-sol`; `web: { codex_summary_model: … }` overrides). Unnamed threads are titled from your first message, once.
+
+**Colleagues** (trusted people, each with their own key and grants; guard rails against accidents, not a sandbox):
+
+```bash
+babysit web user add               # asks every option, prints a one-time invite link (/invite#…)
+babysit web user list | edit NAME | invite NAME | disable NAME | enable NAME
+babysit web user add --name Ada --folders ~/dev/site --devices adb --logins codex --yes   # scripted (lists: comma-separated)
+```
+
+Or Settings › Account › **Users** in the web app (admin): same form, invite link, disable/enable, live sessions per person, recent activity. The invitee's browser makes their key, shows it once, and stores only its hash on the host. The admin can do everything; each colleague:
+
+| | Colleague |
+|---|---|
+| Sees | Only their own threads, asks, artifacts, results, prefs (the admin sees all; **All users** toggle, owner pills) |
+| Launches in | Repos under their granted folders, inside `web.roots`; always a clone (`/original` read-only, no source pull) |
+| Admin only | Host runtime, `--docker`, `--read-transcripts`, new projects, moving accounts, user management, merging |
+| Per grant | Device kinds, ports, `~/.babysitrc` variables one by one (deny by default), host env (your GitHub login), named mounts (read-only unless writable), logins (admin Claude accounts by name, agent logins), session cap (default 4) |
+| Shared | `~/.agents` read-only (your AGENTS.md, skills, preferences); no host agent settings; their own git identity and agent state |
+| GitHub | Without the **host env** grant (`--host-env yes`), your `GH_TOKEN`/`GITHUB_TOKEN`/`GH_ENTERPRISE_TOKEN` and gh login never reach them, even if the rc grant names the variable: they can push only if the repo's own local `.env` files hold a GitHub token. With it, the agent gets your gh login and is told to push only its own branch. Otherwise they flag the clone **Ready to merge** and the admin's **Merge branch** fetches it into the source as `users/NAME/BRANCH` (the source's working tree is never touched) |
+| Logins | Settings › Logins: paste a Claude `setup-token` (theirs; the admin can add one for the host) |
+
+Disabling someone freezes their running sessions, pauses their queues and ends their web sessions. Stored in the bridge's `access/users.json` (hashes only).
 
 | Area | What it does |
 |---|---|
