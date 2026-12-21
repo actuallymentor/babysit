@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.62.1 — 2026-12-21
+
+Host Claude no longer refuses to start because a session left `/tmp/claude-1000` owned by root.
+
+### Fixed
+- Containers: Claude's temp dir moves to `/tmp/babysit-agent/claude-<uid>` (`CLAUDE_CODE_TMPDIR`). Its scratchpad used to share the host's `/tmp/claude-<uid>` path, so an agent with the Docker socket that bind-mounted a scratchpad path made the host daemon create `/tmp/claude-1000` as root, and every host `claude` then failed with "owned by uid 0, expected 1000". Applies to new and restarted sessions; restart running `--docker` sessions. To recover a host, check that `/tmp/claude-1000` is root-owned and holds only empty dirs (`sudo find /tmp/claude-1000 ! -type d` prints nothing), then remove it
+- `--docker` sessions: the agent is told container paths such as `/tmp` and scratchpads do not exist on the host, so it mounts them through `/workspace`
+
 ## 2.62.0 — 2026-12-21
 
 Babysit Web for several people: the admin keeps everything, trusted colleagues get their own key, only their own threads, and the powers you grant them.
