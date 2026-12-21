@@ -1,12 +1,12 @@
 /*
  * Drives resolve_launch + prepare_container for a colleague in a private
  * HOME/BABYSIT_HOME (tests/multi_user_launch.test.js spawns it). Docker seams
- * record instead of running; one JSON report goes to stdout.
+ * record instead of running; one JSON report goes to stdout. Every scenario
+ * has the AA key set in Babysit Web (and granted in the rc too).
  *
  *   argv[2]: scenario — `fresh`, `ungranted`, `revoked_restart`, `admin`,
  *            `ready_resume` (admin resumes a disabled Ada's ready thread), `disabled_resume` (Ada herself),
- *            `host_env` (Ada holds the host env grant: the host's GitHub login reaches her;
- *            the admin also set the AA key in Babysit Web, which reaches every session),
+ *            `host_env` (Ada holds the host env grant: the host's GitHub login reaches her),
  *            `git_excluded` (Ada unpicks her granted GIT_AUTHOR_NAME), `isolated` (--ignore-host-agents-md)
  */
 
@@ -27,20 +27,19 @@ execFileSync( `git`, [ `-c`, `user.name=t`, `-c`, `user.email=t@x`, `commit`, `-
 writeFileSync( join( home, `.babysitrc.yaml` ), `web:\n  roots:\n    - ${ join( home, `dev` ) }\n` )
 // Shell lines a line filter could let through (none may reach a colleague), and an rc git identity (granted below, so it does)
 writeFileSync( join( home, `.babysitrc` ), [
-    `# Secrets`, `export NPM_TOKEN=n`, `export GH_TOKEN=gh-host`, `export OTHER_SECRET=o`, `export GIT_AUTHOR_NAME=Host`,
+    `# Secrets`, `export NPM_TOKEN=n`, `export GH_TOKEN=gh-host`, `export OTHER_SECRET=o`, `export GIT_AUTHOR_NAME=Host`, `export ARTIFICIAL_ANALYSIS_API_KEY=aa-rc`,
     `echo host-only-line`, `alias ll='ls -l'`, `[ -n "$X" ] && export LEAK=1`, ``,
 ].join( `\n` ) )
-// The rc as the host already evaluated it (the test spawns with BABYSIT_RC_LOADED=1)
-Object.assign( process.env, { NPM_TOKEN: `n'pm $HOME`, GH_TOKEN: `gh-host`, OTHER_SECRET: `o`, GIT_AUTHOR_NAME: `Host` } )
+// The rc as the host already evaluated it (the test spawns with BABYSIT_RC_LOADED=1), with
+// the AA key the admin set in Babysit Web applied over it at boot
+Object.assign( process.env, { NPM_TOKEN: `n'pm $HOME`, GH_TOKEN: `gh-host`, OTHER_SECRET: `o`, GIT_AUTHOR_NAME: `Host`, ARTIFICIAL_ANALYSIS_API_KEY: `aa-web` } )
 // The host's own Codex preferences: only the admin's sessions may see them
 mkdirSync( join( home, `.codex` ), { recursive: true } )
 writeFileSync( join( home, `.codex`, `config.toml` ), `model = "host-marker"\n` )
 process.env.CODEX_HOME = join( home, `.codex` )
 
-if( scenario === `host_env` ) {
-    mkdirSync( join( home, `.babysit` ), { recursive: true } )
-    writeFileSync( join( home, `.babysit`, `settings.json` ), JSON.stringify( { protocol: 1, values: { ARTIFICIAL_ANALYSIS_API_KEY: `aa-web` } } ) )
-}
+mkdirSync( join( home, `.babysit` ), { recursive: true } )
+writeFileSync( join( home, `.babysit`, `settings.json` ), JSON.stringify( { protocol: 1, values: { ARTIFICIAL_ANALYSIS_API_KEY: `aa-web` } } ) )
 
 const { users_path, write_users } = await import( '../../src/users/store.js' )
 const { dirname } = await import( 'node:path' )
@@ -54,7 +53,7 @@ const { readFileSync } = await import( 'node:fs' )
 write_users( () => [ {
     id: COLLEAGUE, name: `Ada`, disabled: scenario.endsWith( `_resume` ), git_name: `Ada L`, git_email: `ada@example.com`,
     // GH_TOKEN named in the rc grant still needs the host env grant
-    grants: { folders: [ repo ], rc_names: [ `NPM_TOKEN`, `GIT_AUTHOR_NAME`, `GH_TOKEN` ], env: scenario === `host_env`, logins: [], session_cap: 2 },
+    grants: { folders: [ repo ], rc_names: [ `NPM_TOKEN`, `GIT_AUTHOR_NAME`, `GH_TOKEN`, `ARTIFICIAL_ANALYSIS_API_KEY` ], env: scenario === `host_env`, logins: [], session_cap: 2 },
 } ] )
 
 const docker_calls = []

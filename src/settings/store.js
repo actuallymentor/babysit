@@ -48,15 +48,21 @@ export const settings_path = () => join( BABYSIT_DIR, `settings.json` )
  */
 export const valid_setting_value = value => typeof value === `string` && VALUE.test( value ) && value.trim() === value
 
-// Every stored entry, known or not (a newer Babysit may have written more)
+// Every stored entry, known or not (a newer Babysit may have written more).
+// A file that is there but not a settings object throws, with a fixed message:
+// a parser's excerpt could quote the key into a receipt
 const read_raw = path => {
+
+    if( !existsSync( path ) ) return {}
+    let values
     try {
-        const { values } = JSON.parse( readFileSync( path, `utf8` ) )
-        return values && typeof values === `object` && !Array.isArray( values ) ? values : {}
-    } catch ( error ) {
-        if( error.code !== `ENOENT` && existsSync( path ) ) throw new Error( `Unreadable Babysit settings file ${ path }: ${ error.message }` )
-        return {}
+        ( { values } = JSON.parse( readFileSync( path, `utf8` ) ) )
+    } catch {
+        values = null
     }
+    if( !values || typeof values !== `object` || Array.isArray( values ) ) throw new Error( `Unreadable Babysit settings file ${ path }; fix or remove it` )
+    return values
+
 }
 
 /**
@@ -69,8 +75,8 @@ export const read_settings = ( { path = settings_path() } = {} ) => {
     let values = {}
     try {
         values = read_raw( path )
-    } catch {
-        values = {}
+    } catch ( error ) {
+        log.warn( error.message )
     }
     return Object.fromEntries( Object.entries( values ).filter( ( [ name, value ] ) => Object.hasOwn( SETTINGS, name ) && valid_setting_value( value ) ) )
 
@@ -87,11 +93,12 @@ export const read_settings = ( { path = settings_path() } = {} ) => {
 export const write_setting = ( name, value, { path = settings_path() } = {} ) => {
 
     if( !Object.hasOwn( SETTINGS, name ) ) throw new Error( `Unknown setting ${ name }` )
-    if( value && !valid_setting_value( value ) ) throw new Error( `Invalid value for ${ SETTINGS[ name ].label }` )
+    const clear = value === null || value === undefined || value === ``
+    if( !clear && !valid_setting_value( value ) ) throw new Error( `Invalid value for ${ SETTINGS[ name ].label }` )
 
     const values = read_raw( path )
-    if( value ) values[ name ] = value
-    else delete values[ name ]
+    if( clear ) delete values[ name ]
+    else values[ name ] = value
 
     if( !existsSync( dirname( path ) ) ) mkdirSync( dirname( path ), { recursive: true, mode: 0o700 } )
     write_private_json( path, { protocol: SETTINGS_PROTOCOL, values } )
@@ -173,10 +180,10 @@ const inherited_settings = ( path = SETTINGS_CONTAINER_PATH ) => {
  * @param {Object} [options] - `{ path, inherited_path }`
  * @returns {Object[]} One `copy` mount, or none when nothing is set
  */
-export const settings_mounts = ( { inherited_path, ...options } = {} ) => {
+export const settings_mounts = ( { inherited_path, path = settings_path() } = {} ) => {
 
-    const stored = read_settings( options )
-    const values = Object.keys( stored ).length ? stored : inherited_settings( inherited_path )
+    // No host store at all (inside a session): pass on what this container got. A cleared one stays cleared
+    const values = existsSync( path ) ? read_settings( { path } ) : inherited_settings( inherited_path )
     const lines = Object.entries( values ).map( ( [ name, value ] ) => `${ name }=${ value }` )
     if( !lines.length ) return []
 

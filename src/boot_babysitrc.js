@@ -12,4 +12,6 @@ load_babysitrc()
 if( first_in_tree ) {
     const { apply_settings } = await import( './settings/store.js' )
     apply_settings()
+    // Marked even without an rc, so children keep what this process handed them
+    process.env[ BABYSITRC_LOADED_ENV ] = `1`
 }

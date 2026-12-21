@@ -14,7 +14,7 @@ import { createServer } from 'node:http'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { compute_views } from '../server/views.js'
-import { DEFAULT_REPORT_PROMPT, validate_prefs_patch } from '../server/protocol.js'
+import { DEFAULT_REPORT_PROMPT, PROTOCOL, validate_host_request, validate_prefs_patch } from '../server/protocol.js'
 import { security_headers } from '../server/headers.js'
 import { scope_usage } from '../server/scope.js'
 import { parse_question } from '../../src/agents/question.js'
@@ -1237,11 +1237,10 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         if( body.kind === `login_add` ) return { message: `Added login ${ body.name }` }
 
         if( body.kind === `setting` ) {
-            // Like the host: admin only, the protocol's value rule, status flips with the save
+            // Like the host: admin only (the value was checked at ingress), status flips with the save
             if( fixture.me.user?.admin === false ) throw failure( 403, `Only the admin can do that` )
             const setting = state.fleet.settings.find( ( { name } ) => name === body.name )
             if( !setting ) throw failure( 400, `Unknown setting` )
-            if( body.value !== undefined && ( typeof body.value !== `string` || !body.value || body.value.length > 4_096 || body.value.trim() !== body.value || /[\u0000-\u001f\u007f]/.test( body.value ) ) ) throw failure( 400, `Invalid setting value` )
             setting.set = body.value !== undefined
             return { message: setting.set ? `Saved ${ setting.label }; new sessions get it` : `Cleared ${ setting.label }; new sessions fall back to ~/.babysitrc`, host: [ `fleet` ] }
         }
@@ -1369,6 +1368,16 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
             if( !required ) throw failure( 400, `Unsupported request kind` )
             const missing = required.find( key => body[ key ] === undefined )
             if( missing ) throw failure( 400, `Missing ${ missing }` )
+
+            // A setting is checked up front with the real validator (400), as the web server does
+            if( body.kind === `setting` ) {
+                try {
+                    const { name, value } = body
+                    validate_host_request( { protocol: PROTOCOL, request_id: randomUUID(), kind: `setting`, name, ...value !== undefined && { value } } )
+                } catch ( error ) {
+                    throw failure( 400, error.message )
+                }
+            }
 
             // Prefs patches are refused up front with a 400, as the real web server does
             if( body.kind === `prefs` ) {

@@ -64,9 +64,9 @@ function SettingField( { setting } ) {
 
     return <Setting data-unsaved={ value ? true : undefined } onSubmit={ save }>
         <label>{ setting.label }
-            <input autoComplete="off" onChange={ event => set_value( event.target.value ) } placeholder={ setting.set ? `•••••••• (enter a new one to replace it)` : `Paste the key` } spellCheck={ false } type="password" value={ value } />
+            <input autoComplete="new-password" onChange={ event => set_value( event.target.value ) } placeholder={ setting.set ? `•••••••• (enter a new one to replace it)` : `Paste the key` } spellCheck={ false } type="password" value={ value } />
         </label>
-        <Hint>{ setting.hint }. { status_of( setting ) }.</Hint>
+        <Hint>{ setting.hint ? `${ setting.hint }. ` : `` }{ status_of( setting ) }.</Hint>
         <Row>
             <Button disabled={ !value.trim() || Boolean( sending ) } type="submit">{ sending === `Save` ? `Saving…` : `Save` }</Button>
             { setting.set && <Button $quiet disabled={ Boolean( sending ) } onClick={ () => send( null, `Clear` ) } type="button">{ sending === `Clear` ? `Clearing…` : `Clear` }</Button> }

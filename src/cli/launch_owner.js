@@ -7,7 +7,6 @@ import { WEB_USER_ENV } from '../web_host/spawn.js'
 import { stored_launch_options } from '../web_host/stored_launch.js'
 import { session_workspace_kind } from '../utils/workspace_kind.js'
 import { launch_refusal } from '../users/grants.js'
-import { GIT_IDENTITY_NAMES } from '../utils/babysitrc.js'
 
 // The host's GitHub logins: they reach a colleague only with the host env grant
 export const GITHUB_TOKEN_NAMES = [ `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` ]
@@ -85,9 +84,10 @@ export const launch_user = ( owner, { find = find_user } = {} ) => {
  * A colleague's ~/.babysitrc filter: every rc variable they hold no grant for
  * stays out. The host's GitHub tokens stay out too unless the colleague holds
  * the host env grant, whatever their rc grant says.
- * Their own picks only ever add to it. Git identity names never appear: the
- * container would unset them after its rc, and a colleague's come from their
- * user record (src/docker/run.js, colleague_babysitrc).
+ * Their own picks only ever add to it, git identity names included: the
+ * session record keeps them, so a resume or restart keeps the pick. The
+ * container never unsets those (src/docker/run.js); a colleague's identity
+ * comes from colleague_git_identity.
  * @param {string[]} picked - env_exclude the launch resolved
  * @param {Object[]} groups - ~/.babysitrc groups (names only)
  * @param {Object} user - The colleague
@@ -97,7 +97,7 @@ export const colleague_env_exclude = ( picked, groups, user ) => {
 
     const ungranted = groups.flatMap( ( { keys } ) => keys ).filter( key => !user.grants.rc_names.includes( key ) )
     const github = user.grants.env ? [] : GITHUB_TOKEN_NAMES
-    return [ ...new Set( [ ...picked, ...ungranted, ...github ] ) ].filter( name => !GIT_IDENTITY_NAMES.includes( name ) )
+    return [ ...new Set( [ ...picked, ...ungranted, ...github ] ) ]
 
 }
 
@@ -211,7 +211,8 @@ export const colleague_credential_options = user => user
  * A colleague's git identity: their user record by default (name falls back to
  * their display name). A host value wins only where it really passes through
  * to them: the admin granted that rc variable by name and this launch did not
- * exclude it. Inside the container these are plain environment variables, so
+ * exclude it. The committer follows the resolved author unless its own host
+ * value passes. Inside the container these are plain environment variables, so
  * the colleague can still export their own.
  * @param {Object} user - The colleague
  * @param {Object} [env={}] - Launch environment (~/.babysitrc already sourced)
@@ -221,13 +222,17 @@ export const colleague_credential_options = user => user
  */
 export const colleague_git_identity = ( { name, git_name, git_email, grants }, env = {}, { excluded = [] } = {} ) => {
 
-    const recorded = key => key.endsWith( `_NAME` ) ? git_name || name : git_email
+    const recorded = { NAME: git_name || name, EMAIL: git_email }
     const granted = key => grants?.rc_names?.includes( key ) && !excluded.includes( key )
-    const passed = key => granted( key ) && env[ key ]?.trim() ? env[ key ].trim() : null
+    const passed = key => granted( key ) && env[ key ]?.trim() ? env[ key ] : null
 
-    return Object.fromEntries( GIT_IDENTITY_NAMES
-        .map( key => [ key, passed( key ) || recorded( key ) ] )
-        .filter( ( [ , value ] ) => value ) )
+    // The author first; the committer is the same person unless a host value of its own passes
+    const identity = {}
+    for( const part of [ `NAME`, `EMAIL` ] ) {
+        identity[ `GIT_AUTHOR_${ part }` ] = passed( `GIT_AUTHOR_${ part }` ) || recorded[ part ]
+        identity[ `GIT_COMMITTER_${ part }` ] = passed( `GIT_COMMITTER_${ part }` ) || identity[ `GIT_AUTHOR_${ part }` ]
+    }
+    return Object.fromEntries( Object.entries( identity ).filter( ( [ , value ] ) => value ) )
 
 }
 
