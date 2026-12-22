@@ -53,6 +53,8 @@ const ui_defaults = () => ( { palette: false, help: false, prompts: false, sheet
 let state = {
     snapshot: cached,
     loaded: Boolean( cached ),
+    // The artifact list came from the host, not the cache: a missing id really is missing
+    artifacts_fresh: false,
     stale: Boolean( cached ),
     received_at: 0,
     transport: `connecting`,
@@ -125,7 +127,7 @@ export const forget_identity_data = () => {
             localStorage.removeItem( key )
         } catch { /* Private mode: nothing was stored */ }
     }
-    set_state( { snapshot: null, loaded: false, stale: false, received_at: 0, threads: {}, details: {}, prefs_patch: {}, overrides: {}, outbox: [], follows: {}, launches: [] } )
+    set_state( { snapshot: null, loaded: false, artifacts_fresh: false, stale: false, received_at: 0, threads: {}, details: {}, prefs_patch: {}, overrides: {}, outbox: [], follows: {}, launches: [] } )
 }
 
 /**
@@ -178,7 +180,8 @@ const accept = partial => {
     // Note edits the host now reflects are done: drop them, or a later edit on another device would be masked
     const notes = partial.prefs && state.prefs_patch.notes && pending_notes( partial.prefs.notes, state.prefs_patch.notes )
     const prefs_patch = notes ? { ...state.prefs_patch, notes } : state.prefs_patch
-    set_state( { snapshot, prefs_patch, loaded: true, stale: false, received_at: Date.now() } )
+    const artifacts_fresh = state.artifacts_fresh || Boolean( partial.artifacts )
+    set_state( { snapshot, prefs_patch, artifacts_fresh, loaded: true, stale: false, received_at: Date.now() } )
     settle_follows( snapshot.results )
     settle_launches( snapshot )
 

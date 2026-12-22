@@ -903,6 +903,22 @@ try {
     const CSV = `c5f0a1b2c3d4e5f60718293a4b5c6d7e`
     const FOLDER = `f01de2a3b4c5d6e7f8091a2b3c4d5e6f`
     const PUBLIC = `9b8a7f6e5d4c3b2a1908f7e6d5c4b3a2`
+    // Click inside a sandboxed page. Chrome moves it to a process of its own while it
+    // loads, and a handle from before that never answers: look the frame up on each try
+    const click_in_artifact = async ( tab, selector ) => {
+        const deadline = Date.now() + 20_000
+        while( Date.now() < deadline ) {
+            const frame = tab.frames().find( candidate => candidate.url().includes( `/~` ) )
+            const clicked = frame?.evaluate( css => {
+                const button = document.querySelector( css )
+                button?.click()
+                return Boolean( button )
+            }, selector ).catch( () => false )
+            if( await Promise.race( [ clicked, wait( 1_000 ) ] ) ) return
+            await wait( 50 )
+        }
+        throw new Error( `No ${ selector } in the artifact` )
+    }
     const close_dialog = label => page.click( `dialog[open][aria-label="${ label }"] > header [aria-label="Close"]` )
     const no_dialog = label => page.waitForFunction( name => !document.querySelector( `dialog[open][aria-label="${ name }"]` ), {}, label )
 
@@ -915,13 +931,13 @@ try {
         // The ask made with the page offers it
         assert.match( await text_of( page, `[aria-label="Note from the agent"]` ), /Open page/ )
 
-        // Open is a new tab by default; Open here is the in-app viewer
+        // Open is a new tab by default (an answer page's is the viewer, whole-tab); Open here is the in-app viewer
         const tab = await page.$eval( `${ card } a[target="_blank"]`, link => [ link.textContent, link.getAttribute( `href` ), link.rel ] )
-        assert.deepEqual( tab, [ `Open`, `/a/${ PAGE }/`, `noopener` ] )
+        assert.deepEqual( tab, [ `Open`, `/artifact/${ PAGE }`, `noopener` ] )
         const opened = new Promise( resolve => browser.once( `targetcreated`, resolve ) )
         await page.click( `${ card } a[target="_blank"]` )
         const target = await opened
-        assert.match( target.url(), new RegExp( `/a/${ PAGE }/` ) )
+        assert.match( target.url(), new RegExp( `/artifact/${ PAGE }$` ) )
         await ( await target.page() )?.close()
         assert.ok( !await page.$( `dialog[open][aria-label="Density options"]` ), `Open leaves the in-app viewer shut` )
         await page.click( `${ card } [aria-label="Open here"]` )
@@ -976,6 +992,80 @@ try {
         await no_dialog( `Density options` )
     } )
 
+    await step( `artifacts: an answer page in its own tab submits too, from the CLI's link and a raw one`, async () => {
+        const tab = await browser.newPage()
+        tab.on( `pageerror`, error => errors.push( error.message ) )
+        await tab.setViewport( { width: 1280, height: 820 } )
+
+        // What `babysit artifact --ask` prints, then the raw address
+        await tab.goto( `${ fixture.origin }/?artifact=${ PAGE }`, { waitUntil: `networkidle2` } )
+        await tab.waitForSelector( `[data-own-tab] iframe` )
+        assert.equal( new URL( tab.url() ).pathname, `/artifact/${ PAGE }` )
+        await tab.goto( `${ fixture.origin }/a/${ PAGE }/`, { waitUntil: `networkidle2` } )
+
+        // The whole tab is the viewer: its own address and title, no sidebar or sheet
+        assert.equal( new URL( tab.url() ).pathname, `/artifact/${ PAGE }` )
+        const frame_element = await tab.waitForSelector( `[data-own-tab] iframe` )
+        assert.equal( await tab.title(), `Density options` )
+        assert.equal( await tab.$( `[data-sidebar], dialog[open], [data-own-tab] [aria-label="New tab"]` ), null )
+        assert.doesNotMatch( await frame_element.evaluate( frame => frame.getAttribute( `sandbox` ) ), /allow-same-origin/ )
+
+        await click_in_artifact( tab, `#pick-b` )
+        await tab.waitForSelector( `[aria-label="Answers ready"] [data-submit]` )
+
+        // App shortcuts are off: ⌘B (the board) would leave the page and drop the answers
+        await tab.focus( `[data-submit]` )
+        await tab.keyboard.down( COMMAND )
+        await tab.keyboard.press( `b` )
+        await tab.keyboard.up( COMMAND )
+        assert.equal( new URL( tab.url() ).pathname, `/artifact/${ PAGE }` )
+
+        await tab.click( `[data-submit]` )
+        assert.deepEqual( JSON.parse( await text_of( tab, `[data-code]` ) ), { pick: `B` } )
+        assert.equal( host_posts( `artifact` ).length, 0, `nothing is sent before the confirm` )
+        await tab.click( `[data-confirm]` )
+        const submit = await posted( request => request.body?.kind === `artifact` && request.body.op === `submit` )
+        assert.deepEqual( { artifact_id: submit.body.artifact_id, payload: submit.body.payload }, { artifact_id: PAGE, payload: { pick: `B` } } )
+        await tab.waitForSelector( `[aria-label="Answers submitted"]` )
+
+        // A reload keeps the page
+        await tab.reload( { waitUntil: `networkidle2` } )
+        await tab.waitForSelector( `[data-own-tab] iframe` )
+
+        // Published after this browser's cached snapshot: "Opening…" until the host's list arrives, not "deleted"
+        await tab.evaluateOnNewDocument( () => {
+            // The sandboxed frame has no localStorage
+            if( window !== window.top ) return
+            for( const key of Object.keys( localStorage ) ) {
+                const cached = localStorage.getItem( key )
+                if( !cached.includes( `"artifacts":{` ) ) continue
+                const snapshot = JSON.parse( cached )
+                snapshot.artifacts.artifacts = []
+                localStorage.setItem( key, JSON.stringify( snapshot ) )
+                window.cache_emptied = true
+            }
+        } )
+        let release = null
+        const held = new Promise( resolve => release = resolve )
+        const hold = request => new URL( request.url() ).pathname === `/api/artifacts` ? held.then( () => request.continue() ) : request.continue()
+        await tab.setRequestInterception( true )
+        tab.on( `request`, hold )
+        await tab.reload( { waitUntil: `domcontentloaded` } )
+        await tab.waitForFunction( () => window.cache_emptied && /Opening…/.test( document.querySelector( `main` )?.textContent ) )
+        await wait( 500 )
+        assert.doesNotMatch( await text_of( tab ), /was deleted/ )
+        release()
+        await tab.waitForSelector( `[data-own-tab] iframe` )
+        tab.off( `request`, hold )
+        await tab.setRequestInterception( false )
+
+        // Really unknown: say so
+        await tab.goto( `${ fixture.origin }/artifact/${ `0`.repeat( 32 ) }`, { waitUntil: `networkidle2` } )
+        await tab.waitForFunction( () => /was deleted, or isn't published yet/.test( document.body.textContent ) )
+        await tab.close()
+        await page.bringToFront()
+    } )
+
     await step( `artifacts: header pill + ⋯ list the thread's artifacts, newest first; Delete confirms and posts`, async () => {
         await go( page, `/t/th-ask` )
         await click_menu( page, `[aria-label="Thread actions"]` )
@@ -986,7 +1076,7 @@ try {
         const rows = await page.$$eval( `dialog[open][aria-label="Artifacts"] li[data-artifact]`, items => items.map( item => [ item.dataset.artifact, item.querySelector( `[data-status]` )?.textContent || `` ] ) )
         assert.deepEqual( rows, [ [ PAGE, `Answers wanted` ], [ CSV, `Public` ], [ FOLDER, `` ] ] )
         const tab = await page.$eval( `dialog[open] li[data-artifact="${ PAGE }"] a[target="_blank"]`, link => [ link.getAttribute( `href` ), link.rel ] )
-        assert.deepEqual( tab, [ `/a/${ PAGE }/`, `noopener` ] )
+        assert.deepEqual( tab, [ `/artifact/${ PAGE }`, `noopener` ] )
 
         await page.click( `dialog[open] li[data-artifact="${ CSV }"] [aria-label="Delete"]` )
         await page.waitForSelector( `[data-confirm]` )
@@ -3491,6 +3581,8 @@ try {
         await page.waitForSelector( `[data-server-load-rail][data-level="critical"]` )
 
         // Expand sidebar again: pill names the hottest metric, popover link opens Settings → System
+        // (the handle rides the sidebar's edge: a click while it still slides misses it)
+        await page.waitForFunction( () => document.querySelector( `[data-sidebar]` ).parentElement.getAnimations().length === 0 )
         await page.click( `[aria-label="Expand sidebar"]` )
         await page.waitForFunction( () => document.querySelector( `[data-server-load]` )?.textContent.trim() === `CPU 94%` )
         assert.equal( await page.$eval( `[data-server-load]`, el => el.dataset.level ), `critical` )

@@ -7,7 +7,7 @@ import { Notice } from '../atoms/Notice.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { ArtifactIcon, ArtifactStatus } from '../molecules/ArtifactCard.jsx'
-import { EXPIRY, artifact_url, copy_link, delete_artifact, download_url, expires_at, file_url, kind_size, public_of, public_url, publicize, revoke_link, submit_answers } from '../../modules/artifacts.js'
+import { EXPIRY, artifact_url, copy_link, delete_artifact, download_url, expires_at, file_url, kind_size, public_of, public_url, publicize, revoke_link, submit_answers, tab_url } from '../../modules/artifacts.js'
 import { AGENT_NAMES, ago, day_time, disk_size, duration } from '../../modules/format.js'
 import { force_update } from '../../modules/pwa.js'
 import { set_ui, toast, use_store } from '../../modules/store.js'
@@ -92,7 +92,7 @@ export function ArtifactsSheet( { thread_id } ) {
                 <div>
                     { artifact.serving && <>
                         <Button $quiet onClick={ () => set_ui( { artifact: artifact.id } ) } type="button">Open</Button>
-                        <IconLink href={ artifact_url( artifact ) } icon={ ExternalLink } label="New tab" rel="noopener" target="_blank" />
+                        <IconLink href={ tab_url( artifact ) } icon={ ExternalLink } label="New tab" rel="noopener" target="_blank" />
                         <IconLink download href={ download_url( artifact ) } icon={ Download } label="Download" />
                     </> }
                     { write && <DangerIcon $bare $icon aria-label="Delete" onClick={ () => delete_artifact( artifact ) } title="Delete" type="button"><Trash2 aria-hidden="true" strokeWidth={ 1.5 } /></DangerIcon> }
@@ -113,7 +113,8 @@ const Frame = styled.div`
     gap: 0.625rem;
     min-height: 0;
 
-    &:fullscreen { padding: 0.75rem; }
+    /* Full screen or a tab of its own: no sheet around it, so it brings its own edges */
+    &:fullscreen, &[data-own-tab] { padding: 0.75rem; }
     iframe { background: #fff; border: 1px solid var(--line); border-radius: 0.5rem; flex: 1; min-height: 0; width: 100%; }
 `
 
@@ -125,7 +126,7 @@ const Bar = styled.div`
 
     > div:first-child { display: grid; flex: 1 1 14rem; min-width: 0; }
     > div:first-child b { display: none; font-size: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    ${ Frame }:fullscreen & > div:first-child b { display: block; }
+    ${ Frame }:fullscreen & > div:first-child b, ${ Frame }[data-own-tab] & > div:first-child b { display: block; }
     > div:first-child small { color: var(--muted); font-size: 0.8125rem; }
     > div:last-child { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
@@ -184,19 +185,20 @@ const saved_state = state => {
  * The page runs sandboxed at an opaque origin (no allow-same-origin): it can
  * only talk to us through `babysit:save` messages from its own window.
  * @param {Object} props
- * @param {string} props.artifact_id
+ * @param {Object} props.artifact
+ * @param {boolean} [props.own_tab=false] - Fills a tab of its own instead of a sheet
+ * @param {Function} [props.on_deleted] - Called once its delete is on the way
  */
-export function ArtifactViewer( { artifact_id } ) {
+function ArtifactFrame( { artifact, own_tab = false, on_deleted } ) {
+    const { id: artifact_id } = artifact
     const model = use_model()
     const write = use_store( state => state.role ) === `write`
-    const artifact = model.artifacts.find( candidate => candidate.id === artifact_id )
     const frame_ref = useRef( null )
     const wrap_ref = useRef( null )
     const [ saved, set_saved ] = useState( null )
     const [ full, set_full ] = useState( false )
     const [ stale, set_stale ] = useState( false )
-    const close = () => set_ui( { artifact: null } )
-    const serving = Boolean( artifact?.serving )
+    const serving = Boolean( artifact.serving )
 
     // Only this frame's own window, only saves, latest wins
     useEffect( () => {
@@ -237,7 +239,7 @@ export function ArtifactViewer( { artifact_id } ) {
 
     const toggle_full = () => document.fullscreenElement ? document.exitFullscreen() : wrap_ref.current?.requestFullscreen()
     const remove = async () => {
-        if( await delete_artifact( artifact ) ) close()
+        if( await delete_artifact( artifact ) ) on_deleted?.()
     }
     // Sent: the bar waits for the page's next save. Cancelled or refused: kept for a retry
     const submit = async () => {
@@ -245,20 +247,16 @@ export function ArtifactViewer( { artifact_id } ) {
         if( await submit_answers( artifact, saved ) ) set_saved( current => current === saved ? null : current )
     }
 
-    if( !artifact ) return <Sheet close={ close } full title="Artifact">
-        <Missing><p>This artifact was deleted, or isn't published yet.</p></Missing>
-    </Sheet>
-
     const { link, outdated } = public_of( artifact, model.public_links )
     const preview = artifact.kind !== `file` || PREVIEWS.test( artifact.entry )
     const submitted = artifact.answers === `submitted`
     // A folder without index.html: every file gets its own download
     const many = artifact.kind === `file` && artifact.files.length > 1
 
-    return <Sheet close={ close } full title={ artifact.title }>
+    return <>
         { /* data-unsaved: an --ask page not yet submitted, or holding a new save, keeps its answers in its sandboxed frame, which no
              reload can bring back: an update waits until it is submitted or closed (pwa.js can_swap) */ }
-        <Frame data-unsaved={ write && artifact.ask_id && ( saved || serving && !submitted ) ? true : undefined } ref={ wrap_ref }>
+        <Frame data-own-tab={ own_tab || undefined } data-unsaved={ write && artifact.ask_id && ( saved || serving && !submitted ) ? true : undefined } ref={ wrap_ref }>
             <Bar>
                 <div>
                     <b>{ artifact.title }</b>
@@ -266,7 +264,7 @@ export function ArtifactViewer( { artifact_id } ) {
                 </div>
                 <div>
                     { document.fullscreenEnabled && serving && <Tool icon={ full ? Minimize2 : Maximize2 } label={ full ? `Exit full screen` : `Full screen` } onClick={ toggle_full } type="button" /> }
-                    { serving && <Tool as="a" href={ artifact_url( artifact ) } icon={ ExternalLink } label="New tab" rel="noopener" target="_blank" /> }
+                    { serving && !own_tab && <Tool as="a" href={ tab_url( artifact ) } icon={ ExternalLink } label="New tab" rel="noopener" target="_blank" /> }
                     { serving && <Tool as="a" download href={ download_url( artifact ) } icon={ Download } label="Download" /> }
                     { write && <Tool icon={ Globe } label={ link && !outdated ? `Public` : `Make public` } onClick={ () => set_ui( { publicize: artifact.id } ) } type="button" /> }
                     { write && <Tool icon={ Trash2 } label="Delete" onClick={ remove } type="button" /> }
@@ -304,7 +302,41 @@ export function ArtifactViewer( { artifact_id } ) {
             </Answers> }
             { submitted && !( saved && write ) && <Answers aria-label="Answers submitted" role="status"><span>Answers submitted</span></Answers> }
         </Frame>
+    </>
+}
+
+const Gone = ( { children } ) => <Missing><p>This artifact was deleted, or isn't published yet.</p>{ children }</Missing>
+
+/**
+ * The viewer as a sheet over the app.
+ * @param {Object} props
+ * @param {string} props.artifact_id
+ */
+export function ArtifactViewer( { artifact_id } ) {
+    const model = use_model()
+    const artifact = model.artifacts.find( candidate => candidate.id === artifact_id )
+    const close = () => set_ui( { artifact: null } )
+
+    return <Sheet close={ close } full title={ artifact?.title || `Artifact` }>
+        { artifact ? <ArtifactFrame artifact={ artifact } on_deleted={ close } /> : <Gone /> }
     </Sheet>
+}
+
+/**
+ * The viewer as a whole browser tab (`/artifact/<id>`): same frame, same
+ * Submit, none of the app around it.
+ * @param {Object} props
+ * @param {string} props.artifact_id
+ */
+export function ArtifactTab( { artifact_id } ) {
+    const model = use_model()
+    const fresh = use_store( state => state.artifacts_fresh )
+    const artifact = model.artifacts.find( candidate => candidate.id === artifact_id )
+
+    if( artifact ) return <ArtifactFrame artifact={ artifact } own_tab />
+    // Not deleted until the host's own list says so (a cached one can predate it)
+    // The installed app has no address bar: leave a way out
+    return fresh ? <Gone><Button $quiet as="a" href="/">Open Babysit</Button></Gone> : <Missing role="status"><p>Opening…</p></Missing>
 }
 
 // ── Make public ─────────────────────────────────────────────────────

@@ -14,6 +14,7 @@ const ADA = `u_aaaaaaaaaaaa`
 const BOB = `u_bbbbbbbbbbbb`
 const ADA_SITE = `a`.repeat( 32 )
 const ADMIN_SITE = `b`.repeat( 32 )
+const ADA_CLOSED = `c105ed`.padEnd( 32, `0` )
 
 const sha256 = value => createHash( `sha256` ).update( value ).digest( `hex` )
 
@@ -698,7 +699,7 @@ test( `artifacts: logged-in views follow ownership; the index is filtered too`, 
         write_json( join( env.state_dir, `public`, `d`.repeat( 32 ), `index.html` ), `page` )
         write_json( join( env.state_dir, `host`, `artifacts.json` ), {
             protocol: 1, kind: `artifacts`, published_at: new Date().toISOString(),
-            artifacts: [ entry( ADA_SITE, ADA ), entry( ADMIN_SITE ) ],
+            artifacts: [ { ...entry( ADA_SITE, ADA ), ask_id: `ask-1`, answers: `waiting` }, entry( ADMIN_SITE ), { ...entry( ADA_CLOSED, ADA ), serving: false } ],
             public: [ { public_id: `d`.repeat( 32 ), artifact_id: ADMIN_SITE, thread_id: `thread-1`, title: `P`, kind: `site`, entry: `index.html`, files: [ { path: `index.html`, size: 4 } ], bytes: 4, version: `0`.repeat( 64 ), created_at: new Date().toISOString(), expires_at: new Date( Date.now() + 3_600_000 ).toISOString() } ],
         } )
         const ada = await env.login( `Ada-key` )
@@ -706,9 +707,9 @@ test( `artifacts: logged-in views follow ownership; the index is filtered too`, 
         const admin = await env.login( `admin-key` )
 
         const index = ( await env.call( `/api/artifacts`, { cookie: ada } ) ).body
-        assert.deepEqual( index.artifacts.map( artifact => artifact.id ), [ ADA_SITE ] )
+        assert.deepEqual( index.artifacts.map( artifact => artifact.id ), [ ADA_SITE, ADA_CLOSED ] )
         assert.deepEqual( index.public, [] )
-        assert.equal( ( await env.call( `/api/artifacts`, { cookie: admin } ) ).body.artifacts.length, 2 )
+        assert.equal( ( await env.call( `/api/artifacts`, { cookie: admin } ) ).body.artifacts.length, 3 )
 
         // Own artifact: the cookie gate mints a key that opens the page
         const gate = await env.call( `/a/${ ADA_SITE }/`, { cookie: ada } )
@@ -727,8 +728,34 @@ test( `artifacts: logged-in views follow ownership; the index is filtered too`, 
         assert.equal( ( await env.call( gate.headers.get( `location` ), { cookie: bob } ) ).status, 404 )
         assert.equal( ( await env.call( gate.headers.get( `location` ), { cookie: admin } ) ).status, 200 )
 
+        // Her answer page as its own tab: the viewer for who may see it, by link or key; for Bob still missing
+        const own_tab = { 'Sec-Fetch-Dest': `document` }
+        for( const path of [ `/a/${ ADA_SITE }/`, gate.headers.get( `location` ) ] ) {
+            for( const cookie of [ ada, admin ] ) assert.equal( ( await env.call( path, { cookie, headers: own_tab } ) ).headers.get( `location` ), `/?artifact=${ ADA_SITE }` )
+            const missing = await env.call( path, { cookie: bob, headers: own_tab } )
+            assert.equal( missing.status, 404 )
+            assert.equal( missing.headers.get( `location` ), null )
+        }
+
         // Ada's view key doesn't open the admin's artifact, nor does it work after she's disabled
-        assert.equal( ( await env.call( `/a/${ ADMIN_SITE }/${ key }/index.html`, { cookie: ada } ) ).status, 302, `wrong id: back to the gate` )
+        assert.equal( ( await env.call( `/a/${ ADMIN_SITE }/${ key }/index.html`, { cookie: ada } ) ).status, 404, `wrong id: as if it weren't there` )
+
+        // Live, closed and made up all look the same to Bob and to anyone logged out,
+        // at the gate, under a bad key and as a download. Only its owner hears "closed"
+        const answer = async ( id, path, options ) => {
+            const { status, headers, text } = await env.call( `/a/${ id }/${ path }`, options )
+            return { status, location: headers.get( `location` )?.replaceAll( id, `ID` ) || null, text: text.replaceAll( id, `ID` ) }
+        }
+        for( const cookie of [ bob, undefined ] ) for( const path of [ ``, `index.html`, `index.html?download`, `x.css`, `~x/index.html`, `~x/x.css` ] ) for( const headers of [ {}, own_tab, { 'Sec-Fetch-Dest': `style` } ] ) {
+            const unknown = await answer( `0`.repeat( 32 ), path, { cookie, headers } )
+            for( const id of [ ADA_SITE, ADA_CLOSED ] ) assert.deepEqual( await answer( id, path, { cookie, headers } ), unknown, `${ cookie ? `Bob` : `logged out` }: ${ path }` )
+        }
+        assert.equal( ( await env.call( `/a/${ ADA_CLOSED }/`, { cookie: ada } ) ).status, 410 )
+
+        // Her copied, valid key gives Bob no download either
+        for( const file of [ `index.html?download`, `x.css` ] ) assert.equal( ( await env.call( `/a/${ ADA_SITE }/${ key }/${ file }`, { cookie: bob } ) ).status, 404 )
+        assert.equal( ( await env.call( `/a/${ ADA_SITE }/${ key }/index.html?download`, { cookie: ada } ) ).status, 200 )
+
         env.users( users => users.map( user => user.id === ADA ? { ...user, disabled: true } : user ) )
         assert.equal( ( await env.call( `/a/${ ADA_SITE }/${ key }/index.html` ) ).status, 302 )
 

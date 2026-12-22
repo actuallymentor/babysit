@@ -18,8 +18,14 @@ export const artifacts_on = fleet => Boolean( fleet?.host_kinds?.includes( `arti
 // Each path segment encoded, the slashes kept
 const encode_path = path => path.split( `/` ).map( encodeURIComponent ).join( `/` )
 
-/** The viewer's (and New tab's) address: the server picks the entry. */
+/** The raw page, as the viewer frames it: the server picks the entry. */
 export const artifact_url = artifact => `/a/${ artifact.id }/`
+
+/**
+ * What a new tab opens. An `--ask` page needs the viewer around it (it hands its
+ * answers to the window that frames it), so it gets the viewer as a whole tab.
+ */
+export const tab_url = artifact => artifact.ask_id ? `/artifact/${ artifact.id }` : artifact_url( artifact )
 
 /** A download of one of its files (`?download` → attachment). */
 export const file_url = ( artifact, path ) => `/a/${ artifact.id }/${ encode_path( path ) }?download`
