@@ -665,7 +665,18 @@ const seed_state = ( { no_roots = false } = {} ) => {
         fleet: {
             version: `2.9.0`,
             host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting` ],
-            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills` ],
+            // The composer's / menu: the user's own skills, then one repo's
+            skills: {
+                user: [
+                    { name: `changelog`, description: `Update CHANGELOG.md, version numbers and recent changes`, agents: [ `claude`, `codex`, `opencode`, `antigravity` ] },
+                    { name: `council`, description: `Ask other agents for suggestions`, agents: [ `claude`, `codex`, `opencode`, `antigravity` ] },
+                    { name: `housekeeping`, description: `Keep the code and docs clean and up to date, remove what nobody uses, and check that every note is still true`, agents: [ `claude`, `codex`, `opencode`, `antigravity` ] },
+                    { name: `test`, description: `Discover, run and analyse the tests`, agents: [ `claude`, `codex`, `opencode`, `antigravity` ] },
+                ],
+                shared: true,
+                repos: { babysit: [ { name: `release`, description: `Cut a Babysit release`, agents: [ `claude`, `opencode` ] } ] },
+            },
             // Babysit settings: never a value
             settings: [ { name: `ARTIFICIAL_ANALYSIS_API_KEY`, label: `Artificial Analysis API key`, hint: `Benchmarks for babysit model (free key at artificialanalysis.ai)`, set: false, on_host: true } ],
             // Named host mounts (babysit mounts): names and container paths only

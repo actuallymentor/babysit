@@ -248,6 +248,13 @@ const normalize_archived = thread => ( {
     disk_bytes: Number.isFinite( thread.disk_bytes ) ? thread.disk_bytes : null,
 } )
 
+/** Skill rows for the composer's / menu: `{ name, description, agents }`. */
+const normalize_skills = rows => list( rows ).filter( skill => typeof skill?.name === `string` ).map( skill => ( {
+    name: skill.name,
+    description: text( skill.description ),
+    agents: list( skill.agents ),
+} ) )
+
 /** fleet.json: allowed roots, repos, presets, closed threads, recoverables. */
 export const normalize_fleet = raw => raw ? {
     version: text( raw.version ),
@@ -275,6 +282,11 @@ export const normalize_fleet = raw => raw ? {
         set: setting.set === true,
         on_host: setting.on_host === true,
     } ) ),
+    // Skills (2.64+): the user's own, plus each repo's by repo key
+    skills: {
+        user: normalize_skills( raw.skills?.user ),
+        repos: Object.fromEntries( Object.entries( object( raw.skills?.repos ) ).map( ( [ key, rows ] ) => [ key, normalize_skills( rows ) ] ) ),
+    },
     // Model suggestions per agent (2.50+): Codex's own catalog, newest first
     models: Object.fromEntries( Object.entries( object( raw.models ) )
         .map( ( [ agent, slugs ] ) => [ agent, [ ...new Set( list( slugs ).filter( slug => typeof slug === `string` && MODEL_ID.test( slug ) ) ) ] ] ) ),

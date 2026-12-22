@@ -31,6 +31,7 @@ import { forget_send, get_state, host, recent_sends, refresh_detail, remember_se
 import { snooze_state } from '../../modules/snooze.js'
 import { close_look, close_title } from '../../modules/close_check.js'
 import { answer_question, clear_woke, close, mark_read, merge_branch, rename, resume, set_ready, unsnooze } from '../../modules/actions.js'
+import { skills_for } from '../../modules/skills.js'
 import { merge_powers } from '../../modules/users.js'
 import { note_of } from '../../modules/notes.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
@@ -64,6 +65,7 @@ const Header = styled.header`
     border-top: 3px solid ${ ( { $accent } ) => $accent };
     display: grid;
     gap: 0.25rem;
+    grid-template-columns: minmax(0, 1fr);
     padding: max(0.5rem, env(safe-area-inset-top)) 1rem 0.625rem;
     z-index: 2;
 `
@@ -78,6 +80,20 @@ const TitleRow = styled.div`
     form { display: flex; flex: 1; gap: 0.5rem; min-width: 0; }
     form input { border: 1px solid var(--accent); border-radius: 0.5rem; flex: 1; font-family: 'Montserrat Variable', system-ui, sans-serif; font-size: 1.25rem; min-width: 0; padding: 0.125rem 0.5rem; }
     > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
+
+    /* Phones: Back and every action on the first line, the title below at full width */
+    @media (max-width: 47.99rem) {
+        flex-wrap: wrap;
+        gap: 0.125rem 0.25rem;
+
+        h1, form { flex: 1 0 100%; order: 1; }
+        h1 { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; overflow-wrap: anywhere; white-space: normal; }
+        /* Back left, everything else right; with large text the actions wrap, still on the right */
+        > a:first-child { margin-right: auto; }
+        > div:last-child { flex-shrink: 1; flex-wrap: wrap; gap: 0.25rem; justify-content: flex-end; }
+        /* No room for the word: a dot, the button's name says it */
+        [data-outdated] { background: var(--warning); font-size: 0; height: 0.5rem; min-width: 0; padding: 0; width: 0.5rem; }
+    }
 `
 
 // Terminal, Side chat, Mark read, Archive, Close and ⋯ at the row's end
@@ -734,6 +750,11 @@ export function ThreadView( { thread_id } ) {
     }, [ queue_open, queue_known, queued, set_queue_open ] )
 
     const agent = session?.agent || closed?.agent
+    const repo_key = session?.repo_key || closed?.repo_key
+    const isolated = session ? session.modifiers.includes( `ignore-host-agents-md` ) : closed?.isolated === true
+    const sandbox = session ? session.modifiers.includes( `sandbox` ) : closed?.sandbox === true
+    // The composer is memoized: same list object until the host or the thread changes
+    const skills = useMemo( () => skills_for( model.fleet, { agent, repo_key, isolated, sandbox } ), [ model.fleet?.skills, agent, repo_key, isolated, sandbox ] )
     const agent_name = AGENT_NAMES[ agent ] || agent || `The agent`
     const plan = session?.plan?.length ? session.plan : doc?.plan || EMPTY_ENTRIES
     // The running turn's card: plan step and elapsed time (memoized before early returns so Timeline's React.memo stays effective)
@@ -813,7 +834,7 @@ export function ThreadView( { thread_id } ) {
                         { desktop && <Pill $bare aria-label="Search thread" onClick={ () => set_modal( `search` ) } title="Search thread" type="button"><Search aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { session?.live && <Pill $bare aria-label="Terminal" onClick={ () => set_ui( { terminal: session.session_id, typing: can( session, `typing` ) } ) } title="Terminal" type="button"><SquareTerminal aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { can_report && <Pill $bare aria-label={ report_label } onClick={ open_report } title={ report_label } type="button">
-                            <ReportIcon><BotMessageSquare aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true">Outdated</OutdatedPill> }</ReportIcon>
+                            <ReportIcon><BotMessageSquare aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true" data-outdated>Outdated</OutdatedPill> }</ReportIcon>
                         </Pill> }
                         { /* Phones keep the title readable: Artifacts stays in ⋯ there */ }
                         { artifact_count > 0 && desktop && <Pill $bare aria-label={ `Artifacts (${ artifact_count })` } onClick={ open_artifacts } title="Artifacts" type="button">
@@ -920,6 +941,7 @@ export function ThreadView( { thread_id } ) {
                     history={ history }
                     key={ thread_id }
                     session={ session }
+                    skills={ skills }
                     textarea_ref={ composer_ref }
                     thread_id={ thread_id }
                     title={ heading }
