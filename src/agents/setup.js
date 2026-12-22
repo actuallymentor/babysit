@@ -121,7 +121,9 @@ export const build_claude_settings_tmpfile = ( host_settings_path, {
     let unreadable = false
     if( include_host_preferences && existsSync( host_settings_path ) ) {
         try {
-            settings = JSON.parse( readFileSync( host_settings_path, `utf-8` ) )
+            const parsed = JSON.parse( readFileSync( host_settings_path, `utf-8` ) )
+            if( !parsed || typeof parsed !== `object` || Array.isArray( parsed ) ) throw new Error( `Not a settings object` )
+            settings = parsed
         } catch {
             // Malformed → start fresh, but its deny rules are unknown: no approval hook
             unreadable = true

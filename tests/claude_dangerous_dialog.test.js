@@ -129,12 +129,14 @@ describe.skipIf( !binary )( `installed Claude dialog contract`, () => {
 
 describe( `YOLO monitor approval`, () => {
 
-    const run = async ( { approve = true, input_allowed = () => true, ticks = 4, flash = false, settle = 0 } = {} ) => {
+    const run = async ( { approve = true, input_allowed = () => true, ticks = 4, flash = false, settle = 0, rules = [] } = {} ) => {
         let screen = glob
         let alive = 0
         const sent = []
         await start_monitor( {
-            session_name: `babysit_yolo`, config: { idle_timeout_s: 300 }, rules: [],
+            session_name: `babysit_yolo`, config: { idle_timeout_s: 300 },
+            rules,
+            execute_action_fn: async ( target, action ) => sent.push( [ target, action.text ] ),
             agent: claude, tmux_target: `%7`, approve_dialogs: approve, approval_settle_ms: settle, input_allowed,
             has_session_fn: async () => ++alive <= ticks,
             capture_pane_fn: async () => {
@@ -162,14 +164,17 @@ describe( `YOLO monitor approval`, () => {
         expect( await run( { flash: true } ) ).toEqual( [] )
     } )
 
-    test( `gives the hook time to answer before pressing anything`, async () => {
-        expect( await run( { settle: APPROVAL_SETTLE_MS } ) ).toEqual( [] )
+    test( `gives the hook time to answer: no Enter, no rule text into the dialog`, async () => {
+        const rules = [ { on: { type: `regex`, value: /Do you want to proceed/ }, do: { text: `rule text` }, timeout_s: null, last_fired_at: 0 } ]
+        expect( await run( { settle: APPROVAL_SETTLE_MS, rules } ) ).toEqual( [] )
     } )
 
     test( `tells dialogs apart by their command, not by the clock or queue count`, () => {
         const { key } = find_yolo_dialog( glob )
-        expect( find_yolo_dialog( glob.replace( /\d:\d{2}/, `0:07` ) ).key ).toBe( key )
+        expect( find_yolo_dialog( glob.replace( /request in \d+:\d{2}/, `request in 0:07` ) ).key ).toBe( key )
         expect( find_yolo_dialog( substitution ).key ).not.toBe( key )
+        const clock = time => find_yolo_dialog( shell_c.replace( `sleep example-image`, `rm /tmp/${ time }.log` ) ).key
+        expect( clock( `12:30` ) ).not.toBe( clock( `12:31` ) )
     } )
 
     test( `leaves the prompt for Claude to auto-deny when disabled`, async () => {

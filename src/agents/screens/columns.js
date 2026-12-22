@@ -37,8 +37,13 @@ export const split_cells = ( line, column ) => {
     return [ line.slice( 0, index ), line.slice( index ) ]
 }
 
-// A composer or dialog border: a long rule from the very first cell
-const BORDER = /^[─╌▔]{40,}/
+// A composer or dialog border: a long solid rule from the very first cell (agents
+// indent their transcript). A dialog too tall for the pane leaves only the dashed
+// rules of its command box, which some versions draw narrower
+const BORDERS = [ /^[─▔]{40,}/, /^╌{40,}/ ]
+
+// The conversation keeps a fair share of the pane: a shorter rule is just text
+const MIN_SHARE = 0.4
 
 // The cell between conversation and panel: blank, or a drawn divider
 const GUTTER = /^(?:$|[\s│┃▏▕|])/
@@ -47,7 +52,7 @@ const GUTTER = /^(?:$|[\s│┃▏▕|])/
 const MAX_CROSSING = 0.1
 
 // A panel fills rows; one or two longer lines (a footer, a table) are not a panel
-const MIN_ROWS = 4
+const MIN_ROWS = 3
 
 /**
  * Where the conversation ends when a panel shares the pane, or null.
@@ -61,12 +66,11 @@ const MIN_ROWS = 4
  */
 export const panel_column = lines => {
 
-    const border = lines.findLast( line => BORDER.test( line ) )
-    if( !border ) return null
+    const rule = BORDERS.find( pattern => lines.some( line => pattern.test( line ) ) )
+    if( !rule ) return null
 
-    // The conversation keeps at least half the pane: a shorter rule is just text
-    const column = border.match( BORDER )[ 0 ].length
-    if( column * 2 < Math.max( ...lines.map( cells ) ) ) return null
+    const column = lines.findLast( line => rule.test( line ) ).match( rule )[ 0 ].length
+    if( column < MIN_SHARE * Math.max( ...lines.map( cells ) ) ) return null
 
     const beyond = lines.map( line => split_cells( line, column )[ 1 ] ).filter( rest => rest.trim() )
     if( beyond.length < MIN_ROWS ) return null

@@ -6,6 +6,7 @@ import { send_keys } from '../tmux/send.js'
 import { has_session, kill_session, mark_idle, mark_read, set_agent_status, set_next_turn, set_session_model } from '../tmux/session.js'
 import { model_from_screen } from '../agents/model_screen.js'
 import { screen_view } from '../agents/screen_view.js'
+import { APPROVAL_HOOK_TIMEOUT_S } from '../agents/completion_capture.js'
 import { IdleTracker, evaluate_rule, idle_timeout_for, strip_ansi } from './matcher.js'
 import { execute_action } from './actions.js'
 import { extract_session_id } from '../sessions/extract.js'
@@ -31,9 +32,10 @@ export const DEBOUNCE_MS = 3_000
 
 // Give an answered dialog time to close before judging a fresh one.
 export const APPROVAL_COOLDOWN_MS = 2_000
-// Claude shows a dialog while its PermissionRequest hook runs (5 s timeout). Only
-// one that outlives the hook waits on the pane approver.
-export const APPROVAL_SETTLE_MS = 6_000
+// Claude shows a dialog while its PermissionRequest hook runs. Only one that outlives
+// the hook waits on the pane approver. Stay under ~6 s: then Claude's permission_prompt
+// notification marks the turn blocked
+export const APPROVAL_SETTLE_MS = APPROVAL_HOOK_TIMEOUT_S * 1_000 + 1_000
 
 // A lost login on screen asks for a real check at most this often while the
 // screen keeps showing it
@@ -403,6 +405,7 @@ export const start_monitor = async ( {
                 idle_tracker.reset()
                 watchdog?.restart()
                 approval_ready_at = Date.now() + APPROVAL_COOLDOWN_MS
+                dialog_seen = { key: null, at: 0 }
             }
 
             on_tick?.()
@@ -434,6 +437,8 @@ export const start_monitor = async ( {
                 // Styled, so readiness can tell Claude's dim suggested prompt from a draft
                 raw_output = await capture_pane_fn( agent_target, 5_000, { escapes: true } )
             } catch {
+                // What happened meanwhile is unknown: a dialog starts settling anew
+                dialog_seen = { key: null, at: 0 }
                 if( live_tmux_capture && await session_gone() ) {
                     log.info( `Session ended: ${ session_name }` )
                     write_loop_deadline_fn( `idle` )
@@ -612,10 +617,11 @@ export const start_monitor = async ( {
             if( settled && !action_busy && !control_bridge?.busy && can_type && Date.now() >= approval_ready_at ) {
                 dialog_seen = { key: null, at: 0 }
 
-                // Look once more right before the key: an Enter after the dialog
-                // closed would submit whatever sits in the composer
-                const latest = await capture_pane_fn( agent_target, 5_000, { escapes: true } ).catch( () => `` )
-                if( agent.yolo_dialog( screen_view( agent, strip_ansi( latest ) ) )?.key !== dialog.key ) {
+                // Look once more right before the key: an Enter after the dialog closed would
+                // submit whatever sits in the composer. Input may have a new owner by then too
+                const latest = await capture_pane_fn( agent_target, 5_000 ).catch( () => `` )
+                const taken = action_busy || control_bridge?.busy || !input_allowed() || control_bridge && control_bridge.revision !== control_revision
+                if( taken || agent.yolo_dialog( screen_view( agent, strip_ansi( latest ) ) )?.key !== dialog.key ) {
                     await wait_fn( POLL_INTERVAL_MS )
                     continue
                 }
@@ -674,7 +680,8 @@ export const start_monitor = async ( {
                 continue
             }
 
-            if( action_busy || control_bridge?.busy || !can_type ) {
+            // A dialog YOLO is about to answer takes no rule text, watchdog nudge or queue item
+            if( action_busy || control_bridge?.busy || !can_type || dialog ) {
                 await wait_fn( POLL_INTERVAL_MS )
                 continue
             }

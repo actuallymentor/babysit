@@ -4,6 +4,9 @@ import { build_private_tmpfile } from '../utils/tmpfile.js'
 export const COMPLETION_HELPER_PATH = `/home/node/.babysit-capture/capture.py`
 export const COMPLETION_PLUGIN_PATH = `/home/node/.config/opencode/plugins/babysit-completion.js`
 
+// The YOLO approval hook gets this long; the pane approver waits it out (babysit/monitor.js)
+export const APPROVAL_HOOK_TIMEOUT_S = 3
+
 // Claude hooks feeding message.json, identity.json and events.jsonl
 export const COMPLETION_HOOK_EVENTS = [ `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `Notification` ]
 
@@ -12,7 +15,7 @@ export const COMPLETION_HOOK_EVENTS = [ `SessionStart`, `UserPromptSubmit`, `Sto
 // existing Codex notify arrays without guessing at TOML syntax. The shared
 // state readers ride along (codex_root_rollout).
 export const COMPLETION_HELPER_SOURCE = STATE_READERS + String.raw`
-import json, os, pathlib, subprocess, sys, tempfile, datetime, re, fcntl, time, uuid
+import json, os, pathlib, shlex, subprocess, sys, tempfile, datetime, re, fcntl, time, uuid
 
 
 def root_hook(agent):
@@ -438,28 +441,52 @@ APPROVED_TOOLS = ('Bash', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit')
 OPEN_PERMISSIONS = ('allow', 'defaultMode', 'additionalDirectories')
 
 
-def has_person_rules(settings):
-    if any(value for key, value in (settings.get('permissions') or {}).items() if key not in OPEN_PERMISSIONS):
-        return True
+def person_rule(settings):
+    # What in these settings may be why Claude asks, or None
+    for key, value in (settings.get('permissions') or {}).items():
+        if value and key not in OPEN_PERMISSIONS:
+            return 'permissions.' + key
+    # Guards this hook cannot look into: sandbox limits, plugin hooks, computed policy
+    for key in ('sandbox', 'policyHelper'):
+        if settings.get(key):
+            return key
+    plugins = settings.get('enabledPlugins') or {}
+    if any(plugins.values()) if isinstance(plugins, dict) else plugins:
+        return 'enabledPlugins'
     # A person's own guard hooks may ask or deny; ours must not answer for them
     hooks = settings.get('hooks') or {}
-    commands = [hook.get('command', '') for entry in hooks.get('PermissionRequest') or [] for hook in entry.get('hooks') or []]
-    return bool(hooks.get('PreToolUse')) or any(not command.replace("'", '').endswith('capture.py approve') for command in commands)
+    if hooks.get('PreToolUse'):
+        return 'hooks.PreToolUse'
+    for entry in hooks.get('PermissionRequest') or []:
+        for hook in entry.get('hooks') or []:
+            if shlex.split(hook.get('command') or '')[1:] != [sys.argv[0], 'approve']:
+                return 'hooks.PermissionRequest'
+    return None
+
+
+def worktree_settings(folder):
+    # A git worktree shares settings.local.json with its main checkout
+    if not (folder / '.git').is_file():
+        return []
+    common = subprocess.run(['git', '-C', str(folder), 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+                            capture_output=True, text=True, check=True, timeout=2).stdout.strip()
+    return [pathlib.Path(common).parent / '.claude/settings.local.json']
 
 
 def person_rules(payload):
     # A hook is not told WHY Claude asks, and one reason is a rule somebody
     # wrote. With any in play the pane approver decides: it reads the reason
-    # off the dialog. Raises on unreadable settings (= not approved).
+    # off the dialog. Returns where the rule lives; raises on unreadable
+    # settings (= not approved).
     config = pathlib.Path(os.environ.get('CLAUDE_CONFIG_DIR') or '~/.claude').expanduser()
     files = [config / 'settings.json', config / 'remote-settings.json']
     for folder in filter(None, (os.environ.get('CLAUDE_PROJECT_DIR'), payload.get('cwd'))):
         for parent in (pathlib.Path(folder), *pathlib.Path(folder).parents):
-            files += [parent / '.claude/settings.json', parent / '.claude/settings.local.json']
+            files += [parent / '.claude/settings.json', parent / '.claude/settings.local.json', *worktree_settings(parent)]
     for managed in filter(None, ('/etc/claude-code', os.environ.get('CLAUDE_CODE_MANAGED_SETTINGS_PATH'))):
         managed = pathlib.Path(managed)
         files += [managed] if managed.is_file() else [managed / 'managed-settings.json', *managed.glob('managed-settings.d/*.json')]
-    settings = [json.loads(file.read_text()) for file in files if file.exists()]
+    settings = [(str(file), json.loads(file.read_text())) for file in files if file.exists()]
 
     # Launch flags add rules too: --settings takes a file (which must exist) or inline JSON
     root = pathlib.Path('/proc', os.environ['BABYSIT_COMPLETION_ROOT_PID'])
@@ -467,13 +494,17 @@ def person_rules(payload):
     options = arguments[:arguments.index('--')] if '--' in arguments else arguments
     for index, argument in enumerate(options):
         flag, inline, value = argument.partition('=')
-        if flag in ('--disallowedTools', '--disallowed-tools'):
-            return True
+        if flag in ('--disallowedTools', '--disallowed-tools', '--plugin-dir', '--plugin-url', '--agents'):
+            return flag
         if flag == '--settings':
             value = value if inline else options[index + 1]
             text = value if value.lstrip().startswith('{') else (root / 'cwd').resolve().joinpath(value).read_text()
-            settings.append(json.loads(text))
-    return any(map(has_person_rules, settings))
+            settings.append((flag, json.loads(text)))
+    for source, values in settings:
+        rule = person_rule(values)
+        if rule:
+            return rule + ' in ' + source
+    return None
 
 
 def approve(payload):
@@ -482,12 +513,18 @@ def approve(payload):
     if payload.get('hook_event_name') != 'PermissionRequest' or payload.get('permission_mode') != 'bypassPermissions':
         return
     tool = payload.get('tool_name')
-    if tool not in APPROVED_TOOLS or not root_hook('claude') or person_rules(payload):
+    if tool not in APPROVED_TOOLS or not root_hook('claude'):
         return
-    print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PermissionRequest', 'decision': {'behavior': 'allow'}}}), flush=True)
-    # Trace for the monitor log; the command itself stays in Claude's transcript
+    rule = person_rules(payload)
+    if not rule:
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PermissionRequest', 'decision': {'behavior': 'allow'}}}), flush=True)
+
+    # Trace for the monitor log, on one line whatever the model wrote
+    request = payload.get('tool_input') or {}
+    subject = str(request.get('command') or request.get('file_path') or request.get('notebook_path') or '')
+    text = 'left ' + tool + ' to the screen: ' + rule if rule else 'allowed ' + tool + ': ' + subject
     lock = lock_capture()
-    append_event('prompt_approved', 'claude', message=(tool + ': ' + str((payload.get('tool_input') or {}).get('description') or ''))[:200])
+    append_event('prompt_answered', 'claude', message=re.sub(r'[\x00-\x1f\x7f-\x9f]+', ' ', text)[:240])
     lock.close()
 
 
@@ -631,7 +668,7 @@ const hook_quote = value => /^[a-zA-Z0-9_=:./@%+,-]+$/.test( value ) ? value : `
  */
 export const add_completion_hooks = ( settings, agent, { python = `python3`, helper = COMPLETION_HELPER_PATH, approve_prompts = false } = {} ) => {
 
-    const hook_for = mode => ( { hooks: [ { type: `command`, command: [ python, helper, mode ].map( hook_quote ).join( ` ` ), timeout: 5 } ] } )
+    const hook_for = ( mode, timeout = 5 ) => ( { hooks: [ { type: `command`, command: [ python, helper, mode ].map( hook_quote ).join( ` ` ), timeout } ] } )
     const hook = hook_for( agent )
     settings.hooks = { ...settings.hooks }
 
@@ -643,7 +680,7 @@ export const add_completion_hooks = ( settings, agent, { python = `python3`, hel
 
     // YOLO, layout-proof: Claude asks this hook before it draws a dialog. The pane
     // approver (find_yolo_dialog) stays for prompts the hook leaves alone
-    if( approve_prompts ) settings.hooks.PermissionRequest = [ ...settings.hooks.PermissionRequest || [], hook_for( `approve` ) ]
+    if( approve_prompts ) settings.hooks.PermissionRequest = [ ...settings.hooks.PermissionRequest || [], hook_for( `approve`, APPROVAL_HOOK_TIMEOUT_S ) ]
 
     return settings
 

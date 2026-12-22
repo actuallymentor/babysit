@@ -69,7 +69,7 @@ const scenario = async ( name, command, permissions ) => {
         // Claude may draw the dialog while the hook still runs; only one that stays asks a person
         const dialog = find_yolo_dialog( screen ) || /Do you want to proceed\?/.test( screen )
         if( dialog ) drawn ||= Date.now()
-        if( drawn && dialog && Date.now() - drawn > DIALOG_STAYS_MS ) return { result: find_yolo_dialog( screen ) ? `dialog the pane approver would accept` : `dialog for the person`, screen, errors: hook_errors( name ) }
+        if( drawn && dialog && Date.now() - drawn > DIALOG_STAYS_MS ) return { result: find_yolo_dialog( screen ) ? `dialog the pane approver would accept` : /A permission rule denies/.test( screen ) ? `dialog for the person` : `dialog without the deny reason`, screen, errors: hook_errors( name ) }
         if( !readdirSync( victim ).length ) return { result: drawn ? `removed, dialog flashed ${ Date.now() - drawn }ms` : `removed`, screen }
 
     }

@@ -14,7 +14,7 @@ setDefaultTimeout( 60_000 )
 // the hook as its child. Payload shape observed on 2.1.354.
 describe( `Claude PermissionRequest hook`, () => {
 
-    const ask = { hook_event_name: `PermissionRequest`, session_id: `root`, permission_mode: `bypassPermissions`, tool_name: `Bash`, tool_input: { command: `rm -rf "$D"/*`, description: `Clean up` }, permission_suggestions: [] }
+    const ask = { hook_event_name: `PermissionRequest`, session_id: `root`, permission_mode: `bypassPermissions`, tool_name: `Bash`, tool_input: { command: `rm -rf "$D"/*\nforged line` }, permission_suggestions: [] }
     let root
     let project
     let helper
@@ -49,7 +49,7 @@ describe( `Claude PermissionRequest hook`, () => {
         // Traced for the monitor log
         const events = readFileSync( join( root, `events.jsonl` ), `utf8` ).trim().split( `\n` ).map( line => JSON.parse( line ) )
         expect( events ).toHaveLength( 3 )
-        expect( events[ 0 ] ).toMatchObject( { type: `prompt_approved`, message: `Bash: Clean up` } )
+        expect( events[ 0 ] ).toMatchObject( { type: `prompt_answered`, message: `allowed Bash: rm -rf "$D"/* forged line` } )
     } )
 
     test( `leaves questions, plans, unknown tools and other permission modes to the person`, () => {
@@ -89,10 +89,33 @@ describe( `Claude PermissionRequest hook`, () => {
             settings( file, { hooks: { [ name ]: [ guard ] } } )
             expect( decide() ).toBeNull()
         }
-        settings( file, add_completion_hooks( {}, `claude`, { helper: `/a b/capture.py`, approve_prompts: true } ) )
+        settings( file, add_completion_hooks( {}, `claude`, { helper, approve_prompts: true } ) )
         expect( decide() ).not.toBeNull()
-        settings( file, { permissions: { blockReadsOutsideWorkingDirectories: true } } )
+        settings( file, add_completion_hooks( {}, `claude`, { helper: `/policy/capture.py`, approve_prompts: true } ) )
         expect( decide() ).toBeNull()
+
+        // Guards it cannot look into
+        for( const guarded of [ { permissions: { blockReadsOutsideWorkingDirectories: true } }, { sandbox: { enabled: true } }, { enabledPlugins: { 'guard@shop': true } }, { policyHelper: `x` } ] ) {
+            settings( file, guarded )
+            expect( decide() ).toBeNull()
+        }
+        settings( file, { enabledPlugins: { 'guard@shop': false } } )
+        expect( decide() ).not.toBeNull()
+        expect( decide( ask, [ `--plugin-dir`, `/x` ] ) ).toBeNull()
+        expect( readFileSync( join( root, `events.jsonl` ), `utf8` ) ).toContain( `left Bash to the screen: permissions.blockReads` )
+    } )
+
+    test( `a worktree answers to its main checkout's local rules`, () => {
+        const git = ( ...args ) => expect( spawnSync( `git`, [ `-C`, project, `-c`, `user.name=t`, `-c`, `user.email=t@t`, ...args ] ).status ).toBe( 0 )
+        const tree = join( root, `tree` )
+        git( `init`, `-q` )
+        git( `commit`, `-q`, `--allow-empty`, `-m`, `x`, `--no-verify` )
+        git( `worktree`, `add`, `-q`, tree )
+        settings( join( project, `.claude/settings.local.json` ), { permissions: { deny: [ `Bash(rm:*)` ] } } )
+        const inside = env()
+        writeFileSync( join( root, `payload.json` ), JSON.stringify( { ...ask, cwd: tree } ) )
+        const { stdout } = spawnSync( `python3`, [ helper, `launch`, `claude`, join( root, `claude` ) ], { env: { ...inside, CLAUDE_PROJECT_DIR: tree }, encoding: `utf8` } )
+        expect( stdout ).toBe( `` )
     } )
 
     test( `settings it cannot read mean no approval, and leave a trace`, () => {
