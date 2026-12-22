@@ -915,13 +915,13 @@ try {
         // The ask made with the page offers it
         assert.match( await text_of( page, `[aria-label="Note from the agent"]` ), /Open page/ )
 
-        // Open is a new tab by default; Open here is the in-app viewer
+        // Open is a new tab by default (an answer page's is the viewer, whole-tab); Open here is the in-app viewer
         const tab = await page.$eval( `${ card } a[target="_blank"]`, link => [ link.textContent, link.getAttribute( `href` ), link.rel ] )
-        assert.deepEqual( tab, [ `Open`, `/a/${ PAGE }/`, `noopener` ] )
+        assert.deepEqual( tab, [ `Open`, `/artifact/${ PAGE }`, `noopener` ] )
         const opened = new Promise( resolve => browser.once( `targetcreated`, resolve ) )
         await page.click( `${ card } a[target="_blank"]` )
         const target = await opened
-        assert.match( target.url(), new RegExp( `/a/${ PAGE }/` ) )
+        assert.match( target.url(), new RegExp( `/artifact/${ PAGE }$` ) )
         await ( await target.page() )?.close()
         assert.ok( !await page.$( `dialog[open][aria-label="Density options"]` ), `Open leaves the in-app viewer shut` )
         await page.click( `${ card } [aria-label="Open here"]` )
@@ -976,6 +976,44 @@ try {
         await no_dialog( `Density options` )
     } )
 
+    await step( `artifacts: an answer page in its own tab submits too, from the link the CLI prints`, async () => {
+        const tab = await browser.newPage()
+        tab.on( `pageerror`, error => errors.push( error.message ) )
+        await tab.setViewport( { width: 1280, height: 820 } )
+        await tab.goto( `${ fixture.origin }/a/${ PAGE }/`, { waitUntil: `networkidle2` } )
+
+        // The whole tab is the viewer: its own address and title, no sidebar or sheet
+        assert.equal( new URL( tab.url() ).pathname, `/artifact/${ PAGE }` )
+        const frame_element = await tab.waitForSelector( `[data-own-tab] iframe` )
+        assert.equal( await tab.title(), `Density options` )
+        assert.equal( await tab.$( `[data-sidebar], dialog[open], [data-own-tab] [aria-label="New tab"]` ), null )
+        assert.doesNotMatch( await frame_element.evaluate( frame => frame.getAttribute( `sandbox` ) ), /allow-same-origin/ )
+
+        const frame = await frame_element.contentFrame()
+        await ( await frame.waitForSelector( `#pick-b` ) ).click()
+        await tab.waitForSelector( `[aria-label="Answers ready"] [data-submit]` )
+
+        // App shortcuts are off: `e` would leave the page and drop the answers
+        await tab.focus( `[data-submit]` )
+        await tab.keyboard.press( `e` )
+        assert.equal( new URL( tab.url() ).pathname, `/artifact/${ PAGE }` )
+
+        await tab.click( `[data-submit]` )
+        assert.deepEqual( JSON.parse( await text_of( tab, `[data-code]` ) ), { pick: `B` } )
+        await tab.click( `[data-confirm]` )
+        const submit = await posted( request => request.body?.kind === `artifact` && request.body.op === `submit` )
+        assert.deepEqual( { artifact_id: submit.body.artifact_id, payload: submit.body.payload }, { artifact_id: PAGE, payload: { pick: `B` } } )
+        await tab.waitForSelector( `[aria-label="Answers submitted"]` )
+
+        // A reload keeps the page; an unknown one says so
+        await tab.reload( { waitUntil: `networkidle2` } )
+        await tab.waitForSelector( `[data-own-tab] iframe` )
+        await tab.goto( `${ fixture.origin }/artifact/${ `0`.repeat( 32 ) }`, { waitUntil: `networkidle2` } )
+        await tab.waitForFunction( () => /was deleted, or isn't published yet/.test( document.body.textContent ) )
+        await tab.close()
+        await page.bringToFront()
+    } )
+
     await step( `artifacts: header pill + ⋯ list the thread's artifacts, newest first; Delete confirms and posts`, async () => {
         await go( page, `/t/th-ask` )
         await click_menu( page, `[aria-label="Thread actions"]` )
@@ -986,7 +1024,7 @@ try {
         const rows = await page.$$eval( `dialog[open][aria-label="Artifacts"] li[data-artifact]`, items => items.map( item => [ item.dataset.artifact, item.querySelector( `[data-status]` )?.textContent || `` ] ) )
         assert.deepEqual( rows, [ [ PAGE, `Answers wanted` ], [ CSV, `Public` ], [ FOLDER, `` ] ] )
         const tab = await page.$eval( `dialog[open] li[data-artifact="${ PAGE }"] a[target="_blank"]`, link => [ link.getAttribute( `href` ), link.rel ] )
-        assert.deepEqual( tab, [ `/a/${ PAGE }/`, `noopener` ] )
+        assert.deepEqual( tab, [ `/artifact/${ PAGE }`, `noopener` ] )
 
         await page.click( `dialog[open] li[data-artifact="${ CSV }"] [aria-label="Delete"]` )
         await page.waitForSelector( `[data-confirm]` )

@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { Navigate, Route, Routes as RouterRoutes, useParams } from 'react-router-dom'
 import { ApiDocsPage } from '../components/pages/ApiDocsPage.jsx'
 import { BoardPage } from '../components/pages/BoardPage.jsx'
+import { ArtifactTab } from '../components/organisms/Artifacts.jsx'
 import { ThreadList } from '../components/organisms/ThreadList.jsx'
 import { ThreadView } from '../components/organisms/ThreadView.jsx'
 import { set_ui } from '../modules/store.js'
@@ -12,6 +13,12 @@ import { use_desktop } from '../hooks/use_media.js'
 const ThreadRoute = () => {
     const { thread_id } = useParams()
     return <ThreadView key={ thread_id } thread_id={ thread_id } />
+}
+
+// An artifact filling its own tab; Shell drops the app's chrome here
+const ArtifactRoute = () => {
+    const { artifact_id } = useParams()
+    return <ArtifactTab artifact_id={ artifact_id } key={ artifact_id } />
 }
 
 // Old deep links named the session; send them to its thread
@@ -41,6 +48,7 @@ export function Routes() {
         <Route element={ <BoardPage /> } path="/" />
         <Route element={ <ThreadsRoute /> } path="/threads" />
         <Route element={ <ThreadRoute /> } path="/t/:thread_id" />
+        <Route element={ <ArtifactRoute /> } path="/artifact/:artifact_id" />
         <Route element={ <LegacySessionRoute /> } path="/sessions/:session_id" />
         <Route element={ <AboutRoute /> } path="/about" />
         <Route element={ <ApiDocsPage /> } path="/api-docs" />

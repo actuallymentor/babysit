@@ -1199,12 +1199,17 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
     }
 
     // /a/<id>/… → 302 to a "viewkey" URL, which serves the file (cookie required throughout)
-    const serve_artifact = ( url, authed, response ) => {
+    const serve_artifact = ( url, authed, request, response ) => {
         const [ , id, rest = `` ] = url.pathname.match( /^\/a\/([0-9a-f]{32})(?:\/(.*))?$/ ) || []
         const artifact = id && fixture.state.artifacts.find( candidate => candidate.id === id )
         if( !authed ) return send_artifact( response, 401, `Log in to Babysit to view this`, `401.txt` )
         if( !artifact ) return send_artifact( response, 404, `Not found`, `404.txt` )
         if( !artifact.serving ) return send_artifact( response, 410, `This thread is closed. Resume it to view.`, `410.txt` )
+        // An --ask page as its own tab opens in the app's viewer, as the companion does
+        if( artifact.ask_id && [ ``, artifact.entry ].includes( rest ) && request.headers[ `sec-fetch-dest` ] === `document` && !url.searchParams.has( `download` ) ) {
+            response.writeHead( 302, { ...ARTIFACT_HEADERS, Location: `/artifact/${ id }` } )
+            return response.end()
+        }
         if( !rest.startsWith( `~fixture/` ) ) {
             response.writeHead( 302, { ...ARTIFACT_HEADERS, Location: `/a/${ id }/~fixture/${ rest || artifact.entry.split( `/` ).map( encodeURIComponent ).join( `/` ) }${ url.search }` } )
             return response.end()
@@ -1456,7 +1461,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
             }
 
             // Artifacts: handled before the app, with their own sandbox headers
-            if( pathname.startsWith( `/a/` ) ) return serve_artifact( new URL( request.url, `http://localhost` ), authed, response )
+            if( pathname.startsWith( `/a/` ) ) return serve_artifact( new URL( request.url, `http://localhost` ), authed, request, response )
             if( pathname.startsWith( `/p/` ) ) return serve_public( new URL( request.url, `http://localhost` ), response )
 
             if( pathname.startsWith( `/api/` ) ) {

@@ -191,6 +191,14 @@ const Tabs = styled.nav`
     ${ Count } { left: calc(50% + 0.375rem); position: absolute; top: 0.5rem; }
 `
 
+// An artifact in its own tab: the whole window, clear of the notch and home bar
+const Solo = styled.main`
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+`
+
 const PhoneMain = styled.main`
     min-height: 0;
     overflow-y: ${ ( { $thread } ) => $thread ? `hidden` : `auto` };
@@ -231,13 +239,16 @@ function PhoneGear( { open_settings } ) {
  * to a rail of section icons, beside the routed view. The logo leads to the
  * Board (home) and carries the needs count. Phone: top bar with the gear,
  * routed view, and bottom icon tabs (Board · Threads · New), hidden inside
- * a thread. Settings open as one modal from either gear.
+ * a thread. An artifact in its own tab gets no chrome at all. Settings open as one modal from either gear.
  * @param {Object} props
  * @param {Object} props.menu - Props for Settings (reading, install, logout, …)
  */
 export function Shell( { menu, children } ) {
 
-    use_app_signals()
+    const artifact_id = useMatch( `/artifact/:artifact_id` )?.params.artifact_id
+    const artifact_title = use_store( state => artifact_id ? select_model( state ).artifacts.find( ( { id } ) => id === artifact_id )?.title : null )
+
+    use_app_signals( artifact_title )
     use_shortcuts()
     use_snooze_wake()
 
@@ -264,6 +275,15 @@ export function Shell( { menu, children } ) {
     useEffect( () => {
         if( rail_showing ) set_ui( { search: false, query: `` } )
     }, [ rail_showing ] )
+
+    // Overlays stay: Submit, Delete and Make public confirm through them
+    if( artifact_id ) return <>
+        <Solo>
+            <StaleBar />
+            { children }
+        </Solo>
+        <Overlays />
+    </>
 
     if( desktop ) return <Desktop $rail={ rail }>
         <Sidebar aria-label="Threads" data-sidebar>

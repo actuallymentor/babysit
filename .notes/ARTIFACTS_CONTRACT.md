@@ -61,6 +61,7 @@ The companion authorises `/a/<id>/…` only if `artifacts[].id === id && serving
 ## Web server routes (companion)
 - `/a/<id>` → 301 `/a/<id>/` (relative Location).
 - `/a/<id>/<path>`: cookie session required (read or write role). If authorised → 302 to `/a/<id>/~<viewkey>/<path or entry>`.
+- `/a/<id>/` or its entry, with a session, `Sec-Fetch-Dest: document`, `ask_id` set, no `?download` → 302 `/artifact/<id>` (SPA route: viewer as a whole tab; its iframe loads `/a/<id>/` with dest `iframe`, so no loop).
 - `/a/<id>/~<viewkey>/<path>`: viewkey valid → serve. HTML documents (`.html`) ALSO need the cookie. Expired/invalid key: HTML/navigation → 302 `/a/<id>/<path>`; else 401.
 - `?download` on any file → `Content-Disposition: attachment`.
 - viewkey = `<family>.<exp_base36>.<hmac_b64url>`, HMAC-SHA256(per-process random secret, `id|family|access_id|exp`), exp = min(12 h, session expiry). Valid only while the family isn't revoked and the access id is current. Top-level names starting with `~` are reserved (rejected at publish).
