@@ -61,6 +61,8 @@ const ViewPanel = styled.div`
 const Section = styled.section`
     display: grid;
     gap: 0.125rem;
+    /* Columns that can shrink: a long group title truncates instead of widening the list */
+    grid-template-columns: minmax(0, 1fr);
 
     > h2, > details > summary {
         align-items: center;
@@ -83,7 +85,7 @@ const Section = styled.section`
     > details > summary > small { color: var(--muted); font-size: 0.75rem; font-weight: 600; letter-spacing: 0; margin-left: auto; text-transform: none; }
     > details > summary > small + svg:last-child { margin-left: 0.25rem; }
     > details[open] > summary > svg:last-child { transform: none; }
-    ul { display: grid; gap: 0.125rem; margin: 0; padding: 0; }
+    ul { display: grid; gap: 0.125rem; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; }
 `
 
 // Sections with view tools keep their heading right above the list; tools sit in the corner

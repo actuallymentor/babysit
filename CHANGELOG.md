@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.63.1 — 2026-12-22
+
+The thread list no longer runs off the screen on phones. Web 0.88.1.
+
+### Fixed
+- Web: a thread group with a long title (its first prompt, up to 80 characters) no longer widens the whole thread list, which cut off every row and scrolled sideways. The title now ends in "…". Also fixes the sidebar on tablets, on phones in landscape and with larger text, and the collapsed sidebar's flyouts
+- Web: Board cards keep their full height on a phone in landscape instead of being squashed into slivers
+
 ## 2.63.0 — 2026-12-21
 
 Set the Artificial Analysis key from Babysit Web, and colleagues get git identity defaults that a granted host value overrides.
