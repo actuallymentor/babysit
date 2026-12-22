@@ -339,7 +339,7 @@ describe( `babysit artifact round trip`, () => {
         const message = await cli( [ `site`, `--title`, `Pick a plan`, `--ask` ] )
         expect( message ).toMatch( /^Published "Pick a plan" \(2 files, 27 B\)\. Open it in Babysit Web → this thread → Artifacts\./ )
         const [ artifact ] = read_artifact_index( world.stores.artifacts ).artifacts
-        expect( message ).toContain( `Link: /a/${ artifact.id }/` )
+        expect( message ).toContain( `Link: /?artifact=${ artifact.id }` )
         expect( message ).toContain( `babysit artifact answers ${ artifact.id }` )
         expect( artifact ).toMatchObject( { thread_id: `t1`, title: `Pick a plan`, kind: `site`, entry: `index.html`, source: `/site`, bytes: 27, files: [ { path: `assets/app.js`, size: 16 }, { path: `index.html`, size: 11 } ] } )
         expect( artifact.version ).toMatch( /^[0-9a-f]{64}$/ )

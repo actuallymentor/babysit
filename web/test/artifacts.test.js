@@ -12,6 +12,7 @@ import { create_app } from '../server/app.js'
 const SITE = `a`.repeat( 32 )
 const CLOSED = `b`.repeat( 32 )
 const OTHER = `c`.repeat( 32 )
+const ASK = `5`.repeat( 32 )
 const PUBLIC_SITE = `d`.repeat( 32 )
 const PUBLIC_EXPIRED = `e`.repeat( 32 )
 const PUBLIC_FILES = `f`.repeat( 32 )
@@ -66,6 +67,7 @@ const start_server = async () => {
     symlinkSync( join( fixture, `outside.txt` ), join( state_dir, `artifacts`, SITE, `link.txt` ) )
     mkdirSync( join( state_dir, `artifacts`, SITE, `dir.txt` ) )
     write( join( state_dir, `artifacts`, OTHER, `index.html` ), `<p>other</p>` )
+    for( const path of [ `index.html`, `more.html` ] ) write( join( state_dir, `artifacts`, ASK, path ), `<p>ask</p>` )
     write( join( state_dir, `artifacts`, CLOSED, `index.html` ), `<p>closed</p>` )
 
     // Public snapshots
@@ -80,6 +82,7 @@ const start_server = async () => {
         artifacts: [
             artifact_entry( SITE, { files: site_files } ),
             artifact_entry( OTHER, { files: listing( { 'index.html': `x` } ) } ),
+            artifact_entry( ASK, { files: listing( { 'index.html': `x`, 'more.html': `x` } ), ask_id: `ask-1`, answers: `waiting` } ),
             artifact_entry( CLOSED, { files: listing( { 'index.html': `x` } ), serving: false } ),
         ],
         public: [
@@ -319,6 +322,41 @@ test( `view keys: valid, tampered, expired, wrong id, logout, rotation`, async (
     }
 } )
 
+test( `an answer page opened as its own tab goes to the app's viewer`, async () => {
+    const server = await start_server()
+    const Cookie = cookie_header( await server.login() )
+    const open = ( path, destination, headers = { Cookie } ) => server.get( path, { headers: { ...headers, ...destination && { 'Sec-Fetch-Dest': destination } } } )
+
+    try {
+        // Top-level, by its link or its entry: the viewer, still under artifact headers
+        for( const path of [ `/a/${ ASK }/`, `/a/${ ASK }/index.html` ] ) {
+            const tab = await open( path, `document` )
+            assert.equal( tab.status, 302 )
+            assert.equal( tab.headers.location, `/?artifact=${ ASK }` )
+            assert_artifact_headers( tab, path )
+        }
+
+        // The viewer's frame gets the page itself (no loop); so do browsers without Sec-Fetch-*
+        for( const destination of [ `iframe`, null ] ) assert.match( ( await open( `/a/${ ASK }/`, destination ) ).headers.location, /^\/a\/5{32}\/~.*\/index\.html$/ )
+
+        // Its view-key address (an old tab reloaded, the frame opened in a new tab) goes there too, once logged in
+        const { location: keyed } = ( await open( `/a/${ ASK }/`, `iframe` ) ).headers
+        assert.equal( ( await open( keyed, `document` ) ).headers.location, `/?artifact=${ ASK }` )
+        assert.equal( ( await open( keyed, `iframe` ) ).status, 200 )
+        assert.equal( ( await open( keyed, `document`, {} ) ).headers.location, `/a/${ ASK }/index.html` )
+
+        // Downloads, deeper pages and pages without answers open as before
+        assert.match( ( await open( `/a/${ ASK }/index.html?download`, `document` ) ).headers.location, /\/~.*\?download$/ )
+        assert.match( ( await open( `/a/${ ASK }/more.html`, `document` ) ).headers.location, /\/~.*\/more\.html$/ )
+        assert.match( ( await open( `/a/${ SITE }/`, `document` ) ).headers.location, /\/~.*\/index\.html$/ )
+
+        // Logged out: the login page first, nothing about the artifact
+        assert.equal( ( await open( `/a/${ ASK }/`, `document`, {} ) ).status, 401 )
+    } finally {
+        server.stop()
+    }
+} )
+
 test( `Bearer read keys download files, never render pages`, async () => {
     const server = await start_server()
 
@@ -503,7 +541,7 @@ test( `/api/artifacts serves the host index`, async () => {
         const response = await fetch( `${ server.origin }/api/artifacts`, { headers: { Cookie: cookie } } )
         assert.equal( response.status, 200 )
         const document = await response.json()
-        assert.equal( document.artifacts.length, 3 )
+        assert.equal( document.artifacts.length, 4 )
     } finally {
         server.stop()
     }

@@ -230,7 +230,8 @@ export const create_artifact_handler = ( session, { thread_id, on_publish = () =
     const origin = public_origin( env, bridge_dir )
     return [
         `Published "${ title }" (${ plural( tree.files.length, `file` ) }, ${ format_bytes( tree.bytes ) }). Open it in Babysit Web → this thread → Artifacts.`,
-        `Link: ${ origin || `` }/a/${ id }/`,
+        // An answer page opens in the viewer: on its own it has nothing to submit through
+        `Link: ${ origin || `` }${ ask ? `/?artifact=${ id }` : `/a/${ id }/` }`,
         ...replaced.length ? [ `Replaced the previous version of ${ source }.` ] : [],
         ...ask ? [ `Answers: babysit artifact answers ${ id } (you will be told when they arrive)` ] : [],
     ].join( `\n` )

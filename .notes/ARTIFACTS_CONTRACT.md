@@ -47,7 +47,7 @@ The companion authorises `/a/<id>/…` only if `artifacts[].id === id && serving
 
 ## CLI (in-session; works in container `bin.mjs` and host mode `src/cli/main.js`)
 - `babysit artifact <path> [--title T] [--ask]` → prints
-  `Published "<title>" (…). Open it in Babysit Web → this thread → Artifacts.` + `Link: <origin>/a/<id>/`. Origin = host env `BABYSIT_WEB_PUBLIC_ORIGIN` when set (fails closed: malformed → relative), else `requests/origin.json` `{ origin }` that the companion writes at startup from its own `BABYSIT_WEB_PUBLIC_ORIGIN` (temp + rename; removed when unset and on clean shutdown; host reads it via `read_private_file`, ≤1 KiB, must parse to an http(s) origin; not counted in the request queue cap). Neither → relative `/a/<id>/`.
+  `Published "<title>" (…). Open it in Babysit Web → this thread → Artifacts.` + `Link: <origin>/a/<id>/` (`--ask`: `<origin>/?artifact=<id>`). Origin = host env `BABYSIT_WEB_PUBLIC_ORIGIN` when set (fails closed: malformed → relative), else `requests/origin.json` `{ origin }` that the companion writes at startup from its own `BABYSIT_WEB_PUBLIC_ORIGIN` (temp + rename; removed when unset and on clean shutdown; host reads it via `read_private_file`, ≤1 KiB, must parse to an http(s) origin; not counted in the request queue cap). Neither → relative `/a/<id>/`.
   - Republish of the same absolute `source` path in the same thread → new id, old artifact deleted (latest only), old ask dismissed.
   - `--ask`: creates an ask in the asks store (`text: "Answer the page: <title>"`, `artifact_id: <id>`), so Needs you + the ask card + idle delivery reuse the asks pipeline.
 - `babysit artifact answers [id]` → JSON `{ id, title, status: 'waiting'|'submitted'|'none', payload|null, submitted_at|null }`. No id = newest `--ask` artifact of this thread.
@@ -61,6 +61,7 @@ The companion authorises `/a/<id>/…` only if `artifacts[].id === id && serving
 ## Web server routes (companion)
 - `/a/<id>` → 301 `/a/<id>/` (relative Location).
 - `/a/<id>/<path>`: cookie session required (read or write role). If authorised → 302 to `/a/<id>/~<viewkey>/<path or entry>`.
+- `/a/<id>/` or its entry, with a session, `Sec-Fetch-Dest: document`, `ask_id` set, no `?download` → 302 `/?artifact=<id>` (what the CLI prints for `--ask` too; the SPA turns it into `/artifact/<id>`, the viewer as a whole tab. Older cached apps open their sheet; its iframe loads `/a/<id>/` with dest `iframe`, so no loop).
 - `/a/<id>/~<viewkey>/<path>`: viewkey valid → serve. HTML documents (`.html`) ALSO need the cookie. Expired/invalid key: HTML/navigation → 302 `/a/<id>/<path>`; else 401.
 - `?download` on any file → `Content-Disposition: attachment`.
 - viewkey = `<family>.<exp_base36>.<hmac_b64url>`, HMAC-SHA256(per-process random secret, `id|family|access_id|exp`), exp = min(12 h, session expiry). Valid only while the family isn't revoked and the access id is current. Top-level names starting with `~` are reserved (rejected at publish).
