@@ -224,7 +224,7 @@ describe( `publisher`, () => {
         expect( fleet.presets[0].path ).toBeUndefined()
         expect( fleet.history ).toEqual( [ {
             thread_id: `done-1`, owner: `admin`, ready_to_merge: false, name: `Finished`, agent: `codex`, repo_key: repo_key_for( `/code/lib` ), directory: `code/lib`, workspace_kind: `folder`,
-                isolated: false,
+            isolated: false, sandbox: false,
             closed_at: `2026-11-29T12:00:00.000Z`, summary: `Shipped the parser`, group: null, launches: [ `done-1` ],
             queue: { count: 0, paused: false, uncertain: 0, rev: 0 },
             archived: null, disk_bytes: null,

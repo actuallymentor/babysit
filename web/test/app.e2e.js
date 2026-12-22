@@ -1854,6 +1854,15 @@ try {
         assert.equal( await value(), `/test ` )
         assert.equal( await tab.$( `#slash-menu` ), null )
 
+        // Holding Enter picks once and never goes on to send
+        await type( `/te` )
+        await tab.keyboard.down( `Enter` )
+        await tab.keyboard.down( `Enter` )
+        await tab.keyboard.up( `Enter` )
+        assert.equal( await value(), `/test ` )
+        await wait( 200 )
+        assert.equal( sent(), 0 )
+
         // Escape closes the menu only; other /commands never open it
         await type( `/co` )
         assert.deepEqual( await names(), [ `council` ] )
@@ -1905,7 +1914,7 @@ try {
     await step( `phone: / menu fits, the thread title has its own line, Settings shows every section`, async () => {
         const phone = await open_page( { width: 360, height: 740, mobile: true } )
         await go( phone, `/t/th-ask` )
-        await phone.waitForSelector( `header h1` )
+        await phone.waitForSelector( `header [aria-label="Rename thread"]` )
         const line = await phone.evaluate( () => {
             const box = selector => document.querySelector( selector ).getBoundingClientRect()
             return { title: box( `header h1` ).toJSON(), back: box( `[aria-label="Back to threads"]` ).toJSON(), rename: box( `[aria-label="Rename thread"]` ).toJSON(), wide: document.documentElement.scrollWidth }
@@ -1914,7 +1923,7 @@ try {
         // Every action shares Back's line
         const tops = await phone.$$eval( `header [aria-label="Rename thread"], header [aria-label="Rename thread"] ~ div button`, buttons => buttons.map( button => Math.round( button.getBoundingClientRect().top ) ) )
         assert.ok( Math.max( ...tops ) - Math.min( ...tops ) < 12, JSON.stringify( tops ) )
-        assert.ok( line.rename.left > 100 && line.wide <= 360, JSON.stringify( line ) )
+        assert.ok( line.rename.left >= line.back.right && line.wide <= 360, JSON.stringify( line ) )
 
         await phone.type( `textarea[aria-label="Message"]`, `/` )
         await phone.waitForSelector( `#slash-menu` )

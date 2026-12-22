@@ -248,6 +248,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     const attempt = async ( operation, label, engage = true ) => {
         const sent = [ text, attachments, Date.now() ]
         set_sending( true )
+        set_slash_open( false )
         try {
             await submit( operation, { label } )
             reset( ...sent )
@@ -275,7 +276,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     }
 
     // Archived: the message rides the wake as its first queue item
-    const wake_and_send = () => valid && attempt( host_op( `wake`, { thread_id, text: text.trim(), request_id: request_id() } ), `Wake and send` )
+    const wake_and_send = () => valid && attempt( host_op( `wake`, { thread_id, text, request_id: request_id() } ), `Wake and send` )
 
     const answer_on_idle = () => valid && attempt( host_op( `ask`, { ask_id: answer.id, op: `respond`, text, deliver: `idle`, request_id: request_id() } ), `Answer` )
 
@@ -328,6 +329,8 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         if( event.shiftKey && !event.metaKey && !event.ctrlKey ) return
         if( coarse && !event.metaKey && !event.ctrlKey ) return
         event.preventDefault()
+        // Enter still held down after picking a skill must not send it
+        if( event.repeat ) return
         if( answer ) return answer_on_idle()
         if( event.shiftKey ) return can_queue && add_to_queue( `idle` )
         if( !live && wakes ) return wake_and_send()

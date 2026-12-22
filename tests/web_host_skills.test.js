@@ -78,12 +78,21 @@ describe( `skills for the web composer`, () => {
         expect( user_skills( root ).user ).toEqual( [] )
     } )
 
+    test( `a repo swapped for a link after it was listed publishes nothing`, () => {
+        add( `private/.claude/skills`, `secret`, `description: not yours` )
+        symlinkSync( join( root, `private` ), join( root, `swapped` ) )
+        const read = create_skill_reader( { home: join( root, `nobody` ) } )
+        expect( read( [ { key: `swapped`, path: join( root, `swapped` ), real: join( root, `swapped` ) } ] ).repos ).toEqual( {} )
+    } )
+
     test( `repos stuffed with skills cannot outgrow the fleet document`, () => {
         const repos = Array.from( { length: 12 }, ( _, repo ) => ( { key: `r${ repo }`, path: join( root, `r${ repo }` ), real: join( root, `r${ repo }` ) } ) )
         for( const { key } of repos ) for( let skill = 0; skill < 100; skill++ ) add( `${ key }/.claude/skills`, `s${ skill }`, `description: ${ `字`.repeat( 200 ) }` )
         const published = create_skill_reader( { home: root } )( repos ).repos
         expect( Object.keys( published ).length ).toBeGreaterThan( 0 )
         expect( Buffer.byteLength( JSON.stringify( published ) ) ).toBeLessThan( 300 * 1024 )
+        // One stuffed repo leaves room for its neighbours
+        expect( Object.keys( published ).length ).toBeGreaterThan( 6 )
     } )
 
     test( `publishes repos that have skills, and rereads after the cache expires`, () => {

@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'fs'
+import { closeSync, constants, existsSync, fstatSync, lstatSync, opendirSync, openSync, readlinkSync, readSync, realpathSync } from 'fs'
 import { homedir } from 'os'
 import { basename, join } from 'path'
 import { parse } from 'yaml'
@@ -27,12 +27,15 @@ const REPO_FOLDERS = [
 const BY_FOLDER = [ `claude`, `opencode` ]
 
 const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
-const MAX_HEAD_BYTES = 16 * 1024
+const MAX_HEAD_BYTES = 8 * 1024
 const MAX_SKILLS = 100
+const MAX_ENTRIES = 1000
 const MAX_DESCRIPTION = 160
 const CACHE_MS = 30_000
 // The web ignores a fleet.json over 2 MiB: no repo may crowd out the thread list
-const MAX_REPO_BYTES = 256 * 1024
+const MAX_TOTAL_BYTES = 256 * 1024
+// …nor one repo the others' skills
+const MAX_REPO_BYTES = 32 * 1024
 
 /** First bytes of a regular file at a resolved path, or null. Never blocks on a FIFO. */
 const read_head = path => {
@@ -42,9 +45,14 @@ const read_head = path => {
         const opened = fstatSync( fd )
         if( !opened.isFile() ) return null
 
-        // A folder swapped for a link since the path was resolved: what we opened is elsewhere
-        const there = lstatSync( path )
-        if( realpathSync( path ) !== path || there.ino !== opened.ino || there.dev !== opened.dev ) return null
+        // A folder swapped for a link since the path was resolved: what we opened is elsewhere.
+        // Linux names the open file itself; macOS has no such link, so compare what is there now
+        if( process.platform === `linux` ) {
+            if( readlinkSync( `/proc/self/fd/${ fd }` ) !== path ) return null
+        } else {
+            const there = lstatSync( path )
+            if( realpathSync( path ) !== path || there.ino !== opened.ino || there.dev !== opened.dev ) return null
+        }
 
         const buffer = Buffer.alloc( MAX_HEAD_BYTES )
         return buffer.subarray( 0, readSync( fd, buffer, 0, buffer.length, 0 ) ).toString( `utf8` )
@@ -62,7 +70,7 @@ const frontmatter = text => {
     try {
         // maxAliasCount 0: no alias bombs from a repo. `error`: `silent` would swallow broken YAML
         const fields = parse( yaml, { maxAliasCount: 0, logLevel: `error` } )
-        return fields && typeof fields === `object` ? fields : null
+        return fields && typeof fields === `object` && !Array.isArray( fields ) ? fields : null
     } catch {
         // "description: Use when: …" is not YAML, yet agents accept it: read plain `key: value` lines
         const pairs = [ ...yaml.matchAll( /^([\w-]+):[ \t]*(.+)$/gm ) ].map( ( [ , key, value ] ) => [ key, [ `true`, `false` ].includes( value.trim() ) ? value.trim() === `true` : value.trim() ] )
@@ -73,24 +81,44 @@ const frontmatter = text => {
 // One line of plain text: control and bidi characters out, whitespace collapsed
 const one_line = value => {
     const text = typeof value === `string` ? value.replace( /[\p{Cc}\p{Cf}\s]+/gu, ` ` ).trim() : ``
-    return text.length > MAX_DESCRIPTION ? `${ text.slice( 0, MAX_DESCRIPTION - 1 ).trimEnd() }…` : text
+    // By character, so the cut never splits an emoji
+    const letters = [ ...text ]
+    return letters.length > MAX_DESCRIPTION ? `${ letters.slice( 0, MAX_DESCRIPTION - 1 ).join( `` ).trimEnd() }…` : text
 }
+
+/** Names of the skill folders, sorted. Stops early: a stuffed folder must not stall the dispatcher. */
+const list_folder = folder => {
+    const directory = opendirSync( folder )
+    try {
+        const names = []
+        for( let seen = 0; seen < MAX_ENTRIES; seen++ ) {
+            const entry = directory.readSync()
+            if( !entry ) break
+            if( SKILL_NAME.test( entry.name ) ) names.push( entry.name )
+        }
+        return names.sort().slice( 0, MAX_SKILLS )
+    } finally {
+        directory.closeSync()
+    }
+}
+
+// The rows that fit in so many bytes
+const fitting = ( rows, room ) => rows.filter( row => ( room -= Buffer.byteLength( JSON.stringify( row ) ) + 1 ) >= 0 )
 
 /**
  * Skills in one folder of skill folders.
  * @param {string} folder - e.g. ~/.agents/skills
  * @param {string[]} agents - Agents that load this folder
- * @param {string} inside - Folder every SKILL.md must really be in
+ * @param {string} inside - Resolved folder every SKILL.md must really be in
  * @returns {Object[]} `{ name, description, agents }`; two rows when agents call it differently
  */
 export const read_skills = ( folder, agents, inside ) => {
 
     let entries = []
-    let root
     try {
-        root = realpathSync( inside )
-        if( !is_under_roots( realpathSync( folder ), [ root ] ) ) return []
-        entries = readdirSync( folder ).filter( name => SKILL_NAME.test( name ) ).sort().slice( 0, MAX_SKILLS )
+        // `inside` itself may have been swapped for a link since the repo was listed
+        if( realpathSync( inside ) !== inside || !is_under_roots( realpathSync( folder ), [ inside ] ) ) return []
+        entries = list_folder( folder )
     } catch {
         return []
     }
@@ -105,7 +133,7 @@ export const read_skills = ( folder, agents, inside ) => {
             return []
         }
         if( basename( path ) !== `SKILL.md` ) return []
-        if( !is_under_roots( path, [ root ] ) ) return []
+        if( !is_under_roots( path, [ inside ] ) ) return []
 
         const fields = frontmatter( read_head( path ) )
         if( !fields ) return []
@@ -139,9 +167,9 @@ export const read_skills = ( folder, agents, inside ) => {
  */
 export const user_skills = ( home = homedir() ) => {
     const agents = join( home, `.agents` )
-    if( existsSync( join( agents, `skills` ) ) ) return { user: read_skills( join( agents, `skills` ), ALL, agents ), shared: true }
+    if( existsSync( join( agents, `skills` ) ) ) return { user: read_skills( join( agents, `skills` ), ALL, realpathSync( agents ) ), shared: true }
     const own = join( home, `.claude`, `skills` )
-    return { user: read_skills( own, [ `claude` ], own ), shared: false }
+    return { user: existsSync( own ) ? read_skills( own, [ `claude` ], realpathSync( own ) ) : [], shared: false }
 }
 
 /**
@@ -162,13 +190,13 @@ export const create_skill_reader = ( { home = homedir(), now = Date.now } = {} )
         if( cached?.keys === keys && now() - cached.at < CACHE_MS ) return cached.value
 
         const value = { ...user_skills( home ), repos: {} }
-        let room = MAX_REPO_BYTES
+        let room = MAX_TOTAL_BYTES
         for( const repo of repos ) {
-            const skills = REPO_FOLDERS.flatMap( ( [ folder, agents ] ) => read_skills( join( repo.path, folder ), agents, repo.real ) )
-            const size = Buffer.byteLength( JSON.stringify( skills ) )
-            if( !skills.length || size > room ) continue
+            const found = REPO_FOLDERS.flatMap( ( [ folder, agents ] ) => read_skills( join( repo.path, folder ), agents, repo.real ) )
+            const skills = fitting( found, Math.min( room, MAX_REPO_BYTES ) )
+            if( !skills.length ) continue
             value.repos[ repo.key ] = skills
-            room -= size
+            room -= Buffer.byteLength( JSON.stringify( skills ) )
         }
 
         cached = { keys, at: now(), value }

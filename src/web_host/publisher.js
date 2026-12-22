@@ -178,8 +178,9 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
             repo_key: workspace ? repo_key_for( workspace ) : null,
             directory: compact_directory( workspace ),
             workspace_kind: session_workspace_kind( latest ),
-            // Kept on resume: which skills it will have (no home skills when isolated)
+            // Kept on resume: which skills it will have (isolated: no home skills, sandbox: no repo)
             isolated: latest.modifiers?.includes( `ignore-host-agents-md` ) === true,
+            sandbox: latest.modifiers?.includes( `sandbox` ) === true,
             closed_at,
             summary: meta.summary || null,
             // Thread group (multi-agent launch); meta changes bump meta.rev, so the doc follows

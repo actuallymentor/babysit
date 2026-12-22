@@ -85,16 +85,12 @@ const TitleRow = styled.div`
     @media (max-width: 47.99rem) {
         flex-wrap: wrap;
         gap: 0.125rem 0.25rem;
-        /* A crowded header (merge buttons, large text) wraps its actions, still on the right */
-        justify-content: flex-end;
 
         h1, form { flex: 1 0 100%; order: 1; }
         h1 { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; overflow-wrap: anywhere; white-space: normal; }
-        /* The pencil opens the group of actions on the right */
-        > [aria-label='Rename thread'] { margin-left: auto; }
-        > [aria-label='Rename thread'] ~ div { gap: 0.25rem; margin-left: 0; }
-        /* Merge buttons on top of the usual ones: closer together, still one line */
-        > [aria-label='Rename thread'] ~ div:has(> :nth-child(7)) { gap: 0; }
+        /* Back left, everything else right; with large text the actions wrap, still on the right */
+        > a:first-child { margin-right: auto; }
+        > div:last-child { flex-shrink: 1; flex-wrap: wrap; gap: 0.25rem; justify-content: flex-end; }
         /* No room for the word: a dot, the button's name says it */
         [data-outdated] { background: var(--warning); font-size: 0; height: 0.5rem; min-width: 0; padding: 0; width: 0.5rem; }
     }
@@ -756,7 +752,7 @@ export function ThreadView( { thread_id } ) {
     const agent = session?.agent || closed?.agent
     const repo_key = session?.repo_key || closed?.repo_key
     const isolated = session ? session.modifiers.includes( `ignore-host-agents-md` ) : closed?.isolated === true
-    const sandbox = Boolean( session?.modifiers.includes( `sandbox` ) )
+    const sandbox = session ? session.modifiers.includes( `sandbox` ) : closed?.sandbox === true
     // The composer is memoized: same list object until the host or the thread changes
     const skills = useMemo( () => skills_for( model.fleet, { agent, repo_key, isolated, sandbox } ), [ model.fleet?.skills, agent, repo_key, isolated, sandbox ] )
     const agent_name = AGENT_NAMES[ agent ] || agent || `The agent`
