@@ -38,7 +38,7 @@ const READ_TIMEOUT_MS = 5_000
 
 const LAUNCH_ID = /^[a-f0-9-]{36}$/
 const SESSION_ID = /^[a-zA-Z0-9_-]{1,256}$/
-const EVENT_TYPES = new Set( [ `session_id`, `turn_started`, `turn_completed`, `permission_prompt`, `exit` ] )
+const EVENT_TYPES = new Set( [ `session_id`, `turn_started`, `turn_completed`, `permission_prompt`, `prompt_approved`, `exit` ] )
 
 // Bounded descriptor reads: no symlinks, no FIFOs, no hard links, no trusting
 // a size alone. Unchanged files (same inode/size/mtime key) come back empty,
@@ -258,6 +258,8 @@ export const create_launch_channel = ( session, {
             last_seq = event.seq
             if( event.type === `turn_started` ) started_seen = true
             if( event.type === `exit` ) exit = event
+            // YOLO's hook answered a prompt: the only trace outside Claude's transcript
+            if( event.type === `prompt_approved` && Date.parse( event.at ) >= created_at ) log.info( `YOLO hook allowed ${ event.message }` )
             turn = next_turn_state( turn, event )
         }
         events_ino = ino

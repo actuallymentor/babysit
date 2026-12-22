@@ -105,7 +105,10 @@ const fresh_scratch = ( path, roots, created ) => {
 const claude_command = ( { binary, args, run_dir, mode, python, helper, sandbox = null, config } ) => {
     const settings = join( run_dir, `claude-settings.json` )
     const base = { ...mode.yolo && { skipDangerousModePermissionPrompt: true }, ...sandbox }
-    const overlay = add_completion_hooks( base, `claude`, { python, helper, approve_prompts: approves_prompts( mode.yolo, config ) } )
+    // The sandbox overlay carries Babysit's own deny rules (secrets): a hook that cannot
+    // see why Claude asks must not answer there, so restricted modes keep the pane approver
+    const approve_prompts = !sandbox && approves_prompts( mode.yolo, config )
+    const overlay = add_completion_hooks( base, `claude`, { python, helper, approve_prompts } )
     writeFileSync( settings, `${ JSON.stringify( overlay, null, 2 ) }\n`, { mode: 0o600 } )
     return [ binary, ...args, `--settings`, settings ]
 }

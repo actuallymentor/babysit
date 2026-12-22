@@ -31,6 +31,9 @@ export const DEBOUNCE_MS = 3_000
 
 // Give an answered dialog time to close before judging a fresh one.
 export const APPROVAL_COOLDOWN_MS = 2_000
+// Claude shows a dialog while its PermissionRequest hook runs (5 s timeout). Only
+// one that outlives the hook waits on the pane approver.
+export const APPROVAL_SETTLE_MS = 6_000
 
 // A lost login on screen asks for a real check at most this often while the
 // screen keeps showing it
@@ -203,6 +206,7 @@ export const should_fire_rule = ( rule, context, now ) => {
  * @param {Object} options.agent - Agent adapter
  * @param {Object|null} [options.web_bridge] - Optional filesystem bridge controller
  * @param {Function|null} [options.open_web_bridge_fn] - Retry bridge initialization until enabled
+ * @param {number} [options.approval_settle_ms] - How long a dialog must stay before YOLO answers it
  * @param {boolean} [options.approve_dialogs=false] - YOLO: accept the agent's blocking prompts whose default is yes
  * @param {string|null} [options.trust_path] - Host mudbox/sandbox scratch dir: the one folder whose trust dialog Babysit answers
  * @param {string} [options.tmux_target] - Launch-bound agent pane when known
@@ -231,6 +235,7 @@ export const start_monitor = async ( {
     open_web_bridge_fn = null,
     control_bridge = null,
     approve_dialogs = false,
+    approval_settle_ms = APPROVAL_SETTLE_MS,
     trust_path = null,
     tmux_target = session_name,
     on_session_id,
@@ -274,7 +279,7 @@ export const start_monitor = async ( {
     let agent_target = web_bridge?.tmux_target || tmux_target
     let control_revision = control_bridge?.revision || 0
     let approval_ready_at = 0
-    let last_dialog = null
+    let dialog_seen = { key: null, at: 0 }
     let logout_check_ready_at = 0
     let limit_check_ready_at = 0
     let frozen = false
@@ -601,14 +606,20 @@ export const start_monitor = async ( {
 
             // YOLO: accept prompts that still stop the agent, the way a person
             // would. Babysit's own input owners finish first.
-            // Only a dialog that stays for a second tick: Claude draws one for a moment
-            // while its PermissionRequest hook answers, and a late Enter would submit
-            // whatever sits in the composer.
             const dialog = approve_dialogs && agent?.yolo_dialog?.( clean_output )
-            const dialog_key = dialog ? `${ dialog.title }\n${ dialog.question }` : null
-            const dialog_stays = dialog && dialog_key === last_dialog
-            last_dialog = dialog_key
-            if( dialog_stays && !action_busy && !control_bridge?.busy && can_type && Date.now() >= approval_ready_at ) {
+            if( !dialog || dialog.key !== dialog_seen.key ) dialog_seen = { key: dialog?.key ?? null, at: Date.now() }
+            const settled = dialog && Date.now() - dialog_seen.at >= approval_settle_ms
+            if( settled && !action_busy && !control_bridge?.busy && can_type && Date.now() >= approval_ready_at ) {
+                dialog_seen = { key: null, at: 0 }
+
+                // Look once more right before the key: an Enter after the dialog
+                // closed would submit whatever sits in the composer
+                const latest = await capture_pane_fn( agent_target, 5_000, { escapes: true } ).catch( () => `` )
+                if( agent.yolo_dialog( screen_view( agent, strip_ansi( latest ) ) )?.key !== dialog.key ) {
+                    await wait_fn( POLL_INTERVAL_MS )
+                    continue
+                }
+
                 log.info( `YOLO answered "${ dialog.answer }" to "${ dialog.question }"${ dialog.title ? ` (${ dialog.title.slice( 0, 120 ) })` : `` }` )
                 await send_keys_fn( agent_target, `Enter` )
                 thread?.event( `dialog`, `Answered "${ dialog.answer }" to "${ dialog.question }"`.slice( 0, 300 ) )

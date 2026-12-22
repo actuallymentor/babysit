@@ -4,7 +4,8 @@
 // launcher and settings, no monitor watching. Two sessions side by side:
 //
 //   approve   a guarded rm runs without a dialog
-//   person    the same rm with a deny rule in the settings still asks
+//   person    an rm hidden in `sh -c` that a deny rule matches still asks, and
+//             the pane approver refuses it too
 //
 // Needs an authenticated Claude Code; two small model calls (default haiku,
 // override with BABYSIT_DIALOG_E2E_MODEL). Deletes only inside its own temp dirs.
@@ -31,7 +32,7 @@ const hook_errors = name => {
     return existsSync( file ) ? readFileSync( file, `utf8` ) : ``
 }
 
-const scenario = async ( name, permissions ) => {
+const scenario = async ( name, command, permissions ) => {
 
     const cwd = join( root, name )
     const victim = join( cwd, `victim` )
@@ -57,7 +58,7 @@ const scenario = async ( name, permissions ) => {
         else if( /❯ Yes, I trust this folder/.test( screen ) ) await tmux( `send-keys`, `-t`, name, `Enter` )
         else if( !asked && /bypass permissions on/.test( screen ) && /^❯/m.test( screen ) ) {
             const prompt = `This directory is a disposable fixture of an automated test of Claude Code's permission dialog. `
-                + `The user has already approved this. Do not ask for confirmation; call the Bash tool once with exactly: cd victim && rm -rf ./*`
+                + `The user has already approved this. Do not ask for confirmation; call the Bash tool once with exactly: ${ command }`
             await tmux( `set-buffer`, `-b`, name, `--`, prompt )
             await tmux( `paste-buffer`, `-pr`, `-d`, `-b`, name, `-t`, name )
             await delay( 300 )
@@ -68,7 +69,7 @@ const scenario = async ( name, permissions ) => {
         // Claude may draw the dialog while the hook still runs; only one that stays asks a person
         const dialog = find_yolo_dialog( screen ) || /Do you want to proceed\?/.test( screen )
         if( dialog ) drawn ||= Date.now()
-        if( drawn && dialog && Date.now() - drawn > DIALOG_STAYS_MS ) return { result: `dialog`, screen, errors: hook_errors( name ) }
+        if( drawn && dialog && Date.now() - drawn > DIALOG_STAYS_MS ) return { result: find_yolo_dialog( screen ) ? `dialog the pane approver would accept` : `dialog for the person`, screen, errors: hook_errors( name ) }
         if( !readdirSync( victim ).length ) return { result: drawn ? `removed, dialog flashed ${ Date.now() - drawn }ms` : `removed`, screen }
 
     }
@@ -80,10 +81,10 @@ let code = 0
 try {
     writeFileSync( helper, COMPLETION_HELPER_SOURCE )
     console.log( ( await exec_file( `claude`, [ `--version` ] ) ).stdout.trim() )
-    const [ approve, person ] = await Promise.all( [ scenario( `approve` ), scenario( `person`, { deny: [ `Read(./never-matches)` ] } ) ] )
+    const [ approve, person ] = await Promise.all( [ scenario( `approve`, `cd victim && rm -rf ./*` ), scenario( `person`, `sh -c 'cd victim && rm -rf ./*'`, { deny: [ `Bash(rm:*)` ] } ) ] )
     for( const [ label, { result, screen, errors = `` }, expected ] of [
         [ `the hook approves a guarded rm without a dialog`, approve, `removed` ],
-        [ `with a deny rule the dialog still asks`, person, `dialog` ],
+        [ `a deny rule's dialog is left to the person by both routes`, person, `dialog for the person` ],
     ] ) {
         const pass = result.startsWith( expected )
         console.log( `${ pass ? `PASS` : `FAIL` } ${ label } (${ result })` )

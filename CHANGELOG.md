@@ -5,9 +5,10 @@
 YOLO no longer depends on how Claude draws its permission dialogs.
 
 ### Fixed
-- `--yolo` on Claude answers permission prompts through Claude's `PermissionRequest` hook, subagents included, so a redesigned dialog no longer stops a session. Questions, plans and other permission modes stay yours. With any `deny`/`ask` permission rule the hook steps aside and the dialog is read off the screen as before. `yolo_approve_dangerous_commands: false` turns off both
+- `--yolo` on Claude answers prompts for shell commands and file edits through Claude's `PermissionRequest` hook, subagents included, so a redesigned dialog no longer stops a session. Each answer is noted in the monitor log
+- The hook steps aside, and the dialog is read off the screen as before, when your Claude settings hold restricting permission rules (`deny`, `ask`, …) or your own `PreToolUse`/`PermissionRequest` hooks, for any other tool, and on `--host --sandbox`/`--mudbox`. `yolo_approve_dangerous_commands: false` turns off both from the next launch
 - Claude 2.1.353's side panel (edited files, diffs) hid dialogs, the composer and status from Babysit: YOLO stalled on a permission prompt. Babysit now reads only the conversation column
-- The on-screen approver waits for a dialog to stay for two checks before pressing Enter
+- The on-screen approver waits 6 s, so the hook goes first, and looks again right before pressing Enter
 
 ### Added
 - `npm run test:claude-hook`: live check of the hook against the installed Claude

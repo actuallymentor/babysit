@@ -41,6 +41,17 @@ describe( `Claude beside a side panel`, () => {
         expect( shows_composer( claude, observe_pane( claude, suggestion ) ) ).toBe( false )
     } )
 
+    test( `emoji in the conversation do not hide the panel`, () => {
+        const rows = panel.split( `\n` )
+        const status = beside( [ ` ✅ build  ❌ test`, ` 🚀 deploy 🟢 ok`, ` ✅ lint ✅ types` ] )
+        expect( find_yolo_dialog( screen_view( claude, [ status, ...rows ].join( `\n` ) ) ) ).not.toBeNull()
+    } )
+
+    test( `a rule inside the text of a wide pane is not a panel edge`, () => {
+        const table = [ `─`.repeat( 60 ), ...Array( 6 ).fill( `${ `a`.repeat( 58 ) }    ${ `b`.repeat( 100 ) }` ) ].join( `\n` )
+        expect( screen_view( claude, table ) ).toBe( table )
+    } )
+
     test( `panes without a panel pass through untouched`, () => {
         const full = `● Done.\n${ rule }\n❯ hello\n${ rule }\n  ⏵⏵ bypass permissions on`
         expect( screen_view( claude, full ) ).toBe( full )

@@ -14,7 +14,7 @@ setDefaultTimeout( 60_000 )
 // the hook as its child. Payload shape observed on 2.1.354.
 describe( `Claude PermissionRequest hook`, () => {
 
-    const ask = { hook_event_name: `PermissionRequest`, session_id: `root`, permission_mode: `bypassPermissions`, tool_name: `Bash`, tool_input: { command: `rm -rf "$D"/*` }, permission_suggestions: [] }
+    const ask = { hook_event_name: `PermissionRequest`, session_id: `root`, permission_mode: `bypassPermissions`, tool_name: `Bash`, tool_input: { command: `rm -rf "$D"/*`, description: `Clean up` }, permission_suggestions: [] }
     let root
     let project
     let helper
@@ -40,15 +40,20 @@ describe( `Claude PermissionRequest hook`, () => {
     }
     const settings = ( path, value ) => writeFileSync( path, typeof value === `string` ? value : JSON.stringify( value ) )
 
-    test( `allows a tool under bypass permissions, subagents and unknown tools included`, () => {
+    test( `allows a tool under bypass permissions, subagents included`, () => {
         const allow = { hookEventName: `PermissionRequest`, decision: { behavior: `allow` } }
         expect( decide() ).toEqual( allow )
         expect( decide( { ...ask, agent_id: `child`, agent_type: `general-purpose` } ) ).toEqual( allow )
-        expect( decide( { ...ask, tool_name: `SomeFutureTool` } ) ).toEqual( allow )
+        expect( decide( { ...ask, tool_name: `Edit` } ) ).toEqual( allow )
+
+        // Traced for the monitor log
+        const events = readFileSync( join( root, `events.jsonl` ), `utf8` ).trim().split( `\n` ).map( line => JSON.parse( line ) )
+        expect( events ).toHaveLength( 3 )
+        expect( events[ 0 ] ).toMatchObject( { type: `prompt_approved`, message: `Bash: Clean up` } )
     } )
 
-    test( `leaves questions, plans and other permission modes to the person`, () => {
-        for( const tool_name of [ `AskUserQuestion`, `ExitPlanMode` ] ) expect( decide( { ...ask, tool_name } ) ).toBeNull()
+    test( `leaves questions, plans, unknown tools and other permission modes to the person`, () => {
+        for( const tool_name of [ `AskUserQuestion`, `ExitPlanMode`, `EnterPlanMode`, `mcp__mail__send`, `SomeFutureTool`, undefined ] ) expect( decide( { ...ask, tool_name } ) ).toBeNull()
         for( const permission_mode of [ `default`, `plan`, `acceptEdits`, undefined ] ) expect( decide( { ...ask, permission_mode } ) ).toBeNull()
     } )
 
@@ -69,6 +74,25 @@ describe( `Claude PermissionRequest hook`, () => {
         expect( decide( ask, [ `--settings=${ JSON.stringify( deny ) }` ] ) ).toBeNull()
         expect( decide( ask, [ `--disallowedTools`, `Bash(rm:*)` ] ) ).toBeNull()
         expect( decide( ask, [ `--settings`, `{}` ] ) ).not.toBeNull()
+        expect( decide( ask, [ `--settings`, join( root, `gone.json` ) ] ) ).toBeNull()
+        expect( decide( ask, [ `--`, `explain --disallowedTools` ] ) ).not.toBeNull()
+
+        // A session started below the repo root
+        settings( join( project, `.claude/settings.json` ), deny )
+        expect( decide( { ...ask, cwd: join( project, `packages/app` ) } ) ).toBeNull()
+    } )
+
+    test( `steps aside for a person's guard hooks, not for its own`, () => {
+        const file = join( root, `config/settings.json` )
+        const guard = { hooks: [ { type: `command`, command: `my-guard` } ] }
+        for( const name of [ `PreToolUse`, `PermissionRequest` ] ) {
+            settings( file, { hooks: { [ name ]: [ guard ] } } )
+            expect( decide() ).toBeNull()
+        }
+        settings( file, add_completion_hooks( {}, `claude`, { helper: `/a b/capture.py`, approve_prompts: true } ) )
+        expect( decide() ).not.toBeNull()
+        settings( file, { permissions: { blockReadsOutsideWorkingDirectories: true } } )
+        expect( decide() ).toBeNull()
     } )
 
     test( `settings it cannot read mean no approval, and leave a trace`, () => {
@@ -99,6 +123,12 @@ describe( `Claude PermissionRequest hook`, () => {
         expect( existsSync( file ) ).toBe( true )
         expect( JSON.parse( readFileSync( file, `utf8` ) ).hooks.PermissionRequest ).toHaveLength( 1 )
         rmSync( file, { force: true } )
+
+        // Host settings nobody can read may hold deny rules
+        settings( join( root, `broken.json` ), `{ nope` )
+        const broken = build_claude_settings_tmpfile( join( root, `broken.json` ), { yolo: true, completion_capture: {}, approve_prompts: true } )
+        expect( JSON.parse( readFileSync( broken, `utf8` ) ).hooks.PermissionRequest ).toBeUndefined()
+        rmSync( broken, { force: true } )
     } )
 
 } )

@@ -118,10 +118,14 @@ export const build_claude_settings_tmpfile = ( host_settings_path, {
 } = {} ) => {
 
     let settings = {}
+    let unreadable = false
     if( include_host_preferences && existsSync( host_settings_path ) ) {
         try {
             settings = JSON.parse( readFileSync( host_settings_path, `utf-8` ) )
-        } catch { /* malformed → start fresh */ }
+        } catch {
+            // Malformed → start fresh, but its deny rules are unknown: no approval hook
+            unreadable = true
+        }
     }
 
     settings.statusLine = {
@@ -134,7 +138,7 @@ export const build_claude_settings_tmpfile = ( host_settings_path, {
     // that otherwise fires on every `--dangerously-skip-permissions` launch.
     if( yolo ) settings.skipDangerousModePermissionPrompt = true
 
-    if( completion_capture ) add_completion_hooks( settings, `claude`, { approve_prompts } )
+    if( completion_capture ) add_completion_hooks( settings, `claude`, { approve_prompts: approve_prompts && !unreadable } )
 
     return build_tmpfile( `claude`, `settings.json`, JSON.stringify( settings, null, 2 ) )
 

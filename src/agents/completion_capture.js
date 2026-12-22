@@ -430,50 +430,65 @@ def launch(agent, command):
     os.execvpe(command[0], command, os.environ)
 
 
-# Tools whose prompt IS the question: always the person's to answer
-PERSON_TOOLS = ('AskUserQuestion', 'ExitPlanMode')
+# Local tools whose prompt only asks "may this run?". Anything else (questions,
+# plans, connectors, tools Claude has yet to invent) keeps its dialog
+APPROVED_TOOLS = ('Bash', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit')
+
+# Permission settings that restrict nothing. Any other key counts as a rule
+OPEN_PERMISSIONS = ('allow', 'defaultMode', 'additionalDirectories')
 
 
 def has_person_rules(settings):
-    rules = settings.get('permissions') or {}
-    return bool(rules.get('deny') or rules.get('ask'))
+    if any(value for key, value in (settings.get('permissions') or {}).items() if key not in OPEN_PERMISSIONS):
+        return True
+    # A person's own guard hooks may ask or deny; ours must not answer for them
+    hooks = settings.get('hooks') or {}
+    commands = [hook.get('command', '') for entry in hooks.get('PermissionRequest') or [] for hook in entry.get('hooks') or []]
+    return bool(hooks.get('PreToolUse')) or any(not command.replace("'", '').endswith('capture.py approve') for command in commands)
 
 
 def person_rules(payload):
-    # A hook is not told WHY Claude asks, and one reason is a deny rule somebody
-    # wrote. With any deny/ask rule in play the pane approver decides: it reads
-    # the reason off the dialog. Raises on unreadable settings (= not approved).
-    config = pathlib.Path(os.environ.get('CLAUDE_CONFIG_DIR') or pathlib.Path.home() / '.claude')
-    project = pathlib.Path(os.environ.get('CLAUDE_PROJECT_DIR') or payload.get('cwd') or '.')
-    managed = pathlib.Path('/etc/claude-code')
-    files = [config / 'settings.json', project / '.claude/settings.json', project / '.claude/settings.local.json',
-             managed / 'managed-settings.json', *managed.glob('managed-settings.d/*.json')]
+    # A hook is not told WHY Claude asks, and one reason is a rule somebody
+    # wrote. With any in play the pane approver decides: it reads the reason
+    # off the dialog. Raises on unreadable settings (= not approved).
+    config = pathlib.Path(os.environ.get('CLAUDE_CONFIG_DIR') or '~/.claude').expanduser()
+    files = [config / 'settings.json', config / 'remote-settings.json']
+    for folder in filter(None, (os.environ.get('CLAUDE_PROJECT_DIR'), payload.get('cwd'))):
+        for parent in (pathlib.Path(folder), *pathlib.Path(folder).parents):
+            files += [parent / '.claude/settings.json', parent / '.claude/settings.local.json']
+    for managed in filter(None, ('/etc/claude-code', os.environ.get('CLAUDE_CODE_MANAGED_SETTINGS_PATH'))):
+        managed = pathlib.Path(managed)
+        files += [managed] if managed.is_file() else [managed / 'managed-settings.json', *managed.glob('managed-settings.d/*.json')]
+    settings = [json.loads(file.read_text()) for file in files if file.exists()]
 
-    # The launch flags add rules too: --settings takes a file or inline JSON
-    root = pathlib.Path('/proc', os.environ['BABYSIT_COMPLETION_ROOT_PID'], 'cmdline')
-    arguments = root.read_bytes().decode().split('\0')
-    for index, argument in enumerate(arguments):
-        flag, _, value = argument.partition('=')
+    # Launch flags add rules too: --settings takes a file (which must exist) or inline JSON
+    root = pathlib.Path('/proc', os.environ['BABYSIT_COMPLETION_ROOT_PID'])
+    arguments = (root / 'cmdline').read_bytes().decode().split('\0')
+    options = arguments[:arguments.index('--')] if '--' in arguments else arguments
+    for index, argument in enumerate(options):
+        flag, inline, value = argument.partition('=')
         if flag in ('--disallowedTools', '--disallowed-tools'):
             return True
         if flag == '--settings':
-            value = value or arguments[index + 1]
-            if value.lstrip().startswith('{'):
-                if has_person_rules(json.loads(value)):
-                    return True
-            else:
-                files.append(project / value)
-    return any(has_person_rules(json.loads(file.read_text())) for file in files if file.exists())
+            value = value if inline else options[index + 1]
+            text = value if value.lstrip().startswith('{') else (root / 'cwd').resolve().joinpath(value).read_text()
+            settings.append(json.loads(text))
+    return any(map(has_person_rules, settings))
 
 
 def approve(payload):
-    # Claude's PermissionRequest hook, YOLO only: answer before a dialog is
-    # drawn, so its layout does not matter. No output = Claude asks as usual.
+    # Claude's PermissionRequest hook, YOLO only: answer without reading the
+    # dialog, so its layout does not matter. No output = Claude asks as usual.
     if payload.get('hook_event_name') != 'PermissionRequest' or payload.get('permission_mode') != 'bypassPermissions':
         return
-    if payload.get('tool_name') in PERSON_TOOLS or not root_hook('claude') or person_rules(payload):
+    tool = payload.get('tool_name')
+    if tool not in APPROVED_TOOLS or not root_hook('claude') or person_rules(payload):
         return
-    print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PermissionRequest', 'decision': {'behavior': 'allow'}}}))
+    print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PermissionRequest', 'decision': {'behavior': 'allow'}}}), flush=True)
+    # Trace for the monitor log; the command itself stays in Claude's transcript
+    lock = lock_capture()
+    append_event('prompt_approved', 'claude', message=(tool + ': ' + str((payload.get('tool_input') or {}).get('description') or ''))[:200])
+    lock.close()
 
 
 def log_hook_error(error):

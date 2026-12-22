@@ -24,13 +24,14 @@ export const without_ghost_text = styled => {
     const end = lines.findIndex( ( line, index ) => index > start && plain( line ).startsWith( `──` ) )
     if( start < 0 || end < 0 ) return strip_ansi( styled )
 
+    // A side panel's text beside or below the composer is nobody's draft or footer
+    const width = panel_column( lines.map( plain ) ) ?? Infinity
+    const main = line => split_cells( plain( line ), width )[ 0 ]
+
     // Only the live composer: its border near the bottom, no dialog options inside
-    const footer = lines.slice( end + 1 ).filter( line => plain( line ).trim() ).length
+    const footer = lines.slice( end + 1 ).filter( line => main( line ).trim() ).length
     const options = lines.slice( start, end ).some( line => /^\s*[❯›]\s*\d+\.\s/.test( plain( line ) ) )
     if( footer > MAX_FOOTER_ROWS || options ) return strip_ansi( styled )
-
-    // A side panel's text beside the composer is nobody's draft
-    const width = panel_column( lines.map( plain ) ) ?? Infinity
 
     // Track intensity across colour changes and wrapped rows, but remove text
     // only inside the composer. A dim border/cursor still defines its bounds.
@@ -58,9 +59,9 @@ export const without_ghost_text = styled => {
             }
             if( index < start || index >= end ) return part
             if( width !== Infinity ) {
-                const room = Math.max( 0, width - used )
-                used += cells( part )
-                part = split_cells( part, room )[ 0 ]
+                const text = strip_ansi( part )
+                part = split_cells( text, Math.max( 0, width - used ) )[ 0 ]
+                used += cells( text )
             }
             if( !past_cursor ) {
                 const cursor = part.search( /[❯›]/ )

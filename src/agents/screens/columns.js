@@ -8,7 +8,7 @@
 // Terminal cells per character: wide CJK, Hangul, fullwidth forms and emoji
 // take 2, combining marks and zero-width joiners 0. A panel sits at a
 // CELL column, so a row with wide text holds fewer characters before it.
-const WIDE = /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1f64f}\u{1f900}-\u{1f9ff}\u{20000}-\u{3fffd}]/u
+const WIDE = /[\p{Emoji_Presentation}\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1f64f}\u{1f900}-\u{1f9ff}\u{20000}-\u{3fffd}]/u
 const ZERO = /^(?:\p{M}|[\u200b-\u200f\u2060])$/u
 const cell_width = char => ZERO.test( char ) ? 0 : WIDE.test( char ) ? 2 : 1
 
@@ -38,7 +38,7 @@ export const split_cells = ( line, column ) => {
 }
 
 // A composer or dialog border: a long rule from the very first cell
-const BORDER = /^[─╌]{40,}/
+const BORDER = /^[─╌▔]{40,}/
 
 // The cell between conversation and panel: blank, or a drawn divider
 const GUTTER = /^(?:$|[\s│┃▏▕|])/
@@ -64,11 +64,14 @@ export const panel_column = lines => {
     const border = lines.findLast( line => BORDER.test( line ) )
     if( !border ) return null
 
+    // The conversation keeps at least half the pane: a shorter rule is just text
     const column = border.match( BORDER )[ 0 ].length
+    if( column * 2 < Math.max( ...lines.map( cells ) ) ) return null
+
     const beyond = lines.map( line => split_cells( line, column )[ 1 ] ).filter( rest => rest.trim() )
     if( beyond.length < MIN_ROWS ) return null
 
     const crossing = beyond.filter( rest => !GUTTER.test( rest ) ).length
-    return crossing <= beyond.length * MAX_CROSSING ? column : null
+    return crossing <= Math.max( 1, beyond.length * MAX_CROSSING ) ? column : null
 
 }
