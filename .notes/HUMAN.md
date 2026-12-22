@@ -169,3 +169,7 @@ Known, not fixed (reviewers' remaining items, judged lower risk than the hotfix 
 - The whole-tab viewer has no link back to the thread (not asked for). Matters only if the installed app captures the link.
 - Bun 1.5.0 fails `tests/config.test.js` "config --transcripts"; CI pins 1.3.14, where it passes. Run `npx bun@1.3.14 test` locally.
 - The e2e step "sidebar server load" can time out when 6+ browser suites run at once; passes alone.
+
+## Artifact view keys (2.64.1 council, 2026-12-22)
+- Astra + Sol: a copied, valid view link serves that artifact's files without a login (≤12 h, one artifact, dies on logout). Accepted design (sandboxed pages can't send cookies), kept. Stricter privacy between colleagues would need a different design for subresources.
+- app.e2e context-menu / sidebar steps are timing-flaky and can hold up a release: snooze (right-click while the card changes lane), rail flyout.
