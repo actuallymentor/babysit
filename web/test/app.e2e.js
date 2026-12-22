@@ -903,6 +903,22 @@ try {
     const CSV = `c5f0a1b2c3d4e5f60718293a4b5c6d7e`
     const FOLDER = `f01de2a3b4c5d6e7f8091a2b3c4d5e6f`
     const PUBLIC = `9b8a7f6e5d4c3b2a1908f7e6d5c4b3a2`
+    // Click inside a sandboxed page. Chrome moves it to a process of its own while it
+    // loads, and a handle from before that never answers: look the frame up on each try
+    const click_in_artifact = async ( tab, selector ) => {
+        const deadline = Date.now() + 20_000
+        while( Date.now() < deadline ) {
+            const frame = tab.frames().find( candidate => candidate.url().includes( `/~` ) )
+            const clicked = frame?.evaluate( css => {
+                const button = document.querySelector( css )
+                button?.click()
+                return Boolean( button )
+            }, selector ).catch( () => false )
+            if( await Promise.race( [ clicked, wait( 1_000 ) ] ) ) return
+            await wait( 50 )
+        }
+        throw new Error( `No ${ selector } in the artifact` )
+    }
     const close_dialog = label => page.click( `dialog[open][aria-label="${ label }"] > header [aria-label="Close"]` )
     const no_dialog = label => page.waitForFunction( name => !document.querySelector( `dialog[open][aria-label="${ name }"]` ), {}, label )
 
@@ -994,8 +1010,7 @@ try {
         assert.equal( await tab.$( `[data-sidebar], dialog[open], [data-own-tab] [aria-label="New tab"]` ), null )
         assert.doesNotMatch( await frame_element.evaluate( frame => frame.getAttribute( `sandbox` ) ), /allow-same-origin/ )
 
-        const frame = await frame_element.contentFrame()
-        await ( await frame.waitForSelector( `#pick-b` ) ).click()
+        await click_in_artifact( tab, `#pick-b` )
         await tab.waitForSelector( `[aria-label="Answers ready"] [data-submit]` )
 
         // App shortcuts are off: ⌘B (the board) would leave the page and drop the answers
@@ -3566,6 +3581,8 @@ try {
         await page.waitForSelector( `[data-server-load-rail][data-level="critical"]` )
 
         // Expand sidebar again: pill names the hottest metric, popover link opens Settings → System
+        // (the handle rides the sidebar's edge: a click while it still slides misses it)
+        await page.waitForFunction( () => document.querySelector( `[data-sidebar]` ).parentElement.getAnimations().length === 0 )
         await page.click( `[aria-label="Expand sidebar"]` )
         await page.waitForFunction( () => document.querySelector( `[data-server-load]` )?.textContent.trim() === `CPU 94%` )
         assert.equal( await page.$eval( `[data-server-load]`, el => el.dataset.level ), `critical` )

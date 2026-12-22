@@ -6,6 +6,7 @@ Answer pages can be submitted from their own tab. Web 0.89.1.
 
 ### Fixed
 - Web: an `--ask` page opened in its own tab had nowhere to send its answers. Open, New tab and the link `babysit artifact --ask` prints now open the viewer as a whole tab (`/artifact/<id>`), with Submit. The page stays in the same sandboxed frame, and only you can submit. Existing pages work unchanged; other artifacts still open raw. Older `/a/<id>/` links redirect there too, except on a plain-http origin, where browsers don't say how a page was opened
+- Web, several people: an artifact you can't see now answers exactly like one that doesn't exist, also when its thread is closed, under a bad view key and when logged out. A copied view link no longer lets another logged-in person download the page's files
 
 ## 2.64.0 — 2026-12-22
 

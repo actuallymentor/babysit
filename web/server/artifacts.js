@@ -483,10 +483,17 @@ ${ body }
         // `/a/<id>` → `/a/<id>/` (relative to /a/)
         if( rest.length === 0 ) return redirect( request, response, 301, `./${ id }/${ query }`, plain )
 
-        const index = read_index()
-        const artifact = index?.artifacts.get( id )
-        if( !artifact ) return send( request, response, 404, `Not found`, plain )
-        if( artifact.serving !== true ) return send( request, response, 410, `This thread is closed. Resume it to view.`, plain )
+        const artifact = read_index()?.artifacts.get( id )
+        const session = session_of( request )
+
+        // Who asks comes before what is there: until a login, view key or API key
+        // proves it may see this artifact, every answer is the one an unknown id gets.
+        const missing = headers => send( request, response, 404, `Not found`, headers )
+        const closed = headers => send( request, response, 410, `This thread is closed. Resume it to view.`, headers )
+
+        // A login decides for the whole request: someone else's copied view key
+        // opens nothing for it, pages, files and downloads alike
+        if( session && !( artifact && visible( session, artifact.owner ) ) ) return missing( plain )
 
         const root = join( state_dir, `artifacts`, id )
         const download = new URLSearchParams( query ).has( `download` )
@@ -515,8 +522,9 @@ ${ body }
                 // Pages re-authenticate by cookie; subresources just fail
                 return page ? redirect( request, response, 302, back, keyed ) : send( request, response, 401, `View key expired`, keyed )
             }
-            // Keys are minted only for visible artifacts; this re-checks after an owner change
-            if( !visible( viewer, artifact.owner ) ) return send( request, response, 404, `Not found`, keyed )
+            // Keys are minted only for visible artifacts; this re-checks after a delete or an owner change
+            if( !artifact || !visible( viewer, artifact.owner ) ) return missing( keyed )
+            if( artifact.serving !== true ) return closed( keyed )
 
             // A key alone never opens a page as a top-level document: a copied
             // URL needs a login too. Inside a frame it may: a link clicked in
@@ -525,10 +533,6 @@ ${ body }
             // break. Those are pinned with frame-ancestors to Babysit's origin,
             // so a leaked key can't be framed by another site either.
             if( page ) {
-                const session = session_of( request )
-                // The login opening a page must see the artifact too, not just
-                // any login: someone else's copied key looks like a missing page
-                if( session && !visible( session, artifact.owner ) ) return send( request, response, 404, `Not found`, keyed )
                 // Reloading an old tab, or the frame opened in a new one
                 if( session && needs_viewer( relative ) ) return redirect( request, response, 302, viewer_tab, keyed )
                 if( !session ) {
@@ -543,11 +547,9 @@ ${ body }
 
         // ── /a/<id>/<path>: cookie (or Bearer) gate ──
         const target = decode_segments( rest )
-        const session = session_of( request )
 
         if( session ) {
-            // Someone else's artifact looks exactly like a missing one
-            if( !visible( session, artifact.owner ) ) return send( request, response, 404, `Not found`, plain )
+            if( artifact.serving !== true ) return closed( plain )
 
             if( needs_viewer( target.path || artifact.entry ) ) return redirect( request, response, 302, viewer_tab, plain )
 
@@ -562,6 +564,8 @@ ${ body }
         const bearer = bearer_of( request )
         if( bearer ) {
             if( !api_keys.authenticate( bearer ) ) return send( request, response, 401, `Invalid API key`, plain )
+            if( !artifact ) return missing( plain )
+            if( artifact.serving !== true ) return closed( plain )
             const relative = target.path === `` && target.directory ? artifact.entry : file_path( target )
             return serve_file( request, response, { download: true, headers: plain, listed: artifact.paths, relative, root } )
         }

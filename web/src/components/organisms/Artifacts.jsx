@@ -305,7 +305,7 @@ function ArtifactFrame( { artifact, own_tab = false, on_deleted } ) {
     </>
 }
 
-const Gone = () => <Missing><p>This artifact was deleted, or isn't published yet.</p></Missing>
+const Gone = ( { children } ) => <Missing><p>This artifact was deleted, or isn't published yet.</p>{ children }</Missing>
 
 /**
  * The viewer as a sheet over the app.
@@ -335,7 +335,8 @@ export function ArtifactTab( { artifact_id } ) {
 
     if( artifact ) return <ArtifactFrame artifact={ artifact } own_tab />
     // Not deleted until the host's own list says so (a cached one can predate it)
-    return fresh ? <Gone /> : <Missing role="status"><p>Opening…</p></Missing>
+    // The installed app has no address bar: leave a way out
+    return fresh ? <Gone><Button $quiet as="a" href="/">Open Babysit</Button></Gone> : <Missing role="status"><p>Opening…</p></Missing>
 }
 
 // ── Make public ─────────────────────────────────────────────────────
