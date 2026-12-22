@@ -1270,7 +1270,7 @@ try {
         // First row, no section header above it; hint carries the repo count
         const first = await page.$eval( `dialog [role="listbox"] li:first-child`, node => ( { option: Boolean( node.querySelector( `[role="option"]` ) ), text: node.textContent } ) )
         assert.ok( first.option, `first list item is a row, not a header` )
-        assert.match( first.text, /^dev\/home\/me\/dev · all repos · 4/ )
+        assert.match( first.text, /^dev\/home\/me\/devall 4 repos$/ )
         // Searching finds it like a repo (type only once the search owns the keyboard)
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
         await page.keyboard.type( `dev` )
@@ -1341,7 +1341,7 @@ try {
         await page.keyboard.press( `Enter` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `New project name` && document.activeElement.value === `fresh-app` )
         // …and a second Enter picks where it goes
-        await page.waitForFunction( () => document.querySelector( `dialog [role="option"][data-active="true"]` )?.textContent === `Create “fresh-app”new git repo · /home/me/fresh-app` )
+        await page.waitForFunction( () => document.querySelector( `dialog [role="option"][data-active="true"]` )?.textContent === `Create “fresh-app”/home/me/fresh-appnew git repo` )
         await page.keyboard.press( `Enter` )
         await page.waitForSelector( `dialog [aria-label="New project: fresh-app, change"]` )
 
@@ -1403,18 +1403,23 @@ try {
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
         await page.keyboard.press( `Enter` )
         // Mode lives under Advanced: no Mode control up front while Regular
-        assert.deepEqual( await switches( page ), [ `YOLO*`, `Clone*`, `Loop`, `Docker`, `Devices` ] )
+        // Named host mounts (fixture: nas, media) ride beside the switches; a tap toggles one
+        assert.deepEqual( await switches( page ), [ `YOLO*`, `Clone*`, `Loop`, `Docker`, `Devices`, `nas`, `media` ] )
+        await press_chip( page, `nas` )
+        assert.deepEqual( ( await switches( page ) ).slice( 5 ), [ `nas*`, `media` ] )
+        assert.match( await page.$eval( `dialog [aria-live="polite"]`, hint => hint.textContent ), /\/mnt\/nas · host folder from babysit mounts/ )
+        await press_chip( page, `nas` )
         assert.equal( await page.$( `dialog [aria-label="Mode"]` ), null )
 
         // Devices ▾: two kinds count on the chip; all four read as Devices; All clears, All again picks every kind
         await pick_kind( page, `Android` )
         await pick_kind( page, `Mac` )
-        assert.deepEqual( ( await switches( page ) ).slice( 4 ), [ `Devices2/4*` ] )
+        assert.deepEqual( ( await switches( page ) ).slice( 4, 5 ), [ `Devices2/4*` ] )
         await pick_kind( page, `iOS` )
         await pick_kind( page, `Windows` )
-        assert.deepEqual( ( await switches( page ) ).slice( 4 ), [ `Devices*` ] )
+        assert.deepEqual( ( await switches( page ) ).slice( 4, 5 ), [ `Devices*` ] )
         await pick_kind( page, `All devices` )
-        assert.deepEqual( ( await switches( page ) ).slice( 4 ), [ `Devices` ] )
+        assert.deepEqual( ( await switches( page ) ).slice( 4, 5 ), [ `Devices` ] )
         await pick_kind( page, `All devices` )
         // Escape folds the list, not the sheet
         await page.keyboard.press( `Escape` )
@@ -1543,7 +1548,7 @@ try {
         await page.waitForSelector( `dialog[open] [aria-label="Switches"]` )
         assert.match( await text_of( page, `dialog[open] h2` ), /Restart · Pick a database/ )
         // Clone and runtime are fixed: no Clone chip, no Sandbox
-        assert.deepEqual( await switches( page ), [ `YOLO*`, `Loop`, `Docker`, `Devices` ] )
+        assert.deepEqual( await switches( page ), [ `YOLO*`, `Loop`, `Docker`, `Devices`, `nas`, `media` ] )
         await page.$eval( `dialog[open] [aria-controls="launch-advanced"]`, button => button.click() )
         assert.doesNotMatch( await text_of( page, `dialog[open] [aria-label="Mode"]` ), /Sandbox/ )
         await page.waitForFunction( () => document.activeElement?.textContent.trim() === `Restart` )
@@ -1872,6 +1877,165 @@ try {
             assert.equal( await fits(), true, `picked repo overflows at ${ viewport.width }px` )
             // On a phone the name itself is cut with an ellipsis, inside the chip
             if( viewport.mobile ) assert.equal( await tab.$eval( `dialog[open] [aria-label^="Repo: platform-observability"] span`, name => name.scrollWidth > name.clientWidth ), true )
+            await tab.close()
+        }
+    } )
+
+    await step( `sidebar: a long group title truncates, never widens the list; stacked board cards keep their height`, async () => {
+        // A group is titled after its first prompt, so it can be 80 characters long
+        fixture.state.sessions.filter( session => session.group ).forEach( session => {
+            session.first_message = `Find bugs in this repository and then verify the whole recovery flow end to end`
+        } )
+        for( const [ width, height, path ] of [ [ 360, 740, `/threads` ], [ 812, 325, `/` ], [ 1280, 820, `/` ] ] ) {
+            const tab = await open_page( { width, height, mobile: width < 1000 } )
+            await go( tab, path )
+            await tab.waitForSelector( `[data-group]` )
+            const wide = await tab.$$eval( `[data-thread], [data-group]`, rows => rows.filter( row => {
+                const list = row.closest( `section` )
+                return row.getBoundingClientRect().right > list.parentElement.getBoundingClientRect().right + 1
+            } ).length )
+            assert.equal( wide, 0, `sidebar rows overflow at ${ width }px` )
+            // Short landscape phone: the columns stack and scroll, never squash
+            if( width === 812 ) assert.ok( await tab.$eval( `section[aria-label="Needs you"]`, column => column.scrollHeight <= column.clientHeight + 1 ), `board column squashed` )
+            await tab.close()
+        }
+    } )
+
+    await step( `/ menu: lists the thread's skills, filters, picks without sending, in the agent's own syntax`, async () => {
+        const tab = await open_page()
+        const box = `textarea[aria-label="Message"]`
+        const value = () => tab.$eval( box, field => field.value )
+        const names = () => tab.$$eval( `#slash-menu [role="option"]`, rows => rows.map( row => row.dataset.skill ) )
+        const type = async text => {
+            await tab.$eval( box, field => field.select() )
+            await tab.keyboard.press( `Backspace` )
+            await tab.type( box, text )
+        }
+        const sent = () => fixture.requests.filter( request => request.path.endsWith( `/messages` ) ).length
+
+        await go( tab, `/t/th-run` )
+        await tab.waitForSelector( box )
+        await type( `/` )
+        await tab.waitForSelector( `#slash-menu` )
+        assert.deepEqual( await names(), [ `changelog`, `council`, `housekeeping`, `release`, `test` ] )
+
+        // As wide as the message box and above it
+        const [ menu, form ] = await tab.evaluate( () => [ `#slash-menu`, `form[aria-label="Composer"]` ].map( selector => document.querySelector( selector ).getBoundingClientRect().toJSON() ) )
+        assert.ok( Math.abs( menu.width - form.width ) <= 2 && menu.bottom <= form.top, JSON.stringify( { menu, form } ) )
+
+        // Arrows wrap, Enter picks and leaves room for more words; nothing is sent
+        await tab.keyboard.press( `ArrowUp` )
+        await tab.keyboard.press( `Enter` )
+        assert.equal( await value(), `/test ` )
+        assert.equal( await tab.$( `#slash-menu` ), null )
+
+        // Holding Enter picks once and never goes on to send
+        await type( `/te` )
+        await tab.keyboard.down( `Enter` )
+        await tab.keyboard.down( `Enter` )
+        await tab.keyboard.up( `Enter` )
+        assert.equal( await value(), `/test ` )
+        await wait( 200 )
+        assert.equal( sent(), 0 )
+
+        // Escape closes the menu only; other /commands never open it
+        await type( `/co` )
+        assert.deepEqual( await names(), [ `council` ] )
+        await tab.keyboard.press( `Escape` )
+        assert.equal( await tab.$( `#slash-menu` ), null )
+        assert.equal( await value(), `/co` )
+        await type( `/compact` )
+        assert.equal( await tab.$( `#slash-menu` ), null )
+
+        // Only contained in a skill's name: Enter sends the typed command, Tab still picks
+        await type( `/log` )
+        assert.deepEqual( await names(), [ `changelog` ] )
+        await tab.keyboard.press( `Enter` )
+        await posted( request => request.body.text === `/log` )
+        fixture.requests.length = 0
+        await type( `/log` )
+        await tab.keyboard.press( `Tab` )
+        assert.equal( await value(), `/changelog ` )
+
+        // A click picks too, and the caret stays in the box
+        await type( `/` )
+        await tab.click( `[data-skill="council"]` )
+        assert.equal( await value(), `/council ` )
+        assert.equal( await tab.evaluate( selector => document.activeElement === document.querySelector( selector ), box ), true )
+        assert.equal( sent(), 0 )
+
+        // Typed out in full: Enter sends, no second press
+        await type( `/council` )
+        await tab.keyboard.press( `Enter` )
+        await posted( request => request.body.text === `/council` )
+
+        // Codex calls skills with $
+        await go( tab, `/t/th-grp-codex` )
+        await tab.waitForFunction( () => document.querySelector( `textarea[aria-label="Message"]` )?.placeholder.includes( `Message` ) )
+        await wait( 200 )
+        await type( `/cou` )
+        await tab.waitForSelector( `#slash-menu` )
+        await tab.keyboard.press( `Tab` )
+        assert.equal( await value(), `$council ` )
+
+        // An older host publishes none: no menu
+        fixture.set_fleet( { skills: undefined } )
+        await wait( 300 )
+        await type( `/` )
+        assert.equal( await tab.$( `#slash-menu` ), null )
+        await tab.close()
+    } )
+
+    await step( `phone: / menu fits, the thread title has its own line, Settings shows every section`, async () => {
+        const phone = await open_page( { width: 360, height: 740, mobile: true } )
+        await go( phone, `/t/th-ask` )
+        await phone.waitForSelector( `header [aria-label="Rename thread"]` )
+        const line = await phone.evaluate( () => {
+            const box = selector => document.querySelector( selector ).getBoundingClientRect()
+            return { title: box( `header h1` ).toJSON(), back: box( `[aria-label="Back to threads"]` ).toJSON(), rename: box( `[aria-label="Rename thread"]` ).toJSON(), wide: document.documentElement.scrollWidth }
+        } )
+        assert.ok( line.title.top >= line.back.bottom - 8 && line.title.width > 300, JSON.stringify( line ) )
+        // Every action shares Back's line
+        const tops = await phone.$$eval( `header [aria-label="Rename thread"], header [aria-label="Rename thread"] ~ div button`, buttons => buttons.map( button => Math.round( button.getBoundingClientRect().top ) ) )
+        assert.ok( Math.max( ...tops ) - Math.min( ...tops ) < 12, JSON.stringify( tops ) )
+        assert.ok( line.rename.left >= line.back.right && line.wide <= 360, JSON.stringify( line ) )
+
+        await phone.type( `textarea[aria-label="Message"]`, `/` )
+        await phone.waitForSelector( `#slash-menu` )
+        const menu = await phone.$eval( `#slash-menu`, list => ( { left: list.getBoundingClientRect().left, right: list.getBoundingClientRect().right, top: list.getBoundingClientRect().top, inner: list.scrollWidth <= list.clientWidth } ) )
+        assert.ok( menu.left >= 0 && menu.right <= 360 && menu.top >= 0 && menu.inner, JSON.stringify( menu ) )
+        await phone.tap( `[data-skill="test"]` )
+        assert.equal( await phone.$eval( `textarea[aria-label="Message"]`, field => field.value ), `/test ` )
+
+        await go( phone, `/threads` )
+        await phone.waitForSelector( `[aria-label="Settings"]` )
+        await phone.click( `[aria-label="Settings"]` )
+        await phone.waitForSelector( `nav[aria-label="Settings sections"]` )
+        const nav = await phone.$eval( `nav[aria-label="Settings sections"]`, bar => ( { fits: bar.scrollWidth <= bar.clientWidth, cut: [ ...bar.querySelectorAll( `button` ) ].filter( button => button.scrollWidth > button.clientWidth || button.getBoundingClientRect().right > innerWidth ).length } ) )
+        assert.deepEqual( nav, { fits: true, cut: 0 } )
+        await phone.close()
+    } )
+
+    await step( `new thread sheet: wider, every repo on one line, the list ends inside the sheet`, async () => {
+        for( const height of [ 900, 620 ] ) {
+            const tab = await open_page( { width: 1280, height } )
+            await tab.keyboard.press( `c` )
+            await tab.waitForSelector( `#repo-list [role="option"]` )
+            await animations_done( tab )
+            const sheet = await tab.evaluate( () => {
+                const dialog = document.querySelector( `dialog[open]` )
+                const list = document.querySelector( `#repo-list` )
+                return {
+                    width: dialog.offsetWidth,
+                    rows: [ ...list.querySelectorAll( `[role="option"]` ) ].map( row => row.offsetHeight ),
+                    inside: list.getBoundingClientRect().bottom <= dialog.getBoundingClientRect().bottom,
+                }
+            } )
+            assert.equal( sheet.width, 864 )
+            assert.ok( sheet.rows.every( row => row === 32 ), JSON.stringify( sheet ) )
+            // Every repo plus "Create new project"
+            assert.equal( sheet.rows.length, fixture.state.fleet.repos.length + 1 )
+            assert.equal( sheet.inside, true, `list leaves the sheet at ${ height }px` )
             await tab.close()
         }
     } )
@@ -2269,6 +2433,59 @@ try {
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
         assert.equal( host_posts( `close` ).filter( request => request.body.babysit_id === `bs-run` ).length, 0 )
+    } )
+
+    await step( `safe to close: the header Close and its ⋯ item wear the verdict, the dialog leads with it; older monitors keep red`, async () => {
+        const css = name => page.evaluate( variable => {
+            const probe = document.createElement( `span` )
+            probe.style.color = `var(${ variable })`
+            document.body.append( probe )
+            const color = getComputedStyle( probe ).color
+            probe.remove()
+            return color
+        }, name )
+        const close_button = () => page.$eval( `main header button[aria-label="Close"]`, button => ( { color: getComputedStyle( button ).color, tone: button.dataset.closeCheck || null, title: button.title } ) )
+        const open = async thread => {
+            await go( page, `/t/${ thread }` )
+            await page.waitForSelector( `[aria-label="Timeline"]` )
+            await page.waitForSelector( `main header button[aria-label="Close"]` )
+        }
+
+        // Safe: green, the tooltip says so
+        await open( `th-done` )
+        assert.deepEqual( await close_button(), { color: await css( `--success` ), tone: `safe`, title: `Close · Safe to close` } )
+
+        // Unsure: amber with the reason
+        await open( `th-triage` )
+        assert.deepEqual( await close_button(), { color: await css( `--warning-text` ), tone: `unsure`, title: `Close · Unsure · A loop is set and stops when closed` } )
+
+        // Would lose work: pink, and the dialog lists what (plus Archive for a clone)
+        await open( `th-dry` )
+        assert.equal( ( await close_button() ).tone, `unsafe` )
+        assert.equal( ( await close_button() ).color, await css( `--danger` ) )
+        await page.click( `main header button[aria-label="Close"]` )
+        await page.waitForSelector( `dialog[open] [data-close-check="unsafe"]` )
+        const box = await text_of( page, `dialog[open] [data-close-check]` )
+        assert.match( box, /Would lose work3 files not committed2 commits not pushedArchive instead keeps the clone/ )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        // Its ⋯ menu's Close… carries the same verdict and opens the same dialog
+        await click_menu( page, `main header [aria-label="Thread actions"]` )
+        assert.equal( await page.$eval( `[role="menu"] [data-item="close"]`, item => item.dataset.tone ), `unsafe` )
+        await page.click( `[role="menu"] [data-item="close"]` )
+        await page.waitForSelector( `dialog[open] [data-close-check="unsafe"]` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        // A monitor that predates the check: red as before, no verdict in the dialog
+        await open( `th-parked` )
+        assert.deepEqual( await close_button(), { color: await css( `--danger` ), tone: null, title: `Close` } )
+        await page.click( `main header button[aria-label="Close"]` )
+        await page.waitForSelector( `dialog[open] [data-confirm]` )
+        assert.equal( await page.$( `dialog[open] [data-close-check]` ), null )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
     } )
 
     await step( `keyboard: j/k cursor, Enter opens, ? help, ⌘K palette, ⌘B board`, async () => {
@@ -2942,18 +3159,18 @@ try {
         assert.equal( await text_of( page, `main header [data-agent]` ), `Claude Opushigh` )
         assert.equal( await page.$eval( `main header [data-agent] code`, chip => chip.textContent ), `high` )
         assert.equal( await page.$( `main header [role="img"][aria-label="Claude"]` ), null )
-        // Close is destructive: it wears the danger color, the note icon does not
+        // Close wears its safe-to-close color: th-ask is not checked yet (muted), never the note's
         const colors = await page.evaluate( () => {
             const button = label => [ ...document.querySelectorAll( `header button` ) ].find( element => element.getAttribute( `aria-label` ) === label )
             const probe = document.createElement( `span` )
-            probe.style.color = `var(--danger)`
+            probe.style.color = `var(--muted)`
             document.body.append( probe )
-            const danger = getComputedStyle( probe ).color
+            const muted = getComputedStyle( probe ).color
             probe.remove()
-            return { danger, close: getComputedStyle( button( `Close` ) ).color, note: getComputedStyle( button( `Add note (n)` ) ).color }
+            return { muted, close: getComputedStyle( button( `Close` ) ).color, tone: button( `Close` ).dataset.closeCheck, note: getComputedStyle( button( `Add note (n)` ) ).color }
         } )
-        assert.equal( colors.close, colors.danger )
-        assert.notEqual( colors.note, colors.danger )
+        assert.equal( colors.close, colors.muted )
+        assert.equal( colors.tone, `unchecked` )
         await click_menu( page, `[aria-label="Thread actions"]` )
         const top = await page.$$eval( `[role="menu"] > [role="menuitem"]`, items => items.map( item => item.dataset.item || item.dataset.group ) )
         // th-ask published artifacts: their list sits up front, right after where we're at
@@ -3017,7 +3234,11 @@ try {
         assert.deepEqual( card, { opacity: `1`, clear: true, time_shown: `1` } )
 
         // ⋯ → Terminal… opens the viewer without leaving the board
+        // Stacked columns run past the fold: scroll there first, since a menu closes when the page scrolls
+        await tablet.$eval( `main [data-thread="th-run"]`, card => card.scrollIntoView( { block: `center`, behavior: `instant` } ) )
+        await wait( 200 )
         await tablet.click( `main [data-thread="th-run"] [aria-haspopup="menu"]` )
+        await wait( 300 )
         await tablet.click( `[role="menu"] [data-item="keys"]` )
         await tablet.waitForSelector( `dialog[open] pre[aria-label="Terminal output"]` )
         assert.equal( await tablet.evaluate( () => location.pathname ), `/` )

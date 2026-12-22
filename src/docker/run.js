@@ -7,6 +7,7 @@ import { log } from '../utils/log.js'
 import { get_image_name } from './update.js'
 import { detect_dependency_volumes } from './volumes.js'
 import { AGENTS_DIR } from '../utils/paths.js'
+import { GIT_IDENTITY_NAMES } from '../utils/babysitrc.js'
 import { LOOP_DEADLINE_CONTAINER_PATH, LOOP_DEADLINE_PATH } from '../statusline/render.js'
 import { get_extra_mounts } from '../agents/setup.js'
 import { COMPLETION_HELPER_PATH } from '../agents/completion_capture.js'
@@ -16,6 +17,7 @@ import { DEVICE_KINDS } from '../devices/kinds.js'
 import { REMOTE_KINDS } from '../remote/store.js'
 import { docker_endpoint_key } from './facts.js'
 import { TRANSCRIPTS_CONTAINER_ROOT, TRANSCRIPTS_ENV } from '../sessions/transcript_access.js'
+import { is_admin } from '../users/store.js'
 
 export const DEFAULT_DOCKER_SOCKET = `/var/run/docker.sock`
 export const DEFAULT_BABYSIT_RC_PATH = join( homedir(), `.babysitrc` )
@@ -29,6 +31,9 @@ export const ADB_KEYS_VOLUME = `babysit-adb`
 
 // One volume for every --ios session: lockdown pair records are authorised once.
 export const IOS_PAIRINGS_VOLUME = `babysit-ios`
+
+// Container Claude's temp root: never the host's /tmp/claude-$UID (see run flags)
+export const CONTAINER_CLAUDE_TMPDIR = `/tmp/babysit-agent`
 
 export const WATCHTOWER_DISABLE_LABEL = `com.centurylinklabs.watchtower.enable=false`
 
@@ -446,13 +451,33 @@ export const build_agent_state_volume_name = ( agent_name, label, workspace ) =>
 }
 
 /**
- * Persistent agent-local state needed for native resume commands.
+ * The one name for an agent state volume, whoever owns the session. The admin
+ * keeps today's names exactly; a colleague's volumes carry their id, so their
+ * Claude history, plans and todos (and every other agent's state) stay theirs.
+ * @param {Object} agent - Agent adapter
+ * @param {string|undefined} owner - Session owner (missing = admin)
+ * @param {{ name?: string, label?: string }} volume - A fixed global `name`, or a workspace-scoped `label`
+ * @param {string} workspace - Session workspace (scopes `label` volumes)
+ * @returns {string} Docker volume name
+ */
+export const state_volume = ( agent, owner, { name, label }, workspace ) => {
+
+    const base = name || build_agent_state_volume_name( agent.name, label, workspace )
+    return is_admin( owner ) ? base : `${ base }-${ owner }`
+
+}
+
+/**
+ * Persistent agent-local state needed for native resume commands. Every
+ * host-side reader (fork, handoff, archive, transcripts, ingest) resolves the
+ * volumes through here with the record's owner.
  * @param {Object} agent - Agent adapter
  * @param {string} workspace - Current workspace path
- * @param {Object} mode - Mode config
+ * @param {Object} [mode] - Mode config
+ * @param {string} [owner] - Session owner (missing = admin)
  * @returns {{ source: string, target: string }[]} Docker volume mounts
  */
-export const get_agent_state_mounts = ( agent, workspace, mode = {} ) => {
+export const get_agent_state_mounts = ( agent, workspace, mode = {}, owner ) => {
 
     // Sandbox mode is deliberately ephemeral: no host workspace, no persistent
     // agent transcript volumes. This preserves the existing Claude behavior and
@@ -460,9 +485,9 @@ export const get_agent_state_mounts = ( agent, workspace, mode = {} ) => {
     if( mode.sandbox ) return []
 
     // A fixed `name` is global (Claude); a `label` is scoped to the workspace
-    return ( agent.state?.volumes || [] ).map( ( { name, label, target } ) => ( {
-        source: name || build_agent_state_volume_name( agent.name, label, workspace ),
-        target,
+    return ( agent.state?.volumes || [] ).map( volume => ( {
+        source: state_volume( agent, owner, volume, workspace ),
+        target: volume.target,
     } ) )
 
 }
@@ -532,6 +557,7 @@ export const prepare_nested_file_mountpoint = ( extra_mounts = [], target_path )
  * @param {boolean} [options.include_agent_state=true] - Whether to mount persistent native resume state
  * @param {Object[]|null} [options.extra_mounts=null] - Precomputed agent config mounts
  * @param {{ source: string, target: string }[]} [options.transcript_mounts=[]] - --read-transcripts archives, mounted read-only
+ * @param {{ source: string, target: string, readonly: boolean }[]} [options.host_mounts=[]] - Named host mounts (babysit mounts), resolved
  * @param {boolean} [options.auth_probe=false] - Build an auth-only agent config profile
  * @param {string|null} [options.container_name=null] - Stable launch-scoped container name
  * @param {string|null} [options.exit_sentinel=null] - Per-session exit marker token
@@ -541,6 +567,9 @@ export const prepare_nested_file_mountpoint = ( extra_mounts = [], target_path )
  * @param {Object} [options.agent_context={}] - Injectable host context for dynamic agent defaults
  * @param {string} [options.chrome_seccomp_profile_path] - Materialized Chrome seccomp profile
  * @param {Object} [options.gpu_probe] - host_gpu_devices test seams
+ * @param {Object|null} [options.colleague=null] - A colleague's launch profile `{ id, git }` (src/cli/launch_owner.js)
+ *   (src/users): ~/.agents read-only, no host agent preferences, their git identity and state volumes
+ * @param {boolean} [options.readonly_original=false] - Mount the clone's /original read-only
  * @returns {string[]} Docker argv
  */
 export const build_docker_command_args = ( options ) => {
@@ -566,6 +595,7 @@ export const build_docker_command_args = ( options ) => {
         include_agent_state = true,
         extra_mounts: supplied_extra_mounts = null,
         transcript_mounts = [],
+        host_mounts = [],
         auth_probe = false,
         completion_capture = null,
         container_name = null,
@@ -576,10 +606,16 @@ export const build_docker_command_args = ( options ) => {
         agent_context = {},
         chrome_seccomp_profile_path = null,
         gpu_probe,
+        colleague = null,
+        readonly_original = false,
     } = options
 
     // ~/.babysitrc variables this session keeps out; auth probes carry none
     const env_exclude = mode.env_exclude || []
+
+    // A colleague keeps ~/.agents (read-only) but never gets the host's own
+    // agent preferences (settings, .claude.json, config.toml, opencode routes)
+    const include_host_preferences = include_host_agent_context && !colleague
 
     if( !chrome_seccomp_profile_path ) {
         throw new Error( `Docker argv requires a materialized Chrome seccomp profile` )
@@ -656,7 +692,7 @@ export const build_docker_command_args = ( options ) => {
 
     if( mount_workspace && mode.clone && original_workspace ) {
         const original_workspace_source = resolve_workspace_mount_source( original_workspace )
-        flags.push( `-v`, `${ original_workspace_source }:/original` )
+        flags.push( `-v`, `${ original_workspace_source }:/original${ readonly_original ? `:ro` : `` }` )
     }
 
     // --read-transcripts: the kernel enforces read-only, whatever the agent tries
@@ -665,7 +701,14 @@ export const build_docker_command_args = ( options ) => {
     }
     if( transcript_mounts.length ) flags.push( `-e`, `${ TRANSCRIPTS_ENV }=${ TRANSCRIPTS_CONTAINER_ROOT }` )
     // The archives are the launcher's, 0700: without a workspace bind the entrypoint has no other owner to match
-    if( transcript_mounts.length && process.getuid ) flags.push( `-e`, `BABYSIT_HOST_UID=${ process.getuid() }`, `-e`, `BABYSIT_HOST_GID=${ process.getgid() }` )
+    if( ( transcript_mounts.length || host_mounts.length ) && process.getuid ) flags.push( `-e`, `BABYSIT_HOST_UID=${ process.getuid() }`, `-e`, `BABYSIT_HOST_GID=${ process.getgid() }` )
+
+    // Named host mounts (babysit mounts): host paths as checked, never remapped.
+    // --mount, not -v: a source that vanished fails the start instead of Docker
+    // creating it as root
+    for( const { source, target, readonly } of host_mounts ) {
+        flags.push( `--mount`, `type=bind,source=${ source },target=${ target }${ readonly ? `,readonly` : `` }` )
+    }
 
     // Mount ~/.agents read-write so agents can persist memories, skills, and
     // other state back to the host. The host directory is often owned by a uid
@@ -675,8 +718,9 @@ export const build_docker_command_args = ( options ) => {
     // then grant access, and SGID (when set on the host dir) keeps files the
     // agent writes back inheriting the host group so the host user can still
     // edit them. Per-file read-only is preserved via host file perms.
+    // A colleague reads the shared ~/.agents but never writes it back.
     if( include_host_agent_context && include_agents_dir && existsSync( AGENTS_DIR ) ) {
-        flags.push( `-v`, `${ resolve_workspace_mount_source( AGENTS_DIR ) }:/home/node/.agents` )
+        flags.push( `-v`, `${ resolve_workspace_mount_source( AGENTS_DIR ) }:/home/node/.agents${ colleague ? `:ro` : `` }` )
         try {
             const { gid } = statSync( AGENTS_DIR )
             flags.push( `--group-add`, String( gid ) )
@@ -706,7 +750,9 @@ export const build_docker_command_args = ( options ) => {
 
     // Names only: the entrypoint unsets them right after sourcing the rc. The
     // launch also uploads a filtered rc copy, so this covers a hand-edited rc.
-    if( env_exclude.length ) flags.push( `-e`, `${ BABYSIT_RC_EXCLUDE_ENV }=${ env_exclude.join( `,` ) }` )
+    // A colleague's git identity is set below and in their rc: never unset it
+    const rc_exclude = colleague ? env_exclude.filter( key => !GIT_IDENTITY_NAMES.includes( key ) ) : env_exclude
+    if( rc_exclude.length ) flags.push( `-e`, `${ BABYSIT_RC_EXCLUDE_ENV }=${ rc_exclude.join( `,` ) }` )
 
     // Dependency volume isolation (unless disabled in config)
     if( mount_workspace && config.isolate_dependencies !== false && !mode.sandbox ) {
@@ -760,7 +806,9 @@ export const build_docker_command_args = ( options ) => {
     // file mounts layer into it.
     const extra_mounts = supplied_extra_mounts || get_extra_mounts( agent.name )( {
         yolo: mode.yolo,
-        include_host_preferences: include_host_agent_context,
+        include_host_preferences,
+        // Colleagues skip host preferences but still read the shared AGENTS.md
+        include_user_globals: include_host_agent_context,
         auth_probe,
         completion_capture,
         workspace,
@@ -777,7 +825,7 @@ export const build_docker_command_args = ( options ) => {
     // indexes outside auth files, so fresh containers need persistent volumes
     // here or `resume --last` / `--session <id>` starts from an empty install.
     if( include_agent_state ) {
-        for( const m of get_agent_state_mounts( agent, workspace, mode ) ) {
+        for( const m of get_agent_state_mounts( agent, workspace, mode, colleague?.id ) ) {
             flags.push( `-v`, `${ m.source }:${ m.target }` )
         }
     }
@@ -813,10 +861,20 @@ export const build_docker_command_args = ( options ) => {
     const host_timezone = get_host_timezone()
     if( host_timezone ) flags.push( `-e`, `TZ=${ host_timezone }` )
 
-    // Git identity from host (override defaults in Dockerfile)
-    const git_vars = [ `GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_EMAIL` ]
-    for( const key of git_vars.filter( key => !env_exclude.includes( key ) ) ) {
-        if( process.env[ key ] ) flags.push( `-e`, `${ key }=${ process.env[ key ] }` )
+    // Claude's temp root, off the host's uid-wide /tmp/claude-$UID. Agents
+    // with the Docker socket bind-mount scratchpad paths; the daemon resolves
+    // them on the host and creates the missing ones as root, which locks
+    // every host Claude out of /tmp/claude-1000 (uid 0, refuses to start)
+    flags.push( `-e`, `CLAUDE_CODE_TMPDIR=${ CONTAINER_CLAUDE_TMPDIR }` )
+
+    // Git identity from host (override defaults in Dockerfile); a colleague
+    // commits as themselves (their record, or a host value granted to them)
+    const git_vars = GIT_IDENTITY_NAMES
+    const git_identity = colleague
+        ? key => colleague.git?.[ key ]
+        : key => env_exclude.includes( key ) ? null : process.env[ key ]
+    for( const key of git_vars ) {
+        if( git_identity( key ) ) flags.push( `-e`, `${ key }=${ git_identity( key ) }` )
     }
 
     // Bind-mount the user's cross-agent globals into each agent's native
@@ -858,7 +916,7 @@ export const build_docker_command_args = ( options ) => {
     const agent_cmd = agent_command || build_agent_command( agent, mode, agent_args, {
         ...agent_context,
         workspace,
-        include_host_preferences: include_host_agent_context,
+        include_host_preferences,
     } )
     if( completion_capture && !auth_probe ) {
         // exec preserves the root PID, letting hooks reject nested CLI runs.

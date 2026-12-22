@@ -1,10 +1,12 @@
-import { AlarmClock, Archive, Bell, CalendarClock, ExternalLink, Files, GitFork, Info, Layers2, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Route, Search, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
-import { archive, can_snooze, close, mark_read, restart, set_group, toggle_freeze, toggle_pin, unsnooze } from '../../modules/actions.js'
+import { AlarmClock, Archive, Bell, CalendarClock, ExternalLink, Files, GitFork, GitMerge, Info, Layers2, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Route, Search, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
+import { close_look } from '../../modules/close_check.js'
+import { archive, can_snooze, close, mark_read, merge_branch, restart, set_group, set_ready, toggle_freeze, toggle_pin, unsnooze } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { note_of } from '../../modules/notes.js'
 import { get_state, set_ui } from '../../modules/store.js'
 import { select_model } from '../../modules/triage.js'
 import { until_label } from '../../modules/snooze.js'
+import { merge_powers } from '../../modules/users.js'
 
 /**
  * A snoozed thread's choices, also the chip's menu: Unsnooze, or a new time.
@@ -51,9 +53,14 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
     const { session } = row
     const live = Boolean( session?.live )
     const frozen = session?.status === `frozen`
+    // In a thread its Close… carries the safe-to-close color, like the header icon
+    const look = in_thread && live ? close_look( session ) : null
     // Fork: offered where the dispatcher knows the kind; disabled (with why) where it would refuse.
     // Mirrors the dispatcher's host refusals (antigravity: no native fork, so no host handoff)
-    const { fleet, prefs } = select_model( get_state() )
+    const { fleet, prefs, me } = select_model( get_state() )
+    // Multi-user merge-back: a colleague flags their clone ready; the admin merges a colleague's clone
+    const colleague = Boolean( me && !me.admin )
+    const { can_ready, can_merge } = merge_powers( me, fleet, session )
     const has = flag => Boolean( session?.modifiers?.includes( flag ) )
     const can_fork = live && Boolean( fleet?.host_kinds?.includes( `fork` ) )
     const fork_blocked = !fleet?.roots?.length ? `Needs a launch root (babysit web roots add)`
@@ -98,7 +105,10 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
         can_fork && { id: `fork`, group: `Session`, label: `Fork…`, icon: GitFork, run: () => set_ui( { sheet: { fork: session.session_id } } ), ...fork_blocked && { disabled: true, hint: fork_blocked } },
         live && { id: `restart`, group: `Session`, label: `Restart`, icon: RotateCcw, run: () => restart( session ) },
         live && { id: `freeze`, group: `Session`, label: frozen ? `Unfreeze` : `Freeze`, icon: frozen ? Sun : Snowflake, run: () => toggle_freeze( session ) },
-        live && { id: `account`, group: `Session`, label: `Move account…`, icon: UserRound, run: () => set_ui( { account: session.session_id } ) },
+        // Moving accounts is the admin's (colleagues use their granted logins)
+        live && !colleague && { id: `account`, group: `Session`, label: `Move account…`, icon: UserRound, run: () => set_ui( { account: session.session_id } ) },
+        can_ready && { id: `ready`, group: `Session`, label: session.ready_to_merge ? `Not ready to merge` : `Ready to merge`, icon: GitMerge, run: () => set_ready( session, !session.ready_to_merge ) },
+        can_merge && { id: `merge`, group: `Session`, label: `Merge branch…`, icon: GitMerge, run: () => merge_branch( session, row.owner_name || undefined ) },
 
         // Advanced: for when something is off
         // One sheet: terminal snapshot, live typing, key pad, tool calls
@@ -106,7 +116,7 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
 
         // Ends the thread's life: always last, unlabelled
         live && { id: `archive`, group: `end`, label: `Archive`, icon: Archive, run: () => archive( session ) },
-        live && { id: `close`, group: `end`, label: `Close…`, icon: Power, run: () => close( session ), danger: true },
+        live && { id: `close`, group: `end`, label: `Close…`, icon: Power, run: () => close( session, { verdict: in_thread } ), danger: true, ...look && { tone: look.color, tone_name: look.tone, hint: look.label } },
 
     ].filter( Boolean )
 

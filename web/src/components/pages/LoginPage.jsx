@@ -69,7 +69,7 @@ export function LoginPage( { login } ) {
             <header>
                 <img alt="" src="/icon.svg" />
                 <h1>Babysit</h1>
-                <p>Enter the access key from <code>babysit web init</code>.</p>
+                <p>Enter your access key: the one from <code>babysit web init</code>, or the one you saved from your invite.</p>
             </header>
             <Fields>
                 { error && <Notice $error role="alert">{ error }</Notice> }

@@ -315,14 +315,14 @@ export const codex_host_overrides = ( raw_config = ``, { workspaces = [] } = {} 
  * @param {Object} [options]
  * @param {string} [options.user_globals_path] - Host ~/.agents/AGENTS.md path
  * @param {boolean} [options.include_host_preferences=true] - Copy host config and globals
- * @param {boolean} [options.include_user_globals=true] - Copy global instructions
+ * @param {boolean} [options.include_user_globals=include_host_preferences] - Copy global instructions
  * @param {string[]} [options.known_models] - Models to mark as seen in the new-model intro
  * @returns {{ tmpdir: string|null, provides_user_globals: boolean }}
  */
 export const build_codex_config_tmpdir = ( raw_config, {
     user_globals_path = join( AGENTS_DIR, `AGENTS.md` ),
     include_host_preferences = true,
-    include_user_globals = true,
+    include_user_globals = include_host_preferences,
     known_models = CODEX_KNOWN_MODELS_FOR_NUX,
 } = {} ) => {
 
@@ -330,9 +330,9 @@ export const build_codex_config_tmpdir = ( raw_config, {
         [`config.toml`]: inject_codex_first_run_bypass( include_host_preferences ? raw_config : ``, known_models ),
     }
 
-    const provides_user_globals = include_host_preferences
-        && include_user_globals
-        && existsSync( user_globals_path )
+    // The shared AGENTS.md is not a host preference: colleagues (no host
+    // preferences) still read it, so only include_user_globals gates it
+    const provides_user_globals = include_user_globals && existsSync( user_globals_path )
     if( provides_user_globals ) files[`AGENTS.md`] = readFileSync( user_globals_path, `utf-8` )
 
     return {
@@ -359,12 +359,14 @@ export const build_codex_config_tmpdir = ( raw_config, {
  * a nested file mount inside the tmpdir-backed CODEX_HOME mount.
  *
  * @param {Object} [options]
- * @param {boolean} [options.include_host_preferences=true] - Copy host Codex config and globals
+ * @param {boolean} [options.include_host_preferences=true] - Copy host Codex config
+ * @param {boolean} [options.include_user_globals=include_host_preferences] - Seed ~/.agents/AGENTS.md (a colleague: yes, without host config)
  * @param {boolean} [options.auth_probe=false] - Keep provider config but omit instructions
  * @returns {{ host: string, container: string, provides_user_globals?: boolean }[]}
  */
 export const codex_extra_mounts = ( {
     include_host_preferences = true,
+    include_user_globals = include_host_preferences,
     auth_probe = false,
 } = {} ) => {
 
@@ -379,7 +381,7 @@ export const codex_extra_mounts = ( {
     const known_models = [ ...new Set( [ ...CODEX_KNOWN_MODELS_FOR_NUX, ...cached ] ) ]
     const { tmpdir, provides_user_globals } = build_codex_config_tmpdir( raw, {
         include_host_preferences,
-        include_user_globals: !auth_probe,
+        include_user_globals: include_user_globals && !auth_probe,
         known_models,
     } )
 

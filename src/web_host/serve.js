@@ -10,9 +10,12 @@ import { read_web_roots } from './authorize.js'
 import { build_catalog } from './catalog.js'
 import { cached_catalog, create_dispatcher } from './dispatcher.js'
 import { read_babysitrc_groups } from '../utils/babysitrc.js'
+import { read_mounts } from '../mounts/store.js'
+import { published_settings } from '../settings/store.js'
 import { create_publisher, retire_brief } from './publisher.js'
 import { prune_receipts } from './receipts.js'
-import { detect_scope, spawn_owned } from './spawn.js'
+import { WEB_USER_ENV, detect_scope, spawn_owned } from './spawn.js'
+import { create_skill_reader } from './skills.js'
 import { AUTO_UPDATE_LOG, maybe_auto_update } from '../cli/update.js'
 import { create_system_sampler } from './system.js'
 import { codex_default_model, codex_models } from '../agents/codex_models.js'
@@ -93,8 +96,12 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
     retire_brief( bridge_dir )
     const publisher = create_publisher( {
         bridge_dir, roots, sessions, live_tmux, catalog,
+        // Named host mounts for the launch chips: name, container path, read-only; never host paths
+        mounts: () => read_mounts().mounts.map( ( { name, target, readonly } ) => ( { name, target, readonly } ) ),
         env_groups: () => read_babysitrc_groups().map( ( { title, keys, default: on } ) => ( { title: safe_title( title ), keys, default: on } ) ),
+        settings: () => published_settings(),
         models: () => ( { codex: codex_models() } ),
+        skills: create_skill_reader(),
         // What "default" runs per agent, so pickers can name it: `isolated_model` for launches
         // without host preferences. Agents that pick their own (Antigravity, OpenCode) are left out
         // Claude's is Babysit's own `--model opus`, isolated or not; a function default is dropped
@@ -110,9 +117,11 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
     } )
     const dispatcher = create_dispatcher( {
         bridge_dir, roots, sessions, live_tmux, catalog,
-        run_op: ( op, { log_path } ) => spawn_owned( [ ...command, `__web-op`, JSON.stringify( op ) ], { scope, log_path } ),
+        // The requester rides the environment, never the op JSON: the op takes it once (take_web_user)
+        run_op: ( op, { log_path, user } ) => spawn_owned( [ ...command, `__web-op`, JSON.stringify( op ) ], { scope, log_path, env: { [ WEB_USER_ENV ]: user } } ),
         publish_results: body => publisher.publish_results( body ),
         publish_artifacts: () => publisher.publish_artifacts(),
+        publish_fleet: () => publisher.publish_all(),
     } )
 
     let stopping = false

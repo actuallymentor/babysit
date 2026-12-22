@@ -119,6 +119,21 @@ const Brand = styled( Link )`
     ${ Count } { margin-left: -0.125rem; }
 `
 
+// Who is signed in, muted beside the brand (once there is more than one person)
+const Who = styled.span`
+    color: var(--muted);
+    font-family: 'Nunito Variable', system-ui, sans-serif;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    max-width: 8rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+`
+
+/** The signed-in person's name: always for a colleague, for the admin once colleagues exist. */
+const use_who = () => use_store( state => state.me?.multi && ( !state.me.admin || state.users.length ) ? state.me.name || `Admin` : null )
+
 const SideScroll = styled.div`
     min-height: 0;
     overflow-y: auto;
@@ -257,6 +272,8 @@ export function Shell( { menu, children } ) {
     const rail = use_store( state => select_prefs( state ).view.rail )
     const needs = use_store( state => select_model( state ).needs.length )
     const search_open = use_search_open()
+    const who = use_who()
+    const who_label = who && <Who data-who title={ `Signed in as ${ who }` }>{ who }</Who>
     const thread_match = useMatch( `/t/:thread_id` )
     const threads_tab = Boolean( useMatch( `/threads` ) )
     const new_thread = prefill => set_ui( { sheet: prefill || {} } )
@@ -296,7 +313,7 @@ export function Shell( { menu, children } ) {
                     : search_open
                         ? <SearchField />
                         : <>
-                            <Brand aria-label={ needs ? `Babysit board, ${ needs } need you` : `Babysit board` } title="Board" to="/"><img alt="" src="/icon.svg" />Babysit{ needs > 0 && <Count>{ needs }</Count> }</Brand>
+                            <Brand aria-label={ needs ? `Babysit board, ${ needs } need you` : `Babysit board` } title="Board" to="/"><img alt="" src="/icon.svg" />Babysit{ needs > 0 && <Count>{ needs }</Count> }{ who_label }</Brand>
                             <SearchButton />
                         </> }
                 { new_button }
@@ -326,7 +343,7 @@ export function Shell( { menu, children } ) {
     return <Phone $tabs={ !in_thread }>
         { in_thread ? <div /> : <TopBar>
             { /* Threads tab: search sits beside the gear and replaces the brand while open */ }
-            { threads_tab && search_open ? <SearchField /> : <Brand to="/"><img alt="" src="/icon.svg" />Babysit</Brand> }
+            { threads_tab && search_open ? <SearchField /> : <Brand to="/"><img alt="" src="/icon.svg" />Babysit{ who_label }</Brand> }
             <span style={ { display: `flex`, gap: `0.5rem` } }>{ threads_tab && !search_open && <SearchButton /> }<PhoneGear open_settings={ open_settings } /></span>
         </TopBar> }
         <StaleBar />

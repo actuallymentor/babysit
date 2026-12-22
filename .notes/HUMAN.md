@@ -164,7 +164,8 @@ Known, not fixed (reviewers' remaining items, judged lower risk than the hotfix 
 - Scratch repo lives in tmpdir: global `includeIf gitdir:` rules for the source don't apply to the fetch.
 - `spawnSync` timeout kills git only; a grandchild holding pipes (host ssh without ControlMaster=no) could stretch the wait.
 
-## Answer pages in their own tab: open points (2.59.2, 2026-12-22)
+## Answer pages in their own tab: open points (2.64.1, 2026-12-22)
 - Closing a thread while a page has unsent answers keeps Submit active and the host accepts it (same in the in-app viewer, older than this change).
 - The whole-tab viewer has no link back to the thread (not asked for). Matters only if the installed app captures the link.
-- `tests/config.test.js` "config --transcripts" fails under bun 1.5.0 on main too.
+- Bun 1.5.0 fails `tests/config.test.js` "config --transcripts"; CI pins 1.3.14, where it passes. Run `npx bun@1.3.14 test` locally.
+- The e2e step "sidebar server load" can time out when 6+ browser suites run at once; passes alone.

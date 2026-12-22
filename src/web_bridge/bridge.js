@@ -29,13 +29,15 @@ import { run_babysit } from '../utils/run_babysit.js'
 import { WEB_BRIDGE_DIR, WEB_BRIDGE_PROTOCOL, web_bridge_paths } from './paths.js'
 import { create_launch_channel } from '../sessions/launch_channel.js'
 import { write_atomic_json } from './files.js'
-import { LAUNCH_SETTING, ProtocolError, setting_label, validate_monitor_request } from './protocol.js'
+import { LAUNCH_SETTING, MAX_MOUNTS, ProtocolError, setting_label, validate_monitor_request } from './protocol.js'
 import { refresh_account_usage } from './account_usage.js'
 import { load_session, session_original_workspace } from '../sessions/store.js'
 import { AuthorizationError, authorize_workspace, read_web_roots } from '../web_host/authorize.js'
 import { begin_receipt, finish_receipt } from '../web_host/receipts.js'
 import { WEB_HOST_DIR } from '../utils/paths.js'
 import { thread_id_of } from '../threads/identity.js'
+import { owns } from '../users/grants.js'
+import { find_user, is_admin, owner_of, users_path } from '../users/store.js'
 import { session_workspace_kind } from '../utils/workspace_kind.js'
 import { cached_usage, host_cpu_percent } from '../docker/stats.js'
 import { STAGING_DIR, claim_attachment, copy_attachments, sweep_expired, with_attachments } from '../threads/attachments.js'
@@ -222,7 +224,8 @@ const read_claimed_request = ( path, now_ms ) => {
 // `loop_timer` = the queue publishes loop_at/loop_idle_s and takes a repeat
 // item's idle_s and the `run_loop` op (Run now) (2.35.0). `loop_move` = the
 // `move_loop` op: the loop's next run at a chosen time (repeat item next_at) (2.52.0).
-export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `report`, `report_prompt`, `queue_now`, `loop_timer`, `loop_move` ]
+// `close_check` = state publishes the safe-to-close verdict (null while busy) (2.60.0).
+export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `report`, `report_prompt`, `queue_now`, `loop_timer`, `loop_move`, `close_check` ]
 // Without a thread runtime (queue store, container) a bridge only types and presses keys
 const BASIC_CAPABILITIES = [ `text`, `action`, `keys`, `typing` ]
 
@@ -367,7 +370,7 @@ const prune_launch_receipts = ( root, state_dir, now_ms ) => {
     }
 }
 
-const validate_request = ( request, expected, capabilities = MONITOR_CAPABILITIES ) => {
+const validate_request = ( request, expected, capabilities = MONITOR_CAPABILITIES, record = null, find_user_fn = () => null ) => {
 
     try {
         validate_monitor_request( request )
@@ -380,6 +383,14 @@ const validate_request = ( request, expected, capabilities = MONITOR_CAPABILITIE
         throw new RejectedRequest( `Session changed; refresh and try again` )
     }
     if( request.request_id !== expected.request_id ) throw new RejectedRequest( `Request id mismatch` )
+    // Multi-user: a colleague acts only on their own launch (missing user = admin, src/users/grants.js)
+    if( !owns( request.user, record ) ) throw new RejectedRequest( `That belongs to someone else` )
+    // A colleague the admin disabled or removed since the page loaded types nothing more
+    if( !is_admin( request.user ) ) {
+        const user = find_user_fn( request.user )
+        if( !user ) throw new RejectedRequest( `Unknown account; sign in again` )
+        if( user.disabled ) throw new RejectedRequest( `This account is disabled` )
+    }
     if( !capabilities.includes( request.kind ) ) throw new RejectedRequest( `This session cannot do that yet; restart it to enable` )
     if( request.kind === `text` && request.attachments?.length && !capabilities.includes( `attachments` ) ) throw new RejectedRequest( `This session cannot take attachments yet; restart it to enable` )
 
@@ -420,6 +431,7 @@ const standalone_completion_reader = session => {
  * @param {string} [options.staging_dir=STAGING_DIR] - Host staging for claimed uploads
  * @param {string} [options.receipts_root] - Per-launch request receipts (dedupe of retried request ids)
  * @param {Function} [options.roots_fn] - Realpaths of `web.roots`; restart actions must pass authorize_workspace
+ * @param {Function} [options.find_user_fn] - ( id ) => colleague record or null; a missing or disabled colleague is refused
  * @returns {Object} Monitor bridge controller
  */
 export const create_web_bridge = ( {
@@ -446,6 +458,8 @@ export const create_web_bridge = ( {
     settings_fn = () => ( {} ),
     capture_fn = capture_pane,
     live_question_fn = null,
+    // Who a colleague's request comes from, read fresh per request (users.json beside the bridge)
+    find_user_fn = id => find_user( id, { path: users_path( directory ) } ),
 } ) => {
 
     const session_id = session?.babysit_id
@@ -480,7 +494,7 @@ export const create_web_bridge = ( {
     let container = null
     let container_read_at = -Infinity
     let usage_checked_at = -Infinity
-    let listing = { last_opened: null, unread: false, parked: false, status: null, title: null, account: session?.claude_account || null }
+    let listing = { last_opened: null, unread: false, parked: false, status: null, title: null, account: session?.claude_account || null, ready_to_merge: session?.ready_to_merge === true }
     let listing_read_at = -Infinity
     let swept_at = -Infinity
     // Text with attachments waits for its docker cp; later requests wait behind it
@@ -530,6 +544,8 @@ export const create_web_bridge = ( {
                 title: title ? sanitize_display_text( title ) : null,
                 // `babysit account` moves a live session; follow the record
                 account: stored.claude_account || null,
+                // A colleague's clone flagged for the admin to merge (the `ready` host kind)
+                ready_to_merge: stored.ready_to_merge === true,
             }
         } catch ( error ) {
             log.debug( `Web bridge listing failed for ${ session_id }: ${ error.message }` )
@@ -561,6 +577,9 @@ export const create_web_bridge = ( {
             env_exclude: whole( session.env_exclude, 256 ),
             // Variables on offer at launch: a default-off group added since stays off
             env_known: whole( session.env_known, 512 ),
+            // Named host mounts it asks for (names only; one skipped while its share was
+            // down still counts, so a touched sheet keeps it); none on records before 2.61
+            mounts: whole( session.mounts_wanted ?? session.mounts ?? [], MAX_MOUNTS ),
         },
         // The parent's thread, so the web can nest forks under it
         forked_from: ( () => {
@@ -601,6 +620,9 @@ export const create_web_bridge = ( {
         repo_key: workspace_key,
         // repo | workspace | folder, as stored at launch (the web groups workspace threads apart)
         workspace_kind: session_workspace_kind( session ),
+        // Who owns this launch (missing on the record = admin); the web filters on it
+        owner: owner_of( session ),
+        ready_to_merge: listing.ready_to_merge,
         ...launch_facts,
         // What the screen says beats the launch flag; a `babysit model` / `babysit effort` switch beats both
         ...screen_model && { model: screen_model },
@@ -953,7 +975,9 @@ export const create_web_bridge = ( {
                     const request = validate_request(
                         read_claimed_request( claimed_path, now_fn() ),
                         { session_id, epoch, request_id },
-                        capabilities
+                        capabilities,
+                        session,
+                        find_user_fn
                     )
 
                     // Receipt first: a retried request id must never type twice

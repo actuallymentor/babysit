@@ -121,6 +121,18 @@ In clone mode this is APPENDED, including when `initial_prompt` is empty or cust
 Clone: /workspace is a copy of /original. Work in /workspace. Modify /original only when explicitly instructed.
 ```
 
+A Babysit Web colleague's clone (`/original` mounted read-only) gets this instead, also on custom prompts:
+
+```
+Clone: /workspace is a copy of /original, which is read-only. Work in /workspace. Dependencies and ignored build output are not copied; install them before use.
+```
+
+Every Babysit Web colleague session (any mode) also gets this APPENDED, including on custom prompts:
+
+```
+~/.agents is read-only. Babysit gives you no GitHub credentials. You can push only if the repo's own local .env files hold a GitHub token. Otherwise commit to your branch and mark it ready to merge.
+```
+
 In yolo mode this is APPENDED:
 
 ```
@@ -231,6 +243,7 @@ Check if the specification is fully implemented
     - Archive = close + keep: host kind `archive { babysit_id, epoch }` runs as an owned `__web-op` child that, under the fenced lifecycle lock, stamps the launch `archived_at`, writes thread meta `archived: { at, wake_at, queue_paused }`, pauses the queue, then closes like `close` (container, tmux, monitor gone; clone, transcript, queue, pins, labels kept; prune skips families with `archived_at`). fleet `history[]` entries carry `archived: { at, wake_at } | null` (meta mark, or the latest launch's `archived_at` from `babysit archive`) and `disk_bytes` (clone size via async `du -sk`, cached 10 min, null when unknown or no clone). Closed thread docs carry `archived` too.
     - `wake { thread_id, text?, wake_at? }`: a `wake_at` time schedules (text, if any, is queued first now, behind the paused queue); `wake_at: null` without text clears the schedule; otherwise wake now = authorize, queue `text` first (`trigger: idle`), clear the meta mark and every launch's `archived_at`, un-pause, then the `resume` op (a still-running `babysit archive` session is only un-marked). `unarchive { thread_id }` clears the marks only (re-lifts a pause archive made). The dispatcher scans for due wakes every 30 s, claims each under the meta lock (`wake_at` → null, `woke_at` stamped) before it runs under its own receipt: a crash never wakes twice and leaves the thread archived (fail closed).
     - `dismiss { babysit_id }`: a Recover row given up on; refused while its tmux session is live, else runs `close_session` (marked closed by the person, leftover container stopped). The publisher drops closed and archived launches from `fleet.recover` on every publish, not only at the 60 s candidate refresh.
+    - Skills: fleet.json publishes `skills: { user, shared, repos: { [repo_key]: [] } }`, rows `{ name, description, agents }`, reread at most every 30 s. SKILL.md files are untrusted: regular files only, first 8 KB, a repo's must resolve inside that repo, home ones inside `~/.agents`; at most 32 KB per repo and 256 KB for all repos, what does not fit is left out; hidden ones (`user-invocable: false`, `disable-slash-command: true`) are left out for the agent concerned. Read from the source repo, not a thread's clone. Colleagues get the home skills when they come from `~/.agents` (`shared`), never `~/.claude/skills`, and their granted repos' only.
     - Skew: fleet.json publishes `host_kinds` (request kinds the dispatcher runs); the web gates wake/unarchive/dismiss on it. Monitors gate `report` via `capabilities`.
 - Babysit Web sessions are stateless HMAC-signed cookies keyed on the access-token hash: they survive server restarts and redeploys, last 30 days (`BABYSIT_WEB_SESSION_TTL_MS`), renew on `/api/me` past half-life, and end on logout or token rotation. The app only treats a 401 as logged out; other failures retry with backoff
 - startup prompt injection waits for a verified per-agent composer-ready screen, bracket-pastes the message, lets paste handling settle, and sends Enter exactly once. Loading, update, onboarding, authentication, provider-selection, and model-error screens time out without receiving the prompt, which is then deferred, never dropped: it is parked in `~/.babysit/sessions/<id>/initial_prompt.txt` (0600, dir 0700) with `initial_prompt_state: pending`, and the monitor tick types it once the pane is ready and no startup dialog shows (`sending` → `sent`, file removed after delivery). Resume never injects it again. Claude startup dialogs (folder trust, whose default is "No, exit"; custom API key; onboarding) are recognised at the pane bottom; while one shows, or while a deferred prompt is owed, rules, the idle loop, the watchdog, YOLO answers, control-bridge requests and web messages never paste or press Enter (web messages are rejected with a reason). Web key presses and the person's own typing still pass

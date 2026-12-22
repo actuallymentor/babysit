@@ -13,6 +13,7 @@ import { build_system_prompt, ensure_clone_safety_prompt } from '../modes/prompt
 import { deliver_initial_prompt, release_initial_prompt_claim } from '../sessions/initial_prompt.js'
 import { credential_state_tmpfiles, session_credential_states, setup_credentials } from '../credentials/index.js'
 import { start_monitor } from '../babysit/monitor.js'
+import { create_command_runner } from '../babysit/command_runner.js'
 import { create_watchdog } from '../babysit/watchdog.js'
 import { create_account_switcher } from '../babysit/account_switch.js'
 import { judge_session } from '../babysit/judge.js'
@@ -47,6 +48,8 @@ import { list_claude_accounts } from './claude_accounts.js'
 import { build_host_env, cleanup_host_launch, resolve_host_bin, stop_host_session } from '../runtime/host/index.js'
 import { RUN_DIR } from '../runtime/host/layout.js'
 import { claude_api_route } from './claude_token.js'
+import { colleague_credential_options } from './launch_owner.js'
+import { find_user, is_admin, owner_of } from '../users/store.js'
 
 /**
  * Ask a detached `babysit auth check <agent> --force` for a verdict. It
@@ -499,8 +502,20 @@ export const cmd_monitor = async ( cmd ) => {
         // If config parsing then fails, the outer teardown can still perform a
         // final Docker pull instead of deleting the only refreshed copy.
         // Host launches stage nothing: the agent reads the host's own stores
+        // A colleague's session keeps their launch's narrowing: granted logins only, one way.
+        // A colleague deleted since stays narrowed to nothing, never widened to the admin's
+        const owner = owner_of( session )
+        const colleague_record = () => {
+            try {
+                return find_user( owner )
+            } catch {
+                return null
+            }
+        }
+        const colleague = is_admin( owner ) ? null : colleague_record() || { grants: { logins: [] } }
         const credential_setup = host ? { sync: null } : await setup_credentials( agent, {
             existing_states: credential_states,
+            ...colleague_credential_options( colleague ),
         } )
         creds_sync = credential_setup.sync
         credential_setup_complete = true
@@ -649,6 +664,9 @@ export const cmd_monitor = async ( cmd ) => {
                 return bridge
             },
             launch_channel,
+            // Repo commands run in this session's container (global ones on the host)
+            // Re-read each time: a restart changes the container id. No record, no command (never a stale container)
+            command_runner: create_command_runner( () => load_session( session.babysit_id ) ),
             thread,
             is_stuck: () => stuck_controller.stuck,
             control_bridge,

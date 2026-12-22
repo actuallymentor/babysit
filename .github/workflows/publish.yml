@@ -104,6 +104,11 @@ jobs:
           OS_ARCH="${OS_ARCH#bun-}"
           bun build --compile --target="${{ matrix.target }}" --minify ./src/index.js --outfile "dist/babysit-${OS_ARCH}"
 
+      # Compiled-only regressions (import.meta.url is /$bunfs/ in a binary) pass bun test
+      - name: Smoke the compiled binary
+        if: matrix.target == 'bun-linux-x64'
+        run: bash scripts/smoke-binary.sh dist/babysit-linux-x64
+
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:

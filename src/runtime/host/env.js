@@ -33,11 +33,12 @@ export const COMPETING_ROUTES = OUTRANKING_ENV.filter( key => key !== `CLAUDE_CO
  * @param {string[]} [options.env_exclude] - Variables the session keeps out
  * @param {Object} [options.agent] - Adapter; `extra_env( mode )` is merged in
  * @param {Object} [options.mode] - Launch mode (`yolo`)
+ * @param {Object} [options.settings] - Babysit settings from the web (src/settings/store.js): win over exclusions
  * @param {Object} [options.ids] - `{ babysit_id, launch_id, control_id, exit_sentinel }`
  * @param {Object} [options.paths] - `{ bin_dir, account_env, receipt_dir, env_file, completion_file, rc_path, helper, claude_tmp }`
  * @returns {Object} Environment
  */
-export const build_host_env = ( { launch_env = {}, claude_login = null, env_exclude = [], agent = null, mode = {}, ids = null, paths = null } = {} ) => {
+export const build_host_env = ( { launch_env = {}, claude_login = null, env_exclude = [], agent = null, mode = {}, settings = {}, ids = null, paths = null } = {} ) => {
 
     const excluded = new Set( env_exclude )
     const dropped = key => excluded.has( key )
@@ -45,6 +46,9 @@ export const build_host_env = ( { launch_env = {}, claude_login = null, env_excl
         || key.startsWith( `BABYSIT_` ) && !KEPT_BABYSIT.has( key )
         || key === `AGENT_AUTONOMY_MODE`
     const env = Object.fromEntries( Object.entries( launch_env ).filter( ( [ key, value ] ) => value !== undefined && !dropped( key ) ) )
+
+    // Babysit's own settings, like the container entrypoint: after the exclusions
+    Object.assign( env, settings )
 
     // The selected account wins outright
     const token = claude_login?.account?.token

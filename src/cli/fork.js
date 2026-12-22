@@ -25,6 +25,8 @@ import { merge_resume_flags } from './resume.js'
 import { cmd_start } from './start.js'
 import { close_session, use_launch_environment } from './recover.js'
 import { host_fork_refusal } from '../modes/host.js'
+import { host_git_env } from '../utils/host_git.js'
+import { owner_of } from '../users/store.js'
 
 // Container paths the fork reads its handoff and the parent's raw transcript from
 export const HANDOFF_CONTAINER_PATH = `/tmp/babysit-fork-handoff.md`
@@ -207,10 +209,11 @@ export const default_fork_filesystem = ( { parent_live, parent_stuck, flags } ) 
 
 }
 
-// Read-only Git query; null on any failure so callers treat it as "unknown"
+// Read-only Git query; null on any failure so callers treat it as "unknown".
+// The tree is agent-written: its config never picks a program (host_git.js).
 const git = ( tree, args ) => {
 
-    const result = spawnSync( `git`, [ `-C`, tree, `--no-optional-locks`, ...args ], { encoding: `utf8`, stdio: [ `ignore`, `pipe`, `ignore` ], timeout: 15_000 } )
+    const result = spawnSync( `git`, [ `-C`, tree, `--no-optional-locks`, ...args ], { encoding: `utf8`, env: host_git_env( { tree } ), stdio: [ `ignore`, `pipe`, `ignore` ], timeout: 15_000 } )
     return result.status === 0 ? String( result.stdout ).trimEnd() : null
 
 }
@@ -237,7 +240,7 @@ export const describe_parent_tree = tree => {
         // No upstream means nothing can be "unpushed" relative to it
         unpushed: unpushed_log === null ? null : unpushed_log.split( `\n` ).filter( Boolean ).length,
         status,
-        diff_stat: git( tree, [ `diff`, `--stat`, `HEAD` ] ) || ``,
+        diff_stat: git( tree, [ `diff`, `--no-ext-diff`, `--no-textconv`, `--stat`, `HEAD` ] ) || ``,
         unpushed_log: unpushed_log || ``,
     }
 
@@ -377,15 +380,16 @@ exit 0
  * @param {string} options.from_workspace - Parent workspace
  * @param {string} options.to_workspace - Fork workspace
  * @param {boolean} [options.live=false] - Parent still runs (and may be writing)
+ * @param {string} [options.owner] - Owner of parent and fork alike (missing = admin)
  * @param {Function} [options.run_command=run] - Async command runner seam
  * @returns {Promise<number>} Volumes copied
  */
-export const copy_agent_state_volumes = async ( agent, { from_workspace, to_workspace, live = false, run_command = run } ) => {
+export const copy_agent_state_volumes = async ( agent, { from_workspace, to_workspace, live = false, owner, run_command = run } ) => {
 
     if( resolve( from_workspace ) === resolve( to_workspace ) ) return 0
 
-    const from = get_agent_state_mounts( agent, from_workspace )
-    const to = get_agent_state_mounts( agent, to_workspace )
+    const from = get_agent_state_mounts( agent, from_workspace, {}, owner )
+    const to = get_agent_state_mounts( agent, to_workspace, {}, owner )
     const pairs = from.map( ( mount, index ) => [ mount.source, to[ index ]?.source ] )
         .filter( ( [ source, target ] ) => target && source !== target )
     const [ command, ...prefix ] = docker_command_prefix()
@@ -434,7 +438,7 @@ const export_parent_transcript = async ( parent, container_path, destination, { 
         const name = `babysit-fork-read-${ randomUUID() }`
         await run_command( command, [
             ...prefix, `create`, `--name`, name, `--network`, `none`,
-            ...get_agent_state_mounts( agent, session_workspace( parent ) ).flatMap( mount => [ `-v`, `${ mount.source }:${ mount.target }:ro` ] ),
+            ...get_agent_state_mounts( agent, session_workspace( parent ), {}, parent.owner ).flatMap( mount => [ `-v`, `${ mount.source }:${ mount.target }:ro` ] ),
             parent.image_id || get_image_name(), `true`,
         ], {}, 60_000 )
         try {
@@ -616,6 +620,8 @@ export const cmd_fork = async ( cmd, {
     }
 
     const fork = {
+        // A fork belongs to whoever owns its parent (missing = admin)
+        owner: owner_of( parent ),
         // --account wins in start; otherwise a Claude → Claude fork keeps the parent's
         claude_account: agent.accounts && has_accounts( parent.agent ) ? parent.claude_account || null : null,
         // --env-exclude wins in start; otherwise the fork keeps the parent's ~/.babysitrc picks
@@ -623,6 +629,10 @@ export const cmd_fork = async ( cmd, {
         env_known: parent.env_known || null,
         // --dns wins in start; otherwise the fork resolves like its parent
         dns: parent.dns || null,
+        // --mounts wins in start; otherwise the fork asks for what the parent asked for
+        mounts_wanted: [ parent.mounts_wanted, parent.mounts ].find( Array.isArray ) || null,
+        // A fork from a sandbox into one keeps them; a fork moving into one does not
+        sandbox_parent: Boolean( parent.modifiers?.includes( `sandbox` ) ),
         // A writable share of a clone joins its family so prune keeps it
         join_clone_id: joins_clone ? parent_clone_id : null,
         clone_options: filesystem === `clone` ? { snapshot: true, tree: parent_clone } : null,
@@ -643,7 +653,7 @@ export const cmd_fork = async ( cmd, {
 
             // Volumes are keyed by the workspace the parent ran in; the host
             // store is the user's own, shared by parent and fork
-            if( native && !host ) await copy_volumes( agent, { from_workspace: session_workspace( parent ), to_workspace: workspace, live: parent_live } )
+            if( native && !host ) await copy_volumes( agent, { from_workspace: session_workspace( parent ), to_workspace: workspace, live: parent_live, owner: parent.owner } )
 
             const notes = fork_prompt_notes( {
                 filesystem,

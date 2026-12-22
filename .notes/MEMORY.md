@@ -44,4 +44,8 @@
 | [SERVER_LOAD_OPTIONS.md](SERVER_LOAD_OPTIONS.md) | Sidebar server-load indicator options + shipped 2.51.0 picks (`single-pill`, `popover`, `whole-host`, `auto-hide`) | Before changing the sidebar server-load pill or `/api/system` |
 | [PAGES_RESEARCH.md](PAGES_RESEARCH.md) | Artifacts design history: final design + public sharing, spikes, threat model | Before changing artifact security or lifecycle |
 | [ARTIFACTS_CONTRACT.md](ARTIFACTS_CONTRACT.md) | Artifacts wire contract: ids, bridge layout, host doc, CLI, routes, headers, view keys | Before touching `babysit artifact`, /a/ or /p/ serving, or the artifacts UI |
+| [CLOSE_SAFETY.md](CLOSE_SAFETY.md) | Safe-to-close check: options artifact id, picks location, recs, code touchpoints | Before building the safe-to-close verdict / Close icon color |
+| [MULTI_USER.md](MULTI_USER.md) | Multi-user web: settled ~/.agents lock, decision artifact id, picks location | Before planning or building multi-user / per-user grants |
+| [MULTI_USER_CONTRACT.md](MULTI_USER_CONTRACT.md) | Multi-user wire/record/enforcement contract (owner field, user stamp, kinds, web API) | Before changing who-can-do-what, owner publishing, or the multi-user web API |
 | [PILL_PALETTE.md](PILL_PALETTE.md) | Repo pill palette decision: page URL, how to read picks, options | Before recoloring repo pills (RepoPill / REPO_HUES) |
+| [UX_FIXES_DEC22.md](UX_FIXES_DEC22.md) | New thread size, repo list, `/` skills menu, phone header and Settings tabs: options page id, final picks, skill call syntax per agent | Before changing any of those |

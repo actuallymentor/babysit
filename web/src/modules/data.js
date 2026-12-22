@@ -87,6 +87,13 @@ export const normalize_report = raw => {
 
 const first_line = markdown => text( markdown ).split( `\n` ).map( line => line.replace( /^[#>*\-\s`]+/, `` ).trim() ).find( Boolean ) || ``
 
+// Safe to close? (2.60.0 monitors): `{ verdict, reasons, at }`, null while busy or unchecked
+const CLOSE_VERDICTS = [ `safe`, `unsure`, `unsafe` ]
+const normalize_close_check = raw => raw && typeof raw === `object` && CLOSE_VERDICTS.includes( raw.verdict )
+    // Same limits as the server: at most 6 distinct one-line reasons of 120 characters
+    ? { verdict: raw.verdict, reasons: [ ...new Set( list( raw.reasons ).filter( reason => typeof reason === `string` ).map( reason => reason.replace( new RegExp( UNSAFE_TEXT, `gu` ), `` ).replace( /\s+/g, ` ` ).trim().slice( 0, 120 ) ).filter( Boolean ) ) ].slice( 0, 6 ), at: time( raw.at ) }
+    : null
+
 /**
  * One live session (a launch of a thread). Old monitors miss most fields; the
  * defaults keep every panel renderable.
@@ -122,6 +129,8 @@ export const normalize_session = raw => {
             dns: text( raw.launch.dns ) || null,
             env_exclude: Array.isArray( raw.launch.env_exclude ) ? raw.launch.env_exclude.filter( key => typeof key === `string` ) : null,
             env_known: Array.isArray( raw.launch.env_known ) ? raw.launch.env_known.filter( key => typeof key === `string` ) : null,
+            // Named host mounts it binds; null from monitors before 2.61 (unknown, kept as launched)
+            mounts: Array.isArray( raw.launch.mounts ) ? raw.launch.mounts.filter( name => typeof name === `string` ) : null,
         } : null,
         directory: text( raw?.directory ),
         // `workspace` is the repo hash (= repo_key), never a path; `directory` is the label
@@ -137,6 +146,9 @@ export const normalize_session = raw => {
         // null = a monitor before 2.18.2; is_loop falls back to the modifier
         loop: typeof raw?.loop === `boolean` ? raw.loop : null,
         ready: raw?.ready === true,
+        // Multi-user: who launched it (missing = the admin), and a colleague's clone flagged ready to merge
+        owner: text( raw?.owner ) || `admin`,
+        ready_to_merge: raw?.ready_to_merge === true,
         unread: raw?.unread === true,
         parked: raw?.parked === true,
         last_opened: Number.isFinite( raw?.last_opened ) ? raw.last_opened : null,
@@ -157,6 +169,8 @@ export const normalize_session = raw => {
         where: normalize_where( raw?.where ),
         summary_at: time( raw?.summary_at ),
         report: normalize_report( raw?.report ),
+        // Safe to close? null while busy, unchecked, or from monitors before 2.60.0
+        close_check: normalize_close_check( raw?.close_check ),
         stats: object( raw?.stats ),
         versions: object( raw?.versions ),
         // Summaries carry counts only; /api/sessions/:id carries the items
@@ -234,6 +248,13 @@ const normalize_archived = thread => ( {
     disk_bytes: Number.isFinite( thread.disk_bytes ) ? thread.disk_bytes : null,
 } )
 
+/** Skill rows for the composer's / menu: `{ name, description, agents }`. */
+const normalize_skills = rows => list( rows ).filter( skill => typeof skill?.name === `string` ).map( skill => ( {
+    name: skill.name,
+    description: text( skill.description ),
+    agents: list( skill.agents ),
+} ) )
+
 /** fleet.json: allowed roots, repos, presets, closed threads, recoverables. */
 export const normalize_fleet = raw => raw ? {
     version: text( raw.version ),
@@ -247,6 +268,25 @@ export const normalize_fleet = raw => raw ? {
         keys: group.keys.filter( key => typeof key === `string` ),
         default: group.default !== false,
     } ) ),
+    // Named host mounts (2.61+, `mounts` feature): `{ name, target, readonly }`, never host paths
+    mounts: list( raw.mounts ).filter( mount => typeof mount?.name === `string` ).map( mount => ( {
+        name: mount.name,
+        target: text( mount.target ) || null,
+        readonly: mount.readonly === true,
+    } ) ),
+    // Babysit settings (2.63+, `setting` kind): set or not, never a value
+    settings: list( raw.settings ).filter( setting => typeof setting?.name === `string` ).map( setting => ( {
+        name: setting.name,
+        label: text( setting.label ) || setting.name,
+        hint: text( setting.hint ),
+        set: setting.set === true,
+        on_host: setting.on_host === true,
+    } ) ),
+    // Skills (2.64+): the user's own, plus each repo's by repo key
+    skills: {
+        user: normalize_skills( raw.skills?.user ),
+        repos: Object.fromEntries( Object.entries( object( raw.skills?.repos ) ).map( ( [ key, rows ] ) => [ key, normalize_skills( rows ) ] ) ),
+    },
     // Model suggestions per agent (2.50+): Codex's own catalog, newest first
     models: Object.fromEntries( Object.entries( object( raw.models ) )
         .map( ( [ agent, slugs ] ) => [ agent, [ ...new Set( list( slugs ).filter( slug => typeof slug === `string` && MODEL_ID.test( slug ) ) ) ] ] ) ),

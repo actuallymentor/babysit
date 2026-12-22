@@ -316,6 +316,27 @@ describe( `codex_extra_mounts`, () => {
 
     } )
 
+    it( `seeds the shared AGENTS.md without host config for a colleague`, () => {
+
+        const dir = mkdtempSync( join( tmpdir(), `babysit-codex-colleague-` ) )
+        const user_globals_path = join( dir, `AGENTS.md` )
+        writeFileSync( user_globals_path, `Admin rules.\n` )
+
+        // No nested bind needed: the file rides inside the writable CODEX_HOME tmpdir
+        const { tmpdir: codex_home, provides_user_globals } = build_codex_config_tmpdir(
+            `[mcp_servers.host]\ncommand = "host-tool"\n`,
+            { user_globals_path, include_host_preferences: false, include_user_globals: true }
+        )
+
+        expect( provides_user_globals ).toBe( true )
+        expect( readFileSync( join( codex_home, `AGENTS.md` ), `utf-8` ) ).toBe( `Admin rules.\n` )
+        expect( readFileSync( join( codex_home, `config.toml` ), `utf-8` ) ).not.toContain( `mcp_servers.host` )
+
+        rmSync( dir, { recursive: true, force: true } )
+        rmSync( codex_home, { recursive: true, force: true } )
+
+    } )
+
     it( `omits host config and AGENTS.md when preferences are isolated`, () => {
 
         const dir = mkdtempSync( join( tmpdir(), `babysit-codex-isolated-` ) )

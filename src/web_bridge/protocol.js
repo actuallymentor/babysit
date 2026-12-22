@@ -70,6 +70,14 @@ export const EFFORTS = {
 export const UNSAFE_INPUT_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 
 export const MONITOR_KINDS = [ `text`, `action`, `keys`, `queue`, `report` ]
+// Who sent a request: the web stamps it from the login cookie, never from a body.
+// Missing means the admin (a web from before multi-user). See src/users/store.js
+export const USER_ID = /^(admin|u_[a-f0-9]{12})$/
+export const SHA256_HEX = /^[a-f0-9]{64}$/
+// Multi-user host kinds: accept an invite, admin user management, merge-back, own logins
+export const USER_KINDS = [ `user_accept`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add` ]
+// Admin: Babysit settings set from the web (src/settings/store.js SETTINGS, same names)
+export const SETTING_NAMES = [ `ARTIFICIAL_ANALYSIS_API_KEY` ]
 export const ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
 export const KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c`, `left`, `right`, `space`, `backspace`, `delete`, `shift_tab`, `home`, `end`, `page_up`, `page_down` ]
 
@@ -94,7 +102,7 @@ export const MAX_LOOP_MOVE_MS = 7 * 86_400_000
 // Browser and host clocks may disagree this much on a moved loop's time
 export const CLOCK_SLACK_MS = 60_000
 
-export const HOST_KINDS = [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link` ]
+export const HOST_KINDS = [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link`, `setting`, ...USER_KINDS ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 // Container DNS presets (src/docker/dns.js)
@@ -108,6 +116,9 @@ export const LAUNCH_SWITCHES = [ `yolo`, `clone`, `loop`, `docker`, ...DEVICE_KI
 export const RESTART_SWITCHES = LAUNCH_SWITCHES.filter( key => ![ `clone`, `host`, `loop` ].includes( key ) )
 const PORT = /^\d{1,5}(?::\d{1,5})?$/
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
+// Named host mount (src/mounts/store.js); the host still checks each is defined
+export const MOUNT_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/
+export const MAX_MOUNTS = 16
 // A new project's folder: one plain path segment (no dot start, so never `.` or `..`)
 export const PROJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/
 export const NOTIFY_LEVELS = [ `needs`, `turn`, `mute` ]
@@ -474,13 +485,14 @@ export const validate_monitor_request = request => {
     if( !is_one_of( kind, MONITOR_KINDS ) ) fail( `Unsupported request kind` )
 
     const shapes = {
-        text: [ [ ...base, `text` ], [ `created_at`, `attachments` ] ],
-        action: [ [ ...base, `action` ], [ `created_at` ] ],
-        keys: [ [ ...base, `keys` ], [ `created_at`, `expect` ] ],
-        queue: [ [ ...base, ... QUEUE_OP_KEYS[ request.op ]?.[ 0 ] || [ `op` ]  ], [ `created_at` ] ],
-        report: [ base, [ `created_at`, `question`, `context` ] ],
+        text: [ [ ...base, `text` ], [ `created_at`, `user`, `attachments` ] ],
+        action: [ [ ...base, `action` ], [ `created_at`, `user` ] ],
+        keys: [ [ ...base, `keys` ], [ `created_at`, `user`, `expect` ] ],
+        queue: [ [ ...base, ... QUEUE_OP_KEYS[ request.op ]?.[ 0 ] || [ `op` ]  ], [ `created_at`, `user` ] ],
+        report: [ base, [ `created_at`, `user`, `question`, `context` ] ],
     }
     exact_keys( request, ...shapes[ kind ] )
+    if( request.user !== undefined && !USER_ID.test( request.user ) ) fail( `Invalid user` )
 
     if( request.protocol !== PROTOCOL ) fail( `Unsupported protocol` )
     if( !is_identifier( request.session_id ) || !is_identifier( request.epoch ) ) fail( `Invalid session` )
@@ -512,14 +524,14 @@ export const validate_monitor_request = request => {
 const HOST_SHAPES = {
     // `group` ties the threads of one multi-agent submit together (fleet `host_features` has `groups`)
     // An existing repo (`repo_key`), or a new project: folder `project` made under launch root `root`
-    launch: [ [ `agent` ], [ `repo_key`, `project`, `root`, `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns`, `message`, `preset_id`, `group`, `model`, `effort` ] ],
+    launch: [ [ `agent` ], [ `repo_key`, `project`, `root`, `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `mounts`, `name`, `account`, `dns`, `message`, `preset_id`, `group`, `model`, `effort` ] ],
     // Copies a live thread (history + files) into a new one with its own options
     fork: [ [ `babysit_id`, `epoch`, `agent` ], [ `mode`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `model`, `effort` ] ],
     close: [ [ `babysit_id`, `epoch` ], [] ],
     resume: [ [ `thread_id` ], [] ],
     recover: [ [ `babysit_id` ], [] ],
     dismiss: [ [ `babysit_id` ], [] ],
-    restart: [ [ `babysit_id`, `epoch` ], [ `force`, `mode`, ...RESTART_SWITCHES, `ports`, `env_exclude`, `account`, `dns`, `continue` ] ],
+    restart: [ [ `babysit_id`, `epoch` ], [ `force`, `mode`, ...RESTART_SWITCHES, `ports`, `env_exclude`, `mounts`, `account`, `dns`, `continue` ] ],
     freeze: [ [ `babysit_id`, `epoch` ], [ `unfreeze` ] ],
     archive: [ [ `babysit_id`, `epoch` ], [] ],
     wake: [ [ `thread_id` ], [ `text`, `wake_at` ] ],
@@ -534,6 +546,20 @@ const HOST_SHAPES = {
     queue: [ [ `thread_id`, `op` ], [ `item`, `item_id`, `to`, `resolution`, `at` ] ],
     artifact: [ [ `artifact_id`, `op` ], [ `payload`, `version`, `expiry` ] ],
     public_link: [ [ `public_id`, `op` ], [] ],
+    // The browser makes the colleague's token; only hashes travel
+    user_accept: [ [ `invite_sha256`, `token_sha256` ], [] ],
+    // Admin: create or edit a colleague (`profile.id` absent = create, which returns an invite).
+    // Not `user`: that key is the requester the web stamps on every request
+    user_save: [ [ `profile` ], [ `invite` ] ],
+    user_disable: [ [ `id`, `disabled` ], [] ],
+    // Admin: fetch a colleague's clone branch into the source as users/NAME/…
+    merge_branch: [ [ `babysit_id` ], [] ],
+    // Owner: flag (or unflag) a clone as ready to merge
+    ready: [ [ `babysit_id`, `ready` ], [] ],
+    // A pasted login (Claude setup-token) for the requester, or for the host when the admin sends `host: true`
+    login_add: [ [ `name`, `token` ], [ `host` ] ],
+    // Admin: set a Babysit setting, or clear it (no `value`). The value is never published
+    setting: [ [ `name` ], [ `value` ] ],
 }
 
 /**
@@ -569,20 +595,21 @@ const validate_artifact_op = request => {
 }
 
 /**
- * Values shared by launch and restart: mode, account, DNS, ports, env exclusions.
+ * Values shared by launch and restart: mode, account, DNS, ports, env exclusions, mounts.
  * @param {Object} request - Host request
  */
 const checked_launch_options = request => {
     if( request.mode !== undefined && !is_one_of( request.mode, MODES ) ) fail( `Unsupported mode` )
     if( request.account !== undefined ) checked_name( request.account, `Account` )
     if( request.dns !== undefined && !is_one_of( request.dns, DNS ) ) fail( `Unsupported DNS preset` )
-    const { ports, env_exclude } = request
+    const { ports, env_exclude, mounts } = request
     const in_range = port => port.split( `:` ).every( part => +part >= 1 && +part <= 65_535 )
     if( ports !== undefined && ( !Array.isArray( ports ) || ports.length > 32 || !ports.every( port => typeof port === `string` && PORT.test( port ) && in_range( port ) ) ) ) fail( `Invalid ports` )
     // Docker binds each host port once: a second mapping would fail after the close
     const host_ports = ( ports || [] ).map( port => Number( port.split( `:` )[ 0 ] ) )
     if( new Set( host_ports ).size !== host_ports.length ) fail( `Duplicate host port` )
     if( env_exclude !== undefined && ( !Array.isArray( env_exclude ) || env_exclude.length > 256 || !env_exclude.every( key => typeof key === `string` && ENV_NAME.test( key ) ) ) ) fail( `Invalid env exclusions` )
+    if( mounts !== undefined && ( !Array.isArray( mounts ) || mounts.length > MAX_MOUNTS || new Set( mounts ).size !== mounts.length || !mounts.every( name => typeof name === `string` && MOUNT_NAME.test( name ) ) ) ) fail( `Invalid mounts` )
 }
 
 /**
@@ -612,10 +639,11 @@ export const validate_host_request = request => {
     if( !is_one_of( kind, HOST_KINDS ) ) fail( `Unsupported request kind` )
 
     const [ required, optional ] = HOST_SHAPES[ kind ]
-    exact_keys( request, [ `protocol`, `request_id`, `kind`, ...required ], [ `created_at`, ...optional ] )
+    exact_keys( request, [ `protocol`, `request_id`, `kind`, ...required ], [ `created_at`, `user`, ...optional ] )
 
     if( request.protocol !== PROTOCOL ) fail( `Unsupported protocol` )
     if( !REQUEST_ID.test( request.request_id ) ) fail( `Invalid request id` )
+    if( request.user !== undefined && !USER_ID.test( request.user ) ) fail( `Invalid user` )
     if( request.created_at !== undefined && typeof request.created_at !== `string` ) fail( `Invalid creation time` )
 
     for( const key of [ `babysit_id`, `epoch`, `thread_id`, `repo_key`, `preset_id`, `ask_id`, `group` ] ) {
@@ -663,6 +691,23 @@ export const validate_host_request = request => {
     if( kind === `public_link` ) {
         if( !ARTIFACT_ID.test( request.public_id ) ) fail( `Invalid public link id` )
         if( !is_one_of( request.op, PUBLIC_LINK_OPS ) ) fail( `Unsupported public link operation` )
+    }
+    if( kind === `user_accept` && ( !SHA256_HEX.test( request.invite_sha256 ) || !SHA256_HEX.test( request.token_sha256 ) ) ) fail( `Invalid invite` )
+    if( kind === `user_save` ) {
+        if( !is_object( request.profile ) ) fail( `Invalid user profile` )
+        if( request.invite !== undefined && typeof request.invite !== `boolean` ) fail( `Invalid invite flag` )
+    }
+    if( kind === `user_disable` && ( !USER_ID.test( request.id ) || request.id === `admin` || typeof request.disabled !== `boolean` ) ) fail( `Invalid user` )
+    if( kind === `ready` && typeof request.ready !== `boolean` ) fail( `Invalid ready flag` )
+    if( kind === `login_add` ) {
+        checked_name( request.name, `Login` )
+        if( typeof request.token !== `string` || !request.token || request.token.length > 4_096 || UNSAFE_INPUT_TEXT.test( request.token ) ) fail( `Invalid login token` )
+        if( request.host !== undefined && typeof request.host !== `boolean` ) fail( `Invalid host flag` )
+    }
+    if( kind === `setting` ) {
+        if( !is_one_of( request.name, SETTING_NAMES ) ) fail( `Unknown setting` )
+        const { value } = request
+        if( value !== undefined && ( typeof value !== `string` || !value || value.length > 4_096 || value.trim() !== value || /[\u0000-\u001f\u007f]/.test( value ) ) ) fail( `Invalid setting value` )
     }
 
     return request

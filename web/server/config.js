@@ -33,6 +33,8 @@ export const read_config = ( environment=process.env ) => ( {
     api_keys_file: environment.BABYSIT_WEB_API_KEYS_FILE ? resolve( environment.BABYSIT_WEB_API_KEYS_FILE ) : null,
     allow_insecure_http: environment.BABYSIT_WEB_ALLOW_INSECURE_HTTP === `1`,
     heartbeat_ttl_ms: positive_integer( environment.BABYSIT_WEB_HEARTBEAT_TTL_MS, 15_000 ),
+    // How long accepting an invite waits for the host to write the new login
+    invite_timeout_ms: positive_integer( environment.BABYSIT_WEB_INVITE_TIMEOUT_MS, 10_000 ),
     login_limit: positive_integer( environment.BABYSIT_WEB_LOGIN_LIMIT, 8 ),
     login_window_ms: positive_integer( environment.BABYSIT_WEB_LOGIN_WINDOW_MS, 60_000 ),
     port: positive_integer( environment.PORT, 3_000 ),

@@ -9,7 +9,7 @@ import { Switch } from '../atoms/Switch.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { ClosedRow, ThreadRow } from '../molecules/ThreadRow.jsx'
 import { GroupRow } from '../molecules/GroupRow.jsx'
-import { NeedsToggles } from '../molecules/NeedsToggles.jsx'
+import { AllUsersToggle, NeedsToggles } from '../molecules/NeedsToggles.jsx'
 import { cluster_groups, flat_items, group_of, group_rows, is_loop, nest_forks, row_matcher, row_tier, sort_rows } from '../../modules/triage.js'
 import { closed_facts, compile_query } from '../../modules/query.js'
 import { SECTION_VIEWS, group_closed, next_score, patch_section, repo_label, section_view, sort_archive, sort_keys, sort_loops, sort_needs } from '../../modules/sections.js'
@@ -61,6 +61,8 @@ const ViewPanel = styled.div`
 const Section = styled.section`
     display: grid;
     gap: 0.125rem;
+    /* Columns that can shrink: a long group title truncates instead of widening the list */
+    grid-template-columns: minmax(0, 1fr);
 
     > h2, > details > summary {
         align-items: center;
@@ -83,7 +85,7 @@ const Section = styled.section`
     > details > summary > small { color: var(--muted); font-size: 0.75rem; font-weight: 600; letter-spacing: 0; margin-left: auto; text-transform: none; }
     > details > summary > small + svg:last-child { margin-left: 0.25rem; }
     > details[open] > summary > svg:last-child { transform: none; }
-    ul { display: grid; gap: 0.125rem; margin: 0; padding: 0; }
+    ul { display: grid; gap: 0.125rem; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; }
 `
 
 // Sections with view tools keep their heading right above the list; tools sit in the corner
@@ -561,7 +563,7 @@ export function ThreadList( { new_thread } ) {
                 { lists.threads.length === 0 && <Empty>{ query ? `No matching threads` : `No other live threads` }</Empty> }
                 <RepoGroups { ...groups_of( `threads` ) } add={ new_thread && ( group => new_thread( { repo_key: group.rows[ 0 ]?.session.repo_key || group.key } ) ) } groups={ thread_groups } render={ live_rows( `threads`, `list` ) } />
             </details>
-            <Corner>{ tools( `threads` ) }</Corner>
+            <Corner><AllUsersToggle />{ tools( `threads` ) }</Corner>
         </CornerSection>
 
         { /* Loops: repeat-queue sessions, out of the Threads groups */ }

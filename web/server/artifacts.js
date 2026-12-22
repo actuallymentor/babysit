@@ -22,6 +22,9 @@
  * - View key = `<family>.<exp_base36>.<hmac_b64url>`, HMAC-SHA256 with a random
  *   per-process secret over `id|family|access_id|exp`. Logout (family revoked),
  *   token rotation (access id changes) and restarts (new secret) kill keys.
+ * - Multi-user: the access id is the viewer's own, so a key names its viewer.
+ *   Logged-in views (cookie or key) see only artifacts they own (admin: all);
+ *   anyone else gets the same 404 as an unknown id. Public links stay public.
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
@@ -31,6 +34,7 @@ import { extname, join, resolve, sep } from 'node:path'
 import { log } from 'mentie'
 import { ARTIFACT_ID } from './protocol.js'
 import { security_headers } from './headers.js'
+import { visible } from './scope.js'
 
 
 // ── Constants ────────────────────────────────────────────────────────
@@ -310,21 +314,27 @@ export const create_artifact_handler = ( { access, api_keys, bearer_of, bridge, 
         return `${ session.family }.${ exp.toString( 36 ) }.${ signature( id, session.family, session.access_id, exp ) }`
     }
 
-    /** Verify a `~<viewkey>` segment for this artifact id. */
+    /**
+     * Verify a `~<viewkey>` segment for this artifact id.
+     * @returns {Object|null} The viewer's identity, or null
+     */
     const verify = ( id, segment ) => {
         const match = segment.match( VIEW_KEY )
-        if( !match ) return false
+        if( !match ) return null
 
         const [ , family, exp_base36, supplied ] = match
         const exp = parseInt( exp_base36, 36 )
         const now = Date.now()
-        if( !Number.isSafeInteger( exp ) || exp * 1_000 <= now || exp * 1_000 > now + VIEW_KEY_TTL_MS + 60_000 ) return false
-        if( sessions.family_revoked( family ) ) return false
+        if( !Number.isSafeInteger( exp ) || exp * 1_000 <= now || exp * 1_000 > now + VIEW_KEY_TTL_MS + 60_000 ) return null
+        if( sessions.family_revoked( family ) ) return null
 
-        // The current access id: rotating the login token changes it
-        const expected = Buffer.from( signature( id, family, access.current_access_id(), exp ) )
+        // Current access ids only: rotating or disabling a login kills its keys.
+        // A handful of people at most, so trying each is cheap.
         const given = Buffer.from( supplied )
-        return given.length === expected.length && timingSafeEqual( given, expected )
+        return access.identities().find( identity => {
+            const expected = Buffer.from( signature( id, family, identity.access_id, exp ) )
+            return given.length === expected.length && timingSafeEqual( given, expected )
+        } ) || null
     }
 
 
@@ -485,7 +495,7 @@ ${ body }
         // tab to the app's viewer, which frames `/a/<id>/` (`Sec-Fetch-Dest: iframe`).
         // Browsers send no Sec-Fetch-* over plain HTTP: there the page stays as is.
         // `/?artifact=` and not `/artifact/`: an app cached before that route knows it too
-        const viewer = `/?artifact=${ id }`
+        const viewer_tab = `/?artifact=${ id }`
         const own_tab = request.headers[ `sec-fetch-dest` ] === `document`
         const needs_viewer = path => Boolean( artifact.ask_id ) && own_tab && !download && path === artifact.entry
 
@@ -500,13 +510,13 @@ ${ body }
             const page = document_type && ( !/\.svg$/i.test( relative ) || is_document_request( request ) )
             const back = gate_url( id, target, query )
 
-            if( !verify( id, rest[ 0 ] ) ) {
+            const viewer = verify( id, rest[ 0 ] )
+            if( !viewer ) {
                 // Pages re-authenticate by cookie; subresources just fail
                 return page ? redirect( request, response, 302, back, keyed ) : send( request, response, 401, `View key expired`, keyed )
             }
-
-            // Reloading an old tab, or the frame opened in a new one
-            if( needs_viewer( relative ) && session_of( request ) ) return redirect( request, response, 302, viewer, keyed )
+            // Keys are minted only for visible artifacts; this re-checks after an owner change
+            if( !visible( viewer, artifact.owner ) ) return send( request, response, 404, `Not found`, keyed )
 
             // A key alone never opens a page as a top-level document: a copied
             // URL needs a login too. Inside a frame it may: a link clicked in
@@ -514,10 +524,18 @@ ${ body }
             // the Strict cookie never rides along and multi-page sites would
             // break. Those are pinned with frame-ancestors to Babysit's origin,
             // so a leaked key can't be framed by another site either.
-            if( page && !session_of( request ) ) {
-                const framed = [ `iframe`, `frame` ].includes( request.headers[ `sec-fetch-dest` ] )
-                if( !framed ) return redirect( request, response, 302, back, keyed )
-                return serve_file( request, response, { download, headers: artifact_headers( origin, { cors: true, framed_only: true } ), listed: artifact.paths, relative, root } )
+            if( page ) {
+                const session = session_of( request )
+                // The login opening a page must see the artifact too, not just
+                // any login: someone else's copied key looks like a missing page
+                if( session && !visible( session, artifact.owner ) ) return send( request, response, 404, `Not found`, keyed )
+                // Reloading an old tab, or the frame opened in a new one
+                if( session && needs_viewer( relative ) ) return redirect( request, response, 302, viewer_tab, keyed )
+                if( !session ) {
+                    const framed = [ `iframe`, `frame` ].includes( request.headers[ `sec-fetch-dest` ] )
+                    if( !framed ) return redirect( request, response, 302, back, keyed )
+                    return serve_file( request, response, { download, headers: artifact_headers( origin, { cors: true, framed_only: true } ), listed: artifact.paths, relative, root } )
+                }
             }
 
             return serve_file( request, response, { download, headers: keyed, listed: artifact.paths, relative, root } )
@@ -528,8 +546,10 @@ ${ body }
         const session = session_of( request )
 
         if( session ) {
+            // Someone else's artifact looks exactly like a missing one
+            if( !visible( session, artifact.owner ) ) return send( request, response, 404, `Not found`, plain )
 
-            if( needs_viewer( target.path || artifact.entry ) ) return redirect( request, response, 302, viewer, plain )
+            if( needs_viewer( target.path || artifact.entry ) ) return redirect( request, response, 302, viewer_tab, plain )
 
             // Bare `/a/<id>/` opens the entry; a deeper `dir/` keeps its slash (→ dir/index.html)
             const destination = target.path === ``

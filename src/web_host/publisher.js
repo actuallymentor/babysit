@@ -16,6 +16,8 @@ import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
 import { HOST_KINDS, IDENTIFIER, LAUNCH_SETTING } from '../web_bridge/protocol.js'
 import { read_prefs } from './prefs.js'
+import { prefs_path_for } from '../users/files.js'
+import { owner_of, read_users, users_path } from '../users/store.js'
 import { log } from '../utils/log.js'
 import { session_workspace_kind } from '../utils/workspace_kind.js'
 
@@ -25,7 +27,8 @@ import { session_workspace_kind } from '../utils/workspace_kind.js'
  *   state/host/fleet.json   roots, repos, presets, closed-thread history (archived ones
  *                           flagged, with clone size), recover candidates, version,
  *                           host_kinds (request kinds this dispatcher runs)
- *   state/host/prefs.json   web preferences
+ *   state/host/prefs.json   the admin's web preferences
+ *   state/host/prefs-<id>.json  each colleague's own web preferences
  *   state/host/asks.json    every repo's open asks + the last 50 closed
  *   state/host/artifacts.json  every artifact (+ whether it is served) and live public links
  *   state/host/system.json     whole-host CPU, memory, swap and disk usage
@@ -166,11 +169,18 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
         const workspace = session_original_workspace( latest )
         return {
             thread_id,
+            // Who owns it (missing on the record = admin); the web filters on it
+            owner: owner_of( latest ),
+            // A colleague's clone flagged for the admin to merge (`ready` host kind)
+            ready_to_merge: latest.ready_to_merge === true,
             name: meta.name || latest.name || null,
             agent: latest.agent || null,
             repo_key: workspace ? repo_key_for( workspace ) : null,
             directory: compact_directory( workspace ),
             workspace_kind: session_workspace_kind( latest ),
+            // Kept on resume: which skills it will have (isolated: no home skills, sandbox: no repo)
+            isolated: latest.modifiers?.includes( `ignore-host-agents-md` ) === true,
+            sandbox: latest.modifiers?.includes( `sandbox` ) === true,
             closed_at,
             summary: meta.summary || null,
             // Thread group (multi-agent launch); meta changes bump meta.rev, so the doc follows
@@ -226,6 +236,7 @@ export const build_artifacts = ( index, state_of, { now = Date.now(), root = ART
         .sort( ( a, b ) => b.created_at.localeCompare( a.created_at ) )
         .map( artifact => ( {
             id: artifact.id,
+            owner: owner_of( artifact ),
             thread_id: artifact.thread_id,
             babysit_id: artifact.babysit_id,
             agent: artifact.agent || null,
@@ -242,9 +253,14 @@ export const build_artifacts = ( index, state_of, { now = Date.now(), root = ART
             public_id: links.find( link => link.artifact_id === artifact.id )?.public_id || null,
         } ) )
 
+    // A link belongs to its artifact's owner (a link outliving its artifact keeps the admin's)
+    const link_owner = link => owner_of( index.artifacts.find( artifact => artifact.id === link.artifact_id ) )
     return {
         artifacts,
-        public: links.map( ( { public_id, artifact_id, thread_id, title, kind, entry, files, bytes, version, created_at, expires_at } ) => ( { public_id, artifact_id, thread_id, title, kind, entry, files, bytes, version, created_at, expires_at } ) ),
+        public: links.map( link => {
+            const { public_id, artifact_id, thread_id, title, kind, entry, files, bytes, version, created_at, expires_at } = link
+            return { public_id, artifact_id, thread_id, owner: link_owner( link ), title, kind, entry, files, bytes, version, created_at, expires_at }
+        } ),
     }
 
 }
@@ -282,6 +298,8 @@ export const build_asks = asks_root => {
         const repo_name = document.repo ? basename( document.repo ) : null
         return ( document.asks || [] ).map( ask => ( {
             id: ask.id,
+            // The asking thread's owner (missing = admin)
+            owner: owner_of( ask ),
             repo_key,
             repo_name,
             thread_id: ask.thread_id || null,
@@ -331,13 +349,21 @@ export const create_publisher = ( {
     threads_root = THREADS_DIR,
     artifacts_root = ARTIFACTS_DIR,
     prefs_path = WEB_PREFS_PATH,
+    // Colleagues: each gets their own prefs-<id>.json (src/users/files.js)
+    users = () => read_users( { path: users_path( bridge_dir ) } ),
+    users_root = undefined,
     now = Date.now,
     roots = () => [],
     sessions = () => list_stored_sessions(),
     live_tmux = async () => new Set(),
     catalog = () => ( { repos: [], presets: [] } ),
     env_groups = () => [],
+    mounts = () => [],
+    // Babysit settings: names and whether each is set, never a value (src/settings/store.js)
+    settings = () => [],
     models = () => ( {} ),
+    // Skills per repo and from the user's home (src/web_host/skills.js)
+    skills = () => ( { user: [], shared: false, repos: {} } ),
     defaults = () => ( {} ),
     recover_candidates = async () => [],
     archive_root = () => transcript_archive_root(),
@@ -377,12 +403,13 @@ export const create_publisher = ( {
         if( recovering || now() - recover_at < RECOVER_REFRESH_MS ) return
         recover_at = now()
         const names = new Map( records.map( session => [ session.babysit_id, session.name || null ] ) )
+        const owners = new Map( records.map( session => [ session.babysit_id, owner_of( session ) ] ) )
         recovering = Promise.resolve()
             .then( recover_candidates )
             .then( results => {
                 recover = ( results || [] )
                     .filter( result => result && result.status !== `active` && IDENTIFIER.test( result.id || `` ) )
-                    .map( result => ( { id: result.id, name: names.get( result.id ) ?? null, status: result.status, blockers: result.reason ? [ result.reason ] : [] } ) )
+                    .map( result => ( { id: result.id, name: names.get( result.id ) ?? null, owner: owners.get( result.id ) || owner_of( null ), status: result.status, blockers: result.reason ? [ result.reason ] : [] } ) )
             } )
             .catch( error => log.debug( `Recover candidates unavailable: ${ error.message }` ) )
             .finally( () => recovering = null )
@@ -416,6 +443,7 @@ export const create_publisher = ( {
             publish_thread_fn( {
                 thread_id: entry.thread_id,
                 launches: entry.launches,
+                owner: entry.owner,
                 name: entry.name,
                 summary: meta.summary,
                 where: meta.where || null,
@@ -497,7 +525,8 @@ export const create_publisher = ( {
                 host_kinds: [ ...HOST_KINDS ],
                 // Prefs features this dispatcher validates: the web hides saved prompts / section views without them.
                 // `groups`: launch `group` + the `group` op; `launch_model`: launch `model`/`effort`
-                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project` ],
+                // `users`: per-user prefs files, owners on every published record, and the USER_KINDS
+                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills` ],
                 // ~/.babysitrc groups for the launch/restart env chips: variable names only, never values
                 env_groups: ( () => {
                     try {
@@ -506,6 +535,24 @@ export const create_publisher = ( {
                         return []
                     }
                 } )(),
+                // Babysit settings for the admin's Settings › Babysit pane: set or not, never the value
+                settings: ( () => {
+                    try {
+                        return settings()
+                    } catch {
+                        return []
+                    }
+                } )(),
+                // Named host mounts (babysit mounts) for the launch chips; a failing read publishes none
+                mounts: ( () => {
+                    try {
+                        return mounts()
+                    } catch {
+                        return []
+                    }
+                } )(),
+                // Skill names per agent for the composer's / menu; a failing read publishes none
+                skills: safely( () => skills( current.repos ) ),
                 // Model suggestions per agent for the pickers (Codex's own catalog), and the
                 // model each agent's "default" runs; a failing source publishes none
                 models: safely( models ),
@@ -513,6 +560,14 @@ export const create_publisher = ( {
             } )
             // Top-level fields: the web server reads `notify`, `pins`, … directly
             offer( `prefs`, prefs )
+            // A broken users.json publishes no colleague prefs this pass, never someone else's
+            let colleagues = []
+            try {
+                colleagues = users()
+            } catch ( error ) {
+                log.warn( `Colleague prefs not published: ${ error.message }` )
+            }
+            for( const user of colleagues ) offer( `prefs-${ user.id }`, read_prefs( { path: prefs_path_for( user.id, { root: users_root } ) } ) )
             offer( `asks`, { asks } )
             if( offer_artifacts( threads, live, pass_cache ) ) written.push( `artifacts` )
 

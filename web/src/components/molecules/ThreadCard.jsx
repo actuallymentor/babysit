@@ -2,6 +2,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { StickyNote } from 'lucide-react'
 import styled from 'styled-components'
 import { Monogram } from '../atoms/Monogram.jsx'
+import { OwnerPill, ReadyBadge } from '../atoms/OwnerPill.jsx'
 import { RepoPill } from '../atoms/RepoPill.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
@@ -150,6 +151,9 @@ export function ThreadCard( { row, lines = 2, menu: with_menu = true, member = f
                 { /* Plain words beside a colored icon; the color itself is the stripe.
                      Snoozed: its real state, muted, so it reads as resting rather than idle */ }
                 <StatusGlyph hollow={ Boolean( row.snoozed ) } labelled quiet state={ state } />
+                { /* The admin's view of a colleague's thread: whose, and whether its branch waits to merge */ }
+                <OwnerPill name={ row.owner_name } />
+                { row.session?.ready_to_merge && <ReadyBadge /> }
                 <time>{ ago( row.recent_at ) }</time>
             </div>
             <div>

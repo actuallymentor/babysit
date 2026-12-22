@@ -313,6 +313,58 @@ describe( `background shell waiting`, () => {
 
 } )
 
+describe( `named command wiring`, () => {
+
+    it( `hands the runner to actions and reports a failed command in the thread`, async () => {
+        const original_now = Date.now
+        let now = 1_000_000
+        let tick = 0
+        const events = []
+        const runner = async () => {}
+        let seen_runner = null
+        Date.now = () => now
+        try {
+            await start_monitor( {
+                session_name: `babysit_cmd`,
+                config: { idle_timeout_s: 2 },
+                rules: [ make_rule( { on: { type: `idle` }, timeout_s: 2 } ) ],
+                agent: { name: `claude` },
+                command_runner: runner,
+                thread: {
+                    event: ( ...args ) => events.push( args ),
+                    next_delivery: () => null,
+                    judges_unread: () => false,
+                    on_user_input: () => {},
+                    deliver: () => {},
+                    observe: () => {},
+                    turn_finished: () => {},
+                    turn_started: () => {},
+                },
+                has_session_fn: async () => tick < 3,
+                capture_pane_fn: async () => `❯\n? for shortcuts`,
+                publish_agent_status_fn: async ( { agent_status } ) => agent_status,
+                execute_action_fn: async ( target, action, config, options ) => {
+                    seen_runner = options.run_command
+                    options.on_command_failed( `notify`, `exit 1` )
+                },
+                write_loop_deadline_fn: () => {},
+                set_next_turn_fn: async () => {},
+                wait_fn: async () => {
+                    await Promise.resolve()
+                    tick++
+                    now += 5_000
+                },
+            } )
+        } finally {
+            Date.now = original_now
+        }
+        expect( seen_runner ).toBe( runner )
+        const failure = events.find( ( [ type, text ] ) => type === `rule` && text === `Command notify failed: exit 1` )
+        expect( failure?.[2] ).toEqual( { on: `command`, command: `notify` } )
+    } )
+
+} )
+
 describe( `supervised agent exit`, () => {
 
     const sentinel = `9d057b50-c4be-430b-b41d-a2c574487afa`

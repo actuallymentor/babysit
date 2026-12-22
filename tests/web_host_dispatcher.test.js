@@ -22,6 +22,7 @@ import { read_thread_meta, update_thread_meta } from '../src/threads/journal.js'
 import { add_ask, read_asks, repo_key_for } from '../src/asks/store.js'
 import { initialize_web_bridge } from '../src/web_bridge/init.js'
 import { web_bridge_paths } from '../src/web_bridge/paths.js'
+import { prefs_path_for } from '../src/users/files.js'
 import { BridgeStore } from '../web/server/bridge.js'
 
 const directories = []
@@ -616,7 +617,10 @@ describe( `dispatcher`, () => {
         expect( read_receipt( ID( 60 ), { root: world2.host_root } ) ).toMatchObject( { state: `failed`, message: expect.stringMatching( /Workspaces can't be cloned/ ) } )
         expect( read_receipt( ID( 61 ), { root: world2.host_root } ).state ).toBe( `done` )
         expect( read_receipt( ID( 62 ), { root: world2.host_root } ).state ).toBe( `done` )
-        expect( world2.ops.filter( op => op.kind === `launch` ).map( op => op.clone ) ).toEqual( [ false, true ] )
+
+        // Requests are processed concurrently, so the launch order is not fixed: compare as a set
+        const clones = world2.ops.filter( op => op.kind === `launch` ).map( op => op.clone ).sort()
+        expect( clones ).toEqual( [ false, true ] )
     }, 20_000 )
 
     it( `refuses web launches and resumes without roots, and outside them`, async () => {
@@ -909,6 +913,21 @@ describe( `__web-op`, () => {
         expect( read_archived( `t2`, { root: threads_root } ) ).toBe( null )
     } )
 
+    it( `archive drops the snooze from the thread owner's prefs`, async () => {
+        const { bridge, sessions, fence } = make_child()
+        const paths = []
+        const archive = () => run_web_op( { kind: `archive`, babysit_id: `b1`, epoch: `e1`, thread_id: `t1` }, {
+            bridge_dir: bridge, fence, threads_root: make_directory(),
+            forget_snooze: ( id, { path } ) => paths.push( path ),
+            update: () => {}, close: async () => {},
+        } )
+        await archive()
+        sessions[0].owner = `u_0000000000aa`
+        await archive()
+        expect( paths ).toEqual( [ prefs_path_for( `admin` ), prefs_path_for( `u_0000000000aa` ) ] )
+        expect( paths[1] ).toContain( `/users/u_0000000000aa/web-prefs.json` )
+    } )
+
     it( `archive rolls its marks back when the close fails: a running thread is never hidden`, async () => {
         const { bridge, fence } = make_child()
         const threads_root = make_directory()
@@ -942,7 +961,7 @@ describe( `__web-op`, () => {
             },
         } )
         expect( seen ).toEqual( {
-            flags: { force: false, detach: true, batch: true, account: `work`, continue_prompt: false, no_continue: true },
+            flags: { force: false, detach: true, batch: true, account: `work`, continue_prompt: false, no_continue: true, web_user: `admin` },
             selected: `b1`, asked: false, menu: undefined, closed: `b1`,
         } )
     } )
