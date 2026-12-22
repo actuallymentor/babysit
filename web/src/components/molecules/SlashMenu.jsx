@@ -50,7 +50,7 @@ export const slash_option_id = index => `${ SLASH_MENU_ID }-${ index }`
  * Skills to pick while a message starts with `/`. Focus stays in the textarea:
  * the composer owns the keys and the highlighted row.
  * @param {Object} props
- * @param {Object[]} props.skills - Matching skills `{ name, description }`
+ * @param {Object[]} props.skills - Matching skills `{ name, description, call }`
  * @param {number} props.active - Highlighted row
  * @param {Function} props.highlight - Receives the row under a moving pointer
  * @param {Function} props.pick - Receives the picked skill
@@ -64,15 +64,13 @@ export function SlashMenu( { skills, active, highlight, pick } ) {
         const viewport = window.visualViewport
         const fit = () => {
             const box = list_ref.current?.parentElement
-            if( box ) list_ref.current.style.setProperty( `--room`, `${ Math.max( 88, box.getBoundingClientRect().top - ( viewport?.offsetTop || 0 ) - 12 ) }px` )
+            // Heights only: iOS disagrees with itself on positions while the keyboard is up. The box sits at the
+            // bottom of what is visible, so the rest is room (40px: the gaps around both)
+            if( box ) list_ref.current.style.setProperty( `--room`, `${ Math.max( 88, ( viewport?.height || window.innerHeight ) - box.offsetHeight - 40 ) }px` )
         }
         fit()
         viewport?.addEventListener( `resize`, fit )
-        viewport?.addEventListener( `scroll`, fit )
-        return () => {
-            viewport?.removeEventListener( `resize`, fit )
-            viewport?.removeEventListener( `scroll`, fit )
-        }
+        return () => viewport?.removeEventListener( `resize`, fit )
     }, [] )
 
     useEffect( () => {
@@ -91,6 +89,6 @@ export function SlashMenu( { skills, active, highlight, pick } ) {
             onMouseMove={ event => ( event.movementX || event.movementY ) && index !== active && highlight( index ) }
             role="option"
             title={ skill.description }
-        ><b>/{ skill.name }</b><small>{ skill.description }</small></li> ) }
+        ><b>{ skill.call }</b><small>{ skill.description }</small></li> ) }
     </List>
 }

@@ -21,17 +21,17 @@ describe( `skills for the web composer`, () => {
 
     test( `~/.agents/skills reaches every agent; without it ~/.claude/skills reaches Claude`, () => {
         add( `.claude/skills`, `mine`, `description: Only Claude` )
-        expect( user_skills( root ) ).toEqual( [ { name: `mine`, description: `Only Claude`, agents: [ `claude` ] } ] )
+        expect( user_skills( root ) ).toEqual( { user: [ { name: `mine`, description: `Only Claude`, agents: [ `claude` ] } ], shared: false } )
 
         add( `.agents/skills`, `shared`, `name: shared\ndescription: All` )
-        expect( user_skills( root ) ).toEqual( [ { name: `shared`, description: `All`, agents: [ `claude`, `codex`, `opencode`, `antigravity` ] } ] )
+        expect( user_skills( root ) ).toEqual( { user: [ { name: `shared`, description: `All`, agents: [ `claude`, `codex`, `opencode`, `antigravity` ] } ], shared: true } )
     } )
 
     test( `reads descriptions with a colon, across lines, cleaned and capped`, () => {
         add( `s`, `colon`, `description: Use when: the user asks` )
         add( `s`, `folded`, `description: >\n  two\n  lines` )
         add( `s`, `long`, `description: "\\u202Ex ${ `y`.repeat( 400 ) }"` )
-        const [ colon, folded, long ] = read_skills( join( root, `s` ), [ `claude` ] )
+        const [ colon, folded, long ] = read_skills( join( root, `s` ), [ `claude` ], root )
         expect( colon.description ).toBe( `Use when: the user asks` )
         expect( folded.description ).toBe( `two lines` )
         expect( long.description ).toMatch( /^x y+…$/ )
@@ -40,7 +40,7 @@ describe( `skills for the web composer`, () => {
 
     test( `a frontmatter name that differs from the folder: each agent gets the one it answers to`, () => {
         add( `s`, `folder`, `name: label\ndescription: d` )
-        expect( read_skills( join( root, `s` ), [ `claude`, `codex` ] ) ).toEqual( [
+        expect( read_skills( join( root, `s` ), [ `claude`, `codex` ], root ) ).toEqual( [
             { name: `folder`, description: `d`, agents: [ `claude` ] },
             { name: `label`, description: `d`, agents: [ `codex` ] },
         ] )
@@ -49,7 +49,7 @@ describe( `skills for the web composer`, () => {
     test( `leaves out skills hidden from the typed menu`, () => {
         add( `s`, `a`, `user-invocable: false` )
         add( `s`, `b`, `disable-slash-command: true` )
-        expect( read_skills( join( root, `s` ), [ `claude`, `antigravity` ] ).map( ( { name, agents } ) => [ name, agents ] ) )
+        expect( read_skills( join( root, `s` ), [ `claude`, `antigravity` ], root ).map( ( { name, agents } ) => [ name, agents ] ) )
             .toEqual( [ [ `a`, [ `antigravity` ] ], [ `b`, [ `claude` ] ] ] )
     } )
 
@@ -67,12 +67,31 @@ describe( `skills for the web composer`, () => {
         expect( names( read_skills( skills, [ `claude` ], join( root, `repo` ) ) ) ).toEqual( [ `ok` ] )
     } )
 
+    test( `home skills stay inside ~/.agents: links to a repo elsewhere are left out`, () => {
+        add( `private/skills`, `secret`, `description: not yours` )
+        add( `.agents/skills`, `ok`, `description: fine` )
+        symlinkSync( join( root, `private/skills/secret` ), join( root, `.agents/skills/linked` ) )
+        expect( names( user_skills( root ).user ) ).toEqual( [ `ok` ] )
+
+        rmSync( join( root, `.agents/skills` ), { recursive: true } )
+        symlinkSync( join( root, `private/skills` ), join( root, `.agents/skills` ) )
+        expect( user_skills( root ).user ).toEqual( [] )
+    } )
+
+    test( `repos stuffed with skills cannot outgrow the fleet document`, () => {
+        const repos = Array.from( { length: 12 }, ( _, repo ) => ( { key: `r${ repo }`, path: join( root, `r${ repo }` ), real: join( root, `r${ repo }` ) } ) )
+        for( const { key } of repos ) for( let skill = 0; skill < 100; skill++ ) add( `${ key }/.claude/skills`, `s${ skill }`, `description: ${ `字`.repeat( 200 ) }` )
+        const published = create_skill_reader( { home: root } )( repos ).repos
+        expect( Object.keys( published ).length ).toBeGreaterThan( 0 )
+        expect( Buffer.byteLength( JSON.stringify( published ) ) ).toBeLessThan( 300 * 1024 )
+    } )
+
     test( `publishes repos that have skills, and rereads after the cache expires`, () => {
         let at = 0
         const read = create_skill_reader( { home: root, now: () => at } )
         const repos = [ `one`, `two` ].map( key => ( { key, path: join( root, key ), real: join( root, key ) } ) )
         add( `one/.agents/skills`, `first`, `description: d` )
-        expect( read( repos ) ).toEqual( { user: [], repos: { one: [ { name: `first`, description: `d`, agents: [ `codex`, `opencode`, `antigravity` ] } ] } } )
+        expect( read( repos ) ).toEqual( { user: [], shared: false, repos: { one: [ { name: `first`, description: `d`, agents: [ `codex`, `opencode`, `antigravity` ] } ] } } )
 
         add( `one/.agents/skills`, `second`, `description: d` )
         expect( names( read( repos ).repos.one ) ).toEqual( [ `first` ] )

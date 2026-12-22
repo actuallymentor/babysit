@@ -6,6 +6,7 @@ import { match_skills, skills_for } from '../src/modules/skills.js'
 const row = ( name, agents ) => ( { name, description: `${ name }!`, agents } )
 const fleet = {
     skills: {
+        shared: true,
         user: [ row( `test`, [ `claude`, `codex`, `opencode`, `antigravity` ] ), row( `council`, [ `claude`, `codex` ] ) ],
         repos: { app: [ row( `release`, [ `claude` ] ), row( `test`, [ `claude` ] ) ], other: [ row( `hidden`, [ `claude` ] ) ] },
     },
@@ -20,7 +21,8 @@ test( `skills_for: user and repo skills per agent, in that agent's own syntax`, 
 } )
 
 test( `skills_for: no user skills without host files; nothing from an older host`, () => {
-    assert.deepEqual( calls( { agent: `claude`, repo_key: `app`, modifiers: [ `ignore-host-agents-md` ] } ), [ `/release`, `/test` ] )
+    assert.deepEqual( calls( { agent: `claude`, repo_key: `app`, isolated: true } ), [ `/release`, `/test` ] )
+    assert.deepEqual( calls( { agent: `claude`, repo_key: `app`, sandbox: true } ), [ `/council`, `/test` ] )
     assert.deepEqual( skills_for( {}, { agent: `claude` } ), [] )
     assert.deepEqual( skills_for( null, { agent: `claude` } ), [] )
 } )
@@ -39,4 +41,8 @@ test( `a colleague gets the home skills, and only granted repos' skills`, () => 
     const seen = scope_host_document( `fleet`, document, { user: `u1`, grants: { folders: [ `/dev/app` ] } } )
     assert.deepEqual( Object.keys( seen.skills.repos ), [ `app` ] )
     assert.equal( seen.skills.user.length, 2 )
+
+    // The admin's own ~/.claude/skills are not mounted for colleagues
+    const own = scope_host_document( `fleet`, { ...document, skills: { ...fleet.skills, shared: false } }, { user: `u1`, grants: { folders: [ `/dev/app` ] } } )
+    assert.deepEqual( own.skills.user, [] )
 } )

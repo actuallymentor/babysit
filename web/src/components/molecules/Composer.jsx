@@ -198,10 +198,16 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     // The / menu opens by typing only: a recalled or restored "/council" leaves ↑/↓ to the history
     const [ slash_open, set_slash_open ] = useState( false )
     const [ slash_active, set_slash_active ] = useState( 0 )
+    const [ slash_moved, set_slash_moved ] = useState( false )
     const slash_skills = useMemo( () => slash_open && !answer ? match_skills( skills, text ) : NO_SKILLS, [ slash_open, answer, skills, text ] )
     const slash_shown = slash_skills.length > 0
     // A list that got shorter under the highlight (live update) falls back to its last row
     const slash_at = Math.min( slash_active, slash_skills.length - 1 )
+
+    const highlight_skill = index => {
+        set_slash_active( index )
+        set_slash_moved( true )
+    }
 
     const pick_skill = skill => {
         const call = `${ skill.call } `
@@ -298,10 +304,12 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     const slash_keys = event => {
         if( !slash_shown || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ) return false
         const skill = slash_skills[ slash_at ]
-        if( event.key === `ArrowDown` || event.key === `ArrowUp` ) set_slash_active( ( slash_at + ( event.key === `ArrowDown` ? 1 : -1 ) + slash_skills.length ) % slash_skills.length )
+        if( event.key === `ArrowDown` || event.key === `ArrowUp` ) highlight_skill( ( slash_at + ( event.key === `ArrowDown` ? 1 : -1 ) + slash_skills.length ) % slash_skills.length )
         else if( event.key === `Escape` ) set_slash_open( false )
         // Typed out in full already: Enter sends it
         else if( event.key === `Enter` && !coarse && skill.call === text ) return false
+        // "/review" is the agent's own command, "code-review" only contains it: Enter sends what was typed
+        else if( event.key === `Enter` && !slash_moved && !skill.name.toLowerCase().startsWith( text.slice( 1 ).toLowerCase() ) ) return false
         else if( event.key === `Enter` || event.key === `Tab` ) pick_skill( skill )
         else return false
         event.preventDefault()
@@ -420,11 +428,11 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             </span> ) }
         </Chips> }
 
-        { slash_shown && <SlashMenu active={ slash_at } highlight={ set_slash_active } pick={ pick_skill } skills={ slash_skills } /> }
+        { slash_shown && <SlashMenu active={ slash_at } highlight={ highlight_skill } pick={ pick_skill } skills={ slash_skills } /> }
 
         <textarea
             aria-activedescendant={ slash_shown ? slash_option_id( slash_at ) : undefined }
-            aria-autocomplete={ skills.length ? `list` : undefined }
+            aria-autocomplete={ slash_shown ? `list` : undefined }
             aria-controls={ slash_shown ? SLASH_MENU_ID : undefined }
             aria-describedby="composer-help"
             aria-invalid={ unsafe || bytes > MAX_TEXT_BYTES }
@@ -434,6 +442,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
                 request_ref.current = null
                 set_slash_open( event.target.value.startsWith( `/` ) )
                 set_slash_active( 0 )
+                set_slash_moved( false )
                 set_text( event.target.value )
             } }
             onBlur={ () => set_slash_open( false ) }

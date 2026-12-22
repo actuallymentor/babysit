@@ -1863,6 +1863,16 @@ try {
         await type( `/compact` )
         assert.equal( await tab.$( `#slash-menu` ), null )
 
+        // Only contained in a skill's name: Enter sends the typed command, Tab still picks
+        await type( `/log` )
+        assert.deepEqual( await names(), [ `changelog` ] )
+        await tab.keyboard.press( `Enter` )
+        await posted( request => request.body.text === `/log` )
+        fixture.requests.length = 0
+        await type( `/log` )
+        await tab.keyboard.press( `Tab` )
+        assert.equal( await value(), `/changelog ` )
+
         // A click picks too, and the caret stays in the box
         await type( `/` )
         await tab.click( `[data-skill="council"]` )
@@ -1901,6 +1911,9 @@ try {
             return { title: box( `header h1` ).toJSON(), back: box( `[aria-label="Back to threads"]` ).toJSON(), rename: box( `[aria-label="Rename thread"]` ).toJSON(), wide: document.documentElement.scrollWidth }
         } )
         assert.ok( line.title.top >= line.back.bottom - 8 && line.title.width > 300, JSON.stringify( line ) )
+        // Every action shares Back's line
+        const tops = await phone.$$eval( `header [aria-label="Rename thread"], header [aria-label="Rename thread"] ~ div button`, buttons => buttons.map( button => Math.round( button.getBoundingClientRect().top ) ) )
+        assert.ok( Math.max( ...tops ) - Math.min( ...tops ) < 12, JSON.stringify( tops ) )
         assert.ok( line.rename.left > 100 && line.wide <= 360, JSON.stringify( line ) )
 
         await phone.type( `textarea[aria-label="Message"]`, `/` )

@@ -674,6 +674,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
                     { name: `housekeeping`, description: `Keep the code and docs clean and up to date, remove what nobody uses, and check that every note is still true`, agents: [ `claude`, `codex`, `opencode`, `antigravity` ] },
                     { name: `test`, description: `Discover, run and analyse the tests`, agents: [ `claude`, `codex`, `opencode`, `antigravity` ] },
                 ],
+                shared: true,
                 repos: { babysit: [ { name: `release`, description: `Cut a Babysit release`, agents: [ `claude`, `opencode` ] } ] },
             },
             // Babysit settings: never a value

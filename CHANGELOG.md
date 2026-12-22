@@ -6,7 +6,7 @@ Pick skills by typing `/`, a roomier New thread sheet, and a phone layout that s
 
 ### Added
 - Web: typing `/` in a thread's message box lists the skills its agent can run: yours plus the repo's, with descriptions. It filters as you type; ↑↓ and Enter/Tab or a tap pick, Esc closes. A pick fills in the call the way that agent expects (`/name` for Claude and Antigravity, `$name` for Codex, `@name` for OpenCode) and never sends. Other `/commands` still work by hand. Works in running threads once the host is on 2.64
-- Host: the dispatcher publishes skill names and descriptions (`skills` feature), nothing else from the files. Colleagues see your home skills and only the repos they may use
+- Host: the dispatcher publishes skill names and descriptions (`skills` feature), nothing else from the files. Colleagues see the skills in `~/.agents` and only the repos they may use; never your `~/.claude/skills`
 
 ### Changed
 - Web: New thread and Fork are wider with a taller message box. The repo list shows every repo, one line each (name, path, last used), recent ones first

@@ -503,7 +503,7 @@ function SettingsModal( { section, ...props } ) {
         { !desktop && <Top><h2 id="settings-title">Settings</h2>{ close_button }</Top> }
         <Side $desktop={ desktop } aria-label="Settings sections">
             { desktop && <h2 id="settings-title">Settings</h2> }
-            { sections.map( ( [ key, name, Icon, short = name ] ) => <button aria-current={ key === id } aria-label={ name } key={ key } onClick={ () => set_ui( { settings: key } ) } type="button">
+            { sections.map( ( [ key, name, Icon, short = name ] ) => <button aria-current={ key === id } aria-label={ desktop || short === name ? name : `${ short } (${ name })` } key={ key } onClick={ () => set_ui( { settings: key } ) } type="button">
                 <Icon aria-hidden="true" strokeWidth={ 1.5 } />{ desktop ? name : short }
                 { key === `system` && server_load?.loaded && <NavDot $level={ server_load.level } aria-hidden="true" /> }
             </button> ) }

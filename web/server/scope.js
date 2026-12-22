@@ -94,8 +94,9 @@ export const scope_host_document = ( name, document, identity ) => {
             history: ( document.history || [] ).filter( mine ),
             recover: ( document.recover || [] ).filter( mine ),
             mounts: ( document.mounts || [] ).filter( mount => mounts.has( typeof mount === `string` ? mount : mount?.name ) ),
-            // Home skills reach every session; a repo's only whoever may see that repo
-            skills: { ...document.skills, repos: Object.fromEntries( Object.entries( document.skills?.repos || {} ).filter( ( [ key ] ) => keys.has( key ) ) ) },
+            // Shared home skills reach colleagues' sessions, the admin's own Claude skills do not;
+            // a repo's only whoever may see that repo
+            skills: { user: document.skills?.shared ? document.skills.user : [], repos: Object.fromEntries( Object.entries( document.skills?.repos || {} ).filter( ( [ key ] ) => keys.has( key ) ) ) },
             // Babysit settings are the admin's (names and set-or-not only, still not theirs)
             settings: [],
         }

@@ -14,16 +14,17 @@ const NONE = []
  * @param {Object} thread
  * @param {string} thread.agent
  * @param {string} [thread.repo_key]
- * @param {string[]} [thread.modifiers] - Launch modifiers; a thread without host files has no user skills
+ * @param {boolean} [thread.isolated] - Runs without host files: no user skills
+ * @param {boolean} [thread.sandbox] - Mounts no repo: no repo skills
  * @returns {{ name: string, description: string, call: string }[]}
  */
-export const skills_for = ( fleet, { agent, repo_key, modifiers = NONE } ) => {
+export const skills_for = ( fleet, { agent, repo_key, isolated = false, sandbox = false } ) => {
 
     const prefix = PREFIX[ agent ]
     if( !prefix || !fleet?.skills ) return NONE
 
-    const own = modifiers.includes( `ignore-host-agents-md` ) ? NONE : fleet.skills.user || NONE
-    const repo = Object.hasOwn( fleet.skills.repos || {}, repo_key ) ? fleet.skills.repos[ repo_key ] : NONE
+    const own = isolated ? NONE : fleet.skills.user || NONE
+    const repo = !sandbox && Object.hasOwn( fleet.skills.repos || {}, repo_key ) ? fleet.skills.repos[ repo_key ] : NONE
 
     const by_name = new Map()
     for( const { name, description, agents } of [ ...own, ...repo ] ) {

@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readSync, realpathSync } from 'fs'
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'fs'
 import { homedir } from 'os'
 import { basename, join } from 'path'
 import { parse } from 'yaml'
@@ -10,7 +10,8 @@ import { is_under_roots } from './authorize.js'
  *
  * Only names and one-line descriptions leave the host. Repos (and ~/.agents) are writable
  * from inside containers, so a SKILL.md is untrusted: regular files really named SKILL.md,
- * only the head is read, and a repo's skill must live inside that repo.
+ * only the head is read, and it must live inside its repo (or ~/.agents): a link out of
+ * there is dead inside a container anyway.
  */
 
 const ALL = [ `claude`, `codex`, `opencode`, `antigravity` ]
@@ -30,13 +31,21 @@ const MAX_HEAD_BYTES = 16 * 1024
 const MAX_SKILLS = 100
 const MAX_DESCRIPTION = 160
 const CACHE_MS = 30_000
+// The web ignores a fleet.json over 2 MiB: no repo may crowd out the thread list
+const MAX_REPO_BYTES = 256 * 1024
 
-/** First bytes of a regular file, or null. Never blocks on a FIFO. */
+/** First bytes of a regular file at a resolved path, or null. Never blocks on a FIFO. */
 const read_head = path => {
     let fd = null
     try {
         fd = openSync( path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK )
-        if( !fstatSync( fd ).isFile() ) return null
+        const opened = fstatSync( fd )
+        if( !opened.isFile() ) return null
+
+        // A folder swapped for a link since the path was resolved: what we opened is elsewhere
+        const there = lstatSync( path )
+        if( realpathSync( path ) !== path || there.ino !== opened.ino || there.dev !== opened.dev ) return null
+
         const buffer = Buffer.alloc( MAX_HEAD_BYTES )
         return buffer.subarray( 0, readSync( fd, buffer, 0, buffer.length, 0 ) ).toString( `utf8` )
     } catch {
@@ -56,7 +65,7 @@ const frontmatter = text => {
         return fields && typeof fields === `object` ? fields : null
     } catch {
         // "description: Use when: …" is not YAML, yet agents accept it: read plain `key: value` lines
-        const pairs = [ ...yaml.matchAll( /^([\w-]+):[ \t]*(.+)$/gm ) ].map( ( [ , key, value ] ) => [ key, { true: true, false: false }[ value.trim() ] ?? value.trim() ] )
+        const pairs = [ ...yaml.matchAll( /^([\w-]+):[ \t]*(.+)$/gm ) ].map( ( [ , key, value ] ) => [ key, [ `true`, `false` ].includes( value.trim() ) ? value.trim() === `true` : value.trim() ] )
         return pairs.length ? Object.fromEntries( pairs ) : null
     }
 }
@@ -71,13 +80,16 @@ const one_line = value => {
  * Skills in one folder of skill folders.
  * @param {string} folder - e.g. ~/.agents/skills
  * @param {string[]} agents - Agents that load this folder
- * @param {string} [inside] - Realpath every SKILL.md must be under (repos)
+ * @param {string} inside - Folder every SKILL.md must really be in
  * @returns {Object[]} `{ name, description, agents }`; two rows when agents call it differently
  */
-export const read_skills = ( folder, agents, inside = null ) => {
+export const read_skills = ( folder, agents, inside ) => {
 
     let entries = []
+    let root
     try {
+        root = realpathSync( inside )
+        if( !is_under_roots( realpathSync( folder ), [ root ] ) ) return []
         entries = readdirSync( folder ).filter( name => SKILL_NAME.test( name ) ).sort().slice( 0, MAX_SKILLS )
     } catch {
         return []
@@ -93,7 +105,7 @@ export const read_skills = ( folder, agents, inside = null ) => {
             return []
         }
         if( basename( path ) !== `SKILL.md` ) return []
-        if( inside && !is_under_roots( path, [ inside ] ) ) return []
+        if( !is_under_roots( path, [ root ] ) ) return []
 
         const fields = frontmatter( read_head( path ) )
         if( !fields ) return []
@@ -123,16 +135,18 @@ export const read_skills = ( folder, agents, inside = null ) => {
  * Skills from the user's home, as sessions mount them: ~/.agents/skills reaches every
  * agent; without it, ~/.claude/skills reaches Claude (src/agents/setup.js).
  * @param {string} [home]
- * @returns {Object[]}
+ * @returns {{ user: Object[], shared: boolean }} `shared`: colleagues' sessions get them too
  */
 export const user_skills = ( home = homedir() ) => {
-    const shared = join( home, `.agents`, `skills` )
-    return existsSync( shared ) ? read_skills( shared, ALL ) : read_skills( join( home, `.claude`, `skills` ), [ `claude` ] )
+    const agents = join( home, `.agents` )
+    if( existsSync( join( agents, `skills` ) ) ) return { user: read_skills( join( agents, `skills` ), ALL, agents ), shared: true }
+    const own = join( home, `.claude`, `skills` )
+    return { user: read_skills( own, [ `claude` ], own ), shared: false }
 }
 
 /**
- * A cached reader for the publisher: `{ user: [...], repos: { [repo_key]: [...] } }`.
- * Repos without skills are left out.
+ * A cached reader for the publisher: `{ user: [...], shared, repos: { [repo_key]: [...] } }`.
+ * Repos without skills are left out, and so is what no longer fits the size budget.
  * @param {Object} [options]
  * @param {string} [options.home]
  * @param {Function} [options.now]
@@ -147,11 +161,15 @@ export const create_skill_reader = ( { home = homedir(), now = Date.now } = {} )
         const keys = repos.map( repo => repo.key ).join()
         if( cached?.keys === keys && now() - cached.at < CACHE_MS ) return cached.value
 
-        const found = repos.map( repo => [
-            repo.key,
-            REPO_FOLDERS.flatMap( ( [ folder, agents ] ) => read_skills( join( repo.path, folder ), agents, repo.real ) ),
-        ] )
-        const value = { user: user_skills( home ), repos: Object.fromEntries( found.filter( ( [ , skills ] ) => skills.length ) ) }
+        const value = { ...user_skills( home ), repos: {} }
+        let room = MAX_REPO_BYTES
+        for( const repo of repos ) {
+            const skills = REPO_FOLDERS.flatMap( ( [ folder, agents ] ) => read_skills( join( repo.path, folder ), agents, repo.real ) )
+            const size = Buffer.byteLength( JSON.stringify( skills ) )
+            if( !skills.length || size > room ) continue
+            value.repos[ repo.key ] = skills
+            room -= size
+        }
 
         cached = { keys, at: now(), value }
         return value

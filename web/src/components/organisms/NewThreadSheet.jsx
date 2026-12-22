@@ -60,7 +60,7 @@ const Combo = styled.div`
         list-style: none;
         margin: 0.25rem 0 0;
         /* About a dozen repos; a short window keeps it inside the sheet */
-        max-height: min(28rem, 100dvh - 15rem);
+        max-height: max(8rem, min(28rem, 100dvh - 15rem));
         overflow-y: auto;
         padding: 0.25rem;
         position: absolute;
@@ -79,6 +79,8 @@ const Combo = styled.div`
     li button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: flex; gap: 0.5rem; min-height: 2rem; padding: 0 0.5rem; text-align: left; width: 100%; }
     @media (pointer: coarse) { li button { min-height: 2.75rem; } }
     li button:hover, li button[data-active='true'] { background: var(--hover); }
+    /* Safari draws its own magnifier next to ours */
+    input::-webkit-search-decoration { display: none; }
     li button svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
     li button span, li button small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     /* One line: the name, then the path in whatever room is left, the age at the end */

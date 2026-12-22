@@ -84,13 +84,19 @@ const TitleRow = styled.div`
     /* Phones: Back and every action on the first line, the title below at full width */
     @media (max-width: 47.99rem) {
         flex-wrap: wrap;
-        row-gap: 0.125rem;
+        gap: 0.125rem 0.25rem;
+        /* A crowded header (merge buttons, large text) wraps its actions, still on the right */
+        justify-content: flex-end;
 
         h1, form { flex: 1 0 100%; order: 1; }
         h1 { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; overflow-wrap: anywhere; white-space: normal; }
         /* The pencil opens the group of actions on the right */
         > [aria-label='Rename thread'] { margin-left: auto; }
-        > [aria-label='Rename thread'] ~ div { margin-left: 0; }
+        > [aria-label='Rename thread'] ~ div { gap: 0.25rem; margin-left: 0; }
+        /* Merge buttons on top of the usual ones: closer together, still one line */
+        > [aria-label='Rename thread'] ~ div:has(> :nth-child(7)) { gap: 0; }
+        /* No room for the word: a dot, the button's name says it */
+        [data-outdated] { background: var(--warning); font-size: 0; height: 0.5rem; min-width: 0; padding: 0; width: 0.5rem; }
     }
 `
 
@@ -749,8 +755,10 @@ export function ThreadView( { thread_id } ) {
 
     const agent = session?.agent || closed?.agent
     const repo_key = session?.repo_key || closed?.repo_key
+    const isolated = session ? session.modifiers.includes( `ignore-host-agents-md` ) : closed?.isolated === true
+    const sandbox = Boolean( session?.modifiers.includes( `sandbox` ) )
     // The composer is memoized: same list object until the host or the thread changes
-    const skills = useMemo( () => skills_for( model.fleet, { agent, repo_key, modifiers: session?.modifiers } ), [ model.fleet?.skills, agent, repo_key, session?.modifiers?.join() ] )
+    const skills = useMemo( () => skills_for( model.fleet, { agent, repo_key, isolated, sandbox } ), [ model.fleet?.skills, agent, repo_key, isolated, sandbox ] )
     const agent_name = AGENT_NAMES[ agent ] || agent || `The agent`
     const plan = session?.plan?.length ? session.plan : doc?.plan || EMPTY_ENTRIES
     // The running turn's card: plan step and elapsed time (memoized before early returns so Timeline's React.memo stays effective)
@@ -830,7 +838,7 @@ export function ThreadView( { thread_id } ) {
                         { desktop && <Pill $bare aria-label="Search thread" onClick={ () => set_modal( `search` ) } title="Search thread" type="button"><Search aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { session?.live && <Pill $bare aria-label="Terminal" onClick={ () => set_ui( { terminal: session.session_id, typing: can( session, `typing` ) } ) } title="Terminal" type="button"><SquareTerminal aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { can_report && <Pill $bare aria-label={ report_label } onClick={ open_report } title={ report_label } type="button">
-                            <ReportIcon><BotMessageSquare aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true">Outdated</OutdatedPill> }</ReportIcon>
+                            <ReportIcon><BotMessageSquare aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true" data-outdated>Outdated</OutdatedPill> }</ReportIcon>
                         </Pill> }
                         { /* Phones keep the title readable: Artifacts stays in ⋯ there */ }
                         { artifact_count > 0 && desktop && <Pill $bare aria-label={ `Artifacts (${ artifact_count })` } onClick={ open_artifacts } title="Artifacts" type="button">
