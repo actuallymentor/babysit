@@ -481,6 +481,14 @@ ${ body }
         const root = join( state_dir, `artifacts`, id )
         const download = new URLSearchParams( query ).has( `download` )
 
+        // Top-level, an answer page has no viewer to post its answers to: send the
+        // tab to the app's viewer, which frames `/a/<id>/` (`Sec-Fetch-Dest: iframe`).
+        // Browsers send no Sec-Fetch-* over plain HTTP: there the page stays as is.
+        // `/?artifact=` and not `/artifact/`: an app cached before that route knows it too
+        const viewer = `/?artifact=${ id }`
+        const own_tab = request.headers[ `sec-fetch-dest` ] === `document`
+        const needs_viewer = path => Boolean( artifact.ask_id ) && own_tab && !download && path === artifact.entry
+
         // ── /a/<id>/~<viewkey>/<path> ──
         if( rest[ 0 ].startsWith( `~` ) ) {
             const keyed = artifact_headers( origin, { cors: true } )
@@ -496,6 +504,9 @@ ${ body }
                 // Pages re-authenticate by cookie; subresources just fail
                 return page ? redirect( request, response, 302, back, keyed ) : send( request, response, 401, `View key expired`, keyed )
             }
+
+            // Reloading an old tab, or the frame opened in a new one
+            if( needs_viewer( relative ) && session_of( request ) ) return redirect( request, response, 302, viewer, keyed )
 
             // A key alone never opens a page as a top-level document: a copied
             // URL needs a login too. Inside a frame it may: a link clicked in
@@ -518,13 +529,7 @@ ${ body }
 
         if( session ) {
 
-            // Top-level, an answer page has no viewer to post its answers to: send the
-            // tab to the app's viewer, which frames this same URL (`Sec-Fetch-Dest: iframe`).
-            // Browsers send no Sec-Fetch-* over plain HTTP: there the page stays as is.
-            // `/?artifact=` and not `/artifact/`: an app cached before that route knows it too
-            const own_tab = request.headers[ `sec-fetch-dest` ] === `document`
-            const is_entry = [ ``, artifact.entry ].includes( target.path )
-            if( artifact.ask_id && own_tab && is_entry && !download ) return redirect( request, response, 302, `/?artifact=${ id }`, plain )
+            if( needs_viewer( target.path || artifact.entry ) ) return redirect( request, response, 302, viewer, plain )
 
             // Bare `/a/<id>/` opens the entry; a deeper `dir/` keeps its slash (→ dir/index.html)
             const destination = target.path === ``

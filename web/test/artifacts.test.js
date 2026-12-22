@@ -339,6 +339,12 @@ test( `an answer page opened as its own tab goes to the app's viewer`, async () 
         // The viewer's frame gets the page itself (no loop); so do browsers without Sec-Fetch-*
         for( const destination of [ `iframe`, null ] ) assert.match( ( await open( `/a/${ ASK }/`, destination ) ).headers.location, /^\/a\/5{32}\/~.*\/index\.html$/ )
 
+        // Its view-key address (an old tab reloaded, the frame opened in a new tab) goes there too, once logged in
+        const { location: keyed } = ( await open( `/a/${ ASK }/`, `iframe` ) ).headers
+        assert.equal( ( await open( keyed, `document` ) ).headers.location, `/?artifact=${ ASK }` )
+        assert.equal( ( await open( keyed, `iframe` ) ).status, 200 )
+        assert.equal( ( await open( keyed, `document`, {} ) ).headers.location, `/a/${ ASK }/index.html` )
+
         // Downloads, deeper pages and pages without answers open as before
         assert.match( ( await open( `/a/${ ASK }/index.html?download`, `document` ) ).headers.location, /\/~.*\?download$/ )
         assert.match( ( await open( `/a/${ ASK }/more.html`, `document` ) ).headers.location, /\/~.*\/more\.html$/ )

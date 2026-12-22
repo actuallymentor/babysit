@@ -976,10 +976,15 @@ try {
         await no_dialog( `Density options` )
     } )
 
-    await step( `artifacts: an answer page in its own tab submits too, from the link the CLI prints`, async () => {
+    await step( `artifacts: an answer page in its own tab submits too, from the CLI's link and a raw one`, async () => {
         const tab = await browser.newPage()
         tab.on( `pageerror`, error => errors.push( error.message ) )
         await tab.setViewport( { width: 1280, height: 820 } )
+
+        // What `babysit artifact --ask` prints, then the raw address
+        await tab.goto( `${ fixture.origin }/?artifact=${ PAGE }`, { waitUntil: `networkidle2` } )
+        await tab.waitForSelector( `[data-own-tab] iframe` )
+        assert.equal( new URL( tab.url() ).pathname, `/artifact/${ PAGE }` )
         await tab.goto( `${ fixture.origin }/a/${ PAGE }/`, { waitUntil: `networkidle2` } )
 
         // The whole tab is the viewer: its own address and title, no sidebar or sheet
@@ -1002,6 +1007,7 @@ try {
 
         await tab.click( `[data-submit]` )
         assert.deepEqual( JSON.parse( await text_of( tab, `[data-code]` ) ), { pick: `B` } )
+        assert.equal( host_posts( `artifact` ).length, 0, `nothing is sent before the confirm` )
         await tab.click( `[data-confirm]` )
         const submit = await posted( request => request.body?.kind === `artifact` && request.body.op === `submit` )
         assert.deepEqual( { artifact_id: submit.body.artifact_id, payload: submit.body.payload }, { artifact_id: PAGE, payload: { pick: `B` } } )
