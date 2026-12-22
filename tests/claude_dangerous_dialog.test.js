@@ -129,7 +129,7 @@ describe.skipIf( !binary )( `installed Claude dialog contract`, () => {
 
 describe( `YOLO monitor approval`, () => {
 
-    const run = async ( { approve = true, input_allowed = () => true, ticks = 4 } = {} ) => {
+    const run = async ( { approve = true, input_allowed = () => true, ticks = 4, flash = false } = {} ) => {
         let screen = glob
         let alive = 0
         const sent = []
@@ -137,7 +137,11 @@ describe( `YOLO monitor approval`, () => {
             session_name: `babysit_yolo`, config: { idle_timeout_s: 300 }, rules: [],
             agent: claude, tmux_target: `%7`, approve_dialogs: approve, input_allowed,
             has_session_fn: async () => ++alive <= ticks,
-            capture_pane_fn: async () => screen,
+            capture_pane_fn: async () => {
+                const shown = screen
+                if( flash ) screen = `${ glob }\n${ composer }`
+                return shown
+            },
             send_keys_fn: async ( target, key ) => {
                 sent.push( [ target, key ] )
                 // Claude closes the dialog and runs the command.
@@ -152,6 +156,10 @@ describe( `YOLO monitor approval`, () => {
 
     test( `answers "Yes" once in the agent pane`, async () => {
         expect( await run() ).toEqual( [ [ `%7`, `Enter` ] ] )
+    } )
+
+    test( `leaves a dialog that only flashes while the hook answers it`, async () => {
+        expect( await run( { flash: true } ) ).toEqual( [] )
     } )
 
     test( `leaves the prompt for Claude to auto-deny when disabled`, async () => {

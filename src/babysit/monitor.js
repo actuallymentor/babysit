@@ -274,6 +274,7 @@ export const start_monitor = async ( {
     let agent_target = web_bridge?.tmux_target || tmux_target
     let control_revision = control_bridge?.revision || 0
     let approval_ready_at = 0
+    let last_dialog = null
     let logout_check_ready_at = 0
     let limit_check_ready_at = 0
     let frozen = false
@@ -600,8 +601,14 @@ export const start_monitor = async ( {
 
             // YOLO: accept prompts that still stop the agent, the way a person
             // would. Babysit's own input owners finish first.
+            // Only a dialog that stays for a second tick: Claude draws one for a moment
+            // while its PermissionRequest hook answers, and a late Enter would submit
+            // whatever sits in the composer.
             const dialog = approve_dialogs && agent?.yolo_dialog?.( clean_output )
-            if( dialog && !action_busy && !control_bridge?.busy && can_type && Date.now() >= approval_ready_at ) {
+            const dialog_key = dialog ? `${ dialog.title }\n${ dialog.question }` : null
+            const dialog_stays = dialog && dialog_key === last_dialog
+            last_dialog = dialog_key
+            if( dialog_stays && !action_busy && !control_bridge?.busy && can_type && Date.now() >= approval_ready_at ) {
                 log.info( `YOLO answered "${ dialog.answer }" to "${ dialog.question }"${ dialog.title ? ` (${ dialog.title.slice( 0, 120 ) })` : `` }` )
                 await send_keys_fn( agent_target, `Enter` )
                 thread?.event( `dialog`, `Answered "${ dialog.answer }" to "${ dialog.question }"`.slice( 0, 300 ) )

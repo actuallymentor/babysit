@@ -430,6 +430,52 @@ def launch(agent, command):
     os.execvpe(command[0], command, os.environ)
 
 
+# Tools whose prompt IS the question: always the person's to answer
+PERSON_TOOLS = ('AskUserQuestion', 'ExitPlanMode')
+
+
+def has_person_rules(settings):
+    rules = settings.get('permissions') or {}
+    return bool(rules.get('deny') or rules.get('ask'))
+
+
+def person_rules(payload):
+    # A hook is not told WHY Claude asks, and one reason is a deny rule somebody
+    # wrote. With any deny/ask rule in play the pane approver decides: it reads
+    # the reason off the dialog. Raises on unreadable settings (= not approved).
+    config = pathlib.Path(os.environ.get('CLAUDE_CONFIG_DIR') or pathlib.Path.home() / '.claude')
+    project = pathlib.Path(os.environ.get('CLAUDE_PROJECT_DIR') or payload.get('cwd') or '.')
+    managed = pathlib.Path('/etc/claude-code')
+    files = [config / 'settings.json', project / '.claude/settings.json', project / '.claude/settings.local.json',
+             managed / 'managed-settings.json', *managed.glob('managed-settings.d/*.json')]
+
+    # The launch flags add rules too: --settings takes a file or inline JSON
+    root = pathlib.Path('/proc', os.environ['BABYSIT_COMPLETION_ROOT_PID'], 'cmdline')
+    arguments = root.read_bytes().decode().split('\0')
+    for index, argument in enumerate(arguments):
+        flag, _, value = argument.partition('=')
+        if flag in ('--disallowedTools', '--disallowed-tools'):
+            return True
+        if flag == '--settings':
+            value = value or arguments[index + 1]
+            if value.lstrip().startswith('{'):
+                if has_person_rules(json.loads(value)):
+                    return True
+            else:
+                files.append(project / value)
+    return any(has_person_rules(json.loads(file.read_text())) for file in files if file.exists())
+
+
+def approve(payload):
+    # Claude's PermissionRequest hook, YOLO only: answer before a dialog is
+    # drawn, so its layout does not matter. No output = Claude asks as usual.
+    if payload.get('hook_event_name') != 'PermissionRequest' or payload.get('permission_mode') != 'bypassPermissions':
+        return
+    if payload.get('tool_name') in PERSON_TOOLS or not root_hook('claude') or person_rules(payload):
+        return
+    print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PermissionRequest', 'decision': {'behavior': 'allow'}}}))
+
+
 def log_hook_error(error):
     # Never silent: a swallowed hook failure loses identity, events and replies
     try:
@@ -446,6 +492,11 @@ if __name__ == '__main__':
         launch(sys.argv[2], sys.argv[3:])
     elif mode == 'exit':
         save_exit(sys.argv[2], sys.argv[3], sys.argv[4])
+    elif mode == 'approve':
+        try:
+            approve(json.load(sys.stdin))
+        except Exception as error:
+            log_hook_error(error)
     elif mode == 'notify-command':
         # The app-server config API omits legacy notify; share the launch parser.
         print(json.dumps(codex_notify(json.loads(sys.argv[2]))))
@@ -560,12 +611,13 @@ const hook_quote = value => /^[a-zA-Z0-9_=:./@%+,-]+$/.test( value ) ? value : `
  * @param {Object} [options] - Host launches pass absolute paths
  * @param {string} [options.python=python3] - Interpreter
  * @param {string} [options.helper] - capture.py path
+ * @param {boolean} [options.approve_prompts=false] - YOLO: answer Claude's permission prompts by hook
  * @returns {Object} Updated settings
  */
-export const add_completion_hooks = ( settings, agent, { python = `python3`, helper = COMPLETION_HELPER_PATH } = {} ) => {
+export const add_completion_hooks = ( settings, agent, { python = `python3`, helper = COMPLETION_HELPER_PATH, approve_prompts = false } = {} ) => {
 
-    const command = [ python, helper, agent ].map( hook_quote ).join( ` ` )
-    const hook = { hooks: [ { type: `command`, command, timeout: 5 } ] }
+    const hook_for = mode => ( { hooks: [ { type: `command`, command: [ python, helper, mode ].map( hook_quote ).join( ` ` ), timeout: 5 } ] } )
+    const hook = hook_for( agent )
     settings.hooks = { ...settings.hooks }
 
     // Identity + reply (SessionStart, Stop) and the turn event channel
@@ -573,6 +625,11 @@ export const add_completion_hooks = ( settings, agent, { python = `python3`, hel
         const entry = name === `Notification` ? { matcher: `permission_prompt`, ...hook } : hook
         settings.hooks[ name ] = [ ...settings.hooks[ name ] || [], entry ]
     }
+
+    // YOLO, layout-proof: Claude asks this hook before it draws a dialog. The pane
+    // approver (find_yolo_dialog) stays for prompts the hook leaves alone
+    if( approve_prompts ) settings.hooks.PermissionRequest = [ ...settings.hooks.PermissionRequest || [], hook_for( `approve` ) ]
+
     return settings
 
 }

@@ -1,4 +1,5 @@
 import { strip_ansi } from '../babysit/matcher.js'
+import { cells, panel_column, split_cells } from '../agents/screens/columns.js'
 
 // After each turn Claude pre-fills its composer with a dim suggested prompt.
 // Plain captures cannot tell that from typing, so drop dim runs from a styled one.
@@ -28,13 +29,18 @@ export const without_ghost_text = styled => {
     const options = lines.slice( start, end ).some( line => /^\s*[❯›]\s*\d+\.\s/.test( plain( line ) ) )
     if( footer > MAX_FOOTER_ROWS || options ) return strip_ansi( styled )
 
+    // A side panel's text beside the composer is nobody's draft
+    const width = panel_column( lines.map( plain ) ) ?? Infinity
+
     // Track intensity across colour changes and wrapped rows, but remove text
     // only inside the composer. A dim border/cursor still defines its bounds.
     let dim = false
     let typed = false
     const stripped = strip_ansi( lines.map( ( line, index ) => {
         let past_cursor = index > start
-        return line.split( /(\x1b\[[0-9:;]*m)/ ).map( part => {
+        let used = 0
+        return line.split( /(\x1b\[[0-9:;]*m)/ ).map( styled_part => {
+            let part = styled_part
             if( /^\x1b\[/.test( part ) && part.endsWith( `m` ) ) {
                 const parameters = part.slice( 2, -1 ).split( `;` )
                 for( let offset = 0; offset < parameters.length; offset++ ) {
@@ -51,6 +57,11 @@ export const without_ghost_text = styled => {
                 return ``
             }
             if( index < start || index >= end ) return part
+            if( width !== Infinity ) {
+                const room = Math.max( 0, width - used )
+                used += cells( part )
+                part = split_cells( part, room )[ 0 ]
+            }
             if( !past_cursor ) {
                 const cursor = part.search( /[❯›]/ )
                 if( cursor < 0 ) return part

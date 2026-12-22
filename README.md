@@ -99,6 +99,7 @@ DNS presets: `cf-malware` 1.1.1.2/1.0.0.2 (default), `cf-general` 1.1.1.1/1.0.0.
 Flags combine. `--clone` excludes `--sandbox`/`--mudbox`. `--docker` weakens isolation (host daemon control, even in sandbox).
 
 - `--yolo` on Claude also accepts blocking prompts whose default is yes (e.g. rm checks); never model swaps or billing
+  - Answered by Claude's own permission hook. With `deny`/`ask` rules in your Claude settings, read off the screen instead
 - `--adb` / `--ios` / `--mac` / `--windows`: see [Android devices](#android-devices---adb), [iOS devices](#ios-devices---ios), [Remote Macs](#remote-macs---mac), [Remote Windows PCs](#remote-windows-pcs---windows)
 - `--config FILE`: opens the launch menu prefilled from its `launch:`; relative `do: ./X.md` paths resolve beside FILE
 

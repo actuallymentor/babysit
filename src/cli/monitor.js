@@ -8,6 +8,7 @@ import { existsSync } from 'fs'
 import { log } from '../utils/log.js'
 import { is_host_session, load_session, session_original_workspace, session_workspace, update_session } from '../sessions/store.js'
 import { load_config } from '../babysit/yaml.js'
+import { approves_prompts } from '../agents/approval_bypass.js'
 import { get_agent, retired_agent_message } from '../agents/index.js'
 import { build_system_prompt, ensure_clone_safety_prompt } from '../modes/prompt.js'
 import { deliver_initial_prompt, release_initial_prompt_claim } from '../sessions/initial_prompt.js'
@@ -689,7 +690,7 @@ export const cmd_monitor = async ( cmd ) => {
             // Claude limit hit: move to another registered account with headroom
             on_limit_screen: agent.accounts && config.claude_account_auto_switch !== false
                 ? create_account_switcher( session, { prompt: config.prompts.account_switch } ) : null,
-            approve_dialogs: session.modifiers?.includes( `yolo` ) && config.yolo_approve_dangerous_commands !== false,
+            approve_dialogs: approves_prompts( session.modifiers?.includes( `yolo` ), config ),
             // Host mudbox/sandbox: the fresh scratch dir babysit made is the only folder ever trusted for the user
             trust_path: session.run_workspace || null,
             tmux_target,

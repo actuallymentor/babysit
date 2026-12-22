@@ -1,0 +1,26 @@
+
+✻ Waiting for 5 background agents to finish                                                                                         1 file changed +14                                                            ✕
+
+● Agent "Run edge tests" is waiting on its own background work · 2h 6m 18s                                                          notes/EXAMPLE.md                                                            +14
+
+● No change. Seven agents are still running.                                                                                        ──────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                    notes/EXAMPLE.md
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────
+ Bash command · from the general-purpose agent                                        ctrl+x r to report unwanted prompt · 1 of 2   100 +- lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor l
+ List example offers                                                                                                                    +ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor lorem ips
+                                                                                                                                    101 +- dolor sit amet consectetur adipiscing elit sed do eiusmod tempor lorem ipsum d
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌      +sit amet consectetur adipiscing elit sed do eiusmod tempor lorem ipsum dolor sit
+ │ cd /tmp/example; cat > /tmp/example/offers.mjs <<'EOF'                                                                           102 +- amet consectetur adipiscing elit sed do eiusmod tempor lorem ipsum dolor sit a
+ │ console.log( 'Do you want to use the fallback model?' )                                                                              +consectetur adipiscing elit sed do eiusmod tempor lorem ipsum dolor sit amet con
+ │ EOF                                                                                                                              103 +- adipiscing elit sed do eiusmod tempor lorem ipsum dolor sit amet consectetur a
+ │ node /tmp/example/offers.mjs 2>&1 | grep -v "⚠️\|strict" | head -45                                                                  +elit sed do eiusmod tempor lorem ipsum dolor sit amet consectetur adipiscing eli
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌  104 +- sed do eiusmod tempor lorem ipsum dolor sit amet consectetur adipiscing elit s
+                                                                                                                                        +do eiusmod tempor lorem ipsum dolor sit amet consectetur adipiscing elit sed do
+ │ Claude Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal. Read the        105 +- eiusmod tempor lorem ipsum dolor sit amet consectetur adipiscing elit sed do e
+ │ command, and don't go ahead if you can't tell what it does.                                                                          +tempor lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tem
+                                                                                                                                    106 +- lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor l
+ Do you want to proceed?                                                                                                                +ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor lorem ips
+ ❯ 1. Yes                                                                                                                           107 +- dolor sit amet consectetur adipiscing elit sed do eiusmod tempor lorem ipsum d
+   2. No                                                                                                                                +sit amet consectetur adipiscing elit sed do eiusmod tempor lorem ipsum dolor sit
+                                                                                                                                    108 +- amet consectetur adipiscing elit sed do eiusmod tempor lorem ipsum dolor sit a
+ tab to amend · ctrl+x ctrl+k twice to stop background agents · esc to cancel                                                           +consectetur adipiscing elit sed do eiusmod tempor lorem ipsum dolor sit amet con
