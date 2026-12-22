@@ -1,6 +1,6 @@
 {
   "name": "babysit",
-  "version": "2.64.1",
+  "version": "2.64.2",
   "description": "A CLI supervisor for LLM coding agent CLIs",
   "type": "module",
   "main": "src/index.js",
@@ -28,7 +28,8 @@
     "test:controls": "node tests/e2e/control-bridge.js",
     "test:close": "node tests/e2e/close.js",
     "test:numbers": "node tests/e2e/session-numbers.js",
-    "test:claude-dialog": "node tests/e2e/claude-dangerous-dialog.js"
+    "test:claude-dialog": "node tests/e2e/claude-dangerous-dialog.js",
+    "test:claude-hook": "node tests/e2e/claude-permission-hook.js"
   },
   "keywords": [
     "cli",

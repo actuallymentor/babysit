@@ -2,7 +2,7 @@ import { get_agent } from './index.js'
 import { strip_ansi } from '../babysit/matcher.js'
 
 /**
- * The pane as an agent's rules read it. OpenCode cuts its wide-pane sidebar
+ * The pane as an agent's rules read it. OpenCode and Claude cut a side panel
  * here (`screen.view`); every other agent passes through.
  *
  * Applied ONCE, where a pane is captured for reading: the monitor tick, the

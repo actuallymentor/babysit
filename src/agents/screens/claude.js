@@ -4,7 +4,21 @@
  * src/babysit/activity.js and src/control/terminal.js.
  */
 import { is_esc_footer } from '../question.js'
+import { panel_column, split_cells } from './columns.js'
 import { POLL_MS, clean, pane_tail, unsupported, wait_for } from '../../control/terminal_kit.js'
+
+/**
+ * Claude 2.1.353+ can open a panel (edited files, a diff) right of the
+ * conversation. Rules read only the conversation: composer, dialogs, footer.
+ * @param {string} screen - ANSI-free pane
+ * @returns {string} The conversation column
+ */
+const view = ( screen = `` ) => {
+    const lines = screen.split( `\n` )
+    const column = panel_column( lines )
+    if( !column ) return screen
+    return lines.map( line => split_cells( line, column )[ 0 ].trimEnd() ).join( `\n` )
+}
 
 /**
  * Activity from Claude's footer, once the shared interrupt scan found nothing.
@@ -412,6 +426,8 @@ const control = async ( { operation, value, target, capture, send_text, send_key
 }
 
 export const claude_screen = {
+
+    view,
 
     // Approval controls also say Escape, but await the user. Matched through the
     // shared footer grammar: 2.1.341+ lowercases it to `tab to amend · … · esc to cancel`,

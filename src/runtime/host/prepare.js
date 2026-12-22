@@ -2,6 +2,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, rmSync, writeFileSync } fr
 import { homedir } from 'os'
 import { basename, dirname, join, resolve } from 'path'
 
+import { approves_prompts } from '../../agents/approval_bypass.js'
 import { add_completion_hooks, COMPLETION_HELPER_SOURCE } from '../../agents/completion_capture.js'
 import { CLAUDE_SHIM_SOURCE } from '../../docker/assets/claude_shim.js'
 import { shell_quote } from '../../docker/run.js'
@@ -96,15 +97,18 @@ const fresh_scratch = ( path, roots, created ) => {
 
 /**
  * The host Claude command: the settings overlay carries the completion hooks
- * (merged with the user's), under --yolo only the bypass dialog skip, and in
+ * (merged with the user's), under --yolo the bypass dialog skip and approval hook, and in
  * restricted modes the sandbox overlay.
- * @param {Object} options - `binary`, `args`, `run_dir`, `mode`, `python`, `helper`, `sandbox` (overlay or null)
+ * @param {Object} options - `binary`, `args`, `run_dir`, `mode`, `python`, `helper`, `sandbox` (overlay or null), `config`
  * @returns {string[]} Command
  */
-const claude_command = ( { binary, args, run_dir, mode, python, helper, sandbox = null } ) => {
+const claude_command = ( { binary, args, run_dir, mode, python, helper, sandbox = null, config } ) => {
     const settings = join( run_dir, `claude-settings.json` )
     const base = { ...mode.yolo && { skipDangerousModePermissionPrompt: true }, ...sandbox }
-    const overlay = add_completion_hooks( base, `claude`, { python, helper } )
+    // The sandbox overlay carries Babysit's own deny rules (secrets): a hook that cannot
+    // see why Claude asks must not answer there, so restricted modes keep the pane approver
+    const approve_prompts = !sandbox && approves_prompts( mode.yolo, config )
+    const overlay = add_completion_hooks( base, `claude`, { python, helper, approve_prompts } )
     writeFileSync( settings, `${ JSON.stringify( overlay, null, 2 ) }\n`, { mode: 0o600 } )
     return [ binary, ...args, `--settings`, settings ]
 }
@@ -141,13 +145,14 @@ const claude_command = ( { binary, args, run_dir, mode, python, helper, sandbox 
  * @param {string[]} [options.env_exclude] - Excluded variables
  * @param {string} [options.run_workspace] - Restricted: the scratch dir (scratch_dir of the thread)
  * @param {'filtered'|'open'} [options.unix_sockets] - Restricted Claude: restricted_readiness result
+ * @param {Object} [options.config] - Session config (YOLO approval toggle)
  * @param {Object} [seams] - `roots`, `self`, `stop`, `sleep`, `tmux_alive`, `tmux_kill`, `tomllib`, `codex_command`, `host_tmp` for tests
  * @returns {Promise<Object>} prepared_launch: `{ command, container_id, deferred, await_started, handoff, abort, host_launch }`
  */
 export const prepare_host_launch = async ( {
     babysit_id, agent, agent_cmd, launch_env, claude_login, mode = {}, workspace,
     completion_capture, control_id, exit_sentinel, env_exclude = [], tmux_session = null,
-    run_workspace = null, unix_sockets = null, host_env = process.env,
+    run_workspace = null, unix_sockets = null, host_env = process.env, config = {},
 }, {
     roots = HOST_ROOTS,
     self = self_command(),
@@ -243,7 +248,7 @@ export const prepare_host_launch = async ( {
             helper,
             command: codex
                 ? codex_command( { binary, args, workspace: cwd, launch_env, path: env.PATH } )
-                : claude_command( { binary, args, run_dir, mode, python, helper, sandbox } ),
+                : claude_command( { binary, args, run_dir, mode, python, helper, sandbox, config } ),
             env,
         } ) )
 

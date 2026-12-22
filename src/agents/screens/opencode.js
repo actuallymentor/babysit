@@ -5,6 +5,7 @@
  */
 import { clean, pane_tail, unsupported, wait_for } from '../../control/terminal_kit.js'
 import { CUT_MARK } from '../question.js'
+import { cells, split_cells } from './columns.js'
 
 /**
  * OpenCode on a wide pane (≈ 200+ columns) draws a sidebar on the right:
@@ -22,31 +23,6 @@ import { CUT_MARK } from '../question.js'
  */
 const SIDEBAR_BADGE = /\s{3,}(?=•\s*OpenCode\s+\d)/
 const SIDEBAR_MIN_COLUMN = 100
-
-// Terminal cells per character: wide CJK, Hangul, fullwidth forms and emoji
-// take 2, combining marks and zero-width joiners 0. The sidebar sits at a
-// CELL column, so a row with wide text holds fewer characters before it.
-const WIDE = /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1f64f}\u{1f900}-\u{1f9ff}\u{20000}-\u{3fffd}]/u
-const ZERO = /^(?:\p{M}|[\u200b-\u200f\u2060])$/u
-const cell_width = char => ZERO.test( char ) ? 0 : WIDE.test( char ) ? 2 : 1
-const cells = text => [ ...text ].reduce( ( sum, char ) => sum + cell_width( char ), 0 )
-
-/**
- * Split a row at a cell column: what fits left of it, and the rest. A wide
- * character straddling the column goes right (it is not fully left).
- * @returns {[ string, string ]}
- */
-const split_cells = ( line, column ) => {
-    let used = 0
-    let index = 0
-    for( const char of line ) {
-        const width = cell_width( char )
-        if( used + width > column ) break
-        used += width
-        index += char.length
-    }
-    return [ line.slice( 0, index ), line.slice( index ) ]
-}
 
 const view = ( screen = `` ) => {
 

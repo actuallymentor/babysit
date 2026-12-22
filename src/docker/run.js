@@ -9,6 +9,7 @@ import { detect_dependency_volumes } from './volumes.js'
 import { AGENTS_DIR } from '../utils/paths.js'
 import { GIT_IDENTITY_NAMES } from '../utils/babysitrc.js'
 import { LOOP_DEADLINE_CONTAINER_PATH, LOOP_DEADLINE_PATH } from '../statusline/render.js'
+import { approves_prompts } from '../agents/approval_bypass.js'
 import { get_extra_mounts } from '../agents/setup.js'
 import { COMPLETION_HELPER_PATH } from '../agents/completion_capture.js'
 import { normalise_port_mappings } from './ports.js'
@@ -811,6 +812,7 @@ export const build_docker_command_args = ( options ) => {
         include_user_globals: include_host_agent_context,
         auth_probe,
         completion_capture,
+        approve_prompts: approves_prompts( mode.yolo, config ),
         workspace,
     } )
     for( const m of extra_mounts ) {

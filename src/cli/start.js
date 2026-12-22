@@ -1927,10 +1927,10 @@ export const acquire_credentials = async ( launch, {
  * Phase 3, host: the same agent command a container would run, handed to the
  * host runtime, which owns the session dirs, shim, capture and pane command.
  * @param {Object} launch - Context; gains `prepared_launch`
- * @param {Object} ids - agent_args, completion_capture, agent_exit_sentinel
+ * @param {Object} ids - agent_args, completion_capture, agent_exit_sentinel, config
  * @param {Object} seams - LAUNCH_SEAMS
  */
-const prepare_host = async ( launch, { agent_args, completion_capture, agent_exit_sentinel }, seams ) => {
+const prepare_host = async ( launch, { agent_args, completion_capture, agent_exit_sentinel, config }, seams ) => {
 
     const { agent, mode, workspace, transaction, base_session_data } = launch
     const { run_workspace = null, unix_sockets = null } = launch.restricted_launch || {}
@@ -1966,6 +1966,7 @@ const prepare_host = async ( launch, { agent_args, completion_capture, agent_exi
         // Restricted: the agent's cwd and the probed socket mode (host_launch.sandbox)
         run_workspace,
         unix_sockets,
+        config,
     }, prepare_seams ) )
     // Owned from here: any later failure aborts it (tmux, owned processes, secrets)
     transaction.prepared_launch = prepared_launch
@@ -2073,7 +2074,7 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
     }
     launch.diagnostic_log_path = launch.log_path || startup_diagnostic_log_path( launch.session_name )
 
-    if( mode.host ) return prepare_host( launch, { agent_args, completion_capture, agent_exit_sentinel }, seams )
+    if( mode.host ) return prepare_host( launch, { agent_args, completion_capture, agent_exit_sentinel, config }, seams )
 
     // GitHub's isolated credential profile is uploaded through Docker's API to
     // a stopped container. The host file is removed only after `docker cp`

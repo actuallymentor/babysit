@@ -46,13 +46,14 @@ export const claude_extra_mounts = ( {
     include_host_preferences = true,
     auth_probe = false,
     completion_capture = null,
+    approve_prompts = false,
 } = {} ) => {
 
     const mounts = []
 
     const settings_tmpfile = build_claude_settings_tmpfile(
         join( home, `.claude`, `settings.json` ),
-        { yolo, include_host_preferences, completion_capture }
+        { yolo, include_host_preferences, completion_capture, approve_prompts }
     )
     if( settings_tmpfile ) {
         mounts.push( { host: settings_tmpfile, container: `/home/node/.claude/settings.json` } )
@@ -113,13 +114,20 @@ export const build_claude_settings_tmpfile = ( host_settings_path, {
     yolo = false,
     include_host_preferences = true,
     completion_capture = null,
+    approve_prompts = false,
 } = {} ) => {
 
     let settings = {}
+    let unreadable = false
     if( include_host_preferences && existsSync( host_settings_path ) ) {
         try {
-            settings = JSON.parse( readFileSync( host_settings_path, `utf-8` ) )
-        } catch { /* malformed → start fresh */ }
+            const parsed = JSON.parse( readFileSync( host_settings_path, `utf-8` ) )
+            if( !parsed || typeof parsed !== `object` || Array.isArray( parsed ) ) throw new Error( `Not a settings object` )
+            settings = parsed
+        } catch {
+            // Malformed → start fresh, but its deny rules are unknown: no approval hook
+            unreadable = true
+        }
     }
 
     settings.statusLine = {
@@ -132,7 +140,7 @@ export const build_claude_settings_tmpfile = ( host_settings_path, {
     // that otherwise fires on every `--dangerously-skip-permissions` launch.
     if( yolo ) settings.skipDangerousModePermissionPrompt = true
 
-    if( completion_capture ) add_completion_hooks( settings, `claude` )
+    if( completion_capture ) add_completion_hooks( settings, `claude`, { approve_prompts: approve_prompts && !unreadable } )
 
     return build_tmpfile( `claude`, `settings.json`, JSON.stringify( settings, null, 2 ) )
 

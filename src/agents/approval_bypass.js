@@ -9,6 +9,15 @@
  *                     value are ignored (`-c approval_policy="never"`)
  */
 
+/**
+ * Whether Babysit answers the prompts that still stop a YOLO session.
+ * One rule for both routes: Claude's PermissionRequest hook and the pane monitor.
+ * @param {boolean} yolo - The session runs with --yolo
+ * @param {Object} [config] - Session config (`yolo_approve_dangerous_commands`)
+ * @returns {boolean}
+ */
+export const approves_prompts = ( yolo, config = {} ) => Boolean( yolo ) && config?.yolo_approve_dangerous_commands !== false
+
 // `approval_policy = "never"` and approval_policy=never compare equal
 const normalize = value => String( value ).replace( /["'\s]/g, `` )
 
