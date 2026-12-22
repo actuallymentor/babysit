@@ -993,9 +993,11 @@ try {
         await ( await frame.waitForSelector( `#pick-b` ) ).click()
         await tab.waitForSelector( `[aria-label="Answers ready"] [data-submit]` )
 
-        // App shortcuts are off: `e` would leave the page and drop the answers
+        // App shortcuts are off: ⌘B (the board) would leave the page and drop the answers
         await tab.focus( `[data-submit]` )
-        await tab.keyboard.press( `e` )
+        await tab.keyboard.down( COMMAND )
+        await tab.keyboard.press( `b` )
+        await tab.keyboard.up( COMMAND )
         assert.equal( new URL( tab.url() ).pathname, `/artifact/${ PAGE }` )
 
         await tab.click( `[data-submit]` )
@@ -1005,9 +1007,38 @@ try {
         assert.deepEqual( { artifact_id: submit.body.artifact_id, payload: submit.body.payload }, { artifact_id: PAGE, payload: { pick: `B` } } )
         await tab.waitForSelector( `[aria-label="Answers submitted"]` )
 
-        // A reload keeps the page; an unknown one says so
+        // A reload keeps the page
         await tab.reload( { waitUntil: `networkidle2` } )
         await tab.waitForSelector( `[data-own-tab] iframe` )
+
+        // Published after this browser's cached snapshot: "Opening…" until the host's list arrives, not "deleted"
+        await tab.evaluateOnNewDocument( () => {
+            // The sandboxed frame has no localStorage
+            if( window !== window.top ) return
+            for( const key of Object.keys( localStorage ) ) {
+                const cached = localStorage.getItem( key )
+                if( !cached.includes( `"artifacts":{` ) ) continue
+                const snapshot = JSON.parse( cached )
+                snapshot.artifacts.artifacts = []
+                localStorage.setItem( key, JSON.stringify( snapshot ) )
+                window.cache_emptied = true
+            }
+        } )
+        let release = null
+        const held = new Promise( resolve => release = resolve )
+        const hold = request => new URL( request.url() ).pathname === `/api/artifacts` ? held.then( () => request.continue() ) : request.continue()
+        await tab.setRequestInterception( true )
+        tab.on( `request`, hold )
+        await tab.reload( { waitUntil: `domcontentloaded` } )
+        await tab.waitForFunction( () => window.cache_emptied && /Opening…/.test( document.querySelector( `main` )?.textContent ) )
+        await wait( 500 )
+        assert.doesNotMatch( await text_of( tab ), /was deleted/ )
+        release()
+        await tab.waitForSelector( `[data-own-tab] iframe` )
+        tab.off( `request`, hold )
+        await tab.setRequestInterception( false )
+
+        // Really unknown: say so
         await tab.goto( `${ fixture.origin }/artifact/${ `0`.repeat( 32 ) }`, { waitUntil: `networkidle2` } )
         await tab.waitForFunction( () => /was deleted, or isn't published yet/.test( document.body.textContent ) )
         await tab.close()

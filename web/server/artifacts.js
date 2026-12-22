@@ -13,7 +13,7 @@
  * Both go through `app_page` and nothing else does.
  *
  * Auth model (see .notes/ARTIFACTS_CONTRACT.md):
- * - An `--ask` page opened as its own tab 302s to the app's `/artifact/<id>`: the
+ * - An `--ask` page opened as its own tab 302s to the app (`/?artifact=<id>`): the
  *   trusted viewer around the same sandboxed frame, so its answers can be submitted.
  * - `/a/<id>/<path>` needs the session cookie (or a read-only Bearer key, which
  *   gets downloads only) and 302s to `/a/<id>/~<viewkey>/<path>`.
@@ -520,10 +520,11 @@ ${ body }
 
             // Top-level, an answer page has no viewer to post its answers to: send the
             // tab to the app's viewer, which frames this same URL (`Sec-Fetch-Dest: iframe`).
-            // Browsers send no Sec-Fetch-* over plain HTTP: there the page stays as is
+            // Browsers send no Sec-Fetch-* over plain HTTP: there the page stays as is.
+            // `/?artifact=` and not `/artifact/`: an app cached before that route knows it too
             const own_tab = request.headers[ `sec-fetch-dest` ] === `document`
             const is_entry = [ ``, artifact.entry ].includes( target.path )
-            if( artifact.ask_id && own_tab && is_entry && !download ) return redirect( request, response, 302, `/artifact/${ id }`, plain )
+            if( artifact.ask_id && own_tab && is_entry && !download ) return redirect( request, response, 302, `/?artifact=${ id }`, plain )
 
             // Bare `/a/<id>/` opens the entry; a deeper `dir/` keeps its slash (→ dir/index.html)
             const destination = target.path === ``

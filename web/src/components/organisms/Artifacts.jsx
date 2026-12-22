@@ -330,12 +330,12 @@ export function ArtifactViewer( { artifact_id } ) {
  */
 export function ArtifactTab( { artifact_id } ) {
     const model = use_model()
-    const loaded = use_store( state => state.loaded )
+    const fresh = use_store( state => state.artifacts_fresh )
     const artifact = model.artifacts.find( candidate => candidate.id === artifact_id )
 
     if( artifact ) return <ArtifactFrame artifact={ artifact } own_tab />
-    // Not deleted until a fresh snapshot says so (a cached one can predate it)
-    return loaded ? <Gone /> : <Missing role="status"><p>Opening…</p></Missing>
+    // Not deleted until the host's own list says so (a cached one can predate it)
+    return fresh ? <Gone /> : <Missing role="status"><p>Opening…</p></Missing>
 }
 
 // ── Make public ─────────────────────────────────────────────────────

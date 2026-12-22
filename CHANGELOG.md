@@ -5,7 +5,7 @@
 Answer pages can be submitted from their own tab. Web 0.84.4.
 
 ### Fixed
-- Web: an `--ask` page opened in its own tab had nowhere to send its answers. Open, New tab and the link `babysit artifact` prints now lead to `/artifact/<id>`: the viewer as a whole tab, with Submit. The page stays in the same sandboxed frame, and only you can submit. Existing pages work unchanged; other artifacts still open raw. On a plain-http origin a typed `/a/<id>/` link still opens the raw page (browsers don't say how it was opened there), the app's own buttons work
+- Web: an `--ask` page opened in its own tab had nowhere to send its answers. Open, New tab and the link `babysit artifact --ask` prints now open the viewer as a whole tab (`/artifact/<id>`), with Submit. The page stays in the same sandboxed frame, and only you can submit. Existing pages work unchanged; other artifacts still open raw. Older `/a/<id>/` links redirect there too, except on a plain-http origin, where browsers don't say how a page was opened
 
 ## 2.59.1 — 2026-12-17
 

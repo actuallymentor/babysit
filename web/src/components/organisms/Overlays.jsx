@@ -504,7 +504,8 @@ function Help() {
 
 // ── Mount point ─────────────────────────────────────────────────────
 
-// Links into the viewer: `?artifact=<id>` (any route) or `#artifact/<id>` (the server's login page)
+// Links into the viewer: `?artifact=<id>` (any route) or `#artifact/<id>` (the server's login page).
+// On `/` it is a tab opened for the artifact: the whole-tab viewer. Elsewhere a sheet over the page
 const ARTIFACT_LINK = /^[0-9a-f]{32}$/
 
 const use_artifact_links = () => {
@@ -514,6 +515,7 @@ const use_artifact_links = () => {
         const query = new URLSearchParams( location.search )
         const id = query.get( `artifact` ) || location.hash.match( /^#artifact\/(.+)$/ )?.[ 1 ]
         if( !id ) return
+        if( location.pathname === `/` && ARTIFACT_LINK.test( id ) ) return navigate( `/artifact/${ id }`, { replace: true } )
         if( ARTIFACT_LINK.test( id ) ) set_ui( { artifact: id } )
         // Opened once: the address drops the link, so a reload or Back doesn't reopen it
         query.delete( `artifact` )

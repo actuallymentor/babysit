@@ -1207,7 +1207,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         if( !artifact.serving ) return send_artifact( response, 410, `This thread is closed. Resume it to view.`, `410.txt` )
         // An --ask page as its own tab opens in the app's viewer, as the companion does
         if( artifact.ask_id && [ ``, artifact.entry ].includes( rest ) && request.headers[ `sec-fetch-dest` ] === `document` && !url.searchParams.has( `download` ) ) {
-            response.writeHead( 302, { ...ARTIFACT_HEADERS, Location: `/artifact/${ id }` } )
+            response.writeHead( 302, { ...ARTIFACT_HEADERS, Location: `/?artifact=${ id }` } )
             return response.end()
         }
         if( !rest.startsWith( `~fixture/` ) ) {

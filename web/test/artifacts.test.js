@@ -332,7 +332,7 @@ test( `an answer page opened as its own tab goes to the app's viewer`, async () 
         for( const path of [ `/a/${ ASK }/`, `/a/${ ASK }/index.html` ] ) {
             const tab = await open( path, `document` )
             assert.equal( tab.status, 302 )
-            assert.equal( tab.headers.location, `/artifact/${ ASK }` )
+            assert.equal( tab.headers.location, `/?artifact=${ ASK }` )
             assert_artifact_headers( tab, path )
         }
 
