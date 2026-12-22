@@ -143,7 +143,11 @@ try {
         [ `Choose [1]: `, `` ],
     ] )
     assert.match( cleaned, /Docker: removed 0 stopped Babysit containers and 0 Babysit images/ )
-    assert.deepEqual( readFileSync( docker_calls, `utf8` ).trim().split( `\n` ), [
+
+    // The planner lists containers and images at the same time, so those two may
+    // be logged in either order. Every other call waits for the one before it.
+    const calls = readFileSync( docker_calls, `utf8` ).trim().split( `\n` )
+    assert.deepEqual( [ calls[0], ...calls.slice( 1, 3 ).sort(), ...calls.slice( 3 ) ], [
         `info --format {{.DockerRootDir}}`,
         `container ls --all --filter status=created --filter status=exited --filter status=dead --no-trunc --format {{.ID}}\t{{.Names}}\t{{.Image}}`,
         `image ls --all --no-trunc --format {{.ID}}\t{{.Size}}\t{{.Repository}}\t{{.Tag}}`,
