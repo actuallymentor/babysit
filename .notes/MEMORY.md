@@ -48,3 +48,4 @@
 | [MULTI_USER.md](MULTI_USER.md) | Multi-user web: settled ~/.agents lock, decision artifact id, picks location | Before planning or building multi-user / per-user grants |
 | [MULTI_USER_CONTRACT.md](MULTI_USER_CONTRACT.md) | Multi-user wire/record/enforcement contract (owner field, user stamp, kinds, web API) | Before changing who-can-do-what, owner publishing, or the multi-user web API |
 | [PILL_PALETTE.md](PILL_PALETTE.md) | Repo pill palette decision: page URL, how to read picks, options | Before recoloring repo pills (RepoPill / REPO_HUES) |
+| [UX_FIXES_DEC22.md](UX_FIXES_DEC22.md) | New thread size, repo list, `/` skills menu, phone header and Settings tabs: options page id, recs, promises made | Before building any of those picks |

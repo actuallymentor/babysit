@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UX fixes: pick your options</title>
+<style>
+@font-face { font-family: Nunito; src: url(nunito.woff2); font-weight: 200 1000; }
+@font-face { font-family: Montserrat; src: url(montserrat.woff2); font-weight: 100 900; }
+
+:root {
+    --bg: #fafbfc; --surface: #fff; --sidebar: #f3f5f7; --text: #1a1a2e; --muted: #5f6672; --line: #e6e9ed; --border: #8a949e;
+    --hover: #f2f7f9; --accent: #7ec0d0; --primary: #376675; --on: #fff; --soft: #eaf4f7; --halo: rgb(126 192 208 / 27%);
+    --good: #2f7a55; --bad: #922e24; --warn: #7a5600; --warnbg: #f7ecd2; --note: #fbf0c4;
+}
+@media (prefers-color-scheme: dark) { :root {
+    --bg: #002b36; --surface: #073642; --sidebar: #01313d; --text: #e6ecf0; --muted: #aab6c1; --line: #134b58; --border: #5b8591;
+    --hover: #0b3f4c; --primary: #7ec0d0; --on: #002b36; --soft: #0e4553; --halo: rgb(126 192 208 / 25%);
+    --good: #8fcf9f; --bad: #ffb8ac; --warn: #f0c040; --warnbg: #3b3a20; --note: #4d4320;
+} }
+
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--text); font: 16px/1.5 Nunito, system-ui, sans-serif; margin: 0; padding-bottom: 5rem; }
+button, input, textarea { color: inherit; font: inherit; }
+button { cursor: pointer; }
+svg { flex-shrink: 0; height: 1em; width: 1em; }
+h1, h2 { font-family: Montserrat, system-ui, sans-serif; font-weight: 400; line-height: 1.25; margin: 0; }
+h1 { font-size: 1.75rem; } h2 { font-size: 1.375rem; }
+p { margin: 0; max-width: 68ch; }
+:focus-visible { box-shadow: 0 0 0 4px var(--halo); outline: 2px solid var(--accent); }
+
+.page { display: grid; gap: 3rem; grid-template-columns: minmax(0, 1fr); margin: 0 auto; max-width: 76rem; padding: 2rem 1.25rem; }
+.muted { color: var(--muted); }
+.fixed { align-items: center; border-block: 1px solid var(--line); display: grid; gap: 2rem; grid-template-columns: minmax(0, 1fr) auto; padding: 1.5rem 0; }
+.fixed > div:first-child { display: grid; gap: .5rem; }
+.fixed ul { margin: 0; padding-left: 1.2rem; }
+.shots { display: flex; gap: 1rem; }
+.shots figure { margin: 0; }
+.shots img { border: 1px solid var(--line); border-radius: .75rem; display: block; height: 22rem; }
+figcaption { color: var(--muted); font-size: .8125rem; text-align: center; }
+@media (max-width: 48rem) { .fixed { grid-template-columns: minmax(0, 1fr); } .shots img { height: auto; width: 100%; } .shots figure { flex: 1; } }
+
+/* ── One decision ── */
+.decision { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); scroll-margin-top: 1rem; }
+.head { display: grid; gap: .25rem; }
+.tabs { align-items: center; display: flex; flex-wrap: wrap; gap: .5rem; }
+.tabs button { background: none; border: 1px solid var(--line); border-radius: 99px; font-weight: 600; min-height: 2.5rem; padding: 0 1rem; }
+.tabs button[aria-pressed=true] { background: var(--soft); border-color: var(--primary); color: var(--primary); }
+.tabs .views { display: flex; gap: .5rem; margin-left: auto; }
+.tabs .views button { border-color: transparent; color: var(--muted); }
+.tabs .views button[aria-pressed=true] { background: none; color: var(--primary); text-decoration: underline; text-underline-offset: .3em; }
+.stage { background: var(--sidebar); border: 1px solid var(--line); border-radius: .75rem; overflow: hidden; position: relative; }
+.scaler { transform-origin: 0 0; }
+.cards { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: .75rem; display: grid; align-content: start; gap: .5rem; padding: 1rem; position: relative; }
+.card[data-on] { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
+.card .pick { align-items: center; background: none; border: 0; display: flex; font-weight: 700; gap: .5rem; min-height: 2.75rem; padding: 0 2.5rem 0 0; text-align: left; }
+.card .pick i { border: 1.5px solid var(--border); border-radius: 50%; display: grid; flex-shrink: 0; height: 1.25rem; place-items: center; width: 1.25rem; }
+.card[data-on] .pick i { background: var(--primary); border-color: var(--primary); color: var(--on); }
+.card .pick i svg { display: none; height: .8rem; stroke-width: 3; width: .8rem; } .card[data-on] .pick i svg { display: block; }
+.card .info { background: none; border: 0; color: var(--muted); display: grid; height: 2.75rem; place-items: center; position: absolute; right: .5rem; top: 1rem; width: 2.75rem; }
+.card ul { display: grid; font-size: .9375rem; gap: .125rem; list-style: none; margin: 0; padding: 0; }
+.card li { display: grid; gap: .5rem; grid-template-columns: .75rem 1fr; } .card li b { font-weight: 800; }
+.plus b { color: var(--good); } .minus b { color: var(--bad); }
+.more { background: var(--soft); border-radius: .5rem; font-size: .9375rem; padding: .5rem .75rem; }
+.rec { background: var(--warnbg); border-radius: 99px; color: var(--warn); font-size: .75rem; font-weight: 700; padding: .1rem .55rem; white-space: nowrap; }
+details summary { color: var(--primary); cursor: pointer; font-weight: 600; min-height: 2.75rem; align-content: center; }
+details ul { margin: 0; padding-left: 1.2rem; max-width: 72ch; }
+label.comment { display: grid; font-size: .9375rem; font-weight: 600; gap: .25rem; }
+label.comment textarea { background: var(--surface); border: 1px solid var(--border); border-radius: .5rem; font-weight: 400; min-height: 2.75rem; padding: .5rem .75rem; resize: vertical; }
+.bar { align-items: center; background: var(--surface); border-top: 1px solid var(--line); bottom: 0; display: flex; gap: 1rem; justify-content: center; left: 0; padding: .75rem 1.25rem; position: fixed; right: 0; z-index: 9; }
+
+/* ── App mockups, in the app's real pixel sizes ── */
+.app { background: var(--bg); display: grid; font-size: 16px; grid-template-columns: 300px minmax(0, 1fr); height: 760px; overflow: hidden; position: relative; width: 1200px; }
+.app .side { background: var(--sidebar); border-right: 1px solid var(--line); padding: 12px 8px; }
+.brand { align-items: center; display: flex; font: 17px Montserrat; gap: 8px; padding: 4px 6px 14px; } .brand img { height: 24px; width: 24px; } .brand svg { height: 18px; width: 18px; } .brand span { margin-right: auto; }
+.sec { color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: .04em; padding: 6px 8px; text-transform: uppercase; }
+.trow { align-items: center; background: var(--surface); border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; display: flex; gap: 10px; height: 40px; margin-bottom: 2px; padding: 0 8px; }
+.trow b { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .trow small { color: var(--muted); font-size: 12px; } .trow svg { color: var(--primary); }
+.veil { background: rgb(0 20 28 / 45%); display: grid; inset: 0; place-items: center; position: absolute; }
+.modal { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 18px 48px rgb(0 0 0 / 24%); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; position: relative; }
+.modal > header { align-items: center; border-bottom: 1px solid var(--line); display: flex; font: 18px Montserrat; justify-content: space-between; padding: 14px 20px; }
+.modal > footer { align-items: center; border-top: 1px solid var(--line); color: var(--muted); display: flex; font-size: 14px; justify-content: space-between; padding: 12px 20px; }
+.body { align-content: start; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); padding: 20px; position: relative; }
+.lab { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+.field { align-items: center; border: 1px solid var(--accent); border-radius: 8px; box-shadow: 0 0 0 5px var(--halo); color: var(--muted); display: flex; gap: 8px; height: 42px; padding: 0 12px; }
+.field.quiet { background: var(--soft); border-color: var(--line); box-shadow: none; color: var(--text); } .field.quiet b { font-weight: 600; } .field.quiet svg { color: var(--primary); } .field small { color: var(--muted); flex: 1; font-size: 13px; }
+.list { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 28px rgb(0 0 0 / 14%); display: grid; grid-template-rows: minmax(0, 1fr) auto; overflow: hidden; }
+.list.float { left: 20px; position: absolute; right: 20px; top: 98px; z-index: 2; }
+.list.flat { box-shadow: none; }
+.rows { overflow: hidden; padding: 4px; } .rows.two { align-content: start; display: grid; gap: 0 8px; grid-template-columns: 1fr 1fr; }
+.rows .cap { color: var(--muted); font-size: 12px; font-weight: 600; grid-column: 1 / -1; letter-spacing: .04em; padding: 6px 8px 2px; text-transform: uppercase; }
+.r { align-items: center; border-radius: 6px; display: grid; gap: 0 8px; grid-template-columns: 16px auto minmax(0, 1fr) auto; height: 32px; padding: 0 8px; }
+.r svg { color: var(--muted); } .r span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .r small { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.r.on { background: var(--hover); } .r.on span { font-weight: 600; }
+.r.tall { grid-template-columns: 16px minmax(0, 1fr); height: 48px; } .r.tall small { font-size: 12px; grid-column: 2; margin-top: -8px; }
+.create { align-items: center; border-top: 1px solid var(--line); color: var(--text); display: flex; gap: 8px; height: 40px; padding: 0 12px; } .create svg { color: var(--primary); }
+.msg { border: 1px solid var(--border); border-radius: 8px; color: var(--muted); display: flex; flex-direction: column; justify-content: space-between; padding: 8px 6px 6px 12px; }
+.pills { display: flex; flex-wrap: wrap; gap: 8px; } .pills .gap { margin-left: auto; }
+.pill { align-items: center; border: 1px solid var(--border); border-radius: 99px; color: var(--text); display: inline-flex; font-size: 15px; font-weight: 600; gap: 6px; height: 32px; padding: 0 14px; white-space: nowrap; }
+.pill.sm { font-size: 14px; height: 30px; padding: 0 11px; } .pill.on { background: var(--soft); border-color: var(--primary); } .pill.go { background: var(--primary); border-color: var(--primary); color: var(--on); }
+.adv { align-items: center; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); display: flex; font-size: 14px; gap: 10px; height: 44px; padding: 0 14px; } .adv b { color: var(--text); } .adv svg { margin-left: auto; }
+
+/* Thread + composer */
+.thread { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; min-width: 0; }
+.thread > header { border-bottom: 1px solid var(--line); border-top: 3px solid #e07c5a; display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); padding: 8px 16px 10px; }
+.trow2 { align-items: center; display: flex; gap: 4px; } .trow2 h3 { flex: 1; font: 400 22px/1.25 Montserrat; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ic { display: grid; flex-shrink: 0; height: 32px; place-items: center; width: 36px; }
+.meta { align-items: center; color: var(--muted); display: flex; flex-wrap: wrap; font-size: 14px; gap: 4px 10px; } .meta em { background: var(--warnbg); border-radius: 99px; color: var(--warn); font-style: normal; font-weight: 600; padding: 1px 9px; }
+.talk { display: flex; flex-direction: column; gap: 14px; justify-content: end; overflow: hidden; padding: 20px; } .talk p { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; max-width: 620px; padding: 12px 16px; } .talk p.me { align-self: end; background: var(--soft); }
+.foot { margin: 0 auto; max-width: 760px; padding: 0 16px 16px; position: relative; width: 100%; }
+.comp { background: var(--surface); border: 1px solid var(--accent); border-radius: 12px; box-shadow: 0 0 0 5px var(--halo); display: grid; gap: 8px; padding: 8px; } .comp > div:first-child { padding: 6px 8px; } .comp code { font: inherit; } .comp code::after { border-left: 1.5px solid var(--text); content: ''; margin-left: 1px; }
+.slash { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; bottom: calc(100% - 8px + 0px); box-shadow: 0 8px 24px rgb(0 0 0 / 16%); left: 16px; margin-bottom: 0; overflow: hidden; padding: 4px; position: absolute; right: 16px; }
+.slash.small { right: auto; width: 250px; } .slash.split { display: grid; grid-template-columns: 220px minmax(0, 1fr); }
+.s { align-items: center; border-radius: 8px; display: grid; gap: 12px; grid-template-columns: 150px minmax(0, 1fr); height: 36px; padding: 0 12px; } .s.on { background: var(--hover); } .s b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .s small { color: var(--muted); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.small .s, .split .s { grid-template-columns: 1fr; }
+.desc { border-left: 1px solid var(--line); margin-left: 4px; padding: 12px 16px; } .desc b { display: block; } .desc span { color: var(--muted); font-size: 15px; }
+
+/* Phones */
+.phones { display: flex; flex-wrap: wrap; gap: 40px; justify-content: center; padding: 28px; }
+.phones figure { margin: 0; } .phones figcaption { font-size: 15px; padding-top: 8px; }
+.phone { background: var(--bg); border: 1px solid var(--border); border-radius: 28px; display: grid; grid-template-columns: minmax(0, 1fr); height: 640px; overflow: hidden; width: 375px; }
+.phone .thread > header { padding: 16px 16px 10px; } .phone .s { grid-template-columns: 116px minmax(0, 1fr); } .phone .small .s, .phone .split .s { grid-template-columns: 1fr; } .phone .split { grid-template-columns: 1fr; } .phone .desc { border-left: 0; border-top: 1px solid var(--line); margin: 4px 0 0; }
+.phone .talk { padding: 16px; } .phone .trow2 h3.wrap { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+.set { background: var(--surface); display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; } .set > header { align-items: center; display: flex; font: 18px Montserrat; justify-content: space-between; padding: 18px 20px 12px; }
+.strip { background: var(--sidebar); display: flex; overflow: hidden; padding: 4px 8px; position: relative; } .strip span { align-items: center; border-radius: 8px; color: var(--muted); display: flex; flex-shrink: 0; gap: 8px; height: 40px; padding: 0 10px; } .strip .on, .grid .on { background: var(--soft); color: var(--primary); }
+.strip.fade::after { background: linear-gradient(90deg, transparent, var(--sidebar) 75%); content: '›'; font-size: 22px; inset: 0 0 0 auto; padding: 5px 10px 0 0; position: absolute; text-align: right; width: 64px; }
+.grid { background: var(--sidebar); display: grid; gap: 2px; grid-template-columns: repeat(5, 1fr); padding: 6px 8px; } .grid span { align-items: center; border-radius: 8px; color: var(--muted); display: grid; font-size: 12px; font-weight: 600; gap: 2px; height: 52px; justify-items: center; align-content: center; } .grid svg { height: 19px; width: 19px; }
+.pane { align-content: start; display: grid; gap: 24px; padding: 24px 20px; } .pane div { display: flex; justify-content: space-between; } .pane h4 { font: 400 18px Montserrat; margin: 0; }
+</style>
+</head>
+<body>
+<main class="page" id="page">
+    <header class="head">
+        <h1>Babysit UX fixes</h1>
+        <p class="muted">Six picks. Tabs above each preview switch the option, the cards below record your choice. Nothing is preselected. Press Submit in Babysit when you're done.</p>
+    </header>
+
+    <section class="fixed">
+        <div>
+            <h2>Already fixed: the overflowing sidebar</h2>
+            <p>A thread group is titled after its first prompt. A long prompt pushed the whole list wider than the screen, so every row was cut off and the list scrolled sideways.</p>
+            <ul>
+                <li>Long group titles now shorten with “…”, on phone, tablet and desktop.</li>
+                <li>Phone in landscape: Board cards are no longer squashed into slivers.</li>
+            </ul>
+            <p class="muted">Screenshots are from your real Android phone. No choice needed here.</p>
+        </div>
+        <div class="shots">
+            <figure><img alt="Before: rows cut off at the right edge" src="a-before.jpg"><figcaption>Before</figcaption></figure>
+            <figure><img alt="After: rows fit the screen" src="a-fixed.jpg"><figcaption>After</figcaption></figure>
+        </div>
+    </section>
+</main>
+<div class="bar" role="status"><span id="progress"></span></div>
+
+<script src="icons.js"></script>
+<script>
+const i = name => ICONS[ name ]
+const esc = text => text.replace( /[&<>"]/g, c => `&#${ c.charCodeAt() };` )
+
+// ── Mock data ───────────────────────────────────────────────────────
+const REPOS = [ [ 'babysit', '5m' ], [ 'couchcaster', '2h' ], [ 'dolist', '4h' ], [ 'loopneus', '1d' ], [ 'yolo-factory', '1d' ], [ 'mentor.email', '3d' ], [ 'docker-composition', '5d' ], [ 'taofu-benchmarks', '1w' ], [ 'phoneafriend', '1w' ], [ 'olivia', '2w' ], [ 'arc-runner', '3w' ], [ 'dotfiles', '1mo' ], [ 'platform-observability-dashboard', '1mo' ], [ 'airier', '2mo' ], [ 'mentie', '3mo' ], [ 'battery', '4mo' ], [ 'wireguard-proxy', '5mo' ], [ 'recipe-box', '6mo' ], [ 'invoice-tools', '7mo' ], [ 'photo-sorter', '8mo' ], [ 'home-sensors', '9mo' ], [ 'static-sites', '10mo' ] ]
+const SKILLS = [ [ 'changelog', 'Update CHANGELOG.md, version numbers and recent changes' ], [ 'council', 'Ask other agents for suggestions' ], [ 'housekeeping', 'Keep the code and docs clean and up to date' ], [ 'mentordesign', 'Audit or align UI/UX with your design preferences' ], [ 'monstermerge', 'Merge all open pull requests, test, then deploy' ], [ 'nightwatch', 'Inspect production for cybersecurity issues' ], [ 'reflect', 'Review recent work for intent, elegance and bugs' ], [ 'test', 'Discover, run and analyse the tests' ] ]
+
+// ── Shared pieces ───────────────────────────────────────────────────
+const side = `<div class="side"><div class="brand"><img alt="" src="icon.svg"><span>Babysit</span>${ i( 'Search' ) }${ i( 'SquarePen' ) }</div><div class="sec">Needs you</div>${ [ [ 'Pick a database', 'babysit' ], [ 'Fix cast session sync drift', 'couchcaster' ], [ 'PWA cache busting', 'babysit' ] ].map( ( [ t, r ] ) => `<div class="trow">${ i( 'CircleQuestionMark' ) }<b>${ t }</b><small>${ r }</small></div>` ).join( '' ) }<div class="sec">Threads</div>${ [ [ 'Phone layout for thread view', 'babysit' ], [ 'Paginate the tasks API', 'dolist' ] ].map( ( [ t, r ] ) => `<div class="trow">${ i( 'Activity' ) }<b>${ t }</b><small>${ r }</small></div>` ).join( '' ) }</div>`
+
+const create = `<div class="create">${ i( 'Plus' ) }Create new project</div>`
+
+// style: line (one line), names (two columns), tall (today)
+const repo_rows = ( style, count ) => {
+    const row = ( name, age, index, workspace ) => {
+        const icon = i( workspace ? 'Folders' : 'FolderGit2' ), on = index === 0 ? ' on' : ''
+        if( style === 'tall' ) return `<div class="r tall${ on }">${ icon }<span>${ name }</span><small>${ workspace ? '~/dev · all repos · 22' : `~/dev/${ name } · ${ age } ago` }</small></div>`
+        if( style === 'names' ) return `<div class="r${ on }">${ icon }<span>${ name }</span><small></small><small>${ age }</small></div>`
+        return `<div class="r${ on }">${ icon }<span>${ name }</span><small>${ workspace ? '~/dev' : `~/dev/${ name }` }</small><small>${ age }</small></div>`
+    }
+    return `<div class="rows${ style === 'names' ? ' two' : '' }">${ row( 'dev', 'all 22 repos', -1, true ) }${ style === 'names' ? '<div></div>' : '' }<div class="cap">Recent</div>${ REPOS.slice( 0, count ).map( ( [ n, a ], x ) => row( n, a, x ) ).join( '' ) }</div>`
+}
+
+const options_row = `<div class="pills"><span class="pill sm on">${ i( 'Zap' ) }YOLO</span><span class="pill sm on">${ i( 'Copy' ) }Clone</span><span class="pill sm">${ i( 'Repeat' ) }Loop</span><span class="pill sm">${ i( 'Box' ) }Docker</span><span class="pill sm">${ i( 'MonitorSmartphone' ) }Devices ${ i( 'ChevronDown' ) }</span></div>`
+const message = height => `<div class="msg" style="height:${ height }px"><span>What should it work on? (optional)</span><div class="pills"><span class="pill">${ i( 'Zap' ) }Prompts</span><span class="pill gap">Claude ${ i( 'ChevronDown' ) }</span><span class="pill">${ i( 'Plus' ) }Agent</span></div></div>`
+const advanced = `<div class="adv"><b>Advanced</b>Account auto · default DNS${ i( 'ChevronDown' ) }</div>`
+const search = `<div class="field">${ i( 'Search' ) }Search repos</div>`
+const chip = `<div class="field quiet">${ i( 'FolderGit2' ) }<b>babysit</b><small>~/dev/babysit</small>${ i( 'X' ) }</div>`
+
+const modal = ( { width, height, msg, list, style, count, open, panes } ) => `<div class="app">${ side }<div></div><div class="veil"><div class="modal" style="width:${ width }px;height:${ height }px">
+    <header>New thread ${ i( 'X' ) }</header>
+    ${ panes
+        ? `<div style="display:grid;grid-template-columns:360px minmax(0,1fr);min-height:0"><div class="body" style="border-right:1px solid var(--line);grid-template-rows:auto minmax(0,1fr);align-content:stretch;min-height:0"><div><div class="lab">Repo</div>${ search }</div><div class="list flat" style="min-height:0">${ repo_rows( style, count ) }${ create }</div></div><div class="body">${ message( msg ) }${ options_row }${ advanced }</div></div>`
+        : `<div class="body"><div><div class="lab">Repo</div>${ open ? search : chip }</div>${ open ? `<div class="list float" style="height:${ list }px">${ repo_rows( style, count ) }${ create }</div>` : '' }${ message( msg ) }${ options_row }${ advanced }</div>` }
+    <footer>In ~/dev/babysit<span class="pill go">${ i( 'Rocket' ) }Launch</span></footer>
+</div></div></div>`
+
+const talk = `<div class="talk"><p class="me">Make the new thread modal bigger</p><p>Done. The sheet is wider and the repo list shows more rows. Tests pass.</p></div>`
+const composer = ( menu, text = '/' ) => `<div class="foot">${ menu }<div class="comp"><div><code>${ text }</code></div><div class="pills"><span class="pill gap">${ i( 'Zap' ) }Prompts</span><span class="ic">${ i( 'ImagePlus' ) }</span><span class="pill go">${ i( 'Send' ) }Send</span></div></div></div>`
+const s_row = ( [ name, text ], on ) => `<div class="s${ on ? ' on' : '' }"><b>/${ name }</b>${ text ? `<small>${ esc( text ) }</small>` : '' }</div>`
+const cap = text => `<div class="sec" style="padding:8px 12px 2px">${ text }</div>`
+const MENUS = {
+    today: () => '',
+    list: () => `<div class="slash">${ SKILLS.map( ( s, x ) => s_row( s, !x ) ).join( '' ) }</div>`,
+    small: () => `<div class="slash small">${ SKILLS.map( ( [ n ], x ) => s_row( [ n ], !x ) ).join( '' ) }</div>`,
+    split: () => `<div class="slash split"><div>${ SKILLS.map( ( [ n ], x ) => s_row( [ n ], x === 1 ) ).join( '' ) }</div><div class="desc"><b>/council</b><span>Ask other agents for suggestions. The full description of the highlighted skill shows here, on as many lines as it needs.</span></div></div>`,
+    prompts: () => `<div class="slash">${ cap( 'Skills' ) }${ SKILLS.slice( 0, 6 ).map( ( s, x ) => s_row( s, !x ) ).join( '' ) }${ cap( 'Saved prompts' ) }${ s_row( [ 'ship-it', 'Commit, push and open a pull request' ] ) }${ s_row( [ 'status', 'Where are we at, in three lines?' ] ) }</div>`,
+    commands: () => `<div class="slash">${ cap( 'Skills' ) }${ SKILLS.slice( 0, 6 ).map( ( s, x ) => s_row( s, !x ) ).join( '' ) }${ cap( 'Claude commands' ) }${ s_row( [ 'compact', 'Summarise the conversation to free up context' ] ) }${ s_row( [ 'clear', 'Start over with an empty conversation' ] ) }</div>`,
+}
+const head = ( { title = 'Repo list on phones and the sidebar', icons = [], wrap = false, phone = false, second = false } ) => {
+    const tools = icons.map( n => `<span class="ic">${ i( n ) }</span>` ).join( '' )
+    const back = phone ? `<span class="ic" style="margin-left:-12px">${ i( 'ChevronLeft' ) }</span>` : ''
+    const meta = `<div class="meta"><span>Claude Opus</span><span>babysit</span><em>Asks you</em></div>`
+    return second
+        ? `<header><div class="trow2">${ back }<span style="flex:1"></span>${ tools }</div><h3 style="font:400 22px/1.25 Montserrat;margin:0">${ title }</h3>${ meta }</header>`
+        : `<header><div class="trow2">${ back }<h3 class="${ wrap ? 'wrap' : '' }">${ title }</h3>${ tools }</div>${ meta }</header>`
+}
+const ALL = [ 'Pencil', 'StickyNote', 'SquareTerminal', 'BotMessageSquare', 'MailOpen', 'Ellipsis' ]
+const phone = ( inner, label ) => `<figure><div class="phone">${ inner }</div><figcaption>${ label }</figcaption></figure>`
+const slash_stage = key => ( { view } ) => view === 'Phone'
+    ? `<div class="phones">${ phone( `<div class="thread">${ head( { phone: true, icons: [ 'SquareTerminal', 'Ellipsis' ] } ) }${ talk }${ composer( MENUS[ key ]() ) }</div>`, 'Typing / on a phone' ) }</div>`
+    : `<div class="app">${ side }<div class="thread">${ head( { icons: [ 'StickyNote', 'Search', 'SquareTerminal', 'BotMessageSquare', 'Ellipsis' ] } ) }${ talk }${ composer( MENUS[ key ]() ) }</div></div>`
+
+const header_phone = ( options, label ) => phone( `<div class="thread">${ head( { phone: true, ...options } ) }${ talk }${ composer( '', 'Looks good' ) }</div>`, label )
+const today_header = header_phone( { icons: ALL }, 'Today' )
+
+const SECTIONS = [ [ 'Look', 'Palette', 'Appearance' ], [ 'Lists', 'LayoutList' ], [ 'Muted', 'EyeOff' ], [ 'System', 'Gauge' ], [ 'Links', 'Link2', 'Public links' ], [ 'Keys', 'Keyboard', 'Shortcuts' ], [ 'Logins', 'KeyRound' ], [ 'Babysit', 'SlidersHorizontal' ], [ 'Account', 'UserRound' ] ]
+const strip = fade => `<div class="strip${ fade ? ' fade' : '' }">${ SECTIONS.map( ( [ s, ic, l ], x ) => `<span class="${ x ? '' : 'on' }">${ i( ic ) }${ l || s }</span>` ).join( '' ) }</div>`
+const settings_phone = ( nav, label ) => phone( `<div class="set"><header>Settings ${ i( 'X' ) }</header>${ nav }<div class="pane"><h4>Appearance</h4><div><span>Theme</span><span class="muted">Device</span></div><div><span>Text size</span><span class="muted">100%</span></div></div></div>`, label )
+const today_settings = settings_phone( strip(), 'Today' )
+
+// ── Decisions ───────────────────────────────────────────────────────
+// Each option: id, name, stage( { view } ), info, plus, minus. `today` only previews
+const BIG = { width: 864, height: 690, msg: 290, list: 462, style: 'line', count: 12 }
+const DECISIONS = [
+    {
+        id: 'modal', title: 'New thread: size and layout', why: 'Today it is 704px wide and the repo list shows about three repos.', views: [ 'List open', 'Repo picked' ], rec: 'wide',
+        rec_why: 'It is the same sheet you know, just roomier, and the longer list fits without a new layout to learn.',
+        today: ( { view } ) => modal( { width: 704, height: 590, msg: 152, list: 240, style: 'tall', count: 3, open: view === 'List open' } ),
+        options: [
+            { id: 'wide', name: 'Wider sheet', stage: ( { view } ) => modal( { ...BIG, open: view === 'List open' } ), info: '864px wide instead of 704px, with a message box about 70% taller. The repo list drops down over the message, as it does now, but twice as long.', plus: [ 'Same order and habits as today', 'Much more room to write' ], minus: [ 'The open list still covers the message box' ] },
+            { id: 'panes', name: 'Two panes', stage: () => modal( { width: 1060, height: 660, msg: 330, style: 'line', count: 12, panes: true } ), info: 'Repos sit in a fixed column on the left, always visible. Message and options are on the right. Phones keep one column.', plus: [ 'Repo list never covers anything', 'Change repo in one click' ], minus: [ 'Busiest of the three', 'List keeps taking space after you picked' ] },
+            { id: 'full', name: 'Nearly full screen', stage: ( { view } ) => modal( { width: 1128, height: 710, msg: 370, list: 482, style: 'line', count: 14, open: view === 'List open' } ), info: '94% of the window, like the terminal view.', plus: [ 'Most room for long prompts' ], minus: [ 'Very wide lines on a big monitor', 'Feels heavy for a one-line prompt' ] },
+        ],
+        more: [ 'Phones keep the bottom sheet; there the list grows to use the free height above the keyboard.', 'Fork uses the same sheet and gets the same size.', 'Keyboard flow stays: opens on search, Enter keeps the likely repo.' ],
+    },
+    {
+        id: 'repos', title: 'Repo list: how condensed', why: 'Shown in the wider sheet. All options list every repo, most recent first, instead of only six recent ones.', rec: 'line',
+        rec_why: 'Over three times as many repos at a glance, and you still see the path when two names look alike.',
+        today: () => modal( { width: 704, height: 590, msg: 152, list: 240, style: 'tall', count: 3, open: true } ),
+        options: [
+            { id: 'line', name: 'One line each', stage: () => modal( { ...BIG, open: true } ), info: 'Name, path and age share one 32px row. Today each repo takes two lines.', plus: [ 'About 11 repos visible', 'Path still visible' ], minus: [ 'Long paths get cut short' ] },
+            { id: 'names', name: 'Names in two columns', stage: () => modal( { ...BIG, style: 'names', count: 22, open: true } ), info: 'Only name and age, side by side in two columns. Hover shows the path. One column on phones.', plus: [ 'All 22 repos visible here' ], minus: [ 'No path without hovering', 'Harder to scan in recency order' ] },
+            { id: 'tall', name: 'Two lines, just longer', stage: () => modal( { ...BIG, style: 'tall', count: 8, open: true } ), info: 'Today’s rows, in a list twice as long.', plus: [ 'Nothing new to get used to' ], minus: [ 'About 7 repos visible' ] },
+        ],
+        more: [ '“Create new project” stays pinned at the bottom.', 'The folder of all repos (dev) stays pinned at the top.', 'On touch screens rows are 44px high, so they stay easy to tap.' ],
+    },
+    {
+        id: 'slash', title: 'Typing / : how the menu looks', why: 'Opens when / is the first character of your message, and filters as you type.', views: [ 'Desktop', 'Phone' ], rec: 'list',
+        rec_why: 'You see what each skill does without extra steps, and it works the same on a phone.',
+        today: slash_stage( 'today' ),
+        options: [
+            { id: 'list', name: 'Full-width list', stage: slash_stage( 'list' ), info: 'As wide as the message box, sitting on top of it. One line per skill: name and a short description.', plus: [ 'Name and purpose together', 'Same on phone and desktop' ], minus: [ 'Covers the last message while open' ] },
+            { id: 'small', name: 'Small menu, names only', stage: slash_stage( 'small' ), info: 'A narrow menu with just the names.', plus: [ 'Covers the least' ], minus: [ 'You must remember what each skill does' ] },
+            { id: 'split', name: 'List with details beside it', stage: slash_stage( 'split' ), info: 'Names on the left, the full description of the highlighted one on the right. On phones it sits below.', plus: [ 'Room for full descriptions' ], minus: [ 'You read one description at a time', 'Tall on phones' ] },
+        ],
+        more: [ '↑ ↓ to move, Enter or Tab to pick, Esc to close. On touch, tap.', 'Picking fills in “/council ” and leaves the cursor there, so you can add details. It never sends by itself.', 'The list comes from the skills installed for that thread’s agent, including ones in the repo. For an agent that uses another way to call skills, the pick is written the way that agent expects.' ],
+    },
+    {
+        id: 'contents', title: 'Typing / : what is in it', why: 'You asked for skills. The other two add more to the same menu.', views: [ 'Desktop', 'Phone' ], rec: 'skills',
+        rec_why: 'It is exactly what you asked for, and saved prompts already have their own button.',
+        today: slash_stage( 'today' ),
+        options: [
+            { id: 'skills', name: 'Skills only', stage: slash_stage( 'list' ), info: 'Only the skills available to this thread.', plus: [ 'Short and predictable' ], minus: [ 'Built-in commands must still be typed from memory' ] },
+            { id: 'prompts', name: 'Skills and saved prompts', stage: slash_stage( 'prompts' ), info: 'Your saved prompts appear below the skills. Picking one fills in its text.', plus: [ 'One place for everything reusable' ], minus: [ 'Overlaps with the Prompts button' ] },
+            { id: 'commands', name: 'Skills and agent commands', stage: slash_stage( 'commands' ), info: 'Adds the agent’s own commands, such as /compact and /clear.', plus: [ 'No need to open the terminal for these' ], minus: [ 'Needs upkeep when agents change commands', '/clear is easy to pick by accident' ] },
+        ],
+        more: [ 'Whatever you pick, typing any other /command by hand keeps working.' ],
+    },
+    {
+        id: 'header', title: 'Phone: thread title', why: 'Six or more icons squeeze the title to a few letters. Every icon you lose here stays in the ⋯ menu.', rec: 'two',
+        rec_why: 'The title becomes readable and the header stays as low as it is now.',
+        today: () => `<div class="phones">${ today_header }</div>`,
+        options: [
+            { id: 'two', name: 'Keep Terminal and ⋯', stage: () => `<div class="phones">${ today_header }${ header_phone( { icons: [ 'SquareTerminal', 'Ellipsis' ], wrap: true }, 'Keep Terminal and ⋯' ) }</div>`, info: 'Rename, note, side chat and mark read move into ⋯. A long title may use two lines.', plus: [ 'Title is readable' ], minus: [ 'Side chat and mark read take one more tap' ] },
+            { id: 'rows', name: 'Title on its own line', stage: () => `<div class="phones">${ today_header }${ header_phone( { icons: ALL, second: true }, 'Title on its own line' ) }</div>`, info: 'Icons stay on the top row, the title goes below them at full width.', plus: [ 'Every icon stays one tap away', 'Full title' ], minus: [ 'Header takes one or two extra lines' ] },
+            { id: 'keep', name: 'Leave as it is', stage: () => `<div class="phones">${ today_header }</div>`, info: 'No change.', plus: [ 'All icons, low header' ], minus: [ 'Title stays unreadable' ] },
+        ],
+        more: [ 'Desktop does not change.', 'Ready to merge and Merge stay in the header whenever they apply.' ],
+    },
+    {
+        id: 'settings', title: 'Phone: Settings tabs', why: 'Up to nine tabs run off the right edge, so more than half are hidden.', rec: 'grid',
+        rec_why: 'Everything is visible at once, with no sideways scrolling.',
+        today: () => `<div class="phones">${ today_settings }</div>`,
+        options: [
+            { id: 'grid', name: 'Two rows of icons', stage: () => `<div class="phones">${ today_settings }${ settings_phone( `<div class="grid">${ SECTIONS.map( ( [ s, ic ], x ) => `<span class="${ x ? '' : 'on' }">${ i( ic ) }${ s }</span>` ).join( '' ) }</div>`, 'Two rows of icons' ) }</div>`, info: 'Icon with a small label below it, five per row.', plus: [ 'All nine tabs visible' ], minus: [ 'About 70px taller', 'Three labels get shorter' ] },
+            { id: 'fade', name: 'Scrolling strip with a hint', stage: () => `<div class="phones">${ today_settings }${ settings_phone( strip( true ), 'Strip with a hint' ) }</div>`, info: 'Same strip, with a fade and arrow showing there is more.', plus: [ 'Smallest change' ], minus: [ 'Still have to swipe to find tabs' ] },
+            { id: 'keep', name: 'Leave as it is', stage: () => `<div class="phones">${ today_settings }</div>`, info: 'No change.', plus: [ 'Nothing to relearn' ], minus: [ 'Tabs stay hidden' ] },
+        ],
+        more: [ 'Desktop does not change.' ],
+    },
+]
+
+// ── Page ────────────────────────────────────────────────────────────
+const picks = Object.fromEntries( DECISIONS.map( d => [ d.id, { pick: null, comment: '' } ] ) )
+
+const save = () => {
+    const done = DECISIONS.filter( d => picks[ d.id ].pick ).length
+    document.getElementById( 'progress' ).textContent = done === DECISIONS.length ? 'All six picked. Press Submit in Babysit.' : `${ done } of ${ DECISIONS.length } picked`
+    parent.postMessage( { type: 'babysit:save', state: { picks } }, '*' )
+}
+
+// Previews keep real pixel sizes and scale down to the page
+const fit = stage => {
+    const inner = stage.firstElementChild
+    const natural = inner.firstElementChild.classList.contains( 'app' ) ? 1200 : Math.min( 860, Math.max( 431, stage.clientWidth ) )
+    const wide = inner.firstElementChild.classList.contains( 'app' )
+    inner.style.width = wide ? '1200px' : '100%'
+    const scale = wide ? Math.min( 1, stage.clientWidth / natural ) : 1
+    inner.style.transform = wide ? `scale(${ scale })` : 'none'
+    inner.style.marginLeft = wide ? `${ Math.max( 0, ( stage.clientWidth - 1200 ) / 2 ) }px` : 0
+    stage.style.height = wide ? `${ 760 * scale }px` : 'auto'
+}
+
+DECISIONS.forEach( ( d, number ) => {
+    const section = document.createElement( 'section' )
+    section.className = 'decision'
+    section.dataset.id = d.id
+    const rec = d.options.find( o => o.id === d.rec )
+    section.innerHTML = `
+        <div class="head"><h2>${ number + 1 }. ${ d.title }</h2><p class="muted">${ d.why }</p></div>
+        <div class="tabs">
+            <button data-show="today">Today</button>${ d.options.map( o => `<button data-show="${ o.id }">${ o.name }</button>` ).join( '' ) }
+            ${ d.views ? `<span class="views">${ d.views.map( v => `<button data-view="${ v }">${ v }</button>` ).join( '' ) }</span>` : '' }
+        </div>
+        <div class="stage" role="img"><div class="scaler"></div></div>
+        <p><span class="rec">★ Recommended</span> <b>${ rec.name }.</b> ${ d.rec_why }</p>
+        <div class="cards" role="radiogroup" aria-label="${ d.title }">${ d.options.map( o => `<div class="card" data-option="${ o.id }">
+            <button class="pick" role="radio" aria-checked="false"><i>${ i( 'Check' ) }</i><span>${ o.name }${ o.id === d.rec ? ' <span class="rec">★</span>' : '' }</span></button>
+            <button class="info" aria-expanded="false" aria-label="More about ${ o.name }">${ i( 'Info' ) }</button>
+            <div class="more" hidden>${ o.info }</div>
+            <ul>${ o.plus.map( t => `<li class="plus"><b>+</b>${ t }</li>` ).join( '' ) }${ o.minus.map( t => `<li class="minus"><b>−</b>${ t }</li>` ).join( '' ) }</ul>
+        </div>` ).join( '' ) }</div>
+        <details><summary>How it will work</summary><ul>${ d.more.map( t => `<li>${ t }</li>` ).join( '' ) }</ul></details>
+        <label class="comment">Comment<textarea rows="1" placeholder="Optional"></textarea></label>`
+    document.getElementById( 'page' ).append( section )
+
+    const stage = section.querySelector( '.stage' )
+    const shown = { id: d.rec, view: d.views?.[ 0 ] }
+    const draw = () => {
+        const option = d.options.find( o => o.id === shown.id )
+        stage.firstElementChild.innerHTML = ( option ? option.stage : d.today )( shown )
+        stage.setAttribute( 'aria-label', `Preview: ${ option?.name || 'Today' }` )
+        section.querySelectorAll( '[data-show]' ).forEach( b => b.setAttribute( 'aria-pressed', b.dataset.show === shown.id ) )
+        section.querySelectorAll( '[data-view]' ).forEach( b => b.setAttribute( 'aria-pressed', b.dataset.view === shown.view ) )
+        fit( stage )
+    }
+    section.querySelectorAll( '[data-show]' ).forEach( b => b.onclick = () => { shown.id = b.dataset.show; draw() } )
+    section.querySelectorAll( '[data-view]' ).forEach( b => b.onclick = () => { shown.view = b.dataset.view; draw() } )
+    section.querySelectorAll( '.card' ).forEach( card => {
+        card.querySelector( '.pick' ).onclick = () => {
+            picks[ d.id ].pick = shown.id = card.dataset.option
+            section.querySelectorAll( '.card' ).forEach( other => {
+                other.toggleAttribute( 'data-on', other === card )
+                other.querySelector( '.pick' ).setAttribute( 'aria-checked', other === card )
+            } )
+            draw()
+            save()
+        }
+        const info = card.querySelector( '.info' )
+        info.onclick = () => {
+            const more = card.querySelector( '.more' )
+            more.hidden = !more.hidden
+            info.setAttribute( 'aria-expanded', !more.hidden )
+        }
+    } )
+    section.querySelector( 'textarea' ).oninput = event => { picks[ d.id ].comment = event.target.value.slice( 0, 1500 ); save() }
+    draw()
+} )
+addEventListener( 'resize', () => document.querySelectorAll( '.stage' ).forEach( fit ) )
+document.getElementById( 'progress' ).textContent = `0 of ${ DECISIONS.length } picked`
+</script>
+</body>
+</html>

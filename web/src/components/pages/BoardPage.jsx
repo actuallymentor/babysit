@@ -42,7 +42,8 @@ const Columns = styled.div`
     grid-template-columns: repeat(3, minmax(0, 1fr));
     min-height: 0;
 
-    @media (max-width: 64rem) { grid-template-columns: minmax(0, 1fr); }
+    /* Stacked: as tall as its cards (min-height 0 would squash them on a short landscape phone) */
+    @media (max-width: 64rem) { grid-template-columns: minmax(0, 1fr); min-height: auto; }
 `
 
 const Column = styled.section`
@@ -55,7 +56,7 @@ const Column = styled.section`
     overflow-y: auto;
     padding: 0 0.75rem 0.75rem;
 
-    @media (max-width: 64rem) { overflow-y: visible; }
+    @media (max-width: 64rem) { min-height: auto; overflow-y: visible; }
 
     /* Idle as a drop target while a card is dragged: dashed, solid once the card is over it */
     outline: 2px dashed transparent;

@@ -1806,6 +1806,26 @@ try {
         }
     } )
 
+    await step( `sidebar: a long group title truncates, never widens the list; stacked board cards keep their height`, async () => {
+        // A group is titled after its first prompt, so it can be 80 characters long
+        fixture.state.sessions.filter( session => session.group ).forEach( session => {
+            session.first_message = `Find bugs in this repository and then verify the whole recovery flow end to end`
+        } )
+        for( const [ width, height, path ] of [ [ 360, 740, `/threads` ], [ 812, 325, `/` ], [ 1280, 820, `/` ] ] ) {
+            const tab = await open_page( { width, height, mobile: width < 1000 } )
+            await go( tab, path )
+            await tab.waitForSelector( `[data-group]` )
+            const wide = await tab.$$eval( `[data-thread], [data-group]`, rows => rows.filter( row => {
+                const list = row.closest( `section` )
+                return row.getBoundingClientRect().right > list.parentElement.getBoundingClientRect().right + 1
+            } ).length )
+            assert.equal( wide, 0, `sidebar rows overflow at ${ width }px` )
+            // Short landscape phone: the columns stack and scroll, never squash
+            if( width === 812 ) assert.ok( await tab.$eval( `section[aria-label="Needs you"]`, column => column.scrollHeight <= column.clientHeight + 1 ), `board column squashed` )
+            await tab.close()
+        }
+    } )
+
     await step( `launching from a thread stays on that thread`, async () => {
         await go( page, `/t/th-done` )
         await page.waitForSelector( `[aria-label="Timeline"]` )
@@ -3000,7 +3020,11 @@ try {
         assert.deepEqual( card, { opacity: `1`, clear: true, time_shown: `1` } )
 
         // ⋯ → Terminal… opens the viewer without leaving the board
+        // Stacked columns run past the fold: scroll there first, since a menu closes when the page scrolls
+        await tablet.$eval( `main [data-thread="th-run"]`, card => card.scrollIntoView( { block: `center`, behavior: `instant` } ) )
+        await wait( 200 )
         await tablet.click( `main [data-thread="th-run"] [aria-haspopup="menu"]` )
+        await wait( 300 )
         await tablet.click( `[role="menu"] [data-item="keys"]` )
         await tablet.waitForSelector( `dialog[open] pre[aria-label="Terminal output"]` )
         assert.equal( await tablet.evaluate( () => location.pathname ), `/` )
