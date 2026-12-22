@@ -500,3 +500,4 @@
 - 2026-12-22: 2.63.1 (web 0.88.1): thread list overflow + squashed landscape Board fixed, checked on the real Android and iPhone. Options page published for the other UX fixes (UX_FIXES_DEC22.md).
 - 2026-12-22: 2.64.0 (web 0.89.0): the six UX picks built (UX_FIXES_DEC22.md): `/` skills menu with a dispatcher feed, wide New thread, one-line repo list, phone title row, Settings grid.
 - 2026-12-22: 2.64.0 council: R1 5.3 → containment, colleague scoping, size budget, Enter rules, header; R2 6.3 → fd path check, per-repo cap, held Enter, closed sandbox, wake keeps the space. PR #85 stacked on #84.
+- 2026-12-22: 2.63.1 + 2.64.0 merged (#84, #85), released and deployed to chonki.
