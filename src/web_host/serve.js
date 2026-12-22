@@ -15,6 +15,7 @@ import { published_settings } from '../settings/store.js'
 import { create_publisher, retire_brief } from './publisher.js'
 import { prune_receipts } from './receipts.js'
 import { WEB_USER_ENV, detect_scope, spawn_owned } from './spawn.js'
+import { create_skill_reader } from './skills.js'
 import { AUTO_UPDATE_LOG, maybe_auto_update } from '../cli/update.js'
 import { create_system_sampler } from './system.js'
 import { codex_default_model, codex_models } from '../agents/codex_models.js'
@@ -100,6 +101,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         env_groups: () => read_babysitrc_groups().map( ( { title, keys, default: on } ) => ( { title: safe_title( title ), keys, default: on } ) ),
         settings: () => published_settings(),
         models: () => ( { codex: codex_models() } ),
+        skills: create_skill_reader(),
         // What "default" runs per agent, so pickers can name it: `isolated_model` for launches
         // without host preferences. Agents that pick their own (Antigravity, OpenCode) are left out
         // Claude's is Babysit's own `--model opus`, isolated or not; a function default is dropped

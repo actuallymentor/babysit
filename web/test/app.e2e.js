@@ -1195,7 +1195,7 @@ try {
         // First row, no section header above it; hint carries the repo count
         const first = await page.$eval( `dialog [role="listbox"] li:first-child`, node => ( { option: Boolean( node.querySelector( `[role="option"]` ) ), text: node.textContent } ) )
         assert.ok( first.option, `first list item is a row, not a header` )
-        assert.match( first.text, /^dev\/home\/me\/dev · all repos · 4/ )
+        assert.match( first.text, /^dev\/home\/me\/devall 4 repos$/ )
         // Searching finds it like a repo (type only once the search owns the keyboard)
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
         await page.keyboard.type( `dev` )
@@ -1266,7 +1266,7 @@ try {
         await page.keyboard.press( `Enter` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `New project name` && document.activeElement.value === `fresh-app` )
         // …and a second Enter picks where it goes
-        await page.waitForFunction( () => document.querySelector( `dialog [role="option"][data-active="true"]` )?.textContent === `Create “fresh-app”new git repo · /home/me/fresh-app` )
+        await page.waitForFunction( () => document.querySelector( `dialog [role="option"][data-active="true"]` )?.textContent === `Create “fresh-app”/home/me/fresh-appnew git repo` )
         await page.keyboard.press( `Enter` )
         await page.waitForSelector( `dialog [aria-label="New project: fresh-app, change"]` )
 
@@ -1822,6 +1822,123 @@ try {
             assert.equal( wide, 0, `sidebar rows overflow at ${ width }px` )
             // Short landscape phone: the columns stack and scroll, never squash
             if( width === 812 ) assert.ok( await tab.$eval( `section[aria-label="Needs you"]`, column => column.scrollHeight <= column.clientHeight + 1 ), `board column squashed` )
+            await tab.close()
+        }
+    } )
+
+    await step( `/ menu: lists the thread's skills, filters, picks without sending, in the agent's own syntax`, async () => {
+        const tab = await open_page()
+        const box = `textarea[aria-label="Message"]`
+        const value = () => tab.$eval( box, field => field.value )
+        const names = () => tab.$$eval( `#slash-menu [role="option"]`, rows => rows.map( row => row.dataset.skill ) )
+        const type = async text => {
+            await tab.$eval( box, field => field.select() )
+            await tab.keyboard.press( `Backspace` )
+            await tab.type( box, text )
+        }
+        const sent = () => fixture.requests.filter( request => request.path.endsWith( `/messages` ) ).length
+
+        await go( tab, `/t/th-run` )
+        await tab.waitForSelector( box )
+        await type( `/` )
+        await tab.waitForSelector( `#slash-menu` )
+        assert.deepEqual( await names(), [ `changelog`, `council`, `housekeeping`, `release`, `test` ] )
+
+        // As wide as the message box and above it
+        const [ menu, form ] = await tab.evaluate( () => [ `#slash-menu`, `form[aria-label="Composer"]` ].map( selector => document.querySelector( selector ).getBoundingClientRect().toJSON() ) )
+        assert.ok( Math.abs( menu.width - form.width ) <= 2 && menu.bottom <= form.top, JSON.stringify( { menu, form } ) )
+
+        // Arrows wrap, Enter picks and leaves room for more words; nothing is sent
+        await tab.keyboard.press( `ArrowUp` )
+        await tab.keyboard.press( `Enter` )
+        assert.equal( await value(), `/test ` )
+        assert.equal( await tab.$( `#slash-menu` ), null )
+
+        // Escape closes the menu only; other /commands never open it
+        await type( `/co` )
+        assert.deepEqual( await names(), [ `council` ] )
+        await tab.keyboard.press( `Escape` )
+        assert.equal( await tab.$( `#slash-menu` ), null )
+        assert.equal( await value(), `/co` )
+        await type( `/compact` )
+        assert.equal( await tab.$( `#slash-menu` ), null )
+
+        // A click picks too, and the caret stays in the box
+        await type( `/` )
+        await tab.click( `[data-skill="council"]` )
+        assert.equal( await value(), `/council ` )
+        assert.equal( await tab.evaluate( selector => document.activeElement === document.querySelector( selector ), box ), true )
+        assert.equal( sent(), 0 )
+
+        // Typed out in full: Enter sends, no second press
+        await type( `/council` )
+        await tab.keyboard.press( `Enter` )
+        await posted( request => request.body.text === `/council` )
+
+        // Codex calls skills with $
+        await go( tab, `/t/th-grp-codex` )
+        await tab.waitForFunction( () => document.querySelector( `textarea[aria-label="Message"]` )?.placeholder.includes( `Message` ) )
+        await wait( 200 )
+        await type( `/cou` )
+        await tab.waitForSelector( `#slash-menu` )
+        await tab.keyboard.press( `Tab` )
+        assert.equal( await value(), `$council ` )
+
+        // An older host publishes none: no menu
+        fixture.set_fleet( { skills: undefined } )
+        await wait( 300 )
+        await type( `/` )
+        assert.equal( await tab.$( `#slash-menu` ), null )
+        await tab.close()
+    } )
+
+    await step( `phone: / menu fits, the thread title has its own line, Settings shows every section`, async () => {
+        const phone = await open_page( { width: 360, height: 740, mobile: true } )
+        await go( phone, `/t/th-ask` )
+        await phone.waitForSelector( `header h1` )
+        const line = await phone.evaluate( () => {
+            const box = selector => document.querySelector( selector ).getBoundingClientRect()
+            return { title: box( `header h1` ).toJSON(), back: box( `[aria-label="Back to threads"]` ).toJSON(), rename: box( `[aria-label="Rename thread"]` ).toJSON(), wide: document.documentElement.scrollWidth }
+        } )
+        assert.ok( line.title.top >= line.back.bottom - 8 && line.title.width > 300, JSON.stringify( line ) )
+        assert.ok( line.rename.left > 100 && line.wide <= 360, JSON.stringify( line ) )
+
+        await phone.type( `textarea[aria-label="Message"]`, `/` )
+        await phone.waitForSelector( `#slash-menu` )
+        const menu = await phone.$eval( `#slash-menu`, list => ( { left: list.getBoundingClientRect().left, right: list.getBoundingClientRect().right, top: list.getBoundingClientRect().top, inner: list.scrollWidth <= list.clientWidth } ) )
+        assert.ok( menu.left >= 0 && menu.right <= 360 && menu.top >= 0 && menu.inner, JSON.stringify( menu ) )
+        await phone.tap( `[data-skill="test"]` )
+        assert.equal( await phone.$eval( `textarea[aria-label="Message"]`, field => field.value ), `/test ` )
+
+        await go( phone, `/threads` )
+        await phone.waitForSelector( `[aria-label="Settings"]` )
+        await phone.click( `[aria-label="Settings"]` )
+        await phone.waitForSelector( `nav[aria-label="Settings sections"]` )
+        const nav = await phone.$eval( `nav[aria-label="Settings sections"]`, bar => ( { fits: bar.scrollWidth <= bar.clientWidth, cut: [ ...bar.querySelectorAll( `button` ) ].filter( button => button.scrollWidth > button.clientWidth || button.getBoundingClientRect().right > innerWidth ).length } ) )
+        assert.deepEqual( nav, { fits: true, cut: 0 } )
+        await phone.close()
+    } )
+
+    await step( `new thread sheet: wider, every repo on one line, the list ends inside the sheet`, async () => {
+        for( const height of [ 900, 620 ] ) {
+            const tab = await open_page( { width: 1280, height } )
+            await tab.keyboard.press( `c` )
+            await tab.waitForSelector( `#repo-list [role="option"]` )
+            await animations_done( tab )
+            const sheet = await tab.evaluate( () => {
+                const dialog = document.querySelector( `dialog[open]` )
+                const list = document.querySelector( `#repo-list` )
+                return {
+                    width: dialog.offsetWidth,
+                    rows: [ ...list.querySelectorAll( `[role="option"]` ) ].map( row => row.offsetHeight ),
+                    inside: list.getBoundingClientRect().bottom <= dialog.getBoundingClientRect().bottom,
+                }
+            } )
+            assert.equal( sheet.width, 864 )
+            assert.ok( sheet.rows.every( row => row === 32 ), JSON.stringify( sheet ) )
+            // Every repo plus "Create new project"
+            assert.equal( sheet.rows.length, fixture.state.fleet.repos.length + 1 )
+            assert.equal( sheet.inside, true, `list leaves the sheet at ${ height }px` )
             await tab.close()
         }
     } )

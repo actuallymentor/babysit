@@ -21,15 +21,15 @@ import { use_clock } from '../../hooks/use_clock.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { use_draft } from '../../hooks/use_draft.js'
 
-/** Settings sections, in nav order: [ id, label, icon ]. */
+/** Settings sections, in nav order: [ id, label, icon, short label for the phone grid ]. */
 export const SETTINGS_SECTIONS = [
-    [ `appearance`, `Appearance`, PaletteIcon ],
+    [ `appearance`, `Appearance`, PaletteIcon, `Look` ],
     [ `lists`, `Lists`, LayoutList ],
     [ `muted`, `Muted`, EyeOff ],
     [ `system`, `System`, Gauge ],
     // Only on dispatchers that publish artifacts (see Settings)
-    [ `public`, `Public links`, Link2 ],
-    [ `shortcuts`, `Shortcuts`, Keyboard ],
+    [ `public`, `Public links`, Link2, `Links` ],
+    [ `shortcuts`, `Shortcuts`, Keyboard, `Keys` ],
     // Only on hosts that take pasted logins (see Settings)
     [ `logins`, `Logins`, KeyRound ],
     // Admin, on hosts that take Babysit settings (see Settings)
@@ -42,7 +42,7 @@ const rise = keyframes`
     to { opacity: 1; transform: none; }
 `
 
-// Desktop: centered modal, nav down the left. Phone: full screen, nav as a scrolling strip.
+// Desktop: centered modal, nav down the left. Phone: full screen, nav as a small icon grid: every section in view.
 const Dialog = styled.dialog`
     background: var(--surface);
     border: 1px solid var(--line);
@@ -64,11 +64,12 @@ const Dialog = styled.dialog`
 
 const Side = styled.nav`
     background: var(--sidebar);
-    display: flex;
-    flex-direction: ${ ( { $desktop } ) => $desktop ? `column` : `row` };
+    display: ${ ( { $desktop } ) => $desktop ? `flex` : `grid` };
+    flex-direction: column;
     gap: 0.125rem;
-    overflow-x: ${ ( { $desktop } ) => $desktop ? `visible` : `auto` };
-    padding: ${ ( { $desktop } ) => $desktop ? `1rem 0.5rem` : `0.25rem 0.5rem` };
+    /* Five across on a phone; fewer when the text is larger */
+    grid-template-columns: repeat(auto-fit, minmax(4rem, 1fr));
+    padding: ${ ( { $desktop } ) => $desktop ? `1rem 0.5rem` : `0.375rem 0.5rem` };
 
     > h2 { font-size: 1.0625rem; margin: 0 0 0.75rem; padding: 0 0.625rem; }
     button {
@@ -89,6 +90,11 @@ const Side = styled.nav`
         text-align: left;
         transition: background 160ms ease, color 160ms ease;
     }
+    ${ ( { $desktop } ) => !$desktop && `
+        button { align-content: center; display: grid; font-size: 0.75rem; gap: 0.125rem; justify-items: center; min-height: 3.25rem; padding: 0; position: relative; }
+        && svg { height: 1.1875rem; width: 1.1875rem; }
+        button > span { position: absolute; right: 0.75rem; top: 0.375rem; }
+    ` }
     button:hover { background: var(--hover); color: var(--text); }
     button[aria-current='true'] { background: var(--soft); color: var(--primary); }
     button:focus-visible { box-shadow: inset 0 0 0 3px var(--halo); outline: none; }
@@ -497,8 +503,8 @@ function SettingsModal( { section, ...props } ) {
         { !desktop && <Top><h2 id="settings-title">Settings</h2>{ close_button }</Top> }
         <Side $desktop={ desktop } aria-label="Settings sections">
             { desktop && <h2 id="settings-title">Settings</h2> }
-            { sections.map( ( [ key, name, Icon ] ) => <button aria-current={ key === id } key={ key } onClick={ () => set_ui( { settings: key } ) } type="button">
-                <Icon aria-hidden="true" strokeWidth={ 1.5 } />{ name }
+            { sections.map( ( [ key, name, Icon, short = name ] ) => <button aria-current={ key === id } aria-label={ name } key={ key } onClick={ () => set_ui( { settings: key } ) } type="button">
+                <Icon aria-hidden="true" strokeWidth={ 1.5 } />{ desktop ? name : short }
                 { key === `system` && server_load?.loaded && <NavDot $level={ server_load.level } aria-hidden="true" /> }
             </button> ) }
         </Side>

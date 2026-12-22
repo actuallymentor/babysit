@@ -359,6 +359,8 @@ export const create_publisher = ( {
     // Babysit settings: names and whether each is set, never a value (src/settings/store.js)
     settings = () => [],
     models = () => ( {} ),
+    // Skills per repo and from the user's home (src/web_host/skills.js)
+    skills = () => ( { user: [], repos: {} } ),
     defaults = () => ( {} ),
     recover_candidates = async () => [],
     archive_root = () => transcript_archive_root(),
@@ -521,7 +523,7 @@ export const create_publisher = ( {
                 // Prefs features this dispatcher validates: the web hides saved prompts / section views without them.
                 // `groups`: launch `group` + the `group` op; `launch_model`: launch `model`/`effort`
                 // `users`: per-user prefs files, owners on every published record, and the USER_KINDS
-                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users` ],
+                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills` ],
                 // ~/.babysitrc groups for the launch/restart env chips: variable names only, never values
                 env_groups: ( () => {
                     try {
@@ -546,6 +548,8 @@ export const create_publisher = ( {
                         return []
                     }
                 } )(),
+                // Skill names per agent for the composer's / menu; a failing read publishes none
+                skills: safely( () => skills( current.repos ) ),
                 // Model suggestions per agent for the pickers (Codex's own catalog), and the
                 // model each agent's "default" runs; a failing source publishes none
                 models: safely( models ),

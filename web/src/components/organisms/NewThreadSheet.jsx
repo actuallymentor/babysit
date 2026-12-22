@@ -59,7 +59,8 @@ const Combo = styled.div`
         left: 0;
         list-style: none;
         margin: 0.25rem 0 0;
-        max-height: 15rem;
+        /* About a dozen repos; a short window keeps it inside the sheet */
+        max-height: min(28rem, 100dvh - 15rem);
         overflow-y: auto;
         padding: 0.25rem;
         position: absolute;
@@ -72,15 +73,19 @@ const Combo = styled.div`
        spilling under the footer or the soft keyboard */
     @media (max-width: 47.99rem) {
         > label { scroll-margin-top: 4.5rem; }
-        ul { box-shadow: none; max-height: min(15rem, var(--visible, 100dvh) * 0.35); position: static; }
+        ul { box-shadow: none; max-height: max(9rem, var(--visible, 100dvh) - 10.5rem); position: static; }
     }
     li > small { color: var(--muted); display: block; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; padding: 0.375rem 0.5rem 0.125rem; text-transform: uppercase; }
-    li button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: grid; gap: 0 0.5rem; grid-template-columns: auto minmax(0, 1fr) auto; min-height: 2.5rem; padding: 0.25rem 0.5rem; text-align: left; width: 100%; }
+    li button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: flex; gap: 0.5rem; min-height: 2rem; padding: 0 0.5rem; text-align: left; width: 100%; }
+    @media (pointer: coarse) { li button { min-height: 2.75rem; } }
     li button:hover, li button[data-active='true'] { background: var(--hover); }
-    li button svg { color: var(--muted); height: 1rem; width: 1rem; }
-    li button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    li button small { color: var(--muted); font-size: 0.75rem; grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    li button > svg:last-child { color: var(--primary); grid-row: 1 / 3; grid-column: 3; }
+    li button svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
+    li button span, li button small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* One line: the name, then the path in whatever room is left, the age at the end */
+    li button span { flex: 0 1 auto; min-width: 0; }
+    li button small { color: var(--muted); flex: 1 1 0; font-size: 0.8125rem; min-width: 0; }
+    li button small + small { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+    li button > svg:last-child { color: var(--primary); }
 
     /* "Create new project" stays in view at the foot of a long list */
     li[data-create] { background: var(--surface); border-top: 1px solid var(--line); bottom: -0.25rem; margin-top: 0.25rem; padding: 0.25rem 0; position: sticky; }
@@ -175,7 +180,7 @@ const MessageBox = styled.div`
         color: var(--text);
         font: inherit;
         line-height: 1.5;
-        min-height: 9.5rem;
+        min-height: 16rem;
         outline: none;
         padding: 0.5rem 0.75rem;
         resize: vertical;
@@ -225,6 +230,9 @@ const Footer = styled.div`
 
     /* Phones have no ⌘ */
     @media (max-width: 47.99rem) { i, kbd { display: none; } }
+
+    /* Phone, picking a repo: Launch waits below, the list needs the room above the keyboard */
+    @media (max-width: 47.99rem) { dialog:has(#repo-list) & { position: static; } }
 `
 
 const Code = styled.pre`
@@ -392,15 +400,16 @@ const PROJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/
 const START_ROW = { key: `new:`, kind: `start`, name: `Create new project` }
 
 /**
- * A list row's second line: path and facts for repos, where a new project goes.
+ * What a list row says after the name: where it is, and a short fact for the row's end.
  * @param {Object} repo - Picker entry
  * @param {string[]} roots - Launch roots
- * @returns {string}
+ * @returns {string[]} `[ where, fact ]`, fact may be empty
  */
 const row_detail = ( repo, roots ) => {
-    if( repo.kind === `start` ) return roots.length === 1 ? `New git repo in ${ roots[0] }` : `New git repo in a launch root`
-    if( is_new( repo ) ) return `new git repo · ${ repo.path }`
-    return `${ repo.path }${ is_workspace( repo ) ? ` · all repos · ${ repo.repo_count }` : `` }${ repo.recent_at ? ` · ${ ago( repo.recent_at ) } ago` : `` }`
+    if( repo.kind === `start` ) return [ roots.length === 1 ? `New git repo in ${ roots[0] }` : `New git repo in a launch root`, `` ]
+    if( is_new( repo ) ) return [ repo.path, `new git repo` ]
+    if( is_workspace( repo ) ) return [ repo.path, `all ${ repo.repo_count } repos` ]
+    return [ repo.path, repo.recent_at ? ago( repo.recent_at ) : `` ]
 }
 
 // New-project keys carry a root path (spaces and all): encoded, they stay valid element ids
@@ -451,20 +460,14 @@ function RepoPicker( { repos, value, pick, roots, can_create = false, start_on_c
     const ref = useRef( null )
     const input_ref = useRef( null )
 
-    // Empty query: recent repos only (all of them when none are recent), plus the
-    // preselected repo if it is older; typing searches everything
+    // Every repo, recent ones first; typing narrows it
     const found = useMemo( () => {
         // Workspaces (a folder of repos, ~/dev) are pinned first, whatever the query
         const workspaces = repos.filter( is_workspace ).sort( by_recency )
         const sorted = repos.filter( repo => !is_workspace( repo ) ).sort( by_recency )
-        if( query ) {
-            const needle = query.toLowerCase()
-            return [ ...workspaces, ...sorted ].filter( repo => `${ repo.name } ${ repo.path }`.toLowerCase().includes( needle ) ).slice( 0, 40 )
-        }
-        const recent = sorted.some( repo => repo.recent_at ) ? sorted.filter( repo => repo.recent_at ).slice( 0, 6 ) : sorted.slice( 0, 6 )
-        const missing = value && !is_workspace( value ) && !is_new( value ) && !recent.some( repo => repo.key === value.key )
-        return [ ...workspaces, ...missing ? [ value, ...recent.slice( 0, 5 ) ] : recent ]
-    }, [ repos, query, value?.key ] )
+        const needle = query.toLowerCase()
+        return [ ...workspaces, ...sorted ].filter( repo => `${ repo.name } ${ repo.path }`.toLowerCase().includes( needle ) )
+    }, [ repos, query ] )
 
     // Searching: one last row, "Create new project" (it carries the typed text over as the name,
     // so a mistyped repo never becomes a folder on one Enter). Naming: one row per root for a
@@ -482,6 +485,9 @@ function RepoPicker( { repos, value, pick, roots, can_create = false, start_on_c
 
     // Index of the first plain repo with a recency stamp (where the "Recent" label sits)
     const first_recent = shown.findIndex( repo => !is_workspace( repo ) && repo.recent_at )
+
+    // Where the never-used repos start; only worth a label below recent ones
+    const first_other = first_recent < 0 ? -1 : shown.findIndex( repo => !is_workspace( repo ) && !repo.recent_at && repo.kind !== `start` )
 
     // Highlight the picked repo when the list opens without a query
     // (none picked: the most recent plain repo, since pinned workspaces sit above it)
@@ -680,13 +686,14 @@ function RepoPicker( { repos, value, pick, roots, can_create = false, start_on_c
             { shown.map( ( repo, index ) => <Fragment key={ repo.key }>
                 { /* "Recent" labels the repos only: workspace rows above it carry no header */ }
                 { !query && index === first_recent && <li role="presentation"><small>Recent</small></li> }
+                { !query && index === first_other && <li role="presentation"><small>Other repos</small></li> }
                 { /* No repo matches: say so above the create row, not under it */ }
                 { repo.kind === `start` && none && <li style={ { color: `var(--muted)`, padding: `0.5rem` } }>No git repos match under { roots.join( `, ` ) }</li> }
                 <li data-create={ repo.kind === `start` || undefined } role="presentation">
                     <button aria-selected={ repo.key === value?.key } data-active={ index === active } id={ option_id( repo ) } onClick={ () => choose( repo ) } onMouseMove={ event => follow_pointer( event, index ) } role="option" tabIndex={ -1 } type="button">
                         <RepoIcon repo={ repo } />
                         <span>{ is_new( repo ) ? `Create “${ repo.name }”` : repo.name }</span>
-                        <small>{ row_detail( repo, roots ) }</small>
+                        { row_detail( repo, roots ).map( ( text, part ) => part && !text ? null : <small key={ part }>{ text }</small> ) }
                         { repo.key === value?.key && <Check aria-hidden="true" strokeWidth={ 1.5 } /> }
                     </button>
                 </li>
@@ -1332,7 +1339,7 @@ export function NewThreadSheet( { prefill } ) {
         <Notice>No folders are shared with you yet. Ask the admin to grant you one.</Notice>
     </Sheet>
 
-    return <Sheet close={ close } max_height="60rem" title={ group ? `Add an agent` : `New thread` } width="44rem">
+    return <Sheet close={ close } max_height="60rem" title={ group ? `Add an agent` : `New thread` } width="54rem">
         { /* data-unsaved: its picks live only here, so an update reload waits until it closes (pwa.js can_swap) */ }
         <form data-unsaved onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.125rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
 
@@ -1535,7 +1542,7 @@ export function ForkSheet( { fork } ) {
         <input id="thread-name" maxLength={ 80 } onChange={ event => set_name( event.target.value ) } placeholder={ `Optional · ${ parent.name }-fork` } type="text" value={ name } />
     </Field>
 
-    return <Sheet close={ close } max_height="60rem" title="Fork thread" width="44rem">
+    return <Sheet close={ close } max_height="60rem" title="Fork thread" width="54rem">
         { /* data-unsaved: its picks live only here, so an update reload waits until it closes */ }
         <form data-unsaved onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.125rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
 
