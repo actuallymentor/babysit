@@ -509,3 +509,4 @@
 - 2026-12-23: usage statistics (2.66.0) council finished at 7.3 after 4 rounds; last findings fixed, released without a fifth
 - 2026-12-23: 2.66.0 released and live on chonki (usage page, recent threads)
 - 2026-12-23: Usage page gets an estimated API cost (2.67.0): own dated price table, tokens stay the default view
+- 2026-12-23: 2.67.0 released and live on chonki (estimated API cost on the Usage page)
